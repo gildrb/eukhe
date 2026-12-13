@@ -21,9 +21,9 @@ use eukhe_types::acceptance::{AttackMark, AttackOutcome};
 use futures::future::BoxFuture;
 
 use super::scratch::Scratch;
-use super::{changes, check_file, copy_of, run_check, verdict, Pass, Probe};
+use super::{copy_of, run_check, Pass};
 use crate::autonomous::now_millis;
-use crate::durable::acceptance::evidence::{read_text_answer, Ran};
+use crate::durable::acceptance::evidence::{cut, judge_reply, read_text_answer, Ran};
 use crate::durable::acceptance::{Judge, JudgeQuestion, JudgeReply, JudgeRequest};
 use crate::durable::budget::BudgetGate;
 
@@ -133,14 +133,6 @@ pub(crate) fn read_attack(reply: &str) -> Result<Attack, String> {
     })
 }
 
-fn cut(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text.to_owned();
-    }
-    let prefix: String = text.chars().take(max).collect();
-    format!("{prefix}\n... [truncated]")
-}
-
 /// The attacker's evidence: the checks, then each changed file of the
 /// code under test, whole.
 fn attack_evidence(probe: &AttackProbe, files: &[(String, String)]) -> String {
@@ -151,20 +143,15 @@ fn attack_evidence(probe: &AttackProbe, files: &[(String, String)]) -> String {
     cut(&parts.join("\n\n"), MAX_CODE_CHARS)
 }
 
-/// The changed files of the code under test and their text; or why there
-/// is none.
-fn changed_code(probe: &AttackProbe) -> Result<Vec<(String, String)>, String> {
-    let changed = changes::changed_lines(&probe.workspace, probe.baseline.as_deref())
-        .map_err(|unknown| unknown.text())?;
-    let files: Vec<(String, String)> = changed
-        .into_iter()
-        .filter(|file| !check_file(&file.path, &probe.protected))
-        .filter_map(|file| {
-            std::fs::read_to_string(probe.workspace.join(&file.path))
-                .ok()
-                .map(|text| (file.path, text))
-        })
-        .collect();
+/// The changed code an attack can replace; or why there is none.
+fn attack_files(probe: &AttackProbe) -> Result<Vec<(String, String)>, String> {
+    let files: Vec<_> = super::changed_code(
+        &probe.workspace,
+        probe.baseline.as_deref(),
+        &probe.protected,
+    )?
+    .map(|(file, text)| (file.path, text))
+    .collect();
     if files.is_empty() {
         return Err("the task changed no file of code under test to attack".to_owned());
     }
@@ -209,14 +196,11 @@ async fn ask(
     request: JudgeRequest,
     cx: &Context,
 ) -> SessionResult<Result<String, String>> {
-    match judge.judge(request, cx).await {
-        JudgeReply::Text(text) => Ok(Ok(text)),
-        JudgeReply::Unavailable(why) => Ok(Err(why)),
-        JudgeReply::Stopped => match cx.abort_signal().and_then(|signal| signal.reason()) {
-            Some(reason) => Err(SessionError::Aborted(reason)),
-            None => Ok(Err("the request was cancelled".to_owned())),
-        },
-    }
+    Ok(match judge_reply(judge, request, cx).await? {
+        JudgeReply::Text(text) => Ok(text),
+        JudgeReply::Unavailable(why) => Err(why),
+        JudgeReply::Stopped => Err("the request was cancelled".to_owned()),
+    })
 }
 
 /// Make one attack on `probe`'s checks: ask the attacker, run its wrong
@@ -236,7 +220,7 @@ async fn attack(
         mark(probe, AttackOutcome::Unrun, attack, "", note)
     };
     let scan = probe.clone();
-    let files = tokio::task::spawn_blocking(move || changed_code(&scan))
+    let files = tokio::task::spawn_blocking(move || attack_files(&scan))
         .await
         .map_err(SessionError::other)?;
     let files = match files {
@@ -281,20 +265,12 @@ async fn attack(
     // The wrong code against every gauged check: the first that fails
     // catches it.
     for gauged in &probe.gauged {
-        let check = Probe {
-            command: gauged.command.clone(),
-            pass: gauged.pass,
-            timeout_ms: gauged.timeout_ms,
-            protected: Vec::new(),
-            workspace: copy.root().to_path_buf(),
-            baseline: None,
-            at: probe.at,
-        };
-        let ran = match run_check(budget, &check, copy.root(), gauged.timeout_ms, cx).await? {
-            Ok(ran) => ran,
-            Err(note) => return Ok(unrun(&probe, Some(&found), note)),
-        };
-        if verdict(gauged.pass, ran.evidence)? != Verdict::Confirmed {
+        let ran =
+            match run_check(budget, &gauged.command, copy.root(), gauged.timeout_ms, cx).await? {
+                Ok(ran) => ran,
+                Err(note) => return Ok(unrun(&probe, Some(&found), note)),
+            };
+        if ran.verdict(gauged.pass, None)? != Verdict::Confirmed {
             let run = Run {
                 ran: true,
                 passes: false,
@@ -328,7 +304,7 @@ async fn attack(
         Ok(ran) => ran,
         Err(note) => return Ok(unrun(&probe, Some(&found), note)),
     };
-    let got = wrong.stdout.trim().to_owned();
+    let got = wrong.stdout.trim();
     let real_got = real.stdout.trim();
     let required = found.required.trim();
     let real_fails = real_got != required;
@@ -374,7 +350,7 @@ async fn attack(
             "the checks passed wrong code in {}: `{}` gives {}, the task requires {}",
             found.path,
             found.witness,
-            one_line(&got),
+            one_line(got),
             one_line(&found.required)
         ),
         AttackOutcome::Fails => format!(
@@ -392,7 +368,7 @@ async fn attack(
         }
         AttackOutcome::Unrun => "the judge gave no verdict on the required output".to_owned(),
     };
-    Ok(mark(&probe, outcome, Some(&found), &got, note))
+    Ok(mark(&probe, outcome, Some(&found), got, note))
 }
 
 /// A scratch copy of `workspace`, with the attack's file written over it
@@ -431,16 +407,7 @@ async fn witness_run(
         Ok(copy) => copy,
         Err(note) => return Ok(Err(note)),
     };
-    let check = Probe {
-        command: witness.to_owned(),
-        pass: Pass::Exit(0),
-        timeout_ms: WITNESS_TIMEOUT_MS,
-        protected: Vec::new(),
-        workspace: copy.root().to_path_buf(),
-        baseline: None,
-        at: probe.at,
-    };
-    run_check(budget, &check, copy.root(), WITNESS_TIMEOUT_MS, cx).await
+    run_check(budget, witness, copy.root(), WITNESS_TIMEOUT_MS, cx).await
 }
 
 /// The witness judge's evidence: what `witness` printed on the attacker's

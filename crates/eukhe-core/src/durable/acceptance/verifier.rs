@@ -137,7 +137,6 @@ enum Step {
     Run {
         revision: u64,
         index: usize,
-        check: Box<AcceptanceCheck>,
         round: Round,
     },
     /// Every check passed: measure this check's strength on the state
@@ -238,12 +237,8 @@ impl Verifier {
             let cwd = self.gatherer.cwd.clone();
             let step = conversation
                 .commit(
-                    move |tx| {
-                        let unsettled = unsettled.clone();
-                        let cwd = cwd.clone();
-                        async move {
-                        let (draft, mut doc) =
-                            open_doc(&tx, &ACCEPTANCE_DOC, conversation_id).await?;
+                    move |tx| async move {
+                        let (draft, doc) = open_doc(&tx, &ACCEPTANCE_DOC, conversation_id).await?;
                         if let Some(record) = doc
                             .yield_record
                             .as_ref()
@@ -251,66 +246,25 @@ impl Verifier {
                         {
                             return Ok(Step::Decided(record.r#continue.clone()));
                         }
-                        if !doc.claimed {
-                            let (_, claimed) = verify::act(Actor::Worker, Op::Claim, &doc.core())
-                                .map_err(core_error)?;
-                            doc.adopt(&claimed, None)?;
-                        }
-                        let (mut action, mut next) =
-                            verify::advance(now, doc.max_returns, &doc.core())
-                                .map_err(core_error)?;
-                        if let Some(reason) = &unsettled {
-                            while let Action::Run { index } = action {
-                                let slot = usize::try_from(index).unwrap_or(usize::MAX);
-                                let record = Op::Record {
-                                    revision: doc.revision,
-                                    index,
-                                    verdict: Verdict::Unjudged,
-                                    at: now,
-                                };
-                                let (admitted, recorded) =
-                                    verify::act(Actor::Verifier, record, &doc.core())
-                                        .map_err(core_error)?;
-                                if !admitted {
-                                    return Err(eukhe_durable::session::SessionError::error(
-                                        format!("the compiled core refused to record acceptance check {slot} unjudged"),
-                                    ));
-                                }
-                                doc.adopt(
-                                    &recorded,
-                                    Some((
-                                        slot,
-                                        CheckResult {
-                                            verdict: CheckVerdict::Unjudged,
-                                            at: now,
-                                            summary: reason.clone(),
-                                            evidence: String::new(),
-                                            judged_at: now_millis(),
-                                        },
-                                    )),
-                                )?;
-                                (action, next) = verify::advance(now, doc.max_returns, &doc.core())
-                                    .map_err(core_error)?;
-                            }
-                        }
+                        let (mut doc, action, next) = advance(doc, now, unsettled.as_deref())?;
                         let step = match action {
                             Action::Run { index } => {
                                 let index = usize::try_from(index).unwrap_or(usize::MAX);
-                                let Some(check) = doc.checks.get(index) else {
-                                    return Err(eukhe_durable::session::SessionError::error(
+                                if index >= doc.checks.len() {
+                                    return Err(SessionError::error(
                                         format!("the compiled core asked for acceptance check {index}, which the session does not hold"),
                                     ));
-                                };
-                                Step::Run {
+                                }
+                                write_doc(&draft, &doc)?;
+                                return Ok(Step::Run {
                                     revision: doc.revision,
                                     index,
-                                    check: Box::new(check.clone()),
                                     round: Round {
-                                        checks: doc.checks.clone(),
+                                        checks: doc.checks,
                                         at: now,
-                                        baseline: doc.baseline.clone(),
+                                        baseline: doc.baseline,
                                     },
-                                }
+                                });
                             }
                             Action::Rest => {
                                 doc.adopt(&next, None)?;
@@ -329,8 +283,12 @@ impl Verifier {
                                     task_id,
                                     r#continue: Some(text.clone()),
                                 });
-                                tx.append_entry(conversation_id, verdict_row(&judged, now, None)?)
-                                    .await?;
+                                let message = format!(
+                                    "Acceptance not verified: {}. Returned to the worker ({} of {}).",
+                                    outcome_line(&judged), judged.tries, judged.max_returns
+                                );
+                                let row = verdict_row(&judged, now, "returned", message)?;
+                                tx.append_entry(conversation_id, row).await?;
                                 Step::Decided(Some(text))
                             }
                             Action::End(ended) => {
@@ -338,7 +296,8 @@ impl Verifier {
                                 // gauged checks were shown to catch broken
                                 // code on this state; each one not measured
                                 // on it is measured first.
-                                let label = match strength::settle(ended, now, &doc.gauges())
+                                let gauges = doc.gauges();
+                                let label = match strength::settle(ended, now, &gauges)
                                     .map_err(core_error)?
                                 {
                                     StrengthStep::Measure { index } => {
@@ -385,7 +344,7 @@ impl Verifier {
                                     });
                                 }
                                 let label = label_of(
-                                    attack::label(ended, now, &doc.gauges(), &outcomes)
+                                    attack::label(ended, now, &gauges, &outcomes)
                                         .map_err(core_error)?,
                                 );
                                 // The end clears the tries: the returns the
@@ -402,22 +361,22 @@ impl Verifier {
                                     task_id,
                                     r#continue: None,
                                 });
-                                tx.append_entry(
-                                    conversation_id,
-                                    verdict_row(&doc, now, Some(label))?,
-                                )
-                                .await?;
+                                let message = format!(
+                                    "Acceptance {}: {}.",
+                                    label.text(), end_line(&doc, now, label)?
+                                );
+                                let row = verdict_row(&doc, now, label.slug(), message)?;
+                                tx.append_entry(conversation_id, row).await?;
                                 Step::Decided(None)
                             }
                         };
                         write_doc(&draft, &doc)?;
                         Ok(step)
-                        }
                     },
                     cx,
                 )
                 .await?;
-            let (revision, index, check, round) = match step {
+            let (revision, index, round) = match step {
                 Step::Decided(continuation) => return Ok(continuation),
                 Step::Measure {
                     revision,
@@ -437,14 +396,13 @@ impl Verifier {
                 Step::Run {
                     revision,
                     index,
-                    check,
                     round,
-                } => (revision, index, check, round),
+                } => (revision, index, round),
             };
             runs += 1;
             let (verdict, mut result) = self
                 .gatherer
-                .check(conversation, &check, &round, cx)
+                .check(conversation, &round.checks[index], &round, cx)
                 .await?;
             // The run itself may have written to the workspace (a build's
             // output, new at every run when a link fails): with no new
@@ -590,6 +548,49 @@ impl Verifier {
     }
 }
 
+/// Claim this revision and ask for its next step. Once the run limit is
+/// reached, record the remaining runs as unjudged on this same state.
+fn advance(
+    mut doc: AcceptanceDoc,
+    now: u64,
+    unsettled: Option<&str>,
+) -> SessionResult<(AcceptanceDoc, Action, verify::Acceptance)> {
+    if !doc.claimed {
+        let (_, claimed) =
+            verify::act(Actor::Worker, Op::Claim, &doc.core()).map_err(core_error)?;
+        doc.adopt(&claimed, None)?;
+    }
+    loop {
+        let (action, next) =
+            verify::advance(now, doc.max_returns, &doc.core()).map_err(core_error)?;
+        let (Action::Run { index }, Some(reason)) = (&action, unsettled) else {
+            return Ok((doc, action, next));
+        };
+        let slot = usize::try_from(*index).unwrap_or(usize::MAX);
+        let record = Op::Record {
+            revision: doc.revision,
+            index: *index,
+            verdict: Verdict::Unjudged,
+            at: now,
+        };
+        let (admitted, recorded) =
+            verify::act(Actor::Verifier, record, &doc.core()).map_err(core_error)?;
+        if !admitted {
+            return Err(SessionError::error(format!(
+                "the compiled core refused to record acceptance check {slot} unjudged"
+            )));
+        }
+        let result = CheckResult {
+            verdict: CheckVerdict::Unjudged,
+            at: now,
+            summary: reason.to_owned(),
+            evidence: String::new(),
+            judged_at: now_millis(),
+        };
+        doc.adopt(&recorded, Some((slot, result)))?;
+    }
+}
+
 fn count_checks(count: usize) -> String {
     if count == 1 {
         "1 acceptance check".to_owned()
@@ -612,11 +613,9 @@ pub(crate) fn describe(spec: &CheckSpec) -> String {
     }
 }
 
-/// The measurement of `check`'s strength on the state `at` in `doc`'s
-/// workspace (`cwd` when the doc names none): its command, what passing
-/// means, and the files of every check, which are never broken. `None` for
-/// a judge and the intent check.
-fn probe_of(check: &AcceptanceCheck, doc: &AcceptanceDoc, cwd: &Path, at: u64) -> Option<Probe> {
+/// Every command and until check, waived ones too: the wrong code must
+/// pass them all, as the worker's code did.
+fn gauged(check: &AcceptanceCheck) -> Option<Gauged> {
     let (command, pass, timeout_ms) = match &check.spec {
         CheckSpec::Command {
             command,
@@ -631,19 +630,34 @@ fn probe_of(check: &AcceptanceCheck, doc: &AcceptanceDoc, cwd: &Path, at: u64) -
         } => (command, Pass::Holds, *timeout_ms),
         CheckSpec::Judge { .. } | CheckSpec::Intent { .. } => return None,
     };
-    Some(Probe {
+    Some(Gauged {
         command: command.clone(),
         pass,
         timeout_ms: timeout_ms.unwrap_or(DEFAULT_CHECK_TIMEOUT_MS),
-        protected: doc
-            .checks
-            .iter()
-            .flat_map(|check| check.protected.iter().map(|file| file.path.clone()))
-            .collect(),
+    })
+}
+
+/// The measurement of `check` on the state `at`, excluding every check's
+/// protected files from the breaks.
+fn probe_of(check: &AcceptanceCheck, doc: &AcceptanceDoc, cwd: &Path, at: u64) -> Option<Probe> {
+    let check = gauged(check)?;
+    Some(Probe {
+        command: check.command,
+        pass: check.pass,
+        timeout_ms: check.timeout_ms,
+        protected: protected_paths(doc),
         workspace: doc.workspace.clone().unwrap_or_else(|| cwd.to_path_buf()),
         baseline: doc.baseline.clone(),
         at,
     })
+}
+
+fn protected_paths(doc: &AcceptanceDoc) -> Vec<String> {
+    doc.checks
+        .iter()
+        .flat_map(|check| &check.protected)
+        .map(|file| file.path.clone())
+        .collect()
 }
 
 /// No check is weak or unshown on the state `now` (an attack never
@@ -667,18 +681,6 @@ fn attack_probe_of(
     conversation_id: eukhe_durable::types::ConversationId,
     number: usize,
 ) -> AttackProbe {
-    // Every command and until check, waived ones too: the wrong code must
-    // pass them all, as the worker's code did.
-    let gauged = doc
-        .checks
-        .iter()
-        .filter_map(|check| probe_of(check, doc, cwd, at))
-        .map(|probe| Gauged {
-            command: probe.command,
-            pass: probe.pass,
-            timeout_ms: probe.timeout_ms,
-        })
-        .collect();
     AttackProbe {
         conversation_id,
         messages: Vec::new(),
@@ -704,12 +706,8 @@ fn attack_probe_of(
                 }
             })
             .collect(),
-        gauged,
-        protected: doc
-            .checks
-            .iter()
-            .flat_map(|check| check.protected.iter().map(|file| file.path.clone()))
-            .collect(),
+        gauged: doc.checks.iter().filter_map(gauged).collect(),
+        protected: protected_paths(doc),
         workspace: doc.workspace.clone().unwrap_or_else(|| cwd.to_path_buf()),
         baseline: doc.baseline.clone(),
         at,
@@ -795,10 +793,9 @@ pub(crate) fn strength_text(check: &AcceptanceCheck, now: u64) -> SessionResult<
     }))
 }
 
-/// How a claim whose checks all passed stands on the state `now`: the
-/// breaks its strong checks caught and the blind attacks that ran clean
-/// when done is certified, else what keeps it from being certified.
-fn strength_line(doc: &AcceptanceDoc, now: u64) -> SessionResult<Certification> {
+/// Complete the line of a passed claim with the breaks its checks caught
+/// and the blind attacks that ran clean, or what blocked certification.
+fn strength_line(doc: &AcceptanceDoc, now: u64, outcome: &str) -> SessionResult<String> {
     let (mut caught, mut ran, mut shown) = (0_u64, 0_u64, false);
     let mut blocks = Vec::new();
     for (index, check) in doc.checks.iter().enumerate() {
@@ -818,53 +815,52 @@ fn strength_line(doc: &AcceptanceDoc, now: u64) -> SessionResult<Certification> 
             Strength::Free => {}
         }
     }
-    let attacks: Vec<_> = doc
+    let mut clean = 0;
+    for (index, attack) in doc
         .attacks
         .iter()
         .filter(|attack| attack.at == now)
-        .collect();
-    blocks.extend(
-        attacks
-            .iter()
-            .enumerate()
-            .filter_map(|(index, attack)| match attack.outcome {
-                AttackOutcome::Survived => Some(format!(
-                    "blind attack {} survived: {}",
-                    index + 1,
-                    attack.note
-                )),
-                AttackOutcome::Fails => Some(format!(
-                    "the code under test fails blind attack {}: {}",
-                    index + 1,
-                    attack.note
-                )),
-                AttackOutcome::Clean | AttackOutcome::Unrun => None,
-            }),
-    );
-    let clean = attacks
-        .iter()
-        .filter(|attack| attack.outcome == AttackOutcome::Clean)
-        .count();
-    let cleaned = match clean {
-        0 => String::new(),
-        1 => ", 1 blind attack ran clean".to_owned(),
-        n => format!(", {n} blind attacks ran clean"),
-    };
-    Ok(match (blocks.is_empty(), shown) {
-        (true, true) => Certification::Shown(format!("caught {caught} of {ran} breaks{cleaned}")),
-        (true, false) if clean >= MAX_ATTACKS => {
-            Certification::Shown(format!("{clean} blind attacks ran clean"))
+        .enumerate()
+    {
+        match attack.outcome {
+            AttackOutcome::Survived => blocks.push(format!(
+                "blind attack {} survived: {}",
+                index + 1,
+                attack.note
+            )),
+            AttackOutcome::Fails => blocks.push(format!(
+                "the code under test fails blind attack {}: {}",
+                index + 1,
+                attack.note
+            )),
+            AttackOutcome::Clean => clean += 1,
+            AttackOutcome::Unrun => {}
         }
-        (true, false) => Certification::Blocked(format!(
-            "{} (a judge or a waived check certifies nothing without {MAX_ATTACKS} blind attacks that ran clean{})",
-            judges_only(&doc.checks).unwrap_or("no check was shown to catch broken code"),
-            match clean {
-                0 => String::new(),
-                n => format!("; {n} did"),
-            }
-        )),
-        (false, _) => Certification::Blocked(blocks.join("; ")),
-    })
+    }
+    if !blocks.is_empty() {
+        return Ok(format!("{outcome}; {}", blocks.join("; ")));
+    }
+    if shown {
+        let cleaned = match clean {
+            0 => String::new(),
+            1 => ", 1 blind attack ran clean".to_owned(),
+            n => format!(", {n} blind attacks ran clean"),
+        };
+        return Ok(format!(
+            "{outcome}, caught {caught} of {ran} breaks{cleaned}"
+        ));
+    }
+    if clean >= MAX_ATTACKS {
+        return Ok(format!("{outcome}, {clean} blind attacks ran clean"));
+    }
+    let reason = judges_only(&doc.checks).unwrap_or("no check was shown to catch broken code");
+    let progress = match clean {
+        0 => String::new(),
+        n => format!("; {n} did"),
+    };
+    Ok(format!(
+        "{outcome}; {reason} (a judge or a waived check certifies nothing without {MAX_ATTACKS} blind attacks that ran clean{progress})"
+    ))
 }
 
 /// Why checks that all passed certify nothing when every one is a judge
@@ -887,27 +883,17 @@ pub(crate) fn judges_only(checks: &[AcceptanceCheck]) -> Option<&'static str> {
     }
 }
 
-/// Whether a passed claim's checks were shown to catch broken code, in
-/// words.
-enum Certification {
-    Shown(String),
-    Blocked(String),
-}
-
 /// The line of a claim that ended with `label` on the state `now`: the
 /// checks that did not pass, or for a claim whose checks all passed, how
 /// their strength stands.
 fn end_line(doc: &AcceptanceDoc, now: u64, label: AcceptanceLabel) -> SessionResult<String> {
     let outcome = outcome_line(doc);
-    Ok(match label {
-        AcceptanceLabel::Failed | AcceptanceLabel::Unverified => outcome,
+    match label {
+        AcceptanceLabel::Failed | AcceptanceLabel::Unverified => Ok(outcome),
         AcceptanceLabel::Verified
         | AcceptanceLabel::ChecksPassedUnconfined
-        | AcceptanceLabel::ChecksPassedNotCertified => match strength_line(doc, now)? {
-            Certification::Shown(text) => format!("{outcome}, {text}"),
-            Certification::Blocked(text) => format!("{outcome}; {text}"),
-        },
-    })
+        | AcceptanceLabel::ChecksPassedNotCertified => strength_line(doc, now, &outcome),
+    }
 }
 
 /// Why a check was recorded unjudged at the end of the runs: the state
@@ -932,11 +918,13 @@ fn return_text(doc: &AcceptanceDoc) -> String {
         "[acceptance: not verified] The harness checked your claim that the task is done: an acceptance check failed or could not judge the current state (return {} of {}).",
         doc.tries, doc.max_returns
     )];
+    let mut intent_unmet = false;
     for (index, check) in doc.checks.iter().enumerate() {
         let head = format!("{}. {}", index + 1, describe(&check.spec));
         match &check.result {
             Some(result) if result.verdict == CheckVerdict::Confirmed => {
                 lines.push(format!("{head}: confirmed"));
+                continue;
             }
             Some(result) => {
                 lines.push(format!(
@@ -950,14 +938,8 @@ fn return_text(doc: &AcceptanceDoc) -> String {
             }
             None => lines.push(format!("{head}: not judged")),
         }
+        intent_unmet |= matches!(check.spec, CheckSpec::Intent { .. });
     }
-    let intent_unmet = doc.checks.iter().any(|check| {
-        matches!(check.spec, CheckSpec::Intent { .. })
-            && check
-                .result
-                .as_ref()
-                .is_none_or(|result| result.verdict != CheckVerdict::Confirmed)
-    });
     if intent_unmet {
         lines.push(
             "Only the `bash` tool's runs, as the harness recorded them, count as commands you ran: a python cell's `bash()` is never evidence. If the task needs a command run (the tests, a build) and you ran it in a python cell, run it again with the `bash` tool."
@@ -972,32 +954,13 @@ fn return_text(doc: &AcceptanceDoc) -> String {
 }
 
 /// The display row of a verdict: the user sees it; the model does not.
-/// `ended` is the label a claim ended with; `None` is a return to the
-/// worker. Its details hold the checks with their verdicts and evidence.
+/// Its details hold the checks with their verdicts and evidence.
 fn verdict_row(
     doc: &AcceptanceDoc,
     now: u64,
-    ended: Option<AcceptanceLabel>,
+    outcome: &str,
+    text: String,
 ) -> SessionResult<EntryDraft> {
-    let (outcome, text) = match ended {
-        Some(label) => (
-            label.slug(),
-            format!(
-                "Acceptance {}: {}.",
-                label.text(),
-                end_line(doc, now, label)?
-            ),
-        ),
-        None => (
-            "returned",
-            format!(
-                "Acceptance not verified: {}. Returned to the worker ({} of {}).",
-                outcome_line(doc),
-                doc.tries,
-                doc.max_returns
-            ),
-        ),
-    };
     Ok(custom_entry_draft(
         ACCEPTANCE_CUSTOM_TYPE,
         UserContent::Text(text),

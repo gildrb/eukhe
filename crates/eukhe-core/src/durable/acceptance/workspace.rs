@@ -322,10 +322,25 @@ fn hash_meta(meta: &std::fs::Metadata, hasher: &mut Sha256) {
     hasher.update(modified.to_le_bytes());
 }
 
-/// Every file under `root` (no symlink followed), in path order.
 fn hash_dir(root: &Path, hasher: &mut Sha256) {
-    let mut stack = vec![root.to_path_buf()];
     let mut count = 0_usize;
+    visit_files(root, |path, relative| {
+        count += 1;
+        if count > MAX_FILES {
+            return std::ops::ControlFlow::Break(());
+        }
+        field(hasher, relative.to_string_lossy().as_bytes());
+        hash_file(path, hasher);
+        std::ops::ControlFlow::Continue(())
+    });
+    hasher.update(count.to_le_bytes());
+}
+
+/// Visit each file with its full and relative paths, in fingerprint order.
+/// The fingerprint stops at the first file over its cap; the listing keeps
+/// walking and sorts the paths it kept.
+fn visit_files(root: &Path, mut visit: impl FnMut(&Path, &Path) -> std::ops::ControlFlow<()>) {
+    let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
         let Ok(read) = std::fs::read_dir(&dir) else {
             continue;
@@ -344,17 +359,11 @@ fn hash_dir(root: &Path, hasher: &mut Sha256) {
                 }
                 continue;
             }
-            count += 1;
-            if count > MAX_FILES {
-                hasher.update(count.to_le_bytes());
+            if visit(&path, path.strip_prefix(root).unwrap_or(&path)).is_break() {
                 return;
             }
-            let relative = path.strip_prefix(root).unwrap_or(&path);
-            field(hasher, relative.to_string_lossy().as_bytes());
-            hash_file(&path, hasher);
         }
     }
-    hasher.update(count.to_le_bytes());
 }
 
 /// The files a judge reads besides git's diff, each with its text: in a
@@ -401,13 +410,8 @@ fn files_blocking(cwd: &Path, max_chars: usize) -> Option<String> {
         }
         let body = String::from_utf8_lossy(&bytes);
         let left = max_chars.saturating_sub(text.chars().count());
-        let shown: String = body.chars().take(left).collect();
-        let cut = if shown.chars().count() < body.chars().count() {
-            "\n... [truncated]"
-        } else {
-            ""
-        };
-        let _ = write!(text, "\n\n--- {path}\n{shown}{cut}");
+        let shown = super::evidence::cut(&body, left);
+        let _ = write!(text, "\n\n--- {path}\n{shown}");
     }
     Some(text)
 }
@@ -416,28 +420,12 @@ fn files_blocking(cwd: &Path, max_chars: usize) -> Option<String> {
 /// [`SKIPPED_DIRS`] skipped), at most [`MAX_FILES`].
 fn list_dir(root: &Path) -> Vec<String> {
     let mut found = Vec::new();
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let Ok(read) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        let mut children: Vec<_> = read.filter_map(Result::ok).collect();
-        children.sort_by_key(std::fs::DirEntry::file_name);
-        for child in children.into_iter().rev() {
-            let Ok(meta) = child.metadata() else {
-                continue;
-            };
-            let path = child.path();
-            if meta.is_dir() {
-                if !SKIPPED_DIRS.iter().any(|skip| child.file_name() == *skip) {
-                    stack.push(path);
-                }
-            } else if found.len() < MAX_FILES {
-                let relative = path.strip_prefix(root).unwrap_or(&path);
-                found.push(relative.to_string_lossy().into_owned());
-            }
+    visit_files(root, |_, relative| {
+        if found.len() < MAX_FILES {
+            found.push(relative.to_string_lossy().into_owned());
         }
-    }
+        std::ops::ControlFlow::Continue(())
+    });
     found.sort();
     found
 }

@@ -141,42 +141,29 @@ async fn read_answer_for(
 /// with the lines after the verdict as its items; anything else is no
 /// verdict.
 fn reading(reply: &JudgeReply) -> AnswerReading {
-    match read_answer(reply) {
-        Answer::Yes => AnswerReading::Done,
-        Answer::No => AnswerReading::Left(left_items(reply)),
-        Answer::Unreadable => AnswerReading::Unjudged(format!(
+    match (reply, read_answer(reply)) {
+        (JudgeReply::Text(_), Answer::Yes) => AnswerReading::Done,
+        (JudgeReply::Text(text), Answer::No) => AnswerReading::Left(left_items(text)),
+        (JudgeReply::Text(text), _) => AnswerReading::Unjudged(format!(
             "the judge's reply starts with neither PASS nor FAIL: {}",
-            first_line(reply)
+            text.lines().next().unwrap_or_default().trim()
         )),
-        Answer::Unavailable => AnswerReading::Unjudged(match reply {
-            JudgeReply::Unavailable(reason) => reason.clone(),
-            JudgeReply::Text(_) | JudgeReply::Stopped => "the judge did not answer".to_owned(),
-        }),
-        Answer::Stopped => AnswerReading::Unjudged("the judge's request was stopped".to_owned()),
+        (JudgeReply::Unavailable(reason), _) => AnswerReading::Unjudged(reason.clone()),
+        (JudgeReply::Stopped, _) => {
+            AnswerReading::Unjudged("the judge's request was stopped".to_owned())
+        }
     }
 }
 
 /// The items a FAIL reply lists: its lines after the first, without list
 /// marks, blank lines dropped.
-fn left_items(reply: &JudgeReply) -> Vec<String> {
-    match reply {
-        JudgeReply::Text(text) => text
-            .lines()
-            .skip(1)
-            .map(|line| line.trim().trim_start_matches(['-', '*', '•']).trim())
-            .filter(|line| !line.is_empty())
-            .map(str::to_owned)
-            .collect(),
-        JudgeReply::Unavailable(_) | JudgeReply::Stopped => Vec::new(),
-    }
-}
-
-/// The first line of a text reply.
-fn first_line(reply: &JudgeReply) -> String {
-    match reply {
-        JudgeReply::Text(text) => text.lines().next().unwrap_or_default().trim().to_owned(),
-        JudgeReply::Unavailable(_) | JudgeReply::Stopped => String::new(),
-    }
+fn left_items(text: &str) -> Vec<String> {
+    text.lines()
+        .skip(1)
+        .map(|line| line.trim().trim_start_matches(['-', '*', '•']).trim())
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 #[cfg(test)]

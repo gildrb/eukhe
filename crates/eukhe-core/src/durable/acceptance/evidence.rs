@@ -32,6 +32,7 @@ use sha2::{Digest, Sha256};
 
 use super::docs::verdict_of;
 use super::ran::ran_commands;
+use super::strength::Pass;
 use super::workspace::{committed_work, user_messages, workspace_files};
 use crate::autonomous::{now_millis, ChildProcessResult, GateCommandRunner};
 use crate::durable::children::children_verdicts;
@@ -288,6 +289,22 @@ fn user_messages_block(messages: &[String]) -> String {
     format!("<user_messages>\n{}\n</user_messages>", messages.join("\n"))
 }
 
+/// A stopped judge aborts the check only if the run itself was cancelled.
+/// Otherwise the judge's reply is evidence, even when it could not answer.
+pub(super) async fn judge_reply(
+    judge: &dyn Judge,
+    request: JudgeRequest,
+    cx: &Context,
+) -> SessionResult<JudgeReply> {
+    let reply = judge.judge(request, cx).await;
+    if reply == JudgeReply::Stopped {
+        if let Some(reason) = cx.abort_signal().and_then(|signal| signal.reason()) {
+            return Err(SessionError::Aborted(reason));
+        }
+    }
+    Ok(reply)
+}
+
 /// The answer a judge's reply gives: its first word, PASS or FAIL in any
 /// case; any other reply is unreadable.
 pub(crate) fn read_answer(reply: &JudgeReply) -> Answer {
@@ -341,12 +358,12 @@ fn changed<'a>(cwd: &Path, protected: &'a [ProtectedFile]) -> Option<&'a Protect
         .find(|file| hash_file(cwd, &file.path) != file.sha256)
 }
 
-fn cut(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text.to_owned();
+/// The first `max` characters, marked only when more text followed.
+pub(super) fn cut(text: &str, max: usize) -> String {
+    match text.char_indices().nth(max) {
+        Some((end, _)) => format!("{}\n... [truncated]", &text[..end]),
+        None => text.to_owned(),
     }
-    let prefix: String = text.chars().take(max).collect();
-    format!("{prefix}\n... [truncated]")
 }
 
 /// What the harness saw of a command, how it ended in one line, and what
@@ -359,6 +376,22 @@ pub(crate) struct Ran {
 }
 
 impl Ran {
+    /// Only a live command rechecks its owner's files. A scratch run
+    /// grades the same command against an intentional change to the code.
+    pub(super) fn verdict(
+        &self,
+        pass: Pass,
+        changed_file: Option<&ProtectedFile>,
+    ) -> SessionResult<Verdict> {
+        match pass {
+            Pass::Exit(code) => {
+                verify::grade_command(u64::from(code), changed_file.is_none(), self.evidence)
+            }
+            Pass::Holds => verify::grade_until(self.evidence),
+        }
+        .map_err(SessionError::other)
+    }
+
     /// Everything the command printed: stdout, then stderr.
     pub(crate) fn output(&self) -> String {
         [self.stdout.as_str(), self.stderr.as_str()]
@@ -465,75 +498,7 @@ impl Gatherer {
         round: &Round,
         cx: &Context,
     ) -> SessionResult<(Verdict, CheckResult)> {
-        let conversation_id = conversation.id();
-        let (verdict, summary, evidence) = match &check.spec {
-            CheckSpec::Command {
-                command,
-                expect,
-                timeout_ms,
-                ..
-            } => {
-                let ran = self.run(command, *timeout_ms, cx).await?;
-                let output = ran.output();
-                let tampered = changed(&self.cwd, &check.protected);
-                let verdict =
-                    verify::grade_command(u64::from(*expect), tampered.is_none(), ran.evidence)
-                        .map_err(SessionError::other)?;
-                let summary = match tampered {
-                    Some(file) => format!("protected file changed: {}", file.path),
-                    None => ran.summary,
-                };
-                (verdict, summary, output)
-            }
-            CheckSpec::Until {
-                command,
-                timeout_ms,
-                ..
-            } => {
-                let ran = self.run(command, *timeout_ms, cx).await?;
-                let output = ran.output();
-                (
-                    verify::grade_until(ran.evidence).map_err(SessionError::other)?,
-                    ran.summary,
-                    output,
-                )
-            }
-            CheckSpec::Judge {
-                condition,
-                evidence,
-                model,
-            } => {
-                let observed = self
-                    .observe(conversation_id, evidence, round, None, cx)
-                    .await?;
-                self.ask(
-                    JudgeRequest {
-                        conversation_id,
-                        question: JudgeQuestion::Condition(condition.clone()),
-                        evidence: observed,
-                        model: model.clone(),
-                    },
-                    cx,
-                )
-                .await?
-            }
-            CheckSpec::Intent { model } => {
-                let messages = user_messages(conversation, MAX_USER_MESSAGE_CHARS, cx).await?;
-                let observed = self
-                    .observe(conversation_id, &[], round, Some(conversation), cx)
-                    .await?;
-                self.ask(
-                    JudgeRequest {
-                        conversation_id,
-                        question: JudgeQuestion::Intent(messages),
-                        evidence: observed,
-                        model: model.clone(),
-                    },
-                    cx,
-                )
-                .await?
-            }
-        };
+        let (verdict, summary, evidence) = self.gather(conversation, check, round, cx).await?;
         Ok((
             verdict,
             CheckResult {
@@ -546,36 +511,97 @@ impl Gatherer {
         ))
     }
 
-    /// Ask the judge `request`: the verdict of its answer, how it ended in
-    /// one line, and its reply.
-    ///
-    /// # Errors
-    ///
-    /// `cx` was cancelled (nothing is learned), or a compiled-core
-    /// failure.
-    async fn ask(
+    /// Run one command, then check its protected files before grading it.
+    async fn check_command(
         &self,
-        request: JudgeRequest,
+        command: &str,
+        timeout_ms: Option<u64>,
+        pass: Pass,
+        protected: &[ProtectedFile],
         cx: &Context,
     ) -> SessionResult<(Verdict, String, String)> {
-        let reply = self.judge.judge(request, cx).await;
-        // A cancelled run cancels its judge: nothing is learned.
-        if reply == JudgeReply::Stopped {
-            if let Some(reason) = cx.abort_signal().and_then(|signal| signal.reason()) {
-                return Err(SessionError::Aborted(reason));
+        let ran = self.run(command, timeout_ms, cx).await?;
+        let output = ran.output();
+        let tampered = changed(&self.cwd, protected);
+        let verdict = ran.verdict(pass, tampered)?;
+        let summary = match tampered {
+            Some(file) => format!("protected file changed: {}", file.path),
+            None => ran.summary,
+        };
+        Ok((verdict, summary, output))
+    }
+
+    /// The verdict, one-line summary and unabridged evidence of a check.
+    async fn gather(
+        &self,
+        conversation: &Conversation,
+        check: &AcceptanceCheck,
+        round: &Round,
+        cx: &Context,
+    ) -> SessionResult<(Verdict, String, String)> {
+        let (question, model, commands, intent) = match &check.spec {
+            CheckSpec::Command {
+                command,
+                expect,
+                timeout_ms,
+                ..
+            } => {
+                return self
+                    .check_command(
+                        command,
+                        *timeout_ms,
+                        Pass::Exit(*expect),
+                        &check.protected,
+                        cx,
+                    )
+                    .await;
             }
-        }
+            CheckSpec::Until {
+                command,
+                timeout_ms,
+                ..
+            } => {
+                return self
+                    .check_command(command, *timeout_ms, Pass::Holds, &[], cx)
+                    .await;
+            }
+            CheckSpec::Judge {
+                condition,
+                evidence,
+                model,
+            } => (
+                JudgeQuestion::Condition(condition.clone()),
+                model,
+                evidence.as_slice(),
+                None,
+            ),
+            CheckSpec::Intent { model } => {
+                let messages = user_messages(conversation, MAX_USER_MESSAGE_CHARS, cx).await?;
+                (
+                    JudgeQuestion::Intent(messages),
+                    model,
+                    &[][..],
+                    Some(conversation),
+                )
+            }
+        };
+        let conversation_id = conversation.id();
+        let request = JudgeRequest {
+            conversation_id,
+            question,
+            evidence: self
+                .observe(conversation_id, commands, round, intent, cx)
+                .await?,
+            model: model.clone(),
+        };
+        let reply = judge_reply(self.judge.as_ref(), request, cx).await?;
         let answer = read_answer(&reply);
-        let (summary, text) = match (&reply, answer) {
-            (JudgeReply::Text(text), Answer::Yes) => {
-                ("the judge answered PASS".to_owned(), text.clone())
-            }
-            (JudgeReply::Text(text), Answer::No) => {
-                ("the judge answered FAIL".to_owned(), text.clone())
-            }
+        let (summary, text) = match (reply, answer) {
+            (JudgeReply::Text(text), Answer::Yes) => ("the judge answered PASS".to_owned(), text),
+            (JudgeReply::Text(text), Answer::No) => ("the judge answered FAIL".to_owned(), text),
             (JudgeReply::Text(text), _) => (
                 "the judge's reply starts with neither PASS nor FAIL".to_owned(),
-                text.clone(),
+                text,
             ),
             (JudgeReply::Unavailable(why), _) => {
                 (format!("the judge gave no answer: {why}"), String::new())

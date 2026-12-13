@@ -30,7 +30,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use eukhe_bend::rules::verify::{self, Evidence, Verdict};
+use eukhe_bend::rules::verify::{Evidence, Verdict};
 use eukhe_budget::PROGRAM_LABEL;
 use eukhe_chord::context::{await_with_context, Context};
 use eukhe_durable::session::{SessionError, SessionResult};
@@ -157,6 +157,22 @@ fn check_file(path: &str, protected: &[String]) -> bool {
         || name == "LAWS.bend"
 }
 
+/// The readable changed files both kinds of probe may break, in diff order.
+fn changed_code<'a>(
+    workspace: &'a Path,
+    baseline: Option<&str>,
+    protected: &'a [String],
+) -> Result<impl Iterator<Item = (changes::Changed, String)> + 'a, String> {
+    let changed = changes::changed_lines(workspace, baseline).map_err(|unknown| unknown.text())?;
+    Ok(changed
+        .into_iter()
+        .filter(move |file| !check_file(&file.path, protected))
+        .filter_map(move |file| {
+            let text = std::fs::read_to_string(workspace.join(&file.path)).ok()?;
+            Some((file, text))
+        }))
+}
+
 /// The breaks of the lines the task changed in the code under test, in
 /// file and line order; a Rust file's inline test module (from its
 /// `#[cfg(test)]` on) is the check's.
@@ -165,15 +181,8 @@ fn plan(
     baseline: Option<&str>,
     protected: &[String],
 ) -> Result<Vec<Mutant>, String> {
-    let changed = changes::changed_lines(workspace, baseline).map_err(|unknown| unknown.text())?;
     let mut planned = Vec::new();
-    for file in changed
-        .into_iter()
-        .filter(|file| !check_file(&file.path, protected))
-    {
-        let Ok(text) = std::fs::read_to_string(workspace.join(&file.path)) else {
-            continue;
-        };
+    for (file, text) in changed_code(workspace, baseline, protected)? {
         let lines: Vec<&str> = text.lines().collect();
         let tests_from = (mutants::Lang::of(&file.path) == mutants::Lang::Rust)
             .then(|| lines.iter().position(|line| line.trim() == "#[cfg(test)]"))
@@ -208,7 +217,7 @@ enum Outcome {
 /// `cx` was cancelled.
 async fn run_check(
     budget: &Arc<BudgetGate>,
-    probe: &Probe,
+    command: &str,
     dir: &Path,
     timeout_ms: u64,
     cx: &Context,
@@ -218,7 +227,7 @@ async fn run_check(
             format!("{PROGRAM_LABEL}acceptance-break"),
             cx.clone(),
             |cx| async move {
-                await_with_context(run_gate_command(&probe.command, dir, timeout_ms), &cx)
+                await_with_context(run_gate_command(command, dir, timeout_ms), &cx)
                     .await
                     .map(|result| ran_of(result, timeout_ms))
             },
@@ -233,29 +242,17 @@ async fn run_check(
     }
 }
 
-/// The check's verdict on what one run showed: the compiled core's.
-fn verdict(pass: Pass, evidence: Evidence) -> SessionResult<Verdict> {
-    match pass {
-        Pass::Exit(code) => verify::grade_command(u64::from(code), true, evidence),
-        Pass::Holds => verify::grade_until(evidence),
-    }
-    .map_err(SessionError::other)
-}
-
 /// How a break's run ended: a check that passes let the break through; one
 /// that fails, runs past its time or dies caught it; one that could not
 /// start or was cancelled showed nothing.
 fn outcome(pass: Pass, ran: &Ran) -> SessionResult<Outcome> {
-    Ok(match verdict(pass, ran.evidence)? {
-        Verdict::Confirmed => Outcome::Survived,
-        Verdict::Refuted => Outcome::Caught,
-        Verdict::Broken => match ran.evidence {
-            Evidence::SpawnFailed => Outcome::NotRun(format!("a break's run {}", ran.summary)),
-            Evidence::Exited(_) | Evidence::NoStatus | Evidence::TimedOut | Evidence::Cancelled => {
-                Outcome::Caught
-            }
-        },
-        Verdict::Unjudged => Outcome::NotRun("a break's run was cancelled".to_owned()),
+    Ok(match (ran.verdict(pass, None)?, ran.evidence) {
+        (Verdict::Confirmed, _) => Outcome::Survived,
+        (Verdict::Broken, Evidence::SpawnFailed) => {
+            Outcome::NotRun(format!("a break's run {}", ran.summary))
+        }
+        (Verdict::Broken | Verdict::Refuted, _) => Outcome::Caught,
+        (Verdict::Unjudged, _) => Outcome::NotRun("a break's run was cancelled".to_owned()),
     })
 }
 
@@ -298,7 +295,7 @@ async fn run_share(
             break;
         }
         drop_bytecode(&path);
-        let ran = run_check(budget, probe, copy.root(), timeout_ms, cx).await;
+        let ran = run_check(budget, &probe.command, copy.root(), timeout_ms, cx).await;
         let restored = std::fs::write(&path, &original);
         drop_bytecode(&path);
         let ran = ran?;
@@ -318,9 +315,9 @@ async fn run_share(
             Outcome::Survived => {
                 share.ran += 1;
                 share.survivors.push(Survivor {
-                    path: mutant.path.clone(),
+                    path: mutant.path,
                     line: mutant.line,
-                    change: mutant.change.clone(),
+                    change: mutant.change,
                 });
             }
             Outcome::NotRun(reason) => {
@@ -428,11 +425,12 @@ async fn measure(
         Err(note) => return Ok(Measurement::none(planned, note)),
     };
     let started = Instant::now();
-    let unbroken = match run_check(budget, &probe, first.root(), probe.timeout_ms, cx).await? {
-        Ok(ran) => ran,
-        Err(note) => return Ok(Measurement::none(planned, note)),
-    };
-    if verdict(probe.pass, unbroken.evidence)? != Verdict::Confirmed {
+    let unbroken =
+        match run_check(budget, &probe.command, first.root(), probe.timeout_ms, cx).await? {
+            Ok(ran) => ran,
+            Err(note) => return Ok(Measurement::none(planned, note)),
+        };
+    if unbroken.verdict(probe.pass, None)? != Verdict::Confirmed {
         return Ok(Measurement::none(
             planned,
             format!(

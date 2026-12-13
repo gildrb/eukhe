@@ -60,25 +60,28 @@ fn word(text: &str) -> (&str, &str) {
     }
 }
 
-/// The leading `--flag value` options of `text` among `flags`, then the
-/// rest; `None` when a flag has no value or is unknown.
-fn options<'a>(mut text: &'a str, flags: &[&str]) -> Option<(Vec<(&'a str, &'a str)>, &'a str)> {
-    let mut found = Vec::new();
-    loop {
-        let (flag, rest) = word(text);
-        if !flag.starts_with("--") {
-            return Some((found, text.trim()));
-        }
-        if !flags.contains(&flag) {
+/// One leading `--flag value` pair and the remaining command or condition.
+fn option(text: &str) -> Option<(&str, &str, &str)> {
+    let (flag, rest) = word(text);
+    let (value, rest) = word(rest);
+    if value.is_empty() {
+        return None;
+    }
+    Some((flag, value, rest))
+}
+
+/// `judge` and `bend` accept one flag; only its last value counts.
+fn last_option<'a>(mut text: &'a str, name: &str) -> Option<(Option<&'a str>, &'a str)> {
+    let mut last = None;
+    while text.starts_with("--") {
+        let (flag, value, rest) = option(text)?;
+        if flag != name {
             return None;
         }
-        let (value, rest) = word(rest);
-        if value.is_empty() {
-            return None;
-        }
-        found.push((flag, value));
+        last = Some(value);
         text = rest;
     }
+    Some((last, text.trim()))
 }
 
 /// The time limit a `--timeout <seconds>` asks, in milliseconds.
@@ -180,71 +183,63 @@ pub(crate) fn parse_accept_command(args: &str) -> Option<AcceptCommand> {
             "off" => Some(AcceptCommand::Intent(false)),
             _ => None,
         },
-        "cmd" => {
-            let (found, command) =
-                options(rest, &["--expect", "--timeout", "--protect", "--strength"])?;
-            if command.is_empty() {
-                return None;
-            }
+        "cmd" | "until" => {
             let mut expect = 0;
             let mut timeout = None;
             let mut protect = Vec::new();
             let mut bar = None;
-            for (flag, value) in found {
-                match flag {
-                    "--expect" => expect = value.parse().ok()?,
-                    "--timeout" => timeout = Some(timeout_ms(value)?),
-                    "--strength" => bar = Some(strength(value)?),
-                    // `options` admits only the four flags: this is `--protect`.
-                    _ => protect.push(value.to_owned()),
+            let mut command = rest;
+            while command.starts_with("--") {
+                let (flag, value, rest) = option(command)?;
+                match (verb, flag) {
+                    ("cmd", "--expect") => expect = value.parse().ok()?,
+                    ("cmd", "--protect") => protect.push(value.to_owned()),
+                    (_, "--timeout") => timeout = Some(timeout_ms(value)?),
+                    (_, "--strength") => bar = Some(strength(value)?),
+                    _ => return None,
                 }
+                command = rest;
             }
-            Some(AcceptCommand::Add(CheckSpec::Command {
-                command: command.to_owned(),
-                expect,
-                timeout_ms: timeout,
-                protect,
-                strength: bar,
-            }))
+            let command = command.trim();
+            if command.is_empty() {
+                return None;
+            }
+            let command = command.to_owned();
+            let spec = if verb == "cmd" {
+                CheckSpec::Command {
+                    command,
+                    expect,
+                    timeout_ms: timeout,
+                    protect,
+                    strength: bar,
+                }
+            } else {
+                CheckSpec::Until {
+                    command,
+                    timeout_ms: timeout,
+                    strength: bar,
+                }
+            };
+            Some(AcceptCommand::Add(spec))
         }
         "judge" => {
-            let (found, condition) = options(rest, &["--model"])?;
+            let (model, condition) = last_option(rest, "--model")?;
             if condition.is_empty() {
                 return None;
             }
             Some(AcceptCommand::Add(CheckSpec::Judge {
                 condition: condition.to_owned(),
                 evidence: Vec::new(),
-                model: found.last().map(|(_, model)| (*model).to_owned()),
-            }))
-        }
-        "until" => {
-            let (found, command) = options(rest, &["--timeout", "--strength"])?;
-            if command.is_empty() {
-                return None;
-            }
-            let mut timeout = None;
-            let mut bar = None;
-            for (flag, value) in found {
-                match flag {
-                    "--timeout" => timeout = Some(timeout_ms(value)?),
-                    // `options` admits only the two flags: this is `--strength`.
-                    _ => bar = Some(strength(value)?),
-                }
-            }
-            Some(AcceptCommand::Add(CheckSpec::Until {
-                command: command.to_owned(),
-                timeout_ms: timeout,
-                strength: bar,
+                model: model.map(str::to_owned),
             }))
         }
         "bend" => {
-            let (found, entry) = options(rest, &["--strength"])?;
+            let (value, entry) = last_option(rest, "--strength")?;
             if entry.split_whitespace().nth(1).is_some() {
                 return None;
             }
-            let bar = match found.last() {
-                Some((_, value)) => Some(strength(value)?),
+            let bar = match value {
+                Some(value) => Some(strength(value)?),
                 None => None,
             };
             Some(AcceptCommand::Bend {
@@ -287,17 +282,17 @@ pub fn format_acceptance_status(state: &AcceptanceState) -> SessionResult<String
             ""
         }
     )];
+    let observed = |at, outcome: &str, summary: &str| {
+        if at == state.state {
+            format!("{outcome}: {summary}")
+        } else {
+            format!("stale ({outcome} on an earlier state: {summary})")
+        }
+    };
     for (index, check) in state.checks.iter().enumerate() {
         let verdict = match &check.result {
             None => "not judged".to_owned(),
-            Some(result) if result.at == state.state => {
-                format!("{}: {}", result.verdict.slug(), result.summary)
-            }
-            Some(result) => format!(
-                "stale ({} on an earlier state: {})",
-                result.verdict.slug(),
-                result.summary
-            ),
+            Some(result) => observed(result.at, result.verdict.slug(), &result.summary),
         };
         let strength = match strength_text(check, state.state)? {
             Some(text) => format!("; strength: {text}"),
@@ -316,11 +311,7 @@ pub fn format_acceptance_status(state: &AcceptanceState) -> SessionResult<String
             AttackOutcome::Clean => "clean",
             AttackOutcome::Unrun => "did not run",
         };
-        let line = if attack.at == state.state {
-            format!("{outcome}: {}", attack.note)
-        } else {
-            format!("stale ({outcome} on an earlier state: {})", attack.note)
-        };
+        let line = observed(attack.at, outcome, &attack.note);
         lines.push(format!("Blind attack {}: {line}", index + 1));
     }
     Ok(lines.join("\n"))
