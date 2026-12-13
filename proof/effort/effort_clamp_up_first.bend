@@ -161,121 +161,28 @@ def cn.cov_scan(l: Ef.Lv, k: Ef.Lv) -> {cn.cov(Ef.scan(l), l, k) == True{} : Boo
         case Ef.Max{}:
           {==}
 
-# l is k or skipped from l to k
-def cn.self(l: Ef.Lv, k: Ef.Lv) -> {Bool.or(Ef.Lv.eq(l, k), Effort.effort_skipped(l, k, l)) == True{} : Bool}:
+# The first scan element is l. When it differs from k, coverage skips it.
+def cn.head(+l: Ef.Lv, k: Ef.Lv) -> {cn.cov(l <> List.drop(&2, Ef.Lv, Ef.scan(l), 1n), l, k) == True{} : Bool}:
   match l:
     case Ef.Off{}:
-      match k:
-        case Ef.Off{}:
-          {==}
-        case Ef.Minimal{}:
-          {==}
-        case Ef.Low{}:
-          {==}
-        case Ef.Medium{}:
-          {==}
-        case Ef.High{}:
-          {==}
-        case Ef.Xhigh{}:
-          {==}
-        case Ef.Max{}:
-          {==}
+      cn.cov_scan(Ef.Off{}, k)
     case Ef.Minimal{}:
-      match k:
-        case Ef.Off{}:
-          {==}
-        case Ef.Minimal{}:
-          {==}
-        case Ef.Low{}:
-          {==}
-        case Ef.Medium{}:
-          {==}
-        case Ef.High{}:
-          {==}
-        case Ef.Xhigh{}:
-          {==}
-        case Ef.Max{}:
-          {==}
+      cn.cov_scan(Ef.Minimal{}, k)
     case Ef.Low{}:
-      match k:
-        case Ef.Off{}:
-          {==}
-        case Ef.Minimal{}:
-          {==}
-        case Ef.Low{}:
-          {==}
-        case Ef.Medium{}:
-          {==}
-        case Ef.High{}:
-          {==}
-        case Ef.Xhigh{}:
-          {==}
-        case Ef.Max{}:
-          {==}
+      cn.cov_scan(Ef.Low{}, k)
     case Ef.Medium{}:
-      match k:
-        case Ef.Off{}:
-          {==}
-        case Ef.Minimal{}:
-          {==}
-        case Ef.Low{}:
-          {==}
-        case Ef.Medium{}:
-          {==}
-        case Ef.High{}:
-          {==}
-        case Ef.Xhigh{}:
-          {==}
-        case Ef.Max{}:
-          {==}
+      cn.cov_scan(Ef.Medium{}, k)
     case Ef.High{}:
-      match k:
-        case Ef.Off{}:
-          {==}
-        case Ef.Minimal{}:
-          {==}
-        case Ef.Low{}:
-          {==}
-        case Ef.Medium{}:
-          {==}
-        case Ef.High{}:
-          {==}
-        case Ef.Xhigh{}:
-          {==}
-        case Ef.Max{}:
-          {==}
+      cn.cov_scan(Ef.High{}, k)
     case Ef.Xhigh{}:
-      match k:
-        case Ef.Off{}:
-          {==}
-        case Ef.Minimal{}:
-          {==}
-        case Ef.Low{}:
-          {==}
-        case Ef.Medium{}:
-          {==}
-        case Ef.High{}:
-          {==}
-        case Ef.Xhigh{}:
-          {==}
-        case Ef.Max{}:
-          {==}
+      cn.cov_scan(Ef.Xhigh{}, k)
     case Ef.Max{}:
-      match k:
-        case Ef.Off{}:
-          {==}
-        case Ef.Minimal{}:
-          {==}
-        case Ef.Low{}:
-          {==}
-        case Ef.Medium{}:
-          {==}
-        case Ef.High{}:
-          {==}
-        case Ef.Xhigh{}:
-          {==}
-        case Ef.Max{}:
-          {==}
+      cn.cov_scan(Ef.Max{}, k)
+
+def cn.skip_self(+l: Ef.Lv, +k: Ef.Lv, ec: {Ef.Lv.eq(l, k) == False{} : Bool}) -> {Effort.effort_skipped(l, k, l) == True{} : Bool}:
+  +rest = cn.cov(List.drop(&2, Ef.Lv, Ef.scan(l), 1n), l, k)
+  +skip = Effort.effort_skipped(l, k, l)
+  LA.pe.and_l(skip, rest, LA.pe.or_l_false(Ef.Lv.eq(l, k), Bool.and(skip, rest), ec, cn.head(l, k)))
 
 def cn.refl_t(+y: Ef.Lv, r: List<&2, Ef.Lv>) -> {True{} == Bool.or(Ef.Lv.eq(y, y), Ef.has(r, y)) : Bool}:
   %LA.pe.lv_refl(y) : {True{} == Bool.or(_, Ef.has(r, y)) : Bool}
@@ -459,7 +366,7 @@ def cn.self_eq(+lad: List<&2, Ef.Lv>, +l: Ef.Lv, +k: Ef.Lv, c: Bool, ec: {Ef.Lv.
     case True{}:
       LA.pe.lv_true(l, k, ec)
     case False{}:
-      +sk = LA.pe.or_l_false(Ef.Lv.eq(l, k), Effort.effort_skipped(l, k, l), ec, cn.self(l, k))
+      +sk = cn.skip_self(l, k, ec)
       +hx = cn.clear_out(lad, l, k, l, hc, sk)
       Logic.absurd({l == k : Ef.Lv}, Equal.trans(Bool, False{}, Ef.has(lad, l), True{}, Equal.sym(Bool, Ef.has(lad, l), False{}, hx), eb))
 
