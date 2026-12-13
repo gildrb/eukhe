@@ -98,13 +98,17 @@ impl WireMappingState {
         let mut thinking = String::new();
         let mut pieces = Vec::new();
         for block in blocks {
-            let (run, published, is_text) = match BlockKind::of(block) {
-                BlockKind::Text => (&mut text, self.published.text.len(), true),
-                BlockKind::Thinking => (&mut thinking, self.published.thinking.len(), false),
+            let (run, published, content, is_text) = match BlockKind::of(block) {
+                BlockKind::Text => (&mut text, self.published.text.len(), &block["text"], true),
+                BlockKind::Thinking => (
+                    &mut thinking,
+                    self.published.thinking.len(),
+                    &block["thinking"],
+                    false,
+                ),
                 BlockKind::Image | BlockKind::ToolCall | BlockKind::Other => continue,
             };
-            let field = if is_text { "text" } else { "thinking" };
-            let Some(content) = block.get(field).and_then(Value::as_str) else {
+            let Some(content) = content.as_str() else {
                 continue;
             };
             let start = published.max(run.len());
@@ -147,27 +151,25 @@ fn is_assistant(event: &Value) -> bool {
     event.get("message").and_then(message_role) == Some(MessageRole::Assistant)
 }
 
-/// The assistant stop reason carried by one `message_end` event: the
-/// transport keeps the newest one and reads it after the turn for the
-/// stop-reason response.
+/// An assistant message ending replaces the turn's stop reason, even
+/// when absent. Only non-blank text replaces the turn's answer.
 pub struct AssistantStop {
     pub stop_reason: Option<eukhe_types::ai::StopReason>,
+    pub answer: Option<String>,
 }
 
 /// Extract the assistant stop reason from one wire event, when the event
 /// settles an assistant message.
 pub fn assistant_stop(event: &Value) -> Option<AssistantStop> {
-    if event.get("type").and_then(Value::as_str) != Some("message_end") {
+    if event["type"] != "message_end" || !is_assistant(event) {
         return None;
     }
-    let message = event.get("message")?;
-    if message_role(message) != Some(MessageRole::Assistant) {
-        return None;
-    }
+    let message = &event["message"];
     Some(AssistantStop {
         stop_reason: message
             .get("stopReason")
             .and_then(|value| eukhe_types::ai::StopReason::deserialize(value).ok()),
+        answer: assistant_answer(message),
     })
 }
 
@@ -183,9 +185,7 @@ pub fn wire_updates(event: &Value, state: &mut WireMappingState) -> Vec<AcpSessi
                 return Vec::new();
             }
             state.start_assistant_message();
-            event
-                .get("message")
-                .map_or_default(|message| state.unpublished_chunks(message))
+            state.unpublished_chunks(&event["message"])
         }
         "message_update" => {
             if !is_assistant(event) {
@@ -199,9 +199,7 @@ pub fn wire_updates(event: &Value, state: &mut WireMappingState) -> Vec<AcpSessi
             if delta.is_empty() {
                 // A delta-less update (a block end, a replaced message) may
                 // still carry text no delta published.
-                return event
-                    .get("message")
-                    .map_or_default(|message| state.unpublished_chunks(message));
+                return state.unpublished_chunks(&event["message"]);
             }
             let message_id = state.message_started();
             match stream
@@ -229,19 +227,17 @@ pub fn wire_updates(event: &Value, state: &mut WireMappingState) -> Vec<AcpSessi
             if !is_assistant(event) {
                 return Vec::new();
             }
-            let chunks = event
-                .get("message")
-                .map_or_default(|message| state.unpublished_chunks(message));
+            let chunks = state.unpublished_chunks(&event["message"]);
             state.active_assistant_message_id = None;
             chunks
         }
         "tool_execution_start" => {
             let tool_call_id = string_field(event, "toolCallId");
-            let tool_name = string_field(event, "toolName");
+            let tool_name = event["toolName"].as_str().unwrap_or_default();
             let args = event.get("args").cloned().unwrap_or(Value::Null);
             vec![AcpSessionUpdate::ToolCall(tool_call_start(
                 tool_call_id,
-                &tool_name,
+                tool_name,
                 args,
                 &state.cwd,
             ))]
@@ -263,47 +259,22 @@ pub fn wire_updates(event: &Value, state: &mut WireMappingState) -> Vec<AcpSessi
         }
         "tool_execution_end" => {
             let tool_call_id = string_field(event, "toolCallId");
-            let is_error = event
-                .get("isError")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
             let partial = state.partial_outputs.remove(&tool_call_id);
-            let text = final_output(
-                partial,
-                tool_result_text(event.get("result")),
-                ToolEnd::of(is_error),
-            );
-            let rich = python_rich_output(event.get("result"));
-            let update = AcpSessionUpdate::ToolCallUpdate {
+            let result = event.get("result");
+            vec![completed_tool_call(
                 tool_call_id,
-                status: Some(if is_error {
-                    AcpToolStatus::Failed
-                } else {
-                    AcpToolStatus::Completed
-                }),
-                content: text.map(|text| vec![ToolCallContent::new(text)]),
-                meta: rich.map(|rich| {
-                    eukhe_meta(&EukheSessionMeta {
-                        python: Some(rich),
-                        ..Default::default()
-                    })
-                }),
-            };
-            vec![update]
+                event,
+                tool_result_text(result),
+                partial,
+                python_rich_output(result),
+            )]
         }
         // User-level bash runs outside the tool-call lifecycle: a synthetic
         // tool call keyed by run id keeps the streamed chunks addressable.
         "bash_start" => {
-            let command = event
-                .get("command")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            let run_id = event
-                .get("runId")
-                .and_then(Value::as_str)
-                .map(str::to_string);
-            state.active_bash_run_id.clone_from(&run_id);
+            let command = event["command"].as_str().unwrap_or_default();
+            let run_id = event["runId"].as_str();
+            state.active_bash_run_id = run_id.map(str::to_string);
             vec![AcpSessionUpdate::ToolCall(ToolCallStart {
                 tool_call_id: bash_tool_call_id(run_id),
                 title: format!("Run `{command}`"),
@@ -316,24 +287,17 @@ pub fn wire_updates(event: &Value, state: &mut WireMappingState) -> Vec<AcpSessi
             })]
         }
         "bash_output" => {
-            let chunk = event
-                .get("chunk")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
+            let chunk = string_field(event, "chunk");
             vec![AcpSessionUpdate::ToolCallUpdate {
-                tool_call_id: bash_tool_call_id(state.active_bash_run_id.clone()),
+                tool_call_id: bash_tool_call_id(state.active_bash_run_id.as_deref()),
                 status: Some(AcpToolStatus::InProgress),
-                content: Some(vec![super::types::ToolCallContent::new(chunk)]),
+                content: Some(vec![ToolCallContent::new(chunk)]),
                 meta: None,
             }]
         }
         "bash_end" => {
-            let run_id = event
-                .get("runId")
-                .and_then(Value::as_str)
-                .map(str::to_string);
-            if state.active_bash_run_id == run_id {
+            let run_id = event["runId"].as_str();
+            if state.active_bash_run_id.as_deref() == run_id {
                 state.active_bash_run_id = None;
             }
             let completed = event.get("exitCode").and_then(Value::as_i64) == Some(0)
@@ -354,171 +318,83 @@ pub fn wire_updates(event: &Value, state: &mut WireMappingState) -> Vec<AcpSessi
         }
         // The session's budget rides the namespaced meta; a
         // session without a budget (`budget: null`) has nothing to show.
-        "budget_update" => {
-            let report = event
-                .get("budget")
-                .filter(|budget| !budget.is_null())
-                .and_then(|budget| BudgetReport::deserialize(budget).ok());
-            report
-                .map(|budget| AcpSessionUpdate::SessionInfoUpdate {
-                    meta: eukhe_meta(&EukheSessionMeta {
-                        budget: Some(budget),
-                        ..Default::default()
-                    }),
-                })
-                .into_iter()
-                .collect()
-        }
-        "loop_update" => {
-            // The whole status rides the meta; an event without a readable
-            // one has nothing to publish.
-            let status = event
-                .get("loop")
-                .and_then(|status| eukhe_types::loop_mode::LoopStatus::deserialize(status).ok());
-            match status {
-                Some(status) => vec![AcpSessionUpdate::SessionInfoUpdate {
-                    meta: eukhe_meta(&EukheSessionMeta {
-                        r#loop: Some(status),
-                        ..Default::default()
-                    }),
-                }],
-                None => Vec::new(),
-            }
-        }
+        "budget_update" => BudgetReport::deserialize(&event["budget"]).map_or_default(|budget| {
+            vec![session_info(&EukheSessionMeta {
+                budget: Some(budget),
+                ..Default::default()
+            })]
+        }),
+        // The whole status rides the meta; an event without a readable
+        // one has nothing to publish.
+        "loop_update" => eukhe_types::loop_mode::LoopStatus::deserialize(&event["loop"])
+            .map_or_default(|status| {
+                vec![session_info(&EukheSessionMeta {
+                    r#loop: Some(status),
+                    ..Default::default()
+                })]
+            }),
         "compaction_end" => {
-            let result = event.get("result");
-            vec![AcpSessionUpdate::SessionInfoUpdate {
-                meta: eukhe_meta(&EukheSessionMeta {
-                    compaction: Some(EukheCompactionMeta {
-                        tokens_before: result
-                            .and_then(|result| result.get("tokensBefore"))
-                            .and_then(Value::as_u64),
-                        summary: result
-                            .and_then(|result| result.get("summary"))
-                            .and_then(Value::as_str)
-                            .map(str::to_string),
-                    }),
-                    ..Default::default()
+            let result = &event["result"];
+            vec![session_info(&EukheSessionMeta {
+                compaction: Some(EukheCompactionMeta {
+                    tokens_before: result["tokensBefore"].as_u64(),
+                    summary: result["summary"].as_str().map(str::to_string),
                 }),
-            }]
+                ..Default::default()
+            })]
         }
-        "rlm_child_update" => {
-            let child = event.get("child");
-            vec![AcpSessionUpdate::SessionInfoUpdate {
-                meta: eukhe_meta(&EukheSessionMeta {
-                    subagents: Some(vec![super::meta::EukheSubagentMeta {
-                        id: child
-                            .and_then(|child| child.get("id"))
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_string(),
-                        session_name: child
-                            .and_then(|child| child.get("sessionName"))
-                            .and_then(Value::as_str)
-                            .map(str::to_string),
-                        status: child
-                            .and_then(|child| child.get("status"))
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_string(),
-                        model: child
-                            .and_then(|child| child.get("model"))
-                            .and_then(Value::as_str)
-                            .map(str::to_string),
-                        depth: None,
-                        token_count: child
-                            .and_then(|child| child.get("tokenCount"))
-                            .and_then(Value::as_u64),
-                        error: child
-                            .and_then(|child| child.get("error"))
-                            .and_then(Value::as_str)
-                            .map(str::to_string),
-                    }]),
-                    ..Default::default()
-                }),
-            }]
-        }
+        "rlm_child_update" => vec![child_update(&event["child"])],
         "refine_complete" => {
-            let result = event.get("result");
-            let changes = result
-                .and_then(|result| result.get("appliedEdits"))
-                .and_then(Value::as_array)
-                .map(|edits| {
-                    edits
-                        .iter()
-                        .filter(|edit| edit.get("applied") == Some(&json!(true)))
-                        .filter_map(|edit| {
-                            let action = edit.get("action").and_then(Value::as_str)?;
-                            let kind = edit.get("kind").and_then(Value::as_str)?;
-                            let id = edit.get("id").and_then(Value::as_str)?;
-                            Some(format!("{action} {kind}:{id}"))
-                        })
-                        .collect::<Vec<String>>()
-                });
-            vec![AcpSessionUpdate::SessionInfoUpdate {
-                meta: eukhe_meta(&EukheSessionMeta {
-                    refinement: Some(super::meta::EukheRefinementMeta {
-                        status: "complete".to_string(),
-                        summary: result
-                            .and_then(|result| result.get("summary"))
-                            .and_then(Value::as_str)
-                            .map(str::to_string),
-                        changes,
-                        error: None,
-                    }),
-                    ..Default::default()
+            let result = &event["result"];
+            let changes = result["appliedEdits"].as_array().map(|edits| {
+                edits
+                    .iter()
+                    .filter(|edit| edit.get("applied") == Some(&json!(true)))
+                    .filter_map(|edit| {
+                        let action = edit.get("action").and_then(Value::as_str)?;
+                        let kind = edit.get("kind").and_then(Value::as_str)?;
+                        let id = edit.get("id").and_then(Value::as_str)?;
+                        Some(format!("{action} {kind}:{id}"))
+                    })
+                    .collect::<Vec<String>>()
+            });
+            vec![session_info(&EukheSessionMeta {
+                refinement: Some(super::meta::EukheRefinementMeta {
+                    status: "complete".to_string(),
+                    summary: result["summary"].as_str().map(str::to_string),
+                    changes,
+                    error: None,
                 }),
-            }]
+                ..Default::default()
+            })]
         }
-        "refine_failed" => {
-            vec![AcpSessionUpdate::SessionInfoUpdate {
-                meta: eukhe_meta(&EukheSessionMeta {
-                    refinement: Some(super::meta::EukheRefinementMeta {
-                        status: "failed".to_string(),
-                        summary: None,
-                        changes: None,
-                        error: event
-                            .get("error")
-                            .and_then(Value::as_str)
-                            .map(str::to_string),
-                    }),
-                    ..Default::default()
-                }),
-            }]
-        }
+        "refine_failed" => vec![session_info(&EukheSessionMeta {
+            refinement: Some(super::meta::EukheRefinementMeta {
+                status: "failed".to_string(),
+                summary: None,
+                changes: None,
+                error: event["error"].as_str().map(str::to_string),
+            }),
+            ..Default::default()
+        })],
         "python_sent_agent_message" => {
-            let message = event.get("message");
-            vec![AcpSessionUpdate::SessionInfoUpdate {
-                meta: eukhe_meta(&EukheSessionMeta {
-                    agent_message: Some(super::meta::EukheAgentMessageMeta {
-                        tool_call_id: event
-                            .get("toolCallId")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_string(),
-                        target: message
-                            .and_then(|message| message.get("target"))
-                            .and_then(|target| {
-                                target
-                                    .get("sessionName")
-                                    .or_else(|| target.get("sessionId"))
-                            })
-                            .and_then(Value::as_str)
-                            .map(str::to_string),
-                        delivery_status: message
-                            .and_then(|message| message.get("deliveryStatus"))
-                            .and_then(Value::as_str)
-                            .map(str::to_string),
-                    }),
-                    ..Default::default()
+            let message = &event["message"];
+            let target = &message["target"];
+            vec![session_info(&EukheSessionMeta {
+                agent_message: Some(super::meta::EukheAgentMessageMeta {
+                    tool_call_id: string_field(event, "toolCallId"),
+                    target: target
+                        .get("sessionName")
+                        .or_else(|| target.get("sessionId"))
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                    delivery_status: message["deliveryStatus"].as_str().map(str::to_string),
                 }),
-            }]
+                ..Default::default()
+            })]
         }
         "session_info_changed" => vec![AcpSessionUpdate::TitleUpdate {
-            title: event
-                .get("name")
-                .and_then(Value::as_str)
-                .map(str::to_string),
+            title: event["name"].as_str().map(str::to_string),
         }],
         "acceptance_update" => {
             let Some(acceptance) = event
@@ -534,6 +410,28 @@ pub fn wire_updates(event: &Value, state: &mut WireMappingState) -> Vec<AcpSessi
         }
         _ => Vec::new(),
     }
+}
+
+fn session_info(payload: &EukheSessionMeta) -> AcpSessionUpdate {
+    AcpSessionUpdate::SessionInfoUpdate {
+        meta: eukhe_meta(payload),
+    }
+}
+
+/// One roster row, from the initial snapshot or a live update.
+pub(super) fn child_update(child: &Value) -> AcpSessionUpdate {
+    session_info(&EukheSessionMeta {
+        subagents: Some(vec![super::meta::EukheSubagentMeta {
+            id: string_field(child, "id"),
+            session_name: child["sessionName"].as_str().map(str::to_string),
+            status: string_field(child, "status"),
+            model: child["model"].as_str().map(str::to_string),
+            depth: None,
+            token_count: child["tokenCount"].as_u64(),
+            error: child["error"].as_str().map(str::to_string),
+        }]),
+        ..Default::default()
+    })
 }
 
 /// A string field of an event, empty when absent.
@@ -613,32 +511,41 @@ fn tool_raw_input(tool_name: &str, args: Value) -> Value {
     }
 }
 
-/// How a tool call ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ToolEnd {
-    Completed,
-    Failed,
-}
-
-impl ToolEnd {
-    fn of(is_error: bool) -> ToolEnd {
-        if is_error {
-            ToolEnd::Failed
-        } else {
-            ToolEnd::Completed
-        }
+/// The same terminal update for a replayed tool result and a live call.
+/// Only live calls have partial output or rich kernel attachments.
+pub(super) fn completed_tool_call(
+    tool_call_id: String,
+    event: &Value,
+    result: Option<String>,
+    partial: Option<String>,
+    rich: Option<Value>,
+) -> AcpSessionUpdate {
+    let (status, text) = if event["isError"].as_bool() == Some(true) {
+        (AcpToolStatus::Failed, failed_output(partial, result))
+    } else {
+        (AcpToolStatus::Completed, result)
+    };
+    AcpSessionUpdate::ToolCallUpdate {
+        tool_call_id,
+        status: Some(status),
+        content: text.map(|text| vec![ToolCallContent::new(text)]),
+        meta: rich.map(|rich| {
+            eukhe_meta(&EukheSessionMeta {
+                python: Some(rich),
+                ..Default::default()
+            })
+        }),
     }
 }
 
-/// A call's last content: its result; a failed (aborted) call keeps the
-/// output it reported before its error.
-fn final_output(partial: Option<String>, result: Option<String>, end: ToolEnd) -> Option<String> {
-    match (end, partial, result) {
-        (ToolEnd::Failed, Some(partial), Some(result)) if !result.contains(&partial) => {
+/// A failed (aborted) call keeps the output it reported before its error.
+fn failed_output(partial: Option<String>, result: Option<String>) -> Option<String> {
+    match (partial, result) {
+        (Some(partial), Some(result)) if !result.contains(&partial) => {
             Some(format!("{partial}\n{result}"))
         }
-        (ToolEnd::Failed, Some(partial), None) => Some(partial),
-        (ToolEnd::Failed | ToolEnd::Completed, _, result) => result,
+        (partial, None) => partial,
+        (_, result) => result,
     }
 }
 
@@ -687,25 +594,22 @@ fn plan_updates(shown: PlanShown, entries: Vec<PlanEntry>) -> (PlanShown, Vec<Ac
 
 /// The text of an assistant message that `message_end` settles: the
 /// turn's latest answer.
-pub fn assistant_answer(event: &Value) -> Option<String> {
-    if event.get("type").and_then(Value::as_str) != Some("message_end") || !is_assistant(event) {
-        return None;
-    }
-    let text = event
-        .get("message")?
-        .get("content")?
-        .as_array()?
+fn assistant_answer(message: &Value) -> Option<String> {
+    let text = text_blocks(message["content"].as_array()?).collect::<String>();
+    (!text.trim().is_empty()).then_some(text)
+}
+
+pub(super) fn text_blocks(blocks: &[Value]) -> impl Iterator<Item = &str> {
+    blocks
         .iter()
         .filter(|block| BlockKind::of(block) == BlockKind::Text)
-        .filter_map(|block| block.get("text").and_then(Value::as_str))
-        .collect::<String>();
-    (!text.trim().is_empty()).then_some(text)
+        .filter_map(|block| block["text"].as_str())
 }
 
 /// The synthetic tool-call id of a user-level bash run:
 /// `eukhe-bash-<runId>`; a run without an id keys the bare prefix
 /// (TS `bashToolCallId`).
-fn bash_tool_call_id(run_id: Option<String>) -> String {
+fn bash_tool_call_id(run_id: Option<&str>) -> String {
     match run_id {
         Some(run_id) => format!("eukhe-bash-{run_id}"),
         None => "eukhe-bash".to_string(),
@@ -718,25 +622,10 @@ fn bash_tool_call_id(run_id: Option<String>) -> String {
 /// site's `text ? { content } : {}`).
 pub(super) fn tool_result_text(result: Option<&Value>) -> Option<String> {
     let result = result?;
-    if let Some(text) = result.as_str() {
+    if let Some(text) = result.as_str().or_else(|| result["output"].as_str()) {
         return (!text.is_empty()).then(|| text.to_string());
     }
-    if let Some(output) = result.get("output").and_then(Value::as_str) {
-        return (!output.is_empty()).then(|| output.to_string());
-    }
-    let content = result.get("content")?.as_array()?;
-    let parts: Vec<String> = content
-        .iter()
-        .filter_map(|block| {
-            (BlockKind::of(block) == BlockKind::Text)
-                .then(|| {
-                    block
-                        .get("text")
-                        .and_then(Value::as_str)
-                        .map(str::to_string)
-                })
-                .flatten()
-        })
+    let parts: Vec<&str> = text_blocks(result["content"].as_array()?)
         .filter(|text| !text.is_empty())
         .collect();
     (!parts.is_empty()).then(|| parts.join("\n"))

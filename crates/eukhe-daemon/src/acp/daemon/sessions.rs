@@ -113,12 +113,7 @@ enum StartError {
 impl StartError {
     fn response(&self, id: &Value, terminal: TerminalLogin) -> Value {
         match self {
-            StartError::InvalidParams(reason) => jsonrpc::error_response(
-                id,
-                jsonrpc::INVALID_PARAMS,
-                "Invalid params",
-                Some(&json!({ "reason": reason })),
-            ),
+            StartError::InvalidParams(reason) => jsonrpc::invalid_params(id, reason),
             StartError::NotFound(session_id) => jsonrpc::session_not_found(id, session_id),
             StartError::AuthRequired => auth::auth_required(id, terminal),
             StartError::OneSession | StartError::Daemon(_) | StartError::Mcp(_) => {
@@ -265,8 +260,8 @@ async fn open_session(
         .cloned()
         .unwrap_or_default();
     config.insert("cwd".to_string(), json!(target.cwd().display().to_string()));
-    let created = link
-        .request(DaemonCommand::Create {
+    let data = link
+        .request_data(DaemonCommand::Create {
             id: None,
             session_path,
             continue_recent: None,
@@ -280,12 +275,6 @@ async fn open_session(
             rest: Map::default(),
         })
         .await?;
-    if !created.success {
-        return Err(DaemonCommandError::Refused {
-            message: created.error,
-        });
-    }
-    let data = created.data.unwrap_or(Value::Null);
     let field = |key: &'static str| {
         data.get(key)
             .and_then(Value::as_str)
@@ -403,24 +392,22 @@ async fn host(
 ) {
     let acp_session_id = daemon.session_id.clone();
     let producer = UpdateProducer::new(acp_session_id.clone(), tx.clone());
-    let mut mapping = WireMappingState::in_cwd(daemon.cwd.clone());
+    let mapping = WireMappingState::in_cwd(daemon.cwd.clone());
     let mut observed_children = std::collections::HashSet::new();
     for update in replay::replay_updates(&prepared.history, &daemon.cwd) {
         let _ = producer
             .publish(&update, 0, EukheEventPhase::Event, None)
             .await;
     }
-    for child in prepared.children {
+    for child in &prepared.children {
         let child_id = child.get("id").and_then(Value::as_str).unwrap_or_default();
-        if !observed_children.insert(child_id.to_string()) {
+        if !observed_children.insert(child_id) {
             continue;
         }
-        let event = json!({ "type": "rlm_child_update", "child": child });
-        for update in wire_events::wire_updates(&event, &mut mapping) {
-            let _ = producer
-                .publish(&update, 0, EukheEventPhase::Event, None)
-                .await;
-        }
+        let update = wire_events::child_update(child);
+        let _ = producer
+            .publish(&update, 0, EukheEventPhase::Event, None)
+            .await;
     }
     let mut result = json!({ "configOptions": *prepared.config.published.lock().await });
     if kind == StartKind::New {
@@ -448,7 +435,6 @@ async fn host(
             Arc::clone(&producer),
             prepared.config,
             mapping,
-            observed_children,
         ));
     }
     match kind {
@@ -469,31 +455,18 @@ async fn host(
 
 /// The session's history rows (`get_messages`).
 async fn history(link: &DaemonLink, session: &str) -> Result<Vec<Value>, DaemonCommandError> {
-    let data = data(
-        link,
-        DaemonCommand::GetMessages {
+    let data = link
+        .request_data(DaemonCommand::GetMessages {
             id: None,
             active_session_id: session.to_string(),
             rest: Map::default(),
-        },
-    )
-    .await?;
+        })
+        .await?;
     Ok(data
         .get("messages")
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default())
-}
-
-/// One command's answer data.
-async fn data(link: &DaemonLink, command: DaemonCommand) -> Result<Value, DaemonCommandError> {
-    let response = link.request(command).await?;
-    if !response.success {
-        return Err(DaemonCommandError::Refused {
-            message: response.error,
-        });
-    }
-    Ok(response.data.unwrap_or(Value::Null))
 }
 
 pub(super) async fn replace_mcp_servers(
@@ -561,15 +534,13 @@ async fn message_count(
     link: &DaemonLink,
     session: &DaemonSession,
 ) -> Result<u64, DaemonCommandError> {
-    let state = data(
-        link,
-        DaemonCommand::GetState {
+    let state = link
+        .request_data(DaemonCommand::GetState {
             id: None,
             active_session_id: session.active_session_id.clone(),
             rest: Map::default(),
-        },
-    )
-    .await?;
+        })
+        .await?;
     state
         .get("messageCount")
         .and_then(Value::as_u64)
@@ -631,9 +602,8 @@ async fn saved_sessions(
     connection: &Connection,
     cwd: Option<&str>,
 ) -> Result<Vec<SavedRow>, DaemonCommandError> {
-    let data = data(
-        link,
-        DaemonCommand::ListSavedSessions {
+    let data = link
+        .request_data(DaemonCommand::ListSavedSessions {
             id: None,
             active_session_id: None,
             cwd: Some(cwd.map_or_else(
@@ -648,9 +618,8 @@ async fn saved_sessions(
                 .map(str::to_string),
             scope: cwd.map_or(Value::Null, |_| json!("current")),
             rest: Map::default(),
-        },
-    )
-    .await?;
+        })
+        .await?;
     SavedList::deserialize(data)
         .map(|list| list.sessions)
         .map_err(DaemonCommandError::Decode)
@@ -706,10 +675,7 @@ pub(super) async fn handle_session_delete(
     tx: producer::FrameSink,
 ) {
     let Some(session_id) = params.get("sessionId").and_then(Value::as_str) else {
-        let _ = tx.send(
-            StartError::InvalidParams("sessionId is required".to_string())
-                .response(&id, TerminalLogin::Unsupported),
-        );
+        let _ = tx.send(jsonrpc::invalid_params(&id, "sessionId is required"));
         return;
     };
     let hosted = {
@@ -743,13 +709,7 @@ pub(super) async fn handle_session_delete(
             .await;
             discard(link, &daemon).await.map(|()| true)
         }
-        None => match saved_sessions(link, connection, None).await {
-            Ok(rows) => match rows.into_iter().find(|row| row.id == session_id) {
-                Some(row) => delete_saved(link, &row.path).await.map(|()| true),
-                None => Ok(false),
-            },
-            Err(error) => Err(error),
-        },
+        None => delete_by_id(link, connection, session_id).await,
     };
     let reply = match outcome {
         Ok(true) => jsonrpc::response(&id, &json!({})),
@@ -757,6 +717,19 @@ pub(super) async fn handle_session_delete(
         Err(error) => crate::acp::internal_error(&id, &error.to_string()),
     };
     let _ = tx.send(reply);
+}
+
+async fn delete_by_id(
+    link: &DaemonLink,
+    connection: &Connection,
+    session_id: &str,
+) -> Result<bool, DaemonCommandError> {
+    let rows = saved_sessions(link, connection, None).await?;
+    let Some(row) = rows.into_iter().find(|row| row.id == session_id) else {
+        return Ok(false);
+    };
+    delete_saved(link, &row.path).await?;
+    Ok(true)
 }
 
 /// `authenticate`: the user logged in outside the client; a probe session
@@ -801,15 +774,13 @@ pub(super) async fn handle_authenticate(
 
 /// Publish `/compact`, `/rules`, prompt templates and skills.
 async fn publish_available_commands(link: &DaemonLink, session: &str, producer: &UpdateProducer) {
-    let Ok(data) = data(
-        link,
-        DaemonCommand::GetCommands {
+    let Ok(data) = link
+        .request_data(DaemonCommand::GetCommands {
             id: None,
             active_session_id: session.to_string(),
             rest: Map::default(),
-        },
-    )
-    .await
+        })
+        .await
     else {
         return;
     };
@@ -874,15 +845,13 @@ fn available_command(command: &Value) -> Option<types::AvailableCommand> {
 /// Publish the context window in use and the cost so far
 /// (`get_session_stats`); nothing without a model context window.
 pub(super) async fn publish_usage(link: &DaemonLink, session: &str, producer: &UpdateProducer) {
-    let Ok(stats) = data(
-        link,
-        DaemonCommand::GetSessionStats {
+    let Ok(stats) = link
+        .request_data(DaemonCommand::GetSessionStats {
             id: None,
             active_session_id: session.to_string(),
             rest: Map::default(),
-        },
-    )
-    .await
+        })
+        .await
     else {
         return;
     };

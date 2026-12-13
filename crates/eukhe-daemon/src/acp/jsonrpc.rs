@@ -106,6 +106,16 @@ pub fn error_response(id: &Value, code: i64, message: &str, data: Option<&Value>
     json!({ "jsonrpc": "2.0", "id": id, "error": error })
 }
 
+/// A request parameter failed validation. ACP carries the reason in `data`.
+pub(super) fn invalid_params(id: &Value, reason: &str) -> Value {
+    error_response(
+        id,
+        INVALID_PARAMS,
+        "Invalid params",
+        Some(&json!({ "reason": reason })),
+    )
+}
+
 /// ACP's answer for a session this agent does not know: `-32002` with the
 /// id (a client's `session/close` of it then resolves as closed).
 pub fn session_not_found(id: &Value, session_id: &str) -> Value {

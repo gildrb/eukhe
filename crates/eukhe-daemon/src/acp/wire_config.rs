@@ -10,7 +10,7 @@
 
 use std::sync::Arc;
 
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value};
 use tokio::sync::Mutex;
 
 use super::config_options::{
@@ -61,12 +61,7 @@ pub(super) async fn handle_set_config_option(
             })
     };
     let Some((daemon_session_id, config, producer)) = resolved else {
-        let _ = tx.send(
-            WireConfigError::UnknownSession {
-                session_id: params.session_id,
-            }
-            .response(&id),
-        );
+        let _ = tx.send(jsonrpc::session_not_found(&id, &params.session_id));
         return;
     };
     // One config operation at a time (TS `enqueueConfig`).
@@ -82,7 +77,10 @@ pub(super) async fn handle_set_config_option(
                 .as_ref()
                 .is_some_and(|hosted| hosted.acp_session_id == params.session_id)
     };
-    let outcome = if live {
+    let outcome = async {
+        if !live {
+            return Err(WireConfigError::SessionClosed);
+        }
         apply_wire_config(
             link,
             &daemon_session_id,
@@ -90,25 +88,18 @@ pub(super) async fn handle_set_config_option(
             &params.config_id,
             params.value.as_str(),
         )
-        .await
-    } else {
-        Err(WireConfigError::SessionClosed)
-    };
-    if let Err(error) = outcome {
-        let _ = tx.send(error.response(&id));
-        return;
+        .await?;
+        // TS's `refreshConfig` rethrows a failed `getState`, so the enqueued
+        // config task — and this response — reject: an applied selection must
+        // not be acknowledged with the stale pre-change pickers.
+        refresh_wire_config(link, &daemon_session_id, &config, &producer).await
     }
-    // TS's `refreshConfig` rethrows a failed `getState`, so the enqueued
-    // config task — and this response — reject: an applied selection must
-    // not be acknowledged with the stale pre-change pickers.
-    let options = match refresh_wire_config(link, &daemon_session_id, &config, &producer).await {
-        Ok(options) => options,
-        Err(error) => {
-            let _ = tx.send(error.response(&id));
-            return;
-        }
+    .await;
+    let response = match outcome {
+        Ok(options) => jsonrpc::response(&id, &config_options_value(&options)),
+        Err(error) => error.response(&id),
     };
-    let _ = tx.send(jsonrpc::response(&id, &config_options_value(&options)));
+    let _ = tx.send(response);
 }
 
 /// One failed wire config operation: the TS handler's `RequestError`
@@ -116,8 +107,6 @@ pub(super) async fn handle_set_config_option(
 /// (internal error) payload.
 #[derive(Debug, thiserror::Error)]
 pub(super) enum WireConfigError {
-    #[error("Unknown ACP session: {session_id}")]
-    UnknownSession { session_id: String },
     #[error("ACP session is closed or closing")]
     SessionClosed,
     #[error("Model discovery is unavailable; try again later")]
@@ -156,31 +145,22 @@ impl WireConfigError {
     /// The JSON-RPC error frame (the TS `invalidParams` data shape).
     fn response(self, id: &Value) -> Value {
         match self {
-            WireConfigError::UnknownSession { session_id } => {
-                jsonrpc::session_not_found(id, &session_id)
-            }
             WireConfigError::SessionClosed
             | WireConfigError::DiscoveryUnavailable { .. }
             | WireConfigError::UnavailableModel { .. }
             | WireConfigError::UnsupportedEffort { .. }
-            | WireConfigError::InvalidOption { .. } => jsonrpc::error_response(
-                id,
-                jsonrpc::INVALID_PARAMS,
-                "Invalid params",
-                Some(&json!({ "reason": self.to_string() })),
-            ),
+            | WireConfigError::InvalidOption { .. } => {
+                jsonrpc::invalid_params(id, &self.to_string())
+            }
             WireConfigError::Link(_)
             | WireConfigError::ModelSwitchRefused { .. }
             | WireConfigError::ThinkingSwitchRefused { .. }
             | WireConfigError::StateUnreadable
             | WireConfigError::LevelsMissing
             | WireConfigError::LevelsMalformed { .. }
-            | WireConfigError::RefreshStateUnreadable => jsonrpc::error_response(
-                id,
-                jsonrpc::INTERNAL_ERROR,
-                "Internal error",
-                Some(&json!({ "details": self.to_string() })),
-            ),
+            | WireConfigError::RefreshStateUnreadable => {
+                super::internal_error(id, &self.to_string())
+            }
         }
     }
 }
@@ -228,7 +208,6 @@ async fn apply_wire_config(
             let model = models
                 .iter()
                 .find(|model| model_value(&model.provider, &model.id) == value)
-                .cloned()
                 .ok_or_else(|| WireConfigError::UnavailableModel {
                     value: value.to_string(),
                 })?;

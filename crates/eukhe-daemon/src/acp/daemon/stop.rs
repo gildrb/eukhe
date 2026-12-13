@@ -76,21 +76,19 @@ pub(super) async fn run_cancel_stop(
     link: &Arc<DaemonLink>,
     state: &Arc<Mutex<DaemonAcpState>>,
 ) {
-    let outcome = match acquire_stop_input_pause(link, state, &stop.acp_session_id).await {
-        Ok(lease) => {
-            match stop_session_work(link, &stop.daemon_session_id, stop.admission_id.as_deref())
-                .await
-            {
-                Ok(()) => {
-                    release_session_input_pause(link, &stop.daemon_session_id, &lease.pause_id)
-                        .await
-                        .map(|()| lease)
-                }
-                Err(error) => Err(error),
-            }
-        }
-        Err(error) => Err(error),
+    let outcome = async {
+        let lease = stop_session_work(
+            link,
+            state,
+            &stop.acp_session_id,
+            &stop.daemon_session_id,
+            stop.admission_id.as_deref(),
+        )
+        .await?;
+        release_session_input_pause(link, &stop.daemon_session_id, &lease.pause_id).await?;
+        Ok::<_, DaemonCommandError>(lease)
     }
+    .await
     .map_err(Arc::new);
     {
         let mut guard = state.lock().await;
@@ -123,9 +121,12 @@ pub(super) async fn run_cancel_stop(
 /// the abort), wait the idle, then cancel the RLM children.
 async fn stop_session_work(
     link: &Arc<DaemonLink>,
+    state: &Arc<Mutex<DaemonAcpState>>,
+    acp_session_id: &str,
     daemon_session_id: &str,
     admission_id: Option<&str>,
-) -> Result<(), DaemonCommandError> {
+) -> Result<InputPauseLease, DaemonCommandError> {
+    let lease = acquire_stop_input_pause(link, state, acp_session_id).await?;
     link.request_ok(DaemonCommand::AbortAndClearQueue {
         id: None,
         active_session_id: daemon_session_id.to_string(),
@@ -142,7 +143,8 @@ async fn stop_session_work(
         rest: Map::default(),
     })
     .await?;
-    cancel_outstanding_rlm_children(link, daemon_session_id).await
+    cancel_outstanding_rlm_children(link, daemon_session_id).await?;
+    Ok(lease)
 }
 
 /// TS `cancelOutstandingRlmChildren`: cancel every roster row, no status
@@ -223,22 +225,15 @@ async fn acquire_stop_input_pause(
         hosted.input_pause_key = Some(lease_key.clone());
         (hosted.daemon_active_session_id.clone(), lease_key)
     };
-    let response = link
-        .request(DaemonCommand::AcquireSessionInputPause {
+    let data = link
+        .request_data(DaemonCommand::AcquireSessionInputPause {
             id: None,
-            active_session_id: daemon_session_id.clone(),
+            active_session_id: daemon_session_id,
             lease_key: lease_key.clone(),
             rest: Map::default(),
         })
         .await?;
-    if !response.success {
-        return Err(DaemonCommandError::Refused {
-            message: response.error,
-        });
-    }
-    let pause_id = response
-        .data
-        .unwrap_or(Value::Null)
+    let pause_id = data
         .get("pauseId")
         .and_then(Value::as_str)
         .map(str::to_string)
@@ -275,18 +270,13 @@ pub(super) async fn release_session_input_pause(
 
 pub(super) async fn handle_session_close(
     id: Value,
-    params: Value,
+    session_id: String,
     link: &Arc<DaemonLink>,
     state: &Arc<Mutex<DaemonAcpState>>,
     tx: producer::FrameSink,
     close_done: tokio::sync::watch::Sender<bool>,
     connection: &Connection,
 ) {
-    let session_id = params
-        .get("sessionId")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
     let cancel_task = {
         let guard = state.lock().await;
         guard
@@ -298,7 +288,7 @@ pub(super) async fn handle_session_close(
     if let Some(mut cancel_task) = cancel_task {
         let _ = cancel_task.changed().await;
     }
-    let (acp_session_id, daemon_session_id, config, producer, admission_id) = {
+    let (daemon_session_id, config, producer, admission_id) = {
         let mut guard = state.lock().await;
         let Some(hosted) = guard
             .session
@@ -316,7 +306,6 @@ pub(super) async fn handle_session_close(
         }
         let admission_id = hosted.turn.as_ref().map(|turn| turn.admission_id.clone());
         let closing = (
-            hosted.acp_session_id.clone(),
             hosted.daemon_active_session_id.clone(),
             Arc::clone(&hosted.config),
             Arc::clone(&hosted.producer),
@@ -325,42 +314,41 @@ pub(super) async fn handle_session_close(
         guard.turn_lost.notify_waiters();
         closing
     };
-    let close_result = match acquire_stop_input_pause(link, state, &acp_session_id).await {
-        Ok(lease) => {
-            match stop_session_work(link, &daemon_session_id, admission_id.as_deref()).await {
-                Ok(()) => {
-                    // The serialized config work settles before the
-                    // producer fences (TS `await configTask`).
-                    let _ = config.queue.lock().await;
-                    producer.close().await;
-                    let released = {
-                        let mut guard = state.lock().await;
-                        guard
-                            .session
-                            .take_if(|hosted| hosted.acp_session_id == session_id)
-                    };
-                    // The stop's pause ends with the attachment: the
-                    // session stays resumable by id.
-                    let unpaused =
-                        release_session_input_pause(link, &daemon_session_id, &lease.pause_id)
-                            .await;
-                    if let Some(hosted) = released {
-                        super::sessions::release(link, connection, &hosted.daemon_session()).await;
-                    }
-                    unpaused
-                }
-                Err(error) => Err(error),
-            }
+    let close_result = async {
+        let lease = stop_session_work(
+            link,
+            state,
+            &session_id,
+            &daemon_session_id,
+            admission_id.as_deref(),
+        )
+        .await?;
+        // The serialized config work settles before the
+        // producer fences (TS `await configTask`).
+        let _ = config.queue.lock().await;
+        producer.close().await;
+        let released = {
+            let mut guard = state.lock().await;
+            guard
+                .session
+                .take_if(|hosted| hosted.acp_session_id == session_id)
+        };
+        // The stop's pause ends with the attachment: the
+        // session stays resumable by id.
+        let unpaused = release_session_input_pause(link, &daemon_session_id, &lease.pause_id).await;
+        if let Some(hosted) = released {
+            super::sessions::release(link, connection, &hosted.daemon_session()).await;
         }
-        Err(error) => Err(error),
+        unpaused
     }
+    .await
     .map_err(Arc::new);
     {
         let mut guard = state.lock().await;
         if let Some(hosted) = guard
             .session
             .as_mut()
-            .filter(|hosted| hosted.acp_session_id == acp_session_id)
+            .filter(|hosted| hosted.acp_session_id == session_id)
         {
             hosted.cancelling = false;
             if let Err(error) = &close_result {

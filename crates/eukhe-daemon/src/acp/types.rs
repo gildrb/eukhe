@@ -380,44 +380,30 @@ pub enum PromptBlockError {
 pub fn parse_prompt_blocks(
     prompt: &[Value],
 ) -> Result<(String, Vec<ImageBlock>), PromptBlockError> {
-    let mut texts: Vec<String> = Vec::new();
+    let mut texts = Vec::new();
     let mut images: Vec<ImageBlock> = Vec::new();
     for block in prompt {
-        let Some(object) = block.as_object() else {
-            continue;
-        };
-        let kind = object.get("type").and_then(Value::as_str);
-        match kind {
-            Some("text") => {
-                if let Some(text) = object.get("text").and_then(Value::as_str) {
-                    texts.push(text.to_string());
-                }
-            }
+        match block["type"].as_str() {
+            Some("text") => texts.extend(block["text"].as_str()),
             Some("image") => {
-                let data = object.get("data").and_then(Value::as_str);
-                let mime_type = object.get("mimeType").and_then(Value::as_str);
-                match (data, mime_type) {
-                    (Some(data), Some(mime_type)) => images.push(ImageBlock {
-                        data: data.to_string(),
-                        mime_type: mime_type.to_string(),
-                    }),
-                    _ => return Err(PromptBlockError::InvalidImage),
-                }
+                let (Some(data), Some(mime_type)) =
+                    (block["data"].as_str(), block["mimeType"].as_str())
+                else {
+                    return Err(PromptBlockError::InvalidImage);
+                };
+                images.push(ImageBlock {
+                    data: data.to_string(),
+                    mime_type: mime_type.to_string(),
+                });
             }
             Some("resource") => {
-                let resource = object.get("resource");
-                let text = resource.and_then(|r| r.get("text")).and_then(Value::as_str);
-                let uri = resource.and_then(|r| r.get("uri")).and_then(Value::as_str);
-                if let Some(text) = text {
-                    let uri = uri.map_or_default(|uri| format!("{uri}\n"));
-                    texts.push(format!("{uri}{text}"));
+                let resource = &block["resource"];
+                if let Some(text) = resource["text"].as_str() {
+                    texts.extend(resource["uri"].as_str());
+                    texts.push(text);
                 }
             }
-            Some("resource_link") => {
-                if let Some(uri) = object.get("uri").and_then(Value::as_str) {
-                    texts.push(uri.to_string());
-                }
-            }
+            Some("resource_link") => texts.extend(block["uri"].as_str()),
             _ => {}
         }
     }

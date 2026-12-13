@@ -6,8 +6,8 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::types::{AcpSessionUpdate, AcpToolStatus, TextBlock, ToolCallContent};
-use super::wire_events::{tool_call_start, tool_result_text};
+use super::types::{AcpSessionUpdate, TextBlock};
+use super::wire_events::{completed_tool_call, text_blocks, tool_call_start, tool_result_text};
 
 /// The updates that replay `messages` (the `get_messages` rows, oldest
 /// first) of a session that runs in `cwd`.
@@ -39,12 +39,7 @@ fn message_updates(index: usize, message: &Value, cwd: &Path) -> Vec<AcpSessionU
 fn user_texts(content: Option<&Value>) -> Vec<String> {
     match content {
         Some(Value::String(text)) => vec![text.clone()],
-        Some(Value::Array(blocks)) => blocks
-            .iter()
-            .filter(|block| BlockKind::of(block) == BlockKind::Text)
-            .filter_map(|block| block.get("text").and_then(Value::as_str))
-            .map(str::to_string)
-            .collect(),
+        Some(Value::Array(blocks)) => text_blocks(blocks).map(str::to_string).collect(),
         Some(_) | None => Vec::new(),
     }
 }
@@ -94,20 +89,13 @@ fn assistant_block(message_id: &str, block: &Value, cwd: &Path) -> Option<AcpSes
 
 /// A tool result: its call's end, with the call's output.
 fn tool_result_update(message: &Value) -> Option<AcpSessionUpdate> {
-    let failed = message.get("isError").and_then(Value::as_bool) == Some(true);
-    Some(AcpSessionUpdate::ToolCallUpdate {
-        tool_call_id: message
-            .get("toolCallId")
-            .and_then(Value::as_str)?
-            .to_string(),
-        status: Some(if failed {
-            AcpToolStatus::Failed
-        } else {
-            AcpToolStatus::Completed
-        }),
-        content: tool_result_text(Some(message)).map(|text| vec![ToolCallContent::new(text)]),
-        meta: None,
-    })
+    Some(completed_tool_call(
+        message["toolCallId"].as_str()?.to_string(),
+        message,
+        tool_result_text(Some(message)),
+        /*partial*/ None,
+        /*rich*/ None,
+    ))
 }
 
 #[cfg(test)]

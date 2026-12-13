@@ -114,8 +114,8 @@ pub(super) async fn run(
     let session = session.to_string();
     let rest = Map::default;
     match extension {
-        Extension::BudgetGet => encode(
-            reply::<BudgetReply>(
+        Extension::BudgetGet => {
+            projected_reply::<BudgetReply>(
                 link,
                 DaemonCommand::GetBudget {
                     id: None,
@@ -123,10 +123,10 @@ pub(super) async fn run(
                     rest: rest(),
                 },
             )
-            .await?,
-        ),
-        Extension::BudgetSet { limits, standing } => encode(
-            reply::<BudgetReply>(
+            .await
+        }
+        Extension::BudgetSet { limits, standing } => {
+            projected_reply::<BudgetReply>(
                 link,
                 DaemonCommand::SetBudget {
                     id: None,
@@ -136,10 +136,10 @@ pub(super) async fn run(
                     rest: rest(),
                 },
             )
-            .await?,
-        ),
-        Extension::BudgetAdd { amounts } => encode(
-            reply::<BudgetReply>(
+            .await
+        }
+        Extension::BudgetAdd { amounts } => {
+            projected_reply::<BudgetReply>(
                 link,
                 DaemonCommand::AddBudget {
                     id: None,
@@ -148,10 +148,10 @@ pub(super) async fn run(
                     rest: rest(),
                 },
             )
-            .await?,
-        ),
-        Extension::AcceptanceGet => acceptance(
-            reply::<AcceptanceState>(
+            .await
+        }
+        Extension::AcceptanceGet => {
+            acceptance_reply(
                 link,
                 DaemonCommand::GetAcceptance {
                     id: None,
@@ -159,10 +159,10 @@ pub(super) async fn run(
                     rest: rest(),
                 },
             )
-            .await?,
-        ),
-        Extension::AcceptanceSet(params) => acceptance(
-            reply::<AcceptanceState>(
+            .await
+        }
+        Extension::AcceptanceSet(params) => {
+            acceptance_reply(
                 link,
                 DaemonCommand::SetAcceptance {
                     id: None,
@@ -173,10 +173,10 @@ pub(super) async fn run(
                     rest: rest(),
                 },
             )
-            .await?,
-        ),
-        Extension::Undo => encode(
-            reply::<UndoReply>(
+            .await
+        }
+        Extension::Undo => {
+            projected_reply::<UndoReply>(
                 link,
                 DaemonCommand::UndoTurn {
                     id: None,
@@ -184,10 +184,10 @@ pub(super) async fn run(
                     rest: rest(),
                 },
             )
-            .await?,
-        ),
-        Extension::Diff { scope } => encode(
-            reply::<TurnDiffReply>(
+            .await
+        }
+        Extension::Diff { scope } => {
+            projected_reply::<TurnDiffReply>(
                 link,
                 DaemonCommand::GetTurnDiff {
                     id: None,
@@ -196,8 +196,8 @@ pub(super) async fn run(
                     rest: rest(),
                 },
             )
-            .await?,
-        ),
+            .await
+        }
         Extension::Effects => {
             let ledgers = effect_ledgers(link, &session).await?;
             Ok(json!({ "ran": ledgers.0.effects, "unknown": ledgers.1.effects }))
@@ -249,24 +249,28 @@ pub(super) async fn reply<T: DeserializeOwned>(
     T::deserialize(response.data.unwrap_or(Value::Null)).map_err(ExtensionError::Decode)
 }
 
-fn encode<T: serde::Serialize>(reply: T) -> Result<Value, ExtensionError> {
-    serde_json::to_value(reply).map_err(ExtensionError::Decode)
+/// Publish only the fields of the typed reply, never raw daemon data.
+async fn projected_reply<T: DeserializeOwned + serde::Serialize>(
+    link: &DaemonLink,
+    command: DaemonCommand,
+) -> Result<Value, ExtensionError> {
+    let data = reply::<T>(link, command).await?;
+    serde_json::to_value(data).map_err(ExtensionError::Decode)
 }
 
-fn acceptance(state: AcceptanceState) -> Result<Value, ExtensionError> {
-    Ok(json!({ "acceptance": encode(state)? }))
+async fn acceptance_reply(
+    link: &DaemonLink,
+    command: DaemonCommand,
+) -> Result<Value, ExtensionError> {
+    let state = projected_reply::<AcceptanceState>(link, command).await?;
+    Ok(json!({ "acceptance": state }))
 }
 
 /// The JSON-RPC error answer of a failed request.
 pub(super) fn error_response(id: &Value, method: &str, error: &ExtensionError) -> Value {
     match error {
         ExtensionError::UnknownMethod => jsonrpc::method_not_found(id, method),
-        ExtensionError::InvalidParams(_) => jsonrpc::error_response(
-            id,
-            jsonrpc::INVALID_PARAMS,
-            "Invalid params",
-            Some(&json!({ "reason": error.to_string() })),
-        ),
+        ExtensionError::InvalidParams(_) => jsonrpc::invalid_params(id, &error.to_string()),
         ExtensionError::Refused { info, .. } => {
             let mut data = json!({ "details": error.to_string() });
             if let Some(code) = info
@@ -278,12 +282,9 @@ pub(super) fn error_response(id: &Value, method: &str, error: &ExtensionError) -
             }
             jsonrpc::error_response(id, jsonrpc::INTERNAL_ERROR, "Internal error", Some(&data))
         }
-        ExtensionError::Link(_) | ExtensionError::Decode(_) => jsonrpc::error_response(
-            id,
-            jsonrpc::INTERNAL_ERROR,
-            "Internal error",
-            Some(&json!({ "details": error.to_string() })),
-        ),
+        ExtensionError::Link(_) | ExtensionError::Decode(_) => {
+            crate::acp::internal_error(id, &error.to_string())
+        }
     }
 }
 
