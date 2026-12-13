@@ -23,7 +23,7 @@ use crate::documents::{
     ResolvedAddress, SingletonDocToken,
 };
 use crate::entries::Entry;
-use crate::errors::ReadAfterWrite;
+use crate::errors::{ReadAfterWrite, StorageError};
 use crate::storage::{checked_copy_source, record_address};
 use crate::types::{
     AnyTaskRecord, CheckpointInfo, ConversationId, ConversationOwner, ConversationOwnership,
@@ -405,6 +405,18 @@ impl Tx {
         self.track(read)
     }
 
+    fn storage_read<T: Send + 'static, F>(
+        &self,
+        method: &'static str,
+        query: impl FnOnce(Arc<dyn Storage>, Context) -> F,
+    ) -> TxFuture<T>
+    where
+        F: Future<Output = Result<T, StorageError>> + Send + 'static,
+    {
+        let read = query(self.storage(), self.context().clone());
+        self.read(method, async move { Ok(read.await?) })
+    }
+
     fn table_write(&self) -> SessionResult<MutexGuard<'_, TxState>> {
         let mut state = self.lock();
         state.assert_open()?;
@@ -425,16 +437,17 @@ impl Tx {
     // ─── Table reads ────────────────────────────────────────────────────────
 
     pub fn conversation(&self, id: ConversationId) -> TxFuture<Option<ConversationRecord>> {
-        let (storage, cx) = (self.storage(), self.context().clone());
-        self.read("conversation", async move {
-            Ok(storage.conversation(id, &cx).await?)
+        self.storage_read("conversation", move |storage, cx| async move {
+            storage.conversation(id, &cx).await
         })
     }
 
     pub fn entry(&self, id: EntryId) -> TxFuture<Option<EntryRecord>> {
-        let (storage, cx) = (self.storage(), self.context().clone());
-        self.read("entry", async move {
-            Ok(storage.entry(id, &cx).await?.map(|stored| stored.entry))
+        self.storage_read("entry", move |storage, cx| async move {
+            storage
+                .entry(id, &cx)
+                .await
+                .map(|row| row.map(|stored| stored.entry))
         })
     }
 
@@ -464,11 +477,10 @@ impl Tx {
         limit: usize,
         cursor: Option<Cursor>,
     ) -> TxFuture<Page<ConversationRecord>> {
-        let (storage, cx) = (self.storage(), self.context().clone());
-        self.read("scanConversations", async move {
-            Ok(storage
+        self.storage_read("scanConversations", move |storage, cx| async move {
+            storage
                 .scan_conversations(&query, limit, cursor.as_ref(), &cx)
-                .await?)
+                .await
         })
     }
 
@@ -478,11 +490,10 @@ impl Tx {
         limit: usize,
         cursor: Option<Cursor>,
     ) -> TxFuture<Page<EntryRecord>> {
-        let (storage, cx) = (self.storage(), self.context().clone());
-        self.read("scanEntries", async move {
-            Ok(storage
+        self.storage_read("scanEntries", move |storage, cx| async move {
+            storage
                 .scan_entries(&query, limit, cursor.as_ref(), &cx)
-                .await?)
+                .await
         })
     }
 
@@ -492,11 +503,10 @@ impl Tx {
         &self,
         conversation_id: ConversationId,
     ) -> TxFuture<Option<EntryRecord>> {
-        let (storage, cx) = (self.storage(), self.context().clone());
-        self.read("latestHeadMarker", async move {
-            Ok(storage
+        self.storage_read("latestHeadMarker", move |storage, cx| async move {
+            storage
                 .find_latest_head_marker(conversation_id, None, &cx)
-                .await?)
+                .await
         })
     }
 
@@ -506,20 +516,18 @@ impl Tx {
         limit: usize,
         cursor: Option<Cursor>,
     ) -> TxFuture<Page<AnyTaskRecord>> {
-        let (storage, cx) = (self.storage(), self.context().clone());
-        self.read("scanTasks", async move {
-            Ok(storage
+        self.storage_read("scanTasks", move |storage, cx| async move {
+            storage
                 .scan_tasks(&query, limit, cursor.as_ref(), &cx)
-                .await?)
+                .await
         })
     }
 
     /// Internal: committed submission record.
     #[must_use]
     pub fn submission(&self, id: SubmissionId) -> TxFuture<Option<SubmissionRecord>> {
-        let (storage, cx) = (self.storage(), self.context().clone());
-        self.read("submission", async move {
-            Ok(storage.submission(id, &cx).await?)
+        self.storage_read("submission", move |storage, cx| async move {
+            storage.submission(id, &cx).await
         })
     }
 
@@ -530,11 +538,10 @@ impl Tx {
         conversation_id: ConversationId,
         request_id: String,
     ) -> TxFuture<Option<SubmissionRecord>> {
-        let (storage, cx) = (self.storage(), self.context().clone());
-        self.read("submissionByRequest", async move {
-            Ok(storage
+        self.storage_read("submissionByRequest", move |storage, cx| async move {
+            storage
                 .submission_by_request(conversation_id, &request_id, &cx)
-                .await?)
+                .await
         })
     }
 
