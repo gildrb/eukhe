@@ -345,7 +345,8 @@ async fn the_wait_for_background_work_ends_at_the_time_budgets_deadline() {
         cx,
     )
     .await
-    .expect("the exit");
+    .expect("the exit")
+    .0;
     assert_eq!(
         (limit, exit),
         (
@@ -451,7 +452,8 @@ async fn a_final_answer_with_a_job_running_at_the_budget_deadline_exits_zero() {
         cx,
     )
     .await
-    .expect("the exit");
+    .expect("the exit")
+    .0;
     assert_eq!(
         (limit, exit, provider.call_count()),
         (
@@ -554,7 +556,8 @@ async fn a_parked_run_exits_one_and_says_until_when() {
     let (_, detail) = watch.last_run(&opened, cx).await.expect("the last run");
     let exit = run_exit(&opened, &conversation, watch, ended, &options, cx)
         .await
-        .expect("the exit");
+        .expect("the exit")
+        .0;
     let until_ms = opened
         .session
         .deps()

@@ -39,7 +39,9 @@ use crate::headless_autonomous::autonomous_runtime_config;
 use crate::headless_session::{
     open_headless_session, sessions_dir, HeadlessSession, HeadlessSessionError, Selection,
 };
-use crate::headless_terminal::{select_terminal_result, RunFailure};
+use crate::headless_terminal::{
+    select_terminal_result, HeadlessPrimary, HeadlessTerminalResult, RunFailure,
+};
 use crate::headless_wait::{
     still_running, wait_quiescent, HeadlessWaitError, Limit, RunWatch, Settled,
 };
@@ -462,8 +464,8 @@ async fn run_prompts(
         events.finish().await;
     }
     print_run_reports(opened.reports.take(), json_mode);
-    let exit = run_exit(opened, &conversation, watch, ended?, options, cx).await?;
-    let exit = task_exit(opened, &conversation, exit, since, options.app_mode, cx).await?;
+    let (exit, result) = run_exit(opened, &conversation, watch, ended?, options, cx).await?;
+    let exit = task_exit(opened, &conversation, &result, exit, since, json_mode, cx).await?;
     // "Done" is a claim: with acceptance checks the run exits 0 only when
     // each is confirmed on the final state (`laws/verify.bend`) and done is
     // certified (`laws/strength.bend`, `laws/attack.bend`): a run whose
@@ -480,7 +482,7 @@ async fn run_prompts(
         && code == u64::from(UNJUDGED_CODE)
     {
         report_task(
-            options.app_mode,
+            json_mode,
             format_args!(
                 "eukhe: {} (exit {UNJUDGED_CODE})",
                 uncertified_line(&acceptance)
@@ -494,7 +496,7 @@ async fn run_prompts(
     if let Some(stalls) = no_progress_end(&autonomous_before, &autonomous_after) {
         let reason = eukhe_core::autonomous::no_progress_reason(stalls);
         report_task(
-            options.app_mode,
+            json_mode,
             format_args!(
                 "eukhe: the task is incomplete: the autonomous run ended, not done: {reason}"
             ),
@@ -537,12 +539,12 @@ fn no_progress_end(before: &AutonomousDocState, after: &AutonomousDocState) -> O
 /// Task notices always go to stderr first. Only the JSON stream also
 /// needs the structured record.
 fn report_task(
-    mode: AppMode,
+    json_mode: bool,
     message: impl std::fmt::Display,
     record: impl FnOnce() -> serde_json::Value,
 ) {
     eprintln!("{message}");
-    if mode == AppMode::Json {
+    if json_mode {
         println!("{}", record());
     }
 }
@@ -550,7 +552,9 @@ fn report_task(
 /// The exit of a run whose prompt loop ended as `ended`: gather the facts
 /// (the last run, the terminal result, the compaction outcomes), print the
 /// result and the failures, the budget line, and ask the compiled core for
-/// the code and its cause (`headless_exit`).
+/// the code and its cause (`headless_exit`). The selected terminal result
+/// comes back with the exit: the only later reader, the task judgement
+/// ([`task_exit`]), sees the same frozen transcript.
 async fn run_exit(
     opened: &HeadlessSession,
     conversation: &Conversation,
@@ -558,7 +562,7 @@ async fn run_exit(
     ended: PromptsEnd,
     options: &RunOptions,
     cx: &Context,
-) -> Result<Exit, HeadlessModeError> {
+) -> Result<(Exit, HeadlessTerminalResult), HeadlessModeError> {
     let session = &opened.session;
     let json_mode = options.app_mode == AppMode::Json;
     let mut facts = ExitFacts {
@@ -599,12 +603,16 @@ async fn run_exit(
     }
     let mut run_detail = None;
     let mut primary_message = None;
+    // The selection of a run whose command failed never ran: the exit's
+    // cause already says so, and its task is never judged (the core asks
+    // only an answered run).
+    let mut result = HeadlessTerminalResult::default();
     if !facts.command_failed {
         (facts.run, run_detail) = watch.last_run(opened, cx).await?;
         // Text mode prints the primary (a settled answer to stdout) and the
         // trailing compaction outcomes and warnings to stderr; a failed
         // primary's text goes to stderr in both modes.
-        let result = select_terminal_result(conversation, cx).await?;
+        result = select_terminal_result(conversation, cx).await?;
         if let Some(primary) = &result.primary {
             facts.primary = primary.kind();
             match primary.failure() {
@@ -632,10 +640,10 @@ async fn run_exit(
             .iter()
             .any(|outcome| outcome.outcome == crate::headless_terminal::CompactionResult::Failed);
         if !json_mode {
-            for outcome in result.compaction_outcomes {
+            for outcome in &result.compaction_outcomes {
                 eprintln!("{}", outcome.content);
             }
-            for warning in result.warnings {
+            for warning in &result.warnings {
                 eprintln!("{warning}");
             }
         }
@@ -722,7 +730,7 @@ async fn run_exit(
         | ExitCause::CompactionFailed
         | ExitCause::BudgetLimited => {}
     }
-    Ok(exit)
+    Ok((exit, result))
 }
 
 /// Whether the run's `exit` stands for its task (`headless_task`, in the
@@ -731,12 +739,15 @@ async fn run_exit(
 /// the reading): work left is incomplete (exit 1), no verdict is unjudged
 /// (exit [`UNJUDGED_CODE`]). Both say why on stderr, and in json mode as
 /// the stream's last record. A run that did not act is never judged.
+/// `result` is the terminal selection [`run_exit`] already made of the
+/// frozen transcript.
 async fn task_exit(
     opened: &HeadlessSession,
     conversation: &Conversation,
+    result: &HeadlessTerminalResult,
     exit: Exit,
     since: Option<eukhe_durable::types::EntryId>,
-    mode: AppMode,
+    json_mode: bool,
     cx: &Context,
 ) -> Result<TaskExit, HeadlessModeError> {
     let activity = activity::run_activity(conversation, since, cx).await?;
@@ -747,7 +758,7 @@ async fn task_exit(
     let first = decide(Report::Unasked)?;
     let (task, reading) = match first.task {
         Task::Ask => {
-            let reading = match final_answer(conversation, cx).await? {
+            let reading = match final_answer(result) {
                 Some(answer) => {
                     read_final_answer(&*final_answer_judge(opened), conversation.id(), &answer, cx)
                         .await
@@ -770,7 +781,7 @@ async fn task_exit(
         Task::Incomplete => {
             let remaining = remaining_items(reading.as_ref());
             report_task(
-                mode,
+                json_mode,
                 incomplete_text(&remaining),
                 || serde_json::json!({ "type": "task_incomplete", "remaining": remaining }),
             );
@@ -783,7 +794,7 @@ async fn task_exit(
                 Some(AnswerReading::Done | AnswerReading::Left(_)) | None => String::new(),
             };
             report_task(
-                mode,
+                json_mode,
                 format_args!(
                     "eukhe: the final answer could not be judged ({reason}): exit {UNJUDGED_CODE}, the run counts as not done"
                 ),
@@ -794,17 +805,14 @@ async fn task_exit(
     Ok(task)
 }
 
-/// The text of the run's final answer, when its terminal entry is one.
-async fn final_answer(
-    conversation: &Conversation,
-    cx: &Context,
-) -> Result<Option<String>, HeadlessModeError> {
-    let result = select_terminal_result(conversation, cx).await?;
-    Ok(result
+/// The text of the run's final answer from its selected terminal entry.
+fn final_answer(result: &HeadlessTerminalResult) -> Option<String> {
+    result
         .primary
+        .as_ref()
         .filter(|primary| primary.kind() == Primary::Answer)
-        .map(|primary| primary.stdout_text())
-        .filter(|text| !text.trim().is_empty()))
+        .map(HeadlessPrimary::stdout_text)
+        .filter(|text| !text.trim().is_empty())
 }
 
 /// The judge of the final answer: one request to the session's model. A
@@ -1182,22 +1190,12 @@ fn json_line(event: &SessionEvent) -> serde_json::Result<String> {
         ..
     } = event
     {
-        match update {
-            StreamUpdate::Start
-            | StreamUpdate::TextStart
-            | StreamUpdate::TextDelta { .. }
-            | StreamUpdate::TextEnd
-            | StreamUpdate::ThinkingStart
-            | StreamUpdate::ThinkingDelta { .. }
-            | StreamUpdate::ThinkingEnd
-            | StreamUpdate::ToolcallStart
-            | StreamUpdate::ToolcallDelta { .. }
-            | StreamUpdate::ToolcallEnd => {
-                return serde_json::to_string(&UpdateLine {
-                    assistant_message_event: update,
-                });
-            }
-            StreamUpdate::Message => {}
+        // Every change except a whole-message replacement carries alone:
+        // see [`UpdateLine`].
+        if !matches!(update, StreamUpdate::Message) {
+            return serde_json::to_string(&UpdateLine {
+                assistant_message_event: update,
+            });
         }
     }
     serde_json::to_string(event)

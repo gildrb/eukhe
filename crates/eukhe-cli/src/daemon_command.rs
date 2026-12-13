@@ -471,14 +471,19 @@ fn run_kill(client: &mut Daemon, args: &[String], json: bool) -> Result<()> {
         active_session_id,
         rest: serde_json::Map::new(),
     })?;
+    // A `--json` run echoes whatever the daemon sent (the raw payload, or
+    // the whole frame when there is none); only a text run interprets it.
+    if json {
+        return match response.data.as_ref() {
+            Some(data) => print_json(data),
+            None => print_json(&response_value(&response)),
+        };
+    }
     let Some(data) = response.data.as_ref() else {
-        if json {
-            return print_json(&response_value(&response));
-        }
         println!("ok");
         return Ok(());
     };
-    let (false, Some(outcome)) = (json, data.get("stopOutcome")) else {
+    let Some(outcome) = data.get("stopOutcome") else {
         return print_json(data);
     };
     let outcome =
