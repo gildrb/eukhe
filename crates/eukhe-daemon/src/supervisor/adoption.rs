@@ -135,7 +135,7 @@ impl Supervisor {
         } else {
             true
         };
-        let alive = (descriptor.stop_requested_at.is_none() || recorded_process_alive)
+        let alive = recorded_process_alive
             && socket::can_connect(&socket_path, Duration::from_millis(500)).await;
         let pid = descriptor.pid;
         let journal_path = PathBuf::from(&descriptor.recovery_journal_path);
@@ -165,58 +165,22 @@ impl Supervisor {
         // while the monitor polled the dead pid the supervisor replaced,
         // counted six phantom exits, gave up on the id, and left the live
         // holder - lease and all - orphaned with every create refused).
-        let worker_build = resident
-            .descriptor
-            .lock()
-            .await
-            .build_id()
-            .map(str::to_string);
-        let (result, revived_child) = if alive {
+        let result = if alive {
+            let worker_build = resident
+                .descriptor
+                .lock()
+                .await
+                .build_id()
+                .map(str::to_string);
             match adoption_verdict(eukhe_build_info::DAEMON_BUILD_ID, worker_build.as_deref()) {
                 // A live worker of another build (or of no recorded build)
                 // is not adopted: its session moves to this build.
-                Adoption::Replace => match self.replace_worker_build(&resident).await {
-                    Ok(child) => (Ok(()), Some(child)),
-                    Err(error) => (Err(error), None),
-                },
+                Adoption::Replace => self.replace_worker_build(&resident).await.map(Some),
                 Adoption::Adopt => {
                     let adopted = self
-                        .connect_worker(&resident, worker_connect_deadline())
+                        .connect_adopted_worker(&resident, &worker_id, "boot")
                         .await;
-                    if adopted.is_ok() {
-                        // The boot reconciliation (the root-identity seam): the
-                        // adopted worker already serves a session this supervisor
-                        // has only ever seen through its PERSISTED record — and
-                        // the record can name a superseded session (a whole-session
-                        // replacement whose identity persist failed before the
-                        // restart, or any descriptor the restart re-adopted
-                        // mid-flight). Pull the live state BEFORE the routing
-                        // opens: the roster write carries the identity follow, so
-                        // the descriptor, the persisted record, and the binding
-                        // re-bind onto the session the worker actually serves
-                        // before a single client route can resolve them. A failed
-                        // pull serves the persisted identity (logged) until the
-                        // next roster write runs the follow from the live state.
-                        if !self.refresh_roster_entry(&resident).await {
-                            // A failed pull is not proof the worker is dead: the
-                            // persisted identity is unreconciled, so the resident
-                            // is quarantined from every identity route until the
-                            // live word lands (a slow pull retries on the
-                            // backoff below; the worker's own roster push or a
-                            // later pull clears the fence). The routing refuses
-                            // (the conservative miss) instead of serving the
-                            // superseded identity.
-                            resident.mark_identity_quarantined();
-                            self.spawn_identity_reconciliation_retry(&resident);
-                            self.log_line(&format!(
-                        "session worker {worker_id}: the boot reconciliation pull failed; the resident is quarantined from routing until the live state lands"
-                    ));
-                        }
-                        // The adopted worker's session already exists (its create
-                        // ran before the supervisor restart): routed client
-                        // commands may reach it immediately.
-                        resident.note_session_ready();
-                    } else {
+                    if adopted.is_err() {
                         // A live worker this boot cannot reach would keep the
                         // session's lease with no supervisor routing to it:
                         // the retry under the restart budget below stops it
@@ -239,7 +203,7 @@ impl Supervisor {
                             )),
                         }
                     }
-                    (adopted, None)
+                    adopted.map(|()| None)
                 }
             }
         } else {
@@ -292,28 +256,15 @@ impl Supervisor {
             // descriptor's pid is the DEAD pre-restart holder, and a
             // monitor parked on it reports a phantom exit of a process
             // this very adoption just launched.
-            match self.relaunch_worker(&resident).await {
-                Ok(child) => (Ok(()), Some(child)),
-                Err(error) => (Err(error), None),
-            }
+            self.relaunch_worker(&resident).await.map(Some)
         };
         match result {
-            Ok(()) => {
+            Ok(revived_child) => {
                 self.registry.insert(Arc::clone(&resident)).await;
                 // A live leftover keeps its real pid; a revived worker is
                 // watched through the child handle itself (the pid the
                 // spawn recorded in the descriptor, never the stale one).
-                match revived_child {
-                    Some(child) => {
-                        let child_pid = child.id().unwrap_or(0);
-                        self.spawn_monitor(
-                            Arc::clone(&resident),
-                            Some(child),
-                            u64::from(child_pid),
-                        );
-                    }
-                    None => self.spawn_monitor(Arc::clone(&resident), None, pid),
-                }
+                self.spawn_monitor(Arc::clone(&resident), revived_child, pid);
                 // The adopted worker joins the roster from its live state.
                 self.refresh_roster_entry(&resident).await;
                 self.log_line(&format!(
@@ -590,9 +541,7 @@ impl Supervisor {
             // orphan the live worker as an unadoptable lease holder.
             {
                 let mut descriptor = resident.descriptor.lock().await;
-                if descriptor.pid != registration.pid {
-                    descriptor.pid = registration.pid;
-                }
+                descriptor.pid = registration.pid;
                 if let Some(start_id) = crate::lease::get_process_start_id(registration.pid as u32)
                 {
                     descriptor.process_start_id = Some(start_id);
@@ -606,59 +555,67 @@ impl Supervisor {
                 )
             ));
         }
-        match adoption {
-            Adoption::Adopt => {}
-            Adoption::Replace => {
-                // The registrant runs another build: it is not adopted. The
-                // persisted pid is stale, so the live registrant's identity
-                // is recorded first: the handover waits for this process.
-                {
-                    let mut descriptor = resident.descriptor.lock().await;
-                    descriptor.pid = registration.pid;
-                    descriptor.process_start_id =
-                        crate::lease::get_process_start_id(registration.pid as u32);
-                }
-                self.spawn_build_replacement(resident);
-                return Err(anyhow!(
+        if adoption == Adoption::Replace {
+            // The registrant runs another build: it is not adopted. The
+            // persisted pid is stale, so the live registrant's identity
+            // is recorded first: the handover waits for this process.
+            {
+                let mut descriptor = resident.descriptor.lock().await;
+                descriptor.pid = registration.pid;
+                descriptor.process_start_id =
+                    crate::lease::get_process_start_id(registration.pid as u32);
+            }
+            self.spawn_build_replacement(resident);
+            return Err(anyhow!(
                     "{}: {} runs another build: its session moves to this supervisor's build; registration refused",
                     crate::registration::UNKNOWN_SESSION_WORKER_PREFIX,
                     registration.active_session_id
                 ));
-            }
         }
-        self.connect_worker(&resident, worker_connect_deadline())
+        self.connect_adopted_worker(&resident, &worker_id, "registration")
             .await?;
-        // The boot reconciliation (the root-identity seam): registration
-        // rebuilt the resident from the PERSISTED record — and the worker
-        // already serves a whole-session replacement (a fork/switch the
-        // record never learned, or whose identity persist failed before
-        // this restart). Pull the live state BEFORE the resident joins the
-        // registry: the roster write carries the identity follow, so the
-        // descriptor, the persisted record, and the binding re-bind onto
-        // the session the worker actually serves before any client route
-        // can resolve them (the registration block above recorded the
-        // persisted identity — this heals it from the live truth).
-        if !self.refresh_roster_entry(&resident).await {
-            // A failed pull is not proof the worker is dead: the persisted
-            // identity is unreconciled, so the resident is quarantined
-            // from every identity route until the live word lands (a slow
-            // pull retries; the worker's own roster push or a later pull
-            // clears the fence).
-            resident.mark_identity_quarantined();
-            self.spawn_identity_reconciliation_retry(&resident);
-            self.log_line(&format!(
-                "session worker {worker_id}: the registration reconciliation pull failed; the resident is quarantined from routing until the live state lands"
-            ));
-        }
-        // The self-registered worker's session already exists: routed
-        // client commands may reach it immediately.
-        resident.note_session_ready();
         self.registry.insert(Arc::clone(&resident)).await;
         self.spawn_monitor(Arc::clone(&resident), None, registration.pid);
         self.log_line(&format!(
             "adopted session worker {worker_id} via self-registration"
         ));
         Ok(resident)
+    }
+
+    /// A boot scan and a self-registration both start with a persisted
+    /// identity. Only a connected worker can be reconciled or marked ready.
+    async fn connect_adopted_worker(
+        self: &Arc<Self>,
+        resident: &Arc<ResidentWorker>,
+        worker_id: &str,
+        source: &str,
+    ) -> Result<()> {
+        self.connect_worker(resident, worker_connect_deadline())
+            .await?;
+        // The adopted worker may already serve a whole-session replacement
+        // that the persisted descriptor never learned
+        // (a fork/switch whose identity persist failed before
+        // this restart). Pull the live state BEFORE the resident joins the
+        // registry: the roster write carries the identity follow, so the
+        // descriptor, the persisted record, and the binding re-bind onto
+        // the session the worker actually serves before any client route
+        // can resolve them.
+        if !self.refresh_roster_entry(resident).await {
+            // A failed pull is not proof the worker is dead: the persisted
+            // identity is unreconciled, so the resident is quarantined
+            // from every identity route until the live word lands (a slow
+            // pull retries; the worker's own roster push or a later pull
+            // clears the fence).
+            resident.mark_identity_quarantined();
+            self.spawn_identity_reconciliation_retry(resident);
+            self.log_line(&format!(
+                "session worker {worker_id}: the {source} reconciliation pull failed; the resident is quarantined from routing until the live state lands"
+            ));
+        }
+        // The adopted worker's session already exists: routed
+        // client commands may reach it immediately.
+        resident.note_session_ready();
+        Ok(())
     }
 
     /// Move a registrant of another build to this build in the background
@@ -676,11 +633,10 @@ impl Supervisor {
             match supervisor.replace_worker_build(&resident).await {
                 Ok(child) => {
                     supervisor.registry.insert(Arc::clone(&resident)).await;
-                    let child_pid = child.id().unwrap_or(0);
                     supervisor.spawn_monitor(
                         Arc::clone(&resident),
                         Some(child),
-                        u64::from(child_pid),
+                        /*adopted_pid*/ 0,
                     );
                     supervisor.refresh_roster_entry(&resident).await;
                     supervisor.log_line(&format!("session worker {worker_id} moved to this build"));
@@ -782,13 +738,10 @@ impl Supervisor {
         let DaemonCommand::Create {
             name,
             config,
-            runtime_metadata,
+            runtime_metadata: Some(metadata),
             ..
         } = command
         else {
-            return Ok(());
-        };
-        let Some(metadata) = runtime_metadata else {
             return Ok(());
         };
         if metadata.get("kind").and_then(Value::as_str) != Some("subagent") {

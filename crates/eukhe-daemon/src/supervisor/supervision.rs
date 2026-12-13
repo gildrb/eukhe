@@ -2,7 +2,7 @@
 //! the spawn/connect plumbing.
 use super::interrupted_runs::InterruptedRun;
 use super::restart_budget::RestartVerdict;
-use super::routing::{fail_unsent_request, WORKER_REQUEST_TIMEOUT_MS, WORKER_SOCKET_CLOSED};
+use super::routing::{fail_unsent_request, WORKER_SOCKET_CLOSED};
 use super::{
     anyhow, bail, connect_transport, create_command_payload, json, mpsc, persist_worker,
     persist_worker_at, probe_worker_socket, util, write_frame, Arc, Child, ClientRouting, Context,
@@ -99,11 +99,11 @@ impl Supervisor {
         self: &Arc<Self>,
         resident: Arc<ResidentWorker>,
         child: Option<Child>,
-        pid: u64,
+        adopted_pid: u64,
     ) {
         let supervisor = Arc::clone(self);
         tokio::spawn(async move {
-            supervisor.watch_worker(resident, child, pid).await;
+            supervisor.watch_worker(resident, child, adopted_pid).await;
         });
     }
 
@@ -111,8 +111,41 @@ impl Supervisor {
         self: Arc<Self>,
         resident: Arc<ResidentWorker>,
         mut child: Option<Child>,
-        mut adopted_pid: u64,
+        adopted_pid: u64,
     ) {
+        // Only the initial watch can be an adoption. Once that process
+        // exits every attempt either returns a child or leaves no watch.
+        if child.is_none() && adopted_pid != 0 {
+            // Adopted worker (no Child handle): park on the kernel's
+            // exit notification for the pid. A previous relaunch that
+            // produced no worker leaves pid 0 here - there is nothing
+            // to watch, and a watch on pid 0 would report a phantom
+            // exit; fall straight to the failure/backoff/relaunch arm
+            // instead.
+            if let Err(error) =
+                eukhe_core::platform::process::wait_for_exit(adopted_pid as u32).await
+            {
+                // The slow fallback, only where the kernel exit watch
+                // cannot register.
+                self.log_line(&format!(
+                        "session worker {}: kernel exit watch unavailable ({error}); polling liveness every {}s",
+                        resident.worker_id,
+                        ADOPTED_EXIT_FALLBACK_POLL.as_secs()
+                    ));
+                while matches!(is_process_alive(adopted_pid as u32), Ok(true)) {
+                    tokio::time::sleep(ADOPTED_EXIT_FALLBACK_POLL).await;
+                }
+            }
+            // A relaunch elsewhere (update abandon, retry) took over the
+            // resident with a new process, which owns the group journal.
+            if resident.descriptor.lock().await.pid != adopted_pid {
+                return;
+            }
+            self.reap_worker_groups(&resident).await;
+            if self.is_stopping(&resident) {
+                return;
+            }
+        }
         loop {
             if let Some(mut child) = child.take() {
                 let pid = child.id().map(u64::from);
@@ -129,36 +162,6 @@ impl Supervisor {
                         "session worker {} stopped intentionally (status {status:?})",
                         resident.worker_id
                     ));
-                    return;
-                }
-            } else if adopted_pid != 0 {
-                // Adopted worker (no Child handle): park on the kernel's
-                // exit notification for the pid. A previous relaunch that
-                // produced no worker leaves pid 0 here - there is nothing
-                // to watch, and a watch on pid 0 would report a phantom
-                // exit; fall straight to the failure/backoff/relaunch arm
-                // instead.
-                if let Err(error) =
-                    eukhe_core::platform::process::wait_for_exit(adopted_pid as u32).await
-                {
-                    // The slow fallback, only where the kernel exit watch
-                    // cannot register.
-                    self.log_line(&format!(
-                        "session worker {}: kernel exit watch unavailable ({error}); polling liveness every {}s",
-                        resident.worker_id,
-                        ADOPTED_EXIT_FALLBACK_POLL.as_secs()
-                    ));
-                    while matches!(is_process_alive(adopted_pid as u32), Ok(true)) {
-                        tokio::time::sleep(ADOPTED_EXIT_FALLBACK_POLL).await;
-                    }
-                }
-                // A relaunch elsewhere (update abandon, retry) took over the
-                // resident with a new process, which owns the group journal.
-                if resident.descriptor.lock().await.pid != adopted_pid {
-                    return;
-                }
-                self.reap_worker_groups(&resident).await;
-                if self.is_stopping(&resident) {
                     return;
                 }
             }
@@ -240,52 +243,48 @@ impl Supervisor {
                 backoff.as_millis()
             ));
             tokio::time::sleep(backoff).await;
-            // Never relaunch beside an earlier process that survived its
-            // stop: stop it first; a survivor that lives on again counts as
-            // the next failure (user decision Q10).
-            let survivor = resident.survivor.lock().await.clone();
-            if let Some((survivor_pid, start_id)) = survivor {
-                match crate::boot_reap::stop_process(survivor_pid, start_id).await {
-                    crate::boot_reap::ReapOutcome::Survived => {
-                        self.log_line(&format!(
+            child = self.relaunch_after_backoff(&resident).await;
+            if child.is_none() && self.is_stopping(&resident) {
+                return;
+            }
+        }
+    }
+
+    /// Never relaunch beside an earlier process that survived its stop:
+    /// stop it first. A survivor and a failed launch both leave no process
+    /// to watch and count as the next failure (user decision Q10).
+    async fn relaunch_after_backoff(
+        self: &Arc<Self>,
+        resident: &Arc<ResidentWorker>,
+    ) -> Option<Child> {
+        let survivor = resident.survivor.lock().await.clone();
+        if let Some((survivor_pid, start_id)) = survivor {
+            match crate::boot_reap::stop_process(survivor_pid, start_id).await {
+                crate::boot_reap::ReapOutcome::Survived => {
+                    self.log_line(&format!(
                             "session worker {}: the earlier process {survivor_pid} survived its stop again; no relaunch beside it",
                             resident.worker_id
                         ));
-                        child = None;
-                        adopted_pid = 0;
-                        if self.is_stopping(&resident) {
-                            return;
-                        }
-                        continue;
-                    }
-                    crate::boot_reap::ReapOutcome::AlreadyGone
-                    | crate::boot_reap::ReapOutcome::Term
-                    | crate::boot_reap::ReapOutcome::Kill => {
-                        *resident.survivor.lock().await = None;
-                    }
+                    return None;
                 }
-            }
-            match self.relaunch_worker(&resident).await {
-                Ok(new_child) => {
-                    // No budget change on a successful relaunch: a spawn
-                    // that dies fast counts as one more failure in the
-                    // restart window.
-                    child = Some(new_child);
-                }
-                Err(error) => {
-                    self.log_line(&format!(
-                        "worker {} relaunch failed: {error:#}",
-                        resident.worker_id
-                    ));
-                    // No worker: the next loop turn counts this failure.
-                    child = None;
-                    adopted_pid = 0;
-                    if self.is_stopping(&resident) {
-                        return;
-                    }
+                crate::boot_reap::ReapOutcome::AlreadyGone
+                | crate::boot_reap::ReapOutcome::Term
+                | crate::boot_reap::ReapOutcome::Kill => {
+                    *resident.survivor.lock().await = None;
                 }
             }
         }
+        // No budget change on a successful relaunch: a spawn that dies
+        // fast counts as one more failure in the restart window.
+        self.relaunch_worker(resident)
+            .await
+            .inspect_err(|error| {
+                self.log_line(&format!(
+                    "worker {} relaunch failed: {error:#}",
+                    resident.worker_id
+                ));
+            })
+            .ok()
     }
 
     pub(crate) fn is_stopping(&self, resident: &Arc<ResidentWorker>) -> bool {
@@ -423,20 +422,13 @@ impl Supervisor {
         // nothing).
         self.declare_compaction_terminal(resident, || resident.compaction.observe_worker_gone())
             .await;
-        let deadline = self.connect_deadline();
         // The relaunch REPLACES an established, already-durable
         // descriptor: its spawn record keeps the synced persist (the
         // fresh create is the only launch class that rides the unsynced
         // TS `persistWorker` shape).
         let child = self
-            .spawn_worker_process(resident, deadline, TempSync::Synced)
+            .spawn_connected_worker(resident, TempSync::Synced)
             .await?;
-        if let Err(error) = self.connect_worker(resident, deadline).await {
-            // Never leave a spawned-but-unwired worker process behind.
-            let mut child = child;
-            let _ = child.kill().await;
-            return Err(error);
-        }
         let (mut payload, injected_compaction_abort) = {
             let descriptor = resident.descriptor.lock().await;
             let mut payload = create_command_payload(&descriptor.create_command);
@@ -489,27 +481,7 @@ impl Supervisor {
             payload["interruptedRun"] = run.clone();
             Some((session_file, run))
         });
-        let response = match self
-            .route_command_typed(
-                resident,
-                "create",
-                payload,
-                WORKER_REQUEST_TIMEOUT_MS,
-                RouteAdmission::SupervisorInternal,
-            )
-            .await
-        {
-            Ok(response) => response,
-            // The replay never answered: the freshly spawned worker is not
-            // supervised by the monitor path that produced it, so it must
-            // die with the relaunch attempt instead of orphaning (and
-            // holding its socket path against the next one).
-            Err(error) => {
-                let mut child = child;
-                let _ = child.kill().await;
-                return Err(error);
-            }
-        };
+        let (mut child, response) = self.send_worker_create(resident, child, payload).await?;
         if self.is_stopping(resident) {
             // A shutdown raced the relaunch: stop the freshly spawned worker
             // instead of leaving it running with nobody supervising it.
@@ -522,7 +494,6 @@ impl Supervisor {
                     RouteAdmission::Control,
                 )
                 .await;
-            let mut child = child;
             let _ = child.kill().await;
             return Err(anyhow!("supervisor is shutting down"));
         }
@@ -530,11 +501,10 @@ impl Supervisor {
             // Same rule as the route error above: a worker whose create
             // replay failed must not be left running. A typed rejection
             // relays verbatim and logs the conflict like the launch path.
-            let mut child = child;
             let _ = child.kill().await;
             return Err(match response.error_info {
                 Some(error_info) => {
-                    let message = response.error.clone().unwrap_or_default();
+                    let message = response.error.unwrap_or_default();
                     let headline = message.lines().next().unwrap_or_default();
                     self.log_line(&format!("relaunch create refused -- {headline}"));
                     TypedCreateRejection {
@@ -612,6 +582,24 @@ impl Supervisor {
                 descriptor.root_session_id.as_deref(),
                 descriptor.session_file.as_deref(),
             );
+        }
+        Ok(child)
+    }
+
+    /// Every launch shares one deadline across the probe and connect.
+    /// Never leave a spawned-but-unwired worker process behind.
+    pub(super) async fn spawn_connected_worker(
+        self: &Arc<Self>,
+        resident: &Arc<ResidentWorker>,
+        spawn_record_sync: TempSync,
+    ) -> Result<Child> {
+        let deadline = self.connect_deadline();
+        let mut child = self
+            .spawn_worker_process(resident, deadline, spawn_record_sync)
+            .await?;
+        if let Err(error) = self.connect_worker(resident, deadline).await {
+            let _ = child.kill().await;
+            return Err(error);
         }
         Ok(child)
     }

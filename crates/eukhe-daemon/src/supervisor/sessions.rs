@@ -654,14 +654,14 @@ impl Supervisor {
         // survives the kill). A `None`-lifecycle create being owner-
         // marked would hide its live session from every other client
         // (`assertWorkerAccessibleToClient`), so it stays unowned too.
-        let create_lifecycle = match command {
-            DaemonCommand::Create { lifecycle, .. } => *lifecycle,
-            _ => None,
-        };
-        let owner_client_id = match create_lifecycle {
-            Some(DaemonSessionLifecycle::ClientOwned) => Some(client_id),
-            _ => None,
-        };
+        let owner_client_id = matches!(
+            command,
+            DaemonCommand::Create {
+                lifecycle: Some(DaemonSessionLifecycle::ClientOwned),
+                ..
+            }
+        )
+        .then_some(client_id);
         let (resident, create_summary) = self.launch_worker(command, owner_client_id).await?;
         // The launch registered its worker (the registry insert precedes
         // the spawn). The single-flight stays held through the spawn

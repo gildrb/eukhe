@@ -1202,17 +1202,9 @@ impl Supervisor {
                 // passive row keeps the durable fields, `sessionFile`
                 // included): resolve the active id through the roster
                 // and launch a worker over the row's session file.
-                match self.wake_roster_session(selector).await {
-                    Some(crate::messaging::WakeOutcome::Woken(resident)) => {
-                        WakeRoute::Woken(resident)
-                    }
-                    Some(crate::messaging::WakeOutcome::Failed(message)) => {
-                        WakeRoute::Fallthrough(message)
-                    }
-                    Some(crate::messaging::WakeOutcome::Unknown) | None => {
-                        WakeRoute::Fallthrough(format!("Unknown active session: {selector}"))
-                    }
-                }
+                self.wake_roster_session(selector)
+                    .await
+                    .unwrap_or_else(|| WakeRoute::Fallthrough(resolve_error.to_string()))
             }
             crate::messaging::WakeOutcome::Failed(message) => WakeRoute::Fallthrough(message),
         }
@@ -1225,27 +1217,12 @@ impl Supervisor {
     /// The roster-row wake: one passive (or live-but-unregistered) row
     /// carrying this active session id names the session file to launch
     /// a worker over (the passivated child's revival path).
-    async fn wake_roster_session(
-        self: &Arc<Self>,
-        selector: &str,
-    ) -> Option<crate::messaging::WakeOutcome> {
-        let mut files: Vec<String> = {
+    async fn wake_roster_session(self: &Arc<Self>, selector: &str) -> Option<WakeRoute> {
+        let session_file = {
             let roster = self.roster.lock().unwrap();
-            roster
-                .by_active_session_id(selector)
-                .map(|row| {
-                    row.summary
-                        .get("sessionFile")
-                        .and_then(Value::as_str)
-                        .map(str::to_string)
-                })
-                .into_iter()
-                .flatten()
-                .collect()
+            let row = roster.by_active_session_id(selector)?;
+            row.summary.get("sessionFile")?.as_str()?.to_string()
         };
-        files.sort();
-        files.dedup();
-        let session_file = files.first()?.clone();
         // The passive row's durable summary carries the child identity:
         // the depth + the agent id ride the create's rest so the revived
         // worker keeps them (the supervisor's parent-owned passivation
@@ -1269,6 +1246,12 @@ impl Supervisor {
                     )
                 })
         };
+        // Reuse before launching (TS `createOrReuseWorker`): a concurrent
+        // revival — or the resident the previous wake launched — may
+        // already host the file.
+        if let Some(resident) = self.registry.find_by_session_file(&session_file).await {
+            return Some(WakeRoute::Woken(resident));
+        }
         // The identity rides `config.rlmDepth` + `runtime_metadata.rlmChildId`
         // - the keys launch_worker copies into the DURABLE create command's
         // rest (the parent-owned passivation fence reads that rest; a bare
@@ -1288,12 +1271,6 @@ impl Supervisor {
             launch_env: None,
             rest: serde_json::Map::default(),
         };
-        // Reuse before launching (TS `createOrReuseWorker`): a concurrent
-        // revival — or the resident the previous wake launched — may
-        // already host the file.
-        if let Some(resident) = self.registry.find_by_session_file(&session_file).await {
-            return Some(crate::messaging::WakeOutcome::Woken(resident));
-        }
         // The caller's route budget bounds the WAIT, not the launch
         // (the round-7 bots' finding: dropping the future skipped the
         // launch's own cleanup): the launch detaches and runs to
@@ -1301,7 +1278,6 @@ impl Supervisor {
         // with the retryable budget note otherwise.
         let launch = tokio::spawn({
             let supervisor = Arc::clone(self);
-            let create = create;
             async move { supervisor.launch_worker(&create, None).await }
         });
         let launched =
@@ -1309,7 +1285,7 @@ impl Supervisor {
         match launched {
             Ok(Ok(Ok((resident, _create_summary)))) => {
                 self.refresh_roster_entry(&resident).await;
-                Some(crate::messaging::WakeOutcome::Woken(resident))
+                Some(WakeRoute::Woken(resident))
             }
             Ok(Ok(Err(error))) => {
                 // The check-and-launch race (two concurrent prompt/
@@ -1320,18 +1296,18 @@ impl Supervisor {
                 // semantics, `hydratePassiveRlmSubagent`'s single-flight
                 // outcome).
                 if let Some(resident) = self.registry.find_by_session_file(&session_file).await {
-                    return Some(crate::messaging::WakeOutcome::Woken(resident));
+                    return Some(WakeRoute::Woken(resident));
                 }
-                Some(crate::messaging::WakeOutcome::Failed(format!("{error:#}")))
+                Some(WakeRoute::Fallthrough(format!("{error:#}")))
             }
-            Ok(Err(join_error)) => Some(crate::messaging::WakeOutcome::Failed(format!(
+            Ok(Err(join_error)) => Some(WakeRoute::Fallthrough(format!(
                 "the revival launch task: {join_error}"
             ))),
             Err(_budget) => {
                 if let Some(resident) = self.registry.find_by_session_file(&session_file).await {
-                    return Some(crate::messaging::WakeOutcome::Woken(resident));
+                    return Some(WakeRoute::Woken(resident));
                 }
-                Some(crate::messaging::WakeOutcome::Failed(
+                Some(WakeRoute::Fallthrough(
                     "the revival launch exceeded the route budget; retry the command".to_string(),
                 ))
             }
@@ -1370,38 +1346,27 @@ impl Supervisor {
         // live edge carrying the id (the live-id callers; a replaced
         // child's newest edge wins); (2) without the id, the
         // stem-matching edge (the ledger-edge fallback).
-        let mut resolved: Option<(String, String)> = None;
-        if let Some(id) = child_id {
-            for edge in &edges {
-                let stem = std::path::Path::new(&edge.child)
-                    .file_stem()
-                    .map_or_default(|name| name.to_string_lossy().to_string());
-                if stem == selector && edge.child_id == id {
-                    resolved = Some((edge.child_id.clone(), edge.child.clone()));
-                    break;
-                }
+        let mut resolved = None;
+        for edge in edges {
+            if child_id.is_some_and(|id| edge.child_id != id) {
+                continue;
             }
-            if resolved.is_none() {
-                for edge in &edges {
-                    if edge.child_id == id {
-                        resolved = Some((edge.child_id.clone(), edge.child.clone()));
-                    }
-                }
+            let stem = std::path::Path::new(&edge.child)
+                .file_stem()
+                .map_or_default(|name| name.to_string_lossy());
+            if stem == selector {
+                resolved = Some(edge);
+                break;
             }
-        } else {
-            for edge in &edges {
-                let stem = std::path::Path::new(&edge.child)
-                    .file_stem()
-                    .map_or_default(|name| name.to_string_lossy().to_string());
-                if stem == selector {
-                    resolved = Some((edge.child_id.clone(), edge.child.clone()));
-                    break;
-                }
+            if child_id.is_some() {
+                resolved = Some(edge);
             }
         }
-        let Some((child_id, session_file)) = resolved else {
+        let Some(edge) = resolved else {
             anyhow::bail!("stopped RLM subagent \"{selector}\" is not in the spawn ledger");
         };
+        let child_id = edge.child_id;
+        let session_file = edge.child;
         ledger
             .append_delete(&child_id, &session_file, reason)
             .with_context(|| format!("tombstone RLM subagent {child_id}"))?;

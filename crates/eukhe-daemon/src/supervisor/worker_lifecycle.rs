@@ -17,16 +17,21 @@ use crate::protocol::{response_failure, response_success, DaemonResponse};
 use crate::timeouts;
 use eukhe_types::daemon::StopOutcome;
 
-/// Explicit model selection from a session's create config (the wire
-/// `provider`/`model`/`apiKey`/`thinking` fields). `None` fields keep the
-/// session's current selection, mirroring the TS runtime-config merge
-/// semantics.
-struct EngineModelSelection {
-    provider: Option<String>,
-    model: Option<String>,
-    api_key: Option<String>,
-    /// The requested thinking level (`--thinking` on the wire).
-    thinking: Option<eukhe_types::ai::ModelThinkingLevel>,
+/// Absent thinking keeps the session's current selection. A supplied
+/// level must have a canonical wire name before it can outlive the create.
+fn requested_thinking(value: Option<&Value>) -> Result<Option<&'static str>> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let level = value
+        .as_str()
+        .ok_or_else(|| anyhow!("Invalid thinking level: expected a string"))?;
+    let thinking = eukhe_types::ai::ModelThinkingLevel::parse(level).ok_or_else(|| {
+        anyhow!(
+            "Invalid thinking level \"{level}\". Valid values: off, minimal, low, medium, high, xhigh, max"
+        )
+    })?;
+    Ok(Some(thinking.wire_name()))
 }
 
 impl Supervisor {
@@ -115,9 +120,7 @@ impl Supervisor {
             // stop cancels its tree — `stop_worker`'s own gate: a
             // resident RLM child's preserved jobs must survive a parent's
             // stop-driven death.
-            if resident.descriptor.lock().await.owner_client_id.is_some() {
-                self.finalize_owned_stop(resident).await;
-            }
+            self.finalize_stop_if_owned(resident).await;
             self.retire_worker_after_stop(resident).await;
             self.log_line(&format!(
                 "finished the tombstoned per-session stop of session worker {}",
@@ -168,14 +171,13 @@ impl Supervisor {
         if self.shutting_down.load(Ordering::SeqCst) {
             return Err(anyhow!("Supervisor is shutting down"));
         }
-        let config_object = config.as_ref().and_then(Value::as_object);
+        let config_value = |key: &str| config.as_ref().and_then(|config| config.get(key));
+        let config_string = |key: &str| config_value(key).and_then(Value::as_str);
         // The session's cwd: the one the create names, else (a reopen that
         // names none, the agents-view resume) the one its saved session
         // recorded. It must exist; there is no fallback to this
         // supervisor's own cwd or to `/`.
-        let named_cwd = config_object
-            .and_then(|config| config.get("cwd"))
-            .and_then(Value::as_str)
+        let named_cwd = config_string("cwd")
             .filter(|cwd| !cwd.is_empty())
             .map(str::to_string)
             .or_else(|| {
@@ -187,48 +189,11 @@ impl Supervisor {
         let cwd_value = crate::session_cwd::session_cwd(named_cwd.as_deref())?
             .to_string_lossy()
             .into_owned();
-        let session_dir = config_object
-            .and_then(|config| config.get("sessionDir"))
-            .and_then(Value::as_str)
-            .map(str::to_string);
-        let script = config_object
-            .and_then(|config| config.get("script"))
-            .and_then(Value::as_str)
-            .map(str::to_string);
+        let session_dir = config_string("sessionDir");
         // Explicit model selection from the create config: carried into the
         // durable create command so respawned workers resolve the same model
         // and thinking level.
-        let requested_thinking = match config_object.and_then(|config| config.get("thinking")) {
-            None => None,
-            Some(Value::String(level)) => match eukhe_types::ai::ModelThinkingLevel::parse(level) {
-                Some(level) => Some(level),
-                None => {
-                    return Err(anyhow!(
-                        "Invalid thinking level \"{level}\". Valid values: off, minimal, low, medium, high, xhigh, max"
-                    ))
-                }
-            },
-            Some(_) => {
-                return Err(anyhow!(
-                    "Invalid thinking level: expected a string"
-                ))
-            }
-        };
-        let model_selection = EngineModelSelection {
-            provider: config_object
-                .and_then(|config| config.get("provider"))
-                .and_then(Value::as_str)
-                .map(str::to_string),
-            model: config_object
-                .and_then(|config| config.get("model"))
-                .and_then(Value::as_str)
-                .map(str::to_string),
-            api_key: config_object
-                .and_then(|config| config.get("apiKey"))
-                .and_then(Value::as_str)
-                .map(str::to_string),
-            thinking: requested_thinking,
-        };
+        let thinking = requested_thinking(config_value("thinking"))?;
         if *no_session == Some(true) && session_path.is_some() {
             return Err(anyhow!(
                 "Session cannot be both no-session and session-pathed"
@@ -249,27 +214,21 @@ impl Supervisor {
         let worker_socket = socket::worker_socket_path(&self.options.socket_path, &worker_id);
         let now = util::now_iso();
         let mut durable_rest = serde_json::Map::new();
-        durable_rest.insert("cwd".to_string(), json!(cwd_value));
-        if let Some(session_dir) = &session_dir {
-            durable_rest.insert("sessionDir".to_string(), json!(session_dir));
-        }
-        if let Some(name) = name {
-            durable_rest.insert("name".to_string(), json!(name));
-        }
-        if let Some(script) = &script {
-            durable_rest.insert("script".to_string(), json!(script));
-        }
-        if let Some(provider) = &model_selection.provider {
-            durable_rest.insert("provider".to_string(), json!(provider));
-        }
-        if let Some(model) = &model_selection.model {
-            durable_rest.insert("model".to_string(), json!(model));
-        }
-        if let Some(api_key) = &model_selection.api_key {
-            durable_rest.insert("apiKey".to_string(), json!(api_key));
-        }
-        if let Some(thinking) = model_selection.thinking {
-            durable_rest.insert("thinking".to_string(), json!(thinking.wire_name()));
+        durable_rest.insert("cwd".to_string(), Value::String(cwd_value));
+        // Only strings are explicit selections. Missing and non-string
+        // fields keep the session's existing values on every replay.
+        for (key, value) in [
+            ("sessionDir", session_dir),
+            ("name", name.as_deref()),
+            ("script", config_string("script")),
+            ("provider", config_string("provider")),
+            ("model", config_string("model")),
+            ("apiKey", config_string("apiKey")),
+            ("thinking", thinking),
+        ] {
+            if let Some(value) = value {
+                durable_rest.insert(key.to_string(), Value::String(value.to_string()));
+            }
         }
         // RLM recursion identity and the session flags ride the durable
         // create command so a respawned worker rebuilds the same session.
@@ -309,7 +268,7 @@ impl Supervisor {
             // has a budget keeps its own).
             "budget",
         ] {
-            if let Some(value) = config_object.and_then(|config| config.get(key)) {
+            if let Some(value) = config_value(key) {
                 durable_rest.insert(key.to_string(), value.clone());
             }
         }
@@ -321,19 +280,14 @@ impl Supervisor {
         }
         // A child's RLM identity rides the durable create command too, so a
         // respawned or adopted child stays identifiable for ledger appends.
-        if let Some(metadata) = &runtime_metadata {
-            {
-                let key = "rlmChildId";
-                if let Some(value) = metadata.get(key) {
-                    durable_rest.insert(key.to_string(), value.clone());
-                }
+        if let Some(metadata) = runtime_metadata {
+            if let Some(child_id) = metadata.get("rlmChildId") {
+                durable_rest.insert("rlmChildId".to_string(), child_id.clone());
             }
-        }
-        // The whole subagent runtime identity rides the durable create
-        // command too, so a respawned child keeps its roster identity
-        // (parentPath#childId) across worker restarts.
-        if let Some(runtime_metadata) = &runtime_metadata {
-            durable_rest.insert("runtimeMetadata".to_string(), runtime_metadata.clone());
+            // The whole subagent runtime identity rides the durable create
+            // command too, so a respawned child keeps its roster identity
+            // (parentPath#childId) across worker restarts.
+            durable_rest.insert("runtimeMetadata".to_string(), metadata.clone());
         }
         let recovery_journal_path = self.descriptor_dir.join(format!(
             "{worker_id}{}",
@@ -354,7 +308,7 @@ impl Supervisor {
             owner_client_id,
             root_session_id: None,
             session_file: session_path.clone(),
-            session_dir: session_dir.clone(),
+            session_dir: session_dir.map(str::to_string),
             created_at: now.clone(),
             updated_at: now,
             lifecycle: DaemonWorkerLifecycle::Starting,
@@ -371,7 +325,7 @@ impl Supervisor {
             rest: Map::default(),
         };
         let descriptor_path = self.descriptor_dir.join(format!("{worker_id}.json"));
-        let resident = ResidentWorker::new(worker_id.clone(), descriptor, descriptor_path.clone());
+        let resident = ResidentWorker::new(worker_id.clone(), descriptor, descriptor_path);
         // Register the resident before spawning the process: the worker
         // self-registers on boot, and the registration handler must find its
         // identity in the registry (registration races the create replay).
@@ -379,14 +333,13 @@ impl Supervisor {
         // An owner whose last connection closed before this insert was
         // missed by its disconnect scan; the arm checks the owner itself.
         self.schedule_owned_worker_cleanup(&resident).await;
-        let deadline = self.connect_deadline();
         // A failed launch never leaves its half-registered resident behind:
         // a later stale-id rebind (or resolve) must not select a worker
         // that cannot route. The spawn record rides the unsynced TS
         // `persistWorker` shape on this fresh create (the relaunch paths
         // keep the synced persist).
         let child = match self
-            .spawn_worker_process(&resident, deadline, TempSync::Unsynced)
+            .spawn_connected_worker(&resident, TempSync::Unsynced)
             .await
         {
             Ok(child) => child,
@@ -396,19 +349,10 @@ impl Supervisor {
                 // launch: a restart must not adopt it and replay its
                 // durable create after the client was told the create
                 // failed.
-                let _ = std::fs::remove_file(&descriptor_path);
+                let _ = std::fs::remove_file(&resident.descriptor_path);
                 return Err(error);
             }
         };
-        if let Err(error) = self.connect_worker(&resident, deadline).await {
-            // Never leave a spawned-but-unwired worker process behind.
-            let mut child = child;
-            let _ = child.kill().await;
-            self.registry.remove(&worker_id).await;
-            // The half-launched worker's descriptor dies with the launch.
-            let _ = std::fs::remove_file(&descriptor_path);
-            return Err(error);
-        }
         // A session whose run the supervisor interrupted (its worker
         // crashed past the restart budget) reopens with that run stopped
         // and its turn continued.
@@ -423,34 +367,23 @@ impl Supervisor {
             });
             (payload, interrupted_run)
         };
-        let mut child = child;
-        let response = match self
-            .route_command_typed(
-                &resident,
-                "create",
-                create_payload,
-                WORKER_REQUEST_TIMEOUT_MS,
-                RouteAdmission::SupervisorInternal,
-            )
+        let (mut child, response) = match self
+            .send_worker_create(&resident, child, create_payload)
             .await
         {
-            Ok(response) => response,
+            Ok(created) => created,
             Err(error) => {
-                // The connected child dies with the failed create: an
-                // unmanaged survivor would keep the session file while a
-                // retry mints a second worker over it.
-                let _ = child.kill().await;
                 self.registry.remove(&worker_id).await;
                 // The half-launched worker's descriptor dies with the launch.
                 // A failed kill is not proof of death, so its recovery
                 // journal is preserved.
-                let _ = std::fs::remove_file(&descriptor_path);
+                let _ = std::fs::remove_file(&resident.descriptor_path);
                 return Err(error);
             }
         };
         if !response.success {
             let _ = child.kill().await;
-            let _ = std::fs::remove_file(&descriptor_path);
+            let _ = std::fs::remove_file(&resident.descriptor_path);
             self.registry.remove(&worker_id).await;
             // A typed worker rejection relays verbatim - the typed text is
             // the user-facing refusal (the session-hold rejection the
@@ -462,7 +395,7 @@ impl Supervisor {
             // lacks.
             return Err(match response.error_info {
                 Some(error_info) => {
-                    let message = response.error.clone().unwrap_or_default();
+                    let message = response.error.unwrap_or_default();
                     // The typed rejection's text is multi-line (the
                     // actionable refusal); the log keeps one record per
                     // line, so only its headline rides the log line (the
@@ -504,22 +437,19 @@ impl Supervisor {
         // design and stay exempt.
         let create_summary = response
             .data
-            .clone()
-            .unwrap_or_else(|| json!({ "id": resident.worker_id.clone() }));
-        if *no_session != Some(true) {
-            let has_session_file = create_summary
-                .get("sessionFile")
-                .and_then(Value::as_str)
-                .is_some_and(|file| !file.is_empty());
-            if !has_session_file {
-                // Never leave the spawned worker behind a degraded create:
-                // the shutdown is graceful, and the awaited kill reaps the
-                // child (the monitor that would own it is not spawned yet).
-                let _ = self.stop_worker(&resident).await;
-                let _ = child.kill().await;
-                let _ = std::fs::remove_file(&descriptor_path);
-                return Err(anyhow!("session worker create returned no session file"));
-            }
+            .unwrap_or_else(|| json!({ "id": resident.worker_id }));
+        let session_file = create_summary
+            .get("sessionFile")
+            .and_then(Value::as_str)
+            .filter(|file| !file.is_empty());
+        if *no_session != Some(true) && session_file.is_none() {
+            // Never leave the spawned worker behind a degraded create:
+            // the shutdown is graceful, and the awaited kill reaps the
+            // child (the monitor that would own it is not spawned yet).
+            let _ = self.stop_worker(&resident).await;
+            let _ = child.kill().await;
+            let _ = std::fs::remove_file(&resident.descriptor_path);
+            return Err(anyhow!("session worker create returned no session file"));
         }
         {
             let mut descriptor = resident.descriptor.lock().await;
@@ -532,17 +462,12 @@ impl Supervisor {
             // must not overwrite the descriptor's session identity: the
             // durable create stays pathless so a respawned worker
             // replays the session as in-memory.
-            if let Some(session_file) = create_summary
-                .get("sessionFile")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-                .filter(|file| !file.is_empty())
-            {
-                descriptor.session_file = Some(session_file.clone());
+            if let Some(session_file) = session_file {
+                descriptor.session_file = Some(session_file.to_string());
                 // The durable create command must reopen the same session
                 // file on relaunch, or a respawned worker would create a
                 // fresh session and lose history.
-                descriptor.create_command.session_path = Some(session_file);
+                descriptor.create_command.session_path = Some(session_file.to_string());
             }
             // The binding table learns the durable identity here: a create
             // over a session file another worker owned (the session
@@ -554,15 +479,44 @@ impl Supervisor {
                 descriptor.root_session_id.as_deref(),
                 descriptor.session_file.as_deref(),
             );
-            persist_worker(&descriptor_path, &descriptor)?;
+            persist_worker(&resident.descriptor_path, &descriptor)?;
         }
         // The create completed with a validated session identity: client
         // commands may now be routed to this worker (the replacement-aware
         // route gates on this, so nothing overtakes the session's create).
         resident.note_session_ready();
-        let pid = child.id().unwrap_or(0);
-        self.spawn_monitor(Arc::clone(&resident), Some(child), u64::from(pid));
+        self.spawn_monitor(Arc::clone(&resident), Some(child), /*adopted_pid*/ 0);
         Ok((resident, create_summary))
+    }
+
+    /// Until the create answers, no monitor owns the connected child.
+    /// A transport failure must reap it before the caller rolls back a
+    /// fresh registration or retries a replay. An answered rejection still
+    /// belongs to the caller: a shutdown can race a replay's reply.
+    pub(super) async fn send_worker_create(
+        &self,
+        resident: &Arc<ResidentWorker>,
+        mut child: super::Child,
+        payload: Value,
+    ) -> Result<(super::Child, DaemonResponse)> {
+        match self
+            .route_command_typed(
+                resident,
+                "create",
+                payload,
+                WORKER_REQUEST_TIMEOUT_MS,
+                RouteAdmission::SupervisorInternal,
+            )
+            .await
+        {
+            Ok(response) => Ok((child, response)),
+            Err(error) => {
+                // An unmanaged survivor would keep the session file and
+                // socket path against the next launch.
+                let _ = child.kill().await;
+                Err(error)
+            }
+        }
     }
 
     /// Persist one subagent deletion (TS `recordRlmSubagentDeletion`): the
@@ -751,19 +705,15 @@ impl Supervisor {
         let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("/"));
         let settings =
             eukhe_core::settings::SettingsManager::create(cwd.as_path(), &self.options.agent_dir);
-        let threshold = match settings.get_idle_eviction() {
-            eukhe_core::settings::IdleEviction::Off => {
-                return response_success(Some(command_id), type_name, None);
-            }
-            eukhe_core::settings::IdleEviction::Minutes(minutes) => minutes,
+        let eukhe_core::settings::IdleEviction::Minutes(threshold) = settings.get_idle_eviction()
+        else {
+            return response_success(Some(command_id), type_name, None);
         };
         // The idle claim the worker reported must match the live setting
         // (a stale ask against a raised threshold is refused; the next
         // park re-arms).
-        if let Some(reported) = idle_minutes {
-            if reported != threshold {
-                return response_success(Some(command_id), type_name, None);
-            }
+        if idle_minutes.is_some_and(|reported| reported != threshold) {
+            return response_success(Some(command_id), type_name, None);
         }
         // TS `withEvictionFence`: holding every in-flight route permit
         // proves no routed request is still running on this worker (a
@@ -869,10 +819,7 @@ impl Supervisor {
         // scheduled jobs die with the registration
         // (`cancelEphemeralWorkerScheduledJobs`) — every remove-descriptor
         // stop of an owned worker, including the degraded-create cleanups.
-        let ephemeral = resident.descriptor.lock().await.owner_client_id.is_some();
-        if ephemeral {
-            self.finalize_owned_stop(resident).await;
-        }
+        let ephemeral = self.finalize_stop_if_owned(resident).await;
         self.registry.remove(&resident.worker_id).await;
         self.registry.forget(&resident.worker_id).await;
         // The residency change lands in the scheduled-jobs invalidation (TS
@@ -891,6 +838,16 @@ impl Supervisor {
         self.passivate_roster_worker(&resident.worker_id, ephemeral)
             .await;
         Ok(outcome)
+    }
+
+    /// Ordinary stops and boot-time completions cancel only an owned
+    /// worker's tree. The same ownership snapshot governs passivation.
+    async fn finalize_stop_if_owned(self: &Arc<Self>, resident: &Arc<ResidentWorker>) -> bool {
+        let ephemeral = resident.descriptor.lock().await.owner_client_id.is_some();
+        if ephemeral {
+            self.finalize_owned_stop(resident).await;
+        }
+        ephemeral
     }
 
     /// ADR 0011's stop boundary, shared by every stop: the cooperative
@@ -1067,13 +1024,10 @@ fn recovery_journal_owner_is_gone(
     expected_start_id: Option<&str>,
     current_start_id: Option<&str>,
 ) -> bool {
-    match process_alive {
-        Some(false) => true,
-        Some(true) => match (expected_start_id, current_start_id) {
-            (Some(expected), Some(current)) => expected != current,
-            _ => false,
-        },
-        None => false,
+    match (process_alive, expected_start_id, current_start_id) {
+        (Some(false), _, _) => true,
+        (Some(true), Some(expected), Some(current)) => expected != current,
+        (Some(true), None, _) | (Some(true), _, None) | (None, _, _) => false,
     }
 }
 
