@@ -8,6 +8,7 @@
 //! replay never calls one twice; a global cut off by a restart runs again
 //! and finds its batch, its agent row and its child by name.
 
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -62,25 +63,9 @@ const READ_ONLY: &str =
 
 /// The `wf.*` globals.
 pub(super) fn globals(services: &Arc<WorkflowServices>) -> Vec<CodemodeGlobal> {
-    let agent_services = Arc::clone(services);
-    let batch_services = Arc::clone(services);
     vec![
-        CodemodeGlobal {
-            name: "wf.batch".to_owned(),
-            spread: false,
-            execute: Arc::new(move |args, api, cx| {
-                let services = Arc::clone(&batch_services);
-                async move { batch(&services, args, api, cx).await }.boxed()
-            }),
-        },
-        CodemodeGlobal {
-            name: "wf.agent".to_owned(),
-            spread: false,
-            execute: Arc::new(move |args, api, cx| {
-                let services = Arc::clone(&agent_services);
-                async move { agent(&services, args, api, cx).await }.boxed()
-            }),
-        },
+        services_global("wf.batch", services, batch),
+        services_global("wf.agent", services, agent),
         record_global("wf.phase", "title", |run, title| {
             run.push_log(format!("phase: {title}"));
             run.active_phase = Some(title);
@@ -88,6 +73,24 @@ pub(super) fn globals(services: &Arc<WorkflowServices>) -> Vec<CodemodeGlobal> {
         record_global("wf.log", "message", RunRecord::push_log),
         record_global("wf.problem", "message", RunRecord::push_problem),
     ]
+}
+
+/// A global that runs one session service: it gets this session's services
+/// and the script's call, and its result is journaled like any global's.
+fn services_global<F, Fut>(name: &str, services: &Arc<WorkflowServices>, run: F) -> CodemodeGlobal
+where
+    F: Fn(Arc<WorkflowServices>, Option<JsonValue>, Arc<dyn ToolExecutionApi>, Context) -> Fut
+        + Send
+        + Sync
+        + 'static,
+    Fut: Future<Output = SessionResult<Option<JsonValue>>> + Send + 'static,
+{
+    let services = Arc::clone(services);
+    CodemodeGlobal {
+        name: name.to_owned(),
+        spread: false,
+        execute: Arc::new(move |args, api, cx| run(Arc::clone(&services), args, api, cx).boxed()),
+    }
 }
 
 fn record_global(
@@ -107,6 +110,11 @@ fn record_global(
             .boxed()
         }),
     }
+}
+
+/// A host call's failure as the script sees it: its full error chain.
+fn host_error(error: &anyhow::Error) -> SessionError {
+    SessionError::error(format!("{error:#}"))
 }
 
 fn to_serde(value: Option<&JsonValue>) -> SessionResult<Value> {
@@ -587,7 +595,7 @@ pub(super) fn start_group(
 /// `{deferred}`: the ordinals that wait for a later wave; a refusal
 /// throws.
 async fn batch(
-    services: &WorkflowServices,
+    services: Arc<WorkflowServices>,
     args: Option<JsonValue>,
     api: Arc<dyn ToolExecutionApi>,
     cx: Context,
@@ -623,9 +631,9 @@ async fn batch(
         };
         writers.push((row, scope));
     }
-    let facts = host_call(services, &api, "rlm.tree_facts", json!({}))
+    let facts = host_call(&services, &api, "rlm.tree_facts", json!({}))
         .await
-        .map_err(|error| SessionError::error(format!("{error:#}")))
+        .map_err(|e| host_error(&e))
         .and_then(|reply| {
             tree::facts(&reply).map_err(|error| SessionError::error(error.to_string()))
         })?;
@@ -679,7 +687,7 @@ async fn batch(
     if let Some(nodes) = nodes {
         let lent = tree::lend_key(&run_id, key);
         let lent_reply = host_call(
-            services,
+            &services,
             &api,
             "rlm.tree_lend",
             json!({ "key": lent, "nodes": nodes }),
@@ -697,7 +705,7 @@ async fn batch(
                 &cx,
             )
             .await?;
-            return Err(SessionError::error(format!("{error:#}")));
+            return Err(host_error(&error));
         }
     }
     serde_json::from_value(json!({ "deferred": deferred }))
@@ -721,7 +729,7 @@ pub(super) enum Spawn {
 /// `wf.agent({ordinal, occurrence, prompt, options})`: `{result, cached}`.
 /// A writing agent's result is `{result, conflicts}`.
 async fn agent(
-    services: &WorkflowServices,
+    services: Arc<WorkflowServices>,
     args: Option<JsonValue>,
     api: Arc<dyn ToolExecutionApi>,
     cx: Context,
@@ -790,7 +798,7 @@ async fn agent(
             )))
         }
     };
-    let result = run_agent(services, &api, &cx, &row, &call, &spawn).await?;
+    let result = run_agent(&services, &api, &cx, &row, &call, &spawn).await?;
     answer_value(result.as_ref(), row.status)
 }
 
@@ -927,7 +935,7 @@ async fn run_agent(
     if let Some(key) = settled {
         host_call(services, api, "rlm.tree_return", json!({ "key": key }))
             .await
-            .map_err(|error| SessionError::error(format!("{error:#}")))?;
+            .map_err(|e| host_error(&e))?;
     }
     Ok(result)
 }

@@ -50,8 +50,9 @@ use serde::{Deserialize, Serialize};
 
 use super::host::{
     ChildMessageKind, HandbackChecks, RlmChildCancelRequest, RlmChildCheckRequest,
-    RlmChildHandback, RlmChildHandbackRequest, RlmChildObservation, RlmChildPromptRequest,
-    RlmChildRunState, RlmChildSpawnRequest, RlmChildVerdict, RlmChildWaitRequest, RlmSubagentHost,
+    RlmChildHandback, RlmChildHandbackRequest, RlmChildIdentity, RlmChildObservation,
+    RlmChildPromptRequest, RlmChildRunState, RlmChildSpawnRequest, RlmChildVerdict,
+    RlmChildWaitRequest, RlmSubagentHost,
 };
 use super::notice::{ChildReport, DELETED_BY_PARENT};
 use super::registry::{
@@ -322,6 +323,21 @@ pub(crate) fn report_request_id(task_id: TaskId, ordinal: u32) -> String {
     format!("rlm:{task_id}:report:{ordinal}")
 }
 
+/// The idempotency key of the host request `verb` of child task `task_id`:
+/// a rerun of the request names the same one, so the host runs it once.
+fn host_key(task_id: TaskId, verb: &str) -> String {
+    format!("rlm:{task_id}:{verb}")
+}
+
+/// The request that aborts (`cancel`) or stops (`stop`) the run of child
+/// `session_id`, keyed by the child task `task_id` it serves.
+fn cancel_request(task_id: TaskId, session_id: &str, verb: &str) -> RlmChildCancelRequest {
+    RlmChildCancelRequest {
+        idempotency_key: host_key(task_id, verb),
+        session_id: session_id.to_owned(),
+    }
+}
+
 /// Where the parent's inbox holds a submission of the report; `S` is the
 /// handle the report phase waits on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -552,6 +568,12 @@ fn fresh_watch(poll: u64, next_poll_at: f64) -> ChildCheckpoint {
     }
 }
 
+/// The error of a task whose checkpoint names another phase than the one
+/// running: a corrupted task, never one the definition starts.
+fn phase_mismatch(phase: &str) -> SessionError {
+    SessionError::error(format!("RLM child {phase} phase without its checkpoint"))
+}
+
 /// A watch or delivery wait yields to an abort mark or a closing Harness.
 async fn interruptible<F: Future>(signal: &AbortSignal, work: F) -> SessionResult<F::Output> {
     tokio::select! {
@@ -575,10 +597,7 @@ impl ChildrenServices {
         session_id: &str,
         context: &str,
     ) -> SessionResult<()> {
-        let request = RlmChildCancelRequest {
-            idempotency_key: format!("rlm:{task_id}:cancel"),
-            session_id: session_id.to_owned(),
-        };
+        let request = cancel_request(task_id, session_id, "cancel");
         if let Err(error) = self.host.cancel(request).await {
             runtime.report(SessionError::error(format!(
                 "RLM child {task_id} cancel{context}: {error:#}"
@@ -606,6 +625,14 @@ fn row_task_id(task: &Running) -> TaskId {
         .map_or_else(|| report_task_id(task), TaskId::from_number)
 }
 
+/// The child `task` serves: its registry row's key and its host identity,
+/// both derived from the spawn task. The spawn phase runs on the spawn
+/// task itself, so the row there is the task's own id.
+fn served_child(services: &ChildrenServices, task: &Running) -> (TaskId, RlmChildIdentity) {
+    let row_id = row_task_id(task);
+    (row_id, child_identity(&services.parent_session_id, row_id))
+}
+
 async fn require_row(runtime: &Runtime, task: &Running, cx: &Context) -> SessionResult<ChildRow> {
     let task_id = row_task_id(task);
     read_children(runtime, task.conversation_id, cx)
@@ -631,7 +658,7 @@ async fn spawn(
     kill_point("spawn", "intended");
     let task_id = task.id.erase();
     let request = RlmChildSpawnRequest {
-        idempotency_key: format!("rlm:{task_id}:spawn"),
+        idempotency_key: host_key(task_id, "spawn"),
         child: child_identity(&services.parent_session_id, task_id),
         name: row.session_name,
         prompt: task.input.prompt,
@@ -735,13 +762,10 @@ async fn prompt(
     cx: Context,
 ) -> SessionResult<()> {
     let ChildCheckpoint::Prompt = task.checkpoint else {
-        return Err(SessionError::error(
-            "RLM child prompt phase without its checkpoint",
-        ));
+        return Err(phase_mismatch("prompt"));
     };
     let task_id = task.id.erase();
-    let row_id = row_task_id(&task);
-    let identity = child_identity(&services.parent_session_id, row_id);
+    let (row_id, identity) = served_child(&services, &task);
     let mut images = Vec::new();
     for id in &task.input.user_entries {
         let entry = runtime
@@ -753,7 +777,7 @@ async fn prompt(
         images.extend(super::worker::entry_images(&entry));
     }
     let request = RlmChildPromptRequest {
-        idempotency_key: format!("rlm:{task_id}:prompt"),
+        idempotency_key: host_key(task_id, "prompt"),
         session_id: identity.session_id.clone(),
         rlm_child_id: identity.rlm_child_id.clone(),
         prompt: task_text(&task.input.prompt, &task.input.items),
@@ -1003,9 +1027,7 @@ async fn watch(
         vigil,
     } = task.checkpoint
     else {
-        return Err(SessionError::error(
-            "RLM child watch phase without its checkpoint",
-        ));
+        return Err(phase_mismatch("watch"));
     };
     let started = runtime.now()?;
     let task_id = task.id.erase();
@@ -1022,8 +1044,7 @@ async fn watch(
     if !first_poll {
         runtime.sleep(next_poll_at, &cx).await?;
     }
-    let row_id = row_task_id(&task);
-    let identity = child_identity(&services.parent_session_id, row_id);
+    let (row_id, identity) = served_child(&services, &task);
     // The long poll yields to an abort mark or a closing Harness: the
     // invocation is joined before the abort handler runs.
     let signal = runtime.signal();
@@ -1102,10 +1123,7 @@ async fn watch(
         // Abort its run, then stop its agent, so its worker is released.
         // Each may take its full host timeout: an abort mark ends the wait
         // (the abort handler cancels the child itself).
-        let request = |verb| RlmChildCancelRequest {
-            idempotency_key: format!("rlm:{task_id}:{verb}"),
-            session_id: identity.session_id.clone(),
-        };
+        let request = |verb| cancel_request(task_id, &identity.session_id, verb);
         let cancelled = interruptible(&signal, services.host.cancel(request("cancel"))).await?;
         let stopped = interruptible(&signal, services.host.stop(request("stop"))).await?;
         for (verb, outcome) in [("cancel", cancelled), ("stop", stopped)] {
@@ -1170,7 +1188,7 @@ async fn watch(
                 Seen::Answered { .. } => return Ok(None),
             };
             let prompt = RlmChildPromptRequest::task(
-                format!("rlm:{task_id}:redo"),
+                host_key(task_id, "redo"),
                 identity.session_id.clone(),
                 identity.rlm_child_id.clone(),
                 format!(
@@ -1448,9 +1466,7 @@ async fn report(
     let (conversation_id, task_id) = (task.conversation_id, row_task_id(&task));
     let report_id = report_task_id(&task);
     let ChildCheckpoint::Report { report, withdrawn } = task.checkpoint else {
-        return Err(SessionError::error(
-            "RLM child report phase without its checkpoint",
-        ));
+        return Err(phase_mismatch("report"));
     };
     let owner = || async {
         runtime
@@ -1582,7 +1598,8 @@ async fn abort(
     let row_id = row_task_id(&task);
     let running = !row.status.is_terminal();
     let prompt_admissible = !matches!(task.checkpoint, ChildCheckpoint::Spawn);
-    if running && prompt_admissible && !row.delete_requested() {
+    let deleted = row.delete_requested();
+    if running && prompt_admissible && !deleted {
         services
             .cancel(&runtime, task_id, &row.session_id, "")
             .await?;
@@ -1647,7 +1664,7 @@ async fn abort(
     } else {
         None
     };
-    let reason = if row.delete_requested() {
+    let reason = if deleted {
         DELETED_BY_PARENT
     } else {
         CANCELLED_BY_USER
