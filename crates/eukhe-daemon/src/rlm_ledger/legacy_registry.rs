@@ -184,9 +184,6 @@ pub(crate) fn read_legacy_registry(session_file: &Path) -> HashMap<String, Legac
     };
     for line in content.lines() {
         let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
         let Ok(entry) = serde_json::from_str::<LegacyRlmSubagentEntry>(trimmed) else {
             continue;
         };

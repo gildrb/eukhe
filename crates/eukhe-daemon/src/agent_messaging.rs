@@ -55,23 +55,16 @@ impl FamilyIdentity {
     /// The identity from the worker's own pushed summary (its wire shape),
     /// with the active session id from the supervisor-link config.
     pub(crate) fn from_summary(summary: Option<&Value>, active_session_id: &str) -> Self {
-        let non_empty = |value: Option<&Value>, key: &str| {
-            value
-                .and_then(|summary| summary.get(key))
-                .and_then(Value::as_str)
-                .filter(|value| !value.is_empty())
-                .map(str::to_string)
-        };
-        let summary_ref = summary;
+        let non_empty = |key| summary.and_then(|row| row_str(row, key)).map(str::to_owned);
         FamilyIdentity {
             active_session_id: active_session_id.to_string(),
-            session_id: non_empty(summary_ref, "sessionId"),
-            session_file: non_empty(summary_ref, "sessionFile"),
-            parent_active_session_id: non_empty(summary_ref, "parentActiveSessionId"),
-            parent_session_id: non_empty(summary_ref, "parentSessionId"),
-            parent_session_path: summary_ref.and_then(parent_binding).map(str::to_string),
-            rlm_depth: summary_ref.map_or(0, row_depth),
-            session_name: non_empty(summary_ref, "sessionName"),
+            session_id: non_empty("sessionId"),
+            session_file: non_empty("sessionFile"),
+            parent_active_session_id: non_empty("parentActiveSessionId"),
+            parent_session_id: non_empty("parentSessionId"),
+            parent_session_path: summary.and_then(parent_binding).map(str::to_owned),
+            rlm_depth: summary.map_or(0, row_depth),
+            session_name: non_empty("sessionName"),
         }
     }
 
@@ -83,11 +76,66 @@ impl FamilyIdentity {
     }
 }
 
+/// Read in order: supervisor roster, caller identity, durable children.
+/// A failed read must not look like a session without family.
+struct FamilyRoster {
+    sessions: Vec<Value>,
+    identity: FamilyIdentity,
+    children: Vec<crate::rlm_children::RlmChildIdentity>,
+}
+
+impl FamilyRoster {
+    async fn read(
+        link: &SupervisorLink,
+        worker_token: Option<&str>,
+        timeout: std::time::Duration,
+        own_summary: &std::sync::Mutex<Option<Value>>,
+        active_session_id: &str,
+        children: Option<&crate::rlm_children::SupervisorChildSessions>,
+    ) -> anyhow::Result<Self> {
+        let (command, rows) = match worker_token {
+            Some(token) => (
+                json!({ "type": "list_agent_peers", "workerToken": token, "scope": "roster" }),
+                "peers",
+            ),
+            // Observation and headless sends use the full session walk:
+            // live residents and passive ledger children.
+            None => (json!({ "type": "list", "all": true }), "sessions"),
+        };
+        let mut data = link.request_success(command, timeout).await?;
+        let sessions = data
+            .get_mut(rows)
+            .and_then(Value::as_array_mut)
+            .map_or_default(std::mem::take);
+        let identity = {
+            let summary = own_summary
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            FamilyIdentity::from_summary(summary.as_ref(), active_session_id)
+        };
+        let children = match children {
+            Some(children) => children.family_child_identities().await?,
+            None => Vec::new(),
+        };
+        Ok(Self {
+            sessions,
+            identity,
+            children,
+        })
+    }
+}
+
 /// The non-empty string value of one roster-row field.
 fn row_str<'a>(row: &'a Value, key: &str) -> Option<&'a str> {
     row.get(key)
         .and_then(Value::as_str)
         .filter(|value| !value.is_empty())
+}
+
+/// Registry and parent joins also accept a supervisor row's `id`.
+/// Sending prefers the durable `sessionId` before that fallback.
+fn row_routing_id(row: &Value) -> Option<&str> {
+    family::row_active_id(row).or_else(|| row_str(row, "id"))
 }
 
 /// The row's RLM depth (TS `agent.rlmDepth ?? 0`): a row without the
@@ -134,32 +182,31 @@ fn session_file_id(path: &str) -> Option<String> {
 /// depth: a same-depth binding is a fork, never a child (TS
 /// `selectAgentFamily`).
 fn row_is_parent(row: &Value, identity: &FamilyIdentity) -> bool {
-    if let Some(parent_id) = identity.parent_session_id.as_deref() {
-        if row_str(row, "sessionId") == Some(parent_id) {
-            return true;
-        }
+    if identity
+        .parent_session_id
+        .as_deref()
+        .is_some_and(|id| row_str(row, "sessionId") == Some(id))
+        || identity
+            .parent_active_session_id
+            .as_deref()
+            .is_some_and(|id| row_routing_id(row) == Some(id))
+    {
+        return true;
     }
-    if let Some(parent_active) = identity.parent_active_session_id.as_deref() {
-        if row_str(row, "activeSessionId").or_else(|| row_str(row, "id")) == Some(parent_active) {
-            return true;
-        }
-    }
-    if let Some(parent_path) = identity.parent_session_path.as_deref() {
-        // The peers roster (`list_agent_peers` -> `agent_peer_summary`)
-        // carries the session file under `sessionPath`; the supervisor's
-        // own roster rows carry `sessionFile`.
-        if row_str(row, "sessionFile")
-            .or_else(|| row_str(row, "sessionPath"))
-            .is_some_and(|file| same_session_file(file, parent_path))
-            && row
-                .get("rlmDepth")
-                .and_then(Value::as_u64)
-                .is_none_or(|depth| depth + 1 == identity.rlm_depth)
-        {
-            return true;
-        }
-    }
-    false
+    // The peers roster carries the session file under `sessionPath`;
+    // the supervisor's own roster rows carry `sessionFile`.
+    identity
+        .parent_session_path
+        .as_deref()
+        .is_some_and(|parent_path| {
+            row_str(row, "sessionFile")
+                .or_else(|| row_str(row, "sessionPath"))
+                .is_some_and(|file| same_session_file(file, parent_path))
+                && row
+                    .get("rlmDepth")
+                    .and_then(Value::as_u64)
+                    .is_none_or(|depth| depth + 1 == identity.rlm_depth)
+        })
 }
 
 // The kernel agent_message/agent_observe bridge controllers moved to the

@@ -4,21 +4,20 @@
 use eukhe_core::durable::children as durable;
 
 use super::{
-    anyhow, json, Context, DaemonCommand, DaemonSessionLifecycle, Duration, Map, ParentIdentity,
-    Path, PathBuf, Result, SupervisorChildSessionsInner, Value, CREATE_TIMEOUT_MS,
+    anyhow, json, now_ms, Context, DaemonCommand, DaemonSessionLifecycle, Duration, Map,
+    ParentIdentity, Path, PathBuf, Result, SupervisorChildSessionsInner, Value, CREATE_TIMEOUT_MS,
     IDLE_WAIT_GRACE_MS, RUNTIME_METADATA_PROMPT_MAX, STATE_TIMEOUT_MS,
 };
 
 pub(super) struct CreatedChild {
     pub(super) active_session_id: String,
     pub(super) session_name: Option<String>,
-    pub(super) session_dir: String,
 }
 
 impl CreatedChild {
     /// The created session's live id (`activeSessionId`, the supervisor
     /// rows' `id` fallback) and name, from its summary.
-    fn from_summary(summary: &Value, session_dir: &Path) -> Result<Self> {
+    fn from_summary(summary: &Value) -> Result<Self> {
         let active_session_id = summary
             .get("activeSessionId")
             .or_else(|| summary.get("id"))
@@ -31,7 +30,6 @@ impl CreatedChild {
                 .get("sessionName")
                 .and_then(Value::as_str)
                 .map(str::to_string),
-            session_dir: session_dir.to_string_lossy().to_string(),
         })
     }
 }
@@ -46,61 +44,69 @@ pub(super) struct ChildFacts {
 
 impl SupervisorChildSessionsInner {
     /// Create one child session over the supervisor link (no prompt yet).
-    /// `depth` is the child's recursion depth; `session_dir` holds its
-    /// persisted session; `model` is the resolved `provider/id` selector.
-    #[allow(clippy::too_many_arguments)]
+    /// A create naming an existing storage reopens it, so a passivated
+    /// child is found again by the durable task's session id.
     pub(super) async fn create_child(
         &self,
-        child_id: &str,
-        name: Option<&str>,
-        // The spawned task's prompt, mirrored into the create runtime
-        // metadata.
-        prompt: Option<&str>,
-        depth: u32,
+        request: &durable::RlmChildSpawnRequest,
+        identity: &ParentIdentity,
         model: &str,
-        thinking: Option<&str>,
         cwd: &str,
         session_dir: &Path,
-        // The parent's in-flight turn request the child anchors to (TS
-        // `spawnedByRequestId` rides the child's session options, never
-        // the runtime metadata).
-        spawned_by_request_id: Option<&str>,
-        runtime_metadata: Option<Value>,
-        identity: &ParentIdentity,
-        // The session id the child must persist under (the durable child
-        // task derives it, so a rerun finds the same child); `None` lets
-        // the worker mint one.
-        requested_session_id: Option<&str>,
-        // The checks the child's task starts with, its parent their owner:
-        // the child's worker sets them from the create config before its
-        // first run.
-        acceptance: Option<&eukhe_types::acceptance::AcceptanceSeed>,
     ) -> Result<CreatedChild> {
+        let mut metadata = json!({
+            "kind": "subagent",
+            "rlmChildId": request.child.rlm_child_id,
+            "parentActiveSessionId": self.parent_active_session_id,
+            "rlmDepth": request.depth,
+            "createdAt": now_ms(),
+            // Main's worker: its own chat and the worker doctrine.
+            "worker": request.worker,
+        });
+        // The child's place in the agent tree (`treeRole`, `treeScope`,
+        // `treePath`, `treeAllowance`, `treeDeadline`): the child session
+        // reads it back, the roster shows it.
+        if let (Some(place), Some(fields)) = (&request.tree, metadata.as_object_mut()) {
+            if let Value::Object(keys) = serde_json::to_value(place)? {
+                fields.extend(keys);
+            }
+        }
         let mut config = json!({
             "cwd": cwd,
             "sessionDir": session_dir.to_string_lossy(),
-            "rlmDepth": depth,
-            "rlmMaxDepth": identity.rlm_max_depth,
+            "rlmDepth": request.depth,
+            "rlmMaxDepth": request.max_depth,
+            "sessionId": request.child.session_id,
         });
-        if let Some(session_id) = requested_session_id {
-            config["sessionId"] = json!(session_id);
+        if let Some(session_id) = &identity.session_id {
+            metadata["parentSessionId"] = json!(session_id);
+        }
+        if let Some(parent_file) = &identity.session_file {
+            metadata["parentSessionFile"] = json!(parent_file);
+        }
+        if request.prompt.len() <= RUNTIME_METADATA_PROMPT_MAX {
+            metadata["prompt"] = json!(request.prompt);
         }
         if let Some((provider, id)) = model.split_once('/') {
             config["provider"] = json!(provider);
             config["model"] = json!(id);
+            // The supervisor's display entry carries the resolved model
+            // for passive hydration.
+            metadata["model"] = json!({ "provider": provider, "modelId": id });
         } else {
             config["model"] = json!(model);
         }
-        if let Some(thinking) = thinking {
+        if let Some(thinking) = request.thinking.as_ref().or(identity.thinking.as_ref()) {
             config["thinking"] = json!(thinking);
         }
         if let Some(parent_file) = &identity.session_file {
             config["parentSessionPath"] = json!(parent_file);
         }
-        if let Some(request_id) = spawned_by_request_id {
+        // The anchor rides the session options, never the runtime metadata.
+        if let Some(request_id) = &request.spawned_by_request_id {
             config["spawnedByRequestId"] = json!(request_id);
         }
-        if let Some(acceptance) = acceptance {
+        if let Some(acceptance) = &request.acceptance {
             config["acceptance"] = serde_json::to_value(acceptance)?;
         }
         if let Some(script) = &identity.child_script {
@@ -120,34 +126,14 @@ impl SupervisorChildSessionsInner {
         if let Some(family) = family {
             config["cvarFamily"] = serde_json::to_value(family())?;
         }
-        // Runtime metadata mirrors the TS subagent runtime identity.
-        let runtime_metadata = runtime_metadata.map(|mut metadata| {
-            if let Some(session_id) = &identity.session_id {
-                metadata["parentSessionId"] = json!(session_id);
-            }
-            if let Some(parent_file) = &identity.session_file {
-                metadata["parentSessionFile"] = json!(parent_file);
-            }
-            if let Some(prompt) =
-                prompt.filter(|prompt| prompt.len() <= RUNTIME_METADATA_PROMPT_MAX)
-            {
-                metadata["prompt"] = json!(prompt);
-            }
-            // The resolved model rides the metadata so the supervisor's
-            // display entry carries it for passive hydration.
-            if let Some((provider, model_id)) = model.split_once('/') {
-                metadata["model"] = json!({ "provider": provider, "modelId": model_id });
-            }
-            metadata
-        });
         let create = DaemonCommand::Create {
             id: None,
             session_path: None,
             continue_recent: None,
             no_session: None,
-            name: name.map(str::to_string),
+            name: Some(request.name.clone()),
             config: Some(config),
-            runtime_metadata,
+            runtime_metadata: Some(metadata),
             lifecycle: Some(DaemonSessionLifecycle::Resident),
             env: None,
             launch_env: None,
@@ -156,8 +142,8 @@ impl SupervisorChildSessionsInner {
         let summary = self
             .command(&create, CREATE_TIMEOUT_MS)
             .await
-            .with_context(|| format!("spawn RLM child session {child_id}"))?;
-        CreatedChild::from_summary(&summary, session_dir)
+            .with_context(|| format!("spawn RLM child session {}", request.child.rlm_child_id))?;
+        CreatedChild::from_summary(&summary)
     }
 
     /// Whether the child worker still has work in flight (streaming,
@@ -233,6 +219,17 @@ impl SupervisorChildSessionsInner {
     }
 }
 
+/// Both a restart probe and display completion must see a running entry
+/// belonging to this child, not a stale entry in a reused directory.
+pub(super) fn running_display(
+    session_dir: &Path,
+    child_id: &str,
+) -> Option<crate::rlm_ledger::RlmSubagentDisplayEntry> {
+    crate::rlm_ledger::read_rlm_subagent_display(session_dir).filter(|display| {
+        display.child_id == child_id && display.status == crate::rlm_ledger::DisplayStatus::Running
+    })
+}
+
 /// Complete a settled child's display entry (TS
 /// `completeRlmSubagentRuntime`): `rlm-subagent.json` in the per-child
 /// `session_dir` flips from `running` to `completed`, so a restarted parent
@@ -241,14 +238,9 @@ impl SupervisorChildSessionsInner {
 /// past `running` is left alone. Failures are logged, never the settle's.
 pub(super) async fn complete_child_display(session_dir: PathBuf, child_id: String) {
     let completed = tokio::task::spawn_blocking(move || {
-        let Some(mut display) = crate::rlm_ledger::read_rlm_subagent_display(&session_dir) else {
+        let Some(mut display) = running_display(&session_dir, &child_id) else {
             return Ok(());
         };
-        if display.child_id != child_id
-            || display.status != crate::rlm_ledger::DisplayStatus::Running
-        {
-            return Ok(());
-        }
         display.status = crate::rlm_ledger::DisplayStatus::Completed;
         crate::rlm_ledger::write_rlm_subagent_display(&display).map(|_| ())
     })

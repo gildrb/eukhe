@@ -62,7 +62,7 @@ fn parse_deleted_usage(
         .and_then(Value::as_f64)
         .ok_or_else(invalid)?;
     if cost.is_nan() || cost.is_sign_negative() {
-        bail!("malformed RLM ledger line {line_no}: invalid delete usage");
+        return Err(invalid());
     }
     Ok(crate::session_usage::SessionUsageSummary {
         input_tokens,
@@ -139,10 +139,10 @@ pub(super) fn parse_ledger_line(line: &str, index: usize) -> Result<Option<Ledge
             // child's captured own usage. Old readers skip unknown fields,
             // so the snapshot rides the delete record without a version
             // bump; a present-but-malformed snapshot is a corrupt record.
-            let usage = match record.get("usage") {
-                None => None,
-                Some(usage) => Some(parse_deleted_usage(usage, line_no)?),
-            };
+            let usage = record
+                .get("usage")
+                .map(|usage| parse_deleted_usage(usage, line_no))
+                .transpose()?;
             Ok(Some(LedgerRecord::Delete {
                 child_id,
                 child,
@@ -159,6 +159,26 @@ pub(super) fn parse_ledger_line(line: &str, index: usize) -> Result<Option<Ledge
 pub(super) struct ReplayState {
     pub(super) edges: Vec<RlmLedgerEdge>,
     pub(super) index: HashMap<String, usize>,
+}
+
+impl ReplayState {
+    /// Rename and delete use the canonical join first. After a symlink
+    /// retarget, only a child id unique across all edges is unambiguous.
+    pub(super) fn amendment_target(
+        &mut self,
+        child_id: &str,
+        child: &str,
+    ) -> Option<&mut RlmLedgerEdge> {
+        if let Some(&at) = self.index.get(&edge_key(child_id, child)) {
+            return Some(&mut self.edges[at]);
+        }
+        let mut matches = self
+            .edges
+            .iter_mut()
+            .filter(|edge| edge.child_id == child_id);
+        let sole = matches.next()?;
+        matches.next().is_none().then_some(sole)
+    }
 }
 
 pub(super) fn edge_key(child_id: &str, child: &str) -> String {
@@ -275,7 +295,7 @@ fn artifact_session_index(agent_dir: &Path) -> HashMap<String, PathBuf> {
 #[derive(Debug)]
 pub(super) struct ReplaySnapshot {
     pub(super) identity: FileIdentity,
-    pub(super) state: ReplayState,
+    pub(super) edges: std::sync::Arc<[RlmLedgerEdge]>,
 }
 
 #[derive(Debug, PartialEq, Eq, Clone)]
@@ -303,32 +323,13 @@ pub(super) fn canonicalize_dir(dir: &Path) -> PathBuf {
     resolved.canonicalize().unwrap_or(resolved)
 }
 
-/// Resolve a rename/delete record whose canonical key does not join an edge
-/// (a symlink retargeted after the record was written): a childId carried by
-/// exactly one edge is the last durable identity they share.
-pub(super) fn sole_edge_by_child_id(state: &ReplayState, child_id: &str) -> Option<usize> {
-    let mut sole: Option<usize> = None;
-    for (at, edge) in state.edges.iter().enumerate() {
-        if edge.child_id != child_id {
-            continue;
-        }
-        if sole.is_some() {
-            return None;
-        }
-        sole = Some(at);
-    }
-    sole
-}
-
-pub(super) fn file_identity(path: &Path) -> Result<Option<FileIdentity>> {
-    let Ok(metadata) = fs::metadata(path) else {
-        return Ok(None);
-    };
-    Ok(Some(FileIdentity {
+pub(super) fn file_identity(path: &Path) -> Option<FileIdentity> {
+    let metadata = fs::metadata(path).ok()?;
+    Some(FileIdentity {
         size: metadata.len(),
         mtime: metadata.modified().ok(),
         ino: std::os::unix::fs::MetadataExt::ino(&metadata),
-    }))
+    })
 }
 
 pub(super) fn is_file(path: &Path) -> bool {

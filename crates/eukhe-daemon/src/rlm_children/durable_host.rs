@@ -75,6 +75,18 @@ async fn resolve_child_model_allowlisted(
 /// The supervisor's error for a selector no resident worker answers.
 const UNKNOWN_SESSION: &str = "Unknown active session:";
 
+fn unknown_session(error: &anyhow::Error) -> bool {
+    format!("{error:#}").starts_with(UNKNOWN_SESSION)
+}
+
+fn kill_child(selector: &str, rest: Map<String, Value>) -> DaemonCommand {
+    DaemonCommand::Kill {
+        id: None,
+        active_session_id: selector.to_owned(),
+        rest,
+    }
+}
+
 /// The `rlm.rename` refusal for a selector outside this session's family.
 const NOT_OWN_FAMILY: &str =
     "rlm.rename can only rename the current session or one of its direct children";
@@ -99,10 +111,7 @@ async fn display_running(child_dir: &Path, child_id: &str) -> Result<bool> {
     let child_dir = child_dir.to_path_buf();
     let child_id = child_id.to_owned();
     let display = tokio::task::spawn_blocking(move || {
-        crate::rlm_ledger::read_rlm_subagent_display(&child_dir).is_some_and(|display| {
-            display.child_id == child_id
-                && display.status == crate::rlm_ledger::DisplayStatus::Running
-        })
+        super::lifecycle::running_display(&child_dir, &child_id).is_some()
     })
     .await?;
     Ok(display)
@@ -171,13 +180,37 @@ impl SupervisorChildSessionsInner {
     ) -> Result<Value> {
         let selector = self.durable_selector(session_id);
         match self.command(&make(&selector), timeout_ms).await {
-            Err(error)
-                if selector != session_id && format!("{error:#}").starts_with(UNKNOWN_SESSION) =>
-            {
+            Err(error) if selector != session_id && unknown_session(&error) => {
                 self.command(&make(session_id), timeout_ms).await
             }
             other => other,
         }
+    }
+
+    /// Abort and kill share one deadline and one terminal outcome: a
+    /// missing worker has already stopped. Other failures stay errors.
+    async fn end_child(
+        &self,
+        session_id: &str,
+        make: impl Fn(&str) -> DaemonCommand,
+    ) -> Result<()> {
+        match self
+            .durable_command(
+                session_id,
+                timeouts::derived().rlm_child_kill_timeout_ms,
+                make,
+            )
+            .await
+        {
+            Err(error) if !unknown_session(&error) => Err(error),
+            Ok(_) | Err(_) => Ok(()),
+        }
+    }
+
+    fn child_workspace(&self, child_id: &str) -> Result<ChildWorkspace> {
+        let identity = self.identity.lock().unwrap_or_else(PoisonError::into_inner);
+        self.workspace_root(child_id, &identity)
+            .map(ChildWorkspace::at)
     }
 
     /// Send `make(selector)` for keyed request `request` once; a child no
@@ -191,21 +224,9 @@ impl SupervisorChildSessionsInner {
         if self.durable_calls().done.contains(&request.idempotency_key) {
             return Ok(());
         }
-        match self
-            .durable_command(
-                &request.session_id,
-                timeouts::derived().rlm_child_kill_timeout_ms,
-                make,
-            )
+        self.end_child(&request.session_id, make)
             .await
-        {
-            Err(error) if !format!("{error:#}").starts_with(UNKNOWN_SESSION) => {
-                return Err(
-                    error.context(format!("{verb} RLM child session {}", request.session_id))
-                );
-            }
-            Ok(_) | Err(_) => {}
-        }
+            .with_context(|| format!("{verb} RLM child session {}", request.session_id))?;
         self.durable_calls().done.insert(request.idempotency_key);
         Ok(())
     }
@@ -357,22 +378,16 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
             )
             .await?;
             assert_thinking_supported(&this.agent_dir, request.thinking.as_deref(), &model)?;
-            let mut identity = this.identity.lock().expect("identity lock").clone();
-            identity.rlm_max_depth = request.max_depth;
+            let identity = this.identity.lock().expect("identity lock").clone();
             let child_dir = this.child_session_dir(&request.child.rlm_child_id, &identity)?;
-            let child = if let Some(summary) = this.resident_child(&session_id).await? {
+            let endpoint = if let Some(summary) = this.resident_child(&session_id).await? {
                 // A rerun after a parent restart: the child is still resident.
-                durable::RlmChildSession {
+                super::lifecycle::CreatedChild {
                     active_session_id: summary_str(&summary, "activeSessionId")
                         .unwrap_or_else(|| session_id.clone()),
-                    session_id: session_id.clone(),
-                    session_name: summary_str(&summary, "sessionName")
-                        .unwrap_or_else(|| request.name.clone()),
-                    session_dir: child_dir.to_string_lossy().into_owned(),
-                    model,
+                    session_name: summary_str(&summary, "sessionName"),
                 }
             } else {
-                let thinking = request.thinking.as_deref().or(identity.thinking.as_deref());
                 let parent_cwd = identity.working_dir()?.to_owned();
                 let cwd = match request.workspace {
                     WorkspaceMode::Shared => parent_cwd,
@@ -398,44 +413,8 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
                         workspace.tree().to_string_lossy().into_owned()
                     }
                 };
-                let mut runtime_metadata = json!({
-                    "kind": "subagent",
-                    "rlmChildId": request.child.rlm_child_id,
-                    "parentActiveSessionId": this.parent_active_session_id,
-                    "rlmDepth": request.depth,
-                    "createdAt": now_ms(),
-                    // Main's worker: its own chat and the worker doctrine.
-                    "worker": request.worker,
-                });
-                // The child's place in the agent tree (`treeRole`,
-                // `treeScope`, `treePath`, `treeAllowance`,
-                // `treeDeadline`): the child session reads it back, the
-                // roster shows it.
-                if let (Some(place), Some(metadata)) =
-                    (&request.tree, runtime_metadata.as_object_mut())
-                {
-                    if let Value::Object(keys) = serde_json::to_value(place)? {
-                        metadata.extend(keys);
-                    }
-                }
-                // A create naming an existing storage reopens it, so a
-                // passivated child is found again by the same id.
                 let created = this
-                    .create_child(
-                        &request.child.rlm_child_id,
-                        Some(&request.name),
-                        Some(&request.prompt),
-                        request.depth,
-                        &model,
-                        thinking,
-                        &cwd,
-                        &child_dir,
-                        request.spawned_by_request_id.as_deref(),
-                        Some(runtime_metadata),
-                        &identity,
-                        Some(&session_id),
-                        request.acceptance.as_ref(),
-                    )
+                    .create_child(&request, &identity, &model, &cwd, &child_dir)
                     .await?;
                 this.durable_calls().cohorts.insert(
                     session_id.clone(),
@@ -444,13 +423,14 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
                         cwd,
                     },
                 );
-                durable::RlmChildSession {
-                    active_session_id: created.active_session_id,
-                    session_id: session_id.clone(),
-                    session_name: created.session_name.unwrap_or_else(|| request.name.clone()),
-                    session_dir: created.session_dir,
-                    model,
-                }
+                created
+            };
+            let child = durable::RlmChildSession {
+                active_session_id: endpoint.active_session_id,
+                session_id: session_id.clone(),
+                session_name: endpoint.session_name.unwrap_or(request.name),
+                session_dir: child_dir.to_string_lossy().into_owned(),
+                model,
             };
             this.durable_calls()
                 .spawned
@@ -628,7 +608,7 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
                             unsettled_resume = false;
                         }
                         Ok(false) => {}
-                        Err(error) if format!("{error:#}").starts_with(UNKNOWN_SESSION) => {
+                        Err(error) if unknown_session(&error) => {
                             return Ok(observe(interrupted(), None, None).await);
                         }
                         Err(error) => return Err(error),
@@ -744,12 +724,8 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
     fn stop(&self, request: durable::RlmChildCancelRequest) -> durable::RlmHostFuture<'_, ()> {
         let this = Arc::clone(&self.inner);
         Box::pin(async move {
-            this.keyed_child_command(request, "stop", |selector| DaemonCommand::Kill {
-                id: None,
-                active_session_id: selector.to_owned(),
-                rest: Map::default(),
-            })
-            .await
+            this.keyed_child_command(request, "stop", |selector| kill_child(selector, Map::new()))
+                .await
         })
     }
 
@@ -829,27 +805,16 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
             }
             // The `rlmLedgerDelete` marker tells the supervisor this kill is
             // a delete (a plain stop must not tombstone the child).
-            let killed = this
-                .durable_command(
-                    &request.session_id,
-                    timeouts::derived().rlm_child_kill_timeout_ms,
-                    |selector| DaemonCommand::Kill {
-                        id: None,
-                        active_session_id: selector.to_owned(),
-                        rest: Map::from_iter([
-                            ("rlmLedgerDelete".to_owned(), json!("user")),
-                            ("rlmChildId".to_owned(), json!(request.rlm_child_id)),
-                        ]),
-                    },
+            this.end_child(&request.session_id, |selector| {
+                kill_child(
+                    selector,
+                    Map::from_iter([
+                        ("rlmLedgerDelete".to_owned(), json!("user")),
+                        ("rlmChildId".to_owned(), json!(request.rlm_child_id)),
+                    ]),
                 )
-                .await;
-            match killed {
-                // Already gone: a rerun of a delete that completed.
-                Err(error) if !format!("{error:#}").starts_with(UNKNOWN_SESSION) => {
-                    return Err(error);
-                }
-                Ok(_) | Err(_) => {}
-            }
+            })
+            .await?;
             // A deleted child's workspace stays as it is: its partial work
             // applies only when the parent absorbs it.
             {
@@ -957,11 +922,7 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
     ) -> durable::RlmHostFuture<'_, Option<ScopedHandback>> {
         let this = Arc::clone(&self.inner);
         Box::pin(async move {
-            let root = {
-                let identity = this.identity.lock().unwrap_or_else(PoisonError::into_inner);
-                this.workspace_root(&request.rlm_child_id, &identity)?
-            };
-            let workspace = ChildWorkspace::at(root);
+            let workspace = this.child_workspace(&request.rlm_child_id)?;
             if !workspace.is_created() {
                 return Ok(None);
             }
@@ -971,27 +932,16 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
             // handed-back workspace. A plain kill: the session stays. A
             // rerun after the record does not stop a child woken since.
             if !workspace.is_handed_back() {
-                let killed = this
-                    .durable_command(
-                        &request.session_id,
-                        timeouts::derived().rlm_child_kill_timeout_ms,
-                        |selector| DaemonCommand::Kill {
-                            id: None,
-                            active_session_id: selector.to_owned(),
-                            rest: Map::default(),
-                        },
+                this.end_child(&request.session_id, |selector| {
+                    kill_child(selector, Map::new())
+                })
+                .await
+                .with_context(|| {
+                    format!(
+                        "stop RLM child session {} before its hand-back",
+                        request.session_id
                     )
-                    .await;
-                match killed {
-                    // Already gone: an ended worker, or a rerun after the kill.
-                    Err(error) if !format!("{error:#}").starts_with(UNKNOWN_SESSION) => {
-                        return Err(error.context(format!(
-                            "stop RLM child session {} before its hand-back",
-                            request.session_id
-                        )));
-                    }
-                    Ok(_) | Err(_) => {}
-                }
+                })?;
             }
             // The integration waits for no check: the checks run after it
             // (`check`), in the copies it leaves.
@@ -1018,11 +968,7 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
                 handback: request,
                 progress,
             } = request;
-            let root = {
-                let identity = this.identity.lock().unwrap_or_else(PoisonError::into_inner);
-                this.workspace_root(&request.rlm_child_id, &identity)?
-            };
-            let workspace = ChildWorkspace::at(root);
+            let workspace = this.child_workspace(&request.rlm_child_id)?;
             if !workspace.is_created() {
                 return Ok(None);
             }
@@ -1106,11 +1052,7 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
     fn close(&self, request: durable::RlmChildHandbackRequest) -> durable::RlmHostFuture<'_, ()> {
         let this = Arc::clone(&self.inner);
         Box::pin(async move {
-            let root = {
-                let identity = this.identity.lock().unwrap_or_else(PoisonError::into_inner);
-                this.workspace_root(&request.rlm_child_id, &identity)?
-            };
-            let workspace = ChildWorkspace::at(root);
+            let workspace = this.child_workspace(&request.rlm_child_id)?;
             if !workspace.is_handed_back() {
                 return Ok(());
             }
@@ -1129,11 +1071,7 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
     ) -> durable::RlmHostFuture<'_, Option<Patch>> {
         let this = Arc::clone(&self.inner);
         Box::pin(async move {
-            let root = {
-                let identity = this.identity.lock().unwrap_or_else(PoisonError::into_inner);
-                this.workspace_root(&request.rlm_child_id, &identity)?
-            };
-            let workspace = ChildWorkspace::at(root);
+            let workspace = this.child_workspace(&request.rlm_child_id)?;
             if !workspace.is_created() || workspace.is_handed_back() {
                 return Ok(None);
             }
@@ -1168,29 +1106,21 @@ impl SupervisorChildSessions {
         for session_id in session_ids {
             let killed = self
                 .inner
-                .durable_command(
-                    session_id,
-                    timeouts::derived().rlm_child_kill_timeout_ms,
-                    |selector| {
-                        let mut rest = Map::new();
-                        if let Some(marker) = reason.wire_marker() {
-                            rest.insert("rlmCloseReason".to_owned(), json!(marker));
-                        }
-                        DaemonCommand::Kill {
-                            id: None,
-                            active_session_id: selector.to_owned(),
-                            rest,
-                        }
-                    },
-                )
+                .end_child(session_id, |selector| {
+                    let mut rest = Map::new();
+                    if let Some(marker) = reason.wire_marker() {
+                        rest.insert("rlmCloseReason".to_owned(), json!(marker));
+                    }
+                    kill_child(selector, rest)
+                })
                 .await;
             match killed {
-                Err(error) if !format!("{error:#}").starts_with(UNKNOWN_SESSION) => {
+                Err(error) => {
                     first_error.get_or_insert_with(|| {
                         error.context(format!("close RLM child session {session_id}"))
                     });
                 }
-                Ok(_) | Err(_) => {
+                Ok(()) => {
                     self.inner.durable_calls().spawned.remove(session_id);
                 }
             }
