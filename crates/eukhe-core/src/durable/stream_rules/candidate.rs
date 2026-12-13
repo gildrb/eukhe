@@ -15,6 +15,7 @@ use crate::skills::frontmatter::parse_frontmatter;
 #[derive(Clone, Debug)]
 pub(super) struct Rule {
     pub(super) name: String,
+    pub(super) repeat_gap: usize,
     description: String,
     conditions: Vec<Regex>,
     ast_conditions: Vec<String>,
@@ -68,7 +69,12 @@ impl Rule {
         let (fields, body) = parse_frontmatter(text)?;
         ensure!(fields["enabled"] != false, "Rule is disabled");
         ensure!(!body.is_empty(), "Rule must include a non-empty body");
-        Self::build(&fields, body, Source::Markdown)
+        let mut rule = Self::build(&fields, body, Source::Markdown)?;
+        if let Some(gap) = fields.get("repeatGap") {
+            rule.repeat_gap = usize::deserialize(gap)
+                .context("repeatGap must be a non-negative message count")?;
+        }
+        Ok(rule)
     }
 
     fn build(fields: &Value, body: String, source: Source) -> Result<Self> {
@@ -126,6 +132,7 @@ impl Rule {
         Ok(Self {
             description: description.unwrap_or(&name).to_owned(),
             name,
+            repeat_gap: 0,
             conditions,
             ast_conditions,
             question,
@@ -148,6 +155,11 @@ impl Rule {
             out.push_str(&self.name);
         }
         out.push('\n');
+        if self.repeat_gap > 0 {
+            out.push_str("repeatGap: ");
+            out.push_str(&self.repeat_gap.to_string());
+            out.push('\n');
+        }
         field(&mut out, "description", std::iter::once(&self.description));
         field(
             &mut out,

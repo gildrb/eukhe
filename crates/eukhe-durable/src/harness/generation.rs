@@ -41,7 +41,7 @@ use eukhe_ai::utils::transcript::get_current_tools;
 use eukhe_bend::rules::infer_force::{self, Offer, Reply as ForceReply, Step as ForceStep};
 use eukhe_bend::rules::infer_threshold::Over;
 use eukhe_bend::rules::once::Mode;
-use eukhe_chord::context::Context;
+use eukhe_chord::context::{create_context_key, Context, ContextKey};
 use eukhe_chord::delta::Draft;
 use eukhe_chord::json::to_json;
 use eukhe_tokens::Tokenizer;
@@ -51,6 +51,7 @@ use eukhe_types::pi_ai::{
 };
 use eukhe_types::platform::kill_point::kill_point;
 use serde::{Deserialize, Serialize};
+use tokio::sync::OnceCell;
 
 use self::decide::{
     after_compaction, after_reply, before_request, recover, retry_note, spends_stream, Act,
@@ -268,15 +269,67 @@ pub(crate) type Runtime =
 type Current = RunningTask<GenerationInput, GenerationCheckpoint, GenerationResult>;
 pub(crate) type Next = NextTaskState<GenerationCheckpoint, GenerationResult>;
 
+/// One immutable cutoff shared by monitors, the provider request and
+/// classification. Deferred polls that need no history never read it.
+struct RequestHistory {
+    runtime: Runtime,
+    cutoff: EntryId,
+    view: OnceCell<Arc<ContextView>>,
+}
+
+impl RequestHistory {
+    fn new(runtime: &Runtime, cutoff: EntryId) -> Arc<Self> {
+        Arc::new(Self {
+            runtime: runtime.clone(),
+            cutoff,
+            view: OnceCell::new(),
+        })
+    }
+
+    async fn view(&self, cx: &Context) -> SessionResult<&Arc<ContextView>> {
+        self.view
+            .get_or_try_init(|| async {
+                let options = ContextOptions {
+                    at: Some(self.cutoff),
+                };
+                self.runtime
+                    .context(self.runtime.conversation_id(), cx, options)
+                    .await
+                    .map(Arc::new)
+            })
+            .await
+    }
+
+    async fn offered_tools(&self, cx: &Context) -> SessionResult<HashSet<String>> {
+        Ok(get_current_tools(&self.view(cx).await?.messages)
+            .into_iter()
+            .map(|tool| tool.name)
+            .collect())
+    }
+}
+
+static MONITOR_HISTORY: LazyLock<ContextKey<Arc<RequestHistory>>> =
+    LazyLock::new(|| create_context_key("pi.generation.monitorHistory"));
+
+/// The committed context of the request being monitored, before request
+/// hooks and transient notes. Absent outside a response monitor.
+///
+/// # Errors
+///
+/// Returns the session error if the committed context cannot be read.
+pub async fn monitor_context(cx: &Context) -> SessionResult<Option<Arc<ContextView>>> {
+    let Some(history) = cx.value(&MONITOR_HISTORY) else {
+        return Ok(None);
+    };
+    Ok(Some(Arc::clone(history.view(cx).await?)))
+}
+
 /// What classification needs from the request that produced a message.
 pub(crate) struct Request {
     attempt: u64,
     compacted: Option<TaskId<CompactionResult>>,
     model: ModelRef,
-    cutoff: EntryId,
-    /// Committed model context through `cutoff`, when the phase already
-    /// derived it.
-    pub(crate) messages: Option<Vec<Arc<Message>>>,
+    history: Arc<RequestHistory>,
     /// When the request went out (the harness clock, ms).
     sent_at: f64,
     /// When the request's deferred job's time ends (H4.4): the end of the
@@ -741,7 +794,8 @@ async fn request(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
             .await;
         }
     }
-    let mut monitors = Monitors::open(&runtime, task.input, &cx).await?;
+    let history = RequestHistory::new(&runtime, cutoff);
+    let mut monitors = Monitors::open(&history, task.input, &cx).await?;
     let provider_session = ensure_provider_session_id(&runtime, &cx).await?;
     // Every send of this request carries one idempotency key (spec O7): the
     // provider's session, then the generation and its attempt. The first
@@ -772,9 +826,7 @@ async fn request(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
     else {
         return fail_no_model(&runtime, Some(&reference), &cx).await;
     };
-    let view = runtime
-        .context(conversation_id, &cx, ContextOptions { at: Some(cutoff) })
-        .await?;
+    let view = history.view(&cx).await?;
     // The hooks see and may replace the messages and the forced tool; the
     // settings' forced tool is the first value. They share the view's
     // messages: a hook copies only a message it changes.
@@ -912,8 +964,7 @@ async fn request(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
         attempt,
         compacted,
         model: reference,
-        cutoff,
-        messages: Some(view.messages),
+        history,
         sent_at,
         deadline: sent_at + window_ms,
         poll: None,
@@ -1005,8 +1056,7 @@ async fn poll(task: Current, runtime: Runtime, cx: Context) -> SessionResult<()>
         attempt,
         compacted,
         model: reference,
-        cutoff,
-        messages: None,
+        history: RequestHistory::new(&runtime, cutoff),
         sent_at,
         deadline,
         poll: Some(Polled {
@@ -1023,7 +1073,7 @@ async fn poll(task: Current, runtime: Runtime, cx: Context) -> SessionResult<()>
         message.stop_reason,
         StopReason::Stop | StopReason::ToolUse | StopReason::Length
     ) {
-        Monitors::open(&runtime, task.input, &cx).await?
+        Monitors::open(&request.history, task.input, &cx).await?
     } else {
         Monitors::default()
     };
@@ -1578,23 +1628,8 @@ async fn classify(
         }
         // The leak and the calls read the request's context: the tools it
         // offered, the rounds before.
-        if (!calls.is_empty() || !leaked.is_empty()) && request.messages.is_none() {
-            let context = ContextOptions {
-                at: Some(request.cutoff),
-            };
-            request.messages = Some(
-                runtime
-                    .context(conversation_id, cx, context)
-                    .await?
-                    .messages,
-            );
-        }
-        let context = request.messages.as_deref().unwrap_or_default();
         if broken.is_none() && !leaked.is_empty() {
-            let offered: HashSet<String> = get_current_tools(context)
-                .into_iter()
-                .map(|tool| tool.name)
-                .collect();
+            let offered = request.history.offered_tools(cx).await?;
             let unknown = leaked.iter().find_map(|(_, markup, calls, _)| {
                 calls
                     .iter()
@@ -1620,7 +1655,11 @@ async fn classify(
                     }
                     for call in leaked_calls {
                         calls.push(ToolCall {
-                            id: format!("leak_{}_{attempt}_{}", request.cutoff, calls.len()),
+                            id: format!(
+                                "leak_{}_{attempt}_{}",
+                                request.history.cutoff,
+                                calls.len()
+                            ),
                             name: call.name,
                             arguments: call.arguments,
                             thought_signature: None,
@@ -1668,15 +1707,7 @@ async fn classify(
             let cuttable = compacted.is_none()
                 && settings.compaction.enabled
                 && select_cut(
-                    &runtime
-                        .context(
-                            conversation_id,
-                            cx,
-                            ContextOptions {
-                                at: Some(request.cutoff),
-                            },
-                        )
-                        .await?,
+                    request.history.view(cx).await?.as_ref(),
                     &settings.compaction,
                     window,
                     &model
@@ -1715,7 +1746,7 @@ async fn classify(
         // no compaction to make, it is dropped (laws/stop/cut.bend).
         let stuck = match reply {
             Reply::Calls => Some(Stuck::Calls {
-                rounds: rounds_in_a_row(context, &calls),
+                rounds: rounds_in_a_row(&request.history.view(cx).await?.messages, &calls),
             }),
             Reply::Text | Reply::Error { .. } => match stop::walk(Facts {
                 cut,
@@ -1968,15 +1999,7 @@ async fn classify(
                 .models()
                 .get_model(&request.model.provider, &request.model.model_id);
             select_cut(
-                &runtime
-                    .context(
-                        conversation_id,
-                        cx,
-                        ContextOptions {
-                            at: Some(request.cutoff),
-                        },
-                    )
-                    .await?,
+                request.history.view(cx).await?.as_ref(),
                 &settings.compaction,
                 model.as_ref().map_or(0, |model| model.context_window),
                 &model
@@ -2133,7 +2156,7 @@ async fn classify(
                 .and(polled.as_ref())
                 .map_or(0, |poll| poll.failures + 1);
             let model = request.model;
-            let cutoff = request.cutoff;
+            let cutoff = request.history.cutoff;
             let force = request.force;
             let note = request.note;
             runtime

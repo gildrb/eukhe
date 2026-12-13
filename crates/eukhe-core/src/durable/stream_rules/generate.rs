@@ -47,6 +47,7 @@ enum Save {
 
 struct Original<'a> {
     name: &'a str,
+    repeat_gap: usize,
     markdown: String,
 }
 
@@ -100,11 +101,13 @@ fn request<'a>(deps: &HostDeps, args: &'a str) -> Result<Request<'a>> {
         );
         let markdown = std::fs::read_to_string(&path)
             .with_context(|| format!("Cannot read {}", path.display()))?;
-        ensure!(
-            Rule::from_markdown(&markdown)?.name == name,
-            "Rule name differs from {name}"
-        );
-        Some(Original { name, markdown })
+        let rule = Rule::from_markdown(&markdown)?;
+        ensure!(rule.name == name, "Rule name differs from {name}");
+        Some(Original {
+            name,
+            repeat_gap: rule.repeat_gap,
+            markdown,
+        })
     } else {
         None
     };
@@ -136,13 +139,14 @@ impl Request<'_> {
     }
 
     fn parse(&self, reply: &str) -> Result<Rule> {
-        let rule = Rule::parse(reply)?;
+        let mut rule = Rule::parse(reply)?;
         if let Some(original) = &self.original {
             ensure!(
                 rule.name == original.name,
                 "An amendment must keep the original name {}",
                 original.name
             );
+            rule.repeat_gap = original.repeat_gap;
         }
         Ok(rule)
     }

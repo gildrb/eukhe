@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use eukhe_chord::context::{AbortController, AbortSignal, Context};
+use eukhe_chord::context::{with_context_value, AbortController, AbortSignal, Context};
 use eukhe_chord::json::{to_json, JsonValue};
 use eukhe_types::pi_ai::{
     AssistantMessage, AssistantMessageEvent, Context as PiContext, Message, Model, Partial,
@@ -13,7 +13,7 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::Duration;
 
-use super::{live_generation, GenerationInput, Runtime};
+use super::{live_generation, GenerationInput, RequestHistory, Runtime, MONITOR_HISTORY};
 use crate::harness::json::assign_json;
 use crate::harness::live::LIVE_DOC;
 use crate::harness::types::{GenerationHooks, ResponseMonitor, ReviewResponse};
@@ -25,21 +25,30 @@ pub(super) struct Monitors(Vec<ResponseMonitor>);
 
 impl Monitors {
     pub(super) async fn open(
-        runtime: &Runtime,
+        history: &Arc<RequestHistory>,
         input: GenerationInput,
         cx: &Context,
     ) -> SessionResult<Self> {
+        let runtime = &history.runtime;
         let feedback = match input.feedback {
-            Some(id) => runtime.entry(id, cx).await?,
+            Some(id) => {
+                let view = history.view(cx).await?;
+                match view.entries.iter().rev().find(|entry| entry.id == id) {
+                    Some(entry) => Some(Arc::clone(entry)),
+                    // A compaction may have moved the feedback outside the active range.
+                    None => runtime.entry(id, cx).await?.map(Arc::new),
+                }
+            }
             None => None,
         };
+        let cx = with_context_value(&MONITOR_HISTORY, Arc::clone(history), cx);
         let mut pending = Vec::new();
         runtime
             .hooks()
             .each_required(
                 |hooks: &GenerationHooks| hooks.monitor_response.clone(),
                 |open| {
-                    pending.push(open(feedback.as_ref(), cx));
+                    pending.push(open(feedback.as_deref(), &cx));
                     std::future::ready(Ok(()))
                 },
             )

@@ -30,6 +30,8 @@ In a session, `/accept cmd --protect tests/app.test.js npm test` sets a check. T
 
 Rules live in `.eukhe/rules/` or, with `/rules --global <complaint>`, `~/.eukhe/rules/`. `/rules --amend <name> <feedback>` revises a rule. `/rules --save-unmatched <complaint>` allows a trigger without a match in the conversation. Structural triggers require `ast-grep` on `PATH`.
 
+`repeatGap: 10` in a rule’s YAML header lets it fire again after ten conversation messages. By default, only the immediate correction chain suppresses repeats.
+
 The chat suggests words from the draft and recent prompts. After a reply, an installed local text model can suggest a follow-up (`eukhe tiny-models download lfm2.5-350m`; requires ONNX Runtime 1.24 or newer). Tab or Right inserts the dim text, Esc dismisses it, Enter sends the draft.
 
 ## Checks
