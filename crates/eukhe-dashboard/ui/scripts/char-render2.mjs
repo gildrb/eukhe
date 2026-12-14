@@ -3,9 +3,9 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Window } from "happy-dom";
-import { durable, legacy, live } from "/home/gilrodrigues/checkouts/html-export/crates/eukhe-core/assets/export-html/fixtures.ts";
+import { durable, legacy, live } from "../../../eukhe-core/assets/export-html/fixtures.ts";
 
-const ASSETS = "/home/gilrodrigues/checkouts/html-export/crates/eukhe-core/assets/export-html";
+const ASSETS = join(import.meta.dirname, "../../../eukhe-core/assets/export-html");
 const templatePath = process.argv[2];
 const outPath = process.argv[3];
 const templateJs = readFileSync(templatePath, "utf8");
@@ -15,7 +15,11 @@ function asset(name) {
 }
 
 const outputs = [];
-for (const [name, data] of [["legacy", legacy], ["durable", durable], ["live", live]]) {
+for (const [name, data] of [
+  ["legacy", legacy],
+  ["durable", durable],
+  ["live", live],
+]) {
   const html = asset("template.html")
     .replace("{{CSS}}", "")
     .replace("{{SESSION_DATA}}", Buffer.from(JSON.stringify(data)).toString("base64"))
@@ -41,8 +45,13 @@ for (const [name, data] of [["legacy", legacy], ["durable", durable], ["live", l
     const pad = "  ".repeat(depth);
     const cls = element.getAttribute("class") ?? "";
     const id = element.getAttribute("id") ?? "";
-    const own = [...element.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join("");
-    outputs.push(`${pad}<${element.tagName.toLowerCase()} class="${cls}" id="${id}">${own}</${element.tagName.toLowerCase()}>`);
+    const own = [...element.childNodes]
+      .filter((n) => n.nodeType === 3)
+      .map((n) => n.textContent)
+      .join("");
+    outputs.push(
+      `${pad}<${element.tagName.toLowerCase()} class="${cls}" id="${id}">${own}</${element.tagName.toLowerCase()}>`,
+    );
     for (const child of element.children) walk(child, depth + 1);
   };
   walk(window.document.documentElement, 0);

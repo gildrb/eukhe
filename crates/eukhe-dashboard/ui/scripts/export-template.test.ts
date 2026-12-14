@@ -135,8 +135,8 @@ test("tool-call arguments of the wrong kind show as invalid, not as text", async
 
 test("a user message shows each of its images as a data URL", async () => {
   const window = await render(legacy);
-  const images = [...window.document.querySelectorAll("#messages .message-image")].map(
-    (image) => image.getAttribute("src"),
+  const images = [...window.document.querySelectorAll("#messages .message-image")].map((image) =>
+    image.getAttribute("src"),
   );
   expect(images).toContain("data:image/png;base64,iVBORw0KGgo=");
   const withImage = [...window.document.querySelectorAll("#messages .user-message")].filter(
@@ -151,7 +151,8 @@ test("a message without images has no empty image block", async () => {
   expect(users.length).toBeGreaterThan(1);
   const withBlock = users.filter((element) => element.querySelector(".message-images") !== null);
   expect(withBlock.length).toBe(1);
-  expect(withBlock[0].querySelectorAll(".message-image").length).toBe(1);
+  const [only] = withBlock;
+  expect(only?.querySelectorAll(".message-image").length).toBe(1);
 });
 
 describe("the JSONL download is the header and the entries as exported", () => {
