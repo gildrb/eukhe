@@ -30,13 +30,9 @@ pub fn resolve_daemon_socket_path(explicit: Option<&Path>) -> PathBuf {
                 .map(expand_tilde_os)
         })
         .unwrap_or_else(default_daemon_socket_path);
-    if socket_path.is_relative() {
-        std::env::current_dir()
-            .unwrap_or_else(|_| PathBuf::from("."))
-            .join(socket_path)
-    } else {
-        socket_path
-    }
+    std::env::current_dir()
+        .unwrap_or_else(|_| PathBuf::from("."))
+        .join(socket_path)
 }
 
 /// [`expand_tilde`] over a raw path: a tilde-prefixed UTF-8 value expands

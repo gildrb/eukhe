@@ -170,7 +170,17 @@ pub fn is_daemon_timeout(error: &anyhow::Error) -> bool {
     })
 }
 
-/// Whether an error means the daemon connection could not carry the
+/// Phrases a closed-connection message carries: the supervisor reader's
+/// sweep, the direct reader pump's sweep, and the session-connection
+/// closes. One lazy pass over the table replaces a chain of `contains`.
+const UNREACHABLE_MESSAGE_PHRASES: [&str; 4] = [
+    "daemon connection",
+    "eukhe daemon closed",
+    "direct session connection closed",
+    "the session connection closed",
+];
+
+/// Whether the error means the daemon connection could not carry the
 /// request at all (a timeout, or a closed connection): a transient the
 /// submit path surfaces without exiting -- the pane stays mounted for the
 /// reconnect driver to restore the connection.
@@ -179,10 +189,9 @@ pub fn is_daemon_unreachable(error: &anyhow::Error) -> bool {
     is_daemon_timeout(error)
         || error.chain().any(|cause| {
             let cause = cause.to_string().to_lowercase();
-            cause.contains("daemon connection")
-                || cause.contains("eukhe daemon closed")
-                || cause.contains("direct session connection closed")
-                || cause.contains("the session connection closed")
+            UNREACHABLE_MESSAGE_PHRASES
+                .iter()
+                .any(|phrase| cause.contains(phrase))
         })
 }
 

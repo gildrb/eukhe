@@ -24,10 +24,9 @@ const LABEL_CHARS: usize = 40;
 /// when every resident session is idle. A list the daemon does not answer
 /// is one entry: unknown never reads idle.
 pub async fn in_flight(client: &DaemonClient) -> Vec<String> {
-    match listed_work(client).await {
-        Ok(work) => work,
-        Err(error) => vec![format!("an answer to its session list ({error:#})")],
-    }
+    listed_work(client)
+        .await
+        .unwrap_or_else(|error| vec![format!("an answer to its session list ({error:#})")])
 }
 
 /// The resident sessions' summaries (`list` without `all`: the live
@@ -114,10 +113,10 @@ fn label_of(session: &Value) -> String {
         .or_else(|| text("id"))
         .unwrap_or("a session");
     let label = label.lines().next().unwrap_or(label);
-    match label.char_indices().nth(LABEL_CHARS) {
-        Some((end, _)) => format!("{}...", &label[..end]),
-        None => label.to_string(),
-    }
+    label.char_indices().nth(LABEL_CHARS).map_or_else(
+        || label.to_string(),
+        |(end, _)| format!("{}...", &label[..end]),
+    )
 }
 
 /// The entries of `work` as one phrase: the first [`NAMED_SESSIONS`], then

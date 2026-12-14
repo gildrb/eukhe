@@ -169,12 +169,16 @@ pub(crate) fn read_session_transport_ticket(
     let ticket = <DaemonPeerTransportTicket as serde::Deserialize>::deserialize(data)
         .context("invalid direct transport ticket")?;
     if ticket.purpose != "session_client"
-        || ticket.socket_path.is_empty()
-        || ticket.worker_instance_id.is_empty()
-        || ticket.active_session_id.is_empty()
-        || ticket.grant_id.is_empty()
-        || ticket.token.is_empty()
-        || ticket.expires_at.is_empty()
+        || [
+            &ticket.socket_path,
+            &ticket.worker_instance_id,
+            &ticket.active_session_id,
+            &ticket.grant_id,
+            &ticket.token,
+            &ticket.expires_at,
+        ]
+        .iter()
+        .any(|field| field.is_empty())
     {
         bail!("incomplete direct transport ticket");
     }

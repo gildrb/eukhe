@@ -339,10 +339,11 @@ impl Shared {
     }
 
     pub(crate) fn resolve(&self, id: &str, payload: &[u8]) {
-        if let Ok(response) = serde_json::from_slice(payload) {
-            if let Some(tx) = self.pending.lock().unwrap().remove(id) {
-                let _ = tx.send(Ok(response));
-            }
+        let Ok(response) = serde_json::from_slice(payload) else {
+            return;
+        };
+        if let Some(tx) = self.pending.lock().unwrap().remove(id) {
+            let _ = tx.send(Ok(response));
         }
     }
 
@@ -779,25 +780,25 @@ impl DaemonClient {
         command: DaemonCommand,
         timeout_ms: u64,
     ) -> Result<DaemonResponse> {
-        if let Some((link, payload, kind)) = self.direct_route(&command) {
-            let id = self.request_id(&link.request_prefix);
-            if let Some(reply) = self.queue_direct(&link, &id, kind, &payload) {
-                return self
-                    .shared
-                    .wait(
-                        &id,
-                        reply,
-                        timeout_ms,
-                        &link.socket_path,
-                        "session",
-                        "the direct session connection closed",
-                    )
-                    .await;
-            }
+        let Some((link, payload, kind)) = self.direct_route(&command) else {
+            return self.request_supervisor(command, timeout_ms).await;
+        };
+        let id = self.request_id(&link.request_prefix);
+        let Some(reply) = self.queue_direct(&link, &id, kind, &payload) else {
             // The frame was never queued; only then is fallback safe.
             self.drop_direct();
-        }
-        self.request_supervisor(command, timeout_ms).await
+            return self.request_supervisor(command, timeout_ms).await;
+        };
+        self.shared
+            .wait(
+                &id,
+                reply,
+                timeout_ms,
+                &link.socket_path,
+                "session",
+                "the direct session connection closed",
+            )
+            .await
     }
 
     /// Send one command envelope to the supervisor, bypassing any direct
