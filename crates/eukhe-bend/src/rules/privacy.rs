@@ -66,16 +66,7 @@ impl Class {
     }
 
     const fn tag(self) -> u32 {
-        match self {
-            Class::Person => 0,
-            Class::Email => 1,
-            Class::Phone => 2,
-            Class::Ip => 3,
-            Class::Id => 4,
-            Class::Key => 5,
-            Class::Card => 6,
-            Class::Iban => 7,
-        }
+        self as u32
     }
 }
 

@@ -121,10 +121,7 @@ fn val(w: &mut Writer, v: Val) {
 fn decls(w: &mut Writer, decls: &[Decl]) {
     w.list(decls, |w, d| {
         w.nat(d.id)
-            .tag(match d.ty {
-                Ty::Nat => 0,
-                Ty::Bool => 1,
-            })
+            .tag(d.ty as u32)
             .tag(u32::from(d.local))
             .bool(d.persist)
             .bool(d.replicate);
@@ -147,10 +144,7 @@ fn family(w: &mut Writer, family: &[Agent<'_>]) {
 }
 
 fn layer(w: &mut Writer, layer: Layer) {
-    w.tag(match layer {
-        Layer::Config => 0,
-        Layer::Agent => 1,
-    });
+    w.tag(layer as u32);
 }
 
 fn read_val(r: &mut Reader<'_>) -> Result<Val, WireError> {
@@ -261,10 +255,7 @@ pub fn written(table: &[Decl], sets: &[Bind], flag: Flag) -> Vec<Bind> {
     w.tag(4);
     decls(&mut w, table);
     binds(&mut w, sets);
-    w.tag(match flag {
-        Flag::Persist => 0,
-        Flag::Replicate => 1,
-    });
+    w.tag(flag as u32);
     Entry::CvarLayers.evaluate(&mut w, read_binds)
 }
 

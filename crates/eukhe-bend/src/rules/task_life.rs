@@ -152,10 +152,7 @@ pub struct Row {
 }
 
 fn put_policy(request: &mut Writer, policy: Policy) {
-    request.tag(match policy {
-        Policy::FailFast => 0,
-        Policy::AllSettled => 1,
-    });
+    request.tag(policy as u32);
 }
 
 fn get_policy(reply: &mut Reader<'_>) -> Result<Policy, WireError> {
@@ -163,15 +160,7 @@ fn get_policy(reply: &mut Reader<'_>) -> Result<Policy, WireError> {
 }
 
 fn put_outcome(request: &mut Writer, outcome: Outcome) {
-    request
-        .tag(match outcome.status {
-            Status::Completed => 0,
-            Status::Failed => 1,
-            Status::Aborted => 2,
-            Status::Orphaned => 3,
-            Status::Faulted => 4,
-        })
-        .nat(outcome.payload);
+    request.tag(outcome.status as u32).nat(outcome.payload);
 }
 
 fn get_outcome(reply: &mut Reader<'_>) -> Result<Outcome, WireError> {
@@ -275,11 +264,7 @@ fn put_event(request: &mut Writer, event: Event) {
 }
 
 fn put_mark(request: &mut Writer, mark: Mark) {
-    request.tag(match mark {
-        Mark::Clear => 0,
-        Mark::Restart => 1,
-        Mark::Request => 2,
-    });
+    request.tag(mark as u32);
 }
 
 fn get_mark(reply: &mut Reader<'_>) -> Result<Mark, WireError> {

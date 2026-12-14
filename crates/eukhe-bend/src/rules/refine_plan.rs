@@ -353,30 +353,15 @@ fn put_eds(writer: &mut Writer, eds: &[Ed]) {
 }
 
 fn verb_tag(verb: Verb) -> u32 {
-    match verb {
-        Verb::Create => 0,
-        Verb::Update => 1,
-        Verb::Delete => 2,
-    }
+    verb as u32
 }
 
 fn comp_tag(comp: Comp) -> u32 {
-    match comp {
-        Comp::Prompt => 0,
-        Comp::Memory => 1,
-        Comp::Skill => 2,
-        Comp::Subagent => 3,
-        Comp::Factory => 4,
-    }
+    comp as u32
 }
 
 fn val_tag(val: Val) -> u32 {
-    match val {
-        Val::Missing => 0,
-        Val::Null => 1,
-        Val::Object => 2,
-        Val::Other => 3,
-    }
+    val as u32
 }
 
 fn read_verb(reader: &mut Reader<'_>) -> Result<Verb, WireError> {

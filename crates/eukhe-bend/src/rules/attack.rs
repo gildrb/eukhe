@@ -25,11 +25,7 @@ pub enum Outcome {
 
 impl Outcome {
     fn tag(self) -> u32 {
-        match self {
-            Outcome::Survived => 0,
-            Outcome::Clean => 1,
-            Outcome::Unrun => 2,
-        }
+        self as u32
     }
 }
 

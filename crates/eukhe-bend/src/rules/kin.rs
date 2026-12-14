@@ -96,11 +96,7 @@ pub fn admit(message: &Message<'_>) -> Admission {
 /// core.
 #[must_use]
 pub fn land(state: TargetState) -> Landing {
-    let code = match state {
-        TargetState::Busy => 0,
-        TargetState::Idle => 1,
-        TargetState::Parked => 2,
-    };
+    let code = state as u32;
     Entry::Kin.evaluate(Writer::new().tag(1).tag(code), |reader| {
         reader.choice(
             "a kin landing",

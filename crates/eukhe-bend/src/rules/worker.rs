@@ -168,18 +168,11 @@ pub fn forward_pick(
 }
 
 fn kind_code(kind: GateKind) -> u64 {
-    match kind {
-        GateKind::Request => 0,
-        GateKind::Tool => 1,
-        GateKind::Spawn => 2,
-    }
+    kind as u64
 }
 
 fn put_state(w: &mut Writer, state: &PauseState) {
-    w.tag(match state.mode {
-        PauseMode::Run => 0,
-        PauseMode::Paused => 1,
-    });
+    w.tag(state.mode as u32);
     w.optional(state.parked, Writer::nat);
     w.count(state.kept.len());
     for id in &state.kept {

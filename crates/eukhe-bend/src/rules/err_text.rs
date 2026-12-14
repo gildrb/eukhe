@@ -28,14 +28,7 @@ pub enum Rule {
 
 impl Rule {
     const fn tag(self) -> u32 {
-        match self {
-            Rule::Limit => 0,
-            Rule::Transient => 1,
-            Rule::CodexTerminal => 2,
-            Rule::CodexRetryable => 3,
-            Rule::CodexUsageCode => 4,
-            Rule::Timeout => 5,
-        }
+        self as u32
     }
 }
 

@@ -55,11 +55,7 @@ pub fn reopened(made: u64) -> Reopened {
 /// The give-up of a session's worker after a `prior` last relaunch.
 #[must_use]
 pub fn gave_up(prior: Prior) -> GaveUp {
-    let tag = match prior {
-        Prior::Clear => 1,
-        Prior::Unsettled => 2,
-        Prior::Ended => 3,
-    };
+    let tag = prior as u64 + 1;
     Entry::RestartTurn.evaluate(Writer::new().nat(tag), |reader| {
         // A give-up answers Relaunch (2) or Retire (3).
         match reader.tag_of(4, "what follows a give-up")? {

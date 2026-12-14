@@ -90,10 +90,7 @@ pub enum Step {
 fn write_facts(facts: Facts, request: &mut Writer) {
     request
         .bool(facts.mode == Mode::Autonomous)
-        .tag(match facts.answer {
-            Answer::Settled => 0,
-            Answer::Broken => 1,
-        });
+        .tag(facts.answer as u32);
     match facts.checks {
         Checks::Unchecked => {
             request.tag(0);
@@ -105,12 +102,7 @@ fn write_facts(facts: Facts, request: &mut Writer) {
             request.tag(2).tag(label.tag());
         }
     }
-    request
-        .tag(match facts.budget {
-            Budget::Working => 0,
-            Budget::Short => 1,
-        })
-        .tag(facts.reading.tag());
+    request.tag(facts.budget as u32).tag(facts.reading.tag());
 }
 
 /// The step of an autonomous run at a final answer with `facts`.

@@ -131,11 +131,7 @@ pub fn leaves(leaves: &[(u64, Outcome)]) -> (Vec<u64>, Vec<u64>) {
     let mut request = Writer::new();
     request.tag(1).count(leaves.len());
     for &(path, outcome) in leaves {
-        request.nat(path).tag(match outcome {
-            Outcome::Good => 0,
-            Outcome::BadType => 1,
-            Outcome::Undeclared => 2,
-        });
+        request.nat(path).tag(outcome as u32);
     }
     Entry::Config.evaluate(&mut request, |reply| {
         Ok((reply.list(Reader::nat)?, reply.list(Reader::nat)?))
@@ -229,13 +225,7 @@ pub fn project<V>(
     keys: Vec<(Vec<String>, V)>,
 ) -> Result<(Vec<(Vec<String>, V)>, Vec<String>), Error> {
     let mut request = Writer::new();
-    request
-        .tag(3)
-        .tag(match trust {
-            Trust::Trusted => 0,
-            Trust::Untrusted => 1,
-        })
-        .count(keys.len());
+    request.tag(3).tag(trust as u32).count(keys.len());
     for (place, (path, _)) in keys.iter().enumerate() {
         request.nat(place as u64).count(path.len());
         for name in path {

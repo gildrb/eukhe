@@ -27,12 +27,7 @@ pub enum Verdict {
 
 impl Verdict {
     fn tag(self) -> u32 {
-        match self {
-            Verdict::Confirmed => 0,
-            Verdict::Refuted => 1,
-            Verdict::Broken => 2,
-            Verdict::Unjudged => 3,
-        }
+        self as u32
     }
 
     fn read(reader: &mut Reader<'_>) -> Result<Self, WireError> {
@@ -136,11 +131,7 @@ pub enum Actor {
 impl Actor {
     /// The tag of the actor on the wire.
     pub(crate) fn tag(self) -> u32 {
-        match self {
-            Actor::Owner => 0,
-            Actor::Worker => 1,
-            Actor::Verifier => 2,
-        }
+        self as u32
     }
 }
 
@@ -273,13 +264,7 @@ pub fn grade_until(evidence: Evidence) -> Result<Verdict, Error> {
 ///
 /// A compiled-core failure or a malformed reply (an inconsistent build).
 pub fn grade_judge(answer: Answer) -> Result<Verdict, Error> {
-    let tag = match answer {
-        Answer::Yes => 0,
-        Answer::No => 1,
-        Answer::Unreadable => 2,
-        Answer::Unavailable => 3,
-        Answer::Stopped => 4,
-    };
+    let tag = answer as u32;
     let mut request = Writer::new();
     request.tag(6).tag(tag);
     Entry::Verify.query(&mut request, Verdict::read)

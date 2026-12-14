@@ -100,13 +100,19 @@ impl Writer {
         Writer::default()
     }
 
+    /// Records `error` unless one is already recorded: the first failure
+    /// wins, and `finish` answers it.
+    fn fail(&mut self, error: WireError) {
+        if self.error.is_none() {
+            self.error = Some(error);
+        }
+    }
+
     /// A Nat: canonical decimal, then `,`. Above [`NAT_MAX`] the writer
     /// records `NatTooLarge` and `finish` answers it.
     pub fn nat(&mut self, n: u64) -> &mut Writer {
         if n > NAT_MAX {
-            if self.error.is_none() {
-                self.error = Some(WireError::NatTooLarge(n));
-            }
+            self.fail(WireError::NatTooLarge(n));
             return self;
         }
         self.digits(n)
@@ -145,9 +151,7 @@ impl Writer {
     pub fn str(&mut self, s: &str) -> &mut Writer {
         let n = s.chars().count();
         if n > STR_MAX {
-            if self.error.is_none() {
-                self.error = Some(WireError::StrTooLong(n));
-            }
+            self.fail(WireError::StrTooLong(n));
             return self;
         }
         self.count(n);
@@ -172,14 +176,11 @@ impl Writer {
 
     /// A list's length; the items follow.
     pub fn count(&mut self, n: usize) -> &mut Writer {
-        if let Ok(n) = u64::try_from(n) {
-            self.nat(n)
-        } else {
-            if self.error.is_none() {
-                self.error = Some(WireError::NatTooLarge(u64::MAX));
-            }
-            self
-        }
+        let Ok(n) = u64::try_from(n) else {
+            self.fail(WireError::NatTooLarge(u64::MAX));
+            return self;
+        };
+        self.nat(n)
     }
 
     /// A `Maybe` tag followed by the payload only for `Some`.

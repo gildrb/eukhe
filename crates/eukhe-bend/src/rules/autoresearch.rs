@@ -262,10 +262,7 @@ fn put_strs(w: &mut Writer, xs: &[String]) {
 
 fn put_config(w: &mut Writer, c: &Config) {
     w.str(&c.name).str(&c.goal).str(&c.metric).str(&c.unit);
-    w.tag(match c.direction {
-        Direction::Lower => 0,
-        Direction::Higher => 1,
-    });
+    w.tag(c.direction as u32);
     put_strs(w, &c.secondary);
     put_strs(w, &c.scope);
     put_strs(w, &c.off_limits);
@@ -273,12 +270,7 @@ fn put_config(w: &mut Writer, c: &Config) {
 }
 
 fn status_tag(s: Status) -> u32 {
-    match s {
-        Status::Keep => 0,
-        Status::Discard => 1,
-        Status::Crash => 2,
-        Status::ChecksFailed => 3,
-    }
+    s as u32
 }
 
 fn put_event(w: &mut Writer, e: &Event) {
@@ -321,10 +313,7 @@ fn put_event(w: &mut Writer, e: &Event) {
             w.tag(5).u32(*run).str(reason);
         }
         Event::SetMode(mode) => {
-            w.tag(6).tag(match mode {
-                Mode::On => 0,
-                Mode::Off => 1,
-            });
+            w.tag(6).tag(*mode as u32);
         }
     }
 }

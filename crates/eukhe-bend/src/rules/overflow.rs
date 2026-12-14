@@ -21,12 +21,7 @@ pub enum Stop {
 
 impl Stop {
     const fn tag(self) -> u32 {
-        match self {
-            Stop::Stop => 0,
-            Stop::Length => 1,
-            Stop::Other => 2,
-            Stop::Error => 3,
-        }
+        self as u32
     }
 }
 

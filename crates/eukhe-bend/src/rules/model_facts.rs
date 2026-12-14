@@ -34,10 +34,7 @@ fn put_answer(request: &mut Writer, answer: Option<bool>) {
 pub fn adaptive(compat: Option<bool>, answer: Option<bool>) -> bool {
     let mut request = Writer::new();
     request.tag(1);
-    match compat {
-        None => request.tag(0),
-        Some(flag) => request.tag(1).bool(flag),
-    };
+    request.optional(compat, |request, flag| request.bool(flag));
     put_answer(&mut request, answer);
     Entry::ModelFacts.evaluate(&mut request, crate::wire::read_bool)
 }
@@ -104,14 +101,7 @@ fn put_entry(request: &mut Writer, entry: MapEntry) {
 }
 
 const fn level_tag(level: Level) -> u32 {
-    match level {
-        Level::Minimal => 0,
-        Level::Low => 1,
-        Level::Medium => 2,
-        Level::High => 3,
-        Level::Xhigh => 4,
-        Level::Max => 5,
-    }
+    level as u32
 }
 
 /// The Bedrock request shape the rulebook's `bedrock_reasoning` names.

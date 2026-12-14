@@ -134,10 +134,7 @@ fn row_codes(tag: u32, rows: &[Row]) -> Result<Vec<u64>, Error> {
         request
             .nat(maybe_code(row.before))
             .nat(maybe_code(row.now))
-            .nat(match row.reach {
-                Reach::Open => 0,
-                Reach::Held => 1,
-            });
+            .nat(row.reach as u64);
     }
     Entry::Undo.query(&mut request, |reader| {
         reader.one_per(rows.len(), "one answer per row", crate::wire::read_nat)

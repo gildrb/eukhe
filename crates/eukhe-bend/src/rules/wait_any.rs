@@ -123,11 +123,7 @@ pub fn poll(named: Targets, signals: Signals, targets: &[Target]) -> Pick {
         .bool(signals.late)
         .count(targets.len());
     for target in targets {
-        request.nat(match target {
-            Target::Running => 0,
-            Target::Ready => 1,
-            Target::Gone => 2,
-        });
+        request.nat(*target as u64);
     }
     Entry::WaitAny.evaluate(&mut request, |reader| {
         Ok(match reader.tag_of(5, "a wait poll")? {
@@ -157,17 +153,8 @@ pub fn step(wake: Wake, delivery: Delivery, event: Event) -> Stepped {
         .tag(1)
         .bool(wake == Wake::Notice)
         .nat(delivery.watchers.min(most))
-        .nat(match delivery.phase {
-            Phase::Live => 0,
-            Phase::Kept => 1,
-            Phase::Sent => 2,
-        })
-        .nat(match event {
-            Event::Watch => 0,
-            Event::Unwatch => 1,
-            Event::Settles => 2,
-            Event::Taken => 3,
-        });
+        .nat(delivery.phase as u64)
+        .nat(event as u64);
     Entry::WaitAny.evaluate(&mut request, |reader| {
         let watchers = reader.nat()?;
         let phase = reader.choice("a delivery phase", &[Phase::Live, Phase::Kept, Phase::Sent])?;

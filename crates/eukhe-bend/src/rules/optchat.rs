@@ -161,10 +161,7 @@ impl Planner {
     /// merges that start before message `due` (the largest end a request
     /// asked to see summarized; `laws/optchat.bend` H4).
     pub fn candidates(&mut self, demand: Demand, due: u64) -> Vec<Node> {
-        let tag = match demand {
-            Demand::Background => 5,
-            Demand::Turn => 6,
-        };
+        let tag = demand as u32 + 5;
         self.stepper.decide(
             |w| {
                 w.tag(tag).nat(due.min(NAT_MAX));

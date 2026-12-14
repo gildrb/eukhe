@@ -28,10 +28,7 @@ pub enum Status {
 impl Status {
     #[must_use]
     pub fn is_running(self) -> bool {
-        match self {
-            Status::Running => true,
-            Status::Finished | Status::Failed | Status::Cancelled => false,
-        }
+        matches!(self, Status::Running)
     }
 }
 
@@ -346,19 +343,11 @@ fn put_lim(w: &mut Writer, lim: Lim) {
 }
 
 fn put_status(w: &mut Writer, status: Status) {
-    w.tag(match status {
-        Status::Running => 0,
-        Status::Finished => 1,
-        Status::Failed => 2,
-        Status::Cancelled => 3,
-    });
+    w.tag(status as u32);
 }
 
 fn put_dir(w: &mut Writer, dir: Dir) {
-    w.tag(match dir {
-        Dir::Left => 0,
-        Dir::Right => 1,
-    });
+    w.tag(dir as u32);
 }
 
 fn put_path(w: &mut Writer, path: &[Dir]) {

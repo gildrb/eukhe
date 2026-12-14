@@ -141,10 +141,7 @@ pub fn step(state: &LoopState, event: &LoopEvent) -> Result<(LoopState, LoopAct)
         } => {
             w.tag(4)
                 .nat(*iteration)
-                .tag(match outcome {
-                    TurnOutcome::Ran => 0,
-                    TurnOutcome::Errored => 1,
-                })
+                .tag(*outcome as u32)
                 .bool(*blocked)
                 .nat(*now_ms)
                 .bool(*funded);
@@ -361,17 +358,11 @@ fn put_state(w: &mut Writer, state: &LoopState) {
     w.optional(state.deadline_ms, Writer::nat);
     put_condition(w, state.condition.as_ref());
     w.str(&state.prompt).nat(state.failures);
-    match state.last_check {
-        None => w.tag(0),
-        Some(LoopCheck {
-            iteration,
-            evidence,
-        }) => {
-            w.tag(1).nat(iteration);
-            put_evidence(w, evidence);
-            w
-        }
-    };
+    w.optional(state.last_check, |w, check| {
+        w.nat(check.iteration);
+        put_evidence(w, check.evidence);
+        w
+    });
 }
 
 fn read_state(r: &mut Reader<'_>) -> Result<LoopState, WireError> {

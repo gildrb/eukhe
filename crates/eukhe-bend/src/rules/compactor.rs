@@ -133,12 +133,7 @@ impl Pend {
             Pend::Made => request.tag(0),
             Pend::Owed(left) => request.tag(1).nat(u64::from(left)),
         };
-        request.tag(match outcome {
-            Outcome::Built => 0,
-            Outcome::Failed => 1,
-            Outcome::Disk => 2,
-            Outcome::Stopped => 3,
-        });
+        request.tag(outcome as u32);
         Entry::Compactor.evaluate(&mut request, |reader| {
             Ok(match reader.tag_of(2, "a pending node")? {
                 0 => Pend::Made,

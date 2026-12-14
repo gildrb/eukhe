@@ -138,12 +138,7 @@ pub fn from_stop(raw: Option<&str>, request_id: Option<&str>) -> (StreamFailureK
 /// terminal marker.
 #[must_use]
 pub fn dropped(block: Block) -> String {
-    let tag = match block {
-        Block::Thinking => 0,
-        Block::Text => 1,
-        Block::ToolCall => 2,
-        Block::None => 3,
-    };
+    let tag = block as u32;
     let mut request = Writer::new();
     request.tag(4).tag(tag);
     Entry::StreamFailure.evaluate(&mut request, read_string)

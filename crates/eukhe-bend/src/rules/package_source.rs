@@ -159,27 +159,11 @@ pub fn error_text(input: &str, flaw: Flaw) -> String {
 }
 
 fn put_part(writer: &mut Writer, part: Part) -> &mut Writer {
-    writer.tag(match part {
-        Part::GitHost => 0,
-        Part::GitPath => 1,
-        Part::GitRef => 2,
-        Part::CloneUrl => 3,
-        Part::NpmSpec => 4,
-        Part::NpmName => 5,
-    })
+    writer.tag(part as u32)
 }
 
 fn put_defect(writer: &mut Writer, defect: Defect) -> &mut Writer {
-    writer.tag(match defect {
-        Defect::Empty => 0,
-        Defect::EmptySegment => 1,
-        Defect::DotSegment => 2,
-        Defect::DrivePrefix => 3,
-        Defect::Backslash => 4,
-        Defect::ControlCharacter => 5,
-        Defect::LeadingDash => 6,
-        Defect::Slash => 7,
-    })
+    writer.tag(defect as u32)
 }
 
 fn read_git(reader: &mut Reader<'_>) -> Result<Git, WireError> {

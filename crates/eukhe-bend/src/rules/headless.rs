@@ -110,19 +110,7 @@ impl Unanswered {
     }
 
     fn tag(self) -> u32 {
-        match self {
-            Unanswered::ModelError => 0,
-            Unanswered::RunLimit => 1,
-            Unanswered::NoModel => 2,
-            Unanswered::ForcedTool => 3,
-            Unanswered::Faulted => 4,
-            Unanswered::Aborted => 5,
-            Unanswered::Reset => 6,
-            Unanswered::Stale => 7,
-            Unanswered::Withdrawn => 8,
-            Unanswered::Other => 9,
-            Unanswered::BudgetRefused => 10,
-        }
+        self as u32
     }
 
     fn read(reader: &mut Reader<'_>) -> Result<Self, WireError> {
@@ -244,27 +232,14 @@ fn exit_code(reader: &mut Reader<'_>) -> Result<u8, WireError> {
 /// A compiled-core failure or a malformed reply (an inconsistent build).
 pub fn exit(facts: &ExitFacts) -> Result<Exit, Error> {
     let mut request = Writer::new();
-    request.bool(facts.command_failed).tag(match facts.wait {
-        Wait::Quiet => 0,
-        Wait::GaveUp => 1,
-        Wait::BudgetDeadline => 2,
-    });
+    request.bool(facts.command_failed).tag(facts.wait as u32);
     match facts.run {
         RunEnd::NoRun => request.tag(0),
         RunEnd::Answered => request.tag(1),
         RunEnd::Unanswered(reason) => request.tag(2).tag(reason.tag()),
     };
     request
-        .tag(match facts.primary {
-            Primary::Nothing => 0,
-            Primary::Answer => 1,
-            Primary::Unfinished => 2,
-            Primary::ProviderError => 3,
-            Primary::Aborted => 4,
-            Primary::SlashOk => 5,
-            Primary::SlashFailed => 6,
-            Primary::BudgetRefused => 7,
-        })
+        .tag(facts.primary as u32)
         .bool(facts.compaction_failed)
         .bool(facts.budget_answered);
     Entry::HeadlessExit.query(&mut request, |reader| {
@@ -378,12 +353,7 @@ pub fn task(cause: ExitCause, activity: Activity, report: Report) -> Result<Task
             Activity::Acted => true,
             Activity::ReadOnly => false,
         })
-        .tag(match report {
-            Report::Unasked => 0,
-            Report::Done => 1,
-            Report::Left => 2,
-            Report::Unjudged => 3,
-        });
+        .tag(report as u32);
     Entry::HeadlessTask.query(&mut request, |reader| {
         let code = exit_code(reader)?;
         let task = reader.choice(

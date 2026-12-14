@@ -35,11 +35,7 @@ pub enum Step {
 /// `seen`.
 #[must_use]
 pub fn step(rebases: u32, seen: Seen) -> Step {
-    let tag = match seen {
-        Seen::Same => 0,
-        Seen::Gone => 1,
-        Seen::Moved => 2,
-    };
+    let tag = seen as u32;
     Entry::DocPublish.evaluate(Writer::new().u32(rebases).tag(tag), |reader| {
         reader.choice("a publish step", &[Step::Place, Step::Rebase, Step::Refuse])
     })

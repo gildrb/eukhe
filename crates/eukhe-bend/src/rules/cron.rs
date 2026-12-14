@@ -221,12 +221,7 @@ fn time(ms: u64) -> u64 {
 }
 
 fn put_fact(request: &mut Writer, fact: &Fact) {
-    request.tag(match fact.status {
-        Status::Active => 0,
-        Status::Paused => 1,
-        Status::Completed => 2,
-        Status::Cancelled => 3,
-    });
+    request.tag(fact.status as u32);
     match fact.plan {
         Plan::Once => request.tag(0),
         Plan::Every(ms) => request.tag(1).nat(time(ms)),
@@ -331,11 +326,7 @@ pub fn halt(fact: &Fact, how: Halt) -> Cut {
     let mut request = Writer::new();
     request.tag(6);
     put_fact(&mut request, fact);
-    request.tag(match how {
-        Halt::Pause => 0,
-        Halt::Stop => 1,
-        Halt::Delete => 2,
-    });
+    request.tag(how as u32);
     Entry::Cron.evaluate(&mut request, get_cut)
 }
 

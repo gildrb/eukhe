@@ -67,18 +67,11 @@ pub enum Id {
 }
 
 fn put_after(request: &mut Writer, after: After) {
-    request.tag(match after {
-        After::Absent => 0,
-        After::NotSafe => 1,
-        After::Safe => 2,
-    });
+    request.tag(after as u32);
 }
 
 fn put_order(request: &mut Writer, order: Order) {
-    request.tag(match order {
-        Order::Ascending => 0,
-        Order::Descending => 1,
-    });
+    request.tag(order as u32);
 }
 
 /// Where a scan starts (`Sc.start`): without a cursor at the beginning, in
@@ -101,21 +94,10 @@ pub fn start(
         Some(Order::Ascending) => request.tag(1),
         Some(Order::Descending) => request.tag(2),
     };
-    match cursor {
-        None => {
-            request.tag(0);
-        }
-        Some(Cursor { after, mark }) => {
-            request.tag(1);
-            put_after(&mut request, after);
-            request.tag(match mark {
-                Mark::Absent => 0,
-                Mark::Ascending => 1,
-                Mark::Descending => 2,
-                Mark::Other => 3,
-            });
-        }
-    }
+    request.optional(cursor, |request, Cursor { after, mark }| {
+        put_after(request, after);
+        request.tag(mark as u32)
+    });
     put_order(&mut request, fallback);
     Entry::Scan.query(&mut request, |reply| {
         Ok(match reply.tag_of(2, "a scan start")? {
@@ -140,15 +122,10 @@ pub fn start(
 pub fn cursor_id(after: Option<After>) -> Result<Id, Error> {
     let mut request = Writer::new();
     request.tag(1);
-    match after {
-        None => {
-            request.tag(0);
-        }
-        Some(after) => {
-            request.tag(1);
-            put_after(&mut request, after);
-        }
-    }
+    request.optional(after, |request, after| {
+        put_after(request, after);
+        request
+    });
     Entry::Scan.query(&mut request, |reply| {
         Ok(match reply.tag_of(3, "a cursor id")? {
             0 => Id::Absent,

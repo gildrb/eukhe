@@ -173,11 +173,7 @@ impl Use {
 }
 
 fn put_phase(w: &mut Writer, phase: Phase) {
-    w.tag(match phase {
-        Phase::Working => 0,
-        Phase::WrapUp => 1,
-        Phase::Exhausted => 2,
-    });
+    w.tag(phase as u32);
 }
 
 pub(crate) fn put_acct(w: &mut Writer, acct: &Acct) {

@@ -159,22 +159,11 @@ pub enum Prefix {
 }
 
 fn put_kind(w: &mut Writer, kind: Kind) {
-    w.tag(match kind {
-        Kind::Interactive => 0,
-        Kind::Headless => 1,
-        Kind::Sdk => 2,
-        Kind::Scheduled => 3,
-        Kind::Loop => 4,
-        Kind::Autoresearch => 5,
-    });
+    w.tag(kind as u32);
 }
 
 fn put_auth(w: &mut Writer, auth: Auth) {
-    w.tag(match auth {
-        Auth::Plan => 0,
-        Auth::ApiKey => 1,
-        Auth::Local => 2,
-    });
+    w.tag(auth as u32);
 }
 
 fn put_val(w: &mut Writer, val: Val) {
@@ -290,10 +279,7 @@ pub fn profile(kind: Kind, auth: Auth) -> Result<Lims, Error> {
 pub fn preset(scale: Scale, kind: Kind, auth: Auth) -> Result<Lims, Error> {
     Entry::Limits.try_decide(
         |w| {
-            w.tag(2).tag(match scale {
-                Scale::Quick => 0,
-                Scale::Deep => 1,
-            });
+            w.tag(2).tag(scale as u32);
             put_kind(w, kind);
             put_auth(w, auth);
         },

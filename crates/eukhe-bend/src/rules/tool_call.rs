@@ -313,10 +313,7 @@ pub fn stop<C>(call: Option<C>, cause: AbortCause, intent: Intent) -> Stop<C> {
 }
 
 fn put_replay(request: &mut Writer, replay: Replay) -> &mut Writer {
-    request.tag(match replay {
-        Replay::Safe => 0,
-        Replay::Unsafe => 1,
-    })
+    request.tag(replay as u32)
 }
 
 /// The tool as resolved now: 0 gone, 1 offered (its policy follows).

@@ -77,11 +77,7 @@ pub fn content(loaded: Loaded) -> Result<Content, Error> {
 ///
 /// Only from an inconsistent build (see [`crate::expect_core`]).
 pub fn publishes(plan: Plan) -> Result<bool, Error> {
-    let change = match plan.change {
-        Change::None => 0,
-        Change::Created => 1,
-        Change::Loaded => 2,
-    };
+    let change = plan.change as u32;
     let mut request = Writer::new();
     request
         .tag(1)

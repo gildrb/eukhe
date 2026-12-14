@@ -70,12 +70,7 @@ impl<'a> Names<'a> {
 }
 
 fn code(class: PathClass) -> u64 {
-    match class {
-        PathClass::Inside => 0,
-        PathClass::Outside => 1,
-        PathClass::Protected => 2,
-        PathClass::Secret => 3,
-    }
+    class as u64
 }
 
 /// The class of `access` to `resolved` under the own rules `own`, the path

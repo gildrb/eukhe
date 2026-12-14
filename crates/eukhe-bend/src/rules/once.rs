@@ -161,13 +161,7 @@ impl Effect {
 
     /// The next record of the journal: the life after it.
     pub fn record(&mut self, record: Record) -> Life {
-        let tag = match record {
-            Record::Intended => 0,
-            Record::Started => 1,
-            Record::Finished => 2,
-            Record::Unknown => 3,
-            Record::Unstarted => 4,
-        };
+        let tag = record as u32;
         self.life = self.stepper.decide(
             |w| {
                 w.tag(0).tag(tag);
@@ -190,10 +184,7 @@ impl Effect {
     pub fn restart(&mut self, mode: Mode, policy: Policy, seen: Seen) -> Verdict {
         self.stepper.decide(
             |w| {
-                w.tag(1).tag(match mode {
-                    Mode::Resume => 0,
-                    Mode::Stop => 1,
-                });
+                w.tag(1).tag(mode as u32);
                 match policy {
                     Policy::Never => {
                         w.tag(0);
@@ -202,17 +193,10 @@ impl Effect {
                         w.tag(1);
                     }
                     Policy::Keyed { dedup, cap } => {
-                        w.tag(2).nat(u64::from(cap)).tag(match dedup {
-                            Dedup::Undeclared => 0,
-                            Dedup::Lasting => 1,
-                        });
+                        w.tag(2).nat(u64::from(cap)).tag(dedup as u32);
                     }
                 }
-                w.tag(match seen {
-                    Seen::Dark => 0,
-                    Seen::Landed => 1,
-                    Seen::Clean => 2,
-                });
+                w.tag(seen as u32);
             },
             get_verdict,
         )

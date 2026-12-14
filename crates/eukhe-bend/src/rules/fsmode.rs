@@ -50,12 +50,7 @@ pub fn socket_dir(node: Node, owner_uid: u32, own_uid: u32, mode: u32) -> DirVer
     let mut request = Writer::new();
     request
         .tag(0)
-        .tag(match node {
-            Node::Missing => 0,
-            Node::Dir => 1,
-            Node::Link => 2,
-            Node::Other => 3,
-        })
+        .tag(node as u32)
         .u32(owner_uid)
         .u32(own_uid)
         .u32(mode);
@@ -107,10 +102,7 @@ pub enum Made {
 #[must_use]
 pub fn made_mode(made: Made) -> u32 {
     let mut request = Writer::new();
-    request.tag(2).tag(match made {
-        Made::Dir => 0,
-        Made::File => 1,
-    });
+    request.tag(2).tag(made as u32);
     Entry::Fsmode.evaluate(&mut request, mode_of)
 }
 
@@ -146,11 +138,7 @@ pub fn session_cwd(cwd: Option<&str>, stat: Stat) -> Result<Cwd, Error> {
     let mut request = Writer::new();
     request.tag(3);
     request.optional(cwd, Writer::str);
-    request.tag(match stat {
-        Stat::Absent => 0,
-        Stat::File => 1,
-        Stat::Dir => 2,
-    });
+    request.tag(stat as u32);
     Entry::Fsmode.query(&mut request, |reader| {
         reader.choice(
             "a working dir verdict",
