@@ -16,7 +16,9 @@ use crate::skills::frontmatter::parse_frontmatter;
 pub(super) struct Rule {
     pub(super) name: String,
     description: String,
-    conditions: Vec<Regex>,
+    /// Each condition's source pattern beside its compiled regex: the injection
+    /// names the trigger that fired, so a pattern is part of what a match reports.
+    conditions: Vec<(String, Regex)>,
     ast_conditions: Vec<String>,
     pub(super) question: Option<String>,
     scopes: Vec<Scope>,
@@ -108,9 +110,9 @@ impl Rule {
             let regex = compile(pattern)?;
             if !conditions
                 .iter()
-                .any(|other: &Regex| other.as_str() == regex.as_str())
+                .any(|(_, other): &(String, Regex)| other.as_str() == regex.as_str())
             {
-                conditions.push(regex);
+                conditions.push((pattern.to_owned(), regex));
             }
         }
         let ast_conditions = unique_strings(&fields["astCondition"]);
@@ -152,7 +154,7 @@ impl Rule {
         field(
             &mut out,
             "condition",
-            self.conditions.iter().map(Regex::as_str),
+            self.conditions.iter().map(|(pattern, _)| pattern),
         );
         field(&mut out, "astCondition", self.ast_conditions.iter());
         field(&mut out, "question", self.question.iter());
@@ -175,7 +177,7 @@ impl Rule {
 
     /// Only unjudged regex triggers may interrupt an incomplete output.
     pub(super) fn matches_regex(&self, output: &Output) -> bool {
-        self.has_regex() && self.in_scope(output) && self.regex_hit(&output.content)
+        self.has_regex() && self.in_scope(output) && self.regex_hit(&output.content).is_some()
     }
 
     fn in_scope(&self, output: &Output) -> bool {
@@ -184,14 +186,17 @@ impl Rule {
             && (self.globs.is_empty() || path_matches(&self.globs, output))
     }
 
-    fn regex_hit(&self, content: &str) -> bool {
+    /// The first condition that fires, as its source pattern. The interruption names it:
+    /// "a rule fired" alone leaves the reader to guess which of a rule's triggers did.
+    pub(super) fn regex_hit(&self, content: &str) -> Option<&str> {
         self.conditions
             .iter()
-            .any(|regex| match regex.is_match(content) {
-                Ok(hit) => hit,
+            .find_map(|(pattern, regex)| match regex.is_match(content) {
+                Ok(true) => Some(pattern.as_str()),
+                Ok(false) => None,
                 Err(error) => {
                     tracing::warn!(rule = %self.name, %error, "rule condition failed");
-                    false
+                    None
                 }
             })
     }
@@ -204,7 +209,7 @@ impl Rule {
         if self.conditions.is_empty() && self.ast_conditions.is_empty() {
             return self.question.is_some();
         }
-        if self.regex_hit(&output.content) {
+        if self.regex_hit(&output.content).is_some() {
             return true;
         }
         // Only these tools project written source instead of serialized arguments.
@@ -218,19 +223,22 @@ impl Rule {
     }
 
     /// A double escape can compile but match a literal backslash. Only try this
-    /// alternative after the original missed the conversation.
+    /// alternative after the original missed the conversation. The pattern text is repaired
+    /// with its regex, so what a saved rule reports is what it matches.
     pub(super) fn repaired(&self) -> Option<Self> {
         if !self
             .conditions
             .iter()
-            .any(|regex| regex.as_str().contains(r"\\"))
+            .any(|(pattern, _)| pattern.contains(r"\\"))
         {
             return None;
         }
         let mut repaired = self.clone();
-        for regex in &mut repaired.conditions {
-            if regex.as_str().contains(r"\\") {
-                *regex = Regex::new(&regex.as_str().replace(r"\\", r"\")).ok()?;
+        for (pattern, regex) in &mut repaired.conditions {
+            if pattern.contains(r"\\") {
+                let unescaped = pattern.replace(r"\\", r"\");
+                *regex = Regex::new(&unescaped).ok()?;
+                *pattern = unescaped;
             }
         }
         Some(repaired)

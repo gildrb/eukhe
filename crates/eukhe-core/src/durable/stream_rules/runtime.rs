@@ -121,18 +121,25 @@ impl Active {
     }
 
     fn partial(&self, outputs: &[Output]) -> HookResult<EntryDraft> {
-        self.feedback(
-            Feedback::Interrupt,
-            self.rules
+        let matched = self.rules.iter().filter_map(|rule| {
+            outputs
                 .iter()
-                .filter(|rule| outputs.iter().any(|output| rule.matches_regex(output))),
-        )
+                .find(|output| rule.matches_regex(output))
+                .and_then(|output| {
+                    rule.regex_hit(&output.content)
+                        .map(|pattern| (rule, outputs.first().expect("an output"), pattern))
+                })
+        });
+        self.feedback(Feedback::Interrupt, matched)
     }
 
+    /// One block per rule that fired, naming what triggered it: the rule, the pattern that
+    /// matched, and where it matched (a prose stream, or a named tool call on a path). Without
+    /// those, "a rule fired" leaves the reader to guess which trigger and which output.
     fn feedback<'a>(
         &self,
         kind: Feedback,
-        matched: impl Iterator<Item = &'a Rule>,
+        matched: impl Iterator<Item = (&'a Rule, &'a Output, &'a str)>,
     ) -> HookResult<EntryDraft> {
         let (tag, instruction) = match kind {
             Feedback::Interrupt => ("system-interrupt", "Output interrupted: violated a user-defined rule. Retry the response and comply with the rule below."),
@@ -140,15 +147,16 @@ impl Active {
         };
         let mut content = String::new();
         let mut names = Vec::new();
-        for rule in matched {
-            names.push(&rule.name);
+        for (rule, output, pattern) in matched {
+            names.push(rule.name.clone());
             if !content.is_empty() {
                 content.push_str("\n\n");
             }
+            let origin = output.origin();
             let _ = write!(
                 content,
-                "<{tag} reason=\"rule_violation\" rule=\"{}\">\n{instruction}\n\n{}\n</{tag}>",
-                rule.name, rule.body
+                "<{tag} reason=\"rule_violation\" rule=\"{}\" trigger=\"{pattern}\" where=\"{origin}\">\n{instruction}\n\n{body}\n</{tag}>",
+                rule.name, body = rule.body
             );
         }
         if names.is_empty() {
@@ -300,9 +308,14 @@ fn completed(active: Arc<Active>) -> ReviewResponse {
             tokio::task::spawn_blocking(move || {
                 active.feedback(
                     Feedback::Interrupt,
-                    active.rules.iter().filter(|rule| {
-                        rule.question.is_none()
-                            && complete.iter().any(|output| rule.matches(output))
+                    active.rules.iter().filter_map(|rule| {
+                        if rule.question.is_some() {
+                            return None;
+                        }
+                        let output = complete.iter().find(|output| rule.matches(output))?;
+                        // A judge-less rule fires on its triggers or on structural patterns; a
+                        // structural match has no regex to name, so the origin carries the weight.
+                        Some((rule, output, rule.regex_hit(&output.content).unwrap_or("*")))
                     }),
                 )
             })
@@ -361,7 +374,10 @@ fn judged(active: Arc<Active>, deps: Arc<HostDeps>, cx: Context) -> ReviewRespon
                 .await
                 {
                     Ok(true) => {
-                        flagged.push(rule);
+                        let output = &complete[j];
+                        // The judge decides the question, so the reminder names the question
+                        // that fired rather than a regex that never ran.
+                        flagged.push((rule, output, question.as_str()));
                         last = Some(i);
                     }
                     Ok(false) => (),
@@ -467,5 +483,70 @@ mod tests {
         Arc::get_mut(&mut rules).unwrap().rules[0].question =
             Some("Does it bypass type checking?".to_owned());
         assert!(completed(rules)(&message).await.unwrap().is_none());
+    }
+
+    /// The text a draft injects: the user message it feeds the next attempt.
+    fn injected_text(draft: &EntryDraft) -> String {
+        let messages = draft
+            .model
+            .as_ref()
+            .expect("an injection feeds the next attempt");
+        let [eukhe_types::pi_ai::Message::User(user)] = messages.as_slice() else {
+            panic!("an injection is one user message, got {}", messages.len());
+        };
+        match &user.content {
+            UserContent::Text(text) => text.clone(),
+            UserContent::Blocks(blocks) => blocks
+                .iter()
+                .map(|block| match block {
+                    eukhe_types::pi_ai::UserContentBlock::Text(text) => text.text.clone(),
+                    eukhe_types::pi_ai::UserContentBlock::Image(_) => {
+                        panic!("an injection carries no image")
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(""),
+        }
+    }
+
+    /// The injected entry is the only trace a run leaves of why it stopped, so it names the
+    /// rule, the trigger that fired and the output it fired on.
+    #[test]
+    fn an_interruption_names_the_rule_trigger_and_output() {
+        let draft = active("tool:write(*.ts)")
+            .partial(&[Output {
+                scope: "tool:write".to_owned(),
+                path: Some("src/app.ts".to_owned()),
+                content: "return value as any;".to_owned(),
+            }])
+            .unwrap()
+            .expect("an interruption");
+        let text = injected_text(&draft);
+        assert!(text.contains(r#"rule="avoid""#), "{text}");
+        assert!(text.contains(r#"trigger="as any""#), "{text}");
+        assert!(
+            text.contains(r#"where="tool:write on src/app.ts""#),
+            "{text}"
+        );
+        assert!(
+            text.ends_with("Narrow the type first.\n</system-interrupt>"),
+            "{text}"
+        );
+    }
+
+    /// A prose interruption has no path, so it names the stream instead.
+    #[test]
+    fn a_prose_interruption_names_the_stream() {
+        let draft = active("text")
+            .partial(&[Output {
+                scope: "text".to_owned(),
+                path: None,
+                content: "cast it as any here".to_owned(),
+            }])
+            .unwrap()
+            .expect("an interruption");
+        let text = injected_text(&draft);
+        assert!(text.contains(r#"trigger="as any""#), "{text}");
+        assert!(text.contains(r#"where="text""#), "{text}");
     }
 }

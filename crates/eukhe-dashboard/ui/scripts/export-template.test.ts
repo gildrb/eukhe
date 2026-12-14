@@ -133,6 +133,27 @@ test("tool-call arguments of the wrong kind show as invalid, not as text", async
   expect(reads.find((text) => text.includes("~/project/src/main.rs"))).toContain(":10-14");
 });
 
+test("a user message shows each of its images as a data URL", async () => {
+  const window = await render(legacy);
+  const images = [...window.document.querySelectorAll("#messages .message-image")].map(
+    (image) => image.getAttribute("src"),
+  );
+  expect(images).toContain("data:image/png;base64,iVBORw0KGgo=");
+  const withImage = [...window.document.querySelectorAll("#messages .user-message")].filter(
+    (element) => element.querySelector(".message-image") !== null,
+  );
+  expect(withImage.length).toBeGreaterThan(0);
+});
+
+test("a message without images has no empty image block", async () => {
+  const window = await render(legacy);
+  const users = [...window.document.querySelectorAll("#messages .user-message")];
+  expect(users.length).toBeGreaterThan(1);
+  const withBlock = users.filter((element) => element.querySelector(".message-images") !== null);
+  expect(withBlock.length).toBe(1);
+  expect(withBlock[0].querySelectorAll(".message-image").length).toBe(1);
+});
+
 describe("the JSONL download is the header and the entries as exported", () => {
   test.each([
     ["legacy", legacy],

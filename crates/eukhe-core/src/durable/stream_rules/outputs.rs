@@ -11,6 +11,17 @@ pub(super) struct Output {
     pub(super) content: String,
 }
 
+impl Output {
+    /// Where this output came from, as an interruption names it: a prose stream, or the tool
+    /// call it came from with the path it touched.
+    pub(super) fn origin(&self) -> String {
+        match self.path.as_deref() {
+            Some(path) => format!("{} on {path}", self.scope),
+            None => self.scope.clone(),
+        }
+    }
+}
+
 /// One output per tool call (per target for edits), then one per prose stream.
 pub(super) fn outputs(message: &AssistantMessage) -> Vec<Output> {
     let mut result = Vec::new();
