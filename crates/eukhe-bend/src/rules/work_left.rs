@@ -37,12 +37,7 @@ impl Reading {
     /// The reading's tag on the wire (the work-left and autonomous
     /// requests): 0 not read, 1 no work left, 2 work left, 3 no verdict.
     pub(crate) fn tag(self) -> u32 {
-        match self {
-            Self::Unread => 0,
-            Self::Finished => 1,
-            Self::Left => 2,
-            Self::Unjudged => 3,
-        }
+        self as u32
     }
 }
 

@@ -317,18 +317,6 @@ fn read_evidence(r: &mut Reader<'_>) -> Result<LoopEvidence, WireError> {
     })
 }
 
-fn end_tag(end: LoopEnd) -> u32 {
-    match end {
-        LoopEnd::Satisfied => 0,
-        LoopEnd::CheckBroke => 1,
-        LoopEnd::OutOfTurns => 2,
-        LoopEnd::OutOfTime => 3,
-        LoopEnd::TurnsFailed => 4,
-        LoopEnd::OutOfBudget => 5,
-        LoopEnd::Stopped => 6,
-    }
-}
-
 fn read_end(r: &mut Reader<'_>) -> Result<LoopEnd, WireError> {
     r.choice(
         "a loop end",
@@ -351,7 +339,7 @@ fn put_state(w: &mut Writer, state: &LoopState) {
         LoopPhase::Turn => w.tag(2),
         LoopPhase::Judging => w.tag(3),
         LoopPhase::Paused => w.tag(4),
-        LoopPhase::Ended { end } => w.tag(5).tag(end_tag(end)),
+        LoopPhase::Ended { end } => w.tag(5).tag(end as u32),
     };
     w.nat(state.iteration);
     w.optional(state.remaining, Writer::nat);

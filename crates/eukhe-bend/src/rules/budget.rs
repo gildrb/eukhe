@@ -164,11 +164,7 @@ pub(crate) fn put_ask(w: &mut Writer, ask: Ask) {
 
 impl Use {
     fn tag(self) -> u32 {
-        match self {
-            Self::Work => 0,
-            Self::Final => 1,
-            Self::Side => 2,
-        }
+        self as u32
     }
 }
 

@@ -203,12 +203,7 @@ pub enum Label {
 
 impl Label {
     pub(super) fn tag(self) -> u32 {
-        match self {
-            Self::Verified => 0,
-            Self::Failed => 1,
-            Self::Unverified => 2,
-            Self::Passed => 3,
-        }
+        self as u32
     }
 
     pub(super) fn read(reader: &mut Reader<'_>) -> Result<Self, WireError> {

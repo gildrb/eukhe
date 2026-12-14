@@ -18,11 +18,7 @@ pub enum Layer {
 
 impl Layer {
     const fn tag(self) -> u64 {
-        match self {
-            Self::Family => 0,
-            Self::Model => 1,
-            Self::Host => 2,
-        }
+        self as u64
     }
 }
 
