@@ -22,7 +22,7 @@ import { dateSpan, fmt } from "../lib/format.ts";
 import { request, run } from "../lib/link.ts";
 import { useStore, type Frame } from "../lib/store.ts";
 import { messageSpeed, modelName } from "../lib/turn.ts";
-import type { Model } from "../lib/types.ts";
+import type { Message, Model } from "../lib/types.ts";
 import { colors, media, radius, size, space, stroke, type, weight } from "../tokens.stylex.ts";
 import { ui } from "../ui.ts";
 import {
@@ -52,6 +52,15 @@ const valueText = (value: unknown) => (typeof value === "string" ? value : JSON.
 /** `MEMORY_VIEW_CEILING` (eukhe-types/src/daemon/memory.rs): the view's ceiling in bytes. */
 const VIEW_CEILING = 128_000;
 const EVENTS_SHOWN = 200;
+
+/** The link's status word: a fixed label per status, the raw value when unknown. */
+const LINK_WORDS: Record<string, string> = {
+  open: "Connected",
+  connecting: "Connecting",
+  offline: "Offline",
+  unavailable: "eukhe is not running",
+  unpaired: "Not paired",
+};
 
 type Result = { text: string; error: boolean } | null;
 
@@ -546,6 +555,11 @@ type Stats = {
   contextUsage?: { tokens: number; contextWindow: number; percent?: number };
 } | null;
 
+/** The settled assistant messages with a counted usage, newest first. */
+function settleUsage(messages: Message[]): Message[] {
+  return messages.filter((message) => message.role === "assistant" && message.usage).toReversed();
+}
+
 export function Usage() {
   const session = useStore((state) => state.session);
   const running = useStore((state) => Boolean(state.session?.turn.running));
@@ -558,15 +572,7 @@ export function Usage() {
       setError(failure.message),
     );
   }, [sessionId, running]);
-  const calls = useMemo(
-    () =>
-      session
-        ? session.messages
-            .filter((message) => message.role === "assistant" && message.usage)
-            .toReversed()
-        : [],
-    [session?.messages],
-  );
+  const calls = useMemo(() => (session ? settleUsage(session.messages) : []), [session?.messages]);
   if (!session) return <NoChat />;
   if (error) return <Status text={`Usage did not load. ${error}`} error />;
   if (!stats) return <p {...stylex.props(ui.tertiary)}>Reading</p>;
@@ -875,18 +881,12 @@ export function Advanced() {
 export function About() {
   const link = useStore((state) => state.link);
   const session = useStore((state) => state.session);
-  const words: Record<string, string> = {
-    open: "Connected",
-    connecting: "Connecting",
-    offline: "Offline",
-    unavailable: "eukhe is not running",
-    unpaired: "Not paired",
-  };
+  const linkWord = LINK_WORDS[link.status] ?? link.status;
   return (
     <Figures
       pairs={[
         ["Build", link.hello?.build ?? "Unknown", true],
-        ["Link to eukhe", words[link.status] ?? link.status],
+        ["Link to eukhe", linkWord],
         ["Protocol", link.hello ? String(link.hello.protocol) : "Unknown"],
         ["Chat", session?.id, true],
         ["Folder", session?.state.cwd, true],

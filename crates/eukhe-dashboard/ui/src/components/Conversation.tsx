@@ -17,6 +17,8 @@ import { request, run } from "../lib/link.ts";
 import { bind } from "../lib/session.ts";
 import { store, useStore } from "../lib/store.ts";
 import {
+  assistantMessage,
+  assistantText,
   basename,
   contentText,
   derivePhase,
@@ -420,13 +422,9 @@ function MetaRow({
   isLast: boolean;
   failed: boolean;
 }) {
-  const last = messages.findLast((message) => message.role === "assistant");
+  const last = assistantMessage(messages);
   if (!last) return null;
-  const text = messages
-    .filter((message) => message.role === "assistant")
-    .map((message) => contentText(message.content))
-    .filter(Boolean)
-    .join("\n\n");
+  const text = assistantText(messages);
   const speed = messageSpeed(last);
   return (
     <div {...stylex.props(ui.small, styles.meta)}>

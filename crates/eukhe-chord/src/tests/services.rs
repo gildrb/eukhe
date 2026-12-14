@@ -25,13 +25,13 @@ use crate::services::loopback::create_loopback_service_transport;
 use crate::{
     create_remote_service_binding, define_local_service, define_service,
     parse_service_subscription_snapshot, replicated_state, replicated_state_from_source,
-    MethodFuture, MutableReplicatedState, ProviderSubscription, RemoteServiceBindingOptions,
-    RemoteServiceProvider, RemoteServiceTransport, ReplicatedStateSource,
-    ReplicatedStateSourceAttachment, ReplicatedStateSourceFrame, ReplicatedStateSourceOptions,
-    ReplicatedStateSourceSnapshot, Service, ServiceCall, ServiceHandle, ServiceMemberSnapshot,
-    ServiceMode, ServiceObject, ServiceObserver, ServiceProviderDefinition, ServiceProviderUpdate,
-    ServiceSubscription, ServiceSubscriptionSnapshot, ServiceUpdateListener, SourceFrameListener,
-    StateListener,
+    MethodFuture, MutableReplicatedState, ProviderSubscription, RemoteServiceBinding,
+    RemoteServiceBindingOptions, RemoteServiceProvider, RemoteServiceTransport,
+    ReplicatedStateSource, ReplicatedStateSourceAttachment, ReplicatedStateSourceFrame,
+    ReplicatedStateSourceOptions, ReplicatedStateSourceSnapshot, Service, ServiceCall,
+    ServiceHandle, ServiceMemberSnapshot, ServiceMode, ServiceObject, ServiceObserver,
+    ServiceProviderDefinition, ServiceProviderUpdate, ServiceSubscription,
+    ServiceSubscriptionSnapshot, ServiceUpdateListener, SourceFrameListener, StateListener,
 };
 
 fn bg() -> Context {
@@ -85,10 +85,43 @@ fn set_revision(state: &MutableReplicatedState, value: i64) {
         .unwrap();
 }
 
+/// Revision values as JSON.
+fn list(values: &[i64]) -> Vec<JsonValue> {
+    values.iter().map(|value| json(j!(value))).collect()
+}
+
 fn errors_recorder() -> (Recorder<ChordError>, ErrorReporter) {
     let errors = Recorder::default();
     let record = errors.clone();
     (errors, Arc::new(move |error| record.push(error)))
+}
+
+/// A `RemoteServiceProvider` for one singleton `service`, serving `object`.
+fn singleton_provider(
+    service: &Service<()>,
+    object: ServiceObject,
+) -> Result<RemoteServiceProvider, BoxError> {
+    let provider = RemoteServiceProvider::new([ServiceProviderDefinition::singleton(service)])?;
+    provider.provide(service, object)?;
+    Ok(provider)
+}
+
+/// The members of a provider subscription's single instance, as JSON.
+fn member_snapshots(subscription: &ProviderSubscription) -> Vec<JsonValue> {
+    subscription.snapshot().instances[0]
+        .members
+        .iter()
+        .map(ServiceMemberSnapshot::to_json)
+        .collect()
+}
+
+/// The recorded provider updates, as JSON.
+fn recorded_updates(updates: &Recorder<ServiceProviderUpdate>) -> Vec<JsonValue> {
+    updates
+        .get()
+        .iter()
+        .map(ServiceProviderUpdate::to_json)
+        .collect()
 }
 
 fn binding(
@@ -102,6 +135,21 @@ fn binding(
             .collect(),
         transport,
     )
+}
+
+/// A handle over `service` in a binding ready on the loopback transport of
+/// `provider`.
+async fn ready_handle(
+    service: &Service<()>,
+    provider: RemoteServiceProvider,
+) -> Result<(RemoteServiceBinding, ServiceHandle), BoxError> {
+    let namespace = create_remote_service_binding(binding(
+        &[service],
+        create_loopback_service_transport(provider.clone()),
+    ))?;
+    let handle = namespace.use_service(service)?;
+    namespace.ready(&bg()).await?;
+    Ok((namespace, handle))
 }
 
 fn assert_message<T>(result: Result<T, ChordError>, expected: &str) {
@@ -347,12 +395,7 @@ async fn provides_and_consumes_one_singleton_with_replicated_state() -> Result<(
     );
     assert_eq!(errors.len(), 0);
 
-    let late_namespace = create_remote_service_binding(binding(
-        &[&models],
-        create_loopback_service_transport(provider.clone()),
-    ))?;
-    let late_models = late_namespace.use_service(&models)?;
-    late_namespace.ready(&bg()).await?;
+    let (late_namespace, late_models) = ready_handle(&models, provider.clone()).await?;
     assert_eq!(revision(&late_models), Some(rev(1)));
 
     unsubscribe.dispose();
@@ -377,27 +420,15 @@ async fn publishes_compact_tracked_operations_through_the_remote_provider() -> R
         ServiceMode::Singleton,
         record_updates(&updates),
     )?;
-    let members = |subscription: &ProviderSubscription| -> Vec<JsonValue> {
-        subscription.snapshot().instances[0]
-            .members
-            .iter()
-            .map(ServiceMemberSnapshot::to_json)
-            .collect()
-    };
     assert_eq!(
-        members(&raw),
+        member_snapshots(&raw),
         vec![json(
             j!({ "name": "state", "kind": "state", "sequence": 0, "ops": [["r", initial]] })
         )]
     );
     raw.activate()?;
 
-    let namespace = create_remote_service_binding(binding(
-        &[&timeline],
-        create_loopback_service_transport(provider.clone()),
-    ))?;
-    let handle = namespace.use_service(&timeline)?;
-    namespace.ready(&bg()).await?;
+    let (namespace, handle) = ready_handle(&timeline, provider.clone()).await?;
     let previous = handle.state_value("state")?;
     let next =
         json(j!({ "entries": [{ "id": "one" }, { "id": "two" }], "retained": { "value": 1 } }));
@@ -408,14 +439,7 @@ async fn publishes_compact_tracked_operations_through_the_remote_provider() -> R
             .map(drop)
     })?;
 
-    let recorded = || -> Vec<JsonValue> {
-        updates
-            .get()
-            .iter()
-            .map(ServiceProviderUpdate::to_json)
-            .collect()
-    };
-    assert!(recorded().contains(&json(j!({
+    assert!(recorded_updates(&updates).contains(&json(j!({
         "type": "state", "member": "state", "sequence": 1, "ops": [["p", ["entries"], 1, 0, [{ "id": "two" }]]],
     }))));
     assert_eq!(
@@ -438,13 +462,13 @@ async fn publishes_compact_tracked_operations_through_the_remote_provider() -> R
         Arc::new(|_update, _cx| Ok(())),
     )?;
     assert_eq!(
-        recorded().last().cloned(),
+        recorded_updates(&updates).last().cloned(),
         Some(json(j!({
             "type": "state", "member": "state", "sequence": 2, "ops": [["p", ["entries"], 2, 0, [{ "id": "three" }]]],
         })))
     );
     assert_eq!(
-        members(&late),
+        member_snapshots(&late),
         vec![json(j!({
             "name": "state",
             "kind": "state",
@@ -570,16 +594,10 @@ fn publishes_authoritative_source_references_through_services_without_re_diffing
 #[tokio::test]
 async fn keeps_singleton_facades_stable_when_their_provider_is_replaced() -> Result<(), BoxError> {
     let models = models();
-    let provider = RemoteServiceProvider::new([ServiceProviderDefinition::singleton(&models)])?;
-    provider.provide(&models, models_object(&models_state(1)))?;
-    let namespace = create_remote_service_binding(binding(
-        &[&models],
-        create_loopback_service_transport(provider.clone()),
-    ))?;
-    let handle = namespace.use_service(&models)?;
+    let provider = singleton_provider(&models, models_object(&models_state(1)))?;
+    let (namespace, handle) = ready_handle(&models, provider.clone()).await?;
     let state = handle.member("state")?;
     let select = handle.member("select")?;
-    namespace.ready(&bg()).await?;
     let state_revision = || {
         state
             .value()
@@ -616,7 +634,7 @@ async fn keeps_singleton_facades_stable_when_their_provider_is_replaced() -> Res
 
     assert!(namespace.use_service(&models)?.same(&handle));
     assert!(handle.member("state")?.same(&state));
-    assert_eq!(state_revision(), Some(rev(2)));
+    assert_eq!(revision(&handle), Some(rev(2)));
     select
         .call(
             vec![json(j!({ "provider": "test", "modelId": "replacement" }))],
@@ -632,7 +650,7 @@ async fn keeps_singleton_facades_stable_when_their_provider_is_replaced() -> Res
         provider.replace(&models, noop(noop(ServiceObject::new(), "state"), "select")),
         "replacement must preserve its member shape",
     );
-    assert_eq!(state_revision(), Some(rev(2)));
+    assert_eq!(revision(&handle), Some(rev(2)));
 
     namespace.dispose(&bg()).await?;
     provider.dispose()?;
@@ -642,8 +660,7 @@ async fn keeps_singleton_facades_stable_when_their_provider_is_replaced() -> Res
 #[test]
 fn delivers_active_subscriber_updates_before_reporting_listener_failures() -> Result<(), BoxError> {
     let models = models();
-    let provider = RemoteServiceProvider::new([ServiceProviderDefinition::singleton(&models)])?;
-    provider.provide(&models, models_object(&models_state(1)))?;
+    let provider = singleton_provider(&models, models_object(&models_state(1)))?;
     let delivered = Arc::new(AtomicUsize::new(0));
     let failing = provider.subscribe(
         models.id(),
@@ -678,9 +695,8 @@ fn delivers_active_subscriber_updates_before_reporting_listener_failures() -> Re
 fn does_not_replay_a_queued_revision_already_covered_by_a_new_subscription_snapshot(
 ) -> Result<(), BoxError> {
     let models = models();
-    let provider = RemoteServiceProvider::new([ServiceProviderDefinition::singleton(&models)])?;
     let state = models_state(0);
-    provider.provide(&models, models_object(&state))?;
+    let provider = singleton_provider(&models, models_object(&state))?;
     let late_updates: Recorder<u64> = Recorder::default();
     let late: Arc<Mutex<Option<ProviderSubscription>>> = Arc::default();
     let (target, slot, record, service, id) = (
@@ -737,9 +753,8 @@ fn does_not_replay_a_queued_revision_already_covered_by_a_new_subscription_snaps
 #[test]
 fn replays_every_buffered_update_before_reporting_listener_failures() -> Result<(), BoxError> {
     let models = models();
-    let provider = RemoteServiceProvider::new([ServiceProviderDefinition::singleton(&models)])?;
     let state = models_state(0);
-    provider.provide(&models, models_object(&state))?;
+    let provider = singleton_provider(&models, models_object(&state))?;
     let delivered = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&delivered);
     let subscription = provider.subscribe(
@@ -767,15 +782,9 @@ fn replays_every_buffered_update_before_reporting_listener_failures() -> Result<
 async fn clears_retained_facades_when_providers_and_bindings_are_disposed() -> Result<(), BoxError>
 {
     let models = models();
-    let provider = RemoteServiceProvider::new([ServiceProviderDefinition::singleton(&models)])?;
-    provider.provide(&models, models_object(&models_state(1)))?;
-    let namespace = create_remote_service_binding(binding(
-        &[&models],
-        create_loopback_service_transport(provider.clone()),
-    ))?;
-    let handle = namespace.use_service(&models)?;
+    let provider = singleton_provider(&models, models_object(&models_state(1)))?;
+    let (namespace, handle) = ready_handle(&models, provider.clone()).await?;
     let state = handle.member("state")?;
-    namespace.ready(&bg()).await?;
     assert_eq!(revision(&handle), Some(rev(1)));
 
     provider.dispose()?;
@@ -935,9 +944,8 @@ async fn rejects_namespace_readiness_when_initial_hydration_fails() -> Result<()
 #[tokio::test]
 async fn buffers_state_updates_that_race_subscription_hydration() -> Result<(), BoxError> {
     let models = models();
-    let provider = RemoteServiceProvider::new([ServiceProviderDefinition::singleton(&models)])?;
     let state = models_state(0);
-    provider.provide(&models, models_object(&state))?;
+    let provider = singleton_provider(&models, models_object(&state))?;
     let (target, service) = (provider.clone(), state.clone());
     let transport = CustomTransport {
         invoke: Some(provider.clone()),
@@ -1051,9 +1059,8 @@ async fn clears_replicated_state_after_a_gap_operation_sequence() -> Result<(), 
 async fn hydrates_cold_replicated_state_replicas_and_replaces_them_across_rebinds(
 ) -> Result<(), BoxError> {
     let models = models();
-    let provider = RemoteServiceProvider::new([ServiceProviderDefinition::singleton(&models)])?;
     let state = models_state(0);
-    provider.provide(&models, models_object(&state))?;
+    let provider = singleton_provider(&models, models_object(&state))?;
     let mut options = binding(
         &[&models],
         create_loopback_service_transport(provider.clone()),
@@ -1066,26 +1073,23 @@ async fn hydrates_cold_replicated_state_replicas_and_replaces_them_across_rebind
     handle.member("state")?.subscribe(StateListener::new(
         move |value: JsonValue, _cx, _delivery| record.push(value["revision"].clone()),
     ))?;
-    let seen = || -> Vec<JsonValue> { revisions.get() };
-    let list =
-        |values: &[i64]| -> Vec<JsonValue> { values.iter().map(|value| json(j!(value))).collect() };
     assert_eq!(handle.state_value("state")?, None);
-    assert_eq!(seen(), list(&[]));
+    assert_eq!(revisions.get(), list(&[]));
 
     set_revision(&state, 1);
     namespace.rebind(true, &bg()).await?;
     assert_eq!(revision(&handle), Some(rev(1)));
-    assert_eq!(seen(), list(&[1]));
+    assert_eq!(revisions.get(), list(&[1]));
     set_revision(&state, 2);
-    assert_eq!(seen(), list(&[1, 2]));
+    assert_eq!(revisions.get(), list(&[1, 2]));
 
     namespace.rebind(false, &bg()).await?;
     assert_eq!(handle.state_value("state")?, None);
     set_revision(&state, 3);
-    assert_eq!(seen(), list(&[1, 2]));
+    assert_eq!(revisions.get(), list(&[1, 2]));
     namespace.rebind(true, &bg()).await?;
     assert_eq!(revision(&handle), Some(rev(3)));
-    assert_eq!(seen(), list(&[1, 2, 3]));
+    assert_eq!(revisions.get(), list(&[1, 2, 3]));
 
     namespace.dispose(&bg()).await?;
     provider.dispose()?;

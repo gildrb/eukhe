@@ -59,6 +59,11 @@ impl LocalKeyedValue {
     }
 }
 
+/// The `metadata["value"]` of a resolved local keyed value.
+fn metadata_value(value: &LocalKeyedValue) -> Option<&str> {
+    value.metadata.get("value").map(String::as_str)
+}
+
 fn source_service() -> Service<()> {
     define_service("test.experimental.source").unwrap()
 }
@@ -110,6 +115,23 @@ fn sync_error<T>(result: Result<T, ChordError>) -> String {
         Ok(_) => panic!("expected a synchronous error"),
         Err(error) => error.to_string(),
     }
+}
+
+/// A facet observing `service` and recording each observation's
+/// `(handle, context)` pair.
+fn observer_facet<T: 'static>(
+    id: &str,
+    service: Service<T>,
+    observed: Recorder<(ServiceHandle, Context)>,
+) -> Arc<dyn crate::Facet> {
+    define_facet(id, move |env| -> Step {
+        let observed = observed.clone();
+        env.observe(
+            &service,
+            ServiceObserver::new(move |service, cx| observed.push((service, cx))),
+        )?;
+        Ok(())
+    })
 }
 
 #[tokio::test]
@@ -268,17 +290,7 @@ fn keyed_provider(id: &str, value: &'static str) -> Arc<dyn crate::Facet> {
 #[tokio::test]
 async fn routes_remotely_exposable_keyed_services_through_the_host_provider() -> Step {
     let observed: Recorder<(ServiceHandle, Context)> = Recorder::default();
-    let consumer = {
-        let observed = observed.clone();
-        define_facet("remote-keyed-consumer", move |env| -> Step {
-            let observed = observed.clone();
-            env.observe(
-                &keyed_value(),
-                ServiceObserver::new(move |service, cx| observed.push((service, cx))),
-            )?;
-            Ok(())
-        })
-    };
+    let consumer = observer_facet("remote-keyed-consumer", keyed_value(), observed.clone());
     let host = create_facet_host(FacetOptions {
         facets: vec![consumer, keyed_provider("remote-keyed-provider", "A")],
         ..Default::default()
@@ -397,17 +409,11 @@ async fn terminates_the_host_when_keyed_retirement_publication_fails() -> Step {
 #[tokio::test]
 async fn keeps_unrestricted_local_keyed_services_process_local_across_provider_reloads() -> Step {
     let observed: Recorder<(ServiceHandle, Context)> = Recorder::default();
-    let consumer = {
-        let observed = observed.clone();
-        define_facet("local-keyed-consumer", move |env| -> Step {
-            let observed = observed.clone();
-            env.observe(
-                &local_keyed_value(),
-                ServiceObserver::new(move |service, cx| observed.push((service, cx))),
-            )?;
-            Ok(())
-        })
-    };
+    let consumer = observer_facet(
+        "local-keyed-consumer",
+        local_keyed_value(),
+        observed.clone(),
+    );
     let provider = |value: &'static str| {
         define_facet("local-keyed-provider", move |env| -> Step {
             let values = env.provide_many(&local_keyed_value())?;
@@ -433,11 +439,7 @@ async fn keeps_unrestricted_local_keyed_services_process_local_across_provider_r
     let (first_service, first_context) = observed.get()[0].clone();
     assert_eq!(first_service.get::<LocalKeyedValue>()?.read(), "A");
     assert_eq!(
-        first_service
-            .get::<LocalKeyedValue>()?
-            .metadata
-            .get("value")
-            .map(String::as_str),
+        metadata_value(&first_service.get::<LocalKeyedValue>()?),
         Some("A")
     );
     assert!(!host
@@ -463,11 +465,7 @@ async fn keeps_unrestricted_local_keyed_services_process_local_across_provider_r
     let (second_service, second_context) = observed.get()[1].clone();
     assert_eq!(second_service.get::<LocalKeyedValue>()?.read(), "B");
     assert_eq!(
-        second_service
-            .get::<LocalKeyedValue>()?
-            .metadata
-            .get("value")
-            .map(String::as_str),
+        metadata_value(&second_service.get::<LocalKeyedValue>()?),
         Some("B")
     );
 

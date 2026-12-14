@@ -263,6 +263,21 @@ export function withNote(
   return { ...session, notes: note(session, kind, text, now) };
 }
 
+/** The turn's assistant text in order: the copy button's selection. */
+export function assistantText(messages: Message[]): string {
+  return messages
+    .filter((message) => message.role === "assistant")
+    .map((message) => contentText(message.content))
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+/** A message list's last assistant message: what `agent_end` and the
+ * meta row judge (stop reason, speed, errors). */
+export function assistantMessage(messages: Message[]): Message | undefined {
+  return messages.findLast((message) => message.role === "assistant");
+}
+
 /** Exact speed of a settled assistant message, from `usage` and `timing`. */
 export function messageSpeed(message: Message | undefined | null): Speed | null {
   if (!message || message.role !== "assistant") return null;
@@ -281,14 +296,10 @@ export function messageSpeed(message: Message | undefined | null): Speed | null 
 }
 
 function lastFromMessages(messages: Message[]): Speed | null {
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index];
-    if (message?.role === "assistant") {
-      const speed = messageSpeed(message);
-      return speed ? { ...speed, durationMs: null } : null;
-    }
-  }
-  return null;
+  const last = assistantMessage(messages);
+  if (!last) return null;
+  const speed = messageSpeed(last);
+  return speed ? { ...speed, durationMs: null } : null;
 }
 
 /** Live decode rate: the daemon's exact count of the open reply's output
@@ -363,7 +374,7 @@ export function reduce(session: Session, event: SessionEvent, now: number): Sess
         turn: { ...freshTurn(now), running: true, log: [{ at: now, kind: "start" }] },
       };
     case "agent_end": {
-      const lastAssistant = session.messages.findLast((message) => message.role === "assistant");
+      const lastAssistant = assistantMessage(session.messages);
       const speed = messageSpeed(lastAssistant);
       const stopped = lastAssistant?.stopReason === "aborted";
       const failed =

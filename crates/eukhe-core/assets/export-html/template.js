@@ -39,6 +39,88 @@
           labelMap.set(entry.targetId, entry.label);
         }
       }
+
+      /**
+       * True when the entry is the root of its tree: no parent, or a self-parent. Every walk
+       * that follows `parentId` (buildTree, buildActivePathIds, getPath) stops here, so the
+       * question is answered once.
+       */
+      function isRootEntry(entry) {
+        return !entry.parentId || entry.parentId === entry.id;
+      }
+
+      /**
+       * Walk an entry's ancestors from itself up to the root. Returns [] when the entry is
+       * unknown; each yielded entry has already been yielded by the previous step.
+       */
+      function* ancestors(entry) {
+        let current = entry;
+        while (current) {
+          yield current;
+          if (isRootEntry(current)) break;
+          current = byId.get(current.parentId);
+        }
+      }
+
+      const messageEntryInfos = new Map();
+      for (const entry of entries) {
+        if (entry.type !== 'message') continue;
+        const msg = entry.message;
+        if (msg.role === 'user' || msg.role === 'assistant') {
+          messageEntryInfos.set(entry.id, { kind: msg.role });
+        } else if (msg.role === 'toolResult') {
+          messageEntryInfos.set(entry.id, { kind: 'toolResult', message: msg });
+        } else if (msg.role === 'bashExecution') {
+          messageEntryInfos.set(entry.id, { kind: 'bash', message: msg });
+        } else {
+          messageEntryInfos.set(entry.id, { kind: 'other', role: msg.role });
+        }
+      }
+
+      /**
+       * The classified form of a message entry (null for entries without a message): the
+       * question "which kind of message is this" is answered here once, and `messageRole`
+       * gives the filters the role alone.
+       */
+      function messageInfo(entry) {
+        return entry.type === 'message' ? messageEntryInfos.get(entry.id) ?? null : null;
+      }
+
+      /** The message entry's role (null for entries without a message). */
+      function messageRole(entry) {
+        const info = messageInfo(entry);
+        switch (info?.kind) {
+          case 'user':
+            return 'user';
+          case 'assistant':
+            return 'assistant';
+          case 'toolResult':
+            return 'toolResult';
+          case 'bash':
+            return 'bashExecution';
+          case 'other':
+            return info.role;
+          case undefined:
+            return null;
+        }
+      }
+
+      /**
+       * A message entry's text for the search index: the user and assistant messages' text
+       * blocks joined with no separator (the original `extractContent`), and nothing for the
+       * other kinds. The string-form user content is kept verbatim (a block list would drop
+       * it).
+       */
+      function messageSearchText(entry) {
+        if (entry.type !== 'message') return '';
+        const msg = entry.message;
+        if (msg.role === 'user') {
+          return typeof msg.content === 'string' ? msg.content : extractContent(msg.content);
+        }
+        if (msg.role === 'assistant') return extractContent(msg.content);
+        return '';
+      }
+
       /**
        * Build tree structure from flat entries.
        * Returns array of root nodes, each with { entry, children, label }.
@@ -58,10 +140,10 @@
         for (const entry of entries) {
           const node = nodeMap.get(entry.id);
           if (node === undefined) continue;
-          if (entry.parentId === null || entry.parentId === undefined || entry.parentId === entry.id) {
+          if (isRootEntry(entry)) {
             roots.push(node);
           } else {
-            const parent = nodeMap.get(entry.parentId);
+            const parent = entry.parentId === null ? undefined : nodeMap.get(entry.parentId);
             if (parent) {
               parent.children.push(node);
             } else {
@@ -86,13 +168,11 @@
        */
       function buildActivePathIds(targetId) {
         const ids = new Set();
-        let current = byId.get(targetId);
-        while (current) {
-          ids.add(current.id);
-          if (!current.parentId || current.parentId === current.id) {
-            break;
+        const start = byId.get(targetId);
+        if (start) {
+          for (const entry of ancestors(start)) {
+            ids.add(entry.id);
           }
-          current = byId.get(current.parentId);
         }
         return ids;
       }
@@ -101,16 +181,8 @@
        * Get array of entries from root to target (the conversation path).
        */
       function getPath(targetId) {
-        const path = [];
-        let current = byId.get(targetId);
-        while (current) {
-          path.unshift(current);
-          if (!current.parentId || current.parentId === current.id) {
-            break;
-          }
-          current = byId.get(current.parentId);
-        }
-        return path;
+        const start = byId.get(targetId);
+        return start ? [...ancestors(start)].reverse() : [];
       }
 
       let treeNodeMap = null;
@@ -245,15 +317,6 @@
       let filterMode = 'default';
       let searchQuery = '';
 
-      function hasTextContent(content) {
-        if (typeof content === 'string') return content.trim().length > 0;
-        if (Array.isArray(content)) {
-          for (const c of content) {
-            if (c.type === 'text' && c.text && c.text.trim().length > 0) return true;
-          }
-        }
-        return false;
-      }
 
       function extractContent(content) {
         if (typeof content === 'string') return content;
@@ -288,10 +351,25 @@
 
         switch (entry.type) {
           case 'message': {
-            const msg = entry.message;
-            parts.push(msg.role);
-            if (msg.content) parts.push(extractContent(msg.content));
-            if (msg.role === 'bashExecution' && msg.command) parts.push(msg.command);
+            const info = messageInfo(entry);
+            if (info === null) break;
+            switch (info.kind) {
+              case 'user':
+              case 'assistant':
+                parts.push(info.kind);
+                if (messageSearchText(entry)) parts.push(messageSearchText(entry));
+                break;
+              case 'toolResult':
+                parts.push('toolResult');
+                break;
+              case 'bash':
+                parts.push('bashExecution');
+                if (info.message.command) parts.push(info.message.command);
+                break;
+              case 'other':
+                parts.push(info.role);
+                break;
+            }
             break;
           }
           case 'custom_message':
@@ -339,9 +417,10 @@
 
           if (isCurrentLeaf) return true;
 
-          if (entry.type === 'message' && entry.message.role === 'assistant') {
-            const msg = entry.message;
-            const hasText = hasTextContent(msg.content);
+          const msg = entry.type === 'message' ? entry.message : null;
+          if (msg?.role === 'assistant') {
+            const blocks = Array.isArray(msg.content) ? msg.content : [];
+            const hasText = blocks.some(block => block.type === 'text' && block.text && block.text.trim().length > 0);
             const isErrorOrAborted = msg.stopReason && msg.stopReason !== 'stop' && msg.stopReason !== 'toolUse';
             if (!hasText && !isErrorOrAborted) return false;
           }
@@ -357,10 +436,10 @@
 
           switch (filterMode) {
             case 'user-only':
-              passesFilter = entry.type === 'message' && entry.message.role === 'user';
+              passesFilter = messageRole(entry) === 'user';
               break;
             case 'no-tools':
-              passesFilter = !isSettingsEntry && !(entry.type === 'message' && entry.message.role === 'toolResult');
+              passesFilter = !isSettingsEntry && messageRole(entry) !== 'toolResult';
               break;
             case 'labeled-only':
               passesFilter = label !== undefined;
@@ -577,44 +656,53 @@
         switch (entry.type) {
           case 'message': {
             const msg = entry.message;
-            if (msg.role === 'user') {
-              const rawContent = extractContent(msg.content);
-              const skillBlock = parseSkillBlock(rawContent);
-              if (skillBlock) {
-                let treeHtml = labelHtml + `<span class="tree-role-skill">skill:</span> ${escapeHtml(skillBlock.name)}`;
-                if (skillBlock.userMessage) {
-                  treeHtml += ` · <span class="tree-role-user">user:</span> ${escapeHtml(truncate(normalize(skillBlock.userMessage)))}`;
+            const info = messageInfo(entry);
+            switch (info?.kind) {
+              case 'user': {
+                const skillBlock = parseSkillBlock(messageSearchText(entry));
+                if (skillBlock) {
+                  let treeHtml = labelHtml + `<span class="tree-role-skill">skill:</span> ${escapeHtml(skillBlock.name)}`;
+                  if (skillBlock.userMessage) {
+                    treeHtml += ` · <span class="tree-role-user">user:</span> ${escapeHtml(truncate(normalize(skillBlock.userMessage)))}`;
+                  }
+                  return treeHtml;
                 }
-                return treeHtml;
+                const userMsg = msg.role === 'user' ? msg : null;
+                const content = truncate(normalize(extractContent(userMsg === null ? '' : userMsg.content)));
+                return labelHtml + `<span class="tree-role-user">user:</span> ${escapeHtml(content)}`;
               }
-              const content = truncate(normalize(rawContent));
-              return labelHtml + `<span class="tree-role-user">user:</span> ${escapeHtml(content)}`;
+              case 'assistant': {
+                const assistantMsg = msg.role === 'assistant' ? msg : null;
+                const textContent = truncate(normalize(extractContent(assistantMsg === null ? '' : assistantMsg.content)));
+                if (textContent) {
+                  return labelHtml + `<span class="tree-role-assistant">assistant:</span> ${escapeHtml(textContent)}`;
+                }
+                if (assistantMsg !== null && assistantMsg.stopReason === 'aborted') {
+                  return labelHtml + `<span class="tree-role-assistant">assistant:</span> <span class="tree-muted">(aborted)</span>`;
+                }
+                if (assistantMsg !== null && assistantMsg.errorMessage) {
+                  return labelHtml + `<span class="tree-role-assistant">assistant:</span> <span class="tree-error">${escapeHtml(truncate(assistantMsg.errorMessage))}</span>`;
+                }
+                return labelHtml + `<span class="tree-role-assistant">assistant:</span> <span class="tree-muted">(no text)</span>`;
+              }
+              case 'toolResult': {
+                const toolResultMsg = msg.role === 'toolResult' ? msg : null;
+                const toolCall = toolResultMsg !== null && toolResultMsg.toolCallId ? toolCallMap.get(toolResultMsg.toolCallId) : null;
+                if (toolCall) {
+                  return labelHtml + `<span class="tree-role-tool">${escapeHtml(formatToolCall(toolCall.name, toolCall.arguments))}</span>`;
+                }
+                return labelHtml + `<span class="tree-role-tool">[${escapeHtml(toolResultMsg === null ? 'tool' : toolResultMsg.toolName || 'tool')}]</span>`;
+              }
+              case 'bash': {
+                const bashMsg = msg.role === 'bashExecution' ? msg : null;
+                const cmd = truncate(normalize(bashMsg === null ? '' : bashMsg.command || ''));
+                return labelHtml + `<span class="tree-role-tool">[bash]:</span> ${escapeHtml(cmd)}`;
+              }
+              case 'other':
+                return labelHtml + `<span class="tree-muted">[${escapeHtml(msg.role)}]</span>`;
+              case undefined:
+                return labelHtml + '';
             }
-            if (msg.role === 'assistant') {
-              const textContent = truncate(normalize(extractContent(msg.content)));
-              if (textContent) {
-                return labelHtml + `<span class="tree-role-assistant">assistant:</span> ${escapeHtml(textContent)}`;
-              }
-              if (msg.stopReason === 'aborted') {
-                return labelHtml + `<span class="tree-role-assistant">assistant:</span> <span class="tree-muted">(aborted)</span>`;
-              }
-              if (msg.errorMessage) {
-                return labelHtml + `<span class="tree-role-assistant">assistant:</span> <span class="tree-error">${escapeHtml(truncate(msg.errorMessage))}</span>`;
-              }
-              return labelHtml + `<span class="tree-role-assistant">assistant:</span> <span class="tree-muted">(no text)</span>`;
-            }
-            if (msg.role === 'toolResult') {
-              const toolCall = msg.toolCallId ? toolCallMap.get(msg.toolCallId) : null;
-              if (toolCall) {
-                return labelHtml + `<span class="tree-role-tool">${escapeHtml(formatToolCall(toolCall.name, toolCall.arguments))}</span>`;
-              }
-              return labelHtml + `<span class="tree-role-tool">[${escapeHtml(msg.toolName || 'tool')}]</span>`;
-            }
-            if (msg.role === 'bashExecution') {
-              const cmd = truncate(normalize(msg.command || ''));
-              return labelHtml + `<span class="tree-role-tool">[bash]:</span> ${escapeHtml(cmd)}`;
-            }
-            return labelHtml + `<span class="tree-muted">[${escapeHtml(msg.role)}]</span>`;
           }
           case 'compaction':
             return labelHtml + `<span class="tree-compaction">[compaction: ${Math.round(entry.tokensBefore/1000)}k tokens]</span>`;
@@ -774,15 +862,24 @@
         return extToLang[ext];
       }
 
-      function findToolResult(toolCallId) {
-        for (const entry of entries) {
-          if (entry.type === 'message' && entry.message.role === 'toolResult') {
-            if (entry.message.toolCallId === toolCallId) {
-              return entry.message;
-            }
+      /**
+       * The tool result of a tool call, found once where the entries are decoded: the first
+       * toolResult message whose `toolCallId` matches, in entry order (what `findToolResult`
+       * used to search per call), or null while the call has no result yet.
+       */
+      const toolResultByCallId = new Map();
+      for (const entry of entries) {
+        if (entry.type === 'message' && entry.message.role === 'toolResult') {
+          const result = entry.message;
+          if (!toolResultByCallId.has(result.toolCallId)) {
+            toolResultByCallId.set(result.toolCallId, result);
           }
         }
-        return null;
+      }
+
+      /** The tool result of a tool call: the indexed first match, null while none exists. */
+      function findToolResult(toolCallId) {
+        return toolResultByCallId.get(toolCallId) ?? null;
       }
 
       function formatExpandableOutput(text, maxLines, lang) {
@@ -1086,47 +1183,47 @@
 
         if (entry.type === 'message') {
           const msg = entry.message;
+          switch (messageInfo(entry)?.kind) {
+            case 'user': {
+              const userMsg = msg.role === 'user' ? msg : null;
+              const content = userMsg === null ? '' : userMsg.content;
+              const text = typeof content === 'string' ? content :
+                content.filter(c => c.type === 'text').map(c => c.text).join('\n');
+              const skillBlock = parseSkillBlock(text);
 
-          if (msg.role === 'user') {
-            const content = msg.content;
-            const text = typeof content === 'string' ? content :
-              content.filter(c => c.type === 'text').map(c => c.text).join('\n');
-            const skillBlock = parseSkillBlock(text);
+              if (skillBlock) {
+                const images = Array.isArray(content) ? content.filter(c => c.type === 'image') : [];
+                const hasUserContent = skillBlock.userMessage || images.length > 0;
+                let html = `<div class="skill-user-entry" id="${entryDomId}">${copyBtnHtml}${tsHtml}`;
 
-            if (skillBlock) {
-              const images = Array.isArray(content) ? content.filter(c => c.type === 'image') : [];
-              const hasUserContent = skillBlock.userMessage || images.length > 0;
-              let html = `<div class="skill-user-entry" id="${entryDomId}">${copyBtnHtml}${tsHtml}`;
+                html += `<div class="skill-invocation" onclick="if(window.getSelection().toString())return;this.classList.toggle('expanded')">
+                  <div class="skill-invocation-label">[skill] ${escapeHtml(skillBlock.name)}</div>
+                  <div class="skill-invocation-collapsed">${escapeHtml(skillBlock.name)} (click to expand)</div>
+                  <div class="skill-invocation-content markdown-content">${safeMarkedParse(skillBlock.content)}</div>
+                </div>`;
 
-              html += `<div class="skill-invocation" onclick="if(window.getSelection().toString())return;this.classList.toggle('expanded')">
-                <div class="skill-invocation-label">[skill] ${escapeHtml(skillBlock.name)}</div>
-                <div class="skill-invocation-collapsed">${escapeHtml(skillBlock.name)} (click to expand)</div>
-                <div class="skill-invocation-content markdown-content">${safeMarkedParse(skillBlock.content)}</div>
-              </div>`;
-
-              if (hasUserContent) {
-                html += '<div class="user-message">';
-                if (images.length > 0) {
-                  html += '<div class="message-images">';
-                  for (const img of images) {
-                    html += `<img src="data:${escapeHtml(img.mimeType || 'image/png')};base64,${escapeHtml(img.data || '')}" class="message-image" />`;
+                if (hasUserContent) {
+                  html += '<div class="user-message">';
+                  if (images.length > 0) {
+                    html += '<div class="message-images">';
+                    for (const img of images) {
+                      html += `<img src="data:${escapeHtml(img.mimeType || 'image/png')};base64,${escapeHtml(img.data || '')}" class="message-image" />`;
+                    }
+                    html += '</div>';
+                  }
+                  if (skillBlock.userMessage) {
+                    html += `<div class="markdown-content">${safeMarkedParse(skillBlock.userMessage)}</div>`;
                   }
                   html += '</div>';
                 }
-                if (skillBlock.userMessage) {
-                  html += `<div class="markdown-content">${safeMarkedParse(skillBlock.userMessage)}</div>`;
-                }
+
                 html += '</div>';
+                return html;
               }
 
-              html += '</div>';
-              return html;
-            }
+              let html = `<div class="user-message" id="${entryDomId}">${copyBtnHtml}${tsHtml}`;
 
-            let html = `<div class="user-message" id="${entryDomId}">${copyBtnHtml}${tsHtml}`;
-
-            if (Array.isArray(content)) {
-              const images = content.filter(c => c.type === 'image');
+              const images = Array.isArray(content) ? content.filter(c => c.type === 'image') : [];
               if (images.length > 0) {
                 html += '<div class="message-images">';
                 for (const img of images) {
@@ -1134,62 +1231,70 @@
                 }
                 html += '</div>';
               }
-            }
 
-            if (text.trim()) {
-              html += `<div class="markdown-content">${safeMarkedParse(text)}</div>`;
-            }
-            html += '</div>';
-            return html;
-          }
-
-          if (msg.role === 'assistant') {
-            let html = `<div class="assistant-message" id="${entryDomId}">${copyBtnHtml}${tsHtml}`;
-
-            for (const block of msg.content) {
-              if (block.type === 'text' && block.text.trim()) {
-                html += `<div class="assistant-text markdown-content">${safeMarkedParse(block.text)}</div>`;
-              } else if (block.type === 'thinking' && block.thinking.trim()) {
-                html += `<div class="thinking-block">
-                  <div class="thinking-text">${escapeHtml(block.thinking)}</div>
-                  <div class="thinking-collapsed">Thinking ...</div>
-                </div>`;
+              if (text.trim()) {
+                html += `<div class="markdown-content">${safeMarkedParse(text)}</div>`;
               }
+              html += '</div>';
+              return html;
             }
 
-            for (const block of msg.content) {
-              if (block.type === 'toolCall') {
-                html += renderToolCall(block);
+            case 'assistant': {
+              let html = `<div class="assistant-message" id="${entryDomId}">${copyBtnHtml}${tsHtml}`;
+              const assistantMsg = msg.role === 'assistant' ? msg : null;
+              const blocks = assistantMsg === null || !Array.isArray(assistantMsg.content) ? [] : assistantMsg.content;
+
+              for (const block of blocks) {
+                if (block.type === 'text' && block.text.trim()) {
+                  html += `<div class="assistant-text markdown-content">${safeMarkedParse(block.text)}</div>`;
+                } else if (block.type === 'thinking' && block.thinking.trim()) {
+                  html += `<div class="thinking-block">
+                    <div class="thinking-text">${escapeHtml(block.thinking)}</div>
+                    <div class="thinking-collapsed">Thinking ...</div>
+                  </div>`;
+                }
               }
+
+              for (const block of blocks) {
+                if (block.type === 'toolCall') {
+                  html += renderToolCall(block);
+                }
+              }
+
+              if (assistantMsg !== null && assistantMsg.stopReason === 'aborted') {
+                html += '<div class="error-text">Aborted</div>';
+              } else if (assistantMsg !== null && assistantMsg.stopReason === 'error') {
+                html += `<div class="error-text">Error: ${escapeHtml(assistantMsg.errorMessage || 'Unknown error')}</div>`;
+              }
+
+              html += '</div>';
+              return html;
             }
 
-            if (msg.stopReason === 'aborted') {
-              html += '<div class="error-text">Aborted</div>';
-            } else if (msg.stopReason === 'error') {
-              html += `<div class="error-text">Error: ${escapeHtml(msg.errorMessage || 'Unknown error')}</div>`;
+            case 'bash': {
+              // No exitCode: the command is still running (or ended without one); no exit to show.
+              const bashMsg = msg.role === 'bashExecution' ? msg : null;
+              const failed = bashMsg !== null && bashMsg.exitCode !== undefined && bashMsg.exitCode !== 0;
+              const isError = (bashMsg !== null && bashMsg.cancelled) || failed;
+              let html = `<div class="tool-execution ${isError ? 'error' : 'success'}" id="${entryDomId}">${tsHtml}`;
+              html += `<div class="tool-command">$ ${escapeHtml(bashMsg === null ? '' : bashMsg.command)}</div>`;
+              if (bashMsg !== null && bashMsg.output) html += formatExpandableOutput(bashMsg.output, 10);
+              if (bashMsg !== null && bashMsg.cancelled) {
+                html += '<div style="color: var(--warning)">(cancelled)</div>';
+              } else if (failed) {
+                html += `<div style="color: var(--error)">(exit ${bashMsg === null ? '' : bashMsg.exitCode})</div>`;
+              }
+              html += '</div>';
+              return html;
             }
 
-            html += '</div>';
-            return html;
+            case 'toolResult':
+              return '';
+
+            case 'other':
+            case undefined:
+              break;
           }
-
-          if (msg.role === 'bashExecution') {
-            // No exitCode: the command is still running (or ended without one); no exit to show.
-            const failed = msg.exitCode !== undefined && msg.exitCode !== 0;
-            const isError = msg.cancelled || failed;
-            let html = `<div class="tool-execution ${isError ? 'error' : 'success'}" id="${entryDomId}">${tsHtml}`;
-            html += `<div class="tool-command">$ ${escapeHtml(msg.command)}</div>`;
-            if (msg.output) html += formatExpandableOutput(msg.output, 10);
-            if (msg.cancelled) {
-              html += '<div style="color: var(--warning)">(cancelled)</div>';
-            } else if (failed) {
-              html += `<div style="color: var(--error)">(exit ${msg.exitCode})</div>`;
-            }
-            html += '</div>';
-            return html;
-          }
-
-          if (msg.role === 'toolResult') return '';
         }
 
         if (entry.type === 'model_change') {
@@ -1220,6 +1325,13 @@
 
         return '';
       }
+
+      /** An assistant message's blocks ([] for a malformed message, which has none to render). */
+      function blocksOf(msg) {
+        return Array.isArray(msg.content) ? msg.content : [];
+      }
+
+
       function computeStats(entryList) {
         let userMessages = 0, assistantMessages = 0, toolResults = 0;
         let customMessages = 0, compactions = 0, branchSummaries = 0, toolCalls = 0;
@@ -1246,7 +1358,7 @@
                   cost.cacheWrite += msg.usage.cost.cacheWrite || 0;
                 }
               }
-              toolCalls += msg.content.filter(c => c.type === 'toolCall').length;
+              toolCalls += blocksOf(msg).filter(c => c.type === 'toolCall').length;
             }
             if (msg.role === 'toolResult') toolResults++;
           } else if (entry.type === 'compaction') {
