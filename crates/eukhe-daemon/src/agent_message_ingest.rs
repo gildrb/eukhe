@@ -198,7 +198,7 @@ impl Worker {
 
     /// `agent_messages_status`: the safety status, no side effects.
     pub(crate) fn handle_agent_messages_status(&self) -> DaemonResponse {
-        if let Err(response) = self.require_created("agent_messages_status") {
+        if let Err(response) = self.hosted("agent_messages_status") {
             return response;
         }
         response_success(
@@ -230,7 +230,7 @@ impl Worker {
     /// `agent_messages_resume`: clear the flag and answer the safety
     /// status.
     pub(crate) fn handle_agent_messages_resume(&self) -> DaemonResponse {
-        if let Err(response) = self.require_created("agent_messages_resume") {
+        if let Err(response) = self.hosted("agent_messages_resume") {
             return response;
         }
         self.agent_messages.set_paused(false);

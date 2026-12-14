@@ -516,6 +516,39 @@ pub(crate) fn local_reply(response: &DaemonResponse) -> (Vec<Value>, bool) {
     (vec![response_line(response)], false)
 }
 
+/// The worker's shared command gate, derived once per arm: a session
+/// command may run only on a created session that is not shutting down.
+/// Every guard question the arms asked before their work (`require_created`
+/// / `hosted`) answers here; the answer is the command's failure response.
+// DaemonResponse is the wire response struct and is deliberately wide;
+// the error channel carries the whole response.
+#[allow(clippy::result_large_err)]
+pub(crate) fn worker_command_gate(
+    command: &str,
+    created: bool,
+    shutdown_requested: bool,
+) -> Result<(), DaemonResponse> {
+    if !created {
+        return Err(response_failure(
+            None,
+            command,
+            super::worker::INITIALIZING,
+            None,
+        ));
+    }
+    // A command dispatched while the graceful stop is closing must not
+    // start new work the exit would orphan.
+    if shutdown_requested {
+        return Err(response_failure(
+            None,
+            command,
+            super::worker::SHUTTING_DOWN,
+            None,
+        ));
+    }
+    Ok(())
+}
+
 /// Serialize a standalone response line (`type: "response"`).
 ///
 /// The key order matches the TS wire bytes (`daemon-protocol.ts` `success`/

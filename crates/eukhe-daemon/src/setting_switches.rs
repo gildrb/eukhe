@@ -248,7 +248,7 @@ impl Worker {
     /// and the connection state surface.
     pub(crate) fn handle_set_scoped_models(&self, payload: &Value) -> DaemonResponse {
         const COMMAND: &str = "set_scoped_models";
-        if let Err(response) = self.require_created(COMMAND) {
+        if let Err(response) = self.hosted(COMMAND) {
             return response;
         }
         let Some(scoped) = payload.get("scopedModels").and_then(Value::as_array) else {
@@ -349,7 +349,7 @@ impl Worker {
     /// success without side effects.
     pub(crate) async fn handle_set_service_tier(&self, payload: &Value) -> DaemonResponse {
         const COMMAND: &str = "set_service_tier";
-        if let Err(response) = self.require_created(COMMAND) {
+        if let Err(response) = self.hosted(COMMAND) {
             return response;
         }
         // The tier mutation runs under the replacement gate so a session
@@ -407,7 +407,7 @@ impl Worker {
     #[tracing::instrument(skip(self, payload))]
     pub(crate) async fn handle_set_transport(&self, payload: &Value) -> DaemonResponse {
         const COMMAND: &str = "set_transport";
-        if let Err(response) = self.require_created(COMMAND) {
+        if let Err(response) = self.hosted(COMMAND) {
             return response;
         }
         let Some(transport) = payload
@@ -437,7 +437,7 @@ impl Worker {
         payload: &Value,
     ) -> DaemonResponse {
         let command = lane.name();
-        if let Err(response) = self.require_created(command) {
+        if let Err(response) = self.hosted(command) {
             return response;
         }
         let Some(mode) = payload
@@ -465,7 +465,7 @@ impl Worker {
     #[tracing::instrument(skip(self, payload))]
     pub(crate) async fn handle_set_auto_retry(&self, payload: &Value) -> DaemonResponse {
         const COMMAND: &str = "set_auto_retry";
-        if let Err(response) = self.require_created(COMMAND) {
+        if let Err(response) = self.hosted(COMMAND) {
             return response;
         }
         let Some(enabled) = payload.get("enabled").and_then(Value::as_bool) else {
@@ -484,7 +484,7 @@ impl Worker {
     #[tracing::instrument(skip(self, payload))]
     pub(crate) async fn handle_set_auto_compaction(&self, payload: &Value) -> DaemonResponse {
         const COMMAND: &str = "set_auto_compaction";
-        if let Err(response) = self.require_created(COMMAND) {
+        if let Err(response) = self.hosted(COMMAND) {
             return response;
         }
         let enabled = payload

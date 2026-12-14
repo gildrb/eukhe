@@ -17,7 +17,7 @@ impl Worker {
     /// `get_model_catalog`: the full catalog and the providers with
     /// configured auth.
     pub(crate) fn handle_get_model_catalog(&self) -> DaemonResponse {
-        if let Err(response) = self.require_created("get_model_catalog") {
+        if let Err(response) = self.hosted("get_model_catalog") {
             return response;
         }
         let served = catalog_snapshot(&self.config.agent_dir);

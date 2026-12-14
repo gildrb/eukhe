@@ -448,7 +448,7 @@ impl Worker {
         command: &'static str,
         prepare: impl Future<Output = Result<PreparedReplacement, DaemonResponse>>,
     ) -> DaemonResponse {
-        if let Err(response) = self.require_created(command) {
+        if let Err(response) = self.hosted(command) {
             return response;
         }
         let mut prepared = match prepare.await {

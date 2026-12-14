@@ -501,7 +501,7 @@ impl Worker {
     /// `abort_bash` (TS `abortBash`): kill the in-flight command; the
     /// settled run reports cancelled. Always a success.
     pub(crate) fn handle_abort_bash(&self) -> DaemonResponse {
-        if let Err(response) = self.require_created("abort_bash") {
+        if let Err(response) = self.hosted("abort_bash") {
             return response;
         }
         self.user_bash.abort();

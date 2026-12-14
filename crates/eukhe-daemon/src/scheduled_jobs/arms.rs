@@ -13,7 +13,7 @@ impl Worker {
     /// `cron_list` (TS daemon-mode case): the store's jobs filtered by the
     /// selector and the inactive cut.
     pub(crate) fn handle_cron_list(&self, payload: &Value) -> DaemonResponse {
-        if let Err(response) = self.require_created("cron_list") {
+        if let Err(response) = self.hosted("cron_list") {
             return response;
         }
         let include_inactive = payload
@@ -44,7 +44,7 @@ impl Worker {
     /// `heartbeats_list` (TS daemon-mode `listHeartbeats`): the live or
     /// paused heartbeat jobs as `{ job, sessionName?, firstMessage? }`.
     pub(crate) fn handle_heartbeats_list(&self) -> DaemonResponse {
-        if let Err(response) = self.require_created("heartbeats_list") {
+        if let Err(response) = self.hosted("heartbeats_list") {
             return response;
         }
         let summary = {
@@ -79,7 +79,7 @@ impl Worker {
     /// pause/resume/stop a heartbeat by job id; an unknown id answers the
     /// TS error.
     pub(crate) async fn handle_heartbeat_manage(&self, payload: &Value) -> DaemonResponse {
-        if let Err(response) = self.require_created("heartbeat_manage") {
+        if let Err(response) = self.hosted("heartbeat_manage") {
             return response;
         }
         let active_session_id = payload_text(payload, "activeSessionId");
@@ -115,7 +115,7 @@ impl Worker {
 
     /// `cron_add` (TS daemon-mode case over `createCronJobForState`).
     pub(crate) async fn handle_cron_add(&self, payload: &Value) -> DaemonResponse {
-        if let Err(response) = self.require_created("cron_add") {
+        if let Err(response) = self.hosted("cron_add") {
             return response;
         }
         let input = {
@@ -151,7 +151,7 @@ impl Worker {
     /// `cron_cancel` (TS daemon-mode case): cancel by job id, drop any
     /// queued fire, and re-arm the timer.
     pub(crate) async fn handle_cron_cancel(&self, payload: &Value) -> DaemonResponse {
-        if let Err(response) = self.require_created("cron_cancel") {
+        if let Err(response) = self.hosted("cron_cancel") {
             return response;
         }
         let job_id = payload_text(payload, "jobId");
@@ -179,7 +179,7 @@ impl Worker {
     /// `heartbeat_get` (TS daemon-mode case): the session's live or paused
     /// heartbeat, or null.
     pub(crate) fn handle_heartbeat_get(&self, payload: &Value) -> DaemonResponse {
-        if let Err(response) = self.require_created("heartbeat_get") {
+        if let Err(response) = self.hosted("heartbeat_get") {
             return response;
         }
         let active_session_id = payload_text(payload, "activeSessionId");
@@ -199,7 +199,7 @@ impl Worker {
     /// `heartbeat_set` (TS daemon-mode case over `createHeartbeatForState`):
     /// replace the session's heartbeat.
     pub(crate) async fn handle_heartbeat_set(&self, payload: &Value) -> DaemonResponse {
-        if let Err(response) = self.require_created("heartbeat_set") {
+        if let Err(response) = self.hosted("heartbeat_set") {
             return response;
         }
         let delivery_mode = match normalize_heartbeat_delivery_mode(
@@ -265,7 +265,7 @@ impl Worker {
     /// `updateHeartbeatForState`): pause/resume/clear the session's
     /// heartbeat.
     pub(crate) async fn handle_heartbeat_update(&self, payload: &Value) -> DaemonResponse {
-        if let Err(response) = self.require_created("heartbeat_update") {
+        if let Err(response) = self.hosted("heartbeat_update") {
             return response;
         }
         let active_session_id = payload_text(payload, "activeSessionId");

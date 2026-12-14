@@ -24,13 +24,22 @@ use super::{
     lock_core, response_failure, response_success, CommandResult, HostedSession, KillCloseReason,
     RunAdmission, Worker,
 };
+use crate::protocol::worker_command_gate;
 use crate::protocol::DaemonResponse;
 use crate::side_question::SideQuestionManager;
 
 /// How long a kill waits for every attached client to take its
 /// `session_closed` notice before it answers anyway.
 const KILL_NOTICE_BUDGET: Duration = Duration::from_secs(1);
-const INITIALIZING: &str = "Session is still initializing";
+
+/// The two command failures every pre-work command guard answers:
+/// a session `create` has not installed (`INITIALIZING`), or the worker
+/// is in its graceful stop (`SHUTTING_DOWN`). The shared command gate
+/// ([`crate::protocol::worker_command_gate`]) answers them once for
+/// every arm; [`Worker::ready`] answers them for the plain-reply and
+/// getter paths.
+pub(crate) const INITIALIZING: &str = "Session is still initializing";
+pub(crate) const SHUTTING_DOWN: &str = "Session is shutting down";
 
 impl Worker {
     pub(crate) async fn dispatch(&self, command_type: &str, payload: &Value) -> DaemonResponse {
@@ -42,11 +51,8 @@ impl Worker {
         // These commands include the causes of the error on the wire.
         let detailed =
             |result: CommandResult| respond(result.map_err(|error| format!("{error:#}")));
-        let side_question = |handle: fn(&SideQuestionManager, &Value) -> DaemonResponse| match self
-            .require_created(command_type)
-        {
-            Ok(()) => handle(&self.side_questions, payload),
-            Err(response) => response,
+        let side_question = |handle: fn(&SideQuestionManager, &Value) -> DaemonResponse| {
+            handle(&self.side_questions, payload)
         };
         match command_type {
             "create" => self.handle_create(payload).await,
@@ -241,14 +247,6 @@ impl Worker {
         }
     }
 
-    // DaemonResponse is the wire response struct and is deliberately wide;
-    // the error channel carries the whole response.
-    #[allow(clippy::result_large_err)]
-    pub(crate) fn require_created(&self, command_type: &str) -> Result<(), DaemonResponse> {
-        self.ready()
-            .map_err(|error| response_failure(None, command_type, &error.to_string(), None))
-    }
-
     pub(crate) fn ready_session(&self) -> anyhow::Result<Arc<HostedSession>> {
         self.ready()?;
         self.session
@@ -258,15 +256,8 @@ impl Worker {
 
     pub(crate) fn ready(&self) -> anyhow::Result<()> {
         let core = lock_core(&self.core);
-        if !core.created {
-            return Err(anyhow::Error::msg(INITIALIZING));
-        }
-        // A command dispatched while the graceful stop is closing must not
-        // start new work the exit would orphan.
-        if core.shutdown_requested {
-            return Err(anyhow::Error::msg("Session is shutting down"));
-        }
-        Ok(())
+        worker_command_gate("", core.created, core.shutdown_requested)
+            .map_err(|error| anyhow::Error::msg(error.error.unwrap_or_default()))
     }
 
     /// `replace_acp_mcp_servers`: the session's owner-fenced ACP MCP store.

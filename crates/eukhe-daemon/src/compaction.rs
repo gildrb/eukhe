@@ -309,7 +309,7 @@ async fn resume_loop(
 impl Worker {
     /// `compact { customInstructions? }`.
     pub(crate) async fn handle_compaction(&self, payload: &Value) -> DaemonResponse {
-        if let Err(response) = self.require_created("compact") {
+        if let Err(response) = self.hosted("compact") {
             return response;
         }
         let custom_instructions = payload

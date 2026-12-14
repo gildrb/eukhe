@@ -1222,7 +1222,7 @@ impl Worker {
     }
 
     fn attach_answer(&self, payload: &Value, run_limit_error: Option<String>) -> WorkerAnswer {
-        if let Err(response) = self.require_created("attach") {
+        if let Err(response) = self.hosted("attach") {
             return WorkerAnswer::Typed(response);
         }
         // Warm the context-tree cache at every (re)attach (the operators'

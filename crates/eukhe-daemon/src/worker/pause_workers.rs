@@ -21,9 +21,7 @@ impl Worker {
         action: PauseAction,
     ) -> CommandResult {
         let hosted = self.ready_session()?;
-        let main = hosted
-            .main()
-            .map_err(|error| anyhow::Error::msg(error.to_string()))?;
+        let main = hosted.main()?;
         let deps = hosted.deps();
         let host = deps.children.as_deref().ok_or_else(|| {
             anyhow::Error::msg("This session has no child runtime: it has no workers")
