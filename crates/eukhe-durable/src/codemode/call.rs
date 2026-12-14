@@ -75,12 +75,22 @@ fn cut(text: &str, max: usize) -> String {
     format!("{}...", utf16_prefix(text, max - 3))
 }
 
+/// A failed result: its text is the model's message, and its row is an error
+/// row.
 fn error_result(message: String) -> ToolExecutionResult {
     ToolExecutionResult {
         output: Some(vec![UserContentBlock::Text(TextContent::new(message))]),
         is_error: Some(true),
         ..ToolExecutionResult::default()
     }
+}
+
+/// The error a divergence ends with: the result text and the abort message
+/// carry the same statement.
+fn divergence(message: &str) -> ToolExecutionResult {
+    error_result(format!(
+        "The script took a different path when resumed after a restart: {message}"
+    ))
 }
 
 fn now_ms() -> f64 {
@@ -93,6 +103,11 @@ fn now_ms() -> f64 {
 /// `JSON.stringify(value) ?? ""`.
 fn json_text(value: Option<&JsonValue>) -> String {
     value.map_or_default(ToString::to_string)
+}
+
+/// The nested key of a call: a tool's is `c<id>`, keyed under its name.
+fn call_key(id: u64) -> String {
+    format!("c{id}")
 }
 
 fn describe_call(call: &CodemodeHostCall) -> String {
@@ -513,9 +528,9 @@ impl CodemodeCall {
             journal_length: journal.entries.len() as u64,
             next_replayed: 0,
             replaying: !journal.entries.is_empty(),
+            first_issued: journal.first_issued,
             rerun,
             released: false,
-            first_issued: journal.first_issued,
             durable_issued,
             replayed: journal.entries,
             waiting: Vec::new(),
@@ -703,9 +718,7 @@ impl CodemodeCall {
         if self.ended.is_some() || self.failure.is_some() {
             return;
         }
-        let result = self.with_details(error_result(format!(
-            "The script took a different path when resumed after a restart: {message}"
-        )));
+        let result = self.with_details(divergence(message));
         self.end(result, message.to_owned());
     }
 
@@ -815,11 +828,12 @@ impl CodemodeCall {
             Ok(done) => done,
             Err(error) => return self.call_failed(&call, error),
         };
+        match call.target {
+            CodemodeCallTarget::Tool => self.finish_tool(call.id, &done),
+            CodemodeCallTarget::Global => {}
+        }
         let global = match call.target {
-            CodemodeCallTarget::Tool => {
-                self.finish_tool(call.id, &done);
-                None
-            }
+            CodemodeCallTarget::Tool => None,
             CodemodeCallTarget::Global => Some(JournalGlobal {
                 name: call.name,
                 args: call.args,
@@ -860,11 +874,12 @@ impl CodemodeCall {
     fn on_started(&mut self, fingerprint: String) {
         match &self.start.fingerprint {
             Some(recorded) if *recorded != fingerprint => {
-                let message = format!(
-                    "The script cannot resume: the sandbox changed since it started ({recorded} -> {fingerprint})."
+                self.end(
+                    self.with_details(error_result(format!(
+                        "The script cannot resume: the sandbox changed since it started ({recorded} -> {fingerprint})."
+                    ))),
+                    "Sandbox fingerprint changed".to_owned(),
                 );
-                let result = self.with_details(error_result(message));
-                self.end(result, "Sandbox fingerprint changed".to_owned());
             }
             Some(_) => self.open_gate(),
             None => {
@@ -1159,7 +1174,7 @@ impl CodemodeCall {
         let slots = Arc::clone(&self.model_slots);
         let stopped = Arc::clone(&self.stopped_flag);
         let run = self.run().clone();
-        let key = format!("c{}", call.id);
+        let key = call_key(call.id);
         async move {
             let _slot = if model {
                 let permit = slots.acquire_owned().await.map_err(SessionError::other)?;
@@ -1458,8 +1473,7 @@ async fn check_held(
 ) -> SessionResult<Option<(usize, String)>> {
     let reader: &dyn crate::types::DocumentReader = api.as_ref();
     for (index, call) in calls.iter().enumerate() {
-        let Some(task_id) =
-            nested_call_task(reader, api.task_id(), &format!("c{}", call.id), cx).await?
+        let Some(task_id) = nested_call_task(reader, api.task_id(), &call_key(call.id), cx).await?
         else {
             continue;
         };
