@@ -14,11 +14,26 @@ use super::engine::{
 };
 use super::format;
 use super::js_value::{usize_to_f64, JsError, JsObject, JsValue, TRUE_SCHEMA};
-use super::keywords::{self, Items};
+use super::keywords::{self, Items, Members};
 use super::regexp::JsRegExp;
 use super::resolve::Resolved;
 
 type CheckResult = Result<bool, JsError>;
+
+/// Runs `check` on a keyword's value when the keyword is present; `true` when
+/// the keyword is present and its check fails.
+fn keyword_failed<T>(keyword: Option<T>, check: impl FnOnce(T) -> CheckResult) -> CheckResult {
+    keyword.map_or(Ok(false), |keyword| check(keyword).map(|passed| !passed))
+}
+
+/// The context a `$ref`-family target runs in.
+#[derive(Clone, Copy)]
+enum RefScope {
+    /// `CheckRef`: a fresh context, merged on success.
+    Fresh,
+    /// `CheckRecursiveRef` / `CheckDynamicRef`: the context at hand.
+    Scoped,
+}
 
 impl<'s> Engine<'_, 's> {
     /// `CheckSchema(stack, context, schema, value)`.
@@ -57,91 +72,81 @@ impl<'s> Engine<'_, 's> {
         if let JsValue::Bool(flag) = schema {
             return Ok(*flag);
         }
-        if let Some(type_) = keywords::type_(schema) {
-            if !check_type(type_, value) {
-                return Ok(false);
-            }
+        if keywords::type_(schema).is_some_and(|type_| !check_type(type_, value)) {
+            return Ok(false);
         }
-        if let JsValue::Object(object) = value {
-            if !self.check_object(cx, schema, value, object)? {
-                return Ok(false);
-            }
+        // The value's own keywords: one dispatch on its type. A non-finite
+        // number carries none of the number keywords.
+        let passed = match value {
+            JsValue::Object(object) => self.check_object(cx, schema, value, object),
+            JsValue::Array(items) => self.check_array(cx, schema, items),
+            JsValue::String(text) => self.check_string(schema, text),
+            JsValue::Number(number) => Ok(!number.is_finite() || check_number(schema, *number)),
+            JsValue::Null | JsValue::Bool(_) | JsValue::Function(_) => Ok(true),
+        }?;
+        if !passed {
+            return Ok(false);
         }
-        if let JsValue::Array(items) = value {
-            if !self.check_array(cx, schema, items)? {
-                return Ok(false);
-            }
-        }
-        if let JsValue::String(text) = value {
-            if !self.check_string(schema, text)? {
-                return Ok(false);
-            }
-        }
-        if let JsValue::Number(number) = value {
-            if number.is_finite() && !check_number(schema, *number) {
-                return Ok(false);
-            }
-        }
-        if let Some(reference) = keywords::ref_(schema) {
+        if keyword_failed(keywords::ref_(schema), |reference| {
             let target = self.stack.resolve_ref(reference)?;
-            if !self.check_ref(cx, target, value)? {
-                return Ok(false);
-            }
+            self.check_ref_target(cx, RefScope::Fresh, target, value)
+        })? {
+            return Ok(false);
         }
-        if let Some(reference) = keywords::recursive_ref(schema) {
+        if keyword_failed(keywords::recursive_ref(schema), |reference| {
             let target = self.stack.resolve_recursive_ref(reference)?;
-            if !self.check_scoped_ref(cx, target, value)? {
-                return Ok(false);
-            }
+            self.check_ref_target(cx, RefScope::Scoped, target, value)
+        })? {
+            return Ok(false);
         }
-        if let Some(reference) = keywords::dynamic_ref(schema) {
+        if keyword_failed(keywords::dynamic_ref(schema), |reference| {
             let target = self.stack.resolve_dynamic_ref(reference)?;
-            if !self.check_scoped_ref(cx, target, value)? {
-                return Ok(false);
-            }
+            self.check_ref_target(cx, RefScope::Scoped, target, value)
+        })? {
+            return Ok(false);
         }
-        if let Some(constant) = keywords::const_(schema) {
-            if !const_matches(value, constant) {
-                return Ok(false);
-            }
+        if keywords::const_(schema).is_some_and(|constant| !const_matches(value, constant)) {
+            return Ok(false);
         }
-        if let Some(options) = keywords::enum_(schema) {
-            if !options.iter().any(|option| const_matches(value, option)) {
-                return Ok(false);
-            }
+        if keywords::enum_(schema)
+            .is_some_and(|options| !options.iter().any(|option| const_matches(value, option)))
+        {
+            return Ok(false);
         }
-        if let Some(condition) = keywords::if_(schema) {
-            let branch = if self.check_schema(cx, condition, value)? {
-                keywords::then(schema).unwrap_or(&TRUE_SCHEMA)
-            } else {
-                keywords::else_(schema).unwrap_or(&TRUE_SCHEMA)
-            };
-            if !self.check_schema(cx, branch, value)? {
-                return Ok(false);
-            }
+        if keyword_failed(keywords::if_(schema), |condition| {
+            self.check_schema(cx, condition, value).and_then(|passed| {
+                let branch = if passed {
+                    keywords::then(schema).unwrap_or(&TRUE_SCHEMA)
+                } else {
+                    keywords::else_(schema).unwrap_or(&TRUE_SCHEMA)
+                };
+                self.check_schema(cx, branch, value)
+            })
+        })? {
+            return Ok(false);
         }
-        if let Some(negated) = keywords::not(schema) {
-            if !self.check_not(cx, negated, value)? {
-                return Ok(false);
-            }
+        if keyword_failed(keywords::not(schema), |negated| {
+            self.check_not(cx, negated, value)
+        })? {
+            return Ok(false);
         }
-        if let Some(schemas) = keywords::all_of(schema) {
-            let passed = self.check_each(schemas, value)?;
-            if !(passed.len() == schemas.len() && cx.merge(&passed)) {
-                return Ok(false);
-            }
+        if keyword_failed(keywords::all_of(schema), |schemas| {
+            self.check_each(schemas, value)
+                .map(|passed| passed.len() == schemas.len() && cx.merge(&passed))
+        })? {
+            return Ok(false);
         }
-        if let Some(schemas) = keywords::any_of(schema) {
-            let passed = self.check_each(schemas, value)?;
-            if passed.is_empty() || !cx.merge(&passed) {
-                return Ok(false);
-            }
+        if keyword_failed(keywords::any_of(schema), |schemas| {
+            self.check_each(schemas, value)
+                .map(|passed| !passed.is_empty() && cx.merge(&passed))
+        })? {
+            return Ok(false);
         }
-        if let Some(schemas) = keywords::one_of(schema) {
-            let passed = self.check_each(schemas, value)?;
-            if !(passed.len() == 1 && cx.merge(&passed)) {
-                return Ok(false);
-            }
+        if keyword_failed(keywords::one_of(schema), |schemas| {
+            self.check_each(schemas, value)
+                .map(|passed| passed.len() == 1 && cx.merge(&passed))
+        })? {
+            return Ok(false);
         }
         if let (Some(unevaluated), JsValue::Array(items)) =
             (keywords::unevaluated_items(schema), value)
@@ -150,14 +155,10 @@ impl<'s> Engine<'_, 's> {
                 return Ok(false);
             }
         }
-        if let Some(unevaluated) =
-            keywords::unevaluated_properties(schema).filter(|_| value.is_object())
-        {
-            if !self.check_unevaluated_properties(cx, unevaluated, value)? {
-                return Ok(false);
-            }
-        }
-        Ok(true)
+        Ok(!keyword_failed(
+            keywords::unevaluated_properties(schema).filter(|_| value.is_object()),
+            |unevaluated| self.check_unevaluated_properties(cx, unevaluated, value),
+        )?)
     }
 
     /// Runs each schema in a fresh context; returns the passing contexts.
@@ -188,39 +189,30 @@ impl<'s> Engine<'_, 's> {
         Ok(is_not && (self.mode == Mode::Compiled || cx.merge([&next])))
     }
 
-    /// `CheckRef`: the target runs in a fresh context merged on success.
-    fn check_ref(
-        &mut self,
-        cx: &CheckContext,
-        target: Option<Resolved<'s>>,
-        value: &JsValue,
-    ) -> CheckResult {
-        match (ref_target(target), self.mode) {
-            (RefTarget::Schema(target), Mode::Compiled | Mode::Interpreted) => {
-                let mut next = CheckContext::new();
-                let result = self.check_schema(&mut next, target, value)?;
-                if result {
-                    cx.merge([&next]);
-                }
-                Ok(result)
-            }
-            (RefTarget::Keywordless, Mode::Compiled) => Ok(true),
-            (RefTarget::Primitive(error), Mode::Compiled) => Err(error),
-            (RefTarget::Keywordless | RefTarget::Primitive(_), Mode::Interpreted) => Ok(false),
-        }
-    }
-
-    /// `CheckRecursiveRef` / `CheckDynamicRef`: the target runs in this context.
-    fn check_scoped_ref(
+    /// `CheckRef` / `CheckRecursiveRef` / `CheckDynamicRef`: what a resolved
+    /// target yields. A schema target runs in a fresh context merged on success
+    /// (`RefScope::Fresh`) or in the context at hand (`RefScope::Scoped`); the
+    /// remaining targets carry no keywords, so the compiled check passes them
+    /// while the interpreter rejects them.
+    fn check_ref_target(
         &mut self,
         cx: &mut CheckContext,
+        scope: RefScope,
         target: Option<Resolved<'s>>,
         value: &JsValue,
     ) -> CheckResult {
         match (ref_target(target), self.mode) {
-            (RefTarget::Schema(target), Mode::Compiled | Mode::Interpreted) => {
-                self.check_schema(cx, target, value)
-            }
+            (RefTarget::Schema(target), Mode::Compiled | Mode::Interpreted) => match scope {
+                RefScope::Fresh => {
+                    let mut next = CheckContext::new();
+                    let result = self.check_schema(&mut next, target, value)?;
+                    if result {
+                        cx.merge([&next]);
+                    }
+                    Ok(result)
+                }
+                RefScope::Scoped => self.check_schema(cx, target, value),
+            },
             (RefTarget::Keywordless, Mode::Compiled) => Ok(true),
             (RefTarget::Primitive(error), Mode::Compiled) => Err(error),
             (RefTarget::Keywordless | RefTarget::Primitive(_), Mode::Interpreted) => Ok(false),
@@ -234,63 +226,30 @@ impl<'s> Engine<'_, 's> {
         value: &JsValue,
         object: &JsObject,
     ) -> CheckResult {
-        if let Some(required) = keywords::required(schema) {
-            if !keywords::strings(required).all(|key| object.has_property_key(key)) {
-                return Ok(false);
-            }
+        if keywords::required(schema).is_some_and(|required| {
+            !keywords::strings(required).all(|key| object.has_property_key(key))
+        }) {
+            return Ok(false);
         }
-        if let Some(additional) = keywords::additional_properties(schema) {
-            if !self.check_additional_properties(cx, schema, additional, object)? {
-                return Ok(false);
-            }
+        if keyword_failed(keywords::additional_properties(schema), |additional| {
+            self.check_additional_properties(cx, schema, additional, object)
+        })? {
+            return Ok(false);
         }
-        if let Some(dependencies) = keywords::dependencies(schema) {
-            let is_length = object.len() == 0;
-            let mut is_every = true;
-            for (key, dependency) in dependencies.entries() {
-                let satisfied = !object.has_property_key(&key)
-                    || match dependency {
-                        JsValue::Array(keys) => {
-                            keywords::strings(keys).all(|key| object.has_property_key(key))
-                        }
-                        _ => self.check_schema(cx, dependency, value)?,
-                    };
-                if !satisfied {
-                    is_every = false;
-                    break;
-                }
-            }
-            if !(is_length || is_every) {
-                return Ok(false);
-            }
+        if keyword_failed(keywords::dependencies(schema), |dependencies| {
+            self.dependencies_hold(cx, object, value, dependencies)
+        })? {
+            return Ok(false);
         }
-        if let Some(dependent) = keywords::dependent_required(schema) {
-            let is_length = object.len() == 0;
-            let is_every = dependent.entries().into_iter().all(|(key, keys)| {
-                !object.has_property_key(&key)
-                    || match keys {
-                        JsValue::Array(keys) => {
-                            keywords::strings(keys).all(|key| object.has_property_key(key))
-                        }
-                        _ => true,
-                    }
-            });
-            if !(is_length || is_every) {
-                return Ok(false);
-            }
+        if keyword_failed(keywords::dependent_required(schema), |dependencies| {
+            self.dependencies_hold(cx, object, value, dependencies)
+        })? {
+            return Ok(false);
         }
-        if let Some(dependent) = keywords::dependent_schemas(schema) {
-            let is_length = object.len() == 0;
-            let mut is_every = true;
-            for (key, dependency) in dependent.entries() {
-                if object.has_property_key(&key) && !self.check_schema(cx, dependency, value)? {
-                    is_every = false;
-                    break;
-                }
-            }
-            if !(is_length || is_every) {
-                return Ok(false);
-            }
+        if keyword_failed(keywords::dependent_schemas(schema), |dependencies| {
+            self.dependencies_hold(cx, object, value, dependencies)
+        })? {
+            return Ok(false);
         }
         if let Some(pattern_properties) = keywords::pattern_properties(schema) {
             for (pattern, property_schema) in pattern_properties.entries() {
@@ -330,6 +289,36 @@ impl<'s> Engine<'_, 's> {
         if keywords::max_properties(schema).is_some_and(|limit| usize_to_f64(object.len()) > limit)
         {
             return Ok(false);
+        }
+        Ok(true)
+    }
+
+    /// `dependencies`, `dependentRequired` and `dependentSchemas`: `true` when
+    /// every present key's dependency holds. An absent key has no dependency,
+    /// and an empty object has no present key, so both hold.
+    fn dependencies_hold(
+        &mut self,
+        cx: &mut CheckContext,
+        object: &JsObject,
+        value: &JsValue,
+        dependencies: Members<'s>,
+    ) -> CheckResult {
+        for (key, dependency) in dependencies.entries() {
+            if !object.has_property_key(&key) {
+                continue;
+            }
+            // `dependentRequired` fixes the key-array shape of every value and
+            // `dependentSchemas` the schema shape, so one dispatch serves all
+            // three keywords.
+            let holds = match dependency {
+                JsValue::Array(keys) => {
+                    keywords::strings(keys).all(|key| object.has_property_key(key))
+                }
+                _ => self.check_schema(cx, dependency, value)?,
+            };
+            if !holds {
+                return Ok(false);
+            }
         }
         Ok(true)
     }
@@ -386,10 +375,15 @@ impl<'s> Engine<'_, 's> {
         if let (Some(additional), Some(Items::Sized(tuple))) =
             (keywords::additional_items(schema), keywords::items(schema))
         {
-            for (index, item) in items.iter().enumerate().skip(tuple.len()) {
-                if !self.check_index(cx, additional, index, item)? {
-                    return Ok(false);
-                }
+            if !self.check_indexed(
+                cx,
+                items
+                    .iter()
+                    .enumerate()
+                    .skip(tuple.len())
+                    .map(|(index, item)| (index, (additional, item))),
+            )? {
+                return Ok(false);
             }
         }
         if let Some(contains) = keywords::contains(schema) {
@@ -400,41 +394,43 @@ impl<'s> Engine<'_, 's> {
                         found = true;
                     }
                 }
-                if items.is_empty() || !found {
+                if !found {
                     return Ok(false);
                 }
             }
         }
-        if let Some(item_schemas) = keywords::items(schema) {
-            if !self.check_items(cx, schema, item_schemas, items)? {
-                return Ok(false);
-            }
+        if keyword_failed(keywords::items(schema), |item_schemas| {
+            self.check_items(cx, schema, item_schemas, items)
+        })? {
+            return Ok(false);
         }
-        if let (Some(limit), Some(contains)) =
-            (keywords::max_contains(schema), keywords::contains(schema))
-        {
-            if self.count_contains(cx, contains, items, /*add_index*/ false)? > limit {
-                return Ok(false);
-            }
+        if keyword_failed(
+            keywords::max_contains(schema).zip(keywords::contains(schema)),
+            |(limit, contains)| {
+                self.count_contains(cx, contains, items, /*add_index*/ false)
+                    .map(|count| count <= limit)
+            },
+        )? {
+            return Ok(false);
         }
         if keywords::max_items(schema).is_some_and(|limit| usize_to_f64(items.len()) > limit) {
             return Ok(false);
         }
-        if let (Some(limit), Some(contains)) =
-            (keywords::min_contains(schema), keywords::contains(schema))
-        {
-            if self.count_contains(cx, contains, items, /*add_index*/ true)? < limit {
-                return Ok(false);
-            }
+        if keyword_failed(
+            keywords::min_contains(schema).zip(keywords::contains(schema)),
+            |(limit, contains)| {
+                self.count_contains(cx, contains, items, /*add_index*/ true)
+                    .map(|count| count >= limit)
+            },
+        )? {
+            return Ok(false);
         }
         if keywords::min_items(schema).is_some_and(|limit| usize_to_f64(items.len()) < limit) {
             return Ok(false);
         }
         if let Some(prefix) = keywords::prefix_items(schema) {
-            for (index, (prefix_schema, item)) in prefix.iter().zip(items).enumerate() {
-                if !self.check_index(cx, prefix_schema, index, item)? {
-                    return Ok(false);
-                }
+            if !self.check_indexed(cx, prefix.iter().zip(items).enumerate())? {
+                return Ok(false);
             }
         }
         if keywords::unique_items(schema) == Some(true) {
@@ -459,6 +455,20 @@ impl<'s> Engine<'_, 's> {
         Ok(self.check_schema_push_stack(cx, item_schema, item)? && cx.add_index(index))
     }
 
+    /// Runs [`Engine::check_index`] over `(index, (schema, item))` triples; the
+    /// first failure stops the run.
+    fn check_indexed<'a, I>(&mut self, cx: &mut CheckContext, checks: I) -> CheckResult
+    where
+        I: Iterator<Item = (usize, (&'s JsValue, &'a JsValue))>,
+    {
+        for (index, (item_schema, item)) in checks {
+            if !self.check_index(cx, item_schema, index, item)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     fn check_items(
         &mut self,
         cx: &mut CheckContext,
@@ -467,23 +477,19 @@ impl<'s> Engine<'_, 's> {
         items: &[JsValue],
     ) -> CheckResult {
         match item_schemas {
-            Items::Sized(tuple) => {
-                for (index, (item_schema, item)) in tuple.iter().zip(items).enumerate() {
-                    if !self.check_index(cx, item_schema, index, item)? {
-                        return Ok(false);
-                    }
-                }
-            }
+            Items::Sized(tuple) => self.check_indexed(cx, tuple.iter().zip(items).enumerate()),
             Items::Unsized(item_schema) => {
                 let offset = keywords::prefix_items(schema).map_or(0, <[JsValue]>::len);
-                for (index, item) in items.iter().enumerate().skip(offset) {
-                    if !self.check_index(cx, item_schema, index, item)? {
-                        return Ok(false);
-                    }
-                }
+                self.check_indexed(
+                    cx,
+                    items
+                        .iter()
+                        .enumerate()
+                        .skip(offset)
+                        .map(|(index, item)| (index, (item_schema, item))),
+                )
             }
         }
-        Ok(true)
     }
 
     /// `G.Counted(value, item => CheckSchema(contains, item) [&& AddIndex])`.
@@ -513,10 +519,12 @@ impl<'s> Engine<'_, 's> {
         if keywords::format(schema).is_some_and(|name| !format::test(name, text)) {
             return Ok(false);
         }
-        if let Some(pattern) = keywords::pattern(schema) {
-            if !self.regexps.unicode(pattern)?.test(text) {
-                return Ok(false);
-            }
+        if keyword_failed(keywords::pattern(schema), |pattern| {
+            self.regexps
+                .unicode(pattern)
+                .map(|regexp| regexp.test(text))
+        })? {
+            return Ok(false);
         }
         Ok(true)
     }

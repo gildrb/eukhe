@@ -146,12 +146,15 @@ pub fn validate_tool_arguments(
     })
 }
 
+/// The schema document a validation runs on: the `TypeBox` view when the
+/// schema was built with [`crate::typebox::Type`], else its plain JSON.
+fn schema_source(schema: &ToolSchema) -> &JsonValue {
+    schema.typebox().unwrap_or_else(|| schema.json())
+}
+
 /// [`validate_tool_arguments`] on the current thread's stack.
 fn validate_here(tool: &Tool, tool_call: &ToolCall) -> Result<JsonValue, ValidationError> {
-    let source = tool
-        .parameters
-        .typebox()
-        .unwrap_or_else(|| tool.parameters.json());
+    let source = schema_source(&tool.parameters);
     let schema = JsValue::from_json(source);
     let mut validators = Validators::default();
     let mut args = JsValue::Object(JsValue::object_from_json(&tool_call.arguments));
@@ -246,6 +249,19 @@ fn entries_of(value: &JsValue) -> Vec<(Cow<'_, str>, Cow<'_, JsValue>)> {
     }
 }
 
+/// The text when `value` is a JS string (`typeof value === "string"`).
+fn js_string(value: &JsValue) -> Option<&str> {
+    match value {
+        JsValue::String(text) => Some(text),
+        JsValue::Null
+        | JsValue::Bool(_)
+        | JsValue::Number(_)
+        | JsValue::Array(_)
+        | JsValue::Object(_)
+        | JsValue::Function(_) => None,
+    }
+}
+
 /// `new Set(schema.required ?? [])` as the set of strings it can contain.
 fn required_set(schema: &JsValue) -> Result<Vec<String>, JsError> {
     let not_iterable = |description: String| {
@@ -257,10 +273,8 @@ fn required_set(schema: &JsValue) -> Result<Vec<String>, JsError> {
         None | Some(JsValue::Null) => Ok(Vec::new()),
         Some(JsValue::Array(items)) => Ok(items
             .iter()
-            .filter_map(|item| match item {
-                JsValue::String(text) => Some(text.clone()),
-                _ => None,
-            })
+            .filter_map(js_string)
+            .map(str::to_owned)
             .collect()),
         Some(JsValue::String(text)) => Ok(text.chars().map(String::from).collect()),
         Some(JsValue::Number(number)) => Err(not_iterable(format!(
@@ -272,6 +286,33 @@ fn required_set(schema: &JsValue) -> Result<Vec<String>, JsError> {
     }
 }
 
+/// Applies `pass` to every array item a schema covers: `items` is a list of
+/// item schemas zipped by position (a falsy schema covers nothing), or one
+/// schema for every item. `normalizeOptionalNulls` and
+/// `applySchemaArrayCoercion` read the keyword the same way.
+fn for_each_item<'s>(
+    items: &mut [JsValue],
+    items_keyword: Option<&'s JsValue>,
+    mut pass: impl FnMut(&mut JsValue, &'s JsValue) -> Result<(), JsError>,
+) -> Result<(), JsError> {
+    match items_keyword {
+        Some(JsValue::Array(item_schemas)) => {
+            for (item, item_schema) in items.iter_mut().zip(item_schemas) {
+                if item_schema.is_truthy() {
+                    pass(item, item_schema)?;
+                }
+            }
+        }
+        Some(item_schema) if item_schema.is_truthy() => {
+            for item in items {
+                pass(item, item_schema)?;
+            }
+        }
+        Some(_) | None => {}
+    }
+    Ok(())
+}
+
 /// Removes `null`s standing for omitted optional properties: a non-required
 /// property is dropped when its schema rejects `null`. `$ref` property
 /// schemas are kept, since a sub-schema validator cannot resolve them.
@@ -281,22 +322,9 @@ fn normalize_optional_nulls<'s>(
     validators: &mut Validators<'s>,
 ) -> Result<(), JsError> {
     if let JsValue::Array(items) = value {
-        match schema.get_keyword("items")? {
-            Some(JsValue::Array(item_schemas)) => {
-                for (item, item_schema) in items.iter_mut().zip(item_schemas) {
-                    if item_schema.is_truthy() {
-                        normalize_optional_nulls(item, item_schema, validators)?;
-                    }
-                }
-            }
-            Some(item_schema) if item_schema.is_truthy() => {
-                for item in items {
-                    normalize_optional_nulls(item, item_schema, validators)?;
-                }
-            }
-            Some(_) | None => {}
-        }
-        return Ok(());
+        return for_each_item(items, schema.get_keyword("items")?, |item, item_schema| {
+            normalize_optional_nulls(item, item_schema, validators)
+        });
     }
     let JsValue::Object(object) = value else {
         return Ok(());
@@ -315,9 +343,6 @@ fn normalize_optional_nulls<'s>(
             // recursing into a character schema is a no-op.
             continue;
         };
-        if !object.has_in(&key) {
-            continue;
-        }
         let Some(property_value) = object.get_own(&key) else {
             // Inherited members are functions, never `null`, and recursing
             // into a function is a no-op.
@@ -343,27 +368,21 @@ fn normalize_optional_nulls<'s>(
 fn schema_types(schema: &JsValue) -> Result<Vec<&str>, JsError> {
     Ok(match schema.get_keyword("type")? {
         Some(JsValue::String(name)) => vec![name.as_str()],
-        Some(JsValue::Array(names)) => names
-            .iter()
-            .filter_map(|name| match name {
-                JsValue::String(name) => Some(name.as_str()),
-                _ => None,
-            })
-            .collect(),
+        Some(JsValue::Array(names)) => names.iter().filter_map(js_string).collect(),
         Some(_) | None => Vec::new(),
     })
 }
 
 /// `matchesJsonType(value, type)`.
 fn matches_json_type(value: &JsValue, type_: &str) -> bool {
-    match type_ {
-        "number" => matches!(value, JsValue::Number(_)),
-        "integer" => matches!(value, JsValue::Number(number) if js_value::is_integer(*number)),
-        "boolean" => matches!(value, JsValue::Bool(_)),
-        "string" => matches!(value, JsValue::String(_)),
-        "null" => matches!(value, JsValue::Null),
-        "array" => matches!(value, JsValue::Array(_)),
-        "object" => matches!(value, JsValue::Object(_)),
+    match (type_, value) {
+        ("number", JsValue::Number(_))
+        | ("boolean", JsValue::Bool(_))
+        | ("string", JsValue::String(_))
+        | ("null", JsValue::Null)
+        | ("array", JsValue::Array(_))
+        | ("object", JsValue::Object(_)) => true,
+        ("integer", JsValue::Number(number)) => js_value::is_integer(*number),
         _ => false,
     }
 }
@@ -398,8 +417,9 @@ fn coerce_primitive_by_type(value: &JsValue, type_: &str) -> Option<JsValue> {
             Some(JsValue::Bool(false))
         }
         ("string", JsValue::Null) => Some(JsValue::String(String::new())),
-        ("string", JsValue::Number(number)) => Some(JsValue::String(number_to_js_string(*number))),
-        ("string", JsValue::Bool(flag)) => Some(JsValue::String(flag.to_string())),
+        ("string", value @ (JsValue::Number(_) | JsValue::Bool(_))) => {
+            Some(JsValue::String(value.primitive_to_string()))
+        }
         ("null", JsValue::Bool(false)) => Some(JsValue::Null),
         ("null", JsValue::String(text)) if text.is_empty() => Some(JsValue::Null),
         ("null", JsValue::Number(number)) if is_js_number(*number, 0.0) => Some(JsValue::Null),
@@ -433,9 +453,6 @@ fn apply_schema_object_coercion<'s>(
                 // Characters of a string `properties` (see `entries_of`).
                 continue;
             };
-            if !object.has_in(&key) {
-                continue;
-            }
             // An inherited `__proto__` would be read and written through the
             // prototype accessor; plain JSON arguments never rely on it.
             let property_value = match object.take(&key) {
@@ -451,7 +468,7 @@ fn apply_schema_object_coercion<'s>(
     }
     if let Some(additional) = schema
         .get_keyword("additionalProperties")?
-        .filter(|additional| additional.is_truthy() && additional.is_object())
+        .filter(|additional| additional.is_object())
     {
         let keys: Vec<String> = object.keys().into_iter().map(str::to_owned).collect();
         for key in keys {
@@ -473,25 +490,11 @@ fn apply_schema_array_coercion<'s>(
     schema: &'s JsValue,
     validators: &mut Validators<'s>,
 ) -> Result<(), JsError> {
-    match schema.get_keyword("items")? {
-        Some(JsValue::Array(item_schemas)) => {
-            for (item, item_schema) in items.iter_mut().zip(item_schemas) {
-                if !item_schema.is_truthy() {
-                    continue;
-                }
-                let value = std::mem::replace(item, JsValue::Null);
-                *item = coerce_with_json_schema(value, item_schema, validators)?;
-            }
-        }
-        Some(item_schema @ JsValue::Object(_)) => {
-            for item in items {
-                let value = std::mem::replace(item, JsValue::Null);
-                *item = coerce_with_json_schema(value, item_schema, validators)?;
-            }
-        }
-        Some(_) | None => {}
-    }
-    Ok(())
+    for_each_item(items, schema.get_keyword("items")?, |item, item_schema| {
+        let value = std::mem::replace(item, JsValue::Null);
+        *item = coerce_with_json_schema(value, item_schema, validators)?;
+        Ok(())
+    })
 }
 
 /// `coerceWithUnionSchema(value, schemas)`: keep a value one arm accepts,
@@ -613,7 +616,7 @@ pub fn check_value(
     schema: &ToolSchema,
     value: &JsonValue,
 ) -> Result<Option<Option<SchemaCheckError>>, ValidationError> {
-    let source = JsValue::from_json(schema.typebox().unwrap_or_else(|| schema.json()));
+    let source = JsValue::from_json(schema_source(schema));
     let validator = Validator::compile(&source)?;
     let value = JsValue::from_json(value);
     if validator.check(&value)? {

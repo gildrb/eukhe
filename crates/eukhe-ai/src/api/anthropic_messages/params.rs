@@ -6,9 +6,9 @@ use std::borrow::{Borrow, Cow};
 use std::collections::HashSet;
 
 use eukhe_types::pi_ai::{
-    AnthropicDisabledThinking, AssistantContentBlock, CacheRetention, JsonObject, JsonValue,
-    Message, Model, ModelThinkingLevel, ProviderEnv, ThinkingLevel, Tool, ToolResultMessage,
-    UserContent, UserContentBlock,
+    AnthropicDisabledThinking, AssistantContentBlock, CacheRetention, ContentBlockText, JsonObject,
+    JsonValue, Message, Model, ModelThinkingLevel, ProviderEnv, ThinkingLevel, Tool,
+    ToolResultMessage, UserContent, UserContentBlock,
 };
 use serde_json::json;
 
@@ -41,6 +41,8 @@ const SERVER_SIDE_FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
 const MID_CONVERSATION_OUTPUT_CONFIG_BETA: &str = "mid-conversation-output-config-2026-07-01";
 const THINKING_BINDING_CONTROLS_BETA: &str = "thinking-binding-controls-2026-08-01";
 const INLINE_TOOLS_BETA: &str = "inline-tools-2026-09-15";
+/// The header a caller sets beta features with, on the model and on the request.
+const ANTHROPIC_BETA_HEADER: &str = "anthropic-beta";
 
 /// Claude Code 2.x tool names (canonical casing).
 const CLAUDE_CODE_TOOLS: [&str; 17] = [
@@ -69,8 +71,10 @@ pub(crate) fn to_claude_code_name(name: &str) -> String {
     let lower = name.to_lowercase();
     CLAUDE_CODE_TOOLS
         .iter()
+        .copied()
         .find(|tool| tool.to_lowercase() == lower)
-        .map_or_else(|| name.to_owned(), |tool| (*tool).to_owned())
+        .unwrap_or(name)
+        .to_owned()
 }
 
 /// TS `fromClaudeCodeName`.
@@ -79,7 +83,8 @@ pub(crate) fn from_claude_code_name(name: &str, tools: &[Tool]) -> String {
     tools
         .iter()
         .find(|tool| tool.name.to_lowercase() == lower)
-        .map_or_else(|| name.to_owned(), |tool| tool.name.clone())
+        .map_or(name, |tool| tool.name.as_str())
+        .to_owned()
 }
 
 /// The tool name a request sends: [CC]'s canonical casing for an OAuth
@@ -130,19 +135,11 @@ pub(crate) fn normalize_tool_call_id(id: &str) -> String {
         .collect();
     // Non-ASCII chars became `_`, so code units equal chars here except for
     // astral chars, which JS replaces per surrogate (two `_`).
-    let mut out = String::new();
-    let mut units = 0usize;
-    for (original, replaced) in id.chars().zip(replaced.chars()) {
-        let width = original.len_utf16();
-        for _ in 0..width {
-            if units == 64 {
-                return out;
-            }
-            out.push(replaced);
-            units += 1;
-        }
-    }
-    out
+    id.chars()
+        .zip(replaced.chars())
+        .flat_map(|(original, replaced)| std::iter::repeat_n(replaced, original.len_utf16()))
+        .take(64)
+        .collect()
 }
 
 fn image_block(data: &str, mime_type: &str) -> JsonValue {
@@ -166,12 +163,11 @@ fn convert_content_blocks<B: Borrow<UserContentBlock>>(content: &[B]) -> JsonVal
         .iter()
         .any(|block| matches!(block.borrow(), UserContentBlock::Image(_)));
     if !has_images {
+        // No image block is there, so every block is text and the texts join
+        // into one string.
         let text: Vec<&str> = content
             .iter()
-            .map(|block| match block.borrow() {
-                UserContentBlock::Text(text) => text.text.as_ref(),
-                UserContentBlock::Image(_) => "",
-            })
+            .filter_map(|block| block.borrow().text_block())
             .collect();
         return JsonValue::String(sanitize_surrogates(&text.join("\n")).into_owned());
     }
@@ -186,7 +182,7 @@ fn convert_content_blocks<B: Borrow<UserContentBlock>>(content: &[B]) -> JsonVal
         .collect();
     let has_text = content
         .iter()
-        .any(|block| matches!(block.borrow(), UserContentBlock::Text(_)));
+        .any(|block| block.borrow().text_block().is_some());
     if !has_text {
         blocks.insert(0, json!({ "type": "text", "text": "(see attached image)" }));
     }
@@ -314,11 +310,11 @@ fn convert_messages(
                     }
                 }
                 UserContent::Blocks(items) => {
+                    // A blank text block is no block at all.
                     let blocks: Vec<JsonValue> = items
                         .iter()
-                        .filter(|item| match item {
-                            UserContentBlock::Text(text) => !is_blank(&text.text),
-                            UserContentBlock::Image(_) => true,
+                        .filter(|item| {
+                            !matches!(item, UserContentBlock::Text(text) if is_blank(&text.text))
                         })
                         .map(|item| match item {
                             UserContentBlock::Text(text) => {
@@ -378,14 +374,16 @@ fn convert_messages(
                                 continue;
                             }
                             let text = sanitize_surrogates(&thinking.thinking);
+                            // Where the model takes an empty signature, the
+                            // two signed cases are one block: the signature to
+                            // send is the block's, or the empty one.
+                            let empty_signature = settings.allow_empty_signature.then_some("");
+                            let signature = signature.or(empty_signature);
                             blocks.push(match signature {
-                                None if settings.allow_empty_signature => json!({
-                                    "type": "thinking", "thinking": text, "signature": "",
-                                }),
-                                None => json!({ "type": "text", "text": text }),
                                 Some(signature) => json!({
                                     "type": "thinking", "thinking": text, "signature": signature,
                                 }),
+                                None => json!({ "type": "text", "text": text }),
                             });
                         }
                         AssistantContentBlock::ToolCall(call) => {
@@ -405,18 +403,17 @@ fn convert_messages(
                 }
                 let message_index = params.len();
                 params.push(json!({ "role": "assistant", "content": blocks }));
-                if let (Some(managed), Some(level)) =
-                    (settings.managed_provider, &message.provider_thinking_level)
-                {
-                    if message.api.as_str() == "anthropic-messages"
-                        && message.provider.as_str() == managed
-                    {
-                        if is_anthropic_effort(level) {
-                            assistant_levels.push((message_index, Some(level.clone())));
-                        } else if level == NO_EFFORT {
-                            assistant_levels.push((message_index, None));
-                        }
-                    }
+                // What this reply records: the managed provider's request
+                // effort, or [`NO_EFFORT`] when the request left none.
+                let managed_level = message
+                    .provider_thinking_level
+                    .as_deref()
+                    .filter(|_| message.api.as_str() == "anthropic-messages")
+                    .filter(|_| settings.managed_provider == Some(message.provider.as_str()));
+                if let Some(level) = managed_level.filter(|level| is_anthropic_effort(level)) {
+                    assistant_levels.push((message_index, Some(level.to_owned())));
+                } else if managed_level == Some(NO_EFFORT) {
+                    assistant_levels.push((message_index, None));
                 }
             }
             Message::ToolResult(_) => {
@@ -481,6 +478,24 @@ struct EffortPlan<'a> {
     tail: Option<&'a str>,
 }
 
+/// Records one change of the effort in force: an effort other than the one in
+/// force inserts its control before `index` and becomes the effort in force.
+fn record_effort<'a>(
+    tail: &mut Option<&'a str>,
+    index: usize,
+    effort: &'a str,
+    inserts: &mut Vec<(usize, String)>,
+) {
+    if *tail == Some(effort) {
+        return;
+    }
+    match inserts.iter_mut().find(|(at, _)| *at == index) {
+        Some(existing) => effort.clone_into(&mut existing.1),
+        None => inserts.push((index, effort.to_owned())),
+    }
+    *tail = Some(effort);
+}
+
 /// Plans the effort controls: top-level effort stays the first
 /// recorded request's, every recorded change replays as a per-message
 /// control before the reply of the request that made it, and this request's
@@ -494,36 +509,25 @@ fn plan_effort_controls<'a>(
         Some((_, first)) => first.as_deref(),
         None => current,
     };
-    let mut tail = top_level;
     let mut inserts: Vec<(usize, String)> = Vec::new();
-    let change = |index: usize, effort: &str, inserts: &mut Vec<(usize, String)>| match inserts
-        .iter_mut()
-        .find(|(at, _)| *at == index)
-    {
-        Some(existing) => effort.clone_into(&mut existing.1),
-        None => inserts.push((index, effort.to_owned())),
-    };
+    let mut tail = top_level;
     for (index, recorded) in records {
         if let Some(recorded) = recorded {
-            if tail != Some(recorded.as_str()) {
-                change(
-                    effort_insert_index(messages, *index),
-                    recorded,
-                    &mut inserts,
-                );
-                tail = Some(recorded);
-            }
+            record_effort(
+                &mut tail,
+                effort_insert_index(messages, *index),
+                recorded,
+                &mut inserts,
+            );
         }
     }
     if let Some(current) = current {
-        if tail != Some(current) {
-            change(
-                effort_insert_index(messages, messages.len()),
-                current,
-                &mut inserts,
-            );
-            tail = Some(current);
-        }
+        record_effort(
+            &mut tail,
+            effort_insert_index(messages, messages.len()),
+            current,
+            &mut inserts,
+        );
     }
     EffortPlan {
         top_level,
@@ -538,29 +542,29 @@ fn plan_effort_controls<'a>(
 /// continues a tool loop, so it never lands between a `tool_use` and its
 /// `tool_result`.
 fn effort_insert_index(messages: &[JsonValue], end: usize) -> usize {
-    for index in (0..end).rev() {
-        let message = &messages[index];
-        match message.get("role").and_then(JsonValue::as_str) {
-            Some("assistant") => return end,
-            Some("user") if !is_tool_results(message) => return index,
-            _ => {}
-        }
-    }
-    end
+    (0..end)
+        .rev()
+        .find_map(|index| {
+            let message = &messages[index];
+            match wire_tag(message, "role") {
+                Some(Role::Assistant) => Some(end),
+                Some(Role::User) if !is_tool_results(message) => Some(index),
+                _ => None,
+            }
+        })
+        .unwrap_or(end)
 }
 
 /// Whether a wire `user` message carries tool results only (the wire form
 /// of `toolResult` messages).
 fn is_tool_results(message: &JsonValue) -> bool {
-    message
-        .get("content")
-        .and_then(JsonValue::as_array)
-        .is_some_and(|blocks| {
-            !blocks.is_empty()
-                && blocks
-                    .iter()
-                    .all(|block| wire_type(block) == Some(BlockType::ToolResult))
-        })
+    let Some(blocks) = message.get("content").and_then(JsonValue::as_array) else {
+        return false;
+    };
+    !blocks.is_empty()
+        && blocks
+            .iter()
+            .all(|block| wire_type(block) == Some(BlockType::ToolResult))
 }
 
 /// Whether an effort exceeds `high` (`xhigh` or `max`): the levels that
@@ -614,25 +618,23 @@ fn per_message_effort_thinking(
     messages: &[JsonValue],
     records: &[EffortRecord],
 ) -> (Option<JsonValue>, Option<String>) {
-    match options.thinking_enabled {
-        Some(true) => (
+    match (options.thinking_enabled, disabled_thinking) {
+        (None, _) => (None, None),
+        (Some(true), _) => (
             Some(json!({ "type": "adaptive", "display": display })),
             requested_effort(options).map(str::to_owned),
         ),
-        Some(false) => match disabled_thinking {
-            Some(AnthropicDisabledThinking::Disabled)
-                if !effort_controls_block_disabled_thinking(messages, records) =>
-            {
-                (Some(json!({ "type": "disabled" })), None)
-            }
-            Some(AnthropicDisabledThinking::BetweenTools) => {
-                (Some(json!({ "type": "between_tools" })), None)
-            }
-            // Adaptive-only models cannot turn thinking off: an omitted
-            // `thinking` is adaptive, so off pins the lowest effort.
-            Some(AnthropicDisabledThinking::Disabled) | None => (None, Some("low".to_owned())),
-        },
-        None => (None, None),
+        (Some(false), Some(AnthropicDisabledThinking::BetweenTools)) => {
+            (Some(json!({ "type": "between_tools" })), None)
+        }
+        (Some(false), Some(AnthropicDisabledThinking::Disabled))
+            if !effort_controls_block_disabled_thinking(messages, records) =>
+        {
+            (Some(json!({ "type": "disabled" })), None)
+        }
+        // Adaptive-only models cannot turn thinking off: an omitted
+        // `thinking` is adaptive, so off pins the lowest effort.
+        (Some(false), _) => (None, Some("low".to_owned())),
     }
 }
 
@@ -714,11 +716,13 @@ pub(crate) fn convert_tools(
         .iter()
         .enumerate()
         .map(|(index, tool)| {
-            let strict =
-                strict_plan.resolve(tool, Some(&is_anthropic_strict_unsupported_keyword))?;
+            // One answer per tool: whether its schema goes strict.
+            let strict = strict_plan
+                .resolve(tool, Some(&is_anthropic_strict_unsupported_keyword))?
+                == Some(true);
             let parameters = get_json_schema_tool_parameters(
                 tool,
-                if strict == Some(true) {
+                if strict {
                     StrictToolParameters::Strict
                 } else {
                     StrictToolParameters::AsDeclared
@@ -726,7 +730,7 @@ pub(crate) fn convert_tools(
             )?;
             let properties = schema_field(&parameters, "properties", json!({}));
             let required = schema_field(&parameters, "required", json!([]));
-            let input_schema = if strict == Some(true) {
+            let input_schema = if strict {
                 let mut schema = match &parameters {
                     JsonValue::Object(object) => object.clone(),
                     _ => JsonObject::new(),
@@ -747,7 +751,7 @@ pub(crate) fn convert_tools(
             if supports_eager_tool_input_streaming {
                 converted.insert("eager_input_streaming".into(), true.into());
             }
-            if strict == Some(true) {
+            if strict {
                 converted.insert("strict".into(), true.into());
             }
             converted.insert("input_schema".into(), input_schema);
@@ -778,17 +782,26 @@ fn get_beta_features(
     thinking_binding: bool,
     options: &AnthropicOptions,
 ) -> Vec<String> {
-    let mut configured: Option<Option<String>> = None;
-    for (name, value) in model.headers.iter().flatten() {
-        if name.to_lowercase() == "anthropic-beta" {
-            configured = Some(Some(value.clone()));
-        }
-    }
-    for (name, value) in options.stream.request.headers.iter().flatten() {
-        if name.to_lowercase() == "anthropic-beta" {
-            configured = Some(value.clone());
-        }
-    }
+    // The configured beta header of the model and of the request; the
+    // request's wins.
+    let is_beta_header = |name: &str| name.to_lowercase() == ANTHROPIC_BETA_HEADER;
+    let configured = model
+        .headers
+        .iter()
+        .flatten()
+        .filter(|(name, _)| is_beta_header(name))
+        .map(|(_, value)| Some(value.clone()))
+        .chain(
+            options
+                .stream
+                .request
+                .headers
+                .iter()
+                .flatten()
+                .filter(|(name, _)| is_beta_header(name))
+                .map(|(_, value)| value.clone()),
+        )
+        .last();
     let dedupe = |features: Vec<String>| -> Vec<String> {
         let mut seen = HashSet::new();
         features
@@ -958,13 +971,10 @@ pub(crate) fn build_params(
         // `between_tools` is a 400 at `xhigh`/`max` effort, and the effort in
         // force outlives a thinking toggle: the default adaptive request
         // accepts every effort.
-        if thinking
-            .as_ref()
-            .is_some_and(|thinking| wire_type(thinking) == Some(ThinkingType::BetweenTools))
-            && effort_above_high(plan.top_level)
-        {
-            thinking = None;
-        }
+        thinking = thinking.filter(|thinking| {
+            wire_type(thinking) != Some(ThinkingType::BetweenTools)
+                || !effort_above_high(plan.top_level)
+        });
         let inserts = std::mem::take(&mut plan.inserts);
         effort_thinking = thinking;
         effort_plan = Some(plan);
@@ -1036,16 +1046,13 @@ pub(crate) fn build_params(
         params.insert("system".into(), JsonValue::Array(system));
     }
 
-    if let Some(temperature) = options.stream.temperature {
-        if options.thinking_enabled != Some(true)
-            && !mid_convo_effort
-            && compat.supports_temperature
-        {
-            params.insert(
-                "temperature".into(),
-                crate::utils::js::js_number_value(temperature),
-            );
-        }
+    if let Some(temperature) = options.stream.temperature.filter(|_| {
+        options.thinking_enabled != Some(true) && !mid_convo_effort && compat.supports_temperature
+    }) {
+        params.insert(
+            "temperature".into(),
+            crate::utils::js::js_number_value(temperature),
+        );
     }
 
     let tools_cache = tool_cache_control.filter(|_| tools_mark);
@@ -1072,37 +1079,27 @@ pub(crate) fn build_params(
         );
     }
 
-    let recorded_effort = if let Some(plan) = effort_plan {
+    let recorded_effort = effort_plan.map(|plan| {
         if let Some(thinking) = effort_thinking {
             params.insert("thinking".into(), thinking);
         }
-        if let Some(effort) = &plan.top_level {
+        if let Some(effort) = plan.top_level {
             params.insert("output_config".into(), json!({ "effort": effort }));
         }
-        Some(plan.tail.unwrap_or(NO_EFFORT).to_owned())
-    } else {
-        None
-    };
+        plan.tail.unwrap_or(NO_EFFORT).to_owned()
+    });
     if !mid_convo_effort && model.reasoning {
         let quirks = Quirks::of(model);
         if options.thinking_enabled == Some(true) {
-            if adaptive_thinking(model) {
-                // `display` only where the model takes
-                // it (Claude 4.7 and later; 4.6 rejects it with a 400).
+            let adaptive = adaptive_thinking(model);
+            // `display` only where the model takes it (Claude 4.7 and later;
+            // 4.6 rejects it with a 400).
+            let thinking = if adaptive {
                 let mut thinking = json!({ "type": "adaptive" });
                 if quirks.thinking_display() == Some(true) {
                     thinking["display"] = display.into();
                 }
-                params.insert("thinking".into(), thinking);
-                // `adaptive`: the thinking tag is the only control
-                // (MiniMax), no effort.
-                if let Some(effort) = options
-                    .effort
-                    .as_ref()
-                    .filter(|effort| !effort.is_empty() && *effort != ADAPTIVE_TAG_EFFORT)
-                {
-                    params.insert("output_config".into(), json!({ "effort": effort }));
-                }
+                thinking
             } else {
                 // No budget from the caller: the default budget of the
                 // smallest level.
@@ -1110,19 +1107,22 @@ pub(crate) fn build_params(
                     .thinking_budget_tokens
                     .filter(|&b| b != 0)
                     .unwrap_or_else(|| thinking_budget_for_level(ThinkingLevel::Minimal, None));
-                params.insert(
-                    "thinking".into(),
-                    json!({ "type": "enabled", "budget_tokens": budget, "display": display }),
-                );
-                // Budget thinking with an effort (Opus 4.5): the level rides
-                // along as the effort.
-                if let Some(effort) = options
-                    .effort
-                    .as_ref()
-                    .filter(|effort| !effort.is_empty() && quirks.budget_effort() == Some(true))
-                {
-                    params.insert("output_config".into(), json!({ "effort": effort }));
-                }
+                json!({ "type": "enabled", "budget_tokens": budget, "display": display })
+            };
+            params.insert("thinking".into(), thinking);
+            // The level rides along as the effort where the model's thinking
+            // control takes one: the adaptive tag alone (MiniMax), or a
+            // budget model with `budget_effort` (Opus 4.5).
+            let effort = options.effort.as_ref().filter(|effort| {
+                !effort.is_empty()
+                    && if adaptive {
+                        *effort != ADAPTIVE_TAG_EFFORT
+                    } else {
+                        quirks.budget_effort() == Some(true)
+                    }
+            });
+            if let Some(effort) = effort {
+                params.insert("output_config".into(), json!({ "effort": effort }));
             }
         } else if options.thinking_enabled == Some(false) {
             if quirks.between_tools_thinking() == Some(true) {

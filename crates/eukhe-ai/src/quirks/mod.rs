@@ -470,9 +470,7 @@ impl ValueKind {
             Self::ThinkingBudgets => LevelBudgets::deserialize(raw)
                 .ok()
                 .filter(|budgets| {
-                    budgets.minimal <= budgets.low
-                        && budgets.low <= budgets.medium
-                        && budgets.medium <= budgets.high
+                    [budgets.minimal, budgets.low, budgets.medium, budgets.high].is_sorted()
                 })
                 .map(Value::ThinkingBudgets),
             Self::BedrockReasoning => match raw.as_str()? {
@@ -656,6 +654,14 @@ fn value_id(values: &mut Vec<Value>, value: Value) -> u64 {
     u64::try_from(index).unwrap_or(u64::MAX)
 }
 
+/// The value a parse pass built, or the errors that failed it: `Ok(value)`
+/// when `errors` is empty, `Err(errors)` otherwise. A pass builds what it
+/// can and reports what failed; this is the one place that turns the pair
+/// into a `Result`.
+fn ok_or_errors<T>(value: Option<T>, errors: Vec<QuirksError>) -> Result<T, Vec<QuirksError>> {
+    value.filter(|_| errors.is_empty()).ok_or(errors)
+}
+
 /// Compile `rules` in the compiled core: every directive known, every value
 /// of its directive's type (parsed here), and no two rules of one layer,
 /// target and directive with different values. The result does not depend
@@ -743,14 +749,14 @@ pub fn compile(rules: &[RawRule]) -> Result<Rules, Vec<QuirksError>> {
         }
     }
     errors.sort_by_key(|(index, _)| *index);
-    match book {
-        Some(book) if errors.is_empty() => Ok(Rules {
+    ok_or_errors(
+        book.map(|book| Rules {
             book: Mutex::new(book),
             targets,
             values,
         }),
-        Some(_) | None => Err(errors.into_iter().map(|(_, error)| error).collect()),
-    }
+        errors.into_iter().map(|(_, error)| error).collect(),
+    )
 }
 
 impl Rules {
@@ -777,8 +783,8 @@ impl Rules {
                 .unwrap_or_else(PoisonError::into_inner)
                 .lookup(query, directive.id()),
         );
-        match value {
-            Some(value) => Answer::Known(expect_core(
+        value.map_or(Answer::Unknown, |value| {
+            Answer::Known(expect_core(
                 Entry::Quirks,
                 usize::try_from(value)
                     .ok()
@@ -787,9 +793,8 @@ impl Rules {
                         at: 0,
                         expected: "a value id of the rulebook",
                     }),
-            )),
-            None => Answer::Unknown,
-        }
+            ))
+        })
     }
 }
 
@@ -990,11 +995,9 @@ fn match_candidates_of(keys: &[(&str, &str)]) -> Vec<Vec<String>> {
     let lower: Vec<Vec<String>> = keys
         .iter()
         .map(|(id, name)| {
-            if name.is_empty() {
-                vec![id.to_lowercase()]
-            } else {
-                vec![id.to_lowercase(), name.to_lowercase()]
-            }
+            let mut names = vec![id.to_lowercase()];
+            names.extend((!name.is_empty()).then_some(name.to_lowercase()));
+            names
         })
         .collect();
     let flat: Vec<&str> = lower.iter().flatten().map(String::as_str).collect();
@@ -1241,8 +1244,8 @@ impl Rulebook {
                     family: target.clone(),
                 }),
         );
-        match rules {
-            Some(rules) if errors.is_empty() => Ok(Self {
+        ok_or_errors(
+            rules.map(|rules| Self {
                 families,
                 by_api,
                 by_provider,
@@ -1255,8 +1258,8 @@ impl Rulebook {
                 cache_write_1h_prices: entry.cache_write_1h_prices,
                 provider_defaults: entry.provider_defaults,
             }),
-            Some(_) | None => Err(errors),
-        }
+            errors,
+        )
     }
 
     /// The targets `model` names for `lookup` (see the module docs).
@@ -1269,8 +1272,8 @@ impl Rulebook {
         model: &'a Model,
         lookup: Lookup,
     ) -> Result<Query<'a>, FamilyOverlap> {
-        let family = self.family(&model.id, &model.name)?;
-        Ok(self.targets(model.into(), family, lookup))
+        self.family(&model.id, &model.name)
+            .map(|family| self.targets(model.into(), family, lookup))
     }
 
     fn targets<'a>(

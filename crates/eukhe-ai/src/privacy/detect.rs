@@ -168,12 +168,8 @@ fn byte_before(text: &str, at: usize) -> Option<u8> {
 /// The end of the run of bytes from `at` up to `stop` that `keep`
 /// accepts.
 fn run_to(text: &str, at: usize, stop: usize, keep: impl Fn(u8) -> bool) -> usize {
-    let bytes = text.as_bytes();
-    let mut end = at;
-    while end < stop && keep(bytes[end]) {
-        end += 1;
-    }
-    end
+    let run = text.as_bytes().get(at..stop).unwrap_or_default();
+    at + run.iter().take_while(|b| keep(**b)).count()
 }
 
 /// The end of the run of bytes from `at` that `keep` accepts.
@@ -186,6 +182,9 @@ fn run(text: &str, at: usize, keep: impl Fn(u8) -> bool) -> usize {
 fn run_at_most(text: &str, at: usize, limit: usize, keep: impl Fn(u8) -> bool) -> usize {
     run_to(text, at, text.len().min(at + limit), keep)
 }
+
+/// A class grammar's match at `at`: the class found and where it ends.
+type Detector<'a> = &'a dyn Fn(&str, usize) -> Option<Found>;
 
 /// The first class whose grammar matches at `at`: a literal that reads as
 /// a token of a `mapped` class, then each class's grammar; the IP
@@ -203,16 +202,20 @@ pub(super) fn detect(
         // it gets a token of its own, so a token maps back to one value.
         return Some(Found::whole(class, end));
     }
-    private_key(text, at)
-        .or_else(|| term(text, at, terms))
-        .or_else(|| vendor_key(text, at))
-        .or_else(|| bearer(text, at))
-        .or_else(|| email(text, at))
-        .or_else(|| iban(text, at))
-        .or_else(|| card(text, at))
-        .or_else(|| ssn(text, at))
-        .or_else(|| phone(text, at))
-        .or_else(|| ips.at(at).map(|end| Found::whole(Class::Ip, end)))
+    // The detectors, in order: the first one that matches at `at` wins.
+    let detectors: [Detector<'_>; 10] = [
+        &private_key,
+        &|t, a| term(t, a, terms),
+        &vendor_key,
+        &bearer,
+        &email,
+        &iban,
+        &card,
+        &ssn,
+        &phone,
+        &|_, a| ips.at(a).map(|end| Found::whole(Class::Ip, end)),
+    ];
+    detectors.iter().find_map(|detector| detector(text, at))
 }
 
 /// A token of a `mapped` class at `at` (`IP_12`), followed by no word
@@ -236,14 +239,10 @@ pub(super) fn token_at(text: &str, at: usize, mapped: &[Class]) -> Option<(Class
 /// Certificates and public keys are no secret and pass.
 fn private_key(text: &str, at: usize) -> Option<Found> {
     const BEGIN: &str = "-----BEGIN ";
-    let rest = text.get(at..)?.strip_prefix(BEGIN)?;
+    let rest = text.get(at..).and_then(|rest| rest.strip_prefix(BEGIN))?;
     let label_len = rest.find("-----")?;
     let label = &rest[..label_len];
-    if !label.contains("PRIVATE KEY")
-        || !label
-            .bytes()
-            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b' ')
-    {
+    if !(label.contains("PRIVATE KEY") && label.bytes().all(|b| upper_digit(b) || b == b' ')) {
         return None;
     }
     let close = format!("-----END {label}-----");
@@ -606,11 +605,8 @@ const IBAN_LENGTHS: &[(&str, usize)] = &[
 fn iban(text: &str, at: usize) -> Option<Found> {
     let bytes = text.as_bytes();
     let head = bytes.get(at..at + 4)?;
-    if !(head[0].is_ascii_uppercase()
-        && head[1].is_ascii_uppercase()
-        && head[2].is_ascii_digit()
-        && head[3].is_ascii_digit())
-    {
+    let (letters, digits) = head.split_at(2);
+    if !(letters.iter().all(u8::is_ascii_uppercase) && digits.iter().all(u8::is_ascii_digit)) {
         return None;
     }
     let country = &text[at..at + 2];
@@ -623,7 +619,8 @@ fn iban(text: &str, at: usize) -> Option<Found> {
             let group = end + 1;
             let group_end = run(text, group, upper_digit).min(group + 4);
             let size = group_end - group;
-            if size == 0 || (size < 4 && chars.len() + size != *length) {
+            // `chars.len() < *length` here: a zero-length group never fits.
+            if size < 4 && chars.len() + size != *length {
                 return None;
             }
             chars.extend_from_slice(&bytes[group..group_end]);
@@ -676,10 +673,11 @@ const TEST_CARDS: &[&str] = &[
 /// separator (a space or a dash), with a network's prefix and length,
 /// a valid Luhn sum, and no published test number.
 fn card(text: &str, at: usize) -> Option<Found> {
-    if !byte(text, at)?.is_ascii_digit() || byte_before(text, at) == Some(b'.') {
+    if byte_before(text, at) == Some(b'.') {
         return None;
     }
-    // Every card shape opens with four digits or with the whole number.
+    // Every card shape opens with four digits or with the whole number; a
+    // position that is no digit opens none (its run is empty).
     let first = run(text, at, |b| b.is_ascii_digit()) - at;
     if !(first == 4 || (13..=19).contains(&first)) {
         return None;
@@ -737,32 +735,68 @@ fn card(text: &str, at: usize) -> Option<Found> {
     })
 }
 
+/// A card network: the prefixes it issues (each a digit count and its
+/// bounds) and the lengths it writes them in.
+struct CardNetwork {
+    prefixes: &'static [(usize, u32, u32)],
+    lengths: &'static [usize],
+}
+
+/// The networks of [`card`], of [`TEST_CARDS`]' issuers: Visa,
+/// Mastercard, American Express, Discover, Diners Club, JCB, `UnionPay`.
+const CARD_NETWORKS: &[CardNetwork] = &[
+    // Visa.
+    CardNetwork {
+        prefixes: &[(1, 4, 4)],
+        lengths: &[13, 16, 19],
+    },
+    // Mastercard.
+    CardNetwork {
+        prefixes: &[(2, 51, 55), (4, 2221, 2720)],
+        lengths: &[16],
+    },
+    // American Express.
+    CardNetwork {
+        prefixes: &[(2, 34, 34), (2, 37, 37)],
+        lengths: &[15],
+    },
+    // Discover.
+    CardNetwork {
+        prefixes: &[(4, 6011, 6011), (3, 644, 649), (2, 65, 65)],
+        lengths: &[16, 17, 18, 19],
+    },
+    // Diners Club.
+    CardNetwork {
+        prefixes: &[(3, 300, 305), (2, 36, 36), (2, 38, 38), (2, 39, 39)],
+        lengths: &[14, 15, 16, 17, 18, 19],
+    },
+    // JCB.
+    CardNetwork {
+        prefixes: &[(4, 3528, 3589)],
+        lengths: &[16, 17, 18, 19],
+    },
+    // UnionPay.
+    CardNetwork {
+        prefixes: &[(2, 62, 62)],
+        lengths: &[16, 17, 18, 19],
+    },
+];
+
 /// Whether the digits carry a card network's prefix and length.
 fn network(digits: &[u8]) -> bool {
-    let len = digits.len();
     let prefix = |count: usize| {
-        digits[..count]
+        digits
             .iter()
+            .take(count)
             .fold(0u32, |value, digit| value * 10 + u32::from(digit - b'0'))
     };
-    if len < 4 {
-        return false;
-    }
-    let (one, two, three, four) = (prefix(1), prefix(2), prefix(3), prefix(4));
-    // Visa.
-    (one == 4 && matches!(len, 13 | 16 | 19))
-        // Mastercard.
-        || (((51..=55).contains(&two) || (2221..=2720).contains(&four)) && len == 16)
-        // American Express.
-        || (matches!(two, 34 | 37) && len == 15)
-        // Discover.
-        || ((four == 6011 || (644..=649).contains(&three) || two == 65) && (16..=19).contains(&len))
-        // Diners Club.
-        || (((300..=305).contains(&three) || matches!(two, 36 | 38 | 39)) && (14..=19).contains(&len))
-        // JCB.
-        || ((3528..=3589).contains(&four) && (16..=19).contains(&len))
-        // UnionPay.
-        || (two == 62 && (16..=19).contains(&len))
+    let prefixes = [prefix(1), prefix(2), prefix(3), prefix(4)];
+    CARD_NETWORKS.iter().any(|rule| {
+        rule.prefixes
+            .iter()
+            .any(|&(count, low, high)| (low..=high).contains(&prefixes[count - 1]))
+            && rule.lengths.contains(&digits.len())
+    })
 }
 
 /// The Luhn check of a digit run.
@@ -831,7 +865,7 @@ fn email(text: &str, at: usize) -> Option<Found> {
     let mut labels: Vec<(usize, usize)> = Vec::new();
     let mut start = at_sign + 1;
     loop {
-        let end = run(text, start, |b| b.is_ascii_alphanumeric() || b == b'-');
+        let end = run(text, start, alnum_dash);
         if end == start || end - start > 63 || bytes[start] == b'-' || bytes[end - 1] == b'-' {
             return None;
         }
@@ -848,9 +882,9 @@ fn email(text: &str, at: usize) -> Option<Found> {
     let (last_start, end) = labels[labels.len() - 1];
     let tld = &bytes[last_start..end];
     let first = &bytes[first_start..first_end];
-    let resolution = first.len() >= 2
-        && first.ends_with(b"x")
-        && first[..first.len() - 1].iter().all(u8::is_ascii_digit);
+    let resolution = first
+        .strip_suffix(b"x")
+        .is_some_and(|head| !head.is_empty() && head.iter().all(u8::is_ascii_digit));
     let scp_remote = byte(text, end) == Some(b':')
         && byte(text, end + 1).is_some_and(|b| !b.is_ascii_whitespace());
     (labels.len() >= 2

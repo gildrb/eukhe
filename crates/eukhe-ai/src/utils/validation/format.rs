@@ -177,13 +177,14 @@ fn is_iri(value: &str) -> bool {
     if IRI_INVALID_IRI_CHARS.test(value) {
         return false;
     }
-    match IRI_IPV_FUTURE_MATCH.find_range(value) {
-        Some(range) if utf16_len(value) < IPV_FUTURE_MATCH_MAX_LENGTH => {
-            let narrowed = format!("{}[::1]{}", &value[..range.start], &value[range.end..]);
-            url::Url::parse(&narrowed).is_ok()
-        }
-        _ => url::Url::parse(value).is_ok(),
-    }
+    // A future-IP literal the URL parser rejects: parse the value with the
+    // literal rewritten to an IPv6 loopback, when it is short enough to bound
+    // the rewrite. Both paths parse the same candidate string.
+    let candidate = IRI_IPV_FUTURE_MATCH
+        .find_range(value)
+        .filter(|_| utf16_len(value) < IPV_FUTURE_MATCH_MAX_LENGTH)
+        .map(|range| format!("{}[::1]{}", &value[..range.start], &value[range.end..]));
+    url::Url::parse(candidate.as_deref().unwrap_or(value)).is_ok()
 }
 
 #[cfg(test)]

@@ -486,10 +486,8 @@ fn retry_delay_ms(error: &SdkError, error_type: RetryErrorType, retry_count: u32
     let ceiling = (base * 2f64.powi(i32::try_from(retry_count).unwrap_or(i32::MAX)))
         .min(MAXIMUM_RETRY_DELAY_MS);
     let delay = (rand::random::<f64>() * ceiling).floor();
-    let delay = match retry_after_hint_ms(error) {
-        Some(hint) => delay.max(hint.min(delay + 5_000.0)),
-        None => delay,
-    };
+    let delay =
+        retry_after_hint_ms(error).map_or(delay, |hint| delay.max(hint.min(delay + 5_000.0)));
     delay.clamp(0.0, MAXIMUM_RETRY_DELAY_MS) as u64
 }
 
@@ -535,24 +533,22 @@ fn connection_error(error: &reqwest::Error, url: &url::Url) -> SdkError {
     .find_map(|source| source.downcast_ref::<std::io::Error>())
     .map(std::io::Error::kind);
     let text = error.to_string().to_lowercase();
-    if error.is_connect() {
-        return match io_kind {
-            Some(std::io::ErrorKind::ConnectionRefused) => {
-                SdkError::plain("Error", format!("connect ECONNREFUSED {host}:{port}"))
-                    .with_code("ECONNREFUSED")
-            }
-            Some(std::io::ErrorKind::TimedOut) => {
-                SdkError::plain("Error", format!("connect ETIMEDOUT {host}:{port}"))
-                    .with_code("ETIMEDOUT")
-            }
-            _ if text.contains("dns") => {
-                SdkError::plain("Error", format!("getaddrinfo ENOTFOUND {host}"))
-                    .with_code("ENOTFOUND")
-            }
-            _ => SdkError::plain("Error", error.to_string()),
-        };
+    if !error.is_connect() {
+        return SdkError::plain("Error", "socket hang up").with_code("ECONNRESET");
     }
-    SdkError::plain("Error", "socket hang up").with_code("ECONNRESET")
+    if io_kind == Some(std::io::ErrorKind::ConnectionRefused) {
+        return SdkError::plain("Error", format!("connect ECONNREFUSED {host}:{port}"))
+            .with_code("ECONNREFUSED");
+    }
+    if io_kind == Some(std::io::ErrorKind::TimedOut) {
+        return SdkError::plain("Error", format!("connect ETIMEDOUT {host}:{port}"))
+            .with_code("ETIMEDOUT");
+    }
+    if text.contains("dns") {
+        return SdkError::plain("Error", format!("getaddrinfo ENOTFOUND {host}"))
+            .with_code("ENOTFOUND");
+    }
+    SdkError::plain("Error", error.to_string())
 }
 
 /// Node's error for a response body that failed mid-read.
@@ -563,12 +559,12 @@ fn body_aborted() -> SdkError {
 /// Races `future` against an abort: `None` the moment the signal aborts,
 /// the future's own outcome otherwise.
 async fn race_abort<T>(future: impl Future<Output = T>, signal: Option<&AbortSignal>) -> Option<T> {
-    match signal {
-        Some(signal) => tokio::select! {
-            _ = signal.cancelled() => None,
-            result = future => Some(result),
-        },
-        None => Some(future.await),
+    let Some(signal) = signal else {
+        return Some(future.await);
+    };
+    tokio::select! {
+        _ = signal.cancelled() => None,
+        result = future => Some(result),
     }
 }
 
@@ -583,10 +579,10 @@ impl BodyReader {
         if self.signal.as_ref().is_some_and(AbortSignal::aborted) {
             return Err(body_aborted());
         }
-        match race_abort(self.response.chunk(), self.signal.as_ref()).await {
-            Some(result) => result.map_err(|_| body_aborted()),
-            None => Err(body_aborted()),
-        }
+        race_abort(self.response.chunk(), self.signal.as_ref())
+            .await
+            .ok_or_else(body_aborted)?
+            .map_err(|_| body_aborted())
     }
 
     async fn text(&mut self) -> Result<String, SdkError> {
@@ -847,20 +843,18 @@ pub(crate) async fn send(request: SendRequest<'_>) -> Result<ConverseStream, Bed
         None => resolve_default_region(config.profile.as_deref(), request.signal).await?,
     };
     let endpoint = resolve_endpoint(config, &region).map_err(BedrockFailure::Sdk)?;
-    let auth = match &config.token {
-        Some(token) => Auth::Bearer(token.as_str()),
-        None => Auth::SigV4(match &config.credentials {
-            Some(credentials) => credentials.clone(),
-            None => {
-                resolve_default_credentials(
-                    config.profile.as_deref(),
-                    &region,
-                    &config.request_handler,
-                    request.signal,
-                )
-                .await?
-            }
-        }),
+    let auth = match (&config.token, &config.credentials) {
+        (Some(token), _) => Auth::Bearer(token.as_str()),
+        (None, Some(credentials)) => Auth::SigV4(credentials.clone()),
+        (None, None) => Auth::SigV4(
+            resolve_default_credentials(
+                config.profile.as_deref(),
+                &region,
+                &config.request_handler,
+                request.signal,
+            )
+            .await?,
+        ),
     };
     let client = http_client(&config.request_handler).map_err(BedrockFailure::Sdk)?;
 
@@ -871,10 +865,10 @@ pub(crate) async fn send(request: SendRequest<'_>) -> Result<ConverseStream, Bed
     );
     let mut url = endpoint.clone();
     url.set_path(&path);
-    let host = match url.port() {
-        Some(port) => format!("{}:{port}", url.host_str().unwrap_or_default()),
-        None => url.host_str().unwrap_or_default().to_owned(),
-    };
+    let host_str = url.host_str().unwrap_or_default();
+    let host = url
+        .port()
+        .map_or_else(|| host_str.to_owned(), |port| format!("{host_str}:{port}"));
 
     let mut base_headers: Vec<(String, String)> = vec![
         ("content-type".to_owned(), "application/json".to_owned()),
@@ -890,12 +884,13 @@ pub(crate) async fn send(request: SendRequest<'_>) -> Result<ConverseStream, Bed
         ("host".to_owned(), host),
     ];
     // TS `addCustomHeadersMiddleware` (build step, before signing).
-    if let Some(custom) = request.custom_headers {
-        for (key, value) in custom {
-            if !is_reserved_header(key) {
-                set_header(&mut base_headers, key, value.clone());
-            }
-        }
+    for (key, value) in request
+        .custom_headers
+        .into_iter()
+        .flatten()
+        .filter(|(key, _)| !is_reserved_header(key))
+    {
+        set_header(&mut base_headers, key, value.clone());
     }
     set_header(
         &mut base_headers,
@@ -973,12 +968,10 @@ async fn attempt(
         builder = builder.header(name.as_str(), value.as_str());
     }
     let send = builder.body(request.body.clone()).send();
-    let response = match race_abort(send, request.signal).await {
-        Some(response) => {
-            response.map_err(|error| AttemptError::Sdk(connection_error(&error, url)))?
-        }
-        None => return Err(AttemptError::Sdk(request_aborted())),
+    let Some(response) = race_abort(send, request.signal).await else {
+        return Err(AttemptError::Sdk(request_aborted()));
     };
+    let response = response.map_err(|error| AttemptError::Sdk(connection_error(&error, url)))?;
 
     let status = response.status().as_u16();
     let headers = response_headers(&response);
@@ -1029,17 +1022,8 @@ async fn attempt(
 
 /// `loadRestJsonErrorCode`'s `sanitizeErrorCode`.
 fn sanitize_error_code(raw: &str) -> String {
-    let mut clean = raw;
-    if let Some((head, _)) = clean.split_once(',') {
-        clean = head;
-    }
-    if let Some((head, _)) = clean.split_once(':') {
-        clean = head;
-    }
-    if clean.contains('#') {
-        clean = clean.split('#').nth(1).unwrap_or_default();
-    }
-    clean.to_owned()
+    let clean = raw.split([',', ':']).next().unwrap_or(raw);
+    clean.split('#').nth(1).unwrap_or(clean).to_owned()
 }
 
 /// The deserializer middleware's decoration of a failed read: its hint,
@@ -1071,13 +1055,14 @@ async fn deserialize_http_error(
     body: &mut BodyReader,
 ) -> SdkError {
     let request_id = metadata_request_id(headers);
-    let data = match body.text().await {
-        Ok(text) => match parse_body(text.as_bytes()) {
-            Ok(data) => data,
-            // The deserializer middleware decorates the `SyntaxError`.
-            Err(error) => return with_deserialization_context(error, status, headers),
-        },
+    let text = match body.text().await {
+        Ok(text) => text,
         Err(error) => return error,
+    };
+    let data = match parse_body(text.as_bytes()) {
+        Ok(data) => data,
+        // The deserializer middleware decorates the `SyntaxError`.
+        Err(error) => return with_deserialization_context(error, status, headers),
     };
     let object = data.as_object();
     let header_code = headers
@@ -1085,15 +1070,13 @@ async fn deserialize_http_error(
         .find(|(name, _)| name.eq_ignore_ascii_case("x-amzn-errortype"))
         .map(|(_, value)| sanitize_error_code(value));
     let body_code = object.and_then(|object| {
-        object
+        let code = object
             .iter()
             .find(|(key, _)| key.eq_ignore_ascii_case("code"))
-            .map(|(_, value)| sanitize_error_code(&js_to_string(value)))
-            .or_else(|| {
-                object
-                    .get("__type")
-                    .map(|value| sanitize_error_code(&js_to_string(value)))
-            })
+            .map(|(_, value)| value);
+        let type_name = object.get("__type");
+        code.or(type_name)
+            .map(|value| sanitize_error_code(&js_to_string(value)))
     });
     let name = header_code
         .or(body_code)

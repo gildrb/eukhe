@@ -31,34 +31,41 @@ pub(crate) enum AwsService {
     Signin,
 }
 
-impl AwsService {
+/// The names one service uses: its `serviceId`, its endpoint host prefix,
+/// and its `SigV4` signing name.
+struct ServiceIdentity {
     /// `serviceId`.
-    fn service_id(self) -> &'static str {
-        match self {
-            Self::Sts => "STS",
-            Self::Sso => "SSO",
-            Self::SsoOidc => "SSO OIDC",
-            Self::Signin => "Signin",
-        }
-    }
-
+    id: &'static str,
     /// The endpoint host prefix (`sts`, `portal.sso`, `oidc`, `signin`).
-    fn host_prefix(self) -> &'static str {
-        match self {
-            Self::Sts => "sts",
-            Self::Sso => "portal.sso",
-            Self::SsoOidc => "oidc",
-            Self::Signin => "signin",
-        }
-    }
-
+    host_prefix: &'static str,
     /// The `SigV4` signing name.
-    fn signing_name(self) -> &'static str {
+    signing_name: &'static str,
+}
+
+impl AwsService {
+    /// The one place a service's names are written down.
+    fn identity(self) -> ServiceIdentity {
         match self {
-            Self::Sts => "sts",
-            Self::Sso => "awsssoportal",
-            Self::SsoOidc => "sso-oauth",
-            Self::Signin => "signin",
+            Self::Sts => ServiceIdentity {
+                id: "STS",
+                host_prefix: "sts",
+                signing_name: "sts",
+            },
+            Self::Sso => ServiceIdentity {
+                id: "SSO",
+                host_prefix: "portal.sso",
+                signing_name: "awsssoportal",
+            },
+            Self::SsoOidc => ServiceIdentity {
+                id: "SSO OIDC",
+                host_prefix: "oidc",
+                signing_name: "sso-oauth",
+            },
+            Self::Signin => ServiceIdentity {
+                id: "Signin",
+                host_prefix: "signin",
+                signing_name: "signin",
+            },
         }
     }
 }
@@ -70,6 +77,8 @@ struct Partition {
     regions: &'static [&'static str],
     dns_suffix: &'static str,
     dual_stack_dns_suffix: &'static str,
+    /// The Signin data-plane domain (`IsControlPlane = false`).
+    signin_domain: &'static str,
 }
 
 const PARTITIONS: [Partition; 8] = [
@@ -114,48 +123,56 @@ const PARTITIONS: [Partition; 8] = [
         ],
         dns_suffix: "amazonaws.com",
         dual_stack_dns_suffix: "api.aws",
+        signin_domain: "signin.aws.amazon.com",
     },
     Partition {
         name: "aws-cn",
         regions: &["aws-cn-global", "cn-north-1", "cn-northwest-1"],
         dns_suffix: "amazonaws.com.cn",
         dual_stack_dns_suffix: "api.amazonwebservices.com.cn",
+        signin_domain: "signin.amazonaws.cn",
     },
     Partition {
         name: "aws-eusc",
         regions: &["eusc-de-east-1"],
         dns_suffix: "amazonaws.eu",
         dual_stack_dns_suffix: "api.amazonwebservices.eu",
+        signin_domain: "signin.amazonaws-eusc.eu",
     },
     Partition {
         name: "aws-iso",
         regions: &["aws-iso-global", "us-iso-east-1", "us-iso-west-1"],
         dns_suffix: "c2s.ic.gov",
         dual_stack_dns_suffix: "api.aws.ic.gov",
+        signin_domain: "signin.c2shome.ic.gov",
     },
     Partition {
         name: "aws-iso-b",
         regions: &["aws-iso-b-global", "us-isob-east-1", "us-isob-west-1"],
         dns_suffix: "sc2s.sgov.gov",
         dual_stack_dns_suffix: "api.aws.scloud",
+        signin_domain: "signin.sc2shome.sgov.gov",
     },
     Partition {
         name: "aws-iso-e",
         regions: &["aws-iso-e-global", "eu-isoe-west-1"],
         dns_suffix: "cloud.adc-e.uk",
         dual_stack_dns_suffix: "api.cloud-aws.adc-e.uk",
+        signin_domain: "signin.csphome.adc-e.uk",
     },
     Partition {
         name: "aws-iso-f",
         regions: &["aws-iso-f-global", "us-isof-east-1", "us-isof-south-1"],
         dns_suffix: "csp.hci.ic.gov",
         dual_stack_dns_suffix: "api.aws.hci.ic.gov",
+        signin_domain: "signin.csphome.hci.ic.gov",
     },
     Partition {
         name: "aws-us-gov",
         regions: &["aws-us-gov-global", "us-gov-east-1", "us-gov-west-1"],
         dns_suffix: "amazonaws.com",
         dual_stack_dns_suffix: "api.aws",
+        signin_domain: "signin.amazonaws-us-gov.com",
     },
 ];
 
@@ -196,7 +213,7 @@ fn is_valid_host_label(value: &str) -> bool {
         && !value.ends_with('-')
         && value
             .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+            .all(|byte| matches!(byte, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-'))
 }
 
 /// The client region after `resolveRegionConfig`.
@@ -232,7 +249,7 @@ async fn configured_endpoint(env: &CredentialEnv<'_>, service: AwsService) -> Op
     if ignore {
         return None;
     }
-    let service_id = service.service_id();
+    let service_id = service.identity().id;
     load_config(
         env,
         None,
@@ -278,10 +295,11 @@ async fn load_flag(
 /// `NODE_MAX_ATTEMPT_CONFIG_OPTIONS`: `AWS_MAX_ATTEMPTS`, `max_attempts`, 3.
 async fn load_max_attempts(env: &CredentialEnv<'_>, profile: Option<&str>) -> f64 {
     let parse = |value: Option<String>| {
-        let value = value.filter(|value| !value.is_empty())?;
-        let parsed = js_parse_int(&value, None);
-        // A non-number throws, which the loader treats as unset.
-        (!parsed.is_nan()).then_some(parsed)
+        value
+            .filter(|value| !value.is_empty())
+            .map(|value| js_parse_int(&value, None))
+            // A non-number throws, which the loader treats as unset.
+            .filter(|parsed| !parsed.is_nan())
     };
     load_config(
         env,
@@ -323,49 +341,33 @@ fn rule_set_endpoint(
     use_dual_stack: bool,
 ) -> (String, Option<&'static str>) {
     let partition = partition(region);
-    let prefix = service.host_prefix();
+    let prefix = service.identity().host_prefix;
+    let signin = service == AwsService::Signin;
+    let gov = partition.name == "aws-us-gov";
     if service == AwsService::Sts && region == "aws-global" && !use_fips && !use_dual_stack {
         return ("https://sts.amazonaws.com".to_owned(), Some("us-east-1"));
     }
-    let url = match (use_fips, use_dual_stack) {
-        (true, true) => format!(
+    let url = match (use_fips, use_dual_stack, signin) {
+        (true, true, _) => format!(
             "https://{prefix}-fips.{region}.{}",
             partition.dual_stack_dns_suffix
         ),
-        (true, false) if service == AwsService::Signin && region == "us-gov-west-1" => {
-            "https://signin-fips.amazonaws-us-gov.com".to_owned()
-        }
-        (true, false) if service == AwsService::Signin && partition.name == "aws-us-gov" => {
-            format!("https://{region}.signin-fips.amazonaws-us-gov.com")
-        }
-        (true, false) if service != AwsService::Signin && partition.name == "aws-us-gov" => {
-            format!("https://{prefix}.{region}.amazonaws.com")
-        }
-        (true, false) => format!("https://{prefix}-fips.{region}.{}", partition.dns_suffix),
-        (false, true) => format!(
+        (false, true, _) => format!(
             "https://{prefix}.{region}.{}",
             partition.dual_stack_dns_suffix
         ),
-        (false, false) if service == AwsService::Signin => signin_endpoint(region, partition),
-        (false, false) => format!("https://{prefix}.{region}.{}", partition.dns_suffix),
+        (true, false, true) if region == "us-gov-west-1" => {
+            "https://signin-fips.amazonaws-us-gov.com".to_owned()
+        }
+        (true, false, true) if gov => format!("https://{region}.signin-fips.amazonaws-us-gov.com"),
+        (true, false, false) if gov => {
+            format!("https://{prefix}.{region}.{}", partition.dns_suffix)
+        }
+        (true, false, _) => format!("https://{prefix}-fips.{region}.{}", partition.dns_suffix),
+        (false, false, true) => format!("https://{region}.{}", partition.signin_domain),
+        (false, false, false) => format!("https://{prefix}.{region}.{}", partition.dns_suffix),
     };
     (url, None)
-}
-
-/// The Signin data-plane endpoint (`IsControlPlane = false`) per partition.
-fn signin_endpoint(region: &str, partition: &Partition) -> String {
-    let domain = match partition.name {
-        "aws" => "signin.aws.amazon.com",
-        "aws-cn" => "signin.amazonaws.cn",
-        "aws-us-gov" => "signin.amazonaws-us-gov.com",
-        "aws-iso" => "signin.c2shome.ic.gov",
-        "aws-iso-b" => "signin.sc2shome.sgov.gov",
-        "aws-iso-f" => "signin.csphome.hci.ic.gov",
-        "aws-iso-e" => "signin.csphome.adc-e.uk",
-        "aws-eusc" => "signin.amazonaws-eusc.eu",
-        _ => return format!("https://{region}.signin.{}", partition.dns_suffix),
-    };
-    format!("https://{region}.{domain}")
 }
 
 fn invalid_url() -> ProviderFailure {
@@ -399,21 +401,24 @@ pub(crate) async fn nested_client(
         "use_dualstack_endpoint",
     )
     .await;
-    let (endpoint, signing_region) = match configured_endpoint(env, config.service).await {
-        Some(custom) => {
-            if use_fips {
-                return Err(ProviderFailure::error(ErrorObject::new(
-                    "Invalid Configuration: FIPS and custom endpoint are not supported",
-                )));
-            }
-            if use_dual_stack {
-                return Err(ProviderFailure::error(ErrorObject::new(
-                    "Invalid Configuration: Dualstack and custom endpoint are not supported",
-                )));
-            }
-            (custom, None)
-        }
-        None => rule_set_endpoint(config.service, &real_region, use_fips, use_dual_stack),
+    let custom = configured_endpoint(env, config.service).await;
+    // A custom endpoint cannot be combined with FIPS or dual stack.
+    let conflict = [
+        (
+            use_fips,
+            "Invalid Configuration: FIPS and custom endpoint are not supported",
+        ),
+        (
+            use_dual_stack,
+            "Invalid Configuration: Dualstack and custom endpoint are not supported",
+        ),
+    ]
+    .into_iter()
+    .find_map(|(flag, message)| flag.then_some(message));
+    let (endpoint, signing_region) = match (custom, conflict) {
+        (Some(_), Some(message)) => return Err(ProviderFailure::error(ErrorObject::new(message))),
+        (Some(custom), None) => (custom, None),
+        (None, _) => rule_set_endpoint(config.service, &real_region, use_fips, use_dual_stack),
     };
     let endpoint = Url::parse(&endpoint).map_err(|_| invalid_url())?;
     let mut builder = reqwest::Client::builder().no_proxy().http1_only();
@@ -428,7 +433,7 @@ pub(crate) async fn nested_client(
     Ok(NestedClient {
         endpoint,
         signing_region: signing_region.map_or(real_region, str::to_owned),
-        signing_name: config.service.signing_name(),
+        signing_name: config.service.identity().signing_name,
         http,
         max_attempts: load_max_attempts(env, config.profile).await,
     })
@@ -495,28 +500,36 @@ pub(crate) fn classify_service_error(
     RetryErrorType::ClientError
 }
 
-/// `parseRetryAfterHeader`: the retry hint of an error response.
+/// `parseRetryAfterHeader`: the retry hint of an error response. The first
+/// `retry-after` / `x-amz-retry-after` header decides; a value that does not
+/// parse ends the scan with no hint.
 pub(crate) fn retry_after_hint(headers: &HeaderMap) -> Option<f64> {
     for (name, value) in headers {
-        let Ok(value) = value.to_str() else {
-            continue;
-        };
-        if name.as_str() == "retry-after" {
-            let seconds = if value.ends_with("GMT") {
-                (js_date_parse_http(value)? - now_ms()) / 1000.0
-            } else if let Some(position) = value.rfind(" GMT, ") {
-                value[position + 6..].parse::<f64>().ok()?
-            } else {
-                value.parse::<f64>().ok()?
-            };
-            return Some(now_ms() + seconds * 1000.0);
-        }
-        if name.as_str() == "x-amz-retry-after" {
-            let millis = value.parse::<f64>().ok()?;
-            return Some(now_ms() + millis);
+        if let Ok(value) = value.to_str() {
+            match name.as_str() {
+                "retry-after" => {
+                    return retry_after_seconds(value).map(|seconds| now_ms() + seconds * 1000.0);
+                }
+                "x-amz-retry-after" => {
+                    return value.parse::<f64>().ok().map(|millis| now_ms() + millis);
+                }
+                _ => {}
+            }
         }
     }
     None
+}
+
+/// The `retry-after` value in seconds: an IMF-fixdate, a `<n> GMT` form, or
+/// plain seconds.
+fn retry_after_seconds(value: &str) -> Option<f64> {
+    if value.ends_with("GMT") {
+        return Some((js_date_parse_http(value)? - now_ms()) / 1000.0);
+    }
+    let number = value
+        .rfind(" GMT, ")
+        .map_or(value, |position| &value[position + 6..]);
+    number.parse::<f64>().ok()
 }
 
 /// `parseRfc7231DateTime` for the IMF-fixdate form (`Sun, 06 Nov 1994 08:49:37 GMT`).
@@ -524,8 +537,7 @@ fn js_date_parse_http(value: &str) -> Option<f64> {
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
-    let mut parts = value.split(' ');
-    let _weekday = parts.next()?;
+    let mut parts = value.split(' ').skip(1);
     let day = parts.next()?;
     let month = parts.next()?;
     let year = parts.next()?;
@@ -579,10 +591,11 @@ impl NestedClient {
         parse: impl Fn(HttpReply) -> Result<T, AttemptError>,
     ) -> ProviderResult<T> {
         let url = self.request_url(&request.path_and_query)?;
-        let host = match url.port() {
-            Some(port) => format!("{}:{port}", url.host_str().unwrap_or_default()),
-            None => url.host_str().unwrap_or_default().to_owned(),
-        };
+        let host_name = url.host_str().unwrap_or_default();
+        let host = url.port().map_or_else(
+            || host_name.to_owned(),
+            |port| format!("{host_name}:{port}"),
+        );
         let invocation_id = Uuid::new_v4().to_string();
         let mut capacity = 500.0;
         let mut retry_count: u32 = 0;
@@ -601,9 +614,11 @@ impl NestedClient {
                     number_to_js_string(self.max_attempts)
                 ),
             ));
-            if let Some(attempt_headers) = request.attempt_headers {
-                headers.extend(attempt_headers(&request.method, &url)?);
-            }
+            let extra_headers = request
+                .attempt_headers
+                .map(|extra| extra(&request.method, &url))
+                .transpose()?;
+            headers.extend(extra_headers.unwrap_or_default());
             if let Some(credentials) = request.credentials {
                 let mut signable = SignableRequest {
                     method: request.method.as_str(),
@@ -622,11 +637,8 @@ impl NestedClient {
                 );
             }
             let attempt = self.attempt(resolution, &url, request, headers).await?;
-            let failure = match attempt {
-                Ok(reply) => match parse(reply) {
-                    Ok(value) => return Ok(value),
-                    Err(failure) => failure,
-                },
+            let failure = match attempt.and_then(&parse) {
+                Ok(value) => return Ok(value),
                 Err(failure) => failure,
             };
             let retryable = matches!(
@@ -666,13 +678,13 @@ impl NestedClient {
         request: &PreparedRequest<'_>,
         headers: Vec<(String, String)>,
     ) -> ProviderResult<Result<HttpReply, AttemptError>> {
-        let mut builder = self
+        let builder = self
             .http
             .request(request.method.clone(), url.clone())
             .body(request.body.clone());
-        for (name, value) in headers {
-            builder = builder.header(name, value);
-        }
+        let builder = headers.into_iter().fold(builder, |builder, (name, value)| {
+            builder.header(name, value)
+        });
         let exchange = async {
             let response = builder.send().await?;
             let status = response.status().as_u16();
@@ -697,13 +709,8 @@ impl NestedClient {
 
 /// `sanitizeErrorCode`.
 fn sanitize_error_code(raw: &str) -> String {
-    let mut clean = raw;
-    if let Some((first, _)) = clean.split_once(',') {
-        clean = first;
-    }
-    if let Some((first, _)) = clean.split_once(':') {
-        clean = first;
-    }
+    // The code is the text before the first `,` or `:`.
+    let mut clean = raw.split([',', ':']).next().unwrap_or_default();
     if let Some((_, after)) = clean.split_once('#') {
         clean = after.split('#').next().unwrap_or_default();
     }
@@ -722,17 +729,21 @@ fn json_body_error(reply: &HttpReply) -> AttemptError {
     }
 }
 
+/// A response body read as JSON: a blank body reads as `{}`, and `None` is a
+/// body that is not JSON.
+fn read_json_body(body: &str) -> Option<JsonValue> {
+    if body.trim().is_empty() {
+        return Some(JsonValue::Object(JsonObject::new()));
+    }
+    js_json_parse(body).ok()
+}
+
 /// The `restJson1` service error of a non-2xx response: the code from
 /// `x-amzn-errortype`, `code`, or `__type`; the `message` / `Message`; and
 /// the modeled `error` member.
 pub(crate) fn rest_json_error(reply: &HttpReply) -> AttemptError {
-    let body = if reply.body.trim().is_empty() {
-        JsonValue::Object(JsonObject::new())
-    } else {
-        match js_json_parse(&reply.body) {
-            Ok(body) => body,
-            Err(_) => return json_body_error(reply),
-        }
+    let Some(body) = read_json_body(&reply.body) else {
+        return json_body_error(reply);
     };
     let string_field = |key: &str| {
         body.get(key)
@@ -770,10 +781,7 @@ pub(crate) fn json_reply(reply: &HttpReply) -> Result<JsonValue, AttemptError> {
     if !(200..300).contains(&reply.status) {
         return Err(rest_json_error(reply));
     }
-    if reply.body.trim().is_empty() {
-        return Ok(JsonValue::Object(JsonObject::new()));
-    }
-    js_json_parse(&reply.body).map_err(|_| json_body_error(reply))
+    read_json_body(&reply.body).ok_or_else(|| json_body_error(reply))
 }
 
 /// The proxy of a reused Bedrock request handler: nested clients built from

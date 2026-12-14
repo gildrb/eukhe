@@ -23,7 +23,7 @@ const HIDDEN_KEYS: [&str; 5] = ["~kind", "~optional", "~readonly", "~immutable",
 
 /// `Type.IsKind(value, kind)` reads `value['~kind']`.
 pub(crate) fn kind(value: &JsonValue) -> Option<&str> {
-    value.as_object()?.get("~kind")?.as_str()
+    field(value, "~kind")?.as_str()
 }
 
 pub(crate) fn is_kind(value: &JsonValue, expected: &str) -> bool {
@@ -31,9 +31,7 @@ pub(crate) fn is_kind(value: &JsonValue, expected: &str) -> bool {
 }
 
 fn has_key(value: &JsonValue, key: &str) -> bool {
-    value
-        .as_object()
-        .is_some_and(|object| object.contains_key(key))
+    field(value, key).is_some()
 }
 
 /// `IsOptional`: the `~optional` marker.
@@ -51,9 +49,7 @@ fn is_immutable(value: &JsonValue) -> bool {
 
 /// `IsUnsafe`: `~unsafe: null` on a schema object.
 fn is_unsafe(value: &JsonValue) -> bool {
-    value
-        .as_object()
-        .is_some_and(|object| object.get("~unsafe") == Some(&JsonValue::Null))
+    field(value, "~unsafe") == Some(&JsonValue::Null)
 }
 
 fn field<'a>(value: &'a JsonValue, key: &str) -> Option<&'a JsonValue> {
@@ -68,10 +64,11 @@ fn array_field<'a>(value: &'a JsonValue, key: &str) -> &'a [JsonValue] {
 
 /// `Guard.Keys(object)` entries of a properties-like map, in JS order.
 fn entries(value: Option<&JsonValue>) -> Vec<(String, JsonValue)> {
-    match value {
-        Some(JsonValue::Object(map)) => js_ordered_object(map.clone()).into_iter().collect(),
-        _ => Vec::new(),
-    }
+    value
+        .and_then(JsonValue::as_object)
+        .map_or_else(Vec::new, |map| {
+            js_ordered_object(map.clone()).into_iter().collect()
+        })
 }
 
 // ------------------------------------------------------------------
@@ -96,20 +93,13 @@ pub(crate) fn memory_clone(value: &JsonValue) -> JsonValue {
 
 /// Sets `key` in place, or appends it (`Object.defineProperty` / assignment).
 fn define(map: &mut JsonObject, key: &str, value: JsonValue) {
-    match map.get_mut(key) {
-        Some(slot) => *slot = value,
-        None => {
-            map.insert(key.to_owned(), value);
-        }
-    }
+    map.insert(key.to_owned(), value);
 }
 
 /// `{ ...enumerable, ...options }` in JS key order.
 pub(crate) fn merge_options(enumerable: JsonObject, options: &JsonObject) -> JsonObject {
     let mut merged = enumerable;
-    for (key, value) in options {
-        define(&mut merged, key, value.clone());
-    }
+    merged.extend(options.clone());
     js_ordered_object(merged)
 }
 
@@ -310,10 +300,10 @@ pub(crate) fn record(pattern: &str, value: JsonValue) -> JsonValue {
 /// `RecordPattern(type)` and `RecordValue(type)`: the first
 /// `patternProperties` entry.
 fn record_entry(value: &JsonValue) -> Option<(String, JsonValue)> {
-    let (key, value) = js_object_entries(field(value, "patternProperties")?.as_object()?)
-        .into_iter()
-        .next()?;
-    Some((key.clone(), value.clone()))
+    field(value, "patternProperties")
+        .and_then(JsonValue::as_object)
+        .and_then(|map| js_object_entries(map).into_iter().next())
+        .map(|(key, value)| (key.clone(), value.clone()))
 }
 
 // ------------------------------------------------------------------
@@ -343,10 +333,10 @@ pub(crate) fn instantiate(value: &JsonValue) -> JsonValue {
                 .collect(),
             &options_of(value, &["~kind", "type", "properties", "required"]),
         ),
-        Some("Record") => match record_entry(value) {
-            Some((pattern, property)) => record(&pattern, instantiate(&property)),
-            None => value.clone(),
-        },
+        Some("Record") => record_entry(value).map_or_else(
+            || value.clone(),
+            |(pattern, property)| record(&pattern, instantiate(&property)),
+        ),
         Some("Tuple") => tuple(
             array_field(value, "items")
                 .iter()
@@ -457,19 +447,19 @@ fn flatten(types: Vec<JsonValue>) -> Vec<JsonValue> {
 
 fn distribute(types: &[JsonValue], mut result: Vec<JsonValue>) -> Result<Vec<JsonValue>, JsError> {
     for value in types {
-        result = if is_kind(value, "Union") {
-            let mut distributed = Vec::new();
-            for member in array_field(value, "anyOf") {
-                distributed.extend(distribute(std::slice::from_ref(member), result.clone())?);
+        result = match (is_kind(value, "Union"), result.is_empty()) {
+            (true, _) => {
+                let mut distributed = Vec::new();
+                for member in array_field(value, "anyOf") {
+                    distributed.extend(distribute(std::slice::from_ref(member), result.clone())?);
+                }
+                distributed
             }
-            distributed
-        } else if result.is_empty() {
-            vec![value.clone()]
-        } else {
-            result
+            (false, true) => vec![value.clone()],
+            (false, false) => result
                 .iter()
                 .map(|left| distribute_operation(left, value))
-                .collect::<Result<_, _>>()?
+                .collect::<Result<_, _>>()?,
         };
     }
     Ok(result)
@@ -478,10 +468,9 @@ fn distribute(types: &[JsonValue], mut result: Vec<JsonValue>) -> Result<Vec<Jso
 fn distribute_operation(left: &JsonValue, right: &JsonValue) -> Result<JsonValue, JsError> {
     let left = evaluate_type(left)?;
     let right = evaluate_type(right)?;
-    if is_kind(&left, "Union") || is_kind(&right, "Union") {
-        evaluate_intersect(&[left, right])
-    } else {
-        narrow(left, right)
+    match (is_kind(&left, "Union"), is_kind(&right, "Union")) {
+        (true, _) | (_, true) => evaluate_intersect(&[left, right]),
+        (false, false) => narrow(left, right),
     }
 }
 
@@ -612,11 +601,8 @@ fn extends_left(left: &JsonValue, right: &JsonValue) -> Result<bool, JsError> {
             }
             extends_right(left, right)
         }
-        Some("Boolean") => primitive(left, right, &["Boolean"]),
+        Some(name @ ("Boolean" | "Null" | "Number" | "String")) => primitive(left, right, &[name]),
         Some("Integer") => primitive(left, right, &["Integer", "Number"]),
-        Some("Null") => primitive(left, right, &["Null"]),
-        Some("Number") => primitive(left, right, &["Number"]),
-        Some("String") => primitive(left, right, &["String"]),
         Some("Enum") => extends_left(&evaluate_enum(array_field(left, "enum"))?, right),
         Some("Intersect") => extends_left(&evaluate_intersect(array_field(left, "allOf"))?, right),
         Some("Literal") => extends_literal(left, right),
@@ -625,21 +611,28 @@ fn extends_left(left: &JsonValue, right: &JsonValue) -> Result<bool, JsError> {
         Some("Tuple") => extends_tuple(left, right),
         Some("Union") => {
             let left_types = array_field(left, "anyOf");
-            if is_kind(right, "Union") {
-                let right_types = array_field(right, "anyOf");
-                for member in left_types {
-                    if !some_extends(member, right_types)? {
-                        return Ok(false);
-                    }
-                }
-                Ok(true)
-            } else {
-                all_extend(left_types, right)
+            if !is_kind(right, "Union") {
+                return all_extend(left_types, right);
             }
+            let right_types = array_field(right, "anyOf");
+            all_of(left_types, |member| some_extends(member, right_types))
         }
         Some("Unknown") => Ok(matches!(kind(right), Some("Any" | "Unknown"))),
         _ => Ok(false),
     }
+}
+
+/// Whether every item satisfies `test`, stopping at the first `false`.
+fn all_of<T>(
+    items: impl IntoIterator<Item = T>,
+    mut test: impl FnMut(T) -> Result<bool, JsError>,
+) -> Result<bool, JsError> {
+    for item in items {
+        if !test(item)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn some_extends(left: &JsonValue, types: &[JsonValue]) -> Result<bool, JsError> {
@@ -653,12 +646,7 @@ fn some_extends(left: &JsonValue, types: &[JsonValue]) -> Result<bool, JsError> 
 
 /// Every one of `types` extends `right`.
 fn all_extend(types: &[JsonValue], right: &JsonValue) -> Result<bool, JsError> {
-    for member in types {
-        if !extends_left(member, right)? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
+    all_of(types, |member| extends_left(member, right))
 }
 
 fn primitive(left: &JsonValue, right: &JsonValue, accepted: &[&str]) -> Result<bool, JsError> {
@@ -716,12 +704,9 @@ fn extends_object(left: &JsonValue, right: &JsonValue) -> Result<bool, JsError> 
         let Some((_, value)) = record_entry(right) else {
             return Ok(false);
         };
-        for (_, property) in &left_properties {
-            if !extends_left(property, &value)? {
-                return Ok(false);
-            }
-        }
-        return Ok(true);
+        return all_of(&left_properties, |(_, property)| {
+            extends_left(property, &value)
+        });
     }
     if is_kind(right, "Object") {
         for (key, right_property) in entries(field(right, "properties")) {
@@ -740,13 +725,13 @@ fn extends_object(left: &JsonValue, right: &JsonValue) -> Result<bool, JsError> 
 
 fn extends_record(left: &JsonValue, right: &JsonValue) -> Result<bool, JsError> {
     match kind(right) {
-        Some("Record") => match (record_entry(left), record_entry(right)) {
-            (Some((_, left)), Some((_, right))) => extends_left(&left, &right),
-            _ => Ok(false),
-        },
+        Some("Record") => record_entry(left)
+            .zip(record_entry(right))
+            .map_or(Ok(false), |((_, left), (_, right))| {
+                extends_left(&left, &right)
+            }),
         Some("Object") => Ok(entries(field(right, "properties")).is_empty()),
-        Some("Any" | "Unknown") => Ok(true),
-        _ => Ok(false),
+        _ => Ok(is_kind(right, "Any") || is_kind(right, "Unknown")),
     }
 }
 
@@ -757,23 +742,15 @@ fn extends_tuple(left: &JsonValue, right: &JsonValue) -> Result<bool, JsError> {
         if left_items.len() != right_items.len() {
             return Ok(false);
         }
-        for (left, right) in left_items.iter().zip(right_items) {
-            if !extends_left(left, right)? {
-                return Ok(false);
-            }
-        }
-        return Ok(true);
+        return all_of(left_items.iter().zip(right_items), |(left, right)| {
+            extends_left(left, right)
+        });
     }
     if is_kind(right, "Array") {
         let Some(items) = field(right, "items") else {
             return Ok(false);
         };
-        for item in left_items {
-            if !extends_left(item, items)? {
-                return Ok(false);
-            }
-        }
-        return Ok(true);
+        return all_of(left_items, |item| extends_left(item, items));
     }
     extends_right(left, right)
 }

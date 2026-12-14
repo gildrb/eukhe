@@ -143,7 +143,7 @@ impl<'s> Engine<'_, 's> {
             return Ok(*flag || cx.add_error(error("boolean", path, "schema is false".to_owned())));
         }
         let mut ok = true;
-        if let Some(type_) = keywords::type_(schema) {
+        ok &= keywords::type_(schema).is_none_or(|type_| {
             let message = match type_ {
                 JsValue::String(name) => format!("must be {name}"),
                 JsValue::Array(names) => format!(
@@ -156,8 +156,8 @@ impl<'s> Engine<'_, 's> {
                 | JsValue::Object(_)
                 | JsValue::Function(_) => String::new(),
             };
-            ok &= check_type(type_, value) || cx.add_error(error("type", path, message));
-        }
+            check_type(type_, value) || cx.add_error(error("type", path, message))
+        });
         if let JsValue::Object(object) = value {
             ok &= self.error_object(cx, path, schema, value, object)?;
         }
@@ -168,37 +168,35 @@ impl<'s> Engine<'_, 's> {
             ok &= self.error_string(cx, path, schema, text)?;
         }
         if let JsValue::Number(number) = value {
-            if number.is_finite() {
-                ok &= error_number(cx, path, schema, *number);
-            }
+            ok &= !number.is_finite() || error_number(cx, path, schema, *number);
         }
-        if let Some(reference) = keywords::ref_(schema) {
+        ok &= keywords::ref_(schema).map_or(Ok(true), |reference| {
             let target = self.stack.resolve_ref(reference)?;
-            ok &= self.error_ref(cx, path, target, value)?;
-        }
-        if let Some(reference) = keywords::recursive_ref(schema) {
+            self.error_ref(cx, path, target, value)
+        })?;
+        ok &= keywords::recursive_ref(schema).map_or(Ok(true), |reference| {
             let target = self.stack.resolve_recursive_ref(reference)?;
-            ok &= self.error_scoped_ref(cx, path, target, value)?;
-        }
-        if let Some(reference) = keywords::dynamic_ref(schema) {
+            self.error_scoped_ref(cx, path, target, value)
+        })?;
+        ok &= keywords::dynamic_ref(schema).map_or(Ok(true), |reference| {
             let target = self.stack.resolve_dynamic_ref(reference)?;
-            ok &= self.error_scoped_ref(cx, path, target, value)?;
-        }
-        if let Some(constant) = keywords::const_(schema) {
-            ok &= const_matches(value, constant)
-                || cx.add_error(error("const", path, "must be equal to constant".to_owned()));
-        }
-        if let Some(options) = keywords::enum_(schema) {
-            ok &= options.iter().any(|option| const_matches(value, option))
+            self.error_scoped_ref(cx, path, target, value)
+        })?;
+        ok &= keywords::const_(schema).is_none_or(|constant| {
+            const_matches(value, constant)
+                || cx.add_error(error("const", path, "must be equal to constant".to_owned()))
+        });
+        ok &= keywords::enum_(schema).is_none_or(|options| {
+            options.iter().any(|option| const_matches(value, option))
                 || cx.add_error(error(
                     "enum",
                     path,
                     "must be equal to one of the allowed values".to_owned(),
-                ));
-        }
-        if let Some(condition) = keywords::if_(schema) {
-            ok &= self.error_if(cx, path, schema, condition, value)?;
-        }
+                ))
+        });
+        ok &= keywords::if_(schema).map_or(Ok(true), |condition| {
+            self.error_if(cx, path, schema, condition, value)
+        })?;
         if let Some(negated) = keywords::not(schema) {
             ok &= self.check_not(&cx.check, negated, value)?
                 || cx.add_error(error("not", path, "must not be valid".to_owned()));
@@ -245,11 +243,11 @@ impl<'s> Engine<'_, 's> {
         {
             ok &= self.error_unevaluated_items(cx, path, unevaluated, items)?;
         }
-        if let Some(unevaluated) =
-            keywords::unevaluated_properties(schema).filter(|_| value.is_object())
-        {
-            ok &= self.error_unevaluated_properties(cx, path, unevaluated, value)?;
-        }
+        ok &= keywords::unevaluated_properties(schema)
+            .filter(|_| value.is_object())
+            .map_or(Ok(true), |unevaluated| {
+                self.error_unevaluated_properties(cx, path, unevaluated, value)
+            })?;
         Ok(ok)
     }
 
@@ -284,13 +282,14 @@ impl<'s> Engine<'_, 's> {
         let then_schema = keywords::then(schema).unwrap_or(&TRUE_SCHEMA);
         let else_schema = keywords::else_(schema).unwrap_or(&TRUE_SCHEMA);
         let mut true_context = ErrorContext::new();
-        let is_if = if self.error_schema(&mut true_context, path, condition, value)? {
-            self.error_schema(&mut true_context, path, then_schema, value)?
-                || cx.add_error(error("if", path, "must match \"then\" schema".to_owned()))
-        } else {
-            self.error_schema(cx, path, else_schema, value)?
-                || cx.add_error(error("if", path, "must match \"else\" schema".to_owned()))
-        };
+        let (context, branch, message) =
+            if self.error_schema(&mut true_context, path, condition, value)? {
+                (&mut true_context, then_schema, "must match \"then\" schema")
+            } else {
+                (&mut *cx, else_schema, "must match \"else\" schema")
+            };
+        let is_if = self.error_schema(context, path, branch, value)?
+            || cx.add_error(error("if", path, message.to_owned()));
         if is_if {
             cx.check.merge([&true_context.check]);
         }
@@ -306,16 +305,12 @@ impl<'s> Engine<'_, 's> {
         value: &JsValue,
     ) -> ErrorResult {
         let mut next = ErrorContext::new();
-        let result = match ref_target(target) {
-            RefTarget::Schema(target) => self.error_schema(&mut next, path, target, value)?,
-            RefTarget::Keywordless | RefTarget::Primitive(_) => false,
-        };
-        if result {
-            cx.check.merge([&next.check]);
-        } else {
+        if !self.error_scoped_ref(&mut next, path, target, value)? {
             add_errors(cx, vec![next]);
+            return Ok(false);
         }
-        Ok(result)
+        cx.check.merge([&next.check]);
+        Ok(true)
     }
 
     /// `ErrorRecursiveRef` / `ErrorDynamicRef`: the target reports into this context.
@@ -379,21 +374,21 @@ impl<'s> Engine<'_, 's> {
         object: &JsObject,
     ) -> ErrorResult {
         let mut ok = true;
-        if let Some(required) = keywords::required(schema) {
-            let missing: Vec<String> = keywords::strings(required)
-                .filter(|key| !object.has_property_key(key))
-                .map(str::to_owned)
-                .collect();
-            if !missing.is_empty() {
-                let message = format!("must have required properties {}", missing.join(", "));
-                cx.add_error(SchemaError {
-                    keyword: "required",
-                    instance_path: path.to_owned(),
-                    required_properties: missing,
-                    message,
-                });
-                ok = false;
-            }
+        let missing: Vec<String> = keywords::required(schema)
+            .into_iter()
+            .flat_map(keywords::strings)
+            .filter(|key| !object.has_property_key(key))
+            .map(str::to_owned)
+            .collect();
+        if !missing.is_empty() {
+            let message = format!("must have required properties {}", missing.join(", "));
+            cx.add_error(SchemaError {
+                keyword: "required",
+                instance_path: path.to_owned(),
+                required_properties: missing,
+                message,
+            });
+            ok = false;
         }
         if let Some(additional) = keywords::additional_properties(schema) {
             let regexp = self.regexps.unicode(&properties_pattern(schema))?;
@@ -437,20 +432,19 @@ impl<'s> Engine<'_, 's> {
         if let Some(dependent) = keywords::dependent_required(schema) {
             let is_length = object.len() == 0;
             let mut is_every = true;
-            for (key, keys) in dependent.entries() {
-                if !object.has_property_key(&key) {
-                    continue;
-                }
+            for (key, keys) in dependent
+                .entries()
+                .into_iter()
+                .filter(|(key, _)| object.has_property_key(key))
+            {
                 if let JsValue::Array(keys) = keys {
                     let message = format!(
                         "must have properties {} when property {key} is present",
                         join_strings(keys)
                     );
                     for dependency in keywords::strings(keys) {
-                        if !object.has_property_key(dependency) {
-                            is_every &=
-                                cx.add_error(error("dependentRequired", path, message.clone()));
-                        }
+                        is_every &= object.has_property_key(dependency)
+                            || cx.add_error(error("dependentRequired", path, message.clone()));
                     }
                 }
             }
@@ -459,65 +453,56 @@ impl<'s> Engine<'_, 's> {
         if let Some(dependent) = keywords::dependent_schemas(schema) {
             let is_length = object.len() == 0;
             let mut is_every = true;
-            for (key, dependency) in dependent.entries() {
-                if object.has_property_key(&key) {
-                    is_every &= self.error_schema(cx, path, dependency, value)?;
-                }
+            for (_, dependency) in dependent
+                .entries()
+                .into_iter()
+                .filter(|(key, _)| object.has_property_key(key))
+            {
+                is_every &= self.error_schema(cx, path, dependency, value)?;
             }
             ok &= is_length || is_every;
         }
         if let Some(pattern_properties) = keywords::pattern_properties(schema) {
             for (pattern, property_schema) in pattern_properties.entries() {
                 let regexp = self.regexps.unicode(&pattern)?;
-                for (key, property_value) in object.entries() {
-                    if regexp.test(key) {
-                        ok &=
-                            self.error_property(cx, path, key, property_schema, property_value)?;
-                    }
+                for (key, property_value) in object
+                    .entries()
+                    .into_iter()
+                    .filter(|(key, _)| regexp.test(key))
+                {
+                    ok &= self.error_property(cx, path, key, property_schema, property_value)?;
                 }
             }
         }
         if let Some(properties) = keywords::properties(schema) {
-            for (key, property_schema) in properties.entries() {
-                if object.has_property_key(&key) {
-                    let property_value = property(object, &key);
-                    ok &= self.error_property(cx, path, &key, property_schema, &property_value)?;
-                }
+            for (key, property_schema) in properties
+                .entries()
+                .into_iter()
+                .filter(|(key, _)| object.has_property_key(key))
+            {
+                let property_value = property(object, &key);
+                ok &= self.error_property(cx, path, &key, property_schema, &property_value)?;
             }
         }
         if let Some(names) = keywords::property_names(schema) {
             let mut invalid: Vec<&str> = Vec::new();
             for key in object.keys() {
-                if !self.error_schema(
+                let valid = self.error_schema(
                     cx,
                     &child_path(path, key),
                     names,
                     &JsValue::String(key.to_owned()),
-                )? {
-                    invalid.push(key);
-                }
+                )?;
+                invalid.extend((!valid).then_some(key));
             }
-            if !invalid.is_empty() {
-                ok &= cx.add_error(error(
+            ok &= invalid.is_empty()
+                || cx.add_error(error(
                     "propertyNames",
                     path,
                     format!("property names {} are invalid", invalid.join(", ")),
                 ));
-            }
         }
-        for (keyword, limit_of, verb, passes) in COUNT_LIMITS {
-            if let Some(limit) = limit_of(schema) {
-                ok &= passes(usize_to_f64(object.len()), limit)
-                    || cx.add_error(error(
-                        keyword,
-                        path,
-                        format!(
-                            "must not have {verb} {} properties",
-                            number_to_js_string(limit)
-                        ),
-                    ));
-            }
-        }
+        ok &= error_count(cx, path, schema, object.len(), "properties");
         Ok(ok)
     }
 
@@ -542,19 +527,16 @@ impl<'s> Engine<'_, 's> {
                 }
             }
         }
-        if let Some(contains) = keywords::contains(schema) {
-            if keywords::min_contains(schema) != Some(0.0) {
-                let mut found = false;
-                for (index, item) in items.iter().enumerate() {
-                    if self.check_schema(&mut cx.check, contains, item)?
-                        && cx.check.add_index(index)
-                    {
-                        found = true;
-                    }
-                }
-                ok &= (!items.is_empty() && found)
-                    || cx.add_error(error("contains", path, contains_message()));
+        if let Some(contains) =
+            keywords::contains(schema).filter(|_| keywords::min_contains(schema) != Some(0.0))
+        {
+            let mut found = false;
+            for (index, item) in items.iter().enumerate() {
+                found |=
+                    self.check_schema(&mut cx.check, contains, item)? && cx.check.add_index(index);
             }
+            ok &= (!items.is_empty() && found)
+                || cx.add_error(error("contains", path, contains_message()));
         }
         if let Some(item_schemas) = keywords::items(schema) {
             match item_schemas {
@@ -578,16 +560,7 @@ impl<'s> Engine<'_, 's> {
                 <= limit
                 || cx.add_error(error("contains", path, contains_message()));
         }
-        for (keyword, limit_of, verb, passes) in COUNT_LIMITS {
-            if let Some(limit) = limit_of(schema) {
-                ok &= passes(usize_to_f64(items.len()), limit)
-                    || cx.add_error(error(
-                        keyword,
-                        path,
-                        format!("must not have {verb} {} items", number_to_js_string(limit)),
-                    ));
-            }
-        }
+        ok &= error_count(cx, path, schema, items.len(), "items");
         if let (Some(limit), Some(contains)) =
             (keywords::min_contains(schema), keywords::contains(schema))
         {
@@ -595,10 +568,8 @@ impl<'s> Engine<'_, 's> {
                 || cx.add_error(error("contains", path, contains_message()));
         }
         if let Some(prefix) = keywords::prefix_items(schema) {
-            if !items.is_empty() {
-                for (index, (prefix_schema, item)) in prefix.iter().zip(items).enumerate() {
-                    ok &= self.error_item(cx, path, index, prefix_schema, item)?;
-                }
+            for (index, (prefix_schema, item)) in prefix.iter().zip(items).enumerate() {
+                ok &= self.error_item(cx, path, index, prefix_schema, item)?;
             }
         }
         if keywords::unique_items(schema) == Some(true) {
@@ -622,8 +593,8 @@ impl<'s> Engine<'_, 's> {
         text: &str,
     ) -> ErrorResult {
         let mut ok = true;
-        if let Some(limit) = keywords::max_length(schema) {
-            ok &= is_max_length(text, limit)
+        ok &= keywords::max_length(schema).is_none_or(|limit| {
+            is_max_length(text, limit)
                 || cx.add_error(error(
                     "maxLength",
                     path,
@@ -631,10 +602,10 @@ impl<'s> Engine<'_, 's> {
                         "must not have more than {} characters",
                         number_to_js_string(limit)
                     ),
-                ));
-        }
-        if let Some(limit) = keywords::min_length(schema) {
-            ok &= is_min_length(text, limit)
+                ))
+        });
+        ok &= keywords::min_length(schema).is_none_or(|limit| {
+            is_min_length(text, limit)
                 || cx.add_error(error(
                     "minLength",
                     path,
@@ -642,16 +613,16 @@ impl<'s> Engine<'_, 's> {
                         "must not have fewer than {} characters",
                         number_to_js_string(limit)
                     ),
-                ));
-        }
-        if let Some(name) = keywords::format(schema) {
-            ok &= format::test(name, text)
+                ))
+        });
+        ok &= keywords::format(schema).is_none_or(|name| {
+            format::test(name, text)
                 || cx.add_error(error(
                     "format",
                     path,
                     format!("must match format \"{name}\""),
-                ));
-        }
+                ))
+        });
         if let Some(pattern) = keywords::pattern(schema) {
             ok &= self.regexps.unicode(pattern)?.test(text)
                 || cx.add_error(error(
@@ -718,32 +689,53 @@ impl<'s> Engine<'_, 's> {
 
 /// Re-adds the errors of failed operand contexts (`failed.GetErrors().forEach(AddError)`).
 fn add_errors(cx: &mut ErrorContext, failed: Vec<ErrorContext>) {
-    for context in failed {
-        for schema_error in context.into_errors() {
-            cx.add_error(schema_error);
-        }
+    for schema_error in failed.into_iter().flat_map(ErrorContext::into_errors) {
+        cx.add_error(schema_error);
     }
 }
 
 fn error_number(cx: &mut ErrorContext, path: &str, schema: &JsValue, number: f64) -> bool {
     let mut ok = true;
     for (keyword, limit_of, comparison, passes) in NUMBER_LIMITS {
-        if let Some(limit) = limit_of(schema) {
-            ok &= passes(number, limit)
+        ok &= limit_of(schema).is_none_or(|limit| {
+            passes(number, limit)
                 || cx.add_error(error(
                     keyword,
                     path,
                     format!("must be {comparison} {}", number_to_js_string(limit)),
-                ));
-        }
+                ))
+        });
     }
-    if let Some(divisor) = keywords::multiple_of(schema) {
-        ok &= super::engine::is_multiple_of(number, divisor)
+    ok &= keywords::multiple_of(schema).is_none_or(|divisor| {
+        super::engine::is_multiple_of(number, divisor)
             || cx.add_error(error(
                 "multipleOf",
                 path,
                 format!("must be multiple of {}", number_to_js_string(divisor)),
-            ));
+            ))
+    });
+    ok
+}
+
+/// The count keywords against `count`, in the engine's order: `unit` names the
+/// counted thing in the message (`properties`, `items`).
+fn error_count(
+    cx: &mut ErrorContext,
+    path: &str,
+    schema: &JsValue,
+    count: usize,
+    unit: &str,
+) -> bool {
+    let mut ok = true;
+    for (keyword, limit_of, verb, passes) in COUNT_LIMITS {
+        ok &= limit_of(schema).is_none_or(|limit| {
+            passes(usize_to_f64(count), limit)
+                || cx.add_error(error(
+                    keyword,
+                    path,
+                    format!("must not have {verb} {} {unit}", number_to_js_string(limit)),
+                ))
+        });
     }
     ok
 }
