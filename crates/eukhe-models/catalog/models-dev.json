@@ -11918,7 +11918,8 @@
     "modalities": {
      "input": [
       "text",
-      "image"
+      "image",
+      "video"
      ]
     },
     "name": "MiniMax-M4",
@@ -13775,7 +13776,7 @@
       "image"
      ]
     },
-    "name": "DeepSeek V4.1 Flash 1017",
+    "name": "DeepSeek V4.1 Flash 1214",
     "reasoning": true,
     "reasoning_options": [
      {
@@ -14344,7 +14345,6 @@
       ]
      }
     ],
-    "status": "deprecated",
     "tool_call": true
    },
    "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b": {
@@ -14369,7 +14369,6 @@
       "type": "toggle"
      }
     ],
-    "status": "deprecated",
     "tool_call": true
    },
    "accounts/fireworks/models/qwen3p8-2p4t-a95b": {
@@ -15798,7 +15797,6 @@
       ]
      }
     ],
-    "status": "deprecated",
     "tool_call": true
    },
    "accounts/fireworks/routers/nemotron-lightning-3p5-30b-a3b-spot": {
@@ -15823,7 +15821,6 @@
       "type": "toggle"
      }
     ],
-    "status": "deprecated",
     "tool_call": true
    },
    "accounts/fireworks/routers/qwen-max-latest": {
@@ -20151,9 +20148,9 @@
   "models": {
    "Amazon-FMR/Ergo": {
     "cost": {
-     "cache_read": 0.02504,
-     "input": 0.8,
-     "output": 2.4
+     "cache_read": 0.027,
+     "input": 0.75,
+     "output": 2.3
     },
     "limit": {
      "context": 1048576,
@@ -20345,9 +20342,9 @@
    },
    "MiniMaxAI/MiniMax-M3.1-Flash": {
     "cost": {
-     "cache_read": 0.03,
-     "input": 0.12,
-     "output": 0.52
+     "cache_read": 0.0075,
+     "input": 0.09,
+     "output": 0.45
     },
     "limit": {
      "context": 1048576,
@@ -21329,9 +21326,9 @@
    },
    "deepseek-ai/DeepSeek-V4-Pro": {
     "cost": {
-     "cache_read": 0.2,
-     "input": 0.89,
-     "output": 1.5069
+     "cache_read": 0.29,
+     "input": 0.762212,
+     "output": 1.5625
     },
     "limit": {
      "context": 1048576,
@@ -21448,6 +21445,37 @@
     ],
     "tool_call": true
    },
+   "deepseek-ai/DeepSeek-V4.1-Flash-1214": {
+    "cost": {
+     "cache_read": 0.0135,
+     "input": 0.018,
+     "output": 0.45
+    },
+    "limit": {
+     "context": 1048576,
+     "output": 384000
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image"
+     ]
+    },
+    "name": "DeepSeek V4.1 Flash 1214",
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "none",
+       "low",
+       "high",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
    "dphn/Dolphin-Mistral-24B-Venice-Edition": {
     "cost": {
      "input": 0.2,
@@ -21544,9 +21572,9 @@
    },
    "google/gemma-4-26B-A4B-it": {
     "cost": {
-     "cache_read": 0.03375,
-     "input": 0.0675,
-     "output": 0.2025
+     "cache_read": 0.03,
+     "input": 0.06,
+     "output": 0.26
     },
     "limit": {
      "context": 262144,
@@ -21819,9 +21847,9 @@
    },
    "meta-models/Muse-Glimmer-30B": {
     "cost": {
-     "cache_read": 0.03,
-     "input": 0.25,
-     "output": 1.1
+     "cache_read": 0.02,
+     "input": 0.13,
+     "output": 0.9
     },
     "limit": {
      "context": 131072,
@@ -22874,6 +22902,39 @@
  "minimax": {
   "api": "https://api.minimax.io/anthropic/v1",
   "models": {
+   "DeepSeek-Flash": {
+    "cost": {
+     "cache_read": 0.003,
+     "input": 0.15,
+     "output": 0.6
+    },
+    "limit": {
+     "context": 1000000,
+     "output": 393216
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image"
+     ]
+    },
+    "name": "DeepSeek V4.1 Flash 1214",
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "toggle"
+     },
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "high",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
    "MiniMax-M2": {
     "cost": {
      "input": 0.3,
@@ -23076,10 +23137,44 @@
     "modalities": {
      "input": [
       "text",
-      "image"
+      "image",
+      "video"
      ]
     },
     "name": "MiniMax-M4",
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
+   "MiniMax-M4-Highspeed": {
+    "cost": {
+     "cache_read": 0.1,
+     "input": 1.6,
+     "output": 6.2
+    },
+    "limit": {
+     "context": 1000000,
+     "output": 262144
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image",
+      "video"
+     ]
+    },
+    "name": "MiniMax-M4-Highspeed",
     "reasoning": true,
     "reasoning_options": [
      {
@@ -23102,6 +23197,39 @@
  "minimax-cn": {
   "api": "https://api.minimax.cn/anthropic/v1",
   "models": {
+   "DeepSeek-Flash": {
+    "cost": {
+     "cache_read": 0.003,
+     "input": 0.1498,
+     "output": 0.5993
+    },
+    "limit": {
+     "context": 1000000,
+     "output": 393216
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image"
+     ]
+    },
+    "name": "DeepSeek V4.1 Flash 1214",
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "toggle"
+     },
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "high",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
    "MiniMax-M2": {
     "cost": {
      "cache_read": 0.0314,
@@ -23306,10 +23434,44 @@
     "modalities": {
      "input": [
       "text",
-      "image"
+      "image",
+      "video"
      ]
     },
     "name": "MiniMax-M4",
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
+   "MiniMax-M4-Highspeed": {
+    "cost": {
+     "cache_read": 0.0899,
+     "input": 1.4981,
+     "output": 5.9925
+    },
+    "limit": {
+     "context": 1000000,
+     "output": 262144
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image",
+      "video"
+     ]
+    },
+    "name": "MiniMax-M4-Highspeed",
     "reasoning": true,
     "reasoning_options": [
      {
@@ -26583,7 +26745,7 @@
       "image"
      ]
     },
-    "name": "DeepSeek V4.1 Flash 1017",
+    "name": "DeepSeek V4.1 Flash",
     "provider": {
      "api": "https://opencode.ai/inference/openai/v1"
     },
@@ -31041,7 +31203,7 @@
       "image"
      ]
     },
-    "name": "DeepSeek V4.1 Flash 1017",
+    "name": "DeepSeek V4.1 Flash 1214",
     "provider": {
      "api": "https://opencode.ai/inference/go/openai/v1"
     },
@@ -31991,7 +32153,8 @@
     "modalities": {
      "input": [
       "text",
-      "image"
+      "image",
+      "video"
      ]
     },
     "name": "MiniMax M4",
@@ -33816,9 +33979,9 @@
    },
    "deepseek/deepseek-v4-pro": {
     "cost": {
-     "cache_read": 0.2,
-     "input": 0.89,
-     "output": 1.5069
+     "cache_read": 0.29,
+     "input": 0.762212,
+     "output": 1.5625
     },
     "limit": {
      "context": 1048576,
@@ -33875,13 +34038,13 @@
    },
    "deepseek/deepseek-v4.1-flash": {
     "cost": {
-     "cache_read": 0.0042,
-     "input": 0.14,
-     "output": 0.42
+     "cache_read": 0.018,
+     "input": 0.05,
+     "output": 0.48
     },
     "limit": {
      "context": 1048576,
-     "output": 393216
+     "output": 384000
     },
     "modalities": {
      "input": [
@@ -33906,13 +34069,13 @@
    },
    "deepseek/deepseek-v4.1-flash-1017": {
     "cost": {
-     "cache_read": 0.003,
-     "input": 0.15,
-     "output": 0.6
+     "cache_read": 0.0013,
+     "input": 0.026,
+     "output": 0.26
     },
     "limit": {
      "context": 1048576,
-     "output": 393216
+     "output": 384000
     },
     "modalities": {
      "input": [
@@ -33952,6 +34115,37 @@
      ]
     },
     "name": "DeepSeek V4.1 Flash 1017 (TEE)",
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "none",
+       "low",
+       "high",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
+   "deepseek/deepseek-v4.1-flash-1214": {
+    "cost": {
+     "cache_read": 0.003,
+     "input": 0.15,
+     "output": 0.6
+    },
+    "limit": {
+     "context": 1048576,
+     "output": 393216
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image"
+     ]
+    },
+    "name": "DeepSeek V4.1 Flash 1214",
     "reasoning": true,
     "reasoning_options": [
      {
@@ -34924,9 +35118,9 @@
    },
    "google/gemma-4-26b-a4b-it": {
     "cost": {
-     "cache_read": 0.03375,
-     "input": 0.0675,
-     "output": 0.2025
+     "cache_read": 0.045,
+     "input": 0.09,
+     "output": 0.27
     },
     "limit": {
      "context": 262144,
@@ -35638,13 +35832,13 @@
    },
    "meta/muse-glimmer-30b": {
     "cost": {
-     "cache_read": 0.04,
-     "input": 0.3,
-     "output": 1.2
+     "cache_read": 0.02,
+     "input": 0.13,
+     "output": 0.9
     },
     "limit": {
      "context": 131072,
-     "output": 16384
+     "output": 131072
     },
     "modalities": {
      "input": [
@@ -36437,9 +36631,9 @@
    },
    "moonshotai/kimi-k3": {
     "cost": {
-     "cache_read": 0.15,
-     "input": 1.5,
-     "output": 7.5
+     "cache_read": 0.182,
+     "input": 0.192,
+     "output": 15.9
     },
     "limit": {
      "context": 1048576,
@@ -36470,7 +36664,7 @@
    "moonshotai/kimi-k3.1-pro": {
     "cost": {
      "cache_read": 0.18,
-     "input": 0.253,
+     "input": 0.21,
      "output": 8.1
     },
     "limit": {
@@ -36732,9 +36926,9 @@
    },
    "nvidia/nemotron-3.5-lightning": {
     "cost": {
-     "cache_read": 0.01,
-     "input": 0.05,
-     "output": 0.16
+     "cache_read": 0.006,
+     "input": 0.03,
+     "output": 0.15
     },
     "limit": {
      "context": 1048576,
@@ -39288,9 +39482,9 @@
    },
    "qwen/qwen3.5-9b": {
     "cost": {
-     "cache_read": 0.0765,
-     "input": 0.085,
-     "output": 0.125
+     "cache_read": 0.071,
+     "input": 0.079,
+     "output": 0.116
     },
     "limit": {
      "context": 262144,
@@ -39391,13 +39585,12 @@
    },
    "qwen/qwen3.6-27b": {
     "cost": {
-     "cache_read": 0.09462,
-     "input": 0.249,
-     "output": 2.43
+     "input": 0.32,
+     "output": 3.2
     },
     "limit": {
      "context": 262144,
-     "output": 65536
+     "output": 81920
     },
     "modalities": {
      "input": [
@@ -39577,10 +39770,10 @@
    },
    "qwen/qwen3.7-plus": {
     "cost": {
-     "cache_read": 0.0448,
-     "cache_write": 0.2752,
-     "input": 0.2208,
-     "output": 0.8808
+     "cache_read": 0.064,
+     "cache_write": 0.4,
+     "input": 0.32,
+     "output": 1.28
     },
     "limit": {
      "context": 1000000,
@@ -39632,9 +39825,9 @@
    },
    "qwen/qwen3.8-27b": {
     "cost": {
-     "cache_read": 0.059,
-     "input": 0.06,
-     "output": 1.96
+     "cache_read": 0.0175,
+     "input": 0.035,
+     "output": 1.5
     },
     "limit": {
      "context": 1024000,
@@ -39970,8 +40163,8 @@
    },
    "reflection/beam-1.0-501b-a23b": {
     "cost": {
-     "cache_read": 0.04,
-     "input": 0.3,
+     "cache_read": 0.05,
+     "input": 0.25,
      "output": 1
     },
     "limit": {
@@ -40566,9 +40759,9 @@
    },
    "thinkingmachines/inkling-2-mini": {
     "cost": {
-     "cache_read": 0.012,
-     "input": 0.06,
-     "output": 0.24
+     "cache_read": 0.015,
+     "input": 0.075,
+     "output": 0.3
     },
     "limit": {
      "context": 1048576,
@@ -41349,9 +41542,9 @@
    },
    "z-ai/glm-5.1": {
     "cost": {
-     "cache_read": 0.17446,
-     "input": 0.9394,
-     "output": 2.9524
+     "cache_read": 0.26,
+     "input": 1.4,
+     "output": 4.4
     },
     "limit": {
      "context": 204800,
@@ -41455,9 +41648,9 @@
    },
    "z-ai/glm-5.3-flash": {
     "cost": {
-     "cache_read": 0.02,
-     "input": 0.074,
-     "output": 0.24
+     "cache_read": 0.041,
+     "input": 0.042,
+     "output": 0.184
     },
     "limit": {
      "context": 1048576,
@@ -41593,6 +41786,34 @@
      ]
     },
     "name": "GLM 5.3 Prime",
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "low",
+       "high",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
+   "z-ai/glm-5.3:free": {
+    "cost": {
+     "input": 0,
+     "output": 0
+    },
+    "limit": {
+     "context": 1048576,
+     "output": 131072
+    },
+    "modalities": {
+     "input": [
+      "text"
+     ]
+    },
+    "name": "GLM 5.3 (free)",
     "reasoning": true,
     "reasoning_options": [
      {
@@ -41802,13 +42023,13 @@
    },
    "~deepseek/deepseek-flash-latest": {
     "cost": {
-     "cache_read": 0.0013,
-     "input": 0.026,
-     "output": 0.26
+     "cache_read": 0.003,
+     "input": 0.15,
+     "output": 0.6
     },
     "limit": {
      "context": 1048576,
-     "output": 384000
+     "output": 393216
     },
     "modalities": {
      "input": [
@@ -41864,9 +42085,9 @@
    },
    "~deepseek/deepseek-pro-latest": {
     "cost": {
-     "cache_read": 0.017472,
-     "input": 0.54912,
-     "output": 1.64736
+     "cache_read": 0.3,
+     "input": 0.55,
+     "output": 2
     },
     "limit": {
      "context": 1048576,
@@ -41894,13 +42115,13 @@
    },
    "~deepseek/deepseek-v4-flash-latest": {
     "cost": {
-     "cache_read": 0.035,
-     "input": 0.0458,
-     "output": 0.27
+     "cache_read": 0.015,
+     "input": 0.06,
+     "output": 0.18
     },
     "limit": {
      "context": 1048576,
-     "output": 943718
+     "output": 384000
     },
     "modalities": {
      "input": [
@@ -42035,7 +42256,7 @@
     },
     "limit": {
      "context": 1048576,
-     "output": 65536
+     "output": 943718
     },
     "modalities": {
      "input": [
@@ -42130,7 +42351,7 @@
    "~moonshotai/kimi-pro-latest": {
     "cost": {
      "cache_read": 0.18,
-     "input": 0.253,
+     "input": 0.21,
      "output": 8.1
     },
     "limit": {
@@ -42334,7 +42555,6 @@
    "~x-ai/grok-latest": {
     "cost": {
      "cache_read": 0.5,
-     "cache_write": 0,
      "input": 2,
      "output": 6
     },
@@ -42366,13 +42586,13 @@
    },
    "~z-ai/glm-flash-latest": {
     "cost": {
-     "cache_read": 0.03,
-     "input": 0.0356,
-     "output": 0.0815
+     "cache_read": 0.041,
+     "input": 0.042,
+     "output": 0.184
     },
     "limit": {
      "context": 1048576,
-     "output": 131072
+     "output": 943718
     },
     "modalities": {
      "input": [
@@ -42428,9 +42648,9 @@
    },
    "~z-ai/glm-latest": {
     "cost": {
-     "cache_read": 0.22,
-     "input": 1.2,
-     "output": 4
+     "cache_read": 0.26,
+     "input": 1.4,
+     "output": 4.4
     },
     "limit": {
      "context": 1048576,
@@ -45341,6 +45561,37 @@
     ],
     "tool_call": true
    },
+   "deepseek/deepseek-v4.1-flash-1214": {
+    "cost": {
+     "cache_read": 0.002,
+     "input": 0.1,
+     "output": 0.4
+    },
+    "limit": {
+     "context": 1048576,
+     "output": 384000
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image"
+     ]
+    },
+    "name": "DeepSeek V4.1 Flash 1214",
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "none",
+       "low",
+       "high",
+       "max"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
    "deepseek/deepseek-v4.1-flash-fast": {
     "cost": {
      "cache_read": 0.014,
@@ -47418,6 +47669,7 @@
       ]
      }
     ],
+    "status": "deprecated",
     "tool_call": true
    },
    "meta/muse-spark-1.3": {
@@ -47486,6 +47738,7 @@
       ]
      }
     ],
+    "status": "deprecated",
     "tool_call": true
    },
    "meta/muse-spark-open": {
@@ -52282,8 +52535,9 @@
    },
    "subquadratic/subq-savant-1.4": {
     "cost": {
-     "input": 0,
-     "output": 0
+     "cache_read": 0.01,
+     "input": 0.1,
+     "output": 0.5
     },
     "limit": {
      "context": 4194304,
