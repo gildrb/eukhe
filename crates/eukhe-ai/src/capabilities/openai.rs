@@ -62,23 +62,20 @@ fn responses_params(
     let mut params = JsonObject::new();
     params.insert("model".to_owned(), json!(model.id));
     params.insert("input".to_owned(), JsonValue::Array(input));
-    match include_tools {
-        IncludeTools::Yes => {
-            let transcript_tools = resolve_transcript_tools(
-                context.messages(),
-                compat.supports_additional_tools || compat.supports_tool_search,
+    if let IncludeTools::Yes = include_tools {
+        let transcript_tools = resolve_transcript_tools(
+            context.messages(),
+            compat.supports_additional_tools || compat.supports_tool_search,
+        );
+        if !transcript_tools.request_tools.is_empty() {
+            params.insert(
+                "tools".to_owned(),
+                JsonValue::Array(convert_responses_tools(
+                    &transcript_tools.request_tools,
+                    &tool_options,
+                )?),
             );
-            if !transcript_tools.request_tools.is_empty() {
-                params.insert(
-                    "tools".to_owned(),
-                    JsonValue::Array(convert_responses_tools(
-                        &transcript_tools.request_tools,
-                        &tool_options,
-                    )?),
-                );
-            }
         }
-        IncludeTools::No => {}
     }
     Ok(params)
 }
@@ -212,17 +209,16 @@ pub(crate) async fn generate_image(
         },
     )
     .await?;
-    let mime_type = match body.get("output_format").and_then(JsonValue::as_str) {
-        Some("png") => Some("image/png"),
-        Some("jpeg") => Some("image/jpeg"),
-        Some("webp") => Some("image/webp"),
-        Some(_) | None => None,
-    };
+    let mime_type = body
+        .get("output_format")
+        .and_then(JsonValue::as_str)
+        .filter(|format| matches!(*format, "png" | "jpeg" | "webp"))
+        .map(|format| format!("image/{format}"));
     let images = items(LABEL, "image generation", body.get("data"), |item| {
         if let Some(data) = item.get("b64_json").and_then(JsonValue::as_str) {
             return Some(GeneratedImage::Base64 {
                 data: data.to_owned(),
-                mime_type: mime_type.map(str::to_owned),
+                mime_type: mime_type.clone(),
             });
         }
         item.get("url")

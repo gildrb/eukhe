@@ -95,15 +95,14 @@ fn auth_error_message() -> &'static str {
 
 /// TS `APIError.makeMessage`.
 fn make_message(status: Option<u16>, error: Option<&JsonValue>, message: Option<&str>) -> String {
-    let msg = match error {
-        Some(error) => match error.get("message") {
+    let msg = error
+        .and_then(|error| match error.get("message") {
             Some(JsonValue::String(text)) if !text.is_empty() => Some(text.clone()),
             Some(value) if js_truthy(value) => Some(json_stringify(value)),
             _ if js_truthy(error) => Some(json_stringify(error)),
-            _ => message.map(str::to_owned),
-        },
-        None => message.map(str::to_owned),
-    };
+            _ => None,
+        })
+        .or_else(|| message.map(str::to_owned));
     let msg = msg.filter(|msg| !msg.is_empty());
     match (status, msg) {
         (Some(status), Some(msg)) => format!("{status} {msg}"),
@@ -117,7 +116,7 @@ fn make_message(status: Option<u16>, error: Option<&JsonValue>, message: Option<
 pub(crate) fn status_error(status: u16, body: &str, headers: HeaderMap) -> Thrown {
     // TS `safeJSON(errText)`: parsed JSON, or the text as `message`.
     let parsed: Option<JsonValue> = serde_json::from_str(body).ok();
-    let message = if parsed.is_some() { None } else { Some(body) };
+    let message = parsed.is_none().then_some(body);
     let text = make_message(Some(status), parsed.as_ref(), message);
     ErrorObject {
         status: Some(Some(JsonValue::from(status))),
@@ -182,10 +181,11 @@ fn transform_output_format(params: JsonObject) -> Result<JsonObject, Thrown> {
         )
         .thrown());
     }
-    let mut output_config = match params.get("output_config") {
-        Some(JsonValue::Object(config)) => config.clone(),
-        _ => JsonObject::new(),
-    };
+    let mut output_config = params
+        .get("output_config")
+        .and_then(JsonValue::as_object)
+        .cloned()
+        .unwrap_or_default();
     output_config.insert("format".into(), output_format);
     let mut rest: JsonObject = params
         .into_iter()
@@ -225,7 +225,6 @@ impl SdkClient {
         headers.set("User-Agent", Some(&format!("Anthropic/JS {SDK_VERSION}")));
         headers.set("anthropic-dangerous-direct-browser-access", Some("true"));
         headers.set("anthropic-version", Some("2023-06-01"));
-        let mut used_token_cache = false;
         match &self.auth {
             ClientAuth::Static {
                 api_key,
@@ -243,20 +242,19 @@ impl SdkClient {
                     .get_token(self.fetch.as_ref())
                     .await
                     .map_err(RequestFailure::boxed)?;
-                used_token_cache = true;
                 headers.set("Authorization", Some(&format!("Bearer {token}")));
             }
         }
         headers.apply(&self.default_headers);
         headers.set("content-type", Some("application/json"));
-        if let Some(betas) = betas.as_ref().filter(|betas| !betas.is_null()) {
-            headers.set("anthropic-beta", Some(&js_to_string(betas)));
-        }
-        if let Some(id) = user_profile_id.filter(|id| !id.is_null()) {
-            headers.set("anthropic-user-profile-id", Some(&js_to_string(&id)));
-        }
-        if let Some(id) = workspace_id.filter(|id| !id.is_null()) {
-            headers.set("anthropic-workspace-id", Some(&js_to_string(&id)));
+        for (header, value) in [
+            ("anthropic-beta", betas.as_ref()),
+            ("anthropic-user-profile-id", user_profile_id.as_ref()),
+            ("anthropic-workspace-id", workspace_id.as_ref()),
+        ] {
+            if let Some(value) = value.filter(|value| !value.is_null()) {
+                headers.set(header, Some(&js_to_string(value)));
+            }
         }
         // TS `validateHeaders`.
         let federated = matches!(self.auth, ClientAuth::Federation(_));
@@ -308,7 +306,7 @@ impl SdkClient {
         }
         // TS `shouldRetry`: a 401 on a token-cache request invalidates the
         // cached token even though no retry follows (`maxRetries: 0`).
-        if status == 401 && used_token_cache {
+        if status == 401 {
             if let ClientAuth::Federation(federation) = &self.auth {
                 federation.invalidate();
             }

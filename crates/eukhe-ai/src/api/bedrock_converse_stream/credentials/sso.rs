@@ -32,6 +32,14 @@ const CREDENTIALS_REFRESH_MESSAGE: &str =
 /// `EXPIRE_WINDOW_MS`.
 const EXPIRE_WINDOW_MS: f64 = 5.0 * 60.0 * 1000.0;
 
+/// The resolution's abort signal has fired: an error then keeps its own
+/// reason instead of being wrapped as a refresh or credentials failure.
+fn signal_aborted(resolution: &Resolution<'_>) -> bool {
+    resolution
+        .signal
+        .is_some_and(eukhe_chord::context::AbortSignal::aborted)
+}
+
 /// `getSSOTokenFilepath(id)`: `~/.aws/sso/cache/<sha1 hex of id>.json`.
 pub(crate) fn sso_token_file_path(env: &CredentialEnv<'_>, id: &str) -> String {
     let cache_name = hex::encode(Sha1::digest(id.as_bytes()));
@@ -89,11 +97,11 @@ async fn create_token(
     )
     .await?;
     let mut body = JsonObject::new();
-    for (key, source) in [("clientId", "clientId"), ("clientSecret", "clientSecret")] {
-        if let Some(value) = cached.get(source) {
-            body.insert(key.to_owned(), value.clone());
-        }
-    }
+    body.extend(
+        ["clientId", "clientSecret"]
+            .into_iter()
+            .filter_map(|key| cached.get(key).map(|value| (key.to_owned(), value.clone()))),
+    );
     body.insert(
         "grantType".to_owned(),
         JsonValue::String("refresh_token".to_owned()),
@@ -135,13 +143,10 @@ async fn refresh_token(
     let mut updated = cached.clone();
     updated.insert("accessToken".to_owned(), access_token.clone());
     updated.insert("expiresAt".to_owned(), JsonValue::String(expires_at));
-    match response.get("refreshToken") {
-        Some(refresh) => {
-            updated.insert("refreshToken".to_owned(), refresh.clone());
-        }
-        None => {
-            updated.shift_remove("refreshToken");
-        }
+    if let Some(refresh) = response.get("refreshToken") {
+        updated.insert("refreshToken".to_owned(), refresh.clone());
+    } else {
+        updated.shift_remove("refreshToken");
     }
     // Write failures are ignored, as in the SDK.
     let path = sso_token_file_path(resolution.env, session_name);
@@ -258,15 +263,14 @@ async fn sso_session_token(
         .insert(session_name.to_owned(), now_ms());
     match refresh_token(resolution, session_name, &sso_region, &cached).await {
         Ok(token) => Ok(token),
-        // An abort is not a refresh failure.
-        Err(failure)
-            if resolution
-                .signal
-                .is_some_and(eukhe_chord::context::AbortSignal::aborted) =>
-        {
-            Err(failure)
+        Err(failure) => {
+            // An abort is not a refresh failure.
+            if signal_aborted(resolution) {
+                Err(failure)
+            } else {
+                validate_token_expiry(existing)
+            }
         }
-        Err(_) => validate_token_expiry(existing),
     }
 }
 
@@ -292,18 +296,15 @@ async fn resolve_sso_credentials(
                 to_iso_string(token.expiration)
                     .map(|expires_at| (token.token, js_date_parse(&expires_at)))
                     .map_err(ProviderFailure::error)
-            });
-        match token {
-            Ok(token) => token,
-            Err(failure)
-                if resolution
-                    .signal
-                    .is_some_and(eukhe_chord::context::AbortSignal::aborted) =>
-            {
-                return Err(failure)
-            }
-            Err(failure) => return Err(ProviderFailure::credentials_final(failure.message())),
-        }
+            })
+            .map_err(|failure| {
+                if signal_aborted(resolution) {
+                    failure
+                } else {
+                    ProviderFailure::credentials_final(failure.message())
+                }
+            })?;
+        token
     } else {
         let invalid = || {
             ProviderFailure::credentials_final(format!(
@@ -343,10 +344,7 @@ async fn get_role_credentials(
     token: &JsonValue,
 ) -> ProviderResult<AwsCredentials> {
     let wrap = |failure: ProviderFailure| {
-        if resolution
-            .signal
-            .is_some_and(eukhe_chord::context::AbortSignal::aborted)
-        {
+        if signal_aborted(resolution) {
             failure
         } else {
             ProviderFailure::credentials_final(js_error_string(&failure.error))

@@ -158,17 +158,20 @@ impl<'s> Engine<'_, 's> {
             };
             check_type(type_, value) || cx.add_error(error("type", path, message))
         });
-        if let JsValue::Object(object) = value {
-            ok &= self.error_object(cx, path, schema, value, object)?;
-        }
-        if let JsValue::Array(items) = value {
-            ok &= self.error_array(cx, path, schema, items)?;
-        }
-        if let JsValue::String(text) = value {
-            ok &= self.error_string(cx, path, schema, text)?;
-        }
-        if let JsValue::Number(number) = value {
-            ok &= !number.is_finite() || error_number(cx, path, schema, *number);
+        match value {
+            JsValue::Object(object) => {
+                ok &= self.error_object(cx, path, schema, value, object)?;
+            }
+            JsValue::Array(items) => {
+                ok &= self.error_array(cx, path, schema, items)?;
+            }
+            JsValue::String(text) => {
+                ok &= self.error_string(cx, path, schema, text)?;
+            }
+            JsValue::Number(number) => {
+                ok &= !number.is_finite() || error_number(cx, path, schema, *number);
+            }
+            JsValue::Null | JsValue::Bool(_) | JsValue::Function(_) => {}
         }
         ok &= keywords::ref_(schema).map_or(Ok(true), |reference| {
             let target = self.stack.resolve_ref(reference)?;
@@ -530,13 +533,9 @@ impl<'s> Engine<'_, 's> {
         if let Some(contains) =
             keywords::contains(schema).filter(|_| keywords::min_contains(schema) != Some(0.0))
         {
-            let mut found = false;
-            for (index, item) in items.iter().enumerate() {
-                found |=
-                    self.check_schema(&mut cx.check, contains, item)? && cx.check.add_index(index);
-            }
-            ok &= (!items.is_empty() && found)
-                || cx.add_error(error("contains", path, contains_message()));
+            let matched =
+                self.count_contains(&mut cx.check, contains, items, /*add_index*/ true)?;
+            ok &= matched > 0.0 || cx.add_error(error("contains", path, contains_message()));
         }
         if let Some(item_schemas) = keywords::items(schema) {
             match item_schemas {

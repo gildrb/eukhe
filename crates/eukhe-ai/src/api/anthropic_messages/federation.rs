@@ -61,12 +61,13 @@ pub(crate) fn has_header(headers: Option<&ProviderHeaders>, name: &str) -> bool 
     })
 }
 
+/// The headers a request may carry auth in, next to an API key.
+const AUTH_HEADERS: [&str; 3] = ["authorization", "x-api-key", "cf-aig-authorization"];
+
 /// TS `hasRequestAuth`.
 pub(crate) fn has_request_auth(api_key: Option<&str>, headers: Option<&ProviderHeaders>) -> bool {
     api_key.is_some_and(|key| !key.is_empty())
-        || has_header(headers, "authorization")
-        || has_header(headers, "x-api-key")
-        || has_header(headers, "cf-aig-authorization")
+        || AUTH_HEADERS.iter().any(|name| has_header(headers, name))
 }
 
 /// TS `getAnthropicFederation`: only for the `anthropic` provider and only
@@ -132,9 +133,6 @@ fn require_secure_token_endpoint(base_url: &str) -> Result<(), Thrown> {
             "Invalid token endpoint base URL \"{base_url}\": TypeError: Invalid URL"
         ))
     })?;
-    if url.scheme() == "https" {
-        return Ok(());
-    }
     let host = url
         .host_str()
         .unwrap_or("")
@@ -142,12 +140,15 @@ fn require_secure_token_endpoint(base_url: &str) -> Result<(), Thrown> {
         .trim_start_matches('[')
         .trim_end_matches(']')
         .to_owned();
-    if url.scheme() == "http" && matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1") {
-        return Ok(());
-    }
-    Err(identity_error(format!(
-        "Refusing to send credential over non-https token endpoint \"{base_url}\""
-    )))
+    let local_http =
+        url.scheme() == "http" && matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1");
+    (url.scheme() == "https" || local_http)
+        .then_some(())
+        .ok_or_else(|| {
+            identity_error(format!(
+                "Refusing to send credential over non-https token endpoint \"{base_url}\""
+            ))
+        })
 }
 
 /// SDK `redactSensitive` on a string body.
@@ -284,12 +285,12 @@ async fn exchange_token(
     let response = match fetch {
         Some(fetch) => fetch(request)
             .await
-            .map_err(|error| reach_error(error.to_string()))?,
+            .map_err(|error| reach_error(error.to_string())),
         None => HTTP_CLIENT
             .execute(request)
             .await
-            .map_err(|error| reach_error(format!("TypeError: {error}")))?,
-    };
+            .map_err(|error| reach_error(format!("TypeError: {error}"))),
+    }?;
     let status = response.status().as_u16();
     let request_id = response
         .headers()
@@ -375,12 +376,14 @@ async fn parse_token_response(
             json_stringify(&redact_value(&data))
         )));
     }
-    if let Some(JsonValue::String(token_type)) = data.get("token_type") {
-        if !token_type.is_empty() && token_type.to_lowercase() != "bearer" {
-            return Err(identity_error(format!(
-                "Token endpoint response: unsupported token_type \"{token_type}\" (want Bearer)"
-            )));
-        }
+    if let Some(token_type) = data
+        .get("token_type")
+        .and_then(JsonValue::as_str)
+        .filter(|token_type| !token_type.is_empty() && token_type.to_lowercase() != "bearer")
+    {
+        return Err(identity_error(format!(
+            "Token endpoint response: unsupported token_type \"{token_type}\" (want Bearer)"
+        )));
     }
     Ok(data)
 }
@@ -464,10 +467,12 @@ impl FederationAuth {
         let _guard = self.refresh_lock.lock().await;
         if !force {
             let state = self.lock();
-            if state.generation != generation {
-                if let Some(cached) = &state.cached {
-                    return Ok(cached.token.clone());
-                }
+            if let Some(cached) = state
+                .cached
+                .as_ref()
+                .filter(|_| state.generation != generation)
+            {
+                return Ok(cached.token.clone());
             }
         }
         self.do_refresh(fetch).await
@@ -536,10 +541,11 @@ pub(crate) fn federation_auth(
     let mut slot = FEDERATION_CLIENT
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
-    if let Some(client) = slot.as_ref() {
-        if client.key == key && same_fetch(client.fetch.as_ref(), fetch) {
-            return Arc::clone(&client.auth);
-        }
+    if let Some(client) = slot
+        .as_ref()
+        .filter(|client| client.key == key && same_fetch(client.fetch.as_ref(), fetch))
+    {
+        return Arc::clone(&client.auth);
     }
     let auth = Arc::new(FederationAuth::new(config, base_url));
     *slot = Some(FederationClient {

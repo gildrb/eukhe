@@ -38,12 +38,7 @@ pub(crate) fn parse(text: &str) -> Result<JsonValue, PartialParseError> {
 fn substring(text: &str, start: usize, end: usize) -> &str {
     let start = start.min(text.len());
     let end = end.min(text.len());
-    let (from, to) = if start > end {
-        (end, start)
-    } else {
-        (start, end)
-    };
-    &text[from..to]
+    &text[start.min(end)..start.max(end)]
 }
 
 /// JS `text.lastIndexOf(needle)` mapped onto `substring`'s bounds: `-1` becomes 0.
@@ -107,13 +102,14 @@ impl Parser<'_> {
             ("-Infinity", 1, JsonValue::Null),
             ("NaN", 0, JsonValue::Null),
         ];
-        for (literal, min_remaining, value) in literals {
-            if self.matches_literal(literal, min_remaining) {
-                self.index += literal.len();
-                return Ok(value);
-            }
-        }
-        self.parse_num()
+        let Some((literal, _, value)) = literals
+            .into_iter()
+            .find(|&(literal, min_remaining, _)| self.matches_literal(literal, min_remaining))
+        else {
+            return self.parse_num();
+        };
+        self.index += literal.len();
+        Ok(value)
     }
 
     fn parse_str(&mut self) -> Result<JsonValue, PartialParseError> {

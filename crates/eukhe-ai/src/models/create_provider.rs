@@ -260,16 +260,16 @@ pub(crate) fn build_provider(input: CreateProviderOptions) -> Provider {
         filter_models,
         filter_all_models,
         stream: Arc::new(move |model, context, options| {
-            match api_for(stream_api.as_deref(), model) {
-                Some(streams) => (streams.stream)(model, context, options),
-                None => missing_api_stream(&stream_id, model),
-            }
+            api_for(stream_api.as_deref(), model).map_or_else(
+                || missing_api_stream(&stream_id, model),
+                |streams| (streams.stream)(model, context, options),
+            )
         }),
         stream_simple: Arc::new(move |model, context, options| {
-            match api_for(simple_api.as_deref(), model) {
-                Some(streams) => (streams.stream_simple)(model, context, options),
-                None => missing_api_stream(&simple_id, model),
-            }
+            api_for(simple_api.as_deref(), model).map_or_else(
+                || missing_api_stream(&simple_id, model),
+                |streams| (streams.stream_simple)(model, context, options),
+            )
         }),
         fetch_deferred: None,
         cancel_deferred: None,

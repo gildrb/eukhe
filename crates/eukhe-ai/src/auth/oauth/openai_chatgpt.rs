@@ -292,11 +292,15 @@ fn credential_from_token_response(
         .split_whitespace()
         .map(|scope| Value::String(scope.to_owned()))
         .collect();
-    if !scopes.iter().any(|scope| scope == DIRECT_TOKEN_SCOPE) {
-        return Err(js_error(format!(
-            "OpenAI OAuth grant did not include {DIRECT_TOKEN_SCOPE}"
-        )));
-    }
+    scopes
+        .iter()
+        .any(|scope| scope == DIRECT_TOKEN_SCOPE)
+        .then_some(())
+        .ok_or_else(|| {
+            js_error(format!(
+                "OpenAI OAuth grant did not include {DIRECT_TOKEN_SCOPE}"
+            ))
+        })?;
     Ok(OAuthCredential::new(
         refresh,
         access,
@@ -390,10 +394,10 @@ async fn login_openai_chatgpt(
     options: Option<LoginOptions>,
 ) -> Result<OAuthCredential, Thrown> {
     let options = options.unwrap_or_default();
-    let device_id = options.get_device_id.map(|get_device_id| get_device_id());
-    let agent_name_hint = options
+    let agent_name = options
         .agent_name
         .unwrap_or_else(|| AGENT_NAME_HINT.to_owned());
+    let device_id = options.get_device_id.map(|get_device_id| get_device_id());
     let host_id = agent_host_id(device_id)?;
     let pkce = generate_pkce()?;
     let state = random_value()?;
@@ -411,9 +415,30 @@ async fn login_openai_chatgpt(
         }
     })?;
 
+    let manual_abort = AbortController::new();
+    let manual_abort_ref = &manual_abort;
+    let state_ref = &state;
+    let manual_code = move || async move {
+        let input = interaction
+            .prompt(AuthPrompt {
+                signal: Some(AbortSignal::any(&[
+                    manual_abort_ref.signal(),
+                    interaction.signal.clone(),
+                ])),
+                kind: AuthPromptKind::ManualCode {
+                    message:
+                        "Complete login in your browser, or paste the final redirect URL here:"
+                            .to_owned(),
+                    placeholder: Some(REDIRECT_URI.to_owned()),
+                },
+            })
+            .await?;
+        authorization_result_from_manual_input(&input, state_ref)
+    };
+
     let query = form_urlencode(&[
         ("client_id", DYNAMIC_CLIENT_ID),
-        ("agent_name_hint", &agent_name_hint),
+        ("agent_name_hint", &agent_name),
         ("ext_agent_host_id", &host_id),
         ("response_type", "code"),
         ("redirect_uri", REDIRECT_URI),
@@ -429,29 +454,10 @@ async fn login_openai_chatgpt(
         instructions: Some("Complete sign-in in your browser. If the callback does not complete, paste the final redirect URL here.".to_owned()),
     });
 
-    let manual_abort = AbortController::new();
-    let manual_code = async {
-        let input = interaction
-            .prompt(AuthPrompt {
-                signal: Some(AbortSignal::any(&[
-                    manual_abort.signal(),
-                    interaction.signal.clone(),
-                ])),
-                kind: AuthPromptKind::ManualCode {
-                    message:
-                        "Complete login in your browser, or paste the final redirect URL here:"
-                            .to_owned(),
-                    placeholder: Some(REDIRECT_URI.to_owned()),
-                },
-            })
-            .await?;
-        authorization_result_from_manual_input(&input, &state)
-    };
-
     let result = async {
         let result = tokio::select! {
             result = callback.result() => result,
-            result = manual_code => result,
+            result = manual_code() => result,
         }?;
         interaction.notify(AuthEvent::Progress {
             message: "Exchanging authorization code for tokens...".to_owned(),

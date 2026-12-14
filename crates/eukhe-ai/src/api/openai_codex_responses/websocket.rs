@@ -279,12 +279,13 @@ impl ParseState {
                 self.done = true;
             }
             WebSocketEvent::Close { code, reason, .. } => {
-                if self.saw_completion {
-                    self.done = true;
-                    return;
-                }
-                if self.failed.is_none() {
-                    self.failed = Some(extract_websocket_close_error(code, reason.as_deref()));
+                // A close only records its error when nothing failed yet and
+                // the stream never completed; a clean close after completion
+                // just ends the stream.
+                if !self.saw_completion {
+                    self.failed.get_or_insert_with(|| {
+                        extract_websocket_close_error(code, reason.as_deref())
+                    });
                 }
                 self.done = true;
             }

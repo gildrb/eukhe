@@ -320,10 +320,8 @@ pub(crate) fn adaptive_only_thinking(model: &Model) -> bool {
 fn merge_client_headers(sources: &[Option<&ProviderHeaders>]) -> ProviderHeaders {
     let mut merged = ProviderHeaders::new();
     merged.insert("User-Agent".into(), Some(get_pi_user_agent().to_owned()));
-    for headers in sources.iter().flatten() {
-        for (name, value) in *headers {
-            merged.insert(name.clone(), value.clone());
-        }
+    for (name, value) in sources.iter().flatten().flat_map(|headers| headers.iter()) {
+        merged.insert(name.clone(), value.clone());
     }
     merged
 }
@@ -420,14 +418,16 @@ fn create_client(model: &Model, inputs: &ClientInputs<'_>) -> (SdkClient, bool) 
 
     let compat = get_anthropic_compat(model);
     let mut session_affinity = ProviderHeaders::new();
-    if let Some(session_id) = inputs.session_id.filter(|id| !id.is_empty()) {
-        if compat.send_session_affinity_headers {
-            let header = match compat.session_affinity_format {
-                Some(AnthropicSessionAffinityFormat::OpenRouter) => "x-session-id",
-                None => "x-session-affinity",
-            };
-            session_affinity.insert(header.into(), Some(session_id.to_owned()));
-        }
+    if let Some(session_id) = inputs
+        .session_id
+        .filter(|id| !id.is_empty())
+        .filter(|_| compat.send_session_affinity_headers)
+    {
+        let header = match compat.session_affinity_format {
+            Some(AnthropicSessionAffinityFormat::OpenRouter) => "x-session-id",
+            None => "x-session-affinity",
+        };
+        session_affinity.insert(header.into(), Some(session_id.to_owned()));
     }
     let default_headers = merge_client_headers(&[
         Some(&browser_headers()),

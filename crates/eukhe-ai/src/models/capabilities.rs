@@ -3,6 +3,8 @@
 //! request; the dialect module runs the request. A capability the provider
 //! lacks fails with [`CapabilityError::Unsupported`], never a fallback.
 
+use std::collections::HashSet;
+
 use eukhe_types::pi_ai::{
     AnyModel, AssistantImages, Context, ImagesContext, ImagesStopReason, Model, ModelType,
     TextContent, UserContentBlock,
@@ -52,16 +54,12 @@ impl Models {
     /// provider or one without chat models. Sends nothing.
     #[must_use]
     pub fn provider_capabilities(&self, provider: &str) -> Vec<Capabilities> {
-        let mut rows: Vec<Capabilities> = Vec::new();
-        for model in self.get_models(Some(provider)) {
-            let known = rows
-                .iter()
-                .any(|row| row.api == model.api.as_str() && row.base_url == model.base_url);
-            if !known {
-                rows.push(capabilities_of(&model));
-            }
-        }
-        rows
+        let mut seen: HashSet<(String, String)> = HashSet::new();
+        self.get_models(Some(provider))
+            .into_iter()
+            .filter(|model| seen.insert((model.api.as_str().to_owned(), model.base_url.clone())))
+            .map(|model| capabilities_of(&model))
+            .collect()
     }
 
     /// The dialect that serves `capability` for `model`, and the model and
@@ -72,9 +70,8 @@ impl Models {
         capability: Capability,
         options: ModelsCapabilityOptions,
     ) -> Result<(Dialect, Model, ProviderRequestOptions), CapabilityError> {
-        let dialect = match capabilities_of(model).support(capability) {
-            Support::Native { dialect, .. } => dialect,
-            Support::Unsupported => return Err(unsupported(capability, model)),
+        let Support::Native { dialect, .. } = capabilities_of(model).support(capability) else {
+            return Err(unsupported(capability, model));
         };
         let (request_model, request_options) = self.apply_auth(model, options).await?;
         Ok((dialect, request_model, request_options.request))
@@ -97,15 +94,16 @@ impl Models {
         let capability = Capability::CountTokens;
         let (dialect, model, options) = self.capability_request(model, capability, options).await?;
         let context = normalize_context(context);
-        match dialect {
-            Dialect::Anthropic => Ok(anthropic::count_tokens(&model, &context, &options).await?),
-            Dialect::OpenAi => Ok(openai::count_tokens(&model, &context, &options).await?),
-            Dialect::Google => Ok(google::count_tokens(&model, &context, &options).await?),
-            Dialect::LlamaCpp => Ok(llama_cpp::count_tokens(&model, &context, &options).await?),
+        let count = match dialect {
+            Dialect::Anthropic => anthropic::count_tokens(&model, &context, &options).await,
+            Dialect::OpenAi => openai::count_tokens(&model, &context, &options).await,
+            Dialect::Google => google::count_tokens(&model, &context, &options).await,
+            Dialect::LlamaCpp => llama_cpp::count_tokens(&model, &context, &options).await,
             Dialect::Xai | Dialect::OpenRouter | Dialect::DeepSeek | Dialect::ChatGpt => {
-                Err(unsupported(capability, &model))
+                return Err(unsupported(capability, &model));
             }
-        }
+        };
+        Ok(count?)
     }
 
     /// The models the provider's API lists now (model discovery).
@@ -121,15 +119,16 @@ impl Models {
     ) -> Result<Vec<ListedModel>, CapabilityError> {
         let capability = Capability::ListModels;
         let (dialect, model, options) = self.capability_request(model, capability, options).await?;
-        match dialect {
-            Dialect::Anthropic => Ok(anthropic::list_models(&model, &options).await?),
-            Dialect::OpenAi => Ok(openai::list_models(&model, &options).await?),
-            Dialect::Google => Ok(google::list_models(&model, &options).await?),
-            Dialect::ChatGpt => Ok(chatgpt::list_models(&model, &options).await?),
+        let listed = match dialect {
+            Dialect::Anthropic => anthropic::list_models(&model, &options).await,
+            Dialect::OpenAi => openai::list_models(&model, &options).await,
+            Dialect::Google => google::list_models(&model, &options).await,
+            Dialect::ChatGpt => chatgpt::list_models(&model, &options).await,
             Dialect::LlamaCpp | Dialect::Xai | Dialect::OpenRouter | Dialect::DeepSeek => {
-                Err(unsupported(capability, &model))
+                return Err(unsupported(capability, &model));
             }
-        }
+        };
+        Ok(listed?)
     }
 
     /// Embeds `request.inputs` with the provider's embedding model
@@ -147,16 +146,19 @@ impl Models {
     ) -> Result<Embeddings, CapabilityError> {
         let capability = Capability::Embed;
         let (dialect, model, options) = self.capability_request(model, capability, options).await?;
-        match dialect {
-            Dialect::OpenAi => Ok(openai::embed(&model, request, &options).await?),
-            Dialect::Google => Ok(google::embed(&model, request, &options).await?),
+        let embeddings = match dialect {
+            Dialect::OpenAi => openai::embed(&model, request, &options).await,
+            Dialect::Google => google::embed(&model, request, &options).await,
             Dialect::Anthropic
             | Dialect::LlamaCpp
             | Dialect::Xai
             | Dialect::OpenRouter
             | Dialect::DeepSeek
-            | Dialect::ChatGpt => Err(unsupported(capability, &model)),
-        }
+            | Dialect::ChatGpt => {
+                return Err(unsupported(capability, &model));
+            }
+        };
+        Ok(embeddings?)
     }
 
     /// Generates images with the provider's image model `request.model`.
@@ -172,9 +174,8 @@ impl Models {
         options: ModelsCapabilityOptions,
     ) -> Result<GeneratedImages, CapabilityError> {
         let capability = Capability::GenerateImage;
-        let dialect = match capabilities_of(model).support(capability) {
-            Support::Native { dialect, .. } => dialect,
-            Support::Unsupported => return Err(unsupported(capability, model)),
+        let Support::Native { dialect, .. } = capabilities_of(model).support(capability) else {
+            return Err(unsupported(capability, model));
         };
         match dialect {
             Dialect::OpenAi => {
@@ -275,16 +276,19 @@ impl Models {
     ) -> Result<Tokens, CapabilityError> {
         let capability = Capability::Tokenize;
         let (dialect, model, options) = self.capability_request(model, capability, options).await?;
-        match dialect {
-            Dialect::LlamaCpp => Ok(llama_cpp::tokenize(&model, text, &options).await?),
-            Dialect::Xai => Ok(xai::tokenize(&model, text, &options).await?),
+        let tokens = match dialect {
+            Dialect::LlamaCpp => llama_cpp::tokenize(&model, text, &options).await,
+            Dialect::Xai => xai::tokenize(&model, text, &options).await,
             Dialect::Anthropic
             | Dialect::OpenAi
             | Dialect::Google
             | Dialect::OpenRouter
             | Dialect::DeepSeek
-            | Dialect::ChatGpt => Err(unsupported(capability, &model)),
-        }
+            | Dialect::ChatGpt => {
+                return Err(unsupported(capability, &model));
+            }
+        };
+        Ok(tokens?)
     }
 
     /// The account's usage, credits, or balance on the provider.
@@ -300,16 +304,19 @@ impl Models {
     ) -> Result<AccountUsage, CapabilityError> {
         let capability = Capability::Usage;
         let (dialect, model, options) = self.capability_request(model, capability, options).await?;
-        match dialect {
-            Dialect::OpenRouter => Ok(openrouter::usage(&model, &options).await?),
-            Dialect::DeepSeek => Ok(deepseek::usage(&model, &options).await?),
+        let usage = match dialect {
+            Dialect::OpenRouter => openrouter::usage(&model, &options).await,
+            Dialect::DeepSeek => deepseek::usage(&model, &options).await,
             Dialect::Anthropic
             | Dialect::OpenAi
             | Dialect::Google
             | Dialect::LlamaCpp
             | Dialect::Xai
-            | Dialect::ChatGpt => Err(unsupported(capability, &model)),
-        }
+            | Dialect::ChatGpt => {
+                return Err(unsupported(capability, &model));
+            }
+        };
+        Ok(usage?)
     }
 
     /// Answers `request.query` with `model` and the provider's own web
@@ -327,16 +334,19 @@ impl Models {
     ) -> Result<WebSearchResult, CapabilityError> {
         let capability = Capability::WebSearch;
         let (dialect, model, options) = self.capability_request(model, capability, options).await?;
-        match dialect {
-            Dialect::Anthropic => Ok(anthropic::web_search(&model, request, &options).await?),
-            Dialect::OpenAi => Ok(openai::web_search(&model, request, &options).await?),
-            Dialect::Google => Ok(google::web_search(&model, request, &options).await?),
+        let search = match dialect {
+            Dialect::Anthropic => anthropic::web_search(&model, request, &options).await,
+            Dialect::OpenAi => openai::web_search(&model, request, &options).await,
+            Dialect::Google => google::web_search(&model, request, &options).await,
             Dialect::LlamaCpp
             | Dialect::Xai
             | Dialect::OpenRouter
             | Dialect::DeepSeek
-            | Dialect::ChatGpt => Err(unsupported(capability, &model)),
-        }
+            | Dialect::ChatGpt => {
+                return Err(unsupported(capability, &model));
+            }
+        };
+        Ok(search?)
     }
 
     /// Compacts `context` on the provider: the replacement items to send

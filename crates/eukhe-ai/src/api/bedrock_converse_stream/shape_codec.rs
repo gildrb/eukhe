@@ -67,9 +67,7 @@ impl StructShape {
 fn copy_extensions(record: &JsonObject, out: &mut JsonObject) {
     if matches!(record.get("__type"), Some(JsonValue::String(_))) {
         for (key, item) in record {
-            if !out.contains_key(key) {
-                out.insert(key.clone(), item.clone());
-            }
+            out.entry(key.clone()).or_insert_with(|| item.clone());
         }
     }
 }

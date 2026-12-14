@@ -363,19 +363,16 @@ fn record_from_key(key: &JsonValue, value: TSchema) -> TSchema {
             record_from_key(&evaluated, value)
         }
         Some("Integer") => create_record(INTEGER_KEY, value),
-        Some("Literal") => match key.get("const") {
-            Some(constant @ (JsonValue::String(_) | JsonValue::Number(_) | JsonValue::Bool(_))) => {
-                object_of(algebra::property_key(constant).into_iter().collect(), value)
-            }
-            _ => object_of(Vec::new(), value),
-        },
+        Some("Literal") => object_of(
+            key.get("const")
+                .and_then(algebra::property_key)
+                .into_iter()
+                .collect(),
+            value,
+        ),
         Some("Number") => create_record(NUMBER_KEY, value),
         Some("Union") => {
-            let members = flatten(
-                key.get("anyOf")
-                    .and_then(JsonValue::as_array)
-                    .map_or(&[][..], Vec::as_slice),
-            );
+            let members = flatten(union_members(key));
             if members.iter().any(|member| {
                 matches!(algebra::kind(member), Some("String" | "Number" | "Integer"))
             }) {
@@ -383,43 +380,50 @@ fn record_from_key(key: &JsonValue, value: TSchema) -> TSchema {
             }
             let mut keys: Vec<String> = Vec::new();
             for member in &members {
-                if algebra::is_kind(member, "Literal") {
-                    if let Some(constant @ (JsonValue::String(_) | JsonValue::Number(_))) =
-                        member.get("const")
-                    {
-                        if let Some(name) =
-                            algebra::property_key(constant).filter(|name| !keys.contains(name))
-                        {
-                            keys.push(name);
-                        }
-                    }
+                let constant = member
+                    .get("const")
+                    .filter(|_| algebra::is_kind(member, "Literal"))
+                    .filter(|constant| {
+                        matches!(constant, JsonValue::String(_) | JsonValue::Number(_))
+                    });
+                if let Some(name) = constant
+                    .and_then(algebra::property_key)
+                    .filter(|name| !keys.contains(name))
+                {
+                    keys.push(name);
                 }
             }
             object_of(keys, value)
         }
-        Some("String") => match key.get("pattern") {
-            Some(JsonValue::String(pattern)) => create_record(pattern, value),
-            _ => create_record(STRING_KEY, value),
-        },
+        Some("String") => create_record(
+            key.get("pattern")
+                .and_then(JsonValue::as_str)
+                .unwrap_or(STRING_KEY),
+            value,
+        ),
         _ => object_of(Vec::new(), value),
     }
 }
 
+/// The members of a `Union`'s `anyOf` list (empty when absent or not an array).
+fn union_members(value: &JsonValue) -> &[JsonValue] {
+    value
+        .get("anyOf")
+        .and_then(JsonValue::as_array)
+        .map_or(&[][..], Vec::as_slice)
+}
+
 fn flatten(types: &[JsonValue]) -> Vec<JsonValue> {
-    let mut result = Vec::new();
-    for member in types {
-        if algebra::is_kind(member, "Union") {
-            result.extend(flatten(
-                member
-                    .get("anyOf")
-                    .and_then(JsonValue::as_array)
-                    .map_or(&[][..], Vec::as_slice),
-            ));
-        } else {
-            result.push(member.clone());
-        }
-    }
-    result
+    types
+        .iter()
+        .flat_map(|member| {
+            if algebra::is_kind(member, "Union") {
+                flatten(union_members(member))
+            } else {
+                vec![member.clone()]
+            }
+        })
+        .collect()
 }
 
 /// The `TypeBox` `Type` namespace. `*_with` variants take the TS options.
@@ -736,12 +740,14 @@ impl Type {
             })
             .collect();
         let mut merged = Options::new();
-        if let Some(fields) = schema.json.as_object() {
-            for (key, value) in fields {
-                if !matches!(key.as_str(), "type" | "required" | "properties") {
-                    merged = merged.set(key.clone(), value.clone());
-                }
-            }
+        for (key, value) in schema
+            .json
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(key, _)| !matches!(key.as_str(), "type" | "required" | "properties"))
+        {
+            merged = merged.set(key.clone(), value.clone());
         }
         for (key, value) in options.entries {
             merged = merged.with(key, value);

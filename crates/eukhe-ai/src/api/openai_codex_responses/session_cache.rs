@@ -123,6 +123,11 @@ fn fallback_sessions() -> MutexGuard<'static, HashSet<String>> {
         .unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The session id that keys the cache: absent and empty both mean none.
+fn cache_session_id(session_id: Option<&str>) -> Option<&str> {
+    session_id.filter(|session_id| !session_id.is_empty())
+}
+
 /// TS `registerSessionResourceCleanup(closeOpenAICodexWebSocketSessions)`
 /// at module load: runs once, when the module is first used.
 pub(crate) fn register_session_cleanup() {
@@ -154,7 +159,7 @@ pub fn get_openai_codex_websocket_debug_stats(
 /// Forget the debug stats and SSE fallback of one session, or of every
 /// session: TS `resetOpenAICodexWebSocketDebugStats`.
 pub fn reset_openai_codex_websocket_debug_stats(session_id: Option<&str>) {
-    if let Some(session_id) = session_id.filter(|session_id| !session_id.is_empty()) {
+    if let Some(session_id) = cache_session_id(session_id) {
         debug_stats().remove(session_id);
         fallback_sessions().remove(session_id);
         return;
@@ -172,7 +177,7 @@ pub fn close_openai_codex_websocket_sessions(session_id: Option<&str>) {
     };
     let removed: Vec<Arc<CachedWebSocketConnection>> = {
         let mut cache = session_cache();
-        match session_id.filter(|session_id| !session_id.is_empty()) {
+        match cache_session_id(session_id) {
             Some(session_id) => cache
                 .remove(session_id)
                 .map_or_default(|entries| entries.into_values().collect()),
@@ -189,14 +194,12 @@ pub fn close_openai_codex_websocket_sessions(session_id: Option<&str>) {
 
 /// TS `isWebSocketSseFallbackActive`.
 pub(crate) fn is_websocket_sse_fallback_active(session_id: Option<&str>) -> bool {
-    session_id.is_some_and(|session_id| {
-        !session_id.is_empty() && fallback_sessions().contains(session_id)
-    })
+    cache_session_id(session_id).is_some_and(|session_id| fallback_sessions().contains(session_id))
 }
 
 /// TS `recordWebSocketSseFallback`.
 pub(crate) fn record_websocket_sse_fallback(session_id: Option<&str>) {
-    let Some(session_id) = session_id.filter(|session_id| !session_id.is_empty()) else {
+    let Some(session_id) = cache_session_id(session_id) else {
         return;
     };
     let active = is_websocket_sse_fallback_active(Some(session_id));
@@ -208,7 +211,7 @@ pub(crate) fn record_websocket_sse_fallback(session_id: Option<&str>) {
 
 /// TS `recordWebSocketFailure`.
 pub(crate) fn record_websocket_failure(session_id: Option<&str>, error: &Thrown) {
-    let Some(session_id) = session_id.filter(|session_id| !session_id.is_empty()) else {
+    let Some(session_id) = cache_session_id(session_id) else {
         return;
     };
     fallback_sessions().insert(session_id.to_owned());
@@ -265,21 +268,22 @@ fn schedule_session_websocket_expiry(
     entry.state().idle_timer = Some(timer.abort_handle());
 }
 
-/// How an acquired socket is given back (TS `release`).
+/// How an acquired socket is given back (TS `release`). A cached socket
+/// carries its cache entry, so the entry and the release can not disagree.
 enum Release {
     /// A one-shot socket: always closed.
     Close,
-    /// A cached socket of `session_id`/`account_id`.
+    /// The cached socket of `session_id`/`account_id`.
     Cached {
         session_id: String,
         account_id: String,
+        entry: Arc<CachedWebSocketConnection>,
     },
 }
 
 /// TS `acquireWebSocket` result.
 struct AcquiredWebSocket {
     socket: Arc<dyn WebSocketLike>,
-    entry: Option<Arc<CachedWebSocketConnection>>,
     reused: bool,
     release: Release,
 }
@@ -287,14 +291,12 @@ struct AcquiredWebSocket {
 impl AcquiredWebSocket {
     /// TS `release({ keep })`.
     fn release(self, keep: bool) {
-        match (self.release, self.entry) {
-            (
-                Release::Cached {
-                    session_id,
-                    account_id,
-                },
-                Some(entry),
-            ) => {
+        match self.release {
+            Release::Cached {
+                session_id,
+                account_id,
+                entry,
+            } => {
                 if !keep || !is_websocket_reusable(entry.socket.as_ref()) {
                     close_websocket_silently(entry.socket.as_ref(), 1000, "done");
                     entry.clear_idle_timer();
@@ -304,7 +306,7 @@ impl AcquiredWebSocket {
                 entry.state().busy = false;
                 schedule_session_websocket_expiry(&session_id, &account_id, &entry);
             }
-            (Release::Close | Release::Cached { .. }, _) => {
+            Release::Close => {
                 close_websocket_silently(self.socket.as_ref(), 1000, "done");
             }
         }
@@ -339,19 +341,19 @@ async fn acquire_websocket(
     session_id: Option<&str>,
     account_id: &str,
 ) -> Result<AcquiredWebSocket, Thrown> {
-    let Some(session_id) = session_id.filter(|session_id| !session_id.is_empty()) else {
+    let Some(session_id) = cache_session_id(session_id) else {
         let socket = params.connect().await?;
         return Ok(AcquiredWebSocket {
             socket,
-            entry: None,
             reused: false,
             release: Release::Close,
         });
     };
     register_session_cleanup();
-    let cached_release = || Release::Cached {
+    let cached_release = |entry: Arc<CachedWebSocketConnection>| Release::Cached {
         session_id: session_id.to_owned(),
         account_id: account_id.to_owned(),
+        entry,
     };
 
     let cached = session_cache()
@@ -360,26 +362,23 @@ async fn acquire_websocket(
         .cloned();
     if let Some(cached) = cached {
         cached.clear_idle_timer();
-        let busy = cached.state().busy;
-        if !busy && is_websocket_session_expired(&cached) {
-            close_websocket_silently(cached.socket.as_ref(), 1000, "connection_age_limit");
-            remove_cached_entry(session_id, account_id, &cached);
-        } else if !busy && is_websocket_reusable(cached.socket.as_ref()) {
-            cached.state().busy = true;
-            return Ok(AcquiredWebSocket {
-                socket: Arc::clone(&cached.socket),
-                entry: Some(cached),
-                reused: true,
-                release: cached_release(),
-            });
-        }
-        if busy {
+        if cached.state().busy {
             let socket = params.connect().await?;
             return Ok(AcquiredWebSocket {
                 socket,
-                entry: None,
                 reused: false,
                 release: Release::Close,
+            });
+        }
+        if is_websocket_session_expired(&cached) {
+            close_websocket_silently(cached.socket.as_ref(), 1000, "connection_age_limit");
+            remove_cached_entry(session_id, account_id, &cached);
+        } else if is_websocket_reusable(cached.socket.as_ref()) {
+            cached.state().busy = true;
+            return Ok(AcquiredWebSocket {
+                socket: Arc::clone(&cached.socket),
+                reused: true,
+                release: cached_release(Arc::clone(&cached)),
             });
         }
         if !is_websocket_reusable(cached.socket.as_ref()) {
@@ -403,9 +402,8 @@ async fn acquire_websocket(
         .insert(account_id.to_owned(), Arc::clone(&entry));
     Ok(AcquiredWebSocket {
         socket,
-        entry: Some(entry),
         reused: false,
-        release: cached_release(),
+        release: cached_release(Arc::clone(&entry)),
     })
 }
 
@@ -484,12 +482,10 @@ fn build_cached_websocket_request_body(
         };
         next.insert(key.clone(), value);
     }
-    if !next.contains_key("previous_response_id") {
-        next.insert("previous_response_id".into(), response_id());
-    }
-    if !next.contains_key("input") {
-        next.insert("input".into(), JsonValue::Array(delta.to_vec()));
-    }
+    next.entry("previous_response_id")
+        .or_insert_with(response_id);
+    next.entry("input")
+        .or_insert_with(|| JsonValue::Array(delta.to_vec()));
     JsonValue::Object(next)
 }
 
@@ -532,14 +528,13 @@ pub(crate) async fn process_websocket_stream(
     // ChatGPT Codex Responses rejects `store: true` ("Store must be set to false").
     // WebSocket continuation still works via connection-scoped previous_response_id state.
     let full_body = request.body;
-    let request_body = match (&acquired.entry, use_cached_context) {
-        (Some(entry), true) => build_cached_websocket_request_body(entry, full_body),
+    let request_body = match (&acquired.release, use_cached_context) {
+        (Release::Cached { entry, .. }, true) => {
+            build_cached_websocket_request_body(entry, full_body)
+        }
         _ => full_body.clone(),
     };
-    if let Some(session_id) = request
-        .cache_session_id
-        .filter(|session_id| !session_id.is_empty())
-    {
+    if let Some(session_id) = cache_session_id(request.cache_session_id) {
         let input_items = body_input(&request_body).len() as u64;
         let previous_response_id = request_body
             .get("previous_response_id")
@@ -582,8 +577,8 @@ pub(crate) async fn process_websocket_stream(
         Err(error) => Err(error),
     };
     if result.is_ok() && !signal.is_some_and(AbortSignal::aborted) {
-        if let (Some(entry), true, Some(response_id)) = (
-            &acquired.entry,
+        if let (Release::Cached { entry, .. }, true, Some(response_id)) = (
+            &acquired.release,
             use_cached_context,
             output.response_id.clone().filter(|id| !id.is_empty()),
         ) {
@@ -602,7 +597,7 @@ pub(crate) async fn process_websocket_stream(
     let keep = if result.is_ok() {
         !signal.is_some_and(AbortSignal::aborted)
     } else {
-        if let Some(entry) = &acquired.entry {
+        if let Release::Cached { entry, .. } = &acquired.release {
             entry.state().continuation = None;
         }
         false
@@ -618,11 +613,13 @@ fn websocket_events(
 ) -> Result<EventSource, Thrown> {
     let mut frame = serde_json::Map::new();
     frame.insert("type".into(), json!("response.create"));
-    if let Some(body) = request_body.as_object() {
-        for (key, value) in body {
-            frame.insert(key.clone(), value.clone());
-        }
-    }
+    frame.extend(
+        request_body
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(key, value)| (key.clone(), value.clone())),
+    );
     let events = parse_websocket(acquired.socket.as_ref(), signal);
     acquired
         .socket

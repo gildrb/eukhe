@@ -71,15 +71,20 @@ pub(crate) fn websocket_close_error(message: String, code: Option<u16>) -> Throw
     .thrown()
 }
 
+/// The error's `code` as a string, when it is one.
+fn string_code(code: Option<&DiagnosticCode>) -> Option<&str> {
+    match code {
+        Some(DiagnosticCode::String(code)) => Some(code),
+        Some(DiagnosticCode::Number(_)) | None => None,
+    }
+}
+
 fn codex_error_code<'a>(error: &'a Thrown, name: &str) -> Option<&'a str> {
     let object = error.downcast_ref::<ErrorObject>()?;
     if object.name != name {
         return None;
     }
-    match &object.code {
-        Some(DiagnosticCode::String(code)) => Some(code),
-        Some(DiagnosticCode::Number(_)) | None => None,
-    }
+    string_code(object.code.as_ref())
 }
 
 fn has_error_name(error: &Thrown, name: &str) -> bool {
@@ -90,9 +95,13 @@ fn has_error_name(error: &Thrown, name: &str) -> bool {
 
 /// TS `isCodexNonTransportError`.
 pub(crate) fn is_codex_non_transport_error(error: &Thrown) -> bool {
-    has_error_name(error, CODEX_API_ERROR)
-        || has_error_name(error, CODEX_PROTOCOL_ERROR)
-        || has_error_name(error, PROVIDER_STREAM_EVENT_CALLBACK_ERROR)
+    [
+        CODEX_API_ERROR,
+        CODEX_PROTOCOL_ERROR,
+        PROVIDER_STREAM_EVENT_CALLBACK_ERROR,
+    ]
+    .iter()
+    .any(|name| has_error_name(error, name))
 }
 
 /// TS `isWebSocketConnectionLimitReachedError`.
@@ -107,10 +116,10 @@ pub(crate) fn is_previous_response_not_found_error(error: &Thrown) -> bool {
 
 /// TS `extractWebSocketError`: the event's (or its nested error's) message.
 pub(crate) fn extract_websocket_error(message: Option<&str>) -> Thrown {
-    match message.filter(|message| !message.is_empty()) {
-        Some(message) => ErrorObject::new(message).thrown(),
-        None => ErrorObject::new("WebSocket error").thrown(),
-    }
+    let message = message
+        .filter(|message| !message.is_empty())
+        .unwrap_or("WebSocket error");
+    ErrorObject::new(message).thrown()
 }
 
 /// TS `extractWebSocketCloseError` for a close event.
@@ -141,10 +150,8 @@ pub(crate) fn is_retryable_error(status: u16, error_text: &str) -> bool {
     if status == 429 && is_terminal_rate_limit_error(error_text) {
         return false;
     }
-    if matches!(status, 429 | 500 | 502 | 503 | 504) {
-        return true;
-    }
-    err_text::holds(Rule::CodexRetryable, &[error_text])
+    matches!(status, 429 | 500 | 502 | 503 | 504)
+        || err_text::holds(Rule::CodexRetryable, &[error_text])
 }
 
 /// JS `Number(string)`: whitespace-trimmed decimal, `Infinity`, or
@@ -163,29 +170,30 @@ pub(crate) fn js_number(text: &str) -> f64 {
     if unsigned == "Infinity" {
         return sign * f64::INFINITY;
     }
-    for (prefix, radix) in [
+    let radix_prefix = [
         ("0x", 16),
         ("0X", 16),
         ("0o", 8),
         ("0O", 8),
         ("0b", 2),
         ("0B", 2),
-    ] {
-        if let Some(digits) = text.strip_prefix(prefix) {
-            if digits.is_empty() || !digits.chars().all(|c| c.is_digit(radix)) {
-                return f64::NAN;
-            }
-            return digits
-                .chars()
-                .filter_map(|c| c.to_digit(radix))
-                .fold(0.0, |value, digit| {
-                    value * f64::from(radix) + f64::from(digit)
-                });
+    ]
+    .into_iter()
+    .find_map(|(prefix, radix)| text.strip_prefix(prefix).map(|digits| (digits, radix)));
+    if let Some((digits, radix)) = radix_prefix {
+        if digits.is_empty() || !digits.chars().all(|c| c.is_digit(radix)) {
+            return f64::NAN;
         }
+        return digits
+            .chars()
+            .filter_map(|c| c.to_digit(radix))
+            .fold(0.0, |value, digit| {
+                value * f64::from(radix) + f64::from(digit)
+            });
     }
     let decimal = unsigned
         .bytes()
-        .all(|byte| byte.is_ascii_digit() || matches!(byte, b'.' | b'e' | b'E' | b'+' | b'-'))
+        .all(|byte| matches!(byte, b'0'..=b'9' | b'.' | b'e' | b'E' | b'+' | b'-'))
         && unsigned.bytes().any(|byte| byte.is_ascii_digit());
     if !decimal {
         return f64::NAN;
@@ -199,22 +207,23 @@ fn header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
 
 /// TS `getRetryAfterDelayMs`.
 pub(crate) fn get_retry_after_delay_ms(headers: &HeaderMap) -> Option<f64> {
-    if let Some(retry_after_ms) = header(headers, "retry-after-ms") {
-        let millis = js_number(retry_after_ms);
-        if millis.is_finite() {
-            return Some(millis.max(0.0));
-        }
-    }
-
-    let retry_after = header(headers, "retry-after").filter(|value| !value.is_empty())?;
-
-    let seconds = js_number(retry_after);
-    if seconds.is_finite() {
-        return Some((seconds * 1000.0).max(0.0));
-    }
-
-    // `Date.parse(retryAfter) - Date.now()`.
-    parse_http_date(retry_after).map(|date| (date - clock_ms()).max(0.0))
+    header(headers, "retry-after-ms")
+        .map(js_number)
+        .filter(|millis| millis.is_finite())
+        .map(|millis| millis.max(0.0))
+        .or_else(|| {
+            header(headers, "retry-after")
+                .filter(|value| !value.is_empty())
+                .and_then(|retry_after| {
+                    let seconds = js_number(retry_after);
+                    if seconds.is_finite() {
+                        Some((seconds * 1000.0).max(0.0))
+                    } else {
+                        // `Date.parse(retryAfter) - Date.now()`.
+                        parse_http_date(retry_after).map(|date| (date - clock_ms()).max(0.0))
+                    }
+                })
+        })
 }
 
 /// TS `RetryDelayExceededError`: a plain `Error` subclass (its `name` stays
@@ -269,10 +278,7 @@ fn or_value<'a>(
     left: Option<&'a JsonValue>,
     right: Option<&'a JsonValue>,
 ) -> Option<&'a JsonValue> {
-    match left {
-        Some(value) if js_truthy(value) => Some(value),
-        _ => right,
-    }
+    left.filter(|value| js_truthy(value)).or(right)
 }
 
 /// `Math.round`.
@@ -283,53 +289,48 @@ fn js_round(value: f64) -> f64 {
 /// TS `parseErrorResponse` over the already-read body text. `status_text`
 /// is the response's `statusText`.
 pub(crate) fn parse_error_response(raw: &str, status: u16, status_text: &str) -> ErrorResponseInfo {
-    let mut message = if !raw.is_empty() {
-        raw.to_owned()
-    } else if !status_text.is_empty() {
-        status_text.to_owned()
-    } else {
-        "Request failed".to_owned()
-    };
+    let mut message = [raw, status_text]
+        .into_iter()
+        .find(|value| !value.is_empty())
+        .unwrap_or("Request failed")
+        .to_owned();
     let mut friendly_message = None;
     let mut code_text = None;
 
-    if let Ok(parsed) = serde_json::from_str::<JsonValue>(raw) {
-        let err = parsed
-            .as_object()
-            .and_then(|object| object.get("error"))
-            .filter(|err| js_truthy(err));
-        if let Some(err) = err {
-            let field = |name: &str| err.as_object().and_then(|object| object.get(name));
-            let code =
-                or_value(field("code"), field("type")).map_or_else(String::new, js_to_string);
-            if err_text::holds(Rule::CodexUsageCode, &[&code]) || status == 429 {
-                let plan = field("plan_type")
-                    .filter(|plan| js_truthy(plan))
-                    .map_or_else(String::new, |plan| {
-                        format!(" ({} plan)", js_to_string(plan).to_lowercase())
-                    });
-                let mins = field("resets_at")
-                    .filter(|resets_at| js_truthy(resets_at))
-                    .and_then(JsonValue::as_f64)
-                    .map(|resets_at| {
-                        js_round((resets_at * 1000.0 - clock_ms()) / 60000.0).max(0.0)
-                    });
-                let when = mins.map_or_else(String::new, |mins| {
-                    format!(" Try again in ~{} min.", number_to_js_string(mins))
+    let parsed = serde_json::from_str::<JsonValue>(raw).ok();
+    let err = parsed
+        .as_ref()
+        .and_then(|parsed| parsed.as_object())
+        .and_then(|object| object.get("error"))
+        .filter(|err| js_truthy(err));
+    if let Some(err) = err {
+        let field = |name: &str| err.as_object().and_then(|object| object.get(name));
+        let code = or_value(field("code"), field("type")).map_or_else(String::new, js_to_string);
+        if err_text::holds(Rule::CodexUsageCode, &[&code]) || status == 429 {
+            let plan = field("plan_type")
+                .filter(|plan| js_truthy(plan))
+                .map_or_else(String::new, |plan| {
+                    format!(" ({} plan)", js_to_string(plan).to_lowercase())
                 });
-                friendly_message = Some(
-                    js_trim(&format!(
-                        "You have hit your ChatGPT usage limit{plan}.{when}"
-                    ))
-                    .to_owned(),
-                );
-            }
-            message = match field("message").filter(|value| js_truthy(value)) {
-                Some(value) => js_to_string(value),
-                None => friendly_message.clone().unwrap_or(message),
-            };
-            code_text = Some(code).filter(|code| !code.is_empty());
+            let mins = field("resets_at")
+                .filter(|resets_at| js_truthy(resets_at))
+                .and_then(JsonValue::as_f64)
+                .map(|resets_at| js_round((resets_at * 1000.0 - clock_ms()) / 60000.0).max(0.0));
+            let when = mins.map_or_else(String::new, |mins| {
+                format!(" Try again in ~{} min.", number_to_js_string(mins))
+            });
+            friendly_message = Some(
+                js_trim(&format!(
+                    "You have hit your ChatGPT usage limit{plan}.{when}"
+                ))
+                .to_owned(),
+            );
         }
+        message = match field("message").filter(|value| js_truthy(value)) {
+            Some(value) => js_to_string(value),
+            None => friendly_message.clone().unwrap_or(message),
+        };
+        code_text = Some(code).filter(|code| !code.is_empty());
     }
 
     ErrorResponseInfo {
@@ -384,10 +385,7 @@ pub(crate) fn to_provider_error(error: &Thrown) -> ProviderError {
                     request_id: None,
                     sdk_name: Some(object.name.clone()),
                     retry_after_ms: None,
-                    provider_error_type: match &object.code {
-                        Some(DiagnosticCode::String(code)) => Some(code.clone()),
-                        Some(DiagnosticCode::Number(_)) | None => None,
-                    },
+                    provider_error_type: string_code(object.code.as_ref()).map(str::to_owned),
                 });
             }
             WEBSOCKET_CLOSE_ERROR => {

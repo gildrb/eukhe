@@ -132,13 +132,10 @@ pub fn get_current_system_message<M: TranscriptMessage>(messages: &[M]) -> Optio
             content.push_str(&text);
         }
         for (name, value) in message.sections.iter().flatten() {
-            match value {
-                None => {
-                    sections.shift_remove(name.as_str());
-                }
-                Some(value) => {
-                    sections.insert(name, value);
-                }
+            if let Some(value) = value {
+                sections.insert(name, value);
+            } else {
+                sections.shift_remove(name.as_str());
             }
         }
     }
@@ -171,15 +168,12 @@ pub fn get_current_system_prompt<M: TranscriptMessage>(messages: &[M]) -> String
 /// the replayed system message leads, and every later system message is dropped.
 #[must_use]
 pub fn collapse_system_messages(context: TranscriptContext) -> TranscriptContext {
-    let head = get_current_system_message(context.messages());
+    let head = get_current_system_message(context.messages()).map(Message::System);
     let rest = context
         .into_messages()
         .into_iter()
         .filter(|message| !matches!(message, Message::System(_)));
-    let messages = match head {
-        Some(head) => std::iter::once(Message::System(head)).chain(rest).collect(),
-        None => rest.collect(),
-    };
+    let messages = head.into_iter().chain(rest).collect();
     TranscriptContext::from_normalized_messages(messages)
 }
 
@@ -313,10 +307,11 @@ pub fn has_tool_redefinitions<M: TranscriptMessage>(messages: &[M]) -> bool {
             continue;
         };
         for tool in message.tools_added.iter().flatten() {
-            if let Some(previous) = declared.get(tool.name.as_str()) {
-                if !declarations_equal(previous, tool) {
-                    return true;
-                }
+            if declared
+                .get(tool.name.as_str())
+                .is_some_and(|previous| !declarations_equal(previous, tool))
+            {
+                return true;
             }
             declared.insert(&tool.name, tool);
         }

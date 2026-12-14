@@ -92,13 +92,11 @@ impl TungsteniteWebSocket {
                 .map_err(|error| syntax_error(format!("Invalid header value: {error}")))?;
             request.headers_mut().insert(name, value);
         }
-        let target = if let Some(rest) = url.strip_prefix("wss:") {
-            format!("https:{rest}")
-        } else if let Some(rest) = url.strip_prefix("ws:") {
-            format!("http:{rest}")
-        } else {
-            url.to_owned()
-        };
+        let target = url
+            .strip_prefix("wss:")
+            .map(|rest| format!("https:{rest}"))
+            .or_else(|| url.strip_prefix("ws:").map(|rest| format!("http:{rest}")))
+            .unwrap_or_else(|| url.to_owned());
         let proxy = resolve_http_proxy_url_for_target(&target, env)
             .map_err(crate::utils::diagnostics::thrown)?;
 
@@ -137,7 +135,7 @@ impl WebSocketLike for TungsteniteWebSocket {
 
     fn close(&self, code: u16, reason: &str) {
         let state = self.shared.ready_state.load(Ordering::SeqCst);
-        if state == READY_STATE_CLOSING || state == READY_STATE_CLOSED {
+        if matches!(state, READY_STATE_CLOSING | READY_STATE_CLOSED) {
             return;
         }
         self.shared
@@ -194,11 +192,8 @@ async fn tunnel(proxy: &Url, host: &str, port: u16) -> std::io::Result<TcpStream
         .split_whitespace()
         .nth(1)
         .is_some_and(|status| status == "200");
-    if ok {
-        Ok(stream)
-    } else {
-        Err(std::io::ErrorKind::ConnectionRefused.into())
-    }
+    ok.then_some(stream)
+        .ok_or_else(|| std::io::ErrorKind::ConnectionRefused.into())
 }
 
 async fn open(request: Request, proxy: Option<&Url>) -> Result<Socket, WsError> {

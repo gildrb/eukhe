@@ -201,19 +201,20 @@ pub fn parse_streaming_json(partial_json: Option<&str>) -> JsonValue {
     let Some(partial_json) = partial_json.filter(|json| !js_trim(json).is_empty()) else {
         return JsonValue::Object(JsonObject::new());
     };
-    if may_be_complete(partial_json) {
-        if let Ok(value) = parse_json_with_repair(partial_json) {
-            return value;
+    let strict = may_be_complete(partial_json)
+        .then(|| parse_json_with_repair(partial_json))
+        .and_then(Result::ok);
+    strict.unwrap_or_else(|| {
+        let recovered =
+            partial::parse(partial_json).or_else(|error| match repair_json(partial_json) {
+                Cow::Borrowed(_) => Err(error),
+                Cow::Owned(repaired) => partial::parse(&repaired),
+            });
+        match recovered {
+            Ok(JsonValue::Null) | Err(_) => JsonValue::Object(JsonObject::new()),
+            Ok(value) => value,
         }
-    }
-    let recovered = partial::parse(partial_json).or_else(|error| match repair_json(partial_json) {
-        Cow::Borrowed(_) => Err(error),
-        Cow::Owned(repaired) => partial::parse(&repaired),
-    });
-    match recovered {
-        Ok(JsonValue::Null) | Err(_) => JsonValue::Object(JsonObject::new()),
-        Ok(value) => value,
-    }
+    })
 }
 
 /// [`parse_streaming_json`] for tool-call arguments, typed `JsonObject`.

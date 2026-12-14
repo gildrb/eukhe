@@ -274,18 +274,16 @@ async fn read_sse_chunk(state: &mut SseState) -> Result<(), Thrown> {
             .filter(|line| line.starts_with("data:"))
             .map(|line| js_trim(&line[5..]))
             .collect();
-        if !data_lines.is_empty() {
-            let joined = data_lines.join("\n");
-            let data = js_trim(&joined);
-            if !data.is_empty() && data != "[DONE]" {
-                match serde_json::from_str::<JsonValue>(data) {
-                    Ok(event) => state.ready.push_back(Ok(event)),
-                    Err(cause) => {
-                        state.ready.push_back(Err(codex_protocol_error(format!(
-                            "Invalid Codex SSE JSON: {cause}"
-                        ))));
-                        break;
-                    }
+        let joined = data_lines.join("\n");
+        let data = js_trim(&joined);
+        if !data.is_empty() && data != "[DONE]" {
+            match serde_json::from_str::<JsonValue>(data) {
+                Ok(event) => state.ready.push_back(Ok(event)),
+                Err(cause) => {
+                    state.ready.push_back(Err(codex_protocol_error(format!(
+                        "Invalid Codex SSE JSON: {cause}"
+                    ))));
+                    break;
                 }
             }
         }

@@ -94,6 +94,36 @@ fn pseudonym(class: Class, value: &str) -> String {
     )
 }
 
+// The token scan
+// --------------
+
+/// One left-to-right pass over `text`: at each position whose preceding
+/// char is no word char, `detect` names a value — its start, its end and
+/// its payload — and the pass collects every value in order. A value ends
+/// in a word char, so the scan resumes after it, never inside it.
+fn scan_values<P>(
+    text: &str,
+    mut detect: impl FnMut(usize) -> Option<(usize, usize, P)>,
+) -> Vec<(usize, usize, P)> {
+    let mut found = Vec::new();
+    let mut at = 0;
+    let mut after_word = false;
+    while let Some(c) = text[at..].chars().next() {
+        if !after_word {
+            if let Some((start, end, payload)) = detect(at) {
+                found.push((start, end, payload));
+                at = end;
+                // A token ends in a word char.
+                after_word = true;
+                continue;
+            }
+        }
+        after_word = is_word(c);
+        at += c.len_utf8();
+    }
+    found
+}
+
 // The map of the mapped classes
 // -----------------------------
 
@@ -160,22 +190,10 @@ impl Scrubber {
         let mut tokens = self.tokens.lock();
         let ips = Ips::of(input);
         // Each value: where it starts, where it ends, its class.
-        let mut found = Vec::new();
-        let mut at = 0;
-        let mut after_word = false;
-        while let Some(c) = input[at..].chars().next() {
-            if !after_word {
-                if let Some(value) = detect::detect(input, at, &self.terms, &ips, tokens.mapped()) {
-                    found.push((at + value.keep, value.end, value.class));
-                    at = value.end;
-                    // A token ends in a word char.
-                    after_word = true;
-                    continue;
-                }
-            }
-            after_word = is_word(c);
-            at += c.len_utf8();
-        }
+        let found = scan_values(input, |at| {
+            detect::detect(input, at, &self.terms, &ips, tokens.mapped())
+                .map(|value| (at + value.keep, value.end, value.class))
+        });
         if found.is_empty() {
             return std::borrow::Cow::Borrowed(input);
         }
@@ -226,6 +244,15 @@ impl Scrubber {
         }
     }
 
+    /// Scrub the text of every text block; images stay as they are.
+    fn scrub_text_blocks(&self, blocks: &mut [UserContentBlock]) {
+        for block in blocks {
+            if let UserContentBlock::Text(text) = block {
+                self.scrub_arc_in_place(&mut text.text);
+            }
+        }
+    }
+
     /// Scrub the text fields of one request's messages. Images are
     /// untouched; tool call arguments are scrubbed per string value.
     /// Every message is cloned once into the owned result; text that
@@ -251,13 +278,7 @@ impl Scrubber {
                     let mut user = user.clone();
                     match &mut user.content {
                         UserContent::Text(text) => self.scrub_in_place(text),
-                        UserContent::Blocks(blocks) => {
-                            for block in blocks {
-                                if let UserContentBlock::Text(text) = block {
-                                    self.scrub_arc_in_place(&mut text.text);
-                                }
-                            }
-                        }
+                        UserContent::Blocks(blocks) => self.scrub_text_blocks(blocks),
                     }
                     Message::User(user)
                 }
@@ -284,11 +305,7 @@ impl Scrubber {
                 }
                 Message::ToolResult(result) => {
                     let mut result = result.clone();
-                    for block in &mut result.content {
-                        if let UserContentBlock::Text(text) = block {
-                            self.scrub_arc_in_place(&mut text.text);
-                        }
-                    }
+                    self.scrub_text_blocks(&mut result.content);
                     result.details = result
                         .details
                         .as_ref()
@@ -346,36 +363,23 @@ impl TokenMap {
         }
         let mut tokens = self.lock();
         // Each token: where it starts, where it ends, its class and index.
-        let mut found = Vec::new();
-        let mut at = 0;
-        let mut after_word = false;
-        while let Some(c) = text[at..].chars().next() {
-            if !after_word {
-                let token = detect::token_at(text, at, tokens.mapped()).and_then(|(class, end)| {
-                    let index = text[at + class.name().len() + 1..end].parse::<u32>().ok()?;
-                    Some((at, end, class, index))
-                });
-                if let Some(token) = token {
-                    found.push(token);
-                    at = token.1;
-                    after_word = true;
-                    continue;
-                }
-            }
-            after_word = is_word(c);
-            at += c.len_utf8();
-        }
+        let found = scan_values(text, |at| {
+            detect::token_at(text, at, tokens.mapped()).and_then(|(class, end)| {
+                let index = text[at + class.name().len() + 1..end].parse::<u32>().ok()?;
+                Some((at, end, (class, index)))
+            })
+        });
         if found.is_empty() {
             return text.to_owned();
         }
         let asked: Vec<(Class, u32)> = found
             .iter()
-            .map(|&(_, _, class, index)| (class, index))
+            .map(|&(_, _, (class, index))| (class, index))
             .collect();
         let values = tokens.restore(&asked);
         let mut out = String::with_capacity(text.len());
         let mut copied = 0;
-        for ((start, end, _, _), value) in found.into_iter().zip(values) {
+        for ((start, end, _), value) in found.into_iter().zip(values) {
             if let Some(value) = value {
                 out.push_str(&text[copied..start]);
                 out.push_str(&value);

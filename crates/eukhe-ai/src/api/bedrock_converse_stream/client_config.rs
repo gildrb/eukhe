@@ -106,11 +106,11 @@ pub(crate) fn get_standard_bedrock_endpoint_region(base_url: &str) -> Option<Str
 
 /// TS `shouldUseExplicitBedrockEndpoint`.
 fn should_use_explicit_bedrock_endpoint(
-    base_url: &str,
+    endpoint_region: Option<&str>,
     configured_region: Option<&str>,
     has_ambient_configured_profile: bool,
 ) -> bool {
-    if get_standard_bedrock_endpoint_region(base_url).is_none() {
+    if endpoint_region.is_none() {
         return true;
     }
     configured_region.is_none() && !has_ambient_configured_profile
@@ -143,7 +143,7 @@ pub(crate) fn resolve_client_config(
     let has_ambient_configured_profile = get_provider_env_value("AWS_PROFILE", None).is_some();
     let endpoint_region = get_standard_bedrock_endpoint_region(&model.base_url);
     let use_explicit_endpoint = should_use_explicit_bedrock_endpoint(
-        &model.base_url,
+        endpoint_region.as_deref(),
         configured_region.as_deref(),
         has_ambient_configured_profile,
     );
@@ -174,20 +174,18 @@ pub(crate) fn resolve_client_config(
         Some("us-east-1".to_owned())
     };
 
-    let mut credentials = None;
     // Support proxies that don't need authentication.
-    if skip_auth {
-        credentials = Some(AwsCredentials {
+    let credentials = if skip_auth {
+        Some(AwsCredentials {
             access_key_id: "dummy-access-key".to_owned(),
             secret_access_key: "dummy-secret-key".to_owned(),
             session_token: None,
-        });
-    }
-    if !skip_auth && options_profile.is_none() {
-        if let Some(configured) = get_configured_bedrock_credentials(env) {
-            credentials = Some(configured);
-        }
-    }
+        })
+    } else if options_profile.is_none() {
+        get_configured_bedrock_credentials(env)
+    } else {
+        None
+    };
 
     let request_handler = match resolve_http_proxy_url_for_target(&model.base_url, env)? {
         Some(proxy) => BedrockRequestHandler::Proxy(proxy),

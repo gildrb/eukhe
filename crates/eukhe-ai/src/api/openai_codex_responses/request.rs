@@ -65,30 +65,35 @@ pub(crate) fn build_request_body(
         json!({ "verbosity": or_default(options.text_verbosity.as_ref(), "low") }),
     );
     body.insert("include".into(), json!(["reasoning.encrypted_content"]));
-    if let Some(cache_session_id) = cache_session_id {
+    insert_if_some(&mut body, cache_session_id, |body, cache_session_id| {
         body.insert("prompt_cache_key".into(), json!(cache_session_id));
-    }
+    });
     body.insert(
         "tool_choice".into(),
         nullish_or(options.tool_choice.as_ref(), json!("auto")),
     );
     body.insert("parallel_tool_calls".into(), json!(true));
 
-    if let Some(temperature) = options.temperature {
+    insert_if_some(&mut body, options.temperature, |body, temperature| {
         body.insert(
             "temperature".into(),
             crate::utils::js::js_number_value(temperature),
         );
-    }
+    });
 
-    if let Some(service_tier) = &options.service_tier {
-        body.insert("service_tier".into(), service_tier.clone());
-    }
+    insert_if_some(
+        &mut body,
+        options.service_tier.as_ref(),
+        |body, service_tier| {
+            body.insert("service_tier".into(), service_tier.clone());
+        },
+    );
 
     tools.insert_into(&mut body)?;
 
+    let reasoning_off = model.reasoning && options.disable_reasoning;
     let off_mapping = thinking_level_map(model).and_then(|map| map.get(&ModelThinkingLevel::Off));
-    if let Some(reasoning_effort) = &options.reasoning_effort {
+    if let Some(reasoning_effort) = options.reasoning_effort.as_ref() {
         let effort: JsonValue = if reasoning_effort.as_str() == Some("none") {
             match off_mapping {
                 None => json!("none"),
@@ -113,7 +118,7 @@ pub(crate) fn build_request_body(
                 }),
             );
         }
-    } else if model.reasoning && options.disable_reasoning {
+    } else if reasoning_off {
         // Thinking turned off by the caller: the lowest offered effort goes
         // out as a requested effort, with its summary; `none` alone. A
         // request that names no level and does not turn reasoning off
@@ -134,6 +139,17 @@ pub(crate) fn build_request_body(
     Ok(JsonValue::Object(body))
 }
 
+/// Inserts into `body` through `insert` when the option is present.
+fn insert_if_some<T>(
+    body: &mut JsonObject,
+    value: Option<T>,
+    insert: impl FnOnce(&mut JsonObject, T),
+) {
+    if let Some(value) = value {
+        insert(body, value);
+    }
+}
+
 /// `value || fallback` for an option that may be any JSON value.
 fn or_default(value: Option<&JsonValue>, fallback: &str) -> JsonValue {
     value
@@ -144,10 +160,10 @@ fn or_default(value: Option<&JsonValue>, fallback: &str) -> JsonValue {
 
 /// `value ?? fallback` (JSON `null` counts as nullish).
 fn nullish_or(value: Option<&JsonValue>, fallback: JsonValue) -> JsonValue {
-    match value {
-        Some(value) if !value.is_null() => value.clone(),
-        Some(_) | None => fallback,
-    }
+    value
+        .filter(|value| !value.is_null())
+        .cloned()
+        .unwrap_or(fallback)
 }
 
 /// TS `resolveCodexServiceTier`.
@@ -155,13 +171,12 @@ pub(crate) fn resolve_codex_service_tier(
     response_service_tier: Option<&str>,
     request_service_tier: Option<&str>,
 ) -> Option<String> {
-    if response_service_tier == Some("default")
-        && matches!(request_service_tier, Some("flex" | "priority"))
-    {
-        return request_service_tier.map(str::to_owned);
-    }
-    response_service_tier
-        .or(request_service_tier)
+    let keep_request = response_service_tier == Some("default")
+        && matches!(request_service_tier, Some("flex" | "priority"));
+    keep_request
+        .then_some(request_service_tier)
+        .flatten()
+        .or_else(|| response_service_tier.or(request_service_tier))
         .map(str::to_owned)
 }
 
@@ -182,12 +197,12 @@ pub(crate) fn resolve_codex_url(base_url: Option<&str>) -> String {
 pub(crate) fn resolve_codex_websocket_url(base_url: Option<&str>) -> Result<String, Thrown> {
     let mut url = url::Url::parse(&resolve_codex_url(base_url))
         .map_err(|error| type_error(format!("Invalid URL: {error}")))?;
-    let scheme = match url.scheme() {
-        "https" => Some("wss"),
-        "http" => Some("ws"),
-        _ => None,
-    };
-    if let Some(scheme) = scheme {
+    let websocket_scheme = ["https", "http"]
+        .into_iter()
+        .zip(["wss", "ws"])
+        .find(|(scheme, _)| *scheme == url.scheme())
+        .map(|(_, target)| target);
+    if let Some(scheme) = websocket_scheme {
         // `https`↔`wss` and `http`↔`ws` are both special schemes, so the switch succeeds.
         let _ = url.set_scheme(scheme);
     }
@@ -219,13 +234,7 @@ pub(crate) fn extract_account_id(token: &str) -> Result<String, Thrown> {
     let account_id = payload
         .get(JWT_CLAIM_PATH)
         .and_then(|claim| claim.get("chatgpt_account_id"))
-        .filter(|value| match value {
-            JsonValue::Null => false,
-            JsonValue::Bool(flag) => *flag,
-            JsonValue::Number(number) => number.as_f64().is_some_and(|n| n != 0.0),
-            JsonValue::String(text) => !text.is_empty(),
-            JsonValue::Array(_) | JsonValue::Object(_) => true,
-        })
+        .filter(|value| js_truthy(value))
         .ok_or_else(failed)?;
     Ok(js_to_string(account_id))
 }

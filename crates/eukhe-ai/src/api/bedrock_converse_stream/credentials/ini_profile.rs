@@ -126,14 +126,12 @@ async fn resolve_assume_role_credentials(
                 .to_owned()
         })
         .clone();
-    if let Some(source_profile) = source_profile {
-        if visited.iter().any(|visited| visited == source_profile) {
-            let names = js_key_order(visited.iter().map(String::as_str)).join(", ");
-            return Err(ProviderFailure::credentials(format!(
-                "Detected a cycle attempting to resolve credentials for profile {}. Profiles visited: {names}",
-                resolution.profile_name()
-            )));
-        }
+    if source_profile.is_some_and(|source| visited.iter().any(|visited| visited == source)) {
+        let names = js_key_order(visited.iter().map(String::as_str)).join(", ");
+        return Err(ProviderFailure::credentials(format!(
+            "Detected a cycle attempting to resolve credentials for profile {}. Profiles visited: {names}",
+            resolution.profile_name()
+        )));
     }
     // The SDK starts the source provider before the MFA check below; here it
     // starts after it, so an MFA failure never leaves a provider running.

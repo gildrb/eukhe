@@ -77,17 +77,16 @@ impl CredentialEnv<'_> {
     /// `getHomeDir()` of `@smithy/core/config`: `HOME`, `USERPROFILE`,
     /// `HOMEDRIVE` + `HOMEPATH`, then `os.homedir()`.
     pub(crate) fn home_dir(&self) -> String {
-        if let Some(home) = self.truthy_var("HOME") {
-            return home;
-        }
-        if let Some(profile) = self.truthy_var("USERPROFILE") {
-            return profile;
-        }
-        if let Some(path) = self.truthy_var("HOMEPATH") {
-            let drive = self.var("HOMEDRIVE").unwrap_or_else(|| "C:/".to_owned());
-            return format!("{drive}{path}");
-        }
-        self.os_home_dir.clone().unwrap_or_default()
+        self.truthy_var("HOME")
+            .or_else(|| self.truthy_var("USERPROFILE"))
+            .or_else(|| {
+                self.truthy_var("HOMEPATH").map(|path| {
+                    let drive = self.var("HOMEDRIVE").unwrap_or_else(|| "C:/".to_owned());
+                    format!("{drive}{path}")
+                })
+            })
+            .or_else(|| self.os_home_dir.clone())
+            .unwrap_or_default()
     }
 
     /// `join(getHomeDir(), ...parts)`.

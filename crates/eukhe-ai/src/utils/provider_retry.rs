@@ -124,13 +124,12 @@ fn get_retry_delay_ms(
     retry_index: u32,
     max_retry_delay_ms: Option<f64>,
 ) -> Result<f64, Thrown> {
-    if let Some(retry_after_ms) =
-        header(error.headers, "retry-after-ms").filter(|value| !value.is_empty())
+    if let Some(value) = header(error.headers, "retry-after-ms")
+        .filter(|value| !value.is_empty())
+        .map(|value| js_parse_float(&value))
+        .filter(|value| value.is_finite())
     {
-        let value = js_parse_float(&retry_after_ms);
-        if value.is_finite() {
-            return validate_server_retry_delay_ms(value, max_retry_delay_ms, error.message);
-        }
+        return validate_server_retry_delay_ms(value, max_retry_delay_ms, error.message);
     }
 
     if let Some(retry_after) =

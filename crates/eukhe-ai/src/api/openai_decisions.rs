@@ -234,11 +234,13 @@ fn parse_answers(
     };
     let mut by_name: HashMap<&str, &JsonObject> = HashMap::new();
     for answer in answers {
-        if let Some(answer) = as_record(answer) {
-            if let Some(name) = answer.get("name").and_then(JsonValue::as_str) {
-                by_name.insert(name, answer);
-            }
-        }
+        let Some(record) = as_record(answer) else {
+            continue;
+        };
+        let Some(name) = record.get("name").and_then(JsonValue::as_str) else {
+            continue;
+        };
+        by_name.insert(name, record);
     }
     let mut parsed = IndexMap::new();
     for (id, question) in js_order(&context.questions) {
@@ -312,9 +314,7 @@ async fn run(
         return Err(error(format!("{LABEL} returned an unexpected response")));
     };
     // Set before parsing answers: a request with malformed or refused answers was still billed.
-    if let Some(usage) = parse_classifier_usage(body.get("usage"), model) {
-        output.usage = Some(usage);
-    }
+    output.usage = parse_classifier_usage(body.get("usage"), model);
     output.answers = parse_answers(body.get("answers"), context)?;
     Ok(())
 }

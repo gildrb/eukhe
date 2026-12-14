@@ -303,10 +303,10 @@ pub(crate) async fn post_classifier_request(
 /// fractional count is truncated.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // positive, finite, below 2^53
 fn token_count(value: Option<&JsonValue>) -> u64 {
-    match value.and_then(JsonValue::as_f64) {
-        Some(number) if number.is_finite() && number > 0.0 => number as u64,
-        _ => 0,
-    }
+    value
+        .and_then(JsonValue::as_f64)
+        .filter(|number| number.is_finite() && *number > 0.0)
+        .map_or(0, |number| number as u64)
 }
 
 /// Usage from a `{ input_tokens, output_tokens }` object, priced from the

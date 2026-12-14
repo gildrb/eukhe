@@ -541,25 +541,27 @@ impl<'a> StreamState<'a> {
             );
         }
 
-        if let Some(tool_calls) = delta.get("tool_calls").and_then(JsonValue::as_array) {
-            for tool_call in tool_calls {
-                self.handle_tool_call_delta(&ToolDelta::parse(tool_call))?;
-            }
+        for tool_call in delta
+            .get("tool_calls")
+            .and_then(JsonValue::as_array)
+            .into_iter()
+            .flatten()
+        {
+            self.handle_tool_call_delta(&ToolDelta::parse(tool_call))?;
         }
 
-        if let Some(reasoning_details) =
-            delta.get("reasoning_details").and_then(JsonValue::as_array)
+        for detail in delta
+            .get("reasoning_details")
+            .and_then(JsonValue::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|detail| is_openai_reasoning_detail(detail))
         {
-            for detail in reasoning_details {
-                if !is_openai_reasoning_detail(detail) {
-                    continue;
-                }
-                self.ensure_thinking_block(Some(""));
-                // Keep provider replay data in the signature slot. OpenRouter
-                // streams reasoning_details as deltas: consecutive
-                // text/summary deltas merge; encrypted entries stay discrete.
-                append_openai_reasoning_detail(&mut self.streamed_reasoning_details, detail);
-            }
+            self.ensure_thinking_block(Some(""));
+            // Keep provider replay data in the signature slot. OpenRouter
+            // streams reasoning_details as deltas: consecutive
+            // text/summary deltas merge; encrypted entries stay discrete.
+            append_openai_reasoning_detail(&mut self.streamed_reasoning_details, detail);
         }
         Ok(())
     }

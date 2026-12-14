@@ -45,17 +45,17 @@ fn downgrade_unsupported_images(messages: &[Message], model: &Model) -> Vec<Mess
     messages
         .iter()
         .map(|message| match message {
-            Message::User(user) => match &user.content {
-                UserContent::Blocks(blocks) => {
-                    let mut user = user.clone();
-                    user.content = UserContent::Blocks(replace_images_with_placeholder(
-                        blocks,
-                        NON_VISION_USER_IMAGE_PLACEHOLDER,
-                    ));
-                    Message::User(user)
-                }
-                UserContent::Text(_) => message.clone(),
-            },
+            Message::User(user) => {
+                let UserContent::Blocks(blocks) = &user.content else {
+                    return message.clone();
+                };
+                let mut user = user.clone();
+                user.content = UserContent::Blocks(replace_images_with_placeholder(
+                    blocks,
+                    NON_VISION_USER_IMAGE_PLACEHOLDER,
+                ));
+                Message::User(user)
+            }
             Message::ToolResult(result) => {
                 let mut result = result.clone();
                 result.content = replace_images_with_placeholder(
@@ -89,23 +89,21 @@ fn transform_assistant(
                     return is_same_model.then(|| block.clone());
                 }
                 // Same model: keep signed thinking (needed for replay) even when empty.
-                if is_same_model
-                    && thinking
-                        .thinking_signature
-                        .as_deref()
-                        .is_some_and(|s| !s.is_empty())
-                {
-                    return Some(block.clone());
-                }
-                if crate::utils::js::js_trim(&thinking.thinking).is_empty() {
+                // Cross-model thinking survives only as text.
+                let signed = thinking
+                    .thinking_signature
+                    .as_deref()
+                    .is_some_and(|signature| !signature.is_empty());
+                let has_text = !crate::utils::js::js_trim(&thinking.thinking).is_empty();
+                let retain = (is_same_model && signed) || has_text;
+                if !retain {
                     return None;
                 }
-                if is_same_model {
-                    return Some(block.clone());
-                }
-                Some(AssistantContentBlock::Text(TextContent::new(
-                    thinking.thinking.clone(),
-                )))
+                Some(if is_same_model {
+                    block.clone()
+                } else {
+                    AssistantContentBlock::Text(TextContent::new(thinking.thinking.clone()))
+                })
             }
             AssistantContentBlock::Text(text) => {
                 if is_same_model {
@@ -118,13 +116,9 @@ fn transform_assistant(
             AssistantContentBlock::ToolCall(tool_call) => {
                 let mut normalized = tool_call.clone();
                 if !is_same_model {
-                    if normalized
-                        .thought_signature
-                        .as_deref()
-                        .is_some_and(|s| !s.is_empty())
-                    {
-                        normalized.thought_signature = None;
-                    }
+                    // A thought signature names the source model; keep none.
+                    normalized.thought_signature =
+                        normalized.thought_signature.filter(String::is_empty);
                     if let Some(normalize) = normalize_tool_call_id {
                         let normalized_id = normalize(&tool_call.id, model, assistant);
                         if normalized_id != tool_call.id {
@@ -169,10 +163,13 @@ pub fn transform_messages(
         .map(|message| match message {
             Message::System(_) | Message::User(_) => message,
             Message::ToolResult(mut result) => {
-                if let Some(normalized) = tool_call_id_map.get(&result.tool_call_id) {
-                    if !normalized.is_empty() && *normalized != result.tool_call_id {
-                        result.tool_call_id.clone_from(normalized);
-                    }
+                let normalized = tool_call_id_map
+                    .get(&result.tool_call_id)
+                    .filter(|normalized| {
+                        !normalized.is_empty() && **normalized != result.tool_call_id
+                    });
+                if let Some(normalized) = normalized {
+                    result.tool_call_id.clone_from(normalized);
                 }
                 Message::ToolResult(result)
             }
@@ -247,23 +244,26 @@ struct SecondPass {
 impl SecondPass {
     fn close_pending_tool_calls(&mut self) {
         if !self.pending_tool_calls.is_empty() {
-            for call in std::mem::take(&mut self.pending_tool_calls) {
-                if !self.existing_tool_result_ids.contains(&call.id) {
-                    self.result.push(Message::ToolResult(ToolResultMessage {
-                        tool_call_id: call.id,
-                        tool_name: call.name,
-                        content: vec![UserContentBlock::Text(TextContent::new(
-                            "No result provided",
-                        ))],
-                        details: None,
-                        usage: None,
-                        nested_calls: None,
-                        is_error: true,
-                        timestamp: crate::utils::now_ms(),
-                        duration_ms: None,
-                    }));
-                }
-            }
+            self.result.extend(
+                std::mem::take(&mut self.pending_tool_calls)
+                    .into_iter()
+                    .filter(|call| !self.existing_tool_result_ids.contains(&call.id))
+                    .map(|call| {
+                        Message::ToolResult(ToolResultMessage {
+                            tool_call_id: call.id,
+                            tool_name: call.name,
+                            content: vec![UserContentBlock::Text(TextContent::new(
+                                "No result provided",
+                            ))],
+                            details: None,
+                            usage: None,
+                            nested_calls: None,
+                            is_error: true,
+                            timestamp: crate::utils::now_ms(),
+                            duration_ms: None,
+                        })
+                    }),
+            );
             self.existing_tool_result_ids = HashSet::new();
         }
         self.result.append(&mut self.held_system_messages);

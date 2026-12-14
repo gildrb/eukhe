@@ -48,17 +48,20 @@ async fn default_fetch(
     request: reqwest::Request,
     env: Option<ProviderEnv>,
 ) -> Result<reqwest::Response, Thrown> {
-    let proxy = match &env {
-        Some(env) => reqwest_proxy_for_target(request.url().as_str(), Some(env)).map_err(thrown)?,
-        None => None,
-    };
-    let client = match proxy {
-        Some(proxy) => reqwest::Client::builder()
-            .proxy(proxy)
-            .build()
-            .map_err(|error| fetch_error(&error))?,
-        None => DEFAULT_CLIENT.clone(),
-    };
+    let proxy = env
+        .map(|env| reqwest_proxy_for_target(request.url().as_str(), Some(&env)))
+        .transpose()
+        .map_err(thrown)?
+        .flatten();
+    let client = proxy
+        .map(|proxy| {
+            reqwest::Client::builder()
+                .proxy(proxy)
+                .build()
+                .map_err(|error| fetch_error(&error))
+        })
+        .transpose()?
+        .unwrap_or_else(|| DEFAULT_CLIENT.clone());
     client
         .execute(request)
         .await
@@ -165,9 +168,10 @@ pub(crate) async fn process_sse(
                 if is_abort_error(&error) {
                     return Err(aborted_error());
                 }
-                let error = match error.downcast_ref::<ThrownValue>() {
-                    Some(value) => ErrorObject::new(value.to_string()).thrown(),
-                    None => error,
+                let error = if error.is::<ThrownValue>() {
+                    ErrorObject::new(error.to_string()).thrown()
+                } else {
+                    error
                 };
                 // Network errors are retryable.
                 if attempt < max_retries
@@ -261,13 +265,15 @@ async fn send_attempt(
     let response_headers = response.headers().clone();
     let error_text = response.text().await.map_err(|error| fetch_error(&error))?;
     if attempt < max_retries && is_retryable_error(status, &error_text) {
-        let delay_ms = match get_retry_after_delay_ms(&response_headers) {
-            None => BASE_DELAY_MS * 2f64.powf(f64::from(attempt)),
-            Some(retry_after_delay_ms) => validate_retry_delay_ms(
-                retry_after_delay_ms,
-                options.stream.request.max_retry_delay_ms,
-            )?,
-        };
+        let delay_ms = get_retry_after_delay_ms(&response_headers).map_or_else(
+            || Ok(BASE_DELAY_MS * 2f64.powf(f64::from(attempt))),
+            |retry_after_delay_ms| {
+                validate_retry_delay_ms(
+                    retry_after_delay_ms,
+                    options.stream.request.max_retry_delay_ms,
+                )
+            },
+        )?;
 
         sleep(delay_ms, signal).await?;
         return Ok(Attempt::Retry);

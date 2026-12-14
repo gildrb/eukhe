@@ -41,6 +41,16 @@ fn xai_auth_url(path: &str) -> String {
     format!("{origin}{path}")
 }
 
+/// The error reported when a request fails: a cancellation once the signal
+/// aborted, the request's own error otherwise.
+fn error_or_cancelled(error: Thrown, signal: &AbortSignal) -> Thrown {
+    if signal.aborted() {
+        js_error("Login cancelled")
+    } else {
+        error
+    }
+}
+
 struct OAuthHttpResponse {
     ok: bool,
     status: u16,
@@ -96,25 +106,17 @@ async fn post_form(
         Some(signal),
     )
     .await
-    .map_err(|error| {
-        if signal.aborted() {
-            js_error("Login cancelled")
-        } else {
-            error
-        }
-    })?;
+    .map_err(|error| error_or_cancelled(error, signal))?;
 
     let body = match response.json() {
         Ok(Value::Object(body)) => body,
         Ok(_) => Map::new(),
         Err(_) => {
-            if signal.aborted() {
-                return Err(js_error("Login cancelled"));
-            }
-            return Err(js_error(format!(
+            let invalid_json = js_error(format!(
                 "xAI OAuth returned invalid JSON (HTTP {})",
                 response.status
-            )));
+            ));
+            return Err(error_or_cancelled(invalid_json, signal));
         }
     };
     Ok(OAuthHttpResponse {

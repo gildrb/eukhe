@@ -386,17 +386,11 @@ impl<'s> Engine<'_, 's> {
                 return Ok(false);
             }
         }
-        if let Some(contains) = keywords::contains(schema) {
-            if keywords::min_contains(schema) != Some(0.0) {
-                let mut found = false;
-                for (index, item) in items.iter().enumerate() {
-                    if self.check_schema(cx, contains, item)? && cx.add_index(index) {
-                        found = true;
-                    }
-                }
-                if !found {
-                    return Ok(false);
-                }
+        if let Some(contains) =
+            keywords::contains(schema).filter(|_| keywords::min_contains(schema) != Some(0.0))
+        {
+            if self.count_contains(cx, contains, items, /*add_index*/ true)? <= 0.0 {
+                return Ok(false);
             }
         }
         if keyword_failed(keywords::items(schema), |item_schemas| {

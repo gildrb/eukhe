@@ -74,13 +74,11 @@ fn decode_xml_entities(text: &str) -> String {
                 .or_else(|| entity.strip_prefix('#').and_then(|dec| dec.parse().ok()))
                 .and_then(char::from_u32),
         };
-        if let Some(c) = replacement {
-            decoded.push(c);
-            rest = &after[semicolon + 1..];
-        } else {
-            decoded.push('&');
-            rest = &after[1..];
-        }
+        // A known entity (or numeric reference) is replaced and its `;`
+        // consumed; an unknown one keeps the literal `&` and rescans after it.
+        let (replacement_char, consumed) = replacement.map_or(('&', 1), |c| (c, semicolon + 1));
+        decoded.push(replacement_char);
+        rest = &after[consumed..];
     }
     decoded.push_str(rest);
     decoded

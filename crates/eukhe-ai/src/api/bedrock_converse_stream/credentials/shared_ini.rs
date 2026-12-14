@@ -82,10 +82,24 @@ impl IniFile {
 
     /// `file[name] = section` (an existing name keeps its position).
     fn set(&mut self, name: &str, section: IniSection) {
-        match self.get_mut(name) {
-            Some(existing) => *existing = section,
-            None => self.sections.push((name.to_owned(), section)),
-        }
+        let index = self.section_index(name);
+        self.sections[index].1 = section;
+    }
+
+    /// `file[name][key] = value`, creating the section when absent.
+    fn set_in(&mut self, name: &str, key: &str, value: &str) {
+        let index = self.section_index(name);
+        self.sections[index].1.set(key, value.to_owned());
+    }
+
+    /// The index of the section `name`, pushing an empty section when
+    /// absent; an existing name keeps its position.
+    fn section_index(&mut self, name: &str) -> usize {
+        let found = self.sections.iter().position(|(key, _)| key == name);
+        found.unwrap_or_else(|| {
+            self.sections.push((name.to_owned(), IniSection::default()));
+            self.sections.len() - 1
+        })
     }
 
     /// `Object.entries(file)`.
@@ -166,19 +180,17 @@ pub(crate) fn parse_ini(data: &str) -> Result<IniFile, InvalidProfileName> {
     for line in data.split('\n') {
         let line = line.strip_suffix('\r').unwrap_or(line);
         let trimmed = js_trim(strip_comment(line));
-        let is_section = trimmed.len() >= 2 && trimmed.starts_with('[') && trimmed.ends_with(']');
-        if is_section {
-            current_section = None;
+        if let Some(section_name) = trimmed
+            .strip_prefix('[')
+            .and_then(|rest| rest.strip_suffix(']'))
+        {
             current_sub_section = None;
-            let section_name = &trimmed[1..trimmed.len() - 1];
-            match match_prefixed_section(section_name) {
-                Some((prefix, name)) => {
-                    if SECTION_TYPES.contains(&prefix) {
-                        current_section = Some(format!("{prefix}.{name}"));
-                    }
-                }
-                None => current_section = Some(section_name.to_owned()),
-            }
+            current_section = match match_prefixed_section(section_name) {
+                Some((prefix, name)) => SECTION_TYPES
+                    .contains(&prefix)
+                    .then(|| format!("{prefix}.{name}")),
+                None => Some(section_name.to_owned()),
+            };
             if matches!(section_name, "__proto__" | "profile __proto__") {
                 return Err(InvalidProfileName(format!(
                     "Found invalid profile name \"{section_name}\""
@@ -201,20 +213,15 @@ pub(crate) fn parse_ini(data: &str) -> Result<IniFile, InvalidProfileName> {
         if current_sub_section.is_some() && !line.starts_with(is_js_whitespace) {
             current_sub_section = None;
         }
-        let key = match &current_sub_section {
-            Some(sub_section) => format!("{sub_section}.{name}"),
-            None => name.to_owned(),
-        };
+        let key = current_sub_section.as_deref().map_or_else(
+            || name.to_owned(),
+            |sub_section| format!("{sub_section}.{name}"),
+        );
         // Assigning `__proto__` sets the prototype, never a key.
         if key == "__proto__" {
             continue;
         }
-        if map.get(section).is_none() {
-            map.set(section, IniSection::default());
-        }
-        if let Some(target) = map.get_mut(section) {
-            target.set(&key, value.to_owned());
-        }
+        map.set_in(section, &key, value);
     }
     Ok(map)
 }
@@ -284,10 +291,10 @@ async fn read_cached_file(env: &CredentialEnv<'_>, path: &str) -> Option<String>
 
 /// `~/`-relative paths resolve against the home directory.
 fn resolve_home_relative(env: &CredentialEnv<'_>, path: String) -> String {
-    match path.strip_prefix("~/") {
-        Some(rest) => node_path_join(&[&env.home_dir(), rest]),
-        None => path,
-    }
+    let Some(rest) = path.strip_prefix("~/") else {
+        return path;
+    };
+    node_path_join(&[&env.home_dir(), rest])
 }
 
 /// Both parsed files of `loadSharedConfigFiles()`.
@@ -335,17 +342,19 @@ pub(crate) async fn parse_known_files(env: &CredentialEnv<'_>) -> IniFile {
 /// `loadSsoSessionData()`: the `[sso-session name]` sections of the config
 /// file, by name. The path is not `~/`-expanded (as in the SDK).
 pub(crate) async fn load_sso_session_data(env: &CredentialEnv<'_>) -> IniFile {
-    let Some(text) = read_cached_file(env, &config_file_path(env)).await else {
-        return IniFile::default();
-    };
-    let Ok(parsed) = parse_ini(&text) else {
+    let Some(parsed) = read_cached_file(env, &config_file_path(env))
+        .await
+        .and_then(|text| parse_ini(&text).ok())
+    else {
         return IniFile::default();
     };
     let mut sessions = IniFile::default();
-    for (key, section) in parsed.entries() {
-        if let Some(name) = key.strip_prefix("sso-session.") {
-            sessions.set(name, section.clone());
-        }
+    for (name, section) in parsed
+        .entries()
+        .into_iter()
+        .filter_map(|(key, section)| key.strip_prefix("sso-session.").map(|name| (name, section)))
+    {
+        sessions.set(name, section.clone());
     }
     sessions
 }

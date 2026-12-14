@@ -235,11 +235,9 @@ fn classify_failure(
     let mut message = provider_error_display(error, None);
     // Some providers via OpenRouter give additional information in this
     // field; append it only when the normalized message lacks it.
-    if let Some(raw) = raw_error_metadata(error) {
-        if !message.contains(&raw) {
-            message.push('\n');
-            message.push_str(&raw);
-        }
+    if let Some(raw) = raw_error_metadata(error).filter(|raw| !message.contains(raw)) {
+        message.push('\n');
+        message.push_str(&raw);
     }
     super::RequestFailure::new(aborted, message, |message| {
         if let Some(open_block) = run_error.stream_drop {

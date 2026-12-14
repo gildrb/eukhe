@@ -82,12 +82,13 @@ impl ClosableListener {
     pub(crate) async fn accept(&self) -> Option<std::io::Result<TcpStream>> {
         std::future::poll_fn(|cx| {
             let guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-            match guard.as_ref() {
-                Some(listener) => listener
-                    .poll_accept(cx)
-                    .map(|accepted| Some(accepted.map(|(stream, _)| stream))),
-                None => std::task::Poll::Ready(None),
-            }
+            guard
+                .as_ref()
+                .map_or(std::task::Poll::Ready(None), |listener| {
+                    listener
+                        .poll_accept(cx)
+                        .map(|accepted| Some(accepted.map(|(stream, _)| stream)))
+                })
         })
         .await
     }
@@ -355,7 +356,10 @@ async fn handle_connection<T: Send + Sync + 'static>(
     let Some(head) = read_request_head(&mut stream).await else {
         return;
     };
-    let Ok(url) = url::Url::parse("http://localhost").and_then(|base| base.join(&head.target))
+    let Some(url) = url::Url::parse("http://localhost")
+        .and_then(|base| base.join(&head.target))
+        .ok()
+        .filter(|url| head.method == "GET" && url.path() == shared.path)
     else {
         send_page(
             &mut stream,
@@ -365,20 +369,12 @@ async fn handle_connection<T: Send + Sync + 'static>(
         .await;
         return;
     };
-    if head.method != "GET" || url.path() != shared.path {
-        send_page(
-            &mut stream,
-            404,
-            &oauth_error_html("Callback route not found.", None),
-        )
-        .await;
+    let state_expected = shared.state.as_deref();
+    if state_expected
+        .is_some_and(|expected| query_param(&url, "state").as_deref() != Some(expected))
+    {
+        send_page(&mut stream, 400, &oauth_error_html("State mismatch.", None)).await;
         return;
-    }
-    if let Some(expected) = &shared.state {
-        if query_param(&url, "state").as_deref() != Some(expected.as_str()) {
-            send_page(&mut stream, 400, &oauth_error_html("State mismatch.", None)).await;
-            return;
-        }
     }
     let already_handled = {
         let flags = shared.flags();
@@ -490,23 +486,21 @@ pub async fn wait_for_callback_or_manual_input<T: Clone + Send + Sync + 'static>
     let manual_callback = callback.cloned();
     let manual_error_slot = Arc::clone(&manual_error);
     let manual = tokio::spawn(async move {
-        match manual_interaction.prompt(prompt).await {
-            Ok(input) => {
-                if let Some(callback) = &manual_callback {
-                    callback.cancel();
-                }
-                Some(input)
-            }
+        let input = match manual_interaction.prompt(prompt).await {
+            Ok(input) => Some(input),
             Err(error) => {
                 *manual_error_slot
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner) = Some(error);
-                if let Some(callback) = &manual_callback {
-                    callback.cancel();
-                }
                 None
             }
+        };
+        // The prompt settled the sign-in either way; the browser callback is
+        // no longer waited on (cancel is a no-op once it settled).
+        if let Some(callback) = &manual_callback {
+            callback.cancel();
         }
+        input
     });
     let take_manual_error = || {
         manual_error

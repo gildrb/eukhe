@@ -2,14 +2,16 @@
 
 use std::sync::Arc;
 
+use eukhe_chord::context::AbortSignal;
 use futures::future::BoxFuture;
 
 use super::google_vertex_models::GOOGLE_VERTEX_MODELS;
 use super::{builtin_baseline, chat_models};
 use crate::api::builtin::google_vertex_api;
 use crate::auth::{
-    ApiKeyAuth, ApiKeyCredential, ApiKeyResolveInput, AuthEvent, AuthInfoLink, AuthPrompt,
-    AuthPromptKind, AuthResult, AuthSelectOption, ModelAuth, ProviderAuth, ProviderAuthInteraction,
+    ApiKeyAuth, ApiKeyCredential, ApiKeyResolveInput, AuthContext, AuthEvent, AuthInfoLink,
+    AuthPrompt, AuthPromptKind, AuthResult, AuthSelectOption, ModelAuth, ProviderAuth,
+    ProviderAuthInteraction,
 };
 use crate::env_api_keys::GOOGLE_APPLICATION_CREDENTIALS_ENV;
 use crate::models::{build_provider, CreateProviderOptions, Provider, ProviderApi};
@@ -62,6 +64,25 @@ fn text_prompt(message: &str) -> AuthPrompt {
         message: message.to_owned(),
         placeholder: None,
     })
+}
+
+/// The stored value, or the ambient environment `name` when the credential
+/// does not carry it. Reading the environment checks the signal before and
+/// after, like every ambient read of the resolvers.
+async fn stored_or_ambient(
+    stored: Option<String>,
+    ctx: &Arc<dyn AuthContext>,
+    signal: &AbortSignal,
+    name: &'static str,
+) -> Result<Option<String>, Thrown> {
+    if let Some(stored) = stored {
+        Ok(Some(stored))
+    } else {
+        signal.throw_if_aborted()?;
+        let value = ctx.env(name).await;
+        signal.throw_if_aborted()?;
+        Ok(value)
+    }
 }
 
 impl ApiKeyAuth for VertexAuth {
@@ -154,16 +175,6 @@ impl ApiKeyAuth for VertexAuth {
                 credential,
                 signal,
             } = input;
-            let env = |name: &'static str| {
-                let ctx = Arc::clone(&ctx);
-                let signal = signal.clone();
-                async move {
-                    signal.throw_if_aborted()?;
-                    let value = ctx.env(name).await;
-                    signal.throw_if_aborted()?;
-                    Ok::<_, Thrown>(value)
-                }
-            };
             let stored_env = |name: &str| {
                 credential
                     .as_ref()
@@ -175,10 +186,8 @@ impl ApiKeyAuth for VertexAuth {
                 .as_ref()
                 .and_then(|credential| credential.key.clone());
             // TS `credential?.key ?? env(...)`, then a truthiness check.
-            let key = match &stored_key {
-                Some(key) => Some(key.clone()),
-                None => env("GOOGLE_CLOUD_API_KEY").await?,
-            };
+            let key = stored_or_ambient(stored_key.clone(), &ctx, &signal, "GOOGLE_CLOUD_API_KEY")
+                .await?;
             if let Some(key) = key.filter(|key| !key.is_empty()) {
                 return Ok(Some(AuthResult {
                     auth: ModelAuth {
@@ -197,26 +206,33 @@ impl ApiKeyAuth for VertexAuth {
                 }));
             }
 
-            let adc_path = match stored_env(GOOGLE_APPLICATION_CREDENTIALS_ENV) {
-                Some(path) => Some(path),
-                None => env(GOOGLE_APPLICATION_CREDENTIALS_ENV).await?,
-            };
+            let adc_path = stored_or_ambient(
+                stored_env(GOOGLE_APPLICATION_CREDENTIALS_ENV),
+                &ctx,
+                &signal,
+                GOOGLE_APPLICATION_CREDENTIALS_ENV,
+            )
+            .await?;
             signal.throw_if_aborted()?;
             let has_credentials = ctx
                 .file_exists(adc_path.as_deref().unwrap_or(VERTEX_ADC_PATH))
                 .await;
             signal.throw_if_aborted()?;
-            let project = match stored_env("GOOGLE_CLOUD_PROJECT") {
-                Some(project) => Some(project),
-                None => match env("GOOGLE_CLOUD_PROJECT").await? {
-                    Some(project) => Some(project),
-                    None => env("GCLOUD_PROJECT").await?,
-                },
-            };
-            let location = match stored_env("GOOGLE_CLOUD_LOCATION") {
-                Some(location) => Some(location),
-                None => env("GOOGLE_CLOUD_LOCATION").await?,
-            };
+            let project = stored_or_ambient(
+                stored_env("GOOGLE_CLOUD_PROJECT"),
+                &ctx,
+                &signal,
+                "GOOGLE_CLOUD_PROJECT",
+            )
+            .await?;
+            let project = stored_or_ambient(project, &ctx, &signal, "GCLOUD_PROJECT").await?;
+            let location = stored_or_ambient(
+                stored_env("GOOGLE_CLOUD_LOCATION"),
+                &ctx,
+                &signal,
+                "GOOGLE_CLOUD_LOCATION",
+            )
+            .await?;
             let truthy = |value: Option<String>| value.is_some_and(|value| !value.is_empty());
             if has_credentials && truthy(project) && truthy(location) {
                 return Ok(Some(AuthResult {

@@ -80,12 +80,13 @@ async fn resolve_provider_auth_with_signal(
     signal: AbortSignal,
 ) -> Result<Option<AuthResult>, Thrown> {
     signal.throw_if_aborted()?;
-    let request_auth_context: Arc<dyn AuthContext> = match &overrides.env {
-        Some(env) => Arc::new(OverlayEnvAuthContext {
+    let request_auth_context: Arc<dyn AuthContext> = if let Some(env) = &overrides.env {
+        Arc::new(OverlayEnvAuthContext {
             base: Arc::clone(&auth_context),
             env: env.clone(),
-        }),
-        None => auth_context,
+        })
+    } else {
+        auth_context
     };
 
     if let (Some(api_key), Some(api_key_auth)) = (&overrides.api_key, &auth.api_key) {
@@ -118,18 +119,18 @@ async fn resolve_provider_auth_with_signal(
                 .await
             }
             (Credential::ApiKey(stored), _, Some(api_key_auth)) => {
-                let credential = match &overrides.env {
-                    Some(env) => {
-                        let mut merged = stored.env.clone().unwrap_or_default();
-                        for (name, value) in env {
-                            merged.insert(name.clone(), value.clone());
-                        }
-                        ApiKeyCredential {
-                            env: Some(merged),
-                            ..stored
-                        }
+                let credential = if let Some(env) = &overrides.env {
+                    let mut merged = stored.env.clone().unwrap_or_default();
+                    merged.extend(
+                        env.iter()
+                            .map(|(name, value)| (name.clone(), value.clone())),
+                    );
+                    ApiKeyCredential {
+                        env: Some(merged),
+                        ..stored
                     }
-                    None => stored,
+                } else {
+                    stored
                 };
                 resolve_api_key(
                     request_auth_context,
@@ -145,18 +146,17 @@ async fn resolve_provider_auth_with_signal(
     }
 
     // Ambient (env vars, AWS profiles, ADC files).
-    match &auth.api_key {
-        Some(api_key_auth) => {
-            resolve_api_key(
-                request_auth_context,
-                api_key_auth.as_ref(),
-                provider_id,
-                None,
-                signal,
-            )
-            .await
-        }
-        None => Ok(None),
+    if let Some(api_key_auth) = &auth.api_key {
+        resolve_api_key(
+            request_auth_context,
+            api_key_auth.as_ref(),
+            provider_id,
+            None,
+            signal,
+        )
+        .await
+    } else {
+        Ok(None)
     }
 }
 
@@ -169,9 +169,10 @@ struct OverlayEnvAuthContext {
 impl AuthContext for OverlayEnvAuthContext {
     fn env<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Option<String>> {
         Box::pin(async move {
-            match self.env.get(name) {
-                Some(value) if !value.is_empty() => Some(value.clone()),
-                _ => self.base.env(name).await,
+            if let Some(value) = self.env.get(name).filter(|value| !value.is_empty()) {
+                Some(value.clone())
+            } else {
+                self.base.env(name).await
             }
         })
     }
@@ -248,17 +249,17 @@ where
             if !needs_refresh(&current) {
                 return Ok(None); // another process/request refreshed
             }
-            match fn_oauth
+            fn_oauth
                 .refresh(current, timeout_signal(DEFAULT_OAUTH_REFRESH_TIMEOUT_MS))
                 .await
-            {
-                Ok(refreshed) => Ok(Some(Credential::OAuth(refreshed))),
-                Err(error) => Err(models_error(
-                    ModelsErrorCode::Oauth,
-                    format!("OAuth refresh failed for {fn_provider_id}"),
-                    error,
-                )),
-            }
+                .map_err(|error| {
+                    models_error(
+                        ModelsErrorCode::Oauth,
+                        format!("OAuth refresh failed for {fn_provider_id}"),
+                        error,
+                    )
+                })
+                .map(|refreshed| Some(Credential::OAuth(refreshed)))
         })
     });
 
@@ -323,18 +324,23 @@ async fn resolve_stored_oauth(
         }
     }
 
-    match oauth.to_auth(&credential).await {
-        Ok(auth) => Ok(Some(AuthResult {
-            auth,
-            env: None,
-            source: Some("OAuth".to_owned()),
-        })),
-        Err(error) => Err(models_error(
-            ModelsErrorCode::Oauth,
-            format!("OAuth auth derivation failed for {provider_id}"),
-            error,
-        )),
-    }
+    oauth
+        .to_auth(&credential)
+        .await
+        .map_err(|error| {
+            models_error(
+                ModelsErrorCode::Oauth,
+                format!("OAuth auth derivation failed for {provider_id}"),
+                error,
+            )
+        })
+        .map(|auth| {
+            Some(AuthResult {
+                auth,
+                env: None,
+                source: Some("OAuth".to_owned()),
+            })
+        })
 }
 
 async fn resolve_api_key(

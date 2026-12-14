@@ -101,16 +101,16 @@ async fn start_device_authorization(
     }
 
     let json = read_json(&response);
+    let trusted_field = |field: &str| {
+        string_field(&json, field).filter(|_| trusted_http_url(json.get(field)).is_some())
+    };
     let parsed = match (
         string_field(&json, "device_code"),
         string_field(&json, "user_code"),
-        string_field(&json, "verification_uri"),
-        string_field(&json, "verification_uri_complete"),
+        trusted_field("verification_uri"),
+        trusted_field("verification_uri_complete"),
     ) {
-        (Some(device_code), Some(user_code), Some(_), Some(complete))
-            if trusted_http_url(json.get("verification_uri_complete")).is_some()
-                && trusted_http_url(json.get("verification_uri")).is_some() =>
-        {
+        (Some(device_code), Some(user_code), Some(_), Some(complete)) => {
             Some((device_code, user_code, complete))
         }
         _ => None,
@@ -133,20 +133,20 @@ async fn start_device_authorization(
 }
 
 fn parse_token_response(json: &Value, operation: &str) -> Result<TokenResponse, Thrown> {
-    match (
+    let (Some(access), Some(refresh), Some(expires_in)) = (
         super::truthy_str(json, "access_token"),
         super::truthy_str(json, "refresh_token"),
         positive_number(json, "expires_in"),
-    ) {
-        (Some(access), Some(refresh), Some(expires_in)) => Ok(TokenResponse {
-            access: access.to_owned(),
-            refresh: refresh.to_owned(),
-            expires: date_now() + expires_in * 1000.0,
-        }),
-        _ => Err(js_error(format!(
+    ) else {
+        return Err(js_error(format!(
             "Kimi Code token {operation} response missing fields: {json}"
-        ))),
-    }
+        )));
+    };
+    Ok(TokenResponse {
+        access: access.to_owned(),
+        refresh: refresh.to_owned(),
+        expires: date_now() + expires_in * 1000.0,
+    })
 }
 
 async fn poll_once(

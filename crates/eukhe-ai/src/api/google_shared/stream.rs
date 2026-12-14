@@ -189,15 +189,18 @@ pub(crate) fn run_google_stream(
         .map(|()| crate::api::done_reason(output.stop_reason))
         .map_err(|error| {
             let aborted = signal.as_ref().is_some_and(AbortSignal::aborted);
-            let thrown = match &error {
-                StreamError::Thrown(error) | StreamError::FinishReason { error, .. } => error,
-            };
-            let message = provider_error_display(thrown, None);
-            crate::api::RequestFailure::new(aborted, message, |_| match error {
-                StreamError::Thrown(error) => provider_error_for(&error),
-                StreamError::FinishReason { raw, .. } => ProviderError::StreamFailure(
-                    stream_failure_from_stop_reason(raw.as_deref(), None),
+            let (thrown, failure) = match &error {
+                StreamError::Thrown(error) => (error, provider_error_for(error)),
+                StreamError::FinishReason { error, raw } => (
+                    error,
+                    ProviderError::StreamFailure(stream_failure_from_stop_reason(
+                        raw.as_deref(),
+                        None,
+                    )),
                 ),
+            };
+            crate::api::RequestFailure::new(aborted, provider_error_display(thrown, None), |_| {
+                failure
             })
         });
         events.settle(

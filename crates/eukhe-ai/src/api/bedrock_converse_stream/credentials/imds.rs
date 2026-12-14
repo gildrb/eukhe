@@ -69,6 +69,16 @@ impl MetadataError {
     }
 }
 
+/// A failed metadata request or body read: a timeout, else a connection
+/// failure.
+fn request_error(error: &reqwest::Error) -> MetadataError {
+    if error.is_timeout() {
+        MetadataError::Timeout
+    } else {
+        MetadataError::Connect
+    }
+}
+
 /// `parseUrl(endpoint)` fields a metadata request uses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MetadataEndpoint {
@@ -132,28 +142,23 @@ pub(crate) async fn metadata_request(
         .build()
         .map_err(|error| MetadataError::Client(error.to_string()))?;
     let url = format!("{}{path}", endpoint.origin());
-    let mut request = client.request(method, url);
-    for (name, value) in headers {
-        request = request.header(*name, value);
-    }
-    let response = request.send().await.map_err(|error| {
-        if error.is_timeout() {
-            MetadataError::Timeout
-        } else {
-            MetadataError::Connect
-        }
-    })?;
+    let request = headers
+        .iter()
+        .fold(client.request(method, url), |request, (name, value)| {
+            request.header(*name, value)
+        });
+    let response = request
+        .send()
+        .await
+        .map_err(|error| request_error(&error))?;
     let status = response.status().as_u16();
     if !(200..300).contains(&status) {
         return Err(MetadataError::Status(status));
     }
-    let body = response.bytes().await.map_err(|error| {
-        if error.is_timeout() {
-            MetadataError::Timeout
-        } else {
-            MetadataError::Connect
-        }
-    })?;
+    let body = response
+        .bytes()
+        .await
+        .map_err(|error| request_error(&error))?;
     Ok(String::from_utf8_lossy(&body).into_owned())
 }
 
@@ -167,27 +172,27 @@ pub(crate) fn imds_credentials(body: &str) -> ProviderResult<AwsCredentials> {
     let parsed = js_json_parse(body).map_err(|error| {
         ProviderFailure::error(ErrorObject::named("SyntaxError", error.message))
     })?;
-    let string = |key: &str| match parsed.get(key) {
-        Some(JsonValue::String(value)) => Some(value.clone()),
-        _ => None,
+    let string = |key: &str| {
+        parsed
+            .get(key)
+            .and_then(JsonValue::as_str)
+            .map(str::to_owned)
     };
-    match (
+    let (Some(access_key_id), Some(secret_access_key), Some(token), Some(_)) = (
         string("AccessKeyId"),
         string("SecretAccessKey"),
         string("Token"),
         string("Expiration"),
-    ) {
-        (Some(access_key_id), Some(secret_access_key), Some(token), Some(_)) => {
-            Ok(AwsCredentials {
-                access_key_id,
-                secret_access_key,
-                session_token: Some(token).filter(|token| !token.is_empty()),
-            })
-        }
-        _ => Err(ProviderFailure::credentials(
+    ) else {
+        return Err(ProviderFailure::credentials(
             "Invalid response received from instance metadata service.",
-        )),
-    }
+        ));
+    };
+    Ok(AwsCredentials {
+        access_key_id,
+        secret_access_key,
+        session_token: Some(token).filter(|token| !token.is_empty()),
+    })
 }
 
 /// `getInstanceMetadataEndpoint()`: `AWS_EC2_METADATA_SERVICE_ENDPOINT` /

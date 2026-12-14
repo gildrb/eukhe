@@ -88,9 +88,7 @@ impl SseDecoder {
         while let Some((line, consumed)) = consume_line(&self.buffer[start..]) {
             let line = String::from_utf8_lossy(line).into_owned();
             start += consumed;
-            if let Some(event) = decode_sse_line(&line, &mut self.state) {
-                events.push(event);
-            }
+            events.extend(decode_sse_line(&line, &mut self.state));
         }
         self.buffer.drain(..start);
         events
@@ -102,13 +100,9 @@ impl SseDecoder {
         if !self.buffer.is_empty() {
             let line = String::from_utf8_lossy(&self.buffer).into_owned();
             self.buffer.clear();
-            if let Some(event) = decode_sse_line(&line, &mut self.state) {
-                events.push(event);
-            }
+            events.extend(decode_sse_line(&line, &mut self.state));
         }
-        if let Some(event) = flush_sse_event(&mut self.state) {
-            events.push(event);
-        }
+        events.extend(flush_sse_event(&mut self.state));
         events
     }
 }
@@ -218,31 +212,27 @@ impl AnthropicEvents {
                     | EventType::ContentBlockStop,
                 ) => {}
             }
-            match parse_json_with_repair(&sse.data) {
-                Ok(event) => {
-                    match wire_type(&event) {
-                        Some(EventType::MessageStart) => self.saw_message_start = true,
-                        Some(EventType::MessageStop) => self.saw_message_end = true,
-                        Some(
-                            EventType::MessageDelta
-                            | EventType::ContentBlockStart
-                            | EventType::ContentBlockDelta
-                            | EventType::ContentBlockStop
-                            | EventType::Error,
-                        )
-                        | None => {}
-                    }
-                    return Ok(Some(event));
-                }
-                Err(error) => {
-                    return Err(EventStreamError::Parse(format!(
-                        "Could not parse Anthropic SSE event {}: {error}; data={}; raw={}",
-                        sse.event.as_deref().unwrap_or("null"),
-                        sse.data,
-                        sse.raw.join("\\n"),
-                    )));
-                }
+            let event = parse_json_with_repair(&sse.data).map_err(|error| {
+                EventStreamError::Parse(format!(
+                    "Could not parse Anthropic SSE event {}: {error}; data={}; raw={}",
+                    sse.event.as_deref().unwrap_or("null"),
+                    sse.data,
+                    sse.raw.join("\\n"),
+                ))
+            })?;
+            match wire_type(&event) {
+                Some(EventType::MessageStart) => self.saw_message_start = true,
+                Some(EventType::MessageStop) => self.saw_message_end = true,
+                Some(
+                    EventType::MessageDelta
+                    | EventType::ContentBlockStart
+                    | EventType::ContentBlockDelta
+                    | EventType::ContentBlockStop
+                    | EventType::Error,
+                )
+                | None => {}
             }
+            return Ok(Some(event));
         }
         if self.saw_message_start && !self.saw_message_end {
             return Err(EventStreamError::EndedBeforeStop);

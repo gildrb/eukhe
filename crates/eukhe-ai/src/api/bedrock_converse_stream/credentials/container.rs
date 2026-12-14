@@ -33,44 +33,45 @@ const URL_NOT_ACCEPTED: &str =
 
 /// `checkUrl(url)`.
 fn check_url(url: &Url) -> ProviderResult<()> {
-    if url.scheme() == "https" {
+    if url.scheme() == "https" || accepted_host(url.host_str().unwrap_or_default()) {
         return Ok(());
-    }
-    let hostname = url.host_str().unwrap_or_default();
-    if matches!(
-        hostname,
-        "169.254.170.2" | "169.254.170.23" | "[fd00:ec2::23]"
-    ) {
-        return Ok(());
-    }
-    if hostname.contains('[') {
-        if matches!(
-            hostname,
-            "[::1]" | "[0000:0000:0000:0000:0000:0000:0000:0001]"
-        ) {
-            return Ok(());
-        }
-    } else {
-        if hostname == "localhost" {
-            return Ok(());
-        }
-        let components: Vec<&str> = hostname.split('.').collect();
-        let in_range = |component: Option<&&str>| {
-            let parsed = component.map_or(f64::NAN, |component| {
-                super::js_compat::js_parse_int(component, Some(10))
-            });
-            (0.0..=255.0).contains(&parsed)
-        };
-        if components.first() == Some(&"127")
-            && in_range(components.get(1))
-            && in_range(components.get(2))
-            && in_range(components.get(3))
-            && components.len() == 4
-        {
-            return Ok(());
-        }
     }
     Err(ProviderFailure::credentials(URL_NOT_ACCEPTED))
+}
+
+/// The hosts `checkUrl` accepts besides HTTPS: the ECS and EKS container
+/// hosts, the loopback hosts, and the `127.0.0.0/8` loopback CIDR.
+fn accepted_host(hostname: &str) -> bool {
+    matches!(
+        hostname,
+        "169.254.170.2"
+            | "169.254.170.23"
+            | "[fd00:ec2::23]"
+            | "[::1]"
+            | "[0000:0000:0000:0000:0000:0000:0000:0001]"
+            | "localhost"
+    ) || is_loopback_ipv4(hostname)
+}
+
+/// The `127.0.0.0/8` form of `checkUrl`: a bracketed host is IPv6, accepted
+/// only by the list above; otherwise four dot-separated components, the
+/// first `127`, the rest JS-parsed into `0.0..=255.0`.
+fn is_loopback_ipv4(hostname: &str) -> bool {
+    if hostname.contains('[') {
+        return false;
+    }
+    let components: Vec<&str> = hostname.split('.').collect();
+    let in_range = |component: Option<&&str>| {
+        let parsed = component.map_or(f64::NAN, |component| {
+            super::js_compat::js_parse_int(component, Some(10))
+        });
+        (0.0..=255.0).contains(&parsed)
+    };
+    components.first() == Some(&"127")
+        && in_range(components.get(1))
+        && in_range(components.get(2))
+        && in_range(components.get(3))
+        && components.len() == 4
 }
 
 /// A constructed `fromHttp` provider.

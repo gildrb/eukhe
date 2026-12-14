@@ -5,7 +5,7 @@
 use std::sync::LazyLock;
 
 use eukhe_bend::rules::ai_text;
-use eukhe_chord::context::AbortSignal;
+use eukhe_chord::context::{AbortReason, AbortSignal};
 use eukhe_types::pi_ai::{JsonValue, Model, ProviderHeaders};
 use futures::future::BoxFuture;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
@@ -35,6 +35,14 @@ fn default_fetch(
             .await
             .map_err(|error| type_error(format!("fetch failed: {error}")))
     })
+}
+
+/// Completes with the abort reason when `signal` aborts; never when absent.
+async fn abort_reason(signal: Option<&AbortSignal>) -> AbortReason {
+    match signal {
+        Some(signal) => signal.cancelled().await,
+        None => std::future::pending().await,
+    }
 }
 
 /// TS `requestMistralStream`: sends the request and returns the SSE event
@@ -68,12 +76,7 @@ pub(super) async fn request_mistral_stream(
         Some(fetch) => fetch(request),
         None => default_fetch(request),
     };
-    let aborted = async {
-        match &signal {
-            Some(signal) => signal.cancelled().await,
-            None => std::future::pending().await,
-        }
-    };
+    let aborted = abort_reason(signal.as_ref());
     let response = tokio::select! {
         biased;
         reason = aborted => return Err(MistralFailure::Thrown(reason)),
@@ -163,10 +166,8 @@ fn build_mistral_headers(
     set_header(&mut headers, "accept", "text/event-stream")?;
     set_header(&mut headers, "authorization", &format!("Bearer {api_key}"))?;
     set_header(&mut headers, "content-type", "application/json")?;
-    if let Some(model_headers) = &model.headers {
-        for (name, value) in model_headers {
-            set_header(&mut headers, name, value)?;
-        }
+    for (name, value) in model.headers.iter().flatten() {
+        set_header(&mut headers, name, value)?;
     }
     apply_header_overrides(&mut headers, options.stream.request.headers.as_ref())?;
 
@@ -176,10 +177,11 @@ fn build_mistral_headers(
                 .keys()
                 .any(|name| name.to_lowercase() == "x-affinity")
         }) || has_header_override(options.stream.request.headers.as_ref(), "x-affinity");
-    if let Some(session_id) = options.prompt_cache_session_id() {
-        if !has_explicit_affinity {
-            set_header(&mut headers, "x-affinity", session_id)?;
-        }
+    if let Some(session_id) = options
+        .prompt_cache_session_id()
+        .filter(|_| !has_explicit_affinity)
+    {
+        set_header(&mut headers, "x-affinity", session_id)?;
     }
     Ok(headers)
 }
@@ -297,13 +299,7 @@ impl MistralEventReader {
             if let Some(signal) = &self.signal {
                 signal.throw_if_aborted()?;
             }
-            let signal = self.signal.clone();
-            let aborted = async {
-                match &signal {
-                    Some(signal) => signal.cancelled().await,
-                    None => std::future::pending().await,
-                }
-            };
+            let aborted = abort_reason(self.signal.as_ref());
             let chunk = tokio::select! {
                 reason = aborted => return Err(reason),
                 chunk = self.response.chunk() => chunk

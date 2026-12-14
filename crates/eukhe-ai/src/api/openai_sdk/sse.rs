@@ -3,6 +3,7 @@
 //! Aborting the request signal ends the stream silently (the SDK swallows
 //! transport abort errors).
 
+use crate::utils::abort::abort_wait;
 use crate::utils::js::js_truthy;
 use std::collections::VecDeque;
 
@@ -51,11 +52,8 @@ impl LineDecoder {
                         break;
                     }
                     lines.push(String::from_utf8_lossy(&self.buffer[start..index]).into_owned());
-                    index += if self.buffer[index + 1] == b'\n' {
-                        2
-                    } else {
-                        1
-                    };
+                    // A `\r\n` pair is one line ending; a lone `\r` is one byte.
+                    index += 1 + usize::from(self.buffer[index + 1] == b'\n');
                     start = index;
                 }
                 _ => index += 1,
@@ -66,14 +64,18 @@ impl LineDecoder {
     }
 
     pub(crate) fn flush(&mut self) -> Vec<String> {
-        if self.buffer.is_empty() {
-            return Vec::new();
-        }
         let mut text = std::mem::take(&mut self.buffer);
-        if text.last() == Some(&b'\r') {
-            text.pop();
-        }
-        vec![String::from_utf8_lossy(&text).into_owned()]
+        // A non-empty buffer yields one line; a trailing lone `\r` is not a
+        // line ending.
+        (!text.is_empty())
+            .then(|| {
+                if text.ends_with(b"\r") {
+                    text.pop();
+                }
+                String::from_utf8_lossy(&text).into_owned()
+            })
+            .into_iter()
+            .collect()
     }
 }
 
@@ -99,13 +101,9 @@ impl SseDecoder {
             self.data.clear();
             return Some(sse);
         }
-        if line.starts_with(':') {
-            return None;
-        }
-        let (field, value) = match line.find(':') {
-            Some(index) => (&line[..index], &line[index + 1..]),
-            None => (line, ""),
-        };
+        // A comment (`:…`) and an unknown field carry no event state: the
+        // field name is empty or matches neither `event` nor `data`.
+        let (field, value) = line.split_once(':').unwrap_or((line, ""));
         let value = value.strip_prefix(' ').unwrap_or(value);
         if field == "event" {
             self.event = Some(value.to_owned());
@@ -136,6 +134,9 @@ fn handle_event(sse: &ServerSentEvent, headers: &HeaderMap) -> Result<Option<Jso
         return Ok(None);
     }
     let data: JsonValue = serde_json::from_str(&sse.data).map_err(|_| malformed_json_error())?;
+    // Both error payloads become the SDK's `APIError`.
+    let error_thrown =
+        |error: JsonValue| api_error(None, Some(error), None, Some(headers.clone())).thrown();
     match sse.event.as_deref() {
         Some(event) if event.starts_with("thread.") => {
             let mut item = serde_json::Map::new();
@@ -143,19 +144,18 @@ fn handle_event(sse: &ServerSentEvent, headers: &HeaderMap) -> Result<Option<Jso
             item.insert("data".to_owned(), data);
             Ok(Some(JsonValue::Object(item)))
         }
-        event => {
-            if event == Some("error") {
-                // `data?.error ?? data`
-                let error = match data.get("error") {
-                    Some(inner) if !inner.is_null() => inner.clone(),
-                    _ => data,
-                };
-                return Err(api_error(None, Some(error), None, Some(headers.clone())).thrown());
-            }
+        Some("error") => {
+            // `data?.error ?? data`
+            let error = data
+                .get("error")
+                .filter(|inner| !inner.is_null())
+                .cloned()
+                .unwrap_or(data);
+            Err(error_thrown(error))
+        }
+        _ => {
             if let Some(error) = data.get("error").filter(|error| js_truthy(error)) {
-                return Err(
-                    api_error(None, Some(error.clone()), None, Some(headers.clone())).thrown(),
-                );
+                return Err(error_thrown(error.clone()));
             }
             Ok(Some(data))
         }
@@ -179,21 +179,20 @@ impl SseState {
     }
 
     fn push_lines(&mut self, lines: Vec<String>) {
-        for line in lines {
-            if let Some(sse) = self.decoder.decode(&line) {
-                self.pending.push_back(sse);
-            }
-        }
+        self.pending.extend(
+            lines
+                .into_iter()
+                .filter_map(|line| self.decoder.decode(&line)),
+        );
     }
 
     /// Next chunk of the body, or `None` at its end or on abort.
+    /// `abort_wait` never resolves without a signal, so one select covers
+    /// both cases; an already-aborted signal resolves at once.
     async fn next_chunk(&mut self) -> Option<Result<Bytes, reqwest::Error>> {
-        match self.signal.clone() {
-            Some(signal) => tokio::select! {
-                _ = signal.cancelled() => None,
-                chunk = self.bytes.next() => chunk,
-            },
-            None => self.bytes.next().await,
+        tokio::select! {
+            () = abort_wait(self.signal.as_ref()) => None,
+            chunk = self.bytes.next() => chunk,
         }
     }
 
@@ -203,15 +202,13 @@ impl SseState {
                 return None;
             }
             if let Some(sse) = self.pending.pop_front() {
-                match handle_event(&sse, &self.headers) {
+                let outcome = handle_event(&sse, &self.headers);
+                match outcome {
                     Ok(Some(item)) => return Some(Ok(item)),
-                    Ok(None) => {
+                    // `[DONE]` or an error ends the stream.
+                    outcome => {
                         self.finished = true;
-                        return None;
-                    }
-                    Err(error) => {
-                        self.finished = true;
-                        return Some(Err(error));
+                        return outcome.transpose();
                     }
                 }
             }
@@ -236,9 +233,7 @@ impl SseState {
                     }
                     let lines = self.lines.flush();
                     self.push_lines(lines);
-                    if let Some(sse) = self.decoder.flush() {
-                        self.pending.push_back(sse);
-                    }
+                    self.pending.extend(self.decoder.flush());
                     self.body_done = true;
                 }
             }

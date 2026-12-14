@@ -156,12 +156,10 @@ fn sec1_key_parts(der: &[u8]) -> Result<(Vec<u8>, Vec<u8>), DpopError> {
     sequence.read(0x02).ok_or_else(invalid)?;
     let private_key = sequence.read(0x04).ok_or_else(invalid)?.to_vec();
     let mut public_key = None;
-    while let Some((tag, value)) = sequence.next() {
-        if tag == 0xa1 {
-            let mut inner = DerReader { bytes: value };
-            let bits = inner.read(0x03).ok_or_else(invalid)?;
-            public_key = bits.get(1..).map(<[u8]>::to_vec);
-        }
+    for (_, value) in sequence.filter(|(tag, _)| *tag == 0xa1) {
+        let mut inner = DerReader { bytes: value };
+        let bits = inner.read(0x03).ok_or_else(invalid)?;
+        public_key = bits.get(1..).map(<[u8]>::to_vec);
     }
     let public_key = public_key.ok_or(DpopError::NoPublicKey)?;
     Ok((private_key, public_key))
@@ -172,8 +170,10 @@ struct DerReader<'a> {
     bytes: &'a [u8],
 }
 
-impl<'a> DerReader<'a> {
-    fn next(&mut self) -> Option<(u8, &'a [u8])> {
+impl<'a> Iterator for DerReader<'a> {
+    type Item = (u8, &'a [u8]);
+
+    fn next(&mut self) -> Option<Self::Item> {
         let (&tag, rest) = self.bytes.split_first()?;
         let (&first, mut rest) = rest.split_first()?;
         let length = if first & 0x80 == 0 {
@@ -190,7 +190,9 @@ impl<'a> DerReader<'a> {
         self.bytes = after;
         Some((tag, value))
     }
+}
 
+impl<'a> DerReader<'a> {
     fn read(&mut self, expected: u8) -> Option<&'a [u8]> {
         let (tag, value) = self.next()?;
         (tag == expected).then_some(value)
@@ -337,10 +339,11 @@ async fn refresh_with_signin(
     let expiration =
         to_iso_string(now_ms() + expires_in * 1000.0).map_err(ProviderFailure::error)?;
     let mut updated = fresh.clone();
-    let mut updated_access_token = match fresh.get("accessToken") {
-        Some(JsonValue::Object(access_token)) => access_token.clone(),
-        _ => JsonObject::new(),
-    };
+    let mut updated_access_token = fresh
+        .get("accessToken")
+        .and_then(JsonValue::as_object)
+        .cloned()
+        .unwrap_or_default();
     updated_access_token.insert("accessKeyId".to_owned(), access_key_id);
     updated_access_token.insert("secretAccessKey".to_owned(), secret_access_key);
     updated_access_token.insert("sessionToken".to_owned(), session_token);

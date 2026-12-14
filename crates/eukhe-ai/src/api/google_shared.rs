@@ -165,11 +165,12 @@ pub const fn to_google_sdk_thinking_level(level: GoogleApiThinkingLevel) -> &'st
 ///
 /// When the fallback level has an unsupported mapping.
 pub fn get_disabled_google_thinking_config(model: &Model) -> Result<JsonValue, Thrown> {
-    if uses_google_thinking_level(model) {
-        if let Some(fallback) = clamp_thinking_level(model, ModelThinkingLevel::Off).reasoning() {
-            let resolved = resolve_google_thinking_level(model, fallback)?;
-            return Ok(json!({ "thinkingLevel": to_google_thinking_level(resolved) }));
-        }
+    if let Some(fallback) = uses_google_thinking_level(model)
+        .then(|| clamp_thinking_level(model, ModelThinkingLevel::Off).reasoning())
+        .flatten()
+    {
+        let resolved = resolve_google_thinking_level(model, fallback)?;
+        return Ok(json!({ "thinkingLevel": to_google_thinking_level(resolved) }));
     }
     Ok(json!({ "includeThoughts": false, "thinkingBudget": 0 }))
 }

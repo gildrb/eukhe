@@ -159,17 +159,21 @@ impl ApiKeyAuth for BedrockAuth {
                     Ok::<_, Thrown>(value)
                 }
             };
-            if let Some(credential) = &credential {
-                if let Some(key) = credential.key.as_ref().filter(|key| !key.is_empty()) {
-                    return Ok(Some(AuthResult {
-                        auth: ModelAuth {
-                            api_key: Some(key.clone()),
-                            ..ModelAuth::default()
-                        },
-                        env: credential.env.clone(),
-                        source: Some("stored credential".to_owned()),
-                    }));
-                }
+            if let Some(key) = credential
+                .as_ref()
+                .and_then(|credential| credential.key.as_ref())
+                .filter(|key| !key.is_empty())
+            {
+                return Ok(Some(AuthResult {
+                    auth: ModelAuth {
+                        api_key: Some(key.clone()),
+                        ..ModelAuth::default()
+                    },
+                    env: credential
+                        .as_ref()
+                        .and_then(|credential| credential.env.clone()),
+                    source: Some("stored credential".to_owned()),
+                }));
             }
             if env(AWS_BEARER_TOKEN_BEDROCK_ENV).await?.is_some() {
                 return Ok(Some(result(AWS_BEARER_TOKEN_BEDROCK_ENV, None)));

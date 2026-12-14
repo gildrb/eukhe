@@ -169,36 +169,35 @@ impl<'s> Stack<'s> {
     }
 
     fn build_base(&self, ids: &[&'s JsValue]) -> Result<String, JsError> {
-        match self.retrieved_frames.last() {
-            Some(frame) => {
-                resolve::apply_ids(&frame.base, ids.get(frame.id_depth..).unwrap_or_default())
-            }
-            None => resolve::apply_ids(DEFAULT_BASE, ids),
-        }
+        self.retrieved_frames.last().map_or_else(
+            || resolve::apply_ids(DEFAULT_BASE, ids),
+            |frame| resolve::apply_ids(&frame.base, ids.get(frame.id_depth..).unwrap_or_default()),
+        )
     }
 
     fn resource_base_url(&self) -> Result<String, JsError> {
-        match self.retrieved_frames.last() {
-            Some(frame) => resolve::apply_ids(
-                &frame.base,
-                self.resource_ids
-                    .get(frame.resource_depth..)
-                    .unwrap_or_default(),
-            ),
-            None => self.build_base(&self.resource_ids),
-        }
+        self.retrieved_frames.last().map_or_else(
+            || self.build_base(&self.resource_ids),
+            |frame| {
+                resolve::apply_ids(
+                    &frame.base,
+                    self.resource_ids
+                        .get(frame.resource_depth..)
+                        .unwrap_or_default(),
+                )
+            },
+        )
     }
 
     fn reference_base_url(&self) -> Result<String, JsError> {
         if !self.retrieved_frames.is_empty() {
             return self.resource_base_url();
         }
-        if let Some(id) = self.ids.last().and_then(|lexical| keywords::id(lexical)) {
-            if !has_scheme(id) {
-                return self.lexical_base_url();
-            }
-        }
-        self.resource_base_url()
+        self.ids
+            .last()
+            .and_then(|lexical| keywords::id(lexical))
+            .filter(|id| !has_scheme(id))
+            .map_or_else(|| self.resource_base_url(), |_| self.lexical_base_url())
     }
 
     fn lexical_schema(&self) -> &'s JsValue {

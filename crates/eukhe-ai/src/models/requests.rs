@@ -203,13 +203,17 @@ impl Models {
             headers = Some(transform(headers.unwrap_or_default()).await?);
         }
         let request_env = request.env.take();
-        let env: Option<ProviderEnv> = if resolution.env.is_some() || request_env.is_some() {
-            let mut env = resolution.env.unwrap_or_default();
-            env.extend(request_env.into_iter().flatten());
-            Some(env)
-        } else {
-            None
-        };
+        // The request env wins per key: extend keeps the resolved map's
+        // order and overwrites its values; neither side set means no env.
+        let env: Option<ProviderEnv> =
+            resolution
+                .env
+                .into_iter()
+                .chain(request_env)
+                .reduce(|mut env, next| {
+                    env.extend(next);
+                    env
+                });
         let mut request_model = model.clone();
         if let Some(base_url) = auth.base_url.filter(|base_url| !base_url.is_empty()) {
             request_model.set_base_url(base_url);
@@ -240,8 +244,8 @@ impl Models {
             .get_provider(request.provider.as_str())
             .and_then(|provider| provider.auth.oauth.clone())
             .filter(|_| !explicit_key);
-        let used = match &oauth {
-            Some(_) => match self
+        let used = if oauth.is_some() {
+            match self
                 .inner
                 .credentials
                 .read(request.provider.as_str(), AuthOperationOptions::default())
@@ -249,8 +253,9 @@ impl Models {
             {
                 Ok(Some(Credential::OAuth(used))) => Some(used),
                 Ok(Some(Credential::ApiKey(_)) | None) | Err(_) => None,
-            },
-            None => None,
+            }
+        } else {
+            None
         };
         let first = issue(&request_model, request_options);
         let (Some(oauth), Some(used)) = (oauth, used) else {
@@ -320,9 +325,12 @@ impl Models {
         }
         let tail = relay.clone();
         tokio::spawn(async move {
-            while let Some(event) = events.next().await {
-                tail.push(event);
-            }
+            events
+                .for_each(|event| {
+                    tail.push(event);
+                    std::future::ready(())
+                })
+                .await;
             tail.end(Some(first.result().await));
         });
         Ok(relay)
@@ -516,10 +524,11 @@ impl Models {
         options: ModelsImagesOptions,
     ) -> AssistantImages {
         let signal = options.options.request.signal.clone();
-        match self.try_generate_images(model, context, options).await {
-            Ok(images) => images,
-            Err(error) => image_error_result(model, &error, signal_aborted(signal.as_ref())),
-        }
+        self.try_generate_images(model, context, options)
+            .await
+            .unwrap_or_else(|error| {
+                image_error_result(model, &error, signal_aborted(signal.as_ref()))
+            })
     }
 
     async fn try_classify(
@@ -554,9 +563,10 @@ impl Models {
         options: ModelsClassifierOptions,
     ) -> ClassifierResult {
         let signal = options.options.request.signal.clone();
-        match self.try_classify(model, context, options).await {
-            Ok(result) => result,
-            Err(error) => classifier_error_result(model, &error, signal_aborted(signal.as_ref())),
-        }
+        self.try_classify(model, context, options)
+            .await
+            .unwrap_or_else(|error| {
+                classifier_error_result(model, &error, signal_aborted(signal.as_ref()))
+            })
     }
 }

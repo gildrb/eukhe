@@ -111,9 +111,7 @@ pub(super) fn convert_collapsed_messages(
                     .iter()
                     .filter_map(|block| assistant_part(block, model))
                     .collect();
-                if !parts.is_empty() {
-                    contents.push(content("model", parts));
-                }
+                contents.extend((!parts.is_empty()).then(|| content("model", parts)));
             }
             Message::ToolResult(result) => convert_tool_result(model, result, &mut contents),
             Message::System(_) => {}

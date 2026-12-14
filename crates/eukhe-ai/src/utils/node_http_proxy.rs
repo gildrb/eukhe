@@ -59,7 +59,7 @@ fn get_proxy_env(key: &str, env: Option<&ProviderEnv>, process: ProcessEnv<'_>) 
 }
 
 fn strip_brackets(host: &str) -> &str {
-    if host.starts_with('[') && host.ends_with(']') && host.len() >= 2 {
+    if host.starts_with('[') && host.ends_with(']') {
         &host[1..host.len() - 1]
     } else {
         host
@@ -91,20 +91,16 @@ fn parse_no_proxy_entry(entry: &str) -> Option<(String, i64)> {
         if let Some(closing_bracket) = trimmed.find(']') {
             let host = trimmed[1..closing_bracket].to_owned();
             let rest = &trimmed[closing_bracket + 1..];
-            if let Some(port) = rest.strip_prefix(':') {
-                return Some((host, parse_int(port).unwrap_or(0)));
-            }
-            return Some((host, 0));
+            let port = rest.strip_prefix(':').and_then(parse_int).unwrap_or(0);
+            return Some((host, port));
         }
     }
-    if trimmed.contains(':') && trimmed.split(':').count() > 2 {
+    if trimmed.split(':').count() > 2 {
         return Some((trimmed, 0));
     }
     if let Some(colon_index) = trimmed.rfind(':') {
-        if Some(colon_index) == trimmed.find(':') {
-            if let Some(port) = parse_int(&trimmed[colon_index + 1..]) {
-                return Some((trimmed[..colon_index].to_owned(), port));
-            }
+        if let Some(port) = parse_int(&trimmed[colon_index + 1..]) {
+            return Some((trimmed[..colon_index].to_owned(), port));
         }
     }
     Some((trimmed, 0))

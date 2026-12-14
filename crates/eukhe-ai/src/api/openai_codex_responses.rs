@@ -329,96 +329,100 @@ async fn run(
         started: false,
     };
     let cache_session_id = cache_session_id.as_deref();
-    let websocket_disabled_for_session =
-        transport != Transport::Sse && is_websocket_sse_fallback_active(cache_session_id);
-    if websocket_disabled_for_session {
-        record_websocket_sse_fallback(cache_session_id);
-    }
-
-    if transport != Transport::Sse && !websocket_disabled_for_session {
-        let url = resolve_codex_websocket_url(Some(&model.base_url))?;
-        let mut retried_websocket_connection_limit = false;
-        let mut retried_missing_websocket_continuation = false;
-        loop {
-            let mut websocket_started = false;
-            let result = process_websocket_stream(
-                &WebSocketRequest {
-                    url: &url,
-                    body: &body,
-                    headers: &websocket_headers,
-                    connect_timeout_ms: websocket_connect_timeout_ms,
-                    cache_session_id,
-                    account_id: &account_id,
-                },
-                output,
-                &mut response_stream,
-                &mut websocket_started,
-            )
-            .await
-            .and_then(|()| {
-                super::finish_checks(
-                    output,
-                    options.aborted(),
-                    "Codex stream ended without a stop reason",
-                )
-            });
-            let error = match result {
-                Ok(reason) => return Ok(reason),
-                Err(error) => error,
-            };
-            let aborted = options.aborted();
-            let connection_limit_before_start =
-                !websocket_started && is_websocket_connection_limit_reached_error(&error);
-            let previous_response_not_found = is_previous_response_not_found_error(&error);
-            if !aborted && previous_response_not_found && !retried_missing_websocket_continuation {
-                retried_missing_websocket_continuation = true;
-                continue;
-            }
-            if !aborted && connection_limit_before_start && !retried_websocket_connection_limit {
-                retried_websocket_connection_limit = true;
-                continue;
-            }
-            if aborted || (is_codex_non_transport_error(&error) && !connection_limit_before_start) {
-                return Err(error);
-            }
-            let mut details = JsonObject::new();
-            details.insert(
-                "configuredTransport".into(),
-                JsonValue::String(transport.as_str().to_owned()),
-            );
-            if !websocket_started {
-                details.insert(
-                    "fallbackTransport".into(),
-                    JsonValue::String("sse".to_owned()),
-                );
-            }
-            details.insert("eventsEmitted".into(), JsonValue::Bool(websocket_started));
-            details.insert(
-                "phase".into(),
-                JsonValue::String(
-                    if websocket_started {
-                        "after_message_stream_start"
-                    } else {
-                        "before_message_stream_start"
-                    }
-                    .to_owned(),
-                ),
-            );
-            details.insert("requestBytes".into(), JsonValue::from(body_json.len()));
-            append_assistant_message_diagnostic(
-                output,
-                create_assistant_message_diagnostic(
-                    DiagnosticKind::ProviderTransportFailure,
-                    &error,
-                    Some(details),
-                ),
-            );
-            record_websocket_failure(cache_session_id, &error);
-            if websocket_started {
-                return Err(error);
-            }
+    if transport != Transport::Sse {
+        if is_websocket_sse_fallback_active(cache_session_id) {
             record_websocket_sse_fallback(cache_session_id);
-            break;
+        } else {
+            let url = resolve_codex_websocket_url(Some(&model.base_url))?;
+            let mut retried_websocket_connection_limit = false;
+            let mut retried_missing_websocket_continuation = false;
+            loop {
+                let mut websocket_started = false;
+                let result = process_websocket_stream(
+                    &WebSocketRequest {
+                        url: &url,
+                        body: &body,
+                        headers: &websocket_headers,
+                        connect_timeout_ms: websocket_connect_timeout_ms,
+                        cache_session_id,
+                        account_id: &account_id,
+                    },
+                    output,
+                    &mut response_stream,
+                    &mut websocket_started,
+                )
+                .await
+                .and_then(|()| {
+                    super::finish_checks(
+                        output,
+                        options.aborted(),
+                        "Codex stream ended without a stop reason",
+                    )
+                });
+                let error = match result {
+                    Ok(reason) => return Ok(reason),
+                    Err(error) => error,
+                };
+                let aborted = options.aborted();
+                let connection_limit_before_start =
+                    !websocket_started && is_websocket_connection_limit_reached_error(&error);
+                let previous_response_not_found = is_previous_response_not_found_error(&error);
+                if !aborted
+                    && previous_response_not_found
+                    && !retried_missing_websocket_continuation
+                {
+                    retried_missing_websocket_continuation = true;
+                    continue;
+                }
+                if !aborted && connection_limit_before_start && !retried_websocket_connection_limit
+                {
+                    retried_websocket_connection_limit = true;
+                    continue;
+                }
+                if aborted
+                    || (is_codex_non_transport_error(&error) && !connection_limit_before_start)
+                {
+                    return Err(error);
+                }
+                let mut details = JsonObject::new();
+                details.insert(
+                    "configuredTransport".into(),
+                    JsonValue::String(transport.as_str().to_owned()),
+                );
+                if !websocket_started {
+                    details.insert(
+                        "fallbackTransport".into(),
+                        JsonValue::String("sse".to_owned()),
+                    );
+                }
+                details.insert("eventsEmitted".into(), JsonValue::Bool(websocket_started));
+                details.insert(
+                    "phase".into(),
+                    JsonValue::String(
+                        if websocket_started {
+                            "after_message_stream_start"
+                        } else {
+                            "before_message_stream_start"
+                        }
+                        .to_owned(),
+                    ),
+                );
+                details.insert("requestBytes".into(), JsonValue::from(body_json.len()));
+                append_assistant_message_diagnostic(
+                    output,
+                    create_assistant_message_diagnostic(
+                        DiagnosticKind::ProviderTransportFailure,
+                        &error,
+                        Some(details),
+                    ),
+                );
+                record_websocket_failure(cache_session_id, &error);
+                if websocket_started {
+                    return Err(error);
+                }
+                record_websocket_sse_fallback(cache_session_id);
+                break;
+            }
         }
     }
 

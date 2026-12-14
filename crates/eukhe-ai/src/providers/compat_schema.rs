@@ -1,6 +1,6 @@
 //! Port of pi-ai `src/providers/compat-schema.ts`: per-API and provider-level compat `TypeBox` schemas.
 
-use eukhe_types::pi_ai::JsonValue;
+use eukhe_types::pi_ai::{IndexMap, JsonValue};
 
 use crate::providers::model_schema::model_cost_schema;
 use crate::typebox::{Options, TSchema, Type};
@@ -269,7 +269,8 @@ pub fn anthropic_allowed_fallback_model_schema() -> TSchema {
     )
 }
 
-/// `optionalCompatBoolean(options)`.
+/// `optionalCompatBoolean(options)`; the TS also writes it inline as
+/// `Type.Optional(Type.Boolean(options))`.
 fn optional_compat_boolean(options: Options) -> TSchema {
     Type::optional(Type::boolean_with(options))
 }
@@ -279,17 +280,12 @@ fn optional_session_affinity_format(options: Options) -> TSchema {
     Type::optional(session_affinity_format(options))
 }
 
-/// `Type.Optional(Type.Boolean(options))` written inline in the TS.
-fn optional_boolean(options: Options) -> TSchema {
-    Type::optional(Type::boolean_with(options))
-}
-
 #[allow(clippy::too_many_lines)] // One TS schema literal, ported property by property.
 fn openai_completions_compat_properties() -> Properties {
     vec![
         (
             "supportsStore",
-            optional_boolean(desc(
+            optional_compat_boolean(desc(
                 "Whether the provider supports the store field. Default: auto-detected from URL.",
             )),
         ),
@@ -301,20 +297,20 @@ fn openai_completions_compat_properties() -> Properties {
         ),
         (
             "supportsReasoningEffort",
-            optional_boolean(desc(
+            optional_compat_boolean(desc(
                 "Whether the provider supports reasoning_effort. Default: auto-detected from URL.",
             )),
         ),
         (
             "supportsUsageInStreaming",
-            optional_boolean(desc_default(
+            optional_compat_boolean(desc_default(
                 "Whether the provider supports stream_options.include_usage for token usage in streaming responses.",
                 true,
             )),
         ),
         (
             "supportsFinishReason",
-            optional_boolean(desc_default(
+            optional_compat_boolean(desc_default(
                 "Whether streamed responses include finish_reason. When false, pi infers stop or toolUse when the stream ends.",
                 true,
             )),
@@ -328,31 +324,31 @@ fn openai_completions_compat_properties() -> Properties {
         ),
         (
             "clampOutputToModelMax",
-            optional_boolean(desc(
+            optional_compat_boolean(desc(
                 "Whether the host takes an output cap up to the model's maxTokens. When false the cap is at most 64000. Default: true for a local backend (a local server's provider id, or a base URL on this machine or a private network), else false.",
             )),
         ),
         (
             "requiresToolResultName",
-            optional_boolean(desc(
+            optional_compat_boolean(desc(
                 "Whether tool results require the name field. Default: auto-detected from URL.",
             )),
         ),
         (
             "requiresAssistantAfterToolResult",
-            optional_boolean(desc(
+            optional_compat_boolean(desc(
                 "Whether a user message after tool results requires an assistant message in between. Default: auto-detected from URL.",
             )),
         ),
         (
             "requiresThinkingAsText",
-            optional_boolean(desc(
+            optional_compat_boolean(desc(
                 "Whether thinking blocks must be converted to text blocks with <thinking> delimiters. Default: auto-detected from URL.",
             )),
         ),
         (
             "requiresReasoningContentOnAssistantMessages",
-            optional_boolean(desc(
+            optional_compat_boolean(desc(
                 "Whether all replayed assistant messages must include an empty reasoning_content field when reasoning is enabled. Default: auto-detected from URL.",
             )),
         ),
@@ -407,7 +403,7 @@ fn openai_completions_compat_properties() -> Properties {
         ),
         (
             "zaiToolStream",
-            optional_boolean(desc_default(
+            optional_compat_boolean(desc_default(
                 "Whether z.ai supports top-level tool_stream for streaming tool call deltas.",
                 false,
             )),
@@ -435,7 +431,7 @@ fn openai_completions_compat_properties() -> Properties {
         ),
         (
             "supportsThinkingTokenBudget",
-            optional_boolean(desc_default(
+            optional_compat_boolean(desc_default(
                 "Alias for thinkingTokenBudgetField: \"thinking_token_budget\" (vLLM). Prefer thinkingTokenBudgetField.",
                 false,
             )),
@@ -456,7 +452,7 @@ fn openai_completions_compat_properties() -> Properties {
         ),
         (
             "supportsMidConvoToolAdditions",
-            optional_boolean(desc_default(
+            optional_compat_boolean(desc_default(
                 "Whether system messages can introduce additional tools mid-conversation. Requires supportsMidConvoSystemMessages. The generated catalog enables this for capable models.",
                 false,
             )),
@@ -559,28 +555,28 @@ fn openai_responses_compat_properties() -> Properties {
         ),
         (
             "supportsAdditionalTools",
-            optional_boolean(desc_default(
+            optional_compat_boolean(desc_default(
                 "Whether the model supports message-anchored additional_tools input items.",
                 false,
             )),
         ),
         (
             "supportsToolSearch",
-            optional_boolean(desc_default(
+            optional_compat_boolean(desc_default(
                 "Whether the model supports client-executed tool search for transcript-anchored additions.",
                 false,
             )),
         ),
         (
             "supportsExplicitPromptCacheMode",
-            optional_boolean(desc_default(
+            optional_compat_boolean(desc_default(
                 "Whether the model accepts prompt_cache_options. Older OpenAI models reject the parameter.",
                 false,
             )),
         ),
         (
             "supportsMaxOutputTokens",
-            optional_boolean(desc_default(
+            optional_compat_boolean(desc_default(
                 "Whether the provider accepts max_output_tokens. Some Codex-protocol gateways reject it.",
                 true,
             )),
@@ -608,7 +604,7 @@ fn anthropic_messages_request_properties() -> Properties {
     vec![
         (
             "supportsEagerToolInputStreaming",
-            optional_boolean(desc_default(
+            optional_compat_boolean(desc_default(
                 "Whether the provider accepts per-tool eager_input_streaming. When false, the Anthropic provider omits tools[].eager_input_streaming and sends the legacy fine-grained-tool-streaming-2025-05-14 beta header for tool-enabled requests.",
                 true,
             )),
@@ -637,35 +633,35 @@ fn anthropic_messages_request_properties() -> Properties {
         ),
         (
             "supportsCacheControlOnTools",
-            optional_boolean(desc_default(
+            optional_compat_boolean(desc_default(
                 "Whether the provider supports Anthropic-style cache_control markers on tool definitions. When false, cache_control is omitted from tool parameters. Some Anthropic-compatible providers, such as Fireworks, do not support this field on tools and may reject or ignore it.",
                 true,
             )),
         ),
         (
             "supportsTemperature",
-            optional_boolean(desc_default(
+            optional_compat_boolean(desc_default(
                 "Whether the model accepts the Anthropic temperature request field. Claude Opus 4.7+ rejects non-default values.",
                 true,
             )),
         ),
         (
             "forceAdaptiveThinking",
-            optional_boolean(desc_default(
+            optional_compat_boolean(desc_default(
                 "Whether to force adaptive thinking (thinking.type: adaptive plus output_config.effort) regardless of model ID. Built-in models that require adaptive thinking set this in generated metadata. Custom Anthropic-compatible providers can set this to true for any model whose upstream requires the adaptive format. Set false to opt out on overridden built-in models.",
                 false,
             )),
         ),
         (
             "allowEmptySignature",
-            optional_boolean(desc_default(
+            optional_compat_boolean(desc_default(
                 "Whether to replay empty thinking signatures instead of converting thinking to text.",
                 false,
             )),
         ),
         (
             "supportsStrictTools",
-            optional_boolean(desc_default(
+            optional_compat_boolean(desc_default(
                 "Whether the provider supports Anthropic strict tool schemas. Generated Anthropic models enable it explicitly.",
                 false,
             )),
@@ -679,14 +675,14 @@ fn anthropic_messages_conversation_properties() -> Properties {
     vec![
         (
             "supportsMidConvoEffort",
-            optional_boolean(desc_default(
+            optional_compat_boolean(desc_default(
                 "Whether the exact model transport supports effort-only system messages (per-message output_config effort controls).",
                 false,
             )),
         ),
         (
             "supportsThinkingBindingControls",
-            optional_boolean(desc(
+            optional_compat_boolean(desc(
                 "Whether the exact model binds signed thinking to its conversation prefix: requests send thinking.block_binding and the thinking-binding-controls beta. Default: supportsMidConvoEffort.",
             )),
         ),
@@ -708,7 +704,7 @@ fn anthropic_messages_conversation_properties() -> Properties {
         ),
         (
             "supportsMidConvoToolChanges",
-            optional_boolean(desc_default(
+            optional_compat_boolean(desc_default(
                 "Whether the exact model accepts mid-conversation tool_addition and tool_removal blocks. Requires supportsMidConvoSystemMessages.",
                 false,
             )),
@@ -825,43 +821,34 @@ fn provider_compat_property_overrides() -> Properties {
 /// When a duplicate property has no override, or an override resolves no duplicate (the TS
 /// throws at module load).
 fn merge_compat_properties(property_groups: Vec<Properties>, overrides: Properties) -> Properties {
-    let mut merged: Properties = Vec::new();
-    let mut duplicate_names: Vec<&'static str> = Vec::new();
     let has_override = |name: &str| overrides.iter().any(|(key, _)| *key == name);
+    let mut merged = IndexMap::new();
+    let mut duplicates: Vec<&'static str> = Vec::new();
 
     for properties in property_groups {
         for (name, schema) in properties {
-            if let Some((_, slot)) = merged.iter_mut().find(|(key, _)| *key == name) {
-                if !duplicate_names.contains(&name) {
-                    duplicate_names.push(name);
-                }
+            // An insert over an existing key replaces its value in place, so
+            // the property keeps the slot the first group gave it.
+            if merged.insert(name, schema).is_some() {
+                duplicates.push(name);
                 assert!(
                     has_override(name),
                     "Duplicate compatibility schema property requires an override: {name}"
                 );
-                *slot = schema;
-            } else {
-                merged.push((name, schema));
             }
         }
     }
 
     for (name, _) in &overrides {
         assert!(
-            duplicate_names.contains(name),
+            duplicates.contains(name),
             "Compatibility schema override does not resolve a duplicate property: {name}"
         );
     }
 
     // `{ ...merged, ...overrides }`: every override names an existing key, so it keeps its slot.
-    for (name, schema) in overrides {
-        if let Some((_, slot)) = merged.iter_mut().find(|(key, _)| *key == name) {
-            *slot = schema;
-        } else {
-            merged.push((name, schema));
-        }
-    }
-    merged
+    merged.extend(overrides);
+    merged.into_iter().collect()
 }
 
 /// `ProviderCompatSchema`.

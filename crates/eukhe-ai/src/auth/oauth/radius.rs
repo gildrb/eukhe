@@ -53,6 +53,16 @@ fn gateway_url(gateway: &str, path: &str) -> Result<String, Thrown> {
         .map_err(|_| named_error("TypeError", "Invalid URL"))
 }
 
+/// The error reported when a request fails: a cancellation once the signal
+/// aborted, the request's own error otherwise.
+fn error_or_cancelled(error: Thrown, signal: &AbortSignal) -> Thrown {
+    if signal.aborted() {
+        js_error("Login cancelled")
+    } else {
+        error
+    }
+}
+
 async fn load_radius_oauth_discovery(
     gateway: &str,
     signal: &AbortSignal,
@@ -145,13 +155,7 @@ async fn request_oauth_token(
         Some(signal),
     )
     .await
-    .map_err(|error| {
-        if signal.aborted() {
-            js_error("Login cancelled")
-        } else {
-            error
-        }
-    })?;
+    .map_err(|error| error_or_cancelled(error, signal))?;
 
     if !response.ok() {
         return Err(Arc::new(read_oauth_response_error(
@@ -257,13 +261,7 @@ async fn request_device_authorization(
         Some(signal),
     )
     .await
-    .map_err(|error| {
-        if signal.aborted() {
-            js_error("Login cancelled")
-        } else {
-            error
-        }
-    })?;
+    .map_err(|error| error_or_cancelled(error, signal))?;
 
     if !response.ok() {
         return Err(Arc::new(read_oauth_response_error(

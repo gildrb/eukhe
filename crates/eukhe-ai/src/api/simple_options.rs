@@ -137,16 +137,15 @@ pub fn resolve_sampling_params(
         thinking_level_params,
         request_params,
     ];
-    if sources.iter().all(Option::is_none) {
-        return None;
-    }
     let mut merged = SamplingParams::new();
+    let mut present = false;
     for source in sources.into_iter().flatten() {
+        present = true;
         for (key, value) in source {
             merged.insert(key.clone(), value.clone());
         }
     }
-    Some(merged)
+    present.then_some(merged)
 }
 
 /// TS `buildBaseOptions`: the shared stream options of a `streamSimple`
@@ -205,13 +204,7 @@ pub fn build_base_options(
             writer.nat(saturated(model.max_tokens)).bool(needs);
             write_window(writer, model, context);
         },
-        |reader| {
-            if reader.maybe()? {
-                reader.nat().map(Some)
-            } else {
-                Ok(None)
-            }
-        },
+        |reader| reader.maybe()?.then(|| reader.nat()).transpose(),
     );
     base.max_tokens = eukhe_bend::expect_core(Entry::Facts, cap);
     if let Some(api_key) = api_key.filter(|key| !key.is_empty()) {

@@ -94,6 +94,15 @@ async fn fetch_with_login_cancellation(
     })
 }
 
+/// `": <body>"` when the body is not empty, empty otherwise.
+fn body_suffix(body: &str) -> String {
+    if body.is_empty() {
+        String::new()
+    } else {
+        format!(": {body}")
+    }
+}
+
 fn read_token_response(
     response: &FetchResponse,
     operation: TokenOperation,
@@ -184,11 +193,7 @@ async fn start_openai_codex_device_auth(signal: &AbortSignal) -> Result<DeviceAu
                 "OpenAI Codex device code login is not enabled for this server. Use browser login or verify the server URL.",
             ));
         }
-        let suffix = if response.body.is_empty() {
-            String::new()
-        } else {
-            format!(": {}", response.body)
-        };
+        let suffix = body_suffix(&response.body);
         return Err(js_error(format!(
             "OpenAI Codex device code request failed with status {}{suffix}",
             response.status
@@ -261,7 +266,7 @@ async fn poll_device_token_once(
         );
     }
 
-    if response.status == 403 || response.status == 404 {
+    if matches!(response.status, 403 | 404) {
         return Ok(OAuthDeviceCodePollResult::Pending);
     }
 
@@ -282,11 +287,7 @@ async fn poll_device_token_once(
             interval_seconds: None,
         }),
         _ => {
-            let suffix = if response_body.is_empty() {
-                String::new()
-            } else {
-                format!(": {response_body}")
-            };
+            let suffix = body_suffix(response_body);
             Ok(OAuthDeviceCodePollResult::Failed {
                 message: format!(
                     "OpenAI Codex device auth failed with status {}{suffix}",

@@ -60,10 +60,11 @@ const SCOPES: &str = "org:create_api_key user:profile user:inference user:sessio
 /// equivalent and are omitted.
 fn format_error_details(error: &(dyn std::error::Error + 'static), name: &str) -> String {
     let mut details = vec![format!("{name}: {error}")];
-    if let Some(io) = error.downcast_ref::<std::io::Error>() {
-        if let Some(errno) = io.raw_os_error() {
-            details.push(format!("errno={errno}"));
-        }
+    if let Some(errno) = error
+        .downcast_ref::<std::io::Error>()
+        .and_then(std::io::Error::raw_os_error)
+    {
+        details.push(format!("errno={errno}"));
     }
     if let Some(cause) = error.source() {
         details.push(format!("cause={}", format_error_details(cause, "Error")));
@@ -204,6 +205,12 @@ fn authorize_url(challenge: &str, state: &str, redirect_uri: &str) -> String {
     format!("{AUTHORIZE_URL}?{params}")
 }
 
+/// Whether a pasted `state` names another login: present, non-empty and
+/// not the login's own (an absent or empty `state` carries no identity).
+fn state_mismatch(state: Option<&str>, expected: &str) -> bool {
+    state.is_some_and(|state| !state.is_empty() && state != expected)
+}
+
 async fn login_anthropic(interaction: &ProviderAuthInteraction) -> Result<OAuthCredential, Thrown> {
     let pkce = generate_pkce()?;
     let login_state = generate_state()?;
@@ -255,14 +262,10 @@ async fn login_anthropic(interaction: &ProviderAuthInteraction) -> Result<OAuthC
                 CallbackOrManual::Callback { value } => Some(value),
                 CallbackOrManual::Manual { input } => {
                     let parsed = parse_authorization_input(&input);
-                    if parsed.state.as_ref().is_some_and(|parsed_state| {
-                        !parsed_state.is_empty() && *parsed_state != login_state
-                    }) {
+                    if state_mismatch(parsed.state.as_deref(), &login_state) {
                         return Err(js_error("OAuth state mismatch"));
                     }
-                    if let Some(parsed_state) = parsed.state {
-                        state = parsed_state;
-                    }
+                    state = parsed.state.unwrap_or(state);
                     parsed.code
                 }
             };
@@ -315,11 +318,7 @@ async fn login_anthropic_copy_code(
         })
         .await?;
     let parsed = parse_authorization_input(&input);
-    if parsed
-        .state
-        .as_ref()
-        .is_some_and(|state| !state.is_empty() && *state != login_state)
-    {
+    if state_mismatch(parsed.state.as_deref(), &login_state) {
         return Err(js_error("OAuth state mismatch"));
     }
     let Some(code) = parsed.code.filter(|code| !code.is_empty()) else {
