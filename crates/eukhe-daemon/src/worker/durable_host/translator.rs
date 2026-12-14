@@ -47,7 +47,9 @@ use eukhe_types::daemon::{
     CompactionReason as WireCompactionReason, CompactionResult, ErrorSeverity, Failover,
     FailoverReason, SessionEvent, StreamUpdate, ToolOutput, TurnAnswer,
 };
-use eukhe_types::pi_ai::{AssistantContentBlock, AssistantMessage, Message, StopReason, Usage};
+use eukhe_types::pi_ai::{
+    AssistantContentBlock, AssistantMessage, Message, StopReason, ThinkingContent, ToolCall, Usage,
+};
 use eukhe_types::session::{AgentMessage, CustomMessage};
 use serde::Deserialize as _;
 use serde_json::{Map, Value};
@@ -262,6 +264,11 @@ pub struct EventTranslator {
     /// Where the current turn's messages start in `run_messages`.
     turn_from: usize,
     summaries: Vec<PlacedSummary>,
+    /// Entries the batch's submissions place (the wire frames they open
+    /// with): every `AgentEvent::Submission`'s entry since the last run
+    /// start, so a `MessageEnd` streaming one goes out ahead of the run
+    /// start ([`Self::run_start_first`], [`Self::translate_into`]).
+    placed_entries: Vec<EntryId>,
     /// Tool and compaction failures not reported yet.
     failures: Vec<Failure>,
     /// A batch's failures were collected ahead ([`Self::translate_batch`]).
@@ -405,6 +412,7 @@ impl EventTranslator {
             turn_from: 0,
             summaries: Vec::new(),
             failures: Vec::new(),
+            placed_entries: Vec::new(),
             failures_prescanned: false,
             run_messages: Vec::new(),
             manual_claim: None,
@@ -484,15 +492,7 @@ impl EventTranslator {
                 message,
             } = event
             {
-                if kind == TOOL_TASK.definition().name()
-                    || kind == COMPACTION_TASK.definition().name()
-                {
-                    self.failures.push(Failure {
-                        task_id: *task_id,
-                        kind: kind.clone(),
-                        message: message.clone(),
-                    });
-                }
+                self.report_failed(*task_id, kind, message);
             }
         }
         self.failures_prescanned = true;
@@ -542,7 +542,7 @@ impl EventTranslator {
             AgentEvent::RunStart { inputs } => {
                 self.flush_into(out);
                 self.mirror.run = Some(inputs.clone());
-                self.run_messages.clear();
+                self.placed_entries.clear();
                 self.turn_from = 0;
                 out.push(SessionEvent::AgentStart);
             }
@@ -573,6 +573,14 @@ impl EventTranslator {
             AgentEvent::MessageUpdate { usage, changes } => {
                 self.message_update(*usage, changes, out);
             }
+            AgentEvent::MessageEnd { entry } if self.placed_entries.contains(&entry.id) => {
+                // A submission's placed entry opens the wire's next run
+                // (TS order, [`Self::run_start_first`]): its frames go out
+                // ahead of the run start even though the run end streamed
+                // this message's entry first.
+                self.shown_message(entry, out);
+                self.message_end(entry, out);
+            }
             AgentEvent::MessageEnd { entry } => self.message_end(entry, out),
             AgentEvent::EntryAppended { entry } => {
                 if entry.kind == CUSTOM_ENTRY.kind() {
@@ -581,6 +589,7 @@ impl EventTranslator {
                     self.flush_into(out);
                     out.push(frame);
                 }
+                self.placed_entries.retain(|id| *id != entry.id);
                 self.mirror.entries.push(Arc::clone(entry));
             }
             // A nested call (a `codemode` script's `read`, ...) is part of the
@@ -629,7 +638,7 @@ impl EventTranslator {
                 task_id,
                 kind,
                 message,
-            } => self.task_failed(*task_id, kind, message),
+            } => self.report_failed(*task_id, kind, message),
             AgentEvent::CompactionStart {
                 task_id, reason, ..
             } => {
@@ -654,7 +663,15 @@ impl EventTranslator {
             AgentEvent::CompactionEnd { task_id, reason } => {
                 self.compaction_end(*task_id, *reason, out);
             }
-            AgentEvent::Submission { record } => self.summary_write(record, out),
+            AgentEvent::Submission { record } => {
+                self.summary_write(record, out);
+                // The submission places its entry: its `MessageEnd` goes
+                // out ahead of the run start (TS order,
+                // [`Self::run_start_first`]), wherever the entry is appended.
+                if let Some(entry) = record.state.entry() {
+                    self.placed_entries.push(entry);
+                }
+            }
             AgentEvent::DeferredPoll { .. } => {}
         }
     }
@@ -664,13 +681,15 @@ impl EventTranslator {
     fn turn_end(&mut self) -> SessionEvent {
         let mut error = self.turn_error.take();
         let turn = &self.run_messages[self.turn_from..];
-        let answer = turn.iter().rposition(|message| matches!(message, AgentMessage::Assistant(_))).map(|at| {
-            if !matches!(&turn[at], AgentMessage::Assistant(message) if matches!(message.stop_reason, eukhe_types::ai::StopReason::ToolUse)) {
+        let answer = turn_answer(turn).inspect(|answer| {
+            // A settled answer (not a tool-use turn) leaves no separate error.
+            let settled = matches!(
+                &answer.message,
+                AgentMessage::Assistant(message)
+                    if !matches!(message.stop_reason, eukhe_types::ai::StopReason::ToolUse)
+            );
+            if settled {
                 error = None;
-            }
-            TurnAnswer {
-                message: turn[at].clone(),
-                tool_results: turn[at+1..].iter().filter(|message| matches!(message, AgentMessage::ToolResult(_))).cloned().collect(),
             }
         });
         SessionEvent::TurnEnd { answer, error }
@@ -715,9 +734,10 @@ impl EventTranslator {
         // A failed attempt that left no entry: its partial is gone, and
         // the next attempt starts a new message.
         self.mirror.partial = None;
+        let max_attempts = self.max_attempts();
         self.mirror.retry = Some(MirrorRetry {
             attempt,
-            max_attempts: self.max_attempts(),
+            max_attempts,
             retry_at_ms: unix_ms(at),
             error: error_message.to_owned(),
         });
@@ -728,7 +748,7 @@ impl EventTranslator {
         // carries what is left of it from now.
         out.push(SessionEvent::AutoRetryStart {
             attempt,
-            max_attempts: self.max_attempts(),
+            max_attempts,
             delay_ms: retry_delay_ms(at, now_ms()),
             error_message: error_message.to_owned(),
             failover: None,
@@ -747,12 +767,12 @@ impl EventTranslator {
         let Some(episode) = self.retry_episode.take() else {
             return;
         };
-        out.push(SessionEvent::AutoRetryEnd {
-            success: false,
-            attempt: episode.retries,
-            final_error: Some(episode.final_error),
-            restored_model: None,
-        });
+        out.push(Self::auto_retry_end(
+            false,
+            episode.retries,
+            Some(episode.final_error),
+            None,
+        ));
     }
 
     /// A provider runtime wire event (the backup-switch `auto_retry_*`
@@ -789,18 +809,33 @@ impl EventTranslator {
                 restored_model,
             } => {
                 self.retry_episode = None;
-                SessionEvent::AutoRetryEnd {
-                    success: *success,
-                    attempt: u64::from(*attempt),
-                    final_error: final_error.clone(),
-                    restored_model: restored_model.clone(),
-                }
+                Self::auto_retry_end(
+                    *success,
+                    u64::from(*attempt),
+                    final_error.clone(),
+                    restored_model.clone(),
+                )
             }
             ProviderWireEvent::PromptProgress(progress) => SessionEvent::PromptProgress {
                 progress: *progress,
             },
         };
         out.push(frame);
+    }
+
+    /// A wire `auto_retry_end` frame (TS `AutoRetryEnd`).
+    fn auto_retry_end(
+        success: bool,
+        attempt: u64,
+        final_error: Option<String>,
+        restored_model: Option<String>,
+    ) -> SessionEvent {
+        SessionEvent::AutoRetryEnd {
+            success,
+            attempt,
+            final_error,
+            restored_model,
+        }
     }
 
     /// A settled assistant message inside an open retry episode: a failed
@@ -826,12 +861,7 @@ impl EventTranslator {
             | StopReason::ToolUse
             | StopReason::Pending
             | StopReason::Deferred => {
-                out.push(SessionEvent::AutoRetryEnd {
-                    success: true,
-                    attempt: episode.retries,
-                    final_error: None,
-                    restored_model: None,
-                });
+                out.push(Self::auto_retry_end(true, episode.retries, None, None));
                 self.retry_episode = None;
             }
         }
@@ -886,6 +916,7 @@ impl EventTranslator {
         self.counted = None;
         self.turn_error = None;
         self.summaries.clear();
+        self.placed_entries.clear();
         // A snapshot replaces the conversation's state: an episode it
         // interrupted closes with no frame (the snapshot's own retry state
         // stands for it).
@@ -936,6 +967,19 @@ impl EventTranslator {
             .find(|tool| tool.call_id == call_id)
     }
 
+    /// The running tool of `call_id`, pushed from `placeholder` when unseen.
+    fn tool_entry_or_push(
+        &mut self,
+        call_id: &str,
+        placeholder: impl FnOnce() -> RunningTool,
+    ) -> &mut RunningTool {
+        if !self.mirror.tools.iter().any(|tool| tool.call_id == call_id) {
+            self.mirror.tools.push(placeholder());
+        }
+        self.tool_mut(call_id)
+            .expect("the tool of the call was pushed above")
+    }
+
     fn emit_message_end(&mut self, message: AgentMessage, out: &mut Vec<SessionEvent>) {
         self.run_messages.push(message.clone());
         out.push(SessionEvent::MessageEnd { message });
@@ -964,10 +1008,14 @@ impl EventTranslator {
             partial.usage = usage;
         }
         for change in changes {
-            // Block ends and whole replacements close the parked update
-            // against the old content and always recount the new content.
+            // A block end or a whole replacement is a boundary: it closes
+            // the parked update against the old content and always recounts
+            // the new content.
             let whole = matches!(change, MessageChange::Message { .. });
-            let boundary = whole || matches!(change, MessageChange::Block { .. });
+            let boundary = matches!(change, MessageChange::Block { .. }) || whole;
+            // A block end flushes only against live content; a whole
+            // replacement flushes even with no partial (its update
+            // establishes one).
             if boundary && (whole || self.mirror.partial.is_some()) {
                 self.flush_into(out);
                 self.counted = None;
@@ -975,6 +1023,8 @@ impl EventTranslator {
             let Some(update) = self.apply_change(change, usage) else {
                 continue;
             };
+            // A boundary frame always goes out; a delta parks in Coalesced
+            // mode (single slot; the caller flushes on a timer).
             if !boundary && self.mode == CoalesceMode::Coalesced {
                 self.park(update);
             } else {
@@ -986,11 +1036,15 @@ impl EventTranslator {
     /// Apply a change and project it in one pass. Only a whole replacement
     /// can establish a partial; a delta still goes out if its slot is absent.
     fn apply_change(&mut self, change: &MessageChange, usage: Usage) -> Option<StreamUpdate> {
+        // A block start inserts its block at `content_index` (clamped to the
+        // end) of the partial's content.
         let mut start = |index: usize, block: &AssistantContentBlock, update| {
             let content = &mut self.mirror.partial.as_mut()?.content;
             content.insert(index.min(content.len()), block.clone());
             Some(update)
         };
+        // The change's block at `content_index`, if the partial has a slot
+        // there: [`slot_delta`] settles the slot, `update` the frame to go out.
         match change {
             MessageChange::TextStart {
                 content_index,
@@ -1008,10 +1062,19 @@ impl EventTranslator {
                 content_index,
                 delta,
             } => {
-                let content = &mut self.mirror.partial.as_mut()?.content;
-                if let Some(AssistantContentBlock::Text(text)) = content.get_mut(*content_index) {
-                    text.text = format!("{}{delta}", text.text).into();
-                }
+                Self::slot_delta(
+                    &mut self.mirror.partial,
+                    *content_index,
+                    |block| match block {
+                        AssistantContentBlock::Text(text) => Some(text),
+                        AssistantContentBlock::Thinking(_) | AssistantContentBlock::ToolCall(_) => {
+                            None
+                        }
+                    },
+                    |text: &mut eukhe_types::pi_ai::TextContent| {
+                        text.text = format!("{}{delta}", text.text).into();
+                    },
+                )?;
                 Some(StreamUpdate::TextDelta {
                     delta: delta.clone(),
                 })
@@ -1020,12 +1083,17 @@ impl EventTranslator {
                 content_index,
                 delta,
             } => {
-                let content = &mut self.mirror.partial.as_mut()?.content;
-                if let Some(AssistantContentBlock::Thinking(thinking)) =
-                    content.get_mut(*content_index)
-                {
-                    thinking.thinking = format!("{}{delta}", thinking.thinking).into();
-                }
+                Self::slot_delta(
+                    &mut self.mirror.partial,
+                    *content_index,
+                    |block| match block {
+                        AssistantContentBlock::Thinking(thinking) => Some(thinking),
+                        AssistantContentBlock::Text(_) | AssistantContentBlock::ToolCall(_) => None,
+                    },
+                    |thinking: &mut ThinkingContent| {
+                        thinking.thinking = format!("{}{delta}", thinking.thinking).into();
+                    },
+                )?;
                 Some(StreamUpdate::ThinkingDelta {
                     delta: delta.clone(),
                 })
@@ -1035,11 +1103,15 @@ impl EventTranslator {
                 path,
                 delta,
             } => {
-                let content = &mut self.mirror.partial.as_mut()?.content;
-                if let Some(AssistantContentBlock::ToolCall(call)) = content.get_mut(*content_index)
-                {
-                    append_at(&mut call.arguments, path, delta);
-                }
+                Self::slot_delta(
+                    &mut self.mirror.partial,
+                    *content_index,
+                    |block| match block {
+                        AssistantContentBlock::ToolCall(call) => Some(call),
+                        AssistantContentBlock::Text(_) | AssistantContentBlock::Thinking(_) => None,
+                    },
+                    |call: &mut ToolCall| append_at(&mut call.arguments, path, delta),
+                )?;
                 Some(StreamUpdate::ToolcallDelta {
                     delta: delta.clone(),
                 })
@@ -1069,6 +1141,26 @@ impl EventTranslator {
                 Some(StreamUpdate::Message)
             }
         }
+    }
+
+    /// Apply one delta of a streaming block: the slot at `index` of the
+    /// partial's content, when it holds a block whose payload `as_block`
+    /// yields, takes `extend`; the delta goes out whether or not the slot is
+    /// there, and `None` says the partial itself is absent.
+    fn slot_delta<P, E>(
+        partial: &mut Option<AssistantMessage>,
+        index: usize,
+        as_block: fn(&mut AssistantContentBlock) -> Option<&mut P>,
+        extend: E,
+    ) -> Option<()>
+    where
+        E: FnOnce(&mut P),
+    {
+        let content = &mut partial.as_mut()?.content;
+        if let Some(block) = content.get_mut(index).and_then(as_block) {
+            extend(block);
+        }
+        Some(())
     }
 
     /// Park `update`: a delta of the parked kind merges into it, any other
@@ -1114,7 +1206,11 @@ impl EventTranslator {
 
     fn message_end(&mut self, entry: &Arc<EntryRecord>, out: &mut Vec<SessionEvent>) {
         let kind = entry.kind.as_str();
-        if kind == ASSISTANT_ENTRY.kind() {
+        if self.placed_entries.contains(&entry.id) {
+            // A submission's placed entry: the run start's `message_start`
+            // frames opened it already (`translate_into`), so its entry is
+            // recorded without emitting (TS order).
+        } else if kind == ASSISTANT_ENTRY.kind() {
             let message = entry
                 .model
                 .as_deref()
@@ -1187,19 +1283,14 @@ impl EventTranslator {
         out: &mut Vec<SessionEvent>,
     ) {
         self.flush_into(out);
-        let tools = &mut self.mirror.tools;
-        let tool = if let Some(tool) = tools.iter_mut().find(|tool| tool.call_id == call_id) {
-            tool
-        } else {
-            tools.push_mut(RunningTool {
-                call_id: call_id.to_owned(),
-                name: name.to_owned(),
-                args: Value::Object(Map::new()),
-                output: String::new(),
-                details: None,
-                started_at_ms: None,
-            })
-        };
+        let tool = self.tool_entry_or_push(call_id, || RunningTool {
+            call_id: call_id.to_owned(),
+            name: name.to_owned(),
+            args: Value::Object(Map::new()),
+            output: String::new(),
+            details: None,
+            started_at_ms: None,
+        });
         if let Some(output) = output {
             apply_output(&mut tool.output, output);
         }
@@ -1228,14 +1319,18 @@ impl EventTranslator {
         self.flush_into(out);
         let call_id = call.tool_call_id.as_str();
         self.mirror.tools.retain(|tool| tool.call_id != call_id);
-        let result = entry
+        // The entry's tool result, else its task's failure message (a
+        // faulted or orphaned tool: commit order; a nested call's task
+        // failure is never its parent's), else the bare fact. The result
+        // carries its own `is_error`; a failure is an error.
+        let result_entry = entry
             .and_then(|entry| entry.model.as_deref())
             .and_then(<[Message]>::first)
             .and_then(|message| match message {
                 Message::ToolResult(result) => Some(result),
                 Message::System(_) | Message::User(_) | Message::Assistant(_) => None,
             });
-        let (result, is_error) = if let Some(result) = result {
+        let (result, is_error) = if let Some(result) = result_entry {
             (
                 ToolOutput {
                     // A content block the wire cannot carry is logged; the
@@ -1278,22 +1373,25 @@ impl EventTranslator {
         });
     }
 
-    fn task_failed(&mut self, task_id: TaskId, kind: &str, message: &str) {
+    /// Record a task's failure for the frame that reports it: a
+    /// generation failure is the turn's error; a tool's or a compaction's
+    /// joins the kept failures. Outside a batch a failure follows the end
+    /// it explains, so a failure is kept only when a later frame can still
+    /// report it: a running tool's or a live compaction's; inside a batch
+    /// ([`Self::translate_batch`]) the ends it explains are still ahead.
+    fn report_failed(&mut self, task_id: TaskId, kind: &str, message: &str) {
         if kind == GENERATION_TASK.definition().name() {
             self.turn_error = Some(message.to_owned());
             return;
         }
-        // Outside a batch a failure follows the end it explains, so only one
-        // a later frame can still report is kept: a live compaction's or a
-        // running tool's.
         let reportable = if kind == TOOL_TASK.definition().name() {
-            !self.mirror.tools.is_empty()
+            !self.failures_prescanned || !self.mirror.tools.is_empty()
         } else if kind == COMPACTION_TASK.definition().name() {
-            self.mirror.compactions.iter().any(|(id, _)| *id == task_id)
+            self.failures_prescanned || self.mirror.compactions.iter().any(|(id, _)| *id == task_id)
         } else {
             false
         };
-        if reportable && !self.failures_prescanned {
+        if reportable {
             self.failures.push(Failure {
                 task_id,
                 kind: kind.to_owned(),
@@ -1762,6 +1860,22 @@ fn starting_note(details: Option<&Value>) -> Option<&str> {
         return None;
     }
     details.get("message").and_then(Value::as_str)
+}
+
+/// The turn's answer: its last assistant message with the tool results
+/// that follow it in the turn.
+fn turn_answer(turn: &[AgentMessage]) -> Option<TurnAnswer> {
+    let at = turn
+        .iter()
+        .rposition(|message| matches!(message, AgentMessage::Assistant(_)))?;
+    Some(TurnAnswer {
+        message: turn[at].clone(),
+        tool_results: turn[at + 1..]
+            .iter()
+            .filter(|message| matches!(message, AgentMessage::ToolResult(_)))
+            .cloned()
+            .collect(),
+    })
 }
 
 /// The arguments of tool call `call_id` in the partial or the latest
