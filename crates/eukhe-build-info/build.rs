@@ -70,19 +70,11 @@ fn main() {
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty());
     let id = match origin(env_commit, &root) {
-        Origin::EnvCommit(commit) => build_id(&version, &Source::Commit(&commit)),
-        Origin::NixDirty(rev) => build_id(
+        Origin::Commit(commit) => build_id(&version, &Source::Commit(&commit)),
+        Origin::Changed { commit, digest } => build_id(
             &version,
             &Source::Changed {
-                commit: &rev,
-                digest: files_digest(&root),
-            },
-        ),
-        Origin::Git(GitState::Clean { head }) => build_id(&version, &Source::Commit(&head)),
-        Origin::Git(GitState::Changed { head, digest }) => build_id(
-            &version,
-            &Source::Changed {
-                commit: &head,
+                commit: &commit,
                 digest,
             },
         ),
@@ -99,21 +91,15 @@ fn main() {
 
 /// Where this build's source comes from (see the module docs).
 enum Origin {
-    /// `EUKHE_BUILD_COMMIT`, a commit as it is.
-    EnvCommit(String),
-    /// `EUKHE_BUILD_COMMIT` of a Nix `dirtyRev`: the commit before `-dirty`.
-    NixDirty(String),
-    /// The checkout's git state.
-    Git(GitState),
+    /// A commit, unchanged: `EUKHE_BUILD_COMMIT` as it is, or the
+    /// checkout's clean `HEAD`.
+    Commit(String),
+    /// A commit with changes; `digest` hashes the changes: the build inputs
+    /// for a Nix `dirtyRev` (the commit before `-dirty`), else the
+    /// checkout's `HEAD` with the diff against it and its untracked files.
+    Changed { commit: String, digest: u64 },
     /// No commit known: the build inputs themselves.
     Files,
-}
-
-/// The checkout's `HEAD`, and the hash of the build inputs' changes when
-/// they differ from it.
-enum GitState {
-    Clean { head: String },
-    Changed { head: String, digest: u64 },
 }
 
 /// The origin of this build: `env_commit` (trimmed, non-empty) when set,
@@ -121,16 +107,19 @@ enum GitState {
 fn origin(env_commit: Option<String>, root: &Path) -> Origin {
     match env_commit {
         Some(commit) => match commit.strip_suffix(NIX_DIRTY_SUFFIX) {
-            Some(rev) => Origin::NixDirty(rev.to_owned()),
-            None => Origin::EnvCommit(commit),
+            Some(rev) => Origin::Changed {
+                commit: rev.to_owned(),
+                digest: files_digest(root),
+            },
+            None => Origin::Commit(commit),
         },
-        None => git_source(root).map_or(Origin::Files, Origin::Git),
+        None => git_source(root).unwrap_or(Origin::Files),
     }
 }
 
 /// The git state of the checkout holding the workspace; `None` when git or
 /// the repository is unavailable.
-fn git_source(root: &Path) -> Option<GitState> {
+fn git_source(root: &Path) -> Option<Origin> {
     let top = PathBuf::from(git_text(root, &["rev-parse", "--show-toplevel"])?);
     let head = git_text(&top, &["rev-parse", "HEAD"])?;
     watch_git_state(&top);
@@ -162,7 +151,7 @@ fn git_source(root: &Path) -> Option<GitState> {
     let mut untracked = nul_separated(&git_bytes(&top, &others)?);
     untracked.sort_unstable();
     if changes.is_empty() && untracked.is_empty() {
-        return Some(GitState::Clean { head });
+        return Some(Origin::Commit(head));
     }
     let digest = untracked
         .into_iter()
@@ -174,8 +163,8 @@ fn git_source(root: &Path) -> Option<GitState> {
                 // A file removed after listing is no longer a build input.
                 .update(&std::fs::read(&file).unwrap_or_default())
         });
-    Some(GitState::Changed {
-        head,
+    Some(Origin::Changed {
+        commit: head,
         digest: digest.finish(),
     })
 }
