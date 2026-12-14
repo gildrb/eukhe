@@ -39,6 +39,19 @@ enum After {
     Torn,
 }
 
+impl After {
+    /// What follows the last complete line ending at `end` in a file of
+    /// `len` bytes: nothing when the file ends there, a line a crash cut
+    /// short when bytes follow it.
+    fn at(end: u64, len: u64) -> After {
+        if end == len {
+            After::Nothing
+        } else {
+            After::Torn
+        }
+    }
+}
+
 /// Where a backward search for the last complete line stands after one
 /// chunk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,13 +75,14 @@ fn search(bytes: &[u8], from: u64, end: Option<u64>) -> Search {
         .filter(|(_, byte)| **byte == b'\n')
         .map(|(at, _)| from + at as u64 + 1);
     // At most two newlines decide it: the one ending the line, the one
-    // before it.
+    // before it. The line starts at that one, or at the file's start when
+    // the chunk began there.
     let end = end.or_else(|| newlines.next());
-    match (end, newlines.next(), from) {
-        (Some(end), Some(start), _) => Search::Line { start, end },
-        (Some(end), None, 0) => Search::Line { start: 0, end },
-        (None, _, 0) => Search::Empty,
-        (end, _, _) => Search::Before { end },
+    let start = newlines.next().or_else(|| (from == 0).then_some(0));
+    match (end, start) {
+        (Some(end), Some(start)) => Search::Line { start, end },
+        (None, _) if from == 0 => Search::Empty,
+        (end, _) => Search::Before { end },
     }
 }
 
@@ -106,11 +120,7 @@ fn read_tail(path: &Path, mut file: &File, len: u64) -> Result<Tail, LedgerError
                 return Ok(Tail {
                     last: None,
                     end: 0,
-                    after: if len == 0 {
-                        After::Nothing
-                    } else {
-                        After::Torn
-                    },
+                    after: After::at(0, len),
                     line_len: 0,
                 })
             }
@@ -137,11 +147,7 @@ fn read_tail(path: &Path, mut file: &File, len: u64) -> Result<Tail, LedgerError
                 return Ok(Tail {
                     last: Some(last),
                     end,
-                    after: if end == len {
-                        After::Nothing
-                    } else {
-                        After::Torn
-                    },
+                    after: After::at(end, len),
                     line_len,
                 });
             }
@@ -192,27 +198,28 @@ impl Locked {
         if let (OpenMode::Create, Some(dir)) = (mode, path.parent()) {
             std::fs::create_dir_all(dir).map_err(io)?;
         }
-        let file = match OpenOptions::new()
+        let opened = OpenOptions::new()
             .read(true)
             .append(true)
             .create(mode == OpenMode::Create)
-            .open(path)
+            .open(path);
+        // A file that is not there is no account, unless opening was to
+        // create it.
+        if mode == OpenMode::Existing
+            && opened
+                .as_ref()
+                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
         {
-            Ok(file) => file,
-            Err(error)
-                if mode == OpenMode::Existing && error.kind() == std::io::ErrorKind::NotFound =>
-            {
-                return Ok(None)
-            }
-            Err(error) => return Err(io(error)),
-        };
+            return Ok(None);
+        }
+        let file = opened.map_err(io)?;
         file.lock().map_err(io)?;
         let len = file.metadata().map_err(io)?.len();
         let tail = read_tail(path, &file, len)?;
-        let (seq, current) = match tail.last {
-            Some(record) => (Some(record.seq), record.state),
-            None => (None, State::default()),
-        };
+        let (seq, current) = tail.last.map_or_else(
+            || (None, State::default()),
+            |record| (Some(record.seq), record.state),
+        );
         Ok(Some(Locked {
             path: path.to_path_buf(),
             file,

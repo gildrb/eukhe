@@ -45,15 +45,7 @@ pub struct RequestBound {
     clippy::cast_precision_loss
 )] // The value is clamped to [0, BUDGET_AMOUNT_MAX], far below 2^53.
 pub fn micros_ceil(dollars: f64) -> u64 {
-    if dollars.is_nan() || dollars <= 0.0 {
-        return 0;
-    }
-    let micros = (dollars * 1_000_000.0).ceil();
-    if micros >= BUDGET_AMOUNT_MAX as f64 {
-        BUDGET_AMOUNT_MAX
-    } else {
-        micros as u64
-    }
+    ((dollars * 1_000_000.0).ceil() as u64).min(BUDGET_AMOUNT_MAX)
 }
 
 fn input_rate(rates: ModelCostRates) -> f64 {
@@ -85,11 +77,9 @@ pub fn worst_case_cost_micros(cost: &ModelCost, bound: RequestBound) -> u64 {
             (input_rate(cost.rates()), cost.output),
             |(input, output), tier| (input.max(input_rate(tier.rates())), output.max(tier.output)),
         );
-    let multiplier = if bound.price_multiplier.is_nan() {
-        1.0
-    } else {
-        bound.price_multiplier.max(1.0)
-    };
+    // f64::max returns the other operand for a NaN multiplier: a missing
+    // one is the list price, and none is below it.
+    let multiplier = bound.price_multiplier.max(1.0);
     let dollars = (input * bound.input_tokens as f64 + output * bound.output_cap as f64)
         / 1_000_000.0
         * multiplier;

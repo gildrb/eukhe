@@ -139,28 +139,26 @@ fn renew_op(
     mark: Mark,
     now: u64,
 ) -> Op {
-    match state {
-        None => Op::Open {
+    let Some(state) = state else {
+        return Op::Open {
             agent: session_id.to_owned(),
             limits,
             deadline_ms: deadline_ms(&limits, now),
             parent: None,
             run: Some(run),
-        },
-        Some(state) => {
-            let (mark, program_runs, next_run) = match mark {
-                Mark::Now => (add(state.account.spent, state.tally), 0, NextRun::default()),
-                Mark::Kept => (state.mark, state.program_runs, state.next_run.clone()),
-            };
-            Op::Renew {
-                limits,
-                run,
-                now_ms: now,
-                mark,
-                program_runs,
-                next_run,
-            }
-        }
+        };
+    };
+    let (mark, program_runs, next_run) = match mark {
+        Mark::Now => (add(state.account.spent, state.tally), 0, NextRun::default()),
+        Mark::Kept => (state.mark, state.program_runs, state.next_run.clone()),
+    };
+    Op::Renew {
+        limits,
+        run,
+        now_ms: now,
+        mark,
+        program_runs,
+        next_run,
     }
 }
 

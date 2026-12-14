@@ -316,13 +316,12 @@ fn carve_op(
     carve: u64,
     now: u64,
 ) -> Result<(Op, BudgetLimits), LedgerError> {
-    for dimension in BudgetDimension::ALL {
-        if dimension != BudgetDimension::Time
-            && state.limits.get(dimension).is_some()
-            && limits.get(dimension).is_none()
-        {
-            return Err(LedgerError::NeedsAllotment(dimension));
-        }
+    if let Some(dimension) = BudgetDimension::ALL.into_iter().find(|dimension| {
+        *dimension != BudgetDimension::Time
+            && state.limits.get(*dimension).is_some()
+            && limits.get(*dimension).is_none()
+    }) {
+        return Err(LedgerError::NeedsAllotment(dimension));
     }
     let member = state
         .members
@@ -380,13 +379,13 @@ fn receive_op(
         parent: Some(parent),
         run: None,
     };
-    match state {
-        None => Some(open(parent)),
-        Some(state) if matches!(standing(state), Standing::Carved(current) if current == &parent) => {
-            None
-        }
-        Some(state) if matches!(standing(state), Standing::Returned(_)) => Some(open(parent)),
-        Some(state) => {
+    let Some(state) = state else {
+        return Some(open(parent));
+    };
+    match standing(state) {
+        Standing::Carved(current) if current == &parent => None,
+        Standing::Returned(_) => Some(open(parent)),
+        Standing::Root | Standing::Carved(_) => {
             let time = if until >= BUDGET_AMOUNT_MAX {
                 0
             } else if state.limits.time_ms.is_some() {
@@ -803,10 +802,7 @@ impl Ledger {
         }
         .operation(&locked.current, now, "", None, BudgetAmounts::default());
         let (_, outcome) = step(locked.current, &op)?;
-        Ok(match outcome {
-            Outcome::Granted { .. } => true,
-            Outcome::Refused { .. } | Outcome::Done => false,
-        })
+        Ok(matches!(outcome, Outcome::Granted { .. }))
     }
 
     /// Settles the reservation `id` at what was actually spent: the rest
@@ -1127,10 +1123,8 @@ impl Ledger {
             carve: lent.carve,
             account: account.clone(),
         };
-        match locked.apply(op, now)? {
-            (_, Outcome::Done) => Ok(Some(account)),
-            (_, Outcome::Granted { .. } | Outcome::Refused { .. }) => Ok(None),
-        }
+        let (_, outcome) = locked.apply(op, now)?;
+        Ok(matches!(outcome, Outcome::Done).then_some(account))
     }
 
     /// Replays the session's whole account file through the compiled core:
@@ -1169,9 +1163,7 @@ fn replay(path: &Path, text: &str) -> Result<Audit, LedgerError> {
         let replays = step(state, &record.op).is_ok_and(|(replayed, outcome)| {
             replayed == record.state && outcome == record.outcome && record.seq == records
         });
-        if first_mismatch.is_none() && !replays {
-            first_mismatch = Some(records);
-        }
+        first_mismatch = first_mismatch.or_else(|| (!replays).then_some(records));
         state = record.state;
         records += 1;
     }

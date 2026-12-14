@@ -72,7 +72,10 @@ pub(super) fn above(state: &State, agent: &str) -> BudgetAmounts {
         .and_then(|member| member.parent.as_deref());
     // A chain longer than the members is a cycle in a forged file.
     std::iter::successors(first.and_then(|id| state.members.get(id)), |member| {
-        state.members.get(member.parent.as_deref()?)
+        member
+            .parent
+            .as_deref()
+            .and_then(|id| state.members.get(id))
     })
     .take(state.members.len())
     .fold(BudgetAmounts::default(), |sum, member| {
@@ -184,14 +187,20 @@ fn settle_held(account: Account, agent: &str) -> Result<Account, LedgerError> {
     Ok(Account::from_acct(&acct, account.holds, None))
 }
 
-/// Every member back to `Working`, as after added budget or a new
-/// allotment.
-pub(super) fn resume(mut members: BTreeMap<String, Member>) -> BTreeMap<String, Member> {
+/// Every member at `phase`, with no short recorded.
+fn reset(members: BTreeMap<String, Member>, phase: BudgetPhase) -> BTreeMap<String, Member> {
+    let mut members = members;
     for member in members.values_mut() {
-        member.phase = BudgetPhase::Working;
+        member.phase = phase;
         member.short = None;
     }
     members
+}
+
+/// Every member back to `Working`, as after added budget or a new
+/// allotment.
+pub(super) fn resume(members: BTreeMap<String, Member>) -> BTreeMap<String, Member> {
+    reset(members, BudgetPhase::Working)
 }
 
 /// The state and the core's answer after `op` on `state`: the one place an
@@ -285,11 +294,14 @@ pub(super) fn checked_amounts(
     until: u64,
 ) -> Result<BudgetAmounts, LedgerError> {
     let amounts = limits_amounts(limits);
-    if until > BUDGET_AMOUNT_MAX
-        || BudgetDimension::ALL
-            .into_iter()
-            .any(|dimension| amounts.get(dimension) > BUDGET_AMOUNT_MAX)
-    {
+    let too_large = std::iter::once(until)
+        .chain(
+            BudgetDimension::ALL
+                .into_iter()
+                .map(|dimension| amounts.get(dimension)),
+        )
+        .any(|value| value > BUDGET_AMOUNT_MAX);
+    if too_large {
         return Err(LedgerError::TooLarge);
     }
     Ok(amounts)
@@ -394,11 +406,10 @@ fn step_release(state: State, agent: &str) -> Result<(State, Outcome), LedgerErr
     let mut members = state.members;
     if let Some(up) = members.get(agent).and_then(|member| member.parent.clone()) {
         members.remove(agent);
-        for member in members.values_mut() {
-            if member.parent.as_deref() == Some(agent) {
-                member.parent = Some(up.clone());
-            }
-        }
+        members
+            .values_mut()
+            .filter(|member| member.parent.as_deref() == Some(agent))
+            .for_each(|member| member.parent = Some(up.clone()));
     }
     Ok((
         State {
@@ -602,11 +613,7 @@ fn step_return(state: State, account: &Account) -> Result<(State, Outcome), Ledg
                     limits.with(dimension, limits.get(dimension).map(|_| 0))
                 });
             let returned = account.clone();
-            let mut members = state.members;
-            for member in members.values_mut() {
-                member.phase = BudgetPhase::Exhausted;
-                member.short = None;
-            }
+            let members = reset(state.members, BudgetPhase::Exhausted);
             Ok((
                 State {
                     account,

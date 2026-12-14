@@ -83,11 +83,13 @@ impl Account {
                     .iter_mut()
                     .chain(before.iter_mut())
                     .find(|known| known.id == hold.id);
-                let (agent, key) = match (known, later) {
-                    (Some(known), true) => (known.agent.clone(), known.key.clone()),
-                    (Some(known), false) => (std::mem::take(&mut known.agent), known.key.take()),
-                    (None, true | false) => (String::new(), None),
-                };
+                let (agent, key) = known.map_or((String::new(), None), |known| {
+                    if later {
+                        (known.agent.clone(), known.key.clone())
+                    } else {
+                        (std::mem::take(&mut known.agent), known.key.take())
+                    }
+                });
                 HoldRecord {
                     id: hold.id,
                     agent,
