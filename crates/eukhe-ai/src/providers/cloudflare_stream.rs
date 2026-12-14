@@ -15,19 +15,19 @@ const CLOUDFLARE_GATEWAY_ID: &str = "CLOUDFLARE_GATEWAY_ID";
 /// stay. Returns the model unchanged without `env`.
 #[must_use]
 pub fn resolve_cloudflare_model<M: CatalogModel>(model: &M, env: Option<&ProviderEnv>) -> M {
-    let Some(env) = env else {
-        return model.clone();
-    };
     let account = format!("{{{CLOUDFLARE_ACCOUNT_ID}}}");
     let gateway = format!("{{{CLOUDFLARE_GATEWAY_ID}}}");
-    let base_url = model
-        .model_base_url()
-        .replace(&account, env.get(CLOUDFLARE_ACCOUNT_ID).unwrap_or(&account))
-        .replace(&gateway, env.get(CLOUDFLARE_GATEWAY_ID).unwrap_or(&gateway));
+    let base_url = env.map_or_else(
+        || model.model_base_url().to_owned(),
+        |env| {
+            model
+                .model_base_url()
+                .replace(&account, env.get(CLOUDFLARE_ACCOUNT_ID).unwrap_or(&account))
+                .replace(&gateway, env.get(CLOUDFLARE_GATEWAY_ID).unwrap_or(&gateway))
+        },
+    );
     let mut resolved = model.clone();
-    if base_url != model.model_base_url() {
-        resolved.set_base_url(base_url);
-    }
+    resolved.set_base_url(base_url);
     resolved
 }
 

@@ -3,13 +3,13 @@
 /// `(value >>> 0).toString(36)`.
 fn to_base36(mut value: u32) -> String {
     const DIGITS: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
-    if value == 0 {
-        return "0".to_owned();
-    }
     let mut out = Vec::new();
-    while value > 0 {
+    loop {
         out.push(DIGITS[(value % 36) as usize]);
         value /= 36;
+        if value == 0 {
+            break;
+        }
     }
     out.reverse();
     String::from_utf8(out).unwrap_or_default()

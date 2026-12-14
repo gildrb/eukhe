@@ -27,16 +27,23 @@ use crate::typebox::{TSchema, Type};
 /// ```
 #[must_use]
 pub fn string_enum(values: &[&str], description: Option<&str>, default: Option<&str>) -> TSchema {
-    let mut schema = JsonObject::new();
-    schema.insert("type".to_owned(), json!("string"));
-    schema.insert("enum".to_owned(), json!(values));
-    if let Some(description) = description.filter(|description| !description.is_empty()) {
-        schema.insert("description".to_owned(), json!(description));
-    }
-    if let Some(default) = default.filter(|default| !default.is_empty()) {
-        schema.insert("default".to_owned(), json!(default));
-    }
+    let schema: JsonObject = [
+        ("type".to_owned(), json!("string")),
+        ("enum".to_owned(), json!(values)),
+    ]
+    .into_iter()
+    .chain(
+        non_empty_option(description)
+            .map(|description| ("description".to_owned(), json!(description))),
+    )
+    .chain(non_empty_option(default).map(|default| ("default".to_owned(), json!(default))))
+    .collect();
     Type::unsafe_(schema)
+}
+
+/// The option value when present and non-empty; an empty string stays absent.
+fn non_empty_option(value: Option<&str>) -> Option<&str> {
+    value.filter(|value| !value.is_empty())
 }
 
 #[cfg(test)]

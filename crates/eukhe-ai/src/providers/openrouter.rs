@@ -28,9 +28,8 @@ fn openrouter_responses(model: &Model) -> Model {
     let mut routed = model.clone();
     routed.api = Api::parse("openai-responses");
     let base_url = routed.base_url.trim_end_matches('/');
-    if base_url.ends_with("/api") {
-        routed.base_url = format!("{base_url}/v1");
-    }
+    let v1_base_url = base_url.ends_with("/api").then(|| format!("{base_url}/v1"));
+    routed.base_url = v1_base_url.unwrap_or(routed.base_url);
     routed.compat = Some(ModelCompat::OpenAIResponses(OpenAIResponsesCompat {
         supports_developer_role: Some(compat.supports_developer_role),
         supports_mid_convo_system_messages: compat.supports_mid_convo_system_messages,
