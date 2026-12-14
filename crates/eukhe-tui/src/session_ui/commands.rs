@@ -4,12 +4,11 @@
 //! commands share.
 use super::{
     create_session, effort_picker, info_commands, terminal_columns, AgentView, AuthSelectorKind,
-    ChatEntry, CommandCatalogUpdate, DaemonCommand, DockFold, Duration, InfoContent, Map,
+    CommandCatalogUpdate, DaemonCommand, DockFold, Duration, InfoContent, Map,
     ModelSelectionApplied, RebuildKind, Result, SessionUi, SetModelOutcome, SlashCommandExecution,
     SlashCommandRegistry, StatusKind, SubmitBehavior, SwitchScope, Value, UI_REQUEST_TIMEOUT_MS,
 };
 use crate::command_paths::{PathRow, Resolution};
-use crate::glyphs::WARN;
 use crate::model_hub::HubTarget;
 use crate::workflow_size_picker;
 use eukhe_types::model_roles::ModelRole;
@@ -434,14 +433,13 @@ impl SessionUi {
                     }
                     effort_picker::EffortCommandOutcome::Unknown { requested, levels } => {
                         // TS `showError`: the ! Error row, not the muted note.
-                        view.push_entry(ChatEntry::Status {
-                            text: format!(
-                                "{WARN} Error: Unknown thinking level '{requested}'. Available: {}",
+                        self.error_row(
+                            &format!(
+                                "Error: Unknown thinking level '{requested}'. Available: {}",
                                 levels.join(", ")
                             ),
-                            kind: StatusKind::Error,
-                        });
-                        self.dirty = true;
+                            view,
+                        );
                     }
                     effort_picker::EffortCommandOutcome::Apply { level } => {
                         self.apply_thinking_level(&level, view).await;

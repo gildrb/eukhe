@@ -11,11 +11,11 @@ use super::render::{
     hand_terminal_to_requests, next_spinner_deadline, resize_view, SPINNER_INTERVAL_MS,
 };
 use super::{
-    apply_startup_chrome, arm_shutdown_recovery, check_tmux_keyboard_setup, mpsc, AgentView,
-    DaemonClient, DaemonClientEvent, DaemonLink, Duration, ExitGuard, Future, HeadlessSettle,
-    Instant, InteractiveOptions, InteractiveOutcome, Pin, ReconnectConnect, ReconnectLoop,
-    Renderer, Result, SessionReconnect, SessionSelection, SessionUi, SurfaceExit, UiInput, UiMode,
-    VecDeque,
+    apply_startup_chrome, arm_shutdown_recovery, check_tmux_keyboard_setup, mpsc,
+    request_refused_or_unreachable, AgentView, DaemonClient, DaemonClientEvent, DaemonLink,
+    Duration, ExitGuard, Future, HeadlessSettle, Instant, InteractiveOptions, InteractiveOutcome,
+    Pin, ReconnectConnect, ReconnectLoop, Renderer, Result, SessionReconnect, SessionSelection,
+    SessionUi, SurfaceExit, UiInput, UiMode, VecDeque,
 };
 use crate::view::SelectionKey;
 use anyhow::Context;
@@ -78,6 +78,23 @@ fn handing_off(session: &SessionUi) -> bool {
     session.open_agents_view || session.pending_selection.is_some()
 }
 
+/// Fold every queued daemon frame into the session and view, applying the
+/// first `event` the select woke on ahead of the rest of the queue. The
+/// loop's two event paths share one order: the woken frame first, then
+/// the batch -- a burst applies as one transcript pass instead of one
+/// full re-layout per frame.
+fn apply_event_batch(
+    first: DaemonClientEvent,
+    events: &mut mpsc::UnboundedReceiver<DaemonClientEvent>,
+    session: &mut SessionUi,
+    view: &mut AgentView,
+) {
+    session.apply_client_event(first, view);
+    drain_events(events, session, view);
+}
+
+/// Fold every frame still queued on the event stream into the session and
+/// view (the reader-death drain: no woken frame of its own).
 fn drain_events(
     events: &mut mpsc::UnboundedReceiver<DaemonClientEvent>,
     session: &mut SessionUi,
@@ -221,9 +238,7 @@ fn surface_request_error(
     outcome: Result<()>,
 ) -> Result<()> {
     outcome.or_else(|error| {
-        if eukhe_client::daemon_client::is_daemon_rejection(&error)
-            || eukhe_client::daemon_client::is_daemon_unreachable(&error)
-        {
+        if request_refused_or_unreachable(&error) {
             session.error_row(&format!("{error:#}"), view);
             Ok(())
         } else {
@@ -1227,13 +1242,7 @@ async fn run_interactive_surface(
                 // channel.
             maybe_event = events.recv(), if !events_closed || reconnect.is_none() => {
                 if let Some(event) = maybe_event {
-                    session.apply_client_event(event, &mut view);
-                    // Batch the rest of the queued frames before this
-                    // iteration's render: a stream burst applies as one
-                    // transcript pass instead of one full re-layout per
-                    // frame (a replay-scale ingest renders once per
-                    // batch, not once per row).
-                    drain_events(&mut events, &mut session, &mut view);
+                    apply_event_batch(event, &mut events, &mut session, &mut view);
                     // A succeeded compaction rebuilt the durable
                     // transcript: replace the view's chat with it, and
                     // refresh the tray usage the same way a settled

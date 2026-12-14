@@ -257,6 +257,18 @@ impl SessionUi {
         self.dirty = true;
     }
 
+    /// A warning row of the `showError` shape: `! <message>` in the
+    /// warning color. The manual-compaction abort/error rows (TS
+    /// `showWarning`) render through it -- a warning that stacks like a
+    /// status row instead of rewriting the previous one in place.
+    pub(crate) fn warning_row(&mut self, message: &str, view: &mut AgentView) {
+        view.push_entry(ChatEntry::Status {
+            text: format!("{WARN} {message}"),
+            kind: StatusKind::Warning,
+        });
+        self.dirty = true;
+    }
+
     /// One warning row per problem (a missing or invalid theme, a
     /// registered theme file that failed to load, a `binds.cfg` that could
     /// not be read).

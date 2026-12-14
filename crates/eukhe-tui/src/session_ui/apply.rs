@@ -13,7 +13,6 @@ use super::{
     UI_REQUEST_TIMEOUT_MS,
 };
 use crate::activity::TurnPhase;
-use crate::glyphs::WARN;
 use crate::snapshot::TurnOutcome;
 
 /// One backgrounded compaction-abort outcome (the abort supervision's UI
@@ -1015,24 +1014,14 @@ impl SessionUi {
                 } else if reason == CompactionReason::Manual {
                     // TS `compaction_end` handling: aborts and error
                     // messages surface only for user-issued compactions,
-                    // through `showError`/`showWarning` (whose rows carry
-                    // the `! Error: ` / `! ` prefixes).
+                    // through `showError`/`showWarning`.
                     if aborted {
-                        view.push_entry(ChatEntry::Status {
-                            text: format!("{WARN} Error: Compaction cancelled"),
-                            kind: StatusKind::Error,
-                        });
+                        self.error_row("Compaction cancelled", view);
                     } else if let Some(message) = error_message {
                         if error_severity == Some(eukhe_types::daemon::ErrorSeverity::Warning) {
-                            view.push_entry(ChatEntry::Status {
-                                text: format!("{WARN} {message}"),
-                                kind: StatusKind::Warning,
-                            });
+                            self.warning_row(&message, view);
                         } else {
-                            view.push_entry(ChatEntry::Status {
-                                text: format!("{WARN} Error: {message}"),
-                                kind: StatusKind::Error,
-                            });
+                            self.error_row(&format!("Error: {message}"), view);
                         }
                     }
                 }

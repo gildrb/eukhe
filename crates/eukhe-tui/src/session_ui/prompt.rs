@@ -1212,9 +1212,10 @@ impl SessionUi {
                     }
                     return Ok(());
                 }
-                if eukhe_client::daemon_client::is_daemon_rejection(&error)
-                    || eukhe_client::daemon_client::is_daemon_unreachable(&error)
-                {
+                // The daemon refused this request, or the connection
+                // could not carry it -- the one question the submit and
+                // key paths share (see [`request_refused_or_unreachable`]).
+                if request_refused_or_unreachable(&error) {
                     // TS `onSubmit`'s prompt catch: the daemon answered
                     // with a refusal for THIS request (admission, queue
                     // capacity, a superseded session the rebind could
@@ -1332,6 +1333,21 @@ fn sent_before_link_closed(error: &anyhow::Error) -> bool {
         && format!("{error:#}")
             .to_lowercase()
             .contains("session connection closed")
+}
+
+/// Whether the daemon failed a request at the transport level in a way
+/// the pane must surface and stay mounted through: a refusal answering
+/// THIS request (admission, queue capacity, a superseded session), or a
+/// connection that could not carry it at all (a timeout on a sent
+/// request, a down or reconnecting daemon). The submit path, the key
+/// path's daemon work, and the run loop share this one question; the
+/// answer is the `! Error` row with the editor state preserved -- a
+/// failed request never exits the client while the reconnect driver owns
+/// the recovery (the operator's kicked-out class). Everything else
+/// (protocol corruption) stays fatal.
+pub(crate) fn request_refused_or_unreachable(error: &anyhow::Error) -> bool {
+    eukhe_client::daemon_client::is_daemon_rejection(error)
+        || eukhe_client::daemon_client::is_daemon_unreachable(error)
 }
 
 /// Whether `text` starts with a `/b` prefix (spec/README.md B20), read by

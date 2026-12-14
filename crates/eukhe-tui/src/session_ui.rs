@@ -54,6 +54,7 @@ pub(crate) use model_picker::picker_viewport_rows;
 pub(crate) use model_picker::{CatalogLanding, ModelCatalogUpdate};
 use panels::pop_superseded_attempt_row;
 pub(crate) use panels::ActivityUpdates;
+pub(crate) use prompt::request_refused_or_unreachable;
 use prompt::PromptOrder;
 pub(crate) use prompt::PromptSubmitNote;
 pub(crate) use prompt::SubmitBehavior;

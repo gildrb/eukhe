@@ -22,6 +22,7 @@ use serde_json::{json, Value};
 use crate::daemon_reconnect::RecoveryKind;
 use crate::exit_guard::ExitGuard;
 use crate::keybindings::KeybindingsManager;
+use crate::session_ui::request_refused_or_unreachable;
 use crate::session_ui::SessionUi;
 use crate::view::AgentView;
 use eukhe_client::daemon_client::DaemonClient;
