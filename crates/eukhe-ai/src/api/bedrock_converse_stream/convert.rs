@@ -116,6 +116,16 @@ pub fn supports_prompt_caching(model: &Model, env: Option<&ProviderEnv>) -> bool
     model_facts::flag(Quirks::of(model).prompt_caching(), forced)
 }
 
+/// Whether a request carries cache points: a retention preference and a
+/// model that caches (or is forced to by env).
+fn sends_cache_points(
+    model: &Model,
+    cache_retention: CacheRetention,
+    env: Option<&ProviderEnv>,
+) -> bool {
+    cache_retention != CacheRetention::None && supports_prompt_caching(model, env)
+}
+
 /// A `cachePoint` content block (TS `{ type: CachePointType.DEFAULT, ttl? }`).
 fn cache_point(cache_retention: CacheRetention) -> JsonValue {
     let mut point = JsonObject::new();
@@ -142,21 +152,20 @@ pub(crate) fn build_system_prompt(
     if prefix.is_empty() && tail.is_empty() {
         return None;
     }
-    let want = cache_retention != CacheRetention::None && supports_prompt_caching(model, env);
+    let want = sends_cache_points(model, cache_retention, env);
     let marks = eukhe_bend::rules::cache_marks::grant(
         placed,
         [want && !prefix.is_empty(), want && !tail.is_empty()],
     );
-    let mut blocks = Vec::new();
-    for (text, marked) in [prefix, tail].into_iter().zip(marks) {
-        if text.is_empty() {
-            continue;
-        }
-        blocks.push(json!({ "text": sanitize_surrogates(text) }));
-        if marked {
-            blocks.push(cache_point(cache_retention));
-        }
-    }
+    let blocks: Vec<JsonValue> = [prefix, tail]
+        .into_iter()
+        .zip(marks)
+        .filter(|(text, _)| !text.is_empty())
+        .flat_map(|(text, marked)| {
+            std::iter::once(json!({ "text": sanitize_surrogates(text) }))
+                .chain(marked.then(|| cache_point(cache_retention)))
+        })
+        .collect();
     Some(blocks)
 }
 
@@ -215,6 +224,15 @@ fn sanitize_bedrock_document(value: &JsonValue) -> JsonValue {
     }
 }
 
+/// atob's encoding failure: the length check and the decoder both raise it.
+fn invalid_encoding_error() -> Thrown {
+    ErrorObject::named(
+        "InvalidCharacterError",
+        "The string to be decoded is not correctly encoded.",
+    )
+    .thrown()
+}
+
 /// JS `atob` (forgiving-base64 decode), with its `InvalidCharacterError`s.
 fn atob(data: &str) -> Result<Vec<u8>, Thrown> {
     let mut text: String = data
@@ -222,24 +240,18 @@ fn atob(data: &str) -> Result<Vec<u8>, Thrown> {
         .filter(|c| !matches!(c, '\t' | '\n' | '\u{000C}' | '\r' | ' '))
         .collect();
     if text.len().is_multiple_of(4) {
-        for _ in 0..2 {
-            if text.ends_with('=') {
-                text.pop();
-            }
-        }
+        // atob drops at most two of the trailing padding characters.
+        let padding = text.chars().rev().take_while(|&c| c == '=').count().min(2);
+        text.truncate(text.len() - padding);
     }
     if !text
         .chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '/')
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/'))
     {
         return Err(ErrorObject::named("InvalidCharacterError", "Invalid character").thrown());
     }
     if text.len() % 4 == 1 {
-        return Err(ErrorObject::named(
-            "InvalidCharacterError",
-            "The string to be decoded is not correctly encoded.",
-        )
-        .thrown());
+        return Err(invalid_encoding_error());
     }
     let lenient = GeneralPurpose::new(
         &base64::alphabet::STANDARD,
@@ -247,13 +259,9 @@ fn atob(data: &str) -> Result<Vec<u8>, Thrown> {
             .with_decode_padding_mode(DecodePaddingMode::RequireNone)
             .with_decode_allow_trailing_bits(true),
     );
-    lenient.decode(text.as_bytes()).map_err(|_| {
-        ErrorObject::named(
-            "InvalidCharacterError",
-            "The string to be decoded is not correctly encoded.",
-        )
-        .thrown()
-    })
+    lenient
+        .decode(text.as_bytes())
+        .map_err(|_| invalid_encoding_error())
 }
 
 /// TS `base64ToBytes`, in the base64 wire form the SDK sends: the decoded
@@ -350,36 +358,40 @@ fn convert_assistant_content(
                 // Encrypted reasoning is opaque: replay the stored payload as
                 // the `redactedContent` member.
                 if thinking.redacted == Some(true) {
-                    if let Some(redacted) =
-                        decode_redacted_content(thinking.thinking_signature.as_deref())
-                    {
-                        blocks.push(json!({ "reasoningContent": { "redactedContent": redacted } }));
-                    }
+                    decode_redacted_content(thinking.thinking_signature.as_deref()).inspect(
+                        |redacted| {
+                            blocks.push(json!({
+                                "reasoningContent": { "redactedContent": redacted }
+                            }));
+                        },
+                    );
                     continue;
                 }
                 let Some(text) = non_blank_text(&thinking.thinking) else {
                     continue;
                 };
                 // Only Claude accepts `reasoningText.signature`.
-                if is_anthropic_claude_model(model) {
-                    // A partial or externally persisted message without a
-                    // signature replays as plain text, matching Anthropic.
-                    match thinking
+                // A partial or externally persisted message without a
+                // signature replays as plain text, matching Anthropic.
+                let block = if is_anthropic_claude_model(model) {
+                    thinking
                         .thinking_signature
                         .as_deref()
                         .filter(|signature| !js_trim(signature).is_empty())
-                    {
-                        None => blocks.push(json!({ "text": text })),
-                        Some(signature) => blocks.push(json!({
-                            "reasoningContent": {
-                                "reasoningText": { "text": text, "signature": signature },
-                            }
-                        })),
-                    }
+                        .map_or_else(
+                            || json!({ "text": text }),
+                            |signature| {
+                                json!({
+                                    "reasoningContent": {
+                                        "reasoningText": { "text": text, "signature": signature },
+                                    }
+                                })
+                            },
+                        )
                 } else {
-                    blocks
-                        .push(json!({ "reasoningContent": { "reasoningText": { "text": text } } }));
-                }
+                    json!({ "reasoningContent": { "reasoningText": { "text": text } } })
+                };
+                blocks.push(block);
             }
         }
     }
@@ -416,7 +428,7 @@ pub(crate) fn convert_messages(
         model,
         Some(&normalize),
     );
-    let caching = cache_retention != CacheRetention::None && supports_prompt_caching(model, env);
+    let caching = sends_cache_points(model, cache_retention, env);
 
     let mut result: Vec<JsonValue> = Vec::new();
     let mut messages = transformed.iter().peekable();
@@ -479,10 +491,11 @@ pub(crate) fn convert_tool_config(
     let strict_plan = StrictPlan::new(tools, strict_support, None)?;
     let mut bedrock_tools = Vec::with_capacity(tools.len());
     for tool in tools {
-        let strict = strict_plan.resolve(tool, None)?;
+        // Only the plan's `Some(true)` marks a tool strict.
+        let strict = strict_plan.resolve(tool, None)? == Some(true);
         let parameters = get_json_schema_tool_parameters(
             tool,
-            if strict == Some(true) {
+            if strict {
                 StrictToolParameters::Strict
             } else {
                 StrictToolParameters::AsDeclared
@@ -492,7 +505,7 @@ pub(crate) fn convert_tool_config(
         spec.insert("name".to_owned(), tool.name.clone().into());
         spec.insert("description".to_owned(), tool.description.clone().into());
         spec.insert("inputSchema".to_owned(), json!({ "json": parameters }));
-        if strict == Some(true) {
+        if strict {
             spec.insert("strict".to_owned(), true.into());
         }
         bedrock_tools.push(json!({ "toolSpec": spec }));
@@ -616,9 +629,11 @@ pub(crate) fn build_additional_model_request_fields(
         // `display` goes only where the model takes it (the rulebook's
         // `thinking_display`: adaptive Claude 4.7 and later; Opus 4.6 does
         // not).
-        if let Some(display) = display.filter(|_| quirks.thinking_display() == Some(true)) {
-            thinking.insert("display".to_owned(), display.as_str().into());
-        }
+        display
+            .filter(|_| quirks.thinking_display() == Some(true))
+            .inspect(|display| {
+                thinking.insert("display".to_owned(), display.as_str().into());
+            });
         if use_block_binding {
             thinking.insert(
                 "block_binding".to_owned(),
@@ -645,9 +660,9 @@ pub(crate) fn build_additional_model_request_fields(
             "budget_tokens".to_owned(),
             thinking_budget_for_level(reasoning, options.thinking_budgets.as_ref()).into(),
         );
-        if let Some(display) = display {
+        display.inspect(|display| {
             thinking.insert("display".to_owned(), display.as_str().into());
-        }
+        });
         result.insert("thinking".to_owned(), JsonValue::Object(thinking));
         // Only a caller's explicit `interleavedThinking` adds the beta.
         if options.interleaved_thinking == Some(true) {

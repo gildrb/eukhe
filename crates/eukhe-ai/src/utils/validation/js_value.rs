@@ -229,10 +229,9 @@ impl JsObject {
     /// `object[key]`: the own value, else the inherited `Object.prototype`
     /// method, else `undefined`.
     pub(crate) fn get(&self, key: &str) -> Option<JsValue> {
-        match self.get_own(key) {
-            Some(value) => Some(value.clone()),
-            None => NativeFunction::inherited(key).map(JsValue::Function),
-        }
+        self.get_own(key)
+            .cloned()
+            .or_else(|| NativeFunction::inherited(key).map(JsValue::Function))
     }
 
     /// `key in object` for a plain object (own or inherited from
@@ -312,13 +311,16 @@ impl JsValue {
                 .map(Self::structured_clone)
                 .collect::<Result<_, _>>()
                 .map(Self::Array),
-            Self::Object(object) => {
-                let mut clone = JsObject::default();
-                for (key, value) in object.entries() {
-                    clone.set(key, value.structured_clone()?);
-                }
-                Ok(Self::Object(clone))
-            }
+            Self::Object(object) => object
+                .entries()
+                .into_iter()
+                .map(|(key, value)| {
+                    value
+                        .structured_clone()
+                        .map(|value| (key.to_owned(), value))
+                })
+                .collect::<Result<JsObject, _>>()
+                .map(Self::Object),
             Self::Null | Self::Bool(_) | Self::Number(_) | Self::String(_) => Ok(self.clone()),
         }
     }
@@ -414,10 +416,7 @@ fn parse_radix_integer(digits: &str, radix: u32) -> f64 {
             .and_then(|value| value.checked_add(u128::from(digit)));
         approximate = approximate * f64::from(radix) + f64::from(digit);
     }
-    match exact {
-        Some(value) => u128_to_f64(value),
-        None => approximate,
-    }
+    exact.map_or(approximate, u128_to_f64)
 }
 
 /// `value as f64`: rounds to the nearest double (ties to even).
@@ -440,10 +439,11 @@ pub(crate) fn is_integer(value: f64) -> bool {
 
 /// `Math.min` over three numbers: `NaN` if any operand is `NaN`.
 pub(crate) fn js_min3(first: f64, second: f64, third: f64) -> f64 {
-    if first.is_nan() || second.is_nan() || third.is_nan() {
-        return f64::NAN;
+    if [first, second, third].into_iter().any(f64::is_nan) {
+        f64::NAN
+    } else {
+        first.min(second).min(third)
     }
-    first.min(second).min(third)
 }
 
 /// JS default `Array.prototype.sort` order for strings: UTF-16 code units.

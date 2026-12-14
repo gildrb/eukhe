@@ -12,7 +12,7 @@ use super::engine::{
     Mode, RefTarget,
 };
 use super::js_value::{JsError, JsValue, TRUE_SCHEMA};
-use super::keywords::{self, Items};
+use super::keywords::{self, Items, Members};
 use super::regexp::RegExpCache;
 use super::resolve::Resolved;
 use super::stack::Stack;
@@ -150,15 +150,16 @@ impl<'s> Builder<'_, 's> {
                 self.build_schema(additional)?;
             }
         }
-        if let Some(dependencies) = keywords::dependencies(schema) {
-            for (_, dependency) in dependencies.entries() {
-                self.build_schema(dependency)?;
-            }
-        }
-        if let Some(dependent) = keywords::dependent_schemas(schema) {
-            for (_, dependency) in dependent.entries() {
-                self.build_schema(dependency)?;
-            }
+        for (_, dependency) in keywords::dependencies(schema)
+            .into_iter()
+            .flat_map(Members::entries)
+            .chain(
+                keywords::dependent_schemas(schema)
+                    .into_iter()
+                    .flat_map(Members::entries),
+            )
+        {
+            self.build_schema(dependency)?;
         }
         if let Some(pattern_properties) = keywords::pattern_properties(schema) {
             for (pattern, property_schema) in pattern_properties.entries() {
@@ -198,22 +199,24 @@ impl<'s> Builder<'_, 's> {
         if let Some(negated) = keywords::not(schema) {
             self.build_schema(negated)?;
         }
-        for schemas in [
+        for operand in [
             keywords::all_of(schema),
             keywords::any_of(schema),
             keywords::one_of(schema),
         ]
         .into_iter()
         .flatten()
+        .flatten()
         {
-            for operand in schemas {
-                self.build_schema(operand)?;
-            }
+            self.build_schema(operand)?;
         }
-        if let Some(unevaluated) = keywords::unevaluated_items(schema) {
-            self.build_schema(unevaluated)?;
-        }
-        if let Some(unevaluated) = keywords::unevaluated_properties(schema) {
+        for unevaluated in [
+            keywords::unevaluated_items(schema),
+            keywords::unevaluated_properties(schema),
+        ]
+        .into_iter()
+        .flatten()
+        {
             self.build_schema(unevaluated)?;
         }
         Ok(())
@@ -239,10 +242,10 @@ impl<'s> Builder<'_, 's> {
             Some(Items::Unsized(item_schema)) => self.build_schema(item_schema)?,
             None => {}
         }
-        if let (Some(contains), Some(_)) = (contains, keywords::max_contains(schema)) {
-            self.build_schema(contains)?;
-        }
-        if let (Some(contains), Some(_)) = (contains, keywords::min_contains(schema)) {
+        if let (Some(contains), Some(_)) = (
+            contains,
+            keywords::max_contains(schema).or_else(|| keywords::min_contains(schema)),
+        ) {
             self.build_schema(contains)?;
         }
         if let Some(prefix) = keywords::prefix_items(schema) {

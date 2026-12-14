@@ -40,6 +40,14 @@ const COPILOT_HEADERS: [(&str, &str); 4] = [
 const COPILOT_API_VERSION: &str = "2026-06-01";
 const INDIVIDUAL_BASE_URL: &str = "https://api.individual.githubcopilot.com";
 
+/// The error a non-OK Copilot response carries: its status line and body.
+fn http_error(response: &FetchResponse) -> Thrown {
+    js_error(format!(
+        "{} {}: {}",
+        response.status, response.status_text, response.body
+    ))
+}
+
 struct DeviceCodeResponse {
     device_code: String,
     user_code: String,
@@ -102,18 +110,17 @@ fn get_base_url_from_token(token: &str) -> Option<String> {
 /// the enterprise domain's endpoint, else the individual endpoint.
 #[must_use]
 pub fn get_github_copilot_base_url(token: Option<&str>, enterprise_domain: Option<&str>) -> String {
-    // If we have a token, extract the base URL from proxy-ep.
-    if let Some(url) = token
+    // A token's proxy-ep endpoint wins; then the enterprise domain (also
+    // when token parsing fails); else the individual endpoint.
+    token
         .filter(|token| !token.is_empty())
         .and_then(get_base_url_from_token)
-    {
-        return url;
-    }
-    // Fallback for enterprise or if token parsing fails.
-    match enterprise_domain.filter(|domain| !domain.is_empty()) {
-        Some(domain) => format!("https://copilot-api.{domain}"),
-        None => INDIVIDUAL_BASE_URL.to_owned(),
-    }
+        .or_else(|| {
+            enterprise_domain
+                .filter(|domain| !domain.is_empty())
+                .map(|domain| format!("https://copilot-api.{domain}"))
+        })
+        .unwrap_or_else(|| INDIVIDUAL_BASE_URL.to_owned())
 }
 
 struct ModelCatalog {
@@ -137,15 +144,14 @@ fn parse_github_copilot_model_catalog(
 
     let account_models: Vec<AccountModel> = data
         .iter()
+        .filter(|item| {
+            item.get("capabilities")
+                .and_then(|capabilities| capabilities.get("supports"))
+                .and_then(|supports| supports.get("tool_calls"))
+                != Some(&Value::Bool(false))
+        })
         .filter_map(|item| {
-            let id = item.get("id")?.as_str()?;
-            let supports = item
-                .get("capabilities")
-                .and_then(|capabilities| capabilities.get("supports"));
-            if supports.and_then(|supports| supports.get("tool_calls")) == Some(&Value::Bool(false))
-            {
-                return None;
-            }
+            let id = item.get("id").and_then(Value::as_str)?;
             Some(AccountModel {
                 id: id.to_owned(),
                 picker_enabled: item.get("model_picker_enabled") == Some(&Value::Bool(true)),
@@ -166,14 +172,14 @@ fn parse_github_copilot_model_catalog(
         .map(|model| model.id.clone())
         .collect();
     let use_policy_fallback = allow_policy_fallback && picker_model_ids.is_empty();
-    let available_model_ids = if !picker_model_ids.is_empty() || !allow_policy_fallback {
-        picker_model_ids
-    } else {
+    let available_model_ids = if use_policy_fallback {
         account_models
             .iter()
             .filter(|model| state_is(model, "enabled"))
             .map(|model| model.id.clone())
             .collect()
+    } else {
+        picker_model_ids
     };
     let policy_model_ids = account_models
         .iter()
@@ -195,10 +201,14 @@ fn parse_github_copilot_model_catalog(
 fn js_parse_float(value: &str) -> f64 {
     let text = value.trim_start();
     let bytes = text.as_bytes();
-    let mut end = 0;
-    if matches!(bytes.first(), Some(b'+' | b'-')) {
-        end = 1;
-    }
+    // The end of the run of ASCII digits starting at `from`.
+    let digits_end = |from: usize| {
+        from + bytes[from..]
+            .iter()
+            .take_while(|&&byte| byte.is_ascii_digit())
+            .count()
+    };
+    let mut end = usize::from(matches!(bytes.first(), Some(b'+' | b'-')));
     if text[end..].starts_with("Infinity") {
         let sign = if bytes.first() == Some(&b'-') {
             -1.0
@@ -208,15 +218,10 @@ fn js_parse_float(value: &str) -> f64 {
         return sign * f64::INFINITY;
     }
     let digits_start = end;
-    while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-        end += 1;
-    }
+    end = digits_end(end);
     let mut mantissa_digits = end - digits_start;
     if bytes.get(end) == Some(&b'.') {
-        let mut fraction_end = end + 1;
-        while bytes.get(fraction_end).is_some_and(u8::is_ascii_digit) {
-            fraction_end += 1;
-        }
+        let fraction_end = digits_end(end + 1);
         mantissa_digits += fraction_end - end - 1;
         if mantissa_digits > 0 {
             end = fraction_end;
@@ -227,13 +232,9 @@ fn js_parse_float(value: &str) -> f64 {
     }
     if matches!(bytes.get(end), Some(b'e' | b'E')) {
         let mut exponent_end = end + 1;
-        if matches!(bytes.get(exponent_end), Some(b'+' | b'-')) {
-            exponent_end += 1;
-        }
+        exponent_end += usize::from(matches!(bytes.get(exponent_end), Some(b'+' | b'-')));
         let exponent_digits_start = exponent_end;
-        while bytes.get(exponent_end).is_some_and(u8::is_ascii_digit) {
-            exponent_end += 1;
-        }
+        exponent_end = digits_end(exponent_end);
         if exponent_end > exponent_digits_start {
             end = exponent_end;
         }
@@ -317,14 +318,15 @@ async fn fetch_with_rate_limit_retry(
             }
         }
         delay_ms = delay_ms.max(0.0);
-        if let Some(deadline) = retry_deadline {
-            let remaining_ms = deadline
-                .saturating_duration_since(Instant::now())
-                .as_secs_f64()
-                * 1000.0;
-            if delay_ms >= remaining_ms {
-                return Ok(response);
-            }
+        let deadline_passed = retry_deadline.is_some_and(|deadline| {
+            delay_ms
+                >= deadline
+                    .saturating_duration_since(Instant::now())
+                    .as_secs_f64()
+                    * 1000.0
+        });
+        if deadline_passed {
+            return Ok(response);
         }
         sleep(delay_ms, &request_signal).await?;
         retry += 1;
@@ -358,10 +360,7 @@ async fn fetch_github_copilot_models(
     .header("X-GitHub-Api-Version", COPILOT_API_VERSION);
     let response = fetch_with_rate_limit_retry(request, signal, retry_policy).await?;
     if !response.ok() {
-        return Err(js_error(format!(
-            "{} {}: {}",
-            response.status, response.status_text, response.body
-        )));
+        return Err(http_error(&response));
     }
     parse_github_copilot_model_catalog(&response.json()?, allow_policy_fallback)
 }
@@ -369,10 +368,7 @@ async fn fetch_github_copilot_models(
 async fn fetch_json(request: FetchRequest, signal: &AbortSignal) -> Result<Value, Thrown> {
     let response = fetch(request, Some(signal)).await?;
     if !response.ok() {
-        return Err(js_error(format!(
-            "{} {}: {}",
-            response.status, response.status_text, response.body
-        )));
+        return Err(http_error(&response));
     }
     response.json()
 }
@@ -417,7 +413,7 @@ async fn start_device_flow(
     // opening an executable or similar, we force it to be a URL.
     let untrusted = || js_error("Untrusted verification_uri in device code response");
     let parsed_uri = url::Url::parse(verification_uri).map_err(|_| untrusted())?;
-    if parsed_uri.scheme() != "https" && parsed_uri.scheme() != "http" {
+    if !matches!(parsed_uri.scheme(), "https" | "http") {
         return Err(untrusted());
     }
 
@@ -608,10 +604,7 @@ async fn enable_github_copilot_model(
         }
     };
     if response.status == 429 {
-        return Err(js_error(format!(
-            "{} {}: {}",
-            response.status, response.status_text, response.body
-        )));
+        return Err(http_error(&response));
     }
     Ok(response.ok())
 }

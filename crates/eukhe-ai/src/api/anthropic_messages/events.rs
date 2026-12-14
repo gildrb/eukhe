@@ -136,12 +136,9 @@ fn sse_error_diagnostic(data: &str, request_id: Option<&str>) -> ProviderError {
     let info = StreamFailureInfo {
         kind: classify_stream_failure(error_type.as_deref(), None),
         provider_error_type: error_type,
-        status: None,
         request_id,
-        retry_after_ms: None,
         raw: Some(truncate_raw_payload(data)),
-        repeated: None,
-        idle_timeout_ms: None,
+        ..StreamFailureInfo::unknown()
     };
     let message = stream_failure_message(&info, detail.as_deref());
     ProviderError::StreamFailure(StreamFailureError { message, info })
@@ -645,12 +642,15 @@ fn input_transformations_diagnostic(transformations: &[JsonValue]) -> AssistantM
     let details: Vec<JsonValue> = transformations
         .iter()
         .map(|transformation| {
-            let mut entry = JsonObject::new();
-            for key in ["type", "path", "reason"] {
-                if let Some(value) = transformation.get(key).filter(|value| !value.is_null()) {
-                    entry.insert(key.to_owned(), value.clone());
-                }
-            }
+            let entry: JsonObject = ["type", "path", "reason"]
+                .into_iter()
+                .filter_map(|key| {
+                    transformation
+                        .get(key)
+                        .filter(|value| !value.is_null())
+                        .map(|value| (key.to_owned(), value.clone()))
+                })
+                .collect();
             JsonValue::Object(entry)
         })
         .collect();

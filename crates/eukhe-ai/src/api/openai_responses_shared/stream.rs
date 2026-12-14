@@ -85,6 +85,14 @@ fn template(value: Option<&JsonValue>) -> String {
     value.map_or_else(|| "undefined".to_owned(), js_to_string)
 }
 
+/// The truthy `key` field of `response_error`, stringified, or `fallback`.
+fn error_detail(response_error: Option<&JsonValue>, key: &str, fallback: &str) -> String {
+    response_error
+        .and_then(|error| error.get(key))
+        .filter(|value| js_truthy(value))
+        .map_or_else(|| fallback.to_owned(), js_to_string)
+}
+
 /// `array?.map(...).join(sep)`: `undefined`/`null` join as "".
 fn join_parts(
     value: Option<&JsonValue>,
@@ -566,14 +574,8 @@ impl<'a> Processor<'a> {
                 let details = response.and_then(|response| response.get("incomplete_details"));
                 let details_reason = details.and_then(|details| details.get("reason"));
                 let message = if response_error.is_some_and(js_truthy) {
-                    let code = response_error
-                        .and_then(|error| error.get("code"))
-                        .filter(|code| js_truthy(code))
-                        .map_or_else(|| "unknown".to_owned(), js_to_string);
-                    let message = response_error
-                        .and_then(|error| error.get("message"))
-                        .filter(|message| js_truthy(message))
-                        .map_or_else(|| "no message".to_owned(), js_to_string);
+                    let code = error_detail(response_error, "code", "unknown");
+                    let message = error_detail(response_error, "message", "no message");
                     format!("{code}: {message}")
                 } else if details_reason.is_some_and(js_truthy) {
                     format!("incomplete: {}", template(details_reason))

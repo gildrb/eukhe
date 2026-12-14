@@ -117,17 +117,18 @@ fn t_model(model: &JsonValue, backend: Backend) -> Result<String, Thrown> {
     }
     Ok(match backend {
         Backend::Vertex => {
-            if model.starts_with("publishers/")
+            let canonical = model.starts_with("publishers/")
                 || model.starts_with("projects/")
-                || model.starts_with("models/")
-            {
-                model.to_owned()
-            } else if let Some((publisher, rest)) = model.split_once('/') {
+                || model.starts_with("models/");
+            let publisher_model = model.split_once('/').map(|(publisher, rest)| {
                 // `model.split('/', 2)`: the second element ends at the next `/`.
                 let name = rest.split('/').next().unwrap_or_default();
                 format!("publishers/{publisher}/models/{name}")
+            });
+            if canonical {
+                model.to_owned()
             } else {
-                format!("publishers/google/models/{model}")
+                publisher_model.unwrap_or_else(|| format!("publishers/google/models/{model}"))
             }
         }
         Backend::Mldev => {
@@ -400,11 +401,10 @@ fn generate_content_config_to(
         copy(&from, &mut to, key);
     }
     backend.exclusive(Backend::Vertex, &from, &mut to, "routingConfig")?;
-    if backend == Backend::Mldev && from.contains_key("modelSelectionConfig") {
-        return Err(only_vertex("modelSelectionConfig"));
-    }
-    if let Some(selection) = present(&from, "modelSelectionConfig") {
-        to.insert("modelConfig".into(), selection.clone());
+    // `modelSelectionConfig` is Vertex-only and moves to `modelConfig`.
+    backend.exclusive(Backend::Vertex, &from, &mut to, "modelSelectionConfig")?;
+    if let Some(selection) = to.remove("modelSelectionConfig") {
+        to.insert("modelConfig".into(), selection);
     }
     copy(&from, parent, "safetySettings");
     if let Some(tools) = present(&from, "tools") {

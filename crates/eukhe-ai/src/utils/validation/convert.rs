@@ -81,13 +81,13 @@ impl Converter {
         } else {
             std::slice::from_mut(value)
         };
-        let mut mapped = Vec::with_capacity(items.len());
-        for item in items {
-            mapped.push(
-                self.convert_type(items_type, item)?
-                    .unwrap_or_else(|| item.clone()),
-            );
-        }
+        let mapped: Vec<JsValue> = items
+            .iter_mut()
+            .map(|item| {
+                self.convert_type(items_type, item)
+                    .map(|converted| converted.unwrap_or_else(|| item.clone()))
+            })
+            .collect::<Result<Vec<_>, JsError>>()?;
         Ok(Some(JsValue::Array(mapped)))
     }
 
@@ -99,32 +99,28 @@ impl Converter {
             return Ok(None);
         };
         // `Guard.EntriesRegExp` compiles every key before converting any values.
-        let mut patterns = Vec::with_capacity(map.len());
-        for (key, property) in ordered_entries(map.iter().map(|(key, value)| (key.as_str(), value)))
-        {
-            patterns.push((JsRegExp::new(&format!("^{key}$"), "")?, property));
-        }
+        let patterns = ordered_entries(map.iter().map(|(key, value)| (key.as_str(), value)))
+            .into_iter()
+            .map(|(key, property)| Ok((JsRegExp::new(&format!("^{key}$"), "")?, property)))
+            .collect::<Result<Vec<_>, JsError>>()?;
         let mut entries = object.entries_mut();
-        for (regexp, property) in &patterns {
-            for (key, member) in &mut entries {
-                // `IsOptionalUndefined`: own values are never `undefined`.
-                if regexp.test(key) {
-                    self.convert_member(property, member)?;
-                }
-            }
-        }
+        patterns.iter().try_for_each(|(regexp, property)| {
+            entries
+                .iter_mut()
+                .filter(|(key, _)| regexp.test(key))
+                .try_for_each(|(_, member)| self.convert_member(property, member))
+        })?;
         // `FromAdditionalProperties` runs once per nonmatching pattern, after
         // all matched conversions, even for keys another pattern matched.
         if let Some(additional @ (JsonValue::Object(_) | JsonValue::Array(_))) =
             type_.get("additionalProperties")
         {
-            for (regexp, _) in patterns {
-                for (key, member) in &mut entries {
-                    if !regexp.test(key) {
-                        self.convert_member(additional, member)?;
-                    }
-                }
-            }
+            patterns.into_iter().try_for_each(|(regexp, _)| {
+                entries
+                    .iter_mut()
+                    .filter(|(key, _)| !regexp.test(key))
+                    .try_for_each(|(_, member)| self.convert_member(additional, member))
+            })?;
         }
         Ok(None)
     }
@@ -138,10 +134,10 @@ impl Converter {
             .get("items")
             .and_then(JsonValue::as_array)
             .map_or(&[][..], Vec::as_slice);
-        for (item_type, item) in item_types.iter().zip(items.iter_mut()) {
-            self.convert_member(item_type, item)?;
-        }
-        Ok(())
+        item_types
+            .iter()
+            .zip(items.iter_mut())
+            .try_for_each(|(item_type, item)| self.convert_member(item_type, item))
     }
 
     /// `FromUnion`: keep a value some member accepts; else the first member
@@ -156,12 +152,14 @@ impl Converter {
                 return Ok(None);
             }
         }
-        let mut conversions = Vec::with_capacity(members.len());
-        for member in members {
-            let mut converted = typebox_clone(value);
-            self.convert_member(member, &mut converted)?;
-            conversions.push(converted);
-        }
+        let conversions = members
+            .iter()
+            .map(|member| {
+                let mut converted = typebox_clone(value);
+                self.convert_member(member, &mut converted)
+                    .map(|()| converted)
+            })
+            .collect::<Result<Vec<_>, JsError>>()?;
         for converted in conversions {
             if self.check(type_, &converted)? {
                 return Ok(Some(converted));

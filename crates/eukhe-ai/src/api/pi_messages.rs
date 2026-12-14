@@ -34,7 +34,9 @@ use crate::utils::diagnostics::{
 };
 use crate::utils::event_stream::AssistantMessageEventStream;
 use crate::utils::headers::provider_headers_to_record;
-use crate::utils::js::{js_trim, js_truthy, json_stringify, utf16_len, utf16_prefix};
+use crate::utils::js::{
+    js_number_value, js_trim, js_truthy, json_stringify, utf16_len, utf16_prefix,
+};
 use crate::utils::json_parse::{json_parse, parse_streaming_json_object};
 use crate::utils::now_ms;
 use crate::utils::provider_env::get_provider_env_value;
@@ -207,11 +209,11 @@ fn create_pi_messages_response_error(
     details.insert("url".into(), url.to_string().into());
     details.insert("status".into(), status.into());
     details.insert("statusText".into(), status_text.into());
-    match &error_body {
-        Some(parsed) => {
-            if let Some(inner) = parsed.get("error") {
-                details.insert("error".into(), inner.clone());
-            }
+    // A parsed body always holds its `error` object (its parser returns one
+    // only when `error` is an object); an unparsed one keeps the raw body.
+    match error_body.as_ref().and_then(|parsed| parsed.get("error")) {
+        Some(inner) => {
+            details.insert("error".into(), inner.clone());
         }
         None => {
             details.insert("body".into(), truncate_diagnostic_string(body).into());
@@ -332,6 +334,26 @@ impl EventConverter {
         }
     }
 
+    /// The shared update of a terminal event: the stop reason, usage and
+    /// response id, the provider thinking level when the event names one,
+    /// and a rewrite diagnostic when present.
+    fn apply_terminal(
+        &mut self,
+        stop_reason: StopReason,
+        usage: Usage,
+        response_id: Option<String>,
+        provider_thinking_level: Option<String>,
+        rewrite: Option<JsonObject>,
+    ) {
+        self.partial.stop_reason = stop_reason;
+        self.partial.usage = usage;
+        self.partial.response_id = response_id;
+        if provider_thinking_level.is_some() {
+            self.partial.provider_thinking_level = provider_thinking_level;
+        }
+        append_rewrite_diagnostic(&mut self.partial, rewrite);
+    }
+
     #[allow(clippy::too_many_lines)] // One arm per wire event, mirroring the TS switch.
     fn convert(&mut self, event: PiMessagesEvent) -> Result<AssistantMessageEvent, Thrown> {
         let event = match event {
@@ -342,13 +364,13 @@ impl EventConverter {
                 provider_thinking_level,
                 rewrite,
             } => {
-                self.partial.stop_reason = reason.into();
-                self.partial.usage = usage;
-                self.partial.response_id = response_id;
-                if provider_thinking_level.is_some() {
-                    self.partial.provider_thinking_level = provider_thinking_level;
-                }
-                append_rewrite_diagnostic(&mut self.partial, rewrite);
+                self.apply_terminal(
+                    reason.into(),
+                    usage,
+                    response_id,
+                    provider_thinking_level,
+                    rewrite,
+                );
                 AssistantMessageEvent::Done {
                     reason,
                     message: self.partial.clone(),
@@ -362,14 +384,14 @@ impl EventConverter {
                 provider_thinking_level,
                 rewrite,
             } => {
-                self.partial.stop_reason = reason.into();
-                self.partial.usage = usage;
                 self.partial.error_message = error_message;
-                self.partial.response_id = response_id;
-                if provider_thinking_level.is_some() {
-                    self.partial.provider_thinking_level = provider_thinking_level;
-                }
-                append_rewrite_diagnostic(&mut self.partial, rewrite);
+                self.apply_terminal(
+                    reason.into(),
+                    usage,
+                    response_id,
+                    provider_thinking_level,
+                    rewrite,
+                );
                 AssistantMessageEvent::Error {
                     reason,
                     error: self.partial.clone(),
@@ -654,6 +676,13 @@ fn request_headers(api_key: &str, options: &StreamOptions) -> Result<HeaderMap, 
     Ok(headers)
 }
 
+/// Insert `value` under `key` only when it is present.
+fn insert_if_some(map: &mut JsonObject, key: &str, value: Option<JsonValue>) {
+    if let Some(value) = value {
+        map.insert(key.into(), value);
+    }
+}
+
 /// TS `JSON.stringify(payload)` input: `{ model, context, options }` with
 /// undefined options omitted.
 fn build_payload(
@@ -663,32 +692,33 @@ fn build_payload(
 ) -> Result<JsonValue, Thrown> {
     let stream = &options.stream;
     let mut request_options = JsonObject::new();
-    if let Some(temperature) = stream.temperature {
-        request_options.insert(
-            "temperature".into(),
-            crate::utils::js::js_number_value(temperature),
-        );
-    }
-    if let Some(max_tokens) = stream.max_tokens {
-        request_options.insert("maxTokens".into(), max_tokens.into());
-    }
-    if let Some(reasoning) = &options.reasoning {
-        request_options.insert("reasoning".into(), reasoning.clone());
-    }
-    if let Some(retention) =
+    insert_if_some(
+        &mut request_options,
+        "temperature",
+        stream.temperature.map(js_number_value),
+    );
+    insert_if_some(
+        &mut request_options,
+        "max_tokens",
+        stream.max_tokens.map(JsonValue::from),
+    );
+    insert_if_some(&mut request_options, "reasoning", options.reasoning.clone());
+    let cache_retention =
         resolve_cache_retention(stream.cache_retention, stream.request.env.as_ref())
-    {
-        request_options.insert(
-            "cacheRetention".into(),
-            serde_json::to_value(retention).map_err(thrown)?,
-        );
-    }
-    if let Some(session_id) = &stream.session_id {
-        request_options.insert("sessionId".into(), session_id.clone().into());
-    }
-    if let Some(tool_choice) = &options.tool_choice {
-        request_options.insert("toolChoice".into(), tool_choice.clone());
-    }
+            .map(serde_json::to_value)
+            .transpose()
+            .map_err(thrown)?;
+    insert_if_some(&mut request_options, "cacheRetention", cache_retention);
+    insert_if_some(
+        &mut request_options,
+        "sessionId",
+        stream.session_id.as_deref().map(JsonValue::from),
+    );
+    insert_if_some(
+        &mut request_options,
+        "toolChoice",
+        options.tool_choice.clone(),
+    );
     let mut payload = JsonObject::new();
     payload.insert("model".into(), model.id.as_ref().into());
     payload.insert(
@@ -891,9 +921,9 @@ pub fn stream_simple(
         Some(ToolChoice::None) => Some("none"),
         Some(ToolChoice::Required | ToolChoice::Tool(_)) | None => None,
     };
-    if let Some(tool_choice) = tool_choice {
-        extra.insert("toolChoice".into(), tool_choice.into());
-    }
+    tool_choice.inspect(|tool_choice| {
+        extra.insert("toolChoice".into(), (*tool_choice).into());
+    });
     stream(
         model,
         context,

@@ -33,7 +33,7 @@ use crate::types::{
 };
 use crate::utils::diagnostics::{ErrorObject, Thrown};
 use crate::utils::event_stream::AssistantMessageEventStream;
-use crate::utils::js::utf16_len;
+use crate::utils::js::{js_truthy, utf16_len};
 use crate::utils::now_ms;
 use crate::utils::sleep::timer_duration;
 use crate::utils::text::{get_system_message_text, join_with};
@@ -416,22 +416,20 @@ fn with_usage(
     let session_id = options
         .and_then(|options| options.session_id.as_deref())
         .filter(|id| !id.is_empty());
+    let cache_enabled =
+        options.and_then(|options| options.cache_retention) != Some(CacheRetention::None);
 
-    if let Some(session_id) = session_id {
-        if options.and_then(|options| options.cache_retention) != Some(CacheRetention::None) {
-            let mut cache = prompt_cache.lock().unwrap_or_else(PoisonError::into_inner);
-            match cache.get(session_id) {
-                Some(previous_prompt) => {
-                    let (cached, uncached) =
-                        prompt.split_at(common_prefix_len(previous_prompt, &prompt));
-                    cache_read = tokenizer.count_text(cached);
-                    cache_write = tokenizer.count_text(uncached);
-                    input = prompt_tokens.saturating_sub(cache_read);
-                }
-                None => cache_write = prompt_tokens,
-            }
-            cache.insert(session_id.to_owned(), prompt);
+    if let Some(session_id) = session_id.filter(|_| cache_enabled) {
+        let mut cache = prompt_cache.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(previous_prompt) = cache.get(session_id) {
+            let (cached, uncached) = prompt.split_at(common_prefix_len(previous_prompt, &prompt));
+            cache_read = tokenizer.count_text(cached);
+            cache_write = tokenizer.count_text(uncached);
+            input = prompt_tokens.saturating_sub(cache_read);
+        } else {
+            cache_write = prompt_tokens;
         }
+        cache.insert(session_id.to_owned(), prompt);
     }
 
     message.usage = Usage {
@@ -1263,7 +1261,6 @@ impl FauxCore {
 fn simple_from_provider_options(options: ProviderStreamOptions) -> SimpleStreamOptions {
     let deferred = options.extra.get("deferred").and_then(|value| match value {
         JsonValue::Null => None,
-        JsonValue::Bool(flag) => Some(DeferredRequest::Flag(*flag)),
         JsonValue::Object(object) => Some(DeferredRequest::Window(
             object
                 .get("window")
@@ -1275,13 +1272,9 @@ fn simple_from_provider_options(options: ProviderStreamOptions) -> SimpleStreamO
                     _ => None,
                 }),
         )),
-        JsonValue::Number(number) => Some(DeferredRequest::Flag(
-            number
-                .as_f64()
-                .is_some_and(|number| number != 0.0 && !number.is_nan()),
-        )),
-        JsonValue::String(text) => Some(DeferredRequest::Flag(!text.is_empty())),
-        JsonValue::Array(_) => Some(DeferredRequest::Flag(true)),
+        JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::String(_) | JsonValue::Array(_) => {
+            Some(DeferredRequest::Flag(js_truthy(value)))
+        }
     });
     SimpleStreamOptions {
         stream: options.stream,

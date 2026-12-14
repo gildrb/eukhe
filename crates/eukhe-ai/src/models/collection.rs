@@ -112,6 +112,14 @@ pub(super) struct AuthenticatedProvider {
     pub(super) credential: Option<Credential>,
 }
 
+/// The stored API-key credential, when the stored credential is an API key.
+fn stored_api_key(credential: Option<&Credential>) -> Option<&ApiKeyCredential> {
+    match credential {
+        Some(Credential::ApiKey(credential)) => Some(credential),
+        Some(Credential::OAuth(_)) | None => None,
+    }
+}
+
 impl Models {
     pub(super) fn providers_lock(&self) -> MutexGuard<'_, IndexMap<String, Arc<Provider>>> {
         lock(&self.inner.providers)
@@ -189,13 +197,17 @@ impl Models {
             .collect()
     }
 
-    /// The model lists of one provider or all providers (best-effort).
-    fn provider_models(&self, provider: Option<&str>) -> Vec<Arc<[AnyModel]>> {
-        let providers = match provider {
+    /// The providers a call covers: the named one, or all of them.
+    fn selected_providers(&self, provider: Option<&str>) -> Vec<Arc<Provider>> {
+        match provider {
             Some(provider) => self.get_provider(provider).into_iter().collect(),
             None => self.get_providers(),
-        };
-        providers
+        }
+    }
+
+    /// The model lists of one provider or all providers (best-effort).
+    fn provider_models(&self, provider: Option<&str>) -> Vec<Arc<[AnyModel]>> {
+        self.selected_providers(provider)
             .iter()
             .filter_map(|entry| (entry.get_models)().ok())
             .collect()
@@ -316,10 +328,7 @@ impl Models {
         let Some(api_key) = &provider.auth.api_key else {
             return Ok(None);
         };
-        let credential = match stored {
-            Some(Credential::ApiKey(credential)) => Some(credential),
-            Some(Credential::OAuth(_)) | None => None,
-        };
+        let credential = stored_api_key(stored.as_ref()).cloned();
         let result = api_key
             .resolve(ApiKeyResolveInput {
                 ctx: Arc::clone(&self.inner.auth_context),
@@ -351,10 +360,7 @@ impl Models {
         let Some(api_key) = &provider.auth.api_key else {
             return Ok(None);
         };
-        let api_key_credential = match credential {
-            Some(Credential::ApiKey(credential)) => Some(credential.clone()),
-            Some(Credential::OAuth(_)) | None => None,
-        };
+        let api_key_credential = stored_api_key(credential).cloned();
         let input = ApiKeyResolveInput {
             ctx: Arc::clone(&self.inner.auth_context),
             credential: api_key_credential,
@@ -424,10 +430,7 @@ impl Models {
         signal: &AbortSignal,
     ) -> Result<Vec<AuthenticatedProvider>, Thrown> {
         signal.throw_if_aborted()?;
-        let providers: Vec<Arc<Provider>> = match provider_id {
-            Some(provider_id) => self.get_provider(provider_id).into_iter().collect(),
-            None => self.get_providers(),
-        };
+        let providers = self.selected_providers(provider_id);
         let checks = try_join_all(providers.into_iter().map(|provider| async move {
             let credential = self.read_credential(&provider.id, signal).await?;
             let auth = self
@@ -694,14 +697,13 @@ impl Models {
         });
 
         let wrap = |error: Thrown| -> Thrown {
-            if let Some(reason) = signal.reason() {
-                return reason;
-            }
-            models_error_with_cause(
-                ModelsErrorCode::Auth,
-                format!("Credential store modify failed for {provider_id}"),
-                error,
-            )
+            signal.reason().unwrap_or_else(|| {
+                models_error_with_cause(
+                    ModelsErrorCode::Auth,
+                    format!("Credential store modify failed for {provider_id}"),
+                    error,
+                )
+            })
         };
         let join = |result: Result<Result<Option<Credential>, Thrown>, tokio::task::JoinError>| {
             match result {
@@ -752,14 +754,13 @@ impl Models {
             )
             .await
             .map_err(|error| {
-                if let Some(reason) = signal.reason() {
-                    return reason;
-                }
-                models_error_with_cause(
-                    ModelsErrorCode::Auth,
-                    format!("Credential store delete failed for {provider_id}"),
-                    error,
-                )
+                signal.reason().unwrap_or_else(|| {
+                    models_error_with_cause(
+                        ModelsErrorCode::Auth,
+                        format!("Credential store delete failed for {provider_id}"),
+                        error,
+                    )
+                })
             })
     }
 }

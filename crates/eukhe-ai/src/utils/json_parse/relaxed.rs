@@ -74,18 +74,22 @@ fn skip_insignificant(bytes: &[u8], mut index: usize) -> usize {
         }
         match bytes.get(index + 1) {
             Some(b'/') => {
+                // A line comment runs to its newline.
                 index += 2;
-                while bytes.get(index).is_some_and(|&byte| byte != b'\n') {
-                    index += 1;
-                }
+                index += bytes[index..]
+                    .iter()
+                    .position(|&byte| byte == b'\n')
+                    .unwrap_or(bytes.len() - index);
             }
             Some(b'*') => {
+                // A block comment runs to its closing `*/`; an unterminated
+                // one runs to the end of the input.
                 index += 2;
-                while index + 1 < bytes.len() && !(bytes[index] == b'*' && bytes[index + 1] == b'/')
-                {
-                    index += 1;
-                }
-                index = (index + 2).min(bytes.len());
+                let rest = &bytes[index..];
+                index += rest
+                    .windows(2)
+                    .position(|pair| pair == b"*/".as_slice())
+                    .map_or(rest.len(), |close| close + 2);
             }
             Some(_) | None => return index,
         }
@@ -95,10 +99,9 @@ fn skip_insignificant(bytes: &[u8], mut index: usize) -> usize {
 /// Four hex digits at `index`, as a UTF-16 code unit.
 fn hex4(bytes: &[u8], index: usize) -> Option<u16> {
     let digits = std::str::from_utf8(bytes.get(index..index + 4)?).ok()?;
-    if !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return None;
-    }
-    u16::from_str_radix(digits, 16).ok()
+    u16::from_str_radix(digits, 16)
+        .ok()
+        .filter(|_| digits.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
 struct Parser<'a> {
@@ -118,15 +121,10 @@ impl Parser<'_> {
             b'[' => self.array(),
             quote @ (b'"' | b'\'') => self.string(quote).map(JsonValue::String),
             b'-' | b'+' | b'.' | b'0'..=b'9' => self.number(),
-            _ => {
-                if let Some(keyword) = self.keyword() {
-                    return Some(keyword);
-                }
-                match barewords {
-                    Barewords::Recovered => self.bareword().map(JsonValue::String),
-                    Barewords::Refused => None,
-                }
-            }
+            _ => self.keyword().or_else(|| match barewords {
+                Barewords::Recovered => self.bareword().map(JsonValue::String),
+                Barewords::Refused => None,
+            }),
         }
     }
 
@@ -211,13 +209,10 @@ impl Parser<'_> {
     /// malformed token is rejected (`json-lexer.ts:380-391`).
     fn number(&mut self) -> Option<JsonValue> {
         let start = self.pos;
-        while self
-            .bytes
-            .get(self.pos)
-            .is_some_and(|&byte| byte.is_ascii_hexdigit() || b"+-.xX".contains(&byte))
-        {
-            self.pos += 1;
-        }
+        self.pos += self.bytes[start..]
+            .iter()
+            .take_while(|&&byte| byte.is_ascii_hexdigit() || b"+-.xX".contains(&byte))
+            .count();
         let number = string_to_number(&self.text[start..self.pos]);
         number.is_finite().then(|| js_number_value(number))
     }
@@ -262,13 +257,10 @@ impl Parser<'_> {
     /// An unquoted key: up to `:`, `,`, `}`, or whitespace; never empty.
     fn unquoted_key(&mut self) -> Option<String> {
         let start = self.pos;
-        while self
-            .bytes
-            .get(self.pos)
-            .is_some_and(|byte| !b":,} \t\n\r".contains(byte))
-        {
-            self.pos += 1;
-        }
+        self.pos += self.bytes[start..]
+            .iter()
+            .take_while(|&&byte| !b":,} \t\n\r".contains(&byte))
+            .count();
         (self.pos > start).then(|| self.text[start..self.pos].to_owned())
     }
 

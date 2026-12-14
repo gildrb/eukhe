@@ -52,12 +52,16 @@ fn error(message: impl Into<String>) -> Thrown {
     ErrorObject::new(message).thrown()
 }
 
+/// Adds `value` unless a header named `name` is already present.
+fn append_header_if_absent(headers: &mut Vec<(String, String)>, name: &str, value: &str) {
+    if !has_header(headers, name) {
+        append_header(headers, name, value);
+    }
+}
+
 impl NodeAuth {
     pub(super) fn new(api_key: Option<String>, options: Option<GoogleAuthOptions>) -> Self {
-        match api_key {
-            Some(api_key) => Self::ApiKey(api_key),
-            None => Self::GoogleAuth(options),
-        }
+        api_key.map_or(Self::GoogleAuth(options), Self::ApiKey)
     }
 
     /// `addAuthHeaders(headers, url)`: never overrides a header already set.
@@ -74,21 +78,16 @@ impl NodeAuth {
                         "Ephemeral tokens are only supported by the live API.",
                     ));
                 }
-                if !has_header(headers, GOOGLE_API_KEY_HEADER) {
-                    append_header(headers, GOOGLE_API_KEY_HEADER, api_key);
-                }
-                Ok(())
+                append_header_if_absent(headers, GOOGLE_API_KEY_HEADER, api_key);
             }
             Self::GoogleAuth(options) => {
                 let credential = get_client(options.as_ref(), signal).await?;
                 for (name, value) in credential.request_headers() {
-                    if !has_header(headers, &name) {
-                        append_header(headers, &name, &value);
-                    }
+                    append_header_if_absent(headers, &name, &value);
                 }
-                Ok(())
             }
         }
+        Ok(())
     }
 }
 
@@ -131,9 +130,7 @@ async fn get_client(
     } else {
         application_default(signal).await?
     };
-    if quota_override.is_some() {
-        credential.quota_project_id = quota_override;
-    }
+    credential.quota_project_id = quota_override.or(credential.quota_project_id);
     Ok(credential)
 }
 
@@ -193,17 +190,14 @@ async fn application_default(signal: Option<&AbortSignal>) -> Result<AccessCrede
         })?;
         return credential_from_json(&json, signal).await;
     }
-    let config_dir = process_env("CLOUDSDK_CONFIG")
+    let location = process_env("CLOUDSDK_CONFIG")
         .map(PathBuf::from)
-        .or_else(|| {
-            process_env("HOME").map(|home| Path::new(&home).join(".config").join("gcloud"))
-        });
-    if let Some(config_dir) = config_dir {
-        let location = config_dir.join("application_default_credentials.json");
-        if location.exists() {
-            let json = read_application_credentials(&location.to_string_lossy())?;
-            return credential_from_json(&json, signal).await;
-        }
+        .or_else(|| process_env("HOME").map(|home| Path::new(&home).join(".config").join("gcloud")))
+        .map(|config_dir| config_dir.join("application_default_credentials.json"))
+        .filter(|location| location.exists());
+    if let Some(location) = location {
+        let json = read_application_credentials(&location.to_string_lossy())?;
+        return credential_from_json(&json, signal).await;
     }
     if is_gce(signal).await {
         return compute_credential(signal).await;
@@ -231,54 +225,46 @@ async fn credential_from_json(
     signal: Option<&AbortSignal>,
 ) -> Result<AccessCredential, Thrown> {
     let quota_project_id = string_field(json, "quota_project_id").map(str::to_owned);
-    match json.get("type").and_then(JsonValue::as_str) {
+    let assertion;
+    let fields = match json.get("type").and_then(JsonValue::as_str) {
         Some("authorized_user") => {
             let client_id = required_field(json, "client_id")?;
             let client_secret = required_field(json, "client_secret")?;
             let refresh_token = required_field(json, "refresh_token")?;
-            let tokens = post_form(
-                GOOGLE_TOKEN_URL,
-                &[
-                    ("refresh_token", refresh_token),
-                    ("client_id", client_id),
-                    ("client_secret", client_secret),
-                    ("grant_type", "refresh_token"),
-                ],
-                signal,
-            )
-            .await?;
-            Ok(AccessCredential {
-                access_token: access_token(&tokens)?,
-                quota_project_id,
-            })
+            vec![
+                ("refresh_token", refresh_token),
+                ("client_id", client_id),
+                ("client_secret", client_secret),
+                ("grant_type", "refresh_token"),
+            ]
         }
         Some(
             kind @ ("external_account"
             | "impersonated_service_account"
             | "external_account_authorized_user"
             | "gdch_service_account"),
-        ) => Err(error(format!(
-            "Unsupported Google credential type for Vertex AI: {kind}"
-        ))),
-        _ => {
-            let client_email = required_field(json, "client_email")?;
-            let private_key = required_field(json, "private_key")?;
-            let assertion = sign_jwt_assertion(client_email, private_key, crate::utils::now_ms())?;
-            let tokens = post_form(
-                GOOGLE_TOKEN_URL,
-                &[
-                    ("grant_type", JWT_BEARER_GRANT_TYPE),
-                    ("assertion", &assertion),
-                ],
-                signal,
-            )
-            .await?;
-            Ok(AccessCredential {
-                access_token: access_token(&tokens)?,
-                quota_project_id,
-            })
+        ) => {
+            return Err(error(format!(
+                "Unsupported Google credential type for Vertex AI: {kind}"
+            )));
         }
-    }
+        _ => {
+            assertion = sign_jwt_assertion(
+                required_field(json, "client_email")?,
+                required_field(json, "private_key")?,
+                crate::utils::now_ms(),
+            )?;
+            vec![
+                ("grant_type", JWT_BEARER_GRANT_TYPE),
+                ("assertion", &assertion),
+            ]
+        }
+    };
+    let tokens = post_form(GOOGLE_TOKEN_URL, &fields, signal).await?;
+    Ok(AccessCredential {
+        access_token: access_token(&tokens)?,
+        quota_project_id,
+    })
 }
 
 fn access_token(tokens: &JsonValue) -> Result<String, Thrown> {
@@ -365,10 +351,10 @@ async fn post_form(
     if !(200..300).contains(&status) {
         let detail = body.as_ref().and_then(|body| {
             let code = string_field(body, "error")?;
-            Some(match string_field(body, "error_description") {
-                Some(description) => format!("{code}: {description}"),
-                None => code.to_owned(),
-            })
+            Some(string_field(body, "error_description").map_or_else(
+                || code.to_owned(),
+                |description| format!("{code}: {description}"),
+            ))
         });
         let message = detail.unwrap_or_else(|| format!("Request failed with status code {status}"));
         return Err(ErrorObject {

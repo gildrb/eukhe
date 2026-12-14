@@ -73,14 +73,15 @@ pub(super) fn build_chat_payload(
             )),
         );
     }
-    if let Some(tool_choice) = options
+    if let Some(mapped) = options
         .tool_choice
         .as_ref()
         .filter(|choice| js_truthy(choice))
+        .map(map_tool_choice)
+        .transpose()?
+        .flatten()
     {
-        if let Some(mapped) = map_tool_choice(tool_choice)? {
-            payload.insert("toolChoice".into(), mapped);
-        }
+        payload.insert("toolChoice".into(), mapped);
     }
     if let Some(prompt_mode) = options.prompt_mode.as_ref().filter(|mode| js_truthy(mode)) {
         payload.insert("promptMode".into(), prompt_mode.clone());
@@ -135,22 +136,22 @@ fn image_url(mime_type: &str, data: &str) -> String {
 
 /// TS `toChatMessages`.
 pub(super) fn to_chat_messages(messages: &[Message], supports_images: bool) -> Vec<JsonValue> {
-    let mut result = Vec::new();
-    for (index, message) in messages.iter().enumerate() {
-        match message {
+    messages
+        .iter()
+        .enumerate()
+        .filter_map(|(index, message)| match message {
             Message::System(system) => {
                 let text = if index == 0 {
                     get_system_message_text(system)
                 } else {
                     render_system_message_update(system)
                 };
-                if !text.is_empty() {
-                    result.push(json!({ "role": "system", "content": sanitize_surrogates(&text) }));
-                }
+                (!text.is_empty())
+                    .then(|| json!({ "role": "system", "content": sanitize_surrogates(&text) }))
             }
             Message::User(user) => match &user.content {
                 UserContent::Text(text) => {
-                    result.push(json!({ "role": "user", "content": sanitize_surrogates(text) }));
+                    Some(json!({ "role": "user", "content": sanitize_surrogates(text) }))
                 }
                 UserContent::Blocks(blocks) => {
                     let had_images = blocks
@@ -171,27 +172,24 @@ pub(super) fn to_chat_messages(messages: &[Message], supports_images: bool) -> V
                             }),
                         })
                         .collect();
-                    if !content.is_empty() {
-                        result.push(json!({ "role": "user", "content": content }));
-                    } else if had_images && !supports_images {
-                        result.push(json!({
-                            "role": "user",
-                            "content": "(image omitted: model does not support images)",
-                        }));
-                    }
+                    (!content.is_empty())
+                        .then(|| json!({ "role": "user", "content": content }))
+                        .or_else(|| {
+                            (had_images && !supports_images).then(|| {
+                                json!({
+                                    "role": "user",
+                                    "content": "(image omitted: model does not support images)",
+                                })
+                            })
+                        })
                 }
             },
-            Message::Assistant(assistant) => {
-                if let Some(message) = assistant_message(assistant) {
-                    result.push(message);
-                }
-            }
+            Message::Assistant(assistant) => assistant_message(assistant),
             Message::ToolResult(tool_result) => {
-                result.push(tool_result_message(tool_result, supports_images));
+                Some(tool_result_message(tool_result, supports_images))
             }
-        }
-    }
-    result
+        })
+        .collect()
 }
 
 /// The assistant branch of TS `toChatMessages`; `None` when nothing replays.
@@ -260,16 +258,19 @@ fn tool_result_message(message: &ToolResultMessage, supports_images: bool) -> Js
     let tool_text =
         build_tool_result_text(&text_result, has_images, supports_images, message.is_error);
     let mut tool_content = vec![json!({ "type": "text", "text": tool_text })];
-    if supports_images {
-        for part in &message.content {
-            if let UserContentBlock::Image(image) = part {
-                tool_content.push(json!({
+    tool_content.extend(
+        supports_images
+            .then_some(message.content.as_slice())
+            .into_iter()
+            .flatten()
+            .filter_map(|part| match part {
+                UserContentBlock::Text(_) => None,
+                UserContentBlock::Image(image) => Some(json!({
                     "type": "image_url",
                     "imageUrl": image_url(&image.mime_type, &image.data),
-                }));
-            }
-        }
-    }
+                })),
+            }),
+    );
     json!({
         "role": "tool",
         "toolCallId": message.tool_call_id,
@@ -295,15 +296,12 @@ fn build_tool_result_text(
         };
         return format!("{error_prefix}{trimmed}{image_suffix}");
     }
-    let text = match (has_images, supports_images, is_error) {
-        (true, true, true) => "[tool error] (see attached image)",
-        (true, true, false) => "(see attached image)",
-        (true, false, true) => "[tool error] (image omitted: model does not support images)",
-        (true, false, false) => "(image omitted: model does not support images)",
-        (false, _, true) => "[tool error] (no tool output)",
-        (false, _, false) => "(no tool output)",
+    let suffix = match (has_images, supports_images) {
+        (true, true) => "(see attached image)",
+        (true, false) => "(image omitted: model does not support images)",
+        (false, _) => "(no tool output)",
     };
-    text.to_owned()
+    format!("{error_prefix}{suffix}")
 }
 
 /// TS `mapToolChoice` for a truthy choice.

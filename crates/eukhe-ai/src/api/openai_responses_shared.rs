@@ -48,11 +48,10 @@ fn parse_text_signature(signature: Option<&str>) -> Option<ParsedTextSignature> 
         if let Ok(JsonValue::Object(parsed)) = json_parse(signature) {
             if parsed.get("v").and_then(JsonValue::as_f64) == Some(1.0) {
                 if let Some(JsonValue::String(id)) = parsed.get("id") {
-                    let phase = match parsed.get("phase").and_then(JsonValue::as_str) {
-                        Some("commentary") => Some(TextSignaturePhase::Commentary),
-                        Some("final_answer") => Some(TextSignaturePhase::FinalAnswer),
-                        _ => None,
-                    };
+                    let phase = parsed
+                        .get("phase")
+                        .and_then(JsonValue::as_str)
+                        .and_then(TextSignaturePhase::parse);
                     return Some(ParsedTextSignature {
                         id: id.clone(),
                         phase,
@@ -95,18 +94,20 @@ fn convert_tool_result_output(model: &Model, content: &[UserContentBlock]) -> Js
     if has_text {
         output.push(json!({ "type": "input_text", "text": sanitize_surrogates(&text_result) }));
     }
-    for image in images {
-        output.push(input_image(&image.mime_type, &image.data));
-    }
+    output
+        .extend(images.map(|image| JsonValue::Object(input_image(&image.mime_type, &image.data))));
     JsonValue::Array(output)
 }
 
-fn input_image(mime_type: &str, data: &str) -> JsonValue {
-    json!({
-        "type": "input_image",
-        "detail": "auto",
-        "image_url": format!("data:{mime_type};base64,{data}"),
-    })
+fn input_image(mime_type: &str, data: &str) -> JsonObject {
+    let mut object = JsonObject::new();
+    object.insert("type".to_owned(), json!("input_image"));
+    object.insert("detail".to_owned(), json!("auto"));
+    object.insert(
+        "image_url".to_owned(),
+        json!(format!("data:{mime_type};base64,{data}")),
+    );
+    object
 }
 
 /// TS `ConvertResponsesMessagesOptions`.
@@ -371,25 +372,28 @@ pub fn convert_responses_messages(
                     let input_items: Vec<JsonValue> = blocks
                         .iter()
                         .map(|item| {
-                            let mut content_item = match item {
-                                UserContentBlock::Text(text) => json!({
-                                    "type": "input_text",
-                                    "text": sanitize_surrogates(&text.text),
-                                }),
+                            let mut object = match item {
+                                UserContentBlock::Text(text) => {
+                                    let mut object = JsonObject::new();
+                                    object.insert("type".to_owned(), json!("input_text"));
+                                    object.insert(
+                                        "text".to_owned(),
+                                        json!(sanitize_surrogates(&text.text)),
+                                    );
+                                    object
+                                }
                                 UserContentBlock::Image(image) => {
                                     input_image(&image.mime_type, &image.data)
                                 }
                             };
                             // eukhe addition: a marked block ends a cacheable prefix.
                             if explicit_breakpoints && has_cache_breakpoint(item) {
-                                if let JsonValue::Object(object) = &mut content_item {
-                                    object.insert(
-                                        "prompt_cache_breakpoint".to_owned(),
-                                        json!({ "mode": "explicit" }),
-                                    );
-                                }
+                                object.insert(
+                                    "prompt_cache_breakpoint".to_owned(),
+                                    json!({ "mode": "explicit" }),
+                                );
                             }
-                            content_item
+                            JsonValue::Object(object)
                         })
                         .collect();
                     if input_items.is_empty() {
@@ -462,19 +466,23 @@ fn convert_assistant_message(
                     Some(id) => id.to_owned(),
                 };
                 text_block_index += 1;
-                let mut item = json!({
-                    "type": "message",
-                    "role": "assistant",
-                    "content": [{ "type": "output_text", "text": sanitize_surrogates(&text.text), "annotations": [] }],
-                    "status": "completed",
-                    "id": msg_id,
-                });
+                let mut object = JsonObject::new();
+                object.insert("type".to_owned(), json!("message"));
+                object.insert("role".to_owned(), json!("assistant"));
+                object.insert(
+                    "content".to_owned(),
+                    json!([{
+                        "type": "output_text",
+                        "text": sanitize_surrogates(&text.text),
+                        "annotations": [],
+                    }]),
+                );
+                object.insert("status".to_owned(), json!("completed"));
+                object.insert("id".to_owned(), json!(msg_id));
                 if let Some(phase) = parsed_signature.and_then(|parsed| parsed.phase) {
-                    if let JsonValue::Object(object) = &mut item {
-                        object.insert("phase".to_owned(), json!(phase));
-                    }
+                    object.insert("phase".to_owned(), json!(phase));
                 }
-                output.push(item);
+                output.push(JsonValue::Object(object));
             }
             AssistantContentBlock::ToolCall(tool_call) => {
                 let (call_id, item_id_raw) = split_tool_call_id(&tool_call.id);

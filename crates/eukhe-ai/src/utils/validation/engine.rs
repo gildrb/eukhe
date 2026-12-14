@@ -46,10 +46,9 @@ impl<'v, 's> Engine<'v, 's> {
 
     pub(crate) fn enter(&mut self) -> Result<(), JsError> {
         self.depth += 1;
-        if self.depth > MAX_DEPTH {
-            return Err(JsError::stack_overflow());
-        }
-        Ok(())
+        (self.depth <= MAX_DEPTH)
+            .then_some(())
+            .ok_or_else(JsError::stack_overflow)
     }
 
     pub(crate) fn leave(&mut self) {
@@ -97,10 +96,10 @@ pub(crate) fn in_operator_error(value: &JsValue) -> JsError {
 
 /// `value[key]` on a plain object whose key passed `HasPropertyKey`.
 pub(crate) fn property<'a>(object: &'a JsObject, key: &str) -> Cow<'a, JsValue> {
-    match object.get_own(key) {
-        Some(value) => Cow::Borrowed(value),
-        None => Cow::Owned(NativeFunction::inherited(key).map_or(JsValue::Null, JsValue::Function)),
-    }
+    object.get_own(key).map_or_else(
+        || Cow::Owned(NativeFunction::inherited(key).map_or(JsValue::Null, JsValue::Function)),
+        Cow::Borrowed,
+    )
 }
 
 /// `Object.entries(value)` of an object or array instance.
@@ -119,18 +118,20 @@ pub(crate) fn instance_entries(value: &JsValue) -> Vec<(Cow<'_, str>, &JsValue)>
 /// `GetPropertiesPattern(schema)`: the pattern matching every key covered by
 /// `patternProperties` or `properties`.
 pub(crate) fn properties_pattern(schema: &JsValue) -> String {
-    let mut patterns: Vec<String> = Vec::new();
-    if let Some(pattern_properties) = keywords::pattern_properties(schema) {
-        patterns.extend(pattern_properties.keys().into_iter().map(Cow::into_owned));
-    }
-    if let Some(properties) = keywords::properties(schema) {
-        patterns.extend(
-            properties
-                .keys()
-                .iter()
-                .map(|key| format!("^{}$", escape_pattern(key))),
-        );
-    }
+    let patterns: Vec<String> = keywords::pattern_properties(schema)
+        .into_iter()
+        .flat_map(|properties| properties.keys().into_iter().map(Cow::into_owned))
+        .chain(
+            keywords::properties(schema)
+                .into_iter()
+                .flat_map(|properties| {
+                    properties
+                        .keys()
+                        .into_iter()
+                        .map(|key| format!("^{}$", escape_pattern(&key)))
+                }),
+        )
+        .collect();
     if patterns.is_empty() {
         "(?!)".to_owned()
     } else {
@@ -140,17 +141,16 @@ pub(crate) fn properties_pattern(schema: &JsValue) -> String {
 
 /// `key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')`.
 fn escape_pattern(key: &str) -> String {
-    let mut escaped = String::with_capacity(key.len());
-    for c in key.chars() {
-        if matches!(
-            c,
-            '.' | '*' | '+' | '?' | '^' | '$' | '{' | '}' | '(' | ')' | '|' | '[' | ']' | '\\'
-        ) {
-            escaped.push('\\');
-        }
-        escaped.push(c);
-    }
-    escaped
+    key.chars()
+        .flat_map(|c| {
+            let escaped = matches!(
+                c,
+                '.' | '*' | '+' | '?' | '^' | '$' | '{' | '}' | '(' | ')' | '|' | '[' | ']' | '\\'
+            );
+            [escaped.then_some('\\'), Some(c)]
+        })
+        .flatten()
+        .collect()
 }
 
 /// `CanAdditionalPropertiesFast`: the compiled check counts own keys instead.
@@ -202,61 +202,58 @@ pub(crate) fn const_matches(value: &JsValue, constant: &JsValue) -> bool {
 
 /// `Guard.IsDeepEqual(left, right)`.
 fn deep_equal(left: &JsValue, right: &JsValue) -> bool {
-    match left {
-        JsValue::Array(left_items) => match right {
-            JsValue::Array(right_items) => {
-                left_items.len() == right_items.len()
-                    && left_items
-                        .iter()
-                        .zip(right_items)
-                        .all(|(left, right)| deep_equal(left, right))
-            }
-            _ => false,
-        },
-        JsValue::Object(left_object) => {
-            let keys = left_object.keys();
-            match right {
-                JsValue::Object(right_object) => {
-                    keys.len() == right_object.len()
-                        && keys.iter().all(|key| {
-                            match (left_object.get_own(key), right_object.get(key)) {
-                                (Some(left), Some(right)) => deep_equal(left, &right),
-                                _ => false,
-                            }
-                        })
-                }
-                // `Object.getOwnPropertyNames(array)` lists the indices and `length`.
-                JsValue::Array(right_items) => {
-                    keys.len() == right_items.len() + 1
-                        && keys.iter().all(|key| {
-                            let right = match *key {
-                                "length" => Some(Cow::Owned(JsValue::Number(
-                                    super::js_value::usize_to_f64(right_items.len()),
-                                ))),
-                                _ => crate::utils::js::array_index_key(key)
-                                    .and_then(|index| usize::try_from(index).ok())
-                                    .and_then(|index| right_items.get(index))
-                                    .map(Cow::Borrowed),
-                            };
-                            match (left_object.get_own(key), right) {
-                                (Some(left), Some(right)) => deep_equal(left, &right),
-                                _ => false,
-                            }
-                        })
-                }
-                JsValue::Null
-                | JsValue::Bool(_)
-                | JsValue::Number(_)
-                | JsValue::String(_)
-                | JsValue::Function(_) => false,
-            }
+    match (left, right) {
+        (JsValue::Array(left_items), JsValue::Array(right_items)) => {
+            left_items.len() == right_items.len()
+                && left_items
+                    .iter()
+                    .zip(right_items)
+                    .all(|(left, right)| deep_equal(left, right))
         }
-        JsValue::Null
-        | JsValue::Bool(_)
-        | JsValue::Number(_)
-        | JsValue::String(_)
-        | JsValue::Function(_) => super::js_value::strict_equals(left, right),
+        (JsValue::Object(left_object), JsValue::Object(right_object)) => {
+            deep_equal_object(left_object, right_object.len(), |key| {
+                right_object.get(key).map(Cow::Owned)
+            })
+        }
+        // `Object.getOwnPropertyNames(array)` lists the indices and `length`.
+        (JsValue::Object(left_object), JsValue::Array(right_items)) => {
+            deep_equal_object(left_object, right_items.len() + 1, |key| match key {
+                "length" => Some(Cow::Owned(JsValue::Number(super::js_value::usize_to_f64(
+                    right_items.len(),
+                )))),
+                _ => crate::utils::js::array_index_key(key)
+                    .and_then(|index| usize::try_from(index).ok())
+                    .and_then(|index| right_items.get(index))
+                    .map(Cow::Borrowed),
+            })
+        }
+        (JsValue::Array(_) | JsValue::Object(_), _) => false,
+        (
+            JsValue::Null
+            | JsValue::Bool(_)
+            | JsValue::Number(_)
+            | JsValue::String(_)
+            | JsValue::Function(_),
+            _,
+        ) => super::js_value::strict_equals(left, right),
     }
+}
+
+/// The object case of `Guard.IsDeepEqual`: the same key count, and for every
+/// key of `left` a deep-equal value on the right (`right_value` derives the
+/// right side's value for a key; `None`: the key is absent there).
+fn deep_equal_object<'a>(
+    left: &JsObject,
+    right_count: usize,
+    right_value: impl Fn(&str) -> Option<Cow<'a, JsValue>>,
+) -> bool {
+    let keys = left.keys();
+    keys.len() == right_count
+        && keys.iter().all(|key| {
+            left.get_own(key)
+                .zip(right_value(key))
+                .is_some_and(|(left, right)| deep_equal(left, &right))
+        })
 }
 
 /// `Guard.IsMultipleOf(dividend, divisor)` for a finite dividend.
@@ -292,11 +289,7 @@ fn code_point_at(units: &[u16], index: usize) -> Option<u32> {
 }
 
 fn code_point_length(point: u32) -> usize {
-    if point > 0xFFFF {
-        2
-    } else {
-        1
-    }
+    usize::from(point > 0xFFFF) + 1
 }
 
 fn is_combining_mark(point: u32) -> bool {
@@ -329,13 +322,12 @@ fn next_grapheme_cluster_index(units: &[u16], start: usize) -> usize {
         let next = code_point_at(units, end + 1).unwrap_or(0);
         end = consume_modifiers(units, end + 1 + code_point_length(next));
     }
-    if is_regional_indicator(start_point) {
-        if let Some(point) = code_point_at(units, end).filter(|point| is_regional_indicator(*point))
-        {
-            end += code_point_length(point);
-        }
-    }
-    end
+    let regional = is_regional_indicator(start_point)
+        .then(|| code_point_at(units, end))
+        .flatten()
+        .filter(|point| is_regional_indicator(*point))
+        .map_or(0, code_point_length);
+    end + regional
 }
 
 /// `IsGraphemeCodePoint(value.charCodeAt(index))` (a code unit).
@@ -354,6 +346,22 @@ fn len_f64(units: &[u16]) -> f64 {
     super::js_value::usize_to_f64(units.len())
 }
 
+/// Counts the grapheme clusters of `units` from the start, stopping as soon as
+/// `stop` accepts the running count: `true` when some count satisfied `stop`
+/// before the units ran out, `false` when the units ran out first.
+fn grapheme_count_reaches(units: &[u16], stop: impl Fn(f64) -> bool) -> bool {
+    let mut position = 0;
+    let mut count = 0.0;
+    while position < units.len() {
+        position = next_grapheme_cluster_index(units, position);
+        count += 1.0;
+        if stop(count) {
+            return true;
+        }
+    }
+    false
+}
+
 /// `Guard.IsMinLength(value, minLength)`: at least `minLength` graphemes.
 pub(crate) fn is_min_length(value: &str, min_length: f64) -> bool {
     if min_length == 0.0 {
@@ -366,16 +374,7 @@ pub(crate) fn is_min_length(value: &str, min_length: f64) -> bool {
     let mut index = 0;
     loop {
         if is_grapheme_code_unit(&units, index) {
-            let mut count = 0.0;
-            let mut position = 0;
-            while position < units.len() {
-                position = next_grapheme_cluster_index(&units, position);
-                count += 1.0;
-                if count >= min_length {
-                    return true;
-                }
-            }
-            return false;
+            return grapheme_count_reaches(&units, |count| count >= min_length);
         }
         index += 1;
         if super::js_value::usize_to_f64(index) >= min_length {
@@ -393,16 +392,7 @@ pub(crate) fn is_max_length(value: &str, max_length: f64) -> bool {
     let mut index = 0;
     loop {
         if is_grapheme_code_unit(&units, index) {
-            let mut count = 0.0;
-            let mut position = 0;
-            while position < units.len() {
-                position = next_grapheme_cluster_index(&units, position);
-                count += 1.0;
-                if count > max_length {
-                    return false;
-                }
-            }
-            return true;
+            return !grapheme_count_reaches(&units, |count| count > max_length);
         }
         index += 1;
         if super::js_value::usize_to_f64(index) > max_length {
@@ -425,18 +415,17 @@ impl Fnv {
 
     fn string(&mut self, text: &str) {
         self.byte(10);
-        for byte in text.bytes() {
-            self.byte(byte);
-        }
+        text.bytes().for_each(|byte| self.byte(byte));
     }
 
     fn value(&mut self, value: &JsValue) {
         match value {
             JsValue::Number(number) => {
                 self.byte(7);
-                for byte in number.to_le_bytes() {
-                    self.byte(byte);
-                }
+                number
+                    .to_le_bytes()
+                    .into_iter()
+                    .for_each(|byte| self.byte(byte));
             }
             JsValue::Array(items) => {
                 self.byte(0);

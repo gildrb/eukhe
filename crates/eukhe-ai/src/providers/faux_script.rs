@@ -352,9 +352,10 @@ fn scripted_factory(
                 if delay_ms > 0 {
                     tokio::time::sleep(Duration::from_millis(delay_ms)).await;
                 }
-                match release_gate {
-                    Some(gate) => held_until_released(&gate).await,
-                    None => Ok(()),
+                if let Some(gate) = release_gate {
+                    held_until_released(&gate).await
+                } else {
+                    Ok(())
                 }
             };
             match signal {
@@ -471,8 +472,10 @@ impl ScriptQueue {
                 self.last_served = Some(step.clone());
                 Some(step)
             }
-            None if self.repeat_last_response => self.last_served.clone(),
-            None => None,
+            None => self
+                .last_served
+                .clone()
+                .filter(|_| self.repeat_last_response),
         }
     }
 }

@@ -153,8 +153,9 @@ pub(crate) fn build_params(
 
     // Anthropic proxies require even an empty tools array after tool use.
     // Z.AI streams tools only when declarations accompany the request.
-    let stream_tools = compat.zai_tool_stream && !tools.is_empty();
-    if !tools.is_empty() || has_tool_history(context.messages()) {
+    let has_tools = !tools.is_empty();
+    let stream_tools = compat.zai_tool_stream && has_tools;
+    if has_tools || has_tool_history(context.messages()) {
         insert(&mut params, "tools", JsonValue::Array(tools));
     }
     if stream_tools {
@@ -208,11 +209,10 @@ pub(crate) fn build_params(
     // receive it.
     if let Some(service_tier) = stream_options.service_tier {
         let honored = crate::quirks::service_tiers(model.into());
-        let requested = eukhe_types::ai::ServiceTier::ALL
+        let requested_honored = honored
             .iter()
-            .copied()
-            .find(|tier| tier.as_str() == service_tier.as_str());
-        if honored.len() > 1 && requested.is_some_and(|tier| honored.contains(&tier)) {
+            .any(|tier| tier.as_str() == service_tier.as_str());
+        if honored.len() > 1 && requested_honored {
             insert(&mut params, "service_tier", json!(service_tier.as_str()));
         }
     }
@@ -248,9 +248,7 @@ pub(crate) fn build_params(
         thinking_level,
         stream_options.sampling_params.as_ref(),
     ) {
-        for (key, value) in sampling_params {
-            params.insert(key, value);
-        }
+        params.extend(sampling_params);
     }
 
     Ok(params)
@@ -309,11 +307,10 @@ fn apply_thinking_format(
             };
             let mapped = template_effort(model, effort);
             let mut values = JsonObject::new();
-            for (key, value) in template {
-                if let Some(value) = template_value(value, effort, mapped, thinking_budget) {
-                    values.insert(key.clone(), value);
-                }
-            }
+            values.extend(template.iter().filter_map(|(key, value)| {
+                template_value(value, effort, mapped, thinking_budget)
+                    .map(|value| (key.clone(), value))
+            }));
             if !values.is_empty() {
                 insert(params, field, JsonValue::Object(values));
             }
@@ -358,11 +355,11 @@ fn apply_thinking_format(
                     "chat_template_kwargs",
                     json!({ "enable_thinking": effort.is_some() }),
                 );
-            }
-            // The template toggle is that model's off control (the qwen
-            // dialect: off sends the toggle and no effort).
-            if template_toggle && effort.is_none() {
-                return;
+                // The template toggle is that model's off control (the qwen
+                // dialect: off sends the toggle and no effort).
+                if effort.is_none() {
+                    return;
+                }
             }
             openai_effort(model, options, compat, params)
         }
@@ -473,11 +470,12 @@ fn apply_anthropic_cache_control(
         match system.get_mut("content").and_then(JsonValue::as_array_mut) {
             Some(parts) if split => {
                 let len = parts.len();
-                for (at, marked) in [(0, system_mark), (len - 1, tail_mark)] {
-                    if marked {
+                [(0, system_mark), (len - 1, tail_mark)]
+                    .into_iter()
+                    .filter(|(_, marked)| *marked)
+                    .for_each(|(at, _)| {
                         parts[at]["cache_control"] = cache_control.clone();
-                    }
-                }
+                    });
             }
             _ if system_mark => {
                 add_cache_control_to_text_content(system, cache_control);
@@ -498,13 +496,10 @@ fn add_cache_control_to_last_conversation_message(
     messages: &mut [JsonValue],
     cache_control: &JsonValue,
 ) {
-    for message in messages.iter_mut().rev() {
-        if matches!(role(message), Some("user" | "assistant" | "tool"))
+    messages.iter_mut().rev().any(|message| {
+        matches!(role(message), Some("user" | "assistant" | "tool"))
             && add_cache_control_to_text_content(message, cache_control)
-        {
-            return;
-        }
-    }
+    });
 }
 
 fn add_cache_control_to_text_content(message: &mut JsonValue, cache_control: &JsonValue) -> bool {
@@ -515,17 +510,12 @@ fn add_cache_control_to_text_content(message: &mut JsonValue, cache_control: &Js
                 json!([{ "type": "text", "text": text, "cache_control": cache_control }]);
             true
         }
-        Some(JsonValue::Array(parts)) => {
-            let Some(part) = parts
-                .iter_mut()
-                .rev()
-                .find(|part| wire_type(part) == Some(PartType::Text))
-            else {
-                return false;
-            };
-            part["cache_control"] = cache_control.clone();
-            true
-        }
+        Some(JsonValue::Array(parts)) => parts
+            .iter_mut()
+            .rev()
+            .find(|part| wire_type(part) == Some(PartType::Text))
+            .map(|part| part["cache_control"] = cache_control.clone())
+            .is_some(),
         _ => false,
     }
 }

@@ -208,6 +208,17 @@ impl ChatStreamState<'_> {
         });
     }
 
+    /// Sanitize a content delta and append it when non-empty. GLM models on
+    /// Mistral send empty content deltas around thinking and tool calls.
+    /// Opening a block for them splits thinking into multiple blocks, which
+    /// Mistral rejects on replay.
+    fn append_text_delta(&mut self, text: &str) {
+        let delta = sanitize_surrogates(text).into_owned();
+        if !delta.is_empty() {
+            self.append_text(delta);
+        }
+    }
+
     fn apply_usage(&mut self, model: &Model, usage: &JsonObject) {
         let prompt_tokens = number_or_zero(usage.get("prompt_tokens"));
         let cached_prompt_tokens = get_mistral_cached_prompt_tokens(usage, prompt_tokens);
@@ -239,15 +250,7 @@ impl ChatStreamState<'_> {
         };
         for item in items {
             match item {
-                JsonValue::String(text) => {
-                    // GLM models on Mistral send empty content deltas around
-                    // thinking and tool calls. Opening a block for them splits
-                    // thinking into multiple blocks, which Mistral rejects on replay.
-                    let delta = sanitize_surrogates(text).into_owned();
-                    if !delta.is_empty() {
-                        self.append_text(delta);
-                    }
-                }
+                JsonValue::String(text) => self.append_text_delta(text),
                 JsonValue::Null => {
                     return Err(type_error(
                         "Cannot read properties of null (reading 'type')",
@@ -259,12 +262,11 @@ impl ChatStreamState<'_> {
                     .and_then(parse_tag)
                 {
                     Some(ChunkType::Thinking) => {
-                        let parts = match chunk.get("thinking") {
-                            Some(JsonValue::Array(parts)) => parts.as_slice(),
-                            _ => &[],
-                        };
-                        let delta_text: String = parts
-                            .iter()
+                        let delta_text: String = chunk
+                            .get("thinking")
+                            .and_then(JsonValue::as_array)
+                            .into_iter()
+                            .flatten()
                             .filter_map(|part| part.get("text").and_then(JsonValue::as_str))
                             .collect();
                         let delta = sanitize_surrogates(&delta_text).into_owned();
@@ -274,10 +276,7 @@ impl ChatStreamState<'_> {
                     }
                     Some(ChunkType::Text) => {
                         let text = text_or_empty(chunk.get("text"));
-                        let delta = sanitize_surrogates(&text).into_owned();
-                        if !delta.is_empty() {
-                            self.append_text(delta);
-                        }
+                        self.append_text_delta(&text);
                     }
                     None => {}
                 },
@@ -288,9 +287,7 @@ impl ChatStreamState<'_> {
     }
 
     fn apply_tool_call(&mut self, tool_call: &JsonValue) -> Result<(), Thrown> {
-        if self.current.is_some() {
-            self.finish_current_block();
-        }
+        self.finish_current_block();
         let index = tool_call.get("index").filter(|value| !value.is_null());
         let call_id = match tool_call.get("id").and_then(JsonValue::as_str) {
             Some(id) if !id.is_empty() && id != "null" => id.to_owned(),

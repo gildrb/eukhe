@@ -248,13 +248,13 @@ fn is_json_prefix(snapshot: &JsonValue, current: &JsonValue) -> bool {
 /// `text.slice(units)` in UTF-16 code units, never splitting a character.
 fn utf16_suffix(text: &str, units: usize) -> &str {
     let mut seen = 0;
-    for (index, c) in text.char_indices() {
-        if seen >= units {
-            return &text[index..];
-        }
-        seen += c.len_utf16();
-    }
-    ""
+    text.char_indices()
+        .find_map(|(index, c)| {
+            let suffix = (seen >= units).then_some(&text[index..]);
+            seen += c.len_utf16();
+            suffix
+        })
+        .unwrap_or("")
 }
 
 /// Encodes one assistant stream. Events may carry a live, advanced `partial`
@@ -520,10 +520,15 @@ impl AssistantMessageFrameEncoder {
                 self.encode_tool_call_delta(content_index, delta)
             }
             AssistantMessageEvent::ToolCallEnd { tool_call, .. } => {
-                let block = event_block(event_type, partial, content_index)?;
-                if !matches!(block, AssistantContentBlock::ToolCall(_)) {
-                    return Err(wrong_block(event_type, block, content_index));
-                }
+                let AssistantContentBlock::ToolCall(_) =
+                    event_block(event_type, partial, content_index)?
+                else {
+                    return Err(wrong_block(
+                        event_type,
+                        &partial.content[content_index],
+                        content_index,
+                    ));
+                };
                 self.end_block(content_index, BlockKind::ToolCall)?;
                 Ok(Some(AssistantMessageFrame::ToolCallEnd {
                     content_index,
@@ -607,11 +612,7 @@ impl AssistantMessageFrameEncoder {
         if covered >= delta_length {
             return Ok(None);
         }
-        let uncovered = if covered == 0 {
-            delta.to_owned()
-        } else {
-            utf16_suffix(delta, covered).to_owned()
-        };
+        let uncovered = utf16_suffix(delta, covered).to_owned();
         Ok(Some(match kind {
             BlockKind::Text => AssistantMessageFrame::TextDelta {
                 content_index,
@@ -939,10 +940,9 @@ pub fn reduce_assistant_message_frames<'a>(
     let Some(mut message) = message else {
         return Ok(None);
     };
-    for (content_index, state) in &states {
-        if state.kind != BlockKind::ToolCall || state.ended || state.json.is_empty() {
-            continue;
-        }
+    for (content_index, state) in states.iter().filter(|(_, state)| {
+        state.kind == BlockKind::ToolCall && !state.ended && !state.json.is_empty()
+    }) {
         if let Some(AssistantContentBlock::ToolCall(call)) = message.content.get_mut(*content_index)
         {
             call.arguments = parse_streaming_json_object(Some(&state.json));

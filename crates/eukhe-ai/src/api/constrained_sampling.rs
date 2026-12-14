@@ -118,21 +118,18 @@ fn is_structured_schema(schema: &JsonValue) -> bool {
 }
 
 fn schema_allows_null(schema: &JsonValue) -> bool {
-    let Some(schema) = schema.as_object() else {
-        return false;
-    };
-    if has_schema_type(schema, SchemaType::Null) {
-        return true;
-    }
-    if matches!(schema.get("const"), Some(JsonValue::Null)) {
-        return true;
-    }
-    if let Some(JsonValue::Array(values)) = schema.get("enum") {
-        if values.iter().any(JsonValue::is_null) {
-            return true;
-        }
-    }
-    matches!(schema.get("anyOf"), Some(JsonValue::Array(variants)) if variants.iter().any(schema_allows_null))
+    schema.as_object().is_some_and(|schema| {
+        has_schema_type(schema, SchemaType::Null)
+            || matches!(schema.get("const"), Some(JsonValue::Null))
+            || schema
+                .get("enum")
+                .and_then(JsonValue::as_array)
+                .is_some_and(|values| values.iter().any(JsonValue::is_null))
+            || schema
+                .get("anyOf")
+                .and_then(JsonValue::as_array)
+                .is_some_and(|variants| variants.iter().any(schema_allows_null))
+    })
 }
 
 fn make_json_schema_node_strict(
@@ -142,27 +139,26 @@ fn make_json_schema_node_strict(
     let Some(object) = schema.as_object_mut() else {
         return Err(unsupported("boolean schemas are unsupported"));
     };
-    for key in UNSUPPORTED_STRICT_SCHEMA_KEYS {
-        if object.contains_key(key) {
-            return Err(unsupported(format!("{key} schemas are unsupported")));
-        }
+    if let Some(key) = UNSUPPORTED_STRICT_SCHEMA_KEYS
+        .into_iter()
+        .find(|key| object.contains_key(*key))
+    {
+        return Err(unsupported(format!("{key} schemas are unsupported")));
     }
     if let Some(check) = is_unsupported_keyword {
-        for (key, value) in object.iter() {
-            if check(key, value) {
-                return Err(unsupported(format!(
-                    "{key}: {} is unsupported",
-                    json_stringify(value)
-                )));
-            }
+        if let Some((key, value)) = object.iter().find(|(key, value)| check(key, value)) {
+            return Err(unsupported(format!(
+                "{key}: {} is unsupported",
+                json_stringify(value)
+            )));
         }
     }
 
     if let Some(any_of) = object.get_mut("anyOf") {
-        let variants = match any_of {
-            JsonValue::Array(variants) if !variants.is_empty() => variants,
-            _ => return Err(unsupported("anyOf must contain at least one schema")),
-        };
+        let variants = any_of
+            .as_array_mut()
+            .filter(|variants| !variants.is_empty())
+            .ok_or_else(|| unsupported("anyOf must contain at least one schema"))?;
         for variant in variants {
             if is_structured_schema(variant) {
                 return Err(unsupported("object and array unions are unsupported"));
@@ -248,15 +244,19 @@ pub fn make_strict_json_schema(
     schema: &JsonValue,
     is_unsupported_keyword: Option<UnsupportedStrictSchemaKeywordCheck<'_>>,
 ) -> Result<JsonObject, ConstrainedSamplingError> {
+    let root_error = || unsupported("root schema must have type object");
     let mut cloned = schema.clone();
     if !cloned.is_object() {
-        return Err(unsupported("root schema must have type object"));
+        return Err(root_error());
     }
     make_json_schema_node_strict(&mut cloned, is_unsupported_keyword)?;
-    match cloned {
-        JsonValue::Object(object) if is_schema_type(&object, SchemaType::Object) => Ok(object),
-        _ => Err(unsupported("root schema must have type object")),
+    let JsonValue::Object(object) = cloned else {
+        return Err(root_error());
+    };
+    if !is_schema_type(&object, SchemaType::Object) {
+        return Err(root_error());
     }
+    Ok(object)
 }
 
 /// Whether a JSON-schema tool is sent in strict mode (TS `strict: boolean | undefined`).
@@ -397,13 +397,14 @@ fn infer_grammar_input_property(tool: &Tool) -> Result<String, GrammarInputError
     else {
         return Err(GrammarInputError::NotAnObject);
     };
-    let input_property = match schema.get("required") {
-        Some(JsonValue::Array(required)) if required.len() == 1 => match &required[0] {
-            JsonValue::String(name) => name.clone(),
-            _ => return Err(GrammarInputError::NotOneRequired),
-        },
-        _ => return Err(GrammarInputError::NotOneRequired),
-    };
+    let input_property = schema
+        .get("required")
+        .and_then(JsonValue::as_array)
+        .filter(|required| required.len() == 1)
+        .and_then(|required| required.first())
+        .and_then(JsonValue::as_str)
+        .map(String::from)
+        .ok_or(GrammarInputError::NotOneRequired)?;
     let property = schema
         .get("properties")
         .and_then(JsonValue::as_object)
@@ -454,29 +455,26 @@ pub fn resolve_json_schema_strict_sampling(
     let Some(strict) = json_schema_config(tool) else {
         return Ok(None);
     };
+    let by_strictness = |reason: &str| match strict {
+        JsonSchemaStrictness::Prefer => Ok(None),
+        JsonSchemaStrictness::Require => Err(ConstrainedSamplingError::Invalid(format!(
+            "Tool \"{}\" requires JSON-schema constrained sampling, but {reason}.",
+            tool.name
+        ))),
+    };
     if supports_strict_mode {
         return match make_strict_json_schema(&tool.parameters, is_unsupported_keyword) {
             Ok(_) => Ok(Some(true)),
-            Err(ConstrainedSamplingError::UnsupportedStrictJsonSchema(message)) => match strict {
-                JsonSchemaStrictness::Prefer => Ok(None),
-                JsonSchemaStrictness::Require => Err(ConstrainedSamplingError::Invalid(format!(
-                    "Tool \"{}\" requires JSON-schema constrained sampling, but {message}.",
-                    tool.name
-                ))),
-            },
+            Err(ConstrainedSamplingError::UnsupportedStrictJsonSchema(message)) => {
+                by_strictness(&message)
+            }
             Err(
                 error @ (ConstrainedSamplingError::Invalid(_)
                 | ConstrainedSamplingError::GrammarInput { .. }),
             ) => Err(error),
         };
     }
-    match strict {
-        JsonSchemaStrictness::Require => Err(ConstrainedSamplingError::Invalid(format!(
-            "Tool \"{}\" requires JSON-schema constrained sampling, but strict tools are unsupported.",
-            tool.name
-        ))),
-        JsonSchemaStrictness::Prefer => Ok(None),
-    }
+    by_strictness("strict tools are unsupported")
 }
 
 /// What a request's provider takes: strict schemas at all (`supported`),
@@ -520,11 +518,13 @@ pub fn strict_plan(candidates: &[StrictCandidate], cap: Option<u32>) -> Result<V
                 .filter(|candidate| candidate.required)
                 .count(),
         );
-        for (id, candidate) in candidates.iter().enumerate() {
-            if candidate.required {
+        candidates
+            .iter()
+            .enumerate()
+            .filter(|(_, candidate)| candidate.required)
+            .for_each(|(id, _)| {
                 writer.count(id);
-            }
-        }
+            });
         let reply = eukhe_bend::call(Entry::Infer, &writer.finish()?)?;
         let mut reader = Reader::reply(&reply)?;
         let plan = if reader.tag_of(2, "a strict plan")? == 0 {
@@ -636,15 +636,10 @@ pub fn resolve_grammar_constrained_sampling(
     tool: &Tool,
     supports_openai_grammar_tools: bool,
 ) -> Result<Option<GrammarConstrainedSampling>, ConstrainedSamplingError> {
-    let variants = match &tool.constrained_sampling {
-        Some(ToolConstrainedSampling::Config(ConstrainedSamplingConfig::Grammar { variants })) => {
-            variants
-        }
-        Some(
-            ToolConstrainedSampling::Disabled
-            | ToolConstrainedSampling::Config(ConstrainedSamplingConfig::JsonSchema { .. }),
-        )
-        | None => return Ok(None),
+    let Some(ToolConstrainedSampling::Config(ConstrainedSamplingConfig::Grammar { variants })) =
+        &tool.constrained_sampling
+    else {
+        return Ok(None);
     };
     if !supports_openai_grammar_tools {
         return Ok(None);
@@ -654,19 +649,18 @@ pub fn resolve_grammar_constrained_sampling(
             .get(&format)
             .filter(|definition| !js_trim(definition).is_empty())
     };
-    let (format, definition) = match (
-        usable(GrammarFormat::OpenAILark),
-        usable(GrammarFormat::OpenAIRegex),
-    ) {
-        (Some(lark), _) => (GrammarSyntax::Lark, lark),
-        (None, Some(regex)) => (GrammarSyntax::Regex, regex),
-        (None, None) => {
-            return Err(ConstrainedSamplingError::Invalid(format!(
+    let (format, definition) = usable(GrammarFormat::OpenAILark)
+        .map(|definition| (GrammarSyntax::Lark, definition))
+        .or_else(|| {
+            usable(GrammarFormat::OpenAIRegex)
+                .map(|definition| (GrammarSyntax::Regex, definition))
+        })
+        .ok_or_else(|| {
+            ConstrainedSamplingError::Invalid(format!(
                 "Tool \"{}\" cannot use grammar constrained sampling: no supported grammar variant was provided.",
                 tool.name
-            )))
-        }
-    };
+            ))
+        })?;
     let input_property = infer_grammar_input_property(tool).map_err(|source| {
         ConstrainedSamplingError::GrammarInput {
             tool: tool.name.clone(),

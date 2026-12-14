@@ -53,6 +53,18 @@ const MIN_ORIGINAL_SOURCE_LENGTH_FOR_CONTEXT: usize = 21;
 /// `JSON.parse` receives for common non-string arguments.
 const SPECIAL_SOURCES: [&str; 4] = ["undefined", "NaN", "Infinity", "[object Object]"];
 
+/// The single-character JSON escapes and the character each denotes.
+const SIMPLE_ESCAPES: [(u8, char); 8] = [
+    (b'"', '"'),
+    (b'\\', '\\'),
+    (b'/', '/'),
+    (b'b', '\u{0008}'),
+    (b'f', '\u{000C}'),
+    (b'n', '\n'),
+    (b'r', '\r'),
+    (b't', '\t'),
+];
+
 struct Parser<'a> {
     text: &'a str,
     bytes: &'a [u8],
@@ -122,17 +134,17 @@ impl Parser<'_> {
                 "Unexpected token '{token}', \"{}\" is not valid JSON",
                 self.text
             )
-        } else if pos < MAX_CONTEXT_CHARACTERS {
-            let snippet = String::from_utf16_lossy(&units[..pos + MAX_CONTEXT_CHARACTERS]);
-            format!("Unexpected token '{token}', \"{snippet}\"... is not valid JSON")
-        } else if pos < len - MAX_CONTEXT_CHARACTERS {
-            let snippet = String::from_utf16_lossy(
-                &units[pos - MAX_CONTEXT_CHARACTERS..pos + MAX_CONTEXT_CHARACTERS],
-            );
-            format!("Unexpected token '{token}', ...\"{snippet}\"... is not valid JSON")
         } else {
-            let snippet = String::from_utf16_lossy(&units[pos - MAX_CONTEXT_CHARACTERS..]);
-            format!("Unexpected token '{token}', ...\"{snippet}\" is not valid JSON")
+            let start = pos.saturating_sub(MAX_CONTEXT_CHARACTERS);
+            let end = (pos + MAX_CONTEXT_CHARACTERS).min(len);
+            let snippet = String::from_utf16_lossy(&units[start..end]);
+            let prefix = if pos < MAX_CONTEXT_CHARACTERS {
+                "\""
+            } else {
+                "...\""
+            };
+            let suffix = if end == len { "\"" } else { "\"..." };
+            format!("Unexpected token '{token}', {prefix}{snippet}{suffix} is not valid JSON")
         };
         JsonSyntaxError { message }
     }
@@ -245,17 +257,10 @@ impl Parser<'_> {
         let Some(&escape) = self.bytes.get(self.pos) else {
             return Err(self.unexpected());
         };
-        let simple = match escape {
-            b'"' => Some('"'),
-            b'\\' => Some('\\'),
-            b'/' => Some('/'),
-            b'b' => Some('\u{0008}'),
-            b'f' => Some('\u{000C}'),
-            b'n' => Some('\n'),
-            b'r' => Some('\r'),
-            b't' => Some('\t'),
-            _ => None,
-        };
+        let simple = SIMPLE_ESCAPES
+            .iter()
+            .find(|(byte, _)| *byte == escape)
+            .map(|&(_, character)| character);
         if let Some(c) = simple {
             out.push(c);
             self.pos += 1;
@@ -269,16 +274,13 @@ impl Parser<'_> {
         if (0xD800..0xDC00).contains(&unit) && self.text[self.pos..].starts_with("\\u") {
             let saved = self.pos;
             self.pos += 2;
-            match self.hex4() {
-                Ok(low) if (0xDC00..0xE000).contains(&low) => {
-                    let code =
-                        0x10000 + ((u32::from(unit) - 0xD800) << 10) + (u32::from(low) - 0xDC00);
-                    out.push(char::from_u32(code).unwrap_or('\u{FFFD}'));
-                    return Ok(());
-                }
-                Ok(_) => self.pos = saved,
-                Err(error) => return Err(error),
+            let low = self.hex4()?;
+            if (0xDC00..0xE000).contains(&low) {
+                let code = 0x10000 + ((u32::from(unit) - 0xD800) << 10) + (u32::from(low) - 0xDC00);
+                out.push(char::from_u32(code).unwrap_or('\u{FFFD}'));
+                return Ok(());
             }
+            self.pos = saved;
         }
         out.push(char::from_u32(u32::from(unit)).unwrap_or('\u{FFFD}'));
         Ok(())
@@ -288,13 +290,14 @@ impl Parser<'_> {
     fn hex4(&mut self) -> Result<u16, JsonSyntaxError> {
         let mut unit = 0u16;
         for _ in 0..4 {
-            let digit = match self.bytes.get(self.pos) {
-                Some(&byte @ b'0'..=b'9') => byte - b'0',
-                Some(&byte @ b'a'..=b'f') => byte - b'a' + 10,
-                Some(&byte @ b'A'..=b'F') => byte - b'A' + 10,
-                _ => return Err(self.error_at("Bad Unicode escape")),
-            };
-            unit = (unit << 4) | u16::from(digit);
+            let digit = self
+                .bytes
+                .get(self.pos)
+                .and_then(|&byte| char::from_u32(u32::from(byte)))
+                .and_then(|character| character.to_digit(16))
+                .and_then(|digit| u16::try_from(digit).ok())
+                .ok_or_else(|| self.error_at("Bad Unicode escape"))?;
+            unit = (unit << 4) | digit;
             self.pos += 1;
         }
         Ok(unit)

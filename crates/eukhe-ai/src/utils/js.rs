@@ -69,10 +69,7 @@ pub(crate) fn utf16_prefix(text: &str, max_units: usize) -> &str {
 pub(crate) fn js_parse_float(text: &str) -> f64 {
     let text = text.trim_start_matches(is_js_whitespace);
     let bytes = text.as_bytes();
-    let mut end = 0;
-    if let Some(b'+' | b'-') = bytes.first() {
-        end = 1;
-    }
+    let mut end = usize::from(matches!(bytes.first(), Some(b'+' | b'-')));
     if text[end..].starts_with("Infinity") {
         return if bytes.first() == Some(&b'-') {
             f64::NEG_INFINITY
@@ -81,16 +78,11 @@ pub(crate) fn js_parse_float(text: &str) -> f64 {
         };
     }
     let digits_start = end;
-    while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-        end += 1;
-    }
+    end = scan_digits(bytes, end);
     let mut has_digits = end > digits_start;
     if bytes.get(end) == Some(&b'.') {
         let fraction_start = end + 1;
-        let mut fraction_end = fraction_start;
-        while bytes.get(fraction_end).is_some_and(u8::is_ascii_digit) {
-            fraction_end += 1;
-        }
+        let fraction_end = scan_digits(bytes, fraction_start);
         if has_digits || fraction_end > fraction_start {
             has_digits = true;
             end = fraction_end;
@@ -99,20 +91,25 @@ pub(crate) fn js_parse_float(text: &str) -> f64 {
     if !has_digits {
         return f64::NAN;
     }
-    if let Some(b'e' | b'E') = bytes.get(end) {
-        let mut exponent_end = end + 1;
-        if let Some(b'+' | b'-') = bytes.get(exponent_end) {
-            exponent_end += 1;
-        }
-        let exponent_digits = exponent_end;
-        while bytes.get(exponent_end).is_some_and(u8::is_ascii_digit) {
-            exponent_end += 1;
-        }
+    if matches!(bytes.get(end), Some(b'e' | b'E')) {
+        let exponent_digits =
+            end + 1 + usize::from(matches!(bytes.get(end + 1), Some(b'+' | b'-')));
+        let exponent_end = scan_digits(bytes, exponent_digits);
         if exponent_end > exponent_digits {
             end = exponent_end;
         }
     }
     text[..end].parse().unwrap_or(f64::NAN)
+}
+
+/// The index just past the run of ASCII digits at `start`, which may be the
+/// end of `bytes` (an empty run ends there).
+fn scan_digits(bytes: &[u8], start: usize) -> usize {
+    start
+        + bytes[start..]
+            .iter()
+            .position(|byte| !byte.is_ascii_digit())
+            .unwrap_or(bytes.len() - start)
 }
 
 /// Largest magnitude below which an integral double is printed as an integer.
@@ -164,15 +161,17 @@ pub(crate) fn number_to_js_string(number: f64) -> String {
     let exponent: i32 = exponent.parse().unwrap_or(0);
     let k = i32::try_from(digits.len()).unwrap_or(i32::MAX);
     let n = exponent + 1;
-    if k <= n && n <= 21 {
-        let zeros = usize::try_from(n - k).unwrap_or(0);
-        return format!("{digits}{}", "0".repeat(zeros));
-    }
-    if 0 < n && n <= 21 {
+    // `n` counts the digits before the decimal point: fixed notation places a
+    // point from the first digit through 21 digits, and covers small magnitudes.
+    if (1..=21).contains(&n) {
+        if k <= n {
+            let zeros = usize::try_from(n - k).unwrap_or(0);
+            return format!("{digits}{}", "0".repeat(zeros));
+        }
         let split = usize::try_from(n).unwrap_or(0);
         return format!("{}.{}", &digits[..split], &digits[split..]);
     }
-    if -6 < n && n <= 0 {
+    if (-5..=0).contains(&n) {
         let zeros = usize::try_from(-n).unwrap_or(0);
         return format!("0.{}{digits}", "0".repeat(zeros));
     }

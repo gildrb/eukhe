@@ -143,17 +143,15 @@ fn api_error_message(
     error: Option<&JsonValue>,
     message: Option<&str>,
 ) -> String {
-    let error_message = error
+    let msg: Option<String> = error
         .and_then(|error| error.get("message"))
-        .filter(|value| js_truthy(value));
-    let msg: Option<String> = match error_message {
-        Some(JsonValue::String(text)) => Some(text.clone()),
-        Some(value) => Some(json_stringify(value)),
-        None => match error {
-            Some(error) if js_truthy(error) => Some(json_stringify(error)),
-            _ => message.map(str::to_owned),
-        },
-    };
+        .filter(|value| js_truthy(value))
+        .map(|value| match value {
+            JsonValue::String(text) => text.clone(),
+            other => json_stringify(other),
+        })
+        .or_else(|| error.filter(|error| js_truthy(error)).map(json_stringify))
+        .or_else(|| message.map(str::to_owned));
     let msg = msg.filter(|msg| !msg.is_empty());
     match (status.filter(|status| *status != 0), msg) {
         (Some(status), Some(msg)) => format!("{status} {msg}"),
@@ -215,9 +213,8 @@ impl HeaderBuilder {
     fn set(&mut self, name: &str, value: Option<&str>) {
         self.entries
             .retain(|(existing, _)| !existing.eq_ignore_ascii_case(name));
-        if let Some(value) = value {
-            self.entries.push((name.to_owned(), value.to_owned()));
-        }
+        self.entries
+            .extend(value.map(|value| (name.to_owned(), value.to_owned())));
     }
 
     fn into_header_map(self) -> Result<HeaderMap, Thrown> {
@@ -566,12 +563,13 @@ fn status_error(status: u16, text: &str, headers: HeaderMap) -> ErrorObject {
     };
     // `{ error }` normalization, then `APIError.generate` reads `.error`.
     let error = match parsed {
-        Some(value @ (JsonValue::Object(_) | JsonValue::Array(_))) => {
-            match value.get("error").filter(|inner| !inner.is_null()) {
-                Some(inner) => Some(inner.clone()),
-                None => Some(value),
-            }
-        }
+        Some(value @ (JsonValue::Object(_) | JsonValue::Array(_))) => Some(
+            value
+                .get("error")
+                .filter(|inner| !inner.is_null())
+                .cloned()
+                .unwrap_or(value),
+        ),
         Some(_) | None => None,
     };
     api_error(Some(status), error, message, Some(headers))
@@ -597,28 +595,28 @@ pub(crate) fn stream_failure_of(
             cause: error.to_string(),
         });
     }
-    if let Some(object) = error.downcast_ref::<ErrorObject>() {
-        if let Some(Some(status)) = object.status.as_ref().map(|status| {
-            status
-                .as_ref()
-                .and_then(JsonValue::as_u64)
-                .and_then(|status| u16::try_from(status).ok())
-        }) {
-            let body = match &object.error {
-                Some(SdkValue::Json(value)) => json_stringify(&json!({ "error": value })),
-                Some(SdkValue::Stream | SdkValue::Instance) | None => object.message.clone(),
-            };
-            let headers: HashMap<String, String> =
-                object.headers.clone().flatten().map_or_default(|headers| {
-                    headers
-                        .iter()
-                        .filter_map(|(name, value)| {
-                            Some((name.as_str().to_owned(), value.to_str().ok()?.to_owned()))
-                        })
-                        .collect()
-                });
-            return ProviderError::from_http_status_body(status, &body, headers);
-        }
+    if let Some((object, status)) = error.downcast_ref::<ErrorObject>().and_then(|object| {
+        let status = object
+            .status
+            .as_ref()
+            .and_then(|status| status.as_ref().and_then(JsonValue::as_u64))
+            .and_then(|status| u16::try_from(status).ok());
+        status.map(|status| (object, status))
+    }) {
+        let body = match &object.error {
+            Some(SdkValue::Json(value)) => json_stringify(&json!({ "error": value })),
+            Some(SdkValue::Stream | SdkValue::Instance) | None => object.message.clone(),
+        };
+        let headers: HashMap<String, String> =
+            object.headers.clone().flatten().map_or_default(|headers| {
+                headers
+                    .iter()
+                    .filter_map(|(name, value)| {
+                        Some((name.as_str().to_owned(), value.to_str().ok()?.to_owned()))
+                    })
+                    .collect()
+            });
+        return ProviderError::from_http_status_body(status, &body, headers);
     }
     if let Some(raw_stop_reason) = raw_stop_reason {
         return ProviderError::StreamFailure(stream_failure_from_stop_reason(

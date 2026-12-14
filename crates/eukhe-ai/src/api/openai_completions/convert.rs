@@ -93,14 +93,9 @@ pub(crate) fn is_openai_reasoning_detail(detail: &JsonValue) -> bool {
 }
 
 fn parse_openai_reasoning_details(signature: Option<&str>) -> Option<Vec<JsonValue>> {
-    match serde_json::from_str(signature?).ok()? {
-        JsonValue::Array(details)
-            if !details.is_empty() && details.iter().all(is_openai_reasoning_detail) =>
-        {
-            Some(details)
-        }
-        _ => None,
-    }
+    serde_json::from_str::<Vec<JsonValue>>(signature?)
+        .ok()
+        .filter(|details| !details.is_empty() && details.iter().all(is_openai_reasoning_detail))
 }
 
 fn parse_legacy_encrypted_reasoning_detail(signature: Option<&str>) -> Option<JsonValue> {

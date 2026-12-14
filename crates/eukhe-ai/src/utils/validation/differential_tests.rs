@@ -767,17 +767,21 @@ fn validate_tool_arguments_matches_node() {
             }),
         };
         assert_eq!(actual, expected, "case {}", case.name);
-        if let Ok(value) = &actual {
-            // Key order is observable (`JSON.stringify` of the result).
-            assert_eq!(
-                serde_json::to_string(value).ok(),
-                expected
-                    .ok()
-                    .map(|value| serde_json::to_string(&value).unwrap_or_default()),
-                "case {}",
-                case.name
-            );
-        }
+        // Key order is observable (`JSON.stringify` of the result). The
+        // equality assert above leaves both results in the same variant, so
+        // each side serializes to `None` (Err) or `Some` (Ok) alike.
+        let serialized = |result: &Result<JsonValue, ValidationError>| {
+            result
+                .as_ref()
+                .ok()
+                .map(|value| serde_json::to_string(value).unwrap_or_default())
+        };
+        assert_eq!(
+            serialized(&actual),
+            serialized(&expected),
+            "case {}",
+            case.name
+        );
     }
 }
 

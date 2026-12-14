@@ -175,6 +175,14 @@ fn extra_option<T: for<'de> Deserialize<'de>>(
     }
 }
 
+/// Insert `key` into `map` only when `value` is present; `None` leaves the
+/// key absent.
+fn insert_if_some(map: &mut JsonObject, key: &str, value: Option<impl Into<JsonValue>>) {
+    if let Some(value) = value {
+        map.insert(key.to_owned(), value.into());
+    }
+}
+
 impl BedrockOptions {
     fn from_provider_options(options: ProviderStreamOptions) -> Result<Self, Thrown> {
         let ProviderStreamOptions { stream, mut extra } = options;
@@ -298,20 +306,19 @@ fn append_bedrock_failure_diagnostic(
         }
     };
     let mut details = JsonObject::new();
-    if let Some(status) = status {
-        details.insert("status".to_owned(), status.into());
-    }
-    if let Some(code) = name
-        .filter(|name| name.ends_with("Exception"))
-        .and_then(|name| normalize_diagnostic_value(Some(&name)))
-    {
-        details.insert("errorCode".to_owned(), code.into());
-    }
-    if let Some(request_id) = normalize_diagnostic_value(request_id.as_deref())
-        .or_else(|| fallback_request_id.map(str::to_owned))
-    {
-        details.insert("requestId".to_owned(), request_id.into());
-    }
+    insert_if_some(&mut details, "status", status);
+    insert_if_some(
+        &mut details,
+        "errorCode",
+        name.filter(|name| name.ends_with("Exception"))
+            .and_then(|name| normalize_diagnostic_value(Some(&name))),
+    );
+    insert_if_some(
+        &mut details,
+        "requestId",
+        normalize_diagnostic_value(request_id.as_deref())
+            .or_else(|| fallback_request_id.map(str::to_owned)),
+    );
     if details.is_empty() {
         return;
     }
@@ -404,12 +411,12 @@ fn build_command_input(
         placed_marks(&converted, "cachePoint"),
     );
     let mut inference_config = JsonObject::new();
-    if let Some(max_tokens) = inference_max_tokens {
-        inference_config.insert("maxTokens".to_owned(), max_tokens.into());
-    }
-    if let Some(temperature) = options.stream.temperature {
-        inference_config.insert("temperature".to_owned(), temperature.into());
-    }
+    insert_if_some(&mut inference_config, "maxTokens", inference_max_tokens);
+    insert_if_some(
+        &mut inference_config,
+        "temperature",
+        options.stream.temperature,
+    );
     let mut tool_config = convert::convert_tool_config(
         &get_current_tools(messages),
         options.tool_choice.as_ref(),
@@ -446,22 +453,18 @@ fn build_command_input(
     let mut input = JsonObject::new();
     input.insert("modelId".to_owned(), model.id.as_ref().into());
     input.insert("messages".to_owned(), JsonValue::Array(converted));
-    if let Some(system) = system {
-        input.insert("system".to_owned(), JsonValue::Array(system));
-    }
+    insert_if_some(&mut input, "system", system.map(JsonValue::Array));
     input.insert(
         "inferenceConfig".to_owned(),
         JsonValue::Object(inference_config),
     );
-    if let Some(tool_config) = tool_config {
-        input.insert("toolConfig".to_owned(), tool_config);
-    }
-    if let Some(fields) = fields {
-        input.insert("additionalModelRequestFields".to_owned(), fields);
-    }
-    if let Some(metadata) = &options.request_metadata {
-        input.insert("requestMetadata".to_owned(), metadata.clone());
-    }
+    insert_if_some(&mut input, "toolConfig", tool_config);
+    insert_if_some(&mut input, "additionalModelRequestFields", fields);
+    insert_if_some(
+        &mut input,
+        "requestMetadata",
+        options.request_metadata.clone(),
+    );
     Ok(input)
 }
 
@@ -697,9 +700,7 @@ pub fn stream_simple(
         ToolChoice::Required => JsonValue::from("any"),
         ToolChoice::Tool(name) => serde_json::json!({ "type": "tool", "name": name }),
     });
-    if let Some(tool_choice) = tool_choice {
-        extra.insert("toolChoice".to_owned(), tool_choice);
-    }
+    insert_if_some(&mut extra, "toolChoice", tool_choice);
     let Some(reasoning) = options.reasoning else {
         return stream(
             model,
@@ -744,12 +745,11 @@ pub fn stream_simple(
         }
         thinking_budgets = Some(budgets);
     }
-    if let Some(budgets) = thinking_budgets {
-        extra.insert(
-            "thinkingBudgets".to_owned(),
-            serde_json::to_value(budgets).unwrap_or(JsonValue::Null),
-        );
-    }
+    insert_if_some(
+        &mut extra,
+        "thinkingBudgets",
+        thinking_budgets.map(|budgets| serde_json::to_value(budgets).unwrap_or(JsonValue::Null)),
+    );
     stream(
         model,
         context,

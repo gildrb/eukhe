@@ -5,7 +5,7 @@
 
 use eukhe_types::pi_ai::{
     AssistantMessage, AssistantMessageDiagnostic, DiagnosticCode, DiagnosticErrorInfo,
-    DiagnosticKind, StopReason, StreamFailureKind,
+    DiagnosticKind, JsonValue, StopReason, StreamFailureKind,
 };
 use serde::{Deserialize, Serialize};
 
@@ -258,9 +258,15 @@ impl ProviderConnectionError {
                 | ConnectionErrorKind::H2MidStream(_),
             ) => "Connection error.".to_string(),
             (
-                ConnectionErrorProfile::Sdk | ConnectionErrorProfile::AwsHttp1 { .. },
+                ConnectionErrorProfile::Sdk
+                | ConnectionErrorProfile::AwsHttp1 { .. }
+                | ConnectionErrorProfile::AwsHttp2 { .. },
                 ConnectionErrorKind::Timeout,
-            ) => "Request timed out.".to_string(),
+            ) => {
+                // No TS ground truth: the TS client configures no transport
+                // timeout (NodeHttp2Handler without requestTimeout).
+                "Request timed out.".to_string()
+            }
             // Raw `fetch` (bun) and the mistral `RequestTimeoutError` append
             // the raw cause to a fixed timeout prefix; the refused-connect
             // text is the runtime's own fixed message.
@@ -289,12 +295,11 @@ impl ProviderConnectionError {
             (ConnectionErrorProfile::AwsHttp1 { host, port }, ConnectionErrorKind::Connect) => {
                 format!("connect ECONNREFUSED {host}:{port}")
             }
-            (ConnectionErrorProfile::AwsHttp1 { .. }, ConnectionErrorKind::Reset) => {
-                "read ECONNRESET".to_string()
-            }
             (
                 ConnectionErrorProfile::AwsHttp1 { .. },
-                ConnectionErrorKind::H2Request(_) | ConnectionErrorKind::H2MidStream(_),
+                ConnectionErrorKind::Reset
+                | ConnectionErrorKind::H2Request(_)
+                | ConnectionErrorKind::H2MidStream(_),
             ) => "read ECONNRESET".to_string(),
             (ConnectionErrorProfile::AwsHttp2 { host, port }, ConnectionErrorKind::Connect) => {
                 // The refused connect surfaces as a canceled pending stream
@@ -302,11 +307,6 @@ impl ProviderConnectionError {
                 format!(
                     "The pending stream has been canceled (caused by: connect ECONNREFUSED {host}:{port})"
                 )
-            }
-            (ConnectionErrorProfile::AwsHttp2 { .. }, ConnectionErrorKind::Timeout) => {
-                // No TS ground truth: the TS client configures no transport
-                // timeout (NodeHttp2Handler without requestTimeout).
-                "Request timed out.".to_string()
             }
             (ConnectionErrorProfile::AwsHttp2 { .. }, ConnectionErrorKind::Reset) => {
                 // A pre-response non-connect failure at a cleartext prior-
@@ -648,28 +648,30 @@ struct ExtractedParts {
 }
 
 fn extract_parts_from_http(error: &ProviderHttpError) -> ExtractedParts {
-    let mut body_type: Option<String> = None;
-    let mut body_message: Option<String> = None;
-    if let Some(body) = &error.body {
-        if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(body) {
-            // Error bodies come nested differently per SDK: Anthropic/OpenAI expose
-            // `error.error = {type|code, message}` (sometimes doubly nested).
-            let node = parsed
-                .get("error")
-                .filter(|nested| nested.is_object())
-                .unwrap_or(&parsed);
-            if let Some(value) = node.get("type").or_else(|| node.get("code")) {
-                if let Some(text) = value.as_str() {
-                    body_type = Some(text.to_string());
-                }
-            }
-            if let Some(value) = node.get("message") {
-                if let Some(text) = value.as_str() {
-                    body_message = Some(text.to_string());
-                }
-            }
-        }
-    }
+    // The body is parsed once at the boundary; each field below is derived
+    // from it in a single pass.
+    let parsed = error
+        .body
+        .as_deref()
+        .and_then(|body| serde_json::from_str::<serde_json::Value>(body).ok());
+    // Error bodies come nested differently per SDK: Anthropic/OpenAI expose
+    // `error.error = {type|code, message}` (sometimes doubly nested).
+    let node = parsed.as_ref().map(|parsed| {
+        parsed
+            .get("error")
+            .filter(|nested| nested.is_object())
+            .unwrap_or(parsed)
+    });
+    let body_type = node.and_then(|node| {
+        node.get("type")
+            .or_else(|| node.get("code"))
+            .and_then(JsonValue::as_str)
+            .map(str::to_owned)
+    });
+    let body_message = node
+        .and_then(|node| node.get("message"))
+        .and_then(JsonValue::as_str)
+        .map(str::to_owned);
 
     let header_request_id = header_value(&error.headers, "request-id")
         .or_else(|| header_value(&error.headers, "x-request-id"));
@@ -757,12 +759,11 @@ pub fn format_stream_failure_message(error: &ProviderError) -> String {
 }
 
 pub(crate) fn diagnostic_error_info(error: &ProviderError) -> DiagnosticErrorInfo {
-    let (name, message, code) = match error {
-        ProviderError::StreamFailure(_) => (
-            Some("StreamFailureError".to_string()),
-            error.to_string(),
-            None,
-        ),
+    // Display is the error's own message for every variant (the aborted
+    // one's fixed text included), so it is derived once.
+    let message = error.to_string();
+    let (name, code) = match error {
+        ProviderError::StreamFailure(_) => (Some("StreamFailureError".to_string()), None),
         // The TS diagnostic records the provider SDK's error class name
         // ("BadRequestError", "APIError", "SDKError", ...); the provider sets
         // it where it builds the HTTP error, falling back to the internal
@@ -773,29 +774,19 @@ pub(crate) fn diagnostic_error_info(error: &ProviderError) -> DiagnosticErrorInf
         // codex "CodexApiError", google "ApiError", AWS exception names).
         ProviderError::Http(http) => (
             Some(http.sdk_name.clone().unwrap_or_else(|| "Error".to_string())),
-            error.to_string(),
             None,
         ),
-        ProviderError::Connection(connection) => (
-            Some(connection.error_name().to_string()),
-            error.to_string(),
-            None,
-        ),
+        ProviderError::Connection(connection) => (Some(connection.error_name().to_string()), None),
         // The TS diagnostic records the runtime WS error class name and,
         // for close events, the numeric close code as `error.code`.
         ProviderError::Transport(transport) => (
             Some(transport.error_name().to_string()),
-            transport.message.clone(),
             transport
                 .close_code
                 .map(|code| DiagnosticCode::Number(f64::from(code))),
         ),
-        ProviderError::Message(_) => (None, error.to_string(), None),
-        ProviderError::Aborted => (
-            Some("AbortError".to_string()),
-            "Request was aborted".to_string(),
-            None,
-        ),
+        ProviderError::Message(_) => (None, None),
+        ProviderError::Aborted => (Some("AbortError".to_string()), None),
     };
     DiagnosticErrorInfo {
         name,

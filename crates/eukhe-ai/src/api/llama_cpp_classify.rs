@@ -96,7 +96,7 @@ fn question_labels(question: &ClassifierQuestion) -> Result<(Vec<String>, Vec<St
                 .map(|(key, _)| key.clone())
                 .collect();
             let max = CHOICE_LABELS.len();
-            if keys.len() < 2 || keys.len() > max {
+            if !(2..=max).contains(&keys.len()) {
                 return Err(error(format!(
                     "A choice question needs 2 to {max} options, got {}",
                     keys.len()
@@ -106,7 +106,7 @@ fn question_labels(question: &ClassifierQuestion) -> Result<(Vec<String>, Vec<St
         }
         ClassifierQuestion::Score { criteria, .. } => {
             let max = SCORE_LABELS.len();
-            if criteria.len() < 2 || criteria.len() > max {
+            if !(2..=max).contains(&criteria.len()) {
                 return Err(error(format!(
                     "A score question needs 2 to {max} levels, got {}",
                     criteria.len()
@@ -168,13 +168,12 @@ fn render_task(question: &ClassifierQuestion, labels: Option<&[String]>) -> Stri
             criteria,
         } => {
             let head = format!("Question: {instructions}");
-            let mut meanings = Vec::new();
-            if !criteria.when_true.is_empty() {
-                meanings.push(format!("Yes means: {}", criteria.when_true));
-            }
-            if !criteria.when_false.is_empty() {
-                meanings.push(format!("No means: {}", criteria.when_false));
-            }
+            let meanings: Vec<String> =
+                [("Yes", &criteria.when_true), ("No", &criteria.when_false)]
+                    .into_iter()
+                    .filter(|(_, meaning)| !meaning.is_empty())
+                    .map(|(answer, meaning)| format!("{answer} means: {meaning}"))
+                    .collect();
             if meanings.is_empty() {
                 head
             } else {
@@ -286,39 +285,42 @@ pub fn answer_from_probabilities(
     keys: &[String],
     probabilities: &[f64],
 ) -> ClassifierAnswer {
-    if matches!(question, ClassifierQuestion::Bool { .. }) {
-        let index = keys.iter().position(|key| key == "true");
-        return ClassifierAnswer::Bool {
-            probability: index
-                .and_then(|index| probabilities.get(index))
-                .copied()
-                .unwrap_or(f64::NAN),
-        };
-    }
-    let confidence = peak_confidence(probabilities);
-    if matches!(question, ClassifierQuestion::Score { .. }) {
-        let score = probabilities
-            .iter()
-            .enumerate()
-            .fold(0.0, |sum, (index, probability)| {
-                sum + index as f64 * probability
-            });
-        return ClassifierAnswer::Score { score, confidence };
-    }
-    let mut best = 0;
-    for index in 1..probabilities.len() {
-        if probabilities[index] > probabilities[best] {
-            best = index;
+    match question {
+        ClassifierQuestion::Bool { .. } => {
+            let index = keys.iter().position(|key| key == "true");
+            ClassifierAnswer::Bool {
+                probability: index
+                    .and_then(|index| probabilities.get(index))
+                    .copied()
+                    .unwrap_or(f64::NAN),
+            }
         }
-    }
-    ClassifierAnswer::Choice {
-        choice: keys.get(best).cloned().unwrap_or_default(),
-        probabilities: keys
-            .iter()
-            .zip(probabilities)
-            .map(|(key, probability)| (key.clone(), *probability))
-            .collect(),
-        confidence,
+        ClassifierQuestion::Score { .. } => ClassifierAnswer::Score {
+            score: probabilities
+                .iter()
+                .enumerate()
+                .fold(0.0, |sum, (index, probability)| {
+                    sum + index as f64 * probability
+                }),
+            confidence: peak_confidence(probabilities),
+        },
+        ClassifierQuestion::Choice { .. } => {
+            let mut best = 0;
+            for index in 1..probabilities.len() {
+                if probabilities[index] > probabilities[best] {
+                    best = index;
+                }
+            }
+            ClassifierAnswer::Choice {
+                choice: keys.get(best).cloned().unwrap_or_default(),
+                probabilities: keys
+                    .iter()
+                    .zip(probabilities)
+                    .map(|(key, probability)| (key.clone(), *probability))
+                    .collect(),
+                confidence: peak_confidence(probabilities),
+            }
+        }
     }
 }
 

@@ -70,6 +70,15 @@ pub(crate) struct HttpOptions {
     pub headers: Option<IndexMap<String, String>>,
 }
 
+/// Records one option field in the JS object the constructor received: a
+/// field the caller left out stays absent.
+#[cfg(test)]
+fn insert_option(object: &mut JsonObject, key: &str, value: Option<JsonValue>) {
+    if let Some(value) = value {
+        object.insert(key.into(), value);
+    }
+}
+
 impl HttpOptions {
     /// Whether no field is set (`Object.keys(httpOptions).length === 0`).
     pub(crate) fn is_empty(&self) -> bool {
@@ -82,26 +91,34 @@ impl HttpOptions {
     #[cfg(test)]
     fn to_json(&self) -> JsonValue {
         let mut object = JsonObject::new();
-        if let Some(base_url) = &self.base_url {
-            object.insert("baseUrl".into(), base_url.clone().into());
-        }
-        if let Some(scope) = self.base_url_resource_scope {
-            object.insert("baseUrlResourceScope".into(), scope.as_str().into());
-        }
-        if let Some(api_version) = &self.api_version {
-            object.insert("apiVersion".into(), api_version.clone().into());
-        }
-        if let Some(headers) = &self.headers {
-            object.insert(
-                "headers".into(),
+        insert_option(
+            &mut object,
+            "baseUrl",
+            self.base_url.clone().map(JsonValue::from),
+        );
+        insert_option(
+            &mut object,
+            "baseUrlResourceScope",
+            self.base_url_resource_scope
+                .map(|scope| JsonValue::from(scope.as_str())),
+        );
+        insert_option(
+            &mut object,
+            "apiVersion",
+            self.api_version.clone().map(JsonValue::from),
+        );
+        insert_option(
+            &mut object,
+            "headers",
+            self.headers.as_ref().map(|headers| {
                 JsonValue::Object(
                     headers
                         .iter()
                         .map(|(name, value)| (name.clone(), value.clone().into()))
                         .collect(),
-                ),
-            );
-        }
+                )
+            }),
+        );
         JsonValue::Object(object)
     }
 }
@@ -124,30 +141,43 @@ impl GoogleGenAiOptions {
     #[cfg(test)]
     pub(crate) fn to_json(&self) -> JsonValue {
         let mut object = JsonObject::new();
-        if self.vertexai {
-            object.insert("vertexai".into(), true.into());
-        }
-        if let Some(api_key) = &self.api_key {
-            object.insert("apiKey".into(), api_key.clone().into());
-        }
-        if let Some(project) = &self.project {
-            object.insert("project".into(), project.clone().into());
-        }
-        if let Some(location) = &self.location {
-            object.insert("location".into(), location.clone().into());
-        }
-        if let Some(api_version) = &self.api_version {
-            object.insert("apiVersion".into(), api_version.clone().into());
-        }
-        if let Some(auth) = &self.google_auth_options {
-            object.insert(
-                "googleAuthOptions".into(),
-                json!({ "keyFilename": auth.key_filename }),
-            );
-        }
-        if let Some(http_options) = &self.http_options {
-            object.insert("httpOptions".into(), http_options.to_json());
-        }
+        insert_option(
+            &mut object,
+            "vertexai",
+            self.vertexai.then(|| JsonValue::Bool(true)),
+        );
+        insert_option(
+            &mut object,
+            "apiKey",
+            self.api_key.clone().map(JsonValue::from),
+        );
+        insert_option(
+            &mut object,
+            "project",
+            self.project.clone().map(JsonValue::from),
+        );
+        insert_option(
+            &mut object,
+            "location",
+            self.location.clone().map(JsonValue::from),
+        );
+        insert_option(
+            &mut object,
+            "apiVersion",
+            self.api_version.clone().map(JsonValue::from),
+        );
+        insert_option(
+            &mut object,
+            "googleAuthOptions",
+            self.google_auth_options
+                .as_ref()
+                .map(|auth| json!({ "keyFilename": auth.key_filename })),
+        );
+        insert_option(
+            &mut object,
+            "httpOptions",
+            self.http_options.as_ref().map(HttpOptions::to_json),
+        );
         JsonValue::Object(object)
     }
 }
@@ -208,16 +238,15 @@ impl Credentials {
         let explicit_project_or_location =
             truthy(options.project.as_ref()) || truthy(options.location.as_ref());
         let explicit_api_key = truthy(options.api_key.as_ref());
+        // An api_key nobody chose explicitly loses to a project/location
+        // somebody chose, whether the options or the environment supplied it.
+        let chosen_project_or_location = explicit_project_or_location || env_project_or_location;
+        let implicit_api_key = env_api_key.is_some();
         if !explicit_project_or_location && env_project_or_location && explicit_api_key {
             // Explicit api_key takes precedence over implicit project/location.
             credentials.project = None;
             credentials.location = None;
-        } else if (explicit_project_or_location && !explicit_api_key && env_api_key.is_some())
-            || (!explicit_project_or_location
-                && !explicit_api_key
-                && env_project_or_location
-                && env_api_key.is_some())
-        {
+        } else if !explicit_api_key && implicit_api_key && chosen_project_or_location {
             // Explicit project/location takes precedence over implicit
             // api_key; implicit project/location over implicit api_key.
             credentials.api_key = None;
@@ -234,12 +263,8 @@ impl Credentials {
         &mut self,
         custom_base_url: Option<String>,
     ) -> Result<Option<String>, Thrown> {
-        if !truthy(self.location.as_ref())
-            && !truthy(self.api_key.as_ref())
-            && custom_base_url.is_none()
-        {
-            self.location = Some("global".to_owned());
-        }
+        // `Credentials::resolve` already defaulted the location for a Vertex
+        // client with neither location nor api key.
         let project_and_location = truthy(self.project.as_ref()) && truthy(self.location.as_ref());
         let has_auth = project_and_location || truthy(self.api_key.as_ref());
         if !has_auth && custom_base_url.is_none() {
@@ -260,7 +285,7 @@ impl Credentials {
             {
                 // Vertex Express or global endpoint case.
                 Some("https://aiplatform.googleapis.com/".to_owned())
-            } else if project_and_location && (location == "us" || location == "eu") {
+            } else if project_and_location && matches!(location, "us" | "eu") {
                 Some(format!("https://aiplatform.{location}.rep.googleapis.com/"))
             } else if project_and_location {
                 Some(format!("https://{location}-aiplatform.googleapis.com/"))
@@ -284,9 +309,7 @@ fn patch_http_options(
     headers.insert("x-goog-api-client".to_owned(), version_header);
     headers.insert("Content-Type".to_owned(), "application/json".to_owned());
     let user = user.unwrap_or_default();
-    if let Some(user_headers) = user.headers {
-        headers.extend(user_headers);
-    }
+    headers.extend(user.headers.unwrap_or_default());
     let Some(base_url) = user.base_url.or(base_url) else {
         return Err(ErrorObject::new("HTTP options are not correctly set.").thrown());
     };
@@ -404,16 +427,11 @@ impl GoogleGenAi {
 
     /// `shouldPrependVertexProjectPath` for a POST request.
     fn should_prepend_vertex_project_path(&self, path: &str) -> bool {
-        if self.http_options.base_url_resource_scope == Some(ResourceScope::Collection) {
-            return false;
-        }
-        if !self.vertexai {
-            return false;
-        }
-        if !truthy(self.project.as_ref()) || !truthy(self.location.as_ref()) {
-            return false;
-        }
-        !path.starts_with("projects/")
+        self.vertexai
+            && self.http_options.base_url_resource_scope != Some(ResourceScope::Collection)
+            && truthy(self.project.as_ref())
+            && truthy(self.location.as_ref())
+            && !path.starts_with("projects/")
     }
 
     /// `getHeadersInternal`: `httpOptions.headers` appended into a `Headers`

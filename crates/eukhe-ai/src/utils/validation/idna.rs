@@ -66,10 +66,7 @@ pub(crate) fn is_idn_hostname(value: &str) -> bool {
         if !is_valid_label_length(label) {
             return false;
         }
-        let direction = match ace_body(label) {
-            Some(body) => puny_label(body),
-            None => unicode_label(label),
-        };
+        let direction = ace_body(label).map_or_else(|| unicode_label(label), puny_label);
         domain = match (domain, direction) {
             (_, None)
             | (Label::RightToLeft, Some(Label::Nonletter))
