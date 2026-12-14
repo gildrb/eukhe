@@ -12,14 +12,14 @@ fn main() {
     // error output. Everything else keeps the default report.
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        // A panic payload is a String or a &str: read its text once, from
+        // whichever shape it arrived in, and ask the question once.
         let broken_pipe = info
             .payload()
             .downcast_ref::<String>()
-            .is_some_and(|message| message.contains("Broken pipe"))
-            || info
-                .payload()
-                .downcast_ref::<&str>()
-                .is_some_and(|message| message.contains("Broken pipe"));
+            .map(String::as_str)
+            .or_else(|| info.payload().downcast_ref::<&str>().copied())
+            .is_some_and(|message| message.contains("Broken pipe"));
         if broken_pipe {
             std::process::exit(0);
         }

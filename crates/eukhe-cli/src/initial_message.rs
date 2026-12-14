@@ -15,17 +15,17 @@ pub fn build_initial_message(
     file_text: Option<&str>,
     stdin_content: Option<&str>,
 ) -> InitialMessageResult {
-    let mut parts: Vec<String> = Vec::new();
-    if let Some(stdin_content) = stdin_content {
-        parts.push(stdin_content.to_string());
-    }
-    if let Some(file_text) = file_text.filter(|text| !text.is_empty()) {
-        parts.push(file_text.to_string());
-    }
-    if let Some(first) = messages.first() {
-        parts.push(first.clone());
-        messages.remove(0);
-    }
+    // The parts, in order: stdin as given, the @file text when non-empty,
+    // and the first message. Presence rides on the types for both texts;
+    // the message list gives at most its first element, counted once here
+    // so an empty list drains nothing (drain(..1) would panic on it).
+    let message_count = messages.len().min(1);
+    let parts: Vec<String> = stdin_content
+        .into_iter()
+        .map(str::to_owned)
+        .chain(file_text.filter(|text| !text.is_empty()).map(str::to_owned))
+        .chain(messages.drain(..message_count))
+        .collect();
     InitialMessageResult {
         initial_message: (!parts.is_empty()).then(|| parts.join("\n\n")),
     }
