@@ -47,7 +47,7 @@ use eukhe_durable::harness::types::{
 };
 use eukhe_durable::harness::{Conversation, GENERATION_TASK};
 use eukhe_durable::session::{SessionError, SessionResult};
-use eukhe_durable::types::{EntryDraft, TaskId};
+use eukhe_durable::types::{ConversationId, EntryDraft, TaskId};
 use eukhe_types::acceptance::{
     AcceptanceCheck, AcceptanceEnd, AcceptanceLabel, AttackOutcome, CheckResult, CheckSpec,
     CheckVerdict, StrengthBar, StrengthMark,
@@ -460,19 +460,11 @@ impl Verifier {
         probe.messages = user_messages(conversation, MAX_USER_MESSAGE_CHARS, cx).await?;
         let mark = self.attacker.attack(probe, cx).await?;
         let conversation_id = conversation.id();
-        conversation
-            .commit(
-                move |tx| async move {
-                    let (draft, mut doc) = open_doc(&tx, &ACCEPTANCE_DOC, conversation_id).await?;
-                    if doc.revision != revision {
-                        return Ok(());
-                    }
-                    doc.add_attack(mark);
-                    write_doc(&draft, &doc)
-                },
-                cx,
-            )
-            .await
+        record_on_revision(conversation, conversation_id, revision, cx, move |doc| {
+            doc.add_attack(mark);
+            Ok(())
+        })
+        .await
     }
 
     /// Measure the strength of check `index` of `revision` with `probe` and
@@ -499,29 +491,20 @@ impl Verifier {
             measured_at: now_millis(),
         };
         let conversation_id = conversation.id();
-        conversation
-            .commit(
-                move |tx| async move {
-                    let (draft, mut doc) = open_doc(&tx, &ACCEPTANCE_DOC, conversation_id).await?;
-                    if doc.revision != revision {
-                        return Ok(());
-                    }
-                    let (admitted, next) = strength::record(
-                        Actor::Verifier,
-                        u64::try_from(index).unwrap_or(u64::MAX),
-                        mark_of(&mark),
-                        &doc.gauges(),
-                    )
-                    .map_err(core_error)?;
-                    if admitted {
-                        doc.adopt_mark(&next, index, mark)?;
-                        write_doc(&draft, &doc)?;
-                    }
-                    Ok(())
-                },
-                cx,
+        record_on_revision(conversation, conversation_id, revision, cx, move |doc| {
+            let (admitted, next) = strength::record(
+                Actor::Verifier,
+                u64::try_from(index).unwrap_or(u64::MAX),
+                mark_of(&mark),
+                &doc.gauges(),
             )
-            .await
+            .map_err(core_error)?;
+            if admitted {
+                doc.adopt_mark(&next, index, mark)?;
+            }
+            Ok(())
+        })
+        .await
     }
 
     /// The worker's effect clears how the last claim ended: the result
@@ -546,6 +529,31 @@ impl Verifier {
             )
             .await
     }
+}
+
+/// A verifier record that lands only while the acceptance document
+/// still holds revision `of`: a change of the checks meanwhile (another
+/// revision) drops it.
+async fn record_on_revision(
+    conversation: &Conversation,
+    conversation_id: ConversationId,
+    of: u64,
+    cx: &Context,
+    record: impl FnOnce(&mut AcceptanceDoc) -> SessionResult<()> + Send + 'static,
+) -> SessionResult<()> {
+    conversation
+        .commit(
+            move |tx| async move {
+                let (draft, mut doc) = open_doc(&tx, &ACCEPTANCE_DOC, conversation_id).await?;
+                if doc.revision != of {
+                    return Ok(());
+                }
+                record(&mut doc)?;
+                write_doc(&draft, &doc)
+            },
+            cx,
+        )
+        .await
 }
 
 /// Claim this revision and ask for its next step. Once the run limit is
@@ -721,15 +729,15 @@ fn outcome_line(doc: &AcceptanceDoc) -> String {
         .checks
         .iter()
         .enumerate()
-        .filter_map(|(index, check)| match &check.result {
-            Some(result) if result.verdict == CheckVerdict::Confirmed => None,
-            Some(result) => Some(format!(
+        .filter_map(|(index, check)| match standing_of(check) {
+            Standing::Confirmed => None,
+            Standing::Judged(result) => Some(format!(
                 "check {} {} ({})",
                 index + 1,
                 result.verdict.slug(),
                 result.summary
             )),
-            None => Some(format!("check {} not judged", index + 1)),
+            Standing::NotJudged => Some(format!("check {} not judged", index + 1)),
         })
         .collect();
     if open.is_empty() {
@@ -739,20 +747,37 @@ fn outcome_line(doc: &AcceptanceDoc) -> String {
     }
 }
 
+/// A check's verdict as the lines of a verdict read it: the confirmed
+/// hold their place, every other one names how it ended.
+enum Standing<'a> {
+    Confirmed,
+    Judged(&'a CheckResult),
+    NotJudged,
+}
+
+fn standing_of(check: &AcceptanceCheck) -> Standing<'_> {
+    match &check.result {
+        Some(result) if result.verdict == CheckVerdict::Confirmed => Standing::Confirmed,
+        Some(result) => Standing::Judged(result),
+        None => Standing::NotJudged,
+    }
+}
+
 /// What the measurement of `check`'s strength on the state `now` shows;
 /// `None` for a judge and the intent check (no code to break for them).
-///
-/// # Errors
-///
-/// A compiled-core failure.
-pub(crate) fn strength_text(check: &AcceptanceCheck, now: u64) -> SessionResult<Option<String>> {
+/// The caller holds the check's strength (`strength_of`) already.
+pub(crate) fn strength_text_of(
+    check: &AcceptanceCheck,
+    now: u64,
+    strength: Strength,
+) -> Option<String> {
     let pct = match check.spec.bar() {
-        StrengthBar::Exempt => return Ok(None),
-        StrengthBar::Waived => return Ok(Some("strength waived by the task's owner".to_owned())),
+        StrengthBar::Exempt => return None,
+        StrengthBar::Waived => return Some("strength waived by the task's owner".to_owned()),
         StrengthBar::Needs(pct) => pct,
     };
     let mark = check.strength.as_ref().filter(|mark| mark.at == now);
-    Ok(Some(match (strength_of(check, now)?, mark) {
+    Some(match (strength, mark) {
         (Strength::Strong, Some(mark)) => format!(
             "caught {} of {} breaks (needs {pct} %)",
             mark.caught, mark.ran
@@ -790,7 +815,17 @@ pub(crate) fn strength_text(check: &AcceptanceCheck, now: u64) -> SessionResult<
         (Strength::Strong | Strength::Weak | Strength::Unshown | Strength::Free, _) => {
             format!("not measured on this state (needs {pct} % of the breaks caught)")
         }
-    }))
+    })
+}
+
+/// What the measurement of `check`'s strength on the state `now` shows;
+/// `None` for a judge and the intent check (no code to break for them).
+///
+/// # Errors
+///
+/// A compiled-core failure.
+pub(crate) fn strength_text(check: &AcceptanceCheck, now: u64) -> SessionResult<Option<String>> {
+    Ok(strength_text_of(check, now, strength_of(check, now)?))
 }
 
 /// Complete the line of a passed claim with the breaks its checks caught
@@ -799,7 +834,8 @@ fn strength_line(doc: &AcceptanceDoc, now: u64, outcome: &str) -> SessionResult<
     let (mut caught, mut ran, mut shown) = (0_u64, 0_u64, false);
     let mut blocks = Vec::new();
     for (index, check) in doc.checks.iter().enumerate() {
-        match strength_of(check, now)? {
+        let strength = strength_of(check, now)?;
+        match strength {
             Strength::Strong => {
                 shown = true;
                 if let Some(mark) = &check.strength {
@@ -808,7 +844,7 @@ fn strength_line(doc: &AcceptanceDoc, now: u64, outcome: &str) -> SessionResult<
                 }
             }
             Strength::Weak | Strength::Unshown => {
-                if let Some(text) = strength_text(check, now)? {
+                if let Some(text) = strength_text_of(check, now, strength) {
                     blocks.push(format!("check {}: {text}", index + 1));
                 }
             }
@@ -921,12 +957,12 @@ fn return_text(doc: &AcceptanceDoc) -> String {
     let mut intent_unmet = false;
     for (index, check) in doc.checks.iter().enumerate() {
         let head = format!("{}. {}", index + 1, describe(&check.spec));
-        match &check.result {
-            Some(result) if result.verdict == CheckVerdict::Confirmed => {
+        match standing_of(check) {
+            Standing::Confirmed => {
                 lines.push(format!("{head}: confirmed"));
                 continue;
             }
-            Some(result) => {
+            Standing::Judged(result) => {
                 lines.push(format!(
                     "{head}: {}: {}",
                     result.verdict.slug(),
@@ -936,7 +972,7 @@ fn return_text(doc: &AcceptanceDoc) -> String {
                     lines.push(format!("<evidence>\n{}\n</evidence>", result.evidence));
                 }
             }
-            None => lines.push(format!("{head}: not judged")),
+            Standing::NotJudged => lines.push(format!("{head}: not judged")),
         }
         intent_unmet |= matches!(check.spec, CheckSpec::Intent { .. });
     }

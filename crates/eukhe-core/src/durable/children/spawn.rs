@@ -46,7 +46,7 @@ use super::registry::{
 };
 use super::requests::{
     commit, conversation_of, cx, list_argument, now_ms, optional_argument, optional_count, trimmed,
-    watch_children,
+    watch_children, whole_ms,
 };
 use super::task::{child_options, ChildTaskInput, ReportMode, TreeSpawn};
 use super::tree::{self, Half, Local, Slot, SplitRequest};
@@ -261,6 +261,12 @@ struct Gathered {
     now: u64,
 }
 
+/// The place of a session in the tree; one outside it is refused with
+/// the tree's own error.
+fn place_of(place: Option<&TreePlace>) -> Result<&TreePlace, String> {
+    place.ok_or_else(|| tree::OUTSIDE_TREE.to_owned())
+}
+
 impl Gathered {
     /// The carve of a child the core gave `limit` up to `deadline`;
     /// `named`: the spawn's own budget, carved when the crown is
@@ -282,9 +288,7 @@ impl Gathered {
     }
 
     fn place(&self) -> Result<&TreePlace, String> {
-        self.place
-            .as_ref()
-            .ok_or_else(|| tree::OUTSIDE_TREE.to_owned())
+        place_of(self.place.as_ref())
     }
 
     /// The place of child `dir` of this session.
@@ -420,7 +424,7 @@ pub(super) async fn admit_spawns(
         place: children.services.place.clone(),
         report: gate.report(),
         keep: gate.keep(),
-        now: epoch_ms(),
+        now: whole_ms(now_ms()),
     };
     let spawned_by_request_id = children.request_anchor(api.as_ref());
     let task = children.task.as_definition_ref();
@@ -672,15 +676,6 @@ async fn return_carves(children: &Children, carved: &Mutex<Vec<String>>, reason:
     }
 }
 
-/// The wall clock in Unix milliseconds.
-pub(super) fn epoch_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| {
-            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
-        })
-}
-
 // ---------------------------------------------------------------------------
 // rlm.run / rlm.split
 // ---------------------------------------------------------------------------
@@ -865,9 +860,8 @@ async fn session_local(
     harness: &Harness,
     conversation_id: ConversationId,
 ) -> anyhow::Result<Local> {
-    let Some(place) = &children.services.place else {
-        bail!("{}", tree::OUTSIDE_TREE);
-    };
+    let place =
+        place_of(children.services.place.as_ref()).map_err(|refusal| anyhow!("{refusal}"))?;
     Ok(tree::read_local(harness, conversation_id, &cx())
         .await?
         .unwrap_or_else(|| open_local(place, children.services.budget.report().as_ref())))
