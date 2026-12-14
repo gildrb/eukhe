@@ -33,7 +33,7 @@ use crate::daemon_session_list::{
     format_session_list_table, get_session_summaries, live_session_summary,
     matches_session_id_suffix, string_field,
 };
-use crate::public_command::{exit_code_for, usage_error, UsageError};
+use crate::public_command::usage_error;
 
 /// Parsed arguments for one daemon client command.
 #[derive(Debug)]
@@ -45,26 +45,6 @@ struct ParsedDaemonCommand {
     /// the TS `runDaemonClientCommand` fallthrough. The public router
     /// intercepts help requests before this layer.
     help: bool,
-}
-
-/// The machine error class for one daemon-command failure: a stable
-/// reason for the JSON error document.
-fn json_error_reason(error: &anyhow::Error, message: &str) -> &'static str {
-    if error.downcast_ref::<UsageError>().is_some() {
-        if message.starts_with("Unknown") {
-            "unknown_command"
-        } else {
-            "invalid_arguments"
-        }
-    } else if message.starts_with("Timed out") {
-        "timeout"
-    } else if message.starts_with("Failed to connect")
-        || message.starts_with("Connection to the Eukhe daemon closed")
-    {
-        "network_error"
-    } else {
-        "api_error"
-    }
 }
 
 /// Run one internal daemon command. Errors are printed by the public command
@@ -90,15 +70,7 @@ pub(crate) fn run_daemon_command(command: &str, args: &[String]) -> Result<Optio
     });
     match result {
         Ok(()) => Ok(None),
-        Err(error) if json => {
-            let message = error.to_string();
-            crate::json_out::print_json_error(
-                "error",
-                json_error_reason(&error, &message),
-                &message,
-            );
-            Ok(Some(exit_code_for(&error)))
-        }
+        Err(error) if json => Ok(Some(crate::json_out::report_failure(&error, true))),
         Err(error) => Err(error),
     }
 }

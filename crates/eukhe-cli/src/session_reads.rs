@@ -19,7 +19,7 @@ use eukhe_core::durable::{
 use eukhe_core::session::discovery::looks_like_session_path;
 use eukhe_durable::types::EntryRecord;
 
-use crate::public_command::{exit_code_for, usage_error, UsageError};
+use crate::public_command::usage_error;
 use eukhe_daemon::worker::durable_host::wire_messages::transcript_messages;
 
 /// How long `events --follow` waits between reads of the storage.
@@ -130,29 +130,12 @@ fn run_read_command(
     let json = crate::public_command::wants_json(args);
     let command = match parse_read_command(name, usage, args, from_flag, follow_flag) {
         Ok(command) => command,
-        Err(error) => return report(&error, json),
+        Err(error) => return crate::json_out::report_failure(&error, json),
     };
     match print(&command) {
         Ok(()) => 0,
-        Err(error) => report(&error, command.json),
+        Err(error) => crate::json_out::report_failure(&error, command.json),
     }
-}
-
-/// The error report for one failure: the human `Error:` line, or the
-/// one-line JSON error document on stderr for a `--json` run. The value is
-/// the process exit code (`2` for a shaped argument error, `1` otherwise).
-fn report(error: &anyhow::Error, json: bool) -> i32 {
-    if json {
-        let reason = if error.downcast_ref::<UsageError>().is_some() {
-            "invalid_arguments"
-        } else {
-            "api_error"
-        };
-        crate::json_out::print_json_error("error", reason, &error.to_string());
-    } else {
-        eprintln!("Error: {error:#}");
-    }
-    exit_code_for(error)
 }
 
 /// Print `eukhe messages`' lines: the session's transcript mapped like the

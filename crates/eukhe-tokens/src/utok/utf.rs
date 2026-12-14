@@ -142,6 +142,49 @@ impl Unit for u32 {
     }
 }
 
+/// The codepoints of `units`, permissively decoded (utf.rs semantics:
+/// malformed sequences and lone surrogates yield U+FFFD, consuming minimally).
+pub(crate) struct DecodedChars<'a, U: Unit> {
+    units: &'a [U],
+    pos: usize,
+}
+
+impl<U: Unit> Iterator for DecodedChars<'_, U> {
+    type Item = char;
+
+    #[inline]
+    fn next(&mut self) -> Option<char> {
+        if self.pos >= self.units.len() {
+            return None;
+        }
+        let (c, n) = U::decode(self.units, self.pos);
+        self.pos += n;
+        Some(c)
+    }
+}
+
+impl<'a, U: Unit> DecodedChars<'a, U> {
+    /// Decode from the first unit.
+    pub(crate) fn new(units: &'a [U]) -> Self {
+        Self { units, pos: 0 }
+    }
+}
+
+/// The codepoints of `units` as scalar values, for the codepoint-stream
+/// consumers ([`is_nfc_codepoints`](crate::utok::ucd::is_nfc_codepoints) and
+/// `into_nfc`).
+#[inline]
+pub(crate) fn decoded_cp_units<U: Unit>(units: &[U]) -> impl Iterator<Item = u32> + '_ {
+    DecodedChars::new(units).map(u32::from)
+}
+
+/// `units` reinterpreted as `&str` when the flavor is UTF-8 and the bytes
+/// are valid — the borrowed fast path of the UTF-8 callers.
+#[inline]
+pub(crate) fn as_str<U: Unit>(units: &[U]) -> Option<&str> {
+    std::str::from_utf8(U::as_utf8(units)?).ok()
+}
+
 /// Borrowable text in any flavor. Public entry type for
 /// [`Encoding::count`](crate::utok::Encoding::count) / `encode`.
 pub(crate) trait Utf {

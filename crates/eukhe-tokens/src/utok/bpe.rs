@@ -35,7 +35,7 @@ use std::{
 use crate::utok::{
     pretoken::{self, Splitter},
     ucd,
-    utf::Unit,
+    utf::{DecodedChars, Unit, decoded_cp_units},
 };
 
 /// Firefox/rustc Fx hash: multiplicative word-at-a-time mixing. Rank
@@ -609,31 +609,14 @@ fn piece_bytes<'a, U: Unit>(piece: &'a [U], buf: &'a mut Vec<u8>) -> &'a [u8] {
 /// Permissive whole-input decode (malformed units → U+FFFD).
 fn decode_lossy<U: Unit>(units: &[U]) -> String {
     let mut s = String::with_capacity(units.len());
-    let mut i = 0;
-    while i < units.len() {
-        let (c, n) = U::decode(units, i);
-        i += n;
-        s.push(c);
-    }
+    s.extend(DecodedChars::new(units));
     s
 }
 
 /// NFC quick-check over the decoded codepoint stream, allocation-free
 /// (conservative: `false` means "may need normalization").
 fn nfc_quick<U: Unit>(units: &[U]) -> bool {
-    struct Cps<'a, U: Unit>(&'a [U], usize);
-    impl<U: Unit> Iterator for Cps<'_, U> {
-        type Item = u32;
-
-        fn next(&mut self) -> Option<u32> {
-            (self.1 < self.0.len()).then(|| {
-                let (c, n) = U::decode(self.0, self.1);
-                self.1 += n;
-                c as u32
-            })
-        }
-    }
-    ucd::is_nfc_codepoints(Cps(units, 0))
+    ucd::is_nfc_codepoints(decoded_cp_units(units))
 }
 
 #[cfg(test)]

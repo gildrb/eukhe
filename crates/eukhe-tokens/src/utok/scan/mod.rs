@@ -75,6 +75,15 @@ pub(crate) mod cls {
         !is_ws(c) && !is_letter(c) && !is_number(c)
     }
 
+    /// `[\p{P}\p{S}]` — the reference regex class of `DeepSeek`'s
+    /// punctuation/symbol alternates. Via [`group`], so the 17.0
+    /// symbol/punctuation additions stay outside the class like the
+    /// reference engine sees them.
+    #[inline]
+    pub(crate) fn is_punct_symbol(c: char) -> bool {
+        matches!(group(c), GCG::Punctuation | GCG::Symbol)
+    }
+
     #[inline]
     pub(crate) const fn is_ws(c: char) -> bool {
         c.is_whitespace()
@@ -178,7 +187,7 @@ fn word_end<U: Unit>(
 ) -> Option<usize> {
     let (first, len) = U::decode(units, pos);
     let in_run = letter(first);
-    if !in_run && (matches!(first, '\r' | '\n') || excluded_prefix(first)) {
+    if !in_run && (newline(first) || excluded_prefix(first)) {
         return None;
     }
     let end = run_end(units, pos + len, letter);
@@ -199,7 +208,7 @@ fn cased_word_end<U: Unit>(
     let (first, len) = U::decode(units, pos);
     let mut start = pos;
     if !cls::letter_or_mark(first) {
-        if matches!(first, '\r' | '\n') || cls::is_number(first) {
+        if newline(first) || cls::is_number(first) {
             return None;
         }
         start += len;
@@ -243,7 +252,12 @@ fn punct_end<U: Unit>(
     (end > start).then(|| run_end(units, end, tail))
 }
 
-fn newline(c: char) -> bool {
+/// A carriage return or line feed. The scanners' `\r`/`\n` class: the
+/// newline runs of the word prefixes and the tail of the whitespace and
+/// punctuation alternates (`\r` appears in every reference pattern beside
+/// `\n`).
+#[inline]
+pub(crate) const fn newline(c: char) -> bool {
     matches!(c, '\r' | '\n')
 }
 
@@ -275,7 +289,7 @@ pub(crate) fn ws_end<U: Unit>(units: &[U], pos: usize) -> Option<usize> {
             break;
         }
         i += n;
-        if c == '\r' || c == '\n' {
+        if newline(c) {
             last_nl_end = Some(i);
         }
         last_len = n;

@@ -24,7 +24,7 @@
 //! `tests` below.
 
 use super::{cls, digits_end, newline, punct_end, run_end, word_end, ws_end};
-use crate::utok::{ucd::GeneralCategoryGroup as GCG, utf::Unit};
+use crate::utok::utf::Unit;
 
 /// Split `units` into pieces of the full three-stage chain, in order,
 /// covering the input exactly.
@@ -74,13 +74,6 @@ const fn is_cjk(c: char) -> bool {
     matches!(c as u32, 0x3040..=0x30FF | 0x4E00..=0x9FA5)
 }
 
-/// `[\p{P}\p{S}]`. Via [`cls::group`], so the 17.0 symbol/punctuation
-/// additions stay outside the class like the reference engine sees them.
-#[inline]
-fn is_ps(c: char) -> bool {
-    matches!(cls::group(c), GCG::Punctuation | GCG::Symbol)
-}
-
 /// Stage 2: `[一-龥぀-ゟ゠-ヿ]+` at `pos`.
 fn cjk_end<U: Unit>(units: &[U], pos: usize) -> Option<usize> {
     let i = run_end(units, pos, is_cjk);
@@ -102,8 +95,8 @@ fn main_end<U: Unit>(units: &[U], pos: usize) -> Option<usize> {
 
     // Letter and mark runs exclude punctuation and symbols from their
     // prefix, the same class that forms the punctuation alternate.
-    word_end(units, pos, cls::letter_or_mark, is_ps)
-        .or_else(|| punct_end(units, pos, is_ps, newline))
+    word_end(units, pos, cls::letter_or_mark, cls::is_punct_symbol)
+        .or_else(|| punct_end(units, pos, cls::is_punct_symbol, newline))
         .or_else(|| ws_end(units, pos))
 }
 

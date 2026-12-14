@@ -31,7 +31,7 @@ use super::constants::{
     is_funny_space, is_punct_sym, is_stripped_control, is_stripped_private, is_symbol_letter,
     is_variation_selector,
 };
-use crate::utok::utf::Unit;
+use crate::utok::utf::{DecodedChars, Unit, as_str, decoded_cp_units};
 
 /// The stream class of one codepoint.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -190,33 +190,6 @@ fn fold_chars(chars: impl Iterator<Item = char>, fold_quotes: bool, cap: usize) 
     out
 }
 
-/// `units` reinterpreted as `&str` when the flavor is UTF-8 and the bytes are
-/// valid — the common case, which keeps [`nfc`]'s borrowed fast path.
-fn as_str<U: Unit>(units: &[U]) -> Option<&str> {
-    std::str::from_utf8(U::as_utf8(units)?).ok()
-}
-
-/// Codepoints decoded permissively off raw units (utf.rs semantics: malformed
-/// sequences and lone surrogates yield U+FFFD, consuming minimally).
-struct UnitChars<'a, U: Unit> {
-    units: &'a [U],
-    pos: usize,
-}
-
-impl<U: Unit> Iterator for UnitChars<'_, U> {
-    type Item = char;
-
-    #[inline]
-    fn next(&mut self) -> Option<char> {
-        if self.pos >= self.units.len() {
-            return None;
-        }
-        let (c, n) = U::decode(self.units, self.pos);
-        self.pos += n;
-        Some(c)
-    }
-}
-
 /// [`nfc`] over any input flavor. Valid UTF-8 keeps the borrowed fast path;
 /// UTF-16/UTF-32 (and malformed UTF-8) decode permissively straight into the
 /// folding loop when the stream is already NFC (the common case, one pass);
@@ -225,14 +198,14 @@ pub(crate) fn nfc_units<U: Unit>(units: &[U], fold_quotes: bool) -> Cow<'_, str>
     if let Some(text) = as_str(units) {
         return nfc(text, fold_quotes);
     }
-    if is_nfc_codepoints(UnitChars { units, pos: 0 }.map(u32::from)) {
+    if is_nfc_codepoints(decoded_cp_units(units)) {
         return Cow::Owned(fold_chars(
-            UnitChars { units, pos: 0 },
+            DecodedChars::new(units),
             fold_quotes,
             units.len(),
         ));
     }
-    let composed: String = UnitChars { units, pos: 0 }.collect::<String>().into_nfc();
+    let composed: String = DecodedChars::new(units).collect::<String>().into_nfc();
     let folded = fold_chars(composed.chars(), fold_quotes, composed.len());
     Cow::Owned(folded)
 }
