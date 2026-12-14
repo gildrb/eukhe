@@ -19,6 +19,74 @@ use crate::utils::js::number_to_js_string;
 
 type ErrorResult = Result<bool, JsError>;
 
+/// One limit keyword in a [`NUMBER_LIMITS`]/[`COUNT_LIMITS`] row: name, the
+/// keyword reader, the message's comparison or verb, and whether the value
+/// passes the limit.
+type LimitRow = (
+    &'static str,
+    fn(&JsValue) -> Option<f64>,
+    &'static str,
+    fn(f64, f64) -> bool,
+);
+
+/// The number keywords (`exclusiveMaximum`, `exclusiveMinimum`, `maximum`,
+/// `minimum`) in the engine's order. `check` and `Errors` evaluate exactly
+/// these four, in this order.
+pub(crate) const NUMBER_LIMITS: [LimitRow; 4] = [
+    (
+        "exclusiveMaximum",
+        keywords::exclusive_maximum,
+        "<",
+        |value, limit| value < limit,
+    ),
+    (
+        "exclusiveMinimum",
+        keywords::exclusive_minimum,
+        ">",
+        |value, limit| value > limit,
+    ),
+    ("maximum", keywords::maximum, "<=", |value, limit| {
+        value <= limit
+    }),
+    ("minimum", keywords::minimum, ">=", |value, limit| {
+        value >= limit
+    }),
+];
+
+/// The count keywords in the engine's order: name, limit keyword, message
+/// verb, and whether `count <verb> limit` passes.
+const COUNT_LIMITS: [LimitRow; 4] = [
+    (
+        "minProperties",
+        keywords::min_properties,
+        "fewer than",
+        |count, limit| count >= limit,
+    ),
+    (
+        "maxProperties",
+        keywords::max_properties,
+        "more than",
+        |count, limit| count <= limit,
+    ),
+    (
+        "minItems",
+        keywords::min_items,
+        "fewer than",
+        |count, limit| count >= limit,
+    ),
+    (
+        "maxItems",
+        keywords::max_items,
+        "more than",
+        |count, limit| count <= limit,
+    ),
+];
+
+/// The instance path of a sub-value: `path` plus one JSON Pointer segment.
+fn child_path(path: &str, segment: impl std::fmt::Display) -> String {
+    format!("{path}/{segment}")
+}
+
 fn error(keyword: &'static str, instance_path: &str, message: String) -> SchemaError {
     SchemaError {
         keyword,
@@ -264,6 +332,43 @@ impl<'s> Engine<'_, 's> {
         }
     }
 
+    /// One `properties`/`patternProperties` property: the child schema runs at
+    /// `path/<key>` and its key is recorded.
+    fn error_property(
+        &mut self,
+        cx: &mut ErrorContext,
+        path: &str,
+        key: &str,
+        property_schema: &'s JsValue,
+        property_value: &JsValue,
+    ) -> ErrorResult {
+        if !self.error_schema_push_stack(
+            cx,
+            &child_path(path, key),
+            property_schema,
+            property_value,
+        )? {
+            return Ok(false);
+        }
+        Ok(cx.check.add_key(key))
+    }
+
+    /// One positional item: the item schema runs at `path/<index>` and its
+    /// index is recorded.
+    fn error_item(
+        &mut self,
+        cx: &mut ErrorContext,
+        path: &str,
+        index: usize,
+        item_schema: &'s JsValue,
+        item: &JsValue,
+    ) -> ErrorResult {
+        if !self.error_schema_push_stack(cx, &child_path(path, index), item_schema, item)? {
+            return Ok(false);
+        }
+        Ok(cx.check.add_index(index))
+    }
+
     #[allow(clippy::too_many_lines)] // One branch per object keyword, in TypeBox's order.
     fn error_object(
         &mut self,
@@ -295,12 +400,8 @@ impl<'s> Engine<'_, 's> {
             let mut additional_keys = false;
             for (key, property_value) in object.entries() {
                 let is_additional_property = regexp.test(key)
-                    || (self.error_schema_push_stack(
-                        cx,
-                        &format!("{path}/{key}"),
-                        additional,
-                        property_value,
-                    )? && cx.check.add_key(key));
+                    || (self.error_property(cx, path, key, additional, property_value)?
+                        && cx.check.add_key(key));
                 additional_keys |= !is_additional_property;
             }
             if additional_keys {
@@ -370,12 +471,8 @@ impl<'s> Engine<'_, 's> {
                 let regexp = self.regexps.unicode(&pattern)?;
                 for (key, property_value) in object.entries() {
                     if regexp.test(key) {
-                        ok &= self.error_schema_push_stack(
-                            cx,
-                            &format!("{path}/{key}"),
-                            property_schema,
-                            property_value,
-                        )? && cx.check.add_key(key);
+                        ok &=
+                            self.error_property(cx, path, key, property_schema, property_value)?;
                     }
                 }
             }
@@ -384,12 +481,7 @@ impl<'s> Engine<'_, 's> {
             for (key, property_schema) in properties.entries() {
                 if object.has_property_key(&key) {
                     let property_value = property(object, &key);
-                    ok &= self.error_schema_push_stack(
-                        cx,
-                        &format!("{path}/{key}"),
-                        property_schema,
-                        &property_value,
-                    )? && cx.check.add_key(&key);
+                    ok &= self.error_property(cx, path, &key, property_schema, &property_value)?;
                 }
             }
         }
@@ -398,7 +490,7 @@ impl<'s> Engine<'_, 's> {
             for key in object.keys() {
                 if !self.error_schema(
                     cx,
-                    &format!("{path}/{key}"),
+                    &child_path(path, key),
                     names,
                     &JsValue::String(key.to_owned()),
                 )? {
@@ -413,27 +505,18 @@ impl<'s> Engine<'_, 's> {
                 ));
             }
         }
-        if let Some(limit) = keywords::min_properties(schema) {
-            ok &= usize_to_f64(object.len()) >= limit
-                || cx.add_error(error(
-                    "minProperties",
-                    path,
-                    format!(
-                        "must not have fewer than {} properties",
-                        number_to_js_string(limit)
-                    ),
-                ));
-        }
-        if let Some(limit) = keywords::max_properties(schema) {
-            ok &= usize_to_f64(object.len()) <= limit
-                || cx.add_error(error(
-                    "maxProperties",
-                    path,
-                    format!(
-                        "must not have more than {} properties",
-                        number_to_js_string(limit)
-                    ),
-                ));
+        for (keyword, limit_of, verb, passes) in COUNT_LIMITS {
+            if let Some(limit) = limit_of(schema) {
+                ok &= passes(usize_to_f64(object.len()), limit)
+                    || cx.add_error(error(
+                        keyword,
+                        path,
+                        format!(
+                            "must not have {verb} {} properties",
+                            number_to_js_string(limit)
+                        ),
+                    ));
+            }
         }
         Ok(ok)
     }
@@ -453,13 +536,7 @@ impl<'s> Engine<'_, 's> {
         {
             // `G.Every`: stops at the first failing additional item.
             for (index, item) in items.iter().enumerate().skip(tuple.len()) {
-                if !(self.error_schema_push_stack(
-                    cx,
-                    &format!("{path}/{index}"),
-                    additional,
-                    item,
-                )? && cx.check.add_index(index))
-                {
+                if !self.error_item(cx, path, index, additional, item)? {
                     ok = false;
                     break;
                 }
@@ -483,23 +560,13 @@ impl<'s> Engine<'_, 's> {
             match item_schemas {
                 Items::Sized(tuple) => {
                     for (index, (item_schema, item)) in tuple.iter().zip(items).enumerate() {
-                        ok &= self.error_schema_push_stack(
-                            cx,
-                            &format!("{path}/{index}"),
-                            item_schema,
-                            item,
-                        )? && cx.check.add_index(index);
+                        ok &= self.error_item(cx, path, index, item_schema, item)?;
                     }
                 }
                 Items::Unsized(item_schema) => {
                     let offset = keywords::prefix_items(schema).map_or(0, <[JsValue]>::len);
                     for (index, item) in items.iter().enumerate().skip(offset) {
-                        ok &= self.error_schema_push_stack(
-                            cx,
-                            &format!("{path}/{index}"),
-                            item_schema,
-                            item,
-                        )? && cx.check.add_index(index);
+                        ok &= self.error_item(cx, path, index, item_schema, item)?;
                     }
                 }
             }
@@ -511,16 +578,15 @@ impl<'s> Engine<'_, 's> {
                 <= limit
                 || cx.add_error(error("contains", path, contains_message()));
         }
-        if let Some(limit) = keywords::max_items(schema) {
-            ok &= usize_to_f64(items.len()) <= limit
-                || cx.add_error(error(
-                    "maxItems",
-                    path,
-                    format!(
-                        "must not have more than {} items",
-                        number_to_js_string(limit)
-                    ),
-                ));
+        for (keyword, limit_of, verb, passes) in COUNT_LIMITS {
+            if let Some(limit) = limit_of(schema) {
+                ok &= passes(usize_to_f64(items.len()), limit)
+                    || cx.add_error(error(
+                        keyword,
+                        path,
+                        format!("must not have {verb} {} items", number_to_js_string(limit)),
+                    ));
+            }
         }
         if let (Some(limit), Some(contains)) =
             (keywords::min_contains(schema), keywords::contains(schema))
@@ -528,26 +594,10 @@ impl<'s> Engine<'_, 's> {
             ok &= self.count_contains(&mut cx.check, contains, items, /*add_index*/ true)? >= limit
                 || cx.add_error(error("contains", path, contains_message()));
         }
-        if let Some(limit) = keywords::min_items(schema) {
-            ok &= usize_to_f64(items.len()) >= limit
-                || cx.add_error(error(
-                    "minItems",
-                    path,
-                    format!(
-                        "must not have fewer than {} items",
-                        number_to_js_string(limit)
-                    ),
-                ));
-        }
         if let Some(prefix) = keywords::prefix_items(schema) {
             if !items.is_empty() {
                 for (index, (prefix_schema, item)) in prefix.iter().zip(items).enumerate() {
-                    ok &= self.error_schema_push_stack(
-                        cx,
-                        &format!("{path}/{index}"),
-                        prefix_schema,
-                        item,
-                    )? && cx.check.add_index(index);
+                    ok &= self.error_item(cx, path, index, prefix_schema, item)?;
                 }
             }
         }
@@ -677,11 +727,8 @@ fn add_errors(cx: &mut ErrorContext, failed: Vec<ErrorContext>) {
 
 fn error_number(cx: &mut ErrorContext, path: &str, schema: &JsValue, number: f64) -> bool {
     let mut ok = true;
-    let mut compare = |keyword: &'static str,
-                       limit: Option<f64>,
-                       comparison: &str,
-                       passes: fn(f64, f64) -> bool| {
-        if let Some(limit) = limit {
+    for (keyword, limit_of, comparison, passes) in NUMBER_LIMITS {
+        if let Some(limit) = limit_of(schema) {
             ok &= passes(number, limit)
                 || cx.add_error(error(
                     keyword,
@@ -689,31 +736,7 @@ fn error_number(cx: &mut ErrorContext, path: &str, schema: &JsValue, number: f64
                     format!("must be {comparison} {}", number_to_js_string(limit)),
                 ));
         }
-    };
-    compare(
-        "exclusiveMaximum",
-        keywords::exclusive_maximum(schema),
-        "<",
-        |value, limit| value < limit,
-    );
-    compare(
-        "exclusiveMinimum",
-        keywords::exclusive_minimum(schema),
-        ">",
-        |value, limit| value > limit,
-    );
-    compare(
-        "maximum",
-        keywords::maximum(schema),
-        "<=",
-        |value, limit| value <= limit,
-    );
-    compare(
-        "minimum",
-        keywords::minimum(schema),
-        ">=",
-        |value, limit| value >= limit,
-    );
+    }
     if let Some(divisor) = keywords::multiple_of(schema) {
         ok &= super::engine::is_multiple_of(number, divisor)
             || cx.add_error(error(

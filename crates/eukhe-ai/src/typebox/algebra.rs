@@ -208,6 +208,30 @@ fn literal_kind(constant: &JsonValue) -> Option<&'static str> {
     }
 }
 
+/// The enumerable fields every `~kind` whose JSON `type` is `object` starts
+/// with (`object` and `record`).
+fn object_type_fields() -> JsonObject {
+    let mut fields = JsonObject::new();
+    fields.insert("type".to_owned(), JsonValue::String("object".to_owned()));
+    fields
+}
+
+/// The enumerable fields every `~kind` whose JSON `type` is `array` starts
+/// with (`array` and `tuple`).
+fn array_type_fields() -> JsonObject {
+    let mut fields = JsonObject::new();
+    fields.insert("type".to_owned(), JsonValue::String("array".to_owned()));
+    fields
+}
+
+/// The enumerable fields a union-like `~kind` starts with (`intersect` and
+/// `union_with` differ only in the array keyword they hold).
+fn branches(fields: &str, types: Vec<JsonValue>) -> JsonObject {
+    let mut enumerable = JsonObject::new();
+    enumerable.insert(fields.to_owned(), JsonValue::Array(types));
+    enumerable
+}
+
 /// `Type.Literal(value)`: `Invalid Literal value` for non-literal values.
 pub(crate) fn literal(value: &JsonValue) -> Result<JsonValue, JsError> {
     let Some(kind) = literal_kind(value) else {
@@ -240,8 +264,7 @@ pub(crate) fn object(properties: JsonObject, options: &JsonObject) -> JsonValue 
         .filter(|(_, property)| !is_optional(property))
         .map(|(key, _)| JsonValue::String(key.clone()))
         .collect();
-    let mut enumerable = JsonObject::new();
-    enumerable.insert("type".to_owned(), JsonValue::String("object".to_owned()));
+    let mut enumerable = object_type_fields();
     if !required.is_empty() {
         enumerable.insert("required".to_owned(), JsonValue::Array(required));
     }
@@ -250,40 +273,33 @@ pub(crate) fn object(properties: JsonObject, options: &JsonObject) -> JsonValue 
 }
 
 fn array(items: JsonValue, options: &JsonObject) -> JsonValue {
-    let mut enumerable = JsonObject::new();
-    enumerable.insert("type".to_owned(), JsonValue::String("array".to_owned()));
+    let mut enumerable = array_type_fields();
     enumerable.insert("items".to_owned(), items);
     create("Array", enumerable, options)
 }
 
 pub(crate) fn tuple(items: Vec<JsonValue>, options: &JsonObject) -> JsonValue {
-    let mut enumerable = JsonObject::new();
-    enumerable.insert("type".to_owned(), JsonValue::String("array".to_owned()));
-    enumerable.insert("additionalItems".to_owned(), JsonValue::Bool(false));
     let length = items.len();
+    let mut enumerable = array_type_fields();
+    enumerable.insert("additionalItems".to_owned(), JsonValue::Bool(false));
     enumerable.insert("items".to_owned(), JsonValue::Array(items));
     enumerable.insert("minItems".to_owned(), JsonValue::from(length));
     create("Tuple", enumerable, options)
 }
 
 fn intersect(types: Vec<JsonValue>, options: &JsonObject) -> JsonValue {
-    let mut enumerable = JsonObject::new();
-    enumerable.insert("allOf".to_owned(), JsonValue::Array(types));
-    create("Intersect", enumerable, options)
+    create("Intersect", branches("allOf", types), options)
 }
 
 fn union_with(types: Vec<JsonValue>, options: &JsonObject) -> JsonValue {
-    let mut enumerable = JsonObject::new();
-    enumerable.insert("anyOf".to_owned(), JsonValue::Array(types));
-    create("Union", enumerable, options)
+    create("Union", branches("anyOf", types), options)
 }
 
 /// `CreateRecord(pattern, value)`.
 pub(crate) fn record(pattern: &str, value: JsonValue) -> JsonValue {
     let mut pattern_properties = JsonObject::new();
     pattern_properties.insert(pattern.to_owned(), value);
-    let mut enumerable = JsonObject::new();
-    enumerable.insert("type".to_owned(), JsonValue::String("object".to_owned()));
+    let mut enumerable = object_type_fields();
     enumerable.insert(
         "patternProperties".to_owned(),
         JsonValue::Object(pattern_properties),

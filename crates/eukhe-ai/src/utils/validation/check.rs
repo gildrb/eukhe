@@ -15,6 +15,7 @@ use super::engine::{
 use super::format;
 use super::js_value::{usize_to_f64, JsError, JsObject, JsValue, TRUE_SCHEMA};
 use super::keywords::{self, Items};
+use super::regexp::JsRegExp;
 use super::resolve::Resolved;
 
 type CheckResult = Result<bool, JsError>;
@@ -295,10 +296,7 @@ impl<'s> Engine<'_, 's> {
             for (pattern, property_schema) in pattern_properties.entries() {
                 let regexp = self.regexps.unicode(&pattern)?;
                 for (key, property_value) in object.entries() {
-                    if regexp.test(key)
-                        && !(self.check_schema_push_stack(cx, property_schema, property_value)?
-                            && cx.add_key(key))
-                    {
+                    if !self.matching_property(cx, &regexp, key, property_schema, property_value)? {
                         return Ok(false);
                     }
                 }
@@ -332,6 +330,25 @@ impl<'s> Engine<'_, 's> {
         if keywords::max_properties(schema).is_some_and(|limit| usize_to_f64(object.len()) > limit)
         {
             return Ok(false);
+        }
+        Ok(true)
+    }
+
+    /// One `patternProperties` match: the property schema must pass and the
+    /// key must be added.
+    fn matching_property(
+        &mut self,
+        cx: &mut CheckContext,
+        regexp: &JsRegExp,
+        key: &str,
+        property_schema: &'s JsValue,
+        property_value: &JsValue,
+    ) -> CheckResult {
+        if regexp.test(key) {
+            return Ok(
+                self.check_schema_push_stack(cx, property_schema, property_value)?
+                    && cx.add_key(key),
+            );
         }
         Ok(true)
     }
@@ -370,7 +387,7 @@ impl<'s> Engine<'_, 's> {
             (keywords::additional_items(schema), keywords::items(schema))
         {
             for (index, item) in items.iter().enumerate().skip(tuple.len()) {
-                if !(self.check_schema_push_stack(cx, additional, item)? && cx.add_index(index)) {
+                if !self.check_index(cx, additional, index, item)? {
                     return Ok(false);
                 }
             }
@@ -414,13 +431,9 @@ impl<'s> Engine<'_, 's> {
             return Ok(false);
         }
         if let Some(prefix) = keywords::prefix_items(schema) {
-            if !items.is_empty() {
-                for (index, (prefix_schema, item)) in prefix.iter().zip(items).enumerate() {
-                    if !(self.check_schema_push_stack(cx, prefix_schema, item)?
-                        && cx.add_index(index))
-                    {
-                        return Ok(false);
-                    }
+            for (index, (prefix_schema, item)) in prefix.iter().zip(items).enumerate() {
+                if !self.check_index(cx, prefix_schema, index, item)? {
+                    return Ok(false);
                 }
             }
         }
@@ -435,6 +448,17 @@ impl<'s> Engine<'_, 's> {
         Ok(true)
     }
 
+    /// One positional check: the item schema passes and the index is added.
+    fn check_index(
+        &mut self,
+        cx: &mut CheckContext,
+        item_schema: &'s JsValue,
+        index: usize,
+        item: &JsValue,
+    ) -> CheckResult {
+        Ok(self.check_schema_push_stack(cx, item_schema, item)? && cx.add_index(index))
+    }
+
     fn check_items(
         &mut self,
         cx: &mut CheckContext,
@@ -445,9 +469,7 @@ impl<'s> Engine<'_, 's> {
         match item_schemas {
             Items::Sized(tuple) => {
                 for (index, (item_schema, item)) in tuple.iter().zip(items).enumerate() {
-                    if !(self.check_schema_push_stack(cx, item_schema, item)?
-                        && cx.add_index(index))
-                    {
+                    if !self.check_index(cx, item_schema, index, item)? {
                         return Ok(false);
                     }
                 }
@@ -455,9 +477,7 @@ impl<'s> Engine<'_, 's> {
             Items::Unsized(item_schema) => {
                 let offset = keywords::prefix_items(schema).map_or(0, <[JsValue]>::len);
                 for (index, item) in items.iter().enumerate().skip(offset) {
-                    if !(self.check_schema_push_stack(cx, item_schema, item)?
-                        && cx.add_index(index))
-                    {
+                    if !self.check_index(cx, item_schema, index, item)? {
                         return Ok(false);
                     }
                 }
@@ -541,11 +561,11 @@ impl<'s> Engine<'_, 's> {
 }
 
 /// The number keywords (`exclusiveMaximum`, `exclusiveMinimum`, `maximum`,
-/// `minimum`, `multipleOf`) for a finite number.
+/// `minimum`, `multipleOf`) for a finite number. The table lives with the
+/// `Errors` side that reports the same keywords in the same order.
 pub(crate) fn check_number(schema: &JsValue, number: f64) -> bool {
-    keywords::exclusive_maximum(schema).is_none_or(|limit| number < limit)
-        && keywords::exclusive_minimum(schema).is_none_or(|limit| number > limit)
-        && keywords::maximum(schema).is_none_or(|limit| number <= limit)
-        && keywords::minimum(schema).is_none_or(|limit| number >= limit)
+    super::errors::NUMBER_LIMITS
+        .iter()
+        .all(|(_, limit_of, _, passes)| limit_of(schema).is_none_or(|limit| passes(number, limit)))
         && keywords::multiple_of(schema).is_none_or(|divisor| is_multiple_of(number, divisor))
 }
