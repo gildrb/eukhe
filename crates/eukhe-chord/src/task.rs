@@ -7,6 +7,7 @@
 //! cloneable [`Task`] that resolves with the result.
 
 use std::future::Future;
+use std::pin::Pin;
 use std::task::{Context as TaskContext, Poll, Waker};
 
 use futures::future::{BoxFuture, Shared};
@@ -23,6 +24,16 @@ pub(crate) fn ready_task(result: Result<(), ChordError>) -> Task {
     futures::future::ready(result).boxed().shared()
 }
 
+/// Poll `future` once on the calling thread with a no-op waker, the way a
+/// JS engine runs an async function up to its first suspension.
+fn poll_once<F>(future: &mut Pin<Box<F>>) -> Poll<F::Output>
+where
+    F: Future,
+{
+    let mut context = TaskContext::from_waker(Waker::noop());
+    future.as_mut().poll(&mut context)
+}
+
 /// Start `future` like a JS async function call.
 ///
 /// Without a Tokio runtime a future that suspends cannot continue; the task
@@ -32,8 +43,7 @@ where
     F: Future<Output = Result<(), ChordError>> + Send + 'static,
 {
     let mut future = Box::pin(future);
-    let mut context = TaskContext::from_waker(Waker::noop());
-    if let Poll::Ready(result) = future.as_mut().poll(&mut context) {
+    if let Poll::Ready(result) = poll_once(&mut future) {
         return ready_task(result);
     }
     let Ok(runtime) = tokio::runtime::Handle::try_current() else {
@@ -56,16 +66,14 @@ where
     F: Future<Output = ()> + Send + 'static,
 {
     let mut future = Box::pin(future);
-    let mut context = TaskContext::from_waker(Waker::noop());
-    if future.as_mut().poll(&mut context).is_ready() {
+    if poll_once(&mut future).is_ready() {
         return;
     }
-    match tokio::runtime::Handle::try_current() {
-        Ok(runtime) => {
-            drop(runtime.spawn(future));
-        }
-        Err(_) => report_uncaught(&missing_runtime()),
-    }
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+        report_uncaught(&missing_runtime());
+        return;
+    };
+    drop(runtime.spawn(future));
 }
 
 /// Settle a callback outcome in the background, reporting a failure.

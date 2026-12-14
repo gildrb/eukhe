@@ -69,14 +69,12 @@ impl SignalInner {
             return;
         }
         let followers = std::mem::take(&mut *lock(&self.followers));
-        for token in followers.tokens {
-            token.cancel();
-        }
-        for follower in followers.signals {
-            if let Some(follower) = follower.upgrade() {
-                follower.abort(reason);
-            }
-        }
+        followers.tokens.iter().for_each(CancellationToken::cancel);
+        followers
+            .signals
+            .iter()
+            .filter_map(Weak::upgrade)
+            .for_each(|follower| follower.abort(reason));
     }
 
     /// Register under the same lock used to drain followers. A late follower
@@ -314,22 +312,19 @@ impl Context {
     #[must_use]
     pub fn value<T: Clone + Send + Sync + 'static>(&self, key: &ContextKey<T>) -> Option<T> {
         let mut node = &self.node;
-        loop {
-            match node.as_ref() {
-                ContextNode::Empty(_) => return None,
-                ContextNode::Value {
-                    parent,
-                    key: id,
-                    value,
-                    ..
-                } => {
-                    if *id == key.id {
-                        return value.downcast_ref::<T>().cloned();
-                    }
-                    node = &parent.node;
-                }
+        while let ContextNode::Value {
+            parent,
+            key: id,
+            value,
+            ..
+        } = node.as_ref()
+        {
+            if *id == key.id {
+                return value.downcast_ref::<T>().cloned();
             }
+            node = &parent.node;
         }
+        None
     }
 
     /// The cancellation signal, if this context can be cancelled.
@@ -385,10 +380,10 @@ pub fn with_context_value<T: Send + Sync + 'static>(
 /// parent context remains unchanged.
 #[must_use]
 pub fn with_abort_signal(signal: &AbortSignal, context: &Context) -> Context {
-    let combined = match context.abort_signal() {
-        None => signal.clone(),
-        Some(parent) => AbortSignal::any(&[parent, signal.clone()]),
-    };
+    let combined = context.abort_signal().map_or_else(
+        || signal.clone(),
+        |parent| AbortSignal::any(&[parent, signal.clone()]),
+    );
     with_context_value(&ABORT_SIGNAL_CONTEXT_KEY, Some(combined), context)
 }
 

@@ -50,7 +50,7 @@ impl JsonNumber {
     /// The value as `u64` when it is an integer that `u64` holds exactly.
     #[must_use]
     pub fn as_u64(self) -> Option<u64> {
-        if !self.is_integer() || self.0 < 0.0 || self.0 >= 18_446_744_073_709_551_616.0 {
+        if !self.is_non_negative_integer() || self.0 >= 18_446_744_073_709_551_616.0 {
             return None;
         }
         // In range and integral: the conversion is exact.
@@ -81,9 +81,9 @@ impl JsonNumber {
     /// [`MAX_SAFE_INTEGER`].
     #[must_use]
     pub(crate) fn as_safe_integer(self) -> Option<i64> {
-        (self.is_integer() && self.0.abs() <= MAX_SAFE_INTEGER)
-            .then(|| self.as_i64())
-            .flatten()
+        (self.0.abs() <= MAX_SAFE_INTEGER)
+            .then_some(self)
+            .and_then(Self::as_i64)
     }
 }
 
