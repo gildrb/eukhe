@@ -365,7 +365,7 @@ fn flag(xs: &[u64], expected: &'static str) -> Result<bool, WireError> {
 
 /// The window `from..to` of `text`, at character boundaries.
 fn span(text: &str, from: usize, to: usize) -> Result<(usize, usize), WireError> {
-    if from <= to && text.get(from..to).is_some() {
+    if text.get(from..to).is_some() {
         Ok((from, to))
     } else {
         Err(WireError::malformed("a window of the text"))
