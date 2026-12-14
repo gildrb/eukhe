@@ -64,18 +64,16 @@ impl CheckContext {
         let Some(top) = self.stack.last().cloned() else {
             return true;
         };
-        for context in results {
-            let Some(other) = context.stack.last() else {
-                continue;
-            };
-            if Rc::ptr_eq(&top, other) {
-                continue;
-            }
-            let other = other.borrow();
-            let mut top = top.borrow_mut();
-            top.indices.extend(other.indices.iter().copied());
-            top.keys.extend(other.keys.iter().cloned());
-        }
+        results
+            .into_iter()
+            .filter_map(|context| context.stack.last())
+            .filter(|other| !Rc::ptr_eq(&top, other))
+            .for_each(|other| {
+                let other = other.borrow();
+                let mut top = top.borrow_mut();
+                top.indices.extend(other.indices.iter().copied());
+                top.keys.extend(other.keys.iter().cloned());
+            });
         true
     }
 }

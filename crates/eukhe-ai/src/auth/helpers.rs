@@ -11,6 +11,44 @@ use super::types::{
 };
 use crate::utils::diagnostics::Thrown;
 
+impl ApiKeyCredential {
+    /// The stored credential as an auth result: a non-empty `key` resolves
+    /// as an api-key auth carrying the credential's env, source
+    /// "stored credential". `None`: no usable key.
+    pub(crate) fn stored_auth(&self) -> Option<AuthResult> {
+        let key = self.key.as_deref().filter(|key| !key.is_empty())?;
+        Some(AuthResult {
+            auth: ModelAuth {
+                api_key: Some(key.to_owned()),
+                ..ModelAuth::default()
+            },
+            env: self.env.clone(),
+            source: Some("stored credential".to_owned()),
+        })
+    }
+}
+
+impl ProviderAuthInteraction {
+    /// Prompts for a secret API key, checking the abort signal before and
+    /// after the prompt; the entered key becomes an api-key credential.
+    ///
+    /// # Errors
+    ///
+    /// The abort reason when the signal aborts, or whatever the app's
+    /// prompt fails with (cancel/abort).
+    pub(crate) async fn prompt_api_key(&self, message: String) -> Result<ApiKeyCredential, Thrown> {
+        self.signal.throw_if_aborted()?;
+        let key = self
+            .prompt(AuthPrompt::new(AuthPromptKind::Secret {
+                message,
+                placeholder: None,
+            }))
+            .await?;
+        self.signal.throw_if_aborted()?;
+        Ok(ApiKeyCredential::with_key(key))
+    }
+}
+
 struct EnvApiKeyAuth {
     name: String,
     env_vars: Vec<String>,
@@ -26,15 +64,9 @@ impl ApiKeyAuth for EnvApiKeyAuth {
         interaction: ProviderAuthInteraction,
     ) -> Option<BoxFuture<'_, Result<ApiKeyCredential, Thrown>>> {
         Some(Box::pin(async move {
-            interaction.signal.throw_if_aborted()?;
-            let key = interaction
-                .prompt(AuthPrompt::new(AuthPromptKind::Secret {
-                    message: format!("Enter {}", self.name),
-                    placeholder: None,
-                }))
-                .await?;
-            interaction.signal.throw_if_aborted()?;
-            Ok(ApiKeyCredential::with_key(key))
+            interaction
+                .prompt_api_key(format!("Enter {}", self.name))
+                .await
         }))
     }
 
@@ -44,17 +76,12 @@ impl ApiKeyAuth for EnvApiKeyAuth {
     ) -> BoxFuture<'_, Result<Option<AuthResult>, Thrown>> {
         Box::pin(async move {
             input.signal.throw_if_aborted()?;
-            if let Some(credential) = &input.credential {
-                if let Some(key) = credential.key.as_ref().filter(|key| !key.is_empty()) {
-                    return Ok(Some(AuthResult {
-                        auth: ModelAuth {
-                            api_key: Some(key.clone()),
-                            ..ModelAuth::default()
-                        },
-                        env: credential.env.clone(),
-                        source: Some("stored credential".to_owned()),
-                    }));
-                }
+            if let Some(result) = input
+                .credential
+                .as_ref()
+                .and_then(ApiKeyCredential::stored_auth)
+            {
+                return Ok(Some(result));
             }
             for env_var in &self.env_vars {
                 let value = input.ctx.env(env_var).await;

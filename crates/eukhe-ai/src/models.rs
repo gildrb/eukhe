@@ -138,16 +138,15 @@ pub(crate) fn merge_headers(
     base: Option<&ProviderHeaders>,
     override_headers: Option<&ProviderHeaders>,
 ) -> Option<ProviderHeaders> {
-    if base.is_none() && override_headers.is_none() {
-        return None;
-    }
-    let mut merged = base.cloned().unwrap_or_default();
-    for (name, value) in override_headers.into_iter().flatten() {
-        let lower_name = name.to_lowercase();
-        merged.retain(|existing, _| existing.to_lowercase() != lower_name);
-        merged.insert(name.clone(), value.clone());
-    }
-    Some(merged)
+    (base.is_some() || override_headers.is_some()).then(|| {
+        let mut merged = base.cloned().unwrap_or_default();
+        for (name, value) in override_headers.into_iter().flatten() {
+            let lower_name = name.to_lowercase();
+            merged.retain(|existing, _| existing.to_lowercase() != lower_name);
+            merged.insert(name.clone(), value.clone());
+        }
+        merged
+    })
 }
 
 /// `Date.now()` as a JS number, for comparison with OAuth expiries and
@@ -235,10 +234,9 @@ pub(crate) fn apply_service_tier_pricing(model: &Model, usage: &mut Usage, servi
 /// either is absent.
 #[must_use]
 pub fn models_are_equal(a: Option<&AnyModel>, b: Option<&AnyModel>) -> bool {
-    match (a, b) {
-        (Some(a), Some(b)) => {
+    a.is_some_and(|a| {
+        b.is_some_and(|b| {
             a.model_type() == b.model_type() && a.id() == b.id() && a.provider() == b.provider()
-        }
-        _ => false,
-    }
+        })
+    })
 }

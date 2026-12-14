@@ -124,9 +124,8 @@ fn build_http_options(
     let mut http_options = HttpOptions::default();
     if let Some(base_url) = resolve_custom_base_url(&model.base_url) {
         http_options.base_url_resource_scope = Some(ResourceScope::Collection);
-        if base_url_includes_api_version(&base_url) {
-            http_options.api_version = Some(String::new());
-        }
+        http_options.api_version =
+            base_url_includes_api_version(&base_url).then_some(String::new());
         http_options.base_url = Some(base_url);
     }
     http_options.headers = pi_headers(model, options_headers);

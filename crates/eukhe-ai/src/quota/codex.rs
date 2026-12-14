@@ -41,12 +41,14 @@ pub(super) fn parse_headers(provider: &str, headers: &HeaderMap, now_ms: u64) ->
     let windows: Vec<QuotaWindow> = SLOTS
         .into_iter()
         .filter_map(|(slot, _)| {
-            let used = header_number(headers, &format!("x-codex-{slot}-used-percent"))?;
-            let window_minutes =
-                header_number(headers, &format!("x-codex-{slot}-window-minutes")).and_then(minutes);
-            let reset =
-                header_number(headers, &format!("x-codex-{slot}-reset-at")).and_then(epoch_ms);
-            slot_window(slot, window_minutes, used, reset)
+            header_number(headers, &format!("x-codex-{slot}-used-percent")).and_then(|used| {
+                let window_minutes =
+                    header_number(headers, &format!("x-codex-{slot}-window-minutes"))
+                        .and_then(minutes);
+                let reset =
+                    header_number(headers, &format!("x-codex-{slot}-reset-at")).and_then(epoch_ms);
+                slot_window(slot, window_minutes, used, reset)
+            })
         })
         .collect();
     reading(provider, None, windows, now_ms, QuotaSource::Headers)
@@ -54,33 +56,36 @@ pub(super) fn parse_headers(provider: &str, headers: &HeaderMap, now_ms: u64) ->
 
 /// A `codex.rate_limits` frame as a reading; `None` for any other event.
 pub(super) fn parse_frame(provider: &str, event: &Value, now_ms: u64) -> Option<PlanQuota> {
-    if wire_type(event) != Some(EventType::CodexRateLimits) {
-        return None;
-    }
-    let limits = event.get("rate_limits")?;
-    let windows = SLOTS
-        .into_iter()
-        .filter_map(|(slot, _)| {
-            let window = limits.get(slot)?;
-            let window_minutes = number(window.get("window_minutes")).and_then(minutes);
-            frame_window(slot, window, window_minutes, now_ms)
+    (wire_type(event) == Some(EventType::CodexRateLimits))
+        .then(|| event.get("rate_limits"))
+        .flatten()
+        .and_then(|limits| {
+            let windows = SLOTS
+                .into_iter()
+                .filter_map(|(slot, _)| {
+                    limits.get(slot).and_then(|window| {
+                        let window_minutes = number(window.get("window_minutes")).and_then(minutes);
+                        frame_window(slot, window, window_minutes, now_ms)
+                    })
+                })
+                .collect();
+            reading(
+                provider,
+                event.get("plan_type"),
+                windows,
+                now_ms,
+                QuotaSource::StreamFrame,
+            )
         })
-        .collect();
-    reading(
-        provider,
-        event.get("plan_type"),
-        windows,
-        now_ms,
-        QuotaSource::StreamFrame,
-    )
 }
 
 /// The account-specific usage endpoint.
 pub(super) fn endpoint(credential: &PlanCredential<'_>) -> Result<UsageEndpoint, QuotaError> {
-    let account_id = match credential.account_id {
-        Some(account_id) => account_id.to_owned(),
-        None => extract_account_id(credential.access).map_err(|_| QuotaError::Unreadable)?,
-    };
+    let account_id = credential
+        .account_id
+        .map(str::to_owned)
+        .or_else(|| extract_account_id(credential.access).ok())
+        .ok_or(QuotaError::Unreadable)?;
     let request = FetchRequest::get(USAGE_URL)
         .header("Authorization", format!("Bearer {}", credential.access))
         .header("chatgpt-account-id", account_id)
@@ -130,10 +135,11 @@ fn endpoint_windows(body: &Value, now_ms: u64) -> impl Iterator<Item = QuotaWind
         .into_iter()
         .flat_map(move |rate_limit| {
             SLOTS.into_iter().filter_map(move |(slot, field)| {
-                let window = rate_limit.get(field)?;
-                let window_minutes = number(window.get("limit_window_seconds"))
-                    .and_then(|seconds| minutes(seconds / 60.0));
-                frame_window(slot, window, window_minutes, now_ms)
+                rate_limit.get(field).and_then(|window| {
+                    let window_minutes = number(window.get("limit_window_seconds"))
+                        .and_then(|seconds| minutes(seconds / 60.0));
+                    frame_window(slot, window, window_minutes, now_ms)
+                })
             })
         })
 }
@@ -151,15 +157,16 @@ fn frame_window(
     window_minutes: Option<u64>,
     now_ms: u64,
 ) -> Option<QuotaWindow> {
-    let used = number(window.get("used_percent"))?;
-    let resets_at_ms = number(window.get("reset_at"))
-        .and_then(epoch_ms)
-        .or_else(|| {
-            number(window.get("reset_after_seconds"))
-                .filter(|seconds| *seconds >= 0.0)
-                .map(|seconds| now_ms + (seconds * 1000.0) as u64)
-        });
-    slot_window(slot, window_minutes, used, resets_at_ms)
+    number(window.get("used_percent")).and_then(|used| {
+        let resets_at_ms = number(window.get("reset_at"))
+            .and_then(epoch_ms)
+            .or_else(|| {
+                number(window.get("reset_after_seconds"))
+                    .filter(|seconds| *seconds >= 0.0)
+                    .map(|seconds| now_ms + (seconds * 1000.0) as u64)
+            });
+        slot_window(slot, window_minutes, used, resets_at_ms)
+    })
 }
 
 fn slot_window(
@@ -168,10 +175,10 @@ fn slot_window(
     used: f64,
     resets_at_ms: Option<u64>,
 ) -> Option<QuotaWindow> {
-    Some(QuotaWindow {
+    permille(used).map(|used_permille| QuotaWindow {
         label: window_minutes.map_or_else(|| slot.to_owned(), window_label),
         window_minutes,
-        used_permille: permille(used)?,
+        used_permille,
         resets_at_ms,
     })
 }

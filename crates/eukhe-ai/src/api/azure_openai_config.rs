@@ -54,12 +54,9 @@ fn parse_deployment_name_map(value: Option<&str>) -> Vec<(String, String)> {
     let mut map: Vec<(String, String)> = Vec::new();
     let Some(value) = value else { return map };
     for entry in value.split(',') {
-        let trimmed = entry.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        // JS `split("=", 2)`: at most the first two pieces.
-        let mut pieces = trimmed.split('=');
+        // JS `split("=", 2)`: at most the first two pieces. An entry with
+        // no content has an empty first piece and is skipped below.
+        let mut pieces = entry.trim().split('=');
         let model_id = pieces.next().unwrap_or_default();
         let deployment_name = pieces.next().unwrap_or_default();
         if model_id.is_empty() || deployment_name.is_empty() {
@@ -85,15 +82,16 @@ pub fn resolve_deployment_name(
     options: &AzureEndpointOptions,
     env: Option<&ProviderEnv>,
 ) -> String {
-    if let Some(name) = non_empty(options.azure_deployment_name.as_ref()) {
-        return name.to_owned();
-    }
-    let map_value = get_provider_env_value("AZURE_OPENAI_DEPLOYMENT_NAME_MAP", env);
-    parse_deployment_name_map(map_value.as_deref())
-        .into_iter()
-        .find(|(id, _)| id == model_id)
-        .map(|(_, deployment)| deployment)
-        .filter(|deployment| !deployment.is_empty())
+    non_empty(options.azure_deployment_name.as_ref())
+        .map(str::to_owned)
+        .or_else(|| {
+            let map_value = get_provider_env_value("AZURE_OPENAI_DEPLOYMENT_NAME_MAP", env);
+            parse_deployment_name_map(map_value.as_deref())
+                .into_iter()
+                .find(|(id, _)| id == model_id)
+                .map(|(_, deployment)| deployment)
+                .filter(|deployment| !deployment.is_empty())
+        })
         .unwrap_or_else(|| model_id.to_owned())
 }
 
@@ -103,9 +101,13 @@ fn normalize_azure_base_url(base_url: &str) -> Result<String, AzureConfigError> 
         .map_err(|_| AzureConfigError::InvalidBaseUrl(base_url.to_owned()))?;
 
     let host = url.host_str().unwrap_or_default();
-    let is_azure_host = host.ends_with(".openai.azure.com")
-        || host.ends_with(".cognitiveservices.azure.com")
-        || host.ends_with(".ai.azure.com");
+    let is_azure_host = [
+        ".openai.azure.com",
+        ".cognitiveservices.azure.com",
+        ".ai.azure.com",
+    ]
+    .iter()
+    .any(|suffix| host.ends_with(suffix));
     let normalized_path = url.path().trim_end_matches('/').to_owned();
 
     // Ensure Azure hosts have /openai/v1 as base path so the request can

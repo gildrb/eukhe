@@ -71,14 +71,12 @@ pub fn combine_abort_signals(signals: &[Option<AbortSignal>]) -> CombinedAbortSi
         _ => {}
     }
     let controller = AbortController::new();
-    let mut watched: Vec<AbortSignal> = Vec::new();
-    for signal in active {
-        if signal.aborted() {
-            controller.abort(signal.reason());
-            break;
-        }
-        watched.push(signal.clone());
+    let first_aborted = active.iter().position(|signal| signal.aborted());
+    let (watched, aborted) = active.split_at(first_aborted.unwrap_or(active.len()));
+    if let Some(source) = aborted.first() {
+        controller.abort(source.reason());
     }
+    let watched: Vec<AbortSignal> = watched.iter().map(|signal| (*signal).clone()).collect();
     let combined = controller.signal();
     let listeners = Listeners {
         controller,

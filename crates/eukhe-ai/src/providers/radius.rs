@@ -61,47 +61,48 @@ async fn refresh_radius_models(
     context: RefreshModelsContext,
 ) -> Result<(), Thrown> {
     let stored = context.stored.clone();
-    if let Some(stored) = &stored {
-        let restored: Vec<Model> = stored
-            .models
-            .iter()
-            .filter(|model| model.provider() == id)
-            .filter_map(|model| match model {
-                AnyModel::Chat(model) => Some(model.clone()),
-                AnyModel::Image(_) | AnyModel::Classifier(_) => None,
-            })
-            .collect();
-        let restore_catalog = Arc::clone(&catalog);
-        let published = context
-            .publish(ModelsPublication {
-                persist: ModelsPersistence::Keep,
-                update: Some(Box::new(move || restore_catalog.set_dynamic(restored))),
-            })
-            .await?;
-        if !published {
-            return Ok(());
+    match stored.as_ref() {
+        Some(stored) => {
+            let restored: Vec<Model> = stored
+                .models
+                .iter()
+                .filter(|model| model.provider() == id)
+                .filter_map(|model| match model {
+                    AnyModel::Chat(model) => Some(model.clone()),
+                    AnyModel::Image(_) | AnyModel::Classifier(_) => None,
+                })
+                .collect();
+            let restore_catalog = Arc::clone(&catalog);
+            let published = context
+                .publish(ModelsPublication {
+                    persist: ModelsPersistence::Keep,
+                    update: Some(Box::new(move || restore_catalog.set_dynamic(restored))),
+                })
+                .await?;
+            if !published {
+                return Ok(());
+            }
         }
-    }
-
-    // Import catalogs cached by the pre-ModelsStore Radius implementation.
-    if stored.is_none() {
-        if let Some(Credential::OAuth(credential)) = &context.credential {
-            let legacy = get_radius_models(&id, Some(credential));
-            if !legacy.is_empty() {
-                let legacy_catalog = Arc::clone(&catalog);
-                let persisted = chat_entries(legacy.clone());
-                let published = context
-                    .publish(ModelsPublication {
-                        persist: ModelsPersistence::Write(ModelsStoreEntry {
-                            models: persisted,
-                            checked_at: Some(date_now()),
-                            ..ModelsStoreEntry::default()
-                        }),
-                        update: Some(Box::new(move || legacy_catalog.set_dynamic(legacy))),
-                    })
-                    .await?;
-                if !published {
-                    return Ok(());
+        // Import catalogs cached by the pre-ModelsStore Radius implementation.
+        None => {
+            if let Some(Credential::OAuth(credential)) = &context.credential {
+                let legacy = get_radius_models(&id, Some(credential));
+                if !legacy.is_empty() {
+                    let legacy_catalog = Arc::clone(&catalog);
+                    let persisted = chat_entries(legacy.clone());
+                    let published = context
+                        .publish(ModelsPublication {
+                            persist: ModelsPersistence::Write(ModelsStoreEntry {
+                                models: persisted,
+                                checked_at: Some(date_now()),
+                                ..ModelsStoreEntry::default()
+                            }),
+                            update: Some(Box::new(move || legacy_catalog.set_dynamic(legacy))),
+                        })
+                        .await?;
+                    if !published {
+                        return Ok(());
+                    }
                 }
             }
         }
@@ -110,11 +111,13 @@ async fn refresh_radius_models(
     if !context.allow_network || context.signal.aborted() {
         return Ok(());
     }
-    let api_key = match &context.credential {
-        Some(Credential::OAuth(credential)) => Some(credential.access.clone()),
-        Some(Credential::ApiKey(credential)) => credential.key.clone(),
-        None => None,
-    };
+    let api_key = context
+        .credential
+        .as_ref()
+        .and_then(|credential| match credential {
+            Credential::OAuth(credential) => Some(credential.access.clone()),
+            Credential::ApiKey(credential) => credential.key.clone(),
+        });
     let config =
         load_radius_gateway_config(&gateway, api_key.as_deref(), Some(&context.signal)).await?;
     if context.signal.aborted() {

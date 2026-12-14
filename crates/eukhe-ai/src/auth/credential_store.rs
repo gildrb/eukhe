@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use eukhe_chord::context::AbortSignal;
 use eukhe_types::pi_ai::IndexMap;
 use futures::future::BoxFuture;
 
@@ -37,6 +38,12 @@ impl Inner {
         let mut chains = self.chains.lock().unwrap_or_else(PoisonError::into_inner);
         Arc::clone(chains.entry(provider_id.to_owned()).or_default())
     }
+}
+
+/// The abort check every store operation makes: an absent signal never
+/// aborts; an aborted one throws its reason.
+fn check_abort(signal: Option<&AbortSignal>) -> Result<(), Thrown> {
+    signal.map_or(Ok(()), AbortSignal::throw_if_aborted)
 }
 
 impl InMemoryCredentialStore {
@@ -82,9 +89,7 @@ impl CredentialStore for InMemoryCredentialStore {
         options: AuthOperationOptions,
     ) -> BoxFuture<'a, Result<Option<Credential>, Thrown>> {
         Box::pin(async move {
-            if let Some(signal) = &options.signal {
-                signal.throw_if_aborted()?;
-            }
+            check_abort(options.signal.as_ref())?;
             Ok(self.inner.credentials().get(provider_id).cloned())
         })
     }
@@ -94,9 +99,7 @@ impl CredentialStore for InMemoryCredentialStore {
         options: AuthOperationOptions,
     ) -> BoxFuture<'_, Result<Vec<CredentialInfo>, Thrown>> {
         Box::pin(async move {
-            if let Some(signal) = &options.signal {
-                signal.throw_if_aborted()?;
-            }
+            check_abort(options.signal.as_ref())?;
             Ok(self
                 .inner
                 .credentials()
@@ -124,9 +127,7 @@ impl CredentialStore for InMemoryCredentialStore {
                 move || async move {
                     let current = inner.credentials().get(&key).cloned();
                     let next = f(current.clone()).await?;
-                    if let Some(signal) = &task_signal {
-                        signal.throw_if_aborted()?;
-                    }
+                    check_abort(task_signal.as_ref())?;
                     match next {
                         Some(next) => {
                             inner.credentials().insert(key, next.clone());

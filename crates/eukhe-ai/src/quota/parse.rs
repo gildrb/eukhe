@@ -40,25 +40,27 @@ pub(super) fn permille(percent: f64) -> Option<u32> {
         .then(|| (percent * 10.0).round().clamp(0.0, f64::from(u32::MAX)) as u32)
 }
 
+/// A string as a finite `f64`: trimmed and parsed, `None` when it is not
+/// a finite number.
+fn finite_number(text: &str) -> Option<f64> {
+    text.trim()
+        .parse()
+        .ok()
+        .filter(|number: &f64| number.is_finite())
+}
+
 /// A JSON number, or a number written as a string.
 pub(super) fn number(value: Option<&Value>) -> Option<f64> {
     let value = value?;
     value
         .as_f64()
-        .or_else(|| value.as_str().and_then(|text| text.trim().parse().ok()))
+        .or_else(|| value.as_str().and_then(finite_number))
         .filter(|number| number.is_finite())
 }
 
 /// A header's value as a number.
 pub(super) fn header_number(headers: &HeaderMap, name: &str) -> Option<f64> {
-    headers
-        .get(name)?
-        .to_str()
-        .ok()?
-        .trim()
-        .parse()
-        .ok()
-        .filter(|number: &f64| number.is_finite())
+    headers.get(name)?.to_str().ok().and_then(finite_number)
 }
 
 /// Epoch seconds, or epoch milliseconds past the year 33658, in

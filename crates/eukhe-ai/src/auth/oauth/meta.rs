@@ -55,14 +55,12 @@ fn read_json(response: &FetchResponse) -> Value {
 }
 
 fn error_detail(json: &Value) -> String {
-    for key in ["error_description", "detail", "message", "error"] {
-        if let Some(value) = json.get(key).and_then(Value::as_str) {
-            if !value.trim().is_empty() {
-                return format!(": {}", value.trim());
-            }
-        }
-    }
-    String::new()
+    ["error_description", "detail", "message", "error"]
+        .into_iter()
+        .filter_map(|key| json.get(key).and_then(Value::as_str))
+        .map(str::trim)
+        .find(|value| !value.is_empty())
+        .map_or_else(String::new, |value| format!(": {value}"))
 }
 
 async fn post(request: FetchRequest, signal: &AbortSignal) -> Result<FetchResponse, Thrown> {
@@ -183,7 +181,7 @@ async fn mint_api_key(
     )
     .await?;
     let json = read_json(&response);
-    if response.status == 401 || response.status == 403 {
+    if matches!(response.status, 401 | 403) {
         // Identity token is not renewable (see module docs); only a fresh device flow helps.
         return Err(js_error(format!(
             "Meta session expired (status {}). Run `/login meta` to sign in again.{}",

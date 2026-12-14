@@ -20,16 +20,19 @@ use crate::utils::js::js_to_string;
 const LABEL: &str = "Cloudflare Workers AI";
 
 fn cloudflare_error_message(errors: Option<&JsonValue>) -> String {
-    if let Some(JsonValue::Array(errors)) = errors {
-        let messages: Vec<&str> = errors
-            .iter()
-            .filter_map(|error| error.as_object()?.get("message")?.as_str())
-            .collect();
-        if !messages.is_empty() {
-            return format!("{LABEL} error: {}", messages.join("; "));
-        }
+    let messages: Vec<&str> = errors
+        .and_then(JsonValue::as_array)
+        .map_or(Vec::new(), |errors| {
+            errors
+                .iter()
+                .filter_map(|error| error.as_object()?.get("message")?.as_str())
+                .collect()
+        });
+    if messages.is_empty() {
+        format!("{LABEL} request failed")
+    } else {
+        format!("{LABEL} error: {}", messages.join("; "))
     }
-    format!("{LABEL} request failed")
 }
 
 fn unexpected() -> Thrown {
@@ -64,18 +67,17 @@ fn output(body: JsonValue) -> Result<JsonObject, Thrown> {
     if result.contains_key("answers") {
         return Ok(result);
     }
-    if result.get("state").and_then(JsonValue::as_str) != Some("Completed") {
-        let state = result
-            .get("state")
-            .map_or_else(|| "undefined".to_owned(), js_to_string);
+    let state = result.get("state");
+    if state.and_then(JsonValue::as_str) != Some("Completed") {
+        let detail = state.map_or_else(|| "undefined".to_owned(), js_to_string);
         return Err(error(format!(
-            "{LABEL} run did not complete (state: {state})"
+            "{LABEL} run did not complete (state: {detail})"
         )));
     }
-    match result.shift_remove("result") {
-        Some(JsonValue::Object(inner)) => Ok(inner),
-        _ => Err(unexpected()),
-    }
+    let Some(JsonValue::Object(inner)) = result.shift_remove("result") else {
+        return Err(unexpected());
+    };
+    Ok(inner)
 }
 
 static TRANSPORT: SystemOneTransport = SystemOneTransport {

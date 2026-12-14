@@ -69,7 +69,8 @@ pub fn service_tier_multiplier(model: ModelKey<'_>, tier: &str) -> Option<f64> {
         .service_tier_prices
         .0
         .iter()
-        .filter(|row| row.provider == model.provider && row.api == model.api)
+        .filter(|row| row.provider == model.provider)
+        .filter(|row| row.api == model.api)
         .collect();
     let facts: Vec<TierRow> = rows
         .iter()

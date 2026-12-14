@@ -84,34 +84,35 @@ pub fn excess_breakpoints_error(
     model: &Model,
     messages: &[Message],
 ) -> Option<AssistantMessageEventStream> {
-    let error_message = cache_marks::excess(count_cache_breakpoints(messages))?;
-    let message = AssistantMessage {
-        content: Vec::new(),
-        api: model.api.clone(),
-        provider: model.provider.clone(),
-        model: Arc::clone(&model.id),
-        response_model: None,
-        response_id: None,
-        provider_thinking_level: None,
-        thinking_level: None,
-        diagnostics: None,
-        usage: Usage::default(),
-        stop_reason: StopReason::Error,
-        deferred: None,
-        error_message: Some(error_message),
-        raw_stop_reason: None,
-        end_turn: None,
-        timestamp: now_ms(),
-        duration_ms: None,
-        timing: None,
-    };
-    let stream = AssistantMessageEventStream::new();
-    stream.push(AssistantMessageEvent::Error {
-        reason: ErrorReason::Error,
-        error: message.clone(),
-    });
-    stream.end(Some(message));
-    Some(stream)
+    cache_marks::excess(count_cache_breakpoints(messages)).map(|error_message| {
+        let message = AssistantMessage {
+            content: Vec::new(),
+            api: model.api.clone(),
+            provider: model.provider.clone(),
+            model: Arc::clone(&model.id),
+            response_model: None,
+            response_id: None,
+            provider_thinking_level: None,
+            thinking_level: None,
+            diagnostics: None,
+            usage: Usage::default(),
+            stop_reason: StopReason::Error,
+            deferred: None,
+            error_message: Some(error_message),
+            raw_stop_reason: None,
+            end_turn: None,
+            timestamp: now_ms(),
+            duration_ms: None,
+            timing: None,
+        };
+        let stream = AssistantMessageEventStream::new();
+        stream.push(AssistantMessageEvent::Error {
+            reason: ErrorReason::Error,
+            error: message.clone(),
+        });
+        stream.end(Some(message));
+        stream
+    })
 }
 
 /// The marks the converted messages carry: every content block with

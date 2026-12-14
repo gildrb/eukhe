@@ -134,9 +134,6 @@ pub(crate) async fn fetch(
     request: FetchRequest,
     signal: Option<&AbortSignal>,
 ) -> Result<FetchResponse, Thrown> {
-    if let Some(signal) = signal {
-        signal.throw_if_aborted()?;
-    }
     let exchange = async {
         #[cfg(test)]
         if let Some(mock) = mock::current() {
@@ -145,10 +142,13 @@ pub(crate) async fn fetch(
         send(request).await
     };
     match signal {
-        Some(signal) => tokio::select! {
-            reason = signal.cancelled() => Err(reason),
-            response = exchange => response,
-        },
+        Some(signal) => {
+            signal.throw_if_aborted()?;
+            tokio::select! {
+                reason = signal.cancelled() => Err(reason),
+                response = exchange => response,
+            }
+        }
         None => exchange.await,
     }
 }

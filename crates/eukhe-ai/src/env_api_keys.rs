@@ -132,16 +132,17 @@ fn has_vertex_adc_credentials(env: Option<&ProviderEnv>) -> bool {
     *cached.get_or_insert_with(|| {
         // Check GOOGLE_APPLICATION_CREDENTIALS env var first (standard way),
         // then fall back to the default ADC path.
-        if let Some(gac_path) = get_provider_env_value(GOOGLE_APPLICATION_CREDENTIALS_ENV, env) {
-            Path::new(&gac_path).exists()
-        } else {
-            std::env::home_dir().is_some_and(|home| {
-                home.join(".config")
-                    .join("gcloud")
-                    .join("application_default_credentials.json")
-                    .exists()
-            })
-        }
+        get_provider_env_value(GOOGLE_APPLICATION_CREDENTIALS_ENV, env).map_or_else(
+            || {
+                std::env::home_dir().is_some_and(|home| {
+                    home.join(".config")
+                        .join("gcloud")
+                        .join("application_default_credentials.json")
+                        .exists()
+                })
+            },
+            |gac_path| Path::new(&gac_path).exists(),
+        )
     })
 }
 

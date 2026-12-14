@@ -61,14 +61,10 @@ pub(crate) struct ResolvedCompat {
 
 /// The model's explicit `openai-completions` compat block.
 pub(crate) fn model_compat(model: &Model) -> Option<&OpenAICompletionsCompat> {
-    match model.compat.as_ref()? {
-        ModelCompat::OpenAICompletions(compat) => Some(compat),
-        ModelCompat::OpenAIResponses(_)
-        | ModelCompat::AnthropicMessages(_)
-        | ModelCompat::Bedrock(_)
-        | ModelCompat::MistralConversations(_)
-        | ModelCompat::Other(_) => None,
-    }
+    model
+        .compat
+        .as_ref()
+        .and_then(ModelCompat::as_openai_completions)
 }
 
 /// eukhe addition: whether a reasoning model is a Qwen-family model (the

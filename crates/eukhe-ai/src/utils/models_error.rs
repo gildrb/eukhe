@@ -89,7 +89,7 @@ impl Error for ModelsError {
 fn with_cause_detail(message: String, cause: &Thrown) -> String {
     let formatted = format_thrown_value(cause);
     let detail = super::js::js_trim(&formatted);
-    if detail.is_empty() || message.contains(detail) {
+    if message.contains(detail) {
         return message;
     }
     format!("{message}: {detail}")

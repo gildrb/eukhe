@@ -72,9 +72,7 @@ impl UuidV7Generator {
         };
         self.sequence = Some(sequence);
 
-        for (index, byte) in bytes.iter_mut().take(6).enumerate() {
-            *byte = effective.to_be_bytes()[index + 2];
-        }
+        bytes[..6].copy_from_slice(&effective.to_be_bytes()[2..8]);
         // Each value is masked to its byte width first.
         #[allow(clippy::cast_possible_truncation)]
         {

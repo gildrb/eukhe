@@ -41,14 +41,10 @@ pub fn is_context_overflow(message: &AssistantMessage, context_window: Option<u6
     if super::retry::is_budget_refusal(message) {
         return false;
     }
-    let error_message = match message.stop_reason {
-        StopReason::Error => message.error_message.as_deref().unwrap_or_default(),
-        StopReason::Pending
-        | StopReason::Stop
-        | StopReason::Length
-        | StopReason::ToolUse
-        | StopReason::Aborted
-        | StopReason::Deferred => "",
+    let error_message = if message.stop_reason == StopReason::Error {
+        message.error_message.as_deref().unwrap_or_default()
+    } else {
+        ""
     };
     rule::is_overflow(&Reply {
         stop: stop(message.stop_reason),

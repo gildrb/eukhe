@@ -16,9 +16,19 @@ use super::google_shared::{
 };
 use super::lazy::lazy_stream;
 use super::ProviderStreams;
-use crate::types::{ProviderStreamOptions, SimpleStreamOptions};
+use crate::types::{ProviderRequestOptions, ProviderStreamOptions, SimpleStreamOptions};
 use crate::utils::diagnostics::Thrown;
 use crate::utils::event_stream::AssistantMessageEventStream;
+
+/// The request's API key; the empty string is absent.
+fn request_api_key(request: &ProviderRequestOptions) -> Option<String> {
+    request.api_key.clone().filter(|key| !key.is_empty())
+}
+
+/// A stream that ends with `error` before any request starts.
+fn failed_stream(model: &Model, error: Thrown) -> AssistantMessageEventStream {
+    lazy_stream(model, async move { Err(error) })
+}
 
 /// The module's stream contract.
 #[must_use]
@@ -46,12 +56,7 @@ fn stream_with(
     options: Result<GoogleRequestOptions, Thrown>,
 ) -> AssistantMessageEventStream {
     run_google_stream(&GENERATIVE_AI, model, context, options, |model, options| {
-        let api_key = options
-            .stream
-            .request
-            .api_key
-            .clone()
-            .filter(|key| !key.is_empty())
+        let api_key = request_api_key(&options.stream.request)
             .ok_or_else(|| super::no_api_key_error(&model.provider))?;
         create_client(model, api_key, options.stream.request.headers.as_ref())
     })
@@ -66,19 +71,12 @@ pub fn stream_simple(
     context: &TranscriptContext,
     options: SimpleStreamOptions,
 ) -> AssistantMessageEventStream {
-    let api_key = options
-        .stream
-        .request
-        .api_key
-        .clone()
-        .filter(|key| !key.is_empty());
-    let Some(api_key) = api_key else {
-        let error = super::no_api_key_error(&model.provider);
-        return lazy_stream(model, async move { Err(error) });
+    let Some(api_key) = request_api_key(&options.stream.request) else {
+        return failed_stream(model, super::no_api_key_error(&model.provider));
     };
     match simple_request_options(model, context, options, Some(&api_key)) {
         Ok(options) => stream_with(model, context, Ok(options)),
-        Err(error) => lazy_stream(model, async move { Err(error) }),
+        Err(error) => failed_stream(model, error),
     }
 }
 

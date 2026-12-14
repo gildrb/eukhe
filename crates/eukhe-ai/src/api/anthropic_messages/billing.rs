@@ -49,10 +49,11 @@ pub(crate) fn billing_header(first_user_text: &str, version: &str) -> String {
     let units: Vec<u16> = first_user_text.encode_utf16().collect();
     let sampled: String = FINGERPRINT_INDEXES
         .iter()
-        .map(|&index| match units.get(index) {
-            // A lone surrogate hashes as U+FFFD, like JS UTF-8 encoding.
-            Some(&unit) => char::from_u32(u32::from(unit)).unwrap_or(char::REPLACEMENT_CHARACTER),
-            None => '0',
+        .map(|&index| {
+            units.get(index).map_or('0', |&unit| {
+                // A lone surrogate hashes as U+FFFD, like JS UTF-8 encoding.
+                char::from_u32(u32::from(unit)).unwrap_or(char::REPLACEMENT_CHARACTER)
+            })
         })
         .collect();
     let digest = Sha256::digest(format!("{FINGERPRINT_SALT}{sampled}{version}").as_bytes());
@@ -69,33 +70,28 @@ pub(crate) fn billing_header(first_user_text: &str, version: &str) -> String {
 /// non-blank text block; a turn that opens with an image and no text
 /// yields "".
 pub(crate) fn first_user_text(wire_messages: &[JsonValue]) -> &str {
-    for message in wire_messages {
-        if wire_tag(message, "role") != Some(Role::User) {
-            continue;
-        }
-        match message.get("content") {
-            Some(JsonValue::String(text)) if !text.trim().is_empty() => return text,
-            Some(JsonValue::Array(blocks)) => {
-                let text = blocks.iter().find_map(|block| {
+    wire_messages
+        .iter()
+        .filter(|message| wire_tag(message, "role") == Some(Role::User))
+        .find_map(|message| match message.get("content") {
+            Some(JsonValue::String(text)) if !text.trim().is_empty() => Some(text.as_str()),
+            Some(JsonValue::Array(blocks)) => blocks
+                .iter()
+                .find_map(|block| {
                     (wire_type(block) == Some(BlockType::Text))
                         .then(|| block.get("text").and_then(JsonValue::as_str))
                         .flatten()
                         .filter(|text| !text.trim().is_empty())
-                });
-                if let Some(text) = text {
-                    return text;
-                }
-                if blocks
-                    .iter()
-                    .any(|block| wire_type(block) == Some(BlockType::Image))
-                {
-                    return "";
-                }
-            }
-            _ => {}
-        }
-    }
-    ""
+                })
+                .or_else(|| {
+                    blocks
+                        .iter()
+                        .any(|block| wire_type(block) == Some(BlockType::Image))
+                        .then_some("")
+                }),
+            _ => None,
+        })
+        .unwrap_or("")
 }
 
 /// Replace the billing block's `cch=00000` in the serialized `body` with

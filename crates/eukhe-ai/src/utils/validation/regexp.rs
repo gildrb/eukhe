@@ -6,6 +6,10 @@ use std::rc::Rc;
 
 use super::js_value::{JsError, JsErrorKind};
 
+/// The non-ASCII characters regress folds to ASCII (`ſ`→`s`, Kelvin
+/// sign→`k`); `JsRegExp::test` replaces them under legacy ignore-case.
+const FOLDS_TO_ASCII: [char; 2] = ['\u{017F}', '\u{212A}'];
+
 /// A compiled ECMAScript regular expression.
 #[derive(Debug)]
 pub(crate) struct JsRegExp {
@@ -46,8 +50,8 @@ impl JsRegExp {
     /// formats) are ASCII-only, so those two characters are tested as a
     /// non-ASCII stand-in that folds nowhere near ASCII.
     pub(crate) fn test(&self, text: &str) -> bool {
-        if self.legacy_ignore_case && text.contains(['\u{017F}', '\u{212A}']) {
-            let guarded = text.replace(['\u{017F}', '\u{212A}'], "\u{00FF}");
+        if self.legacy_ignore_case && text.contains(FOLDS_TO_ASCII) {
+            let guarded = text.replace(FOLDS_TO_ASCII, "\u{00FF}");
             return self.regex.find(&guarded).is_some();
         }
         self.regex.find(text).is_some()

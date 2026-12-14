@@ -104,7 +104,7 @@ impl Place {
 
 /// `typeof value === "number"`.
 fn number_property(value: Option<&JsonValue>) -> Option<f64> {
-    value?.as_f64()
+    value.and_then(JsonValue::as_f64)
 }
 
 /// Probe the HTTP status, first numeric hit wins, in SDK-field order:

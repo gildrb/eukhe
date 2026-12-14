@@ -34,11 +34,11 @@ pub(super) fn parse_headers(provider: &str, headers: &HeaderMap, now_ms: u64) ->
         .iter()
         .filter_map(|(infix, label, minutes)| {
             let prefix = format!("anthropic-ratelimit-unified-{infix}-");
-            let used = header_number(headers, &format!("{prefix}utilization"))?;
             Some(QuotaWindow {
                 label: (*label).to_owned(),
                 window_minutes: Some(*minutes),
-                used_permille: permille(used * 100.0)?,
+                used_permille: header_number(headers, &format!("{prefix}utilization"))
+                    .and_then(|used| permille(used * 100.0))?,
                 resets_at_ms: header_number(headers, &format!("{prefix}reset")).and_then(epoch_ms),
             })
         })
@@ -65,7 +65,7 @@ fn bucket(label: &str, minutes: u64, entry: &Value, field: &str) -> Option<Quota
     Some(QuotaWindow {
         label: label.to_owned(),
         window_minutes: Some(minutes),
-        used_permille: permille(number(entry.get(field))?)?,
+        used_permille: number(entry.get(field)).and_then(permille)?,
         resets_at_ms: iso_ms(entry.get("resets_at")),
     })
 }
@@ -80,11 +80,12 @@ pub(super) fn parse_usage(body: &Value, now_ms: u64) -> Option<PlanQuota> {
         body.get(field)
             .and_then(|entry| bucket(label, minutes, entry, "utilization"))
             .or_else(|| {
-                let kind = kind?;
-                let entry = limits
-                    .iter()
-                    .find(|entry| entry.get("kind").and_then(Value::as_str) == Some(kind))?;
-                bucket(label, minutes, entry, "percent")
+                kind.and_then(|kind| {
+                    limits
+                        .iter()
+                        .find(|entry| entry.get("kind").and_then(Value::as_str) == Some(kind))
+                        .and_then(|entry| bucket(label, minutes, entry, "percent"))
+                })
             })
     };
     let mut windows: Vec<QuotaWindow> = [
@@ -97,22 +98,27 @@ pub(super) fn parse_usage(body: &Value, now_ms: u64) -> Option<PlanQuota> {
     .flatten()
     .collect();
     for entry in limits {
-        if entry.get("kind").and_then(Value::as_str) != Some("weekly_scoped") {
-            continue;
-        }
-        let Some(name) = entry
-            .pointer("/scope/model/display_name")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|name| !name.is_empty())
+        // A `weekly_scoped` limit meters the model its scope names; the
+        // label is that name, lowercased.
+        let Some(name) = (entry.get("kind").and_then(Value::as_str) == Some("weekly_scoped"))
+            .then_some(
+                entry
+                    .pointer("/scope/model/display_name")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty()),
+            )
+            .flatten()
         else {
             continue;
         };
         let label = format!("7d {}", name.to_lowercase());
-        if windows.iter().any(|window| window.label == label) {
-            continue;
-        }
-        if let Some(window) = bucket(&label, 10_080, entry, "percent") {
+        // A label the legacy fields or an earlier scoped entry already
+        // covers adds no window.
+        if let Some(window) = (!windows.iter().any(|window| window.label == label))
+            .then_some(bucket(&label, 10_080, entry, "percent"))
+            .flatten()
+        {
             windows.push(window);
         }
     }

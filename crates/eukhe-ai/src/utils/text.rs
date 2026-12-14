@@ -145,13 +145,15 @@ fn section_texts(
 
 /// The non-empty parts joined with `"\n\n"`.
 fn join_prompt_parts<'a>(parts: impl IntoIterator<Item = &'a str>) -> String {
-    let mut text = String::new();
-    for part in parts.into_iter().filter(|part| !part.is_empty()) {
-        if !text.is_empty() {
-            text.push_str("\n\n");
-        }
+    let mut parts = parts.into_iter().filter(|part| !part.is_empty());
+    let Some(first) = parts.next() else {
+        return String::new();
+    };
+    let mut text = first.to_owned();
+    parts.for_each(|part| {
+        text.push_str("\n\n");
         text.push_str(part);
-    }
+    });
     text
 }
 

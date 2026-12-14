@@ -41,11 +41,12 @@ fn deserialize_known_models<'de, D: Deserializer<'de>>(
     let values = Vec::<serde_json::Value>::deserialize(deserializer)?;
     values
         .into_iter()
-        .filter(|value| match value.get("type") {
-            None => true,
-            Some(model_type) => model_type
-                .as_str()
-                .is_some_and(|model_type| KNOWN_MODEL_TYPES.contains(&model_type)),
+        .filter(|value| {
+            value.get("type").is_none_or(|model_type| {
+                model_type
+                    .as_str()
+                    .is_some_and(|model_type| KNOWN_MODEL_TYPES.contains(&model_type))
+            })
         })
         .map(|value| serde_json::from_value(value).map_err(serde::de::Error::custom))
         .collect()

@@ -75,17 +75,26 @@ fn not_found(api: &str) -> Thrown {
     })
 }
 
+/// Resolves a built-in API module by id in `table`.
+///
+/// # Errors
+///
+/// Returns [`ApiModuleNotFound`] when no module is registered for `api`.
+fn load<T>(table: ApiTable<T>, api: &str) -> Result<T, Thrown> {
+    table
+        .iter()
+        .find(|(id, _)| *id == api)
+        .map(|(_, constructor)| constructor())
+        .ok_or_else(|| not_found(api))
+}
+
 /// Resolves a built-in chat API module by id.
 ///
 /// # Errors
 ///
 /// Returns [`ApiModuleNotFound`] when no module is registered for `api`.
 pub fn load_stream_api(api: &str) -> Result<ProviderStreams, Thrown> {
-    BUILTIN_STREAM_APIS
-        .iter()
-        .find(|(id, _)| *id == api)
-        .map(|(_, constructor)| constructor())
-        .ok_or_else(|| not_found(api))
+    load(BUILTIN_STREAM_APIS, api)
 }
 
 /// Resolves a built-in image API module by id.
@@ -94,11 +103,7 @@ pub fn load_stream_api(api: &str) -> Result<ProviderStreams, Thrown> {
 ///
 /// Returns [`ApiModuleNotFound`] when no module is registered for `api`.
 pub fn load_image_api(api: &str) -> Result<ProviderImages, Thrown> {
-    BUILTIN_IMAGE_APIS
-        .iter()
-        .find(|(id, _)| *id == api)
-        .map(|(_, constructor)| constructor())
-        .ok_or_else(|| not_found(api))
+    load(BUILTIN_IMAGE_APIS, api)
 }
 
 /// Resolves a built-in classifier API module by id.
@@ -107,11 +112,7 @@ pub fn load_image_api(api: &str) -> Result<ProviderImages, Thrown> {
 ///
 /// Returns [`ApiModuleNotFound`] when no module is registered for `api`.
 pub fn load_classifier_api(api: &str) -> Result<ProviderClassifier, Thrown> {
-    BUILTIN_CLASSIFIER_APIS
-        .iter()
-        .find(|(id, _)| *id == api)
-        .map(|(_, constructor)| constructor())
-        .ok_or_else(|| not_found(api))
+    load(BUILTIN_CLASSIFIER_APIS, api)
 }
 
 fn builtin_loader(api: &'static str) -> LoadApi {

@@ -58,12 +58,13 @@ fn with_deployment_name(
                     | JsonValue::Array(_) => serde_json::Map::new(),
                 };
                 params.insert("model".to_owned(), JsonValue::String(deployment_name));
-                let params = JsonValue::Object(params);
-                let replaced = match &previous {
-                    Some(previous) => previous(params.clone(), payload_model).await?,
-                    None => None,
-                };
-                Ok(Some(replaced.unwrap_or(params)))
+                let mut params = JsonValue::Object(params);
+                if let Some(previous) = &previous {
+                    params = previous(params.clone(), payload_model)
+                        .await?
+                        .unwrap_or(params);
+                }
+                Ok(Some(params))
             })
         });
     request.on_payload = Some(on_payload);

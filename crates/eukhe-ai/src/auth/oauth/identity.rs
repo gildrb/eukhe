@@ -34,7 +34,10 @@ pub fn oauth_identity(provider_id: &str, credential: &OAuthCredential) -> String
         let claim = |path: &str, key: &str| {
             claims
                 .as_ref()
-                .and_then(|claims| claims.get(path)?.get(key)?.as_str().map(str::to_owned))
+                .and_then(|claims| claims.get(path))
+                .and_then(|entry| entry.get(key))
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
                 .filter(|value| !value.is_empty())
         };
         (

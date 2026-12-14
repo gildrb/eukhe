@@ -104,26 +104,26 @@ impl RepetitionGuard {
         loop {
             let partial = self.partial.entry(content_index).or_default();
             let room = MAX_CHUNK_BYTES.saturating_sub(partial.len());
-            match rest.find('\n') {
-                Some(end) if end <= room => {
-                    partial.push_str(&rest[..end]);
-                    rest = &rest[end + 1..];
-                }
-                Some(_) | None if rest.len() > room => {
-                    // The line fills the chunk: end it at the last character
-                    // boundary within the room.
-                    let end = (0..=room)
-                        .rev()
-                        .find(|&at| rest.is_char_boundary(at))
-                        .unwrap_or(0);
-                    partial.push_str(&rest[..end]);
-                    rest = &rest[end..];
-                }
-                Some(_) | None => {
-                    partial.push_str(rest);
-                    return None;
-                }
-            }
+            // The chunk ends at the newline when it fits in the room; a
+            // longer line is cut at the last character boundary within the
+            // room; a remainder that fits stays partial until its newline
+            // arrives.
+            let (end, tail) = if let Some(end) = rest.find('\n').filter(|end| *end <= room) {
+                (end, end + 1)
+            } else if rest.len() > room {
+                // The line fills the chunk: end it at the last character
+                // boundary within the room.
+                let end = (0..=room)
+                    .rev()
+                    .find(|&at| rest.is_char_boundary(at))
+                    .unwrap_or(0);
+                (end, end)
+            } else {
+                partial.push_str(rest);
+                return None;
+            };
+            partial.push_str(&rest[..end]);
+            rest = &rest[tail..];
             let line = std::mem::take(partial);
             if line.trim().is_empty() {
                 continue;

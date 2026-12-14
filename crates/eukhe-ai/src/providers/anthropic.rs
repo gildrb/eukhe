@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use eukhe_chord::context::AbortSignal;
 use eukhe_types::pi_ai::ProviderHeaders;
 use futures::future::BoxFuture;
 
@@ -10,8 +11,8 @@ use super::{builtin_baseline, chat_models};
 use crate::api::builtin::anthropic_messages_api;
 use crate::auth::oauth::load_anthropic_oauth;
 use crate::auth::{
-    lazy_oauth, ApiKeyAuth, ApiKeyCredential, ApiKeyResolveInput, AuthPrompt, AuthPromptKind,
-    AuthResult, LazyOAuthInput, ModelAuth, ProviderAuth, ProviderAuthInteraction,
+    lazy_oauth, ApiKeyAuth, ApiKeyCredential, ApiKeyResolveInput, AuthContext, AuthResult,
+    LazyOAuthInput, ModelAuth, ProviderAuth, ProviderAuthInteraction,
 };
 use crate::env_api_keys::{
     ANTHROPIC_API_KEY_ENV, ANTHROPIC_AUTH_TOKEN_ENV, ANTHROPIC_FEDERATION_RULE_ID_ENV,
@@ -23,6 +24,18 @@ use crate::types::ProviderEnv;
 use crate::utils::diagnostics::Thrown;
 
 struct AnthropicApiKeyAuth;
+
+/// The non-empty value of `env_var`, read with the abort signal checked
+/// after it; `None` when the variable is absent or empty.
+async fn env_value(
+    ctx: &dyn AuthContext,
+    signal: &AbortSignal,
+    env_var: &str,
+) -> Result<Option<String>, Thrown> {
+    let value = ctx.env(env_var).await;
+    signal.throw_if_aborted()?;
+    Ok(value.filter(|value| !value.is_empty()))
+}
 
 impl ApiKeyAuth for AnthropicApiKeyAuth {
     // The trait returns a borrowed name; this one is a literal.
@@ -36,15 +49,9 @@ impl ApiKeyAuth for AnthropicApiKeyAuth {
         interaction: ProviderAuthInteraction,
     ) -> Option<BoxFuture<'_, Result<ApiKeyCredential, Thrown>>> {
         Some(Box::pin(async move {
-            interaction.signal.throw_if_aborted()?;
-            let key = interaction
-                .prompt(AuthPrompt::new(AuthPromptKind::Secret {
-                    message: "Enter Anthropic API key".to_owned(),
-                    placeholder: None,
-                }))
-                .await?;
-            interaction.signal.throw_if_aborted()?;
-            Ok(ApiKeyCredential::with_key(key))
+            interaction
+                .prompt_api_key("Enter Anthropic API key".to_owned())
+                .await
         }))
     }
 
@@ -59,22 +66,12 @@ impl ApiKeyAuth for AnthropicApiKeyAuth {
                 signal,
             } = input;
             signal.throw_if_aborted()?;
-            if let Some(credential) = &credential {
-                if let Some(key) = credential.key.as_ref().filter(|key| !key.is_empty()) {
-                    return Ok(Some(AuthResult {
-                        auth: ModelAuth {
-                            api_key: Some(key.clone()),
-                            ..ModelAuth::default()
-                        },
-                        env: credential.env.clone(),
-                        source: Some("stored credential".to_owned()),
-                    }));
-                }
+            if let Some(result) = credential.as_ref().and_then(ApiKeyCredential::stored_auth) {
+                return Ok(Some(result));
             }
 
-            let auth_token = ctx.env(ANTHROPIC_AUTH_TOKEN_ENV).await;
-            signal.throw_if_aborted()?;
-            if let Some(auth_token) = auth_token.filter(|token| !token.is_empty()) {
+            let auth_token = env_value(&*ctx, &signal, ANTHROPIC_AUTH_TOKEN_ENV).await?;
+            if let Some(auth_token) = auth_token {
                 let headers: ProviderHeaders = [(
                     "Authorization".to_owned(),
                     Some(format!("Bearer {auth_token}")),
@@ -92,18 +89,17 @@ impl ApiKeyAuth for AnthropicApiKeyAuth {
             }
 
             for env_var in [ANTHROPIC_OAUTH_TOKEN_ENV, ANTHROPIC_API_KEY_ENV] {
-                let api_key = ctx.env(env_var).await;
-                signal.throw_if_aborted()?;
-                if let Some(api_key) = api_key.filter(|key| !key.is_empty()) {
-                    return Ok(Some(AuthResult {
-                        auth: ModelAuth {
-                            api_key: Some(api_key),
-                            ..ModelAuth::default()
-                        },
-                        env: None,
-                        source: Some(env_var.to_owned()),
-                    }));
-                }
+                let Some(api_key) = env_value(&*ctx, &signal, env_var).await? else {
+                    continue;
+                };
+                return Ok(Some(AuthResult {
+                    auth: ModelAuth {
+                        api_key: Some(api_key),
+                        ..ModelAuth::default()
+                    },
+                    env: None,
+                    source: Some(env_var.to_owned()),
+                }));
             }
 
             // Workload identity federation: the Anthropic SDK exchanges the
@@ -117,17 +113,13 @@ impl ApiKeyAuth for AnthropicApiKeyAuth {
                 ANTHROPIC_ORGANIZATION_ID_ENV,
                 ANTHROPIC_IDENTITY_TOKEN_FILE_ENV,
             ] {
-                let value = ctx.env(env_var).await;
-                signal.throw_if_aborted()?;
-                let Some(value) = value.filter(|value| !value.is_empty()) else {
+                let Some(value) = env_value(&*ctx, &signal, env_var).await? else {
                     return Ok(None);
                 };
                 federation.insert(env_var.to_owned(), value);
             }
             for env_var in [ANTHROPIC_SERVICE_ACCOUNT_ID_ENV, ANTHROPIC_WORKSPACE_ID_ENV] {
-                let value = ctx.env(env_var).await;
-                signal.throw_if_aborted()?;
-                if let Some(value) = value.filter(|value| !value.is_empty()) {
+                if let Some(value) = env_value(&*ctx, &signal, env_var).await? {
                     federation.insert(env_var.to_owned(), value);
                 }
             }

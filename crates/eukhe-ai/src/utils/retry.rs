@@ -186,12 +186,9 @@ pub fn stalled_idle_ms(message: &AssistantMessage) -> Option<u64> {
 /// cut keeps their noted-retry path: none spends the stream budget.
 #[must_use]
 pub fn is_stream_cut(message: &AssistantMessage) -> bool {
-    let Some(facts) = FailureFacts::of(message) else {
+    let Some(facts) = FailureFacts::of(message).filter(|facts| facts.status.is_none()) else {
         return false;
     };
-    if facts.status.is_some() {
-        return false;
-    }
     let cut_kind = matches!(
         facts.kind,
         None | Some(StreamFailureKind::StreamDrop | StreamFailureKind::Unknown)

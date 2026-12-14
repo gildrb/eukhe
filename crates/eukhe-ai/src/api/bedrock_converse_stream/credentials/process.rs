@@ -93,17 +93,14 @@ async fn exec(command: &str) -> Result<String, ExecError> {
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
         return Err(ExecError::MissingPipes);
     };
-    let output = tokio::try_join!(
+    let (stdout, stderr) = tokio::try_join!(
         read_limited(stdout, "stdout", MAX_BUFFER),
         read_limited(stderr, "stderr", MAX_BUFFER),
-    );
-    let (stdout, stderr) = match output {
-        Ok(output) => output,
-        Err(error) => {
-            child.start_kill().ok();
-            return Err(error);
-        }
-    };
+    )
+    .map_err(|error| {
+        child.start_kill().ok();
+        error
+    })?;
     let status = child
         .wait()
         .await

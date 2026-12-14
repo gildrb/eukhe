@@ -164,10 +164,7 @@ fn canonical_headers(headers: &[(String, String)]) -> Vec<(String, String)> {
             continue;
         }
         let value = value.split_whitespace().collect::<Vec<_>>().join(" ");
-        match canonical.iter_mut().find(|(key, _)| *key == lower) {
-            Some(entry) => entry.1 = value,
-            None => canonical.push((lower, value)),
-        }
+        set_header(&mut canonical, &lower, value);
     }
     canonical.sort_by(|left, right| left.0.cmp(&right.0));
     canonical

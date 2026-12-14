@@ -89,9 +89,10 @@ async fn run(
         .get("id")
         .and_then(JsonValue::as_str)
         .map(str::to_owned);
-    if let Some(usage) = response.get("usage").filter(|usage| js_truthy(usage)) {
-        output.usage = Some(parse_usage(usage, model));
-    }
+    output.usage = response
+        .get("usage")
+        .filter(|usage| js_truthy(usage))
+        .map(|usage| parse_usage(usage, model));
 
     let choice = response
         .get("choices")

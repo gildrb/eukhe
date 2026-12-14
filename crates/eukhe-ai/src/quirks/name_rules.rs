@@ -55,19 +55,16 @@ pub(super) fn rules(entries: Vec<NameRuleEntry>) -> Result<Vec<NameRule>, String
                 after,
                 at_least,
                 whole,
-            }) => {
-                if (1..=9).contains(&at_least) {
-                    Ok(NameRule::Number {
-                        after,
-                        at_least,
-                        whole,
-                    })
-                } else {
-                    Err(format!(
-                        "a `number` rule needs `at_least` from 1 to 9, not {at_least}"
-                    ))
-                }
-            }
+            }) => (1..=9)
+                .contains(&at_least)
+                .then_some(NameRule::Number {
+                    after,
+                    at_least,
+                    whole,
+                })
+                .ok_or_else(|| {
+                    format!("a `number` rule needs `at_least` from 1 to 9, not {at_least}")
+                }),
             NameRuleEntry::SegmentStarts(heads) => Ok(NameRule::SegmentStarts(heads)),
         })
         .collect()

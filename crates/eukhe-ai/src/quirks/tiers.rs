@@ -21,19 +21,21 @@ fn supported(model: ModelKey<'_>) -> [bool; ServiceTier::ALL.len()] {
     let family = shipped_family(model.id, model.name);
     let mut supported = [false; ServiceTier::ALL.len()];
     supported[ServiceTier::Default as usize] = true;
-    for entry in &Rulebook::shipped().service_tiers {
-        if entry.provider == model.provider
-            && entry.api == model.api
-            && entry
-                .family
-                .as_deref()
-                .is_none_or(|target| Some(target) == family)
-        {
-            for tier in &entry.tiers {
-                supported[*tier as usize] = true;
-            }
-        }
-    }
+    Rulebook::shipped()
+        .service_tiers
+        .iter()
+        .filter(|entry| {
+            entry.provider == model.provider
+                && entry.api == model.api
+                && entry
+                    .family
+                    .as_deref()
+                    .is_none_or(|target| Some(target) == family)
+        })
+        .flat_map(|entry| &entry.tiers)
+        .for_each(|tier| {
+            supported[*tier as usize] = true;
+        });
     supported
 }
 

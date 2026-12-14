@@ -35,10 +35,12 @@ pub fn model_tokenizer(model: &Model) -> Arc<Tokenizer> {
 /// Context tokens a usage block describes: `total_tokens`, or the sum of its parts when zero.
 #[must_use]
 pub fn calculate_context_tokens(usage: &Usage) -> u64 {
+    let parts = usage.input + usage.output + usage.cache_read + usage.cache_write;
     if usage.total_tokens != 0 {
-        return usage.total_tokens;
+        usage.total_tokens
+    } else {
+        parts
     }
-    usage.input + usage.output + usage.cache_read + usage.cache_write
 }
 
 /// `JSON.stringify(value)` of a serializable value.
@@ -60,41 +62,44 @@ pub fn message_tokens(tokenizer: &Tokenizer, message: &Message) -> u64 {
             .map_or(0, |parts| tokenizer.count_message(&parts));
     };
     let mut fragments = vec![get_system_message_text(system)];
-    for tools in [
-        system.tools_added.as_ref().map(stringify),
-        system.tools_removed.as_ref().map(stringify),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        fragments.push(tools);
-    }
+    fragments.extend(
+        [
+            system.tools_added.as_ref().map(stringify),
+            system.tools_removed.as_ref().map(stringify),
+        ]
+        .into_iter()
+        .flatten(),
+    );
     tokenizer.count_fragments(&fragments)
 }
 
 /// The last assistant usage that still describes the transcript prefix.
 fn get_last_assistant_usage_info(messages: &[Message]) -> Option<(&Usage, usize)> {
-    let mut latest_prefix_timestamp: Option<u64> = None;
-    let mut usage_info = None;
-    for (index, message) in messages.iter().enumerate() {
-        if let Message::Assistant(assistant) = message {
+    let (_, usage_info) = messages.iter().enumerate().fold(
+        (None::<u64>, None),
+        |(latest_prefix_timestamp, usage_info), (index, message)| {
             // A newer prefix message was inserted after this response (for
             // example a compaction summary), so its usage cannot describe the
             // current prefix.
-            let usage_applies_to_prefix =
-                latest_prefix_timestamp.is_none_or(|latest| assistant.timestamp >= latest);
-            if usage_applies_to_prefix
-                && assistant.stop_reason != StopReason::Aborted
-                && assistant.stop_reason != StopReason::Error
-                && calculate_context_tokens(&assistant.usage) > 0
-            {
-                usage_info = Some((&assistant.usage, index));
-            }
-        }
-        let timestamp = message.timestamp();
-        latest_prefix_timestamp =
-            Some(latest_prefix_timestamp.map_or(timestamp, |latest| latest.max(timestamp)));
-    }
+            let usage_info = message
+                .as_assistant()
+                .and_then(|assistant| {
+                    let usage_applies_to_prefix = latest_prefix_timestamp
+                        .is_none_or(|latest| assistant.timestamp >= latest)
+                        && !matches!(
+                            assistant.stop_reason,
+                            StopReason::Aborted | StopReason::Error
+                        )
+                        && calculate_context_tokens(&assistant.usage) > 0;
+                    usage_applies_to_prefix.then_some((&assistant.usage, index))
+                })
+                .or(usage_info);
+            (
+                latest_prefix_timestamp.max(Some(message.timestamp())),
+                usage_info,
+            )
+        },
+    );
     usage_info
 }
 
@@ -109,22 +114,22 @@ pub fn context_tokens(tokenizer: &Tokenizer, messages: &[Message]) -> ContextTok
             .map(|message| message_tokens(tokenizer, message))
             .sum()
     };
-    if let Some((usage, index)) = get_last_assistant_usage_info(messages) {
-        let usage_tokens = calculate_context_tokens(usage);
-        let trailing_tokens = count(&messages[index + 1..]);
+    let Some((usage, index)) = get_last_assistant_usage_info(messages) else {
+        let tokens = count(messages);
         return ContextTokens {
-            tokens: usage_tokens + trailing_tokens,
-            usage_tokens,
-            trailing_tokens,
-            last_usage_index: Some(index),
+            tokens,
+            usage_tokens: 0,
+            trailing_tokens: tokens,
+            last_usage_index: None,
         };
-    }
-    let tokens = count(messages);
+    };
+    let usage_tokens = calculate_context_tokens(usage);
+    let trailing_tokens = count(&messages[index + 1..]);
     ContextTokens {
-        tokens,
-        usage_tokens: 0,
-        trailing_tokens: tokens,
-        last_usage_index: None,
+        tokens: usage_tokens + trailing_tokens,
+        usage_tokens,
+        trailing_tokens,
+        last_usage_index: Some(index),
     }
 }
 

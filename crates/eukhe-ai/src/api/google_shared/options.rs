@@ -168,12 +168,19 @@ pub(crate) fn pi_headers(
         "User-Agent".to_owned(),
         Some(get_pi_user_agent().to_owned()),
     );
-    for (name, value) in model.headers.iter().flatten() {
-        spread.insert(name.clone(), Some(value.clone()));
-    }
-    for (name, value) in options_headers.into_iter().flatten() {
-        spread.insert(name.clone(), value.clone());
-    }
+    spread.extend(
+        model
+            .headers
+            .iter()
+            .flatten()
+            .map(|(name, value)| (name.clone(), Some(value.clone()))),
+    );
+    spread.extend(
+        options_headers
+            .into_iter()
+            .flatten()
+            .map(|(name, value)| (name.clone(), value.clone())),
+    );
     provider_headers_to_record(&[Some(&spread)])
 }
 

@@ -43,12 +43,22 @@ fn create_client(
         "User-Agent".to_owned(),
         Some(get_pi_user_agent().to_owned()),
     );
-    for (name, value) in model.headers.iter().flatten() {
-        headers.insert(name.clone(), Some(value.clone()));
-    }
-    for (name, value) in options.stream.request.headers.iter().flatten() {
-        headers.insert(name.clone(), value.clone());
-    }
+    headers.extend(
+        model
+            .headers
+            .iter()
+            .flatten()
+            .map(|(name, value)| (name.clone(), Some(value.clone()))),
+    );
+    headers.extend(
+        options
+            .stream
+            .request
+            .headers
+            .iter()
+            .flatten()
+            .map(|(name, value)| (name.clone(), value.clone())),
+    );
     let config = resolve_azure_config(&model.base_url, azure, options.stream.request.env.as_ref())
         .map_err(thrown)?;
     if config.api_version.is_empty() {

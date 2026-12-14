@@ -135,44 +135,47 @@ pub fn thrown(error: impl Error + Send + Sync + 'static) -> Thrown {
 /// `ModelsError`, `AbortError`, or `Error` for every other Rust error.
 #[must_use]
 pub fn error_name(error: &(dyn Error + 'static)) -> String {
-    if let Some(object) = error.downcast_ref::<ErrorObject>() {
-        return object.name.clone();
-    }
-    if error.is::<ModelsError>() {
-        return "ModelsError".to_owned();
-    }
-    if error.is::<AbortError>() {
-        return "AbortError".to_owned();
-    }
-    "Error".to_owned()
+    error
+        .downcast_ref::<ErrorObject>()
+        .map(|object| object.name.clone())
+        .or_else(|| {
+            error
+                .is::<ModelsError>()
+                .then_some("ModelsError".to_owned())
+        })
+        .or_else(|| error.is::<AbortError>().then_some("AbortError".to_owned()))
+        .unwrap_or_else(|| "Error".to_owned())
 }
 
 /// The JS `error.code` when it is a string or number.
 fn error_code(error: &(dyn Error + 'static)) -> Option<DiagnosticCode> {
-    if let Some(object) = error.downcast_ref::<ErrorObject>() {
-        return object.code.clone();
+    error
+        .downcast_ref::<ErrorObject>()
+        .and_then(|object| object.code.clone())
+        .or_else(|| {
+            error
+                .downcast_ref::<ModelsError>()
+                .map(|models_error| DiagnosticCode::String(models_error.code.as_str().to_owned()))
+        })
+}
+
+/// A thrown `Error`'s message, or `name` when the message is empty.
+fn message_or_name(message: String, name: impl FnOnce() -> String) -> String {
+    if message.is_empty() {
+        name()
+    } else {
+        message
     }
-    if let Some(models_error) = error.downcast_ref::<ModelsError>() {
-        return Some(DiagnosticCode::String(
-            models_error.code.as_str().to_owned(),
-        ));
-    }
-    None
 }
 
 /// TS `formatThrownValue`: an `Error`'s message (or its name when the message
 /// is empty); any other value as `String(value)`.
 #[must_use]
 pub fn format_thrown_value(value: &Thrown) -> String {
-    if let Some(ThrownValue(value)) = value.downcast_ref::<ThrownValue>() {
-        return js_to_string(value);
-    }
-    let message = value.to_string();
-    if message.is_empty() {
-        error_name(value.as_ref())
-    } else {
-        message
-    }
+    value.downcast_ref::<ThrownValue>().map_or_else(
+        || message_or_name(value.to_string(), || error_name(value.as_ref())),
+        |ThrownValue(value)| js_to_string(value),
+    )
 }
 
 /// TS `extractDiagnosticError`.
@@ -189,11 +192,7 @@ pub fn extract_diagnostic_error(error: &Thrown) -> DiagnosticErrorInfo {
     let name = error_name(error.as_ref());
     let message = error.to_string();
     DiagnosticErrorInfo {
-        message: if message.is_empty() {
-            name.clone()
-        } else {
-            message
-        },
+        message: message_or_name(message, || name.clone()),
         name: (!name.is_empty()).then_some(name),
         // Rust errors carry no JS stack trace.
         stack: None,

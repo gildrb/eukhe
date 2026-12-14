@@ -6,9 +6,13 @@ use eukhe_types::pi_ai::{IndexMap, Message, UserContent, UserContentBlock};
 /// message (a follow-up after assistant/tool messages), else `"user"`.
 #[must_use]
 pub fn infer_copilot_initiator(messages: &[Message]) -> &'static str {
-    match messages.last() {
-        Some(last) if !matches!(last, Message::User(_)) => "agent",
-        Some(_) | None => "user",
+    if messages
+        .last()
+        .is_some_and(|last| !matches!(last, Message::User(_)))
+    {
+        "agent"
+    } else {
+        "user"
     }
 }
 
