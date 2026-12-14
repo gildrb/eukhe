@@ -126,70 +126,45 @@ pub fn owner_checks(explicit: Vec<CheckSpec>, intent: bool) -> Vec<CheckSpec> {
     checks
 }
 
-/// The verdict of one check on one state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CheckVerdict {
-    Confirmed,
-    Refuted,
-    /// The check itself failed to judge (no exit code, a timeout, a judge
-    /// with no readable answer): never read as passed or failed.
-    Broken,
-    /// Nothing was learned (a cancelled check).
-    Unjudged,
-}
-
-impl CheckVerdict {
-    /// The wire slug.
-    #[must_use]
-    pub fn slug(self) -> &'static str {
-        match self {
-            Self::Confirmed => "confirmed",
-            Self::Refuted => "refuted",
-            Self::Broken => "broken",
-            Self::Unjudged => "unjudged",
-        }
+crate::pi_ai::string_enum! {
+    /// The verdict of one check on one state.
+    pub enum CheckVerdict {
+        Confirmed => "confirmed",
+        Refuted => "refuted",
+        /// The check itself failed to judge (no exit code, a timeout, a judge
+        /// with no readable answer): never read as passed or failed.
+        Broken => "broken",
+        /// Nothing was learned (a cancelled check).
+        Unjudged => "unjudged",
     }
 }
 
-/// The label of a result.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AcceptanceLabel {
-    /// There is a check, every check is confirmed on the final state and
-    /// the run's programs ran confined. No confinement exists yet, so no
-    /// result carries it.
-    Verified,
-    /// A check is refuted on the final state.
-    Failed,
-    /// Neither: no checks, or a check that did not judge the final state,
-    /// is broken or unjudged.
-    Unverified,
-    /// There is a check and every check is confirmed on the final state,
-    /// while the run's programs ran unconfined: they could reach what the
-    /// checks read. Done is certified: the checks were shown to catch
-    /// broken code.
-    ChecksPassedUnconfined,
-    /// Every check is confirmed on the final state, but done is not
-    /// certified: a check let the deliberate breaks of the changed code
-    /// through, was not measured on that state, or no check could be
-    /// measured (only judges).
-    ChecksPassedNotCertified,
+crate::pi_ai::string_enum! {
+    /// The label of a result.
+    pub enum AcceptanceLabel {
+        /// There is a check, every check is confirmed on the final state and
+        /// the run's programs ran confined. No confinement exists yet, so no
+        /// result carries it.
+        Verified => "verified",
+        /// A check is refuted on the final state.
+        Failed => "failed",
+        /// Neither: no checks, or a check that did not judge the final state,
+        /// is broken or unjudged.
+        Unverified => "unverified",
+        /// There is a check and every check is confirmed on the final state,
+        /// while the run's programs ran unconfined: they could reach what the
+        /// checks read. Done is certified: the checks were shown to catch
+        /// broken code.
+        ChecksPassedUnconfined => "checks_passed_unconfined",
+        /// Every check is confirmed on the final state, but done is not
+        /// certified: a check let the deliberate breaks of the changed code
+        /// through, was not measured on that state, or no check could be
+        /// measured (only judges).
+        ChecksPassedNotCertified => "checks_passed_not_certified",
+    }
 }
 
 impl AcceptanceLabel {
-    /// The wire slug.
-    #[must_use]
-    pub fn slug(self) -> &'static str {
-        match self {
-            Self::Verified => "verified",
-            Self::Failed => "failed",
-            Self::Unverified => "unverified",
-            Self::ChecksPassedUnconfined => "checks_passed_unconfined",
-            Self::ChecksPassedNotCertified => "checks_passed_not_certified",
-        }
-    }
-
     /// The label as surfaces show it.
     #[must_use]
     pub fn text(self) -> &'static str {
@@ -207,6 +182,43 @@ impl AcceptanceLabel {
     #[must_use]
     pub fn passed(self) -> bool {
         matches!(self, Self::Verified | Self::ChecksPassedUnconfined)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AcceptanceLabel, CheckVerdict};
+
+    /// The verdict and label words the acceptance rows, reports and ACP
+    /// run reports write (`slug` renamed to `as_str` with the shared
+    /// vocabulary macro): the words must not drift from the wire.
+    #[test]
+    fn verdict_and_label_wire_words_are_pinned() {
+        for (verdict, word) in [
+            (CheckVerdict::Confirmed, "confirmed"),
+            (CheckVerdict::Refuted, "refuted"),
+            (CheckVerdict::Broken, "broken"),
+            (CheckVerdict::Unjudged, "unjudged"),
+        ] {
+            assert_eq!(verdict.as_str(), word);
+            assert_eq!(CheckVerdict::parse(word), Some(verdict));
+        }
+        for (label, word) in [
+            (AcceptanceLabel::Verified, "verified"),
+            (AcceptanceLabel::Failed, "failed"),
+            (AcceptanceLabel::Unverified, "unverified"),
+            (
+                AcceptanceLabel::ChecksPassedUnconfined,
+                "checks_passed_unconfined",
+            ),
+            (
+                AcceptanceLabel::ChecksPassedNotCertified,
+                "checks_passed_not_certified",
+            ),
+        ] {
+            assert_eq!(label.as_str(), word);
+            assert_eq!(AcceptanceLabel::parse(word), Some(label));
+        }
     }
 }
 

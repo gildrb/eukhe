@@ -46,7 +46,8 @@ fn supported(model: ModelKey<'_>) -> [bool; ServiceTier::ALL.len()] {
 pub fn service_tiers(model: ModelKey<'_>) -> Vec<ServiceTier> {
     let supported = supported(model);
     ServiceTier::ALL
-        .into_iter()
+        .iter()
+        .copied()
         .filter(|tier| supported[*tier as usize])
         .collect()
 }
@@ -108,8 +109,8 @@ mod tests {
             let key = ModelKey::from(model);
             for tier in ServiceTier::ALL {
                 assert_eq!(
-                    supports_service_tier(key, tier),
-                    former(key.provider, key.api, key.id, tier),
+                    supports_service_tier(key, *tier),
+                    former(key.provider, key.api, key.id, *tier),
                     "{key:?} {tier:?}"
                 );
             }

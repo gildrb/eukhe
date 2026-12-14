@@ -209,7 +209,8 @@ pub(crate) fn build_params(
     if let Some(service_tier) = stream_options.service_tier {
         let honored = crate::quirks::service_tiers(model.into());
         let requested = eukhe_types::ai::ServiceTier::ALL
-            .into_iter()
+            .iter()
+            .copied()
             .find(|tier| tier.as_str() == service_tier.as_str());
         if honored.len() > 1 && requested.is_some_and(|tier| honored.contains(&tier)) {
             insert(&mut params, "service_tier", json!(service_tier.as_str()));

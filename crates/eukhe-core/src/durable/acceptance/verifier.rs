@@ -365,7 +365,7 @@ impl Verifier {
                                     "Acceptance {}: {}.",
                                     label.text(), end_line(&doc, now, label)?
                                 );
-                                let row = verdict_row(&doc, now, label.slug(), message)?;
+                                let row = verdict_row(&doc, now, label.as_str(), message)?;
                                 tx.append_entry(conversation_id, row).await?;
                                 Step::Decided(None)
                             }
@@ -734,7 +734,7 @@ fn outcome_line(doc: &AcceptanceDoc) -> String {
             Standing::Judged(result) => Some(format!(
                 "check {} {} ({})",
                 index + 1,
-                result.verdict.slug(),
+                result.verdict.as_str(),
                 result.summary
             )),
             Standing::NotJudged => Some(format!("check {} not judged", index + 1)),
@@ -965,7 +965,7 @@ fn return_text(doc: &AcceptanceDoc) -> String {
             Standing::Judged(result) => {
                 lines.push(format!(
                     "{head}: {}: {}",
-                    result.verdict.slug(),
+                    result.verdict.as_str(),
                     result.summary
                 ));
                 if !result.evidence.is_empty() {

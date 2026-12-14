@@ -352,12 +352,12 @@ impl RlmChildVerdict {
             match &check.result {
                 Some(result) if result.at != state.state => open.push(format!(
                     "{what}: stale ({} on an earlier state)",
-                    result.verdict.slug()
+                    result.verdict.as_str()
                 )),
                 Some(result) if result.verdict == CheckVerdict::Confirmed => confirmed += 1,
                 Some(result) => open.push(format!(
                     "{what}: {}: {}",
-                    result.verdict.slug(),
+                    result.verdict.as_str(),
                     result.summary
                 )),
                 None => open.push(format!("{what}: not judged")),

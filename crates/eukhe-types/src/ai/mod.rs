@@ -48,38 +48,15 @@ pub enum Transport {
     Auto,
 }
 
-/// TS `ServiceTier = "auto" | "default" | "flex" | "scale" | "priority" | null`.
-/// The wire value can be absent or an explicit null, both mapping to `None`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ServiceTier {
-    Auto,
-    Default,
-    Flex,
-    Scale,
-    Priority,
-}
-
-impl ServiceTier {
-    /// Every tier, in the order pickers list them.
-    pub const ALL: [ServiceTier; 5] = [
-        Self::Auto,
-        Self::Default,
-        Self::Flex,
-        Self::Scale,
-        Self::Priority,
-    ];
-
-    /// The wire name.
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Auto => "auto",
-            Self::Default => "default",
-            Self::Flex => "flex",
-            Self::Scale => "scale",
-            Self::Priority => "priority",
-        }
+crate::pi_ai::string_enum! {
+    /// TS `ServiceTier = "auto" | "default" | "flex" | "scale" | "priority" | null`.
+    /// The wire value can be absent or an explicit null, both mapping to `None`.
+    pub enum ServiceTier {
+        Auto => "auto",
+        Default => "default",
+        Flex => "flex",
+        Scale => "scale",
+        Priority => "priority",
     }
 }
 

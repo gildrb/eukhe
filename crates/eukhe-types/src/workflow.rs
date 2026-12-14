@@ -3,13 +3,13 @@
 
 use serde::{Deserialize, Serialize};
 
-/// How many agents one dynamic workflow may use.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum WorkflowSize {
-    Small,
-    Medium,
-    Large,
+crate::pi_ai::string_enum! {
+    /// How many agents one dynamic workflow may use.
+    pub enum WorkflowSize {
+        Small => "small",
+        Medium => "medium",
+        Large => "large",
+    }
 }
 
 /// The agent limits of one size.
@@ -23,30 +23,6 @@ pub struct WorkflowLimits {
 }
 
 impl WorkflowSize {
-    /// Every size, smallest first.
-    pub const ALL: [Self; 3] = [Self::Small, Self::Medium, Self::Large];
-
-    /// The size as typed: `small`, `medium`, or `large`.
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Small => "small",
-            Self::Medium => "medium",
-            Self::Large => "large",
-        }
-    }
-
-    /// The size named `value`; `None` for any other text.
-    #[must_use]
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "small" => Some(Self::Small),
-            "medium" => Some(Self::Medium),
-            "large" => Some(Self::Large),
-            _ => None,
-        }
-    }
-
     /// The limits of the size.
     #[must_use]
     pub fn limits(self) -> WorkflowLimits {
@@ -191,5 +167,16 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         assert_eq!(WorkflowSize::parse("huge"), None);
+        // The wire words themselves: the size rides the `workflow_activity`
+        // snapshot, the durable run record and the cvar table, so the
+        // `as_str`/`parse` pair must read exactly these.
+        for (size, word) in [
+            (WorkflowSize::Small, "small"),
+            (WorkflowSize::Medium, "medium"),
+            (WorkflowSize::Large, "large"),
+        ] {
+            assert_eq!(size.as_str(), word);
+            assert_eq!(WorkflowSize::parse(word), Some(size));
+        }
     }
 }

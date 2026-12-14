@@ -27,7 +27,7 @@ mod tool;
 mod tool_schema;
 mod usage;
 
-pub(crate) use string_enum::open_string_enum;
+pub(crate) use string_enum::{open_string_enum, string_enum};
 
 pub use indexmap::IndexMap;
 

@@ -105,7 +105,7 @@ pub(super) async fn report(link: &DaemonLink, turn: Turn<'_>) -> Value {
         "promptTurnId": turn.turn_id,
         "stopReason": stop_reason,
         "answer": turn.answer,
-        "label": acceptance.as_ref().map(|state| state.label.slug()),
+        "label": acceptance.as_ref().map(|state| state.label.as_str()),
         "certified": acceptance.as_ref().is_some_and(|state| state.label.passed()),
         "checks": acceptance.as_ref().map_or_default(|state| state.checks.iter().map(check_row).collect::<Vec<_>>()),
         "ran": ran,
@@ -171,7 +171,7 @@ fn check_row(check: &AcceptanceCheck) -> Value {
     json!({
         "kind": kind,
         "text": check_text(&check.spec),
-        "verdict": check.result.as_ref().map(|result| result.verdict.slug()),
+        "verdict": check.result.as_ref().map(|result| result.verdict.as_str()),
         "summary": check.result.as_ref().map(|result| result.summary.clone()),
     })
 }

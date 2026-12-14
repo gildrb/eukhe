@@ -100,42 +100,26 @@ impl<'de> Deserialize<'de> for LoopVerdict {
     }
 }
 
-/// Why a loop ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LoopEnd {
-    /// Its stop condition was confirmed: by the condition command, or for
-    /// a stated condition by the judge's ruling.
-    Satisfied,
-    /// The check broke: the condition command could not run (exit 126 or
-    /// 127: it cannot run or is not found), no status, a timeout, a failed
-    /// start; or the judge of a stated condition could not rule.
-    CheckBroke,
-    /// The iteration count is used up.
-    OutOfTurns,
-    /// The time is used up.
-    OutOfTime,
-    /// Three turns failed in a row.
-    TurnsFailed,
-    /// The budget funds no further turn.
-    OutOfBudget,
-    /// The user stopped it.
-    Stopped,
-}
-
-impl LoopEnd {
-    /// The wire slug.
-    #[must_use]
-    pub fn slug(self) -> &'static str {
-        match self {
-            LoopEnd::Satisfied => "satisfied",
-            LoopEnd::CheckBroke => "check_broke",
-            LoopEnd::OutOfTurns => "out_of_turns",
-            LoopEnd::OutOfTime => "out_of_time",
-            LoopEnd::TurnsFailed => "turns_failed",
-            LoopEnd::OutOfBudget => "out_of_budget",
-            LoopEnd::Stopped => "stopped",
-        }
+crate::pi_ai::string_enum! {
+    /// Why a loop ended.
+    pub enum LoopEnd {
+        /// Its stop condition was confirmed: by the condition command, or for
+        /// a stated condition by the judge's ruling.
+        Satisfied => "satisfied",
+        /// The check broke: the condition command could not run (exit 126 or
+        /// 127: it cannot run or is not found), no status, a timeout, a failed
+        /// start; or the judge of a stated condition could not rule.
+        CheckBroke => "check_broke",
+        /// The iteration count is used up.
+        OutOfTurns => "out_of_turns",
+        /// The time is used up.
+        OutOfTime => "out_of_time",
+        /// Three turns failed in a row.
+        TurnsFailed => "turns_failed",
+        /// The budget funds no further turn.
+        OutOfBudget => "out_of_budget",
+        /// The user stopped it.
+        Stopped => "stopped",
     }
 }
 

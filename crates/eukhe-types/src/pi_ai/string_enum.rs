@@ -70,6 +70,11 @@ macro_rules! open_string_enum {
         }
 
         impl $name {
+            /// Every named member, in declaration order (an unknown wire
+            /// value is not a member: it stays in
+            /// [`Self::Other`](enum@Self::Other)).
+            pub const ALL: &'static [Self] = &[$(Self::$variant),+];
+
             /// The wire string.
             #[must_use]
             pub fn as_str(&self) -> &str {

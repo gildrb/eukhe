@@ -159,7 +159,7 @@ impl AutonomousStop {
     #[must_use]
     pub fn describe(self, budget: Option<&BudgetReport>) -> String {
         match self {
-            Self::Checks(label) => format!("the checks ended the claim: {}", label.slug()),
+            Self::Checks(label) => format!("the checks ended the claim: {}", label.as_str()),
             Self::Budget => format!(
                 "the run's {} budget is used up",
                 budget

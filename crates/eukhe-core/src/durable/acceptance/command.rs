@@ -292,7 +292,7 @@ pub fn format_acceptance_status(state: &AcceptanceState) -> SessionResult<String
     for (index, check) in state.checks.iter().enumerate() {
         let verdict = match &check.result {
             None => "not judged".to_owned(),
-            Some(result) => observed(result.at, result.verdict.slug(), &result.summary),
+            Some(result) => observed(result.at, result.verdict.as_str(), &result.summary),
         };
         let strength = match strength_text(check, state.state)? {
             Some(text) => format!("; strength: {text}"),

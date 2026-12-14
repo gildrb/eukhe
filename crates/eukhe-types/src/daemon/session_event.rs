@@ -331,27 +331,15 @@ pub enum FailoverReason {
     Backup,
 }
 
-/// Why a compaction runs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum CompactionReason {
-    /// The user asked (`/compact`, the `compact` command).
-    Manual,
-    /// The context crossed the compaction threshold.
-    Threshold,
-    /// A request overflowed the context window.
-    Overflow,
-}
-
-impl CompactionReason {
-    /// The wire name.
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Manual => "manual",
-            Self::Threshold => "threshold",
-            Self::Overflow => "overflow",
-        }
+crate::pi_ai::string_enum! {
+    /// Why a compaction runs.
+    pub enum CompactionReason {
+        /// The user asked (`/compact`, the `compact` command).
+        Manual => "manual",
+        /// The context crossed the compaction threshold.
+        Threshold => "threshold",
+        /// A request overflowed the context window.
+        Overflow => "overflow",
     }
 }
 

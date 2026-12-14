@@ -284,7 +284,7 @@ fn notice_row(
         LOOP_NOTICE_CUSTOM_TYPE,
         UserContent::Text(text),
         true,
-        Some(json!({ "end": end.slug() })),
+        Some(json!({ "end": end.as_str() })),
         timestamp,
     )?)
 }
