@@ -612,14 +612,15 @@ async fn batch(
         .collect::<SessionResult<Vec<_>>>()?;
     let key = calls[0].ordinal;
     let ordinals: Vec<u32> = calls.iter().map(|call| call.ordinal).collect();
-    let writing = match args.get("writing").and_then(Value::as_u64) {
-        Some(0) => Writing::Idle,
-        Some(_) => Writing::Running,
-        None => {
-            return Err(SessionError::type_error(
-                "wf.batch: writing must be a whole number",
-            ))
-        }
+    let Some(count) = args.get("writing").and_then(Value::as_u64) else {
+        return Err(SessionError::type_error(
+            "wf.batch: writing must be a whole number",
+        ));
+    };
+    let writing = if count == 0 {
+        Writing::Idle
+    } else {
+        Writing::Running
     };
     let run_id = api.task_id().to_string();
     let conversation_id = api.conversation_id();
@@ -637,15 +638,16 @@ async fn batch(
         .and_then(|reply| {
             tree::facts(&reply).map_err(|error| SessionError::error(error.to_string()))
         })?;
+    let lent = tree::lend_key(&run_id, key);
     let started = {
         let run_id = run_id.clone();
         let ordinals = ordinals.clone();
+        let lent = lent.clone();
         api.commit(
             move |tx| async move {
                 let runs = tx_runs(&tx, conversation_id).await?;
                 let batches = tx_batches(&tx, conversation_id).await?;
                 let run = runs.runs.get(&run_id).ok_or_else(|| no_record(&run_id))?;
-                let lent = tree::lend_key(&run_id, key);
                 // A rerun of a call a restart cut off: its wave stands.
                 if let Some(batch) = batches.batches.get(&lent) {
                     let nodes = Some(tree::nodes(batch.leaves.len()));
@@ -685,7 +687,6 @@ async fn batch(
     };
     let (nodes, deferred) = started.map_err(SessionError::error)?;
     if let Some(nodes) = nodes {
-        let lent = tree::lend_key(&run_id, key);
         let lent_reply = host_call(
             &services,
             &api,
@@ -708,9 +709,7 @@ async fn batch(
             return Err(host_error(&error));
         }
     }
-    serde_json::from_value(json!({ "deferred": deferred }))
-        .map(Some)
-        .map_err(|error| SessionError::error(error.to_string()))
+    to_script(json!({ "deferred": deferred }))
 }
 
 /// How an agent's child spawns.
@@ -802,14 +801,19 @@ async fn agent(
     answer_value(result.as_ref(), row.status)
 }
 
+/// A `serde_json` value as the script sees it: the global's reply, or the
+/// conversion's failure as the error.
+fn to_script(value: Value) -> SessionResult<Option<JsonValue>> {
+    serde_json::from_value(value)
+        .map(Some)
+        .map_err(|error| SessionError::error(error.to_string()))
+}
+
 fn answer_value(
     result: Option<&Value>,
     status: WorkflowAgentStatus,
 ) -> SessionResult<Option<JsonValue>> {
-    let value = json!({ "result": result, "cached": status == WorkflowAgentStatus::Cached });
-    serde_json::from_value(value)
-        .map(Some)
-        .map_err(|error| SessionError::error(error.to_string()))
+    to_script(json!({ "result": result, "cached": status == WorkflowAgentStatus::Cached }))
 }
 
 /// The task line that tells an agent what it may change.
@@ -844,12 +848,15 @@ async fn run_agent(
         access_line(&options.access),
         call.prompt
     );
-    let full_prompt = match &options.schema {
-        None => head,
-        Some(schema) => format!(
-            "{head}\n\nEnd your final message with one ```json fenced block holding a JSON value that matches this JSON Schema:\n{schema}"
-        ),
-    };
+    let full_prompt = options
+        .schema
+        .as_ref()
+        .map(|schema| {
+            format!(
+                "{head}\n\nEnd your final message with one ```json fenced block holding a JSON value that matches this JSON Schema:\n{schema}"
+            )
+        })
+        .unwrap_or(head);
     let ordinal = row.ordinal;
     let host = Host { services, api, cx };
     let (first, wrote) = answer_of(host, name, &full_prompt, options, spawn, ordinal).await?;
@@ -876,18 +883,14 @@ async fn run_agent(
         Err(error) => (Err(error), wrote),
     };
     let mut problem = None;
-    let (status, result, note, batch_outcome) = match outcome {
+    let (status, note, batch_outcome, value) = match outcome {
         Ok(value) => {
             let note = note_of(&answer_text(&value));
-            let result = match spawn {
-                Spawn::Help => value,
-                Spawn::Leaf { .. } => json!({ "result": value, "conflicts": written.conflicts }),
-            };
             (
                 WorkflowAgentStatus::Done,
-                Some(result),
                 note,
                 Outcome::Finished,
+                Some(value),
             )
         }
         // The row's note is where the failure becomes text; the run's
@@ -895,14 +898,15 @@ async fn run_agent(
         Err(error) => {
             let note = note_of(&error.to_string());
             problem = Some(format!("agent {ordinal} ({}) failed: {note}", row.label));
-            (WorkflowAgentStatus::Failed, None, note, Outcome::Failed)
+            (WorkflowAgentStatus::Failed, note, Outcome::Failed, None)
         }
     };
-    let end = match spawn {
-        Spawn::Help => None,
-        Spawn::Leaf { batch, units, .. } => {
-            Some((batch.clone(), batch_outcome, written.patch_over(*units)))
-        }
+    let (result, end) = match spawn {
+        Spawn::Help => (value, None),
+        Spawn::Leaf { batch, units, .. } => (
+            value.map(|value| json!({ "result": value, "conflicts": written.conflicts })),
+            Some((batch.clone(), batch_outcome, written.patch_over(*units))),
+        ),
     };
     let stored = result.clone();
     let run_id = api.task_id().to_string();
@@ -1111,6 +1115,7 @@ async fn settled_state(
         host_call(services, api, request, data).await?;
         answer().await
     };
+    let is_settled = |state: &Value| state.get("settled") == Some(&Value::Bool(true));
     let found = match answer().await {
         Err(error) if format!("{error:#}").starts_with(NO_SUCH_CHILD) => {
             let kwargs = spawn_kwargs(name, options, spawn);
@@ -1136,8 +1141,9 @@ async fn settled_state(
     })
     .await?;
     let mut state = found;
+    let pace = Duration::from_millis(500);
     loop {
-        if state.get("settled") == Some(&Value::Bool(true)) {
+        if is_settled(&state) {
             return Ok(Ok(state));
         }
         if let Some(error) = aborted(cx) {
@@ -1156,10 +1162,8 @@ async fn settled_state(
         // A collect that answers at once (its row settled, the answer not
         // yet kept, or a user message waits for the session's turn): pace
         // the polls.
-        if started.elapsed() < Duration::from_millis(500)
-            && state.get("settled") != Some(&Value::Bool(true))
-        {
-            tokio::time::sleep(Duration::from_millis(500)).await;
+        if started.elapsed() < pace && !is_settled(&state) {
+            tokio::time::sleep(pace).await;
         }
     }
 }
@@ -1171,13 +1175,15 @@ fn end_of(name: &str, state: &Value) -> SessionResult<ChildEnd> {
             name: name.to_owned(),
         })));
     };
-    let error = |other: &str| match state.get("error").and_then(Value::as_str) {
-        Some(error) => AgentFailure::Reported {
-            error: error.to_owned(),
-        },
-        None => AgentFailure::Ended {
-            status: other.to_owned(),
-        },
+    let error = |other: &str| {
+        state.get("error").and_then(Value::as_str).map_or_else(
+            || AgentFailure::Ended {
+                status: other.to_owned(),
+            },
+            |error| AgentFailure::Reported {
+                error: error.to_owned(),
+            },
+        )
     };
     let failure = serde_json::from_value::<Option<ChildFailure>>(
         state.get("failure").cloned().unwrap_or(Value::Null),

@@ -260,6 +260,15 @@ fn entry<'a>(object: &'a Value, name: &str) -> &'a Value {
         .unwrap_or(&Value::Null)
 }
 
+/// The principal's profile layer for runs of `kind`, as `profile`
+/// (`budget.profile`) writes it.
+fn profile_layer(kind: RunKind, profile: &Value) -> Result<RunLimits, RunError> {
+    layer(
+        &format!("profile.{}", kind.slug()),
+        entry(profile, kind.slug()),
+    )
+}
+
 fn core_kind(kind: RunKind) -> core::Kind {
     match kind {
         RunKind::Interactive => core::Kind::Interactive,
@@ -321,10 +330,7 @@ pub fn active_profile(
     auth: AuthClass,
     profile: &Value,
 ) -> Result<RunLimits, RunError> {
-    let own = layer(
-        &format!("profile.{}", kind.slug()),
-        entry(profile, kind.slug()),
-    )?;
+    let own = profile_layer(kind, profile)?;
     let filled = core::fill(
         core::Toggle::On,
         core_kind(kind),
@@ -370,6 +376,15 @@ impl BudgetGate {
         self.runs.fill.get().map(|fill| fill.kind)
     }
 
+    /// The kind of the session's run: the current run's kind, else the
+    /// kind its fills start ([`Self::run_kind`]), else the default.
+    fn session_run_kind(&self, current: Option<&RunRecord>) -> RunKind {
+        current
+            .map(|run| run.kind)
+            .or_else(|| self.run_kind())
+            .unwrap_or_default()
+    }
+
     /// How the model of the session's last request is paid for: a plan
     /// login, an API key or a local model; an API key before the
     /// session's first request and for a gate whose runs do not fill.
@@ -388,18 +403,15 @@ impl BudgetGate {
 
     /// The facts of the session now.
     pub(super) fn facts(&self) -> RunFacts {
-        match self.runs.fill.get() {
-            None => RunFacts::side(),
-            Some(fill) => {
-                let seen = self
-                    .runs
-                    .seen
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .clone();
-                (fill.facts)(seen.as_ref())
-            }
-        }
+        self.runs.fill.get().map_or_else(RunFacts::side, |fill| {
+            let seen = self
+                .runs
+                .seen
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            (fill.facts)(seen.as_ref())
+        })
     }
 
     /// Starts a new run: fills its limits and opens or renews the
@@ -511,11 +523,7 @@ impl BudgetGate {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let current = self.ledger.run()?;
-        let kind = current
-            .as_ref()
-            .map(|run| run.kind)
-            .or_else(|| self.run_kind())
-            .unwrap_or_default();
+        let kind = self.session_run_kind(current.as_ref());
         // The next run as it would fill now: limits it would refuse are
         // refused here, when they are set.
         self.fill_run(
@@ -564,12 +572,7 @@ impl BudgetGate {
             .starting
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let kind = self
-            .ledger
-            .run()?
-            .map(|run| run.kind)
-            .or_else(|| self.run_kind())
-            .unwrap_or_default();
+        let kind = self.session_run_kind(self.ledger.run()?.as_ref());
         self.begin(
             RunStart {
                 kind,
@@ -641,22 +644,19 @@ impl BudgetGate {
             .iter()
             .map(|name| {
                 let preset = entry(&facts.presets, name);
-                if !preset.is_null() {
-                    return layer(&format!("presets.{name}"), preset)
-                        .map(|limits| core_lims(&limits));
+                if preset.is_null() {
+                    let scale = match name.as_str() {
+                        "quick" => core::Scale::Quick,
+                        "deep" => core::Scale::Deep,
+                        _ => return Err(RunError::Preset(name.clone())),
+                    };
+                    core::preset(scale, kind, auth).map_err(RunError::from)
+                } else {
+                    layer(&format!("presets.{name}"), preset).map(|limits| core_lims(&limits))
                 }
-                let scale = match name.as_str() {
-                    "quick" => core::Scale::Quick,
-                    "deep" => core::Scale::Deep,
-                    _ => return Err(RunError::Preset(name.clone())),
-                };
-                Ok(core::preset(scale, kind, auth)?)
             })
             .collect::<Result<Vec<_>, RunError>>()?;
-        let own = layer(
-            &format!("profile.{}", start.kind.slug()),
-            entry(&facts.profile, start.kind.slug()),
-        )?;
+        let own = profile_layer(start.kind, &facts.profile)?;
         let fill = |asked: &RunLimits| {
             core::fill(
                 match facts.limits {
@@ -851,8 +851,9 @@ impl BudgetGate {
             *labels = answer.told;
             answer.now
         };
-        for place in now {
-            if let Some(window) = quota.windows.get(place) {
+        now.into_iter()
+            .filter_map(|place| quota.windows.get(place))
+            .for_each(|window| {
                 // No subscriber is no error: the surfaces that show
                 // notices subscribe at their start.
                 let _ = self.runs.notices.send(PlanNotice {
@@ -860,8 +861,7 @@ impl BudgetGate {
                     window: window.clone(),
                     reserve_percent,
                 });
-            }
-        }
+            });
         Ok(())
     }
 }
@@ -871,14 +871,13 @@ impl BudgetGate {
 /// final-answer reserve `keep` leaves, never below the request's floor (an
 /// ask below the floor keeps its own).
 fn clipped(first: BudgetAmounts, limits: &BudgetLimits, keep: BudgetAmounts) -> BudgetAmounts {
-    match limits.time_ms {
-        Some(limit) => BudgetAmounts {
-            time_ms: first
+    BudgetAmounts {
+        time_ms: limits.time_ms.map_or(first.time_ms, |limit| {
+            first
                 .time_ms
-                .min(limit.saturating_sub(keep.time_ms).max(REQUEST_MIN_MS)),
-            ..first
-        },
-        None => first,
+                .min(limit.saturating_sub(keep.time_ms).max(REQUEST_MIN_MS))
+        }),
+        ..first
     }
 }
 

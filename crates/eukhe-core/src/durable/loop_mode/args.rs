@@ -304,12 +304,13 @@ fn take_condition(input: &str) -> Result<(Option<ConditionArg>, &str), String> {
                 (word, left, false)
             }
         };
-        if value.trim().is_empty() || raw.starts_with('-') {
+        let word = value.trim();
+        if word.is_empty() || raw.starts_with('-') {
             return Err(needs());
         }
         condition = Some(ConditionArg {
             until: name == "--until",
-            word: value.trim().to_owned(),
+            word: word.to_owned(),
             raw: raw.to_owned(),
             quoted,
         });
@@ -418,12 +419,15 @@ pub(crate) fn enabled_message(doc: &LoopDoc) -> String {
     format!("Loop mode enabled.{limit}{condition} {tail} {keys}")
 }
 
+/// The check output's first line with content, previewed; `None` when
+/// the output has none.
+fn previewed_line(output: Option<&str>) -> Option<String> {
+    output.map(preview).filter(|line| !line.is_empty())
+}
+
 /// ` (<the first line of the check's output>)`, or nothing.
 fn in_parens(output: Option<&str>) -> String {
-    output
-        .map(preview)
-        .filter(|line| !line.is_empty())
-        .map_or_default(|line| format!(" ({line})"))
+    previewed_line(output).map_or_default(|line| format!(" ({line})"))
 }
 
 /// The line of a loop that ended: why it ended (stopped, satisfied, broken
@@ -461,11 +465,7 @@ pub(crate) fn end_message(doc: &LoopDoc, end: LoopEnd) -> String {
             in_parens(doc.check_output.as_deref())
         ),
         LoopEnd::CheckBroke => {
-            let detail = doc
-                .check_output
-                .as_deref()
-                .map(preview)
-                .filter(|line| !line.is_empty())
+            let detail = previewed_line(doc.check_output.as_deref())
                 .map_or_default(|line| format!(": {line}"));
             let head = format!("Loop stopped: the condition command {command}");
             match doc.state.last_check.map(|check| check.evidence) {

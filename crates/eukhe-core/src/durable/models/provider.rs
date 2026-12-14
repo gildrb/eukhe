@@ -96,7 +96,7 @@ use super::timing::{self, RequestTiming};
 use super::{ProviderStream, MODEL_BACKUP_SWITCH_CUSTOM_TYPE};
 use crate::cron::rlm_heartbeat::{RlmHeartbeatMutation, SessionBinding};
 use crate::cron::store::{AgentCronJobStore, CreateAgentCronJobInput};
-use crate::cron::JobStatus;
+use crate::cron::{AgentCronJob, JobStatus};
 use crate::durable::compaction::auxiliary_model::show_notice_row;
 use crate::durable::entries::{CustomStateData, CUSTOM_STATE_ENTRY};
 use crate::durable::rlm::now_millis;
@@ -384,15 +384,19 @@ impl ProviderRuntime {
                 |options| &options.stream.request,
                 /*simple*/ true,
             );
-            if let Some(oauth) = provider.auth.oauth.take() {
-                provider.auth.oauth = Some(Arc::new(LoginWatch {
-                    oauth,
-                    provider: provider.id.clone(),
-                    logins: Arc::clone(&runtime.inner.logins),
-                    dead: Arc::clone(&runtime.inner.dead_logins),
-                    accounts: Arc::clone(&runtime.inner.accounts),
-                }));
-            }
+            provider.auth.oauth = provider
+                .auth
+                .oauth
+                .take()
+                .map(|oauth| -> Arc<dyn OAuthAuth> {
+                    Arc::new(LoginWatch {
+                        oauth,
+                        provider: provider.id.clone(),
+                        logins: Arc::clone(&runtime.inner.logins),
+                        dead: Arc::clone(&runtime.inner.dead_logins),
+                        accounts: Arc::clone(&runtime.inner.accounts),
+                    })
+                });
             models.set_provider(provider);
         }
         let _first_install_wins = deps.provider_runtime.set(Arc::clone(&runtime));
@@ -956,7 +960,7 @@ async fn credentialed_models(
     carried: &CarriedOptions,
     serving: &Model,
 ) -> Vec<Model> {
-    match inner
+    inner
         .models
         .get_available(
             None,
@@ -965,17 +969,14 @@ async fn credentialed_models(
             },
         )
         .await
-    {
-        Ok(available) => available,
-        Err(error) => {
+        .unwrap_or_else(|error| {
             tracing::warn!(
                 %error,
                 "credential check failed; the request stays on {}",
                 model_reference(serving)
             );
             Vec::new()
-        }
-    }
+        })
 }
 
 // ---------------------------------------------------------------------------
@@ -1332,40 +1333,52 @@ fn failure_why(
     request: &MoveRequest<'_>,
     failure: &AssistantMessage,
 ) -> Option<Why> {
-    if backups::login_rejected(failure) {
-        return Some(Why::Login);
-    }
-    if let Some(reset_ms) = is_quota_block_failure(failure)
+    backups::login_rejected(failure)
+        .then_some(Why::Login)
+        .or_else(|| quota_reset_why(failure, settings))
+        .or_else(|| failed_model_why(inner, settings, request, failure))
+}
+
+/// A usage limit whose reset is past the bounded wait ends the model at
+/// its reset time.
+fn quota_reset_why(failure: &AssistantMessage, settings: &SettingsManager) -> Option<Why> {
+    is_quota_block_failure(failure)
         .then(|| quota_failure_reset_ms(failure))
         .flatten()
         .filter(|reset_ms| *reset_ms > wait_cap_ms(settings))
-    {
-        return Some(Why::Quota {
+        .map(|reset_ms| Why::Quota {
             until_ms: now_millis().saturating_add(reset_ms),
-        });
-    }
+        })
+}
+
+/// A retryable provider failure counts its model's failures in a row
+/// against the run's retries; an unsupported model or one the request
+/// already moved to has none left.
+fn failed_model_why(
+    inner: &Inner,
+    settings: &SettingsManager,
+    request: &MoveRequest<'_>,
+    failure: &AssistantMessage,
+) -> Option<Why> {
     let unsupported = backups::unsupported_model(failure);
-    if failure.stop_reason != StopReason::Error
-        || eukhe_ai::utils::retry::is_budget_refusal(failure)
-        || (!unsupported && !is_retryable_assistant_error(failure))
-    {
-        return None;
-    }
-    if unsupported || !request.moved.is_empty() {
-        return Some(Why::Failed {
-            failures: 1,
-            retries: 0,
-        });
-    }
-    let failures = {
-        let mut counts = inner.failures.lock().unwrap_or_else(poisoned);
-        let count = counts.entry(model_reference(request.primary)).or_insert(0);
-        *count = count.saturating_add(1);
-        *count
-    };
-    Some(Why::Failed {
-        failures,
-        retries: retry_limit(settings),
+    let retryable = failure.stop_reason == StopReason::Error
+        && !eukhe_ai::utils::retry::is_budget_refusal(failure)
+        && (unsupported || is_retryable_assistant_error(failure));
+    retryable.then(|| {
+        if unsupported || !request.moved.is_empty() {
+            Why::Failed {
+                failures: 1,
+                retries: 0,
+            }
+        } else {
+            let mut counts = inner.failures.lock().unwrap_or_else(poisoned);
+            let count = counts.entry(model_reference(request.primary)).or_insert(0);
+            *count = count.saturating_add(1);
+            Why::Failed {
+                failures: *count,
+                retries: retry_limit(settings),
+            }
+        }
     })
 }
 
@@ -1410,10 +1423,8 @@ async fn restore_park(inner: &Arc<Inner>, conversation: ConversationId) {
             &BACKGROUND_CONTEXT,
         )
         .await;
-    if let Ok(Some(state)) = read {
-        if live_park(&state) {
-            *inner.park.lock().unwrap_or_else(poisoned) = Some(state);
-        }
+    if let Some(state) = read.ok().flatten().filter(live_park) {
+        *inner.park.lock().unwrap_or_else(poisoned) = Some(state);
     }
 }
 
@@ -1475,14 +1486,14 @@ fn write_park_doc(draft: &Draft, value: &ParkDocState) -> SessionResult<()> {
     let Some(fields) = encoded.as_object() else {
         return Err(SessionError::error("a document value must be an object"));
     };
-    for name in draft.keys()? {
-        if !fields.contains_key(&name) {
-            draft.delete(name.as_str())?;
-        }
-    }
-    for (name, child) in fields.iter() {
-        assign_json(draft, name, child)?;
-    }
+    draft
+        .keys()?
+        .into_iter()
+        .filter(|name| !fields.contains_key(name))
+        .try_for_each(|name| draft.delete(name.as_str()))?;
+    fields
+        .iter()
+        .try_for_each(|(name, child)| assign_json(draft, name, child))?;
     Ok(())
 }
 
@@ -1510,21 +1521,15 @@ async fn park_for_quota_reset(
     let now = now_millis();
     let policy = park_policy(settings);
     let existing = inner.park.lock().unwrap_or_else(poisoned).clone();
-    if let Some(park) = &existing {
-        if park.resume_at_ms > now {
-            // A live park owns the resume: this request ends without
-            // consuming a park or rescheduling. A vanished wake (a user
-            // cancel in `/cron`) is rebuilt so the park still wakes.
-            if park
-                .job_id
-                .as_deref()
-                .is_some_and(|job_id| wake_job_active(inner, job_id))
-            {
-                return Some((
-                    quota_already_parked_final_error(park.resume_at_ms, &error),
-                    park.resume_at_ms,
-                ));
-            }
+    if let Some(park) = existing.as_ref().filter(|park| park.resume_at_ms > now) {
+        // A live park owns the resume: this request ends without
+        // consuming a park or rescheduling. A vanished wake (a user
+        // cancel in `/cron`) is rebuilt so the park still wakes.
+        let woken = park
+            .job_id
+            .as_deref()
+            .is_some_and(|job_id| wake_job_active(inner, job_id));
+        if !woken {
             let rebuilt = create_wake_job(inner, park.resume_at_ms).await?;
             let state = ParkDocState {
                 job_id: Some(rebuilt.clone()),
@@ -1541,11 +1546,11 @@ async fn park_for_quota_reset(
                 tracing::warn!(error = %write_error, "quota park wake-rebuild write failed");
             }
             *inner.park.lock().unwrap_or_else(poisoned) = Some(state);
-            return Some((
-                quota_already_parked_final_error(park.resume_at_ms, &error),
-                park.resume_at_ms,
-            ));
         }
+        return Some((
+            quota_already_parked_final_error(park.resume_at_ms, &error),
+            park.resume_at_ms,
+        ));
     }
     let parks_used = existing.as_ref().map_or(0, |park| park.park_count);
     // A park ends by the run's deadline (its budget's time limit).
@@ -1567,9 +1572,7 @@ async fn park_for_quota_reset(
                 // The episode ends here: a stale park's wake already fired,
                 // so nothing else would resume it.
                 if let Some(park) = existing {
-                    if let Some(job_id) = &park.job_id {
-                        cancel_wake_job(inner, job_id);
-                    }
+                    cancel_park_wake(inner, Some(&park));
                     clear_park(inner, "wake-error").await;
                 }
                 return None;
@@ -1580,9 +1583,7 @@ async fn park_for_quota_reset(
         };
     let resume_at_ms = now.saturating_add(resume_after_ms);
     // The old park cancels the existing wake before arming the replacement.
-    if let Some(job_id) = existing.as_ref().and_then(|park| park.job_id.as_deref()) {
-        cancel_wake_job(inner, job_id);
-    }
+    cancel_park_wake(inner, existing.as_ref());
     // Arm the durable wake first: without a wake the park would be a silent
     // death, so a failed job creation declines the park.
     let job_id = create_wake_job(inner, resume_at_ms).await?;
@@ -1689,9 +1690,7 @@ async fn clear_park(inner: &Arc<Inner>, outcome: &str) {
     let Some(park) = park else {
         return;
     };
-    if let Some(job_id) = &park.job_id {
-        cancel_wake_job(inner, job_id);
-    }
+    cancel_park_wake(inner, Some(&park));
     if let Err(write_error) = write_park(
         inner,
         None,
@@ -1763,12 +1762,16 @@ async fn create_wake_job(inner: &Inner, resume_at_ms: u64) -> Option<String> {
     Some(job.id)
 }
 
+/// Whether the job `job_id` is still scheduled (Active) among `jobs`: the
+/// live-park check and the cancel guard ask it of one job list.
+fn job_is_active(jobs: &[AgentCronJob], job_id: &str) -> bool {
+    jobs.iter()
+        .any(|job| job.id == job_id && job.status == JobStatus::Active)
+}
+
 /// Whether the park's wake job is still scheduled (Active).
 fn wake_job_active(inner: &Inner, job_id: &str) -> bool {
-    cron_store(inner)
-        .list()
-        .iter()
-        .any(|job| job.id == job_id && job.status == JobStatus::Active)
+    job_is_active(&cron_store(inner).list(), job_id)
 }
 
 /// Whether the park's wake job has fired its resume marker.
@@ -1782,25 +1785,30 @@ fn wake_job_fired(inner: &Inner, job_id: &str) -> bool {
 /// Cancel a pending wake job (a completed — fired — job stays).
 fn cancel_wake_job(inner: &Inner, job_id: &str) {
     let store = cron_store(inner);
-    if store
-        .list()
-        .iter()
-        .any(|job| job.id == job_id && job.status == JobStatus::Active)
-    {
+    if job_is_active(&store.list(), job_id) {
         if let Err(error) = store.cancel(job_id, now_millis()) {
             tracing::warn!(%error, "quota park wake-job cancel failed");
         }
     }
 }
 
+/// Cancel the park's wake job when it has one.
+fn cancel_park_wake(inner: &Inner, park: Option<&ParkDocState>) {
+    if let Some(job_id) = park.and_then(|park| park.job_id.as_deref()) {
+        cancel_wake_job(inner, job_id);
+    }
+}
+
 /// The scheduled-jobs store used by this session's quota wakes.
 fn cron_store(inner: &Inner) -> Arc<AgentCronJobStore> {
-    match &inner.deps.cron {
-        Some(wiring) => Arc::clone(&wiring.store),
-        None => Arc::new(AgentCronJobStore::new(
-            inner.deps.agent_dir.join("cron-jobs.json"),
-        )),
-    }
+    inner.deps.cron.as_ref().map_or_else(
+        || {
+            Arc::new(AgentCronJobStore::new(
+                inner.deps.agent_dir.join("cron-jobs.json"),
+            ))
+        },
+        |wiring| Arc::clone(&wiring.store),
+    )
 }
 
 fn fallback_session_file(inner: &Inner) -> String {

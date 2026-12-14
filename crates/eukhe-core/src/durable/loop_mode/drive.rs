@@ -471,10 +471,11 @@ impl LoopHost {
                 } else {
                     run.stdout
                 };
-                match run.status.and_then(|code| u64::try_from(code).ok()) {
-                    Some(code) => (LoopEvidence::Exited { code }, output),
-                    None => (LoopEvidence::NoStatus, output),
-                }
+                let evidence = run
+                    .status
+                    .and_then(|code| u64::try_from(code).ok())
+                    .map_or(LoopEvidence::NoStatus, |code| LoopEvidence::Exited { code });
+                (evidence, output)
             }
         }
     }
@@ -484,18 +485,14 @@ impl LoopHost {
     /// cannot run finds nothing.
     pub(crate) async fn resolves(&self, word: &str) -> bool {
         let quoted = format!("'{}'", word.replace('\'', r"'\''"));
-        match self
-            .gates
+        self.gates
             .run_gate(&format!("type -t -- {quoted}"), LOOKUP_TIMEOUT_MS)
             .await
-        {
-            Ok(run) => {
+            .is_ok_and(|run| {
                 !run.timed_out
                     && run.status == Some(0)
                     && matches!(run.stdout.trim(), "file" | "builtin")
-            }
-            Err(_) => false,
-        }
+            })
     }
 
     /// The final answer of the turn that settled: `answer` when the hook
@@ -540,24 +537,30 @@ impl LoopHost {
         cx: &Context,
     ) -> SessionResult<(LoopEvidence, String)> {
         let mut parts = Vec::new();
-        match self.final_answer(conversation, answer, cx).await? {
-            Some(text) => parts.push(format!(
-                "The worker's final answer of its last turn (its own account):\n{}",
-                cut(&text, MAX_ANSWER_CHARS)
-            )),
-            None => parts.push("The last turn has no final answer.".to_owned()),
-        }
+        parts.push(
+            self.final_answer(conversation, answer, cx)
+                .await?
+                .map_or_else(
+                    || "The last turn has no final answer.".to_owned(),
+                    |text| {
+                        format!(
+                            "The worker's final answer of its last turn (its own account):\n{}",
+                            cut(&text, MAX_ANSWER_CHARS)
+                        )
+                    },
+                ),
+        );
         let snapshot = self.gates.capture_snapshot().await;
-        if let Some(snapshot) = &snapshot {
-            parts.push(cut(
+        parts.extend(snapshot.as_ref().map(|snapshot| {
+            cut(
                 &format!(
                     "`git status --porcelain`:\n{}\n\n`git diff HEAD`:\n{}",
                     snapshot.status.replace('\0', "\n"),
                     snapshot.diff
                 ),
                 MAX_CHANGES_CHARS,
-            ));
-        }
+            )
+        }));
         match workspace_files(&self.cwd, MAX_FILES_CHARS).await {
             Some(files) => parts.push(files),
             None if snapshot.is_none() => {

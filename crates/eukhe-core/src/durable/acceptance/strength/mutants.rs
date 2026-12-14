@@ -263,50 +263,63 @@ pub(crate) fn of_line(path: &str, number: u32, line: &str) -> Vec<Mutant> {
     }
     let mask = code_mask(lang, line);
     let mut found: Vec<(String, String)> = Vec::new();
-    for (from, to) in swaps(lang) {
-        for at in places(line, &mask, from) {
-            found.push((
+    found.extend(swaps(lang).into_iter().flat_map(|(from, to)| {
+        places(line, &mask, from).into_iter().map(move |at| {
+            (
                 splice(line, at, from.len(), to),
                 format!("`{from}` to `{to}`"),
-            ));
-        }
-    }
+            )
+        })
+    }));
     if lang == Lang::Bend {
         for (verb, others) in BEND_VERBS {
             let call = format!(".{verb}(");
-            for (at, _) in line.match_indices(&call) {
-                if !mask[at] {
-                    continue;
-                }
-                for other in *others {
-                    found.push((
-                        splice(line, at + 1, verb.len(), other),
-                        format!("`{verb}` to `{other}`"),
-                    ));
-                }
-            }
+            found.extend(
+                line.match_indices(&call)
+                    .filter(|(at, _)| mask[*at])
+                    .flat_map(move |(at, _)| {
+                        others.iter().map(move |other| {
+                            (
+                                splice(line, at + 1, verb.len(), other),
+                                format!("`{verb}` to `{other}`"),
+                            )
+                        })
+                    }),
+            );
         }
     }
-    for (at, len) in numbers(lang, line, &mask) {
-        let old = &line[at..at + len];
-        if let Ok(value) = old.parse::<u64>() {
-            let new = value.saturating_add(1).to_string();
-            found.push((splice(line, at, len, &new), format!("`{old}` to `{new}`")));
-        }
-    }
+    found.extend(
+        numbers(lang, line, &mask)
+            .into_iter()
+            .filter_map(|(at, len)| {
+                let old = &line[at..at + len];
+                old.parse::<u64>().ok().map(|value| {
+                    let new = value.saturating_add(1).to_string();
+                    (splice(line, at, len, &new), format!("`{old}` to `{new}`"))
+                })
+            }),
+    );
     match lang {
         Lang::Rust | Lang::Script => {
-            for (at, _) in line.match_indices('!') {
-                let next = line.as_bytes().get(at + 1).copied();
-                if mask[at] && next.is_some_and(|b| word(b) || b == b'(') {
-                    found.push((splice(line, at, 1, ""), "`!` dropped".to_owned()));
-                }
-            }
+            found.extend(
+                line.match_indices('!')
+                    .filter(|&(at, _)| {
+                        mask[at]
+                            && line
+                                .as_bytes()
+                                .get(at + 1)
+                                .copied()
+                                .is_some_and(|b| word(b) || b == b'(')
+                    })
+                    .map(|(at, _)| (splice(line, at, 1, ""), "`!` dropped".to_owned())),
+            );
         }
         Lang::Python => {
-            for at in places(line, &mask, "not") {
-                found.push((splice(line, at, 4, ""), "`not` dropped".to_owned()));
-            }
+            found.extend(
+                places(line, &mask, "not")
+                    .into_iter()
+                    .map(|at| (splice(line, at, 4, ""), "`not` dropped".to_owned())),
+            );
         }
         Lang::Bend | Lang::Other => {}
     }

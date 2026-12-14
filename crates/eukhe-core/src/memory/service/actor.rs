@@ -817,9 +817,6 @@ impl Actor {
     /// Answer every close once no call runs, and each one whose deadline
     /// passed.
     fn answer_closers(&mut self) {
-        if self.closers.is_empty() {
-            return;
-        }
         let (idle, now) = (self.builds.is_empty(), Instant::now());
         for (deadline, reply) in std::mem::take(&mut self.closers) {
             if idle || deadline <= now {
@@ -840,18 +837,16 @@ impl Actor {
             return false;
         }
         let first_unbuilt = self.chat.first();
-        let settled: Vec<(Instant, u64)> = self
+        let settled: Vec<Waiter> = self
             .view_waiters
-            .iter()
-            .filter(|(_, waiter)| waiter.end <= first_unbuilt)
-            .map(|(key, _)| *key)
+            .extract_if(.., |_, waiter| waiter.end <= first_unbuilt)
+            .map(|(_, waiter)| waiter)
             .collect();
-        for key in &settled {
-            if let Some(waiter) = self.view_waiters.remove(key) {
-                let _ = waiter.reply.send(self.history(waiter.end));
-            }
+        let answered = !settled.is_empty();
+        for waiter in settled {
+            let _ = waiter.reply.send(self.history(waiter.end));
         }
-        !settled.is_empty()
+        answered
     }
 
     /// Answer the turns whose deadline passed with their lines as they are

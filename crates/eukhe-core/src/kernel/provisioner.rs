@@ -40,17 +40,12 @@ fn default_kernel_boot_concurrency() -> usize {
 }
 
 fn resolve_kernel_boot_concurrency() -> usize {
-    let Ok(raw) = std::env::var("EUKHE_MAX_CONCURRENT_KERNEL_BOOTS") else {
-        return default_kernel_boot_concurrency();
-    };
-    if raw.is_empty() || !raw.chars().all(|c| c.is_ascii_digit()) {
-        return default_kernel_boot_concurrency();
-    }
-    let parsed: usize = raw.parse().unwrap_or(0);
-    if parsed < 1 {
-        return default_kernel_boot_concurrency();
-    }
-    parsed.min(64)
+    let parsed: Option<usize> = std::env::var("EUKHE_MAX_CONCURRENT_KERNEL_BOOTS")
+        .ok()
+        .filter(|raw| !raw.is_empty() && raw.chars().all(|c| c.is_ascii_digit()))
+        .and_then(|raw| raw.parse::<usize>().ok())
+        .filter(|n| *n > 0);
+    parsed.map_or_else(default_kernel_boot_concurrency, |n| n.min(64))
 }
 
 /// Semaphore bounding concurrent kernel boots. Resolved lazily on first boot so
@@ -307,10 +302,8 @@ impl IpythonKernelProvisioner {
         on_progress: Option<KernelBootstrapProgressHandler>,
         signal: Option<AbortSignal>,
     ) -> anyhow::Result<ReplKernelManager> {
-        if let Some(signal) = &signal {
-            if signal.is_aborted() {
-                return Err(anyhow!("Python execution aborted"));
-            }
+        if signal.as_ref().is_some_and(AbortSignal::is_aborted) {
+            return Err(anyhow!("Python execution aborted"));
         }
         // The guard is strictly scoped to this decision block: a
         // conditionally-dropped non-Send MutexGuard would make ensure()
@@ -320,11 +313,13 @@ impl IpythonKernelProvisioner {
             if state.disposed {
                 return Err(anyhow!("Kernel provisioner disposed"));
             }
-            if let Some(manager) = &state.manager {
-                if manager.is_defunct() {
-                    state.manager = None;
-                    state.startup = None;
-                }
+            if state
+                .manager
+                .as_ref()
+                .is_some_and(ReplKernelManager::is_defunct)
+            {
+                state.manager = None;
+                state.startup = None;
             }
             if let Some(manager) = state.manager.clone() {
                 return Ok(manager);
@@ -350,18 +345,15 @@ impl IpythonKernelProvisioner {
                         pending_stop,
                         startup_memo.clone(),
                     ));
-                    let result = match boot.await {
-                        Ok(result) => result,
-                        Err(error) => {
-                            // A panicked boot never reached its own settle;
-                            // the settle below still runs so the listener
-                            // state clears and the next ensure() boots fresh.
-                            Err(StartupFailure {
-                                message: format!("kernel startup task failed: {error}"),
-                                duration_ms: 0,
-                            })
-                        }
-                    };
+                    // A panicked boot never reached its own settle;
+                    // the settle below still runs so the listener
+                    // state clears and the next ensure() boots fresh.
+                    let result = boot.await.unwrap_or_else(|error| {
+                        Err(StartupFailure {
+                            message: format!("kernel startup task failed: {error}"),
+                            duration_ms: 0,
+                        })
+                    });
                     // Atomic settle/publish: the disposed check, the
                     // memo-generation check, the listener teardown, and the
                     // manager publication share ONE lock scope. Separate
@@ -385,12 +377,9 @@ impl IpythonKernelProvisioner {
                             state.startup_listeners.clear();
                             state.last_startup_message = None;
                         }
-                        match result {
-                            Ok((manager, duration_ms)) => {
-                                park_or_tear_down(&mut state, mine, manager, duration_ms)
-                            }
-                            Err(failure) => Settle::Failed(failure),
-                        }
+                        result.map_or_else(Settle::Failed, |(manager, duration_ms)| {
+                            park_or_tear_down(&mut state, mine, manager, duration_ms)
+                        })
                     };
                     let settled = match settle {
                         Settle::Published(manager) => Ok(manager),
@@ -468,24 +457,21 @@ impl IpythonKernelProvisioner {
             },
             None => wait.await,
         };
-        if let Some(signal) = &signal {
-            if signal.is_aborted() {
-                return Err(anyhow!("Python execution aborted"));
-            }
+        if signal.as_ref().is_some_and(AbortSignal::is_aborted) {
+            return Err(anyhow!("Python execution aborted"));
         }
         completion.map_err(|error| anyhow!("kernel startup task closed: {error}"))?;
         let settled = startup
             .borrow()
             .clone()
             .expect("settled startup has a result");
-        match settled {
-            Ok(manager) => Ok(manager),
-            Err(failure) => Err(anyhow!(
+        settled.map_err(|failure| {
+            anyhow!(
                 "kernel startup failed after {}ms: {}",
                 failure.duration_ms,
                 failure.message
-            )),
-        }
+            )
+        })
     }
 
     /// Remove live variables above the snapshot's per-variable size limit.
@@ -677,13 +663,9 @@ fn release_spent_stop_arm(
     state: &mut ProvisionerState,
     memo: &tokio::sync::watch::Receiver<Option<StartupResult>>,
 ) {
-    if state
+    state
         .pending_stop_for_startup
-        .as_ref()
-        .is_some_and(|armed| armed.same_channel(memo))
-    {
-        state.pending_stop_for_startup = None;
-    }
+        .take_if(|armed| armed.same_channel(memo));
 }
 
 /// The settled boot's disposition: apply the settle decision under the
@@ -815,7 +797,17 @@ fn boot_generation_is_live(
     inner: &Arc<ProvisionerInner>,
     memo: &tokio::sync::watch::Receiver<Option<StartupResult>>,
 ) -> bool {
-    let state = crate::kernel::shared::lock(&inner.state);
+    generation_is_live(&crate::kernel::shared::lock(&inner.state), memo)
+}
+
+/// The liveness check under a held state lock: the memo is still the
+/// armed startup generation AND the provisioner is not disposed. Callers
+/// that already hold the lock use it directly, keeping the check and the
+/// callback it gates in ONE lock scope.
+fn generation_is_live(
+    state: &ProvisionerState,
+    memo: &tokio::sync::watch::Receiver<Option<StartupResult>>,
+) -> bool {
     !state.disposed
         && state
             .startup
@@ -841,9 +833,10 @@ fn emit_startup_progress(
         .is_some_and(|armed| armed.same_channel(memo))
     {
         state.last_startup_message = Some(message.to_string());
-        for listener in &state.startup_listeners {
-            listener(message);
-        }
+        state
+            .startup_listeners
+            .iter()
+            .for_each(|listener| listener(message));
     }
     if let Some(on_progress) = on_progress {
         on_progress(message);
@@ -858,25 +851,21 @@ const DEFAULT_STARTUP_BUDGET_MS: u64 = 90_000;
 const RETRY_BACKOFF_MS: [u64; 4] = [250, 1_000, 2_500, 5_000];
 
 fn resolve_startup_retries() -> u32 {
-    match std::env::var("EUKHE_KERNEL_STARTUP_RETRIES") {
-        Ok(raw) => raw
-            .trim()
+    std::env::var("EUKHE_KERNEL_STARTUP_RETRIES").map_or(DEFAULT_STARTUP_RETRIES, |raw| {
+        raw.trim()
             .parse::<u32>()
-            .map_or(DEFAULT_STARTUP_RETRIES, |n| n.min(5)),
-        Err(_) => DEFAULT_STARTUP_RETRIES,
-    }
+            .map_or(DEFAULT_STARTUP_RETRIES, |n| n.min(5))
+    })
 }
 
 fn resolve_startup_budget_ms() -> u64 {
-    match std::env::var("EUKHE_KERNEL_STARTUP_BUDGET_MS") {
-        Ok(raw) => raw
-            .trim()
+    std::env::var("EUKHE_KERNEL_STARTUP_BUDGET_MS").map_or(DEFAULT_STARTUP_BUDGET_MS, |raw| {
+        raw.trim()
             .parse::<u64>()
             .ok()
             .filter(|n| *n > 0)
-            .unwrap_or(DEFAULT_STARTUP_BUDGET_MS),
-        Err(_) => DEFAULT_STARTUP_BUDGET_MS,
-    }
+            .unwrap_or(DEFAULT_STARTUP_BUDGET_MS)
+    })
 }
 
 /// A failed boot the provisioner may retry on its own: transient spawn or
@@ -957,13 +946,12 @@ async fn run_startup(
     // The settle (disposed check, memo-generation check, park-or-reject)
     // runs in the publisher task's atomic scope; this task only reports
     // the boot's own outcome and duration.
-    match outcome {
-        Ok(manager) => Ok((manager, duration_ms)),
-        Err(error) => Err(StartupFailure {
+    outcome
+        .map(|manager| (manager, duration_ms))
+        .map_err(|error| StartupFailure {
             message: format!("{error:#}"),
             duration_ms,
-        }),
-    }
+        })
 }
 
 /// The `ipython_state_restored` notice a boot owes the model, if any. Only
@@ -1163,12 +1151,7 @@ async fn start_kernel(
             let unavailable = parse_unavailable_python_skills(&bootstrap.stdout);
             if let Some(errors) = unavailable {
                 let state = crate::kernel::shared::lock(&inner.state);
-                if !state.disposed
-                    && state
-                        .startup
-                        .as_ref()
-                        .is_some_and(|armed| armed.same_channel(memo))
-                {
+                if generation_is_live(&state, memo) {
                     if let Some(on_unavailable_skills) = &inner.options.on_unavailable_skills {
                         on_unavailable_skills(&errors);
                     }
@@ -1221,12 +1204,7 @@ async fn start_kernel(
     // kill() can no longer slip between the check and the notice.
     if let Some(restore) = pending_restore {
         let mut state = crate::kernel::shared::lock(&inner.state);
-        if !state.disposed
-            && state
-                .startup
-                .as_ref()
-                .is_some_and(|armed| armed.same_channel(memo))
-        {
+        if generation_is_live(&state, memo) {
             state.last_restore = Some(restore.clone());
             if let Some(on_restore) = &inner.options.on_restore {
                 on_restore(&restore);

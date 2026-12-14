@@ -1026,16 +1026,17 @@ fn document_key(id: &str) -> Result<(), CvarError> {
 pub fn document_sets(registry: &Registry, merged: &Value, global_only: &Value) -> Sets {
     let mut refs = Refs::new(registry);
     let mut sets_of = |document| -> Vec<cl::Bind> {
-        let mut binds = Vec::new();
-        for (at, decl) in registry.decls.iter().enumerate() {
-            if let Some(value) = decl.in_document(document) {
-                binds.push(cl::Bind {
+        registry
+            .decls
+            .iter()
+            .enumerate()
+            .filter_map(|(at, decl)| {
+                decl.in_document(document).map(|value| cl::Bind {
                     id: at as u64,
                     val: refs.value_of(at, value),
-                });
-            }
-        }
-        binds
+                })
+            })
+            .collect()
     };
     let merged = sets_of(merged);
     let global = sets_of(global_only);

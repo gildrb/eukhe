@@ -338,6 +338,22 @@ fn cancel_request(task_id: TaskId, session_id: &str, verb: &str) -> RlmChildCanc
     }
 }
 
+/// Report a failed host call on child task `task_id`: `context` names the
+/// call that failed, as the task's log and the spawning caller carry it.
+fn report_host_failure(
+    runtime: &Runtime,
+    task_id: TaskId,
+    context: &str,
+    call: anyhow::Result<()>,
+) -> SessionResult<()> {
+    if let Err(error) = call {
+        runtime.report(SessionError::error(format!(
+            "RLM child {task_id} {context}: {error:#}"
+        )))?;
+    }
+    Ok(())
+}
+
 /// Where the parent's inbox holds a submission of the report; `S` is the
 /// handle the report phase waits on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -598,12 +614,12 @@ impl ChildrenServices {
         context: &str,
     ) -> SessionResult<()> {
         let request = cancel_request(task_id, session_id, "cancel");
-        if let Err(error) = self.host.cancel(request).await {
-            runtime.report(SessionError::error(format!(
-                "RLM child {task_id} cancel{context}: {error:#}"
-            )))?;
-        }
-        Ok(())
+        report_host_failure(
+            runtime,
+            task_id,
+            &format!("cancel{context}"),
+            self.host.cancel(request).await,
+        )
     }
 }
 
@@ -782,10 +798,10 @@ async fn prompt(
         rlm_child_id: identity.rlm_child_id.clone(),
         prompt: task_text(&task.input.prompt, &task.input.items),
         kind: task.input.kind,
-        row_id: match task.input.child {
-            None => format!("spawn:{}", identity.rlm_child_id),
-            Some(_) => format!("task:{task_id}"),
-        },
+        row_id: task.input.child.map_or_else(
+            || format!("spawn:{}", identity.rlm_child_id),
+            |_| format!("task:{task_id}"),
+        ),
         details: task.input.details,
         images,
     };
@@ -1127,11 +1143,12 @@ async fn watch(
         let cancelled = interruptible(&signal, services.host.cancel(request("cancel"))).await?;
         let stopped = interruptible(&signal, services.host.stop(request("stop"))).await?;
         for (verb, outcome) in [("cancel", cancelled), ("stop", stopped)] {
-            if let Err(error) = outcome {
-                runtime.report(SessionError::error(format!(
-                    "RLM child {task_id} {verb} after the watch gave up on it: {error:#}"
-                )))?;
-            }
+            report_host_failure(
+                &runtime,
+                task_id,
+                &format!("{verb} after the watch gave up on it"),
+                outcome,
+            )?;
         }
     }
     let ended = !matches!(called, Some(Call::Watches(_)));
@@ -1209,69 +1226,64 @@ async fn watch(
         None
     };
     let ending = ended && redone.is_none();
-    let (handback, patch) = if ending {
-        // The child ended: its budget goes back to this session's
-        // account (an allotment's spend becomes this session's, a shared
-        // member leaves the account), before the commit that ends the
-        // watch (a rerun gives back nothing twice; after a failure the
-        // next open asks again).
+    // The child ended: its budget goes back to this session's
+    // account (an allotment's spend becomes this session's, a shared
+    // member leaves the account), before the commit that ends the
+    // watch (a rerun gives back nothing twice; after a failure the
+    // next open asks again).
+    if ending {
         services.release(&runtime, &identity.session_id).await?;
-        // A writer that finished hands its scope's writes back at once,
-        // then its checks run (which may wait long for a slot); one that
-        // failed keeps its partial work in its workspace (applied only
-        // when the parent absorbs it), and its run is cancelled so its own
-        // subtree is too.
-        let writer = tree_spawn
-            .filter(|spawn| spawn.workspace() == WorkspaceMode::Isolated)
-            .map(|spawn| spawn.handback(&identity.session_id, &identity.rlm_child_id));
-        match (writer, answered) {
-            (None, _) => (None, None),
-            (Some(request), true) => {
-                let mut integrated =
-                    interruptible(&signal, hand_back(services.host.as_ref(), request.clone()))
-                        .await?;
-                if let Some(HandbackOutcome::Done { handback }) = &mut integrated {
-                    // Commit the integration before checks run: the parent's
-                    // status shows the work from its arrival, and an abort
-                    // during the checks keeps a stopped child stopped.
-                    let outcome = HandbackOutcome::Done {
-                        handback: handback.clone(),
-                    };
-                    let stopped = stopped.cloned();
-                    commit_row(&runtime, task.conversation_id, row_id, &cx, move |row| {
-                        row.handback = Some(outcome);
-                        row.stopped = stopped;
-                    })
-                    .await?;
-                    let request = RlmChildCheckRequest {
-                        handback: request,
-                        progress: services.checks.clone(),
-                    };
-                    let checks =
-                        interruptible(&signal, check(services.host.as_ref(), request)).await?;
-                    handback.child_check = checks.child_check;
-                    handback.parent_check = checks.parent_check;
-                }
-                (integrated, None)
+    }
+    // A writer that finished hands its scope's writes back at once,
+    // then its checks run (which may wait long for a slot); one that
+    // failed keeps its partial work in its workspace (applied only
+    // when the parent absorbs it), and its run is cancelled so its own
+    // subtree is too.
+    let writer = tree_spawn
+        .filter(|spawn| spawn.workspace() == WorkspaceMode::Isolated)
+        .map(|spawn| spawn.handback(&identity.session_id, &identity.rlm_child_id));
+    let (handback, patch) = match (writer, ending, answered) {
+        (Some(request), true, true) => {
+            let mut integrated =
+                interruptible(&signal, hand_back(services.host.as_ref(), request.clone())).await?;
+            if let Some(HandbackOutcome::Done { handback }) = &mut integrated {
+                // Commit the integration before checks run: the parent's
+                // status shows the work from its arrival, and an abort
+                // during the checks keeps a stopped child stopped.
+                let outcome = HandbackOutcome::Done {
+                    handback: handback.clone(),
+                };
+                let stopped = stopped.cloned();
+                commit_row(&runtime, task.conversation_id, row_id, &cx, move |row| {
+                    row.handback = Some(outcome);
+                    row.stopped = stopped;
+                })
+                .await?;
+                let request = RlmChildCheckRequest {
+                    handback: request,
+                    progress: services.checks.clone(),
+                };
+                let checks = interruptible(&signal, check(services.host.as_ref(), request)).await?;
+                handback.child_check = checks.child_check;
+                handback.parent_check = checks.parent_check;
             }
-            (Some(request), false) => {
-                let patch =
-                    interruptible(&signal, measure(services.host.as_ref(), request)).await?;
-                if matches!(seen, Seen::Failed { .. }) {
-                    services
-                        .cancel(
-                            &runtime,
-                            task_id,
-                            &identity.session_id,
-                            " after its run failed",
-                        )
-                        .await?;
-                }
-                (None, Some(patch))
-            }
+            (integrated, None)
         }
-    } else {
-        (None, None)
+        (Some(request), true, false) => {
+            let patch = interruptible(&signal, measure(services.host.as_ref(), request)).await?;
+            if matches!(seen, Seen::Failed { .. }) {
+                services
+                    .cancel(
+                        &runtime,
+                        task_id,
+                        &identity.session_id,
+                        " after its run failed",
+                    )
+                    .await?;
+            }
+            (None, Some(patch))
+        }
+        (None, _, _) | (_, false, _) => (None, None),
     };
     let tree_spawn = task.input.tree;
     let recorder = services.semantic_edges.clone();
@@ -1378,14 +1390,13 @@ async fn hand_back(
     request: RlmChildHandbackRequest,
 ) -> Option<HandbackOutcome> {
     match host.hand_back(request).await {
-        Ok(Some(handback)) => Some(HandbackOutcome::Done {
+        Ok(handback) => handback.map(|handback| HandbackOutcome::Done {
             handback: Box::new(RlmChildHandback {
                 handback,
                 child_check: CheckRun::Pending,
                 parent_check: CheckRun::Pending,
             }),
         }),
-        Ok(None) => None,
         Err(error) => Some(HandbackOutcome::Failed {
             error: format!("{error:#}"),
         }),
@@ -1416,11 +1427,10 @@ async fn commit_row(
 #[tracing::instrument(skip_all)]
 async fn check(host: &dyn RlmSubagentHost, request: RlmChildCheckRequest) -> HandbackChecks {
     match host.check(request).await {
-        Ok(Some(checks)) => checks,
-        Ok(None) => HandbackChecks {
+        Ok(checks) => checks.unwrap_or(HandbackChecks {
             child_check: CheckRun::None,
             parent_check: CheckRun::None,
-        },
+        }),
         Err(error) => {
             let error = format!("{error:#}");
             HandbackChecks {
@@ -1437,13 +1447,13 @@ async fn check(host: &dyn RlmSubagentHost, request: RlmChildCheckRequest) -> Han
 /// when it cannot be read (the workspace keeps the work either way).
 #[tracing::instrument(skip(host))]
 async fn measure(host: &dyn RlmSubagentHost, request: RlmChildHandbackRequest) -> Patch {
-    match host.measure(request).await {
-        Ok(patch) => patch.unwrap_or_default(),
-        Err(error) => {
+    host.measure(request)
+        .await
+        .unwrap_or_else(|error| {
             tracing::warn!(error = %format!("{error:#}"), "measuring a child's partial patch");
-            Vec::new()
-        }
-    }
+            None
+        })
+        .unwrap_or_default()
 }
 
 /// `report`: deliver the owed report, then end the task. The child is
@@ -1513,8 +1523,8 @@ async fn report(
         }
         fate = Some(match report_step(withdrawn, fate)? {
             ReportStep::Submit(ordinal) => {
+                let conversation = owner().await?;
                 if withdrawn > 0 {
-                    let conversation = owner().await?;
                     interruptible(&signal, conversation.wait_for_idle(&cx)).await??;
                 }
                 // Submit under this ordinal: a replay between submission and commit
@@ -1522,7 +1532,6 @@ async fn report(
                 // closing parent aborts its run and withdraws queued inputs first;
                 // admitting a report then would start another run on it. Wait for
                 // close to end this invocation; the reopened session delivers it.
-                let conversation = owner().await?;
                 let draft = InputSubmissionDraft {
                     request_id: Some(report_request_id(report_id, ordinal)),
                     content: UserContent::Text(report.text()),
@@ -1635,19 +1644,19 @@ async fn abort(
         ),
         (Some(spawn), Some(_)) => {
             let request = spawn.handback(&row.session_id, &row.rlm_child_id);
-            if let Err(error) = services.host.close(request).await {
-                runtime.report(SessionError::error(format!(
-                    "RLM child {task_id} checkout close: {error:#}"
-                )))?;
-            }
+            report_host_failure(
+                &runtime,
+                task_id,
+                "checkout close",
+                services.host.close(request).await,
+            )?;
             None
         }
         (None, _) | (Some(_), None) => None,
     };
-    let end = match &integrated {
-        Some(handback) => End::Finished(handback.handback.patch.clone()),
-        None => End::Cancelled,
-    };
+    let end = integrated.as_ref().map_or(End::Cancelled, |handback| {
+        End::Finished(handback.handback.patch.clone())
+    });
     let owed = match task.input.report {
         ReportMode::Inbox => owed_on_abort(&task.checkpoint, task_id, &row)?,
         ReportMode::Silent => None,
@@ -1696,9 +1705,10 @@ async fn abort(
                 let row = tx_update_row(&tx, conversation_id, row_id, |row| {
                     match integrated {
                         Some(handback) => {
-                            row.status = match row.stopped {
-                                Some(_) => ChildStatus::Stopped,
-                                None => ChildStatus::Done,
+                            row.status = if row.stopped.is_some() {
+                                ChildStatus::Stopped
+                            } else {
+                                ChildStatus::Done
                             };
                             row.handback = Some(HandbackOutcome::Done {
                                 handback: Box::new(handback),
@@ -1714,15 +1724,10 @@ async fn abort(
                     if patch.is_some() {
                         row.patch = patch;
                     }
-                    match reporter {
-                        // The new task settles the row once it admits the
-                        // report.
-                        Some(reporter) => {
-                            row.reporter = Some(reporter.get());
-                            row.settled = false;
-                        }
-                        None => row.settled = true,
-                    }
+                    // The new task settles the row once it admits the
+                    // report.
+                    row.reporter = reporter.map(TaskId::get);
+                    row.settled = row.reporter.is_none();
                 })
                 .await?;
                 Ok(Some(NextTaskState::Terminal {

@@ -154,6 +154,15 @@ enum Step {
     },
 }
 
+/// The verdict this document recorded for generation `task_id`: a final
+/// answer already judged on this state repeats the recorded step instead
+/// of being judged again.
+fn recorded_for(doc: &AcceptanceDoc, task_id: TaskId) -> Option<&YieldRecord> {
+    doc.yield_record
+        .as_ref()
+        .filter(|record| record.task_id == task_id)
+}
+
 impl Verifier {
     /// The verdict of a final answer: `Some` continues the run with the
     /// evidence of a refuted claim.
@@ -165,11 +174,7 @@ impl Verifier {
         let Some(doc) = read_doc(api, &ACCEPTANCE_DOC, conversation_id, cx).await? else {
             return Ok(None);
         };
-        if let Some(record) = doc
-            .yield_record
-            .as_ref()
-            .filter(|record| record.task_id == task_id)
-        {
+        if let Some(record) = recorded_for(&doc, task_id) {
             return Ok(record.r#continue.clone());
         }
         let conversation = conversation_of(&self.harness.require()?, conversation_id, cx).await?;
@@ -203,10 +208,10 @@ impl Verifier {
             return Ok(false);
         };
         let harness = deps.harness.require()?;
-        match pending_work(&deps, &harness, conversation_id, cx).await {
-            Ok(work) => Ok(!work.is_none()),
-            Err(PendingWorkError::Read(error)) => Err(error),
-        }
+        pending_work(&deps, &harness, conversation_id, cx)
+            .await
+            .map(|work| !work.is_none())
+            .map_err(|PendingWorkError::Read(error)| error)
     }
 
     /// Judge the claim of `conversation` to its verdict.
@@ -239,11 +244,7 @@ impl Verifier {
                 .commit(
                     move |tx| async move {
                         let (draft, doc) = open_doc(&tx, &ACCEPTANCE_DOC, conversation_id).await?;
-                        if let Some(record) = doc
-                            .yield_record
-                            .as_ref()
-                            .filter(|record| record.task_id == task_id)
-                        {
+                        if let Some(record) = recorded_for(&doc, task_id) {
                             return Ok(Step::Decided(record.r#continue.clone()));
                         }
                         let (mut doc, action, next) = advance(doc, now, unsettled.as_deref())?;
@@ -412,11 +413,12 @@ impl Verifier {
             // A new effect or message leaves it on the state before, which
             // no longer counts: the check runs again.
             let after = doc_parts(conversation, &current, cx).await?;
-            if after.state() != now {
+            let after_state = after.state();
+            if after_state != now {
                 movers.insert(index);
             }
             let at = if after.moved_in_workspace_only(&before) {
-                after.state()
+                after_state
             } else {
                 now
             };

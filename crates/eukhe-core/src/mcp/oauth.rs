@@ -166,10 +166,10 @@ pub async fn mcp_login(
     let callback = CallbackServer::start(&config.label, &state).await;
     // Every candidate is registered: with all ports busy the browser
     // still lands on the first one, whose address the user pastes.
-    let redirect_uri = match &callback {
-        Ok(server) => server.redirect_uri(),
-        Err(_) => redirect_uri_for(CALLBACK_PORT_BASE),
-    };
+    let redirect_uri = callback.as_ref().map_or_else(
+        |_| redirect_uri_for(CALLBACK_PORT_BASE),
+        CallbackServer::redirect_uri,
+    );
 
     let scope = config
         .scopes
@@ -236,16 +236,13 @@ pub async fn mcp_login(
                 // No browser hand-back and no paste surface: the blocking
                 // prompt is the only input (a refusing surface reports the
                 // port failure that left it).
-                let input = match ui
+                let input = ui
                     .on_prompt(
                         "Paste the authorization code or full redirect URL:",
                         &redirect_uri,
                     )
                     .await
-                {
-                    Ok(input) => input,
-                    Err(prompt_error) => return Err(bind_error.take().unwrap_or(prompt_error)),
-                };
+                    .map_err(|prompt_error| bind_error.take().unwrap_or(prompt_error))?;
                 break parse_redirect_input(&input)
                     .and_then(|pasted| pasted.verify_state(&state))?;
             }
@@ -380,14 +377,13 @@ pub async fn mcp_refresh_token(
             );
         }
     }
-    match (resource.is_some(), issuer.is_some()) {
-        (true, true) | (false, false) => {}
-        _ => bail!(
+    if resource.is_some() != issuer.is_some() {
+        bail!(
             "Stored OAuth credentials for {} have incomplete resource binding; re-run /mcp \
              login {}",
             config.label,
             config.server
-        ),
+        );
     }
     if let Some(issuer) = issuer {
         validated_https_url(issuer, "Stored authorization server issuer")?;
@@ -422,17 +418,15 @@ pub async fn mcp_refresh_token(
         }
     }
     let stored_token_endpoint = token_endpoint.as_deref();
+    if stored_token_endpoint.is_some_and(|stored| stored != discovery.metadata.token_endpoint) {
+        bail!(
+            "Stored OAuth token endpoint does not match current authorization-server \
+             metadata for {}",
+            config.url
+        );
+    }
     let token_endpoint = stored_token_endpoint
         .map_or_else(|| discovery.metadata.token_endpoint.clone(), str::to_string);
-    if let Some(stored_endpoint) = stored_token_endpoint {
-        if stored_endpoint != discovery.metadata.token_endpoint {
-            bail!(
-                "Stored OAuth token endpoint does not match current authorization-server \
-                 metadata for {}",
-                config.url
-            );
-        }
-    }
     let client_id = client_id
         .clone()
         .or_else(|| config.client_id.clone())

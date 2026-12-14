@@ -114,9 +114,9 @@ fn spawn_kwargs(
     }
     let name = optional_string_kwarg(kwargs, "name", operation)?;
     let name = normalize_requested_rlm_subagent_session_name(name, operation)?;
-    if let Some(name) = &name {
-        assert_direct_agent_message_target(name)?;
-    }
+    name.as_deref()
+        .map(assert_direct_agent_message_target)
+        .transpose()?;
     let model = optional_string_kwarg(kwargs, "model", operation)?;
     let model = normalize_requested_rlm_subagent_model(model, operation)?;
     let thinking = optional_string_kwarg(kwargs, "thinking", operation)?;
@@ -245,10 +245,11 @@ pub(super) fn root_running(name: &str) -> String {
 /// The crown of a session at `place` before its first split or help.
 fn open_local(place: &TreePlace, report: Option<&BudgetReport>) -> Local {
     let dimension = report.and_then(|report| tree::dimension(&report.limits));
-    let limit = match (report, dimension) {
-        (Some(report), Some(dimension)) => Lim::Value(report.free.get(dimension)),
-        (None, _) | (_, None) => Lim::Unlimited,
-    };
+    let limit = report
+        .zip(dimension)
+        .map_or(Lim::Unlimited, |(report, dimension)| {
+            Lim::Value(report.free.get(dimension))
+        });
     Local::open(place, limit, dimension)
 }
 
@@ -320,10 +321,9 @@ fn place_children(
     named: Option<BudgetLimits>,
 ) -> Result<Placed, String> {
     let local = || -> Result<Local, String> {
-        Ok(match local.cloned() {
-            Some(local) => local,
-            None => open_local(facts.place()?, facts.report.as_ref()),
-        })
+        local
+            .cloned()
+            .map_or_else(|| Ok(open_local(facts.place()?, facts.report.as_ref())), Ok)
     };
     match admission {
         Admission::Help => {
@@ -541,12 +541,10 @@ pub(super) async fn admit_spawns(
                         stopped: None,
                     };
                     tx_put_row(&tx, conversation_id, &row).await?;
-                    if let Some(limits) = limits {
-                        allotments.push(Allotment {
-                            session_id: row.session_id,
-                            limits,
-                        });
-                    }
+                    allotments.extend(limits.map(|limits| Allotment {
+                        session_id: row.session_id,
+                        limits,
+                    }));
                     task_ids.push(task_id);
                 }
                 if let Some(local) = &local {
@@ -688,14 +686,15 @@ pub(super) async fn run(children: Arc<Children>, call: HostCall) -> anyhow::Resu
         bail!("{OPERATION} prompt must be a string");
     };
     let kwargs = kwargs_from_payload(&call.data);
-    let node = match kwargs.get("node") {
-        None | Some(Value::Null) => None,
-        Some(node) => Some(
+    let node = kwargs
+        .get("node")
+        .filter(|node| !node.is_null())
+        .map(|node| {
             serde_json::from_value::<NodeKwarg>(node.clone())
-                .map_err(|error| anyhow!("{OPERATION} node: {error}"))?
-                .spawn()?,
-        ),
-    };
+                .map_err(|error| anyhow!("{OPERATION} node: {error}"))
+                .and_then(NodeKwarg::spawn)
+        })
+        .transpose()?;
     let spec = SpawnSpec::from_kwargs(
         prompt,
         &kwargs,
