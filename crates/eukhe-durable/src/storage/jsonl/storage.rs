@@ -842,36 +842,27 @@ impl JsonlStorage {
                     // The root directory has no parent and no entry.
                     if let Some(parent) = Path::new(&self.directory).parent().and_then(Path::to_str)
                     {
-                        self.fs.flush_directory(parent, cx).await.map_err(|error| {
-                            error_from_file("flush of the parent directory", error)
-                        })?;
+                        self.flush_directory(parent, "flush of the parent directory", cx)
+                            .await?;
                     }
                 }
                 Act::AppendSide(index) => {
                     let (file, content, path) = commit
                         .ok_or_else(|| no_commit(step))?
                         .sidecar(step, index)?;
-                    self.fs
-                        .append_file(path, content.as_bytes(), cx)
-                        .await
-                        .map_err(|error| error_from_file(format!("append to {file}"), error))?;
+                    self.append_file(path, content.as_bytes(), format!("append to {file}"), cx)
+                        .await?;
                 }
                 Act::FlushSide(index) => {
                     let (file, _, path) = commit
                         .ok_or_else(|| no_commit(step))?
                         .sidecar(step, index)?;
-                    self.fs
-                        .flush_file(path, cx)
-                        .await
-                        .map_err(|error| error_from_file(format!("flush of {file}"), error))?;
+                    self.flush_file(path, format!("flush of {file}"), cx)
+                        .await?;
                 }
                 Act::FlushDir => {
-                    self.fs
-                        .flush_directory(&self.directory, cx)
-                        .await
-                        .map_err(|error| {
-                            error_from_file("flush of the storage directory", error)
-                        })?;
+                    self.flush_directory(&self.directory, "flush of the storage directory", cx)
+                        .await?;
                     if let Some(commit) = commit {
                         self.lock()
                             .durable_entries
@@ -880,18 +871,17 @@ impl JsonlStorage {
                 }
                 Act::AppendMain => {
                     let marker = &commit.ok_or_else(|| no_commit(step))?.encoded.marker;
-                    self.fs
-                        .append_file(&self.main_path, marker.as_bytes(), cx)
-                        .await
-                        .map_err(|error| {
-                            error_from_file(format!("append to {MAIN_FILE}"), error)
-                        })?;
+                    self.append_file(
+                        &self.main_path,
+                        marker.as_bytes(),
+                        format!("append to {MAIN_FILE}"),
+                        cx,
+                    )
+                    .await?;
                 }
                 Act::FlushMain => {
-                    self.fs
-                        .flush_file(&self.main_path, cx)
-                        .await
-                        .map_err(|error| error_from_file(format!("flush of {MAIN_FILE}"), error))?;
+                    self.flush_file(&self.main_path, format!("flush of {MAIN_FILE}"), cx)
+                        .await?;
                 }
                 Act::Ack => acked = true,
             }
@@ -1061,13 +1051,69 @@ impl JsonlStorage {
                 .await;
             return;
         }
+        if self.publish_staged(file, &path, content, cx).await {
+            self.lock().durable_entries.insert(file.to_owned());
+        }
+    }
+
+    /// Appends one commit record to a JSONL file (`AppendSide`,
+    /// `AppendMain`): the one append call of the log, wrapped as the TS
+    /// `errorFromFile` error of `action`.
+    async fn append_file(
+        &self,
+        path: &str,
+        content: &[u8],
+        action: String,
+        cx: &Context,
+    ) -> Result<(), StepFailure> {
+        self.fs
+            .append_file(path, content, cx)
+            .await
+            .map_err(|error| StepFailure::from(error_from_file(action, error)))
+    }
+
+    /// Flushes the storage directory (a plan's `FlushParent`, `FlushDir`):
+    /// one flush call, wrapped as the TS `errorFromFile` error of `action`.
+    async fn flush_directory(
+        &self,
+        path: &str,
+        action: &'static str,
+        cx: &Context,
+    ) -> Result<(), StepFailure> {
+        self.fs
+            .flush_directory(path, cx)
+            .await
+            .map_err(|error| StepFailure::from(error_from_file(action, error)))
+    }
+
+    /// Flushes one file (a plan's `FlushSide`, `FlushMain`): the one flush
+    /// call, wrapped as the TS `errorFromFile` error of `action`.
+    async fn flush_file(
+        &self,
+        path: &str,
+        action: String,
+        cx: &Context,
+    ) -> Result<(), StepFailure> {
+        self.fs
+            .flush_file(path, cx)
+            .await
+            .map_err(|error| StepFailure::from(error_from_file(action, error)))
+    }
+
+    /// Publishes a staged reclamation: writes `content` to the temporary
+    /// file `file<RECLAIM_SUFFIX>`, renames it into place at `path`, and,
+    /// when the storage syncs, flushes the temporary file first and the
+    /// storage directory after. The first failed step stops the
+    /// publication silently. Answers whether the directory flush, if there
+    /// was one, succeeded.
+    async fn publish_staged(&self, file: &str, path: &str, content: &str, cx: &Context) -> bool {
         let temporary_name = format!("{file}{RECLAIM_SUFFIX}");
         let Ok(temporary_path) = self
             .fs
             .join_path(&[self.directory.as_str(), temporary_name.as_str()], cx)
             .await
         else {
-            return;
+            return false;
         };
         if self
             .fs
@@ -1075,23 +1121,25 @@ impl JsonlStorage {
             .await
             .is_err()
         {
-            return;
+            return false;
         }
         if self.fsync && self.fs.flush_file(&temporary_path, cx).await.is_err() {
-            return;
+            return false;
         }
         // Best-effort: a leftover temporary file is removed on the next open.
         if self
             .fs
-            .rename_file(&temporary_path, &path, cx)
+            .rename_file(&temporary_path, path, cx)
             .await
             .is_err()
         {
-            return;
+            return false;
         }
-        if self.fsync && self.fs.flush_directory(&self.directory, cx).await.is_ok() {
-            self.lock().durable_entries.insert(file.to_owned());
-        }
+        self.fsync
+            && self
+                .flush_directory(&self.directory, "flush of the storage directory", cx)
+                .await
+                .is_ok()
     }
 
     #[allow(clippy::too_many_lines)] // One recovery pass, kept in TS order.
