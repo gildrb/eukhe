@@ -104,7 +104,7 @@ impl crate::wire::Reader<'_> {
         mut read: impl FnMut(&mut Self) -> Result<T, crate::WireError>,
     ) -> Result<Vec<T>, crate::WireError> {
         if self.count()? != count {
-            return Err(crate::WireError::Malformed { at: 0, expected });
+            return Err(crate::WireError::malformed(expected));
         }
         let mut items = Vec::with_capacity(count);
         for _ in 0..count {
