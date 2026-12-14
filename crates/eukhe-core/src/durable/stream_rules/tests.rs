@@ -12,6 +12,20 @@ fn correction(body: &str) -> Rule {
 }
 
 #[test]
+fn repeat_gap_round_trips_as_a_message_count() {
+    let rule = |gap| {
+        Rule::from_markdown(&format!(
+            "---\nname: evidence\nrepeatGap: {gap}\ncondition: guess\n---\nMeasure."
+        ))
+    };
+    let saved = rule("10").unwrap().markdown();
+    assert_eq!(Rule::from_markdown(&saved).unwrap().repeat_gap, 10);
+    for invalid in ["-1", "null", "true", "1.5"] {
+        assert!(rule(invalid).is_err(), "{invalid}");
+    }
+}
+
+#[test]
 fn a_project_override_shadows_the_global_rule_until_removed() {
     let root = tempfile::tempdir().unwrap();
     let agent = root.path().join("agent");

@@ -5,7 +5,6 @@
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use eukhe_ai::utils::transcript::get_current_tools;
 use eukhe_chord::context::Context;
 use eukhe_chord::delta::DraftItem;
 use eukhe_chord::json::{from_json, to_json, JsonValue};
@@ -29,9 +28,7 @@ use crate::harness::registry::{RosterChange, RosterFixed};
 use crate::harness::tool::{
     append_tool_result, harness_error, ToolResultMeta, ToolTaskInput, ToolTaskResult,
 };
-use crate::harness::types::{
-    ContextOptions, GenerationHooks, ToolControl, ToolExecutionMode, YieldContinuation,
-};
+use crate::harness::types::{GenerationHooks, ToolControl, ToolExecutionMode, YieldContinuation};
 use crate::session::{SessionResult, Tx};
 use crate::tasks::AnyTask;
 use crate::types::{
@@ -413,10 +410,6 @@ async fn yield_continuation(
 /// a tool task owned by the generation, only the first one now when the
 /// round is sequential. The generation then waits for them in its `tools`
 /// phase, keeping the run.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one commit: the answer, each call's refusal or tool task, the slots"
-)]
 pub(super) async fn start_tool_round(
     runtime: &Runtime,
     request: Request,
@@ -426,25 +419,7 @@ pub(super) async fn start_tool_round(
     cx: &Context,
 ) -> SessionResult<()> {
     let conversation_id = runtime.conversation_id();
-    let messages = match request.messages {
-        Some(messages) => messages,
-        None => {
-            runtime
-                .context(
-                    conversation_id,
-                    cx,
-                    ContextOptions {
-                        at: Some(request.cutoff),
-                    },
-                )
-                .await?
-                .messages
-        }
-    };
-    let offered: HashSet<String> = get_current_tools(&messages)
-        .into_iter()
-        .map(|tool| tool.name)
-        .collect();
+    let offered: HashSet<String> = request.history.offered_tools(cx).await?;
     // Read as the round starts; a tool is resolved as its tool task resolves it.
     let tools = runtime.agent(cx).await?.tools.clone();
     let sequential = runtime.settings().tool_execution == ToolExecutionMode::Sequential

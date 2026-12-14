@@ -13,8 +13,9 @@ The rule, deterministic from the subjects alone (no model call):
   before the first `: `.
 - Internal areas are left out, by the area's first word: ci, ci-local,
   ci-fast, docs, nix, make, agents, laws, tests, test, runtime, chore,
-  release. A subject `nix: release.json for ...` is the release
-  bookkeeping commit.
+  release, refactor. A subject `nix: release.json for ...` is the release
+  bookkeeping commit. `.github/scripts/release/COMMIT_STYLE.md` is the
+  rule a subject is written by; the notes are only its consequence.
 - Areas are listed in the order of their newest change; inside an area
   the changes keep the log order (newest first). Each change is the
   subject's text after the area, unchanged.
@@ -37,6 +38,7 @@ INTERNAL_AREAS = frozenset(
         "laws",
         "make",
         "nix",
+        "refactor",
         "release",
         "runtime",
         "test",

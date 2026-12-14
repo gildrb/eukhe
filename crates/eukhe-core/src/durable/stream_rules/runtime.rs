@@ -1,5 +1,5 @@
-//! A monitor belongs to one generation attempt. Only the durable feedback
-//! entry that started a correction carries suppression into its successor.
+//! A monitor belongs to one generation attempt. Its corrective chain is
+//! suppressed unconditionally; repeat gaps use the committed request history.
 //! Side requests (rule generation, judgments, summaries) never enter this hook.
 
 use std::collections::HashMap;
@@ -10,15 +10,17 @@ use eukhe_ai::utils::json_parse::parse_streaming_json_object;
 use eukhe_chord::context::Context;
 use eukhe_chord::json::from_json;
 use eukhe_durable::harness::define::{define_extension, hook};
+use eukhe_durable::harness::generation::monitor_context;
 use eukhe_durable::harness::types::{
-    Extension, GenerationHooks, HookResult, InterruptResponse, ResponseMonitor, ReviewResponse,
+    ContextView, Extension, GenerationHooks, HookResult, InterruptResponse, ResponseMonitor,
+    ReviewResponse,
 };
 use eukhe_durable::harness::GENERATION_TASK;
 use eukhe_durable::session::SessionError;
 use eukhe_durable::types::{EntryDraft, EntryRecord};
-use eukhe_types::pi_ai::{AssistantContentBlock, AssistantMessageEvent, UserContent};
+use eukhe_types::pi_ai::{AssistantContentBlock, AssistantMessageEvent, Message, UserContent};
 use futures::FutureExt;
-use serde_json::json;
+use serde_json::{json, Value};
 
 use super::outputs::{tool_outputs, Output};
 use super::{judge, load, outputs, Rule};
@@ -34,18 +36,28 @@ pub(in crate::durable) fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
         monitor_response: Some(Arc::new(move |entry, cx| {
             let deps = Arc::clone(&deps);
             let cx = cx.clone();
-            let previous = entry.map_or_else(Vec::new, injected);
+            let previous = entry.and_then(injection).map_or_else(Vec::new, |details| {
+                ["previous", "rules"]
+                    .into_iter()
+                    .filter_map(|field| details[field].as_array())
+                    .flatten()
+                    .filter_map(|name| name.as_str().map(str::to_owned))
+                    .collect()
+            });
             async move {
-                tokio::task::spawn_blocking(move || {
-                    let mut rules = load(&deps.cwd, &deps.agent_dir);
-                    rules.retain(|rule| !previous.contains(&rule.name));
-                    if rules.is_empty() {
-                        return None;
+                let (mut rules, deps) =
+                    tokio::task::spawn_blocking(move || (load(&deps.cwd, &deps.agent_dir), deps))
+                        .await
+                        .map_err(SessionError::other)?;
+                rules.retain(|rule| !previous.contains(&rule.name));
+                let gap = rules.iter().map(|rule| rule.repeat_gap).max().unwrap_or(0);
+                if gap > 0 {
+                    if let Some(view) = monitor_context(&cx).await? {
+                        apply_gaps(&mut rules, gap, &view);
                     }
-                    Some(monitor(Arc::new(Active { rules, previous }), deps, cx))
-                })
-                .await
-                .map_err(SessionError::other)
+                }
+                Ok((!rules.is_empty())
+                    .then(|| monitor(Arc::new(Active { rules, previous }), deps, cx)))
             }
             .boxed()
         })),
@@ -57,26 +69,38 @@ pub(in crate::durable) fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
     })
 }
 
-fn injected(entry: &EntryRecord) -> Vec<String> {
+fn injection(entry: &EntryRecord) -> Option<Value> {
     if entry.kind != CUSTOM_ENTRY.kind() {
-        return Vec::new();
+        return None;
     }
-    let Some(data) = entry
-        .data
-        .as_ref()
-        .and_then(|value| from_json::<CustomEntryData>(value).ok())
-    else {
-        return Vec::new();
-    };
-    let Some(details) = data.details.filter(|_| data.custom_type == INJECTION) else {
-        return Vec::new();
-    };
-    ["previous", "rules"]
-        .into_iter()
-        .filter_map(|field| details[field].as_array())
-        .flatten()
-        .filter_map(|name| name.as_str().map(str::to_owned))
-        .collect()
+    let data = entry.data.as_ref()?;
+    if data["customType"].as_str() != Some(INJECTION) {
+        return None;
+    }
+    from_json::<CustomEntryData>(data).ok()?.details
+}
+
+fn apply_gaps(rules: &mut Vec<Rule>, gap: usize, view: &ContextView) {
+    let mut since = 0;
+    for (entry, messages) in view.entries.iter().zip(&view.contributions).rev() {
+        // Only fresh matches restart a gap, never inherited chain suppression.
+        let details = injection(entry);
+        if let Some(names) = details.as_ref().and_then(|data| data["rules"].as_array()) {
+            rules.retain(|rule| {
+                since >= rule.repeat_gap
+                    || !names
+                        .iter()
+                        .any(|name| name.as_str() == Some(rule.name.as_str()))
+            });
+        }
+        since += messages
+            .iter()
+            .filter(|message| !matches!(message.as_ref(), Message::System(_)))
+            .count();
+        if since >= gap {
+            break;
+        }
+    }
 }
 
 struct Active {

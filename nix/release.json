@@ -1,29 +1,29 @@
 {
-  "version": "0.10.97",
-  "tag": "eukhe-v0.10.97",
+  "version": "0.10.99",
+  "tag": "eukhe-v0.10.99",
   "assets": {
     "aarch64-darwin": {
-      "url": "https://github.com/gildrb/eukhe/releases/download/eukhe-v0.10.97/eukhe-0.10.97-darwin-arm64.tar.gz",
-      "hash": "sha256-6mPRDf0Xrw2g2MWVQhShcQVboD/3yXnNR4AB3/ON6rg=",
+      "url": "https://github.com/gildrb/eukhe/releases/download/eukhe-v0.10.99/eukhe-0.10.99-darwin-arm64.tar.gz",
+      "hash": "sha256-56O2Dl232rRKjPHZL52AFqJTcPeiV9gJbhFbKZM0YiE=",
       "xz": {
-        "url": "https://github.com/gildrb/eukhe/releases/download/eukhe-v0.10.97/eukhe-0.10.97-darwin-arm64.tar.xz",
-        "hash": "sha256-kL/2QjcoZQ3oSk7oJpqEgWReJVWc0r4dqEbZflZr1qE="
+        "url": "https://github.com/gildrb/eukhe/releases/download/eukhe-v0.10.99/eukhe-0.10.99-darwin-arm64.tar.xz",
+        "hash": "sha256-4TMRlkOyltz1K/x4sIQ5GXRnq3pwhH7DFHNkJ2w67RE="
       }
     },
     "aarch64-linux": {
-      "url": "https://github.com/gildrb/eukhe/releases/download/eukhe-v0.10.97/eukhe-0.10.97-linux-arm64.tar.gz",
-      "hash": "sha256-ryfobp8OjVmfv72oOsQe0+R++6WSUFJVihgMzaImE38=",
+      "url": "https://github.com/gildrb/eukhe/releases/download/eukhe-v0.10.99/eukhe-0.10.99-linux-arm64.tar.gz",
+      "hash": "sha256-d0A89fLeRyoHTRAYljG4E7U60Uzq4MAHClDrfsSRkIs=",
       "xz": {
-        "url": "https://github.com/gildrb/eukhe/releases/download/eukhe-v0.10.97/eukhe-0.10.97-linux-arm64.tar.xz",
-        "hash": "sha256-7RDXZ+c1anlUtfV//N4QMGGMMu0gql/q7uMYGLU4YS4="
+        "url": "https://github.com/gildrb/eukhe/releases/download/eukhe-v0.10.99/eukhe-0.10.99-linux-arm64.tar.xz",
+        "hash": "sha256-DrVPMTfQBs4XY3+XsycCFwfYxQkNv6NDXidHD2MKJ0g="
       }
     },
     "x86_64-linux": {
-      "url": "https://github.com/gildrb/eukhe/releases/download/eukhe-v0.10.97/eukhe-0.10.97-linux-x64.tar.gz",
-      "hash": "sha256-D+rt4WhKFZMNdc02vTdJgg6HyAEC+klOOBI5PEUZKTg=",
+      "url": "https://github.com/gildrb/eukhe/releases/download/eukhe-v0.10.99/eukhe-0.10.99-linux-x64.tar.gz",
+      "hash": "sha256-Bw8P7JpliNwrMXJR7V46Vtmhq/oIJtoDPVoNgNYl1M0=",
       "xz": {
-        "url": "https://github.com/gildrb/eukhe/releases/download/eukhe-v0.10.97/eukhe-0.10.97-linux-x64.tar.xz",
-        "hash": "sha256-iD3YDKWQjqYlUVCANonHd18KVhIybS+ITOD3diPruiE="
+        "url": "https://github.com/gildrb/eukhe/releases/download/eukhe-v0.10.99/eukhe-0.10.99-linux-x64.tar.xz",
+        "hash": "sha256-hmuy1nu0VIUVyhzM69piNaevSA/lr7vzDKxx4sOjZfo="
       }
     }
   }

@@ -51,6 +51,32 @@ async fn rules_repairs_a_miss_then_corrects_each_new_turn_without_replaying_the_
 }
 
 #[tokio::test]
+async fn repeat_gap_rearms_after_ten_messages_and_restarts_on_each_injection() {
+    // Every reply matches, including the two immediate correction attempts.
+    let fixture = open(&["stale"; 9].map(|text| json!(text))).await;
+    let dir = fixture.session.deps().agent_dir.join("rules");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(
+        dir.join("evidence.md"),
+        "---\nname: evidence\ndescription: Check evidence\ncondition: stale\nscope: text\nrepeatGap: 10\n---\nUse current evidence.\n",
+    )
+    .unwrap();
+
+    // The correction and next user message count as two. Turn six reaches ten.
+    for (turn, expected) in [1, 1, 1, 1, 1, 2, 2].into_iter().enumerate() {
+        fixture.ask("Check the evidence").await;
+        assert_eq!(
+            fixture.rows(&["ttsr-injection"]).await.len(),
+            expected,
+            "turn {}",
+            turn + 1
+        );
+    }
+    assert_eq!(fixture.provider.get_pending_response_count(), 0);
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn a_scoped_rule_discards_the_tool_before_it_writes() {
     let fixture = open(&[
         json!({"content":[{"type":"toolCall", "id":"call-1", "name":"bash", "arguments":{"script":"echo stale > evidence.txt"}}], "stopReason":"toolUse"}),
