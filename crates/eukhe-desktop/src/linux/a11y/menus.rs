@@ -4,7 +4,7 @@
 use atspi::proxy::action::ActionProxyBlocking;
 use atspi::State;
 
-use super::{after_request, read, refused, A11y, AxHandle};
+use super::{ffi, read, refused, A11y, AxHandle};
 use crate::ax::Availability;
 use crate::backend::Delivery;
 use crate::control::Sent;
@@ -70,11 +70,10 @@ pub(in crate::linux) fn menu_press(
     let index = command_index(names.iter().map(String::as_str))
         .ok_or_else(|| refused("the menu command has no single declared activation action"))?;
     delivery.before_press(Sent::Nothing)?;
-    match action.do_action(index) {
-        Ok(true) => Ok(()),
-        Ok(false) => Err(refused("the application refused the menu command")),
-        Err(error) => Err(after_request(error.into())),
-    }
+    ffi::accepted(
+        action.do_action(index),
+        "the application refused the menu command",
+    )
 }
 
 fn command_index<'a>(names: impl Iterator<Item = &'a str>) -> Option<i32> {

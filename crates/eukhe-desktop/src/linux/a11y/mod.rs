@@ -1,6 +1,7 @@
 //! AT-SPI accessibility over the accessibility bus: element reads, actions,
 //! text and value writes (port of omp `crates/natives/src/desktop/linux/ax.rs`).
 
+mod ffi;
 mod menus;
 mod text;
 
@@ -15,15 +16,15 @@ use atspi::proxy::component::ComponentProxyBlocking;
 use atspi::proxy::editable_text::EditableTextProxyBlocking;
 use atspi::proxy::text::TextProxyBlocking;
 use atspi::proxy::value::ValueProxyBlocking;
-use atspi::{CoordType, Interface, InterfaceSet, ObjectRefOwned, State, StateSet};
+use atspi::{CoordType, Interface, InterfaceSet, ObjectRefOwned, Role, State, StateSet};
 use zbus::blocking::Connection;
 use zbus::names::{BusName, UniqueName};
 use zbus::proxy::CacheProperties;
 use zbus::zvariant::ObjectPath;
 
 use crate::ax::{
-    Availability, AxProps, Completeness, Identity, Liveness, Role, Selection, Settable, TextLines,
-    Unread, WalkBounds,
+    Availability, AxProps, Completeness, Identity, Liveness, Role as AxRole, Selection, Settable,
+    TextLines, Unread, WalkBounds,
 };
 use crate::backend::{Delivery, SelectionReadback, ValueReadback};
 use crate::control::Sent;
@@ -115,18 +116,8 @@ impl From<BusFailure> for Error {
     }
 }
 
-/// A failed action or write: a request the app never answered may have run.
-fn after_request(failure: BusFailure) -> Error {
-    match failure {
-        BusFailure::Silent => Error::Unverified(Unverified::AxUnconfirmed {
-            detail: "the application did not answer within 5 s; the request may still run".into(),
-        }),
-        BusFailure::Gone | BusFailure::Other(_) => failure.into(),
-    }
-}
-
 fn read<T>(result: zbus::Result<T>) -> Result<T, Error> {
-    result.map_err(|error| BusFailure::from(error).into())
+    result.map_err(|error| ffi::failure(error).into())
 }
 
 fn refused(detail: impl Into<Detail>) -> Error {
@@ -252,7 +243,7 @@ impl A11y {
         daemon
             .get_connection_unix_process_id(BusName::from(bus.as_ref()))
             .map(Pid)
-            .map_err(|error| BusFailure::from(zbus::Error::from(error)).into())
+            .map_err(|error| ffi::failure(error.into()).into())
     }
 
     /// `app`'s top-level windows: frames, dialogs and windows, and file
@@ -328,21 +319,18 @@ impl A11y {
         children: Option<u32>,
     ) -> Result<(AxProps, Vec<AxHandle>), Error> {
         let proxy = self.accessible(handle)?;
-        let native_role = proxy.get_role_name().map_err(BusFailure::from);
+        let native_role = proxy.get_role_name().map_err(ffi::failure);
         if let Err(BusFailure::Gone) = native_role {
             return Err(Error::Refused(Refusal::Vanished));
         }
-        let state = proxy.get_state().ok();
+        let state = ffi::state(proxy.get_state());
         if state.is_some_and(|states| states.contains(State::Defunct)) {
             return Err(Error::Refused(Refusal::Vanished));
         }
-        let title = proxy.name().ok();
-        let description = proxy.description().ok();
-        let interfaces = proxy.get_interfaces().ok();
-        let count = proxy
-            .child_count()
-            .ok()
-            .map(|count| u32::try_from(count).unwrap_or(0));
+        let title = ffi::state(proxy.name());
+        let description = ffi::state(proxy.description());
+        let interfaces = ffi::state(proxy.get_interfaces());
+        let count = ffi::state(proxy.child_count()).map(|count| u32::try_from(count).unwrap_or(0));
         // An element whose interfaces cannot be read is asked on each.
         let has = |interface| interfaces.is_none_or(|set: InterfaceSet| set.contains(interface));
         let value = if has(Interface::Text) {
@@ -417,11 +405,9 @@ impl A11y {
     }
 
     pub(super) fn liveness(&self, handle: &AxHandle) -> Liveness {
-        let state = self.accessible(handle).and_then(|proxy| {
-            proxy
-                .get_state()
-                .map_err(|error| BusFailure::from(error).into())
-        });
+        let state = self
+            .accessible(handle)
+            .and_then(|proxy| read(proxy.get_state()));
         match state {
             Ok(states) if states.contains(State::Defunct) => Liveness::Gone,
             Err(Error::Refused(Refusal::Vanished)) => Liveness::Gone,
@@ -508,11 +494,10 @@ impl A11y {
     ) -> Result<(), Error> {
         let action: ActionProxyBlocking<'_> = read(self.proxy(handle))?;
         delivery.before_press(Sent::Nothing)?;
-        match action.do_action(index) {
-            Ok(true) => Ok(()),
-            Ok(false) => Err(refused("the application refused the action")),
-            Err(error) => Err(after_request(error.into())),
-        }
+        ffi::accepted(
+            action.do_action(index),
+            "the application refused the action",
+        )
     }
 
     /// Writes `value` as the element's text, or as its number, and reads it
@@ -527,19 +512,19 @@ impl A11y {
         let interfaces = read(proxy.get_interfaces())?;
         if interfaces.contains(Interface::EditableText) {
             let field = match proxy.get_role() {
-                Ok(atspi::Role::PasswordText) | Err(_) => crate::ax::FieldKind::Secure,
+                Ok(Role::PasswordText) | Err(_) => crate::ax::FieldKind::Secure,
                 Ok(_) => crate::ax::FieldKind::Plain,
             };
             let editable: EditableTextProxyBlocking<'_> = read(self.proxy(handle))?;
             delivery.before_press(Sent::Nothing)?;
-            return match editable.set_text_contents(value) {
-                Ok(true) => Ok(ValueReadback {
-                    actual: self.text(handle).ok(),
-                    field,
-                }),
-                Ok(false) => Err(refused("the application refused the text")),
-                Err(error) => Err(after_request(error.into())),
-            };
+            ffi::accepted(
+                editable.set_text_contents(value),
+                "the application refused the text",
+            )?;
+            return Ok(ValueReadback {
+                actual: self.text(handle).ok(),
+                field,
+            });
         }
         if interfaces.contains(Interface::Value) {
             let number: f64 = value
@@ -550,7 +535,7 @@ impl A11y {
             delivery.before_press(Sent::Nothing)?;
             control
                 .set_current_value(number)
-                .map_err(|error| after_request(error.into()))?;
+                .map_err(|error| ffi::after_request(ffi::failure(error)))?;
             let actual = control.current_value().ok().map(|actual| {
                 // A toolkit storing `float` reads 0.3 back as 0.30000001192092896.
                 if (actual - number).abs() <= number.abs().max(1.0) * f64::from(f32::EPSILON) {
@@ -588,7 +573,7 @@ impl A11y {
         match editable.insert_text(at, text, length) {
             Ok(true) => Ok(TextRoute::Inserted),
             Ok(false) => Ok(TextRoute::Declined),
-            Err(error) => Err(after_request(error.into())),
+            Err(error) => Err(ffi::after_request(ffi::failure(error))),
         }
     }
 
@@ -598,7 +583,7 @@ impl A11y {
         match component.grab_focus() {
             Ok(true) => Ok(()),
             Ok(false) => Err(refused("the element refused keyboard focus")),
-            Err(error) => Err(after_request(error.into())),
+            Err(error) => Err(ffi::after_request(ffi::failure(error))),
         }
     }
 
@@ -631,10 +616,10 @@ impl A11y {
             let parent = AxHandle::of(&read(proxy.parent())?);
             let parent_role = match &parent {
                 Some(parent) => read(self.accessible(parent)?.get_role())?,
-                None => atspi::Role::Invalid,
+                None => Role::Invalid,
             };
             let at_top = top_level(role, Parent::Other)
-                || top_level(role, Parent::Application) && parent_role == atspi::Role::Application;
+                || top_level(role, Parent::Application) && parent_role == Role::Application;
             if at_top {
                 return Ok(Frame {
                     pid: self.pid_of(&current.bus)?,
@@ -668,11 +653,7 @@ impl A11y {
         } else {
             text.add_selection(start, end)
         };
-        match applied {
-            Ok(true) => {}
-            Ok(false) => return Err(refused("the application refused the selection")),
-            Err(error) => return Err(after_request(error.into())),
-        }
+        ffi::accepted(applied, "the application refused the selection")?;
         let unconfirmed = |detail: &'static str| {
             Error::Unverified(Unverified::AxUnconfirmed {
                 detail: detail.into(),
@@ -860,7 +841,7 @@ fn props(read: Read) -> AxProps {
     let native_role = read.native_role.unwrap_or_else(|| "unknown".to_owned());
     let has = |state| read.state.is_some_and(|states| states.contains(state));
     AxProps {
-        role: Role::from_atspi(&native_role, lines),
+        role: AxRole::from_atspi(&native_role, lines),
         native_role,
         title: read.title.filter(|title| !title.is_empty()),
         value: read.value,
@@ -924,7 +905,7 @@ mod tests {
             unread_children: Unread::Count(0),
         };
         let whole = props(read(Some("OK")));
-        assert_eq!(whole.role, Role::Button);
+        assert_eq!(whole.role, AxRole::Button);
         assert_eq!(whole.label(), Some("OK"));
         assert!(whole.identity.is_some());
         assert_eq!(whole.fields, Completeness::Whole);
