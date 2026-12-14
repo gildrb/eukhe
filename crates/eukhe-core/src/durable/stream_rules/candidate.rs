@@ -346,14 +346,14 @@ fn field(out: &mut String, key: &str, values: impl ExactSizeIterator<Item = impl
     if len > 1 {
         out.push('[');
     }
-    for (index, value) in values.enumerate() {
-        if index != 0 {
-            out.push_str(", ");
-        }
-        out.push_str(
-            &serde_json::to_string(value.as_ref()).expect("strings always encode as JSON"),
-        );
-    }
+    out.push_str(
+        &values
+            .map(|value| {
+                serde_json::to_string(value.as_ref()).expect("strings always encode as JSON")
+            })
+            .collect::<Vec<String>>()
+            .join(", "),
+    );
     if len > 1 {
         out.push(']');
     }

@@ -200,10 +200,7 @@ impl JobState {
     /// The job still runs.
     #[must_use]
     pub fn is_live(self) -> bool {
-        match self {
-            Self::Live { .. } => true,
-            Self::Ended { .. } => false,
-        }
+        matches!(self, Self::Live { .. })
     }
 }
 
@@ -668,10 +665,7 @@ impl JobTable {
     pub fn agent_jobs(&self) -> Vec<Job> {
         lock(&self.jobs)
             .iter()
-            .filter(|job| match job.kind() {
-                JobKind::Cell | JobKind::Shell => true,
-                JobKind::UserBash => false,
-            })
+            .filter(|job| !matches!(job.kind(), JobKind::UserBash))
             .cloned()
             .collect()
     }

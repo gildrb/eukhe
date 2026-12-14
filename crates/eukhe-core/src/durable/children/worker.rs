@@ -248,10 +248,10 @@ async fn user_messages(
                 images: user_images(content),
             }));
         }
-        match page.next {
-            Some(next) => page_cursor = Some(next),
-            None => break,
-        }
+        let Some(next) = page.next else {
+            break;
+        };
+        page_cursor = Some(next);
     }
     Ok(messages)
 }
@@ -488,10 +488,9 @@ pub fn watch_workers(
                     return;
                 }
             }
-            match await_with_context(ticked.recv(), &cx).await {
-                Ok(Some(())) => {}
-                Ok(None) | Err(_) => return,
-            }
+            let Ok(Some(())) = await_with_context(ticked.recv(), &cx).await else {
+                return;
+            };
             // Coalesce a burst of commits into one read.
             while ticked.try_recv().is_ok() {}
         }
@@ -641,11 +640,9 @@ async fn assign_call(
     let harness = children.harness.require()?;
     let conversation_id = api.conversation_id();
     let rows = worker_rows(&*api, conversation_id, &cx).await?;
-    let name = match (optional_text(&params, "worker")?, fresh) {
-        (Some(name), _) => name,
-        (None, true) => fresh_name(&rows),
-        (None, false) => DEFAULT_WORKER.to_owned(),
-    };
+    let name = optional_text(&params, "worker")?
+        .or_else(|| fresh.then(|| fresh_name(&rows)))
+        .unwrap_or_else(|| DEFAULT_WORKER.to_owned());
     let handed = hand_over(&harness, &*api, note, &cx).await?;
     let details = handed.details(ChildMessageKind::Task, &name);
     let count = handed.messages.len();

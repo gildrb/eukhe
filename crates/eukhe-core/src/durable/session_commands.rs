@@ -13,6 +13,8 @@
 //! `session_slash_command_result` row. A failure appends the
 //! `Command failed: <e>` result row and reports the raw error.
 
+use std::future::Future;
+
 use eukhe_chord::context::Context;
 use eukhe_chord::json::JsonError;
 use eukhe_durable::harness::types::CompactionResult;
@@ -145,25 +147,26 @@ pub(crate) fn parse_refine_command_options(
     if rest == "rollback" {
         return Err(SessionCommandError::RefineUsage);
     }
-    if let Some(tail) = rest.strip_prefix("rollback") {
-        if tail.starts_with('\t') || tail.starts_with(' ') {
-            let mut rollback_id = rest["rollback".len()..].trim().to_string();
-            if rollback_id == "--global" {
-                return Err(SessionCommandError::RefineUsage);
-            }
-            if rollback_id.ends_with(" --global") {
-                global = true;
-                rollback_id = rollback_id.trim_end_matches(" --global").trim().to_string();
-            }
-            if rollback_id.is_empty() {
-                return Err(SessionCommandError::RefineUsage);
-            }
-            return Ok(RefineCommandOptions {
-                instructions: None,
-                rollback_id: Some(rollback_id),
-                global,
-            });
+    if rest
+        .strip_prefix("rollback")
+        .is_some_and(|tail| tail.starts_with([' ', '\t']))
+    {
+        let mut rollback_id = rest["rollback".len()..].trim().to_string();
+        if rollback_id == "--global" {
+            return Err(SessionCommandError::RefineUsage);
         }
+        if rollback_id.ends_with(" --global") {
+            global = true;
+            rollback_id = rollback_id.trim_end_matches(" --global").trim().to_string();
+        }
+        if rollback_id.is_empty() {
+            return Err(SessionCommandError::RefineUsage);
+        }
+        return Ok(RefineCommandOptions {
+            instructions: None,
+            rollback_id: Some(rollback_id),
+            global,
+        });
     }
     Ok(RefineCommandOptions {
         instructions: (!rest.is_empty()).then(|| rest.to_string()),
@@ -355,25 +358,27 @@ pub async fn execute_session_command(
             execute_dynamic_workflow(session, conversation, command, &mut outcome, cx).await
         }
         SessionCommandName::Loop => {
-            match super::loop_mode::execute_loop_command(
-                session.deps(),
+            show_text_result(
                 conversation,
-                &command.args,
+                command,
+                super::loop_mode::execute_loop_command(
+                    session.deps(),
+                    conversation,
+                    &command.args,
+                    cx,
+                ),
                 cx,
             )
             .await
-            {
-                Ok(text) => show_result(conversation, command, text, cx).await,
-                Err(error) => Err(error.into()),
-            }
         }
         SessionCommandName::Autoresearch => {
-            match crate::autoresearch::execute_command(session, conversation, &command.args, cx)
-                .await
-            {
-                Ok(text) => show_result(conversation, command, text, cx).await,
-                Err(error) => Err(error.into()),
-            }
+            show_text_result(
+                conversation,
+                command,
+                crate::autoresearch::execute_command(session, conversation, &command.args, cx),
+                cx,
+            )
+            .await
         }
     };
     if let Err(failure) = result {
@@ -498,6 +503,23 @@ async fn show_result(
         cx,
     )
     .await
+}
+
+/// Run a command whose answer is text, and show it in a result row; the
+/// failure is reported as it is.
+async fn show_text_result<E>(
+    conversation: &Conversation,
+    command: &SessionCommand,
+    run: impl Future<Output = Result<String, E>>,
+    cx: &Context,
+) -> Result<(), SessionCommandError>
+where
+    E: Into<SessionCommandError>,
+{
+    match run.await {
+        Ok(text) => show_result(conversation, command, text, cx).await,
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// Commit `row` on `conversation`, in one commit.

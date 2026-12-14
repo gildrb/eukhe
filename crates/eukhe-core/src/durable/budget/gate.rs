@@ -314,12 +314,11 @@ impl GatedOptions for SimpleStreamOptions {
     /// Bedrock) thinks on top of the caller's cap; the level's budget
     /// bounds it for every API.
     fn output_extra(&self, model: &Model) -> u64 {
-        match self.reasoning {
-            Some(level) if model.reasoning => {
+        self.reasoning
+            .filter(|_| model.reasoning)
+            .map_or(0, |level| {
                 thinking_budget_for_level(level, self.thinking_budgets.as_ref())
-            }
-            Some(_) | None => 0,
-        }
+            })
     }
 
     fn disable_tools(&mut self) {
@@ -845,10 +844,14 @@ impl<O: GatedOptions> Request<O> {
             clippy::cast_sign_loss,
             reason = "a positive duration, held far below 2^53 ms"
         )]
-        let deadline_ms = match options.stream().request.timeout_ms {
-            Some(timeout) if timeout > 0.0 => timeout.min(1e12).ceil() as u64,
-            Some(_) | None => DEFAULT_DEADLINE_MS,
-        };
+        let deadline_ms = options
+            .stream()
+            .request
+            .timeout_ms
+            .filter(|timeout| *timeout > 0.0)
+            .map_or(DEFAULT_DEADLINE_MS, |timeout| {
+                timeout.min(1e12).ceil() as u64
+            });
         let tokenizer = model_tokenizer(model);
         let input = prompt_tokens(&tokenizer, context.messages());
         let (own_keep, caps, mut offered) = offers(&facts, input, want_cap, deadline_ms);

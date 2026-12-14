@@ -53,19 +53,25 @@ fn strict_pid(raw: Option<&str>) -> Option<u32> {
     (parsed > 0).then_some(parsed)
 }
 
+/// Remove `path`, ignoring a file already gone; warn about any other
+/// failure with the caller's message.
+fn remove_quietly(path: &Path, message: &str) {
+    match std::fs::remove_file(path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            tracing::warn!(%error, path = %path.display(), "{message}");
+        }
+    }
+}
+
 /// An attempt's candidate file: removed when the attempt ends, on every
 /// path (a failed write, a lost link race, an error).
 struct Candidate(PathBuf);
 
 impl Drop for Candidate {
     fn drop(&mut self) {
-        match std::fs::remove_file(&self.0) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                tracing::warn!(%error, path = %self.0.display(), "kernel lock candidate not removed");
-            }
-        }
+        remove_quietly(&self.0, "kernel lock candidate not removed");
     }
 }
 
@@ -85,13 +91,12 @@ fn leftover(lock_name: &str, file_name: &str) -> Leftover {
     let Some(rest) = file_name.strip_prefix(lock_name) else {
         return Leftover::Other;
     };
-    let (token, aside) = match (
-        rest.strip_prefix(CANDIDATE_INFIX),
-        rest.strip_prefix(STALE_INFIX),
-    ) {
-        (Some(token), _) => (token, false),
-        (None, Some(token)) => (token, true),
-        (None, None) => return Leftover::Other,
+    let Some((token, aside)) = rest
+        .strip_prefix(CANDIDATE_INFIX)
+        .map(|token| (token, false))
+        .or_else(|| rest.strip_prefix(STALE_INFIX).map(|token| (token, true)))
+    else {
+        return Leftover::Other;
     };
     match strict_pid(token.split_once('-').map(|(pid, _)| pid)) {
         Some(owner) if aside => Leftover::Aside(is_process_alive(owner)),
@@ -114,10 +119,9 @@ fn keeps(files: &[Leftover]) -> Result<Vec<bool>, Error> {
     let reply = eukhe_bend::call(Entry::KernelLocal, &request.finish()?)?;
     let mut reader = Reader::reply(&reply)?;
     let count = reader.count()?;
-    let mut kept = Vec::with_capacity(count.min(files.len()));
-    for _ in 0..count {
-        kept.push(reader.bool()?);
-    }
+    let kept = (0..count)
+        .map(|_| reader.bool())
+        .collect::<Result<Vec<bool>, _>>()?;
     reader.end()?;
     Ok(kept)
 }
@@ -151,17 +155,8 @@ pub(crate) fn sweep_leftovers(lock_path: &Path) {
         })
         .unzip();
     let kept = eukhe_bend::expect_core(Entry::KernelLocal, keeps(&files));
-    for (path, keep) in paths.iter().zip(kept) {
-        if keep {
-            continue;
-        }
-        match std::fs::remove_file(path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                tracing::warn!(%error, path = %path.display(), "kernel lock leftover not removed");
-            }
-        }
+    for (path, _) in paths.iter().zip(kept).filter(|(_, keep)| !*keep) {
+        remove_quietly(path, "kernel lock leftover not removed");
     }
 }
 
@@ -226,26 +221,25 @@ fn seen_at(lock_path: &Path) -> Seen {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Seen::Vanished,
         Err(error) if error.kind() == std::io::ErrorKind::IsADirectory => {
             // Legacy directory lock from the old protocol.
-            match std::fs::read_to_string(lock_path.join("pid")) {
-                Ok(raw) => strict_pid(Some(&raw)),
-                Err(_) => None,
-            }
+            strict_pid(
+                std::fs::read_to_string(lock_path.join("pid"))
+                    .ok()
+                    .as_deref(),
+            )
         }
         Err(_) => None,
     };
-    match owner {
-        Some(pid) => Seen::Owner(is_process_alive(pid)),
-        None => Seen::NoOwner(lock_age_ms(lock_path)),
-    }
+    owner.map_or_else(
+        || Seen::NoOwner(lock_age_ms(lock_path)),
+        |pid| Seen::Owner(is_process_alive(pid)),
+    )
 }
 
 pub(crate) fn try_acquire_dir_lock(lock_path: &Path) -> anyhow::Result<DirLockAttempt> {
     std::fs::create_dir_all(lock_path.parent().unwrap_or_else(|| Path::new("/")))?;
     let token = format!("{}-{}", std::process::id(), uuid::Uuid::new_v4());
-    let candidate = Candidate(lock_path.with_file_name(format!(
-        "{}{CANDIDATE_INFIX}{token}",
-        lock_path.file_name().unwrap_or_default().to_string_lossy(),
-    )));
+    let stem = lock_path.file_name().unwrap_or_default().to_string_lossy();
+    let candidate = Candidate(lock_path.with_file_name(format!("{stem}{CANDIDATE_INFIX}{token}")));
     {
         let mut options = std::fs::OpenOptions::new();
         options.create(true).write(true).truncate(true);
@@ -263,10 +257,7 @@ pub(crate) fn try_acquire_dir_lock(lock_path: &Path) -> anyhow::Result<DirLockAt
         Verdict::Got => DirLockAttempt::Acquired,
         Verdict::Busy => DirLockAttempt::Held,
         Verdict::Free => {
-            let aside_path = lock_path.with_file_name(format!(
-                "{}{STALE_INFIX}{token}",
-                lock_path.file_name().unwrap_or_default().to_string_lossy(),
-            ));
+            let aside_path = lock_path.with_file_name(format!("{stem}{STALE_INFIX}{token}"));
             match std::fs::rename(lock_path, &aside_path) {
                 Ok(()) => {
                     if std::fs::remove_file(&aside_path).is_ok() {

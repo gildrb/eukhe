@@ -772,11 +772,7 @@ async fn open_root(
             agent.model = FieldChange::Set(resolved.model);
             agent.thinking_level = FieldChange::Set(resolved.thinking);
         }
-        None => {
-            if let Some(thinking) = config.thinking {
-                agent.thinking_level = FieldChange::Set(thinking);
-            }
-        }
+        None => agent.thinking_level = config.thinking.map_or(FieldChange::Keep, FieldChange::Set),
     }
     let root = harness
         .root(
@@ -817,10 +813,12 @@ async fn settle_main_agent(
     manager: &SettingsManager,
     cx: &Context,
 ) -> Result<Option<String>, OpenError> {
-    let state: Option<AgentState> = match harness.snapshot(&AGENT_DOC, main.id(), cx).await? {
-        Some(value) => Some(from_json(&JsonValue::Object(value)).map_err(SessionError::other)?),
-        None => None,
-    };
+    let state: Option<AgentState> = harness
+        .snapshot(&AGENT_DOC, main.id(), cx)
+        .await?
+        .map(|value| from_json(&JsonValue::Object(value)))
+        .transpose()
+        .map_err(SessionError::other)?;
     let stored = state.as_ref().and_then(|state| state.thinking_level);
     let mut change = AgentChange::default();
     let mut notice = None;

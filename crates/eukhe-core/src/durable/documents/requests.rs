@@ -156,13 +156,13 @@ impl Done {
                     documents.mark_seen(absolute, tag, &kept(&reply.rows));
                 }
             }
-            Self::Grep(reply) => {
-                for file in &reply.files {
-                    if let Some(tag) = &file.tag {
-                        documents.mark_seen(&file.absolute, tag, &kept(&file.rows));
-                    }
-                }
-            }
+            Self::Grep(reply) => reply
+                .files
+                .iter()
+                .filter_map(|file| file.tag.as_ref().map(|tag| (file, tag)))
+                .for_each(|(file, tag)| {
+                    documents.mark_seen(&file.absolute, tag, &kept(&file.rows));
+                }),
             Self::Write(_) | Self::Edit(_) | Self::Glob(_) => {}
         }
     }

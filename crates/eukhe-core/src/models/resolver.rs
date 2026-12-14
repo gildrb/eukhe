@@ -17,10 +17,8 @@ pub struct ScopedModel {
 
 /// True when a model id looks like an alias (no date suffix).
 fn is_alias(id: &str) -> bool {
-    if id.ends_with("-latest") {
-        return true;
-    }
-    id.len() < 9
+    id.ends_with("-latest")
+        || id.len() < 9
         || !id[id.len() - 9..].starts_with('-')
         || id[id.len() - 8..].parse::<u32>().is_err()
 }

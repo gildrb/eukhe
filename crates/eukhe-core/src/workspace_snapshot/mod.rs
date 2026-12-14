@@ -466,7 +466,11 @@ fn open_leaf(
     let root = openat(None, root, dir_flags, Mode::empty()).map_err(io_from_errno)?;
     let mut dir = FdGuard(root);
     let mut components = path.split('/').filter(|component| !component.is_empty());
-    let leaf = components.next_back();
+    // `next_back` returning `None` means every piece of the path was empty,
+    // so there is no leaf to open and no ancestor to walk either.
+    let Some(leaf) = components.next_back() else {
+        return Ok(OpenLeaf::Missing);
+    };
     for component in components {
         let fd = match openat(Some(dir.0), component, dir_flags, Mode::empty()) {
             Ok(fd) => FdGuard(fd),
@@ -491,67 +495,62 @@ fn open_leaf(
         };
         dir = fd;
     }
-    if let Some(leaf) = leaf {
-        // O_NONBLOCK: opening a FIFO (or a device) read-only blocks
-        // until a writer or driver appears - an untracked FIFO in
-        // the worktree would otherwise hang the whole capture. Regular
-        // files ignore the flag, and the fstat below classifies before
-        // any read happens.
-        match openat(
-            Some(dir.0),
-            leaf,
-            OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC,
-            Mode::empty(),
-        ) {
-            Ok(fd) => {
-                let fd = FdGuard(fd);
-                let metadata = fstat(fd.0).map_err(io_from_errno)?;
-                let mode = nix::sys::stat::SFlag::from_bits_truncate(metadata.st_mode);
-                if mode.contains(nix::sys::stat::SFlag::S_IFREG) {
-                    // A replaced gitlink is classified from the fstat
-                    // alone: discarded bytes never reach the read budget.
-                    let mut content = Vec::new();
-                    if !classify_only {
-                        let mut buffer = vec![0u8; 128 * 1024];
-                        // Keep the first chunk past the cap for the size
-                        // diagnostic, then stop even if the file grows.
-                        while content.len() <= max_bytes {
-                            let read =
-                                nix::unistd::read(fd.0, &mut buffer).map_err(io_from_errno)?;
-                            if read == 0 {
-                                break;
-                            }
-                            content.extend_from_slice(&buffer[..read]);
+    // O_NONBLOCK: opening a FIFO (or a device) read-only blocks
+    // until a writer or driver appears - an untracked FIFO in
+    // the worktree would otherwise hang the whole capture. Regular
+    // files ignore the flag, and the fstat below classifies before
+    // any read happens.
+    match openat(
+        Some(dir.0),
+        leaf,
+        OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(fd) => {
+            let fd = FdGuard(fd);
+            let metadata = fstat(fd.0).map_err(io_from_errno)?;
+            let mode = nix::sys::stat::SFlag::from_bits_truncate(metadata.st_mode);
+            if mode.contains(nix::sys::stat::SFlag::S_IFREG) {
+                // A replaced gitlink is classified from the fstat
+                // alone: discarded bytes never reach the read budget.
+                let mut content = Vec::new();
+                if !classify_only {
+                    let mut buffer = vec![0u8; 128 * 1024];
+                    // Keep the first chunk past the cap for the size
+                    // diagnostic, then stop even if the file grows.
+                    while content.len() <= max_bytes {
+                        let read = nix::unistd::read(fd.0, &mut buffer).map_err(io_from_errno)?;
+                        if read == 0 {
+                            break;
                         }
+                        content.extend_from_slice(&buffer[..read]);
                     }
-                    return Ok(OpenLeaf::File {
-                        content,
-                        executable: metadata.st_mode & 0o111 != 0,
-                    });
                 }
-                // A directory, fifo, socket, or device: not portable
-                // content.
-                Ok(OpenLeaf::NotRegularFile)
+                return Ok(OpenLeaf::File {
+                    content,
+                    executable: metadata.st_mode & 0o111 != 0,
+                });
             }
-            // O_NOFOLLOW on a symlink leaf: read the link through the
-            // pinned parent fd instead.
-            Err(nix::errno::Errno::ELOOP) => {
-                let target = nix::fcntl::readlinkat(Some(dir.0), leaf).map_err(io_from_errno)?;
-                let target = target.into_string().map_err(|_| {
-                    std::io::Error::new(std::io::ErrorKind::InvalidData, "non-UTF-8 link target")
-                })?;
-                Ok(OpenLeaf::Symlink { target })
-            }
-            Err(nix::errno::Errno::ENOENT) => Ok(OpenLeaf::Missing),
-            // A unix socket path: present, but nothing regular to read.
-            // linux reports ENXIO, darwin EOPNOTSUPP.
-            Err(nix::errno::Errno::ENXIO | nix::errno::Errno::EOPNOTSUPP) => {
-                Ok(OpenLeaf::NotRegularFile)
-            }
-            Err(errno) => Err(io_from_errno(errno)),
+            // A directory, fifo, socket, or device: not portable
+            // content.
+            Ok(OpenLeaf::NotRegularFile)
         }
-    } else {
-        Ok(OpenLeaf::Missing)
+        // O_NOFOLLOW on a symlink leaf: read the link through the
+        // pinned parent fd instead.
+        Err(nix::errno::Errno::ELOOP) => {
+            let target = nix::fcntl::readlinkat(Some(dir.0), leaf).map_err(io_from_errno)?;
+            let target = target.into_string().map_err(|_| {
+                std::io::Error::new(std::io::ErrorKind::InvalidData, "non-UTF-8 link target")
+            })?;
+            Ok(OpenLeaf::Symlink { target })
+        }
+        Err(nix::errno::Errno::ENOENT) => Ok(OpenLeaf::Missing),
+        // A unix socket path: present, but nothing regular to read.
+        // linux reports ENXIO, darwin EOPNOTSUPP.
+        Err(nix::errno::Errno::ENXIO | nix::errno::Errno::EOPNOTSUPP) => {
+            Ok(OpenLeaf::NotRegularFile)
+        }
+        Err(errno) => Err(io_from_errno(errno)),
     }
 }
 

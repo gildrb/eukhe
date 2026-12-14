@@ -13,6 +13,7 @@ use eukhe_ai::auth::{
 use eukhe_ai::utils::abort::{operation_signal, race_with_abort_signal};
 use eukhe_ai::utils::diagnostics::{ErrorObject, Thrown};
 use eukhe_bend::rules::config;
+use eukhe_chord::context::AbortSignal;
 use eukhe_types::pi_ai::ProviderEnv;
 use futures::future::BoxFuture;
 use serde::Deserialize;
@@ -29,6 +30,12 @@ use crate::auth::{
 
 pub(super) fn thrown(message: String) -> Thrown {
     ErrorObject::new(message).thrown()
+}
+
+/// The abort check every store operation makes: an absent signal never
+/// aborts; an aborted one throws its reason.
+fn check_abort(signal: Option<&AbortSignal>) -> Result<(), Thrown> {
+    signal.map_or(Ok(()), AbortSignal::throw_if_aborted)
 }
 
 /// Why the `auth.json` document could not be read or updated.
@@ -298,13 +305,9 @@ impl CredentialStore for AuthJsonCredentialStore {
         options: AuthOperationOptions,
     ) -> BoxFuture<'a, Result<Option<Credential>, Thrown>> {
         Box::pin(async move {
-            if let Some(signal) = &options.signal {
-                signal.throw_if_aborted()?;
-            }
+            check_abort(options.signal.as_ref())?;
             let document = self.document().await?;
-            if let Some(signal) = &options.signal {
-                signal.throw_if_aborted()?;
-            }
+            check_abort(options.signal.as_ref())?;
             let Some((_, entry)) =
                 session_credential(&self.book, provider_id, document.get(provider_id))
             else {
@@ -323,13 +326,9 @@ impl CredentialStore for AuthJsonCredentialStore {
         options: AuthOperationOptions,
     ) -> BoxFuture<'_, Result<Vec<CredentialInfo>, Thrown>> {
         Box::pin(async move {
-            if let Some(signal) = &options.signal {
-                signal.throw_if_aborted()?;
-            }
+            check_abort(options.signal.as_ref())?;
             let document = self.document().await?;
-            if let Some(signal) = &options.signal {
-                signal.throw_if_aborted()?;
-            }
+            check_abort(options.signal.as_ref())?;
             Ok(document
                 .iter()
                 .filter_map(|(provider_id, entry)| {
@@ -404,11 +403,8 @@ impl CredentialStore for AuthJsonCredentialStore {
                     let identity = previous
                         .as_ref()
                         .map_or_default(|(identity, _)| identity.clone());
-                    let unchanged = match (&now, &previous) {
-                        (Some((_, now)), Some((_, previous))) => now == previous,
-                        (None, None) => true,
-                        (Some(_), None) | (None, Some(_)) => false,
-                    };
+                    let unchanged = now.as_ref().map(|(_, entry)| entry)
+                        == previous.as_ref().map(|(_, entry)| entry);
                     if !unchanged {
                         // Another writer changed the account while `f` ran
                         // (a peer's refresh): its newer credential stands.

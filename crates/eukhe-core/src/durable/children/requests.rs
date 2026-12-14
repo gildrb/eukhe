@@ -28,7 +28,8 @@ use super::host::{RlmChildDeleteRequest, RlmChildListing, RlmChildVerdict, RlmSu
 use super::notice::DELETED_BY_PARENT;
 use super::progress::{tx_note, utf16_length, NoteOutcome, RLM_PROGRESS_NOTE_MAX_LENGTH};
 use super::registry::{
-    read_children, resolve, tx_update_row, ChildDeletion, ChildRow, HandbackOutcome, CHILDREN_DOC,
+    read_children, resolve, tx_update_row, ChildDeletion, ChildRow, ChildrenState, HandbackOutcome,
+    CHILDREN_DOC,
 };
 use super::task::report_request_id;
 use super::wire::{RlmChildResult, RlmDeleteSubagentResult, RlmSubagentActivity, RlmSubagentEntry};
@@ -218,6 +219,11 @@ where
     Ok(conversation.commit(change, &cx()).await?)
 }
 
+/// The registry row of `task_id`: rows are keyed by the task's decimal id.
+fn row_of(state: &ChildrenState, task_id: TaskId) -> Option<&ChildRow> {
+    state.children.get(&task_id.to_string())
+}
+
 // ---------------------------------------------------------------------------
 // rlm.find_models / rlm.progress.note
 // ---------------------------------------------------------------------------
@@ -369,8 +375,8 @@ async fn list_subagents(children: Arc<Children>, call: HostCall) -> anyhow::Resu
             // row carries the durable session id, the selector that
             // reaches the child resident or not (TS relists a passive
             // child by its session id).
-            if listing.is_none() && entry.active_session_id.is_some() {
-                entry.active_session_id = Some(row.session_id.clone());
+            if listing.is_none() {
+                entry.active_session_id = entry.active_session_id.map(|_| row.session_id.clone());
             }
             entry
         })
@@ -518,15 +524,15 @@ async fn collect(children: Arc<Children>, call: HostCall) -> anyhow::Result<Valu
     for target in targets {
         // A live row owns its selector; a tombstone answers only a selector
         // no live child holds.
-        if let Some(row) = state.select(target, "child")? {
-            live.push(row.task_id());
-        } else {
+        let Some(row) = state.select(target, "child")? else {
             let tombstones = state.children.values().filter(|row| row.is_deleted());
             let row = resolve(tombstones, target)
                 .selected(target, "child")?
                 .ok_or_else(|| missing(target, "child"))?;
             deleted.push(row.task_id());
-        }
+            continue;
+        };
+        live.push(row.task_id());
     }
     let deadline = tokio::time::Instant::now() + timeout;
     let mut waited = wait_for_verdicts(
@@ -550,7 +556,7 @@ async fn collect(children: Arc<Children>, call: HostCall) -> anyhow::Result<Valu
     let state = read_children(&harness, conversation_id, &cx()).await?;
     let rows: Vec<&ChildRow> = live
         .iter()
-        .filter_map(|task_id| state.children.get(&task_id.to_string()))
+        .filter_map(|task_id| row_of(&state, *task_id))
         .collect();
     let arrived: Vec<&str> = rows
         .iter()
@@ -565,7 +571,7 @@ async fn collect(children: Arc<Children>, call: HostCall) -> anyhow::Result<Valu
         .chain(
             deleted
                 .iter()
-                .filter_map(|task_id| state.children.get(&task_id.to_string())),
+                .filter_map(|task_id| row_of(&state, *task_id)),
         )
         .map(|row| collect_result(row, now))
         .collect();
@@ -664,7 +670,7 @@ async fn wait_for_verdicts(
             let mut pending = None;
             let mut arrived: u64 = 0;
             for task_id in task_ids {
-                let row = state.children.get(&task_id.to_string());
+                let row = row_of(&state, *task_id);
                 let running = row.is_some_and(|row| !row.status.is_terminal());
                 let live = row.map_or(*task_id, ChildRow::live_task);
                 let ended = harness
@@ -701,9 +707,10 @@ async fn wait_for_verdicts(
             let Ok(woke) = woke else {
                 return Ok(Waited::Over);
             };
-            if let Some(waited) = woke? {
-                return Ok(waited);
-            }
+            let Some(waited) = woke? else {
+                continue;
+            };
+            return Ok(waited);
         }
     }
     .await;
@@ -787,7 +794,7 @@ async fn cancel_waited(
     let state = read_children(harness, conversation_id, &cx()).await?;
     let running: Vec<TaskId> = task_ids
         .iter()
-        .filter_map(|task_id| state.children.get(&task_id.to_string()))
+        .filter_map(|task_id| row_of(&state, *task_id))
         .filter(|row| !row.settled && !row.status.is_terminal())
         .map(ChildRow::live_task)
         .collect();

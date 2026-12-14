@@ -590,8 +590,13 @@ impl Inner {
         let reply = match self.write_line(&frame(&id)).await {
             Err(error) => LaneReply::Unreachable(error),
             Ok(()) => match tokio::time::timeout(Duration::from_millis(bound_ms), rx).await {
-                Ok(Ok(fields)) if reply_succeeded(&fields) => return LaneReply::Success(fields),
-                Ok(Ok(fields)) => return LaneReply::Failed(fields),
+                Ok(Ok(fields)) => {
+                    return if reply_succeeded(&fields) {
+                        LaneReply::Success(fields)
+                    } else {
+                        LaneReply::Failed(fields)
+                    };
+                }
                 Ok(Err(_)) => return LaneReply::Stopped,
                 Err(_) => LaneReply::TimedOut,
             },

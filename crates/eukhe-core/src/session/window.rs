@@ -41,9 +41,7 @@ impl ReverseLines {
                 let mut line = self.pending.split_off(index + 1);
                 self.pending.pop();
                 self.line_start = self.position + self.pending.len() as u64 + 1;
-                for piece in pieces.into_iter().rev() {
-                    line.extend(piece);
-                }
+                line.extend(pieces.into_iter().rev().flatten());
                 if !line.is_empty() {
                     return Ok(Some(line));
                 }
@@ -396,12 +394,8 @@ impl WindowedSessionStore {
                 header = serde_json::from_slice::<FileEntry>(&line).ok();
                 break;
             }
-            if !meta.kind.is_setting() {
-                non_bootstrap = true;
-            }
-            if meta.kind == EntryKind::Compaction {
-                compaction_count += 1;
-            }
+            non_bootstrap |= !meta.kind.is_setting();
+            compaction_count += usize::from(meta.kind == EntryKind::Compaction);
             if meta.kind == EntryKind::Message {
                 message_count += 1;
                 if meta
@@ -712,13 +706,16 @@ impl WindowedSessionStore {
             .filter(|line| !line.is_empty())
             .map(str::to_owned)
             .collect();
-        let mut entries = vec![canonical];
-        for line in &raw_entries {
-            let Ok(entry) = serde_json::from_str::<FileEntry>(line) else {
-                return Ok(None);
-            };
-            entries.push(entry);
-        }
+        let Ok(entries) = std::iter::once(Ok(canonical))
+            .chain(
+                raw_entries
+                    .iter()
+                    .map(|line| serde_json::from_str::<FileEntry>(line)),
+            )
+            .collect::<Result<Vec<_>, _>>()
+        else {
+            return Ok(None);
+        };
         if entries.last().and_then(FileEntry::id) != Some(snapshot.leaf.as_str())
             || !snapshot.generation.valid(file, path)?
         {
@@ -848,23 +845,23 @@ impl WindowedSessionStore {
     }
     /// Fold a newly persisted linear entry without hydrating historical bodies.
     pub fn append_entry(&mut self, entry: FileEntry) {
-        if !self.detached {
-            if let FileEntry::ChildUsageAttributed { payload, .. } = &entry {
-                // The manager folds its own copy after take_retained.
-                if let Some(target) = self
-                    .entries
-                    .iter_mut()
-                    .rev()
-                    .find(|row| row.id() == Some(payload.target_id.as_str()))
-                {
-                    set_assistant_usage(target, payload.aggregate_usage);
-                }
+        if self.detached {
+            // The manager folds its own copy after take_retained.
+            self.record_append(&entry);
+            return;
+        }
+        if let FileEntry::ChildUsageAttributed { payload, .. } = &entry {
+            if let Some(target) = self
+                .entries
+                .iter_mut()
+                .rev()
+                .find(|row| row.id() == Some(payload.target_id.as_str()))
+            {
+                set_assistant_usage(target, payload.aggregate_usage);
             }
         }
         self.record_append(&entry);
-        if !self.detached {
-            self.entries.push(entry);
-        }
+        self.entries.push(entry);
     }
 
     /// Also used by the manager after adoption: it owns the bodies, so
@@ -874,9 +871,7 @@ impl WindowedSessionStore {
         self.snapshot.anthropic_warning_shown |= valid_warning_shown(entry);
         self.snapshot.thinking_present |= matches!(entry, FileEntry::ThinkingLevelChange { .. });
         self.snapshot.tier_present |= matches!(entry, FileEntry::ServiceTierChange { .. });
-        if matches!(entry, FileEntry::Message { .. }) {
-            self.snapshot.message_count += 1;
-        }
+        self.snapshot.message_count += usize::from(matches!(entry, FileEntry::Message { .. }));
         self.settings.apply_settings(entry);
         if let Some(id) = entry.id() {
             id.clone_into(&mut self.snapshot.leaf);
@@ -1006,11 +1001,10 @@ fn valid_warning_shown(entry: &FileEntry) -> bool {
 fn apply_attributions(entries: &mut [FileEntry], metadata: &[String]) {
     for row in metadata {
         if let Ok(FileEntry::ChildUsageAttributed { payload, .. }) = serde_json::from_str(row) {
-            for entry in entries.iter_mut() {
-                if entry.id() == Some(payload.target_id.as_str()) {
-                    set_assistant_usage(entry, payload.aggregate_usage);
-                }
-            }
+            entries
+                .iter_mut()
+                .filter(|entry| entry.id() == Some(payload.target_id.as_str()))
+                .for_each(|entry| set_assistant_usage(entry, payload.aggregate_usage));
         }
     }
 }

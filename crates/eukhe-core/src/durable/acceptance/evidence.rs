@@ -241,11 +241,11 @@ impl ModelJudge {
         cx: &Context,
     ) -> SessionResult<Option<String>> {
         let harness = self.harness.require()?;
-        let agent: Option<AgentState> =
-            match harness.snapshot(&AGENT_DOC, conversation_id, cx).await? {
-                Some(value) => Some(from_json(&JsonValue::Object(value))?),
-                None => None,
-            };
+        let agent: Option<AgentState> = harness
+            .snapshot(&AGENT_DOC, conversation_id, cx)
+            .await?
+            .map(|value| from_json(&JsonValue::Object(value)))
+            .transpose()?;
         Ok(agent
             .and_then(|agent| agent.model)
             .map(|model| format!("{}/{}", model.provider, model.model_id)))
@@ -524,10 +524,9 @@ impl Gatherer {
         let output = ran.output();
         let tampered = changed(&self.cwd, protected);
         let verdict = ran.verdict(pass, tampered)?;
-        let summary = match tampered {
-            Some(file) => format!("protected file changed: {}", file.path),
-            None => ran.summary,
-        };
+        let summary = tampered.map_or(ran.summary, |file| {
+            format!("protected file changed: {}", file.path)
+        });
         Ok((verdict, summary, output))
     }
 

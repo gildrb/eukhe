@@ -348,15 +348,12 @@ struct CronFields {
 fn next_cron_run_after(expression: &str, after_millis: u64) -> anyhow::Result<u64> {
     let fields = parse_cron_expression(expression)?;
     // Start at the next whole minute.
-    let mut candidate = (after_millis / ONE_MINUTE_MS + 1) * ONE_MINUTE_MS;
+    let candidate = (after_millis / ONE_MINUTE_MS + 1) * ONE_MINUTE_MS;
     let deadline = candidate + 366 * 24 * 60 * ONE_MINUTE_MS;
-    while candidate <= deadline {
-        if matches_cron_fields(candidate, &fields) {
-            return Ok(candidate);
-        }
-        candidate += ONE_MINUTE_MS;
-    }
-    anyhow::bail!("Cron schedule did not match within one year: {expression}")
+    (candidate..=deadline)
+        .step_by(ONE_MINUTE_MS as usize)
+        .find(|minute| matches_cron_fields(*minute, &fields))
+        .ok_or_else(|| anyhow::anyhow!("Cron schedule did not match within one year: {expression}"))
 }
 
 fn parse_cron_expression(expression: &str) -> anyhow::Result<CronFields> {
@@ -387,16 +384,18 @@ fn parse_cron_field(field: &str, min: u32, max: u32) -> anyhow::Result<BTreeSet<
         };
         let (start, end) = if range_text == "*" {
             (min, max)
-        } else if let Some((start_text, end_text)) = range_text.split_once('-') {
+        } else {
+            // A value without a dash is a range with both ends equal;
+            // `start > end` cannot fire there.
+            let (start_text, end_text) = range_text
+                .split_once('-')
+                .unwrap_or((range_text, range_text));
             let start = parse_cron_number(start_text, min, max)?;
             let end = parse_cron_number(end_text, min, max)?;
             if start > end {
                 anyhow::bail!("Invalid cron range: {range_text}");
             }
             (start, end)
-        } else {
-            let value = parse_cron_number(range_text, min, max)?;
-            (value, value)
         };
         values.extend((start..=end).step_by(step as usize));
     }
@@ -410,7 +409,7 @@ fn parse_cron_number(value: &str, min: u32, max: u32) -> anyhow::Result<u32> {
     let parsed: u32 = value
         .parse()
         .map_err(|_| anyhow::anyhow!("Invalid cron number: {value}"))?;
-    if parsed < min || parsed > max {
+    if !(min..=max).contains(&parsed) {
         anyhow::bail!("Cron number out of range: {value}");
     }
     Ok(parsed)
@@ -464,14 +463,13 @@ fn normalize_cron_alias(text: &str) -> String {
 
 fn strip_matching_quotes(value: &str) -> &str {
     let bytes = value.as_bytes();
-    if bytes.len() >= 2 {
-        let first = bytes[0];
-        let last = bytes[bytes.len() - 1];
-        if (first == b'"' && last == b'"') || (first == b'\'' && last == b'\'') {
-            return &value[1..value.len() - 1];
-        }
+    let wrapped =
+        bytes.len() >= 2 && bytes[0] == bytes[bytes.len() - 1] && matches!(bytes[0], b'"' | b'\'');
+    if wrapped {
+        &value[1..value.len() - 1]
+    } else {
+        value
     }
-    value
 }
 
 /// ISO-8601 parse to epoch millis (RFC 3339 subset).

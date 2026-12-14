@@ -424,11 +424,10 @@ fn begin(
     let left = if let Some(run) = previous.filter(|run| run.input == input && run.end.is_none()) {
         run.left
     } else {
-        for layer in &mut stack {
-            if layer.kind == LayerKind::Autonomous {
-                layer.budget = limits.max_steps;
-            }
-        }
+        stack
+            .iter_mut()
+            .filter(|layer| layer.kind == LayerKind::Autonomous)
+            .for_each(|layer| layer.budget = limits.max_steps);
         limits.max_steps
     };
     if autonomous.enabled

@@ -152,22 +152,27 @@ impl Request<'_> {
     }
 
     fn report(&self, rule: &Rule, validation: &Validation, attempt: usize) -> Result<String> {
-        let status = match validation {
-            Validation::Matched => "Matched earlier assistant output.",
-            Validation::Miss(reason) | Validation::Unavailable(reason) => reason,
+        // The verdict is derived once: the fixed not-saved message when the
+        // rule stays out, `None` when it is saved (amended if there was an
+        // original rule to amend).
+        let (status, not_saved) = match validation {
+            Validation::Matched => ("Matched earlier assistant output.", None),
+            Validation::Miss(reason) => (
+                reason.as_str(),
+                (self.save == Save::Matched).then_some(
+                    "Rule not saved. Use --save-unmatched to allow an unconfirmed rule.",
+                ),
+            ),
+            Validation::Unavailable(reason) => (reason.as_str(), Some("Rule not saved.")),
         };
-        let action = match validation {
-            Validation::Unavailable(_) => "Rule not saved.".to_owned(),
-            Validation::Miss(_) if self.save == Save::Matched => {
-                "Rule not saved. Use --save-unmatched to allow an unconfirmed rule.".to_owned()
-            }
-            Validation::Matched | Validation::Miss(_) => {
-                let path = match &self.original {
-                    Some(original) => amend(&self.dir, rule, &original.markdown)?,
-                    None => save(&self.dir, rule)?,
-                };
-                format!("Saved rule to {}.", path.display())
-            }
+        let action = if let Some(message) = not_saved {
+            message.to_owned()
+        } else {
+            let path = match &self.original {
+                Some(original) => amend(&self.dir, rule, &original.markdown)?,
+                None => save(&self.dir, rule)?,
+            };
+            format!("Saved rule to {}.", path.display())
         };
         Ok(format!(
             "{action} Attempt {attempt}/{MAX_ATTEMPTS}: {status}\n\n{}",

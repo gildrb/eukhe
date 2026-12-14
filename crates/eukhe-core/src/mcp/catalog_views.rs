@@ -58,24 +58,17 @@ pub struct McpPasteCredential {
 #[must_use]
 pub fn mcp_paste_credential(service: &McpServiceDescriptor) -> Option<McpPasteCredential> {
     let fields = mcp_credential_fields(service);
-    if fields.is_empty() {
-        return None;
-    }
-    let mut distinct: HashSet<String> = HashSet::new();
-    let mut field_ids: Vec<String> = Vec::new();
-    for field in &fields {
-        distinct.insert(
+    let field_ids: Vec<String> = fields.iter().map(|field| field.id.clone()).collect();
+    let distinct: HashSet<String> = fields
+        .iter()
+        .map(|field| {
             field
                 .credential_set
                 .clone()
-                .unwrap_or_else(|| field.id.clone()),
-        );
-        field_ids.push(field.id.clone());
-    }
-    if distinct.len() > 1 {
-        return None;
-    }
-    Some(McpPasteCredential {
+                .unwrap_or_else(|| field.id.clone())
+        })
+        .collect();
+    (distinct.len() == 1).then(|| McpPasteCredential {
         field: fields[0].clone(),
         field_ids,
     })
@@ -101,6 +94,23 @@ pub fn is_pasteable_token_service(service: &McpServiceDescriptor) -> bool {
 /// the strip rule removes: "Datadog `DD_API_KEY`" reads as "Datadog API key").
 const FIELD_LABEL_ACRONYMS: [&str; 6] = ["api", "aws", "ci", "sdk", "cli", "id"];
 
+/// Branding prefixes never name the credential: a direct prefix of the
+/// service id ("cld" for "cloudinary") or a short uppercase abbreviation
+/// sharing the id's first letter ("DD" for "datadog").
+fn is_branding_prefix(token: &str, service_id_lower: &str) -> bool {
+    let lower = token.to_lowercase();
+    service_id_lower.starts_with(lower.as_str())
+        || (token.len() <= 3
+            && token.chars().all(|c| c.is_ascii_uppercase())
+            && !FIELD_LABEL_ACRONYMS.contains(&lower.as_str())
+            && service_id_lower.starts_with(
+                token
+                    .chars()
+                    .next()
+                    .map_or_default(|c| c.to_ascii_lowercase()),
+            ))
+}
+
 /// Human prompt label for one credential field, derived from the field id
 /// and the service identity ("GitHub personal access token"). The
 /// derivation is display copy only — it never influences what is stored or
@@ -120,41 +130,14 @@ pub fn mcp_credential_field_prompt_label(
     let mut strip: HashSet<String> = words_from(&service.service_id).into_iter().collect();
     strip.extend(words_from(&service.label));
     strip.insert("mcp".to_string());
-    let tokens: Vec<&str> = field
+    let service_id_lower = service.service_id.to_lowercase();
+    let kept: Vec<&str> = field
         .id
         .split(['_', '-'])
-        .filter(|t| !t.is_empty())
+        .filter(|token| !token.is_empty())
+        .filter(|token| !strip.contains(&token.to_lowercase()))
+        .skip_while(|token| is_branding_prefix(token, &service_id_lower))
         .collect();
-    let service_id_lower = service.service_id.to_lowercase();
-    let mut kept: Vec<&str> = Vec::new();
-    for token in tokens {
-        let lower = token.to_lowercase();
-        if strip.contains(&lower) {
-            continue;
-        }
-        if kept.is_empty() {
-            // Branding prefixes never name the credential: a direct prefix
-            // of the service id ("cld" for "cloudinary") or a short
-            // uppercase abbreviation sharing the id's first letter ("DD"
-            // for "datadog").
-            if service_id_lower.starts_with(lower.as_str()) {
-                continue;
-            }
-            if token.len() <= 3
-                && token.chars().all(|c| c.is_ascii_uppercase())
-                && !FIELD_LABEL_ACRONYMS.contains(&lower.as_str())
-                && service_id_lower.starts_with(
-                    token
-                        .chars()
-                        .next()
-                        .map_or_default(|c| c.to_ascii_lowercase()),
-                )
-            {
-                continue;
-            }
-        }
-        kept.push(token);
-    }
     let mut noun = if kept.is_empty() {
         field.label.clone()
     } else {
@@ -197,15 +180,15 @@ pub fn fresh_mcp_login_allowed(service: &McpServiceDescriptor) -> bool {
 /// fragment, https (or http on explicit loopback for local development),
 /// and no unresolved template placeholders.
 pub fn concrete_oauth_endpoint(endpoint: &str) -> bool {
-    if endpoint.contains('{') || endpoint.contains('}') {
+    if endpoint.contains(['{', '}']) {
         return false;
     }
     let Ok(parsed) = url::Url::parse(endpoint) else {
         return false;
     };
-    let loopback_host = parsed.host_str().is_some_and(|host| {
-        host == "localhost" || host == "127.0.0.1" || host == "[::1]" || host == "::1"
-    });
+    let loopback_host = parsed
+        .host_str()
+        .is_some_and(|host| matches!(host, "localhost" | "127.0.0.1" | "[::1]" | "::1"));
     parsed.username().is_empty()
         && parsed.password().is_none()
         && parsed.fragment().is_none()
@@ -318,12 +301,9 @@ pub fn reserved_mcp_ownership(
     service: Option<&McpServiceDescriptor>,
     config: Option<&McpServerConfig>,
 ) -> ReservedOwnership {
-    let Some(service) = service else {
+    let Some(service) = service.filter(|service| service.legacy_builtin) else {
         return ReservedOwnership::Canonical;
     };
-    if !service.legacy_builtin {
-        return ReservedOwnership::Canonical;
-    }
     let Some(config) = config else {
         return ReservedOwnership::Canonical;
     };
@@ -401,13 +381,18 @@ pub fn mcp_login_eligibility(
         setup_hint: Some(hint.to_string()),
         repair: false,
     };
+    // Deny with the service's own setup reason when it names one, else the
+    // caller's default: both setup gates answer the same question.
+    let deny_setup = |default: &str| {
+        service
+            .and_then(|service| service.setup.reason.as_deref())
+            .map_or_else(|| deny(default), deny)
+    };
     let ownership = reserved_mcp_ownership(service, reserved_config);
-    if ownership != ReservedOwnership::Canonical {
-        return match ownership {
-            ReservedOwnership::Disabled => deny("Disabled in settings."),
-            ReservedOwnership::Conflict(hint) => deny(&hint),
-            ReservedOwnership::Canonical => unreachable!(),
-        };
+    match ownership {
+        ReservedOwnership::Canonical => {}
+        ReservedOwnership::Disabled => return deny("Disabled in settings."),
+        ReservedOwnership::Conflict(hint) => return deny(&hint),
     }
     if record.is_some_and(|record| record.attempt_id.is_some()) {
         return deny("Login in progress. Finish it or remove the account to cancel.");
@@ -433,17 +418,15 @@ pub fn mcp_login_eligibility(
         return deny("Disabled in settings.");
     }
     if let Some(config) = config {
-        let (not_http, bearer_var, oauth_flag) = match config {
+        let settings_managed = match config {
+            McpServerConfig::Stdio { .. } => true,
             McpServerConfig::Http {
-                url: _,
-                headers: _,
                 bearer_token_env_var,
                 oauth,
                 ..
-            } => (false, bearer_token_env_var.is_some(), *oauth),
-            McpServerConfig::Stdio { .. } => (true, false, None),
+            } => bearer_token_env_var.is_some() || (!explicit_login && *oauth != Some(true)),
         };
-        if not_http || bearer_var || (!explicit_login && oauth_flag != Some(true)) {
+        if settings_managed {
             return deny(
                 "This server uses settings-managed authentication. Manage it through /mcp or settings.",
             );
@@ -457,18 +440,12 @@ pub fn mcp_login_eligibility(
             )
         })
     {
-        return match service.and_then(|service| service.setup.reason.as_deref()) {
-            Some(reason) => deny(reason),
-            None => deny("This service does not use automatic OAuth login."),
-        };
+        return deny_setup("This service does not use automatic OAuth login.");
     }
     if service.is_some_and(|service| service.setup.status == SetupStatus::RequiresSetup)
         && config.is_none()
     {
-        return match service.and_then(|service| service.setup.reason.as_deref()) {
-            Some(reason) => deny(reason),
-            None => deny("This service requires setup before OAuth login."),
-        };
+        return deny_setup("This service requires setup before OAuth login.");
     }
     // The ENDPOINT PIN: an installed credential or record proves the
     // endpoint the account approved; a login targets it, never a changed
@@ -485,41 +462,26 @@ pub fn mcp_login_eligibility(
         record.connection_id == connection_id
             && service.is_none_or(|service| service.service_id == record.service_id)
     });
-    let verified_endpoint = match &exact_record {
-        Some(record)
-            if record.status == RecordStatus::Connected
-                && record.verified_at.is_some_and(|at| at > 0) =>
-        {
-            Some(record.endpoint.clone())
-        }
-        _ => None,
-    };
-    let repair_endpoint = match &exact_record {
+    let verified_endpoint = exact_record
+        .filter(|record| {
+            record.status == RecordStatus::Connected && record.verified_at.is_some_and(|at| at > 0)
+        })
+        .map(|record| record.endpoint.clone());
+    let repair_endpoint = match exact_record {
         Some(record) => bound_endpoint
             .filter(|bound| bound == &record.endpoint)
             .or_else(|| verified_endpoint.filter(|verified| verified == &record.endpoint)),
         None => bound_endpoint,
     };
-    if add_account
-        && repair_endpoint
-            .as_deref()
-            .is_some_and(concrete_oauth_endpoint)
-    {
-        // Add allocates a NEW account id for an INSTALLED service whose own
-        // record proves the endpoint was approved: the new account lands at
-        // that same durable endpoint, never at a changed or unreviewed URL.
-        return McpLoginEligibility {
-            allowed: true,
-            endpoint: repair_endpoint,
-            setup_hint: None,
-            repair: true,
-        };
-    }
-    if !add_account
-        && config.is_none()
-        && repair_endpoint
-            .as_deref()
-            .is_some_and(concrete_oauth_endpoint)
+    // Add allocates a NEW account id for an INSTALLED service whose own
+    // record proves the endpoint was approved: the new account lands at
+    // that same durable endpoint, never at a changed or unreviewed URL.
+    // A plain login repairs the same way only when it carries no config of
+    // its own: the installed record is then the only endpoint evidence.
+    if repair_endpoint
+        .as_deref()
+        .is_some_and(concrete_oauth_endpoint)
+        && (add_account || config.is_none())
     {
         return McpLoginEligibility {
             allowed: true,

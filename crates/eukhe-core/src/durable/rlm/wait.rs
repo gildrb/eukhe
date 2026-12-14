@@ -465,16 +465,19 @@ fn split_top(args: &str) -> Option<impl Iterator<Item = &str>> {
     let mut quote: Option<char> = None;
     let mut start = 0;
     for (at, ch) in args.char_indices() {
-        match (quote, ch) {
-            (Some(open), _) if ch == open => quote = None,
-            (None, '\'' | '"') => quote = Some(ch),
-            (None, '[' | '(') => depth += 1,
-            (None, ']' | ')') => depth = depth.checked_sub(1)?,
-            (None, ',') if depth == 0 => {
+        if let Some(open) = quote {
+            quote = (ch != open).then_some(open);
+            continue;
+        }
+        match ch {
+            '\'' | '"' => quote = Some(ch),
+            '[' | '(' => depth += 1,
+            ']' | ')' => depth = depth.checked_sub(1)?,
+            ',' if depth == 0 => {
                 parts.push(&args[start..at]);
                 start = at + 1;
             }
-            (Some(_) | None, _) => {}
+            _ => {}
         }
     }
     if quote.is_some() || depth != 0 {

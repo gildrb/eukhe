@@ -161,11 +161,13 @@ impl BudgetGate {
     ) -> Arc<BudgetGate> {
         let gate = Self::over(agent_dir, session_id);
         if let Some(parent) = parent_session_id {
-            let entered = match gate.ledger.ensure_child(parent) {
-                Ok(Some(_)) => Ok(()),
-                Ok(None) => gate.ledger.join(parent).map(drop),
-                Err(error) => Err(error),
-            };
+            let entered = gate
+                .ledger
+                .ensure_child(parent)
+                .and_then(|existing| match existing {
+                    Some(_) => Ok(()),
+                    None => gate.ledger.join(parent).map(drop),
+                });
             match entered {
                 // A parent without a budget; a session with an account of
                 // its own.

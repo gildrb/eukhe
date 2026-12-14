@@ -421,10 +421,12 @@ impl McpManager {
         }
         let mut next: HashMap<String, AcpMcpServerConfig> = HashMap::new();
         for server in servers {
-            if next.contains_key(server.name()) {
+            if next
+                .insert(server.name().to_string(), server.clone())
+                .is_some()
+            {
                 anyhow::bail!("Duplicate ACP MCP server: {}", server.name());
             }
-            next.insert(server.name().to_string(), server.clone());
         }
         let mut acp_servers = self.acp_servers.lock().unwrap();
         let unchanged = next.len() == acp_servers.len()
@@ -601,6 +603,16 @@ impl McpManager {
                 .map_err(|error| anyhow::anyhow!("MCP inventory read failed: {error}"))
         }
 
+        /// The `credentialSource` marker a config carries: which credential
+        /// store the kernel's bearer comes from. A config that is not an
+        /// object carries none.
+        fn with_credential_source(mut config: Value, source: &str) -> Value {
+            if let Value::Object(map) = &mut config {
+                map.insert("credentialSource".to_string(), json!(source));
+            }
+            config
+        }
+
         /// The TS `boundedLimit`: the default when absent, a positive
         /// integer check, then a clamp to the maximum.
         fn bounded_limit(
@@ -654,11 +666,9 @@ impl McpManager {
                     store.reload();
                     let key = store.get_api_key(&provider_id(server));
                     drop(store);
-                    if key.is_none() {
-                        return Err(anyhow::anyhow!(
-                            "Could not refresh credentials for {server}"
-                        ));
-                    }
+                    key.ok_or_else(|| {
+                        anyhow::anyhow!("Could not refresh credentials for {server}")
+                    })?;
                     Ok(json!({}))
                 })
             }),
@@ -675,11 +685,8 @@ impl McpManager {
                         .unwrap()
                         .get(server)
                         .map(|acp| serde_json::to_value(acp).unwrap_or(Value::Null));
-                    if let Some(mut config) = acp {
-                        if let Value::Object(map) = &mut config {
-                            map.insert("credentialSource".to_string(), json!("acp"));
-                        }
-                        return Ok(config);
+                    if let Some(config) = acp {
+                        return Ok(with_credential_source(config, "acp"));
                     }
                     let Some(integration) = integrations.get(server) else {
                         return Ok(json!({}));
@@ -696,9 +703,7 @@ impl McpManager {
                         let mut config = serde_json::to_value(&integration.config)
                             .map_err(anyhow::Error::new)?;
                         if integration.static_token_eligible {
-                            if let Value::Object(map) = &mut config {
-                                map.insert("credentialSource".to_string(), json!("static-token"));
-                            }
+                            config = with_credential_source(config, "static-token");
                         }
                         return Ok(config);
                     }
@@ -943,15 +948,15 @@ pub struct McpConnectionEntry {
 }
 
 fn is_generic_server_name(name: &str) -> bool {
-    if name.is_empty() || name.len() > 64 {
-        return false;
-    }
-    let mut chars = name.chars();
-    let first = chars.next().expect("checked non-empty");
-    if !(first.is_ascii_alphanumeric()) {
-        return false;
-    }
-    chars.all(|char| char.is_ascii_alphanumeric() || char == '_' || char == '-')
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .chars()
+            .next()
+            .is_some_and(|first| first.is_ascii_alphanumeric())
+        && name
+            .chars()
+            .all(|char| char.is_ascii_alphanumeric() || char == '_' || char == '-')
 }
 
 impl ResolvedIntegration {

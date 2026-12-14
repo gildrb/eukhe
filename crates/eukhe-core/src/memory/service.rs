@@ -43,7 +43,7 @@ use tokio::sync::Mutex;
 use super::compactor::Summarizer;
 use super::view::pieces;
 use super::{AppendKey, Kind};
-use client::{claim, connect_lock, Claim, Client, Disconnected, Subscription};
+use client::{claim, connect_lock, Claim, Client, Subscription};
 use owner::OwnerHandle;
 use race::{race, Exits, Raced};
 
@@ -531,9 +531,12 @@ impl Memory {
     ///
     /// Returns an error when the owner has stopped.
     pub async fn finish_calls(&self, within: Duration) -> anyhow::Result<()> {
-        let owner = match &*self.inner.link.lock().await {
-            Some(Link::Owner(owner)) => Arc::clone(owner),
-            Some(Link::Client(_)) | None => return Ok(()),
+        let owner = {
+            let slot = self.inner.link.lock().await;
+            let Some(Link::Owner(owner)) = slot.as_ref() else {
+                return Ok(());
+            };
+            Arc::clone(owner)
         };
         let within_ms = u64::try_from(within.as_millis()).unwrap_or(u64::MAX);
         match owner.request(Request::Close { within_ms }).await? {
@@ -560,11 +563,13 @@ impl Memory {
         for _ in 0..4 {
             match self.link().await? {
                 Link::Owner(owner) => return owner.subscribe().map(UpdateSource::Local),
-                Link::Client(client) => match Subscription::open(&self.inner.dir).await {
-                    Ok(subscription) => return Ok(UpdateSource::Remote(subscription)),
+                Link::Client(client) => {
+                    if let Ok(subscription) = Subscription::open(&self.inner.dir).await {
+                        return Ok(UpdateSource::Remote(subscription));
+                    }
                     // The owner is gone: take over or reach the next one.
-                    Err(_) => self.forget(&client).await,
-                },
+                    self.forget(&client).await;
+                }
             }
         }
         anyhow::bail!(
@@ -709,15 +714,15 @@ impl MemoryUpdates {
 pub(crate) async fn live_parts(dir: &Path) -> Option<Vec<(u32, u64)>> {
     let stream = connect_lock(&dir.join("lock")).await.ok()?;
     let client = Client::connect(stream);
-    match answered(
+    let Ok(Ok(Outcome::Ok(Reply::Parts { parts }))) = answered(
         Some(Request::Parts.reply_deadline()),
         client.request(&Request::Parts),
     )
     .await
-    {
-        Ok(Ok(Outcome::Ok(Reply::Parts { parts }))) => Some(parts),
-        Ok(Ok(Outcome::Ok(_) | Outcome::Error(_)) | Err(Disconnected)) | Err(_) => None,
-    }
+    else {
+        return None;
+    };
+    Some(parts)
 }
 
 /// How long an owner in another process may take to answer a request

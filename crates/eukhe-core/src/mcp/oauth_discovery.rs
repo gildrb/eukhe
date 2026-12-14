@@ -48,15 +48,7 @@ pub(crate) fn canonical_resource(url: &Url) -> String {
 
 /// RFC 8414 + pathful OIDC metadata candidates for one issuer.
 fn authorization_server_metadata_urls(issuer: &Url) -> Vec<String> {
-    if issuer.query().is_some() {
-        // The caller rejects query-carrying issuers before this runs.
-        return Vec::new();
-    }
-    let path = if issuer.path() == "/" {
-        ""
-    } else {
-        issuer.path().trim_end_matches('/')
-    };
+    let path = issuer.path().trim_end_matches('/');
     vec![
         format!(
             "{}/.well-known/oauth-authorization-server{path}",
@@ -117,14 +109,13 @@ fn authorization_server_metadata(
     };
     validated_https_url(authorization_endpoint, "Authorization endpoint")?;
     validated_https_url(token_endpoint, "Token endpoint")?;
-    let registration_endpoint = match object.get("registration_endpoint") {
-        None => None,
-        Some(value) => {
+    let registration_endpoint = object
+        .get("registration_endpoint")
+        .map(|value| {
             let endpoint = value.as_str().unwrap_or_default();
-            validated_https_url(endpoint, "Registration endpoint")?;
-            Some(endpoint.to_string())
-        }
-    };
+            validated_https_url(endpoint, "Registration endpoint").map(|_| endpoint.to_string())
+        })
+        .transpose()?;
     let scopes_supported = object
         .get("scopes_supported")
         .and_then(|value| value.as_array())
@@ -334,10 +325,11 @@ async fn try_protected_resource_metadata(
         headers: Vec::new(),
         body: None,
     };
-    let header_url = match http.request(probe).await {
-        Ok(response) => header_resource_metadata(response.header("www-authenticate")),
-        Err(_) => None,
-    };
+    let header_url = http
+        .request(probe)
+        .await
+        .ok()
+        .and_then(|response| header_resource_metadata(response.header("www-authenticate")));
     let candidate = match &header_url {
         Some(pointer) => String::from(validated_https_url(pointer, "resource_metadata")?),
         None => resource_metadata_url(resource_url),
@@ -389,11 +381,14 @@ pub(crate) async fn register_client(
     }
     let value: serde_json::Value = serde_json::from_str(&response.body)
         .with_context(|| format!("POST {registration_endpoint} returned invalid JSON"))?;
-    let client_id = value.get("client_id").and_then(|v| v.as_str());
-    match client_id {
-        Some(id) if !id.is_empty() => Ok(id.to_string()),
-        _ => bail!("Dynamic client registration at {registration_endpoint} returned no client_id"),
-    }
+    value
+        .get("client_id")
+        .and_then(|v| v.as_str())
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| {
+            anyhow!("Dynamic client registration at {registration_endpoint} returned no client_id")
+        })
 }
 
 /// A token endpoint response: the fields the flow persists.
@@ -437,25 +432,28 @@ pub(crate) async fn exchange_token(
             crate::auth::failure_text::response_snippet(&response.body)
         )
     })?;
-    let access_token = token.get("access_token").and_then(|v| v.as_str());
-    let access_token = match access_token {
-        Some(token) if !token.is_empty() => token.to_string(),
-        _ => bail!("Token request to {token_endpoint} returned no access_token"),
-    };
-    let refresh_token = match token.get("refresh_token") {
-        None => None,
-        Some(value) => match value.as_str() {
-            Some(token) => Some(token.to_string()),
-            None => bail!("Token request to {token_endpoint} returned an invalid refresh_token"),
-        },
-    };
-    let expires_in = match token.get("expires_in") {
-        None => None,
-        Some(value) => match value.as_i64() {
-            Some(seconds) => Some(seconds),
-            None => bail!("Token request to {token_endpoint} returned an invalid expires_in"),
-        },
-    };
+    let access_token = token
+        .get("access_token")
+        .and_then(|v| v.as_str())
+        .filter(|token| !token.is_empty())
+        .ok_or_else(|| anyhow!("Token request to {token_endpoint} returned no access_token"))?
+        .to_string();
+    let refresh_token = token
+        .get("refresh_token")
+        .map(|value| {
+            value.as_str().map(str::to_string).ok_or_else(|| {
+                anyhow!("Token request to {token_endpoint} returned an invalid refresh_token")
+            })
+        })
+        .transpose()?;
+    let expires_in = token
+        .get("expires_in")
+        .map(|value| {
+            value.as_i64().ok_or_else(|| {
+                anyhow!("Token request to {token_endpoint} returned an invalid expires_in")
+            })
+        })
+        .transpose()?;
     Ok(TokenResponse {
         access_token,
         refresh_token,

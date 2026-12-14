@@ -573,16 +573,18 @@ impl KernelWrapper {
         let mut unmapped_env = Vec::new();
         let mut assignments: Vec<String> = Vec::new();
         for (key, value) in kernel_env {
-            if PATH_VALUED_ENV.contains(&key.as_str()) {
-                match self.path_map.to_sandbox(Path::new(value)) {
-                    Ok(mapped) => {
-                        assignments.push(shell_quote(&format!("{key}={}", mapped.display())));
-                    }
-                    Err(_) => unmapped_env.push(key.clone()),
+            let assignment = match PATH_VALUED_ENV
+                .contains(&key.as_str())
+                .then(|| self.path_map.to_sandbox(Path::new(value)))
+            {
+                Some(Ok(mapped)) => format!("{key}={}", mapped.display()),
+                Some(Err(_)) => {
+                    unmapped_env.push(key.clone());
+                    continue;
                 }
-            } else {
-                assignments.push(shell_quote(&format!("{key}={value}")));
-            }
+                None => format!("{key}={value}"),
+            };
+            assignments.push(shell_quote(&assignment));
         }
         for name in &self.env {
             if let Some(value) = host_env(name) {

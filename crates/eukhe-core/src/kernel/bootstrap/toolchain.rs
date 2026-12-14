@@ -117,6 +117,12 @@ pub(crate) fn expand_home(path: &str) -> PathBuf {
     }
 }
 
+/// The value of `key` when it is set and non-empty: an unset variable and
+/// an empty one are the same absence.
+fn env_nonempty(key: &str) -> Option<String> {
+    std::env::var(key).ok().filter(|value| !value.is_empty())
+}
+
 /// The managed env of earlier versions (`~/.eukhe/kernel-venv`), when it
 /// is still on disk: nothing uses it any more.
 #[must_use]
@@ -134,10 +140,7 @@ impl KernelDir {
     /// `EUKHE_KERNEL_DIR`, else `~/.eukhe/kernel`, else (a home that
     /// cannot be written) `$XDG_DATA_HOME/eukhe/kernel`.
     pub(crate) fn resolve() -> anyhow::Result<Self> {
-        if let Some(dir) = std::env::var(KERNEL_DIR_ENV)
-            .ok()
-            .filter(|dir| !dir.is_empty())
-        {
+        if let Some(dir) = env_nonempty(KERNEL_DIR_ENV) {
             let dir = expand_home(&dir);
             std::fs::create_dir_all(&dir)
                 .with_context(|| format!("{KERNEL_DIR_ENV}: cannot create {}", dir.display()))?;
@@ -149,10 +152,10 @@ impl KernelDir {
         if std::fs::create_dir_all(&primary).is_ok() {
             return Ok(Self(primary));
         }
-        let data_home = match std::env::var("XDG_DATA_HOME") {
-            Ok(value) if !value.is_empty() => expand_home(&value),
-            _ => home_dir().join(".local").join("share"),
-        };
+        let data_home = env_nonempty("XDG_DATA_HOME").map_or_else(
+            || home_dir().join(".local").join("share"),
+            |value| expand_home(&value),
+        );
         let fallback = data_home.join("eukhe").join("kernel");
         std::fs::create_dir_all(&fallback).with_context(|| {
             format!(

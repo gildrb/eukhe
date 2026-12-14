@@ -97,10 +97,8 @@ fn tree_root(dir: &Path) -> Option<&Path> {
 /// whose parent trusts no mise config.
 #[must_use]
 pub fn tool_env(dir: &Path) -> Option<(&'static str, String)> {
-    let root = tree_root(dir)?;
-    if !fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir()) {
-        return None;
-    }
+    let root =
+        tree_root(dir).filter(|_| fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir()))?;
     let manifest = read_json::<Manifest>(&root.join(MANIFEST)).ok()??;
     let inherited = std::env::var_os(trust::TRUSTED_CONFIG_PATHS);
     trust::trusted_value(&manifest.trusted, inherited.as_deref())
@@ -454,17 +452,22 @@ fn staging_of(root: &Path) -> PathBuf {
 /// `parent` is, or lies in, is not inside it.
 fn inside(parent: &Path, dirs: &[&Path]) -> Vec<PathBuf> {
     let resolved = fs::canonicalize(parent).ok();
+    let spellings =
+        dirs.iter().flat_map(|dir| {
+            let named = dir.strip_prefix(parent).ok().map(Path::to_path_buf);
+            let real = resolved.as_ref().zip(fs::canonicalize(dir).ok()).and_then(
+                |(resolved_parent, dir)| {
+                    dir.strip_prefix(resolved_parent)
+                        .ok()
+                        .map(Path::to_path_buf)
+                },
+            );
+            [named, real].into_iter().flatten()
+        });
     let mut inside = Vec::new();
-    for dir in dirs {
-        let named = dir.strip_prefix(parent).ok().map(Path::to_path_buf);
-        let real = resolved
-            .as_ref()
-            .zip(fs::canonicalize(dir).ok())
-            .and_then(|(parent, dir)| dir.strip_prefix(parent).ok().map(Path::to_path_buf));
-        for relative in [named, real].into_iter().flatten() {
-            if !relative.as_os_str().is_empty() && !inside.contains(&relative) {
-                inside.push(relative);
-            }
+    for relative in spellings.filter(|relative| !relative.as_os_str().is_empty()) {
+        if !inside.contains(&relative) {
+            inside.push(relative);
         }
     }
     inside
@@ -540,10 +543,11 @@ fn blocked(parent: &Path, path: &Path) -> io::Result<bool> {
     if fs::symlink_metadata(parent.join(path)).is_ok_and(|meta| meta.is_dir()) {
         return Ok(true);
     }
-    for dir in path.ancestors().skip(1) {
-        if dir.as_os_str().is_empty() {
-            continue;
-        }
+    for dir in path
+        .ancestors()
+        .skip(1)
+        .filter(|dir| !dir.as_os_str().is_empty())
+    {
         if files::if_present(fs::symlink_metadata(parent.join(dir)))?
             .is_some_and(|meta| !meta.is_dir())
         {

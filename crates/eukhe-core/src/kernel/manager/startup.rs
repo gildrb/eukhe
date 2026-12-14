@@ -178,12 +178,8 @@ impl Inner {
 
     /// Append one `[kernel]`-prefixed diagnostic line.
     pub(crate) fn append_diagnostic(&self, message: &str) {
-        let line = if message.ends_with('\n') {
-            format!("[kernel] {message}")
-        } else {
-            format!("[kernel] {message}\n")
-        };
-        self.append_kernel_stderr_text(&line);
+        let ending = if message.ends_with('\n') { "" } else { "\n" };
+        self.append_kernel_stderr_text(&format!("[kernel] {message}{ending}"));
     }
 
     /// Open (and rotate when oversized) the kernel stderr log. The write budget
