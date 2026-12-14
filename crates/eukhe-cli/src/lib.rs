@@ -93,13 +93,10 @@ pub use interactive_mode::{
 /// Entry point shared by the binary and the integration tests. Returns the
 /// process exit code.
 pub fn main_with_runtime(args: &[String], runtime: &dyn mode::Runtime) -> i32 {
-    match main_impl(args, runtime) {
-        Ok(code) => code,
-        Err(error) => {
-            eprintln!("Error: {error}");
-            error.exit_code()
-        }
-    }
+    main_impl(args, runtime).unwrap_or_else(|error| {
+        eprintln!("Error: {error}");
+        error.exit_code()
+    })
 }
 
 /// Why the CLI stopped before (or instead of) a mode runner; printed once
@@ -210,36 +207,46 @@ fn main_impl(args: &[String], runtime: &dyn mode::Runtime) -> Result<i32, CliErr
     // Help is recognized before any other validation: a `--help` anywhere
     // prints help and exits 0, even next to invalid options. `--version`
     // comes next; only then do the parse diagnostics fail the run.
-    if parsed.help {
-        println!("{}", command_registry::format_top_level_help());
+    let banner = parsed
+        .help
+        .then(command_registry::format_top_level_help)
+        .or_else(|| parsed.version.then(|| crate::config::version().to_owned()));
+    if let Some(banner) = banner {
+        println!("{banner}");
         return Ok(0);
     }
-    if parsed.version {
-        println!("{}", crate::config::version());
-        return Ok(0);
-    }
-    for diagnostic in &parsed.diagnostics {
+    parsed.diagnostics.iter().for_each(|diagnostic| {
         let label = if diagnostic.is_error {
             "Error"
         } else {
             "Warning"
         };
         eprintln!("{label}: {}", diagnostic.message);
-    }
+    });
     if parsed.diagnostics.iter().any(|d| d.is_error) {
         return Ok(2);
     }
 
     let app_mode = mode::AppMode::resolve(&parsed, std::io::stdin().is_terminal());
 
-    if public_command.attach_agent.is_some() && app_mode != mode::AppMode::Interactive {
-        return Err(CliError::AttachNeedsTerminal);
-    }
-    if public_command.explicit_agents_view && app_mode != mode::AppMode::Interactive {
-        return Err(CliError::AgentsNeedsTerminal);
-    }
-    if parsed.resume_bare && app_mode != mode::AppMode::Interactive {
-        return Err(CliError::BareResumeNeedsTerminal);
+    if app_mode != mode::AppMode::Interactive {
+        let refusal = public_command
+            .attach_agent
+            .is_some()
+            .then_some(CliError::AttachNeedsTerminal)
+            .or_else(|| {
+                public_command
+                    .explicit_agents_view
+                    .then_some(CliError::AgentsNeedsTerminal)
+            })
+            .or_else(|| {
+                parsed
+                    .resume_bare
+                    .then_some(CliError::BareResumeNeedsTerminal)
+            });
+        if let Some(refusal) = refusal {
+            return Err(refusal);
+        }
     }
 
     if parsed.export.is_some() {
@@ -276,33 +283,29 @@ fn main_impl(args: &[String], runtime: &dyn mode::Runtime) -> Result<i32, CliErr
     }
 
     if parsed.fork.is_some() {
-        let mut conflicting_flags: Vec<&str> = Vec::new();
-        if parsed.continue_ {
-            conflicting_flags.push("--continue");
-        }
-        if parsed.has_resume() {
-            conflicting_flags.push("--resume");
-        }
-        if parsed.no_session {
-            conflicting_flags.push("--no-session");
-        }
+        let conflicting_flags: Vec<&str> = [
+            parsed.continue_.then_some("--continue"),
+            parsed.has_resume().then_some("--resume"),
+            parsed.no_session.then_some("--no-session"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
         if !conflicting_flags.is_empty() {
             return Err(CliError::ForkConflict(conflicting_flags));
         }
     }
 
     // cwd: chdir before anything cwd-bound runs.
-    if let Some(cwd) = &parsed.cwd {
+    parsed.cwd.as_ref().map_or(Ok(()), |cwd| {
         let cwd = crate::config::expand_tilde_path(cwd);
         let from = std::env::current_dir().map_err(CliError::CurrentDir)?;
-        if let Err(source) = std::env::set_current_dir(&cwd) {
-            return Err(CliError::Chdir {
-                from,
-                to: cwd,
-                source,
-            });
-        }
-    }
+        std::env::set_current_dir(&cwd).map_err(|source| CliError::Chdir {
+            from,
+            to: cwd,
+            source,
+        })
+    })?;
     let cwd = std::env::current_dir().map_err(CliError::CurrentDir)?;
 
     if crate::config::is_truthy_env_flag(
@@ -330,15 +333,15 @@ fn main_impl(args: &[String], runtime: &dyn mode::Runtime) -> Result<i32, CliErr
     // TS main's startup branches read piped stdin for every mode but the
     // stdio-protocol ones (rpc/acp/daemon keep stdin for the transport),
     // with the idle window so an open, silent pipe cannot hang the boot.
-    let stdin_content = if matches!(app_mode, AppMode::Rpc | AppMode::Acp | AppMode::Daemon) {
-        None
-    } else {
-        piped_stdin::read_piped_stdin(piped_stdin::resolve_stdin_idle_timeout_ms(
-            std::env::var(piped_stdin::STDIN_IDLE_TIMEOUT_MS_ENV)
-                .ok()
-                .as_deref(),
-        ))
-    };
+    let stdin_content = (!matches!(app_mode, AppMode::Rpc | AppMode::Acp | AppMode::Daemon))
+        .then(|| {
+            piped_stdin::read_piped_stdin(piped_stdin::resolve_stdin_idle_timeout_ms(
+                std::env::var(piped_stdin::STDIN_IDLE_TIMEOUT_MS_ENV)
+                    .ok()
+                    .as_deref(),
+            ))
+        })
+        .flatten();
     // TS `prepareInitialMessage`: `@file` arguments expand into text and
     // image attachments for the initial prompt; the file blocks ride
     // every mode's first message, the images the non-interactive prompt.

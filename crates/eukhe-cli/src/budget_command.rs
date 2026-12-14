@@ -124,14 +124,16 @@ fn parse_budget_command(args: &[String]) -> Result<BudgetCommand, BudgetUsageErr
             },
         }
     }
-    match verb {
-        Verb::Show | Verb::Audit if !amounts.is_unlimited() => {
-            return Err(BudgetUsageError::AmountsNotTaken(verb_name(verb)));
-        }
-        Verb::Set | Verb::Add if amounts.is_unlimited() => {
-            return Err(BudgetUsageError::NoAmount(verb_name(verb)));
-        }
-        Verb::Show | Verb::Audit | Verb::Set | Verb::Add => {}
+    // The writing verbs (`set`, `add`) need amounts; the reading verbs
+    // (`show`, `audit`) take none. An error is when the verb's policy and
+    // the amounts' state disagree.
+    let writes_amounts = matches!(verb, Verb::Set | Verb::Add);
+    if writes_amounts == amounts.is_unlimited() {
+        return Err(if writes_amounts {
+            BudgetUsageError::NoAmount(verb_name(verb))
+        } else {
+            BudgetUsageError::AmountsNotTaken(verb_name(verb))
+        });
     }
     Ok(BudgetCommand {
         verb,

@@ -200,10 +200,11 @@ pub(crate) async fn wait_quiescent(
             });
         tokio::time::Instant::now() + Duration::from_millis(until.saturating_sub(now))
     });
-    let (deadline, ends) = match budget_deadline {
-        Some(until) if until < waited => (until, Limit::BudgetDeadline),
-        Some(_) | None => (waited, Limit::Wait),
-    };
+    let (deadline, ends) = budget_deadline
+        .filter(|until| *until < waited)
+        .map_or((waited, Limit::Wait), |until| {
+            (until, Limit::BudgetDeadline)
+        });
     let conversation = opened.session.main();
     let deps = opened.session.deps();
     let harness = opened.session.harness();
@@ -213,23 +214,23 @@ pub(crate) async fn wait_quiescent(
         let mut wakes = pin!(opened.wakes.changed());
         wakes.as_mut().enable();
         conversation.wait_for_idle(cx).await?;
-        let (work, unknown) = match pending_work(deps, harness, conversation.id(), cx).await {
-            Ok(work) => (work, false),
-            Err(error) => {
-                // Unknown never reads idle: the wait goes on (to the limit
-                // if the read keeps failing).
-                tracing::warn!(%error, "print mode cannot read the session's pending work");
-                (PendingWork::default(), true)
-            }
-        };
+        let (work, unknown) = pending_work(deps, harness, conversation.id(), cx)
+            .await
+            .map_or_else(
+                |error| {
+                    // Unknown never reads idle: the wait goes on (to the limit
+                    // if the read keeps failing).
+                    tracing::warn!(%error, "print mode cannot read the session's pending work");
+                    (PendingWork::default(), true)
+                },
+                |work| (work, false),
+            );
         let in_flight = opened.wakes.in_flight();
-        let busy = match conversation.wait_for_idle(cx).now_or_never() {
-            Some(idle) => {
-                idle?;
-                false
-            }
-            None => true,
-        };
+        let idle_result = conversation.wait_for_idle(cx).now_or_never();
+        let busy = idle_result.is_none();
+        if let Some(idle) = idle_result {
+            idle?;
+        }
         let limit_hit = tokio::time::Instant::now() >= deadline;
         let count = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
         let decision = settle(&SettleFacts {

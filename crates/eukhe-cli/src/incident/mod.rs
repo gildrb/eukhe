@@ -96,14 +96,14 @@ pub(crate) fn resolve_incident_window(
     options: &IncidentCommandOptions,
     now_ms: i64,
 ) -> Result<IncidentWindow, IncidentUsageError> {
-    let since_ms = match options.since.as_deref() {
-        Some(since) => time::parse_incident_time_bound(since, now_ms, "--since")?,
-        None => now_ms - DEFAULT_WINDOW_MS,
-    };
-    let until_ms = match options.until.as_deref() {
-        Some(until) => time::parse_incident_time_bound(until, now_ms, "--until")?,
-        None => now_ms,
-    };
+    let since_ms = options.since.as_deref().map_or_else(
+        || Ok(now_ms - DEFAULT_WINDOW_MS),
+        |since| time::parse_incident_time_bound(since, now_ms, "--since"),
+    )?;
+    let until_ms = options.until.as_deref().map_or_else(
+        || Ok(now_ms),
+        |until| time::parse_incident_time_bound(until, now_ms, "--until"),
+    )?;
     if until_ms <= since_ms {
         return Err(IncidentUsageError(
             "--until must be after --since.".to_string(),
@@ -140,23 +140,20 @@ pub(crate) fn read_incident_log_entries() -> IncidentLogSource {
         .filter(|path| path.exists())
         .collect::<Vec<_>>();
     let structured = scan_incident_log_files(&structured_files, parse_incident_log_line);
-    if !structured.entries.is_empty() {
-        return structured;
-    }
     // agent.jsonl is missing, empty, or unreadable: fall back to the
     // newest per-daemon log. Window filtering happens later; gate on
     // parse yield only.
-    let Some(fallback_path) = newest_daemon_log_path(&logs_dir) else {
-        return structured;
-    };
-    let fallback = scan_incident_log_files(&[fallback_path], |line| {
-        parse_incident_daemon_log_line(INCIDENT_RULES, line)
-    });
-    if fallback.entries.is_empty() {
-        structured
-    } else {
-        fallback
-    }
+    let fallback = (structured.entries.is_empty())
+        .then(|| newest_daemon_log_path(&logs_dir))
+        .flatten()
+        .map(|fallback_path| {
+            scan_incident_log_files(&[fallback_path], |line| {
+                parse_incident_daemon_log_line(INCIDENT_RULES, line)
+            })
+        });
+    fallback
+        .filter(|fallback| !fallback.entries.is_empty())
+        .unwrap_or(structured)
 }
 
 /// Scan every non-empty line of the files; unreadable files are skipped
@@ -165,27 +162,24 @@ fn scan_incident_log_files(
     files: &[PathBuf],
     parse: impl Fn(&str) -> Option<IncidentLogEntry>,
 ) -> IncidentLogSource {
-    let mut entries = Vec::new();
-    let mut scanned_count = 0;
-    for path in files {
-        // A torn multi-byte write at the live log's tail must not cost
-        // the whole scan (TS readFile + toString keeps it as replacement
-        // characters -- the agents-view reader's own lossy rule): decode
-        // lossily, keep every structured line around the tear, and let
-        // the torn line itself fail the parse like any non-line. Only a
-        // read error (missing, unreadable) skips the file whole.
-        let Ok(bytes) = std::fs::read(path) else {
-            continue;
-        };
-        let contents = String::from_utf8_lossy(&bytes);
-        for line in contents.split('\n') {
-            if line.trim().is_empty() {
-                continue;
-            }
-            scanned_count += 1;
-            entries.extend(parse(line));
-        }
-    }
+    // A torn multi-byte write at the live log's tail must not cost
+    // the whole scan (TS readFile + toString keeps it as replacement
+    // characters -- the agents-view reader's own lossy rule): decode
+    // lossily, keep every structured line around the tear, and let
+    // the torn line itself fail the parse like any non-line. Only a
+    // read error (missing, unreadable) skips the file whole.
+    let contents: Vec<String> = files
+        .iter()
+        .filter_map(|path| std::fs::read(path).ok())
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        .collect();
+    let lines: Vec<&str> = contents
+        .iter()
+        .flat_map(|content| content.split('\n'))
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    let scanned_count = lines.len();
+    let entries: Vec<IncidentLogEntry> = lines.iter().filter_map(|line| parse(line)).collect();
     IncidentLogSource {
         skipped_count: scanned_count - entries.len(),
         entries,
@@ -212,10 +206,9 @@ fn newest_daemon_log_path(logs_dir: &Path) -> Option<PathBuf> {
             // Lost a race with log rotation or permissions; skip the
             // candidate.
             let stat = std::fs::metadata(&path).ok()?;
-            if !stat.is_file() {
-                return None;
-            }
-            Some((path, mtime_ms(&stat)?))
+            stat.is_file()
+                .then(|| mtime_ms(&stat).map(|mtime| (path, mtime)))
+                .flatten()
         })
         // As with a stable sort, the first entry wins millisecond ties.
         .min_by_key(|(_, mtime)| std::cmp::Reverse(*mtime))
@@ -241,10 +234,10 @@ fn is_daemon_log_file_name(name: &str) -> bool {
 /// sort as negative.
 fn mtime_ms(stat: &std::fs::Metadata) -> Option<i128> {
     let modified = stat.modified().ok()?;
-    Some(match modified.duration_since(std::time::UNIX_EPOCH) {
-        Ok(duration) => duration.as_millis() as i128,
-        Err(error) => -(error.duration().as_millis() as i128),
-    })
+    Some(modified.duration_since(std::time::UNIX_EPOCH).map_or_else(
+        |error| -(error.duration().as_millis() as i128),
+        |duration| duration.as_millis() as i128,
+    ))
 }
 
 /// The report text for the resolved window, or `None` when no daemon logs
@@ -259,27 +252,27 @@ pub(crate) fn incident_report_text(
     window: Option<IncidentWindow>,
     now_ms: i64,
 ) -> Result<Option<String>, IncidentUsageError> {
-    let IncidentWindow { since_ms, until_ms } = match window {
-        Some(window) => window,
-        None => resolve_incident_window(options, now_ms)?,
+    let IncidentWindow { since_ms, until_ms } = if let Some(window) = window {
+        window
+    } else {
+        resolve_incident_window(options, now_ms)?
     };
     let log_source = read_incident_log_entries();
-    if log_source.scanned_count == 0 {
-        return Ok(None);
-    }
-    let report = build_incident_report(
-        &log_source.entries,
-        &IncidentReportOptions {
-            since_ms,
-            until_ms,
-            session: options.session.clone(),
-            source: Some(log_source.source),
-            scanned_count: Some(log_source.scanned_count),
-            skipped_count: Some(log_source.skipped_count),
-            styling: crate::styling::Styling::for_stdout(),
-        },
-    );
-    Ok(Some(report.text))
+    let report = (log_source.scanned_count != 0).then(|| {
+        build_incident_report(
+            &log_source.entries,
+            &IncidentReportOptions {
+                since_ms,
+                until_ms,
+                session: options.session.clone(),
+                source: Some(log_source.source),
+                scanned_count: Some(log_source.scanned_count),
+                skipped_count: Some(log_source.skipped_count),
+                styling: crate::styling::Styling::for_stdout(),
+            },
+        )
+    });
+    Ok(report.map(|report| report.text))
 }
 
 /// Entry point for `eukhe incident`; prints the timeline (or the
@@ -296,12 +289,13 @@ pub(crate) fn run_incident(
     window: Option<IncidentWindow>,
 ) -> Result<(), IncidentUsageError> {
     let now_ms = crate::util_time::now_ms() as i64;
-    match incident_report_text(options, window, now_ms)? {
-        Some(text) => println!("{text}"),
-        None => println!(
+    if let Some(text) = incident_report_text(options, window, now_ms)? {
+        println!("{text}");
+    } else {
+        println!(
             "No daemon logs found under {}.",
             incident_logs_dir().display()
-        ),
+        );
     }
     Ok(())
 }

@@ -208,10 +208,7 @@ fn tail(value: &str, length: usize) -> String {
 
 /// `formatSessionAge`: `<n>s|m|h|d|w|y` bucketing from the modified timestamp.
 pub(crate) fn format_session_age(modified: Option<&str>, now_ms: u64) -> String {
-    let Some(modified) = modified else {
-        return String::new();
-    };
-    let Some(modified_ms) = parse_iso_ms(modified) else {
+    let Some(modified_ms) = modified.and_then(parse_iso_ms) else {
         return String::new();
     };
     crate::util_time::duration_unit(

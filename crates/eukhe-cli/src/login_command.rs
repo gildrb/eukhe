@@ -172,12 +172,10 @@ fn chosen_row(
         | (Credential::Default, Some(row), _) => row,
     };
     let device_code = row.auth_type == AuthType::Oauth && DEVICE_CODE_PROVIDERS.contains(&provider);
-    match (method, device_code) {
-        (LoginMethod::DeviceCode, false) => {
-            Err(LoginUsageError::NoDeviceCodeLogin(provider.to_owned()))
-        }
-        (LoginMethod::DeviceCode, true) | (LoginMethod::Default, _) => Ok(row),
+    if method == LoginMethod::DeviceCode && !device_code {
+        return Err(LoginUsageError::NoDeviceCodeLogin(provider.to_owned()));
     }
+    Ok(row)
 }
 
 /// Whether a row's provider is logged in: the row's status is the

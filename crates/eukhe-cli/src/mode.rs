@@ -32,7 +32,7 @@ impl AppMode {
             Some(Mode::Rpc) => AppMode::Rpc,
             Some(Mode::Acp) => AppMode::Acp,
             Some(Mode::Json) => AppMode::Json,
-            _ => {
+            Some(Mode::Text) | None => {
                 if parsed.print || !stdin_is_tty {
                     AppMode::Print
                 } else {

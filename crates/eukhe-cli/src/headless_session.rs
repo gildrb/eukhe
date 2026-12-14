@@ -735,13 +735,15 @@ async fn apply_flag_model(
     // `--thinking` alone keeps the session's model.
     let requested = match agent.model {
         Some(model) if options.config.model.is_none() => Some(ModelRequest::from(model)),
-        _ => match std::env::var("EUKHE_FAUX_SCRIPT") {
-            Ok(script) => parse_faux_script(&script).ok().map(|script| ModelRequest {
-                provider: Some("faux".to_owned()),
-                pattern: script.model.id.to_string(),
-            }),
-            Err(_) => flag_model(options),
-        },
+        _ => std::env::var("EUKHE_FAUX_SCRIPT").map_or_else(
+            |_| flag_model(options),
+            |script| {
+                parse_faux_script(&script).ok().map(|script| ModelRequest {
+                    provider: Some("faux".to_owned()),
+                    pattern: script.model.id.to_string(),
+                })
+            },
+        ),
     };
     let resolved = eukhe_core::durable::resolve_session_model(
         &deps.models,
@@ -842,20 +844,21 @@ pub(crate) async fn session_open_guard(
         .map_err(HeadlessSessionError::ActiveSessionsCheck)?;
         if list.success {
             let target = eukhe_daemon::lease::canonical_session_path(session_path);
-            for row in list
+            let held_row = list
                 .data
                 .as_ref()
                 .and_then(|data| data.get("sessions"))
                 .and_then(serde_json::Value::as_array)
                 .into_iter()
                 .flatten()
-            {
-                let Some(file) = row.get("sessionFile").and_then(serde_json::Value::as_str) else {
-                    continue;
-                };
-                if eukhe_daemon::lease::canonical_session_path(Path::new(file)) != target {
-                    continue;
-                }
+                .find(|row| {
+                    row.get("sessionFile")
+                        .and_then(serde_json::Value::as_str)
+                        .is_some_and(|file| {
+                            eukhe_daemon::lease::canonical_session_path(Path::new(file)) == target
+                        })
+                });
+            if let Some(row) = held_row {
                 let active_session_id = row
                     .get("activeSessionId")
                     .or_else(|| row.get("id"))

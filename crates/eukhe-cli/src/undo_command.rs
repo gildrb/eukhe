@@ -124,13 +124,13 @@ fn live_session(listed: &Value, session: Option<&str>, cwd: &str) -> Result<Stri
             Some(id) => field(row, "sessionId").as_deref() == Some(id),
             None => field(row, "cwd").as_deref() == Some(cwd),
         })
-        .filter_map(|row| Some((field(row, "sessionId")?, field(row, "activeSessionId")?)))
+        .filter_map(|row| field(row, "sessionId").zip(field(row, "activeSessionId")))
         .collect();
     match (live.as_slice(), session) {
         ([(_, active)], _) => Ok(active.clone()),
         ([], Some(id)) => bail!("No live session {id}"),
         ([], None) => bail!("No live session in {cwd}: name one"),
-        (many, Some(_) | None) => bail!(
+        (many, _) => bail!(
             "{} live sessions in {cwd}: name one of {}",
             many.len(),
             many.iter()

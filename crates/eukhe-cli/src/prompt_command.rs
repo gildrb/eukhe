@@ -137,16 +137,17 @@ fn print_text(breakdown: &eukhe_core::prompts::SystemPromptBreakdown) {
     println!("# eukhe system prompt breakdown");
     println!();
     println!("cached prefix (static layers, byte-stable across sessions):");
-    for segment in &breakdown.segments {
-        if segment.kind == eukhe_core::prompts::SegmentKind::Static {
-            print_segment(segment);
-        }
+    // The cached prefix holds the static segments; the dynamic tail follows.
+    let (cached, tail): (Vec<_>, Vec<_>) = breakdown
+        .segments
+        .iter()
+        .partition(|segment| segment.kind == eukhe_core::prompts::SegmentKind::Static);
+    for segment in cached {
+        print_segment(segment);
     }
     println!("dynamic tail (install-, then project-specific, after the cached prefix):");
-    for segment in &breakdown.segments {
-        if segment.kind == eukhe_core::prompts::SegmentKind::Dynamic {
-            print_segment(segment);
-        }
+    for segment in tail {
+        print_segment(segment);
     }
     println!();
     println!(

@@ -147,11 +147,11 @@ impl PanelAuthInteraction {
         style: PasteStyle,
         allow_empty: bool,
     ) -> Result<String, Thrown> {
-        let message = match placeholder {
-            // TS `showPrompt` renders the placeholder as an example.
-            Some(placeholder) => format!("{message} (e.g. {placeholder})"),
-            None => message.to_string(),
-        };
+        // TS `showPrompt` renders the placeholder as an example.
+        let message = placeholder.map_or_else(
+            || message.to_string(),
+            |placeholder| format!("{message} (e.g. {placeholder})"),
+        );
         let panel = &self.surface.panel;
         let answer = if allow_empty {
             panel
@@ -218,12 +218,13 @@ fn verified_paste(
     expected_state: Option<&str>,
 ) -> Result<VerifiedAuthorization, RedirectInputError> {
     let pasted = parse_redirect_input(input)?;
-    match expected_state {
-        Some(state) => pasted.verify_state(state),
-        None => Ok(VerifiedAuthorization {
+    if let Some(state) = expected_state {
+        pasted.verify_state(state)
+    } else {
+        Ok(VerifiedAuthorization {
             state: pasted.state.unwrap_or_default(),
             code: pasted.code,
-        }),
+        })
     }
 }
 
@@ -370,24 +371,24 @@ pub(crate) async fn run_subscription_login(
             .await;
         match login {
             Ok(credential) => break credential,
-            Err(_)
-                if interaction.cancelled.load(Ordering::Relaxed)
-                    || surface.panel.cancelled()
-                    || controller.signal().aborted() =>
-            {
-                return ProviderAuthOutcome::Cancelled;
-            }
-            // The code reached the flow and the exchange failed: the same
-            // panel retries with a fresh login.
-            Err(error) if interaction.code_delivered.load(Ordering::Relaxed) => {
-                surface
-                    .panel
-                    .notice(exchange_retry_notice(&error.to_string()));
-            }
             Err(error) => {
-                return ProviderAuthOutcome::Error(format!(
-                    "Failed to login to {provider_name}: {error}"
-                ));
+                let cancelled = interaction.cancelled.load(Ordering::Relaxed)
+                    || surface.panel.cancelled()
+                    || controller.signal().aborted();
+                if cancelled {
+                    return ProviderAuthOutcome::Cancelled;
+                }
+                // The code reached the flow and the exchange failed: the
+                // same panel retries with a fresh login.
+                if interaction.code_delivered.load(Ordering::Relaxed) {
+                    surface
+                        .panel
+                        .notice(exchange_retry_notice(&error.to_string()));
+                } else {
+                    return ProviderAuthOutcome::Error(format!(
+                        "Failed to login to {provider_name}: {error}"
+                    ));
+                }
             }
         }
     };

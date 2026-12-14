@@ -67,8 +67,10 @@ impl SocketOwner {
     pub(crate) fn terminate(&self) -> bool {
         let still_same = || {
             is_process_alive(self.pid).unwrap_or(false)
-                && (self.start_id.is_none()
-                    || process_start_id(self.pid).as_deref() == self.start_id.as_deref())
+                && self
+                    .start_id
+                    .as_deref()
+                    .is_none_or(|start_id| process_start_id(self.pid).as_deref() == Some(start_id))
         };
         let wait_gone = |grace: Duration| {
             let deadline = Instant::now() + grace;

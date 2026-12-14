@@ -40,14 +40,15 @@ pub fn run_usage_command(args: &[String]) -> i32 {
     };
     crate::provider_command::with_runtime(|runtime| {
         let mut auth = AuthStorage::create(crate::config::get_agent_dir());
-        let mut answers = Vec::new();
-        for provider in auth.list() {
-            if provider.starts_with("mcp:") {
-                continue;
-            }
-            let answer = answer(&mut auth, runtime, &provider);
-            answers.push((provider, answer));
-        }
+        let answers: Vec<(String, Answer)> = auth
+            .list()
+            .into_iter()
+            .filter(|provider| !provider.starts_with("mcp:"))
+            .map(|provider| {
+                let answer = answer(&mut auth, runtime, &provider);
+                (provider, answer)
+            })
+            .collect();
         let failed = answers
             .iter()
             .any(|(_, answer)| matches!(answer, Answer::Failed(_) | Answer::NoToken(_)));
@@ -149,10 +150,10 @@ fn reset_text(at_ms: u64, now_ms: u64, clock: LocalClock<'_>) -> String {
         "reset"
     };
     let wait_text = wait_text.unwrap_or_default();
-    match eukhe_daemon::limits_text::local_when(at_ms, now_ms, clock) {
-        Some(when) => format!("{verb} {when}{wait_text}"),
-        None => format!("{verb}{wait_text}"),
-    }
+    eukhe_daemon::limits_text::local_when(at_ms, now_ms, clock).map_or_else(
+        || format!("{verb}{wait_text}"),
+        |when| format!("{verb} {when}{wait_text}"),
+    )
 }
 
 fn window_line(window: &QuotaWindow, width: usize, now_ms: u64, clock: LocalClock<'_>) -> String {
@@ -167,40 +168,40 @@ fn window_line(window: &QuotaWindow, width: usize, now_ms: u64, clock: LocalCloc
 }
 
 fn render_text(answers: &[(String, Answer)], now_ms: u64, clock: LocalClock<'_>) -> String {
-    if answers.is_empty() {
-        return "No stored logins.".to_owned();
-    }
-    answers
-        .iter()
-        .map(|(provider, answer)| match answer {
-            Answer::Quota(quota) => {
-                let width = quota
-                    .windows
-                    .iter()
-                    .map(|window| window.label.chars().count())
-                    .max()
-                    .unwrap_or(0);
-                let plan = quota
-                    .plan
-                    .as_ref()
-                    .map_or_else(String::new, |plan| format!(" (plan {plan})"));
-                std::iter::once(format!("{provider}{plan}"))
-                    .chain(
-                        quota
-                            .windows
-                            .iter()
-                            .map(|window| window_line(window, width, now_ms, clock)),
-                    )
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            }
-            Answer::ApiKey => format!("{provider}: API key, no plan quota"),
-            Answer::NoQuota => format!("{provider}: no readable plan quota"),
-            Answer::NoToken(reason) => format!("{provider}: login unusable: {reason}"),
-            Answer::Failed(error) => format!("{provider}: {error}"),
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    let rendered = (!answers.is_empty()).then(|| {
+        answers
+            .iter()
+            .map(|(provider, answer)| match answer {
+                Answer::Quota(quota) => {
+                    let width = quota
+                        .windows
+                        .iter()
+                        .map(|window| window.label.chars().count())
+                        .max()
+                        .unwrap_or(0);
+                    let plan = quota
+                        .plan
+                        .as_ref()
+                        .map_or_else(String::new, |plan| format!(" (plan {plan})"));
+                    std::iter::once(format!("{provider}{plan}"))
+                        .chain(
+                            quota
+                                .windows
+                                .iter()
+                                .map(|window| window_line(window, width, now_ms, clock)),
+                        )
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                }
+                Answer::ApiKey => format!("{provider}: API key, no plan quota"),
+                Answer::NoQuota => format!("{provider}: no readable plan quota"),
+                Answer::NoToken(reason) => format!("{provider}: login unusable: {reason}"),
+                Answer::Failed(error) => format!("{provider}: {error}"),
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    });
+    rendered.unwrap_or_else(|| "No stored logins.".to_owned())
 }
 
 fn render_json(answers: &[(String, Answer)]) -> String {
@@ -209,11 +210,15 @@ fn render_json(answers: &[(String, Answer)]) -> String {
         .map(|(provider, answer)| match answer {
             Answer::Quota(quota) => {
                 let mut quota = json!(quota);
-                for window in quota["windows"].as_array_mut().into_iter().flatten() {
-                    if let Some(at) = window["resetsAtMs"].as_u64() {
-                        window["resetsAt"] = json!(eukhe_daemon::util::iso_from_unix_ms(at));
-                    }
-                }
+                quota["windows"]
+                    .as_array_mut()
+                    .into_iter()
+                    .flatten()
+                    .for_each(|window| {
+                        if let Some(at) = window["resetsAtMs"].as_u64() {
+                            window["resetsAt"] = json!(eukhe_daemon::util::iso_from_unix_ms(at));
+                        }
+                    });
                 json!({ "provider": provider, "quota": quota })
             }
             Answer::ApiKey => {

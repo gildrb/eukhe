@@ -310,15 +310,9 @@ pub(crate) const KNOWN_LONG_OPTIONS: &[&str] = &[
 /// close alternative, and points at the help that lists the rest.
 fn unknown_option_diagnostic(arg: &str) -> Diagnostic {
     let bare = arg.trim_start_matches('-');
-    let mut message = format!("Unknown option: {arg}.");
-    if let Some(suggestion) =
-        crate::command_registry::find_command_suggestion(bare, KNOWN_LONG_OPTIONS)
-    {
-        message.push_str(" Did you mean --");
-        message.push_str(suggestion);
-        message.push('?');
-    }
-    message.push_str(" Run \"eukhe help\" for the options.");
+    let suggestion = crate::command_registry::find_command_suggestion(bare, KNOWN_LONG_OPTIONS)
+        .map_or_else(String::new, |s| format!(" Did you mean --{s}?"));
+    let message = format!("Unknown option: {arg}.{suggestion} Run \"eukhe help\" for the options.");
     Diagnostic::error(message)
 }
 

@@ -208,10 +208,13 @@ impl Releases {
             let (sum, name) = line.split_once(char::is_whitespace)?;
             (name.trim_start().trim_start_matches('*') == file).then(|| sum.to_ascii_lowercase())
         });
-        match listed {
-            Some(sum) if sum.len() == 64 && sum.bytes().all(|b| b.is_ascii_hexdigit()) => Ok(sum),
-            Some(sum) => bail!("SHA256SUMS lists {file} with a malformed sum {sum:?}"),
-            None => bail!("{file} is not listed in {url}"),
+        let Some(sum) = listed else {
+            bail!("{file} is not listed in {url}")
+        };
+        if sum.len() == 64 && sum.bytes().all(|b| b.is_ascii_hexdigit()) {
+            Ok(sum)
+        } else {
+            bail!("SHA256SUMS lists {file} with a malformed sum {sum:?}")
         }
     }
 

@@ -64,10 +64,7 @@ pub fn run() -> i32 {
         resource_config::toggle_resource(&mut toggle_settings, &cwd, &agent_dir, item, enabled)?;
         Ok(())
     };
-    match run_config_selector(selector, options, &mut on_toggle) {
-        Ok(()) => 0,
-        Err(error) => crate::public_command::fail(error),
-    }
+    crate::public_command::finish(run_config_selector(selector, options, &mut on_toggle))
 }
 
 /// Flatten the resource groups into selector rows; item rows carry their

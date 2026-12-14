@@ -22,32 +22,29 @@ fn process_name_matches(name: &str, app_name: &str) -> bool {
 /// an abstract name spelling a path, shown as `@/...`) and an owner
 /// process named like the app.
 pub(crate) fn parse_ss_listeners(stdout: &str, app_name: &str) -> Vec<DiscoveredDaemonProcess> {
-    let mut daemons = Vec::new();
-    for line in stdout.split('\n') {
-        let mut fields = line.split_whitespace();
-        if fields.nth(1) != Some("LISTEN") {
-            continue;
-        }
-        let Some(socket_path) = fields.nth(2) else {
-            continue;
-        };
-        let socket_path = socket_path.strip_prefix('@').unwrap_or(socket_path);
-        if !socket_path.starts_with('/') {
-            continue;
-        }
-        let Some((name, pid)) = ss_listener_owner(line) else {
-            continue;
-        };
-        if !process_name_matches(name, app_name) {
-            continue;
-        }
-        daemons.push(DiscoveredDaemonProcess {
-            pid,
-            socket_path: PathBuf::from(socket_path),
-            uptime_seconds: None,
-        });
-    }
-    daemons
+    stdout
+        .split('\n')
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            if fields.nth(1) != Some("LISTEN") {
+                return None;
+            }
+            let socket_path = fields.nth(2)?;
+            let socket_path = socket_path.strip_prefix('@').unwrap_or(socket_path);
+            if !socket_path.starts_with('/') {
+                return None;
+            }
+            let (name, pid) = ss_listener_owner(line)?;
+            if !process_name_matches(name, app_name) {
+                return None;
+            }
+            Some(DiscoveredDaemonProcess {
+                pid,
+                socket_path: PathBuf::from(socket_path),
+                uptime_seconds: None,
+            })
+        })
+        .collect()
 }
 
 /// `users:(("name",pid=123,...))` -- the first owner of a listening socket.
@@ -92,26 +89,23 @@ pub(crate) fn parse_lsof_listeners(stdout: &str) -> Vec<DiscoveredDaemonProcess>
 /// Parse `ps -axo pid=,comm=,args=` output into pids whose command or argv0
 /// names this product (TS `parseEukheProcessIds`).
 pub(crate) fn parse_eukhe_process_ids(stdout: &str, app_name: &str) -> Vec<u32> {
-    let mut pids = Vec::new();
-    for line in stdout.split('\n') {
-        let mut fields = line.split_whitespace();
-        let Some(pid) = fields.next().and_then(|value| value.parse().ok()) else {
-            continue;
-        };
-        let is_product = |path: &str| {
-            let name = Path::new(path)
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or_default();
-            process_name_matches(name, app_name)
-        };
-        let command = fields.next().unwrap_or_default();
-        let argv0 = fields.next().unwrap_or_default();
-        if is_product(command) || is_product(argv0) {
-            pids.push(pid);
-        }
-    }
-    pids
+    stdout
+        .split('\n')
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            let pid = fields.next().and_then(|value| value.parse().ok())?;
+            let is_product = |path: &str| {
+                let name = Path::new(path)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or_default();
+                process_name_matches(name, app_name)
+            };
+            let command = fields.next().unwrap_or_default();
+            let argv0 = fields.next().unwrap_or_default();
+            (is_product(command) || is_product(argv0)).then_some(pid)
+        })
+        .collect()
 }
 
 /// Parse `ps -o pid=,etimes=` output into a pid -> uptime-seconds map

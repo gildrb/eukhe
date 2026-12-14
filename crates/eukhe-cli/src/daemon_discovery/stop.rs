@@ -306,9 +306,7 @@ fn stop_background_service(
     force: bool,
 ) -> StopOutcome {
     if shutdown_daemon(socket_path, force) {
-        if let Some(pid) = pid {
-            handled_pids.insert(pid);
-        }
+        handled_pids.extend(pid);
         return StopOutcome::Reaped(format!(
             "stopped background service{}",
             pid.map_or_default(|pid| format!(" (pid {pid})"))

@@ -150,9 +150,10 @@ fn exit(result: Result<(), TinyCommandError>) -> i32 {
         Ok(()) => 0,
         Err(error) => {
             eprintln!("Error: {error}");
-            match error {
-                TinyCommandError::Usage(_) => 2,
-                _ => 1,
+            if matches!(error, TinyCommandError::Usage(_)) {
+                2
+            } else {
+                1
             }
         }
     }

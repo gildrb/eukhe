@@ -155,15 +155,15 @@ fn export_payload(name: &str, out: &std::path::Path) -> Value {
 
 /// A successful text listing: warnings first, then the machines as rows.
 fn render_list(result: &Value) -> i32 {
-    let machines: Vec<MachineListing> = match result.get("machines") {
-        Some(value) => match <Vec<MachineListing> as serde::Deserialize>::deserialize(value) {
-            Ok(machines) => machines,
-            Err(error) => {
-                eprintln!("Error: the kernel's machine list does not parse: {error}");
-                return 1;
-            }
-        },
-        None => Vec::new(),
+    let machines: Vec<MachineListing> = match result.get("machines").map_or_else(
+        || Ok(Vec::new()),
+        <Vec<MachineListing> as serde::Deserialize>::deserialize,
+    ) {
+        Ok(machines) => machines,
+        Err(error) => {
+            eprintln!("Error: the kernel's machine list does not parse: {error}");
+            return 1;
+        }
     };
     for warning in result
         .get("warnings")
@@ -295,10 +295,10 @@ fn print_dispatch_result(result: &Value, json: bool, operation: Operation) -> i3
     let source = result.get("source").and_then(Value::as_str);
     match (operation, source) {
         (Operation::List, _) => return render_list(result),
-        (Operation::Export, Some(source)) => {
-            println!("Exported {name} to {path} (from {source}).");
+        (Operation::Export, from) => {
+            let note = from.map_or_else(String::new, |source| format!(" (from {source})"));
+            println!("Exported {name} to {path}{note}.");
         }
-        (Operation::Export, None) => println!("Exported {name} to {path}."),
         (Operation::Import, _) => println!("Imported {name} into {path}."),
     }
     0

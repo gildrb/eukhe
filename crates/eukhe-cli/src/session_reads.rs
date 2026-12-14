@@ -86,7 +86,6 @@ fn parse_read_command(
                 })?);
             }
             "--follow" if follow_flag => command.follow = true,
-            "--follow" | "--from" => return Err(unknown(arg)),
             _ if arg.starts_with('-') => return Err(unknown(arg)),
             _ if command.selector.is_empty() => command.selector = arg.to_string(),
             _ => return Err(unknown(arg)),
@@ -179,6 +178,14 @@ fn command_runtime() -> Result<tokio::runtime::Runtime> {
     crate::public_command::current_thread_runtime().map_err(|error| anyhow!("{error}"))
 }
 
+/// `--limit <n>` as an iterator take: at most `n` lines, unbounded
+/// without the flag.
+fn limit_take(limit: Option<u64>) -> usize {
+    limit.map_or(usize::MAX, |limit| {
+        usize::try_from(limit).unwrap_or(usize::MAX)
+    })
+}
+
 /// The transcript as attach-shaped jsonl lines, oldest first, `--limit`
 /// lines at most.
 fn message_lines(
@@ -187,12 +194,9 @@ fn message_lines(
     limit: Option<u64>,
 ) -> Result<Vec<String>> {
     let entries = transcript_entries(runtime, location)?;
-    let take = limit.map_or(usize::MAX, |limit| {
-        usize::try_from(limit).unwrap_or(usize::MAX)
-    });
     transcript_messages(&entries)
         .into_iter()
-        .take(take)
+        .take(limit_take(limit))
         .map(|message| crate::json_out::json_line(&message))
         .collect()
 }
@@ -212,10 +216,8 @@ fn event_lines(
     for entry in entries
         .iter()
         .filter(|entry| from.is_none_or(|from| entry.id.get() >= from))
+        .take(limit_take(limit))
     {
-        if limit.is_some_and(|limit| lines.len() as u64 >= limit) {
-            break;
-        }
         lines.push(entry_line(entry)?);
         last = entry.id.get();
     }

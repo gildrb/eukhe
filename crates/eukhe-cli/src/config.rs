@@ -30,9 +30,8 @@ pub const VERSION: &str = eukhe_build_info::VERSION;
 /// to the compiled-in version.
 pub fn version() -> &'static str {
     static VERSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    VERSION.get_or_init(|| match packaged_manifest_version() {
-        Some(version) => version,
-        None => crate::config::VERSION.to_string(),
+    VERSION.get_or_init(|| {
+        packaged_manifest_version().unwrap_or_else(|| crate::config::VERSION.to_string())
     })
 }
 
@@ -51,15 +50,16 @@ pub(crate) fn warn_model_diagnostics(diagnostics: &[String]) {
 /// The packaged package-dir (`EUKHE_PACKAGE_DIR` wins, else the directory of
 /// the executable -- the TS `getPackageDir` bun-binary layout).
 fn package_dir() -> PathBuf {
-    if let Ok(env_dir) = std::env::var("EUKHE_PACKAGE_DIR") {
-        if !env_dir.is_empty() {
-            return expand_tilde_path(&env_dir);
-        }
-    }
-    std::env::current_exe()
+    let packaged = std::env::var("EUKHE_PACKAGE_DIR")
         .ok()
-        .and_then(|exe| exe.parent().map(Path::to_path_buf))
-        .unwrap_or_else(|| PathBuf::from("."))
+        .filter(|dir| !dir.is_empty())
+        .map(|dir| expand_tilde_path(&dir));
+    packaged.unwrap_or_else(|| {
+        std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(Path::to_path_buf))
+            .unwrap_or_else(|| PathBuf::from("."))
+    })
 }
 
 fn packaged_manifest_version() -> Option<String> {
@@ -103,13 +103,10 @@ pub fn get_agent_dir() -> PathBuf {
 /// Truthy environment flag check, matching `isTruthyEnvFlag` in main.ts:
 /// only `1`, `true`, and `yes` (case-insensitive) count.
 pub fn is_truthy_env_flag(value: Option<&str>) -> bool {
-    match value {
-        None => false,
-        Some(value) => {
-            let lower = value.to_ascii_lowercase();
-            value == "1" || lower == "true" || lower == "yes"
-        }
-    }
+    value.is_some_and(|value| {
+        let lower = value.to_ascii_lowercase();
+        value == "1" || lower == "true" || lower == "yes"
+    })
 }
 
 /// The env-mutating tests serialize on one lock: both HOME mutators in

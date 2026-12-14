@@ -307,9 +307,7 @@ async fn run_interactive_flow(
         // session run anchors its cwd (and the file-completion base) on
         // the attached session's directory, not the launch directory the
         // view opened from (TS `getCurrentCwd`).
-        if let Some(cwd) = view.opened_cwd {
-            session_options.cwd = cwd;
-        }
+        session_options.cwd = view.opened_cwd.unwrap_or(session_options.cwd);
         session =
             Some(eukhe_tui::interactive::run_interactive(session_options, UiMode::Terminal).await?);
         entered_view = true;
@@ -417,9 +415,11 @@ fn later_session_options(
     selection: SessionSelection,
 ) -> InteractiveOptions {
     let mut options = base.clone();
-    match &selection {
-        SessionSelection::Resume(_) | SessionSelection::Attach(_) => options.budget = None,
-        SessionSelection::New | SessionSelection::NewChild { .. } => {}
+    if matches!(
+        selection,
+        SessionSelection::Resume(_) | SessionSelection::Attach(_)
+    ) {
+        options.budget = None;
     }
     options.session = selection;
     options.screen_mode = current_screen_mode(base);

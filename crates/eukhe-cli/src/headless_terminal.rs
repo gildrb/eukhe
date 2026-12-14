@@ -180,15 +180,13 @@ pub(crate) async fn select_terminal_result(
         let page = conversation
             .entries(ConversationEntryQuery::default(), PAGE, cursor, cx)
             .await?;
-        for entry in page.items {
-            if walk.take(entry) {
-                return Ok(walk.result);
-            }
+        if page.items.into_iter().any(|entry| walk.take(entry)) {
+            return Ok(walk.result);
         }
-        match page.next {
-            Some(next) => cursor = Some(next),
-            None => return Ok(walk.result),
-        }
+        let Some(next) = page.next else {
+            return Ok(walk.result);
+        };
+        cursor = Some(next);
     }
 }
 

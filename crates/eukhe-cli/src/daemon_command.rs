@@ -125,11 +125,8 @@ impl Daemon {
         json: bool,
         text: impl FnOnce(Value) -> Result<()>,
     ) -> Result<()> {
-        let data = self.data(command)?;
-        if json {
-            return print_json(&data);
-        }
-        text(data)
+        self.data(command)
+            .and_then(|data| if json { print_json(&data) } else { text(data) })
     }
 
     /// Both schedule changes use the daemon's job id if present; JSON
@@ -142,11 +139,8 @@ impl Daemon {
         text: impl FnOnce(&str, &Value),
     ) -> Result<()> {
         self.render(command, json, |data| {
-            if let Some(id) = string_field(&data, "job.id") {
-                text(id, &data);
-            } else {
-                println!("{fallback}");
-            }
+            string_field(&data, "job.id")
+                .map_or_else(|| println!("{fallback}"), |id| text(id, &data));
             Ok(())
         })
     }
@@ -421,14 +415,14 @@ fn resolve_live_session_selector(client: &mut Daemon, selector: Option<&str>) ->
     };
     match (first, second, selector) {
         (Some((id, _)), None, _) => Ok(id.to_owned()),
-        (None, _, None) => Err(anyhow!("No active agents.")),
-        (None, _, Some(selector)) => Err(anyhow!("Unknown active session: {selector}")),
-        (Some(_), Some(_), None) => Err(anyhow!(
-            "Several active agents; name one (see \"eukhe list\")."
-        )),
-        (Some(_), Some(_), Some(selector)) => {
-            Err(anyhow!("Ambiguous active session \"{selector}\""))
-        }
+        (None, _, selector) => Err(anyhow!(selector.map_or_else(
+            || "No active agents.".to_owned(),
+            |selector| format!("Unknown active session: {selector}"),
+        ))),
+        (Some(_), Some(_), selector) => Err(anyhow!(selector.map_or_else(
+            || "Several active agents; name one (see \"eukhe list\").".to_owned(),
+            |selector| format!("Ambiguous active session \"{selector}\""),
+        ))),
     }
 }
 
@@ -446,10 +440,10 @@ fn run_kill(client: &mut Daemon, args: &[String], json: bool) -> Result<()> {
     // A `--json` run echoes whatever the daemon sent (the raw payload, or
     // the whole frame when there is none); only a text run interprets it.
     if json {
-        return match response.data.as_ref() {
-            Some(data) => print_json(data),
-            None => print_json(&response_value(&response)),
-        };
+        return response
+            .data
+            .as_ref()
+            .map_or_else(|| print_json(&response_value(&response)), print_json);
     }
     let Some(data) = response.data.as_ref() else {
         println!("ok");
@@ -525,18 +519,17 @@ fn run_rename(client: &mut Daemon, args: &[String], json: bool) -> Result<()> {
 /// <cursor> [<agent>]`: the session state tree of one live agent.
 fn run_state(client: &mut Daemon, args: &[String], json: bool) -> Result<()> {
     let mut operands = args.iter().map(String::as_str).peekable();
-    let rewind_target = if operands.next_if_eq(&"rewind-plan").is_some() {
-        let cursor = operands
-            .next()
-            .ok_or_else(|| usage_error("Usage: eukhe state rewind-plan <cursor> [<agent>]"))?;
-        Some(
+    let rewind_target = operands
+        .next_if_eq(&"rewind-plan")
+        .map(|_| {
+            let cursor = operands
+                .next()
+                .ok_or_else(|| usage_error("Usage: eukhe state rewind-plan <cursor> [<agent>]"))?;
             cursor
                 .parse()
-                .map_err(|_| usage_error(format!("invalid cursor: {cursor}")))?,
-        )
-    } else {
-        None
-    };
+                .map_err(|_| usage_error(format!("invalid cursor: {cursor}")))
+        })
+        .transpose()?;
     let mut since: Option<u64> = None;
     let mut follow = false;
     let mut selector: Option<&str> = None;

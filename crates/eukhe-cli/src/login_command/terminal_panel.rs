@@ -138,14 +138,16 @@ fn answered(prompt: Prompt, line: &str, out: &mut impl Write) -> Option<Prompt> 
 /// races the browser callback) stays pending, a prompt that takes a blank
 /// answer gets it, any other prompt is cancelled.
 fn at_end_of_input(prompt: Prompt) -> Option<Prompt> {
-    let answer = match (prompt.tone, prompt.allow_empty) {
-        (PastePromptTone::Muted, _) => return Some(prompt),
-        (PastePromptTone::Text, true) => Some(String::new()),
-        (PastePromptTone::Text, false) => None,
-    };
-    // A closed reply: the login no longer waits for this prompt.
-    let _ = prompt.reply.send(answer);
-    None
+    match prompt.tone {
+        PastePromptTone::Muted => Some(prompt),
+        PastePromptTone::Text => {
+            // A closed reply: the login no longer waits for this prompt.
+            let _ = prompt
+                .reply
+                .send(prompt.allow_empty.then_some(String::new()));
+            None
+        }
+    }
 }
 
 /// One line of the login's output. A failed write (stderr closed) leaves

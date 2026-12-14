@@ -348,10 +348,10 @@ pub(crate) fn find_all_tracked_workers(agent_dir: &Path) -> Vec<TrackedWorker> {
 fn read_tracked_worker(path: &Path) -> Option<TrackedWorker> {
     let content = std::fs::read_to_string(path).ok()?;
     let descriptor: serde_json::Value = serde_json::from_str(&content).ok()?;
-    let pid = descriptor.get("pid")?.as_u64()?;
-    if pid == 0 {
-        return None;
-    }
+    let pid = descriptor
+        .get("pid")
+        .and_then(Value::as_u64)
+        .filter(|pid| *pid != 0)?;
     let text = |key: &str| descriptor.get(key).and_then(Value::as_str);
     if text("workerId")?.is_empty() {
         return None;
@@ -484,19 +484,15 @@ pub(crate) fn verify_hello_supervisor_pid(
     pid: Option<u32>,
     expected_process_start_id: Option<&str>,
 ) -> Option<u32> {
-    let pid = pid?;
-    if pid == 0 {
+    let pid = pid.filter(|pid| *pid != 0)?;
+    // EPERM-equivalent: the process exists but is not ours to signal.
+    if !eukhe_types::platform::process::is_process_alive(pid).unwrap_or(false) {
         return None;
     }
-    match eukhe_types::platform::process::is_process_alive(pid) {
-        Ok(true) => {}
-        // EPERM-equivalent: the process exists but is not ours to signal.
-        Ok(false) | Err(_) => return None,
-    }
-    if let Some(expected) = expected_process_start_id {
-        if eukhe_types::platform::process::process_start_id(pid).as_deref() != Some(expected) {
-            return None;
-        }
+    if expected_process_start_id.is_some_and(|expected| {
+        eukhe_types::platform::process::process_start_id(pid).as_deref() != Some(expected)
+    }) {
+        return None;
     }
     Some(pid)
 }
@@ -506,12 +502,11 @@ pub(crate) fn verify_hello_supervisor_pid(
 /// current root, tests pass their own fixture dirs. A daemon outside the
 /// root is never discovered, probed, or stopped.
 pub(crate) fn discover_daemons(root: &DaemonStateRoot) -> Vec<DaemonInfo> {
-    let mut listeners = HashMap::new();
-    for daemon in scan_listening_daemons(root) {
-        if !is_worker_socket_path(&daemon.socket_path) {
-            listeners.insert(daemon.socket_path, (daemon.pid, daemon.uptime_seconds));
-        }
-    }
+    let listeners: HashMap<_, _> = scan_listening_daemons(root)
+        .into_iter()
+        .filter(|daemon| !is_worker_socket_path(&daemon.socket_path))
+        .map(|daemon| (daemon.socket_path, (daemon.pid, daemon.uptime_seconds)))
+        .collect();
     let worker_sockets: BTreeSet<_> = find_all_tracked_workers(&root.agent_dir)
         .into_iter()
         .map(|worker| worker.supervisor_socket_path)
@@ -524,9 +519,11 @@ pub(crate) fn discover_daemons(root: &DaemonStateRoot) -> Vec<DaemonInfo> {
         legacy_socket_dir,
     } = &root.scope
     {
-        for dir in [socket_dir, legacy_socket_dir] {
-            swept.extend(scan_socket_dir(dir).filter(|path| !is_worker_socket_path(path)));
-        }
+        swept.extend(
+            [socket_dir, legacy_socket_dir]
+                .into_iter()
+                .flat_map(|dir| scan_socket_dir(dir).filter(|path| !is_worker_socket_path(path))),
+        );
     }
     // The invocation's own socket is always a candidate: a custom
     // `--daemon-socket`/`EUKHE_DAEMON_SOCKET` path outside the socket

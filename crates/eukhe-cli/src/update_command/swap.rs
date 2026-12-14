@@ -129,17 +129,19 @@ pub(super) fn point_launcher(install: &Installer, version: &str) -> Result<()> {
     let temp = dir.join(format!(".eukhe-installer.{}", std::process::id()));
     write_launcher(&temp, &install.launcher_root.join(&name))
         .with_context(|| format!("cannot write {}", temp.display()))?;
-    if let Err(error) = std::fs::rename(&temp, &install.launcher) {
+    std::fs::rename(&temp, &install.launcher).map_err(|error| {
         let removed = std::fs::remove_file(&temp);
-        return Err(error).with_context(|| match removed {
-            Ok(()) => format!("cannot replace {}", install.launcher.display()),
-            Err(remove) => format!(
-                "cannot replace {} (and cannot remove {}: {remove})",
-                install.launcher.display(),
-                temp.display()
-            ),
-        });
-    }
+        anyhow::Error::new(error).context(removed.map_or_else(
+            |remove| {
+                format!(
+                    "cannot replace {} (and cannot remove {}: {remove})",
+                    install.launcher.display(),
+                    temp.display()
+                )
+            },
+            |()| format!("cannot replace {}", install.launcher.display()),
+        ))
+    })?;
     Ok(())
 }
 
@@ -214,20 +216,21 @@ pub(super) fn prune(install: &Installer, current: &Path) -> Vec<String> {
 }
 
 fn remove_directories(root: &Path, should_remove: impl Fn(&Path) -> bool) -> Vec<String> {
-    let entries = match std::fs::read_dir(root) {
-        Ok(entries) => entries,
-        Err(error) => return vec![format!("cannot list {}: {error}", root.display())],
-    };
-    entries
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| path.is_dir() && should_remove(path))
-        .filter_map(|path| {
-            std::fs::remove_dir_all(&path)
-                .err()
-                .map(|error| format!("cannot remove {}: {error}", path.display()))
-        })
-        .collect()
+    std::fs::read_dir(root).map_or_else(
+        |error| vec![format!("cannot list {}: {error}", root.display())],
+        |entries| {
+            entries
+                .filter_map(Result::ok)
+                .map(|entry| entry.path())
+                .filter(|path| path.is_dir() && should_remove(path))
+                .filter_map(|path| {
+                    std::fs::remove_dir_all(&path)
+                        .err()
+                        .map(|error| format!("cannot remove {}: {error}", path.display()))
+                })
+                .collect()
+        },
+    )
 }
 
 fn write_launcher(temp: &Path, payload: &Path) -> std::io::Result<()> {

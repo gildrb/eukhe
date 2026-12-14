@@ -81,14 +81,5 @@ pub fn text(raw: &str) -> String {
 /// shown as visible `\n` and `\t` escapes so one row stays one row.
 #[must_use]
 pub fn line(raw: &str) -> String {
-    let clean = text(raw);
-    let mut out = String::with_capacity(clean.len());
-    for c in clean.chars() {
-        match c {
-            '\n' => out.push_str("\\n"),
-            '\t' => out.push_str("\\t"),
-            other => out.push(other),
-        }
-    }
-    out
+    text(raw).replace('\n', "\\n").replace('\t', "\\t")
 }

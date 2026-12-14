@@ -146,10 +146,7 @@ pub(crate) fn run_parsed<T, E: std::fmt::Display>(
     parsed: Result<T, E>,
     run: impl FnOnce(T) -> i32,
 ) -> i32 {
-    match parsed {
-        Ok(command) => run(command),
-        Err(error) => usage_failure(name, error),
-    }
+    parsed.map_or_else(|error| usage_failure(name, error), run)
 }
 
 /// An operational failure: the error with its whole context chain on
@@ -175,17 +172,8 @@ pub(crate) fn report_auth_outcome(
             println!("{message}");
             0
         }
-        ProviderAuthOutcome::Error(message) => {
-            eprintln!("Error: {message}");
-            1
-        }
-        ProviderAuthOutcome::Cancelled => match cancelled {
-            Some(line) => {
-                eprintln!("Error: {line}");
-                1
-            }
-            None => 1,
-        },
+        ProviderAuthOutcome::Error(message) => fail(message),
+        ProviderAuthOutcome::Cancelled => cancelled.map_or(1, fail),
     }
 }
 
@@ -394,13 +382,13 @@ pub fn handle_public_command(args: &[String]) -> PublicCommandResult {
         "status" | "doctor" | "shutdown" => return run_discovery(command, rest),
         "incident" => return run_incident_command(rest),
         "mcp" => {
-            return match run_mcp_management_command(rest) {
-                Ok(message) => {
+            return run_mcp_management_command(rest).map_or_else(
+                |error| command_failure(&error),
+                |message| {
                     println!("{message}");
                     HANDLED
-                }
-                Err(error) => command_failure(&error),
-            }
+                },
+            )
         }
         "update" => return run_update(rest),
         "model" if rest.first().map(String::as_str) == Some("refresh") => {
@@ -526,13 +514,13 @@ fn reject_removed_command(args: &[String]) -> PublicCommandResult {
 /// `list`, `stop` becomes `kill`, and nested `schedule` becomes `cron`, like
 /// `runInternalAgentCommand`/`runNestedAgentCommand` in public-command.ts.
 fn run_internal_agent_command(command: &str, args: &[String]) -> PublicCommandResult {
-    match crate::daemon_command::run_daemon_command(command, args) {
-        Ok(exit_code) => PublicCommandResult {
+    crate::daemon_command::run_daemon_command(command, args).map_or_else(
+        |error| command_failure(&error),
+        |exit_code| PublicCommandResult {
             exit_code,
             ..HANDLED
         },
-        Err(error) => command_failure(&error),
-    }
+    )
 }
 
 fn nested_usage(parent: &str, candidate: Option<&str>, children: &[&str]) -> PublicCommandResult {
@@ -611,12 +599,10 @@ fn validate_boolean_options(
             .map(|option| option.trim_start_matches('-'))
             .collect();
         let suggestion = find_command_suggestion(arg.trim_start_matches('-'), &bare);
-        let message = match suggestion {
-            Some(suggestion) => {
-                format!("Unknown option for {command}: {arg}. Did you mean --{suggestion}?")
-            }
-            None => format!("Unknown option for {command}: {arg}"),
-        };
+        let message = format!(
+            "Unknown option for {command}: {arg}{}",
+            suggestion.map_or_else(String::new, |s| format!(". Did you mean --{s}?"))
+        );
         return Err(fail_usage_json(
             args,
             message,
@@ -681,10 +667,8 @@ fn run_incident_command(args: &[String]) -> PublicCommandResult {
         Ok(parsed) => parsed,
         Err(error) => return fail_usage(error.to_string(), hint()),
     };
-    match crate::incident::run_incident(&options, Some(window)) {
-        Ok(()) => HANDLED,
-        Err(error) => failure(1, error.to_string(), hint()),
-    }
+    crate::incident::run_incident(&options, Some(window))
+        .map_or_else(|error| failure(1, error.to_string(), hint()), |()| HANDLED)
 }
 
 /// `eukhe update`: installs the newest release; `--check` (alias

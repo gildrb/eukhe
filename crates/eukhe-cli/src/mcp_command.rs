@@ -18,15 +18,19 @@ pub const BUILTIN_MCP_CATALOG: &[&str] = &["linear", "notion"];
 
 const NAME_PATTERN: fn(&str) -> bool = is_valid_server_name;
 
+/// The refusal for a URL that is not a plain http(s) authority: the
+/// scheme check and both embedded-credential checks share it.
+const HTTP_URL_REFUSAL: &str = "MCP URL must be an http(s) URL without embedded credentials.";
+
 fn is_valid_server_name(name: &str) -> bool {
     let mut chars = name.chars();
-    match chars.next() {
-        Some(first) if first.is_ascii_alphanumeric() => {}
-        _ => return false,
-    }
-    let rest = chars.count();
-    rest <= 63
-        && name[1..]
+    let first_is_alphanumeric = chars
+        .next()
+        .is_some_and(|first| first.is_ascii_alphanumeric());
+    let rest = chars.as_str();
+    first_is_alphanumeric
+        && rest.chars().count() <= 63
+        && rest
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
@@ -92,10 +96,13 @@ fn run_mcp_command(args: &[String], cwd: &Path, agent_dir: &Path) -> Result<Stri
             if let Some(config) = servers.get(name) {
                 return Ok(format!("{name}: {}", config.server_type()));
             }
-            if let Some(diagnostic) = diagnostics.iter().find(|entry| entry.name == name) {
-                bail!("{diagnostic}");
-            }
-            bail!("MCP server \"{name}\" was not found.");
+            Err(diagnostics
+                .iter()
+                .find(|entry| entry.name == name)
+                .map_or_else(
+                    || anyhow::anyhow!("MCP server \"{name}\" was not found."),
+                    |diagnostic| anyhow::anyhow!("{diagnostic}"),
+                ))
         }
         "remove" => {
             require_count(args, 2, "mcp remove <name>")?;
@@ -136,15 +143,17 @@ fn run_mcp_command(args: &[String], cwd: &Path, agent_dir: &Path) -> Result<Stri
                 )));
             }
             let suggestion = crate::command_registry::find_command_suggestion(action, &children);
-            Err(crate::public_command::usage_error(match suggestion {
-                Some(suggestion) => {
+            Err(crate::public_command::usage_error(suggestion.map_or_else(
+                || {
+                    format!(
+                        "Unknown mcp command: {action}. Run \"{} help mcp\" for usage.",
+                        crate::config::APP_NAME
+                    )
+                },
+                |suggestion| {
                     format!("Unknown mcp command: {action}. Did you mean \"{suggestion}\"?")
-                }
-                None => format!(
-                    "Unknown mcp command: {action}. Run \"{} help mcp\" for usage.",
-                    crate::config::APP_NAME
-                ),
-            }))
+                },
+            )))
         }
     }
 }
@@ -202,22 +211,19 @@ fn format_mcp_server_list(
 }
 
 fn require_count(args: &[String], count: usize, usage: &str) -> Result<()> {
-    if args.len() != count {
-        return Err(crate::public_command::usage_error(format!(
-            "Usage: {usage}"
-        )));
-    }
-    Ok(())
+    (args.len() == count)
+        .then_some(())
+        .ok_or_else(|| crate::public_command::usage_error(format!("Usage: {usage}")))
 }
 
 fn validate_name(name: &str) -> Result<&str> {
-    if NAME_PATTERN(name) {
-        Ok(name)
-    } else {
-        Err(crate::public_command::usage_error(
-            "MCP server names must be 1-64 letters, numbers, underscores, or hyphens and start with a letter or number.",
-        ))
-    }
+    NAME_PATTERN(name)
+        .then_some(name)
+        .ok_or_else(|| {
+            crate::public_command::usage_error(
+                "MCP server names must be 1-64 letters, numbers, underscores, or hyphens and start with a letter or number.",
+            )
+        })
 }
 
 fn parse_mcp_add_args(args: &[String]) -> Result<(&str, McpServerConfig, bool)> {
@@ -245,23 +251,23 @@ fn parse_mcp_add_args(args: &[String]) -> Result<(&str, McpServerConfig, bool)> 
             )));
         }
         seen_options.push(option);
-        if option == "--oauth" || option == "--force" {
-            if option == "--oauth" {
+        match option {
+            "--oauth" => {
                 oauth = true;
-            } else {
-                force = true;
+                index += 1;
+                continue;
             }
-            index += 1;
-            continue;
-        }
-        if option != "--url"
-            && option != "--bearer-token-env-var"
-            && option != "--cwd"
-            && option != "--env"
-        {
-            return Err(crate::public_command::usage_error(format!(
-                "Unknown MCP add option: {option}"
-            )));
+            "--force" => {
+                force = true;
+                index += 1;
+                continue;
+            }
+            "--url" | "--bearer-token-env-var" | "--cwd" | "--env" => {}
+            _ => {
+                return Err(crate::public_command::usage_error(format!(
+                    "Unknown MCP add option: {option}"
+                )));
+            }
         }
         let Some(value) = option_args.get(index + 1).filter(|v| !v.is_empty()) else {
             return Err(crate::public_command::usage_error(format!(
@@ -300,8 +306,7 @@ fn parse_mcp_add_args(args: &[String]) -> Result<(&str, McpServerConfig, bool)> 
                 "Stdio MCP servers cannot use HTTP options.",
             ));
         }
-        let command = command_args.first().filter(|c| !c.trim().is_empty());
-        let Some(command) = command else {
+        let Some(command) = command_args.first().filter(|c| !c.trim().is_empty()) else {
             return Err(crate::public_command::usage_error(
                 "A command is required after --.",
             ));
@@ -356,11 +361,9 @@ fn parse_mcp_add_args(args: &[String]) -> Result<(&str, McpServerConfig, bool)> 
 }
 
 fn validate_env_name(value: &str, option: &str) -> Result<String> {
-    if is_valid_env_name(value) {
-        Ok(value.to_string())
-    } else {
-        bail!("{option} requires an environment variable name.")
-    }
+    is_valid_env_name(value)
+        .then(|| value.to_string())
+        .ok_or_else(|| anyhow::anyhow!("{option} requires an environment variable name."))
 }
 
 fn validate_http_url(value: &str) -> Result<String> {
@@ -373,7 +376,7 @@ fn validate_http_url(value: &str) -> Result<String> {
         bail!("Invalid MCP URL: {value}");
     };
     if !matches!(scheme, "http" | "https") {
-        bail!("MCP URL must be an http(s) URL without embedded credentials.");
+        bail!(HTTP_URL_REFUSAL);
     }
     // The parser skips any extra slashes and backslashes after the scheme.
     let after_authority = rest
@@ -388,20 +391,20 @@ fn validate_http_url(value: &str) -> Result<String> {
         .is_some_and(|(user, _)| user.is_empty())
     {
         // `user@host` and `:pw@host` both carry credentials.
-        bail!("MCP URL must be an http(s) URL without embedded credentials.");
+        bail!(HTTP_URL_REFUSAL);
     }
     if host.is_empty() {
         bail!("Invalid MCP URL: {value}");
     }
     if after_authority.contains('@') {
-        bail!("MCP URL must be an http(s) URL without embedded credentials.");
+        bail!(HTTP_URL_REFUSAL);
     }
     // Normalize the way `url.toString()` does: lowercase scheme and host,
     // default path to "/".
     let authority = after_authority;
     let host_lower = authority.to_ascii_lowercase();
     let path = &rest[rest.find(authority).unwrap_or(0) + authority.len()..];
-    let path = if path.is_empty() || path.starts_with('?') || path.starts_with('#') {
+    let path = if path.is_empty() || path.starts_with(['?', '#']) {
         format!("/{path}")
     } else {
         path.to_string()
@@ -411,21 +414,16 @@ fn validate_http_url(value: &str) -> Result<String> {
 
 fn split_scheme(value: &str) -> Option<(&str, &str)> {
     let (scheme, rest) = value.split_once(':')?;
-    if scheme.is_empty()
-        || !scheme
-            .chars()
-            .next()
-            .is_some_and(|c| c.is_ascii_alphabetic())
-    {
-        return None;
-    }
-    if !scheme
+    // An empty scheme fails the first-character check, so it needs no
+    // check of its own.
+    let valid = scheme
         .chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '-' || c == '.')
-    {
-        return None;
-    }
-    Some((scheme, rest))
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic())
+        && scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '-' || c == '.');
+    valid.then_some((scheme, rest))
 }
 
 #[cfg(test)]

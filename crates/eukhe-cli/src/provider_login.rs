@@ -79,13 +79,10 @@ fn is_api_key_login_provider(
     provider_id: &str,
     built_in_provider_ids: &std::collections::HashSet<&str>,
 ) -> bool {
-    if BUILT_IN_PROVIDER_DISPLAY_NAMES
+    BUILT_IN_PROVIDER_DISPLAY_NAMES
         .iter()
         .any(|(id, _)| *id == provider_id)
-    {
-        return true;
-    }
-    !built_in_provider_ids.contains(provider_id)
+        || !built_in_provider_ids.contains(provider_id)
 }
 
 /// The provider's status indicator (TS `formatStatusIndicator` +
@@ -108,19 +105,17 @@ fn status_indicator(
     }
     // A non-stored source: env keys and config mark api-key providers
     // configured; subscription rows stay "unconfigured".
-    if let Some(source) = status.source {
-        if source != AuthSource::Stored {
-            return match auth_type {
-                AuthType::ApiKey => Some(AuthStatusIndicator {
-                    style: AuthStatusStyle::Success,
-                    label: api_key_source_label(source, status.label.as_deref()),
-                }),
-                AuthType::Oauth => Some(AuthStatusIndicator {
-                    style: AuthStatusStyle::Muted,
-                    label: "unconfigured".to_string(),
-                }),
-            };
-        }
+    if let Some(source) = status.source.filter(|source| *source != AuthSource::Stored) {
+        return match auth_type {
+            AuthType::ApiKey => Some(AuthStatusIndicator {
+                style: AuthStatusStyle::Success,
+                label: api_key_source_label(source, status.label.as_deref()),
+            }),
+            AuthType::Oauth => Some(AuthStatusIndicator {
+                style: AuthStatusStyle::Muted,
+                label: "unconfigured".to_string(),
+            }),
+        };
     }
     if let Some(credential) = credential {
         let credential_type = match credential {

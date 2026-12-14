@@ -91,6 +91,22 @@ pub(super) fn force_stop_tracked_workers(
     failures
 }
 
+/// Whether process `pid` now is the one `expected_start_id` names: no
+/// expected id leaves the gate open, and a pid reused since discovery
+/// answers differently.
+fn start_id_matches(pid: u32, expected_start_id: Option<&str>) -> bool {
+    expected_start_id.is_none_or(|expected| process_start_id(pid).as_deref() == Some(expected))
+}
+
+/// Polls in 50ms slices until process `pid`'s start id stops matching
+/// `expected_start_id` or one second passes.
+fn wait_start_id_gone(pid: u32, expected_start_id: Option<&str>) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+    while start_id_matches(pid, expected_start_id) && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
 /// Identity-gated stop: SIGTERM the worker (it exits keeping its resume
 /// entry), then SIGKILL if it hangs (TS `stopTrackedProcess`). The start-id
 /// gate defeats pid reuse between discovery and the signal.
@@ -98,10 +114,8 @@ pub(super) fn stop_tracked_process(pid: u32, expected_start_id: Option<&str>) ->
     if !is_alive(pid) {
         return true;
     }
-    if let Some(expected) = expected_start_id {
-        if process_start_id(pid).as_deref() != Some(expected) {
-            return false;
-        }
+    if !start_id_matches(pid, expected_start_id) {
+        return false;
     }
     let _ = kill_pid(pid as i32, Signal::Term);
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
@@ -111,10 +125,8 @@ pub(super) fn stop_tracked_process(pid: u32, expected_start_id: Option<&str>) ->
     if !is_alive(pid) {
         return true;
     }
-    if let Some(expected) = expected_start_id {
-        if process_start_id(pid).as_deref() != Some(expected) {
-            return false;
-        }
+    if !start_id_matches(pid, expected_start_id) {
+        return false;
     }
     let _ = kill_pid(pid as i32, Signal::Kill);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
@@ -202,30 +214,21 @@ pub(super) fn terminate_verified_listener(listener: &DiscoveredDaemonProcess) ->
     let Some(start_id) = process_start_id(listener.pid) else {
         return false;
     };
-    if process_start_id(listener.pid).as_deref() != Some(start_id.as_str()) {
+    let expected = Some(start_id.as_str());
+    if !start_id_matches(listener.pid, expected) {
         return false;
     }
     let _ = kill_pid(listener.pid as i32, Signal::Term);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
-    while process_start_id(listener.pid).as_deref() == Some(start_id.as_str())
-        && std::time::Instant::now() < deadline
-    {
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    if process_start_id(listener.pid).as_deref() == Some(start_id.as_str()) {
+    wait_start_id_gone(listener.pid, expected);
+    if start_id_matches(listener.pid, expected) {
         let _ = kill_pid(listener.pid as i32, Signal::Kill);
         // Verified death (the same hardening as `force_kill_daemon`): a
         // single post-SIGKILL check races a slow teardown or reads a
         // mid-death process as survived, so poll the identity until it
         // changes or the deadline lapses.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
-        while process_start_id(listener.pid).as_deref() == Some(start_id.as_str())
-            && std::time::Instant::now() < deadline
-        {
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
+        wait_start_id_gone(listener.pid, expected);
     }
-    process_start_id(listener.pid).as_deref() != Some(start_id.as_str())
+    !start_id_matches(listener.pid, expected)
 }
 
 pub(super) fn listener_signature(listeners: &[DiscoveredDaemonProcess]) -> String {

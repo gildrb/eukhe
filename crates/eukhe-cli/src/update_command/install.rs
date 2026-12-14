@@ -67,7 +67,6 @@ impl Places {
         let mise_data_dir = env_dir("MISE_DATA_DIR")
             .or_else(|| env_dir("XDG_DATA_HOME").map(|dir| dir.join("mise")))
             .or_else(|| home.as_ref().map(|home| home.join(".local/share/mise")));
-        let mut launcher_dirs: Vec<PathBuf> = Vec::new();
         let candidates = env_dir("EUKHE_INSTALL_BIN_DIR")
             .into_iter()
             .chain(home.as_ref().map(|home| home.join(".local/bin")))
@@ -75,11 +74,12 @@ impl Places {
                 std::env::var_os("PATH")
                     .map_or_default(|path| std::env::split_paths(&path).collect::<Vec<_>>()),
             );
-        for dir in candidates {
-            if !dir.as_os_str().is_empty() && !launcher_dirs.contains(&dir) {
-                launcher_dirs.push(dir);
-            }
-        }
+        // Search order keeps the first spelling of a directory.
+        let mut seen_dirs = std::collections::HashSet::new();
+        let launcher_dirs: Vec<PathBuf> = candidates
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .filter(|dir| seen_dirs.insert(dir.clone()))
+            .collect();
         Self {
             mise_data_dir,
             launcher_dirs,
@@ -180,10 +180,10 @@ pub(super) fn launcher_script(payload: &Path) -> String {
 fn launcher_payload(launcher: &Path) -> Option<PathBuf> {
     // A launcher is three short lines; a large file is some other `eukhe`.
     const MAX_LAUNCHER_BYTES: u64 = 4096;
-    if std::fs::metadata(launcher).ok()?.len() > MAX_LAUNCHER_BYTES {
-        return None;
-    }
-    let script = std::fs::read_to_string(launcher).ok()?;
+    let script = std::fs::metadata(launcher)
+        .ok()
+        .filter(|meta| meta.len() <= MAX_LAUNCHER_BYTES)
+        .and_then(|_| std::fs::read_to_string(launcher).ok())?;
     let mut lines = script.lines();
     if lines.next() != Some("#!/bin/sh") {
         return None;
@@ -199,14 +199,11 @@ fn launcher_payload(launcher: &Path) -> Option<PathBuf> {
 /// once).
 fn writable(dir: &Path) -> bool {
     let probe = dir.join(format!(".eukhe-update-probe.{}", std::process::id()));
-    match std::fs::OpenOptions::new()
+    std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&probe)
-    {
-        Ok(_) => std::fs::remove_file(&probe).is_ok(),
-        Err(_) => false,
-    }
+        .is_ok_and(|_| std::fs::remove_file(&probe).is_ok())
 }
 
 #[cfg(test)]

@@ -40,6 +40,12 @@ enum PackageCommand {
 }
 
 impl PackageCommand {
+    /// Install and remove manage one named package source; update and list
+    /// cover every installed package.
+    fn takes_source(self) -> bool {
+        matches!(self, Self::Install | Self::Remove)
+    }
+
     fn usage(self) -> String {
         match self {
             PackageCommand::Install => format!("{APP_NAME} package install <source> [--local]"),
@@ -59,7 +65,7 @@ struct PackageCommandOptions {
     source: Option<String>,
 }
 
-fn parse_package_command(args: &[String]) -> Option<PackageCommandOptions> {
+fn parse_package_command(args: &[String]) -> Option<(PackageCommand, PackageCommandOptions)> {
     let command = match args.first().map(String::as_str) {
         Some("uninstall" | "remove") => Some(PackageCommand::Remove),
         Some("install") => Some(PackageCommand::Install),
@@ -74,14 +80,8 @@ fn parse_package_command(args: &[String]) -> Option<PackageCommandOptions> {
             "-h" | "--help" => {
                 options.help = true;
             }
-            "--local" => {
-                if matches!(command, PackageCommand::Install | PackageCommand::Remove) {
-                    options.local = true;
-                } else {
-                    options
-                        .invalid_option
-                        .get_or_insert_with(|| arg.to_string());
-                }
+            "--local" if command.takes_source() => {
+                options.local = true;
             }
             _ if arg.starts_with('-') => {
                 options
@@ -99,7 +99,7 @@ fn parse_package_command(args: &[String]) -> Option<PackageCommandOptions> {
             }
         }
     }
-    Some(options)
+    Some((command, options))
 }
 
 fn print_package_command_help(command: PackageCommand) {
@@ -123,15 +123,8 @@ fn print_package_command_help(command: PackageCommand) {
 /// Run a package command, mirroring `handlePackageCommand`: validation and
 /// help here, the package manager subsystem below.
 pub fn handle_package_command(args: &[String]) -> PackageCommandOutcome {
-    let Some(options) = parse_package_command(args) else {
+    let Some((command, options)) = parse_package_command(args) else {
         return PackageCommandOutcome { exit_code: None };
-    };
-    let command = match args.first().map(String::as_str) {
-        Some("uninstall" | "remove") => PackageCommand::Remove,
-        Some("install") => PackageCommand::Install,
-        Some("update") => PackageCommand::Update,
-        Some("list") => PackageCommand::List,
-        _ => return PackageCommandOutcome { exit_code: None },
     };
     let command_name = match command {
         PackageCommand::Install => "install",
@@ -146,9 +139,7 @@ pub fn handle_package_command(args: &[String]) -> PackageCommandOutcome {
     }
 
     if let Some(invalid_option) = &options.invalid_option {
-        if invalid_option == "-l"
-            && matches!(command, PackageCommand::Install | PackageCommand::Remove)
-        {
+        if invalid_option == "-l" && command.takes_source() {
             return fail_usage("Option -l was removed. Use \"--local\".", None);
         }
         return fail_usage(
@@ -165,9 +156,7 @@ pub fn handle_package_command(args: &[String]) -> PackageCommandOutcome {
             Some(&format!("Usage: {}", command.usage())),
         );
     }
-    let source_missing = matches!(command, PackageCommand::Install | PackageCommand::Remove)
-        && options.source.is_none();
-    if source_missing {
+    if command.takes_source() && options.source.is_none() {
         return fail_usage(
             &format!("Missing {command_name} source."),
             Some(&format!("Usage: {}", command.usage())),
@@ -216,18 +205,15 @@ pub fn handle_package_command(args: &[String]) -> PackageCommandOutcome {
                     println!("Removed {source}");
                     HANDLED_OK
                 }
-                Ok(false) => {
-                    let scope_word = match scope {
-                        UserOrProject::Project => "project",
-                        UserOrProject::User => "user",
-                    };
-                    fail(
-                        &format!("Couldn't find package {source} in the {scope_word} settings."),
-                        Some(&format!(
-                            "See what is installed:\n    {APP_NAME} package list"
-                        )),
-                    )
-                }
+                Ok(false) => fail(
+                    &format!(
+                        "Couldn't find package {source} in the {} settings.",
+                        scope.as_str()
+                    ),
+                    Some(&format!(
+                        "See what is installed:\n    {APP_NAME} package list"
+                    )),
+                ),
                 Err(error) => fail(&error.to_string(), None),
             }
         }
@@ -255,26 +241,25 @@ fn print_package_list(packages: &[eukhe_core::packages::ConfiguredPackage]) {
         println!("No packages installed.");
         return;
     }
-    let user_packages: Vec<_> = packages
-        .iter()
-        .filter(|package| package.scope == UserOrProject::User)
-        .collect();
-    let project_packages: Vec<_> = packages
-        .iter()
-        .filter(|package| package.scope == UserOrProject::Project)
-        .collect();
-    if !user_packages.is_empty() {
-        println!("User packages:");
-        for package in &user_packages {
-            print_configured_package(package);
+    // A blank line precedes every section after the first printed one.
+    let mut printed = false;
+    for (heading, scope) in [
+        ("User packages:", UserOrProject::User),
+        ("Project packages:", UserOrProject::Project),
+    ] {
+        let section: Vec<_> = packages
+            .iter()
+            .filter(|package| package.scope == scope)
+            .collect();
+        if section.is_empty() {
+            continue;
         }
-    }
-    if !project_packages.is_empty() {
-        if !user_packages.is_empty() {
+        if printed {
             println!();
         }
-        println!("Project packages:");
-        for package in &project_packages {
+        printed = true;
+        println!("{heading}");
+        for package in &section {
             print_configured_package(package);
         }
     }

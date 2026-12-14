@@ -182,17 +182,15 @@ impl HeadlessChildren {
         sessions.set_durable_children_source(Arc::new(move || {
             let session = weak.upgrade();
             Box::pin(async move {
-                match session {
-                    Some(session) => {
-                        durable_child_identities(
-                            session.harness(),
-                            session.main().id(),
-                            &BACKGROUND_CONTEXT,
-                        )
-                        .await
-                    }
-                    None => Ok(Vec::new()),
-                }
+                let Some(session) = session else {
+                    return Ok(Vec::new());
+                };
+                durable_child_identities(
+                    session.harness(),
+                    session.main().id(),
+                    &BACKGROUND_CONTEXT,
+                )
+                .await
             })
         }));
     }
@@ -236,20 +234,16 @@ impl HeadlessChildHost {
                     Launch::Found => {}
                 }
                 let session = self.session.get().cloned().unwrap_or_default();
-                anyhow::Ok(
-                    match HeadlessParentLink::register(&self.link, self.parent.clone(), session)
-                        .await
-                    {
-                        Ok(parent) => Some(parent),
-                        Err(error) => {
-                            tracing::warn!(
-                                %error,
-                                "this session's subagents cannot message it, and outlive a crash of this run"
-                            );
-                            None
-                        }
-                    },
-                )
+                let parent = HeadlessParentLink::register(&self.link, self.parent.clone(), session)
+                    .await
+                    .inspect_err(|error| {
+                        tracing::warn!(
+                            %error,
+                            "this session's subagents cannot message it, and outlive a crash of this run"
+                        );
+                    })
+                    .ok();
+                anyhow::Ok(parent)
             })
             .await?;
         Ok(self.sessions.as_ref())

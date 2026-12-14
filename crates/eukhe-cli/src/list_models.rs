@@ -58,18 +58,14 @@ fn no_models_available_message() -> String {
     let mut message = String::from(
         "No models available. Start an interactive session (run `eukhe`) and use /login to log into a provider via OAuth or API key.",
     );
-    let mut paths = Vec::new();
-    for path in [providers, models] {
-        if path.is_file() {
-            paths.push(format!("  {}", path.display()));
-        }
-    }
+    let paths: Vec<String> = [providers, models]
+        .into_iter()
+        .filter(|path| path.is_file())
+        .map(|path| format!("  {}", path.display()))
+        .collect();
     if !paths.is_empty() {
-        message.push_str("\nSee:");
-        for line in paths {
-            message.push('\n');
-            message.push_str(&line);
-        }
+        message.push_str("\nSee:\n");
+        message.push_str(&paths.join("\n"));
     }
     message
 }
@@ -109,21 +105,20 @@ fn yes_no(value: bool) -> String {
 pub(crate) fn format_token_count(count: u64) -> String {
     let count = count as f64;
     if count >= 1_000_000.0 {
-        let millions = count / 1_000_000.0;
-        if millions.fract() == 0.0 {
-            format!("{millions}M")
-        } else {
-            format!("{millions:.1}M")
-        }
+        format_scaled(count / 1_000_000.0, "M")
     } else if count >= 1_000.0 {
-        let thousands = count / 1_000.0;
-        if thousands.fract() == 0.0 {
-            format!("{thousands}K")
-        } else {
-            format!("{thousands:.1}K")
-        }
+        format_scaled(count / 1_000.0, "K")
     } else {
         format!("{}", count as u64)
+    }
+}
+
+/// One scaled column value: whole numbers print bare, fractions one decimal.
+fn format_scaled(scaled: f64, suffix: &str) -> String {
+    if scaled.fract() == 0.0 {
+        format!("{scaled}{suffix}")
+    } else {
+        format!("{scaled:.1}{suffix}")
     }
 }
 
@@ -146,8 +141,9 @@ fn table_text(models: &[eukhe_types::ai::Model], overlay: &RefreshOverlay) -> St
         .iter()
         .map(|model| row_cells(model, overlay.account_offer(&model.provider, &model.id)))
         .collect();
-    let table = if marked {
-        crate::table::format_table(&HEADERS, &rows)
+    if marked {
+        let table = crate::table::format_table(&HEADERS, &rows);
+        format!("{table}\n\n{NOT_OFFERED_NOTE}")
     } else {
         // Without an unavailable model the `account` column and its note
         // are absent, not empty.
@@ -157,11 +153,6 @@ fn table_text(models: &[eukhe_types::ai::Model], overlay: &RefreshOverlay) -> St
             .map(|row| std::array::from_fn(|column| row[column].as_str()))
             .collect();
         crate::table::format_table(&headers, &rows)
-    };
-    if marked {
-        format!("{table}\n\n{NOT_OFFERED_NOTE}")
-    } else {
-        table
     }
 }
 

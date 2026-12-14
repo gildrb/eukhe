@@ -218,13 +218,12 @@ fn daemon_note(version: &str) -> Option<String> {
         .collect();
     versions.sort();
     versions.dedup();
-    if versions.is_empty() {
-        return None;
-    }
-    Some(format!(
-        "A running daemon (eukhe {}) keeps the old version until it restarts: the next interactive \"eukhe\" replaces it, after the work it runs finishes, and \"eukhe shutdown\" stops it and its agents now.",
-        versions.join(", ")
-    ))
+    (!versions.is_empty()).then(|| {
+        format!(
+            "A running daemon (eukhe {}) keeps the old version until it restarts: the next interactive \"eukhe\" replaces it, after the work it runs finishes, and \"eukhe shutdown\" stops it and its agents now.",
+            versions.join(", ")
+        )
+    })
 }
 
 /// The refusal for an install this command does not change: what owns it

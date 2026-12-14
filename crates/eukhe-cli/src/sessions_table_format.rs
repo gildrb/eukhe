@@ -61,19 +61,13 @@ fn sessions_sort_key(summary: &Value) -> u8 {
     let label = LedgerMark::of(string_field(summary, "statusLabel"));
     let worker = LedgerMark::of(string_field(summary, "workerState"));
     let roster = sessions_roster_rank(summary);
-    if label == LedgerMark::Failed || worker == LedgerMark::Failed {
-        return 0;
+    match (label, worker, roster) {
+        (LedgerMark::Failed, _, _) | (_, LedgerMark::Failed, _) => 0,
+        (LedgerMark::Recovering, _, _) | (_, LedgerMark::Recovering, _) => 1,
+        (LedgerMark::Queued, _, _) | (_, _, Some(AgentRosterStatus::Running)) => 2,
+        (_, _, Some(AgentRosterStatus::Idle)) => 3,
+        (_, _, Some(AgentRosterStatus::Inactive) | None) => 4,
     }
-    if label == LedgerMark::Recovering || worker == LedgerMark::Recovering {
-        return 1;
-    }
-    if label == LedgerMark::Queued || roster == Some(AgentRosterStatus::Running) {
-        return 2;
-    }
-    if roster == Some(AgentRosterStatus::Idle) {
-        return 3;
-    }
-    4
 }
 
 /// The exceptional ledger marks a row's `statusLabel` or `workerState`
@@ -101,13 +95,13 @@ impl LedgerMark {
 /// The roster status a row sorts by: the wire's when it carries one (a
 /// word this build does not know is `None`), else the shared formula.
 fn sessions_roster_rank(summary: &Value) -> Option<AgentRosterStatus> {
-    match summary
+    summary
         .get("rosterStatus")
         .filter(|status| status.is_string())
-    {
-        Some(status) => AgentRosterStatus::deserialize(status).ok(),
-        None => Some(classify_summary_value(summary, false)),
-    }
+        .map_or_else(
+            || Some(classify_summary_value(summary, false)),
+            |status| AgentRosterStatus::deserialize(status).ok(),
+        )
 }
 
 /// The roster status of one row (TS `sessionRosterStatus`): the ledger's
@@ -167,12 +161,11 @@ fn session_name_cell(summary: &Value) -> String {
 /// The error column (TS `sessionErrorCell`): the worker failure mark or the
 /// model fallback notice; rows that report neither keep the cell empty.
 fn session_error_cell(summary: &Value) -> Option<String> {
-    if LedgerMark::of(string_field(summary, "statusLabel")) == LedgerMark::Failed
-        || LedgerMark::of(string_field(summary, "workerState")) == LedgerMark::Failed
-    {
-        return Some("worker failed".to_string());
-    }
-    compact_cell_text(string_field(summary, "modelFallbackMessage"))
+    let failed = LedgerMark::of(string_field(summary, "statusLabel")) == LedgerMark::Failed
+        || LedgerMark::of(string_field(summary, "workerState")) == LedgerMark::Failed;
+    failed
+        .then(|| "worker failed".to_string())
+        .or_else(|| compact_cell_text(string_field(summary, "modelFallbackMessage")))
 }
 
 /// The usage column (TS `formatUsageCell`): tokens in/out plus spend.
