@@ -82,13 +82,19 @@ impl LocalKeyedServiceRegistry {
         })
     }
 
-    fn registration(&self, service_id: &str) -> Result<Arc<LocalKeyedRegistration>, ChordError> {
-        let state = lock(&self.inner);
+    /// The failure every entry point raises once this registry is disposed.
+    fn assert_live(state: &LocalRegistryState) -> Result<(), ChordError> {
         if state.disposed {
             return Err(ChordError::error(
                 "Local keyed service registry is disposed",
             ));
         }
+        Ok(())
+    }
+
+    fn registration(&self, service_id: &str) -> Result<Arc<LocalKeyedRegistration>, ChordError> {
+        let state = lock(&self.inner);
+        Self::assert_live(&state)?;
         state.registrations.get(service_id).cloned().ok_or_else(|| {
             ChordError::error(format!(
                 "Local keyed service {service_id} is not registered"
@@ -102,11 +108,7 @@ impl LocalKeyedServiceRegistry {
         key: &str,
         implementation: &Erased,
     ) -> Result<Closer, ChordError> {
-        if lock(&self.inner).disposed {
-            return Err(ChordError::error(
-                "Local keyed service registry is disposed",
-            ));
-        }
+        Self::assert_live(&lock(&self.inner))?;
         if key.is_empty() {
             return Err(ChordError::type_error(
                 "Local service instance key must not be empty",

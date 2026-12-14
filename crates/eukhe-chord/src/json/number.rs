@@ -40,6 +40,13 @@ impl JsonNumber {
         self.0.fract() == 0.0
     }
 
+    /// Whether the value is integral and non-negative (`Number.isInteger`
+    /// and `>= 0`): the shape delta path indices, counts, and ids have.
+    #[must_use]
+    pub fn is_non_negative_integer(self) -> bool {
+        self.is_integer() && self.0 >= 0.0
+    }
+
     /// The value as `u64` when it is an integer that `u64` holds exactly.
     #[must_use]
     pub fn as_u64(self) -> Option<u64> {

@@ -90,17 +90,7 @@ impl MemberSlot {
         }
         kinds.kind = Some(kind);
         if let Some(expected) = kinds.expected.filter(|expected| *expected != kind) {
-            return Err(RemoteServiceError::new(
-                RemoteServiceErrorCode::ServiceMemberMismatch,
-                format!(
-                    "Remote service member {}.{} is {}, not {}",
-                    self.service_id,
-                    self.member,
-                    kind.as_str(),
-                    expected.as_str()
-                ),
-            )
-            .into());
+            return Err(self.kind_mismatch(kind, expected));
         }
         Ok(())
     }
@@ -139,11 +129,7 @@ impl MemberSlot {
         (self.assert_access)()?;
         self.expect(ServiceMemberKind::Method)?;
         if !(self.is_active)() {
-            let error = RemoteServiceError::new(
-                RemoteServiceErrorCode::ServiceStaleInstance,
-                format!("Remote service {} binding is closed", self.service_id),
-            );
-            return Ok(futures::future::ready(Err(error.into())).boxed());
+            return Ok(futures::future::ready(Err(self.stale_instance().into())).boxed());
         }
         Ok((self.invoke)(args, context))
     }
@@ -162,19 +148,34 @@ impl MemberSlot {
         }
         kinds.expected = Some(kind);
         if let Some(current) = kinds.kind.filter(|current| *current != kind) {
-            return Err(RemoteServiceError::new(
-                RemoteServiceErrorCode::ServiceMemberMismatch,
-                format!(
-                    "Remote service member {}.{} is {}, not {}",
-                    self.service_id,
-                    self.member,
-                    current.as_str(),
-                    kind.as_str()
-                ),
-            )
-            .into());
+            return Err(self.kind_mismatch(current, kind));
         }
         Ok(())
+    }
+
+    /// The failure for a call whose instance is no longer served.
+    fn stale_instance(&self) -> RemoteServiceError {
+        RemoteServiceError::new(
+            RemoteServiceErrorCode::ServiceStaleInstance,
+            format!("Remote service {} binding is closed", self.service_id),
+        )
+    }
+
+    /// A described kind conflicting with the kind this member is known as:
+    /// the same `RemoteServiceErrorCode::ServiceMemberMismatch` failure both
+    /// the description and the use paths raise.
+    fn kind_mismatch(&self, described: ServiceMemberKind, used: ServiceMemberKind) -> ChordError {
+        RemoteServiceError::new(
+            RemoteServiceErrorCode::ServiceMemberMismatch,
+            format!(
+                "Remote service member {}.{} is {}, not {}",
+                self.service_id,
+                self.member,
+                described.as_str(),
+                used.as_str()
+            ),
+        )
+        .into()
     }
 }
 
@@ -874,6 +875,16 @@ struct BindingState {
     disposed: bool,
 }
 
+impl BindingState {
+    /// The failure every entry point raises once this binding is disposed.
+    fn assert_live(&self) -> Result<(), ChordError> {
+        if self.disposed {
+            return Err(ChordError::error("Remote service binding is disposed"));
+        }
+        Ok(())
+    }
+}
+
 /// Create a binding (TS `createRemoteServiceBinding`).
 ///
 /// # Errors
@@ -910,15 +921,15 @@ pub fn create_remote_service_binding(
 }
 
 impl BindingInner {
+    /// The guard every facade gets: the binding stays alive and undisposed,
+    /// then the configured access guard decides.
     fn handle_access(self: &Arc<Self>) -> AccessGuard {
         let binding = Arc::downgrade(self);
         Arc::new(move || {
-            let Some(binding) = binding.upgrade() else {
-                return Err(ChordError::error("Remote service binding is disposed"));
-            };
-            if lock(&binding.state).disposed {
-                return Err(ChordError::error("Remote service binding is disposed"));
-            }
+            let binding = binding
+                .upgrade()
+                .ok_or_else(|| ChordError::error("Remote service binding is disposed"))?;
+            lock(&binding.state).assert_live()?;
             (binding.assert_access)()
         })
     }
@@ -929,9 +940,7 @@ impl BindingInner {
         service_id: &str,
         mode: ServiceMode,
     ) -> Result<(), ChordError> {
-        if state.disposed {
-            return Err(ChordError::error("Remote service binding is disposed"));
-        }
+        state.assert_live()?;
         if !self.allowlist.contains(service_id) {
             return Err(RemoteServiceError::new(
                 RemoteServiceErrorCode::ServiceNotAllowed,
@@ -1107,9 +1116,7 @@ impl RemoteServiceBinding {
             loop {
                 let (revision, starts) = {
                     let state = lock(&inner.state);
-                    if state.disposed {
-                        return Err(ChordError::error("Remote service binding is disposed"));
-                    }
+                    state.assert_live()?;
                     let mut starts = vec![state.binding_transition.clone()];
                     for binding in state.singletons.values() {
                         if let Some(starting) = &lock(&binding.state).starting {
@@ -1125,9 +1132,7 @@ impl RemoteServiceBinding {
                     .await
                     .map_err(ChordError::from_shared)??;
                 let state = lock(&inner.state);
-                if state.disposed {
-                    return Err(ChordError::error("Remote service binding is disposed"));
-                }
+                state.assert_live()?;
                 if revision == state.readiness_revision {
                     return Ok(());
                 }
@@ -1147,12 +1152,10 @@ impl RemoteServiceBinding {
     ) -> impl Future<Output = Result<(), ChordError>> + Send + 'static {
         let inner = Arc::clone(&self.inner);
         let context = context.clone();
-        let transition = (|| {
+        let transition: Result<_, ChordError> = (|| {
             let (singletons, keyed) = {
                 let mut state = lock(&inner.state);
-                if state.disposed {
-                    return Err(ChordError::error("Remote service binding is disposed"));
-                }
+                state.assert_live()?;
                 state.bound = bound;
                 state.readiness_revision += 1;
                 let singletons: Vec<(String, Arc<SingletonBinding>)> = state
@@ -1332,6 +1335,8 @@ async fn start_singleton(
             .await?,
     );
     microtask().await;
+    // The binding is still serving, this start's revision is current, and
+    // the owner is live and bound.
     let stale = {
         let state = lock(&binding.state);
         !state.active || state.revision != revision

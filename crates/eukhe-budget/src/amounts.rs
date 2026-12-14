@@ -84,31 +84,35 @@ pub(crate) fn counted(amounts: BudgetAmounts, limits: &BudgetLimits) -> BudgetAm
     from_amt(to_amt(mask(amounts, limits)))
 }
 
+/// The deadline of a budget set with `limits` at `now`: the limit is a
+/// duration from now, and a budget without a time limit has none. Every
+/// `Op::Open` takes its `deadline_ms` from here.
+#[must_use]
+pub(crate) fn deadline_ms(limits: &BudgetLimits, now: u64) -> Option<u64> {
+    limits.time_ms.map(|ms| now.saturating_add(ms))
+}
+
 /// `amounts` with every dimension that `limits` leaves unlimited set to
 /// zero: the ledger counts nothing there, so nothing is asked of it.
 #[must_use]
 pub fn mask(amounts: BudgetAmounts, limits: &BudgetLimits) -> BudgetAmounts {
-    BudgetDimension::ALL.into_iter().fold(
-        BudgetAmounts::default(),
-        |masked, dimension| match limits.get(dimension) {
-            Some(_) => masked.with(dimension, amounts.get(dimension)),
-            None => masked,
-        },
-    )
+    BudgetDimension::ALL
+        .into_iter()
+        .filter(|&dimension| limits.get(dimension).is_some())
+        .fold(BudgetAmounts::default(), |masked, dimension| {
+            masked.with(dimension, amounts.get(dimension))
+        })
 }
 
 /// The part of `amounts` no limit of `limits` counts, within a budget's
 /// range, no time.
 pub(crate) fn unlimited(amounts: BudgetAmounts, limits: &BudgetLimits) -> BudgetAmounts {
-    let kept =
-        BudgetDimension::ALL
-            .into_iter()
-            .fold(BudgetAmounts::default(), |kept, dimension| {
-                match limits.get(dimension) {
-                    Some(_) => kept,
-                    None => kept.with(dimension, amounts.get(dimension)),
-                }
-            });
+    let kept = BudgetDimension::ALL
+        .into_iter()
+        .filter(|&dimension| limits.get(dimension).is_none())
+        .fold(BudgetAmounts::default(), |kept, dimension| {
+            kept.with(dimension, amounts.get(dimension))
+        });
     from_amt(to_amt(kept))
 }
 

@@ -185,15 +185,22 @@ pub(crate) fn parse(source: &str) -> Result<Vec<Pipeline>, Unsupported> {
     }
 }
 
+/// The characters a script is cut at outside the grammar: the ones that
+/// end a word (`;`, `&`, `|`, a newline) and the brackets a subshell or
+/// a command substitution opens and closes (`` ` `` opens one, `$(` opens
+/// at the `$`). One list so [`parts`] cuts the same script where the
+/// word ends.
+const CUTS: &[char] = &['(', ')', '`', ';', '&', '|', '\n'];
+
 /// The simple commands of a script outside the grammar, found without
 /// running it, to name what the script as a whole may do: the script is
-/// cut at every `(`, `)`, `` ` ``, `$(`, `;`, `&`, `|` and newline (not
-/// inside single quotes), the reserved words that open each piece are
-/// dropped, and each piece parses as a command of the grammar. A piece
-/// that still does not parse gives one command of its blank-separated
-/// words, quotes removed (a leading `~` stays the home directory), with
-/// the words after `<`, `>` and `>>` as redirection targets. The result
-/// over-approximates: a piece may be no command at all.
+/// cut at every cut point ([`CUTS`], not inside single quotes), the
+/// reserved words that open each piece are dropped, and each piece parses
+/// as a command of the grammar. A piece that still does not parse gives
+/// one command of its blank-separated words, quotes removed (a leading
+/// `~` stays the home directory), with the words after `<`, `>` and `>>`
+/// as redirection targets. The result over-approximates: a piece may be
+/// no command at all.
 pub(crate) fn parts(source: &str) -> Vec<Command> {
     let mut pieces = Vec::new();
     let mut quoted = false;
@@ -201,7 +208,7 @@ pub(crate) fn parts(source: &str) -> Vec<Command> {
     for (at, c) in source.char_indices() {
         if c == '\'' {
             quoted = !quoted;
-        } else if !quoted && matches!(c, '(' | ')' | '`' | ';' | '&' | '|' | '\n') {
+        } else if !quoted && CUTS.contains(&c) {
             let piece = &source[start..at];
             pieces.push(if c == '(' {
                 piece.strip_suffix('$').unwrap_or(piece)

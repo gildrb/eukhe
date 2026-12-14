@@ -142,13 +142,12 @@ impl Erased {
 
     /// The remote object, or the TS "implementation must be an object"
     /// failure for a typed value.
-    fn object(
-        &self,
-        message: impl FnOnce() -> String,
-    ) -> Result<Arc<dyn RemoteServiceObject>, ChordError> {
+    fn object(&self, service_id: &str) -> Result<Arc<dyn RemoteServiceObject>, ChordError> {
         match self {
             Self::Object(object) => Ok(Arc::clone(object)),
-            Self::Local(_) => Err(ChordError::type_error(message())),
+            Self::Local(_) => Err(ChordError::type_error(format!(
+                "Service {service_id} implementation must be an object"
+            ))),
         }
     }
 }
@@ -308,15 +307,21 @@ impl FacetLifecycle {
         Ok(())
     }
 
+    /// The failure for a generation this lifecycle is not prepared in.
+    fn assert_prepared(&self) -> Result<(), ChordError> {
+        if lock(&self.inner).state != LifecycleState::Prepared {
+            return Err(ChordError::error(format!(
+                "Facet {} is not prepared",
+                self.id
+            )));
+        }
+        Ok(())
+    }
+
     async fn activate(&self) -> Result<(), ChordError> {
+        self.assert_prepared()?;
         let (observations, callbacks) = {
             let mut inner = lock(&self.inner);
-            if inner.state != LifecycleState::Prepared {
-                return Err(ChordError::error(format!(
-                    "Facet {} is not prepared",
-                    self.id
-                )));
-            }
             inner.state = LifecycleState::Active;
             inner.service_access = true;
             (
@@ -430,12 +435,7 @@ impl SpawnerInner {
             ));
         }
         if !self.service.local() {
-            let object = implementation.object(|| {
-                format!(
-                    "Facet service {} implementation must be an object",
-                    self.service.id()
-                )
-            })?;
+            let object = implementation.object(self.service.id())?;
             validate_remote_service_implementation(self.service.id(), &object)?;
         }
         Ok(())
@@ -616,16 +616,13 @@ impl FacetEnvironment {
         runtime.lifecycle.assert_setting_up("provide services")?;
         let implementation = Erased::new(implementation.into());
         let token = service.token().clone();
-        let provision = if service.local() {
-            FacetProvision::LocalSingleton(token, implementation)
-        } else {
-            let Erased::Object(object) = implementation else {
-                return Err(ChordError::type_error(format!(
-                    "Service {} implementation must be an object",
-                    service.id()
-                )));
-            };
-            FacetProvision::RemoteSingleton(token, object)
+        let provision = match implementation {
+            Erased::Local(_) if service.local() => {
+                FacetProvision::LocalSingleton(token, implementation)
+            }
+            Erased::Local(_) | Erased::Object(_) => {
+                FacetProvision::RemoteSingleton(token, implementation.object(service.id())?)
+            }
         };
         record_service_reference(&runtime.provides, service.token(), ServiceMode::Singleton);
         lock(&runtime.provisions).push(Arc::new(provision));
@@ -843,6 +840,15 @@ fn validate_ids<'a>(ids: impl Iterator<Item = &'a str>, duplicate: &str) -> Resu
     Ok(())
 }
 
+/// The failure for a kernel entry point the generation phase does not allow,
+/// phrased per entry point (`cannot {action} while {phase}`).
+fn phase_error(action: &str, phase: GenerationPhase) -> ChordError {
+    ChordError::error(format!(
+        "Facet host cannot {action} while {}",
+        phase.as_str()
+    ))
+}
+
 impl FacetKernel {
     pub(crate) fn new(options: FacetOptions) -> Result<Self, ChordError> {
         validate_ids(
@@ -945,10 +951,7 @@ impl FacetKernel {
         {
             let state = lock(&self.inner.state);
             if state.phase != GenerationPhase::Active {
-                return Err(ChordError::error(format!(
-                    "Facet host cannot reload while {}",
-                    state.phase.as_str()
-                )));
+                return Err(phase_error("reload", state.phase));
             }
         }
         validate_ids(
@@ -1111,10 +1114,7 @@ impl FacetKernel {
                 return Ok(());
             }
             if state.phase != GenerationPhase::Active {
-                return Err(ChordError::error(format!(
-                    "Facet host cannot be disposed while {}",
-                    state.phase.as_str()
-                )));
+                return Err(phase_error("be disposed", state.phase));
             }
         }
         let errors = self.terminate(&[]).await;
@@ -1316,12 +1316,7 @@ impl FacetKernel {
         } else {
             let provider = self.provider()?;
             Arc::new(move |key, implementation| {
-                let object = implementation.object(|| {
-                    format!(
-                        "Remote service {} implementation must be an object",
-                        service.id()
-                    )
-                })?;
+                let object = implementation.object(service.id())?;
                 provider.spawn(&service, key, object)
             })
         };

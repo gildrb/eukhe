@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use eukhe_types::budget::{BudgetAmounts, BudgetPhase, BudgetReport};
 use serde::Deserialize;
 
-use super::{add, step, sub, LedgerError, State};
+use super::{add, step, sub, Ledger, LedgerError, State};
 use crate::record::{Op, Outcome, Record};
 
 /// How many bytes of the file's end one read takes while it looks for the
@@ -332,7 +332,7 @@ impl Locked {
 /// Removes the link file of `session_id` under `dir`: it draws from no
 /// shared account any more. A link that is not there is fine.
 pub(super) fn remove_link(dir: &Path, session_id: &str) -> Result<(), LedgerError> {
-    let link = dir.join(format!("{session_id}.link"));
+    let link = Ledger::of(dir, session_id).link_path();
     match std::fs::remove_file(&link) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),

@@ -4,7 +4,10 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{git, operand_words, output_operand, sed, UNIQ_VALUED, XXD_VALUED};
+use super::{
+    collected, git, operand_words, option_values, output_operand, sed, CHMOD_REFERENCE, INSTALL,
+    TRANSFER, UNIQ, XXD,
+};
 
 /// The values of named output options, separate or attached. `--` ends options.
 fn options<'a>(args: &'a [String], names: &'a [&'a str]) -> impl Iterator<Item = &'a str> {
@@ -33,23 +36,8 @@ fn options<'a>(args: &'a [String], names: &'a [&'a str]) -> impl Iterator<Item =
 /// `cp src dir` writes `dir/src`, not `src` or the whole of `dir`.
 /// A move also removes each source. A directory copied whole reserves its tree.
 fn transfer(cwd: &Path, name: &str, args: &[String], outputs: &mut Vec<PathBuf>) {
-    let valued: &[&str] = if name == "install" {
-        &[
-            "-t",
-            "--target-directory",
-            "-m",
-            "--mode",
-            "-o",
-            "--owner",
-            "-g",
-            "--group",
-            "-S",
-            "--suffix",
-        ]
-    } else {
-        &["-t", "--target-directory", "-S", "--suffix"]
-    };
-    let mut files: Vec<_> = operand_words(args, valued)
+    let valued = if name == "install" { INSTALL } else { TRANSFER };
+    let mut files: Vec<_> = operand_words(args, valued.words)
         .filter(|s| !s.is_empty())
         .collect();
     let flag = |names: &[&str]| {
@@ -201,45 +189,29 @@ pub(crate) fn collect(cwd: &Path, words: &[String], outputs: &mut Vec<PathBuf>) 
         "sed" => outputs.extend(sed::in_place_files(args).filter_map(path)),
         "dd" => outputs.extend(args.iter().filter_map(|arg| path(arg.strip_prefix("of=")?))),
         "uniq" | "xxd" => {
-            let flags = if name == "uniq" {
-                UNIQ_VALUED
-            } else {
-                XXD_VALUED
-            };
-            let out = output_operand(args, flags).filter(|out| *out != "-");
+            let valued = if name == "uniq" { UNIQ } else { XXD };
+            let out = output_operand(args, &valued).filter(|out| *out != "-");
             outputs.extend(out.and_then(path));
         }
+        // The value of one of the command's writing options is the file
+        // it writes (the tables in `crate::effect` hold the options for
+        // the effect classification and here alike).
         "find" | "sort" | "less" | "curl" | "wget" => {
-            let flags: &[&str] = match name {
-                "find" => &["-fls", "-fprint", "-fprint0", "-fprintf"],
-                "sort" => &["-o", "--output"],
-                "less" => &["-o", "-O", "--log-file", "--LOG-FILE"],
-                "curl" => &[
-                    "-o",
-                    "--output",
-                    "-D",
-                    "--dump-header",
-                    "-c",
-                    "--cookie-jar",
-                ],
-                _ => &["-O", "--output-document", "-o", "--output-file"],
-            };
-            outputs.extend(options(args, flags).filter(|s| *s != "-").filter_map(path));
+            let valued = collected(name).expect("the match lists the table's commands");
+            outputs.extend(
+                option_values(args, valued)
+                    .filter(|value| *value != "-")
+                    .filter_map(path),
+            );
         }
         _ => {
-            let valued: &[&str] = match name {
-                "rm" | "rmdir" | "unlink" | "tee" => &[],
-                "mkdir" => &["-m", "--mode"],
-                "touch" => &["-r", "--reference", "-d", "--date", "-t", "--time"],
-                "truncate" => &["-r", "--reference", "-s", "--size"],
-                "shred" => &["-n", "--iterations", "-s", "--size", "--random-source"],
-                "chmod" | "chown" | "chgrp" => &["--reference", "--from"],
-                _ => return,
+            let Some(valued) = collected(name) else {
+                return;
             };
             let mode = matches!(name, "chmod" | "chown" | "chgrp")
-                && options(args, &["--reference"]).next().is_none();
+                && option_values(args, &CHMOD_REFERENCE).next().is_none();
             outputs.extend(
-                operand_words(args, valued)
+                operand_words(args, valued.words)
                     .skip(usize::from(mode))
                     .filter_map(path)
                     .filter(|file| name != "mkdir" || !file.is_dir()),

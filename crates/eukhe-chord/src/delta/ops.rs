@@ -50,7 +50,7 @@ impl Seg {
 
 #[allow(clippy::cast_precision_loss)] // indices above 2^53 do not occur in JSON documents
 fn index_json(index: usize) -> JsonValue {
-    JsonValue::Number(JsonNumber::new(index as f64).unwrap_or_default())
+    integral_json(index as f64)
 }
 
 impl From<&str> for Seg {
@@ -383,7 +383,14 @@ impl WireOp {
 
 #[allow(clippy::cast_precision_loss)] // ids above 2^53 do not occur
 fn id_json(id: u64) -> JsonValue {
-    JsonValue::Number(JsonNumber::new(id as f64).unwrap_or_default())
+    integral_json(id as f64)
+}
+
+/// A JS number as JSON. `NaN` and the infinities cannot be constructed, so
+/// the fallback never fires on well-formed documents.
+#[allow(clippy::cast_precision_loss)] // ids above 2^53 do not occur
+fn integral_json(value: f64) -> JsonValue {
+    JsonValue::Number(JsonNumber::new(value).unwrap_or_default())
 }
 
 impl Serialize for WireOp {
@@ -467,10 +474,12 @@ pub enum DeltaError {
     Path(#[from] PathError),
 }
 
+/// Whether `value` is a JSON number that is integral and non-negative: the
+/// shape every path segment index, count, and path id must have.
 fn is_non_negative_integer(value: &JsonValue) -> bool {
     value
         .as_number()
-        .is_some_and(|number| number.is_integer() && number.get() >= 0.0)
+        .is_some_and(JsonNumber::is_non_negative_integer)
 }
 
 /// Validate a path given as JSON (`assertSafePath`).
@@ -533,7 +542,7 @@ fn assert_permutation(value: &JsonValue) -> Result<(), DeltaError> {
     for item in items {
         let slot = item
             .as_number()
-            .filter(|number| number.is_integer() && number.get() >= 0.0)
+            .filter(|number| JsonNumber::is_non_negative_integer(*number))
             .and_then(JsonNumber::as_usize)
             .filter(|index| *index < items.len());
         match slot {

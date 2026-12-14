@@ -28,7 +28,8 @@ use eukhe_types::budget::{
 };
 
 use crate::amounts::{
-    add, counted, dimension, from_ask, limits_amounts, mask, sub, to_amt, to_ask, unlimited,
+    add, counted, deadline_ms, dimension, from_ask, limits_amounts, mask, sub, to_amt, to_ask,
+    unlimited,
 };
 use crate::record::{
     Account, ChildCarve, HoldRecord, Member, Op, Outcome, ParentRef, Record, RefusalRecord, State,
@@ -550,7 +551,7 @@ impl Ledger {
             Op::Open {
                 agent: self.session_id.clone(),
                 limits,
-                deadline_ms: limits.time_ms.map(|ms| now.saturating_add(ms)),
+                deadline_ms: deadline_ms(&limits, now),
                 parent: None,
                 run: None,
             },

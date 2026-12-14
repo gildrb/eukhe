@@ -46,8 +46,6 @@ const READ: &[&str] = &[
     "nl",
     "od",
     "printenv",
-    "printf",
-    "pwd",
     "readlink",
     "realpath",
     "rg",
@@ -125,50 +123,301 @@ pub const GIT_UNTRUSTED_REPO_ARGS: [&str; 11] = [
     "--no-pager",
 ];
 
-/// `curl` long options that write a file.
-const CURL_WRITING: &[&str] = &[
-    "alt-svc",
-    "config",
-    "cookie-jar",
-    "create-dirs",
-    "dump-header",
-    "etag-save",
-    "hsts",
-    "libcurl",
-    "output",
-    "output-dir",
-    "remote-name",
-    "remote-name-all",
-    "stderr",
-    "trace",
-    "trace-ascii",
+/// Whether any word of `args` gives the option `name`: the long one by
+/// any abbreviation, the short letter as one of a cluster.
+fn has_long(args: &[String], name: &str) -> bool {
+    args.iter().any(|arg| long(arg, name))
+}
+
+fn has_short(args: &[String], letter: char) -> bool {
+    args.iter().any(|arg| short(arg, letter))
+}
+
+/// Options that give their value: the short letters and the long names
+/// the classifier and the path collector must scan the same way, and
+/// [`Valued::words`] the same options as the whole words
+/// [`operand_words`] skips.
+pub(crate) struct Valued {
+    short: &'static str,
+    long: &'static [&'static str],
+    words: &'static [&'static str],
+}
+
+/// `uniq`: every option whose value may be the next word, as one word.
+const UNIQ: Valued = Valued {
+    short: "",
+    long: &[],
+    words: &[
+        "-f",
+        "-s",
+        "-w",
+        "--check-chars",
+        "--skip-chars",
+        "--skip-fields",
+    ],
+};
+
+/// `xxd`: same, in its own spellings.
+const XXD: Valued = Valued {
+    short: "cglno s",
+    long: &[],
+    words: &[
+        "-c",
+        "-cols",
+        "-g",
+        "-groupsize",
+        "-l",
+        "-len",
+        "-n",
+        "-name",
+        "-o",
+        "-offset",
+        "-s",
+        "-seek",
+    ],
+};
+
+/// `cp`, `mv`, `install`: where the transfer writes.
+const TRANSFER: Valued = Valued {
+    short: "tS",
+    long: &["target-directory", "suffix"],
+    words: &["-t", "--target-directory", "-S", "--suffix"],
+};
+
+/// `install` with its mode and owner: the target directory aside, the
+/// value of `-m`/`--mode`, `-o`/`--owner` and `-g`/`--group` names no file.
+const INSTALL: Valued = Valued {
+    short: "tmogS",
+    long: &["target-directory", "mode", "owner", "group", "suffix"],
+    words: &[
+        "-t",
+        "--target-directory",
+        "-m",
+        "--mode",
+        "-o",
+        "--owner",
+        "-g",
+        "--group",
+        "-S",
+        "--suffix",
+    ],
+};
+
+/// `sort -o`: the output file.
+const SORT_OUTPUT: Valued = Valued {
+    short: "o",
+    long: &["output"],
+    words: &["-o", "--output"],
+};
+
+/// `less -o`/`-O`/`--log-file`/`--LOG-FILE`: the log file.
+const LESS_LOG: Valued = Valued {
+    short: "oO",
+    long: &["log-file", "LOG-FILE"],
+    words: &["-o", "-O", "--log-file", "--LOG-FILE"],
+};
+
+/// `curl`'s file writes.
+const CURL_WRITE: Valued = Valued {
+    short: "oODcK",
+    long: &[
+        "alt-svc",
+        "config",
+        "cookie-jar",
+        "create-dirs",
+        "dump-header",
+        "etag-save",
+        "hsts",
+        "libcurl",
+        "output",
+        "output-dir",
+        "remote-name",
+        "remote-name-all",
+        "stderr",
+        "trace",
+        "trace-ascii",
+    ],
+    words: &[
+        "-o",
+        "--output",
+        "-D",
+        "--dump-header",
+        "-c",
+        "--cookie-jar",
+    ],
+};
+
+/// `wget`'s file writes.
+const WGET_WRITE: Valued = Valued {
+    short: "O",
+    long: &["output-document", "output-file"],
+    words: &["-O", "--output-document", "-o", "--output-file"],
+};
+
+const FIND_VALUE: Valued = Valued {
+    short: "",
+    long: &[
+        "fls", "fprint", "fprint0", "fprintf", "delete", "exec", "execdir", "ok", "okdir",
+    ],
+    words: &[
+        "-fls", "-fprint", "-fprint0", "-fprintf", "-exec", "-execdir", "-ok", "-okdir", "-delete",
+    ],
+};
+
+/// One decision per command the collector walks: the option whose value
+/// names a file (the short letters, the long names it matches, and the
+/// whole words [`operand_words`] skips). `chmod` keeps its `--reference`
+/// check in `targets`; the table holds the option so the check reads the
+/// same option grammar as everything else.
+const CHMOD_REFERENCE: Valued = Valued {
+    short: "",
+    long: &["reference"],
+    words: &["--reference"],
+};
+
+const COLLECTED: &[(&str, Valued)] = &[
+    ("cp", TRANSFER),
+    ("mv", TRANSFER),
+    ("install", INSTALL),
+    ("ln", TRANSFER),
+    ("uniq", UNIQ),
+    ("xxd", XXD),
+    ("find", FIND_VALUE),
+    ("sort", SORT_OUTPUT),
+    ("less", LESS_LOG),
+    ("curl", CURL_WRITE),
+    ("wget", WGET_WRITE),
+    (
+        "mkdir",
+        Valued {
+            short: "",
+            long: &["mode"],
+            words: &["-m", "--mode"],
+        },
+    ),
+    (
+        "touch",
+        Valued {
+            short: "rdt",
+            long: &["reference", "date", "time"],
+            words: &["-r", "--reference", "-d", "--date", "-t", "--time"],
+        },
+    ),
+    (
+        "truncate",
+        Valued {
+            short: "rs",
+            long: &["reference", "size"],
+            words: &["-r", "--reference", "-s", "--size"],
+        },
+    ),
+    (
+        "shred",
+        Valued {
+            short: "ns",
+            long: &["iterations", "size", "random-source"],
+            words: &["-n", "--iterations", "-s", "--size", "--random-source"],
+        },
+    ),
+    (
+        "chmod",
+        Valued {
+            short: "",
+            long: &["reference", "from"],
+            words: &["--reference", "--from"],
+        },
+    ),
+    (
+        "chown",
+        Valued {
+            short: "",
+            long: &["reference", "from"],
+            words: &["--reference", "--from"],
+        },
+    ),
+    (
+        "chgrp",
+        Valued {
+            short: "",
+            long: &["reference", "from"],
+            words: &["--reference", "--from"],
+        },
+    ),
+    (
+        "rm",
+        Valued {
+            short: "",
+            long: &[],
+            words: &[],
+        },
+    ),
+    (
+        "rmdir",
+        Valued {
+            short: "",
+            long: &[],
+            words: &[],
+        },
+    ),
+    (
+        "unlink",
+        Valued {
+            short: "",
+            long: &[],
+            words: &[],
+        },
+    ),
+    (
+        "tee",
+        Valued {
+            short: "",
+            long: &[],
+            words: &[],
+        },
+    ),
 ];
 
-/// `uniq` options whose value may be the next word.
-const UNIQ_VALUED: &[&str] = &[
-    "--check-chars",
-    "--skip-chars",
-    "--skip-fields",
-    "-f",
-    "-s",
-    "-w",
-];
+/// The valued options of `name`, when the table knows the command.
+fn collected(name: &str) -> Option<&'static Valued> {
+    COLLECTED
+        .iter()
+        .find(|(command, _)| *command == name)
+        .map(|(_, valued)| valued)
+}
 
-/// `xxd` options whose value is the next word.
-const XXD_VALUED: &[&str] = &[
-    "-c",
-    "-cols",
-    "-g",
-    "-groupsize",
-    "-l",
-    "-len",
-    "-n",
-    "-name",
-    "-o",
-    "-offset",
-    "-s",
-    "-seek",
-];
+/// The values the valued options of `valued` give in `args`: the word
+/// after the long or short option when its value is the next word, the
+/// attached value of a long `--name=VALUE` and of a short `-oVALUE`.
+/// `--` ends the options.
+fn option_values<'a>(args: &'a [String], valued: &'a Valued) -> impl Iterator<Item = &'a str> {
+    let mut rest = args
+        .iter()
+        .map(String::as_str)
+        .take_while(|arg| *arg != "--");
+    std::iter::from_fn(move || loop {
+        let arg = rest.next()?;
+        if let Some(name) = arg.strip_prefix("--") {
+            if let Some((_, value)) = name.split_once('=') {
+                if valued.long.iter().any(|full| long(arg, full)) {
+                    return Some(value);
+                }
+            } else if valued.long.iter().any(|full| long(arg, full)) {
+                return rest.next();
+            }
+        } else if let Some(flags) = arg.strip_prefix('-').filter(|flags| !flags.is_empty()) {
+            for (at, letter) in flags.char_indices() {
+                if valued.short.contains(letter) {
+                    let attached = &flags[at + letter.len_utf8()..];
+                    return Some(if attached.is_empty() {
+                        rest.next()?
+                    } else {
+                        attached
+                    });
+                }
+            }
+        }
+    })
+}
 
 /// Whether `arg` is the long option `--name` (with or without `=VALUE`)
 /// or an abbreviation of it: GNU `getopt_long` takes any prefix.
@@ -198,8 +447,8 @@ fn operands(args: &[String], valued: &[&str]) -> usize {
 /// The output file of a command that writes its second operand (`uniq`,
 /// `xxd`), with the options whose value is the next word; `-` names the
 /// standard output, which its caller decides. A step with one writes.
-pub(crate) fn output_operand<'a>(args: &'a [String], valued: &'a [&'a str]) -> Option<&'a str> {
-    operand_words(args, valued).nth(1)
+pub(crate) fn output_operand<'a>(args: &'a [String], valued: &'a Valued) -> Option<&'a str> {
+    operand_words(args, valued.words).nth(1)
 }
 
 fn operand_words<'a>(args: &'a [String], valued: &'a [&'a str]) -> impl Iterator<Item = &'a str> {
@@ -245,21 +494,33 @@ pub(crate) fn classify(assigns: &[(String, String)], words: &mut Vec<String>) ->
         "git" => git::classify(words),
         "sed" => sed::classify(args),
         "find"
-            if args
-                .iter()
-                .any(|arg| matches!(arg.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir")) =>
-        {
-            exec
-        }
-        "find"
             if args.iter().any(|arg| {
                 matches!(
                     arg.as_str(),
-                    "-delete" | "-fls" | "-fprint" | "-fprint0" | "-fprintf"
+                    "-exec"
+                        | "-execdir"
+                        | "-ok"
+                        | "-okdir"
+                        | "-delete"
+                        | "-fls"
+                        | "-fprint"
+                        | "-fprint0"
+                        | "-fprintf"
                 )
             }) =>
         {
-            write
+            // Every such action takes the following word: `-exec`,
+            // `-execdir`, `-ok` and `-okdir` run a program (`Exec`);
+            // `-delete`, `-fls`, `-fprint`, `-fprint0` and `-fprintf`
+            // write the file they find (`Write`).
+            let runs = args
+                .iter()
+                .any(|arg| matches!(arg.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir"));
+            if runs {
+                exec
+            } else {
+                write
+            }
         }
         "find" => read,
         "rg" if args
@@ -268,17 +529,11 @@ pub(crate) fn classify(assigns: &[(String, String)], words: &mut Vec<String>) ->
         {
             exec
         }
-        "sort" if args.iter().any(|arg| long(arg, "compress-program")) => exec,
-        "sort"
-            if args
-                .iter()
-                .any(|arg| short(arg, 'o') || long(arg, "output")) =>
-        {
-            write
-        }
+        "sort" if has_long(args, "compress-program") => exec,
+        "sort" if has_short(args, 'o') || has_long(args, "output") => write,
         // A second operand is the output file.
-        "uniq" if output_operand(args, UNIQ_VALUED).is_some() => write,
-        "xxd" if output_operand(args, XXD_VALUED).is_some() => write,
+        "uniq" if output_operand(args, &UNIQ).is_some() => write,
+        "xxd" if output_operand(args, &XXD).is_some() => write,
         "less"
             if args
                 .iter()
@@ -286,32 +541,11 @@ pub(crate) fn classify(assigns: &[(String, String)], words: &mut Vec<String>) ->
         {
             exec
         }
-        "less"
-            if args.iter().any(|arg| {
-                short(arg, 'o') || short(arg, 'O') || long(arg, "log-file") || long(arg, "LOG-FILE")
-            }) =>
-        {
-            write
-        }
-        "file"
-            if args
-                .iter()
-                .any(|arg| short(arg, 'C') || long(arg, "compile")) =>
-        {
-            write
-        }
+        "less" if option_values(args, &LESS_LOG).next().is_some() => write,
+        "file" if has_short(args, 'C') || has_long(args, "compile") => write,
         // curl writes a file with these options (a config file may name
         // one too); wget writes the file it fetches.
-        "curl"
-            if args.iter().any(|arg| {
-                ['o', 'O', 'D', 'c', 'K']
-                    .into_iter()
-                    .any(|letter| short(arg, letter))
-                    || CURL_WRITING.iter().any(|name| long(arg, name))
-            }) =>
-        {
-            net.union(write)
-        }
+        "curl" if option_values(args, &CURL_WRITE).next().is_some() => net.union(write),
         "wget" => net.union(write),
         "env" if args.is_empty() => read,
         name if READ.contains(&name) => read,

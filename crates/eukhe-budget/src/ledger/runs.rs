@@ -12,7 +12,7 @@ use eukhe_types::budget::{
 use super::{
     resume, standing, step::checked_amounts, Ledger, LedgerError, Locked, OpenMode, Standing,
 };
-use crate::amounts::{add, dimension, mask, to_amt, to_ask, unlimited};
+use crate::amounts::{add, deadline_ms, dimension, mask, to_amt, to_ask, unlimited};
 use crate::record::{Account, Op, RunRecord, State};
 
 /// Where a renewal counts the run's spend from.
@@ -143,7 +143,7 @@ fn renew_op(
         None => Op::Open {
             agent: session_id.to_owned(),
             limits,
-            deadline_ms: limits.time_ms.map(|ms| now.saturating_add(ms)),
+            deadline_ms: deadline_ms(&limits, now),
             parent: None,
             run: Some(run),
         },
