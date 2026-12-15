@@ -40,7 +40,9 @@ pub mod skill_invocation;
 
 pub use skill_invocation::{skill_invocation_entries, SkillInvocationRow};
 
-pub use injected_prompt::{ContinuationOrigin, InjectedPromptKind, InjectedPromptRow};
+pub use injected_prompt::{
+    ContinuationOrigin, InjectedPromptKind, InjectedPromptRow, RuleInjection, RuleInjectionReason,
+};
 
 use crate::chat::{ChatEntry, StatusKind};
 use crate::theme::ThemeColor;
@@ -193,7 +195,7 @@ pub(crate) fn custom_message_entry(
     display: bool,
     details: Option<&Value>,
 ) -> Option<ChatEntry> {
-    if let Some(row) = injected_prompt::continuation_row(custom_type, content) {
+    if let Some(row) = injected_prompt::injected_row(custom_type, content, details) {
         return Some(ChatEntry::InjectedPrompt(Box::new(row)));
     }
     if !display {
@@ -641,6 +643,33 @@ mod tests {
                 "{custom_type}"
             );
         }
+    }
+
+    #[test]
+    fn hidden_rule_injections_decode_to_visible_rows() {
+        let content = "<system-interrupt reason=\"rule_violation\" rule=\"no-rubber-stamp\" trigger=\"rubber stamp\" where=\"text\">\nOutput interrupted.\n\nName the invariant.\n</system-interrupt>";
+        let entries = decoded(&json!({
+            "role": "custom",
+            "customType": "ttsr-injection",
+            "content": content,
+            "display": false,
+            "details": { "rules": ["no-rubber-stamp"], "previous": [] },
+        }));
+        assert_eq!(
+            entries,
+            vec![ChatEntry::InjectedPrompt(Box::new(InjectedPromptRow {
+                kind: InjectedPromptKind::RuleInjection {
+                    rules: vec![RuleInjection {
+                        rule: "no-rubber-stamp".to_string(),
+                        reason: Some(RuleInjectionReason::Interrupted),
+                        trigger: Some("rubber stamp".to_string()),
+                        location: Some("text".to_string()),
+                        body: "Output interrupted.\n\nName the invariant.".to_string(),
+                    }],
+                },
+                body: None,
+            }))]
+        );
     }
 
     #[test]

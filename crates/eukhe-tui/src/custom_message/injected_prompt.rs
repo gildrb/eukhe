@@ -34,6 +34,9 @@ use crate::{Line, Span};
 use eukhe_types::ai::UserContent;
 use eukhe_types::custom_type::CustomType;
 use eukhe_types::input_origin::{AutonomousNudge, InputOrigin};
+use serde_json::Value;
+
+const RULE_INJECTION_TYPE: &str = "ttsr-injection";
 
 /// One injected prompt row (TS `InjectedPromptMessageComponent`); the kind
 /// picks the header shape, `body` renders as markdown when expanded.
@@ -64,6 +67,58 @@ pub enum InjectedPromptKind {
     /// `[<label>] <first body line>` (dim): an engine continuation the
     /// model read as user input.
     Continuation { origin: ContinuationOrigin },
+    /// `[rule] <name> - <reason> - where: <place> - trigger: <pattern>`:
+    /// a hidden user-rule feedback injection, one row per matched rule,
+    /// with its instruction and rule body expanded at `all`.
+    RuleInjection { rules: Vec<RuleInjection> },
+}
+
+/// One matched user rule carried by a hidden `ttsr-injection` custom
+/// message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleInjection {
+    pub rule: String,
+    /// `None` when only `details.rules` names the rule and the content has
+    /// no parseable feedback block.
+    pub reason: Option<RuleInjectionReason>,
+    pub trigger: Option<String>,
+    pub location: Option<String>,
+    pub body: String,
+}
+
+/// Which feedback block the rule engine emitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuleInjectionReason {
+    /// `<system-interrupt>`: the output was interrupted.
+    Interrupted,
+    /// `<system-reminder>`: the judge flagged the output without
+    /// interrupting it.
+    Warning,
+}
+
+impl RuleInjectionReason {
+    const ALL: [Self; 2] = [Self::Interrupted, Self::Warning];
+
+    const fn opening(self) -> &'static str {
+        match self {
+            Self::Interrupted => "<system-interrupt",
+            Self::Warning => "<system-reminder",
+        }
+    }
+
+    const fn closing(self) -> &'static str {
+        match self {
+            Self::Interrupted => "</system-interrupt>",
+            Self::Warning => "</system-reminder>",
+        }
+    }
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Interrupted => "interrupted",
+            Self::Warning => "warning",
+        }
+    }
 }
 
 /// The engine continuations a transcript shows: the allow-list over
@@ -120,16 +175,179 @@ impl ContinuationOrigin {
 /// allow-list), its body the content without an enclosing `<tag>`
 /// wrapper (`<system-reminder>`, `<provider_quota_resumed>`); `None` for
 /// every other custom type.
-pub(crate) fn continuation_row(
-    custom_type: &CustomType,
-    content: &UserContent,
-) -> Option<InjectedPromptRow> {
+fn continuation_row(custom_type: &CustomType, content: &UserContent) -> Option<InjectedPromptRow> {
     let origin = ContinuationOrigin::of(custom_type)?;
     let text = custom_content_text(content);
     Some(InjectedPromptRow {
         kind: InjectedPromptKind::Continuation { origin },
         body: Some(unwrapped(&text).to_string()),
     })
+}
+
+/// The injected row of a hidden custom message that must stay visible:
+/// engine continuations and user-rule feedback. One decision point for
+/// both, before the hidden-display filter in [`super::custom_message_entry`].
+pub(crate) fn injected_row(
+    custom_type: &CustomType,
+    content: &UserContent,
+    details: Option<&Value>,
+) -> Option<InjectedPromptRow> {
+    if let Some(row) = continuation_row(custom_type, content) {
+        return Some(row);
+    }
+    if custom_type.as_str() != RULE_INJECTION_TYPE {
+        return None;
+    }
+    Some(rule_injection_row(content, details))
+}
+
+fn rule_injection_row(content: &UserContent, details: Option<&Value>) -> InjectedPromptRow {
+    let text = custom_content_text(content);
+    let mut rules = parse_rule_blocks(&text);
+    let parsed_any = !rules.is_empty();
+    let names = rule_names(details);
+    for (index, name) in names.iter().enumerate() {
+        if let Some(rule) = rules.get_mut(index).filter(|rule| rule.rule.is_empty()) {
+            rule.rule.clone_from(name);
+        }
+    }
+    for name in names {
+        if !rules.iter().any(|rule| rule.rule == name) {
+            rules.push(RuleInjection {
+                rule: name,
+                reason: None,
+                trigger: None,
+                location: None,
+                body: String::new(),
+            });
+        }
+    }
+    if !parsed_any && !text.trim().is_empty() {
+        if let Some(first) = rules.first_mut() {
+            first.body = text.trim().to_string();
+        } else {
+            rules.push(RuleInjection {
+                rule: String::new(),
+                reason: None,
+                trigger: None,
+                location: None,
+                body: text.trim().to_string(),
+            });
+        }
+    }
+    InjectedPromptRow {
+        kind: InjectedPromptKind::RuleInjection { rules },
+        body: None,
+    }
+}
+
+fn rule_names(details: Option<&Value>) -> Vec<String> {
+    details
+        .and_then(|details| details.get("rules"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect()
+}
+
+fn parse_rule_blocks(text: &str) -> Vec<RuleInjection> {
+    let mut rules = Vec::new();
+    let mut rest = text;
+    while let Some((start, reason)) = find_rule_open(rest) {
+        let tag_len = reason.opening().len();
+        let after_name = &rest[start + tag_len..];
+        let Some(open_end) = open_tag_end(after_name) else {
+            break;
+        };
+        let attrs = parse_attrs(&after_name[..open_end]);
+        let after_open = &after_name[open_end + 1..];
+        let closing = reason.closing();
+        let (body, next) = match after_open.find(closing) {
+            Some(close) => (&after_open[..close], &after_open[close + closing.len()..]),
+            None => (after_open, ""),
+        };
+        rules.push(RuleInjection {
+            rule: attr(&attrs, "rule").unwrap_or_default().to_string(),
+            reason: Some(reason),
+            trigger: attr(&attrs, "trigger")
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned),
+            location: attr(&attrs, "where")
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned),
+            body: body.trim().to_string(),
+        });
+        rest = next;
+    }
+    rules
+}
+
+fn find_rule_open(text: &str) -> Option<(usize, RuleInjectionReason)> {
+    RuleInjectionReason::ALL
+        .into_iter()
+        .filter_map(|reason| {
+            let opening = reason.opening();
+            let index = text.find(opening)?;
+            let after = &text[index + opening.len()..];
+            after
+                .chars()
+                .next()
+                .is_some_and(|ch| ch.is_whitespace() || ch == '>')
+                .then_some((index, reason))
+        })
+        .min_by_key(|(index, _)| *index)
+}
+
+fn open_tag_end(text: &str) -> Option<usize> {
+    let mut quote = None;
+    for (index, ch) in text.char_indices() {
+        match quote {
+            Some(open) if ch == open => quote = None,
+            None if ch == '"' || ch == '\'' => quote = Some(ch),
+            None if ch == '>' => return Some(index),
+            Some(_) | None => {}
+        }
+    }
+    None
+}
+
+fn parse_attrs(raw: &str) -> Vec<(&str, &str)> {
+    let mut attrs = Vec::new();
+    let mut rest = raw.trim();
+    while !rest.is_empty() {
+        let Some(eq) = rest.find('=') else {
+            break;
+        };
+        let key = rest[..eq].trim();
+        let after_eq = rest[eq + 1..].trim_start();
+        let Some(&first) = after_eq.as_bytes().first() else {
+            break;
+        };
+        let (value, next) = if first == b'"' || first == b'\'' {
+            let quote = first as char;
+            match after_eq[1..].find(quote) {
+                Some(end) => (&after_eq[1..=end], &after_eq[end + 2..]),
+                None => (&after_eq[1..], ""),
+            }
+        } else {
+            let end = after_eq.find(char::is_whitespace).unwrap_or(after_eq.len());
+            (&after_eq[..end], &after_eq[end..])
+        };
+        if !key.is_empty() {
+            attrs.push((key, value));
+        }
+        rest = next.trim_start();
+    }
+    attrs
+}
+
+fn attr<'a>(attrs: &[(&'a str, &'a str)], key: &str) -> Option<&'a str> {
+    attrs
+        .iter()
+        .find(|(name, _)| *name == key)
+        .map(|(_, value)| *value)
 }
 
 /// `text` trimmed, without one `<tag>...</tag>` pair around all of it.
@@ -233,8 +451,74 @@ pub(crate) fn render_injected_prompt(
             ));
             return out;
         }
+        InjectedPromptKind::RuleInjection { rules } => {
+            let mut out = card_rows(leading);
+            for rule in rules {
+                out.extend(rule_injection_rows(rule, detail, theme, width));
+            }
+            return out;
+        }
     };
     markdown_card(&header, row.body.as_deref(), detail, theme, width, leading)
+}
+
+/// One matched rule: `[rule]` in the step column, attribution on the body
+/// column, and the feedback body behind the quote bar at `all`.
+fn rule_injection_rows(
+    rule: &RuleInjection,
+    detail: Detail,
+    theme: &Theme,
+    width: usize,
+) -> Vec<Line> {
+    let dim = theme.fg_style(ThemeColor::Dim);
+    let muted = theme.fg_style(ThemeColor::Muted);
+    let header = rule_header(rule);
+    let lines = wrap_text(&header, Gutter::Step.body_width(width))
+        .into_iter()
+        .map(|line| {
+            let text = line
+                .into_iter()
+                .map(|span| span.content)
+                .collect::<Vec<_>>()
+                .concat();
+            vec![Span::styled(text, muted)]
+        })
+        .collect();
+    let mut out = Gutter::Step.place(
+        Some(Span::styled("[rule]".to_string(), dim)),
+        lines,
+        theme,
+        width,
+    );
+    if detail.tool_output_expanded() && !rule.body.is_empty() {
+        let mut md = crate::markdown::MarkdownStyle::from_theme(theme);
+        md.body = theme.fg_style(ThemeColor::CustomMessageText);
+        let body =
+            crate::markdown::render_markdown(&rule.body, Gutter::StepQuote.body_width(width), &md);
+        out.extend(Gutter::StepQuote.place(None, body, theme, width));
+    }
+    out
+}
+
+fn rule_header(rule: &RuleInjection) -> String {
+    let mut parts = Vec::new();
+    if !rule.rule.is_empty() {
+        parts.push(rule.rule.clone());
+    }
+    if let Some(reason) = rule.reason {
+        parts.push(reason.label().to_string());
+    }
+    if let Some(location) = &rule.location {
+        parts.push(format!("where: {location}"));
+    }
+    if let Some(trigger) = &rule.trigger {
+        parts.push(format!("trigger: {trigger}"));
+    }
+    if parts.is_empty() {
+        "rule".to_string()
+    } else {
+        parts.join(crate::glyphs::SEP)
+    }
 }
 
 /// A continuation's rows on the step gutter, in the label's style: the
@@ -635,5 +919,242 @@ mod tests {
                 "{custom_type}"
             );
         }
+    }
+
+    fn rule_injection(content: &str, details: &serde_json::Value) -> InjectedPromptRow {
+        injected_row(
+            &CustomType::parse("ttsr-injection"),
+            &UserContent::Text(content.to_string()),
+            Some(details),
+        )
+        .expect("a rule injection row")
+    }
+
+    const TWO_RULES: &str = concat!(
+        "<system-interrupt reason=\"rule_violation\" rule=\"no-rubber-stamp\" ",
+        "trigger=\"rubber stamp\" where=\"text\">\n",
+        "Output interrupted: violated a user-defined rule. Retry the response.\n\n",
+        "Name the invariant replacing the branch.\n",
+        "</system-interrupt>\n\n",
+        "<system-reminder reason=\"rule_violation\" rule=\"evidence\" ",
+        "trigger=\"probably\" where=\"tool:write on src/hello.rs\">\n",
+        "A rule judge flagged the preceding output.\n\n",
+        "Cite the line that proves the claim.\n",
+        "</system-reminder>"
+    );
+
+    #[test]
+    fn rule_injection_parses_each_feedback_block() {
+        let row = rule_injection(
+            TWO_RULES,
+            &serde_json::json!({ "rules": ["no-rubber-stamp", "evidence"], "previous": [] }),
+        );
+        assert_eq!(
+            row.kind,
+            InjectedPromptKind::RuleInjection {
+                rules: vec![
+                    RuleInjection {
+                        rule: "no-rubber-stamp".to_string(),
+                        reason: Some(RuleInjectionReason::Interrupted),
+                        trigger: Some("rubber stamp".to_string()),
+                        location: Some("text".to_string()),
+                        body: "Output interrupted: violated a user-defined rule. Retry the response.\n\nName the invariant replacing the branch.".to_string(),
+                    },
+                    RuleInjection {
+                        rule: "evidence".to_string(),
+                        reason: Some(RuleInjectionReason::Warning),
+                        trigger: Some("probably".to_string()),
+                        location: Some("tool:write on src/hello.rs".to_string()),
+                        body: "A rule judge flagged the preceding output.\n\nCite the line that proves the claim.".to_string(),
+                    },
+                ],
+            }
+        );
+    }
+
+    #[test]
+    fn rule_injection_headers_show_attribution_and_body_expands_at_all() {
+        let row = rule_injection(
+            TWO_RULES,
+            &serde_json::json!({ "rules": ["no-rubber-stamp", "evidence"] }),
+        );
+        for detail in [Detail::Overview, Detail::Details] {
+            let rows = render_injected_prompt(&row, detail, &theme(), 120, false);
+            assert_eq!(
+                texts(&rows),
+                vec![
+                    "   [rule] no-rubber-stamp - interrupted - where: text - trigger: rubber stamp",
+                    "   [rule] evidence - warning - where: tool:write on src/hello.rs - trigger: probably",
+                ],
+                "{detail:?}"
+            );
+            assert!(texts(&rows)
+                .iter()
+                .all(|row| !row.contains("Name the invariant")));
+        }
+        let rows = render_injected_prompt(&row, Detail::All, &theme(), 120, false);
+        let rendered = texts(&rows);
+        let headers: Vec<&str> = rendered
+            .iter()
+            .filter(|row| row.starts_with("   [rule] "))
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            headers,
+            [
+                "   [rule] no-rubber-stamp - interrupted - where: text - trigger: rubber stamp",
+                "   [rule] evidence - warning - where: tool:write on src/hello.rs - trigger: probably",
+            ]
+        );
+        assert!(
+            rendered
+                .iter()
+                .any(|row| row.contains("Name the invariant replacing the branch.")),
+            "{rendered:#?}"
+        );
+        assert!(
+            rendered
+                .iter()
+                .any(|row| row.contains("Cite the line that proves the claim.")),
+            "{rendered:#?}"
+        );
+        assert!(rendered
+            .iter()
+            .all(|row| { !row.contains("system-interrupt") && !row.contains("system-reminder") }));
+        assert!(rendered
+            .iter()
+            .filter(|row| row.contains("Name the invariant"))
+            .all(|row| row.starts_with("   | ")));
+    }
+
+    #[test]
+    fn rule_injection_narrow_headers_wrap_without_losing_attribution() {
+        let row = rule_injection(
+            TWO_RULES,
+            &serde_json::json!({ "rules": ["no-rubber-stamp", "evidence"] }),
+        );
+        let rows = render_injected_prompt(&row, Detail::Overview, &theme(), 30, false);
+        assert!(rows.iter().all(|row| str_width(&flat(row)) <= 30));
+        let joined = texts(&rows)
+            .join(" ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(joined.contains("[rule] no-rubber-stamp"), "{joined}");
+        assert!(joined.contains("interrupted"), "{joined}");
+        assert!(joined.contains("where: text"), "{joined}");
+        assert!(joined.contains("trigger: rubber stamp"), "{joined}");
+    }
+
+    #[test]
+    fn rule_injection_handles_quoted_tags_and_malformed_blocks() {
+        let row = rule_injection(
+            concat!(
+                "</system-interrupt>\n",
+                "<system-reminder rule=\"quoted > attr\" trigger=\"a 'b' c\" ",
+                "where=\"tool:write on src/hello.rs\">\n",
+                "Keep <div>markup</div> and <not-a-rule> literal.\n",
+                "</system-reminder>\n",
+                "<system-interrupt rule=\"unclosed\">\n",
+                "body without closing tag"
+            ),
+            &serde_json::json!({ "rules": "not-an-array" }),
+        );
+        assert_eq!(
+            row.kind,
+            InjectedPromptKind::RuleInjection {
+                rules: vec![
+                    RuleInjection {
+                        rule: "quoted > attr".to_string(),
+                        reason: Some(RuleInjectionReason::Warning),
+                        trigger: Some("a 'b' c".to_string()),
+                        location: Some("tool:write on src/hello.rs".to_string()),
+                        body: "Keep <div>markup</div> and <not-a-rule> literal.".to_string(),
+                    },
+                    RuleInjection {
+                        rule: "unclosed".to_string(),
+                        reason: Some(RuleInjectionReason::Interrupted),
+                        trigger: None,
+                        location: None,
+                        body: "body without closing tag".to_string(),
+                    },
+                ],
+            }
+        );
+    }
+
+    #[test]
+    fn rule_injection_names_blocks_from_details_and_falls_back_on_unclosed_tags() {
+        let named = rule_injection(
+            "<system-reminder>\nbody\n</system-reminder>",
+            &serde_json::json!({ "rules": ["named"] }),
+        );
+        assert_eq!(
+            named.kind,
+            InjectedPromptKind::RuleInjection {
+                rules: vec![RuleInjection {
+                    rule: "named".to_string(),
+                    reason: Some(RuleInjectionReason::Warning),
+                    trigger: None,
+                    location: None,
+                    body: "body".to_string(),
+                }],
+            }
+        );
+        let lookalike = rule_injection(
+            "<system-interrupting>not a block</system-interrupting>",
+            &serde_json::json!({}),
+        );
+        assert_eq!(
+            lookalike.kind,
+            InjectedPromptKind::RuleInjection {
+                rules: vec![RuleInjection {
+                    rule: String::new(),
+                    reason: None,
+                    trigger: None,
+                    location: None,
+                    body: "<system-interrupting>not a block</system-interrupting>".to_string(),
+                }],
+            }
+        );
+        let unclosed = rule_injection("<system-reminder rule=\"r\"", &serde_json::json!({}));
+        assert_eq!(
+            unclosed.kind,
+            InjectedPromptKind::RuleInjection {
+                rules: vec![RuleInjection {
+                    rule: String::new(),
+                    reason: None,
+                    trigger: None,
+                    location: None,
+                    body: "<system-reminder rule=\"r\"".to_string(),
+                }],
+            }
+        );
+    }
+
+    #[test]
+    fn rule_injection_falls_back_to_details_names() {
+        let row = rule_injection(
+            "plain feedback without tags",
+            &serde_json::json!({ "rules": ["from-details"] }),
+        );
+        assert_eq!(
+            row.kind,
+            InjectedPromptKind::RuleInjection {
+                rules: vec![RuleInjection {
+                    rule: "from-details".to_string(),
+                    reason: None,
+                    trigger: None,
+                    location: None,
+                    body: "plain feedback without tags".to_string(),
+                }],
+            }
+        );
+        let rows = render_injected_prompt(&row, Detail::All, &theme(), 80, false);
+        let rendered = texts(&rows);
+        assert_eq!(rendered[0], "   [rule] from-details");
+        assert!(rendered
+            .iter()
+            .any(|row| row.contains("plain feedback without tags")));
     }
 }

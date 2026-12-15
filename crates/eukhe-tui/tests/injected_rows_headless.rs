@@ -63,6 +63,52 @@ fn reminder() -> Value {
     })
 }
 
+const RULE_HEADER_1: &str =
+    "   [rule] no-rubber-stamp - interrupted - where: text - trigger: rubber stamp";
+const RULE_HEADER_2: &str =
+    "   [rule] evidence - warning - where: tool:write on src/hello.rs - trigger: probably";
+const RULE_BODY_1: &str = "Name the invariant replacing the branch.";
+const RULE_BODY_2: &str = "Cite the line that proves the claim.";
+
+/// The transcript after a rule violation: the prompt, a hidden digest
+/// that must stay hidden, the hidden `ttsr-injection` feedback, and the
+/// answer.
+fn rule_transcript() -> Vec<Value> {
+    vec![
+        json!({ "role": "user", "content": PROMPT, "timestamp": 1 }),
+        json!({
+            "role": "custom",
+            "customType": "harness_digest",
+            "content": "secret digest",
+            "display": false,
+            "timestamp": 2,
+        }),
+        json!({
+            "role": "custom",
+            "customType": "ttsr-injection",
+            "content": concat!(
+                "<system-interrupt reason=\"rule_violation\" rule=\"no-rubber-stamp\" ",
+                "trigger=\"rubber stamp\" where=\"text\">\n",
+                "Output interrupted: violated a user-defined rule. Retry the response.\n\n",
+                "Name the invariant replacing the branch.\n",
+                "</system-interrupt>\n\n",
+                "<system-reminder reason=\"rule_violation\" rule=\"evidence\" ",
+                "trigger=\"probably\" where=\"tool:write on src/hello.rs\">\n",
+                "A rule judge flagged the preceding output.\n\n",
+                "Cite the line that proves the claim.\n",
+                "</system-reminder>"
+            ),
+            "display": false,
+            "details": {
+                "rules": ["no-rubber-stamp", "evidence"],
+                "previous": [],
+            },
+            "timestamp": 3,
+        }),
+        assistant(&json!([{ "type": "text", "text": ANSWER }])),
+    ]
+}
+
 fn assistant(content: &Value) -> Value {
     json!({
         "role": "assistant",
@@ -79,9 +125,9 @@ fn assistant(content: &Value) -> Value {
     })
 }
 
-/// Serve one client: `attach` answers with `messages` as the snapshot's
-/// transcript, `prompt` streams the turn live.
-fn serve(listener: &UnixListener, messages: &[Value]) {
+/// Serve one client: `attach` answers with `attach_messages` as the
+/// snapshot's transcript, `prompt` streams `live_messages` live.
+fn serve(listener: &UnixListener, attach_messages: &[Value], live_messages: &[Value]) {
     listener
         .set_nonblocking(true)
         .expect("nonblocking listener");
@@ -133,10 +179,18 @@ fn serve(listener: &UnixListener, messages: &[Value]) {
                     }),
                 ),
             ),
-            "attach" => write_json(&mut writer, &response(id, "attach", &attach_data(messages))),
+            "attach" => write_json(
+                &mut writer,
+                &response(id, "attach", &attach_data(attach_messages)),
+            ),
             "prompt" => {
                 write_json(&mut writer, &response(id, "prompt", &json!({})));
-                stream_turn(&mut writer);
+                let streamed = if live_messages.is_empty() {
+                    transcript()
+                } else {
+                    live_messages.to_vec()
+                };
+                stream_turn(&mut writer, &streamed);
             }
             _ => write_json(&mut writer, &response(id, &command, &json!({}))),
         }
@@ -155,13 +209,13 @@ fn attach_data(messages: &[Value]) -> Value {
     .data()
 }
 
-/// The turn as live events: every message of the transcript starts and
+/// The turn as live events: every message of `messages` starts and
 /// ends, the read runs between them.
-fn stream_turn(writer: &mut UnixStream) {
+fn stream_turn(writer: &mut UnixStream, messages: &[Value]) {
     let event = |payload: Value| json!({ "type": "session_event", "activeSessionId": "s1", "event": payload });
     write_json(writer, &event(json!({ "type": "agent_start" })));
     write_json(writer, &event(json!({ "type": "turn_start" })));
-    for message in transcript() {
+    for message in messages {
         if message["role"] == "toolResult" {
             write_json(
                 writer,
@@ -211,14 +265,19 @@ fn ctrl_o() -> HeadlessStep {
     HeadlessStep::Key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL))
 }
 
-/// Run `steps` against a mock daemon whose snapshot holds `messages`;
-/// the captured frames.
-fn run(messages: Vec<Value>, steps: Vec<HeadlessStep>) -> Vec<String> {
+/// Run `steps` against a mock daemon whose snapshot holds
+/// `attach_messages` and whose prompt streams `live_messages` (the
+/// default transcript when empty); the captured frames.
+fn run(
+    attach_messages: Vec<Value>,
+    live_messages: Vec<Value>,
+    steps: Vec<HeadlessStep>,
+) -> Vec<String> {
     std::env::remove_var("TMUX");
     let dir = tempfile::TempDir::new().expect("temp dir");
     let socket = dir.path().join("tui.sock");
     let listener = UnixListener::bind(&socket).expect("bind mock socket");
-    let handle = std::thread::spawn(move || serve(&listener, &messages));
+    let handle = std::thread::spawn(move || serve(&listener, &attach_messages, &live_messages));
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -290,10 +349,65 @@ fn a_director_reminder_shows_live() {
         HeadlessStep::WaitIdle { timeout_ms: 10_000 },
     ];
     steps.extend(detail_steps());
-    assert_reminder_row(&run(Vec::new(), steps));
+    assert_reminder_row(&run(Vec::new(), Vec::new(), steps));
 }
 
 #[test]
 fn a_director_reminder_shows_after_reattach() {
-    assert_reminder_row(&run(transcript(), detail_steps()));
+    assert_reminder_row(&run(transcript(), Vec::new(), detail_steps()));
+}
+
+/// Both matched rules show as attributed rows in every frame, hidden
+/// bookkeeping stays hidden, and the feedback bodies appear only at
+/// `all`.
+fn assert_rule_rows(frames: &[String]) {
+    let shown: Vec<&String> = frames
+        .iter()
+        .filter(|frame| frame.contains(ANSWER))
+        .collect();
+    assert!(shown.len() >= 3, "every detail level rendered: {frames:#?}");
+    for frame in &shown {
+        assert_eq!(frame.matches(RULE_HEADER_1).count(), 1, "{frame}");
+        assert_eq!(frame.matches(RULE_HEADER_2).count(), 1, "{frame}");
+        assert!(!frame.contains("secret digest"), "{frame}");
+        assert!(!frame.contains("harness_digest"), "{frame}");
+        assert!(!frame.contains("system-interrupt"), "{frame}");
+        assert!(!frame.contains("system-reminder"), "{frame}");
+    }
+    let (last, earlier) = shown.split_last().expect("shown frames");
+    for frame in earlier {
+        assert!(!frame.contains(RULE_BODY_1), "{frame}");
+        assert!(!frame.contains(RULE_BODY_2), "{frame}");
+    }
+    for body in [RULE_BODY_1, RULE_BODY_2] {
+        assert!(
+            last.lines().any(|row| row.trim_end().contains(body)),
+            "body at all:\n{last}"
+        );
+        assert!(
+            last.lines()
+                .filter(|row| row.contains(body))
+                .all(|row| row.starts_with("   | ")),
+            "body behind the quote bar:\n{last}"
+        );
+    }
+    for (index, frame) in frames.iter().enumerate() {
+        assert!(frame.is_ascii(), "frame {index} is ASCII:\n{frame}");
+    }
+}
+
+#[test]
+fn rule_injection_shows_live() {
+    let mut steps = vec![
+        HeadlessStep::WaitMs(200),
+        HeadlessStep::Submit(PROMPT.to_string()),
+        HeadlessStep::WaitIdle { timeout_ms: 10_000 },
+    ];
+    steps.extend(detail_steps());
+    assert_rule_rows(&run(Vec::new(), rule_transcript(), steps));
+}
+
+#[test]
+fn rule_injection_shows_after_reattach() {
+    assert_rule_rows(&run(rule_transcript(), Vec::new(), detail_steps()));
 }
