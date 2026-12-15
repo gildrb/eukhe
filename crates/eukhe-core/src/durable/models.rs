@@ -739,9 +739,12 @@ mod tests {
                 .cloned()
                 .collect();
             for model in &mut listed {
-                // The flag is the registry's own (pi-ai has no slot) and
-                // the collection folds an addressed map into `reasoning`.
+                // The flag is the registry's own (pi-ai has no slot), the
+                // collection folds an addressed map into `reasoning`, and
+                // catalog metrics stay registry-only provenance.
                 model.max_tokens_explicit = false;
+                model.int = None;
+                model.tps = None;
                 model.reasoning |= model
                     .thinking_level_map
                     .as_ref()

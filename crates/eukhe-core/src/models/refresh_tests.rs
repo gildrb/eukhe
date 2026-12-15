@@ -179,6 +179,8 @@ async fn a_refresh_saves_the_new_models_and_reports_each_provider() {
         context_window: 300_000,
         max_tokens: 50_000,
         featured: None,
+        int: None,
+        tps: None,
         ..renamed(&haiku(), "claude-haiku-5-5-refresh", "Claude Refresh New")
     };
     assert_eq!(
