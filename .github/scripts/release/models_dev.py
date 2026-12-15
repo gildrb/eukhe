@@ -64,6 +64,7 @@ Usage:
     python3 .github/scripts/release/models_dev.py generate [--out FILE]
     python3 .github/scripts/release/models_dev.py check
     python3 .github/scripts/release/models_dev.py refresh [--commit REF | --published]
+    python3 .github/scripts/release/models_dev.py priority
 
 `check` fails unless the committed catalog fixture
 (crates/eukhe-models/tests/fixtures/catalog.v1.json) is what `generate`
@@ -71,6 +72,7 @@ writes. `refresh` needs git and bun: it checks models.dev out at REF
 (default main), builds its v1 API with the repository's own generator,
 projects it and rewrites the snapshot and the pin. Review the diff, then
 regenerate the fixture (.github/scripts/generate-catalog-fixture.py) and commit.
+`priority` reports new selectable first-party models; it never starts a release.
 """
 
 from __future__ import annotations
@@ -391,8 +393,7 @@ def check_priority() -> None:
     current = generate_catalog(published_api(), load_overrides(), load_compiled())
     additions = priority_additions(previous, current)
     if additions:
-        print("Starting the release gate for " + ", ".join(additions))
-        run(["systemctl", "--user", "start", "--no-block", "eukhe-nightly.service"], ROOT)
+        print("New first-party models: " + ", ".join(additions) + " (release manually with `make release`)")
 
 
 def refresh(ref: str | None) -> dict:

@@ -26,9 +26,10 @@ check:
 # the full gate (< 30 min): every test (nextest profile nightly), `bend
 # PROOF.bend --verdict` and the TypeScript SDK (sdk-ts); the nightly run
 # (.github/scripts/ci_nightly.py, a systemd
-# user timer) runs it on origin/main and starts the release only when it
-# passes. lock re-locks the laws in seconds: the proofs the change since
-# origin/main can reach, then LAWS.lock. Tools: mise.toml.
+# user timer) runs it on origin/main without publishing; `make release`
+# runs the full gate and dispatches eukhe-release.yml explicitly. lock
+# re-locks the laws in seconds: the proofs the change since origin/main can
+# reach, then LAWS.lock. Tools: mise.toml.
 # `make hooks` makes git run the hooks through prek (.pre-commit-config.yaml;
 # the hooks are in the git common dir, so every worktree shares them; a
 # worktree of an older commit, without the config, skips them).
@@ -43,6 +44,9 @@ lock:
 
 nightly:
 	@python3 .github/scripts/ci_nightly.py run
+
+release:
+	@python3 .github/scripts/ci_nightly.py release
 
 nightly-status:
 	@python3 .github/scripts/ci_nightly.py status
@@ -305,4 +309,4 @@ sdk-ts:
 	cd crates/eukhe-sdk/ts && npm ci --no-audit --no-fund && npm run check && \
 		EUKHE_E2E_BIN=$(CURDIR)/target/debug/eukhe EUKHE_KERNEL_PYTHON=$(SDK_TS_VENV)/bin/python npm test
 
-.PHONY: check ci-fast ci-local lock nightly nightly-status check-status hooks runtime-test nix-test nix-check nix-vendor laws bend-core bend-core-check embedded-js embedded-js-check dashboard-tokens deny actionlint glibc-gate release-dry-run audit-build package catalog-assets models-dev-pin catalog-assets-gates runtime-lock runtime-lock-check dashboard-ui sdk-ts
+.PHONY: check ci-fast ci-local lock nightly release nightly-status check-status hooks runtime-test nix-test nix-check nix-vendor laws bend-core bend-core-check embedded-js embedded-js-check dashboard-tokens deny actionlint glibc-gate release-dry-run audit-build package catalog-assets models-dev-pin catalog-assets-gates runtime-lock runtime-lock-check dashboard-ui sdk-ts

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The CI gates of eukhe. They run only here: GitHub runs no gate. prek
 runs fast and pre-push as git hooks (.pre-commit-config.yaml; `make hooks`
-installs them); the nightly run (.github/scripts/ci_nightly.py) runs full
-and releases only when it passes.
+installs them); the nightly run (.github/scripts/ci_nightly.py) runs the full
+gate; releases are explicit via `ci_nightly.py release`.
 
   ci_local.py fast      `make ci-fast`, the pre-commit gate (< 1 min):
                         rustfmt, the crate layering
@@ -21,7 +21,7 @@ and releases only when it passes.
                         UI (as in full, when they touch
                         crates/eukhe-dashboard/ui/), and the laws against
                         LAWS.lock. No lock: every worktree pushes at any time.
-  ci_local.py full      `make ci-local`, the nightly gate (< 30 min):
+  ci_local.py full      `make ci-local`, the full gate (< 30 min):
                         everything, on the current tree: every test (nextest
                         profile nightly, and the doctests), `bend PROOF.bend
                         --verdict`, the TypeScript SDK (`make sdk-ts`).

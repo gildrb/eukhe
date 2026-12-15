@@ -1,9 +1,9 @@
 # eukhe releases: the three Unix targets built and packaged with the
 # repository's own release scripts, published as a GitHub release.
 #
-# A release starts only from .github/scripts/ci_nightly.py after the full
-# gate and the isolated x64 build pass on the same commit locally.
-# GitHub runs no test gate and no schedule: a
+# A release starts only from an explicit `.github/scripts/ci_nightly.py
+# release` after the full gate and the isolated x64 build pass on the same
+# commit locally. GitHub runs no test gate and no schedule: a
 # commit that broke a test never ships. The version job checks the named
 # commit: it must be a first-parent commit of main that has no `eukhe-v*`
 # tag and is not the nix/release.json bookkeeping commit, else the run
@@ -42,7 +42,7 @@ on:
   workflow_dispatch:
     inputs:
       sha:
-        description: The commit of main to release (the nightly gate passed on it)
+        description: The commit of main to release (the full gate passed on it)
         required: true
         type: string
       linux_sha256:

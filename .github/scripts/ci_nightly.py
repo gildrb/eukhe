@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The check and release gates of eukhe, run by systemd user timers.
+"""The check gate and explicit release gate of eukhe.
 
   ci_nightly.py check   check the latest origin/main once, without publishing.
   ci_nightly.py check-status  the result of the last check.
@@ -7,9 +7,12 @@
   ci_nightly.py run     the full gate (`make ci-local`) on origin/main, in
                         the gate worktree (<repo>-ci beside the main
                         checkout: a path under .git hides the tests from
-                        vitest and makes test socket paths too long). Build
-                        Linux x64 alongside the gate. Only after both pass,
-                        stage the archive and dispatch the ARM builds.
+                        vitest and makes test socket paths too long). Never
+                        starts a release; the nightly timer keeps calling it
+                        as a compatibility alias for check.
+  ci_nightly.py release the explicit manual release: full gate, Linux x64
+                        build, catalog refresh, staging draft and dispatch
+                        of eukhe-release.yml.
   ci_nightly.py status  the result of the last run.
 
 Each run appends its result to ~/.eukhe/ci/nightly.log: one line with the
@@ -39,9 +42,10 @@ from pathlib import Path
 # The checkout this script is in, as invoked (symlinks kept, as `cd` keeps
 # them): the gate worktree's path is the same every night.
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
-USAGE = "usage: .github/scripts/ci_nightly.py check|check-status|run|status"
+USAGE = "usage: .github/scripts/ci_nightly.py check|check-status|release|run|status"
 STATE = Path.home() / ".eukhe" / "ci"
 CHECK = sys.argv[1:2] in (["check"], ["check-status"])
+RELEASE = sys.argv[1:2] == ["release"]
 PREFIX = "check" if CHECK else "nightly"
 SUMMARY = STATE / f"{PREFIX}.log"
 LAST = STATE / f"{PREFIX}-last.log"
@@ -128,7 +132,7 @@ def dispatch(worktree: str, sha: str, refreshed: bool, archive: Path) -> None:
 
 
 def run() -> int:
-    if not CHECK and shutil.which("gh") is None:
+    if RELEASE and shutil.which("gh") is None:
         print("gh not installed: the release cannot start", file=sys.stderr)
         return 1
     STATE.mkdir(parents=True, exist_ok=True)
@@ -138,13 +142,13 @@ def run() -> int:
     # the gate leaves behind never holds the lock.
     lock = os.open(f"{common}/eukhe-ci-nightly.lock", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o666)
     try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB if CHECK else fcntl.LOCK_EX)
+        fcntl.flock(lock, fcntl.LOCK_EX if RELEASE else fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         print("another gate is in progress")
         return 0
     git("fetch", "--quiet", "--tags", "origin")
     sha = git("rev-parse", "origin/main")
-    if CHECK:
+    if not RELEASE:
         if git("log", "-1", "--format=%s", sha).startswith("nix: release.json for "):
             sha = git("rev-parse", f"{sha}^")
         # A catalog refresh lands on main only after passing this same
@@ -164,13 +168,13 @@ def run() -> int:
         git("worktree", "prune")
         git("worktree", "add", "--quiet", "--detach", "--force", worktree, sha)
     try:
-        refreshed = not CHECK and refresh_catalog(worktree)
+        refreshed = RELEASE and refresh_catalog(worktree)
     except subprocess.CalledProcessError as error:
         tee([f"{datetime.now(timezone.utc).isoformat()} catalog refresh failed: {error}; keeping pin"])
         refreshed = False
     if refreshed:
         sha = git("-C", worktree, "rev-parse", "HEAD")
-    elif not CHECK:
+    elif RELEASE:
         if git("log", "-1", "--format=%s", sha).startswith("nix: release.json for "):
             sha = git("rev-parse", f"{sha}^")
         git("-C", worktree, "checkout", "--quiet", "--detach", "--force", sha)
@@ -197,7 +201,7 @@ def run() -> int:
     with tempfile.TemporaryDirectory(dir=STATE) as scratch:
         archive = Path(scratch) / "linux-x64.tar"
         builder = None
-        if not CHECK:
+        if RELEASE:
             builder = subprocess.Popen(
                 [sys.executable, ".github/scripts/release/local_linux.py", "--sha", sha, "--output", str(archive)],
                 cwd=worktree, stdin=subprocess.DEVNULL,
@@ -211,13 +215,14 @@ def run() -> int:
             minutes = int(time.monotonic() - start) // 60
             if code:
                 failed = [re.sub(r"^ *", "  ", line, count=1) for line in matching(FAILED)]
-                tee([f"{stamp} {sha} FAILED after {minutes} min: no release (full output: {LAST})", *sorted_unique(failed)])
+                suffix = ": no release" if RELEASE else ""
+                tee([f"{stamp} {sha} FAILED after {minutes} min{suffix} (full output: {LAST})", *sorted_unique(failed)])
                 return 1
             if builder is None:
                 tee([f"{stamp} {sha} passed in {minutes} min", *sorted_unique(matching(FLAKY))])
                 return 0
             if builder.wait() != 0:
-                tee([f"{stamp} {sha} FAILED: Linux x64 packaging; see eukhe-nightly.service journal"])
+                tee([f"{stamp} {sha} FAILED: Linux x64 packaging"])
                 return 1
         finally:
             if builder is not None and builder.poll() is None:
@@ -229,7 +234,7 @@ def run() -> int:
         try:
             dispatch(worktree, sha, refreshed, archive)
         except subprocess.CalledProcessError:
-            tee([f"{stamp} {sha} FAILED: release handoff; see eukhe-nightly.service journal"])
+            tee([f"{stamp} {sha} FAILED: release handoff"])
             raise
     tee([f"{stamp} {sha} passed in {minutes} min: release started", *sorted_unique(matching(FLAKY))])
     return 0
@@ -240,7 +245,7 @@ def main() -> int:
         print(USAGE, file=sys.stderr)
         return 1
     os.chdir(ROOT)
-    modes = {"run": run, "check": run, "status": status, "check-status": status}
+    modes = {"release": run, "run": run, "check": run, "status": status, "check-status": status}
     if sys.argv[1] not in modes:
         print(USAGE, file=sys.stderr)
         return 2
