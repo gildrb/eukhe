@@ -131,39 +131,37 @@ fn resolve_layer_files<'a>(
     contents: &mut BTreeMap<&'a str, String>,
 ) -> Vec<String> {
     let mut errors = Vec::new();
-    for rule in rules {
-        for name in &rule.files {
-            if contents.contains_key(name.as_str()) {
-                continue;
+    for name in rules.iter().flat_map(|rule| rule.files.iter()) {
+        if contents.contains_key(name.as_str()) {
+            continue;
+        }
+        let user_file = agent_dir.join(name);
+        let content = user_file.canonicalize().and_then(|resolved| {
+            let root = agent_dir.canonicalize()?;
+            if !resolved.starts_with(root) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "file resolves outside the agent directory",
+                ));
             }
-            let user_file = agent_dir.join(name);
-            let content = user_file.canonicalize().and_then(|resolved| {
-                let root = agent_dir.canonicalize()?;
-                if !resolved.starts_with(root) {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        "file resolves outside the agent directory",
-                    ));
+            read_regular_file(&resolved)
+        });
+        match content {
+            Ok(content) => {
+                contents.insert(name, content);
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                if let Some((_, content)) = shipped_files
+                    .iter()
+                    .find(|(shipped_name, _)| shipped_name == &name.as_str())
+                {
+                    contents.insert(name, (*content).to_string());
+                } else {
+                    errors.push(format!("{source}: missing file {name:?}"));
                 }
-                read_regular_file(&resolved)
-            });
-            match content {
-                Ok(content) => {
-                    contents.insert(name, content);
-                }
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                    if let Some((_, content)) = shipped_files
-                        .iter()
-                        .find(|(shipped_name, _)| shipped_name == &name.as_str())
-                    {
-                        contents.insert(name, (*content).to_string());
-                    } else {
-                        errors.push(format!("{source}: missing file {name:?}"));
-                    }
-                }
-                Err(error) => {
-                    errors.push(format!("{source}: {}: {error}", user_file.display()));
-                }
+            }
+            Err(error) => {
+                errors.push(format!("{source}: {}: {error}", user_file.display()));
             }
         }
     }

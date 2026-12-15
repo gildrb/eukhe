@@ -329,11 +329,7 @@ fn build_models(agent_dir: &Path, auth_context: Option<Arc<dyn AuthContext>>) ->
     // The refreshed models (`models-refresh.json`) the catalog lacks join
     // their providers the same way.
     let refreshed = crate::models::refresh::overlay_catalog_models(agent_dir, catalog);
-    let builtins = if refreshed.is_empty() {
-        builtins
-    } else {
-        catalog::with_catalog_models(builtins, &refreshed)
-    };
+    let builtins = catalog::with_catalog_models(builtins, &refreshed);
     let (providers, diagnostics) =
         compose::compose_providers(builtins, &agent_dir.join("models.json"));
     for provider in providers {
@@ -450,10 +446,10 @@ pub async fn resolve_session_model(
         );
         let Some(resolved) = result.model else {
             return Err(ModelsError::Requested(result.error.unwrap_or_else(|| {
-                let selector = match &requested.provider {
-                    Some(provider) => format!("{provider}/{}", requested.pattern),
-                    None => requested.pattern.clone(),
-                };
+                let selector = requested.provider.as_deref().map_or_else(
+                    || requested.pattern.clone(),
+                    |provider| format!("{provider}/{}", requested.pattern),
+                );
                 format!(
                     "Model \"{selector}\" not found. Use \"eukhe model list\" to see available models."
                 )

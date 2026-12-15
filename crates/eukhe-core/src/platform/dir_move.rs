@@ -38,11 +38,8 @@ pub fn move_dir(from: &Path, to: &Path) -> io::Result<()> {
     // before its rename: copied again below.
     remove(&staging)?;
     remove(&mark)?;
-    match fs::symlink_metadata(from) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error),
-        Ok(meta) if !meta.is_dir() => return Ok(()),
-        Ok(_) => {}
+    if !not_found_as(fs::symlink_metadata(from).map(|meta| meta.is_dir()), false)? {
+        return Ok(());
     }
     match rename_no_replace(from, to) {
         Ok(()) => {
@@ -74,13 +71,19 @@ pub fn move_dir(from: &Path, to: &Path) -> io::Result<()> {
 fn finish(from: &Path, mark: &Path, parent: &Path) -> io::Result<()> {
     remove(from)?;
     if let Some(dir) = from.parent() {
-        match sync_directory(dir) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            synced => synced?,
-        }
+        not_found_as(sync_directory(dir), ())?;
     }
     remove(mark)?;
     sync_directory(parent)
+}
+
+/// `result` with `io::ErrorKind::NotFound` read as `absent`: the entry is
+/// already not there, which is an outcome the caller accepts.
+fn not_found_as<T>(result: io::Result<T>, absent: T) -> io::Result<T> {
+    match result {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(absent),
+        outcome => outcome,
+    }
 }
 
 /// `path` with `suffix` appended to its last component.
@@ -92,11 +95,7 @@ fn sibling(path: &Path, suffix: &str) -> PathBuf {
 
 /// Whether an entry is at `path` (a symlink counts, followed or not).
 fn exists(path: &Path) -> io::Result<bool> {
-    match fs::symlink_metadata(path) {
-        Ok(_) => Ok(true),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error),
-    }
+    not_found_as(fs::symlink_metadata(path).map(|_| true), false)
 }
 
 /// Remove the entry at `path` (a directory with everything under it; a
@@ -107,10 +106,7 @@ fn remove(path: &Path) -> io::Result<()> {
         Ok(_) => fs::remove_file(path),
         Err(error) => Err(error),
     };
-    match removed {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        removed => removed,
-    }
+    not_found_as(removed, ())
 }
 
 /// Copy the directory `from` to the new `to`: files with their bytes and

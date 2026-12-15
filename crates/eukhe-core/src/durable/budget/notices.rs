@@ -424,9 +424,8 @@ pub(super) async fn deliver(harness: HarnessCell, closing: SessionClosing, notic
                 .map(drop)
         })
         .await;
-    match submitted {
-        Some(Ok(())) | None => {}
-        Some(Err(error)) => tracing::warn!(%error, "budget notice not delivered"),
+    if let Some(Err(error)) = submitted {
+        tracing::warn!(%error, "budget notice not delivered");
     }
 }
 

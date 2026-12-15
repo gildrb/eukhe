@@ -28,7 +28,7 @@ use eukhe_durable::types::{
 };
 use futures::StreamExt;
 
-use super::main_conversation::{SessionState, SESSION_DOC};
+use super::main_conversation::SESSION_DOC;
 use super::staging::rule::{self, Form, Obs, Pick, Seen};
 use crate::session::discovery::{
     looks_like_session_path, match_saved_session, session_cwd_matches, SavedSessionMatch,
@@ -292,9 +292,7 @@ async fn file_times(dir: &Path) -> Vec<SystemTime> {
         if !metadata.is_file() {
             continue;
         }
-        if let Ok(modified) = metadata.modified() {
-            times.push(modified);
-        }
+        times.extend(metadata.modified().ok());
     }
     times
 }
@@ -384,13 +382,9 @@ pub async fn read_session_document<D: DocToken>(
 ) -> Result<Option<D::Value>, DiscoveryError> {
     let dir = location.storage_dir();
     let (session, _) = open_view(&dir, cx).await?;
-    let read = match session.snapshot(token, locator, cx).await {
-        Ok(Some(value)) => from_json(&JsonValue::Object(value))
-            .map(Some)
-            .map_err(|error| DiscoveryError::Session(SessionError::other(error))),
-        Ok(None) => Ok(None),
-        Err(error) => Err(DiscoveryError::Session(error)),
-    };
+    let read = snapshot_doc(&session, token, locator, cx)
+        .await
+        .map_err(DiscoveryError::Session);
     close_view(&session, &dir, cx).await;
     read
 }
@@ -437,23 +431,32 @@ async fn close_view(session: &Session, dir: &Path, cx: &Context) {
     }
 }
 
+/// A session document decoded into `D::Value`, read through the session; an
+/// absent document reads as `None`.
+async fn snapshot_doc<D: DocToken>(
+    session: &Session,
+    token: &D,
+    locator: D::Locator<'_>,
+    cx: &Context,
+) -> SessionResult<Option<D::Value>> {
+    match session.snapshot(token, locator, cx).await? {
+        Some(value) => from_json(&JsonValue::Object(value))
+            .map(Some)
+            .map_err(SessionError::other),
+        None => Ok(None),
+    }
+}
+
 /// The main conversation (`eukhe.session.main`, else the root) and its
 /// `pi.agent`.
 async fn main_agent(
     session: &Session,
     cx: &Context,
 ) -> SessionResult<(ConversationId, Option<AgentState>)> {
-    let main = match session.snapshot(&SESSION_DOC, (), cx).await? {
-        Some(value) => {
-            let state: SessionState =
-                from_json(&JsonValue::Object(value)).map_err(SessionError::other)?;
-            state.main.unwrap_or(ROOT_CONVERSATION_ID)
-        }
-        None => ROOT_CONVERSATION_ID,
-    };
-    let agent = match session.snapshot(&AGENT_DOC, main, cx).await? {
-        Some(value) => Some(from_json(&JsonValue::Object(value)).map_err(SessionError::other)?),
-        None => None,
-    };
+    let main = snapshot_doc(session, &SESSION_DOC, (), cx)
+        .await?
+        .and_then(|state| state.main)
+        .unwrap_or(ROOT_CONVERSATION_ID);
+    let agent = snapshot_doc(session, &AGENT_DOC, main, cx).await?;
     Ok((main, agent))
 }

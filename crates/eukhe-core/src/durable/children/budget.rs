@@ -102,13 +102,15 @@ pub(super) fn named_budget(
         let Some(value) = budget.get(key).filter(|value| !value.is_null()) else {
             return Ok(None);
         };
-        let (amount, unit) = match scale {
-            Some(scale) => (scaled(value, scale), "number"),
-            None => (
-                value.as_u64().filter(|count| *count <= BUDGET_AMOUNT_MAX),
-                "integer",
-            ),
-        };
+        let (amount, unit) = scale.map_or_else(
+            || {
+                (
+                    value.as_u64().filter(|count| *count <= BUDGET_AMOUNT_MAX),
+                    "integer",
+                )
+            },
+            |scale| (scaled(value, scale), "number"),
+        );
         amount
             .map(Some)
             .ok_or_else(|| anyhow!("{operation} budget {key} must be a non-negative {unit}"))
@@ -367,9 +369,10 @@ pub async fn reconcile(
                     .map(|row| row.session_id),
             );
         }
-        match page.next {
-            Some(next) => cursor = Some(next),
-            None => break,
+        if let Some(next) = page.next {
+            cursor = Some(next);
+        } else {
+            break;
         }
     }
     for child in children.iter().filter(|child| !live.contains(*child)) {

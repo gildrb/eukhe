@@ -202,13 +202,15 @@ async fn fork_into(
         }),
         Err(error) => {
             if tokio::fs::try_exists(&staging).await.unwrap_or(true) {
-                if let Err(cleanup) = tokio::fs::remove_dir_all(&staging).await {
-                    tracing::warn!(
-                        staging = %staging.display(),
-                        error = %cleanup,
-                        "failed to remove the staging directory of a failed fork"
-                    );
-                }
+                let _ = tokio::fs::remove_dir_all(&staging)
+                    .await
+                    .inspect_err(|cleanup| {
+                        tracing::warn!(
+                            staging = %staging.display(),
+                            error = %cleanup,
+                            "failed to remove the staging directory of a failed fork"
+                        );
+                    });
             }
             Err(error)
         }
@@ -256,10 +258,8 @@ pub async fn fork_main_conversation(
     options.init = Some(Box::new(move |tx, id| {
         async move {
             let draft = tx.doc(&AGENT_DOC, id).await?;
-            if let Some(agent) = agent {
-                for (key, value) in agent.iter() {
-                    assign_json(&draft, key, value)?;
-                }
+            for (key, value) in agent.as_ref().into_iter().flat_map(|agent| agent.iter()) {
+                assign_json(&draft, key, value)?;
             }
             if let Some(cwd) = cwd {
                 assign_json(&draft, "cwd", &JsonValue::from(cwd))?;

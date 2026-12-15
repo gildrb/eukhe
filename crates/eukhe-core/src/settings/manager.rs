@@ -85,6 +85,13 @@ enum WriteFailure {
     Serialize(#[source] serde_json::Error),
 }
 
+/// Append `value` to `list` unless an equal entry is already in it.
+fn push_new<T: PartialEq>(list: &mut Vec<T>, value: T) {
+    if !list.contains(&value) {
+        list.push(value);
+    }
+}
+
 /// One loaded scope.
 #[derive(Default)]
 struct ScopeLoad {
@@ -144,16 +151,12 @@ impl SettingsManager {
         );
         errors.extend(layer.errors);
         for key in layer.withheld {
-            if !project_trust.ignored_keys.contains(&key) {
-                project_trust.ignored_keys.push(key);
-            }
+            push_new(&mut project_trust.ignored_keys, key);
         }
-        if let Some(message) = project_trust.warning(&[]) {
-            errors.push(SettingsError {
-                scope: SettingsScope::Project,
-                message,
-            });
-        }
+        errors.extend(project_trust.warning(&[]).map(|message| SettingsError {
+            scope: SettingsScope::Project,
+            message,
+        }));
         let mut cvars = layer.cvars;
         cvars.set_family(family);
         Self {
@@ -560,9 +563,7 @@ impl SettingsManager {
         let loaded = load_document(&document);
         for error in &loaded.rejected {
             let error = cfg_error(scope, SETTINGS_JSON, error);
-            if !self.errors.contains(&error) {
-                self.errors.push(error);
-            }
+            push_new(&mut self.errors, error);
         }
         match scope {
             SettingsScope::Global => {

@@ -394,12 +394,11 @@ fn bash_output_to_text(
         let longest = output
             .match_indices('`')
             .fold(0usize, |longest, (index, _)| {
-                let mut run = 0usize;
-                let mut chars = output[index..].chars();
-                while chars.next() == Some('`') {
-                    run += 1;
-                }
-                run.max(longest)
+                output[index..]
+                    .chars()
+                    .take_while(|&c| c == '`')
+                    .count()
+                    .max(longest)
             });
         let fence = "`".repeat(longest.max(3).max(longest + 1));
         text.push_str(&fence);
@@ -410,10 +409,8 @@ fn bash_output_to_text(
     }
     if cancelled {
         text.push_str("\n\n(command cancelled)");
-    } else if let Some(code) = exit_code {
-        if code != 0 {
-            let _ = write!(text, "\n\nCommand exited with code {code}");
-        }
+    } else if let Some(code) = exit_code.filter(|&code| code != 0) {
+        let _ = write!(text, "\n\nCommand exited with code {code}");
     }
     if omitted.is_some() || artifact.is_some() {
         text.push_str("\n\n");

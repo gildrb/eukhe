@@ -54,20 +54,15 @@ pub(crate) const ACCEPT_USAGE: &str = "Usage: /accept [status|clear] | /accept c
 /// rest, trimmed.
 fn word(text: &str) -> (&str, &str) {
     let text = text.trim_start();
-    match text.find(char::is_whitespace) {
-        Some(end) => (&text[..end], text[end..].trim_start()),
-        None => (text, ""),
-    }
+    text.find(char::is_whitespace)
+        .map_or((text, ""), |end| (&text[..end], text[end..].trim_start()))
 }
 
 /// One leading `--flag value` pair and the remaining command or condition.
 fn option(text: &str) -> Option<(&str, &str, &str)> {
     let (flag, rest) = word(text);
     let (value, rest) = word(rest);
-    if value.is_empty() {
-        return None;
-    }
-    Some((flag, value, rest))
+    (!value.is_empty()).then_some((flag, value, rest))
 }
 
 /// `judge` and `bend` accept one flag; only its last value counts.
@@ -154,18 +149,18 @@ fn law_files(root: &Path, dir: &Path) -> Vec<String> {
         let Ok(kind) = entry.file_type() else {
             continue;
         };
-        if kind.is_dir() {
-            if !name.starts_with('.') && name != "target" && name != "node_modules" {
-                found.extend(law_files(root, &path));
-            }
-        } else if kind.is_file()
+        let walkable = !name.starts_with('.') && name != "target" && name != "node_modules";
+        let law_file = kind.is_file()
             && name.ends_with(".bend")
             && std::fs::read_to_string(&path)
-                .is_ok_and(|text| text.lines().any(|line| line.starts_with("law ")))
-        {
-            if let Ok(relative) = path.strip_prefix(root) {
-                found.push(relative.to_string_lossy().replace('\\', "/"));
-            }
+                .is_ok_and(|text| text.lines().any(|line| line.starts_with("law ")));
+        if kind.is_dir() && walkable {
+            found.extend(law_files(root, &path));
+        } else if law_file {
+            found.extend(
+                path.strip_prefix(root)
+                    .map(|relative| relative.to_string_lossy().replace('\\', "/")),
+            );
         }
     }
     found

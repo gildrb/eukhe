@@ -125,13 +125,15 @@ async fn entries(runtime: &RlmRuntime, call: &HostCall) -> anyhow::Result<Value>
         .next
         .and_then(|_| page.items.last())
         .map(|entry| entry.id.get());
-    let mut projected = Vec::new();
-    for entry in &page.items {
-        let name = kind_name(&entry.kind);
-        if kind.is_none_or(|kind| kind == name) {
-            projected.push(project(entry, name)?);
-        }
-    }
+    let projected = page
+        .items
+        .iter()
+        .filter_map(|entry| {
+            let name = kind_name(&entry.kind);
+            kind.is_none_or(|kind| kind == name)
+                .then(|| project(entry, name))
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
     Ok(json!({ "entries": projected, "next": next }))
 }
 

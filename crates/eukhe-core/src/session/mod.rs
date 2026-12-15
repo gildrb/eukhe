@@ -146,14 +146,13 @@ fn apply_child_usage_attributions(entries: &mut [FileEntry]) {
 }
 
 fn generate_id(taken: impl Fn(&str) -> bool) -> String {
-    for _ in 0..100 {
-        let mut id = uuid::Uuid::new_v4().simple().to_string();
-        id.truncate(8);
-        if !taken(&id) {
-            return id;
-        }
-    }
-    uuid::Uuid::new_v4().to_string()
+    (0..100)
+        .find_map(|_| {
+            let mut id = uuid::Uuid::new_v4().simple().to_string();
+            id.truncate(8);
+            (!taken(&id)).then_some(id)
+        })
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())
 }
 
 /// v1 had no ids; threads are the whole file.

@@ -132,12 +132,13 @@ async fn shape(
             Some(call) => call,
             None => pin(chat, &harness, conversation, Pinned::Subagent, cx).await?,
         };
-        let mut state_rows: Vec<&Message> = Vec::new();
-        for (entry, contributed) in view.entries.iter().zip(&view.contributions) {
-            if lead_of(entry) == Lead::State {
-                state_rows.extend(contributed.iter().map(AsRef::as_ref));
-            }
-        }
+        let state_rows: Vec<&Message> = view
+            .entries
+            .iter()
+            .zip(&view.contributions)
+            .filter(|(entry, _)| lead_of(entry) == Lead::State)
+            .flat_map(|(_, contributed)| contributed.iter().map(AsRef::as_ref))
+            .collect();
         return Ok(request_messages(&call, messages, 0, |message| {
             state_rows.contains(&message)
         }));
@@ -185,13 +186,12 @@ async fn shape(
 /// before a run pins, the logger holds the run's own entries back). The
 /// view keeps only the lines before these.
 fn verbatim_lines(entries: &[Arc<EntryRecord>], logged: Option<EntryId>) -> SessionResult<u64> {
-    let mut lines = 0u64;
-    for entry in entries {
-        if logged.is_some_and(|through| entry.id <= through) {
-            lines += entry_lines(entry)?.len() as u64;
-        }
-    }
-    Ok(lines)
+    entries
+        .iter()
+        .filter(|entry| logged.is_some_and(|through| entry.id <= through))
+        .map(|entry| entry_lines(entry).map(|lines| lines.len() as u64))
+        .collect::<SessionResult<Vec<_>>>()
+        .map(|counts| counts.into_iter().sum())
 }
 
 /// The last entry of `conversation` the chat log holds, if any.

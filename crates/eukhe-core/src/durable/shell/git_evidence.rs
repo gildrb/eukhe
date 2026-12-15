@@ -131,14 +131,10 @@ fn push(rest: &[String]) -> Option<GitCommand> {
 
 /// `spec` when it updates one ref without force (no `+`, no deletion).
 fn refspec(spec: &str) -> Option<Refspec> {
-    if spec.starts_with('+') {
-        return None;
-    }
-    let (src, dst) = match spec.split_once(':') {
-        Some((src, dst)) => (src, Some(dst)),
-        None => (spec, None),
-    };
-    if src.is_empty() || dst.is_some_and(str::is_empty) {
+    let (src, dst) = spec
+        .split_once(':')
+        .map_or((spec, None), |(src, dst)| (src, Some(dst)));
+    if spec.starts_with('+') || src.is_empty() || dst.is_some_and(str::is_empty) {
         return None;
     }
     Some(Refspec {
@@ -171,10 +167,10 @@ fn message(rest: &[String]) -> Option<String> {
                 if before.contains(['F', 'C', 'c', 't', 'S', 'u']) {
                     return None;
                 }
-                paragraphs.push(match attached {
-                    "" => words.next()?.clone(),
-                    attached => attached.to_owned(),
-                });
+                let text = (!attached.is_empty())
+                    .then(|| attached.to_owned())
+                    .or_else(|| words.next().cloned())?;
+                paragraphs.push(text);
             }
         }
     }
@@ -264,10 +260,8 @@ async fn step(cwd: &Path, command: GitCommand) -> Option<GitStep> {
 /// The branch a push destination names: `refs/heads/<branch>` or a bare
 /// name; any other ref (a tag, a note) is none.
 fn branch_name(dst: &str) -> Option<&str> {
-    match dst.strip_prefix("refs/heads/") {
-        Some(branch) => Some(branch),
-        None => (!dst.starts_with("refs/") && dst != "HEAD").then_some(dst),
-    }
+    dst.strip_prefix("refs/heads/")
+        .or_else(|| (!dst.starts_with("refs/") && dst != "HEAD").then_some(dst))
 }
 
 /// The branch of `remote` a push with no refspec updates from the local
@@ -345,13 +339,12 @@ async fn seen(record: JsonValue) -> Seen {
             message,
         } => {
             let made = git_output(&repo, &["log", "-1", "--format=%P%x00%B", "HEAD"]).await;
-            match made.as_deref().and_then(|made| made.split_once('\0')) {
-                Some((parents, made)) => {
+            made.as_deref()
+                .and_then(|made| made.split_once('\0'))
+                .is_some_and(|(parents, made)| {
                     parents.split_whitespace().next() == head.as_deref()
                         && message.is_none_or(|message| cleaned(&message) == cleaned(made))
-                }
-                None => false,
-            }
+                })
         }
     };
     if landed {

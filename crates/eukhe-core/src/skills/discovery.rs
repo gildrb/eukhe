@@ -30,16 +30,14 @@ fn detect_python_skill(
         return None;
     }
     let import_name = name.replace('-', "_");
-    let problem = if !is_valid_python_import_name(&import_name) {
-        format!("python skill import name \"{import_name}\" is invalid")
-    } else if !skill_dir
-        .join("src")
-        .join(&import_name)
-        .join("__init__.py")
-        .is_file()
-    {
-        format!("python skill package src/{import_name}/__init__.py not found")
-    } else {
+    let package_file = skill_dir.join("src").join(&import_name).join("__init__.py");
+    let problem = (!is_valid_python_import_name(&import_name))
+        .then(|| format!("python skill import name \"{import_name}\" is invalid"))
+        .or_else(|| {
+            (!package_file.is_file())
+                .then(|| format!("python skill package src/{import_name}/__init__.py not found"))
+        });
+    let Some(problem) = problem else {
         return Some(SkillPythonMetadata {
             import_name,
             package_path: skill_dir.to_path_buf(),
@@ -91,11 +89,11 @@ pub(crate) fn load_skill_from_file(
         .unwrap_or_default()
         .to_string();
 
-    let python = if file_path.file_name().is_some_and(|n| n == "SKILL.md") {
-        detect_python_skill(skill_dir, &name, &mut diagnostics)
-    } else {
-        None
-    };
+    let python = file_path
+        .file_name()
+        .is_some_and(|n| n == "SKILL.md")
+        .then(|| detect_python_skill(skill_dir, &name, &mut diagnostics))
+        .flatten();
     let skill = Skill {
         name,
         description,

@@ -270,10 +270,11 @@ pub(super) async fn write_records(harness: Harness, mut queue: mpsc::UnboundedRe
                 true,
                 None,
             );
-            let delivered = match main_conversation_id(&harness, &BACKGROUND_CONTEXT).await {
-                Ok(main) => submit_notice(&harness, main, &notice, &BACKGROUND_CONTEXT).await,
-                Err(error) => Err(error.into()),
-            };
+            let delivered = async {
+                let main = main_conversation_id(&harness, &BACKGROUND_CONTEXT).await?;
+                submit_notice(&harness, main, &notice, &BACKGROUND_CONTEXT).await
+            }
+            .await;
             if let Err(error) = delivered {
                 tracing::error!(job = %id, %error, "the notice of a failed job end failed");
             }
@@ -341,9 +342,10 @@ pub(super) async fn settle_stale(
         return Ok(());
     };
     let job: JobDocState = from_json(&JsonValue::Object(value)).map_err(SessionError::other)?;
-    let seen = match job.exit {
-        Some(_) => Seen::Landed,
-        None => Seen::Dark,
+    let seen = if job.exit.is_some() {
+        Seen::Landed
+    } else {
+        Seen::Dark
     };
     let (_, verdict) = once::restart(
         [Record::Intended, Record::Started],

@@ -113,12 +113,12 @@ pub fn extract_json_object(text: &str) -> Result<serde_json::Value, RefineParseE
         return parse_json_candidate(trimmed);
     }
     // Fenced block: ``` or ```json ... ```.
-    if let Some(start) = trimmed.find("```") {
-        let after_fence = &trimmed[start + 3..];
-        let after_lang = after_fence.trim_start_matches("json").trim_start();
-        if let Some(end) = after_lang.find("```") {
-            return parse_json_candidate(after_lang[..end].trim());
-        }
+    if let Some(candidate) = trimmed
+        .find("```")
+        .map(|start| trimmed[start + 3..].trim_start_matches("json").trim_start())
+        .and_then(|after_lang| after_lang.find("```").map(|end| after_lang[..end].trim()))
+    {
+        return parse_json_candidate(candidate);
     }
     let start = trimmed.find('{');
     let end = trimmed.rfind('}');

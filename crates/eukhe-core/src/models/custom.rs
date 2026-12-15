@@ -247,10 +247,7 @@ impl ModelsConfig {
             };
             let checked = serde_json::from_value::<ProviderConfig>(entry)
                 .map_err(ProviderError::Schema)
-                .and_then(|provider| {
-                    provider.validate(origin)?;
-                    Ok(provider)
-                });
+                .and_then(|provider| provider.validate(origin).map(|()| provider));
             match checked {
                 Ok(provider) => {
                     load.config.providers.insert(id, provider);
@@ -281,44 +278,57 @@ impl ProviderConfig {
             .model_overrides
             .as_ref()
             .is_some_and(|overrides| !overrides.is_empty());
-        if models.is_empty() {
-            if self.base_url.is_none()
+        let entry_error = if models.is_empty() {
+            (self.base_url.is_none()
                 && self.headers.is_none()
                 && self.compat.is_none()
                 && !has_model_overrides
-                && self.request_dedup.is_none()
-            {
-                return Err(ProviderError::NothingConfigured);
-            }
-        } else if origin == ProviderOrigin::Custom {
-            if self.base_url.is_none() {
-                return Err(ProviderError::MissingBaseUrl);
-            }
-            if self.api_key.is_none() {
-                return Err(ProviderError::MissingApiKey);
-            }
-        }
-        for model in models {
-            if self.api.is_none() && model.api.is_none() && origin == ProviderOrigin::Custom {
-                return Err(ProviderError::MissingApi {
+                && self.request_dedup.is_none())
+            .then_some(ProviderError::NothingConfigured)
+        } else {
+            (origin == ProviderOrigin::Custom)
+                .then(|| {
+                    self.base_url
+                        .is_none()
+                        .then_some(ProviderError::MissingBaseUrl)
+                        .or_else(|| {
+                            self.api_key
+                                .is_none()
+                                .then_some(ProviderError::MissingApiKey)
+                        })
+                })
+                .flatten()
+        };
+        entry_error
+            .or_else(|| {
+                models
+                    .iter()
+                    .find_map(|model| self.model_error(model, origin))
+            })
+            .map_or(Ok(()), Err)
+    }
+
+    /// The first check one model definition fails, in `validate`'s order.
+    fn model_error(
+        &self,
+        model: &ModelDefinition,
+        origin: ProviderOrigin,
+    ) -> Option<ProviderError> {
+        (self.api.is_none() && model.api.is_none() && origin == ProviderOrigin::Custom)
+            .then(|| ProviderError::MissingApi {
+                model: model.id.clone(),
+            })
+            .or_else(|| model.id.is_empty().then_some(ProviderError::MissingModelId))
+            .or_else(|| {
+                (model.context_window == Some(0)).then(|| ProviderError::InvalidContextWindow {
                     model: model.id.clone(),
-                });
-            }
-            if model.id.is_empty() {
-                return Err(ProviderError::MissingModelId);
-            }
-            if model.context_window == Some(0) {
-                return Err(ProviderError::InvalidContextWindow {
+                })
+            })
+            .or_else(|| {
+                (model.max_tokens == Some(0)).then(|| ProviderError::InvalidMaxTokens {
                     model: model.id.clone(),
-                });
-            }
-            if model.max_tokens == Some(0) {
-                return Err(ProviderError::InvalidMaxTokens {
-                    model: model.id.clone(),
-                });
-            }
-        }
-        Ok(())
+                })
+            })
     }
 
     /// Whether [`Self::rewrite_built_in`] changes the built-in model
@@ -591,15 +601,20 @@ fn merge_compat(object: &mut Map<String, Value>, over: Option<&Value>) {
     };
     merge_at(object, "compat", |compat| {
         for (key, value) in over {
-            if matches!(key.as_str(), "openRouterRouting" | "vercelGatewayRouting") {
-                if let (Some(Value::Object(existing)), Value::Object(incoming)) =
-                    (compat.get_mut(key), value)
-                {
+            let extended = matches!(key.as_str(), "openRouterRouting" | "vercelGatewayRouting")
+                .then(|| {
+                    let (Some(Value::Object(existing)), Value::Object(incoming)) =
+                        (compat.get_mut(key), value)
+                    else {
+                        return false;
+                    };
                     existing.extend(incoming.clone());
-                    continue;
-                }
+                    true
+                })
+                .unwrap_or(false);
+            if !extended {
+                compat.insert(key.clone(), value.clone());
             }
-            compat.insert(key.clone(), value.clone());
         }
     });
 }

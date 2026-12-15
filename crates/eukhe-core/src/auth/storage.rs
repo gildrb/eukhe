@@ -293,15 +293,15 @@ impl AuthStorageBackend for FileAuthStorageBackend {
         let now_identity = fs::metadata(&real)
             .ok()
             .map(|metadata| stat_identity(&metadata));
-        if let Some(identity) = now_identity {
-            let cache = read_cache()
+        if let Some(content) = now_identity.and_then(|identity| {
+            read_cache()
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(entry) = cache.get(&real) {
-                if entry.identity == identity {
-                    return Ok(Some(entry.content.clone()));
-                }
-            }
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(&real)
+                .filter(|entry| entry.identity == identity)
+                .map(|entry| entry.content.clone())
+        }) {
+            return Ok(Some(content));
         }
         // Miss: the full protocol read — the lock protocol is unchanged.
         let content = match Self::acquire_lock(&real) {
@@ -459,24 +459,25 @@ pub fn edit_storage_data(
     content: Option<&str>,
     decide: impl FnOnce(&AuthStorageData) -> Option<config::Edit<String, serde_json::Value>>,
 ) -> Result<Option<AuthStorageData>> {
-    let (data, read, broken) = match content.filter(|content| !content.is_empty()) {
+    let (data, read, broken) = match content
+        .filter(|content| !content.is_empty())
+        .map(|content| parse_storage_data(Some(content)))
+    {
         None => (AuthStorageData::default(), config::Read::Missing, None),
-        Some(content) => match parse_storage_data(Some(content)) {
-            Ok(data) => {
-                let read = config::Read::Parsed(
-                    data.0
-                        .iter()
-                        .map(|(key, value)| (key.clone(), value.clone()))
-                        .collect(),
-                );
-                (data, read, None)
-            }
-            Err(error) => (
-                AuthStorageData::default(),
-                config::Read::Broken,
-                Some(error),
-            ),
-        },
+        Some(Ok(data)) => {
+            let read = config::Read::Parsed(
+                data.0
+                    .iter()
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect(),
+            );
+            (data, read, None)
+        }
+        Some(Err(error)) => (
+            AuthStorageData::default(),
+            config::Read::Broken,
+            Some(error),
+        ),
     };
     let Some(edit) = decide(&data) else {
         return match broken {

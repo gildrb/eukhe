@@ -200,6 +200,14 @@ pub(crate) fn git(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
     output.status.success().then_some(output.stdout)
 }
 
+/// The top of the git workspace containing `dir`, when it is one: the
+/// `git rev-parse --show-toplevel` output decoded to a path. `None` outside
+/// a git repository.
+fn git_toplevel(dir: &Path) -> Option<PathBuf> {
+    git(dir, &["rev-parse", "--show-toplevel"])
+        .map(|top| PathBuf::from(String::from_utf8_lossy(&top).trim_end_matches('\n')))
+}
+
 /// git's empty tree: the baseline of a repository with no commit yet.
 pub(crate) const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
@@ -246,8 +254,7 @@ fn committed_blocking(cwd: &Path, baseline: Option<&str>) -> Option<String> {
 
 fn fingerprint_blocking(cwd: &Path) -> [u8; 32] {
     let mut hasher = Sha256::new();
-    if let Some(top) = git(cwd, &["rev-parse", "--show-toplevel"]) {
-        let top = PathBuf::from(String::from_utf8_lossy(&top).trim_end_matches('\n'));
+    if let Some(top) = git_toplevel(cwd) {
         hasher.update(b"git\0");
         hash_git(&top, &mut hasher);
     } else {
@@ -380,8 +387,7 @@ pub(crate) async fn workspace_files(cwd: &Path, max_chars: usize) -> Option<Stri
 }
 
 fn files_blocking(cwd: &Path, max_chars: usize) -> Option<String> {
-    let (title, root, paths) = if let Some(top) = git(cwd, &["rev-parse", "--show-toplevel"]) {
-        let top = PathBuf::from(String::from_utf8_lossy(&top).trim_end_matches('\n'));
+    let (title, root, paths) = if let Some(top) = git_toplevel(cwd) {
         let listed = git(&top, &["ls-files", "--others", "--exclude-standard", "-z"])?;
         let paths: Vec<String> = listed
             .split(|byte| *byte == 0)

@@ -70,14 +70,14 @@ pub(in crate::durable) fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
 }
 
 fn injection(entry: &EntryRecord) -> Option<Value> {
-    if entry.kind != CUSTOM_ENTRY.kind() {
-        return None;
-    }
-    let data = entry.data.as_ref()?;
-    if data["customType"].as_str() != Some(INJECTION) {
-        return None;
-    }
-    from_json::<CustomEntryData>(data).ok()?.details
+    entry
+        .data
+        .as_ref()
+        .filter(|data| {
+            entry.kind == CUSTOM_ENTRY.kind() && data["customType"].as_str() == Some(INJECTION)
+        })
+        .and_then(|data| from_json::<CustomEntryData>(data).ok())
+        .and_then(|custom| custom.details)
 }
 
 fn apply_gaps(rules: &mut Vec<Rule>, gap: usize, view: &ContextView) {
@@ -165,27 +165,32 @@ impl Active {
         kind: Feedback,
         matched: impl Iterator<Item = (&'a Rule, &'a Output, &'a str)>,
     ) -> HookResult<EntryDraft> {
+        let matched: Vec<_> = matched.collect();
+        if matched.is_empty() {
+            return Ok(None);
+        }
         let (tag, instruction) = match kind {
             Feedback::Interrupt => ("system-interrupt", "Output interrupted: violated a user-defined rule. Retry the response and comply with the rule below."),
             Feedback::Warning => ("system-reminder", "A rule judge flagged the preceding output. It was not interrupted. Check it against the rule below and fix any real violation now. If the flag was a false positive, continue."),
         };
-        let mut content = String::new();
-        let mut names = Vec::new();
-        for (rule, output, pattern) in matched {
-            names.push(rule.name.clone());
-            if !content.is_empty() {
-                content.push_str("\n\n");
-            }
-            let origin = output.origin();
-            let _ = write!(
-                content,
-                "<{tag} reason=\"rule_violation\" rule=\"{}\" trigger=\"{pattern}\" where=\"{origin}\">\n{instruction}\n\n{body}\n</{tag}>",
-                rule.name, body = rule.body
-            );
-        }
-        if names.is_empty() {
-            return Ok(None);
-        }
+        let names: Vec<String> = matched
+            .iter()
+            .map(|(rule, _, _)| rule.name.clone())
+            .collect();
+        let content = matched
+            .iter()
+            .map(|(rule, output, pattern)| {
+                let origin = output.origin();
+                let mut block = String::new();
+                let _ = write!(
+                    block,
+                    "<{tag} reason=\"rule_violation\" rule=\"{}\" trigger=\"{pattern}\" where=\"{origin}\">\n{instruction}\n\n{body}\n</{tag}>",
+                    rule.name, body = rule.body
+                );
+                block
+            })
+            .collect::<Vec<_>>()
+            .join("\n\n");
         Ok(Some(custom_entry_draft(
             INJECTION,
             UserContent::Text(content),
@@ -332,15 +337,16 @@ fn completed(active: Arc<Active>) -> ReviewResponse {
             tokio::task::spawn_blocking(move || {
                 active.feedback(
                     Feedback::Interrupt,
-                    active.rules.iter().filter_map(|rule| {
-                        if rule.question.is_some() {
-                            return None;
-                        }
-                        let output = complete.iter().find(|output| rule.matches(output))?;
-                        // A judge-less rule fires on its triggers or on structural patterns; a
-                        // structural match has no regex to name, so the origin carries the weight.
-                        Some((rule, output, rule.regex_hit(&output.content).unwrap_or("*")))
-                    }),
+                    active
+                        .rules
+                        .iter()
+                        .filter(|rule| rule.question.is_none())
+                        .filter_map(|rule| {
+                            let output = complete.iter().find(|output| rule.matches(output))?;
+                            // A judge-less rule fires on its triggers or on structural patterns; a
+                            // structural match has no regex to name, so the origin carries the weight.
+                            Some((rule, output, rule.regex_hit(&output.content).unwrap_or("*")))
+                        }),
                 )
             })
             .await
@@ -359,19 +365,19 @@ fn judged(active: Arc<Active>, deps: Arc<HostDeps>, cx: Context) -> ReviewRespon
         let cx = cx.clone();
         async move {
             let (active, complete, candidates) = tokio::task::spawn_blocking(move || {
-                let mut candidates = Vec::new();
-                for (i, rule) in active
+                let candidates: Vec<(usize, usize)> = active
                     .rules
                     .iter()
                     .enumerate()
                     .filter(|(_, rule)| rule.question.is_some())
-                {
-                    for (j, output) in complete.iter().enumerate() {
-                        if rule.matches(output) {
-                            candidates.push((i, j));
-                        }
-                    }
-                }
+                    .flat_map(|(i, rule)| {
+                        complete
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, output)| rule.matches(output))
+                            .map(move |(j, _)| (i, j))
+                    })
+                    .collect();
                 (active, complete, candidates)
             })
             .await

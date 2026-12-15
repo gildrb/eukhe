@@ -65,14 +65,14 @@ const REASON_CHARS: usize = 200;
 pub async fn undo_turn(session: &EukheSession, cx: &Context) -> Result<UndoReply, UndoError> {
     let snapshots = session.turn_snapshots().ok_or(UndoError::NoSnapshots)?;
     let main = session.main().id();
-    let live = match session.harness().snapshot(&LIVE_DOC, main, cx).await? {
-        Some(value) => {
-            from_json::<LiveState>(&JsonValue::Object(value))
-                .map_err(eukhe_durable::session::SessionError::from)?
-                .run
-        }
-        None => None,
-    };
+    let live = session
+        .harness()
+        .snapshot(&LIVE_DOC, main, cx)
+        .await?
+        .map(|value| from_json::<LiveState>(&JsonValue::Object(value)))
+        .transpose()
+        .map_err(eukhe_durable::session::SessionError::from)?
+        .map(|state| state.run);
     if live.is_some() {
         return Err(UndoError::RunInProgress);
     }
@@ -100,13 +100,12 @@ pub async fn turn_diff(
 
 /// The snapshot of `turn` is kept: refused when its turn has none.
 fn kept(loaded: &Loaded, turn: u64) -> Result<(), UndoError> {
-    if let Some(reason) = loaded.lost.get(&turn) {
-        return Err(UndoError::NoTurnSnapshot {
+    loaded.lost.get(&turn).map_or(Ok(()), |reason| {
+        Err(UndoError::NoTurnSnapshot {
             turn,
             reason: reason.clone(),
-        });
-    }
-    Ok(())
+        })
+    })
 }
 
 /// The irreversible effects of `run` in `ledger`, in ledger order (the
@@ -497,16 +496,14 @@ fn entries_of(
             now: change.now,
         })
         .collect();
-    if !held.is_empty() {
-        let named: BTreeSet<_> = entries.iter().map(|entry| &entry.path).collect();
-        held.retain(|path| !named.contains(path));
-        entries.extend(held.into_iter().map(|path| Entry {
-            path,
-            before: None,
-            now: None,
-            reach: Reach::Held,
-        }));
-    }
+    let named: BTreeSet<_> = entries.iter().map(|entry| &entry.path).collect();
+    held.retain(|path| !named.contains(path));
+    entries.extend(held.into_iter().map(|path| Entry {
+        path,
+        before: None,
+        now: None,
+        reach: Reach::Held,
+    }));
     entries.sort_by(|a, b| a.path.cmp(&b.path));
     entries
 }

@@ -51,6 +51,27 @@ fn set_mtime(path: &Path, seconds: i64, nanoseconds: i64) -> io::Result<()> {
     Ok(())
 }
 
+/// The contention error every "another process holds this lock" answer
+/// carries (the TS protocol's ELOCKED): a fresh foreign lock at acquire
+/// time, or a live or not-yet-stale incumbent at judge time.
+fn held(path: &Path) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::WouldBlock,
+        format!("Lock file is already being held: {}", path.display()),
+    )
+}
+
+/// A removal whose path already vanished succeeds like any other: a
+/// racing reclaimer that got there first left nothing to remove, which
+/// is the state the caller wanted anyway.
+fn removed(result: io::Result<()>) -> io::Result<()> {
+    match result {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
 /// An exclusive cross-process lock on `{path}.lock`, released on drop by
 /// removing the directory.
 #[derive(Debug)]
@@ -104,12 +125,7 @@ impl LockDir {
                 // fresh attempt; a reappearing rival is contention.
                 match Self::create(&path, owner.as_deref()) {
                     Ok(()) => Ok(LockDir { path, owner }),
-                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                        Err(io::Error::new(
-                            io::ErrorKind::WouldBlock,
-                            format!("Lock file is already being held: {}", path.display()),
-                        ))
-                    }
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(held(&path)),
                     Err(error) => Err(error),
                 }
             }
@@ -132,20 +148,7 @@ impl LockDir {
         attempts: u32,
         interval: Duration,
     ) -> io::Result<Self> {
-        let mut attempt = 0;
-        loop {
-            match Self::acquire(file, stale_after) {
-                Ok(guard) => return Ok(guard),
-                Err(error) if error.kind() != io::ErrorKind::WouldBlock => return Err(error),
-                Err(error) => {
-                    attempt += 1;
-                    if attempt >= attempts {
-                        return Err(error);
-                    }
-                    std::thread::sleep(interval);
-                }
-            }
-        }
+        Self::retry_acquire(attempts, interval, || Self::acquire(file, stale_after))
     }
 
     /// Acquire a harness-state lock with a PID and per-process token.
@@ -172,9 +175,23 @@ impl LockDir {
             ),
             None => format!("{} {token}.{}", std::process::id(), uuid::Uuid::new_v4()),
         };
+        Self::retry_acquire(attempts, interval, || {
+            Self::acquire_with_owner(file, stale_after, Some(owner.clone()))
+        })
+    }
+
+    /// The bounded retry both acquire paths share: only a fresh foreign
+    /// lock (`WouldBlock`) is retried, sleeping `interval` between
+    /// attempts; any other error returns immediately, and the final
+    /// `WouldBlock` is returned after the last attempt.
+    fn retry_acquire(
+        attempts: u32,
+        interval: Duration,
+        acquire: impl Fn() -> io::Result<Self>,
+    ) -> io::Result<Self> {
         let mut attempt = 0;
         loop {
-            match Self::acquire_with_owner(file, stale_after, Some(owner.clone())) {
+            match acquire() {
                 Ok(guard) => return Ok(guard),
                 Err(error) if error.kind() != io::ErrorKind::WouldBlock => return Err(error),
                 Err(error) => {
@@ -282,17 +299,11 @@ impl LockDir {
             // only when no live flock holder guards it, so a concurrently
             // running pre-compat binary is not clobbered mid-write.
             if Self::legacy_flock_held(path) {
-                return Err(io::Error::new(
-                    io::ErrorKind::WouldBlock,
-                    format!("Lock file is already being held: {}", path.display()),
-                ));
+                return Err(held(path));
             }
-            match fs::remove_file(path) {
-                Ok(()) => return Ok(()),
-                // A racing reclaim removed it first: retry the create.
-                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-                Err(error) => return Err(error),
-            }
+            // A racing reclaim removed it first: retry the create.
+            removed(fs::remove_file(path))?;
+            return Ok(());
         }
         if metadata.is_dir() {
             let modified = metadata.modified()?;
@@ -306,30 +317,17 @@ impl LockDir {
                     .as_deref()
                     .is_some_and(|owner| !Self::owner_dead(owner))
                 {
-                    return Err(io::Error::new(
-                        io::ErrorKind::WouldBlock,
-                        format!("Lock file is already being held: {}", path.display()),
-                    ));
+                    return Err(held(path));
                 }
-                match fs::remove_file(&owner_path) {
-                    Ok(()) => {}
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                    Err(error) => return Err(error),
-                }
-                // Stale: remove and let the caller retry.
-                match fs::remove_dir(path) {
-                    Ok(()) => return Ok(()),
-                    // A racing holder released it first.
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-                    Err(error) => return Err(error),
-                }
+                removed(fs::remove_file(&owner_path))?;
+                // Stale: remove and let the caller retry. A racing holder
+                // released it first: retry the create.
+                removed(fs::remove_dir(path))?;
+                return Ok(());
             }
         }
         // Live lock: contention.
-        Err(io::Error::new(
-            io::ErrorKind::WouldBlock,
-            format!("Lock file is already being held: {}", path.display()),
-        ))
+        Err(held(path))
     }
 
     /// True while another process holds the pre-compat flock on a legacy
@@ -356,10 +354,8 @@ impl LockDir {
                 return;
             }
         }
-        if let Err(error) = fs::remove_dir(&self.path) {
-            if error.kind() != io::ErrorKind::NotFound {
-                tracing::warn!("failed to release lock {}: {error}", self.path.display());
-            }
+        if let Err(error) = removed(fs::remove_dir(&self.path)) {
+            tracing::warn!("failed to release lock {}: {error}", self.path.display());
         }
     }
 }

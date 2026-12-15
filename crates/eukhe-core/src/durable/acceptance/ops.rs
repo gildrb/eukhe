@@ -238,9 +238,7 @@ pub(crate) async fn assign(
                 // An attack was made on the checks it replaces.
                 doc.attacks.clear();
                 doc.adopt(&next, None)?;
-                if let Some(max_returns) = max_returns {
-                    doc.max_returns = max_returns;
-                }
+                doc.max_returns = max_returns.unwrap_or(doc.max_returns);
                 doc.last_end = None;
                 doc.yield_record = None;
                 doc.workspace = Some(workspace);
@@ -362,12 +360,12 @@ pub(crate) async fn checks_at(
     task_id: eukhe_durable::types::TaskId,
     cx: &Context,
 ) -> SessionResult<AnswerChecks> {
-    let Some(doc) = stored(reader, conversation_id, cx).await? else {
+    let Some(doc) = stored(reader, conversation_id, cx)
+        .await?
+        .filter(|doc| !doc.checks.is_empty())
+    else {
         return Ok(AnswerChecks::Unchecked);
     };
-    if doc.checks.is_empty() {
-        return Ok(AnswerChecks::Unchecked);
-    }
     let returned = doc
         .yield_record
         .as_ref()
@@ -412,8 +410,7 @@ pub(crate) async fn autonomous_checks(
         .filter(|spec| !current.contains(spec))
         .collect();
     let specs = match (current.is_empty(), fresh.is_empty()) {
-        (true, true) => owner_checks(Vec::new(), true),
-        (true, false) => owner_checks(fresh, true),
+        (true, _) => owner_checks(fresh, true),
         (false, true) if max_returns.is_none() => return Ok(()),
         (false, _) => current.into_iter().chain(fresh).collect(),
     };

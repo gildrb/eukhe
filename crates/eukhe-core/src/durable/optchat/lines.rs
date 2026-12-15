@@ -65,18 +65,17 @@ pub(crate) fn lead_of(entry: &EntryRecord) -> Lead {
 /// A `pi.user` entry whose origin does not decode, or a report whose text
 /// does not start with its header.
 pub(crate) fn entry_lines(entry: &EntryRecord) -> SessionResult<Vec<LogLine>> {
-    let mut lines = Vec::new();
-    for (kind, text, images) in whole_lines(entry)? {
-        let mut images = Some(images);
-        for piece in split_text(&text) {
-            lines.push(LogLine {
+    Ok(whole_lines(entry)?
+        .into_iter()
+        .flat_map(|(kind, text, images)| {
+            let mut images = Some(images);
+            split_text(&text).into_iter().map(move |piece| LogLine {
                 kind,
                 text: piece,
                 images: images.take().unwrap_or_default(),
-            });
-        }
-    }
-    Ok(lines)
+            })
+        })
+        .collect())
 }
 
 /// A chat as `zoom("Name")` gives it: each of its entries' log lines as
@@ -88,9 +87,11 @@ pub(crate) fn entry_lines(entry: &EntryRecord) -> SessionResult<Vec<LogLine>> {
 pub(crate) fn chat_text(entries: &[EntryRecord]) -> SessionResult<String> {
     let mut lines = Vec::new();
     for entry in entries {
-        for (kind, text, _) in whole_lines(entry)? {
-            lines.push(labeled(kind, &text));
-        }
+        lines.extend(
+            whole_lines(entry)?
+                .into_iter()
+                .map(|(kind, text, _)| labeled(kind, &text)),
+        );
     }
     Ok(lines.join("\n"))
 }
@@ -104,13 +105,11 @@ fn whole_lines(entry: &EntryRecord) -> SessionResult<Vec<WholeLine>> {
     let messages = entry.model.as_deref().unwrap_or_default();
     if is_input_entry(entry) {
         let origin = input_origin(entry)?;
-        let mut lines = Vec::new();
-        for message in messages {
-            if let Some(line) = user_input_line(message, &origin)? {
-                lines.push(line);
-            }
-        }
-        return Ok(lines);
+        return messages
+            .iter()
+            .map(|message| user_input_line(message, &origin))
+            .collect::<SessionResult<Vec<_>>>()
+            .map(|lines| lines.into_iter().flatten().collect());
     }
     if entry.kind == ASSISTANT_ENTRY.kind() {
         return Ok(messages.iter().flat_map(assistant_lines).collect());
@@ -189,6 +188,13 @@ fn user_input_line(message: &Message, origin: &InputOrigin) -> SessionResult<Opt
     })
 }
 
+/// The talk accumulated so far, as one Eukhe entry when it is not blank.
+fn flush_talk(entries: &mut Vec<WholeLine>, talk: &mut String) {
+    if !talk.trim().is_empty() {
+        entries.push((Kind::Eukhe, std::mem::take(talk), Vec::new()));
+    }
+}
+
 fn assistant_lines(message: &Message) -> Vec<WholeLine> {
     let Message::Assistant(assistant) = message else {
         return Vec::new();
@@ -204,19 +210,14 @@ fn assistant_lines(message: &Message) -> Vec<WholeLine> {
                 talk.push_str(&text.text);
             }
             AssistantContentBlock::ToolCall(call) => {
-                if !talk.trim().is_empty() {
-                    entries.push((Kind::Eukhe, std::mem::take(&mut talk), Vec::new()));
-                }
-                talk.clear();
+                flush_talk(&mut entries, &mut talk);
                 let arguments = serde_json::Value::Object(call.arguments.clone());
                 entries.push((Kind::Tool, format!("{} {arguments}", call.name), Vec::new()));
             }
             AssistantContentBlock::Thinking(_) => {}
         }
     }
-    if !talk.trim().is_empty() {
-        entries.push((Kind::Eukhe, talk, Vec::new()));
-    }
+    flush_talk(&mut entries, &mut talk);
     entries
 }
 

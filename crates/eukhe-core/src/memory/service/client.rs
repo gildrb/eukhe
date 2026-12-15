@@ -179,11 +179,9 @@ impl Client {
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .remove(&frame.id);
                     // A reply with no waiter answers a posted release or a
-                    // request whose requester stopped waiting.
-                    if let Some(waiter) = waiter {
-                        // The requester may be stopping right now.
-                        let _ = waiter.send(frame.outcome);
-                    }
+                    // request whose requester stopped waiting; the requester
+                    // may be stopping right now.
+                    let _ = waiter.map(|waiter| waiter.send(frame.outcome));
                 }
                 closed.store(true, Ordering::SeqCst);
                 pending
@@ -300,12 +298,11 @@ pub(super) async fn write_lines(
     mut lines: tokio::sync::mpsc::UnboundedReceiver<String>,
 ) {
     while let Some(line) = lines.recv().await {
-        let written = match writer.write_all(line.as_bytes()).await {
-            Ok(()) => writer.flush().await,
-            Err(error) => Err(error),
-        };
-        if written.is_err() {
-            // The peer went away; the reading side sees the connection end.
+        // The peer went away; the reading side sees the connection end.
+        if writer.write_all(line.as_bytes()).await.is_err() {
+            return;
+        }
+        if writer.flush().await.is_err() {
             return;
         }
     }

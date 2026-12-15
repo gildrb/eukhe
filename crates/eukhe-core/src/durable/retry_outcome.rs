@@ -188,9 +188,7 @@ impl Episodes {
             let CommitChange::Entry(entry) = change else {
                 continue;
             };
-            if let Some(observed) = self.episode_end(entry, publication)? {
-                ended.push(observed);
-            }
+            ended.extend(self.episode_end(entry, publication)?);
         }
         let mut finished = Vec::new();
         for (&conversation_id, &run) in &self.retrying {
@@ -219,14 +217,12 @@ impl Episodes {
         entry: &EntryRecord,
         publication: &CommitPublication,
     ) -> Result<Option<Observed>, JsonError> {
-        if entry.kind != ASSISTANT_ENTRY.kind() {
-            return Ok(None);
-        }
         let Some(message) = entry
             .model
             .as_deref()
             .and_then(<[Message]>::first)
             .and_then(Message::as_assistant)
+            .filter(|_| entry.kind == ASSISTANT_ENTRY.kind())
         else {
             return Ok(None);
         };
@@ -352,10 +348,7 @@ async fn failed_attempts_before(
                 cx,
             )
             .await?;
-        for entry in page.items {
-            if entry.id >= entry_id {
-                continue;
-            }
+        for entry in page.items.into_iter().filter(|entry| entry.id < entry_id) {
             let attempt = (entry.kind == ASSISTANT_ENTRY.kind())
                 .then(|| {
                     entry
@@ -367,15 +360,15 @@ async fn failed_attempts_before(
                         .cloned()
                 })
                 .flatten();
-            match attempt {
-                Some(message) => failed.push(message),
-                None => return Ok(failed),
-            }
+            let Some(message) = attempt else {
+                return Ok(failed);
+            };
+            failed.push(message);
         }
-        match page.next {
-            Some(next) => cursor = Some(next),
-            None => return Ok(failed),
-        }
+        let Some(next) = page.next else {
+            return Ok(failed);
+        };
+        cursor = Some(next);
     }
 }
 
@@ -384,17 +377,13 @@ async fn failed_attempts_before(
 fn outcome_row(ending: &AssistantMessage, failed: &[AssistantMessage]) -> Option<RetryRow> {
     let attempts = u32::try_from(failed.len()).unwrap_or(u32::MAX);
     if ending.stop_reason == StopReason::Error {
-        if attempts == 0 && !is_provider_failure(ending) {
-            return None;
-        }
-        return Some(RetryRow {
+        return (attempts > 0 || is_provider_failure(ending)).then(|| RetryRow {
             success: false,
             attempts,
             error: error_text(ending),
         });
     }
-    let last = failed.first()?;
-    Some(RetryRow {
+    failed.first().map(|last| RetryRow {
         success: true,
         attempts,
         error: error_text(last),

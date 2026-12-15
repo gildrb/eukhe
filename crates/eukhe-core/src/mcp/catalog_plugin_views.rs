@@ -352,29 +352,32 @@ pub fn build_plugin_views(inputs: &BuildViewsInputs<'_>) -> Vec<McpPluginView> {
         .user_views()
         .map(|(name, _, view)| (name, view))
         .collect();
-    let mut views: Vec<McpPluginView> = Vec::new();
-    for service in inputs.services {
-        // A user-declared server owns the id for non-built-in services; no
-        // duplicate card.
-        if !service.legacy_builtin && user_views.contains_key(service.service_id.as_str()) {
-            continue;
-        }
-        let mut view = base_catalog_service_view(service, inputs.credentials, inputs.records);
-        let config = inputs
-            .user_servers
-            .and_then(|servers| servers.get(&service.service_id));
-        if let Some(block) = catalog_block(service, config) {
-            view.connection_status = block.status;
-            view.connectable = false;
-            view.add_account_allowed = Some(false);
-            view.setup_hint = Some(
-                block
-                    .conflict_hint
-                    .unwrap_or_else(|| "Disabled in settings.".to_string()),
-            );
-        }
-        views.push(view);
-    }
+    // A user-declared server owns the id for non-built-in services; no
+    // duplicate card.
+    let mut views: Vec<McpPluginView> = inputs
+        .services
+        .iter()
+        .filter(|service| {
+            service.legacy_builtin || !user_views.contains_key(service.service_id.as_str())
+        })
+        .map(|service| {
+            let mut view = base_catalog_service_view(service, inputs.credentials, inputs.records);
+            let config = inputs
+                .user_servers
+                .and_then(|servers| servers.get(&service.service_id));
+            if let Some(block) = catalog_block(service, config) {
+                view.connection_status = block.status;
+                view.connectable = false;
+                view.add_account_allowed = Some(false);
+                view.setup_hint = Some(
+                    block
+                        .conflict_hint
+                        .unwrap_or_else(|| "Disabled in settings.".to_string()),
+                );
+            }
+            view
+        })
+        .collect();
     views.extend(user_views.into_values());
     let rank = |view: &McpPluginView| -> i32 {
         match view.connection_status {
@@ -495,39 +498,42 @@ pub fn build_connection_views(
             });
         }
     }
-    for (name, config, plugin) in inputs.user_views() {
-        if plugin.connection_ids.is_empty() {
-            continue;
-        }
-        connected.insert(name.to_string());
-        views.push(McpConnectionView {
-            connection_id: plugin.service_id,
-            service_id: None,
-            label: plugin.label,
-            status: plugin.connection_status,
-            uses_oauth: plugin.uses_oauth,
-            transport: config.server_type().to_string(),
-            login_pending: plugin.login_pending,
-            source: ViewSource::User,
-            setup_hint: plugin.setup_hint,
-        });
-    }
-    for server in acp_servers {
-        if connected.contains(&server.name) {
-            continue;
-        }
-        views.push(McpConnectionView {
-            connection_id: server.name.clone(),
-            service_id: None,
-            label: server.name.clone(),
-            status: McpConnectionStatus::Connected,
-            uses_oauth: false,
-            transport: server.transport.clone(),
-            login_pending: None,
-            source: ViewSource::Acp,
-            setup_hint: None,
-        });
-    }
+    let user_rows: Vec<(&str, &McpServerConfig, McpPluginView)> = inputs
+        .user_views()
+        .filter(|(_, _, plugin)| !plugin.connection_ids.is_empty())
+        .collect();
+    connected.extend(user_rows.iter().map(|(name, _, _)| name.to_string()));
+    views.extend(
+        user_rows
+            .into_iter()
+            .map(|(_, config, plugin)| McpConnectionView {
+                connection_id: plugin.service_id,
+                service_id: None,
+                label: plugin.label,
+                status: plugin.connection_status,
+                uses_oauth: plugin.uses_oauth,
+                transport: config.server_type().to_string(),
+                login_pending: plugin.login_pending,
+                source: ViewSource::User,
+                setup_hint: plugin.setup_hint,
+            }),
+    );
+    views.extend(
+        acp_servers
+            .iter()
+            .filter(|server| !connected.contains(&server.name))
+            .map(|server| McpConnectionView {
+                connection_id: server.name.clone(),
+                service_id: None,
+                label: server.name.clone(),
+                status: McpConnectionStatus::Connected,
+                uses_oauth: false,
+                transport: server.transport.clone(),
+                login_pending: None,
+                source: ViewSource::Acp,
+                setup_hint: None,
+            }),
+    );
     views.sort_by(|left, right| left.connection_id.cmp(&right.connection_id));
     views
 }

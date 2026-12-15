@@ -173,6 +173,50 @@ impl EnvCredentialSource for NoEnvCredentials {
     }
 }
 
+/// The environment's value for `name`; the empty string when unset.
+fn env_str(name: &str) -> String {
+    std::env::var(name).unwrap_or_default()
+}
+
+/// The environment's value for `name` when set to a non-empty value.
+fn env_value(name: &str) -> Option<String> {
+    let value = env_str(name);
+    (!value.is_empty()).then_some(value)
+}
+
+/// `amazon-bedrock`'s container credential variables, in read order.
+const BEDROCK_CONTAINER_CREDENTIALS: [(&str, &str); 3] = [
+    ("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "ecs-relative"),
+    ("AWS_CONTAINER_CREDENTIALS_FULL_URI", "ecs-full"),
+    ("AWS_WEB_IDENTITY_TOKEN_FILE", "web-identity"),
+];
+
+/// `amazon-bedrock`'s ambient identity material: the first set credential
+/// variable of the provider's read order, in its `source:kind:value` form;
+/// the provider name when none is set.
+fn bedrock_identity() -> String {
+    [
+        env_value("AWS_PROFILE").map(|profile| format!("amazon-bedrock:profile:{profile}")),
+        env_value("AWS_ACCESS_KEY_ID").map(|id| {
+            format!(
+                "amazon-bedrock:access-key:{id}:{}:{}",
+                env_str("AWS_SECRET_ACCESS_KEY"),
+                env_str("AWS_SESSION_TOKEN")
+            )
+        }),
+        env_value("AWS_BEARER_TOKEN_BEDROCK").map(|token| format!("amazon-bedrock:bearer:{token}")),
+        BEDROCK_CONTAINER_CREDENTIALS
+            .into_iter()
+            .find_map(|(name, kind)| {
+                env_value(name).map(|value| format!("amazon-bedrock:{kind}:{value}"))
+            }),
+    ]
+    .into_iter()
+    .flatten()
+    .next()
+    .unwrap_or_else(|| "amazon-bedrock".to_owned())
+}
+
 impl EnvCredentialSource for ProcessEnvCredentials {
     fn key_names(&self, provider: &str) -> Option<Vec<String>> {
         eukhe_ai::env_api_keys::find_env_keys(provider, None)
@@ -183,47 +227,14 @@ impl EnvCredentialSource for ProcessEnvCredentials {
     }
 
     fn ambient_identity_material(&self, provider: &str) -> String {
-        let env = |name: &str| std::env::var(name).unwrap_or_default();
         match provider {
-            "amazon-bedrock" => {
-                if !env("AWS_PROFILE").is_empty() {
-                    return format!("amazon-bedrock:profile:{}", env("AWS_PROFILE"));
-                }
-                if !env("AWS_ACCESS_KEY_ID").is_empty() {
-                    return format!(
-                        "amazon-bedrock:access-key:{}:{}:{}",
-                        env("AWS_ACCESS_KEY_ID"),
-                        env("AWS_SECRET_ACCESS_KEY"),
-                        env("AWS_SESSION_TOKEN")
-                    );
-                }
-                if !env("AWS_BEARER_TOKEN_BEDROCK").is_empty() {
-                    return format!("amazon-bedrock:bearer:{}", env("AWS_BEARER_TOKEN_BEDROCK"));
-                }
-                for (name, prefix) in [
-                    ("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "ecs-relative"),
-                    ("AWS_CONTAINER_CREDENTIALS_FULL_URI", "ecs-full"),
-                    ("AWS_WEB_IDENTITY_TOKEN_FILE", "web-identity"),
-                ] {
-                    if !env(name).is_empty() {
-                        return format!("amazon-bedrock:{prefix}:{}", env(name));
-                    }
-                }
-                provider.to_string()
-            }
+            "amazon-bedrock" => bedrock_identity(),
             "google-vertex" => format!(
                 "google-vertex:{}:{}:{}",
-                if env("GOOGLE_CLOUD_PROJECT").is_empty() {
-                    env("GCLOUD_PROJECT")
-                } else {
-                    env("GOOGLE_CLOUD_PROJECT")
-                },
-                env("GOOGLE_CLOUD_LOCATION"),
-                if env("GOOGLE_APPLICATION_CREDENTIALS").is_empty() {
-                    "application-default".to_string()
-                } else {
-                    env("GOOGLE_APPLICATION_CREDENTIALS")
-                }
+                env_value("GOOGLE_CLOUD_PROJECT").unwrap_or_else(|| env_str("GCLOUD_PROJECT")),
+                env_str("GOOGLE_CLOUD_LOCATION"),
+                env_value("GOOGLE_APPLICATION_CREDENTIALS")
+                    .unwrap_or_else(|| "application-default".to_owned()),
             ),
             other => other.to_string(),
         }
@@ -440,9 +451,10 @@ impl AuthStorage {
                     let edited = edit_storage_data(content.as_deref(), |_| {
                         Some(config::Edit::Set(provider.clone(), entry.clone()))
                     })?;
-                    if let Some(edited) = edited {
-                        content = Some(serde_json::to_string_pretty(&edited.0)?);
-                    }
+                    content = edited
+                        .map(|edited| serde_json::to_string_pretty(&edited.0))
+                        .transpose()?
+                        .or(content);
                 }
                 written = Some(parse_storage_data(content.as_deref())?);
                 Ok(((), content))
@@ -523,10 +535,11 @@ impl AuthStorage {
             .candidate_memos
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some((memo_key, candidate)) = memos.get(&memo_slot) {
-            if memo_key == &key {
-                return candidate.clone();
-            }
+        if let Some((_, candidate)) = memos
+            .get(&memo_slot)
+            .filter(|(memo_key, _)| *memo_key == key)
+        {
+            return candidate.clone();
         }
         let candidate = build();
         memos.insert(memo_slot, (key, candidate.clone()));

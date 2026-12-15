@@ -118,11 +118,8 @@ pub(crate) fn parse_script(script: &str) -> Result<ParsedScript, WorkflowMetaErr
         return Err(WorkflowMetaError::NotAssigned);
     }
     let value = parser.value()?;
-    let mut end = parser.at;
-    let after = skip_trivia(script, end);
-    if script[after..].starts_with(';') {
-        end = after + 1;
-    }
+    let after = skip_trivia(script, parser.at);
+    let end = after + usize::from(script[after..].starts_with(';'));
     let meta = meta_of(&value)?;
     let body = format!("const meta = {value};{}", &script[end..]);
     Ok(ParsedScript { meta, body })
@@ -186,12 +183,9 @@ impl Parser<'_> {
     }
 
     fn eat(&mut self, expected: char) -> bool {
-        if self.peek() == Some(expected) {
-            self.at += expected.len_utf8();
-            true
-        } else {
-            false
-        }
+        let matched = self.peek() == Some(expected);
+        self.at += usize::from(matched) * expected.len_utf8();
+        matched
     }
 
     fn trivia(&mut self) {
@@ -199,18 +193,17 @@ impl Parser<'_> {
             let rest = self.rest();
             let trimmed = rest.trim_start();
             let skipped = rest.len() - trimmed.len();
-            let comment = if let Some(comment) = trimmed.strip_prefix("//") {
-                Some(2 + comment.find('\n').unwrap_or(comment.len()))
-            } else {
-                trimmed
-                    .strip_prefix("/*")
-                    .map(|comment| 2 + comment.find("*/").map_or(comment.len(), |end| end + 2))
-            };
+            let comment = trimmed
+                .strip_prefix("//")
+                .map(|comment| 2 + comment.find('\n').unwrap_or(comment.len()))
+                .or_else(|| {
+                    trimmed
+                        .strip_prefix("/*")
+                        .map(|comment| 2 + comment.find("*/").map_or(comment.len(), |end| end + 2))
+                });
             self.at += skipped;
-            match comment {
-                Some(length) => self.at += length,
-                None => return,
-            }
+            let Some(length) = comment else { return };
+            self.at += length;
         }
     }
 

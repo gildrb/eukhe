@@ -112,11 +112,15 @@ impl IgnoreMatcher {
                     continue;
                 }
             };
-            for line in content.split('\n').flat_map(|line| line.split('\r')) {
-                if let Some(pattern) = prefix_ignore_pattern(line, &prefix) {
+            content
+                .split('\n')
+                .flat_map(|line| line.split('\r'))
+                .filter_map(|line| {
+                    prefix_ignore_pattern(line, &prefix).map(|pattern| (line, pattern))
+                })
+                .for_each(|(line, pattern)| {
                     self.add_pattern(&pattern, line, &prefix, &ignore_path);
-                }
-            }
+                });
         }
     }
 
@@ -125,15 +129,10 @@ impl IgnoreMatcher {
     /// is not used, because it can only include paths again. Else every
     /// path under `prefix` is ignored.
     fn add_pattern(&mut self, pattern: &str, line: &str, prefix: &str, ignore_path: &Path) {
-        let mut glob = pattern;
-        let negated = glob.starts_with('!');
-        if negated {
-            glob = &glob[1..];
-        }
+        let negated = pattern.starts_with('!');
+        let glob = pattern.strip_prefix('!').unwrap_or(pattern);
         let dir_only = glob.ends_with('/');
-        if dir_only {
-            glob = glob.strip_suffix('/').unwrap_or(glob);
-        }
+        let glob = glob.strip_suffix('/').unwrap_or(glob);
         let anchored = glob.contains('/');
         let Err(error) = expect_core(Entry::Glob, glob::check(glob)) else {
             // An anchored glob that starts with its directory's prefix,
@@ -221,9 +220,9 @@ fn prefix_ignore_pattern(line: &str, prefix: &str) -> Option<String> {
     }
 
     let mut pattern = line;
-    let mut negated = false;
+    let mut negation = "";
     if let Some(rest) = pattern.strip_prefix('!') {
-        negated = true;
+        negation = "!";
         pattern = rest;
     } else if let Some(rest) = pattern.strip_prefix("\\!") {
         pattern = rest;
@@ -232,11 +231,7 @@ fn prefix_ignore_pattern(line: &str, prefix: &str) -> Option<String> {
         pattern = rest;
     }
 
-    if negated {
-        Some(format!("!{prefix}{pattern}"))
-    } else {
-        Some(format!("{prefix}{pattern}"))
-    }
+    Some(format!("{negation}{prefix}{pattern}"))
 }
 
 fn theme_name(name: &str) -> bool {
@@ -299,20 +294,18 @@ fn collect_files_inner(
     matcher: &mut IgnoreMatcher,
     root: &Path,
 ) -> Vec<PathBuf> {
-    let mut files = Vec::new();
-    for listed in listing(dir, root, matcher) {
-        if listed.is_dir {
-            files.extend(collect_files_inner(
-                &listed.entry.path,
-                accepts_name,
-                matcher,
-                root,
-            ));
-        } else if listed.is_file && accepts_name(&listed.entry.name) {
-            files.push(listed.entry.path);
-        }
-    }
-    files
+    listing(dir, root, matcher)
+        .into_iter()
+        .flat_map(|listed| {
+            if listed.is_dir {
+                collect_files_inner(&listed.entry.path, accepts_name, matcher, root)
+            } else if listed.is_file && accepts_name(&listed.entry.name) {
+                vec![listed.entry.path]
+            } else {
+                Vec::new()
+            }
+        })
+        .collect()
 }
 
 /// Scan one directory level for skill entries: a `SKILL.md` file present in
@@ -354,17 +347,14 @@ fn collect_skill_entries_inner(
             && skill_markdown_name(&listed.entry.name)
         {
             entries.push(listed.entry.path);
-            continue;
+        } else if listed.is_dir {
+            entries.extend(collect_skill_entries_inner(
+                &listed.entry.path,
+                mode,
+                matcher,
+                root,
+            ));
         }
-        if !listed.is_dir {
-            continue;
-        }
-        entries.extend(collect_skill_entries_inner(
-            &listed.entry.path,
-            mode,
-            matcher,
-            root,
-        ));
     }
     entries
 }
@@ -390,13 +380,12 @@ fn collect_top_level_files(
     accepts_name: fn(&str) -> bool,
     diagnostics: &mut Vec<ResourceDiagnostic>,
 ) -> Vec<PathBuf> {
-    let mut entries = Vec::new();
     let mut matcher = IgnoreMatcher::new();
-    for listed in listing(dir, dir, &mut matcher) {
-        if listed.is_file && accepts_name(&listed.entry.name) {
-            entries.push(listed.entry.path);
-        }
-    }
+    let entries: Vec<PathBuf> = listing(dir, dir, &mut matcher)
+        .into_iter()
+        .filter(|listed| listed.is_file && accepts_name(&listed.entry.name))
+        .map(|listed| listed.entry.path)
+        .collect();
     diagnostics.append(&mut matcher.diagnostics);
     entries
 }

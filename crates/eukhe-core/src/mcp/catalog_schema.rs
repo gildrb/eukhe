@@ -324,14 +324,9 @@ fn require_string(
     field: &'static str,
     value: &str,
 ) -> Result<String, CatalogEntryError> {
-    if value.is_empty() {
-        Err(CatalogEntryError::new(
-            entry_id,
-            CatalogEntryFault::Empty { field },
-        ))
-    } else {
-        Ok(value.to_string())
-    }
+    (!value.is_empty())
+        .then(|| value.to_string())
+        .ok_or_else(|| CatalogEntryError::new(entry_id, CatalogEntryFault::Empty { field }))
 }
 
 fn require_https_url(
@@ -343,8 +338,8 @@ fn require_https_url(
     let fail = |fault| CatalogEntryError::new(entry_id, fault);
     let parsed = url::Url::parse(url)
         .map_err(|source| fail(CatalogEntryFault::NotAbsoluteUrl { field, source }))?;
-    let has_credentials = parsed.username().is_empty() && parsed.password().is_none();
-    if parsed.scheme() != "https" || !has_credentials || parsed.fragment().is_some() {
+    let has_credentials = !parsed.username().is_empty() || parsed.password().is_some();
+    if parsed.scheme() != "https" || has_credentials || parsed.fragment().is_some() {
         return Err(fail(CatalogEntryFault::UnsafeUrl { field }));
     }
     let refused = eukhe_bend::rules::mcp_url::literal_private_or_loopback(
@@ -386,14 +381,15 @@ impl McpServiceEntry {
                 if variables.is_empty() {
                     return fail(CatalogEntryFault::NoTemplateVariables);
                 }
-                for variable in variables {
+                variables.iter().try_for_each(|variable| {
                     require_string(&at, "transport.variables[].name", &variable.name)?;
                     require_string(
                         &at,
                         "transport.variables[].description",
                         &variable.description,
-                    )?;
-                }
+                    )
+                    .map(drop)
+                })?;
                 if !self.url.is_empty() {
                     return fail(CatalogEntryFault::TemplateUrl);
                 }
@@ -402,18 +398,20 @@ impl McpServiceEntry {
                 if servers.is_empty() {
                     return fail(CatalogEntryFault::NoStdioServers);
                 }
-                for server in servers {
+                servers.iter().try_for_each(|server| {
                     require_string(&at, "transport.servers[].name", &server.name)?;
-                    require_string(&at, "transport.servers[].command", &server.command)?;
-                }
+                    require_string(&at, "transport.servers[].command", &server.command).map(drop)
+                })?;
                 if !self.url.is_empty() {
                     return fail(CatalogEntryFault::StdioUrl);
                 }
             }
         }
-        for scope in self.auth.reviewed_scopes.iter().flatten() {
-            require_string(&at, "auth.reviewedScopes[]", scope)?;
-        }
+        self.auth
+            .reviewed_scopes
+            .iter()
+            .flatten()
+            .try_for_each(|scope| require_string(&at, "auth.reviewedScopes[]", scope).map(drop))?;
         if self.setup.status == SetupStatus::RequiresSetup
             && self.setup.reason.as_deref().is_none_or(str::is_empty)
         {
@@ -435,15 +433,15 @@ impl McpServiceEntry {
             }
         }
         let server = &self.server;
-        for alias in &self.aliases {
-            if alias.to_lowercase() != *alias || alias == server {
-                return fail(CatalogEntryFault::AliasCase);
-            }
+        if self
+            .aliases
+            .iter()
+            .any(|alias| alias.to_lowercase() != *alias || alias == server)
+        {
+            return fail(CatalogEntryFault::AliasCase);
         }
-        for pair in self.aliases.windows(2) {
-            if pair[0] >= pair[1] {
-                return fail(CatalogEntryFault::AliasOrder);
-            }
+        if self.aliases.windows(2).any(|pair| pair[0] >= pair[1]) {
+            return fail(CatalogEntryFault::AliasOrder);
         }
         if self.provenance.is_empty() {
             return fail(CatalogEntryFault::NoProvenance);
@@ -455,11 +453,12 @@ impl McpServiceEntry {
 /// Stable service id pattern (also the kernel dispatch id grammar).
 pub(crate) fn server_id_valid(server: &str) -> bool {
     let mut chars = server.chars();
-    let first = match chars.next() {
-        Some(first) if first.is_ascii_lowercase() || first.is_ascii_digit() => first,
-        _ => return false,
-    };
-    let _ = first;
+    if !chars
+        .next()
+        .is_some_and(|first| first.is_ascii_lowercase() || first.is_ascii_digit())
+    {
+        return false;
+    }
     let rest = chars.as_str();
     rest.chars().count() <= 63
         && rest

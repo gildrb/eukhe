@@ -281,10 +281,9 @@ pub fn parse_event(line: &str) -> Result<Event, ProtocolLineError> {
         EventKind::HostRequest => {
             let rid = id("id")
                 .ok_or_else(|| ProtocolLineError::HostRequestWithoutId { line: clipped() })?;
-            let origin = match obj.get("cell") {
-                None => RequestOrigin::Unstated,
-                Some(cell) => RequestOrigin::Cell(cell.as_str().map(str::to_string)),
-            };
+            let origin = obj.get("cell").map_or(RequestOrigin::Unstated, |cell| {
+                RequestOrigin::Cell(cell.as_str().map(str::to_string))
+            });
             Ok(Event::HostRequest {
                 id: rid,
                 data,
@@ -351,10 +350,10 @@ impl EventKind {
 }
 
 fn clip(line: &str) -> &str {
-    match line.char_indices().nth(200).map(|(i, _)| i) {
-        Some(i) => &line[..i],
-        None => line,
-    }
+    line.char_indices()
+        .nth(200)
+        .map(|(i, _)| i)
+        .map_or(line, |i| &line[..i])
 }
 
 #[cfg(test)]
@@ -365,10 +364,10 @@ mod tests {
     #[test]
     fn parses_ready() {
         let e = parse_event(r#"{"event":"ready","protocol":3,"python":"3.11.16"}"#).unwrap();
-        match e {
-            Event::Ready { protocol } => assert_eq!(protocol, 3),
-            other => panic!("{other:?}"),
-        }
+        let Event::Ready { protocol } = e else {
+            panic!("{e:?}");
+        };
+        assert_eq!(protocol, 3);
     }
 
     #[test]
@@ -393,13 +392,11 @@ mod tests {
         let e =
             parse_event(r#"{"event":"done","id":"abc","status":"ok","saved":["x"],"bytes":12}"#)
                 .unwrap();
-        match e {
-            Event::Done { id, fields } => {
-                assert_eq!(id, "abc");
-                assert_eq!(fields["saved"][0], "x");
-            }
-            other => panic!("{other:?}"),
-        }
+        let Event::Done { id, fields } = e else {
+            panic!("{e:?}");
+        };
+        assert_eq!(id, "abc");
+        assert_eq!(fields["saved"][0], "x");
     }
 
     #[test]

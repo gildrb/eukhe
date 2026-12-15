@@ -301,10 +301,10 @@ impl WorkLeftHost {
             .is_some_and(|doc| doc.state.phase.is_on());
         let queued = continuation_held(api, conversation_id, cx).await?;
         let acted = acted_since_user(conversation, cx).await?;
-        let funded = match SessionBudget::of(budget_report(&self.budget).await?.as_ref()) {
-            SessionBudget::Working => true,
-            SessionBudget::Short(_) => false,
-        };
+        let funded = matches!(
+            SessionBudget::of(budget_report(&self.budget).await?.as_ref()),
+            SessionBudget::Working
+        );
         let work = read_work(&self.work, conversation, cx).await?;
         let last = state.work_left.as_ref().map(|record| Last {
             same_run: record.input == input,
@@ -353,10 +353,10 @@ pub(crate) async fn judge_answer(
     answer: &AssistantMessage,
     cx: &Context,
 ) -> (Reading, Vec<String>) {
-    match answer_text(answer) {
-        Some(text) => reading_of(read_work_left(judge, conversation_id, &text, cx).await),
-        None => (Reading::Unjudged, Vec::new()),
-    }
+    let Some(text) = answer_text(answer) else {
+        return (Reading::Unjudged, Vec::new());
+    };
+    reading_of(read_work_left(judge, conversation_id, &text, cx).await)
 }
 
 /// What the run whose first input is `input` has found left of its task
@@ -418,10 +418,10 @@ async fn newest_match<T>(
                 return Ok(Some(found));
             }
         }
-        match page.next {
-            Some(next) => cursor = Some(next),
-            None => return Ok(None),
-        }
+        let Some(next) = page.next else {
+            return Ok(None);
+        };
+        cursor = Some(next);
     }
 }
 
@@ -533,10 +533,10 @@ pub(crate) async fn read_work(
         let mut cache = cache.lock().unwrap_or_else(PoisonError::into_inner);
         let ledger = cache.entry(conversation_id).or_default();
         ledger.read_page(&page.items);
-        match page.next {
-            Some(next) => cursor = Some(next),
-            None => return Ok(ledger.count()),
-        }
+        let Some(next) = page.next else {
+            return Ok(ledger.count());
+        };
+        cursor = Some(next);
     }
 }
 

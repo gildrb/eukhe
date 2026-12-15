@@ -180,9 +180,7 @@ impl FileSettingsStorage {
                 Ok(guard) => return Ok(guard),
                 // Only lock contention retries; open failures fail fast.
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    if last_error.is_none() {
-                        last_error = Some(error);
-                    }
+                    last_error = last_error.or(Some(error));
                 }
                 Err(error) => return Err(error.into()),
             }
@@ -307,10 +305,8 @@ impl SettingsStorage for FileSettingsStorage {
             let cache = read_cache()
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(entry) = cache.get(path) {
-                if entry.identity == identity {
-                    return Ok(Some(entry.content.clone()));
-                }
+            if let Some(entry) = cache.get(path).filter(|entry| entry.identity == identity) {
+                return Ok(Some(entry.content.clone()));
             }
         }
         // Miss: the full protocol read — the lock protocol is unchanged.
@@ -338,21 +334,12 @@ impl SettingsStorage for FileSettingsStorage {
         let path = self.path(scope);
         let _process_guard = process_lock(path);
         let file_exists = path.exists();
-        let mut held: Option<LockGuard> = None;
-        if file_exists {
-            held = Some(Self::acquire_lock(path)?);
-        }
-        let current = if file_exists {
-            Some(fs::read_to_string(path)?)
-        } else {
-            None
-        };
+        let mut held = file_exists.then(|| Self::acquire_lock(path)).transpose()?;
+        let current = file_exists.then(|| fs::read_to_string(path)).transpose()?;
         let mut next = update(current);
         if next.is_some() {
-            if let Some(dir) = path.parent() {
-                if !dir.exists() {
-                    fs::create_dir_all(dir)?;
-                }
+            if let Some(dir) = path.parent().filter(|dir| !dir.exists()) {
+                fs::create_dir_all(dir)?;
             }
             if held.is_none() {
                 held = Some(Self::acquire_lock(path)?);

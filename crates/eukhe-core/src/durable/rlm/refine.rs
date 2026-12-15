@@ -327,10 +327,10 @@ pub(crate) async fn session_refinement_history(
                 history.push(RefinementResult::deserialize(value)?);
             }
         }
-        match page.next {
-            Some(next) => cursor = Some(next),
-            None => break,
-        }
+        let Some(next) = page.next else {
+            break;
+        };
+        cursor = Some(next);
     }
     // Pages are newest first.
     history.reverse();
@@ -439,13 +439,14 @@ pub(crate) fn completed(
 /// Strip display-only `local:`/`global:` prefixes from proposal edit ids.
 fn strip_display_prefixes(mut plan: RefinementPlan) -> RefinementPlan {
     for edit in &mut plan.proposal.edits {
-        if let Some(id) = &edit.id {
-            if let Some(stripped) = id
-                .strip_prefix("local:")
-                .or_else(|| id.strip_prefix("global:"))
-            {
-                edit.id = Some(stripped.to_string());
-            }
+        let Some(id) = &edit.id else {
+            continue;
+        };
+        if let Some(stripped) = id
+            .strip_prefix("local:")
+            .or_else(|| id.strip_prefix("global:"))
+        {
+            edit.id = Some(stripped.to_string());
         }
     }
     plan

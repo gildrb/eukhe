@@ -409,15 +409,20 @@ pub enum AgentMessageReceiver {
 /// Returns the contract error for an unknown `receiver_role`, a parent
 /// send carrying a name, or a child send without a `receiver_name`.
 pub fn parse_receiver(data: &Value) -> anyhow::Result<AgentMessageReceiver> {
-    let role = match data.get("receiver_role").filter(|value| !value.is_null()) {
-        None => None,
-        Some(value) => match value.as_str().and_then(AgentFamilyRelationship::parse) {
-            Some(role) => Some(role),
-            None => anyhow::bail!(
-                "agent_message.send receiver_role must be \"parent\" or \"child\"; agents message only their parent and their own children"
-            ),
-        },
-    };
+    let role = data
+        .get("receiver_role")
+        .filter(|value| !value.is_null())
+        .map(|value| {
+            value
+                .as_str()
+                .and_then(AgentFamilyRelationship::parse)
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "agent_message.send receiver_role must be \"parent\" or \"child\"; agents message only their parent and their own children"
+                    )
+                })
+        })
+        .transpose()?;
     let receiver_name = data.get("receiver_name").filter(|value| !value.is_null());
     if role == Some(AgentFamilyRelationship::Parent) {
         if receiver_name.is_some() {

@@ -132,10 +132,10 @@ fn no_active_turn(reason: &'static str) -> Value {
 fn decode_snapshot<T: Default + serde::de::DeserializeOwned>(
     snapshot: Option<Arc<JsonObject>>,
 ) -> Result<T, JsonError> {
-    match snapshot {
-        Some(value) => from_json(&JsonValue::Object(value)),
-        None => Ok(T::default()),
-    }
+    snapshot.map_or_else(
+        || Ok(T::default()),
+        |value| from_json(&JsonValue::Object(value)),
+    )
 }
 
 async fn live(runtime: &RlmRuntime, id: ConversationId, cx: &Context) -> anyhow::Result<LiveState> {

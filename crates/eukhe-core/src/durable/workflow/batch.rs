@@ -133,10 +133,7 @@ fn bounds(room: &Room) -> Bounds {
     Bounds {
         max_depth: MAX_DEPTH.saturating_sub(room.depth),
         max_nodes: room.allowance,
-        margin: match room.deadline {
-            Some(_) => MARGIN_MS,
-            None => 0,
-        },
+        margin: room.deadline.map_or(0, |_| MARGIN_MS),
     }
 }
 
@@ -205,19 +202,21 @@ fn levels(n: usize) -> u64 {
 
 /// `path` normalized: relative, inside the workspace, `""` for all of it.
 fn normalized(path: &str) -> Result<String, BatchRefusal> {
-    let mut parts = Vec::new();
-    for component in Path::new(path.trim()).components() {
-        match component {
-            Component::Normal(part) => parts.push(part.to_string_lossy().into_owned()),
-            Component::CurDir => {}
+    Path::new(path.trim())
+        .components()
+        .try_fold(Vec::new(), |mut parts, component| match component {
+            Component::Normal(part) => {
+                parts.push(part.to_string_lossy().into_owned());
+                Ok(parts)
+            }
+            Component::CurDir => Ok(parts),
             Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
-                return Err(BatchRefusal::BadPath {
+                Err(BatchRefusal::BadPath {
                     path: path.to_owned(),
                 })
             }
-        }
-    }
-    Ok(parts.join("/"))
+        })
+        .map(|parts| parts.join("/"))
 }
 
 /// Whether `inner` is `outer` or lies under it, component-wise.
@@ -269,14 +268,15 @@ fn tree(bounds: Bounds, crown: &Crown, event: Event) -> Result<Crown, Refusal> {
     step(bounds, crown, &CrownEvent::Tree(event))
 }
 
-/// The scopes the agents of a running batch hold: every path of a leaf
-/// that has not ended.
+/// The scopes the agents of a batch hold: every path of a leaf that has
+/// not ended. Cancelled batches hold nothing; [`checked`] filters them
+/// out of the running batches.
 fn held(batch: &Batch) -> impl Iterator<Item = (&str, u32)> {
     batch
         .leaves
         .iter()
         .enumerate()
-        .filter(|(index, _)| !batch.cancelled && batch.ends.iter().all(|end| end.leaf != *index))
+        .filter(|(index, _)| batch.ends.iter().all(|end| end.leaf != *index))
         .flat_map(|(_, leaf)| {
             leaf.scope
                 .iter()
@@ -327,20 +327,25 @@ fn checked(
         }
         scopes.push(paths);
     }
-    for path in scopes.iter().flatten() {
-        let ordinals: Vec<String> = running
+    let held_paths: Vec<(&str, u32)> = running
+        .iter()
+        .copied()
+        .filter(|batch| !batch.cancelled)
+        .flat_map(held)
+        .collect();
+    if let Some(refusal) = scopes.iter().flatten().find_map(|path| {
+        let ordinals: Vec<String> = held_paths
             .iter()
             .copied()
-            .flat_map(held)
             .filter(|(other, _)| within(path, other) || within(other, path))
             .map(|(_, ordinal)| ordinal.to_string())
             .collect();
-        if !ordinals.is_empty() {
-            return Err(BatchRefusal::Busy {
-                path: path.clone(),
-                ordinals: ordinals.join(", "),
-            });
-        }
+        (!ordinals.is_empty()).then(|| BatchRefusal::Busy {
+            path: path.clone(),
+            ordinals: ordinals.join(", "),
+        })
+    }) {
+        return Err(refusal);
     }
     if !disjoint(&scopes) {
         return Err(BatchRefusal::Overlap);
@@ -508,9 +513,10 @@ fn integration(node: &Node, units: usize) -> Option<Patch> {
     if !info.status.is_running() || children.iter().any(|child| child.status.is_running()) {
         return None;
     }
-    let start = match info.patch.len() {
-        0 => vec![None; units],
-        _ => info.patch.clone(),
+    let start = if info.patch.is_empty() {
+        vec![None; units]
+    } else {
+        info.patch.clone()
     };
     Some(
         children

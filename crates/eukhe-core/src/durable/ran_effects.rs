@@ -324,13 +324,15 @@ impl Runs {
             }
         }
         if self.live.is_none() {
-            if let Some(numbered) = state.run_key.clone() {
-                if key.as_deref() != Some(numbered.as_str())
-                    && self.reported.as_deref() != Some(numbered.as_str())
-                {
-                    self.report(&state, numbered, state.run)?;
-                }
-            }
+            state
+                .run_key
+                .clone()
+                .filter(|numbered| {
+                    key.as_deref() != Some(numbered.as_str())
+                        && self.reported.as_deref() != Some(numbered.as_str())
+                })
+                .map(|numbered| self.report(&state, numbered, state.run))
+                .transpose()?;
         }
         if let (None, Some(key)) = (&self.live, key) {
             let run = if state.run_key.as_deref() == Some(key.as_str()) {
@@ -432,9 +434,8 @@ fn start(
                     Tick::Barrier(answer) => vec![answer],
                 };
                 while let Ok(more) = ticked.try_recv() {
-                    match more {
-                        Tick::Commit => {}
-                        Tick::Barrier(answer) => answers.push(answer),
+                    if let Tick::Barrier(answer) = more {
+                        answers.push(answer);
                     }
                 }
                 if let Err(error) = runs.step(&cx).await {

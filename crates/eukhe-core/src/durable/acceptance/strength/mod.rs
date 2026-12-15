@@ -443,11 +443,11 @@ async fn measure(
     let timeout_ms = break_timeout(unbroken_ms, probe.timeout_ms);
     let mut copies_made = vec![first];
     for _ in 1..copies(planned) {
-        match copy_of(&probe.workspace).await {
-            Ok(copy) => copies_made.push(copy),
-            // Fewer copies run the same breaks, only slower.
-            Err(_) => break,
-        }
+        // Fewer copies run the same breaks, only slower.
+        let Ok(copy) = copy_of(&probe.workspace).await else {
+            break;
+        };
+        copies_made.push(copy);
     }
     let mut shares: Vec<Vec<Mutant>> = vec![Vec::new(); copies_made.len()];
     for (index, mutant) in breaks.into_iter().enumerate() {

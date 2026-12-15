@@ -613,16 +613,19 @@ async fn tx_attribution_target(
                 cursor,
             )
             .await?;
-        for entry in &page.items {
-            if entry.kind != CHILD_USAGE_ATTRIBUTED_KIND {
-                if let Some(usage) = entry_assistant_usage(entry) {
-                    return Ok(Some(AttributionTarget {
-                        entry_id: entry.id,
-                        context_tokens: usage.total_tokens,
-                        own: usage,
-                    }));
-                }
-            }
+        let found = page
+            .items
+            .iter()
+            .filter(|entry| entry.kind != CHILD_USAGE_ATTRIBUTED_KIND)
+            .find_map(|entry| {
+                entry_assistant_usage(entry).map(|usage| AttributionTarget {
+                    entry_id: entry.id,
+                    context_tokens: usage.total_tokens,
+                    own: usage,
+                })
+            });
+        if let Some(target) = found {
+            return Ok(Some(target));
         }
         if page.next.is_none() {
             return Ok(None);
