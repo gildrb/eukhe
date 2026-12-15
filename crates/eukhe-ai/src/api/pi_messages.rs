@@ -699,7 +699,7 @@ fn build_payload(
     );
     insert_if_some(
         &mut request_options,
-        "max_tokens",
+        "maxTokens",
         stream.max_tokens.map(JsonValue::from),
     );
     insert_if_some(&mut request_options, "reasoning", options.reasoning.clone());
