@@ -113,13 +113,23 @@ async fn monitor(worker: Arc<Worker>) {
             .unwrap_or(u64::MAX)
             .min(NAT_MAX);
         if orphan_decision(window_ms, absent_ms, work).0 {
-            let exit = leave_orphaned(&worker).await;
-            eprintln!(
-                "eukhe-daemon worker: supervisor {} unreachable for {}s; orphaned worker exits ({exit:?})",
-                worker.config.supervisor_socket_path.display(),
-                since.elapsed().as_secs()
-            );
-            std::process::exit(0);
+            match try_leave_orphaned(&worker).await {
+                Ok(exit) => {
+                    eprintln!(
+                        "eukhe-daemon worker: supervisor {} unreachable for {}s; orphaned worker exits ({exit:?})",
+                        worker.config.supervisor_socket_path.display(),
+                        since.elapsed().as_secs()
+                    );
+                    std::process::exit(0);
+                }
+                Err(error) => {
+                    tracing::error!(
+                        %error,
+                        "orphan exit recovery record failed; refusing to exit without durable evidence"
+                    );
+                    absent_since = None;
+                }
+            }
         }
     }
 }
@@ -149,33 +159,52 @@ impl HandoverCause {
 /// close the session: the storage commits are already durable, and the
 /// next supervisor's revival resumes the run. The caller must close the
 /// admission (`shutdown_requested`) first, and ends the process after.
-pub(crate) async fn hand_over(worker: &Worker, cause: HandoverCause) {
-    let _ = worker.record_recovery(true, cause.operation());
+///
+/// # Errors
+///
+/// The busy evidence could not be persisted; the listener and session
+/// stay open and the caller must refuse the exit.
+pub(crate) async fn hand_over(worker: &Worker, cause: HandoverCause) -> anyhow::Result<()> {
+    worker.record_recovery(true, cause.operation())?;
     worker.close_listener_then_cleanup_socket().await;
+    Ok(())
 }
 
-/// The orphan exit without the process exit (the caller ends the
-/// process). Close the admission under the session lock, then choose the
-/// exit from the session's whole work ([`Worker::session_work`]: a
-/// background job, an unsettled child or workflow run, a queued inbox
-/// input count too); then run it. [`OrphanExit::Close`]
-/// closes the session (nothing to abort; this also disposes its kernel,
-/// because the process exit runs no destructors) and records it idle.
-/// [`OrphanExit::Handover`] runs [`hand_over`]. Both close the listener
-/// first and then remove only the worker's own socket file, so a
-/// successor's live socket at the same path stays.
-pub(crate) async fn leave_orphaned(worker: &Worker) -> OrphanExit {
+async fn begin_orphan_exit(worker: &Worker) -> OrphanExit {
     lock_core(&worker.core).shutdown_requested = true;
-    let exit = orphan_exit(worker.session_work().await);
+    orphan_exit(worker.session_work().await)
+}
+
+async fn execute_orphan_exit(worker: &Worker, exit: OrphanExit) -> anyhow::Result<()> {
     match exit {
         OrphanExit::Close => {
+            worker.record_recovery(false, "shutdown")?;
             worker.close_hosted_session().await;
-            let _ = worker.record_recovery(false, "shutdown");
             worker.close_listener_then_cleanup_socket().await;
         }
-        OrphanExit::Handover => hand_over(worker, HandoverCause::Orphaned).await,
+        OrphanExit::Handover => hand_over(worker, HandoverCause::Orphaned).await?,
     }
-    exit
+    Ok(())
+}
+
+/// The checked orphan exit: close the admission under the session lock,
+/// choose the exit from the session's whole work ([`Worker::session_work`]:
+/// a background job, an unsettled child or workflow run, a queued inbox
+/// input count too), then run it. [`OrphanExit::Close`] records the
+/// session idle and closes it (nothing to abort; this also disposes its
+/// kernel, because the process exit runs no destructors);
+/// [`OrphanExit::Handover`] runs [`hand_over`]. Both close the listener
+/// first and then remove only the worker's own socket file, so a
+/// successor's live socket at the same path stays. A recovery-record
+/// failure reopens the admission and returns the error so the caller
+/// refuses to exit.
+pub(crate) async fn try_leave_orphaned(worker: &Worker) -> anyhow::Result<OrphanExit> {
+    let exit = begin_orphan_exit(worker).await;
+    if let Err(error) = execute_orphan_exit(worker, exit).await {
+        lock_core(&worker.core).shutdown_requested = false;
+        return Err(error);
+    }
+    Ok(exit)
 }
 
 #[cfg(test)]

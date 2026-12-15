@@ -192,9 +192,9 @@ async fn reap_targets(targets: Vec<ReapTarget>, report: impl Fn(&ReapTarget, Rea
 /// is the Codex `STOP_FORCE_TIMEOUT` hard deadline, not the boot reap's
 /// fast verify (a killed worker's teardown may outlast a second, and
 /// reporting a still-tearing-down process as the survivor leaves the
-/// session lease held behind a worker that is provably dying). `None` as
-/// the start id trusts liveness alone (the same conservative gate the
-/// lease's stale-owner rule applies).
+/// session lease held behind a worker that is provably dying). A target
+/// without a recorded start id is unverifiable: it is reported `Survived`
+/// and never signaled.
 pub(crate) async fn stop_process(pid: u32, start_id: Option<String>) -> ReapOutcome {
     stop_target_within(
         &ReapTarget {
@@ -272,8 +272,28 @@ fn identity_current(target: &ReapTarget) -> bool {
     })
 }
 
-fn target_alive(target: &ReapTarget) -> bool {
-    identity_current(target) && crate::lease::is_process_alive(target.pid).unwrap_or(false)
+/// What the process probes prove about a target. Only `Gone` is positive
+/// evidence the discovered process no longer exists; `Unverifiable` never
+/// signals and never reports the target gone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TargetState {
+    Alive,
+    Gone,
+    Unverifiable,
+}
+
+fn target_state(target: &ReapTarget) -> TargetState {
+    let identity_matches = match target.start_id.as_deref() {
+        Some(expected) => {
+            crate::lease::get_process_start_id(target.pid).map(|observed| observed == expected)
+        }
+        None => None,
+    };
+    match (identity_matches, crate::lease::is_process_alive(target.pid)) {
+        (Some(false), _) | (_, Ok(false)) => TargetState::Gone,
+        (Some(true), Ok(true)) => TargetState::Alive,
+        _ => TargetState::Unverifiable,
+    }
 }
 
 /// Stop one target on the boot reap's budgets (the TS
@@ -305,8 +325,10 @@ async fn stop_target_within(
     // does any signal ride the held fd (a signal through this fd can
     // reach the pinned process and nothing else, ever).
     let pidfd = eukhe_core::platform::process::open_pidfd(target.pid);
-    if !target_alive(target) {
-        return ReapOutcome::AlreadyGone;
+    match target_state(target) {
+        TargetState::Gone => return ReapOutcome::AlreadyGone,
+        TargetState::Unverifiable => return ReapOutcome::Survived,
+        TargetState::Alive => {}
     }
     let Ok(pidfd) = pidfd else {
         // The kernel-held handle is unavailable (an unsupported platform,
@@ -368,7 +390,7 @@ async fn signal_pinned(
         return ReapOutcome::Term;
     }
     let leads_group = matches!(target.kind, ReapKind::Worker)
-        && identity_current(target)
+        && target_state(target) == TargetState::Alive
         && eukhe_core::platform::process::process_group_id(target.pid)
             == i32::try_from(target.pid).ok();
     if leads_group {
@@ -441,7 +463,7 @@ fn descendant_process_groups(_root: u32) -> Vec<ReapTarget> {
 async fn await_gone(target: &ReapTarget, budget: Duration) -> bool {
     let deadline = tokio::time::Instant::now() + budget;
     loop {
-        if !target_alive(target) {
+        if target_state(target) == TargetState::Gone {
             return true;
         }
         if tokio::time::Instant::now() >= deadline {
@@ -918,6 +940,27 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn unverifiable_identity_is_never_reported_gone_or_signaled() {
+        let mut unverifiable = target(std::process::id());
+        unverifiable.start_id = None;
+        assert_eq!(target_state(&unverifiable), TargetState::Unverifiable);
+        assert_eq!(
+            stop_target(&unverifiable).await,
+            ReapOutcome::Survived,
+            "a live pid without a start identity must not read as gone"
+        );
+
+        let mut recycled = target(std::process::id());
+        recycled.start_id = Some("another-process".to_string());
+        assert_eq!(target_state(&recycled), TargetState::Gone);
+        assert_eq!(
+            stop_target(&recycled).await,
+            ReapOutcome::AlreadyGone,
+            "an observed identity mismatch proves the discovered process gone"
+        );
+    }
+
     /// Kills and reaps the child on any exit path (a failed assertion in
     /// between would otherwise leak the `sleep` into the test machine: the
     /// std child kills nothing on drop). Linux only: the guard exists for
@@ -1133,8 +1176,8 @@ mod tests {
         unobservable.start_id = None;
         assert_eq!(
             stop_target(&unobservable).await,
-            ReapOutcome::AlreadyGone,
-            "an unverifiable identity is never signaled"
+            ReapOutcome::Survived,
+            "an unverifiable identity is never signaled or reported gone"
         );
         assert!(
             child.try_wait().expect("child alive").is_none(),

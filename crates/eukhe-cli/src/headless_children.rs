@@ -30,7 +30,9 @@ use eukhe_core::child_workspace::ScopedHandback;
 use eukhe_core::durable::children::{self as durable, RlmSubagentHost};
 use eukhe_core::durable::{EukheSession, SessionConfig};
 use eukhe_core::kernel::HostRequestHandlers;
-use eukhe_daemon::headless_parent::{HeadlessParentIdentity, HeadlessParentLink};
+use eukhe_daemon::headless_parent::{
+    HeadlessParentError, HeadlessParentIdentity, HeadlessParentLink,
+};
 use eukhe_daemon::rlm_children::{
     durable_child_identities, ParentIdentity, SupervisorChildSessions,
 };
@@ -234,19 +236,40 @@ impl HeadlessChildHost {
                     Launch::Found => {}
                 }
                 let session = self.session.get().cloned().unwrap_or_default();
-                let parent = HeadlessParentLink::register(&self.link, self.parent.clone(), session)
-                    .await
-                    .inspect_err(|error| {
-                        tracing::warn!(
-                            %error,
-                            "this session's subagents cannot message it, and outlive a crash of this run"
-                        );
-                    })
-                    .ok();
+                let parent = parent_registration(
+                    HeadlessParentLink::register(&self.link, self.parent.clone(), session).await,
+                )
+                .with_context(|| {
+                    format!(
+                        "cannot register the headless parent with the daemon supervisor on {}",
+                        self.socket_path.display()
+                    )
+                })?;
                 anyhow::Ok(parent)
             })
             .await?;
         Ok(self.sessions.as_ref())
+    }
+}
+
+/// Only a refusal is the documented older-daemon compatibility: the
+/// children run without parent messaging. A link or timeout failure is
+/// an error, not a silent degradation.
+fn parent_registration(
+    result: Result<HeadlessParentLink, HeadlessParentError>,
+) -> anyhow::Result<Option<HeadlessParentLink>> {
+    match result {
+        Ok(link) => Ok(Some(link)),
+        Err(HeadlessParentError::Refused(reason)) => {
+            tracing::warn!(
+                %reason,
+                "this session's subagents cannot message it, and outlive a crash of this run"
+            );
+            Ok(None)
+        }
+        Err(error @ (HeadlessParentError::Link(_) | HeadlessParentError::TimedOut)) => {
+            Err(error.into())
+        }
     }
 }
 
@@ -337,5 +360,33 @@ impl RlmSubagentHost for HeadlessChildHost {
         request: durable::RlmChildCommandRequest,
     ) -> durable::RlmHostFuture<'_, ()> {
         Box::pin(async move { self.supervised().await?.session_command(request).await })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refused_parent_registration_keeps_the_children_running() {
+        match parent_registration(Err(HeadlessParentError::Refused("unknown command".into()))) {
+            Ok(None) => {}
+            Ok(Some(_)) => panic!("a refused registration must not yield a link"),
+            Err(error) => panic!("a refusal is compatibility, not an error: {error:#}"),
+        }
+    }
+
+    #[test]
+    fn a_timed_out_or_link_failed_parent_registration_surfaces_the_error() {
+        let Err(timed_out) = parent_registration(Err(HeadlessParentError::TimedOut)) else {
+            panic!("a timeout must surface an error");
+        };
+        assert!(timed_out.to_string().contains("did not answer"));
+        let Err(link) = parent_registration(Err(HeadlessParentError::Link(anyhow::anyhow!(
+            "socket closed"
+        )))) else {
+            panic!("a link failure must surface an error");
+        };
+        assert!(link.to_string().contains("socket closed"));
     }
 }

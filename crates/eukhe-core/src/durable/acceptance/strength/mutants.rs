@@ -315,11 +315,15 @@ pub(crate) fn of_line(path: &str, number: u32, line: &str) -> Vec<Mutant> {
             );
         }
         Lang::Python => {
-            found.extend(
-                places(line, &mask, "not")
-                    .into_iter()
-                    .map(|at| (splice(line, at, 4, ""), "`not` dropped".to_owned())),
-            );
+            const NOT: &str = "not";
+            found.extend(places(line, &mask, NOT).into_iter().map(|at| {
+                let len = if line.as_bytes().get(at + NOT.len()) == Some(&b' ') {
+                    NOT.len() + 1
+                } else {
+                    NOT.len()
+                };
+                (splice(line, at, len, ""), "`not` dropped".to_owned())
+            }));
         }
         Lang::Bend | Lang::Other => {}
     }
@@ -416,6 +420,14 @@ mod tests {
                 "`+` to `-` =>     total = total - price",
                 "line dropped =>     pass",
             ]
+        );
+        assert_eq!(
+            changes("app.py", "    x = (not"),
+            ["`not` dropped =>     x = (", "line dropped =>     pass",]
+        );
+        assert_eq!(
+            changes("app.py", "    return not(x)"),
+            ["`not` dropped =>     return (x)"]
         );
         assert_eq!(
             changes("x.ts", "  log(\"a < b\", a === b);"),

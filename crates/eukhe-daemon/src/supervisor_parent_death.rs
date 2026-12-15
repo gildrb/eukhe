@@ -231,13 +231,14 @@ impl Supervisor {
                 child
                     .intentional_stop
                     .store(true, std::sync::atomic::Ordering::SeqCst);
-                if let Err(error) = self.stop_worker(child).await {
+                let stopped = self.stop_worker(child).await;
+                if let Err(error) = &stopped {
                     self.log_line(&format!(
-                        "parent-death stop of RLM child worker {} failed: {error:#}; the routed kill owns the rest",
+                        "parent-death stop of RLM child worker {} failed: {error:#}; the retry walk keeps the child",
                         child.worker_id
                     ));
                 }
-                ChildClose::Closed
+                close_outcome_after_stop(&stopped)
             }
             Ok(response) => {
                 self.log_line(&format!(
@@ -323,6 +324,16 @@ impl Supervisor {
     }
 }
 
+/// The close outcome once the routed kill succeeded: only a completed
+/// `stop_worker` may report the child closed; a failed stop hands the
+/// child to the bounded retry walk instead of orphaning it as closed.
+fn close_outcome_after_stop(stop_result: &anyhow::Result<StopOutcome>) -> ChildClose {
+    match stop_result {
+        Ok(_) => ChildClose::Closed,
+        Err(_) => ChildClose::Open,
+    }
+}
+
 /// Whether one resident's durable create names `parent_id` as its RLM
 /// parent: the supervisor-side copy of the TS create `runtimeMetadata`
 /// (`parentActiveSessionId`, the field `getChildActiveSessionStates`
@@ -394,5 +405,17 @@ mod tests {
         // Runtime metadata without a parent link never matches either.
         let root = descriptor(Some(json!({ "kind": "root" })));
         assert!(!child_names_parent(&root, "parent-root"));
+    }
+
+    #[test]
+    fn a_failed_stop_keeps_the_child_open_for_retry() {
+        assert_eq!(
+            close_outcome_after_stop(&Ok(StopOutcome::Settled)),
+            ChildClose::Closed
+        );
+        assert_eq!(
+            close_outcome_after_stop(&Err(anyhow::anyhow!("tombstone write failed"))),
+            ChildClose::Open
+        );
     }
 }

@@ -8,9 +8,9 @@ use super::launch_budget::{
 };
 use super::routing::WORKER_REQUEST_TIMEOUT_MS;
 use super::{
-    anyhow, create_command_payload, json, persist_worker, socket, util, Arc, Context,
-    DaemonCommand, DaemonWorkerDescriptor, DaemonWorkerLifecycle, DurableDaemonCreateCommand,
-    Duration, Map, Ordering, Path, ResidentWorker, Result, RouteAdmission, Supervisor, TempSync,
+    anyhow, create_command_payload, json, socket, util, Arc, Context, DaemonCommand,
+    DaemonWorkerDescriptor, DaemonWorkerLifecycle, DurableDaemonCreateCommand, Duration, Map,
+    Ordering, Path, ResidentWorker, Result, RouteAdmission, Supervisor, TempSync,
     TypedCreateRejection, Value,
 };
 use crate::protocol::{response_failure, response_success, DaemonResponse};
@@ -159,6 +159,11 @@ impl Supervisor {
             .as_ref()
             .map(crate::herdr::filter_client_env)
             .filter(|env| !env.is_empty());
+        // A launch waits for the boot cleanup and adoption pass: a create
+        // racing a leftover predecessor worker would answer the lease
+        // refusal that pass clears, and a launch over an existing session
+        // file must see the worker adoption registered.
+        Supervisor::wait_for_adoption_signal(&mut self.boot_adoption.subscribe()).await;
         // The replacement gate: a launch waits while an idle shutdown
         // decides, and a launch in flight makes that shutdown busy. The
         // ticket lives until the create replay answered.
@@ -382,9 +387,7 @@ impl Supervisor {
             }
         };
         if !response.success {
-            let _ = child.kill().await;
-            let _ = std::fs::remove_file(&resident.descriptor_path);
-            self.registry.remove(&worker_id).await;
+            self.discard_launched_worker(&resident, &mut child).await;
             // A typed worker rejection relays verbatim - the typed text is
             // the user-facing refusal (the session-hold rejection the
             // lease raises against a live foreign holder) - and the daemon
@@ -447,46 +450,72 @@ impl Supervisor {
             // the shutdown is graceful, and the awaited kill reaps the
             // child (the monitor that would own it is not spawned yet).
             let _ = self.stop_worker(&resident).await;
-            let _ = child.kill().await;
-            let _ = std::fs::remove_file(&resident.descriptor_path);
+            self.discard_launched_worker(&resident, &mut child).await;
             return Err(anyhow!("session worker create returned no session file"));
         }
-        {
-            let mut descriptor = resident.descriptor.lock().await;
-            descriptor.lifecycle = DaemonWorkerLifecycle::Ready;
-            descriptor.root_session_id = create_summary
-                .get("sessionId")
-                .and_then(Value::as_str)
-                .map(str::to_string);
-            // An empty session file (an in-memory `no_session` session)
-            // must not overwrite the descriptor's session identity: the
-            // durable create stays pathless so a respawned worker
-            // replays the session as in-memory.
-            if let Some(session_file) = session_file {
-                descriptor.session_file = Some(session_file.to_string());
-                // The durable create command must reopen the same session
-                // file on relaunch, or a respawned worker would create a
-                // fresh session and lose history.
-                descriptor.create_command.session_path = Some(session_file.to_string());
+        let persisted_binding =
+            Self::update_worker_descriptor(&resident, TempSync::Synced, |descriptor| {
+                descriptor.lifecycle = DaemonWorkerLifecycle::Ready;
+                descriptor.root_session_id = create_summary
+                    .get("sessionId")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                // An empty session file (an in-memory `no_session` session)
+                // must not overwrite the descriptor's session identity: the
+                // durable create stays pathless so a respawned worker
+                // replays the session as in-memory.
+                if let Some(session_file) = session_file {
+                    descriptor.session_file = Some(session_file.to_string());
+                    // The durable create command must reopen the same session
+                    // file on relaunch, or a respawned worker would create a
+                    // fresh session and lose history.
+                    descriptor.create_command.session_path = Some(session_file.to_string());
+                }
+                (
+                    descriptor.root_session_id.clone(),
+                    descriptor.session_file.clone(),
+                )
+            })
+            .await;
+        let (root_session_id, session_file) = match persisted_binding {
+            Ok(binding) => binding,
+            Err(error) => {
+                // A create whose completed identity did not persist must
+                // not leave a live worker or a stale registry entry behind.
+                let _ = self.stop_worker(&resident).await;
+                self.discard_launched_worker(&resident, &mut child).await;
+                return Err(error);
             }
-            // The binding table learns the durable identity here: a create
-            // over a session file another worker owned (the session
-            // re-opened after its worker gave up or stopped) supersedes the
-            // old id, and the supersede notification tells the clients
-            // still attached to it to rebind.
-            self.record_session_binding(
-                &worker_id,
-                descriptor.root_session_id.as_deref(),
-                descriptor.session_file.as_deref(),
-            );
-            persist_worker(&resident.descriptor_path, &descriptor)?;
-        }
+        };
+        // The binding table learns the durable identity only after it
+        // persisted: a create over a session file another worker owned
+        // (the session re-opened after its worker gave up or stopped)
+        // supersedes the old id, and the supersede notification tells the
+        // clients still attached to it to rebind.
+        self.record_session_binding(
+            &worker_id,
+            root_session_id.as_deref(),
+            session_file.as_deref(),
+        );
         // The create completed with a validated session identity: client
         // commands may now be routed to this worker (the replacement-aware
         // route gates on this, so nothing overtakes the session's create).
         resident.note_session_ready();
         self.spawn_monitor(Arc::clone(&resident), Some(child), /*adopted_pid*/ 0);
         Ok((resident, create_summary))
+    }
+
+    /// Tear down a spawned worker whose create never became usable: kill the
+    /// unmanaged child, remove the descriptor that could adopt it, and drop
+    /// the registry entry that could route to it.
+    async fn discard_launched_worker(
+        &self,
+        resident: &Arc<ResidentWorker>,
+        child: &mut super::Child,
+    ) {
+        let _ = child.kill().await;
+        let _ = std::fs::remove_file(&resident.descriptor_path);
+        self.registry.remove(&resident.worker_id).await;
     }
 
     /// Until the create answers, no monitor owns the connected child.
@@ -938,15 +967,9 @@ impl Supervisor {
         };
         // An unobservable identity never receives the escalation's
         // signals (a pid that cannot be proven ours stays untouched);
-        // a live process behind such a pid keeps its tombstoned
-        // descriptor too, exactly like a SIGKILL survivor - the next
-        // boot retries the stop. The unverifiable class covers BOTH a
-        // descriptor without a recorded id and a recorded id the
-        // platform cannot observe right now (the probe returns None
-        // while the process lives).
-        let alive_unverified = (start_id.is_none()
-            || crate::lease::get_process_start_id(pid).is_none())
-            && crate::lease::is_process_alive(pid).unwrap_or(false);
+        // `stop_process` reports that class as `Survived`, so a live
+        // process behind such a pid keeps its tombstoned descriptor for
+        // the next boot, exactly like a SIGKILL survivor.
         match crate::boot_reap::stop_process(pid, start_id.clone()).await {
             crate::boot_reap::ReapOutcome::Survived => {
                 self.log_line(&format!(
@@ -955,14 +978,9 @@ impl Supervisor {
                 ));
                 false
             }
-            _ if alive_unverified => {
-                self.log_line(&format!(
-                    "session worker {} cannot be identity-verified; descriptor tombstoned for the next boot",
-                    resident.worker_id
-                ));
-                false
-            }
-            _ => {
+            crate::boot_reap::ReapOutcome::AlreadyGone
+            | crate::boot_reap::ReapOutcome::Term
+            | crate::boot_reap::ReapOutcome::Kill => {
                 // The worker is provably gone. A signaled worker never
                 // unlinked its own socket, and a no-longer-running
                 // worker's file is never connectable again: its
@@ -1105,6 +1123,7 @@ impl Supervisor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::descriptor::persist_worker;
 
     fn supervisor_in(dir: &Path) -> Arc<Supervisor> {
         let agent_dir = dir.join("agent");

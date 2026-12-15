@@ -454,7 +454,14 @@ impl Worker {
         // settles, so a hard kill before that settle (supervisor and
         // worker both) revives it on the next boot; the run-end record
         // flips the journal to idle.
-        let _ = self.record_recovery(true, "create");
+        if let Err(error) = self.record_recovery(true, "create") {
+            return response_failure(
+                None,
+                "create",
+                &format!("record create recovery: {error:#}"),
+                None,
+            );
+        }
         if let Some(registration) = &self.registration {
             registration.notify_session_created(summary.session_id.clone());
         }

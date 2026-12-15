@@ -6,9 +6,9 @@ use super::routing::{fail_unsent_request, WORKER_SOCKET_CLOSED};
 use super::{
     anyhow, bail, connect_transport, create_command_payload, json, mpsc, persist_worker,
     persist_worker_at, probe_worker_socket, util, write_frame, Arc, Child, ClientRouting, Context,
-    DaemonWorkerLifecycle, Duration, Ordering, PathBuf, PrivateFrameReader, ResidentWorker, Result,
-    RouteAdmission, Supervisor, TempSync, TypedCreateRejection, Value, WorkerReply, WorkerRequest,
-    DEFAULT_PRIVATE_FRAME_LIMITS, WORKER_AUTH_FLOOR_MS,
+    DaemonWorkerDescriptor, DaemonWorkerLifecycle, Duration, Ordering, PathBuf, PrivateFrameReader,
+    ResidentWorker, Result, RouteAdmission, Supervisor, TempSync, TypedCreateRejection, Value,
+    WorkerReply, WorkerRequest, DEFAULT_PRIVATE_FRAME_LIMITS, WORKER_AUTH_FLOOR_MS,
 };
 use crate::lease::is_process_alive;
 use crate::registry::WorkerRelay;
@@ -95,7 +95,7 @@ impl Supervisor {
     /// Watch a worker process: on unexpected exit, restart with backoff.
     /// Each crash and each failed relaunch counts against the worker's
     /// restart budget; past the budget, the worker is given up.
-    pub(super) fn spawn_monitor(
+    pub(crate) fn spawn_monitor(
         self: &Arc<Self>,
         resident: Arc<ResidentWorker>,
         child: Option<Child>,
@@ -132,7 +132,17 @@ impl Supervisor {
                         resident.worker_id,
                         ADOPTED_EXIT_FALLBACK_POLL.as_secs()
                     ));
-                while matches!(is_process_alive(adopted_pid as u32), Ok(true)) {
+                loop {
+                    match is_process_alive(adopted_pid as u32) {
+                        Ok(true) => {}
+                        Ok(false) => break,
+                        Err(error) => {
+                            self.log_line(&format!(
+                                "session worker {}: liveness probe failed ({error}); keeping the exit watch",
+                                resident.worker_id
+                            ));
+                        }
+                    }
                     tokio::time::sleep(ADOPTED_EXIT_FALLBACK_POLL).await;
                 }
             }
@@ -188,7 +198,12 @@ impl Supervisor {
                 let mut descriptor = resident.descriptor.lock().await;
                 descriptor.last_error = Some(failure.to_string());
                 descriptor.last_failure_at = Some(util::now_iso());
-                let _ = persist_worker(&resident.descriptor_path, &descriptor);
+                if let Err(error) = persist_worker(&resident.descriptor_path, &descriptor) {
+                    self.log_line(&format!(
+                        "session worker {} last-failure persist failed: {error:#}",
+                        resident.worker_id
+                    ));
+                }
             }
             let verdict = resident
                 .restart_budget
@@ -302,14 +317,35 @@ impl Supervisor {
         failures: u32,
         run: InterruptedRun,
     ) {
-        let mut descriptor = resident.descriptor.lock().await;
-        descriptor.lifecycle = DaemonWorkerLifecycle::Failed;
-        descriptor.consecutive_failures = u64::from(failures);
-        descriptor.last_failure_at = Some(util::now_iso());
-        let journal_path = descriptor.recovery_journal_path.clone();
-        let active_session_id = descriptor.root_active_session_id.clone();
-        let _ = persist_worker(&resident.descriptor_path, &descriptor);
-        drop(descriptor);
+        let (journal_path, active_session_id) = {
+            let mut descriptor = resident.descriptor.lock().await;
+            descriptor.lifecycle = DaemonWorkerLifecycle::Failed;
+            descriptor.consecutive_failures = u64::from(failures);
+            descriptor.last_failure_at = Some(util::now_iso());
+            (
+                descriptor.recovery_journal_path.clone(),
+                descriptor.root_active_session_id.clone(),
+            )
+        };
+        loop {
+            let persisted = {
+                let descriptor = resident.descriptor.lock().await;
+                persist_worker(&resident.descriptor_path, &descriptor)
+            };
+            match persisted {
+                Ok(()) => break,
+                Err(error) => {
+                    self.log_line(&format!(
+                        "session worker {} give-up verdict persist failed: {error:#}",
+                        resident.worker_id
+                    ));
+                    if self.is_stopping(resident) {
+                        return;
+                    }
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            }
+        }
         self.end_followed_turn(&active_session_id, run);
         // The give-up settles its own revival evidence (the storm
         // cycle's breaker): the journal's busy records are what a
@@ -394,6 +430,21 @@ impl Supervisor {
     /// poll this instead of holding their own shutdown wiring).
     pub(crate) fn is_shutting_down(&self) -> bool {
         self.shutting_down.load(Ordering::SeqCst)
+    }
+
+    /// Apply `update` to a copy of the resident's descriptor and persist it;
+    /// the in-memory descriptor changes only when the write succeeds.
+    pub(super) async fn update_worker_descriptor<T>(
+        resident: &Arc<ResidentWorker>,
+        sync: TempSync,
+        update: impl FnOnce(&mut DaemonWorkerDescriptor) -> T,
+    ) -> Result<T> {
+        let mut descriptor = resident.descriptor.lock().await;
+        let mut next = descriptor.clone();
+        let output = update(&mut next);
+        persist_worker_at(&resident.descriptor_path, &next, sync)?;
+        *descriptor = next;
+        Ok(output)
     }
 
     /// Spawn a fresh worker process, connect, and replay the durable create.
@@ -560,12 +611,20 @@ impl Supervisor {
                 ));
             }
         }
-        let mut descriptor = resident.descriptor.lock().await;
-        descriptor.lifecycle = DaemonWorkerLifecycle::Ready;
-        // The persisted failure count stays: the give-up cap and any
-        // adoption decision read the real history, not a relaunch-blanked one.
-        let _ = persist_worker(&resident.descriptor_path, &descriptor);
-        drop(descriptor);
+        if let Err(error) =
+            Self::update_worker_descriptor(resident, TempSync::Synced, |descriptor| {
+                descriptor.lifecycle = DaemonWorkerLifecycle::Ready;
+                // The persisted failure count stays: the give-up cap and any
+                // adoption decision read the real history, not a relaunch-blanked one.
+            })
+            .await
+        {
+            let _ = child.kill().await;
+            return Err(error).context(format!(
+                "persist the Ready descriptor for session worker {}",
+                resident.worker_id
+            ));
+        }
         // The replayed create restored the session: routed client commands
         // may run against this worker again.
         resident.note_session_ready();
@@ -707,7 +766,7 @@ impl Supervisor {
         // supervisor's console group and shows no fresh console.
         eukhe_core::platform::process::set_new_process_group(command.as_std_mut());
         crate::platform::set_allocator_options(command.as_std_mut());
-        let child = command.spawn().with_context(|| {
+        let mut child = command.spawn().with_context(|| {
             format!(
                 "spawn session worker {} from {}",
                 resident.worker_id,
@@ -717,33 +776,40 @@ impl Supervisor {
         if std::env::var("EUKHE_DAEMON_DEBUG").is_ok() {
             eprintln!("[supervisor] spawned worker pid {:?}", child.id());
         }
+        if let Err(error) =
+            Self::update_worker_descriptor(resident, spawn_record_sync, |descriptor| {
+                // Capture the child's start identity alongside its pid (TS
+                // `getProcessStartId(childPid)` at spawn): the identity-aware
+                // holder checks can only recognize a recycled pid when the
+                // descriptor carries the start id the original holder had.
+                let child_pid = child.id().unwrap_or(0);
+                descriptor.pid = u64::from(child_pid);
+                descriptor.process_start_id = crate::protocol::process_start_id(child_pid);
+                descriptor.lifecycle = DaemonWorkerLifecycle::Starting;
+                // The worker runs this supervisor's own image (the resolved
+                // running executable), so it runs this build.
+                descriptor.set_build_id(eukhe_build_info::DAEMON_BUILD_ID);
+                // The spawn record's durability is per launch class
+                // (`spawn_record_sync`): a fresh create rides the TS
+                // `persistWorker` shape — the atomic rename without the
+                // pre-rename fsync (TS's `writeFileAtomicSync` fsync is
+                // opt-in and the descriptor family never requests it) — and
+                // the create-completion persist (`launch_worker`'s
+                // post-create write) re-establishes the durable write as the
+                // metadata-survival barrier. A relaunch REPLACES an
+                // established, already-durable descriptor: it keeps the
+                // synced persist, because a torn unsynced replacement would
+                // lose the descriptor's whole payload — the recovery journal
+                // pointer and the durable create command the next boot's
+                // revival replays.
+            })
+            .await
         {
-            let mut descriptor = resident.descriptor.lock().await;
-            // Capture the child's start identity alongside its pid (TS
-            // `getProcessStartId(childPid)` at spawn): the identity-aware
-            // holder checks can only recognize a recycled pid when the
-            // descriptor carries the start id the original holder had.
-            let child_pid = child.id().unwrap_or(0);
-            descriptor.pid = u64::from(child_pid);
-            descriptor.process_start_id = crate::protocol::process_start_id(child_pid);
-            descriptor.lifecycle = DaemonWorkerLifecycle::Starting;
-            // The worker runs this supervisor's own image (the resolved
-            // running executable), so it runs this build.
-            descriptor.set_build_id(eukhe_build_info::DAEMON_BUILD_ID);
-            // The spawn record's durability is per launch class
-            // (`spawn_record_sync`): a fresh create rides the TS
-            // `persistWorker` shape — the atomic rename without the
-            // pre-rename fsync (TS's `writeFileAtomicSync` fsync is
-            // opt-in and the descriptor family never requests it) — and
-            // the create-completion persist (`launch_worker`'s
-            // post-create write) re-establishes the durable write as the
-            // metadata-survival barrier. A relaunch REPLACES an
-            // established, already-durable descriptor: it keeps the
-            // synced persist, because a torn unsynced replacement would
-            // lose the descriptor's whole payload — the recovery journal
-            // pointer and the durable create command the next boot's
-            // revival replays.
-            let _ = persist_worker_at(&resident.descriptor_path, &descriptor, spawn_record_sync);
+            let _ = child.kill().await;
+            return Err(error).context(format!(
+                "persist the spawn record for session worker {}",
+                resident.worker_id
+            ));
         }
 
         // Probe the worker socket until it accepts connections. A worker that
@@ -754,7 +820,6 @@ impl Supervisor {
         if let Err(error) =
             probe_worker_socket(&resident.worker_id, &worker_socket, connect_deadline).await
         {
-            let mut child = child;
             let _ = child.kill().await;
             return Err(crate::worker_stderr::not_ready_with_tail(
                 error,

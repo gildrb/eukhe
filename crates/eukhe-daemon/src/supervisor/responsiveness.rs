@@ -25,6 +25,10 @@ use super::interrupted_runs::InterruptedRun;
 use super::{ResidentWorker, RouteAdmission, Supervisor};
 use crate::timeouts::{WORKER_PROBE_INTERVAL_MS, WORKER_UNRESPONSIVE_MS};
 
+/// A kill that reports `Survived` retries while the connection stays live;
+/// the cap bounds the retry task for a process the kernel cannot stop.
+const KILL_RETRY_ATTEMPTS: u32 = 5;
+
 /// Whether one ping was answered inside its wait.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Ping {
@@ -72,10 +76,10 @@ impl Supervisor {
                 Ping::Disconnected => return,
                 Ping::Unanswered => {}
             }
-            if self.probes(&resident, epoch) {
-                self.kill_unresponsive_worker(&resident).await;
+            if !self.probes(&resident, epoch) {
+                return;
             }
-            return;
+            self.kill_unresponsive_worker(&resident, epoch).await;
         }
     }
 
@@ -112,8 +116,14 @@ impl Supervisor {
     }
 
     /// Kill a worker that stopped answering, so the crash path restarts it
-    /// and its session ends the hung turn with a notice.
-    async fn kill_unresponsive_worker(self: &Arc<Self>, resident: &Arc<ResidentWorker>) {
+    /// and its session ends the hung turn with a notice. A stop that leaves
+    /// the process alive retries while this connection is still the worker's
+    /// live one; only a gone process ends the task.
+    async fn kill_unresponsive_worker(
+        self: &Arc<Self>,
+        resident: &Arc<ResidentWorker>,
+        epoch: u64,
+    ) {
         let (pid, start_id, session_file) = {
             let descriptor = resident.descriptor.lock().await;
             (
@@ -141,14 +151,31 @@ impl Supervisor {
                 },
             );
         }
-        match crate::boot_reap::stop_process(pid, start_id).await {
-            crate::boot_reap::ReapOutcome::Survived => self.log_line(&format!(
-                "session worker {} (pid {pid}) survived its kill",
-                resident.worker_id
-            )),
-            crate::boot_reap::ReapOutcome::AlreadyGone
-            | crate::boot_reap::ReapOutcome::Term
-            | crate::boot_reap::ReapOutcome::Kill => {}
+        for attempt in 1..=KILL_RETRY_ATTEMPTS {
+            match crate::boot_reap::stop_process(pid, start_id.clone()).await {
+                crate::boot_reap::ReapOutcome::Survived => {
+                    if attempt == KILL_RETRY_ATTEMPTS {
+                        self.log_line(&format!(
+                            "session worker {} (pid {pid}) survived {KILL_RETRY_ATTEMPTS} kill attempts; leaving it to the connection exit path",
+                            resident.worker_id
+                        ));
+                        return;
+                    }
+                    if attempt == 1 {
+                        self.log_line(&format!(
+                            "session worker {} (pid {pid}) survived its kill; retrying while the connection stays live",
+                            resident.worker_id
+                        ));
+                    }
+                }
+                crate::boot_reap::ReapOutcome::AlreadyGone
+                | crate::boot_reap::ReapOutcome::Term
+                | crate::boot_reap::ReapOutcome::Kill => return,
+            }
+            tokio::time::sleep(Duration::from_millis(WORKER_PROBE_INTERVAL_MS)).await;
+            if !self.probes(resident, epoch) {
+                return;
+            }
         }
     }
 }

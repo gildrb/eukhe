@@ -61,6 +61,10 @@ const STARTUP_OUTPUT_LIMIT: usize = 16 * 1024;
 /// stderr (a process it started may still hold the pipe).
 const STARTUP_OUTPUT_WAIT: Duration = Duration::from_secs(1);
 
+/// How long a start whose supervisor exited waits for a concurrent winner
+/// to answer the handshake before reporting the supervisor's output.
+const EXITED_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// What a start left listening on the socket.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DaemonReady {
@@ -166,9 +170,13 @@ enum DaemonProbe {
         protocol: Protocol,
     },
     /// Something holds the socket but does not greet as this product's
-    /// daemon (another protocol name, or an unparseable hello); the
-    /// connect error rides along for messages.
+    /// daemon (another protocol name, an unparseable hello, or a peer the
+    /// transport refused); the connect error rides along for messages.
     Foreign(String),
+    /// The socket accepted nothing in time or failed transiently: a holder
+    /// that did not answer the handshake, or a connect error other than an
+    /// absent or foreign socket. Retrying the probe may succeed.
+    Unresponsive(String),
 }
 
 /// What an idle shutdown request left on the socket.
@@ -438,7 +446,7 @@ impl ProcessLauncher {
         let replaced = loop {
             match probe_daemon(socket_path).await {
                 DaemonProbe::Absent => break None,
-                DaemonProbe::Foreign(reason) => match start {
+                DaemonProbe::Foreign(reason) | DaemonProbe::Unresponsive(reason) => match start {
                     Start::Interactive(takeover) => {
                         takeover.stop_holder(socket_path, &reason).await?;
                         break None;
@@ -619,77 +627,128 @@ impl ProcessLauncher {
             None => None,
         };
         loop {
-            // Before the probe: a daemon that serves the socket by the time
-            // this supervisor is seen gone (a concurrent launcher's) is
-            // found by the probe below.
-            let exited = startup_output.as_mut().and_then(|reader| {
-                supervisor
-                    .try_wait()
-                    .ok()
-                    .flatten()
-                    .map(|status| (status, reader))
-            });
-            if let DaemonProbe::Answered {
-                client: daemon_client,
-                protocol,
-            } = probe_daemon(socket_path).await
-            {
-                if let Protocol::Compatible = protocol {
-                    // A concurrent launcher of another build may have won the
-                    // socket: it serves, so use it (the notice names it). Only
-                    // the supervisor this start spawned is the caller's own.
+            // A supervisor that exits while nothing serves fails at once
+            // with its own output; a concurrent launcher's daemon is used
+            // only when the exited supervisor reported the socket in use.
+            if let Some(status) = supervisor.try_wait().ok().flatten() {
+                let output = match startup_output.take() {
+                    Some(reader) => read_startup_output(reader).await,
+                    None => String::new(),
+                };
+                return self.finish_exited(client, status, &output).await;
+            }
+            let probe = probe_daemon(socket_path);
+            tokio::pin!(probe);
+            let probed = loop {
+                tokio::select! {
+                    result = &mut probe => break result,
+                    () = tokio::time::sleep(Duration::from_millis(DAEMON_PROBE_INTERVAL_MS)) => {
+                        if let Some(status) = supervisor.try_wait().ok().flatten() {
+                            let output = match startup_output.take() {
+                                Some(reader) => read_startup_output(reader).await,
+                                None => String::new(),
+                            };
+                            return self.finish_exited(client, status, &output).await;
+                        }
+                        if Instant::now() > deadline {
+                            return Err(self.startup_timed_out());
+                        }
+                    }
+                }
+            };
+            match probed {
+                DaemonProbe::Foreign(reason) => return Err(self.incompatible(&reason)),
+                DaemonProbe::Absent | DaemonProbe::Unresponsive(_) => {}
+                DaemonProbe::Answered {
+                    client: daemon_client,
+                    protocol,
+                } => {
+                    if let Some(status) = supervisor.try_wait().ok().flatten() {
+                        daemon_client.close();
+                        let output = match startup_output.take() {
+                            Some(reader) => read_startup_output(reader).await,
+                            None => String::new(),
+                        };
+                        return self.finish_exited(client, status, &output).await;
+                    }
+                    if let Protocol::Compatible = protocol {
+                        // A concurrent launcher of another build may have won
+                        // the socket: it serves, so use it (the notice names
+                        // it). Only the supervisor this start spawned is the
+                        // caller's own.
+                        let ready = DaemonReady::using(client, daemon_client.daemon_build());
+                        let ours = daemon_client
+                            .hello()
+                            .get("supervisorPid")
+                            .and_then(serde_json::Value::as_u64)
+                            == Some(u64::from(supervisor.id()));
+                        daemon_client.close();
+                        return Ok(Launched {
+                            ready,
+                            // The spawned process lost the socket and exits on
+                            // its own (its stdin pipe, if any, closes with the
+                            // handle).
+                            spawned: ours.then_some(supervisor),
+                        });
+                    }
+                    // A concurrent launcher won the socket with a build whose
+                    // protocol matches ours at connect time but failed the
+                    // schema check: re-probe before deciding.
+                    daemon_client.close();
+                }
+            }
+            if Instant::now() > deadline {
+                return Err(self.startup_timed_out());
+            }
+        }
+    }
+
+    /// The timeout error when no supervisor serves the socket in time.
+    fn startup_timed_out(&self) -> anyhow::Error {
+        anyhow!(
+            "Timed out waiting for the Eukhe daemon to start on {}. Run: {}, then retry the original command.",
+            self.socket_path.display(),
+            self.stop_hint
+        )
+    }
+
+    /// The result of a start whose spawned supervisor already exited: a
+    /// concurrent launcher's compatible daemon is used only when the
+    /// supervisor lost the socket to it; any other exit surfaces the
+    /// supervisor's status and startup output.
+    async fn finish_exited(
+        &self,
+        client: Build<'_>,
+        status: std::process::ExitStatus,
+        output: &str,
+    ) -> Result<Launched> {
+        let socket_path = self.socket_path.as_path();
+        if output.contains("Daemon socket already in use") {
+            let probed =
+                tokio::time::timeout(EXITED_PROBE_TIMEOUT, probe_daemon(socket_path)).await;
+            match probed {
+                Ok(DaemonProbe::Answered {
+                    client: daemon_client,
+                    protocol: Protocol::Compatible,
+                }) => {
                     let ready = DaemonReady::using(client, daemon_client.daemon_build());
-                    let ours = daemon_client
-                        .hello()
-                        .get("supervisorPid")
-                        .and_then(serde_json::Value::as_u64)
-                        == Some(u64::from(supervisor.id()));
                     daemon_client.close();
                     return Ok(Launched {
                         ready,
-                        // The spawned process lost the socket and exits on
-                        // its own (its stdin pipe, if any, closes with the
-                        // handle).
-                        spawned: ours.then_some(supervisor),
+                        spawned: None,
                     });
                 }
-                // A concurrent launcher won the socket with a build whose
-                // protocol matches ours at connect time but failed the
-                // schema check: re-probe before deciding.
-                daemon_client.close();
+                Ok(DaemonProbe::Answered {
+                    client: daemon_client,
+                    protocol: Protocol::Incompatible,
+                }) => daemon_client.close(),
+                Ok(
+                    DaemonProbe::Absent | DaemonProbe::Foreign(_) | DaemonProbe::Unresponsive(_),
+                )
+                | Err(_) => {}
             }
-            if let Some((status, reader)) = exited {
-                if !socket_accepts(socket_path).await {
-                    let output = match tokio::time::timeout(STARTUP_OUTPUT_WAIT, reader).await {
-                        Ok(Ok(bytes)) => String::from_utf8_lossy(&bytes).trim().to_owned(),
-                        Ok(Err(_)) | Err(_) => String::new(),
-                    };
-                    return Err(if output.is_empty() {
-                        anyhow!(
-                            "The Eukhe daemon exited before it served {} ({status}) and printed no error.",
-                            socket_path.display()
-                        )
-                    } else {
-                        anyhow!(
-                            "The Eukhe daemon exited before it served {} ({status}): {output}",
-                            socket_path.display()
-                        )
-                    });
-                }
-                // Something else accepts on the socket (a daemon that does
-                // not answer, or one still starting): the wait below
-                // decides, as for any daemon that does not greet.
-                startup_output = None;
-            }
-            if Instant::now() > deadline {
-                return Err(anyhow!(
-                    "Timed out waiting for the Eukhe daemon to start on {}. Run: {}, then retry the original command.",
-                    socket_path.display(),
-                    self.stop_hint
-                ));
-            }
-            tokio::time::sleep(Duration::from_millis(DAEMON_PROBE_INTERVAL_MS)).await;
         }
+        Err(exited_error(socket_path, status, output))
     }
 
     /// An interactive start on the default socket stops the daemon an
@@ -843,10 +902,7 @@ impl DaemonLauncher for ProcessLauncher {
 async fn probe_daemon(socket_path: &Path) -> DaemonProbe {
     let client = match DaemonClient::connect(socket_path).await {
         Ok((client, _events)) => client,
-        Err(error) if is_foreign_daemon(&error) => {
-            return DaemonProbe::Foreign(format!("{error:#}"));
-        }
-        Err(_) => return DaemonProbe::Absent,
+        Err(error) => return classify_probe_failure(&error),
     };
     let hello = client.hello();
     let compatible = Wire::THIS.speaks(hello);
@@ -860,12 +916,65 @@ async fn probe_daemon(socket_path: &Path) -> DaemonProbe {
     }
 }
 
+/// Classify why a probe's connect failed: a foreign/refused peer is not an
+/// absent socket (spawning beside it cannot work), and a connect timeout or
+/// other transport failure is transient, not proof that nothing listens.
+fn classify_probe_failure(error: &anyhow::Error) -> DaemonProbe {
+    if is_foreign_daemon(error) {
+        return DaemonProbe::Foreign(format!("{error:#}"));
+    }
+    let io_kind = error.chain().find_map(|cause| {
+        cause
+            .downcast_ref::<std::io::Error>()
+            .map(std::io::Error::kind)
+    });
+    if io_kind == Some(std::io::ErrorKind::PermissionDenied) {
+        return DaemonProbe::Foreign(format!("{error:#}"));
+    }
+    if matches!(
+        io_kind,
+        Some(std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused)
+    ) {
+        return DaemonProbe::Absent;
+    }
+    DaemonProbe::Unresponsive(format!("{error:#}"))
+}
+
+/// Read the startup stderr kept by the reader thread, bounded by
+/// [`STARTUP_OUTPUT_WAIT`] so a descendant holding the pipe cannot stall the
+/// start.
+async fn read_startup_output(reader: tokio::sync::oneshot::Receiver<Vec<u8>>) -> String {
+    match tokio::time::timeout(STARTUP_OUTPUT_WAIT, reader).await {
+        Ok(Ok(bytes)) => String::from_utf8_lossy(&bytes).trim().to_owned(),
+        Ok(Err(_)) | Err(_) => String::new(),
+    }
+}
+
+/// The error for a spawned supervisor that exited before it served.
+fn exited_error(
+    socket_path: &Path,
+    status: std::process::ExitStatus,
+    output: &str,
+) -> anyhow::Error {
+    if output.is_empty() {
+        anyhow!(
+            "The Eukhe daemon exited before it served {} ({status}) and printed no error.",
+            socket_path.display()
+        )
+    } else {
+        anyhow!(
+            "The Eukhe daemon exited before it served {} ({status}): {output}",
+            socket_path.display()
+        )
+    }
+}
+
 /// Probe the socket where the daemon of build `daemon_id` served: a fresh
 /// connection to it when it still serves.
 async fn reprobe(socket_path: &Path, daemon_id: &str) -> Reprobe {
     match probe_daemon(socket_path).await {
         DaemonProbe::Absent => Reprobe::Gone,
-        DaemonProbe::Foreign(_) => Reprobe::Changed,
+        DaemonProbe::Foreign(_) | DaemonProbe::Unresponsive(_) => Reprobe::Changed,
         DaemonProbe::Answered { client, .. } => {
             if client.daemon_build().id == daemon_id {
                 Reprobe::Same(client)
@@ -935,5 +1044,77 @@ mod tests {
                 true
             )
         );
+    }
+
+    /// A supervisor that exits while a listener accepts but never greets
+    /// fails with its own stderr at once, not after the startup timeout.
+    #[tokio::test]
+    async fn a_supervisor_that_exits_beside_a_silent_listener_fails_with_its_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let listener = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let held = std::sync::Arc::clone(&listener);
+        let mut command = Command::new("sh");
+        command.args([
+            "-c",
+            "echo 'Error: the socket holder never greeted' >&2; exit 1",
+        ]);
+        let launcher = ProcessLauncher::new(command, &socket, "eukhe shutdown --force")
+            .with_spawn_check(move |socket| {
+                let bound = eukhe_types::platform::transport::bind_tokio(socket)?;
+                *held.lock().expect("listener slot") = Some(bound);
+                Ok(())
+            });
+        let started = Instant::now();
+        let error = launcher.ensure_background(Build::THIS).await.unwrap_err();
+        assert_eq!(
+            (
+                error.to_string(),
+                started.elapsed() < Duration::from_secs(5)
+            ),
+            (
+                format!(
+                    "The Eukhe daemon exited before it served {} (exit status: 1): Error: the socket holder never greeted",
+                    socket.display()
+                ),
+                true
+            )
+        );
+    }
+
+    /// A connect refusal by the peer rules is a foreign holder, not an
+    /// absent socket; a timeout is transient.
+    #[test]
+    fn probe_connect_failures_keep_foreign_absent_and_transient_distinct() {
+        let denied = anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+            .context("Failed to connect to the Eukhe daemon.");
+        assert!(matches!(
+            classify_probe_failure(&denied),
+            DaemonProbe::Foreign(_)
+        ));
+        for kind in [
+            std::io::ErrorKind::NotFound,
+            std::io::ErrorKind::ConnectionRefused,
+        ] {
+            let absent = anyhow::Error::new(std::io::Error::from(kind))
+                .context("Failed to connect to the Eukhe daemon.");
+            assert!(matches!(
+                classify_probe_failure(&absent),
+                DaemonProbe::Absent
+            ));
+        }
+        let foreign = anyhow::Error::new(crate::daemon_client::ForeignDaemon {
+            socket_path: PathBuf::from("/tmp/daemon.sock"),
+            greeting: crate::daemon_client::ForeignGreeting::Protocol("other".to_string()),
+        });
+        assert!(matches!(
+            classify_probe_failure(&foreign),
+            DaemonProbe::Foreign(_)
+        ));
+        let timeout = anyhow!("Timed out after 15000ms waiting for the Eukhe daemon handshake.");
+        assert!(matches!(
+            classify_probe_failure(&timeout),
+            DaemonProbe::Unresponsive(_)
+        ));
     }
 }

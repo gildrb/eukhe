@@ -763,14 +763,16 @@ impl Supervisor {
                 ));
                 lines.push(closing);
                 // Answer first, then shut down: the connection loop writes
-                // these lines before it awaits begin_shutdown, so the client
-                // always receives the response and daemon_closing before the
-                // stop pass can end the process. The shutdown gate flips
+                // these lines before it awaits begin_shutdown, so a healthy
+                // client receives the response and daemon_closing before the
+                // stop pass can end the process. A stalled write is bounded
+                // by the watchdog below. The shutdown gate flips
                 // synchronously here — before the response is written — so
                 // no create dispatched after the shutdown can slip past it
                 // and launch a worker the stop pass would miss.
                 *self.shutdown_owner.lock().unwrap() = Some(connection_id.to_string());
                 self.shutting_down.store(true, Ordering::SeqCst);
+                self.schedule_shutdown_start(connection_id.to_string());
                 // A committed idle shutdown held the replacement gate until
                 // here: the launches that waited now see the shutdown gate
                 // and refuse. (A no-op for any other stop.)

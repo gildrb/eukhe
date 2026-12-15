@@ -1518,13 +1518,8 @@ async fn run_interactive_surface(
                     // -- the launcher waits a bounded startup, and the
                     // connect and hello carry their own budgets and abort
                     // their own reader on failure.
-                    if let Some(launcher) = relaunch {
-                        if let Err(error) = launcher.ensure().await {
-                            let _ = attempt_tx.send(Err(error.context("relaunch the Eukhe daemon")));
-                            return;
-                        }
-                    }
-                    let _ = attempt_tx.send(DaemonClient::connect(&socket_path).await);
+                    let _ = attempt_tx
+                        .send(super::reconnect::connect_attempt(relaunch, &socket_path).await);
                 });
             }
                     // Nothing in flight: park the arm -- the type is
@@ -1537,7 +1532,7 @@ async fn run_interactive_surface(
                 // overrun its advertised bound by more than the in-flight
                 // attempt's connect leg -- the expiry note fires as soon as
                 // the leg reports back.
-                let Some(mut state) = reconnect.take() else { continue };
+                let Some(state) = reconnect.take() else { continue };
                 if tokio::time::Instant::now() > state.deadline {
                     close_expired_recovery(&mut session, &mut view, state.kind);
                     session.dirty = true;
@@ -1598,9 +1593,30 @@ async fn run_interactive_surface(
                         }
                         session.dirty = true;
                     }
-                    Ok(Err(_)) => {
-                            state.failed_connects += 1;
-                            reconnect = Some(state.next_attempt());
+                    Ok(Err(error)) => {
+                        match state.fail_connect(&error) {
+                            super::reconnect::FailureAction::Stop { notice } => {
+                                session.note_as(
+                                    &notice,
+                                    crate::chat::StatusKind::Warning,
+                                    &mut view,
+                                );
+                                reconnect = None;
+                                session.dirty = true;
+                                running = false;
+                            }
+                            super::reconnect::FailureAction::Retry { mut state, notice } => {
+                                if state.last_error.as_deref() != Some(notice.as_str()) {
+                                    session.note_as(
+                                        &notice,
+                                        crate::chat::StatusKind::Warning,
+                                        &mut view,
+                                    );
+                                    state.last_error = Some(notice);
+                                }
+                                reconnect = Some(state);
+                            }
+                        }
                     }
                     Err(_) => {
                         // The attempt leg was dropped (a superseded

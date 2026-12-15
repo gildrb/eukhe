@@ -446,12 +446,14 @@ impl Worker {
                         .as_ref()
                         .is_some_and(|view| !view.inbox.is_empty())
                 };
-                record_recovery_with(
+                if let Err(error) = record_recovery_with(
                     &recovery,
                     &core,
                     busy,
                     if busy { "run_started" } else { "run_ended" },
-                );
+                ) {
+                    tracing::error!(%error, "worker run recovery record failed");
+                }
                 let reporter = herdr
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -540,10 +542,12 @@ impl Worker {
     /// [`Worker::close_listener_then_cleanup_socket`]). Already-accepted
     /// connections keep their own sockets, so the routed `shutdown` reply
     /// still reaches the supervisor after this tail.
-    async fn finish_close(&self) {
+    pub(crate) async fn finish_close(&self) -> Result<()> {
         // Shutdown keeps the resume entry, like the TS close path.
-        let _ = self.record_recovery(false, "shutdown");
+        self.record_recovery(false, "shutdown")
+            .context("record shutdown recovery")?;
         self.close_listener_then_cleanup_socket().await;
+        Ok(())
     }
 
     /// The refused-registration self-heal: the supervisor definitively
@@ -554,41 +558,57 @@ impl Worker {
             "eukhe-daemon worker {}: registration refused (the supervisor no longer owns this identity); retiring",
             std::process::id()
         );
-        let _ = self.handle_shutdown().await;
-        self.finish_close().await;
+        let response = self.handle_shutdown().await;
+        if !response.success {
+            tracing::error!(
+                error = response.error.as_deref().unwrap_or("shutdown failed"),
+                "refused-registration shutdown failed; refusing to exit without durable evidence"
+            );
+            return;
+        }
+        if let Err(error) = self.finish_close().await {
+            tracing::error!(%error, "refused-registration close failed; refusing to exit without durable evidence");
+            return;
+        }
         std::process::exit(0)
     }
 }
 
 /// One revival-evidence record through `recovery` (no-op before `serve`
 /// opened the journal).
+///
+/// # Errors
+///
+/// The recovery journal could not persist the record.
 pub(crate) fn record_recovery_with(
     recovery: &Arc<Mutex<Option<WorkerRecoveryJournal>>>,
     core: &Arc<Mutex<SessionCore>>,
     busy: bool,
     operation: &str,
-) {
-    let mut guard = recovery.lock().unwrap();
+) -> Result<()> {
+    let mut guard = recovery
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let Some(journal) = guard.as_mut() else {
-        return;
+        return Ok(());
     };
     let (active_session_id, session_id, session_file) = {
-        let core = core.lock().unwrap();
+        let core = lock_core(core);
         (
             core.active_session_id.clone(),
             core.session_id.clone(),
             core.session_file(),
         )
     };
-    if let Err(error) = journal.record(
-        &active_session_id,
-        &session_id,
-        session_file.as_deref(),
-        busy,
-        operation,
-    ) {
-        eprintln!("eukhe-daemon worker: recovery journal write failed: {error:#}");
-    }
+    journal
+        .record(
+            &active_session_id,
+            &session_id,
+            session_file.as_deref(),
+            busy,
+            operation,
+        )
+        .with_context(|| format!("record recovery operation {operation}"))
 }
 
 /// Re-record the busy revival evidence every
@@ -612,7 +632,13 @@ pub(crate) fn start_busy_refresh(worker: &Arc<Worker>) {
             match worker.session_work().await {
                 crate::work_gate::Work::Idle => {}
                 crate::work_gate::Work::Ongoing => {
-                    refresh_busy_tick(&worker.recovery, &worker.core);
+                    if let Err(error) = refresh_busy_tick(&worker.recovery, &worker.core) {
+                        tracing::error!(
+                            %error,
+                            "worker busy evidence refresh failed; stopping busy refresh"
+                        );
+                        return;
+                    }
                 }
             }
         }
@@ -620,10 +646,14 @@ pub(crate) fn start_busy_refresh(worker: &Arc<Worker>) {
 }
 
 /// One busy refresh tick: the session is recorded busy as of now.
+///
+/// # Errors
+///
+/// The recovery journal could not persist the busy record.
 pub(crate) fn refresh_busy_tick(
     recovery: &Arc<Mutex<Option<WorkerRecoveryJournal>>>,
     core: &Arc<Mutex<SessionCore>>,
-) {
+) -> Result<()> {
     let (active_session_id, session_id, session_file) = {
         let core = lock_core(core);
         (
@@ -635,11 +665,12 @@ pub(crate) fn refresh_busy_tick(
     let mut guard = recovery
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some(Err(error)) = guard.as_mut().map(|journal| {
-        journal.refresh_session_busy(&active_session_id, &session_id, session_file.as_deref())
-    }) {
-        eprintln!("eukhe-daemon worker: busy evidence refresh failed: {error:#}");
-    }
+    let Some(journal) = guard.as_mut() else {
+        return Ok(());
+    };
+    journal
+        .refresh_session_busy(&active_session_id, &session_id, session_file.as_deref())
+        .context("refresh session busy evidence")
 }
 
 /// Entry point for the worker process.
@@ -677,18 +708,27 @@ pub async fn run_worker() -> Result<()> {
     // A failed durable Harness ends the worker: the supervisor revives the
     // session from Storage, where its run and queued inputs survive.
     let failed = async {
-        let failure = worker.retire_failed_harness().await;
+        let failure = worker.try_retire_failed_harness().await?;
         worker.close_listener_then_cleanup_socket().await;
-        failure
+        Ok::<_, anyhow::Error>(failure)
     };
     tokio::select! {
         served = Arc::clone(&worker).serve() => served,
-        failure = failed => {
-            eprintln!(
-                "eukhe-daemon worker {}: {failure}; exiting for revival",
-                std::process::id()
-            );
-            std::process::exit(harness_end::HARNESS_FAILED_EXIT_CODE)
+        failure = failed => match failure {
+            Ok(failure) => {
+                eprintln!(
+                    "eukhe-daemon worker {}: {failure}; exiting for revival",
+                    std::process::id()
+                );
+                std::process::exit(harness_end::HARNESS_FAILED_EXIT_CODE)
+            }
+            Err(error) => {
+                tracing::error!(
+                    %error,
+                    "harness failure evidence was not durable; refusing exit without revival evidence"
+                );
+                std::future::pending::<Result<(), anyhow::Error>>().await
+            }
         }
     }
 }

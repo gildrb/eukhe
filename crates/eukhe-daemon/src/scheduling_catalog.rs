@@ -34,7 +34,7 @@ const CATALOG_FORWARD_TIMEOUT_MS: u64 = 5000;
 
 /// Why a scheduled add did not promote the owned worker.
 #[derive(Debug, thiserror::Error)]
-enum PromoteError {
+pub(crate) enum PromoteError {
     /// The cleared ownership did not persist.
     #[error("{source}")]
     Persist {
@@ -829,7 +829,7 @@ impl Supervisor {
 
     /// `promoteOwnedWorker` (TS supervisor helper): clear this client's
     /// ownership, persist the descriptor, and stamp the promotion marker.
-    async fn promote_owned_worker(
+    pub(crate) async fn promote_owned_worker(
         self: &Arc<Self>,
         resident: &Arc<ResidentWorker>,
         client_id: &str,
@@ -837,12 +837,27 @@ impl Supervisor {
         let mut descriptor = resident.descriptor.lock().await;
         match descriptor.owner_client_id.clone() {
             Some(owner) if owner == client_id => {
+                let old_promoted = descriptor.rest.get("promotedOwnerClientId").cloned();
                 descriptor.owner_client_id = None;
                 descriptor
                     .rest
                     .insert("promotedOwnerClientId".to_string(), json!(owner));
-                crate::descriptor::persist_worker(&resident.descriptor_path, &descriptor)
-                    .map_err(|source| PromoteError::Persist { source })?;
+                if let Err(source) =
+                    crate::descriptor::persist_worker(&resident.descriptor_path, &descriptor)
+                {
+                    descriptor.owner_client_id = Some(owner);
+                    match old_promoted {
+                        Some(value) => {
+                            descriptor
+                                .rest
+                                .insert("promotedOwnerClientId".to_string(), value);
+                        }
+                        None => {
+                            descriptor.rest.remove("promotedOwnerClientId");
+                        }
+                    }
+                    return Err(PromoteError::Persist { source });
+                }
                 Ok(())
             }
             // An already-promoted session stays promoted; a foreign owner

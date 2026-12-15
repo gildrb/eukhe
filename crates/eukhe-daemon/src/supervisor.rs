@@ -361,17 +361,16 @@ impl Supervisor {
         // `crate::signal_drain`): `install` registers the handlers
         // synchronously here, BEFORE the bind below. The socket accepts
         // connects from its `listen` on, and everything between the bind
-        // and the accept loop awaits (the bind-capture gap, the chat-memory
-        // claim, the boot reap): a client that reached the socket - a
-        // readiness probe, a service manager's stop right after it - must
-        // find the drain, never the default disposition, whose signal
-        // death skips the exit cleanup and strands the socket file. The
-        // stale-socket prepare above keeps the default disposition: no
-        // client can reach this process yet, and a supervisor parked there
-        // still dies to one signal. From here on, the first signal drains
-        // (new work refused, running turns settled; a drain begun before
-        // the accept loop makes it exit on entry) and a later signal
-        // force-exits.
+        // and the accept loop awaits (the bind-capture gap): a client that
+        // reached the socket - a readiness probe, a service manager's stop
+        // right after it - must find the drain, never the default
+        // disposition, whose signal death skips the exit cleanup and
+        // strands the socket file. The stale-socket prepare above keeps
+        // the default disposition: no client can reach this process yet,
+        // and a supervisor parked there still dies to one signal. From
+        // here on, the first signal drains (new work refused, running
+        // turns settled; a drain begun before the accept loop makes it
+        // exit on entry) and a later signal force-exits.
         tokio::spawn(crate::signal_drain::install(Arc::clone(&self)));
         // A path too long to name an endpoint binds at a short one it
         // links to; the socket file (macOS) is private from the bind on.
@@ -399,73 +398,89 @@ impl Supervisor {
             .context("point the daemon's stderr at the null device")?;
         self.log
             .append(&format!("supervisor started pid {}", std::process::id()));
-        // Claim the chat memory only once this process owns the daemon
-        // socket: a second supervisor that lost the bind never gets here.
-        // A failure is logged; sessions report their own when they open it.
-        // The compactor's requests take background slots of this daemon's
-        // admission, so the sessions' requests come first.
-        match eukhe_core::memory::Memory::open(
-            eukhe_core::memory::chat_dir(&self.options.agent_dir),
-            Arc::new(eukhe_core::memory::SettingsSummarizer::new(
-                self.options.agent_dir.clone(),
-                eukhe_core::admission::AdmissionHandle::new(Arc::clone(&self.provider_admission)),
-            )),
-        )
-        .await
-        {
-            Ok(memory) => {
-                let owner = if memory.owns().await {
-                    "owner"
-                } else {
-                    "client"
-                };
-                self.log.append(&format!("chat memory open ({owner})"));
-                *self.chat_memory.lock().unwrap() = Some(memory);
-            }
-            Err(error) => self
-                .log
-                .append(&format!("chat memory unavailable: {error:#}")),
-        }
-        match open_file_limit {
-            Ok(limit) => self.log.append(&format!("open file limit {limit}")),
-            Err(error) => self
-                .log
-                .append(&format!("open file limit raise failed: {error}")),
-        }
 
-        // The boot reap (the operator's same-socket predecessor rule): this
-        // daemon now owns the socket's lineage, so leftover worker processes
-        // of a dead predecessor - alive, still holding their runtime session
-        // leases, unreachable through any descriptor or registration - die
-        // here, and a wedged predecessor supervisor dies with them. Daemons
-        // and workers on OTHER sockets are never touched (the scan matches
-        // the socket path alone). The reap precedes the adoption pass and
-        // the first client: a create racing a leftover holder would answer
-        // the lease refusal this pass exists to clear. Bounded by
-        // construction (every target shares one escalation window).
-        crate::boot_reap::reap_predecessors(&self).await;
-        // The endpoint half of the same lineage rule: worker sockets (and
-        // their cleanup lock dirs) this socket's dead workers left beside
-        // it are removed; a killed worker never unlinks its own.
-        let removed = socket::reap_stale_worker_sockets(&self.options.socket_path).await;
-        if removed > 0 {
-            self.log_line(&format!(
-                "boot reap: removed {removed} stale worker socket(s)"
-            ));
-        }
-
-        // Descriptor adoption runs concurrently with the accept loop: a
-        // supervisor restarted over live sessions must accept their
-        // self-registrations immediately, not behind the whole descriptor
-        // scan. The fan-out is capped (recovery_pacing) so a large
-        // sessions dir cannot starve the control plane. Once the pass
-        // settles, the boot reports the due scheduled jobs that stay
+        // Boot bookkeeping runs beside the accept loop so the first hello
+        // and first paint never wait on it. The one readiness signal
+        // covers the cleanup and adoption pass: worker launches wait for
+        // it, because a create racing a leftover predecessor worker would
+        // answer the lease refusal the reap exists to clear, and a create
+        // over an existing session file must see the adopted resident.
+        // Descriptor adoption itself runs concurrently with the accept
+        // loop: a supervisor restarted over live sessions must accept
+        // their self-registrations immediately, not behind the whole
+        // descriptor scan. The fan-out is capped (recovery_pacing) so a
+        // large sessions dir cannot starve the control plane. Once the
+        // pass settles, the boot reports the due scheduled jobs that stay
         // dormant (no session auto-boots on daemon start).
         self.boot_adoption.send_replace(false);
         {
             let supervisor = Arc::clone(&self);
             tokio::spawn(async move {
                 let settle = SettleBootAdoption(&supervisor.boot_adoption);
+                // Claim the chat memory only once this process owns the
+                // daemon socket: a second supervisor that lost the bind
+                // never gets here. A failure is logged; sessions report
+                // their own when they open it. The compactor's requests
+                // take background slots of this daemon's admission, so the
+                // sessions' requests come first.
+                match eukhe_core::memory::Memory::open(
+                    eukhe_core::memory::chat_dir(&supervisor.options.agent_dir),
+                    Arc::new(eukhe_core::memory::SettingsSummarizer::new(
+                        supervisor.options.agent_dir.clone(),
+                        eukhe_core::admission::AdmissionHandle::new(Arc::clone(
+                            &supervisor.provider_admission,
+                        )),
+                    )),
+                )
+                .await
+                {
+                    Ok(memory) => {
+                        let owner = if memory.owns().await {
+                            "owner"
+                        } else {
+                            "client"
+                        };
+                        supervisor
+                            .log
+                            .append(&format!("chat memory open ({owner})"));
+                        *supervisor.chat_memory.lock().unwrap() = Some(memory);
+                    }
+                    Err(error) => supervisor
+                        .log
+                        .append(&format!("chat memory unavailable: {error:#}")),
+                }
+                match open_file_limit {
+                    Ok(limit) => supervisor.log.append(&format!("open file limit {limit}")),
+                    Err(error) => supervisor
+                        .log
+                        .append(&format!("open file limit raise failed: {error}")),
+                }
+
+                // The boot reap (the operator's same-socket predecessor
+                // rule): this daemon now owns the socket's lineage, so
+                // leftover worker processes of a dead predecessor - alive,
+                // still holding their runtime session leases, unreachable
+                // through any descriptor or registration - die here, and a
+                // wedged predecessor supervisor dies with them. Daemons and
+                // workers on OTHER sockets are never touched (the scan
+                // matches the socket path alone). The reap precedes the
+                // adoption pass and worker launches: a create racing a
+                // leftover holder would answer the lease refusal this pass
+                // exists to clear. Bounded by construction (every target
+                // shares one escalation window).
+                crate::boot_reap::reap_predecessors(&supervisor).await;
+                // The endpoint half of the same lineage rule: worker
+                // sockets (and their cleanup lock dirs) this socket's dead
+                // workers left beside it are removed; a killed worker
+                // never unlinks its own.
+                let removed =
+                    socket::reap_stale_worker_sockets(&supervisor.options.socket_path).await;
+                if removed > 0 {
+                    supervisor.log_line(&format!(
+                        "boot reap: removed {removed} stale worker socket(s)"
+                    ));
+                }
+
                 supervisor.adopt_persisted_workers().await;
                 drop(settle);
                 supervisor.report_dormant_scheduled_jobs().await;

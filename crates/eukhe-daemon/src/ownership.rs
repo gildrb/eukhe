@@ -135,39 +135,11 @@ impl Supervisor {
             Ok(resident) => resident,
             Err(error) => return Self::owned_failure(command_id, type_name, &error.to_string()),
         };
-        let previous_owner = {
-            let mut descriptor = resident.descriptor.lock().await;
-            match descriptor.owner_client_id.clone() {
-                Some(owner) if owner == effective_client_id => {
-                    descriptor.owner_client_id = None;
-                    // The promotion marker (TS `promotedOwnerClientId`): a
-                    // repeat promote by the same client stays a no-op.
-                    descriptor
-                        .rest
-                        .insert("promotedOwnerClientId".to_string(), json!(owner));
-                    if let Err(error) = persist_worker(&resident.descriptor_path, &descriptor) {
-                        return Self::owned_failure(command_id, type_name, &error.to_string());
-                    }
-                    true
-                }
-                None => {
-                    // Already promoted: a repeat by the promoting client is
-                    // a no-op, anyone else never owned it.
-                    descriptor
-                        .rest
-                        .get("promotedOwnerClientId")
-                        .and_then(Value::as_str)
-                        == Some(effective_client_id)
-                }
-                Some(_) => false,
-            }
-        };
-        if !previous_owner {
-            return Self::owned_failure(
-                command_id,
-                type_name,
-                "Session is not owned by this client",
-            );
+        if let Err(error) = self
+            .promote_owned_worker(&resident, effective_client_id)
+            .await
+        {
+            return Self::owned_failure(command_id, type_name, &error.to_string());
         }
         // The fresh public summary (TS `publicSummary`).
         let summary = self.retry_summary(&resident).await;
@@ -216,37 +188,77 @@ impl Supervisor {
                 "Session worker is stopping; retry after it finishes",
             );
         }
-        // The recovery reset (TS `retryWorkerRecovery`): the intentional-stop
-        // marker and the persisted stop flags go, the lifecycle reports
-        // recovering until the relaunch lands.
-        resident
-            .intentional_stop
-            .store(false, std::sync::atomic::Ordering::SeqCst);
-        resident.restart_budget.lock().await.clear();
+        // The recovery reset (TS `retryWorkerRecovery`): the persisted stop
+        // flags go first, and the intentional-stop marker and restart budget
+        // clear only once that write lands. A failed persist leaves the
+        // in-memory descriptor as it was, so a retry or shutdown still sees
+        // the durable stop state instead of a half-reset worker.
         let last_error = {
             let mut descriptor = resident.descriptor.lock().await;
+            let old_stop_requested_at = descriptor.stop_requested_at.clone();
+            let old_archive_on_stop = descriptor.archive_on_stop;
+            let old_consecutive_failures = descriptor.consecutive_failures;
+            let old_lifecycle = descriptor.lifecycle;
             descriptor.stop_requested_at = None;
             descriptor.archive_on_stop = None;
             descriptor.consecutive_failures = 0;
             descriptor.lifecycle = DaemonWorkerLifecycle::Recovering;
             let last_error = descriptor.last_error.clone();
-            let _ = persist_worker(&resident.descriptor_path, &descriptor);
+            if let Err(error) = persist_worker(&resident.descriptor_path, &descriptor) {
+                descriptor.stop_requested_at = old_stop_requested_at;
+                descriptor.archive_on_stop = old_archive_on_stop;
+                descriptor.consecutive_failures = old_consecutive_failures;
+                descriptor.lifecycle = old_lifecycle;
+                return Self::owned_failure(
+                    command_id,
+                    type_name,
+                    &format!("Failed to persist worker recovery: {error:#}"),
+                );
+            }
             last_error
         };
-        let connected = resident.cmd_tx.lock().await.is_some();
+        resident
+            .intentional_stop
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        resident.restart_budget.lock().await.clear();
+        let connected = resident.route_state().connected;
         if connected {
             // A live worker's recovery is the marker reset itself: the
             // connection answers the lifecycle (TS `effectiveWorkerState`
-            // reports a ready, connected worker as ready).
-            let mut descriptor = resident.descriptor.lock().await;
-            descriptor.lifecycle = DaemonWorkerLifecycle::Ready;
-            let _ = persist_worker(&resident.descriptor_path, &descriptor);
-        } else if let Err(error) = self.relaunch_worker(&resident).await {
-            return Self::owned_failure(
-                command_id,
-                type_name,
-                &last_error.unwrap_or_else(|| error.to_string()),
-            );
+            // reports a ready, connected worker as ready). A failed Ready
+            // persist rolls the in-memory lifecycle back to Recovering and
+            // surfaces the error so the next retry rewrites it.
+            let ready = {
+                let mut descriptor = resident.descriptor.lock().await;
+                descriptor.lifecycle = DaemonWorkerLifecycle::Ready;
+                match persist_worker(&resident.descriptor_path, &descriptor) {
+                    Ok(()) => Ok(()),
+                    Err(error) => {
+                        descriptor.lifecycle = DaemonWorkerLifecycle::Recovering;
+                        Err(error)
+                    }
+                }
+            };
+            if let Err(error) = ready {
+                return Self::owned_failure(
+                    command_id,
+                    type_name,
+                    &format!("Failed to persist worker readiness: {error:#}"),
+                );
+            }
+        } else {
+            match self.relaunch_worker(&resident).await {
+                Ok(child) => {
+                    self.spawn_monitor(Arc::clone(&resident), Some(child), /*adopted_pid*/ 0);
+                }
+                Err(error) => {
+                    return Self::owned_failure(
+                        command_id,
+                        type_name,
+                        &last_error.unwrap_or_else(|| error.to_string()),
+                    );
+                }
+            }
         }
         let lifecycle = resident.descriptor.lock().await.lifecycle;
         if lifecycle != DaemonWorkerLifecycle::Ready {
@@ -287,8 +299,8 @@ impl Supervisor {
 mod tests {
     use std::sync::Arc;
 
-    use eukhe_types::daemon::DaemonWorkerDescriptor;
-    use serde_json::json;
+    use eukhe_types::daemon::{DaemonCommand, DaemonWorkerDescriptor, DaemonWorkerLifecycle};
+    use serde_json::{json, Map};
 
     use crate::registry::ResidentWorker;
     use crate::supervisor::Supervisor;
@@ -408,6 +420,48 @@ mod tests {
         assert!(
             supervisor.resolve_retry_target("s0").await.is_err(),
             "the superseded durable id never resolves again"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A dropped worker connection leaves the writer channel installed, but
+    /// routing already knows the connection is gone. `retry_worker` must
+    /// relaunch the worker instead of reporting the stale channel ready.
+    #[tokio::test]
+    async fn a_disconnected_retry_relaunches_instead_of_trusting_the_installed_channel() {
+        let dir = std::env::temp_dir().join(format!("pa-retry-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let supervisor = supervisor_with_stale_identity(&dir).await;
+        let resident = supervisor.registry.get("w-a").await.expect("resident");
+        let (cmd_tx, cmd_rx) = tokio::sync::mpsc::channel(1);
+        let epoch = resident.note_connection_live();
+        resident.install_command_channel(epoch, cmd_tx).await;
+        resident.note_session_ready();
+        resident.note_connection_lost(epoch);
+        drop(cmd_rx);
+
+        let (lines, stop) = supervisor
+            .handle_retry_worker(
+                &DaemonCommand::RetryWorker {
+                    id: None,
+                    active_session_id: "w-a".to_string(),
+                    rest: Map::default(),
+                },
+                "client",
+                "retry-1",
+                "retry_worker",
+            )
+            .await;
+        assert!(!stop);
+        assert_eq!(
+            lines[0].get("success"),
+            Some(&json!(false)),
+            "the failed relaunch surfaces its error: {lines:?}"
+        );
+        assert_eq!(
+            resident.descriptor.lock().await.lifecycle,
+            DaemonWorkerLifecycle::Recovering,
+            "the failed relaunch leaves the worker recovering"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

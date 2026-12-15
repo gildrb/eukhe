@@ -1132,42 +1132,32 @@ impl SupervisorChildSessions {
 impl crate::worker::Worker {
     /// The kill cascade of the hosted session: close every live child of
     /// its main conversation (spawned ones, by their durable session id)
-    /// with `reason`. Best-effort like the TS kill handler's
-    /// `.catch(() => undefined)`: failures are logged, never fail the close.
+    /// with `reason`.
+    ///
+    /// # Errors
+    ///
+    /// The children could not be listed or a child's close failed; the
+    /// caller decides whether the session close may proceed.
     pub(crate) async fn close_rlm_children(
         &self,
         hosted: &crate::worker::HostedSession,
         reason: super::ChildCloseReason,
-    ) {
+    ) -> Result<()> {
         let Some(host) = self.rlm_children.get() else {
-            return;
+            return Ok(());
         };
-        let listed = async {
-            let main = hosted.main()?;
-            let records = durable::list_children(
-                hosted.harness(),
-                main.id(),
-                &eukhe_chord::context::BACKGROUND_CONTEXT,
-            )
-            .await?;
-            anyhow::Ok(
-                records
-                    .into_iter()
-                    .filter_map(|record| record.entry.session_id)
-                    .collect::<Vec<_>>(),
-            )
-        }
-        .await;
-        let session_ids = match listed {
-            Ok(session_ids) => session_ids,
-            Err(error) => {
-                eprintln!("eukhe-daemon: listing RLM children at close failed: {error:#}");
-                return;
-            }
-        };
-        if let Err(error) = host.close_durable_children(&session_ids, reason).await {
-            eprintln!("eukhe-daemon: RLM child close failed: {error:#}");
-        }
+        let main = hosted.main()?;
+        let records = durable::list_children(
+            hosted.harness(),
+            main.id(),
+            &eukhe_chord::context::BACKGROUND_CONTEXT,
+        )
+        .await?;
+        let session_ids = records
+            .into_iter()
+            .filter_map(|record| record.entry.session_id)
+            .collect::<Vec<_>>();
+        host.close_durable_children(&session_ids, reason).await
     }
 }
 

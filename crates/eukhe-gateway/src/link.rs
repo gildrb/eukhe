@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::Context;
-use eukhe_client::daemon_build::{kept_daemon_notice, Build};
+use eukhe_client::daemon_build::{
+    kept_daemon_notice, permanent_daemon_error, relation, Build, Relation,
+};
 use eukhe_client::daemon_client::{DaemonClient, DaemonClientEvent};
 use eukhe_client::saved_sessions::{
     attach, create_resident, list_root_sessions, CreatedSession, SessionDir,
@@ -49,9 +51,23 @@ pub(crate) struct Opened {
     pub(crate) streaming: bool,
 }
 
+/// Whether a daemon of `daemon` build means the gateway stops so its
+/// service restarts it on that build: a newer or otherwise different build,
+/// while an older daemon keeps serving this gateway.
+pub(crate) fn stop_for_daemon_build(daemon: Build<'_>) -> bool {
+    matches!(
+        relation(Build::THIS, daemon),
+        Relation::Newer | Relation::Other
+    )
+}
+
 /// How a reconnect ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Reconnect {
     Connected,
+    /// The daemon now answering runs a newer or otherwise different build;
+    /// the gateway stops so its service restarts it on that build.
+    OtherBuild,
     /// SIGINT or SIGTERM arrived first.
     ShuttingDown,
 }
@@ -141,10 +157,25 @@ impl<L: DaemonLauncher> Link<L> {
             }
             match ensure_connection(&self.launcher, &self.socket_path).await {
                 Ok(connection) => {
+                    if stop_for_daemon_build(connection.0.daemon_build()) {
+                        tracing::info!(
+                            version = connection.0.daemon_build().version,
+                            "a daemon of another eukhe build runs; the gateway stops so its service restarts it on that build"
+                        );
+                        connection.0.close();
+                        return Reconnect::OtherBuild;
+                    }
                     self.install(connection);
                     return Reconnect::Connected;
                 }
                 Err(error) => {
+                    if let Some(notice) = permanent_daemon_error(&error) {
+                        tracing::error!(
+                            %notice,
+                            "the daemon cannot be replaced by this gateway's build; stopping"
+                        );
+                        return Reconnect::OtherBuild;
+                    }
                     tracing::warn!(
                         error = %format!("{error:#}"),
                         retry_ms = delay.as_millis(),

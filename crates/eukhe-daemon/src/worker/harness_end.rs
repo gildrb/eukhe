@@ -8,11 +8,15 @@
 
 use std::sync::Arc;
 
+use anyhow::Context;
 use eukhe_chord::context::BACKGROUND_CONTEXT;
 use eukhe_durable::session::SessionEnd;
 
 use super::{lock_core, HostedSession, Worker};
 use crate::journal::WorkerFailure;
+
+/// Bounded retries for the failure evidence before the session is closed.
+const FAILURE_RECORD_ATTEMPTS: usize = 3;
 
 /// The worker's exit status after its Harness failed (`EX_TEMPFAIL`: the
 /// session is retried by its revival).
@@ -44,11 +48,13 @@ impl Worker {
         });
     }
 
-    /// Resolves once the hosted session's Harness failed, after the worker
-    /// retired it: the typed failure is in the recovery journal (busy, so
-    /// a boot adoption revives it too), and the session is closed, its
-    /// lease released. The caller exits for the revival.
-    pub(crate) async fn retire_failed_harness(&self) -> WorkerFailure {
+    /// Retire the failed Harness only after the failure evidence is durable.
+    ///
+    /// # Errors
+    ///
+    /// The recovery journal could not persist the typed failure; the
+    /// session and listener stay open so the caller refuses the exit.
+    pub(crate) async fn try_retire_failed_harness(&self) -> anyhow::Result<WorkerFailure> {
         let mut failed = self.harness_failure.subscribe();
         let failure = loop {
             if let Some(failure) = failed.borrow_and_update().clone() {
@@ -59,6 +65,28 @@ impl Worker {
                 std::future::pending::<()>().await;
             }
         };
+        let mut last_error = None;
+        for _ in 0..FAILURE_RECORD_ATTEMPTS {
+            match self.record_worker_failure(&failure) {
+                Ok(()) => {
+                    last_error = None;
+                    break;
+                }
+                Err(error) => last_error = Some(error),
+            }
+        }
+        if let Some(error) = last_error {
+            return Err(error);
+        }
+        if let Some(hosted) = self.session.take() {
+            if let Err(error) = hosted.close(&BACKGROUND_CONTEXT).await {
+                eprintln!("eukhe-daemon worker: closing the failed session: {error}");
+            }
+        }
+        Ok(failure)
+    }
+
+    fn record_worker_failure(&self, failure: &WorkerFailure) -> anyhow::Result<()> {
         let (active_session_id, session_id, session_file) = {
             let core = lock_core(&self.core);
             (
@@ -73,20 +101,15 @@ impl Worker {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_mut()
         {
-            if let Err(error) = journal.record_failure(
-                &active_session_id,
-                &session_id,
-                session_file.as_deref(),
-                failure.clone(),
-            ) {
-                eprintln!("eukhe-daemon worker: recording the harness failure failed: {error:#}");
-            }
+            journal
+                .record_failure(
+                    &active_session_id,
+                    &session_id,
+                    session_file.as_deref(),
+                    failure.clone(),
+                )
+                .context("record harness failure evidence")?;
         }
-        if let Some(hosted) = self.session.take() {
-            if let Err(error) = hosted.close(&BACKGROUND_CONTEXT).await {
-                eprintln!("eukhe-daemon worker: closing the failed session: {error}");
-            }
-        }
-        failure
+        Ok(())
     }
 }

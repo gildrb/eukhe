@@ -3,6 +3,8 @@
 //! read comes from the shown conversation's event mirror on the core, so a
 //! summary never waits on the Harness.
 
+use std::time::Duration;
+
 use super::durable_host::bridge::{QueuedMode, ShownView};
 use super::durable_host::wire_messages::entry_wire_message;
 use super::lifecycle::active_lifecycle;
@@ -274,8 +276,7 @@ impl Worker {
 
     /// Record the revival evidence through the worker's journal.
     pub(crate) fn record_recovery(&self, busy: bool, operation: &str) -> Result<()> {
-        super::record_recovery_with(&self.recovery, &self.core, busy, operation);
-        Ok(())
+        super::record_recovery_with(&self.recovery, &self.core, busy, operation)
     }
 
     /// Sequence and broadcast one `session_event` frame at the worker level.
@@ -533,10 +534,13 @@ pub(crate) async fn push_roster_delta(context: &RosterPushContext) {
             "workerInstanceId": context.worker_instance_id,
         })
     };
-    let _ = context
+    if let Err(error) = context
         .roster_link
-        .request(command, std::time::Duration::from_secs(10))
-        .await;
+        .request(command, Duration::from_secs(10))
+        .await
+    {
+        tracing::warn!(%error, "worker roster delta push failed");
+    }
 }
 
 /// Messages the transcript shows (attach `messages` rows).
@@ -721,7 +725,9 @@ pub(crate) fn session_summary(
 ) -> SessionSummary {
     let streaming = core.is_busy();
     let compacting = core.is_compacting();
-    let working = streaming || compacting;
+    let waiting_on = core.waiting_on.as_ref();
+    let has_running_subagents = waiting_on.is_some_and(|waiting| waiting.subagents > 0);
+    let working = streaming || compacting || waiting_on.is_some();
     let active = working || queued_inputs(core) > 0;
     let messages = message_count(core);
     let view = core.view.as_ref();
@@ -772,7 +778,7 @@ pub(crate) fn session_summary(
         retry,
         context_usage,
         is_bash_running: Some(bash_running),
-        has_running_subagents: false,
+        has_running_subagents,
         waiting_on: core.waiting_on.clone(),
         left: None,
         admission: core.model_admission,
@@ -799,7 +805,7 @@ pub(crate) fn session_summary(
         tree_status: core
             .tree
             .as_ref()
-            .map(|_| tree_status(active || core.waiting_on.is_some(), last_assistant(core))),
+            .map(|_| tree_status(active, last_assistant(core))),
         usage: view
             .and_then(|view| usage_summary(&view.translator.mirror().usage))
             .map(|usage| json!(usage)),

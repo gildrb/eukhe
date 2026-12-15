@@ -372,11 +372,19 @@ impl Supervisor {
         resident: &Arc<ResidentWorker>,
     ) -> anyhow::Result<()> {
         let mut descriptor = resident.descriptor.lock().await;
+        let old_stop_requested_at = descriptor.stop_requested_at.clone();
+        let old_archive_on_stop = descriptor.archive_on_stop;
         if descriptor.stop_requested_at.is_none() {
             descriptor.stop_requested_at = Some(crate::util::now_iso());
         }
         descriptor.archive_on_stop = Some(true);
-        crate::descriptor::persist_worker(&resident.descriptor_path, &descriptor)?;
+        if let Err(error) =
+            crate::descriptor::persist_worker(&resident.descriptor_path, &descriptor)
+        {
+            descriptor.stop_requested_at = old_stop_requested_at;
+            descriptor.archive_on_stop = old_archive_on_stop;
+            return Err(error);
+        }
         drop(descriptor);
         resident
             .intentional_stop
@@ -413,26 +421,27 @@ impl Supervisor {
         if descriptor.archive_on_stop.is_none() {
             descriptor.archive_on_stop = Some(false);
         }
+        let durable_intent = old_stop_requested_at.is_some();
         if let Err(error) =
             crate::descriptor::persist_worker(&resident.descriptor_path, &descriptor)
         {
-            if old_stop_requested_at.is_none() {
-                // No durable intent anywhere: roll the in-memory mutation
-                // back (a later descriptor write must not carry a
-                // tombstone the rejected stop never durably set —
-                // adoption would finish a stop nobody requested) and
-                // fail the stop.
-                descriptor.stop_requested_at = old_stop_requested_at;
-                descriptor.archive_on_stop = old_archive_on_stop;
+            // A failed persist always restores the in-memory fields so a
+            // later descriptor write cannot carry a tombstone or archive
+            // intent the disk never accepted.
+            descriptor.stop_requested_at = old_stop_requested_at;
+            descriptor.archive_on_stop = old_archive_on_stop;
+            if !durable_intent {
+                // No durable intent anywhere: a later descriptor write must
+                // not carry a tombstone the rejected stop never durably set
+                // (adoption would finish a stop nobody requested), so fail
+                // the stop.
                 return Err(error);
             }
             // The durable intent already exists — the plain kill's
             // route-side persist put it on disk before the forward — so
-            // this re-write's failure must not abort the stop: the
-            // mutation touched only what the existing tombstone already
-            // carried, and the stop proceeds to its escalation instead of
-            // leaving the killed worker running on its session lease
-            // until the next boot.
+            // this re-write's failure must not abort the stop: the stop
+            // proceeds to its escalation instead of leaving the killed
+            // worker running on its session lease until the next boot.
         }
         drop(descriptor);
         resident

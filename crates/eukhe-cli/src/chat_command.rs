@@ -1,9 +1,8 @@
 //! `chat`: the chat memory from the command line -- the view the agent sees,
 //! its status, the browse page, and history imports. Reading never takes
 //! ownership of the chat (a short-lived command must not run the
-//! compactor); an import first makes sure the daemon runs, so its
-//! always-on supervisor owns the chat and summarizes the imported history
-//! in the background.
+//! compactor); an import opens the memory in-process without starting or
+//! replacing a daemon.
 
 use std::path::PathBuf;
 
@@ -114,7 +113,13 @@ async fn run(command: ChatCommand) -> anyhow::Result<()> {
                 .iter()
                 .map(|path| crate::config::expand_tilde_path(path))
                 .collect();
-            let memory = open_through_daemon(&agent_dir).await?;
+            let memory = eukhe_core::memory::Memory::open(
+                eukhe_core::memory::chat_dir(&agent_dir),
+                std::sync::Arc::new(eukhe_core::memory::SettingsSummarizer::in_process(
+                    agent_dir.clone(),
+                )),
+            )
+            .await?;
             let report = eukhe_core::memory::import_sessions(&memory, &paths).await?;
             println!(
                 "Imported {} messages from {} sessions ({} skipped)",
@@ -123,30 +128,4 @@ async fn run(command: ChatCommand) -> anyhow::Result<()> {
             Ok(())
         }
     }
-}
-
-/// Start the daemon when it is not running (its supervisor claims the chat
-/// at boot), then open the chat: as the supervisor's client, or as the
-/// owner when another process held the chat first.
-async fn open_through_daemon(
-    agent_dir: &std::path::Path,
-) -> anyhow::Result<eukhe_core::memory::Memory> {
-    let socket = eukhe_client::paths::resolve_daemon_socket_path(None);
-    let cwd = std::env::current_dir()?;
-    let ready = crate::interactive_mode::ensure_daemon_running(
-        &socket,
-        &cwd,
-        eukhe_client::daemon_build::Caller::Interactive,
-    )
-    .await?;
-    if let Some(notice) = ready.notice() {
-        eprintln!("{notice}");
-    }
-    eukhe_core::memory::Memory::open(
-        eukhe_core::memory::chat_dir(agent_dir),
-        std::sync::Arc::new(eukhe_core::memory::SettingsSummarizer::in_process(
-            agent_dir.to_path_buf(),
-        )),
-    )
-    .await
 }

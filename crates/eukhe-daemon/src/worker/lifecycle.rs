@@ -59,6 +59,29 @@ impl Worker {
             .abort_all_and_settle(super::SIDE_QUESTION_SETTLE_TIMEOUT)
             .await;
         self.user_bash.abort();
+        if let Some(hosted) = self.session.get() {
+            if let Err(error) = self
+                .close_rlm_children(&hosted, crate::rlm_children::ChildCloseReason::Shutdown)
+                .await
+            {
+                lock_core(&self.core).shutdown_requested = false;
+                return response_failure(
+                    None,
+                    "shutdown",
+                    &format!("close RLM children: {error:#}"),
+                    None,
+                );
+            }
+        }
+        if let Err(error) = self.record_recovery(false, "shutdown") {
+            lock_core(&self.core).shutdown_requested = false;
+            return response_failure(
+                None,
+                "shutdown",
+                &format!("record shutdown recovery: {error:#}"),
+                None,
+            );
+        }
         self.close_hosted_session().await;
         let reporter = self
             .herdr
@@ -76,9 +99,23 @@ impl Worker {
     /// loop exits the process after replying.
     pub(crate) async fn handle_handover(&self) -> DaemonResponse {
         lock_core(&self.core).shutdown_requested = true;
-        crate::supervisor_lost::hand_over(self, crate::supervisor_lost::HandoverCause::Replaced)
-            .await;
-        response_success(None, "worker_handover", None)
+        match crate::supervisor_lost::hand_over(
+            self,
+            crate::supervisor_lost::HandoverCause::Replaced,
+        )
+        .await
+        {
+            Ok(()) => response_success(None, "worker_handover", None),
+            Err(error) => {
+                lock_core(&self.core).shutdown_requested = false;
+                response_failure(
+                    None,
+                    "worker_handover",
+                    &format!("record handover recovery: {error:#}"),
+                    None,
+                )
+            }
+        }
     }
 
     /// Bind the live session's schedule catalog (TS `rebindCronJobsToState`):

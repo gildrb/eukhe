@@ -9,7 +9,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use eukhe_client::daemon_build::{relation, Build, Relation};
 use eukhe_client::daemon_client::{DaemonClient, DaemonClientEvent};
 use eukhe_client::restart::{plan, SharedRestarter, Target};
 use eukhe_tui::client_settings::{all_roles_note, ClientSettings};
@@ -27,7 +26,7 @@ use tokio::sync::{mpsc, watch};
 
 use crate::answer::{answer, Answer};
 use crate::commands::{Parsed, PhoneCommand};
-use crate::link::{reconnect_delay, Binding, Link, Opened, Reconnect};
+use crate::link::{reconnect_delay, stop_for_daemon_build, Binding, Link, Opened, Reconnect};
 use crate::report::{self, End, Work};
 use crate::sessions::{
     home_route, root_session, Route, SavedSession, SessionRef, LISTED_SESSIONS, ROOT_SESSION_NAME,
@@ -101,6 +100,15 @@ impl Retry {
     }
 }
 
+/// What a recovery outcome leaves the serve loop: stopping for another
+/// build exits with [`GatewayExit::Stopped`]; a connection resumes serving.
+fn recovery_exit(outcome: Reconnect) -> Option<GatewayExit> {
+    match outcome {
+        Reconnect::OtherBuild => Some(GatewayExit::Stopped),
+        Reconnect::Connected | Reconnect::ShuttingDown => None,
+    }
+}
+
 /// What one phone message leaves for the phone.
 enum Done {
     Reply(String),
@@ -139,6 +147,9 @@ pub(crate) struct Gateway<L> {
     sent_prompts: VecDeque<String>,
     /// Each peer's last `/sessions` list, which `/use N` indexes.
     listings: HashMap<Peer, Vec<SavedSession>>,
+    /// Set when recovery found a daemon of another build while handling a
+    /// message; the serve loop exits with [`GatewayExit::Stopped`].
+    stop_requested: bool,
     /// `/restart` and the staged-update notice.
     restart: RestartSupport,
     /// The staged update's version, while the seam can still stage one.
@@ -200,6 +211,7 @@ impl<L: DaemonLauncher> Gateway<L> {
             stop_pending: None,
             sent_prompts: VecDeque::new(),
             listings: HashMap::new(),
+            stop_requested: false,
             restart,
             staged,
         };
@@ -249,14 +261,16 @@ impl<L: DaemonLauncher> Gateway<L> {
         let mut typing_tick = tokio::time::interval(TYPING_REFRESH);
         typing_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let outcome = loop {
-            if *self.shutdown.borrow() {
+            if self.stop_requested || *self.shutdown.borrow() {
                 break Ok(GatewayExit::Stopped);
             }
             let retry = match (&self.daemon, self.link.is_dead()) {
                 (DaemonState::Waiting(retry), _) => Some(*retry),
                 (DaemonState::Up | DaemonState::Closing, false) => None,
                 (DaemonState::Up, true) => {
-                    self.recover().await;
+                    if let Some(exit) = recovery_exit(self.recover().await) {
+                        break Ok(exit);
+                    }
                     continue;
                 }
                 (DaemonState::Closing, true) => {
@@ -295,7 +309,9 @@ impl<L: DaemonLauncher> Gateway<L> {
                         self.handle_event(event).await;
                     } else {
                         tracing::warn!("the daemon event stream closed");
-                        self.recover().await;
+                        if let Some(exit) = recovery_exit(self.recover().await) {
+                            break Ok(exit);
+                        }
                     }
                 }
                 // The loop top handles a dead connection.
@@ -306,7 +322,7 @@ impl<L: DaemonLauncher> Gateway<L> {
                             // Another client started this daemon. A daemon not older than this gateway means
                             // eukhe was upgraded: stop, so the service starts the gateway again on the new build.
                             // An older daemon keeps serving this gateway, which never replaces a daemon.
-                            if let Relation::Newer | Relation::Other = relation(Build::THIS, self.link.client.daemon_build()) {
+                            if stop_for_daemon_build(self.link.client.daemon_build()) {
                                 tracing::info!(version = self.link.client.daemon_build().version, "a daemon of another eukhe build runs; the gateway stops so its service restarts it on that build");
                                 break Ok(GatewayExit::Stopped);
                             }
@@ -350,12 +366,15 @@ impl<L: DaemonLauncher> Gateway<L> {
 
     /// Start the daemon again after it went away, reconnect, and attach
     /// the bound session again. Messages that arrive meanwhile wait in the
-    /// inbound channel.
+    /// inbound channel. A newer or otherwise different daemon build stops
+    /// the gateway so its service restarts it on that build.
     #[tracing::instrument(skip_all)]
-    async fn recover(&mut self) {
-        if let Reconnect::Connected = self.link.reconnect().await {
+    async fn recover(&mut self) -> Reconnect {
+        let outcome = self.link.reconnect().await;
+        if let Reconnect::Connected = &outcome {
             self.connected().await;
         }
+        outcome
     }
 
     /// Attach the bound session on a new connection.
@@ -996,7 +1015,10 @@ impl<L: DaemonLauncher> Gateway<L> {
     #[tracing::instrument(skip_all)]
     async fn routed_binding(&mut self) -> anyhow::Result<(&DaemonClient, &Binding)> {
         if self.link.is_dead() {
-            self.recover().await;
+            if recovery_exit(self.recover().await).is_some() {
+                self.stop_requested = true;
+                anyhow::bail!("the daemon runs another eukhe build; stopping the gateway");
+            }
             if self.link.is_dead() {
                 anyhow::bail!("the daemon is not reachable");
             }
@@ -1501,6 +1523,123 @@ fn run_end(state: &Value) -> anyhow::Result<End> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eukhe_client::daemon_build::Build;
+    use eukhe_client::saved_sessions::DaemonLauncher;
+    use std::future::Future;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    use tokio::net::UnixListener;
+
+    /// A launcher whose `ensure` fails after its first call with `error`.
+    struct FixedLauncher {
+        attempts: Arc<AtomicUsize>,
+        error: Option<String>,
+        fail_after: usize,
+    }
+
+    impl DaemonLauncher for FixedLauncher {
+        fn ensure(&self) -> impl Future<Output = anyhow::Result<()>> + Send {
+            let attempt = self.attempts.fetch_add(1, Ordering::SeqCst) + 1;
+            let error = self.error.clone();
+            async move {
+                if attempt > self.fail_after {
+                    if let Some(error) = error {
+                        return Err(anyhow::anyhow!("{error}"));
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn test_socket(name: &str) -> std::path::PathBuf {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "eukhe-gateway-{name}-{}-{id}.sock",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        path
+    }
+
+    async fn serve_greetings(listener: UnixListener, versions: &[&str]) {
+        for version in versions {
+            let (mut stream, _) = listener.accept().await.expect("accept");
+            let hello = json!({
+                "type": "daemon_hello",
+                "protocol": { "name": "eukhe.daemon", "version": 7 },
+                "appVersion": version,
+            });
+            stream
+                .write_all(format!("{hello}\n").as_bytes())
+                .await
+                .expect("write hello");
+            tokio::spawn(async move {
+                let mut buffer = [0u8; 64];
+                while let Ok(read) = stream.read(&mut buffer).await {
+                    if read == 0 {
+                        break;
+                    }
+                }
+            });
+        }
+    }
+
+    /// A reconnect that reaches a newer daemon stops the gateway with
+    /// [`GatewayExit::Stopped`] instead of retrying or reattaching.
+    #[tokio::test]
+    async fn a_newer_daemon_on_recovery_stops_the_gateway() {
+        let socket = test_socket("newer");
+        let listener = UnixListener::bind(&socket).expect("bind");
+        let server = tokio::spawn(serve_greetings(listener, &[Build::THIS.version, "99.0.0"]));
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let launcher = FixedLauncher {
+            attempts: Arc::clone(&attempts),
+            error: None,
+            fail_after: usize::MAX,
+        };
+        let (_stop, shutdown) = watch::channel(false);
+        let mut link = Link::connect(socket.clone(), launcher, shutdown)
+            .await
+            .expect("connect");
+        let outcome = link.reconnect().await;
+        assert_eq!(outcome, Reconnect::OtherBuild);
+        assert_eq!(recovery_exit(outcome), Some(GatewayExit::Stopped));
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        server.abort();
+        let _ = std::fs::remove_file(&socket);
+    }
+
+    /// A launcher that cannot replace an incompatible daemon stops the
+    /// recovery on its first attempt, without spinning.
+    #[tokio::test]
+    async fn an_incompatible_daemon_on_recovery_stops_without_spinning() {
+        let socket = test_socket("incompatible");
+        let listener = UnixListener::bind(&socket).expect("bind");
+        let server = tokio::spawn(serve_greetings(listener, &[Build::THIS.version]));
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let launcher = FixedLauncher {
+            attempts: Arc::clone(&attempts),
+            error: Some(
+                "An incompatible Eukhe daemon is running on /tmp/other.sock (it is not replaced by this start)"
+                    .to_string(),
+            ),
+            fail_after: 1,
+        };
+        let (_stop, shutdown) = watch::channel(false);
+        let mut link = Link::connect(socket.clone(), launcher, shutdown)
+            .await
+            .expect("connect");
+        let outcome = tokio::time::timeout(Duration::from_secs(1), link.reconnect())
+            .await
+            .expect("recovery must not spin");
+        assert_eq!(outcome, Reconnect::OtherBuild);
+        assert_eq!(recovery_exit(outcome), Some(GatewayExit::Stopped));
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        server.abort();
+        let _ = std::fs::remove_file(&socket);
+    }
 
     /// A restarter whose `prepare` answers `prepared`.
     struct FixedRestarter {

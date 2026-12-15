@@ -186,6 +186,19 @@ pub fn older_client_notice(client: Build<'_>, daemon: Build<'_>) -> String {
     )
 }
 
+/// The operator-facing message of a daemon-start error that retrying cannot
+/// fix: this client is older than the daemon, or the daemon is incompatible
+/// and this start will not replace it. `None` for transient failures.
+#[must_use]
+pub fn permanent_daemon_error(error: &anyhow::Error) -> Option<String> {
+    error.chain().find_map(|cause| {
+        let text = cause.to_string();
+        (text.contains("is older than the running daemon")
+            || text.contains("An incompatible Eukhe daemon is running on"))
+        .then_some(text)
+    })
+}
+
 /// What a client says when it keeps a daemon of another build; `None` for
 /// a daemon of its own build.
 #[must_use]

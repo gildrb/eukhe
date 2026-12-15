@@ -2,6 +2,7 @@
 //! family, and the session close (`kill`, `rename`).
 
 use crate::types::{message_role, BlockKind, MessageRole};
+use anyhow::Context;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -579,11 +580,14 @@ impl Worker {
         // session.
         if let Some(hosted) = self.session.get() {
             self.close_rlm_children(&hosted, reason.child_close_reason())
-                .await;
+                .await
+                .context("close RLM children at kill")?;
             if reason.archives_session() {
                 meta::mark_archived(hosted.harness(), &BACKGROUND_CONTEXT).await?;
             }
         }
+        self.record_recovery(false, reason.recovery_operation())
+            .context("record kill recovery")?;
         lock_core(&self.core).created = false;
         self.user_bash.abort();
         self.close_hosted_session().await;
@@ -595,8 +599,7 @@ impl Worker {
         // still writing the frame then would lose it - the client would see
         // only its dropped link, never why. A client that stopped reading
         // (a suspended TUI with a full socket buffer) never flushes it, so
-        // the wait is bounded: the kill still records its recovery, releases
-        // its pane and answers.
+        // the wait is bounded: the kill still releases its pane and answers.
         let gate = self.events.current_seq();
         if tokio::time::timeout(KILL_NOTICE_BUDGET, self.events.delivered(gate))
             .await
@@ -607,7 +610,6 @@ impl Worker {
                 KILL_NOTICE_BUDGET.as_millis()
             );
         }
-        let _ = self.record_recovery(false, reason.recovery_operation());
         // The pane reporter releases its pane as the last write.
         let reporter = std::mem::take(
             &mut *self

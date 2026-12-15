@@ -3,6 +3,7 @@
 //! drivers, the session-plane re-attach, and the arming seam.
 
 use super::{mpsc, AgentView, DaemonClient, DaemonClientEvent, Duration, RecoveryKind, SessionUi};
+use anyhow::Context as _;
 
 /// The in-flight reconnect attempt's connect leg: a spawned task's
 /// bounded `DaemonClient::connect_with_retry` result (fresh client plus
@@ -50,6 +51,46 @@ pub(super) fn connect_leg(kind: RecoveryKind, failed_connects: u32) -> ConnectLe
     match kind {
         RecoveryKind::Lost if failed_connects > 0 => ConnectLeg::RelaunchThenConnect,
         RecoveryKind::Lost | RecoveryKind::Shutdown => ConnectLeg::Connect,
+    }
+}
+
+/// One reconnect attempt's connect leg: relaunch when armed, then connect.
+pub(super) async fn connect_attempt(
+    launcher: Option<eukhe_client::saved_sessions::SharedDaemonLauncher>,
+    socket_path: &std::path::Path,
+) -> anyhow::Result<(DaemonClient, mpsc::UnboundedReceiver<DaemonClientEvent>)> {
+    if let Some(launcher) = launcher {
+        launcher
+            .ensure()
+            .await
+            .context("relaunch the Eukhe daemon")?;
+    }
+    DaemonClient::connect(socket_path).await
+}
+
+/// What a failed reconnect connect attempt does next.
+pub(super) enum FailureAction {
+    /// A permanent daemon error: surface its notice and stop retrying.
+    Stop { notice: String },
+    /// A transient failure: surface `notice` when it changed and retry.
+    Retry {
+        state: ReconnectLoop,
+        notice: String,
+    },
+}
+
+impl ReconnectLoop {
+    /// Record one failed connect attempt: a permanent daemon error stops
+    /// the driver; any other failure advances the retry backoff.
+    pub(super) fn fail_connect(mut self, error: &anyhow::Error) -> FailureAction {
+        if let Some(notice) = eukhe_client::daemon_build::permanent_daemon_error(error) {
+            return FailureAction::Stop { notice };
+        }
+        self.failed_connects += 1;
+        FailureAction::Retry {
+            state: self.next_attempt(),
+            notice: format!("could not reconnect to the Eukhe daemon: {error:#} -- retrying..."),
+        }
     }
 }
 
@@ -187,6 +228,9 @@ pub(super) struct ReconnectLoop {
     /// The connects that failed so far: [`connect_leg`] relaunches the
     /// daemon after the first.
     pub(super) failed_connects: u32,
+    /// The last connect failure text surfaced, so unchanged failures do
+    /// not repaint the same note.
+    pub(super) last_error: Option<String>,
 }
 
 impl ReconnectLoop {
@@ -200,6 +244,7 @@ impl ReconnectLoop {
             delay,
             kind: RecoveryKind::Lost,
             failed_connects: 0,
+            last_error: None,
         }
     }
 
@@ -214,6 +259,7 @@ impl ReconnectLoop {
             delay: SHUTDOWN_RECONNECT_RETRY,
             kind: RecoveryKind::Shutdown,
             failed_connects: 0,
+            last_error: None,
         }
     }
 
@@ -256,4 +302,70 @@ pub(super) fn arm_shutdown_recovery(
     *reconnect = Some(ReconnectLoop::start_shutdown());
     session.dirty = true;
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eukhe_client::saved_sessions::{DaemonLauncher, SharedDaemonLauncher};
+    use std::future::Future;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    struct OlderLauncher {
+        attempts: Arc<AtomicUsize>,
+        notice: String,
+    }
+
+    impl DaemonLauncher for OlderLauncher {
+        fn ensure(&self) -> impl Future<Output = anyhow::Result<()>> + Send {
+            self.attempts.fetch_add(1, Ordering::SeqCst);
+            let notice = self.notice.clone();
+            async move { Err(anyhow::anyhow!("{notice}")) }
+        }
+    }
+
+    /// A launcher that refuses with the older-client notice stops the
+    /// reconnect driver immediately and keeps the notice text.
+    #[tokio::test]
+    async fn an_older_client_launcher_error_stops_reconnect_with_its_notice() {
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let notice = eukhe_client::daemon_build::older_client_notice(
+            eukhe_client::daemon_build::Build::THIS,
+            eukhe_client::daemon_build::Build {
+                version: "99.0.0",
+                id: "newer-daemon",
+            },
+        );
+        let launcher = OlderLauncher {
+            attempts: Arc::clone(&attempts),
+            notice: notice.clone(),
+        };
+        let Err(error) = connect_attempt(
+            Some(SharedDaemonLauncher::new(launcher)),
+            std::path::Path::new("/tmp/eukhe-reconnect-never-listens.sock"),
+        )
+        .await
+        else {
+            panic!("the older-client launcher error must fail the attempt");
+        };
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+        match ReconnectLoop::start_lost().fail_connect(&error) {
+            FailureAction::Stop { notice: shown } => assert_eq!(shown, notice),
+            FailureAction::Retry { .. } => panic!("the older-client error must stop retries"),
+        }
+    }
+
+    /// A transient failure still advances the retry and carries its text.
+    #[tokio::test]
+    async fn a_transient_connect_failure_retries_with_its_text() {
+        let error = anyhow::anyhow!("connection refused");
+        match ReconnectLoop::start_lost().fail_connect(&error) {
+            FailureAction::Retry { state, notice } => {
+                assert_eq!(state.failed_connects, 1);
+                assert!(notice.contains("connection refused"));
+            }
+            FailureAction::Stop { .. } => panic!("a refused connect must retry"),
+        }
+    }
 }

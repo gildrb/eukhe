@@ -72,7 +72,7 @@ pub async fn undo_turn(session: &EukheSession, cx: &Context) -> Result<UndoReply
         .map(|value| from_json::<LiveState>(&JsonValue::Object(value)))
         .transpose()
         .map_err(eukhe_durable::session::SessionError::from)?
-        .map(|state| state.run);
+        .and_then(|state| state.run);
     if live.is_some() {
         return Err(UndoError::RunInProgress);
     }

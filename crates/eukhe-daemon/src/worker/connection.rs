@@ -809,10 +809,20 @@ impl Worker {
                         // escalates against a still-running worker as soon
                         // as the reply arrives, and a tail after the reply
                         // would race that signal (the leaked socket file).
+                        let response = if response.success {
+                            match self.finish_close().await {
+                                Ok(()) => response,
+                                Err(error) => response_failure(
+                                    None,
+                                    "shutdown",
+                                    &format!("durable close failed: {error:#}"),
+                                    None,
+                                ),
+                            }
+                        } else {
+                            response
+                        };
                         let success = response.success;
-                        if success {
-                            self.finish_close().await;
-                        }
                         self.write_response_frame(&sink, &request_id, response)
                             .await;
                         if success {
@@ -825,9 +835,13 @@ impl Worker {
                     // closed; the next worker resumes it from storage).
                     if command == LoopCommand::Handover {
                         let response = self.dispatch(&command_type, &payload).await;
+                        let success = response.success;
                         self.write_response_frame(&sink, &request_id, response)
                             .await;
-                        std::process::exit(0);
+                        if success {
+                            std::process::exit(0);
+                        }
+                        continue;
                     }
                     if command == LoopCommand::CancelRequest {
                         let watch = match serde_json::from_value(payload) {

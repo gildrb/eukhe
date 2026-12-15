@@ -186,6 +186,43 @@ async fn a_relaunch_spawn_record_serves_the_durable_persist() {
     assert!(persisted.pid > 0, "the spawned pid rides the record");
 }
 
+/// The descriptor update invariant: a failed persist leaves the in-memory
+/// record unchanged, matching the last durable write.
+#[tokio::test]
+async fn a_failed_spawn_record_persist_leaves_the_in_memory_descriptor_unchanged() {
+    let (supervisor, dir) = spawn_record_witness("spawnpersistfail");
+    let descriptor_path = dir.join("w-spawnfail.json");
+    let descriptor: DaemonWorkerDescriptor = serde_json::from_value(serde_json::json!({
+        "version": 2,
+        "workerId": "w-spawnfail",
+        "pid": 4242,
+        "socketPath": dir.join("w-spawnfail.sock").to_string_lossy(),
+        "recoveryJournalPath": "/tmp/w-spawnfail.recovery.jsonl",
+        "supervisorSocketPath": "/tmp/none.sock",
+        "authenticationToken": "spawnrec-token",
+        "rootActiveSessionId": "w-spawnfail",
+        "createdAt": "2026-10-01T00:00:00Z",
+        "updatedAt": "2026-10-01T00:00:00Z",
+        "lifecycle": "ready",
+        "createCommand": { "cwd": dir.to_string_lossy() },
+        "consecutiveFailures": 0,
+    }))
+    .expect("descriptor");
+    let resident = ResidentWorker::new(
+        "w-spawnfail".to_string(),
+        descriptor.clone(),
+        descriptor_path.clone(),
+    );
+    std::fs::create_dir(&descriptor_path).expect("block the descriptor write");
+    let outcome = supervisor.relaunch_worker(&resident).await;
+    assert!(outcome.is_err(), "the spawn record cannot persist");
+    assert_eq!(
+        *resident.descriptor.lock().await,
+        descriptor,
+        "the in-memory descriptor matches the durable record after a failed write"
+    );
+}
+
 /// A fresh create's spawn record keeps the unsynced TS `persistWorker`
 /// shape (TS's `writeFileAtomicSync` fsync is opt-in and the descriptor
 /// family never requests it); the create-completion persist

@@ -790,9 +790,10 @@ async fn a_failed_harness_retires_the_worker_and_the_revival_drains_the_steer() 
     assert!(!refused.success, "the failing commit answers: {refused:?}");
     wait_busy(&first, false).await;
     set_writable(&storage, true);
-    let failure = tokio::time::timeout(DEADLINE, first.retire_failed_harness())
+    let failure = tokio::time::timeout(DEADLINE, first.try_retire_failed_harness())
         .await
-        .expect("the worker retires its failed session");
+        .expect("the worker retires its failed session")
+        .expect("failure evidence persisted");
     assert!(
         matches!(
             &failure,
@@ -895,7 +896,9 @@ async fn an_orphan_exit_with_ongoing_work_hands_the_run_over() {
     // loop's listener-closed confirmation.
     worker.listener_closed.notify_one();
 
-    let exit = crate::supervisor_lost::leave_orphaned(&worker).await;
+    let exit = crate::supervisor_lost::try_leave_orphaned(&worker)
+        .await
+        .expect("orphan exit");
 
     assert_eq!(exit, crate::work_gate::OrphanExit::Handover);
     let record = latest_record(dir.path(), "recovery.jsonl");
@@ -915,7 +918,9 @@ async fn an_idle_orphan_exit_closes_the_session() {
     let worker = created(dir.path(), json!({ "responses": [] })).await;
     worker.listener_closed.notify_one();
 
-    let exit = crate::supervisor_lost::leave_orphaned(&worker).await;
+    let exit = crate::supervisor_lost::try_leave_orphaned(&worker)
+        .await
+        .expect("orphan exit");
 
     assert_eq!(exit, crate::work_gate::OrphanExit::Close);
     let record = latest_record(dir.path(), "recovery.jsonl");
@@ -936,7 +941,9 @@ async fn an_orphan_exit_with_background_work_hands_it_over() {
     let _bash = worker.user_bash.begin_awaited();
     worker.listener_closed.notify_one();
 
-    let exit = crate::supervisor_lost::leave_orphaned(&worker).await;
+    let exit = crate::supervisor_lost::try_leave_orphaned(&worker)
+        .await
+        .expect("orphan exit");
 
     assert_eq!(exit, crate::work_gate::OrphanExit::Handover);
     let record = latest_record(dir.path(), "recovery.jsonl");
@@ -960,7 +967,7 @@ async fn a_refresh_tick_records_an_idle_session_with_work_busy() {
         .expect("idle record");
     assert!(!latest_record(dir.path(), "recovery.jsonl").busy);
 
-    crate::worker::refresh_busy_tick(&worker.recovery, &worker.core);
+    crate::worker::refresh_busy_tick(&worker.recovery, &worker.core).expect("busy refresh");
 
     let record = latest_record(dir.path(), "recovery.jsonl");
     let expected = orphan_exit_record(&worker, true, "refresh", record.recorded_at.clone());

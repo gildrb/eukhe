@@ -480,7 +480,14 @@ impl Worker {
         if let Some(reopening) = to_retire.filter(|live| reopens_live(&prepared.params, live)) {
             // One owner per storage: the live session closes before it
             // reopens as its own replacement.
-            self.retire_session(reopening, &cx).await;
+            self.retire_session(reopening, &cx).await.map_err(|error| {
+                Box::new(response_failure(
+                    None,
+                    command,
+                    &format!("retire live session: {error:#}"),
+                    None,
+                ))
+            })?;
             to_retire = None;
             self.close_hosted_session().await;
         }
@@ -514,7 +521,19 @@ impl Worker {
             }
         }
         if let Some(live) = to_retire {
-            self.retire_session(live, &cx).await;
+            if let Err(error) = self.retire_session(live, &cx).await {
+                if let Err(close) = hosted.close(&cx).await {
+                    eprintln!(
+                        "eukhe-daemon worker: closing the unused replacement failed: {close}"
+                    );
+                }
+                return Err(Box::new(response_failure(
+                    None,
+                    command,
+                    &format!("retire live session: {error:#}"),
+                    None,
+                )));
+            }
         }
         // The successor's withdrawn inputs come from its own durable
         // store: `install_hosted` seeds the caches from it.
@@ -523,12 +542,19 @@ impl Worker {
         self.bind_scheduled_jobs()
             .await
             .map_err(|error| response_failure(None, command, &error.to_string(), None))?;
-        self.push_roster_delta();
         let (busy, session_ref) = {
             let core = lock_core(&self.core);
             (core.is_busy(), Worker::herdr_session_ref(&core))
         };
-        let _ = self.record_recovery(busy, "replace");
+        self.record_recovery(busy, "replace").map_err(|error| {
+            Box::new(response_failure(
+                None,
+                command,
+                &format!("record replacement recovery: {error:#}"),
+                None,
+            ))
+        })?;
+        self.push_roster_delta();
         // The pane reporter re-reports for the successor session (same
         // pane, new session).
         self.herdr
@@ -542,12 +568,11 @@ impl Worker {
     /// `teardownForReplacement`): the branch summary stops, the RLM
     /// children close with the `replaced` reason, and every run and
     /// background task of the main conversation is aborted (its queued
-    /// inputs are disposed, like the TS queue). Failures are logged: the
-    /// replacement proceeds.
-    async fn retire_session(&self, live: &HostedSession, cx: &Context) {
+    /// inputs are disposed, like the TS queue).
+    async fn retire_session(&self, live: &HostedSession, cx: &Context) -> anyhow::Result<()> {
         self.tree_navigation.abort();
         self.close_rlm_children(live, crate::rlm_children::ChildCloseReason::Replaced)
-            .await;
+            .await?;
         match live.main() {
             Ok(main) => {
                 if let Err(error) = main
@@ -562,6 +587,7 @@ impl Worker {
             }
         }
         live.events_delivered().await;
+        Ok(())
     }
 
     /// `new_session`.

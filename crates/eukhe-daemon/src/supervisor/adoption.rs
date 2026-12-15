@@ -546,7 +546,14 @@ impl Supervisor {
                 {
                     descriptor.process_start_id = Some(start_id);
                 }
-                let _ = crate::descriptor::persist_worker(&resident.descriptor_path, &descriptor);
+                if let Err(error) =
+                    crate::descriptor::persist_worker(&resident.descriptor_path, &descriptor)
+                {
+                    self.log_line(&format!(
+                        "session worker {} tombstoned registration identity persist failed: {error:#}",
+                        resident.worker_id
+                    ));
+                }
             }
             self.finish_tombstoned_stop(&resident, true).await;
             return Err(anyhow!(
