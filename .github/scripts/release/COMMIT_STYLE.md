@@ -26,14 +26,20 @@ internal area (below), or it is the wrong subject.
 
 ## Areas
 
-The text before the first `: ` is the area, in lower case. Areas group the
-notes and order them by their newest change. Use the area the change reaches:
-`shell`, `sdk`, `tui`, `models`, `budget`, `docs`.
+The text before the first `: ` is the area, in lower case: one or more short
+labels separated by `, `, each made of letters, digits, `-`, `_`, `/` or `.`.
+Areas group the notes and order them by their newest change. Use the area the
+change reaches: `shell`, `sdk`, `tui`, `models`, `budget`, `docs`.
 
-Areas whose first word is one of these are left out of the notes:
+A subject that does not begin with such an area and `: ` is left out: merge
+commits, prose subjects and prefixless changes publish nothing.
+
+A subject whose area contains any of these labels is left out of the notes:
 
 ```
-ci ci-fast ci-local docs laws make nix release runtime test tests chore agents
+agents autoresearch chore ci ci-fast ci-local clippy comments deny deps docs e2e
+laws license make media nix readme refactor release runtime site style test tests
+workspace_snapshot
 ```
 
 Use them for work a reader never sees: a gate change, a test-only change, a

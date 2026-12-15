@@ -12,9 +12,9 @@
 # patch of the workspace series (Cargo.toml X.Y.0 at that commit):
 # `eukhe-next-version` (crate eukhe-build-info) runs the rule bend/semver.bend
 # as compiled Bend; laws/semver.bend (R1, R2) proves it. The release notes are
-# the first-parent commit subjects since the previous `eukhe-v*` tag,
-# grouped by area without the internal ones (.github/scripts/release/
-# release_notes.py). The release is tagged `eukhe-v<version>`, titled
+# the first-parent commit subjects since the previous `eukhe-v*` tag that
+# begin with a user-facing area label, grouped by area without the internal
+# ones (.github/scripts/release/release_notes.py). The release is tagged `eukhe-v<version>`, titled
 # `Eukhe v<version>`, marked latest (mise installs it), and pinned for the
 # Nix flake (nix/release.json: url + SRI hash per system). One release
 # runs at a time (the concurrency group), so two never compute the same
@@ -117,7 +117,7 @@ jobs:
             echo "sha=${sha}"
             echo "previous=${previous}"
           } >> "${GITHUB_OUTPUT}"
-      - name: The release notes (the commit subjects since the previous release, .github/scripts/release/release_notes.py)
+      - name: The release notes (the user-facing commit subjects since the previous release, .github/scripts/release/release_notes.py)
         env:
           SHA: ${{ steps.version.outputs.sha }}
           PREVIOUS: ${{ steps.version.outputs.previous }}

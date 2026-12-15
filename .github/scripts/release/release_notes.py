@@ -8,14 +8,15 @@ stdin, newest first, one per line (`git log --first-parent --format=%s
 <previous>..<sha>`), and prints the release body as Markdown.
 
 The rule, deterministic from the subjects alone (no model call):
-- A subject `area: change` belongs to its area, in lower case; one
-  without a colon belongs to the area "other". The area is the text
-  before the first `: `.
-- Internal areas are left out, by the area's first word: ci, ci-local,
-  ci-fast, docs, nix, make, agents, laws, tests, test, runtime, chore,
-  release, refactor. A subject `nix: release.json for ...` is the release
-  bookkeeping commit. `.github/scripts/release/COMMIT_STYLE.md` is the
-  rule a subject is written by; the notes are only its consequence.
+- A subject `area: change` belongs to its area, in lower case. The area
+  is one or more short lowercase labels separated by `, `, each made of
+  letters, digits, `-`, `_`, `/` or `.`. A subject that does not begin
+  with such an area and `: ` (a merge, a prose subject, a prefixless
+  change) is left out.
+- Internal areas are left out: any subject whose area contains an
+  internal label is omitted. `.github/scripts/release/COMMIT_STYLE.md`
+  is the rule a subject is written by; the notes are only its
+  consequence.
 - Areas are listed in the order of their newest change; inside an area
   the changes keep the log order (newest first). Each change is the
   subject's text after the area, unchanged.
@@ -25,35 +26,53 @@ The rule, deterministic from the subjects alone (no model call):
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 
 INTERNAL_AREAS = frozenset(
     {
         "agents",
+        "autoresearch",
         "chore",
         "ci",
         "ci-fast",
         "ci-local",
+        "clippy",
+        "comments",
+        "deny",
+        "deps",
         "docs",
+        "e2e",
         "laws",
+        "license",
         "make",
+        "media",
         "nix",
+        "readme",
         "refactor",
         "release",
         "runtime",
+        "site",
+        "style",
         "test",
         "tests",
+        "workspace_snapshot",
     }
 )
-OTHER = "other"
+AREA_LABEL = re.compile(r"^[a-z0-9][a-z0-9/_.-]*$")
 
 
-def split_subject(subject: str) -> tuple[str, str]:
-    """The (area, change) of one subject."""
+def split_subject(subject: str) -> tuple[str, str] | None:
+    """The (area, change) of one subject, or None when it has no area."""
     area, separator, change = subject.partition(": ")
-    if not separator or not area.strip() or not change.strip():
-        return OTHER, subject.strip()
-    return area.strip().lower(), change.strip()
+    area = area.strip().lower()
+    change = change.strip()
+    if not separator or not change:
+        return None
+    labels = area.split(", ")
+    if not all(AREA_LABEL.fullmatch(label) for label in labels):
+        return None
+    return area, change
 
 
 def group(subjects: list[str]) -> list[tuple[str, list[str]]]:
@@ -63,8 +82,11 @@ def group(subjects: list[str]) -> list[tuple[str, list[str]]]:
     for subject in subjects:
         if not subject.strip():
             continue
-        area, change = split_subject(subject)
-        if area.split()[0] in INTERNAL_AREAS:
+        parsed = split_subject(subject)
+        if parsed is None:
+            continue
+        area, change = parsed
+        if any(label in INTERNAL_AREAS for label in area.split(", ")):
             continue
         groups.setdefault(area, []).append(change)
     return list(groups.items())
@@ -80,8 +102,11 @@ def render(version: str, sha: str, previous: str | None, subjects: list[str]) ->
         lines.append(f"## Changes{since}")
         lines.append("")
         for area, changes in groups:
-            for change in changes:
-                lines.append(f"- **{area}**: {change}")
+            if len(changes) == 1:
+                lines.append(f"- **{area}**: {changes[0]}")
+            else:
+                lines.append(f"- **{area}**:")
+                lines.extend(f"  - {change}" for change in changes)
     return "\n".join(lines) + "\n"
 
 

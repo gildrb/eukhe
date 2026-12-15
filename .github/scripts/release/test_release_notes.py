@@ -32,13 +32,44 @@ def test_refactor_area_is_internal() -> None:
 
 
 def test_internal_areas_are_left_out() -> None:
-    for area in ("ci", "docs", "nix", "tests", "chore", "release", "runtime", "refactor"):
+    for area in (
+        "autoresearch",
+        "ci",
+        "docs",
+        "nix",
+        "tests",
+        "chore",
+        "release",
+        "runtime",
+        "refactor",
+    ):
         assert groups([f"{area}: some internal work"]) == {}, area
 
 
-def test_prefixless_subject_is_other_and_publishes() -> None:
+def test_prefixless_subject_is_left_out() -> None:
     got = groups(["Rearm stream rules after a configured gap"])
-    assert got == {"other": ["Rearm stream rules after a configured gap"]}
+    assert got == {}
+
+
+def test_malformed_area_is_left_out() -> None:
+    got = groups(
+        [
+            "Share ordered stream reads. Characterization: 76 tests passed.",
+            "Share natural equality across proof consumers. Proof: full verdict.",
+            "Merge origin/main into the erasure branch.",
+        ]
+    )
+    assert got == {}
+
+
+def test_internal_area_in_multi_area_subject_is_left_out() -> None:
+    got = groups(["docs, laws: cite proof/base/ as the directory it is"])
+    assert got == {}
+
+
+def test_multi_area_subject_publishes() -> None:
+    got = groups(["daemon, tui: match the wire enums"])
+    assert got == {"daemon, tui": ["match the wire enums"]}
 
 
 def test_areas_keep_log_order_and_member_order() -> None:
@@ -56,6 +87,17 @@ def test_render_names_version_and_says_when_no_change() -> None:
 def test_render_lists_each_user_change() -> None:
     body = release_notes.render("1.2.3", "abc", None, ["sdk: watch() reports events"])
     assert "- **sdk**: watch() reports events" in body
+
+
+def test_render_groups_multiple_changes_under_one_area() -> None:
+    body = release_notes.render(
+        "1.2.3",
+        "abc",
+        "eukhe-v1.2.2",
+        ["tui: first", "models: second", "tui: third"],
+    )
+    assert "- **tui**:\n  - first\n  - third" in body
+    assert "- **models**: second" in body
 
 
 def main() -> int:
