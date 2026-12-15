@@ -285,6 +285,8 @@ pub(super) fn session_model_to_ai_model(model: &eukhe_types::pi_ai::Model) -> Ai
         featured: None,
         headers: None,
         compat: None,
+        int: None,
+        tps: None,
     }
 }
 

@@ -1,6 +1,7 @@
 use super::*;
 use crate::keybindings::{KeybindingsManager, HOST_ALT_LABEL};
 use crate::theme::{ColorMode, Theme};
+use eukhe_types::JsNumber;
 
 fn theme() -> Theme {
     Theme::builtin("forge", ColorMode::TrueColor)
@@ -29,6 +30,12 @@ fn model(
         "serviceTiers": ["default"],
     }))
     .expect("mock model deserializes")
+}
+
+fn with_metrics(mut entry: CatalogModel, int: Option<f64>, tps: Option<f64>) -> CatalogModel {
+    entry.model.int = int.map(JsNumber::from);
+    entry.model.tps = tps.map(JsNumber::from);
+    entry
 }
 
 /// The fable ladder: low..max.
@@ -307,6 +314,110 @@ fn renders_the_ts_inline_panel_shape() {
     // 2026-09-24 directive), never a rule.
     assert_eq!(rows.len(), 18, "the frame ends on the blank: {rows:?}");
     assert_eq!(rows[17], "");
+}
+
+#[test]
+fn catalog_metrics_render_in_the_selected_detail_block() {
+    let selected = with_metrics(
+        model("local-inference", "metric-1", "Metric 1", false, None),
+        Some(36.5),
+        Some(254.2),
+    );
+    let mut picker = ModelPicker::new(picker_options(vec![selected]));
+    let rows = frame_text(&mut picker);
+    assert_eq!(picker.detail_rows(), 6);
+    assert_eq!(rows.len(), 12, "{rows:#?}");
+    assert_eq!(rows[7], " Speed ~254 t/s (catalog)");
+    assert_eq!(rows[8], " Intelligence 37");
+    assert_eq!(rows[9], "");
+    assert_eq!(
+        rows[10],
+        " up/down model - left/right effort - Enter select - Esc close"
+    );
+    assert_eq!(rows[11], "");
+}
+
+#[test]
+fn metric_formatting_matches_catalog_thresholds_and_absence() {
+    let metric_rows = |int: Option<f64>, tps: Option<f64>| -> Vec<String> {
+        let selected = with_metrics(
+            model("local-inference", "metric-1", "Metric 1", false, None),
+            int,
+            tps,
+        );
+        let mut picker = ModelPicker::new(picker_options(vec![selected]));
+        frame_text(&mut picker)
+            .into_iter()
+            .filter(|row| row.contains("Speed") || row.contains("Intelligence"))
+            .collect()
+    };
+    assert_eq!(
+        metric_rows(Some(19.4), Some(8.46)),
+        [" Speed ~8.5 t/s (catalog)", " Intelligence 19"]
+    );
+    assert_eq!(
+        metric_rows(Some(19.4), Some(10.0)),
+        [" Speed ~10 t/s (catalog)", " Intelligence 19"]
+    );
+    assert_eq!(metric_rows(Some(36.5), None), [" Intelligence 37"]);
+    assert_eq!(
+        metric_rows(None, Some(254.2)),
+        [" Speed ~254 t/s (catalog)"]
+    );
+    assert_eq!(metric_rows(None, Some(0.0)), Vec::<String>::new());
+    assert_eq!(metric_rows(Some(0.0), None), [" Intelligence 0"]);
+    assert_eq!(
+        metric_rows(Some(-1.0), Some(8.0)),
+        [" Speed ~8.0 t/s (catalog)"]
+    );
+    assert_eq!(metric_rows(None, Some(-1.0)), Vec::<String>::new());
+    assert_eq!(
+        metric_rows(Some(f64::NAN), Some(f64::INFINITY)),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn narrow_detail_block_renders_metrics_below_prices() {
+    let selected = with_metrics(
+        model("local-inference", "metric-1", "Metric 1", false, None),
+        Some(36.5),
+        Some(254.2),
+    );
+    let mut picker = ModelPicker::new(picker_options(vec![selected]));
+    let rows = frame_text_at(&mut picker, 57);
+    assert_eq!(rows.len(), 11, "{rows:#?}");
+    assert_eq!(rows[4], "Input: $0");
+    assert_eq!(rows[5], "Cached input: $0");
+    assert_eq!(rows[6], "Output: $0 $ / 1M tokens");
+    assert_eq!(rows[7], "Speed: ~254 t/s (catalog)");
+    assert_eq!(rows[8], "Intelligence: 37");
+    assert_eq!(rows[9], " Enter select - Esc close");
+    assert_eq!(rows[10], "");
+}
+
+#[test]
+fn absent_catalog_metrics_keep_the_price_only_detail_block() {
+    let mut picker = ModelPicker::new(picker_options(vec![model(
+        "local-inference",
+        "metric-1",
+        "Metric 1",
+        false,
+        None,
+    )]));
+    let wide = frame_text(&mut picker);
+    assert_eq!(picker.detail_rows(), 4);
+    assert_eq!(wide.len(), 10, "{wide:#?}");
+    let narrow = frame_text_at(&mut picker, 57);
+    assert_eq!(picker.detail_rows(), 5);
+    assert_eq!(narrow.len(), 9, "{narrow:#?}");
+    assert!(
+        !wide
+            .iter()
+            .chain(narrow.iter())
+            .any(|row| row.contains("Speed") || row.contains("Intelligence")),
+        "{wide:#?} {narrow:#?}"
+    );
 }
 
 #[test]

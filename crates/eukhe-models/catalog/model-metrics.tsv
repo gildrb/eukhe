@@ -1,0 +1,469 @@
+provider	id	int	tps
+amazon-bedrock	deepseek.v3.2		37.1
+amazon-bedrock	nvidia.nemotron-nano-9b-v2		149.7
+anthropic	claude-fable-5		84.9
+anthropic	claude-fable-5-1	49.3	85.5
+anthropic	claude-fable-5-2	64.8	108.3
+anthropic	claude-haiku-5-5	36.5	254.2
+anthropic	claude-opus-4-5		69.4
+anthropic	claude-opus-4-6		57.9
+anthropic	claude-opus-4-7		84.3
+anthropic	claude-opus-4-8		83.4
+anthropic	claude-opus-5	44.2	80.9
+anthropic	claude-opus-5-5	59.1	114.8
+anthropic	claude-sonnet-4-6		61.6
+anthropic	claude-sonnet-5		103.4
+anthropic	claude-sonnet-5-5	54.7	152.8
+azure	deepseek-v4-pro	23.1	93.6
+azure	gpt-4-turbo		100.5
+azure	gpt-4.1		130.7
+azure	gpt-4.1-mini		60.5
+azure	gpt-4.1-nano		175.2
+azure	gpt-4o		127.5
+azure	gpt-4o-mini		63.4
+azure	gpt-5		99.3
+azure	gpt-5-mini		139.3
+azure	gpt-5-nano		232.9
+azure	gpt-5.1		93.1
+azure	gpt-5.2		78.9
+azure	gpt-5.3-codex		84.9
+azure	gpt-5.4		79.2
+azure	gpt-5.4-mini		191.3
+azure	gpt-5.4-nano		163.6
+azure	gpt-5.5		81.4
+azure	gpt-5.6-luna	23.8	104.9
+azure	gpt-5.6-sol		123.1
+azure	gpt-5.6-terra	32.2	94.4
+azure	gpt-6-astra	56.9	52.4
+azure	gpt-6-luna	27.9	154
+azure	gpt-6-sol	44.1	128.8
+azure	gpt-6.1-sol	54.7	41.7
+baseten	deepseek-ai/DeepSeek-V4.1-Flash		225.4
+baseten	moonshotai/Kimi-K3	17.4	45.1
+baseten	nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B	11.8	176.7
+baseten	openai/gpt-oss-120b	3.8	205.6
+baseten	zai-org/GLM-5.2		80.3
+baseten	zai-org/GLM-5.3	31.6	90.5
+baseten	zai-org/GLM-5.3-Flash	27.7	61.4
+cerebras	gpt-oss-120b	3.8	205.6
+cloudflare-ai-gateway	alibaba/qwen3.5-397b-a17b		50.7
+cloudflare-ai-gateway	alibaba/qwen3.7-max		159.5
+cloudflare-ai-gateway	alibaba/qwen3.7-plus		57
+cloudflare-ai-gateway	alibaba/qwen3.8-max	33.7	65.2
+cloudflare-ai-gateway	deepseek-ai/deepseek-v4.1-flash-1017	32.4	214.1
+cloudflare-ai-gateway	deepseek/deepseek-v4-pro	23.1	93.6
+cloudflare-ai-gateway	google/gemini-2.5-flash		281.7
+cloudflare-ai-gateway	google/gemini-2.5-flash-lite		281.6
+cloudflare-ai-gateway	google/gemini-2.5-pro		129
+cloudflare-ai-gateway	google/gemini-3-flash		178.3
+cloudflare-ai-gateway	google/gemini-3.5-flash		178.4
+cloudflare-ai-gateway	google/gemini-3.5-flash-lite	11.7	328.2
+cloudflare-ai-gateway	google/gemini-3.6-flash		186.3
+cloudflare-ai-gateway	google/gemini-3.8-flash	30.7	119.3
+cloudflare-ai-gateway	google/gemini-4-argon	50.5	65.2
+cloudflare-ai-gateway	google/gemini-4-carbon	60.1	78.6
+cloudflare-ai-gateway	google/gemini-4-hydrogen	54.1	195.9
+cloudflare-ai-gateway	google/gemini-4-neon	61.5	112.2
+cloudflare-ai-gateway	meta/muse-ember-1.1	40.8	170.2
+cloudflare-ai-gateway	meta/muse-spark-1.1		261.2
+cloudflare-ai-gateway	meta/muse-spark-1.2		254.2
+cloudflare-ai-gateway	meta/muse-spark-1.3	36.6	132.6
+cloudflare-ai-gateway	meta/muse-spark-open	24.9	187.1
+cloudflare-ai-gateway	moonshotai/kimi-k3	17.4	45.1
+cloudflare-ai-gateway	moonshotai/kimi-k3.1-pro	46.6	29.6
+cloudflare-ai-gateway	xai/grok-4.3		87.3
+cloudflare-ai-gateway	xai/grok-4.5		108.4
+cloudflare-ai-gateway	xai/grok-4.6	31	98.6
+cloudflare-ai-gateway	xai/grok-4.7	35.4	98.7
+cloudflare-ai-gateway	xiaomi/mimo-v2.6-pro	29.9	46
+cloudflare-ai-gateway	z-ai/glm-5.3	31.6	90.5
+cloudflare-workers-ai	@cf/deepseek-ai/deepseek-v4.1-flash-1017	32.4	214.1
+cloudflare-workers-ai	@cf/openai/gpt-oss-120b	3.8	205.6
+cloudflare-workers-ai	@cf/openai/gpt-oss-20b		163.7
+cloudflare-workers-ai	@cf/qwen/qwen3.8-27b	20.1	64.8
+cloudflare-workers-ai	@cf/thinkingmachines/inkling-2-small	30.7	135.6
+cloudflare-workers-ai	@cf/zai-org/glm-4.7-flash		144
+cloudflare-workers-ai	@cf/zai-org/glm-5.3	31.6	90.5
+deepseek	deepseek-v4-pro	23.1	93.6
+github-copilot	claude-fable-5		84.9
+github-copilot	claude-fable-5.1	49.3	85.5
+github-copilot	claude-fable-5.2	64.8	108.3
+github-copilot	claude-haiku-5.5	36.5	254.2
+github-copilot	claude-opus-4.8		83.4
+github-copilot	claude-opus-5.5	59.1	114.8
+github-copilot	claude-sonnet-4.6		61.6
+github-copilot	claude-sonnet-5		103.4
+github-copilot	claude-sonnet-5.5	54.7	152.8
+github-copilot	gemini-3.8-flash	30.7	119.3
+github-copilot	gemini-4-carbon	60.1	78.6
+github-copilot	gemini-4-hydrogen	54.1	195.9
+github-copilot	gemini-4-neon	61.5	112.2
+github-copilot	gpt-5.3-codex		84.9
+github-copilot	gpt-5.4-nano		163.6
+github-copilot	gpt-5.6-luna	23.8	104.9
+github-copilot	gpt-5.6-sol		123.1
+github-copilot	gpt-6-astra	56.9	52.4
+github-copilot	gpt-6-luna	27.9	154
+github-copilot	gpt-6-sol	44.1	128.8
+github-copilot	gpt-6.1-sol	54.7	41.7
+github-copilot	gpt-6.1-terra	51.4	66.9
+github-copilot	gpt-6.2-astra	62.2	40.4
+github-copilot	gpt-6.2-sol	57.3	65.7
+github-copilot	gpt-6.3-astra	64	62
+github-copilot	grok-4.5		108.4
+github-copilot	grok-4.6	31	98.6
+github-copilot	grok-4.7	35.4	98.7
+github-copilot	kimi-k3	17.4	45.1
+google	gemini-2.5-flash		281.7
+google	gemini-2.5-flash-lite		281.6
+google	gemini-2.5-pro		129
+google	gemini-3.1-pro-preview		130.2
+google	gemini-3.5-flash		178.4
+google	gemini-3.5-flash-lite	11.7	328.2
+google	gemini-3.6-flash		186.3
+google	gemini-3.8-flash	30.7	119.3
+google	gemini-4-carbon	60.1	78.6
+google	gemini-4-hydrogen	54.1	195.9
+google	gemini-4-neon	61.5	112.2
+google-vertex	gemini-3.1-pro-preview		130.2
+google-vertex	gemini-3.5-flash		178.4
+google-vertex	gemini-3.5-flash-lite	11.7	328.2
+google-vertex	gemini-3.6-flash		186.3
+google-vertex	gemini-3.8-flash	30.7	119.3
+google-vertex	gemini-4-argon	50.5	65.2
+google-vertex	gemini-4-carbon	60.1	78.6
+google-vertex	gemini-4-hydrogen	54.1	195.9
+google-vertex	gemini-4-neon	61.5	112.2
+groq	openai/gpt-oss-120b	3.8	205.6
+groq	openai/gpt-oss-20b		163.7
+groq	qwen/qwen3.8-27b	20.1	64.8
+huggingface	LiquidAI/LFM3-1.7B	6	234.1
+huggingface	MiniMaxAI/MiniMax-M2.5		56.1
+huggingface	MiniMaxAI/MiniMax-M3	19	141.4
+huggingface	MiniMaxAI/MiniMax-M3.1-Flash	29.1	131.6
+huggingface	Qwen/Qwen2.5-72B-Instruct		32.1
+huggingface	Qwen/Qwen3-235B-A22B-Instruct-2507		45.7
+huggingface	Qwen/Qwen3-Coder-30B-A3B-Instruct		169.3
+huggingface	Qwen/Qwen3-Coder-480B-A35B-Instruct		91
+huggingface	Qwen/Qwen3-Coder-Next		62.1
+huggingface	Qwen/Qwen3-Next-80B-A3B-Instruct		142.2
+huggingface	Qwen/Qwen3-VL-235B-A22B-Instruct		35.1
+huggingface	Qwen/Qwen3.5-27B		25.2
+huggingface	Qwen/Qwen3.5-35B-A3B		142.1
+huggingface	Qwen/Qwen3.5-397B-A17B		50.7
+huggingface	Qwen/Qwen3.5-9B		80.9
+huggingface	Qwen/Qwen3.6-27B		47.3
+huggingface	Qwen/Qwen3.6-35B-A3B		103.4
+huggingface	Qwen/Qwen3.8-2.4T-A95B		41.4
+huggingface	Qwen/Qwen3.8-27B	20.1	64.8
+huggingface	Qwen/Qwen4-35B-A3B	24.7	119.6
+huggingface	deepseek-ai/DeepSeek-V3		29.6
+huggingface	deepseek-ai/DeepSeek-V3.1		77.6
+huggingface	deepseek-ai/DeepSeek-V3.2		37.1
+huggingface	deepseek-ai/DeepSeek-V4-Flash		160.4
+huggingface	deepseek-ai/DeepSeek-V4-Pro	23.1	93.6
+huggingface	deepseek-ai/DeepSeek-V4.1-Flash		225.4
+huggingface	deepseek-ai/DeepSeek-V4.1-Flash-1017	32.4	214.1
+huggingface	ibm-granite/granite-4.2-8b		58.1
+huggingface	inclusionAI/Ling-3.0-flash		220
+huggingface	moonshotai/Kimi-K2.5		50.7
+huggingface	moonshotai/Kimi-K2.6		52
+huggingface	moonshotai/Kimi-K2.7-Code		84.6
+huggingface	moonshotai/Kimi-K3	17.4	45.1
+huggingface	moonshotai/Kimi-K3.1-Pro	46.6	29.6
+huggingface	openai/gpt-oss-120b	3.8	205.6
+huggingface	openai/gpt-oss-20b		163.7
+huggingface	thinkingmachines/Inkling	12.5	68.1
+huggingface	thinkingmachines/Inkling-2-Mini	20.1	152.9
+huggingface	thinkingmachines/Inkling-2-Small	30.7	135.6
+huggingface	thinkingmachines/Inkling-Small	12.9	153.2
+huggingface	zai-org/GLM-4.6		37.8
+huggingface	zai-org/GLM-4.7		89
+huggingface	zai-org/GLM-4.7-Flash		144
+huggingface	zai-org/GLM-5		82.1
+huggingface	zai-org/GLM-5.2		80.3
+huggingface	zai-org/GLM-5.3	31.6	90.5
+huggingface	zai-org/GLM-5.3-Flash	27.7	61.4
+meta	muse-spark-1.1		261.2
+meta	muse-spark-1.2		254.2
+meta	muse-spark-1.3	36.6	132.6
+minimax	MiniMax-M3	19	141.4
+minimax	MiniMax-M3.1-Flash	29.1	131.6
+minimax	MiniMax-M4	46.7	79.6
+minimax-cn	MiniMax-M3	19	141.4
+minimax-cn	MiniMax-M3.1-Flash	29.1	131.6
+minimax-cn	MiniMax-M4	46.7	79.6
+mistral	deepseek-v4-1-flash-1017	32.4	214.1
+mistral	mistral-large-4	26.1	90.4
+moonshotai	kimi-k2.6		52
+moonshotai	kimi-k2.7-code		84.6
+moonshotai	kimi-k3	17.4	45.1
+moonshotai	kimi-k3.1-pro	46.6	29.6
+moonshotai-cn	kimi-k2.6		52
+moonshotai-cn	kimi-k2.7-code		84.6
+moonshotai-cn	kimi-k3	17.4	45.1
+moonshotai-cn	kimi-k3.1-pro	46.6	29.6
+nvidia	z-ai/glm-5.3-flash	27.7	61.4
+openai	gpt-4.1		130.7
+openai	gpt-4.1-mini		60.5
+openai	gpt-4o		127.5
+openai	gpt-4o-2024-08-06		106.6
+openai	gpt-4o-mini		63.4
+openai	gpt-5.1		93.1
+openai	gpt-5.2		78.9
+openai	gpt-5.3-codex		84.9
+openai	gpt-5.4		79.2
+openai	gpt-5.4-mini		191.3
+openai	gpt-5.4-nano		163.6
+openai	gpt-5.5		81.4
+openai	gpt-5.6-luna	23.8	104.9
+openai	gpt-5.6-sol		123.1
+openai	gpt-5.6-terra	32.2	94.4
+openai	gpt-6-astra	56.9	52.4
+openai	gpt-6-luna	27.9	154
+openai	gpt-6-sol	44.1	128.8
+openai	gpt-6.1-sol	54.7	41.7
+openai	gpt-6.1-terra	51.4	66.9
+openai	gpt-6.2-astra	62.2	40.4
+openai	gpt-6.2-sol	57.3	65.7
+openai	gpt-6.3-astra	64	62
+opencode	claude-fable-5		84.9
+opencode	claude-fable-5-1	49.3	85.5
+opencode	claude-fable-5-2	64.8	108.3
+opencode	claude-haiku-5-5	36.5	254.2
+opencode	claude-opus-4-5		69.4
+opencode	claude-opus-4-6		57.9
+opencode	claude-opus-4-7		84.3
+opencode	claude-opus-4-8		83.4
+opencode	claude-opus-5	44.2	80.9
+opencode	claude-opus-5-5	59.1	114.8
+opencode	claude-sonnet-4-6		61.6
+opencode	claude-sonnet-5		103.4
+opencode	claude-sonnet-5-5	54.7	152.8
+opencode	deepseek-v4-flash		160.4
+opencode	deepseek-v4-pro	23.1	93.6
+opencode	deepseek-v4.1-flash		225.4
+opencode	gemini-3-flash		178.3
+opencode	gemini-3.5-flash		178.4
+opencode	gemini-3.5-flash-lite	11.7	328.2
+opencode	gemini-3.6-flash		186.3
+opencode	gemini-3.8-flash	30.7	119.3
+opencode	gemini-4-argon	50.5	65.2
+opencode	gemini-4-carbon	60.1	78.6
+opencode	gemini-4-hydrogen	54.1	195.9
+opencode	gemini-4-neon	61.5	112.2
+opencode	glm-5		82.1
+opencode	glm-5.1		83
+opencode	glm-5.2		80.3
+opencode	glm-5.3	31.6	90.5
+opencode	glm-5.3-flash	27.7	61.4
+opencode	gpt-5		99.3
+opencode	gpt-5-codex		136.9
+opencode	gpt-5-nano		232.9
+opencode	gpt-5.1		93.1
+opencode	gpt-5.1-codex		101
+opencode	gpt-5.1-codex-mini		151.7
+opencode	gpt-5.2		78.9
+opencode	gpt-5.2-codex		86.4
+opencode	gpt-5.3-codex		84.9
+opencode	gpt-5.4		79.2
+opencode	gpt-5.4-mini		191.3
+opencode	gpt-5.4-nano		163.6
+opencode	gpt-5.5		81.4
+opencode	gpt-5.6-luna	23.8	104.9
+opencode	gpt-5.6-sol		123.1
+opencode	gpt-5.6-terra	32.2	94.4
+opencode	gpt-6-astra	56.9	52.4
+opencode	gpt-6-luna	27.9	154
+opencode	gpt-6-sol	44.1	128.8
+opencode	gpt-6.1-sol	54.7	41.7
+opencode	gpt-6.2-astra	62.2	40.4
+opencode	gpt-6.2-sol	57.3	65.7
+opencode	gpt-6.3-astra	64	62
+opencode	grok-4.5		108.4
+opencode	grok-4.6	31	98.6
+opencode	grok-4.7	35.4	98.7
+opencode	kimi-k2.5		50.7
+opencode	kimi-k2.6		52
+opencode	kimi-k3	17.4	45.1
+opencode	kimi-k3.1-pro	46.6	29.6
+opencode	minimax-m2.5		56.1
+opencode	minimax-m3	19	141.4
+opencode	mistral-large-4	26.1	90.4
+opencode	muse-spark-1.2		254.2
+opencode	muse-spark-1.3	36.6	132.6
+opencode	qwen3.6-plus		52
+opencode	qwen3.8-max	33.7	65.2
+opencode-go	claude-haiku-5-5	36.5	254.2
+opencode-go	deepseek-v4-pro	23.1	93.6
+opencode-go	deepseek-v4.1-flash		225.4
+opencode-go	glm-5.2		80.3
+opencode-go	glm-5.3	31.6	90.5
+opencode-go	glm-5.3-flash	27.7	61.4
+opencode-go	glm-5.4	41.7	99.4
+opencode-go	gpt-5.6-luna	23.8	104.9
+opencode-go	gpt-6-luna	27.9	154
+opencode-go	grok-4.7	35.4	98.7
+opencode-go	hy3		74.2
+opencode-go	kimi-k3	17.4	45.1
+opencode-go	kimi-k3.1-pro	46.6	29.6
+opencode-go	longcat-2.0		58.2
+opencode-go	mimo-v2.6-flash	26.8	39.2
+opencode-go	mimo-v2.6-pro	29.9	46
+opencode-go	minimax-m3	19	141.4
+opencode-go	minimax-m3.1-flash	29.1	131.6
+opencode-go	minimax-m4	46.7	79.6
+opencode-go	qwen3.7-plus		57
+opencode-go	qwen3.8-max	33.7	65.2
+opencode-go	qwen4-max	42.8	95.4
+opencode-go	step-5	40.4	128
+openrouter	anthropic/claude-fable-5		84.9
+openrouter	anthropic/claude-fable-5.1	49.3	85.5
+openrouter	anthropic/claude-fable-5.2	64.8	108.3
+openrouter	anthropic/claude-haiku-5.5	36.5	254.2
+openrouter	anthropic/claude-opus-4.5		69.4
+openrouter	anthropic/claude-opus-4.6		57.9
+openrouter	anthropic/claude-opus-4.7		84.3
+openrouter	anthropic/claude-opus-4.8		83.4
+openrouter	anthropic/claude-opus-5	44.2	80.9
+openrouter	anthropic/claude-opus-5.5	59.1	114.8
+openrouter	anthropic/claude-sonnet-4.6		61.6
+openrouter	anthropic/claude-sonnet-5		103.4
+openrouter	anthropic/claude-sonnet-5.5	54.7	152.8
+openrouter	cohere/command-a		51.9
+openrouter	cohere/command-a-plus	6.2	163.1
+openrouter	deepseek/deepseek-v3.2		37.1
+openrouter	deepseek/deepseek-v4-flash		160.4
+openrouter	deepseek/deepseek-v4-pro	23.1	93.6
+openrouter	deepseek/deepseek-v4.1-flash		225.4
+openrouter	deepseek/deepseek-v4.1-flash-1017	32.4	214.1
+openrouter	google/gemini-2.5-flash-lite		281.6
+openrouter	google/gemini-3.1-flash-lite-preview	6.2	311.9
+openrouter	google/gemini-3.1-pro-preview		130.2
+openrouter	google/gemini-3.5-flash		178.4
+openrouter	google/gemini-3.5-flash-lite	11.7	328.2
+openrouter	google/gemini-3.6-flash		186.3
+openrouter	google/gemini-3.8-flash	30.7	119.3
+openrouter	google/gemini-4-argon	50.5	65.2
+openrouter	google/gemini-4-carbon	60.1	78.6
+openrouter	google/gemini-4-hydrogen	54.1	195.9
+openrouter	google/gemini-4-neon	61.5	112.2
+openrouter	ibm-granite/granite-4.2-8b		58.1
+openrouter	inclusionai/ling-3.0-flash		220
+openrouter	inclusionai/ling-3.1-flash	29.7	
+openrouter	inclusionai/ling-3.2-air	23.4	
+openrouter	inclusionai/ling-3.2-flash	32.7	111.3
+openrouter	kt/midm-k-3.0-pro	10.6	
+openrouter	meta-llama/llama-4-maverick		130.8
+openrouter	meta-llama/llama-4-scout		93.2
+openrouter	meta/muse-ember	36.1	309.8
+openrouter	meta/muse-spark-1.1		261.2
+openrouter	meta/muse-spark-1.2		254.2
+openrouter	meta/muse-spark-1.3	36.6	132.6
+openrouter	meta/muse-spark-open	24.9	187.1
+openrouter	meta/muse-wonder	43.7	120.6
+openrouter	minimax/minimax-m2.5		56.1
+openrouter	minimax/minimax-m3	19	141.4
+openrouter	minimax/minimax-m3.1-flash	29.1	131.6
+openrouter	minimax/minimax-m4	46.7	79.6
+openrouter	mistralai/mistral-medium-3-5	4.6	139.7
+openrouter	moonshotai/kimi-k2.5		50.7
+openrouter	moonshotai/kimi-k2.6		52
+openrouter	moonshotai/kimi-k2.7-code		84.6
+openrouter	moonshotai/kimi-k3	17.4	45.1
+openrouter	moonshotai/kimi-k3.1-pro	46.6	29.6
+openrouter	nvidia/nemotron-3.5-lightning	5.5	316.5
+openrouter	nvidia/nemotron-3.5-super-vl	13.6	364
+openrouter	openai/gpt-4.1		130.7
+openrouter	openai/gpt-4.1-mini		60.5
+openrouter	openai/gpt-4.1-nano		175.2
+openrouter	openai/gpt-4o		127.5
+openrouter	openai/gpt-4o-2024-05-13		116.4
+openrouter	openai/gpt-4o-2024-08-06		106.6
+openrouter	openai/gpt-4o-mini		63.4
+openrouter	openai/gpt-5		99.3
+openrouter	openai/gpt-5-mini		139.3
+openrouter	openai/gpt-5-nano		232.9
+openrouter	openai/gpt-5.1		93.1
+openrouter	openai/gpt-5.1-codex		101
+openrouter	openai/gpt-5.1-codex-mini		151.7
+openrouter	openai/gpt-5.2		78.9
+openrouter	openai/gpt-5.2-codex		86.4
+openrouter	openai/gpt-5.3-codex		84.9
+openrouter	openai/gpt-5.4		79.2
+openrouter	openai/gpt-5.4-mini		191.3
+openrouter	openai/gpt-5.4-nano		163.6
+openrouter	openai/gpt-5.5		81.4
+openrouter	openai/gpt-5.6-luna	23.8	104.9
+openrouter	openai/gpt-5.6-sol		123.1
+openrouter	openai/gpt-5.6-terra	32.2	94.4
+openrouter	openai/gpt-6-astra	56.9	52.4
+openrouter	openai/gpt-6-luna	27.9	154
+openrouter	openai/gpt-6-sol	44.1	128.8
+openrouter	openai/gpt-6.1-sol	54.7	41.7
+openrouter	openai/gpt-6.1-terra	51.4	66.9
+openrouter	openai/gpt-6.2-astra	62.2	40.4
+openrouter	openai/gpt-6.2-sol	57.3	65.7
+openrouter	openai/gpt-6.3-astra	64	62
+openrouter	openai/gpt-oss-120b	3.8	205.6
+openrouter	openai/gpt-oss-20b		163.7
+openrouter	qwen/qwen3-coder-30b-a3b-instruct		169.3
+openrouter	qwen/qwen3-coder-next		62.1
+openrouter	qwen/qwen3-next-80b-a3b-instruct		142.2
+openrouter	qwen/qwen3-vl-235b-a22b-instruct		35.1
+openrouter	qwen/qwen3.5-122b-a10b		118
+openrouter	qwen/qwen3.5-27b		25.2
+openrouter	qwen/qwen3.5-35b-a3b		142.1
+openrouter	qwen/qwen3.5-397b-a17b		50.7
+openrouter	qwen/qwen3.5-9b		80.9
+openrouter	qwen/qwen3.6-27b		47.3
+openrouter	qwen/qwen3.6-35b-a3b		103.4
+openrouter	qwen/qwen3.6-plus		52
+openrouter	qwen/qwen3.7-max		159.5
+openrouter	qwen/qwen3.7-plus		57
+openrouter	qwen/qwen3.8-2.4t-a95b		41.4
+openrouter	qwen/qwen3.8-27b	20.1	64.8
+openrouter	qwen/qwen4-35b-a3b	24.7	119.6
+openrouter	qwen/qwen4-max	42.8	95.4
+openrouter	stepfun/step-3.7-flash		166.8
+openrouter	stepfun/step-5	40.4	128
+openrouter	thinkingmachines/inkling	12.5	68.1
+openrouter	thinkingmachines/inkling-2-mini	20.1	152.9
+openrouter	thinkingmachines/inkling-2-small	30.7	135.6
+openrouter	thinkingmachines/inkling-small	12.9	153.2
+openrouter	upstage/solar-mini-4-5	24.5	281
+openrouter	upstage/solar-pro4	14.2	120.9
+openrouter	x-ai/grok-4.20		130.7
+openrouter	x-ai/grok-4.3		87.3
+openrouter	x-ai/grok-4.5		108.4
+openrouter	x-ai/grok-4.6	31	98.6
+openrouter	x-ai/grok-4.7	35.4	98.7
+openrouter	xiaomi/mimo-v2.6-flash	26.8	39.2
+openrouter	xiaomi/mimo-v2.6-pro	29.9	46
+openrouter	z-ai/glm-4.5-air		71.1
+openrouter	z-ai/glm-4.6		37.8
+openrouter	z-ai/glm-4.7		89
+openrouter	z-ai/glm-4.7-flash		144
+openrouter	z-ai/glm-5		82.1
+openrouter	z-ai/glm-5.1		83
+openrouter	z-ai/glm-5.2		80.3
+openrouter	z-ai/glm-5.3	31.6	90.5
+openrouter	z-ai/glm-5.3-flash	27.7	61.4
+openrouter	z-ai/glm-5.4	41.7	99.4
+xai	grok-4.3		87.3
+xai	grok-4.5		108.4
+xai	grok-4.6	31	98.6
+xai	grok-4.7	35.4	98.7
+xiaomi	mimo-v2.6-flash	26.8	39.2
+xiaomi	mimo-v2.6-pro	29.9	46
+xiaomi-token-plan-ams	mimo-v2.6-flash	26.8	39.2
+xiaomi-token-plan-ams	mimo-v2.6-pro	29.9	46
+xiaomi-token-plan-cn	mimo-v2.6-flash	26.8	39.2
+xiaomi-token-plan-cn	mimo-v2.6-pro	29.9	46
+xiaomi-token-plan-sgp	mimo-v2.6-flash	26.8	39.2
+xiaomi-token-plan-sgp	mimo-v2.6-pro	29.9	46
+zai	glm-4.7		89
+zai	glm-5.2		80.3
+zai	glm-5.3	31.6	90.5
+zai	glm-5.3-flash	27.7	61.4
+zai	glm-5.4	41.7	99.4

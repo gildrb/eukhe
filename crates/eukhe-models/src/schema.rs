@@ -211,6 +211,8 @@ fn parse_entry(candidate: &serde_json::Value) -> Result<Model, EntryDefect> {
         featured: entry.featured,
         headers: None,
         compat: entry.compat.map(|raw| ModelCompat { raw }),
+        int: None,
+        tps: None,
     })
 }
 

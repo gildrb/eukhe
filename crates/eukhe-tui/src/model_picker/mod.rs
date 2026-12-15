@@ -76,6 +76,13 @@ mod scope;
 mod search;
 mod sort;
 
+/// Width at which the picker detail block uses its wide column layout.
+const DETAIL_WIDE_MIN_WIDTH: usize = 58;
+
+pub(super) fn detail_is_wide(width: usize) -> bool {
+    width >= DETAIL_WIDE_MIN_WIDTH
+}
+
 use scope::ModelScope;
 use search::{score_model_search, SearchFields, SearchMatch, SearchQuery};
 use sort::{natural_cmp, version_desc, version_key};
@@ -350,7 +357,15 @@ impl ModelPicker {
     }
 
     pub(crate) fn detail_rows(&self) -> usize {
-        let detail_rows = if self.render_width >= 58 { 4 } else { 5 };
+        let metric_rows = self
+            .selected_model()
+            .map_or(0, |model| render::MetricFacts::from_model(model).rows());
+        let base_rows = if detail_is_wide(self.render_width) {
+            4
+        } else {
+            5
+        };
+        let detail_rows = base_rows + metric_rows;
         // The fixed floor is the search field (3), the scroll row (1),
         // the hint (1), and the trailing blank (1): the detail block
         // needs that plus its own rows to render at all.

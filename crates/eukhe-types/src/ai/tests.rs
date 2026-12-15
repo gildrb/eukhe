@@ -111,6 +111,35 @@ fn model_with_compat_roundtrip() {
 }
 
 #[test]
+fn model_catalog_metrics_roundtrip_and_stay_absent() {
+    let with_metrics = r#"{"id":"m","name":"M","api":"openai-completions","provider":"p","baseUrl":"https://x","reasoning":false,"input":["text"],"cost":{"input":1,"output":2,"cacheRead":0,"cacheWrite":0},"contextWindow":1000,"maxTokens":100,"int":36.5,"tps":254.2}"#;
+    assert_roundtrip::<Model>(with_metrics);
+    let model: Model = serde_json::from_str(with_metrics).unwrap();
+    assert_eq!(
+        (
+            model.int.map(JsNumber::as_f64),
+            model.tps.map(JsNumber::as_f64),
+        ),
+        (Some(36.5), Some(254.2))
+    );
+    let integral = r#"{"id":"m","name":"M","api":"openai-completions","provider":"p","baseUrl":"https://x","reasoning":false,"input":["text"],"cost":{"input":1,"output":2,"cacheRead":0,"cacheWrite":0},"contextWindow":1000,"maxTokens":100,"int":37,"tps":254}"#;
+    assert_roundtrip::<Model>(integral);
+    let out = rt::<Model>(integral);
+    assert!(
+        out.contains(r#""int":37"#) && out.contains(r#""tps":254"#),
+        "{out}"
+    );
+    let absent = r#"{"id":"m","name":"M","api":"openai-completions","provider":"p","baseUrl":"https://x","reasoning":false,"input":["text"],"cost":{"input":1,"output":2,"cacheRead":0,"cacheWrite":0},"contextWindow":1000,"maxTokens":100}"#;
+    let model: Model = serde_json::from_str(absent).unwrap();
+    assert_eq!((model.int, model.tps), (None, None));
+    let out = rt::<Model>(absent);
+    assert!(
+        !out.contains("\"int\"") && !out.contains("\"tps\""),
+        "{out}"
+    );
+}
+
+#[test]
 fn user_content_untagged_text_block_roundtrips_losslessly() {
     // Live session files carry user text blocks without a `type` tag
     // (persisted by earlier daemon builds, e.g. session

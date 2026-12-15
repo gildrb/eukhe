@@ -224,6 +224,8 @@ mod tests {
             featured: None,
             headers: None,
             compat: None,
+            int: None,
+            tps: None,
         }
     }
 

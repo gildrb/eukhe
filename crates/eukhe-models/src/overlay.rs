@@ -130,6 +130,8 @@ pub fn model_from_listing(template: &Model, listed: &ListedModel) -> Model {
         cost: template.cost,
         headers: template.headers.clone(),
         compat: template.compat.clone(),
+        int: None,
+        tps: None,
     }
 }
 

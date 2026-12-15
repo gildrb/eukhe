@@ -554,6 +554,12 @@ pub struct Model {
     /// Compatibility overrides; auto-detected from `baseUrl` when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compat: Option<ModelCompat>,
+    /// Catalog-reported intelligence index.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub int: Option<JsNumber>,
+    /// Catalog-reported output speed in tokens per second.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tps: Option<JsNumber>,
 }
 
 /// What a provider's model list at the last `eukhe model refresh` says of

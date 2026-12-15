@@ -5,9 +5,10 @@
 //! primitives).
 
 use eukhe_types::ai::{Model, ModelThinkingLevel};
+use eukhe_types::JsNumber;
 use std::fmt::Write;
 
-use super::{EffortLayout, ModelPicker};
+use super::{detail_is_wide, EffortLayout, ModelPicker};
 use crate::keybindings::{format_key_text, KeybindingsManager};
 use crate::menu_panel::{
     hint_row, menu_row, no_match_row, scroll_row, search_field_lines, MenuSegment,
@@ -278,6 +279,71 @@ fn effort_square_spans(
     spans
 }
 
+/// The selected model's catalog-reported display facts: valid values only,
+/// formatted once and shared by layout sizing and rendering.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct MetricFacts {
+    speed: Option<f64>,
+    intelligence: Option<f64>,
+}
+
+impl MetricFacts {
+    pub(super) fn from_model(model: &Model) -> Self {
+        Self {
+            speed: model
+                .tps
+                .map(JsNumber::as_f64)
+                .filter(|&value| value.is_finite() && value > 0.0),
+            intelligence: model
+                .int
+                .map(JsNumber::as_f64)
+                .filter(|&value| value.is_finite() && value >= 0.0),
+        }
+    }
+
+    pub(super) fn rows(&self) -> usize {
+        usize::from(self.speed.is_some()) + usize::from(self.intelligence.is_some())
+    }
+
+    fn lines(&self, theme: &Theme, wide: bool) -> Vec<Line> {
+        let (speed_label, intelligence_label) = if wide {
+            (" Speed ", " Intelligence ")
+        } else {
+            ("Speed: ", "Intelligence: ")
+        };
+        let mut lines = Vec::with_capacity(self.rows());
+        if let Some(value) = self.speed {
+            let number = if value >= 10.0 {
+                rounded(value)
+            } else {
+                format!("{value:.1}")
+            };
+            lines.push(vec![
+                theme.fg_span(ThemeColor::Muted, speed_label.to_string()),
+                Span::raw(format!("~{number} t/s (catalog)")),
+            ]);
+        }
+        if let Some(value) = self.intelligence {
+            lines.push(vec![
+                theme.fg_span(ThemeColor::Muted, intelligence_label.to_string()),
+                Span::raw(rounded(value)),
+            ]);
+        }
+        lines
+    }
+}
+
+/// JavaScript `Math.round` parity for the non-negative catalog metrics: an
+/// integral value prints without a fractional part, and zero has no sign.
+fn rounded(value: f64) -> String {
+    let rounded = value.round();
+    if rounded == 0.0 {
+        "0".to_string()
+    } else {
+        format!("{rounded}")
+    }
+}
+
 /// The selected model's price detail block (TS `renderInlineModelDetails`).
 fn detail_lines(theme: &Theme, width: usize, model: &Model) -> Vec<Line> {
     let price = |value: f64| -> String {
@@ -299,8 +365,10 @@ fn detail_lines(theme: &Theme, width: usize, model: &Model) -> Vec<Line> {
         ("Output", price(model.cost.output.as_f64())),
     ];
     let unit = theme.fg_span(ThemeColor::Muted, PRICE_UNIT_TEXT);
+    let metrics = MetricFacts::from_model(model);
+    let wide = detail_is_wide(width);
     let mut lines: Vec<Line> = Vec::new();
-    if width >= 58 {
+    if wide {
         // Shrink the columns so the unit can trail the Output column.
         let column_width = PRICE_COLUMN_MIN_WIDTH
             .max((width.saturating_sub(2 + str_width(PRICE_UNIT_TEXT) + 1)) / 3);
@@ -316,6 +384,7 @@ fn detail_lines(theme: &Theme, width: usize, model: &Model) -> Vec<Line> {
         lines.push(vec![Span::raw(" ")]);
         lines.push(labels);
         lines.push(vec![Span::raw(" "), Span::raw(values)]);
+        lines.extend(metrics.lines(theme, wide));
         lines.push(vec![Span::raw(" ")]);
     } else {
         for (position, (label, value)) in entries.iter().enumerate() {
@@ -329,6 +398,7 @@ fn detail_lines(theme: &Theme, width: usize, model: &Model) -> Vec<Line> {
             }
             lines.push(line);
         }
+        lines.extend(metrics.lines(theme, wide));
     }
     lines
         .into_iter()

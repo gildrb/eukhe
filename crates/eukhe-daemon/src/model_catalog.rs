@@ -160,4 +160,20 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn the_catalog_reply_carries_catalog_metrics() {
+        let dir = tempfile::tempdir().unwrap();
+        let served = super::catalog_snapshot(dir.path());
+        let haiku = served["models"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|model| {
+                model["provider"] == json!("anthropic") && model["id"] == json!("claude-haiku-5-5")
+            })
+            .expect("anthropic haiku in the catalog");
+        assert_eq!(haiku["int"], json!(36.5));
+        assert_eq!(haiku["tps"], json!(254.2));
+    }
 }

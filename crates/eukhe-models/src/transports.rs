@@ -11,6 +11,7 @@ use std::sync::LazyLock;
 
 use eukhe_ai::models_generated::MODELS;
 
+use crate::metrics;
 use crate::pi_ai_model::registry_model;
 use crate::Model;
 
@@ -34,6 +35,7 @@ pub fn compiled_models() -> &'static [Model] {
                     .unwrap_or_else(|error| panic!("the compiled pi-ai catalog converts: {error}"))
             })
             .collect();
+        metrics::attach_all(&mut models);
         models.shrink_to_fit();
         models
     });

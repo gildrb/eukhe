@@ -186,6 +186,8 @@ mod tests {
                 featured: None,
                 headers,
                 compat: None,
+                int: None,
+                tps: None,
             }
         };
         PinnedTemplates::from_models(vec![

@@ -12,9 +12,11 @@
 //! Without a bundled snapshot it is the compiled catalog. With a damaged
 //! bundled snapshot it is also the compiled catalog, and the catalog keeps
 //! the reason ([`ModelCatalog::bundled_fallback`]). A user always has
-//! models, and the catalog never touches the network. The bundled asset is
-//! part of the install, so its resolution is computed once per catalog
-//! instance and served from memory afterwards.
+//! models, and the catalog never touches the network. Catalog-reported
+//! `int`/`tps` metrics are attached after the union by exact
+//! `(provider, id)` (`crate::metrics`); models outside the table keep both
+//! absent. The bundled asset is part of the install, so its resolution is
+//! computed once per catalog instance and served from memory afterwards.
 //!
 //! The user's local `models.json` takes PRECEDENCE over this catalog; the
 //! registry that owns models.json merges custom models over this list.
@@ -93,7 +95,11 @@ impl ModelCatalog {
                 Err(error) => Err(BundledModelsDefect::Unreadable(error)),
             };
             loaded
-                .map(|bundled| Some(effective_catalog(bundled, transports::compiled_models())))
+                .map(|bundled| {
+                    let mut models = effective_catalog(bundled, transports::compiled_models());
+                    crate::metrics::attach_all(&mut models);
+                    Some(models)
+                })
                 .map_err(|defect| {
                     let fallback = BundledCatalogFallback {
                         path: self.bundled.models_path(),
@@ -109,7 +115,15 @@ impl ModelCatalog {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eukhe_types::JsNumber;
     use serde_json::json;
+
+    fn catalog_model<'a>(models: &'a [Model], provider: &str, id: &str) -> &'a Model {
+        models
+            .iter()
+            .find(|model| model.provider == provider && model.id.as_ref() == id)
+            .unwrap_or_else(|| panic!("{provider}/{id} in the catalog"))
+    }
 
     fn models_json(ids: &[&str]) -> String {
         let compiled = transports::compiled_models();
@@ -142,6 +156,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let catalog = ModelCatalog::with_bundled_dir(dir.path().into());
         assert_eq!(catalog.models(), transports::compiled_models());
+        let haiku = catalog_model(catalog.models(), "anthropic", "claude-haiku-5-5");
+        assert_eq!(
+            (haiku.int, haiku.tps),
+            (Some(JsNumber(36.5)), Some(JsNumber(254.2)))
+        );
     }
 
     #[test]
@@ -169,20 +188,41 @@ mod tests {
             include_str!("../tests/fixtures/catalog.v1.json"),
         )
         .unwrap();
-        let haiku = |models: &[Model]| -> Option<Model> {
-            models
-                .iter()
-                .find(|model| {
-                    model.provider == "anthropic" && model.id.as_ref() == "claude-haiku-5-5"
-                })
-                .cloned()
-        };
         let catalog = ModelCatalog::with_bundled_dir(dir.path().into());
+        let haiku = catalog_model(catalog.models(), "anthropic", "claude-haiku-5-5");
         assert_eq!(
-            haiku(catalog.models()),
-            haiku(transports::compiled_models())
+            haiku,
+            catalog_model(
+                transports::compiled_models(),
+                "anthropic",
+                "claude-haiku-5-5"
+            )
         );
-        assert!(haiku(catalog.models()).is_some());
+        assert_eq!(
+            (haiku.int, haiku.tps),
+            (Some(JsNumber(36.5)), Some(JsNumber(254.2)))
+        );
+        let fable = catalog_model(catalog.models(), "anthropic", "claude-fable-5-2");
+        assert_eq!(
+            (fable.int, fable.tps),
+            (Some(JsNumber(64.8)), Some(JsNumber(108.3)))
+        );
+    }
+
+    #[test]
+    fn a_bundled_duplicate_gets_the_catalog_metrics() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("models.bundled.json"),
+            models_json(&["claude-haiku-5-5"]),
+        )
+        .unwrap();
+        let catalog = ModelCatalog::with_bundled_dir(dir.path().into());
+        let haiku = catalog_model(catalog.models(), "anthropic", "claude-haiku-5-5");
+        assert_eq!(
+            (haiku.int, haiku.tps),
+            (Some(JsNumber(36.5)), Some(JsNumber(254.2)))
+        );
     }
 
     #[test]

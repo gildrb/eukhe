@@ -78,6 +78,8 @@ pub fn registry_model(model: &pi_ai::Model) -> Result<Model, ConversionError> {
             .as_ref()
             .map(|compat| registry_compat(&model.id, compat))
             .transpose()?,
+        int: None,
+        tps: None,
     })
 }
 

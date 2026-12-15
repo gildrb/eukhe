@@ -424,7 +424,12 @@ fn provider_layer(
     for (index, slot) in built_in.iter().enumerate() {
         if slot.provider == provider_id && provider.rewrites(&slot.id) {
             let model = provider.rewrite_built_in(slot.as_ref())?;
-            rewritten.push((index, registry_view(&model, provider)?));
+            let mut view = registry_view(&model, provider)?;
+            // Metrics are catalog provenance, not models.json overrides:
+            // the rewritten view keeps the built-in slot's values.
+            view.int = slot.int;
+            view.tps = slot.tps;
+            rewritten.push((index, view));
         }
     }
     let defaults = compiled

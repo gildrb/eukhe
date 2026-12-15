@@ -3,6 +3,7 @@
 use super::*;
 use crate::auth::manager::{AuthStorage, NoOAuth};
 use crate::auth::types::AuthStorageData;
+use eukhe_types::JsNumber;
 use std::sync::Arc;
 
 fn auth_with(data: &serde_json::Value) -> AuthStorage {
@@ -127,6 +128,44 @@ fn models_json_custom_models_and_auth_header() {
         auth_result.headers.as_ref().unwrap().get("Authorization"),
         Some(&"Bearer custom-key".to_string())
     );
+}
+
+#[test]
+fn models_json_rewrites_keep_catalog_metrics_and_custom_models_stay_unreported() {
+    let dir = tempfile::tempdir().unwrap();
+    let models_path = dir.path().join("models.json");
+    std::fs::write(
+        &models_path,
+        r#"{ "providers": {
+            "anthropic": {
+                "baseUrl": "https://anthropic.example",
+                "modelOverrides": { "claude-haiku-5-5": { "name": "Haiku Rewritten" } }
+            },
+            "mirror": {
+                "baseUrl": "https://mirror.example", "apiKey": "mirror-key",
+                "api": "openai-completions",
+                "models": [ { "id": "claude-haiku-5-5" } ]
+            }
+        } }"#,
+    )
+    .unwrap();
+    let registry = ModelRegistry::create(auth_with(&serde_json::json!({})), &models_path);
+    assert_eq!(registry.diagnostics(), [] as [String; 0]);
+    let anthropic = registry
+        .get_all()
+        .find(|model| model.provider == "anthropic" && model.id.as_ref() == "claude-haiku-5-5")
+        .expect("rewritten built-in model");
+    assert_eq!(anthropic.name.as_ref(), "Haiku Rewritten");
+    assert_eq!(anthropic.base_url, "https://anthropic.example");
+    assert_eq!(
+        (anthropic.int, anthropic.tps),
+        (Some(JsNumber(36.5)), Some(JsNumber(254.2)))
+    );
+    let mirror = registry
+        .get_all()
+        .find(|model| model.provider == "mirror" && model.id.as_ref() == "claude-haiku-5-5")
+        .expect("custom model");
+    assert_eq!((mirror.int, mirror.tps), (None, None));
 }
 
 #[test]
@@ -282,6 +321,18 @@ fn a_subscription_model_keeps_its_own_thinking_level_map() {
         Some(std::iter::once((ModelThinkingLevel::Off, Some("none".to_string()))).collect());
     let adapted = xai_subscription_model(&grok);
     assert_eq!(adapted.thinking_level_map, grok.thinking_level_map);
+}
+
+#[test]
+fn a_subscription_model_keeps_catalog_metrics() {
+    let mut grok = model("grok-build-0.1", "xai");
+    grok.int = Some(JsNumber(42.0));
+    grok.tps = Some(JsNumber(88.5));
+    let adapted = xai_subscription_model(&grok);
+    assert_eq!(
+        (adapted.int, adapted.tps),
+        (Some(JsNumber(42.0)), Some(JsNumber(88.5)))
+    );
 }
 
 /// The map that the subscription switch gave a model without one before
