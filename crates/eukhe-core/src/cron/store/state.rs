@@ -49,14 +49,10 @@ impl AgentCronJobStore {
     }
 
     pub(crate) fn read_states(&self) -> Vec<CronJobsState> {
-        if let Some(path) = &self.file_path {
-            return vec![read_jobs_state(path)];
-        }
-        let files = self
-            .session_artifact_files
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        files.values().map(|path| read_jobs_state(path)).collect()
+        self.files()
+            .into_iter()
+            .map(|(_, path)| read_jobs_state(&path))
+            .collect()
     }
 
     /// The files of this store: the one file, or each registered session's
@@ -104,9 +100,7 @@ impl AgentCronJobStore {
         let mut changed = false;
         for ((path, state), before) in paths.iter().zip(&states).zip(&before) {
             if serde_json::to_string(state).unwrap_or_default() != *before {
-                for guard in &guards {
-                    guard.ensure_owned()?;
-                }
+                guards.iter().try_for_each(LockDir::ensure_owned)?;
                 write_jobs_state(path, state)?;
                 changed = true;
             }

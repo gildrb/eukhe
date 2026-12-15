@@ -108,9 +108,7 @@ pub(super) fn apply_project_trust(
             continue;
         }
         // A missing directory trusts nothing (it cannot contain the cwd).
-        if let Ok(root) = path.canonicalize() {
-            trusted_roots.push(root);
-        }
+        trusted_roots.extend(path.canonicalize().ok());
     }
     // Opened in the directory whose config dir is the agent dir (the home
     // directory, by default): the project document IS the global document,

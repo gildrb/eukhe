@@ -63,15 +63,15 @@ impl fmt::Display for Persisted {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Persisted::Applies => write!(f, "saved"),
-            Persisted::Shadowed(shadows) => {
-                for (index, shadow) in shadows.iter().enumerate() {
-                    if index > 0 {
-                        f.write_str("; ")?;
-                    }
-                    write!(f, "{shadow}")?;
-                }
-                Ok(())
-            }
+            Persisted::Shadowed(shadows) => write!(
+                f,
+                "{}",
+                shadows
+                    .iter()
+                    .map(Shadow::to_string)
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            ),
         }
     }
 }

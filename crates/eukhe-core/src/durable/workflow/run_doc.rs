@@ -221,13 +221,17 @@ impl RunRecord {
     /// The answers of the agents that finished, one `label: answer` line
     /// each in ordinal order: what a cancelled run still gives back.
     pub(crate) fn finished_answers(&self) -> String {
-        let mut lines = Vec::new();
-        for agent in self.agents.values().filter(|agent| agent.reusable()) {
-            if let Some(answer) = &agent.result {
-                lines.push(format!("{}: {}", agent.label, answer_text(answer)));
-            }
-        }
-        lines.join("\n")
+        self.agents
+            .values()
+            .filter(|agent| agent.reusable())
+            .filter_map(|agent| {
+                agent
+                    .result
+                    .as_ref()
+                    .map(|answer| format!("{}: {}", agent.label, answer_text(answer)))
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     /// Agents that count against `max_agents`.

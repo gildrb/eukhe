@@ -24,16 +24,15 @@ pub struct ContextFile {
 }
 
 fn load_context_file_from_dir(dir: &Path) -> Option<ContextFile> {
-    for filename in CONTEXT_FILE_CANDIDATES {
+    CONTEXT_FILE_CANDIDATES.iter().find_map(|filename| {
         let file_path = dir.join(filename);
-        if let Ok(content) = std::fs::read_to_string(&file_path) {
-            return Some(ContextFile {
+        std::fs::read_to_string(&file_path)
+            .ok()
+            .map(|content| ContextFile {
                 path: file_path,
                 content,
-            });
-        }
-    }
-    None
+            })
+    })
 }
 
 /// Load the global (agentDir) context file first, then the nearest-to-root
@@ -44,14 +43,16 @@ pub fn load_project_context_files(cwd: &Path, agent_dir: &Path) -> Vec<ContextFi
     let global_count = context_files.len();
     // Read nearest first, then reverse only the ancestors. Their paths
     // are distinct; only the global file can also occur in the walk.
-    for file in cwd.ancestors().filter_map(load_context_file_from_dir) {
-        if !context_files[..global_count]
-            .iter()
-            .any(|global| global.path == file.path)
-        {
-            context_files.push(file);
-        }
-    }
+    let ancestors: Vec<ContextFile> = cwd
+        .ancestors()
+        .filter_map(load_context_file_from_dir)
+        .filter(|file| {
+            !context_files[..global_count]
+                .iter()
+                .any(|global| global.path == file.path)
+        })
+        .collect();
+    context_files.extend(ancestors);
     context_files[global_count..].reverse();
     context_files
 }
@@ -188,11 +189,9 @@ pub fn load_resources(mut options: ResourceLoaderOptions) -> Result<LoadedResour
         .skills
         .into_iter()
         .map(|mut skill| {
-            if let Some(source_info) =
-                resolution::find_source_info(&resolution.source_infos, &skill.file_path)
-            {
-                skill.source_info = source_info;
-            }
+            let source_info =
+                resolution::find_source_info(&resolution.source_infos, &skill.file_path);
+            skill.source_info = source_info.unwrap_or_else(|| skill.source_info.clone());
             skill
         })
         .collect();
@@ -242,11 +241,11 @@ pub fn load_resources(mut options: ResourceLoaderOptions) -> Result<LoadedResour
     resources.prompts = dedupe_prompts(loaded_prompts.templates, &mut resources.prompt_diagnostics)
         .into_iter()
         .map(|mut prompt| {
-            if let Some(source_info) =
-                resolution::find_source_info(&resolution.source_infos, Path::new(&prompt.file_path))
-            {
-                prompt.source_info = source_info;
-            }
+            let source_info = resolution::find_source_info(
+                &resolution.source_infos,
+                Path::new(&prompt.file_path),
+            );
+            prompt.source_info = source_info.unwrap_or_else(|| prompt.source_info.clone());
             prompt
         })
         .collect();
@@ -497,10 +496,9 @@ fn read_discovered_prompt(
 
 fn is_local_path(path: &str) -> bool {
     let trimmed = path.trim();
-    !(trimmed.starts_with("npm:")
-        || trimmed.starts_with("git:")
-        || trimmed.starts_with("http://")
-        || trimmed.starts_with("https://"))
+    !["npm:", "git:", "http://", "https://"]
+        .into_iter()
+        .any(|scheme| trimmed.starts_with(scheme))
 }
 
 /// TS dedupe keeps the FIRST template of each name; each later one from
@@ -513,9 +511,15 @@ fn dedupe_prompts(
     let mut winners: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     let mut out = Vec::new();
     for prompt in prompts {
-        match winners.get(&prompt.name) {
-            Some(winner_path) if *winner_path == prompt.file_path => {}
-            Some(winner_path) => diagnostics.push(ResourceDiagnostic::Collision {
+        if winners
+            .get(&prompt.name)
+            .is_some_and(|winner_path| *winner_path == prompt.file_path)
+        {
+            // The same file reached twice is one template.
+            continue;
+        }
+        if let Some(winner_path) = winners.get(&prompt.name) {
+            diagnostics.push(ResourceDiagnostic::Collision {
                 message: format!("name \"/{}\" collision", prompt.name),
                 path: prompt.file_path.clone(),
                 collision: crate::skills::ResourceCollision {
@@ -524,11 +528,10 @@ fn dedupe_prompts(
                     winner_path: winner_path.clone(),
                     loser_path: prompt.file_path.clone(),
                 },
-            }),
-            None => {
-                winners.insert(prompt.name.clone(), prompt.file_path.clone());
-                out.push(prompt);
-            }
+            });
+        } else {
+            winners.insert(prompt.name.clone(), prompt.file_path.clone());
+            out.push(prompt);
         }
     }
     out

@@ -153,7 +153,7 @@ pub fn normalize_observe_max_chars(max_chars: Option<u64>) -> anyhow::Result<usi
 }
 
 fn clamp_integer(value: u64, min: u64, max: u64, label: &str) -> anyhow::Result<usize> {
-    if value < min || value > max {
+    if !(min..=max).contains(&value) {
         anyhow::bail!("{label} must be between {min} and {max}");
     }
     Ok(value as usize)
@@ -162,14 +162,10 @@ fn clamp_integer(value: u64, min: u64, max: u64, label: &str) -> anyhow::Result<
 fn optional_integer(value: Option<&Value>, label: &str) -> anyhow::Result<Option<u64>> {
     match value {
         None | Some(Value::Null) => Ok(None),
-        Some(Value::Number(number)) => {
-            if let Some(integer) = number.as_u64() {
-                Ok(Some(integer))
-            } else {
-                anyhow::bail!("{label} must be an integer when provided")
-            }
-        }
-        Some(_) => anyhow::bail!("{label} must be an integer when provided"),
+        Some(value) => value
+            .as_u64()
+            .ok_or_else(|| anyhow::anyhow!("{label} must be an integer when provided"))
+            .map(Some),
     }
 }
 
@@ -200,7 +196,8 @@ pub fn create_agent_observe_message_preview(
                     eukhe_types::ai::AssistantContentBlock::ToolCall(call) => {
                         Some(call.name.clone())
                     }
-                    _ => None,
+                    eukhe_types::ai::AssistantContentBlock::Text(_)
+                    | eukhe_types::ai::AssistantContentBlock::Thinking(_) => None,
                 })
                 .collect(),
         ),
@@ -250,7 +247,8 @@ fn blocks_text(blocks: &[eukhe_types::ai::UserContentBlock]) -> String {
         .iter()
         .filter_map(|block| match block {
             eukhe_types::ai::UserContentBlock::Text(text) => Some(&*text.text),
-            _ => None,
+            eukhe_types::ai::UserContentBlock::Image(_)
+            | eukhe_types::ai::UserContentBlock::Raw(_) => None,
         })
         .collect()
 }

@@ -225,16 +225,15 @@ fn parse_session(path: &Path) -> anyhow::Result<Option<Session>> {
     let text = std::fs::read_to_string(path)
         .map_err(|error| anyhow::anyhow!("cannot read {}: {error}", path.display()))?;
     let mut lines = text.lines().filter(|line| !line.trim().is_empty());
-    let Some(header) = lines.next() else {
+    let Some(header) = lines
+        .next()
+        .and_then(|line| serde_json::from_str::<HeaderRow>(line).ok())
+    else {
         return Ok(None);
     };
-    let Ok(header) = serde_json::from_str::<HeaderRow>(header) else {
-        return Ok(None);
-    };
-    if Field::typed(header.kind) != Some(RowKind::Session) {
-        return Ok(None);
-    }
-    if Field::typed(header.rlm_depth).unwrap_or(0) > 0 {
+    if Field::typed(header.kind) != Some(RowKind::Session)
+        || Field::typed(header.rlm_depth).unwrap_or(0) > 0
+    {
         return Ok(None);
     }
     let start = Field::typed(header.timestamp).unwrap_or_default();
@@ -260,10 +259,11 @@ fn parse_session(path: &Path) -> anyhow::Result<Option<Session>> {
             continue;
         };
         let text = message_text(Field::typed(message.content));
+        let has_text = !text.trim().is_empty();
         match Field::typed(message.role) {
             Some(Role::User) => {
                 items.extend(reply.take());
-                if !text.trim().is_empty() {
+                if has_text {
                     items.push(ImportItem {
                         kind: Kind::User,
                         text,
@@ -271,7 +271,7 @@ fn parse_session(path: &Path) -> anyhow::Result<Option<Session>> {
                     });
                 }
             }
-            Some(Role::Assistant) if !text.trim().is_empty() => {
+            Some(Role::Assistant) if has_text => {
                 reply = Some(ImportItem {
                     kind: Kind::Eukhe,
                     text,
@@ -293,24 +293,18 @@ fn parse_session(path: &Path) -> anyhow::Result<Option<Session>> {
 fn message_text(content: Option<Content>) -> String {
     match content {
         Some(Content::Text(text)) => text,
-        Some(Content::Blocks(blocks)) => {
-            let mut text = String::new();
-            let texts = blocks.into_iter().filter_map(|block| match block {
+        Some(Content::Blocks(blocks)) => blocks
+            .into_iter()
+            .filter_map(|block| match block {
                 Field::Typed(block)
                     if matches!(block.kind, Some(Field::Typed(BlockKind::Text))) =>
                 {
                     Field::typed(block.text)
                 }
                 Field::Typed(_) | Field::Other(_) => None,
-            });
-            for (index, block) in texts.enumerate() {
-                if index > 0 {
-                    text.push('\n');
-                }
-                text.push_str(&block);
-            }
-            text
-        }
+            })
+            .collect::<Vec<String>>()
+            .join("\n"),
         None => String::new(),
     }
 }

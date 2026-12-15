@@ -145,6 +145,14 @@ fn read_time(r: &mut Reader<'_>) -> Result<SystemTime, WireError> {
     Ok(UNIX_EPOCH + Duration::new(secs, nanos))
 }
 
+/// A list: its length, then its items.
+fn read_list<T>(
+    r: &mut Reader<'_>,
+    mut item: impl FnMut(&mut Reader<'_>) -> Result<T, WireError>,
+) -> Result<Vec<T>, WireError> {
+    (0..r.count()?).map(|_| item(r)).collect()
+}
+
 fn read_pick(r: &mut Reader<'_>) -> Result<Pick, WireError> {
     Ok(match r.tag_of(3, "a pick")? {
         0 => Pick::Skip,
@@ -180,16 +188,14 @@ pub(crate) fn meet(seens: &[Seen<'_>]) -> Vec<Met> {
     w.tag(1);
     put_seens(&mut w, seens);
     ask(&mut w, |r| {
-        (0..r.count()?)
-            .map(|_| {
-                Ok(match r.tag_of(4, "a sweep class")? {
-                    0 => Met::Keep,
-                    1 => Met::Descend,
-                    2 => Met::Leftover,
-                    _ => Met::Orphan,
-                })
+        read_list(r, |r| {
+            Ok(match r.tag_of(4, "a sweep class")? {
+                0 => Met::Keep,
+                1 => Met::Descend,
+                2 => Met::Leftover,
+                _ => Met::Orphan,
             })
-            .collect()
+        })
     })
 }
 
@@ -232,7 +238,7 @@ pub(crate) fn scan(seens: &[Seen<'_>]) -> Vec<Pick> {
     let mut w = Writer::new();
     w.tag(3);
     put_seens(&mut w, seens);
-    ask(&mut w, |r| (0..r.count()?).map(|_| read_pick(r)).collect())
+    ask(&mut w, |r| read_list(r, read_pick))
 }
 
 /// The listed sessions, newest first, then by id, then by place
@@ -249,15 +255,13 @@ pub(crate) fn rows(obs: &[Obs<'_>]) -> Vec<Row> {
         put_times(&mut w, &entry.times);
     }
     ask(&mut w, |r| {
-        (0..r.count()?)
-            .map(|_| {
-                Ok(Row {
-                    at: r.count()?,
-                    pick: read_pick(r)?,
-                    time: read_time(r)?,
-                })
+        read_list(r, |r| {
+            Ok(Row {
+                at: r.count()?,
+                pick: read_pick(r)?,
+                time: read_time(r)?,
             })
-            .collect()
+        })
     })
 }
 

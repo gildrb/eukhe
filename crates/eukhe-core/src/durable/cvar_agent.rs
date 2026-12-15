@@ -44,15 +44,12 @@ impl CvarAgent {
     #[must_use]
     pub fn name(&self) -> Option<&str> {
         let name = match self {
-            CvarAgent::Root => ROOT_AGENT,
-            CvarAgent::Subagent { name, .. } => name.as_deref()?,
+            CvarAgent::Root => Some(ROOT_AGENT),
+            CvarAgent::Subagent { name, .. } => name.as_deref(),
         };
-        let plain = !name.is_empty()
-            && name != "."
-            && name != ".."
-            && !name.contains(['/', '\\'])
-            && !name.contains('\0');
-        plain.then_some(name)
+        name.filter(|&name| {
+            !name.is_empty() && !matches!(name, "." | "..") && !name.contains(['/', '\\', '\0'])
+        })
     }
 
     /// The agent's profile files, relative to the agent dir, in order.
@@ -143,8 +140,8 @@ impl AgentState {
 
 /// `eukhe.cvar.agent`: the agent state of one conversation. A fork starts
 /// from the state as of its fork point.
-pub static AGENT_DOC: RewindableConversationDoc<AgentState> =
-    match RewindableConversationDoc::define(
+pub static AGENT_DOC: RewindableConversationDoc<AgentState> = {
+    let Ok(token) = RewindableConversationDoc::define(
         DocDefinition {
             kind: "eukhe.cvar.agent",
             version: 1,
@@ -153,10 +150,11 @@ pub static AGENT_DOC: RewindableConversationDoc<AgentState> =
             checkpoint_when: Some(|_, _, _| true),
         },
         RewindableFork::AsOf,
-    ) {
-        Ok(token) => token,
-        Err(_) => panic!("eukhe.cvar.agent has a valid version"),
+    ) else {
+        panic!("eukhe.cvar.agent has a valid version");
     };
+    token
+};
 
 /// The agent state of `conversation`; the empty state when it has none.
 ///
@@ -168,10 +166,13 @@ pub async fn read_agent_state(
     conversation: &Conversation,
     cx: &Context,
 ) -> SessionResult<AgentState> {
-    match reader.snapshot(&AGENT_DOC, conversation.id(), cx).await? {
-        None => Ok(AgentState::default()),
-        Some(value) => Ok(from_json(&JsonValue::Object(value))?),
-    }
+    // An absent document reads as the empty object, which decodes to the
+    // initial state: both `AgentState` fields default.
+    let value = reader
+        .snapshot(&AGENT_DOC, conversation.id(), cx)
+        .await?
+        .unwrap_or_default();
+    Ok(from_json(&JsonValue::Object(value))?)
 }
 
 /// Commit `state` as the agent state of `conversation`, in its own commit.

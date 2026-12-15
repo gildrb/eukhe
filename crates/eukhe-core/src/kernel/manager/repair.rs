@@ -76,7 +76,9 @@ impl Inner {
                 .then(|| anyhow!("protocol repair superseded"));
             handle.slot.finish(error);
             let mut g = lock(&inner.guarded);
-            if matches!(&g.protocol_repair, Some(current) if Arc::ptr_eq(&current.owner, &handle.owner))
+            if g.protocol_repair
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(&current.owner, &handle.owner))
             {
                 g.protocol_repair = None;
             }
@@ -178,17 +180,18 @@ impl Inner {
             )
             .await;
         match result {
-            Ok(r) if r.result.status == ExecuteStatus::Ok => {
-                lock(&self.guarded).pending_rebootstrap = false;
-                true
-            }
             Ok(r) => {
-                let detail = r.result.error.as_ref().map_or_else(
-                    || r.result.stderr.trim_end().to_string(),
-                    |e| e.evalue.clone(),
-                );
-                self.append_diagnostic(&format!("protocol repair bootstrap failed: {detail}"));
-                false
+                if r.result.status == ExecuteStatus::Ok {
+                    lock(&self.guarded).pending_rebootstrap = false;
+                    true
+                } else {
+                    let detail = r.result.error.as_ref().map_or_else(
+                        || r.result.stderr.trim_end().to_string(),
+                        |e| e.evalue.clone(),
+                    );
+                    self.append_diagnostic(&format!("protocol repair bootstrap failed: {detail}"));
+                    false
+                }
             }
             Err(error) => {
                 self.append_diagnostic(&format!("protocol repair bootstrap error: {error:#}"));
@@ -218,9 +221,7 @@ impl Inner {
         }
         let task = {
             let mut memo = lock(&self.rebootstrap_memo);
-            if let Some(existing) = memo.as_ref() {
-                existing.clone()
-            } else {
+            memo.get_or_insert_with(|| {
                 let inner = Arc::clone(self);
                 let slot = MemoSlot::new();
                 let run_slot = slot.clone();
@@ -230,9 +231,9 @@ impl Inner {
                         (!ok).then(|| anyhow!("Kernel bootstrap failed after protocol repair")),
                     );
                 });
-                *memo = Some(slot.clone());
                 slot
-            }
+            })
+            .clone()
         };
         // An aborted request never executes, so it may skip the wait; race
         // the signal instead of riding out the bootstrap bound after an abort.

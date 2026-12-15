@@ -285,17 +285,18 @@ pub fn lexical_resolve(base: &Path, input: &str) -> PathBuf {
 pub fn path_relative(from: &Path, to: &Path) -> String {
     let from: Vec<_> = from.components().collect();
     let to: Vec<_> = to.components().collect();
-    let mut shared = 0;
-    while shared < from.len() && shared < to.len() && from[shared] == to[shared] {
-        shared += 1;
-    }
+    let shared = from
+        .iter()
+        .zip(&to)
+        .take_while(|(left, right)| left == right)
+        .count();
     let mut segments: Vec<String> = Vec::new();
-    for _ in shared..from.len() {
-        segments.push("..".to_string());
-    }
-    for component in &to[shared..] {
-        segments.push(component.as_os_str().to_string_lossy().into_owned());
-    }
+    segments.extend(std::iter::repeat_n("..".to_string(), from.len() - shared));
+    segments.extend(
+        to[shared..]
+            .iter()
+            .map(|component| component.as_os_str().to_string_lossy().into_owned()),
+    );
     segments.join("/")
 }
 

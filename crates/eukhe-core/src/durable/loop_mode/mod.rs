@@ -113,14 +113,14 @@ pub async fn loop_status(
 }
 
 fn status_of(doc: &LoopDoc) -> SessionResult<LoopStatus> {
-    let last_verdict = match (&doc.state.condition, doc.state.last_check) {
-        (Some(condition), Some(check)) => {
-            Some(verdict(condition, check.evidence).map_err(|error| {
-                SessionError::error(format!("the loop's verdict failed: {error}"))
-            })?)
-        }
-        (None, _) | (_, None) => None,
-    };
+    let last_verdict = doc
+        .state
+        .condition
+        .as_ref()
+        .zip(doc.state.last_check.as_ref())
+        .map(|(condition, check)| verdict(condition, check.evidence))
+        .transpose()
+        .map_err(|error| SessionError::error(format!("the loop's verdict failed: {error}")))?;
     Ok(LoopStatus {
         state: doc.state.clone(),
         limit: doc.limit,

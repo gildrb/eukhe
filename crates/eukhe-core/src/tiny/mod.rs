@@ -52,8 +52,8 @@ fn role_decls(role: Role) -> (ModelRole, &'static Decl) {
 /// A `retry.fallbackChains.<role>` value: `null` (or anything that is not
 /// a list) is unset; a list keeps its non-blank string selectors.
 fn fallback_chain(value: &Value) -> FallbackChain {
-    match value {
-        Value::Array(items) => FallbackChain::Explicit(
+    value.as_array().map_or(FallbackChain::Unset, |items| {
+        FallbackChain::Explicit(
             items
                 .iter()
                 .filter_map(Value::as_str)
@@ -61,11 +61,8 @@ fn fallback_chain(value: &Value) -> FallbackChain {
                 .filter(|selector| !selector.is_empty())
                 .map(str::to_owned)
                 .collect(),
-        ),
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Object(_) => {
-            FallbackChain::Unset
-        }
-    }
+        )
+    })
 }
 
 /// The settings of `role`: its primary is the role's model (its own
@@ -258,12 +255,14 @@ pub async fn run_text(
             Ok(backends.client.chat(model, request).await?.text)
         }
         Candidate::Remote(selector) => {
-            let (Some(models), Some(model)) = (backends.models, backends.session_model) else {
+            let (Some(models), Some(model)) = (
+                backends.models,
+                backends
+                    .session_model
+                    .filter(|model| model_selector(model) == *selector),
+            ) else {
                 return Err(RoleRunError::NoRemote(selector.clone()));
             };
-            if model_selector(model) != *selector {
-                return Err(RoleRunError::NoRemote(selector.clone()));
-            }
             run_remote(models, model, &request).await
         }
     }

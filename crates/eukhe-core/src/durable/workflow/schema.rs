@@ -21,12 +21,12 @@ pub(crate) fn extract_json(answer: &str) -> Option<Value> {
         blocks.push(&body[..close]);
         rest = &body[close + 3..];
     }
-    for block in blocks.iter().rev() {
-        if let Ok(value) = serde_json::from_str(block.trim()) {
-            return Some(value);
-        }
-    }
-    if let Ok(value) = serde_json::from_str(answer.trim()) {
+    if let Some(value) = blocks
+        .iter()
+        .rev()
+        .find_map(|block| serde_json::from_str(block.trim()).ok())
+        .or_else(|| serde_json::from_str(answer.trim()).ok())
+    {
         return Some(value);
     }
     let start = answer.find(['{', '['])?;
@@ -86,14 +86,15 @@ struct JsonList<'a>(&'a [Value]);
 
 impl std::fmt::Display for JsonList<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("[")?;
-        for (index, item) in self.0.iter().enumerate() {
-            if index > 0 {
-                f.write_str(",")?;
-            }
-            write!(f, "{item}")?;
-        }
-        f.write_str("]")
+        write!(
+            f,
+            "[{}]",
+            self.0
+                .iter()
+                .map(Value::to_string)
+                .collect::<Vec<_>>()
+                .join(",")
+        )
     }
 }
 
@@ -154,57 +155,63 @@ fn check(value: &Value, schema: &Value, path: &str) -> Result<(), SchemaMismatch
         }
         Some(_) | None => {}
     }
-    if let Some(Value::Array(options)) = schema.get("enum") {
-        if !options.contains(value) {
-            return mismatch(MismatchReason::NotInEnum {
-                value: Box::new(value.clone()),
-                options: options.clone(),
-            });
-        }
+    if let Some(options) = schema
+        .get("enum")
+        .and_then(Value::as_array)
+        .filter(|options| !options.contains(value))
+    {
+        return mismatch(MismatchReason::NotInEnum {
+            value: Box::new(value.clone()),
+            options: options.clone(),
+        });
     }
-    if let Some(expected) = schema.get("const") {
-        if expected != value {
-            return mismatch(MismatchReason::NotConst {
-                expected: Box::new(expected.clone()),
-            });
-        }
+    if let Some(expected) = schema.get("const").filter(|expected| *expected != value) {
+        return mismatch(MismatchReason::NotConst {
+            expected: Box::new(expected.clone()),
+        });
     }
     match value {
         Value::Object(object) => {
-            if let Some(Value::Array(required)) = schema.get("required") {
-                for key in required.iter().filter_map(Value::as_str) {
-                    if !object.contains_key(key) {
-                        return mismatch(MismatchReason::MissingRequired {
-                            key: key.to_owned(),
-                        });
-                    }
-                }
+            if let Some(missing) =
+                schema
+                    .get("required")
+                    .and_then(Value::as_array)
+                    .and_then(|required| {
+                        required
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .find(|key| !object.contains_key(*key))
+                    })
+            {
+                return mismatch(MismatchReason::MissingRequired {
+                    key: missing.to_owned(),
+                });
             }
             let properties = schema.get("properties").and_then(Value::as_object);
+            let strict = schema.get("additionalProperties") == Some(&Value::Bool(false));
             for (key, item) in object {
-                match properties.and_then(|properties| properties.get(key)) {
-                    Some(property) => check(item, property, &format!("{path}.{key}"))?,
-                    None => {
-                        if schema.get("additionalProperties") == Some(&Value::Bool(false)) {
-                            return mismatch(MismatchReason::UnexpectedProperty {
-                                key: key.clone(),
-                            });
-                        }
-                    }
+                if let Some(property) = properties.and_then(|properties| properties.get(key)) {
+                    check(item, property, &format!("{path}.{key}"))?;
+                } else if strict {
+                    return mismatch(MismatchReason::UnexpectedProperty { key: key.clone() });
                 }
             }
         }
         Value::Array(items) => {
             let length = items.len() as u64;
-            if let Some(min) = schema.get("minItems").and_then(Value::as_u64) {
-                if length < min {
-                    return mismatch(MismatchReason::TooFewItems { min });
-                }
+            if let Some(min) = schema
+                .get("minItems")
+                .and_then(Value::as_u64)
+                .filter(|min| length < *min)
+            {
+                return mismatch(MismatchReason::TooFewItems { min });
             }
-            if let Some(max) = schema.get("maxItems").and_then(Value::as_u64) {
-                if length > max {
-                    return mismatch(MismatchReason::TooManyItems { max });
-                }
+            if let Some(max) = schema
+                .get("maxItems")
+                .and_then(Value::as_u64)
+                .filter(|max| length > *max)
+            {
+                return mismatch(MismatchReason::TooManyItems { max });
             }
             if let Some(item_schema) = schema.get("items") {
                 for (index, item) in items.iter().enumerate() {
