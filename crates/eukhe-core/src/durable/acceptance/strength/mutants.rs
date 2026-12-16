@@ -92,14 +92,14 @@ fn word(byte: u8) -> bool {
 
 /// Every place `token` stands in the code of `line` as its own token:
 /// spaced (`a < b`) for an operator, word-bounded for a word.
-fn places(line: &str, mask: &[bool], token: &str) -> Vec<usize> {
+fn places<'a>(line: &'a str, mask: &'a [bool], token: &'a str) -> impl Iterator<Item = usize> + 'a {
     let bytes = line.as_bytes();
     // An operator stands spaced; a word or a constructor stands alone.
     let spaced = !word(token.as_bytes()[0]);
     line.match_indices(token)
         .map(|(at, _)| at)
-        .filter(|&at| mask[at..at + token.len()].iter().all(|code| *code))
-        .filter(|&at| {
+        .filter(move |&at| mask[at..at + token.len()].iter().all(|code| *code))
+        .filter(move |&at| {
             let before = at.checked_sub(1).map(|i| bytes[i]);
             let after = bytes.get(at + token.len()).copied();
             if spaced {
@@ -109,12 +109,12 @@ fn places(line: &str, mask: &[bool], token: &str) -> Vec<usize> {
                     && !after.is_some_and(|b| word(b) || (token.ends_with('}') && b == b'{'))
             }
         })
-        .collect()
 }
 
 /// The token swaps of a language: (from, to).
-fn swaps(lang: Lang) -> Vec<(&'static str, &'static str)> {
-    let mut ops = vec![
+fn swaps(lang: Lang) -> impl Iterator<Item = (&'static str, &'static str)> {
+    type Swap = (&'static str, &'static str);
+    const COMMON: &[Swap] = &[
         ("<", "<="),
         ("<=", "<"),
         (">", ">="),
@@ -123,57 +123,50 @@ fn swaps(lang: Lang) -> Vec<(&'static str, &'static str)> {
         ("-", "+"),
         ("*", "+"),
     ];
-    match lang {
-        Lang::Rust | Lang::Script => ops.extend([
-            ("==", "!="),
-            ("!=", "=="),
-            ("&&", "||"),
-            ("||", "&&"),
-            ("true", "false"),
-            ("false", "true"),
-        ]),
-        Lang::Python => ops.extend([
-            ("==", "!="),
-            ("!=", "=="),
-            ("and", "or"),
-            ("or", "and"),
-            ("True", "False"),
-            ("False", "True"),
-        ]),
-        Lang::Bend => ops.extend([
-            ("True{}", "False{}"),
-            ("False{}", "True{}"),
-            ("&&", "||"),
-            ("||", "&&"),
-        ]),
-        Lang::Other => ops.extend([("==", "!="), ("!=", "=="), ("&&", "||"), ("||", "&&")]),
-    }
-    if lang == Lang::Script {
-        ops.extend([("===", "!=="), ("!==", "===")]);
-    }
-    ops
+    const EQUALITY: &[Swap] = &[("==", "!="), ("!=", "==")];
+    const LOGIC: &[Swap] = &[("&&", "||"), ("||", "&&")];
+    const BOOLEANS: &[Swap] = &[("true", "false"), ("false", "true")];
+    const STRICT: &[Swap] = &[("===", "!=="), ("!==", "===")];
+    const PYTHON: &[Swap] = &[
+        ("and", "or"),
+        ("or", "and"),
+        ("True", "False"),
+        ("False", "True"),
+    ];
+    const CONSTRUCTORS: &[Swap] = &[("True{}", "False{}"), ("False{}", "True{}")];
+    let groups: &[&[Swap]] = match lang {
+        Lang::Rust => &[EQUALITY, LOGIC, BOOLEANS],
+        Lang::Script => &[EQUALITY, LOGIC, BOOLEANS, STRICT],
+        Lang::Python => &[EQUALITY, PYTHON],
+        Lang::Bend => &[CONSTRUCTORS, LOGIC],
+        Lang::Other => &[EQUALITY, LOGIC],
+    };
+    COMMON
+        .iter()
+        .chain(groups.iter().copied().flatten())
+        .copied()
 }
 
 /// The Bend skill's call operators: `Type.verb(` to its mutants.
-const BEND_VERBS: &[(&str, &[&str])] = &[
-    ("is_lt", &["is_le", "is_gt"]),
-    ("is_le", &["is_lt"]),
-    ("is_gt", &["is_ge", "is_lt"]),
-    ("is_ge", &["is_gt"]),
-    ("is_eq", &["is_ne"]),
-    ("is_ne", &["is_eq"]),
-    ("add", &["sub"]),
-    ("sub", &["add"]),
-    ("mul", &["add"]),
-    ("and", &["or"]),
-    ("or", &["and"]),
-    ("min", &["max"]),
-    ("max", &["min"]),
+const BEND_CALLS: &[(&str, &[&str])] = &[
+    (".is_lt(", &["is_le", "is_gt"]),
+    (".is_le(", &["is_lt"]),
+    (".is_gt(", &["is_ge", "is_lt"]),
+    (".is_ge(", &["is_gt"]),
+    (".is_eq(", &["is_ne"]),
+    (".is_ne(", &["is_eq"]),
+    (".add(", &["sub"]),
+    (".sub(", &["add"]),
+    (".mul(", &["add"]),
+    (".and(", &["or"]),
+    (".or(", &["and"]),
+    (".min(", &["max"]),
+    (".max(", &["min"]),
 ];
 
-/// `line` with `len` bytes at `at` replaced by `new`.
-fn splice(line: &str, at: usize, len: usize, new: &str) -> String {
-    format!("{}{new}{}", &line[..at], &line[at + len..])
+/// Replace a byte range of a line or a complete source file.
+pub(super) fn splice(text: &str, at: usize, len: usize, new: &str) -> String {
+    [&text[..at], new, &text[at + len..]].concat()
 }
 
 /// The integer literals of the code of `line`: (start, digits).
@@ -206,9 +199,8 @@ fn numbers(lang: Lang, line: &str, mask: &[bool]) -> Vec<(usize, usize)> {
     found
 }
 
-/// A line that is one statement the program can lose: it ends with `;`
-/// (Rust, scripts) or is a plain Python statement, and declares nothing.
-fn droppable(lang: Lang, trimmed: &str) -> bool {
+/// The replacement for a single statement that declares nothing.
+fn dropped_line(lang: Lang, line: &str, trimmed: &str) -> Option<String> {
     const DECLARES: &[&str] = &[
         "let ",
         "const ",
@@ -232,21 +224,27 @@ fn droppable(lang: Lang, trimmed: &str) -> bool {
         "function ",
         "interface ",
     ];
-    let declares = DECLARES.iter().any(|word| trimmed.starts_with(word));
+    if DECLARES.iter().any(|word| trimmed.starts_with(word)) {
+        return None;
+    }
     match lang {
-        Lang::Rust | Lang::Script => trimmed.ends_with(';') && !declares,
+        Lang::Rust | Lang::Script => trimmed.ends_with(';').then(String::new),
         Lang::Python => {
             const BLOCKS: &[&str] = &[
                 "if ", "elif ", "else", "for ", "while ", "try", "except", "finally", "with ",
                 "pass", "break", "continue", "raise",
             ];
-            !declares
-                && !trimmed.ends_with(':')
-                && !trimmed.ends_with(['(', '[', '{', ',', '\\'])
-                && !BLOCKS.iter().any(|word| trimmed.starts_with(word))
+            if trimmed.ends_with([':', '(', '[', '{', ',', '\\'])
+                || BLOCKS.iter().any(|word| trimmed.starts_with(word))
+            {
+                return None;
+            }
+            // An empty block is no Python: the statement becomes `pass`.
+            let indent = &line[..line.len() - trimmed.len()];
+            Some(format!("{indent}pass"))
         }
-        Lang::Other => !declares,
-        Lang::Bend => false,
+        Lang::Other => Some(String::new()),
+        Lang::Bend => None,
     }
 }
 
@@ -262,28 +260,29 @@ pub(crate) fn of_line(path: &str, number: u32, line: &str) -> Vec<Mutant> {
         return Vec::new();
     }
     let mask = code_mask(lang, line);
-    let mut found: Vec<(String, String)> = Vec::new();
-    found.extend(swaps(lang).into_iter().flat_map(|(from, to)| {
-        places(line, &mask, from).into_iter().map(move |at| {
-            (
-                splice(line, at, from.len(), to),
-                format!("`{from}` to `{to}`"),
-            )
-        })
-    }));
+    let mutant = |text, change| Mutant {
+        path: path.to_owned(),
+        line: number,
+        text,
+        change,
+    };
+    let replace = |at, old: &str, new: &str| {
+        mutant(
+            splice(line, at, old.len(), new),
+            format!("`{old}` to `{new}`"),
+        )
+    };
+    let mut found: Vec<_> = swaps(lang)
+        .flat_map(|(from, to)| places(line, &mask, from).map(move |at| replace(at, from, to)))
+        .collect();
     if lang == Lang::Bend {
-        for (verb, others) in BEND_VERBS {
-            let call = format!(".{verb}(");
+        for &(call, others) in BEND_CALLS {
+            let verb = call.trim_matches(['.', '(']);
             found.extend(
-                line.match_indices(&call)
+                line.match_indices(call)
                     .filter(|(at, _)| mask[*at])
                     .flat_map(move |(at, _)| {
-                        others.iter().map(move |other| {
-                            (
-                                splice(line, at + 1, verb.len(), other),
-                                format!("`{verb}` to `{other}`"),
-                            )
-                        })
+                        others.iter().map(move |other| replace(at + 1, verb, other))
                     }),
             );
         }
@@ -293,10 +292,9 @@ pub(crate) fn of_line(path: &str, number: u32, line: &str) -> Vec<Mutant> {
             .into_iter()
             .filter_map(|(at, len)| {
                 let old = &line[at..at + len];
-                old.parse::<u64>().ok().map(|value| {
-                    let new = value.saturating_add(1).to_string();
-                    (splice(line, at, len, &new), format!("`{old}` to `{new}`"))
-                })
+                old.parse::<u64>()
+                    .ok()
+                    .map(|value| replace(at, old, &value.saturating_add(1).to_string()))
             }),
     );
     match lang {
@@ -311,41 +309,26 @@ pub(crate) fn of_line(path: &str, number: u32, line: &str) -> Vec<Mutant> {
                                 .copied()
                                 .is_some_and(|b| word(b) || b == b'(')
                     })
-                    .map(|(at, _)| (splice(line, at, 1, ""), "`!` dropped".to_owned())),
+                    .map(|(at, _)| mutant(splice(line, at, 1, ""), "`!` dropped".to_owned())),
             );
         }
         Lang::Python => {
             const NOT: &str = "not";
-            found.extend(places(line, &mask, NOT).into_iter().map(|at| {
+            found.extend(places(line, &mask, NOT).map(|at| {
                 let len = if line.as_bytes().get(at + NOT.len()) == Some(&b' ') {
                     NOT.len() + 1
                 } else {
                     NOT.len()
                 };
-                (splice(line, at, len, ""), "`not` dropped".to_owned())
+                mutant(splice(line, at, len, ""), "`not` dropped".to_owned())
             }));
         }
         Lang::Bend | Lang::Other => {}
     }
-    if droppable(lang, trimmed) {
-        let indent = &line[..line.len() - trimmed.len()];
-        let text = match lang {
-            // An empty block is no Python: the statement becomes `pass`.
-            Lang::Python => format!("{indent}pass"),
-            Lang::Rust | Lang::Script | Lang::Bend | Lang::Other => String::new(),
-        };
-        found.push((text, "line dropped".to_owned()));
+    if let Some(text) = dropped_line(lang, line, trimmed) {
+        found.push(mutant(text, "line dropped".to_owned()));
     }
     found
-        .into_iter()
-        .filter(|(text, _)| text != line)
-        .map(|(text, change)| Mutant {
-            path: path.to_owned(),
-            line: number,
-            text,
-            change,
-        })
-        .collect()
 }
 
 /// At most `max` of `mutants`, spread over the lines: one break of each

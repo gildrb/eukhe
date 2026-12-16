@@ -348,18 +348,13 @@ fn broken_text(original: &str, mutant: &Mutant) -> String {
     let index = usize::try_from(mutant.line)
         .unwrap_or(usize::MAX)
         .saturating_sub(1);
-    original
-        .split_inclusive('\n')
-        .enumerate()
-        .map(|(at, line)| {
-            if at == index {
-                let ending = &line[line.trim_end_matches(['\n', '\r']).len()..];
-                format!("{}{ending}", mutant.text)
-            } else {
-                line.to_owned()
-            }
-        })
-        .collect()
+    let mut lines = original.split_inclusive('\n');
+    let offset = lines.by_ref().take(index).map(str::len).sum();
+    let Some(line) = lines.next() else {
+        return original.to_owned();
+    };
+    let len = line.trim_end_matches(['\n', '\r']).len();
+    mutants::splice(original, offset, len, &mutant.text)
 }
 
 /// The time limit of one break's run: three times the unbroken run plus
