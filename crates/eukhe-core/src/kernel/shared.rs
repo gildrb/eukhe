@@ -23,6 +23,9 @@ pub(crate) fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// character; a shorter text is returned whole.
 #[must_use]
 pub(crate) fn tail_chars(text: &str, max_chars: usize) -> &str {
+    if text.len() <= max_chars {
+        return text;
+    }
     let start = text
         .char_indices()
         .rev()

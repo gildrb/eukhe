@@ -2,7 +2,7 @@
 //! description helpers.
 
 use super::{
-    anyhow, json, lock, merge_signals, oneshot, AbortSignal, ActiveExecution, Arc, AsyncWriteExt,
+    anyhow, lock, merge_signals, oneshot, AbortSignal, ActiveExecution, Arc, AsyncWriteExt,
     Duration, ExecBuffers, ExecuteOptions, ExecuteResult, ExecuteStatus, Instant,
     InternalExecuteResult, KernelStartOptions, Mutex, ReplKernelManager, Request,
     KERNEL_ABORT_GRACE_MS,
@@ -14,34 +14,29 @@ use super::{
 
 pub(crate) use crate::platform::process::Signal;
 
-/// Text a cap dropped.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct DroppedText {
-    pub(crate) bytes: usize,
-    pub(crate) newlines: usize,
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct Background {
+    pub(super) text: String,
+    pub(super) chars: usize,
+    pub(super) dropped_bytes: usize,
+    pub(super) dropped_newlines: usize,
 }
 
-/// Append `text` up to `max_chars` Unicode scalars in all, keeping the
-/// buffered count in sync and adding the text past the cap to `dropped`.
-pub(crate) fn append_capped(
-    buffer: &mut String,
-    dropped: &mut DroppedText,
-    chars: &mut usize,
-    text: &str,
-    max_chars: usize,
-) {
-    let remaining = max_chars.saturating_sub(*chars);
-    match text.char_indices().nth(remaining) {
-        None => {
-            buffer.push_str(text);
-            *chars += text.chars().count();
-        }
-        Some((end, _)) => {
-            buffer.push_str(&text[..end]);
-            *chars = max_chars;
-            let rest = &text[end..];
-            dropped.bytes += rest.len();
-            dropped.newlines += rest.matches('\n').count();
+impl Background {
+    pub(super) fn append(&mut self, text: &str, max_chars: usize) {
+        let remaining = max_chars.saturating_sub(self.chars);
+        match text.char_indices().nth(remaining) {
+            None => {
+                self.text.push_str(text);
+                self.chars += text.chars().count();
+            }
+            Some((end, _)) => {
+                self.text.push_str(&text[..end]);
+                self.chars = max_chars;
+                let rest = &text[end..];
+                self.dropped_bytes += rest.len();
+                self.dropped_newlines += rest.matches('\n').count();
+            }
         }
     }
 }
@@ -148,32 +143,26 @@ impl ReplKernelManager {
         }
 
         let (result_tx, result_rx) = oneshot::channel();
-        let mut buffers = ExecBuffers::default();
-        {
-            let mut g = lock(&self.inner.guarded);
-            buffers.background_output = std::mem::take(&mut g.pending_background_output);
-            buffers.background_output_chars =
-                std::mem::take(&mut g.pending_background_output_chars);
-            buffers.background_output_dropped =
-                std::mem::take(&mut g.pending_background_output_dropped);
-        }
         let (code, invalidates_capture) = match &request {
-            Request::Execute { code } => (code.clone(), true),
-            Request::Restore { .. } => (String::new(), true),
+            Request::Execute { code } => (
+                Arc::<str>::from(super::host_requests::cap_cell_source(code)),
+                true,
+            ),
+            Request::Restore { .. } => (Arc::default(), true),
             Request::Snapshot { .. }
             | Request::ListNames
             | Request::Interrupt
             | Request::HostReply { .. }
             | Request::McpStatus { .. }
             | Request::Call { .. }
-            | Request::Shutdown => (String::new(), false),
+            | Request::Shutdown => (Arc::default(), false),
         };
         let execution = Arc::new(ActiveExecution {
             request_id,
             code,
             started,
             invalidates_capture,
-            buffers: Mutex::new(buffers),
+            buffers: Mutex::new(ExecBuffers::default()),
             result_tx: Mutex::new(Some(result_tx)),
             opts,
         });
@@ -215,26 +204,24 @@ impl ReplKernelManager {
         }
 
         if !execution.opts.internal {
-            lock(&self.inner.guarded).last_cell_code = Some(execution.code.clone());
+            lock(&self.inner.guarded).last_cell_code = Some(Arc::clone(&execution.code));
         }
-
-        let mut frame = request.to_json();
-        frame["id"] = json!(execution.request_id);
 
         let mut send_task = {
             let writer = lock(&self.inner.child).as_ref().map(|c| c.stdin.clone());
             let Some(stdin) = writer else {
-                lock(&self.inner.guarded).active_execution = None;
+                lock(&self.inner.guarded).clear_execution(&execution);
                 return Err(anyhow!("Kernel stdin is not connected"));
             };
-            let mut line = frame.to_string();
-            line.push('\n');
+            let line = request.line(&execution.request_id);
+            drop(request);
             tokio::spawn(async move {
+                let line = line?;
                 let mut guard = stdin.lock().await;
                 let Some(stdin) = guard.as_mut() else {
                     return Err(anyhow!("Kernel stdin is not connected"));
                 };
-                stdin.write_all(line.as_bytes()).await?;
+                stdin.write_all(&line).await?;
                 stdin.flush().await?;
                 Ok(())
             })
@@ -248,7 +235,7 @@ impl ReplKernelManager {
         tokio::select! {
             sent = &mut send_task => {
                 if let Err(error) = write_result(sent) {
-                    self.inner.clear_execution(&execution);
+                    lock(&self.inner.guarded).clear_execution(&execution);
                     return Err(error);
                 }
                 reply.await
@@ -273,7 +260,7 @@ fn write_result(sent: Result<anyhow::Result<()>, tokio::task::JoinError>) -> any
 
 #[cfg(test)]
 mod tests {
-    use super::{append_capped, DroppedText};
+    use super::Background;
 
     #[cfg(unix)]
     #[tokio::test]
@@ -322,22 +309,20 @@ mod tests {
         let frames = ["", "a", "é", "🍁", "x\ny", "é🍁a\nbc", "", "tail"];
         let all: String = frames.concat();
         for cap in [0, 1, 2, 3, 4, 7, 65_536] {
-            let mut actual = (String::new(), DroppedText::default(), 0);
+            let mut actual = Background::default();
             for text in frames {
-                append_capped(&mut actual.0, &mut actual.1, &mut actual.2, text, cap);
+                actual.append(text, cap);
             }
             let kept: String = all.chars().take(cap).collect();
             let rest = &all[kept.len()..];
             assert_eq!(
                 actual,
-                (
-                    kept.clone(),
-                    DroppedText {
-                        bytes: rest.len(),
-                        newlines: rest.matches('\n').count(),
-                    },
-                    kept.chars().count()
-                )
+                Background {
+                    text: kept.clone(),
+                    chars: kept.chars().count(),
+                    dropped_bytes: rest.len(),
+                    dropped_newlines: rest.matches('\n').count(),
+                }
             );
         }
     }

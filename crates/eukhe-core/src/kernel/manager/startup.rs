@@ -18,7 +18,7 @@ use eukhe_ai::env_api_keys::credential_env_vars;
 use eukhe_bend::wire::{Reader, WireError, Writer};
 use eukhe_bend::{call, expect_core, Entry};
 
-use crate::kernel::shared::KeptCredentials;
+use crate::kernel::shared::{tail_chars, KeptCredentials};
 use crate::kernel::transport::{KernelTransport, KernelWrapper, PathMapError};
 
 // ---------------------------------------------------------------------------
@@ -156,24 +156,17 @@ impl Inner {
         if g.kernel_stderr.is_empty() {
             return "(empty)".to_owned();
         }
-        let start = g
-            .kernel_stderr
-            .char_indices()
-            .rev()
-            .nth(1023)
-            .map_or(0, |(at, _)| at);
-        g.kernel_stderr[start..].to_owned()
+        tail_chars(&g.kernel_stderr, 1024).to_owned()
     }
 
-    /// Append raw kernel stderr text to the diagnostics tail (last 8 KiB).
+    /// Keep the last 8192 scalars without retaining an oversized diagnostic.
     fn append_kernel_stderr_text(&self, text: &str) {
+        let text = tail_chars(text, MAX_KERNEL_STDERR_CHARS);
         let mut g = lock(&self.guarded);
-        g.kernel_stderr.push_str(text);
-        if g.kernel_stderr.len() > MAX_KERNEL_STDERR_CHARS {
-            let chars: Vec<char> = g.kernel_stderr.chars().collect();
-            let start = chars.len().saturating_sub(MAX_KERNEL_STDERR_CHARS);
-            g.kernel_stderr = chars[start..].iter().collect();
-        }
+        let stderr = &mut g.kernel_stderr;
+        stderr.push_str(text);
+        let start = stderr.len() - tail_chars(stderr, MAX_KERNEL_STDERR_CHARS).len();
+        stderr.drain(..start);
     }
 
     /// Append one `[kernel]`-prefixed diagnostic line.

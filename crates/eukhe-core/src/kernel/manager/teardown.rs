@@ -205,10 +205,10 @@ impl Inner {
             g.lane_waiters.clear();
             let had_background_work = !g.background_bash_handles.is_empty();
             g.background_bash_handles.clear();
-            // Stale pre-teardown background output must not surface after a restart.
-            g.pending_background_output.clear();
-            g.pending_background_output_chars = 0;
-            g.pending_background_output_dropped = super::DroppedText::default();
+            // An active request loses its output when rejected below.
+            if g.active_execution.is_none() {
+                g.background = super::Background::default();
+            }
             had_background_work
         };
         // Teardown kills the handles with the kernel, so owed continuations

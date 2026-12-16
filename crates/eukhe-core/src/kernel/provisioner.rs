@@ -363,10 +363,7 @@ impl IpythonKernelProvisioner {
                     // down.
                     let settle = {
                         let mut state = crate::kernel::shared::lock(&inner.state);
-                        let mine = state
-                            .startup
-                            .as_ref()
-                            .is_some_and(|memo| memo.same_channel(&startup_memo));
+                        let mine = memo_is_generation(state.startup.as_ref(), &startup_memo);
                         // The listener state belongs to the ACTIVE memo
                         // generation: a doomed boot settling against a
                         // newer memo must not wipe the newer boot's
@@ -392,12 +389,7 @@ impl IpythonKernelProvisioner {
                             // with the dispose's snapshot policy and reject
                             // with its abort error instead of handing joined
                             // callers a manager that is already dead.
-                            let _ = manager
-                                .shutdown(KernelShutdownOptions {
-                                    snapshot,
-                                    drain_host_requests: true,
-                                })
-                                .await;
+                            let _ = manager.shutdown(shutdown_options(snapshot)).await;
                             Err(StartupFailure {
                                 message: "Kernel provisioner disposed during startup".to_string(),
                                 duration_ms,
@@ -429,11 +421,7 @@ impl IpythonKernelProvisioner {
                     // memo already; an unconditional clear would wipe that
                     // memo mid-boot and arm a transient duplicate kernel.
                     let mut state = crate::kernel::shared::lock(&inner.state);
-                    if state
-                        .startup
-                        .as_ref()
-                        .is_some_and(|memo| memo.same_channel(&startup_memo))
-                    {
+                    if memo_is_generation(state.startup.as_ref(), &startup_memo) {
                         state.startup = None;
                     }
                     release_spent_stop_arm(&mut state, &startup_memo);
@@ -530,12 +518,7 @@ impl IpythonKernelProvisioner {
                         crate::kernel::shared::lock(&inner.state).manager.take()
                     };
                     if let Some(manager) = manager {
-                        let _ = manager
-                            .shutdown(KernelShutdownOptions {
-                                snapshot,
-                                drain_host_requests: true,
-                            })
-                            .await;
+                        let _ = manager.shutdown(shutdown_options(snapshot)).await;
                     }
                     // Chained gate (the #3257 shape, kept under the join):
                     // open ours only after the gate THIS arm superseded
@@ -609,12 +592,7 @@ impl IpythonKernelProvisioner {
         }
         let manager = self.lock_state().manager.take();
         if let Some(manager) = manager {
-            let _ = manager
-                .shutdown(KernelShutdownOptions {
-                    snapshot,
-                    drain_host_requests: true,
-                })
-                .await;
+            let _ = manager.shutdown(shutdown_options(snapshot)).await;
         }
     }
 
@@ -650,6 +628,24 @@ impl IpythonKernelProvisioner {
         if let Some(manager) = manager {
             manager.kill();
         }
+    }
+}
+
+/// Whether an armed startup memo is the boot generation `memo` (a newer
+/// memo or none is a different generation).
+fn memo_is_generation(
+    armed: Option<&tokio::sync::watch::Receiver<Option<StartupResult>>>,
+    memo: &tokio::sync::watch::Receiver<Option<StartupResult>>,
+) -> bool {
+    armed.is_some_and(|armed| armed.same_channel(memo))
+}
+
+/// The shutdown options every provisioner teardown uses: the caller's
+/// snapshot policy and a drain of in-flight host requests.
+fn shutdown_options(snapshot: bool) -> KernelShutdownOptions {
+    KernelShutdownOptions {
+        snapshot,
+        drain_host_requests: true,
     }
 }
 
@@ -746,20 +742,13 @@ fn hold_snapshot_flush_gate(
     memo: &tokio::sync::watch::Receiver<Option<StartupResult>>,
 ) -> (bool, Option<tokio::sync::watch::Sender<bool>>) {
     let mut state = crate::kernel::shared::lock(&inner.state);
-    let flush = state
-        .startup
-        .as_ref()
-        .is_some_and(|armed| armed.same_channel(memo))
-        && state.dispose_snapshot;
+    let flush = memo_is_generation(state.startup.as_ref(), memo) && state.dispose_snapshot;
     // A stop actively armed for THIS boot covers the teardown's flush
     // through its own memo wait (the stop's task waits this boot's
     // settle, which happens only after the teardown); a merely
     // installed older gate - including one long settled and left in
     // place - covers nothing, so this teardown's gate replaces it.
-    let covered_by_active_stop = state
-        .pending_stop_for_startup
-        .as_ref()
-        .is_some_and(|armed_for| armed_for.same_channel(memo));
+    let covered_by_active_stop = memo_is_generation(state.pending_stop_for_startup.as_ref(), memo);
     if !flush || covered_by_active_stop {
         return (flush, None);
     }
@@ -780,12 +769,7 @@ async fn tear_down_failed_boot(
     manager: &ReplKernelManager,
 ) {
     let (snapshot, _teardown_gate) = hold_snapshot_flush_gate(inner, memo);
-    let _ = manager
-        .shutdown(KernelShutdownOptions {
-            snapshot,
-            drain_host_requests: true,
-        })
-        .await;
+    let _ = manager.shutdown(shutdown_options(snapshot)).await;
 }
 
 /// The boot's memo is still the armed startup generation AND the
@@ -808,11 +792,7 @@ fn generation_is_live(
     state: &ProvisionerState,
     memo: &tokio::sync::watch::Receiver<Option<StartupResult>>,
 ) -> bool {
-    !state.disposed
-        && state
-            .startup
-            .as_ref()
-            .is_some_and(|armed| armed.same_channel(memo))
+    !state.disposed && memo_is_generation(state.startup.as_ref(), memo)
 }
 
 fn emit_startup_progress(
@@ -827,11 +807,7 @@ fn emit_startup_progress(
     // stage nor fire the newer generation's listeners with its own
     // (the boot's own handler below is its caller's, not shared
     // state, so it keeps firing).
-    if state
-        .startup
-        .as_ref()
-        .is_some_and(|armed| armed.same_channel(memo))
-    {
+    if memo_is_generation(state.startup.as_ref(), memo) {
         state.last_startup_message = Some(message.to_string());
         state
             .startup_listeners

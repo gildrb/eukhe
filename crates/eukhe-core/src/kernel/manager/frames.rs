@@ -23,6 +23,7 @@
 
 use std::collections::{HashSet, VecDeque};
 use std::ops::ControlFlow;
+use std::sync::Arc;
 
 use eukhe_bend::rules::frames::{self, Id, Length, Typed, Verdict};
 use serde_json::Value;
@@ -201,8 +202,8 @@ pub(crate) enum Admission {
 /// ids of the host requests seen so far.
 pub(crate) struct Gate {
     max: usize,
-    seen: HashSet<String>,
-    order: VecDeque<String>,
+    seen: HashSet<Arc<str>>,
+    order: VecDeque<Arc<str>>,
 }
 
 impl Gate {
@@ -214,20 +215,20 @@ impl Gate {
         }
     }
 
-    /// Record a host-request id; false when it was seen before.
-    fn fresh(&mut self, id: &str) -> bool {
+    /// Duplicates never refresh their place in the eviction queue.
+    fn fresh(&mut self, id: &str) -> Id {
         if self.seen.contains(id) {
-            return false;
+            return Id::Seen;
         }
-        self.seen.insert(id.to_string());
-        self.order.push_back(id.to_string());
-        while self.seen.len() > MAX_HANDLED_HOST_REQUEST_IDS {
-            let Some(oldest) = self.order.pop_front() else {
-                break;
-            };
-            self.seen.remove(&oldest);
+        let id = Arc::<str>::from(id);
+        self.seen.insert(Arc::clone(&id));
+        self.order.push_back(id);
+        if self.order.len() > MAX_HANDLED_HOST_REQUEST_IDS {
+            if let Some(oldest) = self.order.pop_front() {
+                self.seen.remove(&oldest);
+            }
         }
-        true
+        Id::Fresh
     }
 
     /// Decide on `frame`; `serves` says whether the host serves a host
@@ -246,12 +247,9 @@ impl Gate {
                 };
                 match parse_event(line) {
                     Ok(Event::HostRequest { id, data, origin }) => {
-                        let fresh = if self.fresh(&id) { Id::Fresh } else { Id::Seen };
-                        let kind = data
-                            .as_object()
-                            .and_then(host_request_type)
-                            .map(str::to_owned);
-                        let typed = match &kind {
+                        let fresh = self.fresh(&id);
+                        let kind = data.as_object().and_then(host_request_type);
+                        let typed = match kind {
                             Some(kind) if serves(kind) => Typed::Served,
                             Some(_) => Typed::NotServed,
                             None => Typed::Unnamed,
@@ -271,7 +269,7 @@ impl Gate {
                 let (kind, id) = frame_header(head);
                 match (kind, id) {
                     (Some("host_request"), Some(id)) => {
-                        let fresh = if self.fresh(id) { Id::Fresh } else { Id::Seen };
+                        let fresh = self.fresh(id);
                         // The type of an oversized frame is not read.
                         match frames::admit(self.max, fresh, Length::PastLimit, Typed::Unnamed) {
                             Verdict::Serve => unreachable!(
@@ -297,11 +295,13 @@ impl Gate {
 
     /// The one error reply of a refused host request `id` of type `kind`
     /// (the callers serve a [`Verdict::Serve`] and never refuse it).
-    fn refuse(&self, verdict: Verdict, id: String, kind: Option<String>) -> Admission {
+    fn refuse(&self, verdict: Verdict, id: String, kind: Option<&str>) -> Admission {
         let refusal = match (verdict, kind) {
             (Verdict::Duplicate, _) => Refusal::DuplicateId { id: id.clone() },
             (Verdict::Oversize, _) => Refusal::Oversize { max: self.max },
-            (Verdict::NotServed, Some(kind)) => Refusal::KindNotServed { kind },
+            (Verdict::NotServed, Some(kind)) => Refusal::KindNotServed {
+                kind: kind.to_owned(),
+            },
             (Verdict::Serve | Verdict::Kindless | Verdict::NotServed, _) => Refusal::NoKind,
         };
         Admission::Refuse { id, refusal }

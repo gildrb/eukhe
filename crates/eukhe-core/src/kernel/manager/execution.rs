@@ -4,8 +4,8 @@
 
 use super::{
     anyhow, json, lock, parse_sent_agent_message, AbortSignal, ActiveExecution, Arc, AsyncWriteExt,
-    BackgroundOutput, ExecuteResult, ExecuteStatus, Inner, InternalExecuteResult,
-    LateSentAgentMessageCallback, Value, AGENT_MESSAGE_DISPLAY_MIME,
+    Background, BackgroundOutput, ExecBuffers, ExecuteResult, ExecuteStatus, Guarded, Inner,
+    InternalExecuteResult, LateSentAgentMessageCallback, Value, AGENT_MESSAGE_DISPLAY_MIME,
     MAX_LATE_SENT_AGENT_MESSAGE_HANDLERS,
 };
 
@@ -51,117 +51,121 @@ impl Inner {
     /// process group. The manager turns defunct; the next start revives the
     /// last namespace snapshot.
     pub(crate) fn kill_after_abort_grace(&self, execution: &Arc<ActiveExecution>) {
-        if !lock(&self.guarded).is_active(execution) {
+        let Some((mut buffers, background)) = self.settle(execution) else {
             return;
-        }
-        lock(&execution.buffers).status = ExecuteStatus::Killed;
-        self.resolve_execution(execution);
+        };
+        buffers.status = ExecuteStatus::Killed;
+        execution.send_output(buffers, background);
         self.kill();
     }
 
     pub(crate) fn reject_active_execution(&self, message: &str) {
-        let execution = lock(&self.guarded).active_execution.take();
-        if let Some(execution) = execution {
-            execution.send_result(Err(anyhow!("{message}")));
-        }
+        let mut g = lock(&self.guarded);
+        let Some(execution) = g.active_execution.take() else {
+            return;
+        };
+        g.background = Background::default();
+        drop(g);
+        execution.send_result(Err(anyhow!("{message}")));
     }
 
     pub(crate) fn finish_active_execution(&self, execution: &Arc<ActiveExecution>) {
-        if lock(&self.guarded).is_active(execution) {
-            self.resolve_execution(execution);
+        if let Some((mut buffers, background)) = self.settle(execution) {
+            if !AbortSignal::is_active(execution.opts.signal.as_ref()) {
+                buffers.status = ExecuteStatus::Aborted;
+            }
+            execution.send_output(buffers, background);
         }
     }
 
-    pub(super) fn clear_execution(&self, execution: &Arc<ActiveExecution>) {
+    /// Publish the late handler and claim both outputs before another event can route.
+    fn settle(&self, execution: &Arc<ActiveExecution>) -> Option<(ExecBuffers, Background)> {
+        let mut slot = lock(&execution.buffers);
         let mut g = lock(&self.guarded);
-        if g.is_active(execution) {
-            g.active_execution = None;
+        let background = g.clear_execution(execution)?;
+        let buffers = std::mem::replace(
+            &mut *slot,
+            ExecBuffers {
+                settled: true,
+                ..ExecBuffers::default()
+            },
+        );
+        g.completed_executions += 1;
+        if !execution.opts.internal {
+            g.user_executions += 1;
         }
+        // The freshness memo describes the namespace as of its
+        // commit. A settled request that runs user-namespace code
+        // (an execute — the bootstrap class included, internal or
+        // not) or replaces the namespace wholesale (a restore) ends
+        // that description: the next capture must re-dump. The
+        // state reads (the listing) and the captures themselves do
+        // not clear it — the captures re-arm the memo at their own
+        // commits.
+        if execution.invalidates_capture {
+            g.invalidate_capture();
+        }
+        if let Some(callback) = execution.opts.on_late_sent_agent_message.clone() {
+            g.register_late_sent_agent_message_handler(&execution.request_id, callback);
+        }
+        Some((buffers, background))
     }
+}
 
-    fn resolve_execution(&self, execution: &Arc<ActiveExecution>) {
-        self.clear_execution(execution);
-        let mut buffers = lock(&execution.buffers);
-        if !buffers.settled {
-            buffers.settled = true;
-            {
-                let mut g = lock(&self.guarded);
-                g.completed_executions += 1;
-                if !execution.opts.internal {
-                    g.user_executions += 1;
-                }
-                // The freshness memo describes the namespace as of its
-                // commit. A settled request that runs user-namespace code
-                // (an execute — the bootstrap class included, internal or
-                // not) or replaces the namespace wholesale (a restore) ends
-                // that description: the next capture must re-dump. The
-                // state reads (the listing) and the captures themselves do
-                // not clear it — the captures re-arm the memo at their own
-                // commits.
-                if execution.invalidates_capture {
-                    g.invalidate_capture();
-                }
-            }
-            if let Some(callback) = execution.opts.on_late_sent_agent_message.clone() {
-                self.register_late_sent_agent_message_handler(&execution.request_id, callback);
-            }
+impl ActiveExecution {
+    fn send_output(&self, buffers: ExecBuffers, background: Background) {
+        let result = ExecuteResult {
+            stdout: buffers.stdout,
+            stderr: buffers.stderr,
+            result: buffers.result,
+            attachments: (!buffers.attachments.is_empty()).then_some(buffers.attachments),
+            sent_agent_messages: (!buffers.sent_agent_messages.is_empty())
+                .then_some(buffers.sent_agent_messages),
+            bash_commands: buffers.bash_commands,
+            background_output: (!background.text.is_empty() || background.dropped_bytes > 0)
+                .then_some(BackgroundOutput {
+                    text: background.text,
+                    dropped_bytes: background.dropped_bytes,
+                    dropped_newlines: background.dropped_newlines,
+                }),
+            status: buffers.status,
+            error: buffers.error,
+            duration_ms: self.started.elapsed().as_millis() as u64,
+        };
+        self.send_result(Ok(InternalExecuteResult {
+            result,
+            done_fields: buffers.done_fields,
+        }));
+    }
+}
 
-            let stdout = std::mem::take(&mut buffers.stdout);
-            let stderr = std::mem::take(&mut buffers.stderr);
-            let result = buffers.result.take();
-            let mut status = buffers.status;
-            if status != ExecuteStatus::Killed
-                && !AbortSignal::is_active(execution.opts.signal.as_ref())
-            {
-                status = ExecuteStatus::Aborted;
-            }
-
-            let background_output = std::mem::take(&mut buffers.background_output);
-            buffers.background_output_chars = 0;
-            let background_dropped = std::mem::take(&mut buffers.background_output_dropped);
-            let done_fields = buffers.done_fields.take();
-            let result = ExecuteResult {
-                stdout,
-                stderr,
-                result,
-                attachments: (!buffers.attachments.is_empty())
-                    .then(|| std::mem::take(&mut buffers.attachments)),
-                sent_agent_messages: (!buffers.sent_agent_messages.is_empty())
-                    .then(|| std::mem::take(&mut buffers.sent_agent_messages)),
-                bash_commands: buffers.bash_commands.take(),
-                background_output: (!background_output.is_empty() || background_dropped.bytes > 0)
-                    .then_some(BackgroundOutput {
-                        text: background_output,
-                        dropped_bytes: background_dropped.bytes,
-                        dropped_newlines: background_dropped.newlines,
-                    }),
-                status,
-                error: buffers.error.take(),
-                duration_ms: execution.started.elapsed().as_millis() as u64,
-            };
-            drop(buffers);
-            execution.send_result(Ok(InternalExecuteResult {
-                result,
-                done_fields,
-            }));
-        }
+impl Guarded {
+    /// A stale writer or timer cannot consume a newer request's output.
+    pub(super) fn clear_execution(
+        &mut self,
+        execution: &Arc<ActiveExecution>,
+    ) -> Option<Background> {
+        self.active_execution
+            .take_if(|active| Arc::ptr_eq(active, execution))?;
+        Some(std::mem::take(&mut self.background))
     }
 
     fn register_late_sent_agent_message_handler(
-        &self,
+        &mut self,
         request_id: &str,
         callback: LateSentAgentMessageCallback,
     ) {
-        let mut g = lock(&self.guarded);
-        g.late_handlers
+        self.late_handlers
             .retain(|(existing, _)| existing != request_id);
-        g.late_handlers
+        self.late_handlers
             .push_back((request_id.to_string(), callback));
-        while g.late_handlers.len() > MAX_LATE_SENT_AGENT_MESSAGE_HANDLERS {
-            g.late_handlers.pop_front();
+        while self.late_handlers.len() > MAX_LATE_SENT_AGENT_MESSAGE_HANDLERS {
+            self.late_handlers.pop_front();
         }
     }
+}
 
+impl Inner {
     pub(crate) fn dispatch_late_sent_agent_message(
         &self,
         request_id: Option<&str>,

@@ -22,12 +22,16 @@ const MAX_CELL_SOURCE_CHARS: usize = 2 * 1024;
 /// passes verbatim; a longer one keeps the first `MAX_CELL_SOURCE_CHARS`
 /// characters and carries the truncation marker so the consumer knows the
 /// prefix is partial (TS repl-manager.ts:110-111's cap helper).
-fn cap_cell_source(code: &str) -> String {
-    if code.chars().count() <= MAX_CELL_SOURCE_CHARS {
-        code.to_string()
+pub(super) fn cap_cell_source(code: &str) -> std::borrow::Cow<'_, str> {
+    let mut tail = code.chars();
+    tail.nth(MAX_CELL_SOURCE_CHARS - 1);
+    if tail.as_str().is_empty() {
+        std::borrow::Cow::Borrowed(code)
     } else {
-        let head: String = code.chars().take(MAX_CELL_SOURCE_CHARS).collect();
-        format!("{head}\n[... cell source truncated at {MAX_CELL_SOURCE_CHARS} chars ...]")
+        let head = &code[..code.len() - tail.as_str().len()];
+        std::borrow::Cow::Owned(format!(
+            "{head}\n[... cell source truncated at {MAX_CELL_SOURCE_CHARS} chars ...]"
+        ))
     }
 }
 
@@ -157,8 +161,9 @@ impl Inner {
             };
             (
                 active
-                    .map(|e| cap_cell_source(&e.code))
-                    .or_else(|| g.last_cell_code.as_deref().map(cap_cell_source)),
+                    .map(|e| &e.code)
+                    .or(g.last_cell_code.as_ref())
+                    .cloned(),
                 attached.and_then(|e| e.opts.call.clone()),
                 attached
                     .filter(sent_by_it)
@@ -166,7 +171,10 @@ impl Inner {
             )
         };
         if let Some(code) = &cell_source_code {
-            payload.insert("cellSourceCode".to_string(), Value::String(code.clone()));
+            payload.insert(
+                "cellSourceCode".to_string(),
+                Value::String(code.to_string()),
+            );
         }
         // A wrapped kernel's `fs.*` paths are the sandbox's: they reach the
         // handler as the host's, through the shared mounts, and the reply's
@@ -194,7 +202,7 @@ impl Inner {
                 .dispatch(KernelHostRequest {
                     request_type,
                     data: Value::Object(payload),
-                    cell_source_code,
+                    cell_source_code: cell_source_code.as_deref().map(str::to_owned),
                     call,
                     signal,
                 })

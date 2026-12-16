@@ -2,11 +2,10 @@
 //! and background output buffers.
 
 use super::{
-    append_capped, lock, parse_attachment_display, parse_sent_agent_message, ActiveExecution, Arc,
-    Event, ExecBuffers, ExecuteStatus, Guarded, Inner, KernelBashCommands, KernelError, OutputSink,
-    StreamName, Value, AGENT_MESSAGE_DISPLAY_MIME, ATTACHMENT_DISPLAY_MIME,
-    BASH_ACTIVITY_DISPLAY_MIME, BASH_COMMAND_DISPLAY_MIME, MAX_ATTACHMENT_DATA_CHARS,
-    MAX_BACKGROUND_OUTPUT_CHARS,
+    lock, parse_attachment_display, parse_sent_agent_message, ActiveExecution, Arc, Event,
+    ExecuteStatus, Guarded, Inner, KernelBashCommands, KernelError, OutputSink, StreamName, Value,
+    AGENT_MESSAGE_DISPLAY_MIME, ATTACHMENT_DISPLAY_MIME, BASH_ACTIVITY_DISPLAY_MIME,
+    BASH_COMMAND_DISPLAY_MIME, MAX_ATTACHMENT_DATA_CHARS, MAX_BACKGROUND_OUTPUT_CHARS,
 };
 
 // ---------------------------------------------------------------------------
@@ -15,11 +14,7 @@ use super::{
 
 impl Inner {
     fn execution_for(&self, id: Option<&str>) -> Option<Arc<ActiveExecution>> {
-        lock(&self.guarded)
-            .active_execution
-            .as_ref()
-            .filter(|execution| Some(execution.request_id.as_str()) == id)
-            .cloned()
+        lock(&self.guarded).execution_for(id)
     }
 
     pub(crate) fn handle_event(self: &Arc<Self>, event: Event) {
@@ -143,12 +138,12 @@ impl Inner {
     fn route_stream(&self, id: Option<&str>, stream: StreamName, text: &str) {
         self.stream_bytes
             .fetch_add(text.len() as u64, std::sync::atomic::Ordering::Relaxed);
-        let Some(execution) = self.execution_for(id) else {
-            // Unowned output (null id, or another cell's id): never merge it
-            // into the active cell's streams; buffer it as background output.
-            self.append_background_output(text);
+        let mut g = lock(&self.guarded);
+        let Some(execution) = g.execution_for(id) else {
+            g.background.append(text, MAX_BACKGROUND_OUTPUT_CHARS);
             return;
         };
+        drop(g);
         execution.emit(stream, text);
     }
 
@@ -208,45 +203,14 @@ impl Inner {
             }
         }
     }
+}
 
-    /// Unattributed stream text: attached to the active cell's background
-    /// buffer, or held for the next cell when the kernel is idle.
-    fn append_background_output(&self, text: &str) {
-        if text.is_empty() {
-            return;
-        }
-        let execution = lock(&self.guarded).active_execution.clone();
-        if let Some(execution) = execution {
-            let mut buffers = lock(&execution.buffers);
-            let ExecBuffers {
-                background_output,
-                background_output_dropped,
-                background_output_chars,
-                ..
-            } = &mut *buffers;
-            append_capped(
-                background_output,
-                background_output_dropped,
-                background_output_chars,
-                text,
-                MAX_BACKGROUND_OUTPUT_CHARS,
-            );
-            return;
-        }
-        let mut g = lock(&self.guarded);
-        let Guarded {
-            pending_background_output,
-            pending_background_output_dropped,
-            pending_background_output_chars,
-            ..
-        } = &mut *g;
-        append_capped(
-            pending_background_output,
-            pending_background_output_dropped,
-            pending_background_output_chars,
-            text,
-            MAX_BACKGROUND_OUTPUT_CHARS,
-        );
+impl Guarded {
+    fn execution_for(&self, id: Option<&str>) -> Option<Arc<ActiveExecution>> {
+        self.active_execution
+            .as_ref()
+            .filter(|execution| Some(execution.request_id.as_str()) == id)
+            .cloned()
     }
 }
 
@@ -280,17 +244,23 @@ mod tests {
     #[test]
     fn teardown_resets_pending_background_count() {
         let manager = ReplKernelManager::new(KernelManagerOptions::default());
+        manager.inner.route_stream(
+            None,
+            StreamName::Stdout,
+            &"é".repeat(MAX_BACKGROUND_OUTPUT_CHARS),
+        );
+        manager.inner.cleanup_resources(Signal::Term);
         manager
             .inner
-            .append_background_output(&"é".repeat(MAX_BACKGROUND_OUTPUT_CHARS));
-        manager.inner.cleanup_resources(Signal::Term);
-        manager.inner.append_background_output("new🍁");
+            .route_stream(None, StreamName::Stdout, "new🍁");
         let pending = lock(&manager.inner.guarded);
-        assert_eq!(pending.pending_background_output, "new🍁");
-        assert_eq!(pending.pending_background_output_chars, 4);
         assert_eq!(
-            pending.pending_background_output_dropped,
-            super::super::DroppedText::default()
+            pending.background,
+            super::super::Background {
+                text: "new🍁".to_owned(),
+                chars: 4,
+                ..Default::default()
+            }
         );
     }
 

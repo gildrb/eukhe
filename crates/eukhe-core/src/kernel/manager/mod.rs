@@ -211,9 +211,6 @@ struct ExecBuffers {
     attachments: Vec<KernelAttachment>,
     sent_agent_messages: Vec<KernelSentAgentMessage>,
     bash_commands: Option<KernelBashCommands>,
-    background_output: String,
-    background_output_chars: usize,
-    background_output_dropped: DroppedText,
     error: Option<KernelError>,
     status: ExecuteStatus,
     done_fields: Option<Value>,
@@ -222,7 +219,8 @@ struct ExecBuffers {
 
 pub(crate) struct ActiveExecution {
     request_id: String,
-    code: String,
+    /// Host requests share this bounded attribution, never the full execute frame.
+    code: Arc<str>,
     started: Instant,
     opts: ExecuteOptions,
     /// Execute (including bootstrap) and restore can change the namespace.
@@ -441,10 +439,8 @@ struct Guarded {
     /// delayed stat probe could otherwise pair its stale result lists with
     /// the newer capture's files.
     capture_sequence: u64,
-    /// Unattributed stream text that arrived between cells; surfaced on the next execution.
-    pending_background_output: String,
-    pending_background_output_chars: usize,
-    pending_background_output_dropped: DroppedText,
+    /// Unowned output stays here until the active or next request settles.
+    background: Background,
     flushing_snapshot_for_dispose: bool,
     protocol_repair: Option<Arc<RepairHandle>>,
     kernel_stderr: String,
@@ -458,20 +454,12 @@ struct Guarded {
     lane_waiters: HashMap<String, oneshot::Sender<Value>>,
     host_inflight: Vec<tokio::task::JoinHandle<()>>,
     active_execution: Option<Arc<ActiveExecution>>,
-    /// Source of the most recently started cell, retained after it finishes so
-    /// rlm.run spawns from detached asyncio tasks (cell already idle) can
-    /// still attribute their spawning program.
-    last_cell_code: Option<String>,
+    /// Detached tasks can still name their spawning cell after it goes idle.
+    last_cell_code: Option<Arc<str>>,
     ready_tx: Option<oneshot::Sender<anyhow::Result<i64>>>,
 }
 
 impl Guarded {
-    fn is_active(&self, execution: &Arc<ActiveExecution>) -> bool {
-        self.active_execution
-            .as_ref()
-            .is_some_and(|active| Arc::ptr_eq(active, execution))
-    }
-
     fn invalidate_capture(&mut self) {
         self.capture_freshness = None;
         self.freshness_epoch += 1;
@@ -648,7 +636,7 @@ mod snapshot;
 mod startup;
 mod teardown;
 
-use requests::{append_capped, describe_failure, DroppedText, Signal};
+use requests::{describe_failure, Background, Signal};
 pub(crate) use startup::local_env;
 
 // ---------------------------------------------------------------------------

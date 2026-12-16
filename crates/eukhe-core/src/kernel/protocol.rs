@@ -11,7 +11,8 @@ use serde_json::{json, Value};
 pub const REPL_PROTOCOL_VERSION: u64 = 3;
 
 /// One request frame.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
 pub enum Request {
     Execute {
         code: String,
@@ -72,57 +73,20 @@ impl Request {
 
     #[must_use]
     pub fn to_json(&self) -> Value {
-        match self {
-            Request::Execute { code } => json!({ "type": "execute", "code": code }),
-            Request::Interrupt => json!({ "type": "interrupt" }),
-            Request::HostReply { data } => json!({ "type": "host_reply", "data": data }),
-            Request::Snapshot {
-                path,
-                manifest_path,
-                max_bytes,
-                max_variable_bytes,
-                prune_oversized,
-            } => json!({
-                "type": "snapshot",
-                "path": path,
-                "manifest_path": manifest_path,
-                "max_bytes": max_bytes,
-                "max_variable_bytes": max_variable_bytes,
-                "prune_oversized": prune_oversized,
-            }),
-            Request::Restore {
-                path,
-                max_bytes,
-                max_variable_bytes,
-            } => json!({
-                "type": "restore",
-                "path": path,
-                "max_bytes": max_bytes,
-                "max_variable_bytes": max_variable_bytes,
-            }),
-            Request::ListNames => json!({ "type": "list_names" }),
-            Request::McpStatus {
-                servers,
-                timeout_ms,
-            } => json!({
-                "type": "mcp_status",
-                "servers": servers,
-                "timeout_ms": timeout_ms,
-            }),
-            Request::Call {
-                module,
-                function,
-                args,
-                timeout_ms,
-            } => json!({
-                "type": "call",
-                "module": module,
-                "function": function,
-                "args": args,
-                "timeout_ms": timeout_ms,
-            }),
-            Request::Shutdown => json!({ "type": "shutdown" }),
+        json!(self)
+    }
+
+    pub(super) fn line(&self, id: &str) -> serde_json::Result<Vec<u8>> {
+        #[derive(serde::Serialize)]
+        struct Frame<'a> {
+            #[serde(flatten)]
+            request: &'a Request,
+            id: &'a str,
         }
+
+        let mut line = serde_json::to_vec(&Frame { request: self, id })?;
+        line.push(b'\n');
+        Ok(line)
     }
 }
 
@@ -230,123 +194,88 @@ pub fn parse_event(line: &str) -> Result<Event, ProtocolLineError> {
     let clipped = || clip(line).to_owned();
     let mut value: Value = serde_json::from_str(line)
         .map_err(|_| ProtocolLineError::Unparseable { line: clipped() })?;
-    // `display` and `host_request` carry bulk `data` payloads (attachments,
-    // agent messages); move the field out of the parsed map instead of
-    // deep-cloning it out of `value` below. Other kinds and non-object lines
-    // keep `Null`, and a missing field parses exactly as before.
     let Some(map) = value.as_object_mut() else {
         return Err(ProtocolLineError::NonObject { line: clipped() });
     };
-    let kind = map
-        .get("event")
-        .and_then(Value::as_str)
-        .and_then(EventKind::parse)
-        .ok_or_else(|| ProtocolLineError::UnknownEvent { line: clipped() })?;
-    let data = match kind {
-        EventKind::Display | EventKind::HostRequest => map.remove("data").unwrap_or(Value::Null),
-        EventKind::Ready
-        | EventKind::Stdout
-        | EventKind::Stderr
-        | EventKind::Result
-        | EventKind::Error
-        | EventKind::Done => Value::Null,
-    };
-    let obj = &*map;
-    let id =
-        |key: &str| -> Option<String> { obj.get(key).and_then(Value::as_str).map(str::to_string) };
-    let text = || {
-        obj.get("text")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string()
-    };
-    match kind {
-        EventKind::Ready => Ok(Event::Ready {
-            protocol: obj.get("protocol").and_then(Value::as_i64).unwrap_or(-1),
+    match map.get("event").and_then(Value::as_str) {
+        Some("ready") => Ok(Event::Ready {
+            protocol: map.get("protocol").and_then(Value::as_i64).unwrap_or(-1),
         }),
-        EventKind::Stdout => Ok(Event::Stdout {
-            id: id("id"),
-            text: text(),
+        Some("stdout") => Ok(Event::Stdout {
+            id: map.get_mut("id").and_then(take_string),
+            text: map
+                .get_mut("text")
+                .and_then(take_string)
+                .unwrap_or_default(),
         }),
-        EventKind::Stderr => Ok(Event::Stderr {
-            id: id("id"),
-            text: text(),
+        Some("stderr") => Ok(Event::Stderr {
+            id: map.get_mut("id").and_then(take_string),
+            text: map
+                .get_mut("text")
+                .and_then(take_string)
+                .unwrap_or_default(),
         }),
-        EventKind::Result => {
-            let id =
-                id("id").ok_or_else(|| ProtocolLineError::ResultWithoutId { line: clipped() })?;
-            Ok(Event::Result { id, text: text() })
-        }
-        EventKind::Display => Ok(Event::Display { id: id("id"), data }),
-        EventKind::HostRequest => {
-            let rid = id("id")
-                .ok_or_else(|| ProtocolLineError::HostRequestWithoutId { line: clipped() })?;
-            let origin = obj.get("cell").map_or(RequestOrigin::Unstated, |cell| {
-                RequestOrigin::Cell(cell.as_str().map(str::to_string))
-            });
-            Ok(Event::HostRequest {
-                id: rid,
-                data,
-                origin,
+        Some("result") => {
+            let id = map
+                .get_mut("id")
+                .and_then(take_string)
+                .ok_or_else(|| ProtocolLineError::ResultWithoutId { line: clipped() })?;
+            Ok(Event::Result {
+                id,
+                text: map
+                    .get_mut("text")
+                    .and_then(take_string)
+                    .unwrap_or_default(),
             })
         }
-        EventKind::Error => Ok(Event::Error {
-            id: id("id"),
-            ename: obj
-                .get("ename")
-                .and_then(Value::as_str)
-                .unwrap_or("Error")
-                .to_string(),
-            evalue: obj
-                .get("evalue")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string(),
-            traceback: obj
-                .get("traceback")
-                .and_then(Value::as_array)
-                .map_or_default(|a| {
-                    a.iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_string)
-                        .collect()
-                }),
+        Some("display") => Ok(Event::Display {
+            id: map.get_mut("id").and_then(take_string),
+            data: map.remove("data").unwrap_or(Value::Null),
         }),
-        EventKind::Done => {
-            let id =
-                id("id").ok_or_else(|| ProtocolLineError::DoneWithoutId { line: clipped() })?;
+        Some("host_request") => {
+            let id = map
+                .get_mut("id")
+                .and_then(take_string)
+                .ok_or_else(|| ProtocolLineError::HostRequestWithoutId { line: clipped() })?;
+            let data = map.remove("data").unwrap_or(Value::Null);
+            let origin = map.get_mut("cell").map_or(RequestOrigin::Unstated, |cell| {
+                RequestOrigin::Cell(take_string(cell))
+            });
+            Ok(Event::HostRequest { id, data, origin })
+        }
+        Some("error") => Ok(Event::Error {
+            id: map.get_mut("id").and_then(take_string),
+            ename: map
+                .get_mut("ename")
+                .and_then(take_string)
+                .unwrap_or_else(|| "Error".to_owned()),
+            evalue: map
+                .get_mut("evalue")
+                .and_then(take_string)
+                .unwrap_or_default(),
+            traceback: if let Some(Value::Array(values)) = map.get_mut("traceback") {
+                values.iter_mut().filter_map(take_string).collect()
+            } else {
+                Vec::new()
+            },
+        }),
+        Some("done") => {
+            let id = map
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .ok_or_else(|| ProtocolLineError::DoneWithoutId { line: clipped() })?;
             Ok(Event::Done { id, fields: value })
         }
+        None | Some(_) => Err(ProtocolLineError::UnknownEvent { line: clipped() }),
     }
 }
 
-/// The protocol's event names, parsed from a frame's `event` field.
-#[derive(Clone, Copy)]
-enum EventKind {
-    Ready,
-    Stdout,
-    Stderr,
-    Result,
-    Display,
-    HostRequest,
-    Error,
-    Done,
-}
-
-impl EventKind {
-    fn parse(name: &str) -> Option<Self> {
-        Some(match name {
-            "ready" => Self::Ready,
-            "stdout" => Self::Stdout,
-            "stderr" => Self::Stderr,
-            "result" => Self::Result,
-            "display" => Self::Display,
-            "host_request" => Self::HostRequest,
-            "error" => Self::Error,
-            "done" => Self::Done,
-            _ => return None,
-        })
-    }
+fn take_string(value: &mut Value) -> Option<String> {
+    let Value::String(value) = value else {
+        return None;
+    };
+    Some(std::mem::take(value))
 }
 
 fn clip(line: &str) -> &str {
