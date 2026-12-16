@@ -29,11 +29,11 @@ use crate::types::{
     AnyTaskRecord, CheckpointInfo, ConversationId, ConversationOwner, ConversationOwnership,
     ConversationParent, ConversationQuery, ConversationRecord, Cursor, DocumentAddress,
     DocumentBase, DocumentCommitChange, DocumentContent, DocumentCopySource, DocumentCreate,
-    DocumentFork, DocumentId, DocumentPoint, DocumentQuery, DocumentRecord, DocumentRecordScope,
-    DocumentScope, DurableId, EntryData, EntryDraft, EntryHead, EntryId, EntryQuery, EntryRecord,
-    Page, Seq, Storage, StorageWrite, SubmissionCreate, SubmissionId, SubmissionRecord,
-    SubmissionSettlement, TaskId, TaskOptions, TaskOwnership, TaskQuery, TaskState, TaskStatus,
-    TypedEntry, TypedEntryDraft, ROOT_CONVERSATION_ID,
+    DocumentFork, DocumentId, DocumentIdentity, DocumentPoint, DocumentQuery, DocumentRecord,
+    DocumentRecordScope, DocumentScope, DurableId, EntryData, EntryDraft, EntryHead, EntryId,
+    EntryQuery, EntryRecord, Page, Seq, Storage, StorageWrite, SubmissionCreate, SubmissionId,
+    SubmissionRecord, SubmissionSettlement, TaskId, TaskOptions, TaskOwnership, TaskQuery,
+    TaskState, TaskStatus, TypedEntry, TypedEntryDraft, ROOT_CONVERSATION_ID,
 };
 
 use super::error::{SessionError, SessionResult};
@@ -124,16 +124,10 @@ impl LoadedDocument {
 /// The root object of a tracked document value. Document trackers are only
 /// created from definition objects, so the root is always an object.
 pub(crate) fn object_value(value: &JsonValue) -> Arc<JsonObject> {
-    match value {
-        JsonValue::Object(object) => Arc::clone(object),
-        JsonValue::Null
-        | JsonValue::Bool(_)
-        | JsonValue::Number(_)
-        | JsonValue::String(_)
-        | JsonValue::Array(_) => {
-            unreachable!("document trackers are created from JSON objects")
-        }
-    }
+    let JsonValue::Object(object) = value else {
+        unreachable!("document trackers are created from JSON objects");
+    };
+    Arc::clone(object)
 }
 
 /// Erased document definition shared by a transaction and the cache.
@@ -244,7 +238,7 @@ impl DocumentEntry {
 
     fn begin(&mut self, target: DocumentTarget, change: Change) -> SessionResult<Draft> {
         self.target = Some(target);
-        Ok(self.change.insert(change).state()?)
+        self.change.insert(change).state().map_err(Into::into)
     }
 }
 
@@ -287,11 +281,10 @@ impl TxState {
     }
 
     fn abort_changes(&self) {
-        for document in &self.documents {
-            if let Some(change) = &document.change {
-                change.abort();
-            }
-        }
+        self.documents
+            .iter()
+            .filter_map(|document| document.change.as_ref())
+            .for_each(Change::abort);
     }
 
     fn assert_open(&self) -> SessionResult<()> {
@@ -435,7 +428,10 @@ impl Tx {
         F: Future<Output = Result<T, StorageError>> + Send + 'static,
     {
         let read = query(self.storage(), self.context().clone());
-        self.read(method, async move { Ok(read.await?) })
+        self.read(
+            method,
+            async move { read.await.map_err(SessionError::from) },
+        )
     }
 
     fn table_write(&self) -> SessionResult<MutexGuard<'_, TxState>> {
@@ -479,10 +475,11 @@ impl Tx {
     {
         let (storage, cx, token) = (self.storage(), self.context().clone(), *token);
         self.read("entry", async move {
-            match storage.entry(id, &cx).await? {
-                None => Ok(None),
-                Some(stored) => Ok(token.narrow(stored.entry)?),
-            }
+            storage
+                .entry(id, &cx)
+                .await?
+                .map_or(Ok(None), |stored| token.narrow(stored.entry))
+                .map_err(SessionError::from)
         })
     }
 
@@ -621,9 +618,10 @@ impl Tx {
         reserved_id: Option<ConversationId>,
     ) -> SessionResult<ConversationRecord> {
         let storage = self.storage();
-        let id = match reserved_id {
-            Some(id) => id,
-            None => self.mint_open().await?,
+        let id = if let Some(id) = reserved_id {
+            id
+        } else {
+            self.mint_open().await?
         };
         self.assert_open()?;
         let mut owner = None;
@@ -644,18 +642,17 @@ impl Tx {
             });
         }
         let record = ConversationRecord { id, parent, owner };
-        let copies = match parent {
-            None => Vec::new(),
-            Some(parent) => {
-                prepare_fork_document_copies(
-                    storage.as_ref(),
-                    parent.conversation_id,
-                    parent.at,
-                    id,
-                    self.context(),
-                )
-                .await?
-            }
+        let copies = if let Some(parent) = parent {
+            prepare_fork_document_copies(
+                storage.as_ref(),
+                parent.conversation_id,
+                parent.at,
+                id,
+                self.context(),
+            )
+            .await?
+        } else {
+            Vec::new()
         };
         {
             let mut state = self.lock_open()?;
@@ -677,11 +674,9 @@ impl Tx {
                 };
                 state.stage_document(entry);
             }
-            if let Some(parent) = parent {
-                state
-                    .fork_source_conversation_ids
-                    .insert(parent.conversation_id);
-            }
+            state
+                .fork_source_conversation_ids
+                .extend(parent.map(|parent| parent.conversation_id));
             state.created_conversation_ids.insert(id);
             state
                 .writes
@@ -705,8 +700,7 @@ impl Tx {
     ) -> TxFuture<EntryRecord> {
         let tx = self.clone();
         self.write(async move {
-            tx.require_conversation(conversation_id).await?;
-            tx.assert_open()?;
+            tx.require_conversation_open(conversation_id).await?;
             let id: EntryId = tx.mint_open().await?;
             let EntryDraft {
                 kind,
@@ -722,9 +716,12 @@ impl Tx {
                 kind,
                 id,
                 conversation_id,
-                head: head.map(|head| match head {
-                    EntryHead::SelfEntry => id,
-                    EntryHead::Entry(entry) => entry,
+                head: head.map(|head| {
+                    if let EntryHead::Entry(entry) = head {
+                        entry
+                    } else {
+                        id
+                    }
                 }),
                 by_task_id: tx.inner.scope.task_id,
             };
@@ -746,12 +743,12 @@ impl Tx {
     where
         D: EntryData + Send + 'static,
     {
-        let draft = match token.draft(&value) {
-            Ok(draft) => draft,
-            Err(error) => return rejected(error.into()),
-        };
-        let appended = self.append_entry(conversation_id, draft);
-        async move { Ok(TypedEntry::new(appended.await?, value.data)) }.boxed()
+        let draft = token.draft(&value).map_err(SessionError::from);
+        let data = value.data;
+        draft.map_or_else(rejected, |draft| {
+            let appended = self.append_entry(conversation_id, draft);
+            async move { appended.await.map(|entry| TypedEntry::new(entry, data)) }.boxed()
+        })
     }
 
     /// Create a durable task of `task` with `input`.
@@ -799,8 +796,7 @@ impl Tx {
                     "Tx.createTask() requires options.conversationId",
                 ));
             };
-            tx.require_conversation(conversation_id).await?;
-            tx.assert_open()?;
+            tx.require_conversation_open(conversation_id).await?;
             let checkpoint = task.initial(&input)?;
             let id: TaskId = tx.mint_open().await?;
             let record = AnyTaskRecord {
@@ -830,8 +826,7 @@ impl Tx {
     pub fn create_submission(&self, create: SubmissionCreate) -> TxFuture<SubmissionRecord> {
         let tx = self.clone();
         self.write(async move {
-            tx.require_conversation(create.conversation_id).await?;
-            tx.assert_open()?;
+            tx.require_conversation_open(create.conversation_id).await?;
             let id: SubmissionId = tx.mint_open().await?;
             let record = SubmissionRecord::from_create(create, id);
             tx.lock().submissions.push((id, record.clone()));
@@ -886,17 +881,16 @@ impl Tx {
         let mut state = self.table_write()?;
         let task = state.task_entry(value.id);
         let candidate = task.write.as_ref().map(|(_, record)| record);
-        if candidate.is_some_and(|candidate| candidate.state.status() == TaskStatus::Terminal) {
-            return Err(SessionError::error(format!(
-                "Task {} already has a terminal candidate",
-                value.id
-            )));
-        }
-        if candidate.is_some_and(|candidate| candidate.conversation_id != value.conversation_id) {
-            return Err(SessionError::error(format!(
-                "Task {} cannot change conversations",
-                value.id
-            )));
+        let problem = candidate.and_then(|candidate| {
+            (candidate.state.status() == TaskStatus::Terminal)
+                .then_some("already has a terminal candidate")
+                .or_else(|| {
+                    (candidate.conversation_id != value.conversation_id)
+                        .then_some("cannot change conversations")
+                })
+        });
+        if let Some(problem) = problem {
+            return Err(SessionError::error(format!("Task {} {problem}", value.id)));
         }
         let kind = task
             .write
@@ -924,9 +918,12 @@ impl Tx {
         self.lock()
             .writes
             .iter()
-            .filter_map(|write| match write {
-                StorageWrite::Conversation { value } => Some(*value),
-                _ => None,
+            .filter_map(|write| {
+                if let StorageWrite::Conversation { value } = write {
+                    Some(*value)
+                } else {
+                    None
+                }
             })
             .collect()
     }
@@ -952,10 +949,10 @@ impl Tx {
         seed: &D::Seed,
     ) -> TxFuture<Draft> {
         let resolved = resolve_token_address(token, locator);
-        match token.encode_seed(seed) {
-            Ok(seed) => self.doc_at(&erase(token), resolved, seed),
-            Err(error) => rejected(error.into()),
-        }
+        token
+            .encode_seed(seed)
+            .map_err(SessionError::from)
+            .map_or_else(rejected, |seed| self.doc_at(&erase(token), resolved, seed))
     }
 
     /// Retire the current incarnation at `token`'s address in this commit. A
@@ -990,30 +987,26 @@ impl Tx {
             }
         }
         let latest = state.latest_document_by_address.get(&resolved.id).copied();
-        let mut skip_load = false;
-        if let Some(index) = latest {
+        let skip_load = latest.is_some_and(|index| state.documents[index].retire_on_commit);
+        if let Some(index) = latest.filter(|index| !state.documents[*index].retire_on_commit) {
             let entry = &state.documents[index];
-            if entry.retire_on_commit {
-                skip_load = true;
-            } else {
-                if let Some(draft) = &entry.draft {
-                    return draft.clone().boxed();
-                }
-                if let Some(DocumentTarget::ForkCopy { record, source }) = entry.target.clone() {
-                    let tx = self.clone();
-                    let definition = definition.clone();
-                    let draft = self
-                        .track(async move {
-                            tx.acquire_fork_copy(index, definition, record, source)
-                                .await
-                        })
-                        .shared();
-                    state.documents[index].draft = Some(draft.clone());
-                    return draft.boxed();
-                }
+            if let Some(draft) = &entry.draft {
+                return draft.clone().boxed();
+            }
+            if let Some(DocumentTarget::ForkCopy { record, source }) = entry.target.clone() {
+                let tx = self.clone();
+                let definition = definition.clone();
+                let draft = self
+                    .track(async move {
+                        tx.acquire_fork_copy(index, definition, record, source)
+                            .await
+                    })
+                    .shared();
+                state.documents[index].draft = Some(draft.clone());
+                return draft.boxed();
             }
         }
-        let seed = if definition.is_family() { seed } else { None };
+        let seed = definition.is_family().then_some(seed).flatten();
         let index = state.stage_document(DocumentEntry::pending(resolved, definition));
         // Capture retirement before awaiting so a pending old acquisition and
         // its replacement stay distinct.
@@ -1175,13 +1168,17 @@ impl Tx {
 
     async fn find_retirement(&self, index: usize) -> SessionResult<()> {
         let (definition, address_id, address) = self.entry_parts(index);
-        let record = match self.inner.host.cached(&address_id) {
-            Some(loaded) => Some(loaded.record.clone()),
-            None => {
-                self.storage()
-                    .find_document(&address, DocumentPoint::Current, self.context())
-                    .await?
-            }
+        let cached = self
+            .inner
+            .host
+            .cached(&address_id)
+            .map(|loaded| loaded.record.clone());
+        let record = if let Some(record) = cached {
+            Some(record)
+        } else {
+            self.storage()
+                .find_document(&address, DocumentPoint::Current, self.context())
+                .await?
         };
         let mut state = self.lock_open()?;
         let Some(record) = record else {
@@ -1222,10 +1219,9 @@ impl Tx {
             ));
         }
         let result = self.prepare_and_assemble().await;
-        if result.is_err() {
+        result.inspect_err(|_| {
             self.lock().abort_changes();
-        }
-        result
+        })
     }
 
     async fn prepare_and_assemble(&self) -> SessionResult<Vec<StorageWrite>> {
@@ -1233,9 +1229,10 @@ impl Tx {
             // Prepare every open change; this revokes every draft.
             let mut state = self.lock();
             for document in &mut state.documents {
-                if let Some(change) = &document.change {
-                    document.prepared = Some(change.prepare()?);
-                }
+                let Some(change) = &document.change else {
+                    continue;
+                };
+                document.prepared = Some(change.prepare()?);
             }
         }
         self.assemble().await
@@ -1253,10 +1250,11 @@ impl Tx {
         let state = self.lock();
         let mut publications = Vec::new();
         for plan in &state.plans {
-            let committed = matches!(plan.record, PlanRecord::Committed(_));
-            let mut record = match &plan.record {
-                PlanRecord::Committed(record) => record.clone(),
-                PlanRecord::New(record) => DocumentRecord::from_create(record.clone(), seq),
+            let (committed, mut record) = match &plan.record {
+                PlanRecord::Committed(record) => (true, record.clone()),
+                PlanRecord::New(record) => {
+                    (false, DocumentRecord::from_create(record.clone(), seq))
+                }
             };
             if plan.retire {
                 record.retired_at = Some(seq);
@@ -1264,32 +1262,27 @@ impl Tx {
             if let Some(change) = &plan.change {
                 // A new incarnation is adopted unless it retires in the same
                 // commit; a loaded one only when it changed.
-                let adopt = match &change.loaded {
-                    None => !plan.retire,
-                    Some(_) => !change.ops.is_empty(),
-                };
+                let adopt = change
+                    .loaded
+                    .as_ref()
+                    .map_or(!plan.retire, |_| !change.ops.is_empty());
                 if adopt {
                     change.tracker.adopt(&change.prepared)?;
                 } else {
                     change.prepared.abort();
                 }
                 if let Some(loaded) = &change.loaded {
-                    if loaded.stored_version() < change.version {
-                        loaded
-                            .stored_version
-                            .store(change.version, Ordering::Relaxed);
-                    }
+                    loaded
+                        .stored_version
+                        .fetch_max(change.version, Ordering::Relaxed);
                     if adopt && !plan.retire {
                         self.inner.host.touch(&plan.address_id);
                     }
                     if let Some(StorageWrite::DocumentChange { content, .. }) = &plan.content {
-                        match content {
-                            DocumentContent::Base(_) => {
-                                loaded.deltas_since_base.store(0, Ordering::Relaxed);
-                            }
-                            DocumentContent::Delta(_) => {
-                                loaded.deltas_since_base.fetch_add(1, Ordering::Relaxed);
-                            }
+                        if matches!(content, DocumentContent::Base(_)) {
+                            loaded.deltas_since_base.store(0, Ordering::Relaxed);
+                        } else {
+                            loaded.deltas_since_base.fetch_add(1, Ordering::Relaxed);
                         }
                     }
                 } else if !plan.retire {
@@ -1328,11 +1321,10 @@ impl Tx {
                     source: *source,
                 });
             } else if let Some(change) = plan.change.as_ref().filter(|_| publishes(plan)) {
-                let ops = if change.loaded.is_none() {
-                    empty_operations()
-                } else {
-                    Arc::clone(&change.ops)
-                };
+                let ops = change
+                    .loaded
+                    .as_ref()
+                    .map_or_else(empty_operations, |_| Arc::clone(&change.ops));
                 publications.push(DocumentCommitChange::Document {
                     record,
                     conversation_id,
@@ -1394,13 +1386,11 @@ impl Tx {
                 .into_iter()
                 .map(|(_, value)| StorageWrite::Submission { value }),
         );
-        for (_, task) in &state.tasks {
-            if let Some((_, record)) = &task.write {
-                writes.push(StorageWrite::Task {
-                    value: record.clone(),
-                });
-            }
-        }
+        writes.extend(state.tasks.values().filter_map(|task| {
+            task.write.as_ref().map(|(_, record)| StorageWrite::Task {
+                value: record.clone(),
+            })
+        }));
         for plan in &mut plans {
             // Checkpoint predicates run last, after every validation.
             if let (
@@ -1411,7 +1401,7 @@ impl Tx {
                 Some(change),
             ) = (&plan.content, &plan.change)
             {
-                if let Some(loaded) = &change.loaded {
+                let checkpoint = change.loaded.as_ref().and_then(|loaded| {
                     let info = CheckpointInfo {
                         deltas_since_base: loaded.deltas_since_base(),
                     };
@@ -1419,25 +1409,22 @@ impl Tx {
                     let checkpoint = change.definition.as_ref().is_some_and(|definition| {
                         definition.checkpoint_when(&value, &change.ops, info)
                     });
-                    if checkpoint {
-                        plan.content = Some(StorageWrite::DocumentChange {
-                            id: *id,
-                            content: DocumentContent::Base(DocumentBase {
-                                version: change.version,
-                                value,
-                            }),
-                        });
-                    }
+                    checkpoint.then_some(value)
+                });
+                if let Some(value) = checkpoint {
+                    plan.content = Some(StorageWrite::DocumentChange {
+                        id: *id,
+                        content: DocumentContent::Base(DocumentBase {
+                            version: change.version,
+                            value,
+                        }),
+                    });
                 }
             }
-            if let Some(content) = &plan.content {
-                writes.push(content.clone());
-            }
-            if plan.retire {
-                writes.push(StorageWrite::DocumentRetire {
-                    id: plan.record.id(),
-                });
-            }
+            writes.extend(plan.content.iter().cloned());
+            writes.extend(plan.retire.then_some(StorageWrite::DocumentRetire {
+                id: plan.record.id(),
+            }));
         }
         state.plans = plans;
         Ok(writes)
@@ -1464,24 +1451,23 @@ impl Tx {
             .collect();
         if !terminal_tasks.is_empty() {
             let mut retiring = HashSet::new();
-            for plan in plans.iter_mut() {
+            for plan in plans.iter_mut().filter(|plan| {
                 let DocumentRecordScope::Task { task_id } = plan.record.scope() else {
-                    continue;
+                    return false;
                 };
-                if !terminal_tasks.iter().any(|(id, _)| *id == task_id) {
-                    continue;
-                }
+                terminal_tasks.iter().any(|(id, _)| *id == task_id)
+            }) {
                 plan.retire = true;
                 retiring.insert(plan.record.id());
             }
-            for (task_id, kind) in &terminal_tasks {
-                if *kind == TaskWriteKind::Create {
-                    continue;
-                }
+            for task_id in terminal_tasks
+                .iter()
+                .filter_map(|(task_id, kind)| (*kind != TaskWriteKind::Create).then_some(*task_id))
+            {
                 let mut cursor: Option<Cursor> = None;
                 loop {
                     let query = DocumentQuery {
-                        scope: DocumentScope::Task { task_id: *task_id },
+                        scope: DocumentScope::Task { task_id },
                         at: DocumentPoint::Current,
                         kind: None,
                     };
@@ -1493,10 +1479,11 @@ impl Tx {
                             self.context(),
                         )
                         .await?;
-                    for record in page.items {
-                        if !retiring.insert(record.id) {
-                            continue;
-                        }
+                    for record in page
+                        .items
+                        .into_iter()
+                        .filter(|record| retiring.insert(record.id()))
+                    {
                         plans.push(DocumentPlan {
                             address_id: address_id(&record_address(&record)),
                             record: PlanRecord::Committed(record),
@@ -1506,10 +1493,10 @@ impl Tx {
                             conversation_id: None,
                         });
                     }
-                    cursor = page.next;
-                    if cursor.is_none() {
+                    let Some(next) = page.next else {
                         break;
-                    }
+                    };
+                    cursor = Some(next);
                 }
             }
         }
@@ -1523,10 +1510,7 @@ impl Tx {
         &self,
         plans: &mut [DocumentPlan],
     ) -> SessionResult<()> {
-        for plan in plans.iter_mut() {
-            if !publishes(plan) {
-                continue;
-            }
+        for plan in plans.iter_mut().filter(|plan| publishes(plan)) {
             match plan.record.scope() {
                 DocumentRecordScope::Session => {}
                 DocumentRecordScope::Conversation {
@@ -1573,19 +1557,21 @@ impl Tx {
             let current = if let Some((_, record)) = &staged {
                 record
             } else {
-                committed = storage
-                    .submission(*id, self.context())
-                    .await?
-                    .ok_or_else(|| {
-                        SessionError::error(format!("Submission {id} does not exist"))
-                    })?;
+                let Some(record) = storage.submission(*id, self.context()).await? else {
+                    return Err(SessionError::error(format!(
+                        "Submission {id} does not exist"
+                    )));
+                };
+                committed = record;
                 &committed
             };
-            if let Some(next) = apply_submission_change(current, change)? {
-                match staged {
-                    Some((_, record)) => *record = next,
-                    None => submissions.push((*id, next)),
-                }
+            let Some(next) = apply_submission_change(current, change)? else {
+                continue;
+            };
+            if let Some((_, record)) = staged {
+                *record = next;
+            } else {
+                submissions.push((*id, next));
             }
         }
 
@@ -1598,26 +1584,29 @@ impl Tx {
     async fn validate_owners(&self) -> SessionResult<()> {
         let owners: Vec<(&'static str, TaskId)> = {
             let state = self.lock();
-            let mut owners = Vec::new();
-            for write in &state.writes {
-                if let StorageWrite::Conversation {
-                    value:
-                        ConversationRecord {
-                            owner: Some(owner), ..
-                        },
-                } = write
-                {
-                    owners.push(("Conversation owner task", owner.task_id));
-                }
-            }
-            for (_, task) in &state.tasks {
-                if let Some((TaskWriteKind::Create, record)) = &task.write {
-                    if let Some(owner) = record.owner {
-                        owners.push(("Task owner", owner));
-                    }
-                }
-            }
-            owners
+            state
+                .writes
+                .iter()
+                .filter_map(|write| {
+                    let StorageWrite::Conversation {
+                        value:
+                            ConversationRecord {
+                                owner: Some(owner), ..
+                            },
+                    } = write
+                    else {
+                        return None;
+                    };
+                    Some(("Conversation owner task", owner.task_id))
+                })
+                .chain(state.tasks.values().filter_map(|task| {
+                    let Some((TaskWriteKind::Create, record)) = &task.write else {
+                        return None;
+                    };
+                    let owner = record.owner?;
+                    Some(("Task owner", owner))
+                }))
+                .collect()
         };
         for (what, task_id) in owners {
             let Some(task) = self.current_task(task_id).await? else {
@@ -1625,17 +1614,14 @@ impl Tx {
                     "{what} {task_id} does not exist"
                 )));
             };
-            let status = match task.state.status() {
-                TaskStatus::Terminal => Some("terminal"),
-                TaskStatus::Completing => Some("completing"),
-                TaskStatus::Pending | TaskStatus::Running | TaskStatus::Waiting => None,
-            };
-            if let Some(status) = status {
-                return Err(SessionError::error(format!("{what} {task_id} is {status}")));
-            }
-            if task.abort_requested {
+            let status = task.state.status();
+            let problem = matches!(status, TaskStatus::Terminal)
+                .then_some("terminal")
+                .or_else(|| matches!(status, TaskStatus::Completing).then_some("completing"))
+                .or_else(|| task.abort_requested.then_some("abort-marked"));
+            if let Some(problem) = problem {
                 return Err(SessionError::error(format!(
-                    "{what} {task_id} is abort-marked"
+                    "{what} {task_id} is {problem}"
                 )));
             }
         }
@@ -1654,20 +1640,20 @@ impl Tx {
                     "Cannot change fork source document {id} in the fork transaction"
                 )));
             }
-            if let DocumentRecordScope::Conversation {
+            let DocumentRecordScope::Conversation {
                 conversation_id,
                 semantics,
             } = plan.record.scope()
-            {
-                if state
-                    .fork_source_conversation_ids
-                    .contains(&conversation_id)
-                    && semantics.fork() == DocumentFork::Current
-                {
-                    return Err(SessionError::error(format!(
-                        "Cannot fork conversation {conversation_id} while changing its current-policy documents"
-                    )));
-                }
+            else {
+                continue;
+            };
+            let known = state
+                .fork_source_conversation_ids
+                .contains(&conversation_id);
+            if known && semantics.fork() == DocumentFork::Current {
+                return Err(SessionError::error(format!(
+                    "Cannot fork conversation {conversation_id} while changing its current-policy documents"
+                )));
             }
         }
         Ok(())
@@ -1677,17 +1663,18 @@ impl Tx {
         if self.lock().created_conversation_ids.contains(&id) {
             return Ok(());
         }
-        if self
-            .storage()
-            .conversation(id, self.context())
-            .await?
-            .is_none()
-        {
+        let Some(_) = self.storage().conversation(id, self.context()).await? else {
             return Err(SessionError::error(format!(
                 "Conversation {id} does not exist"
             )));
-        }
+        };
         Ok(())
+    }
+
+    async fn require_conversation_open(&self, id: ConversationId) -> SessionResult<()> {
+        self.require_conversation(id)
+            .await
+            .and_then(|()| self.assert_open())
     }
 
     /// Latest candidate task record, falling back to committed state; not a
@@ -1699,9 +1686,10 @@ impl Tx {
             .get(&id)
             .and_then(|task| task.write.as_ref())
             .map(|(_, record)| record.clone());
-        match candidate {
-            Some(record) => Ok(Some(record)),
-            None => self.committed_task(id).await,
+        if let Some(record) = candidate {
+            Ok(Some(record))
+        } else {
+            self.committed_task(id).await
         }
     }
 
@@ -1711,7 +1699,7 @@ impl Tx {
         task.committed_read
             .get_or_insert_with(|| {
                 let (storage, cx) = (self.storage(), self.context().clone());
-                async move { Ok(storage.task(id, &cx).await?) }
+                async move { storage.task(id, &cx).await.map_err(SessionError::from) }
                     .boxed()
                     .shared()
             })
@@ -1726,15 +1714,16 @@ pub(crate) fn erase<D: DocToken>(token: &D) -> Definition {
 
 /// Await a spawned operation, resuming its panic.
 pub(crate) async fn join<T>(handle: tokio::task::JoinHandle<SessionResult<T>>) -> SessionResult<T> {
-    match handle.await {
-        Ok(result) => result,
-        Err(error) => match error.try_into_panic() {
-            Ok(panic) => std::panic::resume_unwind(panic),
-            Err(_) => Err(SessionError::error(
-                "Session operation was cancelled by runtime shutdown",
-            )),
-        },
-    }
+    handle.await.unwrap_or_else(|error| {
+        error.try_into_panic().map_or_else(
+            |_| {
+                Err(SessionError::error(
+                    "Session operation was cancelled by runtime shutdown",
+                ))
+            },
+            |panic| std::panic::resume_unwind(panic),
+        )
+    })
 }
 
 /// Lifecycle times: `started_at` on the first change to `running`, `ended_at`

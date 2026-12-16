@@ -263,6 +263,10 @@ fn ready<T: Send + 'static>(result: SessionResult<T>) -> BoxFuture<'static, Sess
     futures::future::ready(result).boxed()
 }
 
+fn lock_poison<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 impl Session {
     /// A plain Session over `storage` with the system clock and the default
     /// document retention.
@@ -366,7 +370,7 @@ impl Session {
     ///
     /// As described.
     pub fn assert_usable(&self) -> SessionResult<()> {
-        self.inner.assert_usable()
+        self.inner.usable_state().map(drop)
     }
 
     /// Run one atomic transaction on the Session mutation line. The commit is
@@ -384,6 +388,17 @@ impl Session {
         self.commit_with(change, cx, TransactionScope::default())
     }
 
+    /// Run `build` unless the Session is closed or failed.
+    fn usable<T: Send + 'static>(
+        &self,
+        build: impl FnOnce() -> BoxFuture<'static, SessionResult<T>>,
+    ) -> BoxFuture<'static, SessionResult<T>> {
+        if let Err(error) = self.assert_usable() {
+            return ready(Err(error));
+        }
+        build()
+    }
+
     /// Internal commit binding `scope`: the default `tx.create_task()`
     /// conversation and the task attributed to appended entries.
     pub fn commit_with<T, F, Fut>(
@@ -397,13 +412,12 @@ impl Session {
         F: FnOnce(Tx) -> Fut + Send + 'static,
         Fut: Future<Output = SessionResult<T>> + Send + 'static,
     {
-        if let Err(error) = self.inner.assert_usable() {
-            return ready(Err(error));
-        }
         let cx = cx.clone();
-        self.inner
-            .enqueue_healthy(move |inner| inner.run_commit(change, cx, scope))
-            .boxed()
+        self.usable(move || {
+            self.inner
+                .enqueue_healthy(move |inner| inner.run_commit(change, cx, scope))
+                .boxed()
+        })
     }
 
     /// Internal: run a read-only job on the mutation line so multi-read
@@ -416,16 +430,15 @@ impl Session {
         T: Send + 'static,
         Fut: Future<Output = SessionResult<T>> + Send + 'static,
     {
-        if let Err(error) = self.inner.assert_usable() {
-            return ready(Err(error));
-        }
-        self.inner
-            .enqueue_healthy(move |inner| async move {
-                // Keep the Session alive even if the caller drops its last handle.
-                let _session = inner;
-                job.await
-            })
-            .boxed()
+        self.usable(move || {
+            self.inner
+                .enqueue_healthy(move |inner| async move {
+                    // Keep the Session alive even if the caller drops its last handle.
+                    let _session = inner;
+                    job.await
+                })
+                .boxed()
+        })
     }
 
     /// Internal: a conversation document's current incarnation and value, for
@@ -520,38 +533,37 @@ impl Session {
         resolved: ResolvedAddress,
         cx: &Context,
     ) -> BoxFuture<'static, SessionResult<Option<Arc<JsonObject>>>> {
-        if let Err(error) = self.inner.assert_usable() {
-            return ready(Err(error));
-        }
-        let definition = definition.clone();
-        let cached = self
-            .inner
-            .lock()
-            .cache
-            .get(&resolved.id)
-            .filter(|cached| cached.value_version == definition.version())
-            .cloned();
-        let loaded = if let Some(cached) = cached {
-            self.inner.touch_document(&resolved.id);
-            ready(Ok(Some(cached)))
-        } else {
-            let (definition, cx) = (definition.clone(), cx.clone());
-            self.inner
-                .enqueue_healthy(move |inner| async move {
-                    inner
-                        .load_document(definition, resolved.id, resolved.address, cx)
-                        .await
-                })
-                .boxed()
-        };
-        async move {
-            let Some(loaded) = loaded.await? else {
-                return Ok(None);
+        self.usable(move || {
+            let definition = definition.clone();
+            let cached = self
+                .inner
+                .lock()
+                .cache
+                .get(&resolved.id)
+                .filter(|cached| cached.value_version == definition.version())
+                .cloned();
+            let loaded = if let Some(cached) = cached {
+                self.inner.touch_document(&resolved.id);
+                ready(Ok(Some(cached)))
+            } else {
+                let (definition, cx) = (definition.clone(), cx.clone());
+                self.inner
+                    .enqueue_healthy(move |inner| async move {
+                        inner
+                            .load_document(definition, resolved.id, resolved.address, cx)
+                            .await
+                    })
+                    .boxed()
             };
-            loaded.check_definition(&definition)?;
-            Ok(Some(loaded.value()))
-        }
-        .boxed()
+            async move {
+                let Some(loaded) = loaded.await? else {
+                    return Ok(None);
+                };
+                loaded.check_definition(&definition)?;
+                Ok(Some(loaded.value()))
+            }
+            .boxed()
+        })
     }
 
     /// Attached read-only replicated state of the document at `resolved`,
@@ -562,30 +574,32 @@ impl Session {
         resolved: ResolvedAddress,
         cx: &Context,
     ) -> BoxFuture<'static, SessionResult<Option<DocumentState>>> {
-        if let Err(error) = self.inner.assert_usable() {
-            return ready(Err(error));
-        }
-        self.inner
-            .observe_document(
-                definition,
-                resolved,
-                cx,
-                /*cancellation*/ None,
-                |inner, loaded| {
-                    let (source, detach) = inner.attach_document(loaded, |value, release| {
-                        CommittedStateSource::new(&value, release)
-                    })?;
-                    let reporter = inner.reporter();
-                    let options = ReplicatedStateSourceOptions {
-                        on_error: Some(Arc::new(move |error| reporter(SessionError::other(error)))),
-                    };
-                    replicated_state_from_source(&source, options).map_err(|error| {
-                        detach();
-                        SessionError::other(error)
-                    })
-                },
-            )
-            .boxed()
+        self.usable(move || {
+            self.inner
+                .observe_document(
+                    definition,
+                    resolved,
+                    cx,
+                    /*cancellation*/ None,
+                    |inner, loaded| {
+                        let (source, detach) = inner
+                            .attach_document(loaded, |value, release| {
+                                CommittedStateSource::new(&value, release)
+                            })?;
+                        let reporter = inner.reporter();
+                        let options = ReplicatedStateSourceOptions {
+                            on_error: Some(Arc::new(move |error| {
+                                reporter(SessionError::other(error));
+                            })),
+                        };
+                        replicated_state_from_source(&source, options).map_err(|error| {
+                            detach();
+                            SessionError::other(error)
+                        })
+                    },
+                )
+                .boxed()
+        })
     }
 
     /// Serialized exact-frame watch of the document at `resolved`; `None` when
@@ -596,31 +610,30 @@ impl Session {
         resolved: ResolvedAddress,
         cx: &Context,
     ) -> BoxFuture<'static, SessionResult<Option<DocumentWatch>>> {
-        if let Err(error) = self.inner.assert_usable() {
-            return ready(Err(error));
-        }
-        let signal = cx.abort_signal();
-        let watch = self.inner.observe_document(
-            definition,
-            resolved,
-            cx,
-            signal.clone(),
-            |inner, loaded| {
-                let report = inner.reporter();
-                let (watch, _) = inner.attach_document(loaded, |value, release| {
-                    CommittedWatch::new(value, release, report, None)
-                })?;
-                Ok(watch)
-            },
-        );
-        async move {
-            let Some(watch) = watch.await? else {
-                return Ok(None);
-            };
-            watch.bind_cancellation(signal.as_ref())?;
-            Ok(Some(watch))
-        }
-        .boxed()
+        self.usable(move || {
+            let signal = cx.abort_signal();
+            let watch = self.inner.observe_document(
+                definition,
+                resolved,
+                cx,
+                signal.clone(),
+                |inner, loaded| {
+                    let report = inner.reporter();
+                    let (watch, _) = inner.attach_document(loaded, |value, release| {
+                        CommittedWatch::new(value, release, report, None)
+                    })?;
+                    Ok(watch)
+                },
+            );
+            async move {
+                let Some(watch) = watch.await? else {
+                    return Ok(None);
+                };
+                watch.bind_cancellation(signal.as_ref())?;
+                Ok(Some(watch))
+            }
+            .boxed()
+        })
     }
 
     /// Value of a rewindable conversation document as of the visible entry `at`.
@@ -631,42 +644,42 @@ impl Session {
         at: EntryId,
         cx: &Context,
     ) -> BoxFuture<'static, SessionResult<Option<Arc<JsonObject>>>> {
-        if let Err(error) = self.inner.assert_usable() {
-            return ready(Err(error));
-        }
-        let DocumentScope::Conversation { conversation_id } = resolved.address.scope else {
-            return ready(Err(SessionError::type_error(
-                "Session.snapshotAsOf() requires a conversation document",
-            )));
-        };
-        let (definition, cx) = (definition.clone(), cx.clone());
-        self.inner
-            .enqueue_healthy(move |inner| async move {
-                let storage = &inner.storage;
-                let Some(stored_entry) = storage.entry_in(conversation_id, at, &cx).await? else {
-                    return Err(SessionError::error(format!(
-                        "Entry {at} is not visible from conversation {conversation_id}"
-                    )));
-                };
-                let address = DocumentAddress {
-                    scope: DocumentScope::Conversation {
-                        conversation_id: stored_entry.entry.conversation_id,
-                    },
-                    ..resolved.address
-                };
-                let point = DocumentPoint::At(stored_entry.commit_seq);
-                let Some(record) = storage.find_document(&address, point, &cx).await? else {
-                    return Ok(None);
-                };
-                let Some(stored) = storage.document(record.id, point, &cx).await? else {
-                    return Err(SessionError::error(format!(
-                        "Historical document {} ({}) cannot be read",
-                        record.id, record.kind
-                    )));
-                };
-                Ok(Some(materialize_document(definition.as_ref(), &stored)?))
-            })
-            .boxed()
+        self.usable(move || {
+            let DocumentScope::Conversation { conversation_id } = resolved.address.scope else {
+                return ready(Err(SessionError::type_error(
+                    "Session.snapshotAsOf() requires a conversation document",
+                )));
+            };
+            let (definition, cx) = (definition.clone(), cx.clone());
+            self.inner
+                .enqueue_healthy(move |inner| async move {
+                    let storage = &inner.storage;
+                    let Some(stored_entry) = storage.entry_in(conversation_id, at, &cx).await?
+                    else {
+                        return Err(SessionError::error(format!(
+                            "Entry {at} is not visible from conversation {conversation_id}"
+                        )));
+                    };
+                    let address = DocumentAddress {
+                        scope: DocumentScope::Conversation {
+                            conversation_id: stored_entry.entry.conversation_id,
+                        },
+                        ..resolved.address
+                    };
+                    let point = DocumentPoint::At(stored_entry.commit_seq);
+                    let Some(record) = storage.find_document(&address, point, &cx).await? else {
+                        return Ok(None);
+                    };
+                    let Some(stored) = storage.document(record.id, point, &cx).await? else {
+                        return Err(SessionError::error(format!(
+                            "Historical document {} ({}) cannot be read",
+                            record.id, record.kind
+                        )));
+                    };
+                    Ok(Some(materialize_document(definition.as_ref(), &stored)?))
+                })
+                .boxed()
+        })
     }
 
     /// Seal admission, settle admitted commits, then close storage.
@@ -780,7 +793,7 @@ impl Observer for DocumentWatch {
 
 impl SessionInner {
     fn lock(&self) -> MutexGuard<'_, SessionState> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        lock_poison(&self.state)
     }
 
     /// `report()` as a value, for observers that outlive the call.
@@ -847,13 +860,13 @@ impl SessionInner {
     }
 
     /// `SessionFailed` when failed, else `Session is closed` when closing.
-    fn assert_usable(&self) -> SessionResult<()> {
+    fn usable_state(&self) -> SessionResult<MutexGuard<'_, SessionState>> {
         let state = self.lock();
         Self::healthy(&state)?;
         if state.closing.is_some() {
             return Err(SessionError::error("Session is closed"));
         }
-        Ok(())
+        Ok(state)
     }
 
     fn assert_healthy(&self) -> SessionResult<()> {
@@ -967,13 +980,22 @@ impl SessionInner {
         listeners: fn(&mut SessionState) -> &mut Vec<(u64, L)>,
         listener: L,
     ) -> SessionResult<Unsubscribe> {
-        self.assert_usable()?;
-        let mut state = self.lock();
+        // Close drains its listeners under this same guard.
+        let mut state = self.usable_state()?;
+        Ok(self.register(&mut state, listeners, listener))
+    }
+
+    fn register<L: 'static>(
+        &self,
+        state: &mut SessionState,
+        listeners: fn(&mut SessionState) -> &mut Vec<(u64, L)>,
+        listener: L,
+    ) -> Unsubscribe {
         let id = state.next_listener;
         state.next_listener += 1;
-        listeners(&mut state).push((id, listener));
+        listeners(state).push((id, listener));
         let this = self.this.clone();
-        Ok(Unsubscribe::new(move || {
+        Unsubscribe::new(move || {
             let Some(inner) = this.upgrade() else {
                 return false;
             };
@@ -982,7 +1004,7 @@ impl SessionInner {
             let before = entries.len();
             entries.retain(|(other, _)| *other != id);
             entries.len() != before
-        }))
+        })
     }
 
     async fn run_commit<T, F, Fut>(
@@ -1131,9 +1153,7 @@ impl SessionInner {
             let subscriptions = Arc::clone(&subscriptions);
             let unpin = Arc::clone(&unpin);
             Arc::new(move || {
-                let taken = std::mem::take(
-                    &mut *subscriptions.lock().unwrap_or_else(PoisonError::into_inner),
-                );
+                let taken = std::mem::take(&mut *lock_poison(&subscriptions));
                 for subscription in taken {
                     subscription.unsubscribe();
                 }
@@ -1144,65 +1164,55 @@ impl SessionInner {
         let observer = create(Some(loaded.value()), Box::new(move || release()));
         let observed_version = Mutex::new(loaded.value_version);
         let record_id = loaded.record.id;
-        let commit = {
+        let commit: InternalCommitListener = {
             let observer = observer.clone();
             let unpin = Arc::clone(&unpin);
-            self.subscribe::<InternalCommitListener>(
-                |state| &mut state.internal_listeners,
-                Arc::new(move |publication, cx| {
-                    for change in &publication.changes {
-                        let CommitChange::Document(DocumentCommitChange::Document {
-                            record,
-                            version,
-                            value,
-                            ops,
-                            ..
-                        }) = change
-                        else {
-                            continue;
-                        };
-                        if record.id != record_id {
-                            continue;
-                        }
-                        let ops = observed_operations(&observed_version, *version, value, ops);
-                        // A migration-only base changes nothing for an observer of
-                        // the new version.
-                        if ops.is_empty() {
-                            continue;
-                        }
-                        // A retired incarnation never changes again: its
-                        // observers keep their last value but pin nothing.
-                        if value.is_none() {
-                            unpin();
-                        }
-                        observer.advance_document(value.clone(), ops, cx);
+            Arc::new(move |publication, cx| {
+                for change in &publication.changes {
+                    let CommitChange::Document(DocumentCommitChange::Document {
+                        record,
+                        version,
+                        value,
+                        ops,
+                        ..
+                    }) = change
+                    else {
+                        continue;
+                    };
+                    if record.id != record_id {
+                        continue;
                     }
-                    Ok(())
-                }),
-            )
-        }
-        .inspect_err(|_| unpin())?;
-        let close = {
+                    let ops = observed_operations(&observed_version, *version, value, ops);
+                    // A migration-only base changes nothing for an observer of
+                    // the new version.
+                    if ops.is_empty() {
+                        continue;
+                    }
+                    // A retired incarnation never changes again: its
+                    // observers keep their last value but pin nothing.
+                    if value.is_none() {
+                        unpin();
+                    }
+                    observer.advance_document(value.clone(), ops, cx);
+                }
+                Ok(())
+            })
+        };
+        let close: CloseListener = {
             let observer = observer.clone();
             let session = self.this.clone();
-            self.subscribe::<CloseListener>(
-                |state| &mut state.close_listeners,
-                Arc::new(move || {
-                    let failure = session
-                        .upgrade()
-                        .and_then(|inner| inner.lock().failure.clone());
-                    observer.end_session(failure);
-                }),
-            )
-        }
-        .inspect_err(|_| {
-            commit.unsubscribe();
-            unpin();
-        })?;
-        subscriptions
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .extend([commit, close]);
+            Arc::new(move || {
+                let failure = session
+                    .upgrade()
+                    .and_then(|inner| inner.lock().failure.clone());
+                observer.end_session(failure);
+            })
+        };
+        // Make the pair detachable before close can publish either callback.
+        let mut state = self.usable_state().inspect_err(|_| unpin())?;
+        let commit = self.register(&mut state, |s| &mut s.internal_listeners, commit);
+        let close = self.register(&mut state, |s| &mut s.close_listeners, close);
+        lock_poison(&subscriptions).extend([commit, close]);
         Ok((observer, detach))
     }
 
@@ -1460,7 +1470,7 @@ fn observed_operations(
         return Arc::clone(&RETIREMENT_OPERATIONS);
     };
     let version = version.expect("a published document value carries its version");
-    let mut observed = observed.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut observed = lock_poison(observed);
     if version == *observed {
         return Arc::clone(ops);
     }
