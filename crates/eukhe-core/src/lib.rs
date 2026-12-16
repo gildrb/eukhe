@@ -25,6 +25,7 @@
 
 pub mod admission;
 pub mod agent_messaging;
+mod html;
 // RLM kernel subsystem: persistent IPython kernel lifecycle.
 pub mod agent_log;
 pub mod auth;

@@ -114,10 +114,26 @@ fn to_credentials(
 /// the callback redirect, the scopes, and the resource indicator.
 fn authorization_url(endpoint: &str, params: &[(String, String)]) -> Result<String> {
     let mut url = Url::parse(endpoint).map_err(|_| anyhow!("Authorization endpoint is invalid"))?;
-    for (name, value) in params {
-        url.query_pairs_mut().append_pair(name, value);
-    }
+    url.query_pairs_mut().extend_pairs(
+        params
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str())),
+    );
     Ok(url.to_string())
+}
+
+/// Append a query or form parameter whose value is present.
+fn push_present_param(params: &mut Vec<(String, String)>, name: &str, value: Option<&str>) {
+    if let Some(value) = value {
+        params.push((name.to_string(), value.to_string()));
+    }
+}
+
+/// Append a query or form parameter whose value is non-empty.
+fn push_nonempty_param(params: &mut Vec<(String, String)>, name: &str, value: &str) {
+    if !value.is_empty() {
+        params.push((name.to_string(), value.to_string()));
+    }
 }
 
 /// Run one interactive login for a server; the returned credential is
@@ -190,12 +206,8 @@ pub async fn mcp_login(
         ("code_challenge_method".to_string(), "S256".to_string()),
         ("state".to_string(), state.clone()),
     ];
-    if !scope.is_empty() {
-        auth_params.push(("scope".to_string(), scope));
-    }
-    if let Some(resource) = &discovery.resource {
-        auth_params.push(("resource".to_string(), resource.clone()));
-    }
+    push_nonempty_param(&mut auth_params, "scope", &scope);
+    push_present_param(&mut auth_params, "resource", discovery.resource.as_deref());
     let auth_url = authorization_url(&discovery.metadata.authorization_endpoint, &auth_params)?;
     ui.on_auth(
         &auth_url,
@@ -221,18 +233,18 @@ pub async fn mcp_login(
             (None, Some(error))
         }
     };
-    let callback_live = server.is_some();
     let wait_once = || async {
-        match &server {
+        match server.as_ref() {
             Some(server) => server.wait_for_code().await,
-            // Never polled: the race arm is off without a server.
-            None => std::future::pending::<CallbackResult>().await,
+            None => std::future::pending().await,
         }
     };
     let mut wait = pin!(wait_once());
+    let accept =
+        |input: &str| parse_redirect_input(input).and_then(|pasted| pasted.verify_state(&state));
     loop {
         let code = loop {
-            if !callback_live && manual.is_none() {
+            if server.is_none() && manual.is_none() {
                 // No browser hand-back and no paste surface: the blocking
                 // prompt is the only input (a refusing surface reports the
                 // port failure that left it).
@@ -243,17 +255,16 @@ pub async fn mcp_login(
                     )
                     .await
                     .map_err(|prompt_error| bind_error.take().unwrap_or(prompt_error))?;
-                break parse_redirect_input(&input)
-                    .and_then(|pasted| pasted.verify_state(&state))?;
+                break accept(&input)?;
             }
             let step = tokio::select! {
-                settled = &mut wait, if callback_live => RaceStep::Callback(settled),
+                settled = &mut wait => RaceStep::Callback(settled),
                 answer = async {
                     match manual.as_mut() {
-                        Some(field) => field.await,
+                        Some(manual) => manual.await,
                         None => std::future::pending().await,
                     }
-                }, if manual.is_some() => RaceStep::Paste(answer),
+                } => RaceStep::Paste(answer),
             };
             match step {
                 // The wait re-arms for the next browser hit either way.
@@ -271,17 +282,13 @@ pub async fn mcp_login(
                     ui.on_input_rejected(&rejected.to_string());
                 }
                 RaceStep::Paste(None) => bail!("Login cancelled"),
-                RaceStep::Paste(Some(input)) => {
-                    match parse_redirect_input(&input)
-                        .and_then(|pasted| pasted.verify_state(&state))
-                    {
-                        Ok(accepted) => break accepted,
-                        Err(rejected) => {
-                            ui.on_input_rejected(&rejected.to_string());
-                            manual = ui.on_manual_code_input();
-                        }
+                RaceStep::Paste(Some(input)) => match accept(&input) {
+                    Ok(accepted) => break accepted,
+                    Err(rejected) => {
+                        ui.on_input_rejected(&rejected.to_string());
+                        manual = ui.on_manual_code_input();
                     }
-                }
+                },
             }
         };
         // The callback won: the pending paste prompt goes away.
@@ -295,9 +302,7 @@ pub async fn mcp_login(
             ("client_id".to_string(), client_id.clone()),
             ("code_verifier".to_string(), verifier.clone()),
         ];
-        if let Some(resource) = &discovery.resource {
-            token_params.push(("resource".to_string(), resource.clone()));
-        }
+        push_present_param(&mut token_params, "resource", discovery.resource.as_deref());
         match exchange_token(http, &discovery.metadata.token_endpoint, &token_params).await {
             Ok(token) => {
                 return Ok(to_credentials(
@@ -377,7 +382,8 @@ pub async fn mcp_refresh_token(
             );
         }
     }
-    if resource.is_some() != issuer.is_some() {
+    let has_resource = resource.is_some();
+    if has_resource != issuer.is_some() {
         bail!(
             "Stored OAuth credentials for {} have incomplete resource binding; re-run /mcp \
              login {}",
@@ -397,7 +403,7 @@ pub async fn mcp_refresh_token(
     };
 
     let discovery = discover(http, &config.url).await?;
-    if resource.is_some() != discovery.resource.is_some() {
+    if has_resource != discovery.resource.is_some() {
         bail!(
             "OAuth discovery mode changed for {}; re-run /mcp login {}",
             config.url,
@@ -442,12 +448,8 @@ pub async fn mcp_refresh_token(
         ("grant_type".to_string(), "refresh_token".to_string()),
         ("refresh_token".to_string(), refresh_token.to_string()),
     ];
-    if !client_id.is_empty() {
-        refresh_params.push(("client_id".to_string(), client_id.clone()));
-    }
-    if let Some(resource) = resource {
-        refresh_params.push(("resource".to_string(), resource.clone()));
-    }
+    push_nonempty_param(&mut refresh_params, "client_id", &client_id);
+    push_present_param(&mut refresh_params, "resource", resource.as_deref());
     let token = exchange_token(http, &token_endpoint, &refresh_params).await?;
     Ok(to_credentials(
         token,

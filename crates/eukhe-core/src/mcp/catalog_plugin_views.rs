@@ -498,24 +498,23 @@ pub fn build_connection_views(
             });
         }
     }
-    let user_rows: Vec<(&str, &McpServerConfig, McpPluginView)> = inputs
-        .user_views()
-        .filter(|(_, _, plugin)| !plugin.connection_ids.is_empty())
-        .collect();
-    connected.extend(user_rows.iter().map(|(name, _, _)| name.to_string()));
     views.extend(
-        user_rows
-            .into_iter()
-            .map(|(_, config, plugin)| McpConnectionView {
-                connection_id: plugin.service_id,
-                service_id: None,
-                label: plugin.label,
-                status: plugin.connection_status,
-                uses_oauth: plugin.uses_oauth,
-                transport: config.server_type().to_string(),
-                login_pending: plugin.login_pending,
-                source: ViewSource::User,
-                setup_hint: plugin.setup_hint,
+        inputs
+            .user_views()
+            .filter(|(_, _, plugin)| !plugin.connection_ids.is_empty())
+            .map(|(name, config, plugin)| {
+                connected.insert(name.to_string());
+                McpConnectionView {
+                    connection_id: plugin.service_id,
+                    service_id: None,
+                    label: plugin.label,
+                    status: plugin.connection_status,
+                    uses_oauth: plugin.uses_oauth,
+                    transport: config.server_type().to_string(),
+                    login_pending: plugin.login_pending,
+                    source: ViewSource::User,
+                    setup_hint: plugin.setup_hint,
+                }
             }),
     );
     views.extend(

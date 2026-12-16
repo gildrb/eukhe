@@ -7,6 +7,7 @@
 //! for the flow to take; the slot re-arms once taken. The served pages
 //! keep the TS product's success/error wording.
 
+use crate::html::escape;
 use std::sync::Arc;
 
 use crate::auth::redirect_input::{
@@ -276,21 +277,6 @@ async fn write_response(
     stream.flush().await
 }
 
-fn escape_html(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for character in value.chars() {
-        match character {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            other => out.push(other),
-        }
-    }
-    out
-}
-
 /// The callback pages: a dark minimal page carrying the login's outcome.
 fn render_page(title: &str, message: &str) -> String {
     format!(
@@ -316,8 +302,8 @@ fn render_page(title: &str, message: &str) -> String {
   </main>
 </body>
 </html>"#,
-        escape_html(title),
-        escape_html(message),
+        escape(title),
+        escape(message),
     )
 }
 

@@ -339,24 +339,23 @@ pub(crate) fn account_states_for(
         super::catalog_schema::AuthStrategy::Oauth | super::catalog_schema::AuthStrategy::Unknown
     );
     let static_token = super::catalog_views::is_pasteable_token_service(service);
-    let mut ids = vec![service.service_id.clone()];
-    let mut aliases: Vec<String> = records
+    let mut aliases: Vec<&str> = records
         .values()
         .filter(|record| {
             record.service_id == service.service_id && record.connection_id != service.service_id
         })
-        .map(|record| record.connection_id.clone())
+        .map(|record| record.connection_id.as_str())
         .collect();
-    aliases.sort();
-    ids.extend(aliases);
-    ids.into_iter()
+    aliases.sort_unstable();
+    std::iter::once(service.service_id.as_str())
+        .chain(aliases)
         .map(|connection_id| {
             // The repair endpoint: an installed record/credential endpoint
             // the account is bound to wins over the catalog URL.
-            let endpoint = repair_endpoint(&connection_id, service, credentials, records)
+            let endpoint = repair_endpoint(connection_id, service, credentials, records)
                 .unwrap_or_else(|| url.to_string());
             account_state_for(
-                &connection_id,
+                connection_id,
                 &endpoint,
                 credentials,
                 records,

@@ -4,6 +4,7 @@
 //! files without taking ownership; the view is the live owner's when one
 //! answers, else the saved one.
 
+use crate::html::escape;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
@@ -180,22 +181,6 @@ async fn load(dir: &Path) -> anyhow::Result<(Store, Chat, Vec<String>, Option<Vi
         View::of(parts, chat.nodes())
     });
     Ok((store, chat, problems, live))
-}
-
-/// HTML text escaping.
-fn escape(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for character in text.chars() {
-        match character {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            other => out.push(other),
-        }
-    }
-    out
 }
 
 #[cfg(test)]
