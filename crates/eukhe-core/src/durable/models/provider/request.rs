@@ -36,13 +36,12 @@ pub(super) async fn run_request(
     // Sticky `model.backups` serving: a session a dead end moved to a
     // backup keeps asking for the model it failed on; the backup answers
     // for it until `/model` resets the choice.
-    let session_model = model.clone();
-    let model = sticky_backup(&inner, model);
+    let (session_reference, model) = sticky_backup(&inner, model);
     // Image-model routing: images on a text-only session model route to
     // the image role's model (`imageModel`, else `modelRoles.all`) or fail
     // with the actionable refusal.
     let images = context_has_images(&context);
-    let mut serving = match image_route::resolve(
+    let primary = match image_route::resolve(
         images,
         &model,
         || crate::models::roles::role_model(settings.cvars(), ModelRole::Image),
@@ -55,7 +54,6 @@ pub(super) async fn run_request(
             return;
         }
     };
-    let primary = serving.clone();
     let primary_reference = model_reference(&primary);
     let mut timing_clock = timing::RequestTimingWiring::enabled(settings.get_request_timing())
         .then(|| {
@@ -81,6 +79,8 @@ pub(super) async fn run_request(
     // oldest first (H3): the walk never sends the request back at once
     // to a provider it left.
     let mut chain: Vec<Model> = Vec::new();
+    // The chain has one slot per provider; account changes keep that slot.
+    let mut serving_at = 0;
     let mut tried: Vec<Tried> = Vec::new();
     let mut switches = 0u32;
     // A request that left its primary and gives up surfaces the primary's
@@ -108,16 +108,19 @@ pub(super) async fn run_request(
         primary_failure = Some(login_failed_message(&primary, &dead.error));
         left_for = Some(Why::Login);
         dispatch = original_dispatch(&inner, &dead.moved_to, carried.clone(), simple);
-        serving = dead.moved_to.clone();
         moved.push(dead.moved_to);
     }
     loop {
+        let serving = moved
+            .last()
+            .or_else(|| chain.get(serving_at))
+            .unwrap_or(&primary);
         // Each attempt opens with its own `start`, which drops the failed
         // attempt's partial downstream (the event protocol). A provider
         // whose login refresh just failed gets no send on the stale login.
         let mut events = match take_login_failure(&inner.logins, &serving.provider) {
-            Some(error) => login_failed_stream(&serving, &error),
-            None => dispatch(&serving, &context),
+            Some(error) => login_failed_stream(serving, &error),
+            None => dispatch(serving, &context),
         }
         .events();
         let mut message = loop {
@@ -201,12 +204,13 @@ pub(super) async fn run_request(
             return;
         }
 
-        let reference = model_reference(&serving);
+        let reference = model_reference(serving);
         let on_primary = reference == primary_reference;
         if on_primary {
-            primary_failure = Some(message.clone());
+            // This attempt owns the latest failure until a move actually happens.
+            primary_failure = None;
         } else {
-            let error = final_error_of(&message);
+            let error = final_error_of(&message).to_owned();
             match backup_failures
                 .iter_mut()
                 .find(|(tried, _)| *tried == reference)
@@ -246,7 +250,7 @@ pub(super) async fn run_request(
                     account_waits = account_waits.saturating_sub(1);
                 }
                 start_retry(
-                    &serving,
+                    serving,
                     delay_ms,
                     switch.as_ref().map_or(cause, AccountSwitch::text),
                 );
@@ -260,7 +264,7 @@ pub(super) async fn run_request(
                 }
                 // The account's credential resolves anew; the primary's
                 // own options carried the account before.
-                dispatch = original_dispatch(&inner, &serving, carried.clone(), simple);
+                dispatch = original_dispatch(&inner, serving, carried.clone(), simple);
                 if on_primary {
                     primary_dispatch = Arc::clone(&dispatch);
                 }
@@ -275,10 +279,6 @@ pub(super) async fn run_request(
             if chain.is_empty() {
                 chain = failover_chain(&inner, &primary, &settings, &carried).await;
             }
-            let at = chain
-                .iter()
-                .position(|model| model.provider == serving.provider)
-                .unwrap_or(0);
             #[expect(
                 clippy::cast_possible_truncation,
                 clippy::cast_sign_loss,
@@ -286,10 +286,13 @@ pub(super) async fn run_request(
             )]
             let server_wait_ms =
                 server_retry_after_ms(&message).map(|ms| ms.max(0.0).ceil() as u64);
-            tried.push(Tried { at, server_wait_ms });
+            tried.push(Tried {
+                at: serving_at,
+                server_wait_ms,
+            });
             if let Some(Switch { to, delay_ms }) = next_switch(chain.len(), &tried, &failover) {
                 let candidate = &chain[to];
-                start_retry(candidate, delay_ms, final_error_of(&message));
+                start_retry(candidate, delay_ms, final_error_of(&message).to_owned());
                 // A return to a provider the request left waits its backoff; an
                 // abort during the wait ends the request.
                 if waited_out(&carried, delay_ms).await {
@@ -305,7 +308,8 @@ pub(super) async fn run_request(
                 } else {
                     original_dispatch(&inner, candidate, carried.clone(), simple)
                 };
-                serving = candidate.clone();
+                serving_at = to;
+                primary_failure.get_or_insert(message);
                 continue;
             }
         }
@@ -318,14 +322,15 @@ pub(super) async fn run_request(
         // the park of a usage limit is `finish_failure`'s.
         let mut report = None;
         if failover.enabled {
-            let (failing, failure) = if moved.is_empty() {
-                (&primary, primary_failure.as_ref().unwrap_or(&message))
+            let (failing, failure) = if let Some(model) = moved.last() {
+                (model, &message)
             } else {
-                (&serving, &message)
+                (&primary, primary_failure.as_ref().unwrap_or(&message))
             };
             let request = MoveRequest {
                 primary: &primary,
-                session: &session_model,
+                primary_reference: &primary_reference,
+                session_reference: &session_reference,
                 moved: &moved,
                 images,
                 accounts_out,
@@ -343,7 +348,7 @@ pub(super) async fn run_request(
                             &inner,
                             &failing.provider,
                             &DeadLogin {
-                                error: final_error_of(failure),
+                                error: final_error_of(failure).to_owned(),
                                 moved_to: (*model).clone(),
                             },
                         );
@@ -353,13 +358,13 @@ pub(super) async fn run_request(
                             .backup_serving
                             .lock()
                             .unwrap_or_else(poisoned)
-                            .insert(model_reference(&session_model), (*model).clone());
+                            .insert(session_reference.clone(), (*model).clone());
                     }
                     start_retry(&model, 0, reason);
                     dispatch = original_dispatch(&inner, &model, carried.clone(), simple);
-                    serving = (*model).clone();
                     left_for.get_or_insert(why);
                     moved.push(*model);
+                    primary_failure.get_or_insert(message);
                     continue;
                 }
                 Move::Stays => {}
@@ -375,7 +380,7 @@ pub(super) async fn run_request(
         let report = report.or_else(|| {
             left_for
                 .filter(|_| backups.is_some())
-                .and_then(|why| fallback::end_report(why, &primary, &final_error_of(&message)))
+                .and_then(|why| fallback::end_report(why, &primary, final_error_of(&message)))
         });
         if let Some(report) = report {
             message.error_message = Some(report);

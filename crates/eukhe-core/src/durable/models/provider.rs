@@ -59,11 +59,9 @@ use eukhe_ai::utils::retry::{is_retryable_assistant_error, QUOTA_PARK_DIAGNOSTIC
 use eukhe_ai::utils::stream_idle::StreamClock;
 use eukhe_chord::context::AbortSignal;
 use eukhe_chord::context::BACKGROUND_CONTEXT;
-use eukhe_chord::delta::Draft;
-use eukhe_chord::json::{from_json, to_json};
-use eukhe_durable::harness::json::assign_json;
+use eukhe_chord::json::from_json;
 use eukhe_durable::harness::types::InputSubmissionDraft;
-use eukhe_durable::session::{SessionError, SessionResult, Tx};
+use eukhe_durable::session::{SessionResult, Tx};
 use eukhe_durable::types::{ConversationId, TypedEntryDraft};
 use eukhe_types::input_origin::InputOrigin;
 use eukhe_types::pi_ai::{
@@ -97,6 +95,7 @@ use super::{ProviderStream, MODEL_BACKUP_SWITCH_CUSTOM_TYPE};
 use crate::cron::rlm_heartbeat::{RlmHeartbeatMutation, SessionBinding};
 use crate::cron::store::{AgentCronJobStore, CreateAgentCronJobInput};
 use crate::cron::{AgentCronJob, JobStatus};
+use crate::durable::autonomous::write_doc;
 use crate::durable::compaction::auxiliary_model::show_notice_row;
 use crate::durable::entries::{CustomStateData, CUSTOM_STATE_ENTRY};
 use crate::durable::rlm::now_millis;
@@ -832,15 +831,13 @@ fn finish_error(out: &AssistantMessageEventStream, reason: ErrorReason, error: A
     out.end(None);
 }
 
-/// The user-visible error text of a failed turn (TS `errorMessage ||
-/// "Unknown error"`).
-fn final_error_of(message: &AssistantMessage) -> String {
+/// An absent or empty provider error has the same wording in the stream and retry row.
+pub(in crate::durable) fn final_error_of(message: &AssistantMessage) -> &str {
     message
         .error_message
         .as_deref()
         .filter(|error| !error.is_empty())
         .unwrap_or("Unknown error")
-        .to_owned()
 }
 
 /// The one-line note of a failed failover: each backup the request tried,
@@ -1099,9 +1096,9 @@ async fn waited_out(carried: &CarriedOptions, delay_ms: u64) -> bool {
 struct MoveRequest<'a> {
     /// The model the request asked for.
     primary: &'a Model,
-    /// The model the session asked for (its requests still carry it; a
-    /// sticky `model.backups` move keys on its reference).
-    session: &'a Model,
+    /// The routed primary and the session's original sticky-backup key can differ.
+    primary_reference: &'a str,
+    session_reference: &'a str,
     /// The configured models it already moved to, in order.
     moved: &'a [Model],
     /// It attaches images: only a model that takes images can serve it.
@@ -1134,12 +1131,11 @@ enum Move {
 
 /// The model the sticky `model.backups` choice serves for `requested`,
 /// else `requested`.
-fn sticky_backup(inner: &Inner, requested: Model) -> Model {
+fn sticky_backup(inner: &Inner, requested: Model) -> (String, Model) {
+    let reference = model_reference(&requested);
     let serving = inner.backup_serving.lock().unwrap_or_else(poisoned);
-    serving
-        .get(&model_reference(&requested))
-        .cloned()
-        .unwrap_or(requested)
+    let model = serving.get(&reference).cloned().unwrap_or(requested);
+    (reference, model)
 }
 
 /// The transcript row of a `model.backups` switch (display-only: the
@@ -1211,7 +1207,6 @@ async fn backup_move(
     let now = now_millis();
     // The chain's facts, read under one lock: the guard ends with the
     // block, so no await point sees it.
-    let primary = model_reference(request.primary);
     let moved: Vec<String> = request.moved.iter().map(model_reference).collect();
     let entries: Vec<backups::Entry> = {
         let parked = inner.parked_models.lock().unwrap_or_else(poisoned);
@@ -1224,7 +1219,7 @@ async fn backup_move(
             .map(|model| {
                 let reference = model_reference(model);
                 backups::Entry {
-                    tried: reference == primary || moved.iter().any(|moved| moved == &reference),
+                    tried: reference == request.primary_reference || moved.contains(&reference),
                     dead: parked.contains_key(&reference),
                     credentialed: credentialed(model),
                     allowed: allowlist_allows(settings, model),
@@ -1250,7 +1245,7 @@ async fn backup_move(
         .insert(model_reference(failing), reason.clone());
     // The run report's move line names the cause only; the transcript
     // notice carries the full switch line.
-    record_move(inner, request.session, model, trigger.text());
+    record_move(inner, request.session_reference, model, trigger.text());
     show_switch_notice(inner, &reason).await;
     Some(Move::To {
         model: Box::new(model.clone()),
@@ -1308,8 +1303,8 @@ async fn model_move(
             let Some(model) = candidates.into_iter().chain(defaults).nth(at) else {
                 return Move::Stays;
             };
-            let reason = fallback::reason(why, failing, &error);
-            record_move(inner, request.primary, &model, &reason);
+            let reason = fallback::reason(why, failing, error);
+            record_move(inner, request.primary_reference, &model, &reason);
             Move::To {
                 model: Box::new(model),
                 reason,
@@ -1318,7 +1313,7 @@ async fn model_move(
             }
         }
         Step::End(cause) => {
-            fallback::end_report(cause, failing, &error).map_or(Move::Stays, Move::Ends)
+            fallback::end_report(cause, failing, error).map_or(Move::Stays, Move::Ends)
         }
         Step::Keep | Step::Hold { .. } => Move::Stays,
     }
@@ -1379,7 +1374,9 @@ fn failed_model_why(
             }
         } else {
             let mut counts = inner.failures.lock().unwrap_or_else(poisoned);
-            let count = counts.entry(model_reference(request.primary)).or_insert(0);
+            let count = counts
+                .entry(request.primary_reference.to_owned())
+                .or_insert(0);
             *count = count.saturating_add(1);
             Why::Failed {
                 failures: *count,
@@ -1391,8 +1388,8 @@ fn failed_model_why(
 
 /// Record that requests to `from` went to `to` because of `reason`: one
 /// record per pair, with its latest reason.
-fn record_move(inner: &Inner, from: &Model, to: &Model, reason: &str) {
-    let (from, to) = (model_reference(from), model_reference(to));
+fn record_move(inner: &Inner, from: &str, to: &Model, reason: &str) {
+    let to = model_reference(to);
     let mut moves = inner.moves.lock().unwrap_or_else(poisoned);
     match moves
         .iter_mut()
@@ -1400,7 +1397,7 @@ fn record_move(inner: &Inner, from: &Model, to: &Model, reason: &str) {
     {
         Some(recorded) => reason.clone_into(&mut recorded.reason),
         None => moves.push(ModelMove {
-            from,
+            from: from.to_owned(),
             to,
             reason: reason.to_owned(),
         }),
@@ -1471,7 +1468,7 @@ async fn write_park(
     root.commit(
         move |tx| async move {
             let draft = tx.doc(&PARK_DOC, conversation).await?;
-            write_park_doc(&draft, &state.unwrap_or_default())?;
+            write_doc(&draft, &state.unwrap_or_default())?;
             tx.append_entry(
                 conversation,
                 CUSTOM_STATE_ENTRY.draft(&TypedEntryDraft {
@@ -1490,24 +1487,6 @@ async fn write_park(
         &BACKGROUND_CONTEXT,
     )
     .await
-}
-
-/// Replace the park document's value leaf by leaf (the conversation docs'
-/// write shape).
-fn write_park_doc(draft: &Draft, value: &ParkDocState) -> SessionResult<()> {
-    let encoded = to_json(value)?;
-    let Some(fields) = encoded.as_object() else {
-        return Err(SessionError::error("a document value must be an object"));
-    };
-    draft
-        .keys()?
-        .into_iter()
-        .filter(|name| !fields.contains_key(name))
-        .try_for_each(|name| draft.delete(name.as_str()))?;
-    fields
-        .iter()
-        .try_for_each(|(name, child)| assign_json(draft, name, child))?;
-    Ok(())
 }
 
 /// The park seam at the chain's give-up: a quota failure whose
@@ -1561,7 +1540,7 @@ async fn park_for_quota_reset(
             *inner.park.lock().unwrap_or_else(poisoned) = Some(state);
         }
         return Some((
-            quota_already_parked_final_error(park.resume_at_ms, &error),
+            quota_already_parked_final_error(park.resume_at_ms, error),
             park.resume_at_ms,
         ));
     }
@@ -1636,7 +1615,7 @@ async fn park_for_quota_reset(
         resume_at_ms,
         wake: park_wake(inner),
     };
-    Some((quota_parked_final_error(&wait, &error), resume_at_ms))
+    Some((quota_parked_final_error(&wait, error), resume_at_ms))
 }
 
 /// What wakes this session's park: the embedding's scheduler when it wired

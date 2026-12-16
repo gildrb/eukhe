@@ -47,6 +47,7 @@ use crate::durable::messages::{
     provider_retry_exhausted_text, provider_retry_recovered_text,
     PROVIDER_RETRY_OUTCOME_CUSTOM_TYPE,
 };
+use crate::durable::models::provider::final_error_of;
 
 pub use crate::durable::OutcomesState;
 
@@ -176,13 +177,7 @@ impl Episodes {
         entry: &EntryRecord,
         publication: &CommitPublication,
     ) -> Result<Option<Observed>, JsonError> {
-        let Some(message) = entry
-            .model
-            .as_deref()
-            .and_then(<[Message]>::first)
-            .and_then(Message::as_assistant)
-            .filter(|_| entry.kind == ASSISTANT_ENTRY.kind())
-        else {
+        let Some(message) = assistant_message(entry) else {
             return Ok(None);
         };
         if let LiveChange::Revised(live) = committed_live(entry.conversation_id, publication)? {
@@ -212,6 +207,15 @@ impl Episodes {
             message: Box::new(message.clone()),
         }))
     }
+}
+
+fn assistant_message(entry: &EntryRecord) -> Option<&AssistantMessage> {
+    entry
+        .model
+        .as_deref()
+        .and_then(<[Message]>::first)
+        .and_then(Message::as_assistant)
+        .filter(|_| entry.kind == ASSISTANT_ENTRY.kind())
 }
 
 /// What one commit did to a conversation's `pi.live` document.
@@ -270,8 +274,7 @@ async fn service(harness: &eukhe_durable::harness::Harness, models: &Models, eve
         let Some(conversation) = harness.conversation(conversation_id, &cx).await? else {
             return Ok(());
         };
-        let failed = failed_attempts_before(&conversation, entry_id, &cx).await?;
-        let Some(row) = outcome_row(&message, &failed) else {
+        let Some(row) = outcome_row(&conversation, entry_id, &message, &cx).await? else {
             return Ok(());
         };
         // The provider's display name, for the row's next step.
@@ -286,14 +289,14 @@ async fn service(harness: &eukhe_durable::harness::Harness, models: &Models, eve
     }
 }
 
-/// The failed attempts of the episode `entry_id` ends: the run of failed
-/// assistant entries right before it.
-async fn failed_attempts_before(
+/// Count the consecutive failed attempts before the ending, newest first.
+async fn outcome_row(
     conversation: &Conversation,
     entry_id: EntryId,
+    ending: &AssistantMessage,
     cx: &Context,
-) -> anyhow::Result<Vec<AssistantMessage>> {
-    let mut failed = Vec::new();
+) -> anyhow::Result<Option<RetryRow>> {
+    let mut history = RetryHistory::new(ending);
     let mut pages = conversation.entry_pages(
         ConversationEntryQuery {
             max_entry_id: Some(entry_id),
@@ -302,44 +305,54 @@ async fn failed_attempts_before(
         16,
         cx,
     );
-    while let Some(entries) = pages.next_page().await? {
+    'history: while let Some(entries) = pages.next_page().await? {
         for entry in entries.into_iter().filter(|entry| entry.id < entry_id) {
-            let attempt = (entry.kind == ASSISTANT_ENTRY.kind())
-                .then(|| {
-                    entry
-                        .model
-                        .as_deref()
-                        .and_then(<[Message]>::first)
-                        .and_then(Message::as_assistant)
-                        .filter(|message| message.stop_reason == StopReason::Error)
-                        .cloned()
-                })
-                .flatten();
-            let Some(message) = attempt else {
-                return Ok(failed);
+            let Some(message) = assistant_message(&entry)
+                .filter(|message| message.stop_reason == StopReason::Error)
+            else {
+                break 'history;
             };
-            failed.push(message);
+            history = history.with_attempt(message);
         }
     }
-    Ok(failed)
+    Ok(history.finish())
 }
 
-/// The episode's row: `(success, attempts, error)` over the old texts, or
-/// `None` for a first-attempt failure that is no provider failure.
-fn outcome_row(ending: &AssistantMessage, failed: &[AssistantMessage]) -> Option<RetryRow> {
-    let attempts = u32::try_from(failed.len()).unwrap_or(u32::MAX);
-    if ending.stop_reason == StopReason::Error {
-        return (attempts > 0 || is_provider_failure(ending)).then(|| RetryRow {
-            success: false,
-            attempts,
-            error: error_text(ending),
-        });
+/// Only the newest failure contributes text. Older attempts still count across pages.
+struct RetryHistory<'a> {
+    failure: Option<&'a AssistantMessage>,
+    row: Option<RetryRow>,
+}
+
+impl<'a> RetryHistory<'a> {
+    fn new(ending: &'a AssistantMessage) -> Self {
+        Self {
+            failure: (ending.stop_reason == StopReason::Error).then_some(ending),
+            row: None,
+        }
     }
-    failed.first().map(|last| RetryRow {
-        success: true,
-        attempts,
-        error: error_text(last),
-    })
+
+    fn with_attempt(mut self, failed: &AssistantMessage) -> Self {
+        let row = self.row.get_or_insert_with(|| RetryRow {
+            success: self.failure.is_none(),
+            attempts: 0,
+            error: final_error_of(self.failure.unwrap_or(failed)).to_owned(),
+        });
+        row.attempts = row.attempts.saturating_add(1);
+        self
+    }
+
+    fn finish(self) -> Option<RetryRow> {
+        self.row.or_else(|| {
+            self.failure
+                .filter(|message| is_provider_failure(message))
+                .map(|message| RetryRow {
+                    success: false,
+                    attempts: 0,
+                    error: final_error_of(message).to_owned(),
+                })
+        })
+    }
 }
 
 /// One episode verdict.
@@ -362,17 +375,6 @@ fn is_provider_failure(message: &AssistantMessage) -> bool {
                     && diagnostic.details.is_some()
             })
         })
-}
-
-/// The user-visible error text of a failed attempt (TS `errorMessage ||
-/// "Unknown error"`).
-fn error_text(message: &AssistantMessage) -> String {
-    message
-        .error_message
-        .as_deref()
-        .filter(|error| !error.is_empty())
-        .unwrap_or("Unknown error")
-        .to_owned()
 }
 
 /// Append the row once per ending entry: the outcomes document records the
@@ -603,6 +605,12 @@ mod tests {
     /// first-attempt failure discloses only when it is a provider failure.
     #[test]
     fn rows_follow_the_episode_shape() {
+        let outcome_row = |ending: &AssistantMessage, failed: &[AssistantMessage]| {
+            failed
+                .iter()
+                .fold(RetryHistory::new(ending), RetryHistory::with_attempt)
+                .finish()
+        };
         let answer = message("stop", None, false);
         let recovered = outcome_row(&answer, &[failure("second", true), failure("first", true)])
             .expect("recovered row");

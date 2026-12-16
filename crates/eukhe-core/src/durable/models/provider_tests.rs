@@ -1315,6 +1315,38 @@ async fn a_pending_backup_after_a_switch_parks_on_the_primary_quota() {
     );
 }
 
+#[tokio::test]
+async fn a_raw_pending_sibling_keeps_the_primary_quota_and_names_the_failed_sibling() {
+    let fixture = fixture(/*text_only*/ false);
+    fixture.faux_a.set_responses(vec![quota_step(3_600_000)]);
+    // Bypass the faux provider's conversion of Pending to its own error.
+    fixture
+        .runtime
+        .inner
+        .originals
+        .lock()
+        .unwrap_or_else(poisoned)
+        .get_mut("faux-b")
+        .expect("sibling streams")
+        .1 = Arc::new(|_, _, _| raw_pending_stream());
+    let message = drive(&fixture.models, &fixture.faux_a.get_model(), Vec::new()).await;
+    assert_eq!(
+        (
+            message.stop_reason,
+            message.provider.as_str(),
+            fixture.runtime.quota_park().is_some()
+        ),
+        (StopReason::Error, "faux-a", true)
+    );
+    let error = message
+        .error_message
+        .expect("park reason and sibling error");
+    assert!(
+        error.ends_with("429 rate limit (failover to faux-b/shared-1 failed too: Unknown error)"),
+        "{error}"
+    );
+}
+
 /// The switches a request made: each sibling's reference and wait.
 fn switches(events: &mut broadcast::Receiver<ProviderWireEvent>) -> Vec<(String, u64)> {
     let mut seen = Vec::new();
@@ -1329,6 +1361,73 @@ fn switches(events: &mut broadcast::Receiver<ProviderWireEvent>) -> Vec<(String,
         }
     }
     seen
+}
+
+#[tokio::test]
+async fn cancelling_a_return_wait_reports_the_siblings_current_failure() {
+    let fixture = fixture_set(
+        /*text_only*/ false,
+        "shared-1",
+        &serde_json::json!({
+            "retry": { "failover": { "baseDelayMs": 30000, "maxDelayMs": 30000 } }
+        }),
+    );
+    fixture
+        .faux_a
+        .set_responses(vec![error_step("503 primary")]);
+    fixture
+        .faux_b
+        .set_responses(vec![error_step("503 sibling")]);
+    let model = fixture.faux_a.get_model();
+    let inner = &fixture.runtime.inner;
+    let cancel = eukhe_chord::context::AbortController::new();
+    let carried = CarriedOptions {
+        signal: Some(cancel.signal()),
+        ..CarriedOptions::default()
+    };
+    let mut events = fixture.runtime.subscribe();
+    let dispatch = original_dispatch(inner, &model, carried.clone(), /*simple*/ true);
+    let stream = dispatch_request(
+        Arc::clone(inner),
+        model,
+        TranscriptContext::from_normalized_messages(Vec::new()),
+        dispatch,
+        carried,
+        /*simple*/ true,
+    );
+    let (first, second, message) = tokio::time::timeout(Duration::from_secs(5), async {
+        let first = events.recv().await.expect("switch to sibling");
+        let second = events.recv().await.expect("wait to return");
+        cancel.abort(None);
+        let message = stream.result().await;
+        (first, second, message)
+    })
+    .await
+    .expect("cancellation must interrupt the wait");
+    assert!(matches!(
+        first,
+        ProviderWireEvent::AutoRetryStart {
+            attempt: 1,
+            delay_ms: 0,
+            ..
+        }
+    ));
+    assert!(matches!(
+        second,
+        ProviderWireEvent::AutoRetryStart {
+            attempt: 2,
+            delay_ms: 30000,
+            ..
+        }
+    ));
+    assert_eq!(
+        (
+            message.stop_reason,
+            message.provider.as_str(),
+            message.error_message.as_deref()
+        ),
+        (StopReason::Aborted, "faux-b", Some("503 sibling"))
+    );
 }
 
 /// Regression (audit H3): two failing providers ping-ponged eight
@@ -1601,23 +1700,25 @@ async fn a_successful_call_resumes_a_parked_session() {
     assert_eq!(fixture.runtime.quota_park(), None);
 }
 
+fn raw_pending_stream() -> AssistantMessageEventStream {
+    let stream = create_assistant_message_event_stream();
+    let mut pending = faux_assistant_message("", FauxAssistantMessageOptions::default());
+    pending.stop_reason = StopReason::Pending;
+    stream.push(AssistantMessageEvent::Error {
+        reason: ErrorReason::Error,
+        error: pending,
+    });
+    stream.end(None);
+    stream
+}
+
 /// The faux provider turns `pending` into its own missing-stop error.
 /// A raw provider terminal can carry `pending` itself: it must never
 /// reach the caller as a successful answer.
 #[tokio::test]
 async fn a_raw_pending_terminal_surfaces_as_a_failure() {
     let fixture = fixture(/*text_only*/ false);
-    let dispatch: OriginalDispatch = Arc::new(|_, _| {
-        let stream = create_assistant_message_event_stream();
-        let mut pending = faux_assistant_message("", FauxAssistantMessageOptions::default());
-        pending.stop_reason = StopReason::Pending;
-        stream.push(AssistantMessageEvent::Error {
-            reason: ErrorReason::Error,
-            error: pending,
-        });
-        stream.end(None);
-        stream
-    });
+    let dispatch: OriginalDispatch = Arc::new(|_, _| raw_pending_stream());
     let events = dispatch_request(
         Arc::clone(&fixture.runtime.inner),
         fixture.faux_a.get_model(),
