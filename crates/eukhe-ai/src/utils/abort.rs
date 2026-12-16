@@ -36,6 +36,47 @@ pub fn operation_signal(signal: Option<AbortSignal>) -> AbortSignal {
     signal.unwrap_or_else(|| AbortController::new().signal())
 }
 
+/// Wait for the watch notification, which precedes token cancellation.
+/// An absent signal never resolves.
+pub(crate) async fn wait_for_abort_reason(signal: Option<&AbortSignal>) -> Thrown {
+    match signal {
+        Some(signal) => signal.cancelled().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Give cancellation priority when both futures are ready. Without a
+/// signal, poll the operation directly.
+pub(crate) async fn with_abort_priority<F: Future>(
+    future: F,
+    signal: Option<&AbortSignal>,
+) -> Result<F::Output, Thrown> {
+    let Some(signal) = signal else {
+        return Ok(future.await);
+    };
+    tokio::select! {
+        biased;
+        reason = signal.cancelled() => Err(reason),
+        output = future => Ok(output),
+    }
+}
+
+/// Rejection by the signal takes precedence over a simultaneous deadline,
+/// then the exchange. The caller owns when its timer starts.
+pub(crate) async fn exchange_until<T, D: Future>(
+    exchange: impl Future<Output = Result<T, Thrown>>,
+    signal: Option<&AbortSignal>,
+    deadline: D,
+    timeout: impl FnOnce(D::Output) -> Thrown,
+) -> Result<T, Thrown> {
+    tokio::select! {
+        biased;
+        reason = wait_for_abort_reason(signal) => Err(reason),
+        elapsed = deadline => Err(timeout(elapsed)),
+        result = exchange => result,
+    }
+}
+
 /// Stop waiting for an operation when `signal` aborts, while the abandoned
 /// operation keeps running to completion (it is spawned, as the TS promise
 /// keeps running and is observed so a later failure is always handled).

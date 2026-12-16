@@ -5,13 +5,14 @@
 use std::sync::LazyLock;
 
 use eukhe_bend::rules::ai_text;
-use eukhe_chord::context::{AbortReason, AbortSignal};
+use eukhe_chord::context::AbortSignal;
 use eukhe_types::pi_ai::{JsonValue, Model, ProviderHeaders};
 use futures::future::BoxFuture;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 
 use super::{MistralFailure, MistralOptions};
 use crate::auth::errors::js_error;
+use crate::utils::abort::{exchange_until, wait_for_abort_reason};
 use crate::utils::diagnostics::{type_error, ErrorObject, Thrown};
 use crate::utils::js::{is_js_whitespace, js_trim, json_stringify, number_to_js_string};
 use crate::utils::json_parse::js_json_parse;
@@ -36,14 +37,6 @@ fn default_fetch(
             .await
             .map_err(|error| type_error(format!("fetch failed: {error}")))
     })
-}
-
-/// Completes with the abort reason when `signal` aborts; never when absent.
-async fn abort_reason(signal: Option<&AbortSignal>) -> AbortReason {
-    match signal {
-        Some(signal) => signal.cancelled().await,
-        None => std::future::pending().await,
-    }
 }
 
 /// TS `requestMistralStream`: sends the request and returns the SSE event
@@ -77,18 +70,19 @@ pub(super) async fn request_mistral_stream(
         Some(fetch) => fetch(request),
         None => default_fetch(request),
     };
-    let aborted = abort_reason(signal.as_ref());
-    let response = tokio::select! {
-        biased;
-        reason = aborted => return Err(MistralFailure::Thrown(reason)),
-        () = tokio::time::sleep(timer_duration(timeout_ms)) => {
-            return Err(MistralFailure::Thrown(js_error(format!(
+    let response = exchange_until(
+        exchange,
+        signal.as_ref(),
+        tokio::time::sleep(timer_duration(timeout_ms)),
+        |()| {
+            js_error(format!(
                 "Mistral response headers timed out after {}ms",
                 number_to_js_string(timeout_ms)
-            ))));
-        }
-        response = exchange => response.map_err(MistralFailure::Thrown)?,
-    };
+            ))
+        },
+    )
+    .await
+    .map_err(MistralFailure::Thrown)?;
 
     options
         .stream
@@ -259,7 +253,7 @@ async fn read_chunk(
         signal.throw_if_aborted()?;
     }
     let chunk = tokio::select! {
-        reason = abort_reason(signal) => return Err(reason),
+        reason = wait_for_abort_reason(signal) => return Err(reason),
         chunk = response.chunk() => chunk
             .map_err(|error| type_error(format!("terminated: {error}")))?,
     };

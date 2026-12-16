@@ -13,6 +13,7 @@ use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 
 use crate::models::calculate_cost;
 use crate::types::{ClassifierOptions, FetchFunction};
+use crate::utils::abort::exchange_until;
 use crate::utils::diagnostics::{type_error, ErrorObject, SdkValue, Thrown};
 use crate::utils::error_body::provider_error_display;
 use crate::utils::headers::provider_headers_to_record;
@@ -178,12 +179,6 @@ pub(crate) async fn fetch_json(
             body,
         })
     };
-    let aborted = async {
-        match signal {
-            Some(signal) => signal.cancelled().await,
-            None => pending().await,
-        }
-    };
     let timed_out = async {
         match timeout_ms {
             Some(ms) => {
@@ -193,12 +188,7 @@ pub(crate) async fn fetch_json(
             None => pending().await,
         }
     };
-    tokio::select! {
-        biased;
-        reason = aborted => Err(reason),
-        ms = timed_out => Err(timeout_error(ms)),
-        result = exchange => result,
-    }
+    exchange_until(exchange, signal, timed_out, timeout_error).await
 }
 
 /// TS `isRecord`.

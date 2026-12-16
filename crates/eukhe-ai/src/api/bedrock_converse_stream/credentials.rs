@@ -33,6 +33,7 @@ use super::client_config::{AwsCredentials, BedrockRequestHandler};
 use crate::env_api_keys::{
     AWS_ACCESS_KEY_ID_ENV, AWS_SECRET_ACCESS_KEY_ENV, AWS_SESSION_TOKEN_ENV,
 };
+use crate::utils::abort::with_abort_priority;
 use crate::utils::diagnostics::{ErrorObject, Thrown};
 pub(crate) use js_compat::js_date_parse;
 use js_compat::node_path_join;
@@ -181,14 +182,9 @@ pub(crate) struct Resolution<'a> {
 impl Resolution<'_> {
     /// Run `future` unless the signal aborts first (then its reason).
     pub(crate) async fn abortable<F: Future>(&self, future: F) -> ProviderResult<F::Output> {
-        let Some(signal) = self.signal else {
-            return Ok(future.await);
-        };
-        tokio::select! {
-            biased;
-            reason = signal.cancelled() => Err(ProviderFailure::thrown(reason)),
-            output = future => Ok(output),
-        }
+        with_abort_priority(future, self.signal)
+            .await
+            .map_err(ProviderFailure::thrown)
     }
 
     /// `setTimeout` delay, abortable.
@@ -274,14 +270,7 @@ pub(crate) async fn default_region(
         return Ok(region);
     }
     let lookup = imds::instance_metadata_region(env);
-    let region = match signal {
-        None => lookup.await,
-        Some(signal) => tokio::select! {
-            biased;
-            reason = signal.cancelled() => return Err(reason),
-            region = lookup => region,
-        },
-    };
+    let region = with_abort_priority(lookup, signal).await?;
     region.ok_or_else(|| ErrorObject::new("Region is missing").thrown())
 }
 

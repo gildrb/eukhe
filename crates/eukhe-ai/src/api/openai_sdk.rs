@@ -20,6 +20,7 @@ use crate::types::{
     FetchFunction, JsonValue, Model, ProviderHeaders, ProviderRequestOptions,
     SessionAffinityFormat, TranscriptContext,
 };
+use crate::utils::abort::wait_for_abort_reason;
 use crate::utils::diagnostics::{type_error, ErrorObject, SdkValue, Thrown};
 use crate::utils::js::{js_truthy, json_stringify, number_to_js_string};
 use crate::utils::pi_user_agent::get_pi_user_agent;
@@ -441,16 +442,9 @@ impl OpenAiClient {
             };
             receive(sent).await
         };
-        let aborted = async {
-            if let Some(signal) = signal {
-                signal.cancelled().await;
-            } else {
-                std::future::pending::<()>().await;
-            }
-        };
         let timer = crate::utils::sleep::timer_duration(timeout_ms);
         tokio::select! {
-            () = aborted => Err(user_abort_error()),
+            _ = wait_for_abort_reason(signal) => Err(user_abort_error()),
             () = tokio::time::sleep(timer) => Err(timeout_error()),
             result = exchange => Ok(result),
         }

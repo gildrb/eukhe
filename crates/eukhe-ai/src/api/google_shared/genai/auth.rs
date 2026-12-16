@@ -24,6 +24,7 @@ use serde_json::json;
 
 use super::{append_header, has_header, HTTP_CLIENT};
 use crate::env_api_keys::GOOGLE_APPLICATION_CREDENTIALS_ENV;
+use crate::utils::abort::with_abort_priority;
 use crate::utils::diagnostics::{type_error, ErrorObject, Thrown};
 use crate::utils::js::json_stringify;
 use crate::utils::json_parse::json_parse;
@@ -382,14 +383,7 @@ async fn send_buffered(
             .map_err(|_| type_error("terminated"))?;
         Ok((status, text))
     };
-    match signal {
-        Some(signal) => tokio::select! {
-            biased;
-            reason = signal.cancelled() => Err(reason),
-            result = exchange => result,
-        },
-        None => exchange.await,
-    }
+    with_abort_priority(exchange, signal).await?
 }
 
 fn metadata_base() -> String {
@@ -422,14 +416,9 @@ async fn is_gce(signal: Option<&AbortSignal>) -> bool {
                 .is_some_and(|flavor| flavor == "Google")
         })
     };
-    match signal {
-        Some(signal) => tokio::select! {
-            biased;
-            _ = signal.cancelled() => false,
-            available = available => available,
-        },
-        None => available.await,
-    }
+    with_abort_priority(available, signal)
+        .await
+        .unwrap_or(false)
 }
 
 /// The `Compute` client: the default service account's token from the

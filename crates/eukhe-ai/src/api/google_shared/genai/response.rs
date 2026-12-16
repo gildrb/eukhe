@@ -14,6 +14,7 @@ use reqwest::header::CONTENT_TYPE;
 use serde_json::json;
 
 use super::transform::{as_object, copy};
+use crate::utils::abort::with_abort_priority;
 use crate::utils::diagnostics::{type_error, ErrorObject, Thrown};
 use crate::utils::headers::headers_to_record;
 use crate::utils::js::{js_trim, json_stringify};
@@ -54,14 +55,9 @@ async fn abortable<T>(
     future: impl Future<Output = T>,
     signal: Option<&AbortSignal>,
 ) -> Result<T, Thrown> {
-    match signal {
-        Some(signal) => tokio::select! {
-            biased;
-            _ = signal.cancelled() => Err(abort_error()),
-            value = future => Ok(value),
-        },
-        None => Ok(future.await),
-    }
+    with_abort_priority(future, signal)
+        .await
+        .map_err(|_| abort_error())
 }
 
 /// `apiClient.requestStream(...)`: POST the body and resolve with the event
