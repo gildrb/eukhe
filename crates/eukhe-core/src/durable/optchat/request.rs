@@ -26,7 +26,7 @@ use eukhe_types::pi_ai::{
 };
 
 use super::docs::{decode, write, CallState, CALL_DOC, LOGGED_DOC};
-use super::lines::{entry_lines, lead_of, Lead};
+use super::lines::{entry_line_count, lead_of, Lead};
 use super::tools::memory_error;
 use super::OptChat;
 use crate::memory::MemoryRole;
@@ -193,7 +193,7 @@ fn verbatim_lines(entries: &[Arc<EntryRecord>], logged: Option<EntryId>) -> Sess
     entries
         .iter()
         .filter(|entry| entry.id <= through)
-        .map(|entry| entry_lines(entry).map(|lines| lines.len() as u64))
+        .map(|entry| entry_line_count(entry).map(|count| count as u64))
         .sum()
 }
 

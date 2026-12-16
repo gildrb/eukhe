@@ -272,12 +272,15 @@ pub fn cap_text(text: &str) -> String {
 /// the cap is one piece.
 #[must_use]
 pub fn split_text(text: &str) -> Vec<String> {
-    let mut pieces = Vec::new();
-    let mut rest = text;
-    loop {
+    text_pieces(text).map(str::to_owned).collect()
+}
+
+pub(crate) fn text_pieces(text: &str) -> impl Iterator<Item = &str> {
+    let mut remaining = Some(text);
+    std::iter::from_fn(move || {
+        let rest = remaining.take()?;
         let Some((limit, _)) = rest.char_indices().nth(CAP) else {
-            pieces.push(rest.to_string());
-            return pieces;
+            return Some(rest);
         };
         let window = &rest[..limit];
         let half = window
@@ -288,9 +291,9 @@ pub fn split_text(text: &str) -> Vec<String> {
             .rfind('\n')
             .filter(|at| *at >= half)
             .map_or(limit, |at| at + 1);
-        pieces.push(rest[..end].to_string());
-        rest = &rest[end..];
-    }
+        remaining = Some(&rest[end..]);
+        Some(&rest[..end])
+    })
 }
 
 #[cfg(test)]

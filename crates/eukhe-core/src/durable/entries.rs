@@ -242,6 +242,18 @@ pub fn is_input_entry(entry: &EntryRecord) -> bool {
             == Some(true)
 }
 
+/// The user's messages in `entry`, in order.
+pub(super) fn user_contents(entry: &EntryRecord) -> impl Iterator<Item = &UserContent> {
+    entry
+        .model
+        .iter()
+        .flatten()
+        .filter_map(|message| match message {
+            Message::User(user) => Some(&user.content),
+            Message::Assistant(_) | Message::ToolResult(_) | Message::System(_) => None,
+        })
+}
+
 /// An engine's own input placed as a `pi.user` entry (its origin has an
 /// [`InputOrigin::hidden_custom_type`]): the autonomous and Director
 /// continuations (and the removed goal's, in old sessions), the quota and

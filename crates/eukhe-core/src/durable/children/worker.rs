@@ -43,7 +43,7 @@ use eukhe_durable::types::{
 };
 use eukhe_types::daemon::{SessionWorker, WorkerRunState};
 use eukhe_types::input_origin::InputOrigin;
-use eukhe_types::pi_ai::{ImageContent, Message, TextContent, UserContent, UserContentBlock};
+use eukhe_types::pi_ai::{ImageContent, TextContent, UserContentBlock};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use tokio::sync::mpsc;
@@ -61,6 +61,7 @@ use super::requests::optional_argument;
 use super::spawn::{admit_spawns, Admission, SpawnKwargs, SpawnSpec};
 use super::Children;
 use crate::durable::autonomous::{conversation_of, read_doc};
+use crate::durable::entries::user_contents;
 use crate::durable::optchat::{user_images, user_text};
 use crate::durable::tool_contract;
 use crate::durable::{v1_doc, Checkpoint};
@@ -169,19 +170,6 @@ struct UserWords {
     text: String,
     /// Its images, in order.
     images: Vec<ImageContent>,
-}
-
-/// The user's messages in `entry`, in order.
-fn user_contents(entry: &EntryRecord) -> impl Iterator<Item = &UserContent> {
-    entry
-        .model
-        .as_deref()
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|message| match message {
-            Message::User(user) => Some(&user.content),
-            Message::Assistant(_) | Message::ToolResult(_) | Message::System(_) => None,
-        })
 }
 
 /// The images of the user's messages in `entry`, in order: what a task
