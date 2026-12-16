@@ -207,10 +207,7 @@ impl Walk {
                 .filter(|edit| matches!(edit.action, ContextEditAction::Omit))
                 .map(|edit| edit.target),
         );
-        if ASSISTANT_ENTRY.is(Some(&entry)) && self.omitted.contains(&entry.id) {
-            return false;
-        }
-        match step(entry) {
+        match step(entry, &self.omitted) {
             Step::Outcome(outcome) => self.result.compaction_outcomes.insert(0, outcome),
             Step::Warning(warning) => self.result.warnings.insert(0, warning),
             Step::Skip => {}
@@ -223,39 +220,11 @@ impl Walk {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-enum CustomKind {
-    CompactionOutcome,
-    OutputLimitNotice,
-    RefinementOutcome,
-    RefinementNotice,
-    HarnessDigest,
-    BudgetStatus,
-    BudgetNotice,
-    ProviderRetryOutcome,
-    SessionSlashCommandResult,
-    Other,
-}
-
-impl From<&str> for CustomKind {
-    fn from(custom_type: &str) -> Self {
-        match custom_type {
-            COMPACTION_OUTCOME_CUSTOM_TYPE => Self::CompactionOutcome,
-            OUTPUT_LIMIT_NOTICE_CUSTOM_TYPE => Self::OutputLimitNotice,
-            REFINEMENT_OUTCOME_CUSTOM_TYPE => Self::RefinementOutcome,
-            REFINEMENT_NOTICE_CUSTOM_TYPE => Self::RefinementNotice,
-            HARNESS_DIGEST_CUSTOM_TYPE => Self::HarnessDigest,
-            BUDGET_STATUS_CUSTOM_TYPE => Self::BudgetStatus,
-            BUDGET_NOTICE_CUSTOM_TYPE => Self::BudgetNotice,
-            PROVIDER_RETRY_OUTCOME_CUSTOM_TYPE => Self::ProviderRetryOutcome,
-            SESSION_SLASH_COMMAND_RESULT_CUSTOM_TYPE => Self::SessionSlashCommandResult,
-            _ => Self::Other,
-        }
-    }
-}
-
-fn step(entry: EntryRecord) -> Step {
+fn step(entry: EntryRecord, omitted: &HashSet<EntryId>) -> Step {
     if ASSISTANT_ENTRY.is(Some(&entry)) {
+        if omitted.contains(&entry.id) {
+            return Step::Skip;
+        }
         return Step::Stop(
             match entry.model.and_then(|messages| messages.into_iter().next()) {
                 Some(Message::Assistant(message)) => {
@@ -265,68 +234,63 @@ fn step(entry: EntryRecord) -> Step {
             },
         );
     }
-    if CUSTOM_ENTRY.is(Some(&entry)) {
-        let Ok(Some(custom)) = CUSTOM_ENTRY.narrow(entry) else {
-            // A corrupt row is still part of the suffix; skip it without
-            // letting it hide earlier valid rows.
-            return Step::Skip;
-        };
-        let data = custom.data();
-        let content = custom_entry_content(custom.entry().model.as_deref(), data)
-            .map_or_default(|content| content.content_text("").into_owned());
-        let detail = |key: &str| data.details.as_ref().and_then(|details| details.get(key));
-        let succeeded = || detail("success").and_then(serde_json::Value::as_bool) == Some(true);
-        return match CustomKind::from(data.custom_type.as_str()) {
-            CustomKind::CompactionOutcome => Step::Outcome(CompactionOutcome {
-                content,
-                outcome: match detail("outcome").and_then(serde_json::Value::as_str) {
-                    Some("failed") => CompactionResult::Failed,
-                    Some(_) | None => CompactionResult::Other,
+    let has_model = entry.model.is_some();
+    let custom = match CUSTOM_ENTRY.narrow(entry) {
+        Ok(Some(custom)) => custom,
+        // Model messages end the walk; durable bookkeeping does not.
+        Ok(None) if has_model => return Step::Stop(None),
+        // A corrupt custom row cannot hide earlier valid rows.
+        Ok(None) | Err(_) => return Step::Skip,
+    };
+    let data = custom.data();
+    let content = || {
+        custom_entry_content(custom.entry().model.as_deref(), data)
+            .map_or_default(|content| content.content_text("").into_owned())
+    };
+    let detail = |key: &str| data.details.as_ref().and_then(|details| details.get(key));
+    let succeeded = || detail("success").and_then(serde_json::Value::as_bool) == Some(true);
+    match data.custom_type.as_str() {
+        COMPACTION_OUTCOME_CUSTOM_TYPE => Step::Outcome(CompactionOutcome {
+            content: content(),
+            outcome: match detail("outcome").and_then(serde_json::Value::as_str) {
+                Some("failed") => CompactionResult::Failed,
+                Some(_) | None => CompactionResult::Other,
+            },
+        }),
+        // The row after an answer that hit the output limit and was
+        // kept as it is: the answer is the primary.
+        OUTPUT_LIMIT_NOTICE_CUSTOM_TYPE => Step::Warning(content()),
+        // A budget notice is never the answer: the budget and a low
+        // budget are written before the request that reads them (last
+        // only when that request never answered), the wrap-up's
+        // display row after the final answer whose request carried it.
+        REFINEMENT_OUTCOME_CUSTOM_TYPE
+        | REFINEMENT_NOTICE_CUSTOM_TYPE
+        | HARNESS_DIGEST_CUSTOM_TYPE
+        | BUDGET_STATUS_CUSTOM_TYPE
+        | BUDGET_NOTICE_CUSTOM_TYPE => Step::Skip,
+        // A recovered retry episode's disclosure row trails the answer
+        // that settled it: the answer is the primary (TS print mode
+        // prints the last assistant message). A failed episode's row
+        // still ends the walk on the run's failure.
+        PROVIDER_RETRY_OUTCOME_CUSTOM_TYPE if succeeded() => Step::Skip,
+        SESSION_SLASH_COMMAND_RESULT_CUSTOM_TYPE => {
+            Step::Stop(Some(HeadlessPrimary::SlashCommandResult {
+                content: content(),
+                success: succeeded(),
+                severity: match detail("severity").and_then(serde_json::Value::as_str) {
+                    Some("error") => SlashSeverity::Error,
+                    Some(_) | None => SlashSeverity::Other,
                 },
-            }),
-            // The row after an answer that hit the output limit and was
-            // kept as it is: the answer is the primary.
-            CustomKind::OutputLimitNotice => Step::Warning(content),
-            // A budget notice is never the answer: the budget and a low
-            // budget are written before the request that reads them (last
-            // only when that request never answered), the wrap-up's
-            // display row after the final answer whose request carried it.
-            CustomKind::RefinementOutcome
-            | CustomKind::RefinementNotice
-            | CustomKind::HarnessDigest
-            | CustomKind::BudgetStatus
-            | CustomKind::BudgetNotice => Step::Skip,
-            // A recovered retry episode's disclosure row trails the answer
-            // that settled it: the answer is the primary (TS print mode
-            // prints the last assistant message). A failed episode's row
-            // still ends the walk on the run's failure.
-            CustomKind::ProviderRetryOutcome if succeeded() => Step::Skip,
-            CustomKind::SessionSlashCommandResult => {
-                Step::Stop(Some(HeadlessPrimary::SlashCommandResult {
-                    content,
-                    success: succeeded(),
-                    severity: match detail("severity").and_then(serde_json::Value::as_str) {
-                        Some("error") => SlashSeverity::Error,
-                        Some(_) | None => SlashSeverity::Other,
-                    },
-                }))
-            }
-            CustomKind::ProviderRetryOutcome | CustomKind::Other => Step::Stop(None),
-        };
-    }
-    // Model messages without a terminal meaning (the user prompt, tool
-    // results, user bash runs) end the walk; durable bookkeeping entries
-    // (compaction heads, resets, summaries) are not messages.
-    if entry.model.is_some() {
-        Step::Stop(None)
-    } else {
-        Step::Skip
+            }))
+        }
+        _ => Step::Stop(None),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{step, Primary, Step, Walk};
+    use super::{step, HashSet, Primary, Step, Walk};
     use eukhe_durable::types::EntryRecord;
 
     /// The `provider_retry_outcome` row of an episode (the durable shape
@@ -349,13 +313,19 @@ mod tests {
     /// assistant message).
     #[test]
     fn a_recovered_retry_row_does_not_hide_the_answer() {
-        assert!(matches!(step(retry_outcome_row(true)), Step::Skip));
+        assert!(matches!(
+            step(retry_outcome_row(true), &HashSet::new()),
+            Step::Skip
+        ));
     }
 
     /// A failed episode's row still ends the walk: the run has no answer.
     #[test]
     fn a_failed_retry_row_ends_the_walk() {
-        assert!(matches!(step(retry_outcome_row(false)), Step::Stop(None)));
+        assert!(matches!(
+            step(retry_outcome_row(false), &HashSet::new()),
+            Step::Stop(None)
+        ));
     }
 
     /// A budget notice is never the answer (the wrap-up's display row
@@ -402,7 +372,7 @@ mod tests {
             "data": { "customType": "eukhe.output_limit", "content": text, "display": true },
         }))
         .expect("an entry record");
-        assert!(matches!(step(row), Step::Warning(warning) if warning == text));
+        assert!(matches!(step(row, &HashSet::new()), Step::Warning(warning) if warning == text));
     }
 
     /// A cut reply the stop walk dropped stays in the transcript, out of
@@ -451,7 +421,7 @@ mod tests {
                     "diagnostics": diagnostics, "timestamp": 2 }],
             }))
             .expect("an entry record");
-            match step(row) {
+            match step(row, &HashSet::new()) {
                 Step::Stop(Some(primary)) => primary.kind(),
                 Step::Stop(None) | Step::Outcome(_) | Step::Warning(_) | Step::Skip => {
                     panic!("an assistant entry is the primary")
