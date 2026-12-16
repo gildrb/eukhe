@@ -45,8 +45,8 @@ use super::registry::{
     ChildrenState,
 };
 use super::requests::{
-    commit, conversation_of, cx, list_argument, now_ms, optional_argument, optional_count, trimmed,
-    watch_children, whole_ms,
+    commit, conversation_of, cx, list_argument, now_ms, optional_count, trimmed, watch_children,
+    whole_ms,
 };
 use super::task::{child_options, ChildTaskInput, ReportMode, TreeSpawn};
 use super::tree::{self, Half, Local, Slot, SplitRequest};
@@ -54,7 +54,7 @@ use super::wire::RlmSpawnHandle;
 use super::Children;
 use crate::agent_messaging::assert_direct_agent_message_target;
 use crate::durable::deps::HostCall;
-use crate::durable::rlm::CustomNotice;
+use crate::durable::rlm::{optional, CustomNotice};
 use crate::kernel::rlm_runtime::{
     create_default_rlm_subagent_session_name, kwargs_from_payload,
     normalize_requested_rlm_subagent_model, normalize_requested_rlm_subagent_session_name,
@@ -773,7 +773,7 @@ pub(super) async fn split(children: Arc<Children>, call: HostCall) -> anyhow::Re
     let data = &call.data;
     let (left, left_spec) = half_spec(data, "left")?;
     let (right, right_spec) = half_spec(data, "right")?;
-    let own = optional_argument(data.get("own"), Value::as_array, || {
+    let own = optional(data.get("own"), Value::as_array, || {
         anyhow!("rlm.split own must be a list of paths or None")
     })?
     .map(|items| scope_paths(items, "own"))
@@ -1045,7 +1045,7 @@ fn spawn_acceptance(
         .enumerate()
         .map(|(index, item)| spawn_check(index, item, operation))
         .collect::<anyhow::Result<Vec<_>>>()?;
-    let intent = optional_argument(kwargs.get("accept_intent"), Value::as_bool, || {
+    let intent = optional(kwargs.get("accept_intent"), Value::as_bool, || {
         anyhow!("{operation} accept_intent must be a bool")
     })?
     .unwrap_or(true);
@@ -1128,7 +1128,7 @@ fn optional_string_kwarg<'a>(
     key: &str,
     operation: &str,
 ) -> anyhow::Result<Option<&'a str>> {
-    optional_argument(kwargs.get(key), Value::as_str, || {
+    optional(kwargs.get(key), Value::as_str, || {
         anyhow!("{operation} {key} must be a string")
     })
 }

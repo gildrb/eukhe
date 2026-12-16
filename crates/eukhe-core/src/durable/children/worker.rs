@@ -57,12 +57,12 @@ use super::host::{
 };
 use super::pause::RunPause;
 use super::registry::{read_children, ChildRow, CHILDREN_DOC};
-use super::requests::optional_argument;
 use super::spawn::{admit_spawns, Admission, SpawnKwargs, SpawnSpec};
 use super::Children;
 use crate::durable::autonomous::{conversation_of, read_doc};
 use crate::durable::entries::user_contents;
 use crate::durable::optchat::{user_images, user_text};
+use crate::durable::rlm::optional;
 use crate::durable::tool_contract;
 use crate::durable::{v1_doc, Checkpoint};
 
@@ -534,7 +534,7 @@ pub async fn worker_session_command(
 }
 
 fn optional_text(params: &Value, key: &str) -> SessionResult<Option<String>> {
-    optional_argument(params.get(key), Value::as_str, || {
+    optional(params.get(key), Value::as_str, || {
         SessionError::type_error(format!("`{key}` must be a string"))
     })
     .map(|text| text.map(str::to_owned))

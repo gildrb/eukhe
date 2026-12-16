@@ -30,8 +30,8 @@ use eukhe_types::budget::{BudgetDimension, BudgetLimits, BudgetReport, BUDGET_AM
 use serde_json::{Map, Value};
 
 use super::registry::read_children;
-use super::requests::optional_argument;
 use crate::durable::budget::BudgetGate;
+use crate::durable::rlm::optional;
 
 /// Conversations per page of the open's scan.
 const SCAN_PAGE_SIZE: usize = 256;
@@ -76,7 +76,7 @@ pub(super) fn named_budget(
     kwargs: &Map<String, Value>,
     operation: &str,
 ) -> anyhow::Result<Option<BudgetLimits>> {
-    let Some(budget) = optional_argument(kwargs.get("budget"), Value::as_object, || {
+    let Some(budget) = optional(kwargs.get("budget"), Value::as_object, || {
         anyhow!(
             "{operation} budget must be an object {{cost_usd?, tokens?, time_s?, tool_calls?, requests?}}"
         )

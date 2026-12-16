@@ -36,6 +36,7 @@ use super::wire::{RlmChildResult, RlmDeleteSubagentResult, RlmSubagentActivity, 
 use super::work_list::Stopped;
 use super::Children;
 use crate::durable::deps::{HostCall, HostCallHandler, HostRequestRegistry};
+use crate::durable::rlm::optional;
 use crate::kernel::cancellation::AbortSignal;
 use crate::kernel::rlm_runtime::{
     ranked_models, DEFAULT_RLM_MODEL_SEARCH_LIMIT, MAX_RLM_MODEL_SEARCH_LIMIT,
@@ -125,24 +126,11 @@ fn target<'a>(call: &'a HostCall, operation: &str) -> anyhow::Result<&'a str> {
         .ok_or_else(|| anyhow!("{operation} target must be a non-empty string"))
 }
 
-/// An omitted or null argument takes its default. A present value must
-/// have the requested type, with the caller's own diagnostic.
-pub(super) fn optional_argument<'a, T, E>(
-    value: Option<&'a Value>,
-    parse: impl FnOnce(&'a Value) -> Option<T>,
-    invalid: impl FnOnce() -> E,
-) -> Result<Option<T>, E> {
-    match value {
-        None | Some(Value::Null) => Ok(None),
-        Some(value) => parse(value).map(Some).ok_or_else(invalid),
-    }
-}
-
 pub(super) fn list_argument(
     value: Option<&Value>,
     invalid: impl FnOnce() -> anyhow::Error,
 ) -> anyhow::Result<&[Value]> {
-    Ok(optional_argument(value, Value::as_array, invalid)?.map_or_default(Vec::as_slice))
+    Ok(optional(value, Value::as_array, invalid)?.map_or_default(Vec::as_slice))
 }
 
 pub(super) fn optional_count(
@@ -150,7 +138,7 @@ pub(super) fn optional_count(
     operation: &str,
     key: &str,
 ) -> anyhow::Result<Option<u64>> {
-    optional_argument(value, Value::as_u64, || {
+    optional(value, Value::as_u64, || {
         anyhow!("{operation} {key} must be a non-negative integer")
     })
 }
@@ -232,7 +220,7 @@ async fn find_models(children: Arc<Children>, call: HostCall) -> anyhow::Result<
     let Some(query) = data.get("query").and_then(Value::as_str) else {
         bail!("rlm.find_models query must be a string");
     };
-    let limit = optional_argument(
+    let limit = optional(
         data.get("limit"),
         |value| {
             value

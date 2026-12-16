@@ -17,8 +17,9 @@ use eukhe_durable::types::{ConversationId, DocumentReader, LatestFork};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::requests::{list_argument, optional_argument, trimmed};
+use super::requests::{list_argument, trimmed};
 use crate::durable::autonomous::read_doc;
+use crate::durable::rlm::optional;
 use crate::durable::{v1_doc, Checkpoint};
 
 /// How a child accounts for one item.
@@ -98,7 +99,7 @@ pub(crate) fn marks(data: &Value) -> anyhow::Result<Vec<(String, ItemMark)>> {
             Ok((id(item)?, ItemMark::Done))
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
-    let left = optional_argument(data.get("left"), Value::as_object, || {
+    let left = optional(data.get("left"), Value::as_object, || {
         anyhow!("rlm.items left must map item ids to reasons")
     })?
     .into_iter()
