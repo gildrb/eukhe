@@ -647,6 +647,18 @@ pub(super) fn raw_string(raw: Option<&serde_json::value::RawValue>) -> Option<Co
 pub(super) fn raw_u64(raw: Option<&serde_json::value::RawValue>) -> Option<u64> {
     serde_json::from_str(raw?.get()).ok()
 }
+/// Trim a parsed string once, keeping an already-owned untrimmed value.
+fn nonempty_trimmed_string(value: Option<Cow<'_, str>>) -> Option<String> {
+    let value = value?;
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        None
+    } else if trimmed.len() == value.len() {
+        Some(value.into_owned())
+    } else {
+        Some(trimmed.to_string())
+    }
+}
 
 /// Fold one complete line into the scan state (the old scan-loop body).
 /// `None` = the abort arm (a `model_change` without its model identity).
@@ -668,11 +680,7 @@ pub(super) fn fold_scan_entry(acc: &mut SessionScanAccumulator, raw: &str) -> Op
             // a present non-string parses back to `None`, the same
             // absent-as-`None` the owned `Value` gave (the only reader of
             // `name`, this arm, pays the span's one parse).
-            acc.name = raw_string(entry.name)
-                .as_deref()
-                .map(str::trim)
-                .filter(|n| !n.is_empty())
-                .map(str::to_string);
+            acc.name = nonempty_trimmed_string(raw_string(entry.name));
         }
         EntryType::SessionState => {
             if let Some(status) = entry
@@ -696,12 +704,8 @@ pub(super) fn fold_scan_entry(acc: &mut SessionScanAccumulator, raw: &str) -> Op
             ));
         }
         EntryType::ThinkingLevelChange => {
-            if let Some(level) = raw_string(entry.thinking_level)
-                .as_deref()
-                .map(str::trim)
-                .filter(|level| !level.is_empty())
-            {
-                acc.thinking_level = Some(level.to_string());
+            if let Some(level) = nonempty_trimmed_string(raw_string(entry.thinking_level)) {
+                acc.thinking_level = Some(level);
             }
         }
         EntryType::ChildUsageAttributed => {
