@@ -141,9 +141,6 @@ pub(crate) fn resolve_clipboard_edits(
     clipboard: &mut Clipboard,
     on_warning: &mut dyn FnMut(String),
 ) -> Result<Vec<Edit>, EditError> {
-    if !has_clipboard_edit(edits) {
-        return Ok(edits.to_vec());
-    }
     let mut resolved = Vec::with_capacity(edits.len());
     for edit in edits {
         match edit {
@@ -197,7 +194,20 @@ pub(crate) fn validate_clipboard_sequence(
     edits: &[Edit],
     clipboard: &Clipboard,
 ) -> Result<(), EditError> {
-    let mut fork = clipboard.fork();
+    if !has_clipboard_edit(edits) {
+        return Ok(());
+    }
+    // Validation observes register presence and pending descriptions, not payload lines.
+    let mut fork = Clipboard {
+        named: clipboard.named.as_ref().map(|named| {
+            named
+                .keys()
+                .map(|name| (name.clone(), Vec::new()))
+                .collect()
+        }),
+        lines: clipboard.lines.as_ref().map(|_| Vec::new()),
+        pending_anon_cuts: clipboard.pending_anon_cuts.clone(),
+    };
     for edit in edits {
         match edit {
             Edit::Cut {
