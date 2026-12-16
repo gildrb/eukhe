@@ -134,6 +134,40 @@ fn has_content(text: &str) -> bool {
     text.bytes().any(|byte| !matches!(byte, 9..=13 | 32))
 }
 
+fn indentation_shift<'a>(group: &ReplacementGroup<'_>, lines: &[&'a str]) -> Option<&'a str> {
+    if group.payload.len() != group.deletes.len() {
+        return None;
+    }
+    let preceding = lines[group.start.saturating_sub(2) as usize];
+    let source_first = lines[(group.start - 1) as usize];
+    let payload_first = group.payload[0];
+    if !preceding.trim_end().ends_with('{')
+        || !indent_deeper(leading_indent(source_first), leading_indent(preceding))
+        || indent_deeper(leading_indent(payload_first), leading_indent(preceding))
+    {
+        return None;
+    }
+
+    let mut shift = None;
+    let mut matches = 0;
+    for (offset, payload) in group.payload.iter().enumerate() {
+        let source = lines[(group.start - 1) as usize + offset];
+        if source.trim().is_empty() || source.trim_start() != payload.trim_start() {
+            continue;
+        }
+        let source_indent = leading_indent(source);
+        let payload_indent = leading_indent(payload);
+        let candidate = source_indent.strip_suffix(payload_indent)?;
+        if shift.is_some_and(|old| old != candidate) {
+            return None;
+        }
+        shift = Some(candidate);
+        matches += 1;
+    }
+    let shift = shift?;
+    (matches >= 2 && matches * 2 > group.payload.len() && !shift.is_empty()).then_some(shift)
+}
+
 fn repair_indentation(edits: &mut [Edit], lines: &[&str]) -> Vec<String> {
     let mut repaired = false;
     let mut start = 0;
@@ -143,44 +177,9 @@ fn repair_indentation(edits: &mut [Edit], lines: &[&str]) -> Vec<String> {
             continue;
         };
         start = group.deletes.end;
-        if group.payload.len() != group.deletes.len() {
+        let Some(shift) = indentation_shift(&group, lines) else {
             continue;
-        }
-        let preceding = lines[group.start.saturating_sub(2) as usize];
-        let source_first = lines[(group.start - 1) as usize];
-        let payload_first = group.payload[0];
-        if !preceding.trim_end().ends_with('{')
-            || !indent_deeper(leading_indent(source_first), leading_indent(preceding))
-            || indent_deeper(leading_indent(payload_first), leading_indent(preceding))
-        {
-            continue;
-        }
-        let mut shift: Option<&str> = None;
-        let mut matches = 0;
-        let mut consistent = true;
-        for (offset, payload) in group.payload.iter().enumerate() {
-            let source = lines[(group.start - 1) as usize + offset];
-            if source.trim().is_empty() || source.trim_start() != payload.trim_start() {
-                continue;
-            }
-            let source_indent = leading_indent(source);
-            let payload_indent = leading_indent(payload);
-            if !source_indent.ends_with(payload_indent) {
-                consistent = false;
-                break;
-            }
-            let candidate = &source_indent[..source_indent.len() - payload_indent.len()];
-            if shift.is_some_and(|old| old != candidate) {
-                consistent = false;
-                break;
-            }
-            shift = Some(candidate);
-            matches += 1;
-        }
-        let Some(shift) = shift else { continue };
-        if !consistent || shift.is_empty() || matches < 2 || matches * 2 <= group.payload.len() {
-            continue;
-        }
+        };
         for index in group.inserts {
             if let Edit::Insert { text, .. } = &mut edits[index] {
                 if !text.trim().is_empty() {
