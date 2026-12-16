@@ -526,20 +526,17 @@ impl EventTranslator {
         let mut ordered = run_start_first(events);
         // The durable runtime commits a retried attempt's entry with its
         // retry wait and lists the wait (live progress) ahead of the entry.
-        let retry = ordered
+        if let Some(retry) = ordered
             .iter()
-            .position(|event| matches!(event, AgentEvent::AutoRetryStart { .. }));
-        let attempt_end = retry.and_then(|retry| {
-            ordered[retry..]
-                .iter()
-                .position(|event| {
-                    matches!(event, AgentEvent::MessageEnd { entry }
-                        if entry.kind.as_str() == ASSISTANT_ENTRY.kind())
-                })
-                .map(|offset| retry + offset)
-        });
-        if let (Some(retry), Some(attempt_end)) = (retry, attempt_end) {
-            ordered[retry..=attempt_end].rotate_left(1);
+            .position(|event| matches!(event, AgentEvent::AutoRetryStart { .. }))
+        {
+            let tail = &mut ordered[retry..];
+            if let Some(end) = tail.iter().position(|event| {
+                matches!(event, AgentEvent::MessageEnd { entry }
+                    if entry.kind.as_str() == ASSISTANT_ENTRY.kind())
+            }) {
+                tail[..=end].rotate_left(1);
+            }
         }
         for event in ordered {
             self.translate_into(event, &mut frames);
