@@ -418,25 +418,22 @@ fn assistant_update(
 }
 
 /// How a `turn_end` settled: its terminal assistant message's stop reason
-/// (an answer that called tools continues the run, unless the run failed
-/// after those tools: the turn's error, the tool round cap), else the
-/// bare turn error of a request that failed without a message.
+/// (an answer that called tools continues unless the run failed after those
+/// tools: the turn's error, the tool round cap), else the bare turn error of a
+/// request that failed without a message.
 fn turn_outcome(answer: Option<&TurnAnswer>, error: Option<String>) -> TurnOutcome {
     match answer.map(|answer| &answer.message) {
-        Some(AgentMessage::Assistant(message))
-            if message.stop_reason != StopReason::ToolUse || error.is_none() =>
-        {
-            message_outcome(message)
-        }
+        Some(AgentMessage::Assistant(message)) => message_outcome(message, error),
         Some(_) | None => error.map_or(TurnOutcome::Unreported, TurnOutcome::Failed),
     }
 }
 
 /// How a turn whose terminal assistant message is `message` settled: the
-/// live `turn_end` and the transcript rebuild read it the same way.
-pub(crate) fn message_outcome(message: &AssistantMessage) -> TurnOutcome {
+/// live `turn_end` and the transcript rebuild read it the same way. A turn
+/// error overrides continuing after tool use.
+pub(crate) fn message_outcome(message: &AssistantMessage, error: Option<String>) -> TurnOutcome {
     match message.stop_reason {
-        StopReason::ToolUse => TurnOutcome::Continues,
+        StopReason::ToolUse => error.map_or(TurnOutcome::Continues, TurnOutcome::Failed),
         StopReason::Error => {
             TurnOutcome::Failed(super::tool_fold::provider_error(message).to_string())
         }

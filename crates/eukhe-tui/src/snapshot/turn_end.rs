@@ -97,7 +97,7 @@ impl TurnFold {
     /// An assistant message of the turn; `counted` is false for the open
     /// run's in-flight partial, whose `message_end` the live pump counts.
     pub(super) fn assistant(&mut self, message: &eukhe_types::ai::AssistantMessage, counted: bool) {
-        let outcome = super::decoder::message_outcome(message);
+        let outcome = super::decoder::message_outcome(message, /*error*/ None);
         self.needs_failure_row = matches!(outcome, TurnOutcome::Failed(_))
             && message
                 .content
