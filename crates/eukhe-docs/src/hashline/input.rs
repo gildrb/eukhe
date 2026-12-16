@@ -12,7 +12,7 @@ use super::{
         END_PATCH_MARKER, HL_FILE_HASH_LENGTH, HL_HEADER_RULE,
     },
     parser::parse_patch,
-    tokenizer::{header_path_has_orphan_bracket, parse_header},
+    tokenizer::{header_path_has_orphan_bracket, parse_header, unquote_path},
     types::{Edit, FileOp},
 };
 use crate::error::EditError;
@@ -112,20 +112,11 @@ pub fn section_digests(input: &str) -> Vec<(String, String)> {
     files
 }
 
-fn unquote(path: &str) -> &str {
-    if path.len() >= 2
-        && ((path.starts_with('"') && path.ends_with('"'))
-            || (path.starts_with('\'') && path.ends_with('\'')))
-    {
-        &path[1..path.len() - 1]
-    } else {
-        path
-    }
-}
-
 fn normalize_hashline_path(raw: &str, cwd: Option<&Path>) -> String {
+    // Unlike an MV operand, an unmatched opening quote here is literal.
+    let raw = raw.trim();
     let cleaned = APPLY_PATCH_PATH_NOISE_RE
-        .replace(unquote(raw.trim()), "")
+        .replace(unquote_path(raw).unwrap_or(raw), "")
         .into_owned();
     let path = Path::new(&cleaned);
     let Some(cwd) = cwd else {

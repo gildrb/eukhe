@@ -193,7 +193,7 @@ fn parse_hunk_header(line: &str, line_num: u32) -> Option<Token> {
         });
     }
     if let Some(rest) = keyword_tail(line, "MV") {
-        let dest = unquote_path(rest.trim())?;
+        let dest = unquote_path(rest.trim())?.to_owned();
         return (!dest.is_empty()).then_some(Token::File {
             line_num,
             op: FileOp::Move { dest },
@@ -210,18 +210,12 @@ fn parse_hunk_header(line: &str, line_num: u32) -> Option<Token> {
     parse_suffix(tail, target, line_num)
 }
 
-fn unquote_path(raw: &str) -> Option<String> {
-    if raw.len() >= 2
-        && ((raw.starts_with('"') && raw.ends_with('"'))
-            || (raw.starts_with('\'') && raw.ends_with('\'')))
-    {
-        return Some(raw[1..raw.len() - 1].to_string());
-    }
-    if raw.starts_with('"') || raw.starts_with('\'') {
-        None
-    } else {
-        Some(raw.to_string())
-    }
+/// An opening ASCII quote requires a matching final quote.
+pub(super) fn unquote_path(raw: &str) -> Option<&str> {
+    let Some(quote @ (b'\'' | b'"')) = raw.bytes().next() else {
+        return Some(raw);
+    };
+    raw[1..].strip_suffix(char::from(quote))
 }
 
 /// Whether a header path closes a bracket it never opened (`Foo] [bar.ts`).
