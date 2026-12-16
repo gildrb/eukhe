@@ -46,12 +46,10 @@ pub(super) enum Refusal {
 
 /// The action as a sentence names it.
 fn action(consequence: Consequence) -> &'static str {
-    match consequence {
-        Consequence::Send => "send",
-        Consequence::Submit => "submit",
-        Consequence::Buy => "buy",
-        Consequence::Delete => "delete",
-        Consequence::AcceptTerms => "accept terms",
+    if consequence == Consequence::AcceptTerms {
+        "accept terms"
+    } else {
+        option(consequence)
     }
 }
 
