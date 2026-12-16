@@ -35,11 +35,10 @@ pub fn model_tokenizer(model: &Model) -> Arc<Tokenizer> {
 /// Context tokens a usage block describes: `total_tokens`, or the sum of its parts when zero.
 #[must_use]
 pub fn calculate_context_tokens(usage: &Usage) -> u64 {
-    let parts = usage.input + usage.output + usage.cache_read + usage.cache_write;
-    if usage.total_tokens != 0 {
-        usage.total_tokens
+    if usage.total_tokens == 0 {
+        usage.component_tokens()
     } else {
-        parts
+        usage.total_tokens
     }
 }
 
@@ -74,33 +73,29 @@ pub fn message_tokens(tokenizer: &Tokenizer, message: &Message) -> u64 {
 }
 
 /// The last assistant usage that still describes the transcript prefix.
-fn get_last_assistant_usage_info(messages: &[Message]) -> Option<(&Usage, usize)> {
-    let (_, usage_info) = messages.iter().enumerate().fold(
-        (None::<u64>, None),
-        |(latest_prefix_timestamp, usage_info), (index, message)| {
-            // A newer prefix message was inserted after this response (for
-            // example a compaction summary), so its usage cannot describe the
-            // current prefix.
-            let usage_info = message
-                .as_assistant()
-                .and_then(|assistant| {
-                    let usage_applies_to_prefix = latest_prefix_timestamp
-                        .is_none_or(|latest| assistant.timestamp >= latest)
-                        && !matches!(
-                            assistant.stop_reason,
-                            StopReason::Aborted | StopReason::Error
-                        )
-                        && calculate_context_tokens(&assistant.usage) > 0;
-                    usage_applies_to_prefix.then_some((&assistant.usage, index))
-                })
-                .or(usage_info);
-            (
-                latest_prefix_timestamp.max(Some(message.timestamp())),
-                usage_info,
+fn get_last_assistant_usage_info(messages: &[Message]) -> Option<(usize, u64)> {
+    let mut latest = 0;
+    let mut measured = None;
+    for (index, message) in messages.iter().enumerate() {
+        // A newer prefix (e.g. an inserted summary) invalidates an older response.
+        latest = latest.max(message.timestamp());
+        let Some(assistant) = message.as_assistant() else {
+            continue;
+        };
+        if assistant.timestamp < latest
+            || matches!(
+                assistant.stop_reason,
+                StopReason::Aborted | StopReason::Error
             )
-        },
-    );
-    usage_info
+        {
+            continue;
+        }
+        let tokens = calculate_context_tokens(&assistant.usage);
+        if tokens > 0 {
+            measured = Some((index, tokens));
+        }
+    }
+    measured
 }
 
 /// The context size of a transcript (pass `TranscriptContext::messages()`
@@ -108,28 +103,19 @@ fn get_last_assistant_usage_info(messages: &[Message]) -> Option<(&Usage, usize)
 /// counted tokens of the messages after it, or of every message.
 #[must_use]
 pub fn context_tokens(tokenizer: &Tokenizer, messages: &[Message]) -> ContextTokens {
-    let count = |messages: &[Message]| -> u64 {
-        messages
-            .iter()
-            .map(|message| message_tokens(tokenizer, message))
-            .sum()
-    };
-    let Some((usage, index)) = get_last_assistant_usage_info(messages) else {
-        let tokens = count(messages);
-        return ContextTokens {
-            tokens,
-            usage_tokens: 0,
-            trailing_tokens: tokens,
-            last_usage_index: None,
-        };
-    };
-    let usage_tokens = calculate_context_tokens(usage);
-    let trailing_tokens = count(&messages[index + 1..]);
+    let (usage_tokens, last_usage_index, trailing) = get_last_assistant_usage_info(messages)
+        .map_or((0, None, messages), |(index, tokens)| {
+            (tokens, Some(index), &messages[index + 1..])
+        });
+    let trailing_tokens = trailing
+        .iter()
+        .map(|message| message_tokens(tokenizer, message))
+        .fold(0, u64::saturating_add);
     ContextTokens {
-        tokens: usage_tokens + trailing_tokens,
+        tokens: usage_tokens.saturating_add(trailing_tokens),
         usage_tokens,
         trailing_tokens,
-        last_usage_index: Some(index),
+        last_usage_index,
     }
 }
 
@@ -151,9 +137,10 @@ const MESSAGE_FRAMING_TOKENS: u64 = 16;
 pub fn output_cap_prompt_tokens(tokenizer: &Tokenizer, messages: &[Message]) -> u64 {
     let counted = context_tokens(tokenizer, messages);
     let local_messages = messages.len() - counted.last_usage_index.map_or(0, |index| index + 1);
-    counted.tokens
-        + counted.trailing_tokens.div_ceil(LOCAL_COUNT_MARGIN_DIVISOR)
-        + local_messages as u64 * MESSAGE_FRAMING_TOKENS
+    counted
+        .tokens
+        .saturating_add(counted.trailing_tokens.div_ceil(LOCAL_COUNT_MARGIN_DIVISOR))
+        .saturating_add(local_messages as u64 * MESSAGE_FRAMING_TOKENS)
 }
 
 #[cfg(test)]
@@ -212,6 +199,40 @@ mod tests {
 
     fn o200k(text: &str) -> u64 {
         u64::from(Encoding::O200kBase.count(text))
+    }
+
+    #[test]
+    fn usage_total_tokens_is_authoritative_and_fallback_saturates() {
+        let usage = Usage {
+            input: u64::MAX,
+            output: 1,
+            total_tokens: 7,
+            ..Usage::default()
+        };
+        assert_eq!(calculate_context_tokens(&usage), 7);
+        assert_eq!(
+            calculate_context_tokens(&Usage {
+                total_tokens: 0,
+                ..usage
+            }),
+            u64::MAX
+        );
+    }
+
+    #[test]
+    fn context_and_output_cap_saturate_at_u64_max() {
+        let tokenizer = Tokenizer::for_model(MODEL);
+        let messages = [create_assistant(1, u64::MAX), user("tail", 2)];
+        assert_eq!(
+            context_tokens(&tokenizer, &messages),
+            ContextTokens {
+                tokens: u64::MAX,
+                usage_tokens: u64::MAX,
+                trailing_tokens: o200k("tail"),
+                last_usage_index: Some(0),
+            }
+        );
+        assert_eq!(output_cap_prompt_tokens(&tokenizer, &messages), u64::MAX);
     }
 
     /// New text after the last usage counts with the model's tokenizer

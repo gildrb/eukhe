@@ -485,9 +485,8 @@ fn error_stream(model: &Model, message: String) -> AssistantMessageEventStream {
     let stream = AssistantMessageEventStream::new();
     stream.push(AssistantMessageEvent::Error {
         reason: ErrorReason::Error,
-        error: output.clone(),
+        error: output,
     });
-    stream.end(Some(output));
     stream
 }
 

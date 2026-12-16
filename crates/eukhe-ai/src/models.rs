@@ -17,7 +17,7 @@ mod thinking;
 
 use eukhe_types::pi_ai::IndexMap;
 use eukhe_types::pi_ai::{
-    AnyModel, ClassifierModel, ImageModel, Model, ModelCost, ModelCostRates, ModelType,
+    AnyModel, ClassifierModel, ImageModel, Model, ModelCost, ModelCostTier, ModelType,
     ProviderHeaders, Usage, UsageCost,
 };
 
@@ -182,18 +182,18 @@ pub fn has_api(model: &AnyModel, api: &str) -> bool {
 #[allow(clippy::cast_precision_loss)] // Token counts are JS numbers: far below 2^53.
 pub fn calculate_cost<M: CatalogModel>(model: &M, usage: &mut Usage) -> UsageCost {
     let cost = model.model_cost();
-    let input_tokens = usage.input + usage.cache_read + usage.cache_write;
-    let mut rates: ModelCostRates = cost.rates();
-    // TS starts the matched threshold at -1, below every tier.
-    let mut matched_threshold: Option<u64> = None;
-    for tier in cost.tiers.iter().flatten() {
-        if input_tokens > tier.input_tokens_above
-            && matched_threshold.is_none_or(|matched| tier.input_tokens_above > matched)
-        {
-            rates = tier.rates();
-            matched_threshold = Some(tier.input_tokens_above);
-        }
-    }
+    // Equal thresholds keep the first price in catalog order.
+    let rates = cost
+        .tiers
+        .as_deref()
+        .and_then(|tiers| {
+            let input_tokens = usage.prompt_tokens();
+            tiers
+                .iter()
+                .filter(|tier| input_tokens > tier.input_tokens_above)
+                .min_by_key(|tier| std::cmp::Reverse(tier.input_tokens_above))
+        })
+        .map_or_else(|| cost.rates(), ModelCostTier::rates);
 
     let long_write_rate = match usage.cache_write_1h {
         None | Some(0) => rates.cache_write,

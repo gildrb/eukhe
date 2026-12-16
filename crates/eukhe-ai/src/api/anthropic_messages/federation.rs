@@ -7,6 +7,8 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use eukhe_chord::json::utf16_prefix;
+
 use eukhe_types::pi_ai::{JsonObject, JsonValue, Model, ProviderEnv, ProviderHeaders};
 use serde::Serialize;
 
@@ -17,7 +19,8 @@ use crate::env_api_keys::{
 };
 use crate::types::FetchFunction;
 use crate::utils::diagnostics::{ErrorObject, Thrown};
-use crate::utils::js::{js_trim, json_stringify, utf16_len, utf16_prefix};
+use crate::utils::headers::has_nonblank_header;
+use crate::utils::js::{js_trim, json_stringify, utf16_len};
 use crate::utils::provider_env::get_provider_env_value;
 
 /// TS `identity_token: { source: "file", path }`.
@@ -47,27 +50,12 @@ pub(crate) struct AnthropicFederationConfig {
     pub(crate) authentication: FederationAuthentication,
 }
 
-/// TS `hasHeader`.
-pub(crate) fn has_header(headers: Option<&ProviderHeaders>, name: &str) -> bool {
-    let Some(headers) = headers else {
-        return false;
-    };
-    let expected = name.to_ascii_lowercase();
-    headers.iter().any(|(key, value)| {
-        key.to_ascii_lowercase() == expected
-            && value
-                .as_deref()
-                .is_some_and(|value| !js_trim(value).is_empty())
-    })
-}
-
 /// The headers a request may carry auth in, next to an API key.
 const AUTH_HEADERS: [&str; 3] = ["authorization", "x-api-key", "cf-aig-authorization"];
 
 /// TS `hasRequestAuth`.
 pub(crate) fn has_request_auth(api_key: Option<&str>, headers: Option<&ProviderHeaders>) -> bool {
-    api_key.is_some_and(|key| !key.is_empty())
-        || AUTH_HEADERS.iter().any(|name| has_header(headers, name))
+    api_key.is_some_and(|key| !key.is_empty()) || has_nonblank_header(headers, &AUTH_HEADERS)
 }
 
 /// TS `getAnthropicFederation`: only for the `anthropic` provider and only

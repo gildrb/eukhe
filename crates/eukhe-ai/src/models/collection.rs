@@ -107,17 +107,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// One provider with its stored credential and configured auth.
-pub(super) struct AuthenticatedProvider {
-    pub(super) provider: Arc<Provider>,
-    pub(super) credential: Option<Credential>,
-}
-
-/// The stored API-key credential, when the stored credential is an API key.
-fn stored_api_key(credential: Option<&Credential>) -> Option<&ApiKeyCredential> {
-    match credential {
-        Some(Credential::ApiKey(credential)) => Some(credential),
-        Some(Credential::OAuth(_)) | None => None,
-    }
+struct AuthenticatedProvider {
+    provider: Arc<Provider>,
+    credential: Option<Credential>,
 }
 
 impl Models {
@@ -301,34 +293,37 @@ impl Models {
         stored: Option<Credential>,
         signal: &AbortSignal,
     ) -> Result<Option<Credential>, Thrown> {
-        if let Some(Credential::OAuth(stored)) = &stored {
-            let Some(oauth) = &provider.auth.oauth else {
-                return Ok(None);
-            };
-            if super::date_now() < stored.expires {
-                return Ok(Some(Credential::OAuth(stored.clone())));
+        let credential = match stored {
+            Some(Credential::OAuth(token)) => {
+                let Some(oauth) = &provider.auth.oauth else {
+                    return Ok(None);
+                };
+                if super::date_now() < token.expires {
+                    return Ok(Some(Credential::OAuth(token)));
+                }
+                if signal.aborted() {
+                    return Ok(None);
+                }
+                // A refresh that has started survives cancellation or a
+                // superseding model refresh, so a rotated refresh token is always
+                // persisted. A newer refresh then sees the fresh credential.
+                return refresh_stored_oauth_credential(
+                    self.inner.credentials.as_ref(),
+                    &provider.id,
+                    oauth,
+                    |current: &OAuthCredential| super::date_now() >= current.expires,
+                    signal,
+                )
+                .await
+                .map(|credential| credential.map(Credential::OAuth));
             }
-            if signal.aborted() {
-                return Ok(None);
-            }
-            // A refresh that has started survives cancellation or a
-            // superseding model refresh, so a rotated refresh token is always
-            // persisted. A newer refresh then sees the fresh credential.
-            return refresh_stored_oauth_credential(
-                self.inner.credentials.as_ref(),
-                &provider.id,
-                oauth,
-                |current: &OAuthCredential| super::date_now() >= current.expires,
-                signal,
-            )
-            .await
-            .map(|credential| credential.map(Credential::OAuth));
-        }
+            Some(Credential::ApiKey(key)) => Some(key),
+            None => None,
+        };
 
         let Some(api_key) = &provider.auth.api_key else {
             return Ok(None);
         };
-        let credential = stored_api_key(stored.as_ref()).cloned();
         let result = api_key
             .resolve(ApiKeyResolveInput {
                 ctx: Arc::clone(&self.inner.auth_context),
@@ -351,19 +346,22 @@ impl Models {
         credential: Option<&Credential>,
         signal: &AbortSignal,
     ) -> Result<Option<AuthCheck>, Thrown> {
-        if let Some(Credential::OAuth(_)) = credential {
-            return Ok(provider.auth.oauth.as_ref().map(|_| AuthCheck {
-                source: Some("OAuth".to_owned()),
-                kind: AuthType::OAuth,
-            }));
-        }
+        let api_key_credential = match credential {
+            Some(Credential::OAuth(_)) => {
+                return Ok(provider.auth.oauth.as_ref().map(|_| AuthCheck {
+                    source: Some("OAuth".to_owned()),
+                    kind: AuthType::OAuth,
+                }));
+            }
+            Some(Credential::ApiKey(key)) => Some(key),
+            None => None,
+        };
         let Some(api_key) = &provider.auth.api_key else {
             return Ok(None);
         };
-        let api_key_credential = stored_api_key(credential).cloned();
         let input = ApiKeyResolveInput {
             ctx: Arc::clone(&self.inner.auth_context),
-            credential: api_key_credential,
+            credential: api_key_credential.cloned(),
             signal: signal.clone(),
         };
         if let Some(check) = api_key.check(input) {
@@ -375,7 +373,6 @@ impl Models {
                 )
             });
         }
-
         let resolution = resolve_provider_auth(
             &provider.id,
             &provider.auth,
@@ -428,7 +425,7 @@ impl Models {
         &self,
         provider_id: Option<&str>,
         signal: &AbortSignal,
-    ) -> Result<Vec<AuthenticatedProvider>, Thrown> {
+    ) -> Result<impl Iterator<Item = AuthenticatedProvider>, Thrown> {
         signal.throw_if_aborted()?;
         let providers = self.selected_providers(provider_id);
         let checks = try_join_all(providers.into_iter().map(|provider| async move {
@@ -442,21 +439,15 @@ impl Models {
             }))
         }))
         .await?;
-        Ok(checks.into_iter().flatten().collect())
+        Ok(checks.into_iter().flatten())
     }
 
-    /// Chat models whose providers have complete auth configuration, after
-    /// each provider's credential-specific filter.
-    ///
-    /// # Errors
-    ///
-    /// Auth-check failures, a provider's `get_models` failure, or the abort
-    /// reason when the signal aborts.
-    pub async fn get_available(
+    async fn available_models<T: Send + 'static>(
         &self,
         provider_id: Option<&str>,
         options: AuthOperationOptions,
-    ) -> Result<Vec<Model>, Thrown> {
+        extend: impl Fn(&mut Vec<T>, &Provider, Option<&Credential>, &[AnyModel]) + Send + 'static,
+    ) -> Result<Vec<T>, Thrown> {
         let signal = operation_signal(options.signal);
         let this = self.clone();
         let provider_id = provider_id.map(str::to_owned);
@@ -473,15 +464,37 @@ impl Models {
                 } in providers
                 {
                     let models = (provider.get_models)()?;
-                    let models = chat_models(&models).cloned().collect();
-                    available.extend(match &provider.filter_models {
-                        Some(filter) => filter(models, credential.as_ref()),
-                        None => models,
-                    });
+                    extend(&mut available, &provider, credential.as_ref(), &models);
                 }
                 Ok(available)
             },
             &signal,
+        )
+        .await
+    }
+
+    /// Chat models whose providers have complete auth configuration, after
+    /// each provider's credential-specific filter.
+    ///
+    /// # Errors
+    ///
+    /// Auth-check failures, a provider's `get_models` failure, or the abort
+    /// reason when the signal aborts.
+    pub async fn get_available(
+        &self,
+        provider_id: Option<&str>,
+        options: AuthOperationOptions,
+    ) -> Result<Vec<Model>, Thrown> {
+        self.available_models(
+            provider_id,
+            options,
+            |available, provider, credential, models| {
+                let chat = chat_models(models).cloned();
+                match &provider.filter_models {
+                    Some(filter) => available.extend(filter(chat.collect(), credential)),
+                    None => available.extend(chat),
+                }
+            },
         )
         .await
     }
@@ -517,32 +530,15 @@ impl Models {
         provider_id: Option<&str>,
         options: AuthOperationOptions,
     ) -> Result<Vec<AnyModel>, Thrown> {
-        let signal = operation_signal(options.signal);
-        let this = self.clone();
-        let provider_id = provider_id.map(str::to_owned);
-        let available_signal = signal.clone();
-        race_with_abort_signal(
-            async move {
-                let providers = this
-                    .get_authenticated_providers(provider_id.as_deref(), &available_signal)
-                    .await?;
-                let mut available = Vec::new();
-                for AuthenticatedProvider {
-                    provider,
-                    credential,
-                } in providers
-                {
-                    let models = (provider.get_models)()?;
-                    if let Some(filter_all) = &provider.filter_all_models {
-                        available.extend(filter_all(models.to_vec(), credential.as_ref()));
-                        continue;
-                    }
-                    let Some(filter) = &provider.filter_models else {
-                        available.extend(models.iter().cloned());
-                        continue;
-                    };
+        self.available_models(
+            provider_id,
+            options,
+            |available, provider, credential, models| {
+                if let Some(filter_all) = &provider.filter_all_models {
+                    available.extend(filter_all(models.to_vec(), credential));
+                } else if let Some(filter) = &provider.filter_models {
                     let available_chat_ids: HashSet<Arc<str>> =
-                        filter(chat_models(&models).cloned().collect(), credential.as_ref())
+                        filter(chat_models(models).cloned().collect(), credential)
                             .into_iter()
                             .map(|model| model.id)
                             .collect();
@@ -555,10 +551,10 @@ impl Models {
                             })
                             .cloned(),
                     );
+                } else {
+                    available.extend(models.iter().cloned());
                 }
-                Ok(available)
             },
-            &signal,
         )
         .await
     }
@@ -604,16 +600,14 @@ impl Models {
         model: &M,
         overrides: AuthResolutionOverrides,
     ) -> Result<Option<AuthResult>, Thrown> {
-        let result = self.get_auth(model.provider_id(), overrides).await?;
-        let (Some(mut result), Some(model_headers)) = (result.clone(), model.model_headers())
-        else {
-            return Ok(result);
-        };
-        result.auth.headers = merge_headers(
-            result.auth.headers.as_ref(),
-            Some(&model_headers_as_provider_headers(model_headers)),
-        );
-        Ok(Some(result))
+        let mut result = self.get_auth(model.provider_id(), overrides).await?;
+        if let (Some(auth), Some(model_headers)) = (&mut result, model.model_headers()) {
+            auth.auth.headers = merge_headers(
+                auth.auth.headers.as_ref(),
+                Some(&model_headers_as_provider_headers(model_headers)),
+            );
+        }
+        Ok(result)
     }
 
     /// Run a provider-owned login flow and persist its returned credential.
@@ -639,41 +633,44 @@ impl Models {
                 format!("Unknown provider: {provider_id}"),
             )
         })?;
-        let unsupported = models_error(
-            ModelsErrorCode::Auth,
-            format!(
-                "{} does not support {} login",
-                provider.name,
-                auth_type.as_str()
-            ),
-        );
-        let has_method = match auth_type {
-            AuthType::OAuth => provider.auth.oauth.is_some(),
-            AuthType::ApiKey => provider.auth.api_key.is_some(),
+        let unsupported = move |name: &str| {
+            models_error(
+                ModelsErrorCode::Auth,
+                format!("{name} does not support {} login", auth_type.as_str()),
+            )
         };
-        if !has_method {
-            return Err(unsupported);
-        }
-        let provider_interaction = ProviderAuthInteraction::new(interaction, signal.clone());
-        let login_provider = Arc::clone(&provider);
-        let login_operation = async move {
-            match (
-                auth_type,
-                &login_provider.auth.oauth,
-                &login_provider.auth.api_key,
-            ) {
-                (AuthType::OAuth, Some(oauth), _) => oauth
-                    .login(provider_interaction, options)
-                    .await
-                    .map(Credential::OAuth),
-                (AuthType::ApiKey, _, Some(api_key)) => match api_key.login(provider_interaction) {
-                    Some(login) => login.await.map(Credential::ApiKey),
-                    None => Err(unsupported),
-                },
-                (AuthType::OAuth | AuthType::ApiKey, _, _) => Err(unsupported),
+        let interaction = ProviderAuthInteraction::new(interaction, signal.clone());
+        let credential = match (auth_type, &provider.auth.oauth, &provider.auth.api_key) {
+            (AuthType::OAuth, Some(oauth), _) => {
+                let oauth = Arc::clone(oauth);
+                race_with_abort_signal(
+                    async move {
+                        oauth
+                            .login(interaction, options)
+                            .await
+                            .map(Credential::OAuth)
+                    },
+                    &signal,
+                )
+                .await?
+            }
+            (AuthType::ApiKey, _, Some(api_key)) => {
+                let api_key = Arc::clone(api_key);
+                race_with_abort_signal(
+                    async move {
+                        let login = api_key
+                            .login(interaction)
+                            .ok_or_else(|| unsupported(&provider.name))?;
+                        login.await.map(Credential::ApiKey)
+                    },
+                    &signal,
+                )
+                .await?
+            }
+            (AuthType::OAuth, None, _) | (AuthType::ApiKey, _, None) => {
+                return Err(unsupported(&provider.name));
             }
         };
-        let credential = race_with_abort_signal(login_operation, &signal).await?;
 
         let (started_tx, started_rx) = tokio::sync::oneshot::channel::<()>();
         let credentials = Arc::clone(&self.inner.credentials);
@@ -705,32 +702,18 @@ impl Models {
                 )
             })
         };
-        let join = |result: Result<Result<Option<Credential>, Thrown>, tokio::task::JoinError>| {
-            match result {
-                Ok(result) => result.map(|_| ()),
-                Err(error) => std::panic::resume_unwind(error.into_panic()),
-            }
-        };
-        let mut started_rx = started_rx;
-        tokio::select! {
+        // Only a queued write can lose to cancellation. Once started (or the
+        // callback dropped), the store task owns the result.
+        let result = tokio::select! {
             biased;
-            started = &mut started_rx => {
-                // A dropped sender means the mutation ended without running.
-                if started.is_err() {
-                    return join((&mut mutation).await).map(|()| credential).map_err(wrap);
-                }
-            }
-            result = &mut mutation => {
-                return join(result).map(|()| credential).map_err(wrap);
-            }
-            reason = signal.cancelled() => {
-                // Aborted before the write started: stop waiting; the
-                // mutation's own signal cancels its queued lock wait.
-                return Err(reason);
-            }
+            _ = started_rx => mutation.await,
+            result = &mut mutation => result,
+            reason = signal.cancelled() => return Err(reason),
+        };
+        match result {
+            Ok(result) => result.map(|_| credential).map_err(wrap),
+            Err(error) => std::panic::resume_unwind(error.into_panic()),
         }
-        join(mutation.await).map_err(wrap)?;
-        Ok(credential)
     }
 
     /// Remove the stored credential for a provider.

@@ -114,6 +114,14 @@ impl FetchResponse {
             .map_err(|error| named_error("SyntaxError", error.to_string()))
     }
 
+    /// A JSON object or array, else `Null`.
+    pub(super) fn json_container(&self) -> serde_json::Value {
+        match self.json() {
+            Ok(json @ (serde_json::Value::Object(_) | serde_json::Value::Array(_))) => json,
+            _ => serde_json::Value::Null,
+        }
+    }
+
     /// A JSON response, the test helper `jsonResponse(body, status)`.
     #[cfg(test)]
     pub(crate) fn json_response(body: &serde_json::Value, status: u16) -> Self {
@@ -124,6 +132,11 @@ impl FetchResponse {
             body: body.to_string(),
         }
     }
+}
+
+/// Combines the per-request timeout with the caller's cancellation signal.
+pub(super) fn device_request_signal(signal: &AbortSignal) -> AbortSignal {
+    AbortSignal::any(&[crate::auth::errors::timeout_signal(30_000), signal.clone()])
 }
 
 static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(reqwest::Client::new);

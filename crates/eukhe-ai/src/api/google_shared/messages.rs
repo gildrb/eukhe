@@ -8,7 +8,7 @@ use eukhe_types::pi_ai::{
 };
 use serde_json::json;
 
-use super::super::transform_messages::transform_messages;
+use super::super::transform_messages::{images, transform_messages};
 use super::{
     is_valid_thought_signature, requires_tool_call_id, supports_multimodal_function_response,
 };
@@ -146,13 +146,8 @@ fn convert_user(user: &UserMessage) -> Option<JsonValue> {
 fn convert_tool_result(model: &Model, result: &ToolResultMessage, contents: &mut Vec<JsonValue>) {
     let text_result = result.content.content_text("\n");
     // Non-vision images have already been replaced by transform_messages.
-    let mut image_parts: Vec<_> = result
-        .content
-        .iter()
-        .filter_map(|block| match block {
-            UserContentBlock::Image(image) => Some(inline_data_part(&image.mime_type, &image.data)),
-            UserContentBlock::Text(_) => None,
-        })
+    let mut image_parts: Vec<_> = images(&result.content)
+        .map(|image| inline_data_part(&image.mime_type, &image.data))
         .collect();
     // Images nest inside functionResponse.parts unless the rulebook says
     // the model takes them in a separate user image turn (Gemini < 3).

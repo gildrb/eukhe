@@ -158,11 +158,15 @@ pub(crate) fn nfc(text: &str, fold_quotes: bool) -> Cow<'_, str> {
     }
     if is_nfc(text) {
         // Quick-check: composing is a no-op, fold straight off the input.
-        return Cow::Owned(fold_chars(text.chars(), fold_quotes, text.len()));
+        return Cow::Owned(fold_text(text, fold_quotes));
     }
     let composed = text.to_nfc();
-    let folded = fold_chars(composed.chars(), fold_quotes, composed.len());
-    Cow::Owned(folded)
+    Cow::Owned(fold_text(&composed, fold_quotes))
+}
+
+/// Fold an already-composed `&str` with its byte length as the capacity hint.
+fn fold_text(text: &str, fold_quotes: bool) -> String {
+    fold_chars(text.chars(), fold_quotes, text.len())
 }
 
 /// The post-NFC folding loop over an already-composed codepoint stream:
@@ -206,17 +210,14 @@ pub(crate) fn nfc_units<U: Unit>(units: &[U], fold_quotes: bool) -> Cow<'_, str>
         ));
     }
     let composed: String = DecodedChars::new(units).collect::<String>().into_nfc();
-    let folded = fold_chars(composed.chars(), fold_quotes, composed.len());
-    Cow::Owned(folded)
+    Cow::Owned(fold_text(&composed, fold_quotes))
 }
 
 /// Whether a codepoint uses the isolated character path for letters.
 fn is_hard_cp(o: u32) -> bool {
-    o >= 0x10000                            // all astral (CJK ext, astral scripts, emoji)
-        || (0x4e00..=0x9fff).contains(&o)   // CJK Unified
-        || (0x3400..=0x4dbf).contains(&o)   // CJK Ext A
-        || (0xf900..=0xfaff).contains(&o)   // CJK Compatibility
-        || (0xac00..=0xd7a3).contains(&o)   // Hangul syllables
+    is_ideograph(o)
+        || o >= 0x10000                    // all astral (CJK ext, astral scripts, emoji)
+        || (0xf900..=0xfaff).contains(&o)  // CJK Compatibility
         // The ideographic iteration and closing marks (々 〆) continue the Han
         // run they follow despite being letters by category.
         || o == 0x3005 || o == 0x3006
@@ -666,11 +667,15 @@ fn case_form(span: &str, allcaps_min: Option<usize>, head_mark: bool) -> CaseFor
     CaseForm::Literal
 }
 
+/// Whether run `r` is exactly one apostrophe byte.
+fn is_lone_apostrophe(s: &str, r: &Run) -> bool {
+    r.end - r.start == 1 && s.as_bytes()[r.start] == b'\''
+}
+
 /// Whether run `r` is a lone `'` that opens the word after it (`a 'b`,
 /// `'First`, `x 'REXX`). Only a punct run that is exactly `'` qualifies.
 fn opens_word(s: &str, r: &Run, next: Option<&Run>) -> bool {
-    r.end - r.start == 1
-        && s.as_bytes()[r.start] == b'\''
+    is_lone_apostrophe(s, r)
         && next.is_some_and(|n| matches!(n.cls, Class::Wordy | Class::StrayMark))
 }
 
@@ -686,7 +691,7 @@ fn contraction_seam(s: &str, r: &Run, prev: Option<&Run>, prev2: Option<&Run>) -
     if !is_contraction_suffix(&s.as_bytes()[r.start..r.end]) {
         return false;
     }
-    if prev.cls != Class::Punct || prev.end - prev.start != 1 || s.as_bytes()[prev.start] != b'\'' {
+    if prev.cls != Class::Punct || !is_lone_apostrophe(s, prev) {
         return false;
     }
     prev2.is_none_or(|p2| !takes_border(&s[p2.start..p2.end], p2.cls, Side::Right))

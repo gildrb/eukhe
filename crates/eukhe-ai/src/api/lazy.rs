@@ -30,11 +30,10 @@ fn create_error_message(model: &Model, error_message: String, timestamp: u64) ->
 }
 
 fn end_with_error(target: &AssistantMessageEventStream, message: AssistantMessage) {
-    target.push(AssistantMessageEvent::Error {
+    target.push_with_result(AssistantMessageEvent::Error {
         reason: ErrorReason::Error,
-        error: message.clone(),
+        error: message,
     });
-    target.end(Some(message));
 }
 
 /// Forwards `source` into `target`; returns the failure of a stream the

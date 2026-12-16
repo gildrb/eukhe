@@ -447,6 +447,16 @@ pub enum ValueKind {
 }
 
 impl ValueKind {
+    /// Parse a wire-string directive: the JSON value must be a string the
+    /// directive's enum accepts.
+    fn parse_wire<T>(
+        raw: &JsonValue,
+        parse: fn(&str) -> Option<T>,
+        wrap: fn(T) -> Value,
+    ) -> Option<Value> {
+        parse(raw.as_str()?).map(wrap)
+    }
+
     /// `raw` as a value of this kind.
     #[must_use]
     pub fn parse(self, raw: &JsonValue) -> Option<Value> {
@@ -459,11 +469,17 @@ impl ValueKind {
                 .map(|item| item.as_str().map(str::to_owned))
                 .collect::<Option<Vec<_>>>()
                 .map(Value::Prefixes),
-            Self::MaxTokensField => MaxTokensField::parse(raw.as_str()?).map(Value::MaxTokensField),
-            Self::ThinkingFormat => ThinkingFormat::parse(raw.as_str()?).map(Value::ThinkingFormat),
-            Self::SessionAffinityFormat => {
-                SessionAffinityFormat::parse(raw.as_str()?).map(Value::SessionAffinityFormat)
+            Self::MaxTokensField => {
+                Self::parse_wire(raw, MaxTokensField::parse, Value::MaxTokensField)
             }
+            Self::ThinkingFormat => {
+                Self::parse_wire(raw, ThinkingFormat::parse, Value::ThinkingFormat)
+            }
+            Self::SessionAffinityFormat => Self::parse_wire(
+                raw,
+                SessionAffinityFormat::parse,
+                Value::SessionAffinityFormat,
+            ),
             Self::ThinkingLadder => ThinkingLevelMap::deserialize(raw)
                 .ok()
                 .map(Value::ThinkingLadder),
@@ -1400,11 +1416,7 @@ impl Rulebook {
             .into_iter()
             .filter_map(|family| family.err().map(QuirksError::from))
             .collect();
-        if errors.is_empty() {
-            Ok(())
-        } else {
-            Err(errors)
-        }
+        ok_or_errors(Some(()), errors)
     }
 
     /// As [`Rules::lookup`].

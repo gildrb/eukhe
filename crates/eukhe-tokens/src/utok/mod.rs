@@ -87,37 +87,18 @@ impl Encoding {
 
     /// [`Self::count`] in any UTF flavor.
     pub(crate) fn count_in<T: Utf + ?Sized>(self, text: &T) -> u32 {
-        match self {
-            Self::ClaudeV3 => claude::content_token_count(text.units(), claude::Family::V3),
-            Self::ClaudeV47 => claude::content_token_count(text.units(), claude::Family::V47),
-            Self::ClaudeV5 => claude::content_token_count(text.units(), claude::Family::V5),
-            Self::ClaudeV5Sonnet => {
-                claude::content_token_count(text.units(), claude::Family::V5Sonnet)
-            }
-            Self::Jev => jev::content_token_count(text.units()),
-            Self::O200kBase
-            | Self::Cl100kBase
-            | Self::Qwen3
-            | Self::DeepSeekV3
-            | Self::KimiK2
-            | Self::Glm5 => tables::bpe_for(self).count(text.units()),
+        match tables::engine_for(self) {
+            tables::Engine::Bpe(encoding) => encoding.count(text.units()),
+            tables::Engine::Claude(family) => claude::content_token_count(text.units(), family),
+            tables::Engine::Jev => jev::content_token_count(text.units()),
         }
     }
 
     /// [`Self::encode`] in any UTF flavor.
     pub(crate) fn encode_in<T: Utf + ?Sized>(self, text: &T) -> Option<Vec<u32>> {
-        match self {
-            Self::ClaudeV3
-            | Self::ClaudeV47
-            | Self::ClaudeV5
-            | Self::ClaudeV5Sonnet
-            | Self::Jev => None,
-            Self::O200kBase
-            | Self::Cl100kBase
-            | Self::Qwen3
-            | Self::DeepSeekV3
-            | Self::KimiK2
-            | Self::Glm5 => Some(tables::bpe_for(self).encode(text.units())),
+        match tables::engine_for(self) {
+            tables::Engine::Bpe(encoding) => Some(encoding.encode(text.units())),
+            tables::Engine::Claude(_) | tables::Engine::Jev => None,
         }
     }
 }

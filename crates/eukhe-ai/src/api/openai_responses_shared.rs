@@ -17,12 +17,11 @@ use super::constrained_sampling::{
     get_grammar_tool_input, get_json_schema_tool_parameters, resolve_grammar_constrained_sampling,
     StrictPlan, StrictSupport, StrictToolParameters,
 };
-use super::transform_messages::transform_messages;
+use super::transform_messages::{images, normalize_tool_call_id, transform_messages};
 use crate::quirks::Quirks;
 use crate::types::{
-    AssistantContentBlock, AssistantMessage, IndexMap, JsonObject, JsonValue, Message, Modality,
-    Model, ModelCompat, SystemMessage, Tool, ToolChoice, TranscriptContext, UserContent,
-    UserContentBlock,
+    AssistantContentBlock, AssistantMessage, IndexMap, JsonObject, JsonValue, Message, Model,
+    ModelCompat, SystemMessage, Tool, ToolChoice, TranscriptContext, UserContent, UserContentBlock,
 };
 use crate::utils::diagnostics::{ErrorObject, Thrown};
 use crate::utils::hash::short_hash;
@@ -67,32 +66,20 @@ fn parse_text_signature(signature: Option<&str>) -> Option<ParsedTextSignature> 
     })
 }
 
-fn convert_tool_result_output(model: &Model, content: &[UserContentBlock]) -> JsonValue {
-    let text_result = content.content_text("\n").into_owned();
-    let mut images = content
-        .iter()
-        .filter_map(|block| match block {
-            UserContentBlock::Image(image) => Some(image),
-            UserContentBlock::Text(_) => None,
-        })
-        .peekable();
-    let has_text = !text_result.is_empty();
-
-    let has_images = images.peek().is_some();
-    if !has_images || !model.input.contains(&Modality::Image) {
-        let text = if has_text {
-            text_result.as_str()
-        } else if !has_images {
-            "(no tool output)"
+fn convert_tool_result_output(content: &[UserContentBlock]) -> JsonValue {
+    let text = content.content_text("\n");
+    let mut images = images(content).peekable();
+    if images.peek().is_none() {
+        return JsonValue::String(if text.is_empty() {
+            "(no tool output)".to_owned()
         } else {
-            "(see attached image)"
-        };
-        return JsonValue::String(sanitize_surrogates(text).into_owned());
+            text.into_owned()
+        });
     }
 
     let mut output = Vec::new();
-    if has_text {
-        output.push(json!({ "type": "input_text", "text": sanitize_surrogates(&text_result) }));
+    if !text.is_empty() {
+        output.push(json!({ "type": "input_text", "text": text }));
     }
     output
         .extend(images.map(|image| JsonValue::Object(input_image(&image.mime_type, &image.data))));
@@ -105,7 +92,7 @@ fn input_image(mime_type: &str, data: &str) -> JsonObject {
     object.insert("detail".to_owned(), json!("auto"));
     object.insert(
         "image_url".to_owned(),
-        json!(format!("data:{mime_type};base64,{data}")),
+        JsonValue::String(format!("data:{mime_type};base64,{data}")),
     );
     object
 }
@@ -187,20 +174,9 @@ pub fn apply_reasoning_context(model: &Model, params: &mut JsonObject) {
 /// `part.replace(/[^a-zA-Z0-9_-]/g, "_")`, cut to 64 UTF-16 units, trailing
 /// underscores removed.
 fn normalize_id_part(part: &str) -> String {
-    let mut sanitized = String::new();
-    for c in part.chars() {
-        if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
-            sanitized.push(c);
-        } else {
-            // Each UTF-16 code unit of a non-matching char becomes one `_`.
-            for _ in 0..c.len_utf16() {
-                sanitized.push('_');
-            }
-        }
-    }
-    // Every char is ASCII now: byte length equals UTF-16 length.
-    sanitized.truncate(64);
-    sanitized.trim_end_matches('_').to_owned()
+    let mut sanitized = normalize_tool_call_id(part);
+    sanitized.truncate(sanitized.trim_end_matches('_').len());
+    sanitized
 }
 
 fn build_foreign_responses_item_id(item_id: &str) -> String {
@@ -411,14 +387,18 @@ pub fn convert_responses_messages(
             }
             Message::ToolResult(result) => {
                 let (call_id, _) = split_tool_call_id(&result.tool_call_id);
-                let output = convert_tool_result_output(model, &result.content);
+                let output = convert_tool_result_output(&result.content);
                 let kind = if grammar.is_some_and(|grammar| grammar.contains_key(&result.tool_name))
                 {
                     "custom_tool_call_output"
                 } else {
                     "function_call_output"
                 };
-                messages.push(json!({ "type": kind, "call_id": call_id, "output": output }));
+                let mut item = JsonObject::new();
+                item.insert("type".into(), kind.into());
+                item.insert("call_id".into(), call_id.into());
+                item.insert("output".into(), output);
+                messages.push(JsonValue::Object(item));
             }
         }
         if !is_leading_system_message {

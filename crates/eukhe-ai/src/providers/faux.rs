@@ -18,13 +18,13 @@ use eukhe_chord::context::AbortSignal;
 use eukhe_tokens::{ModelRef, Tokenizer};
 use eukhe_types::pi_ai::{
     AnyModel, Api, AssistantContentBlock, AssistantMessage, AssistantMessageEvent, CacheRetention,
-    DeferredHandle, DoneReason, ErrorReason, JsonObject, JsonValue, Message, Modality, Model,
-    ModelCost, ModelInputLimits, ProviderId, ProviderResponse, StopReason, TextContent,
-    ThinkingContent, ToolCall, TranscriptContext, Usage, UserContent, UserContentBlock,
+    DeferredHandle, ErrorReason, JsonObject, JsonValue, Message, Modality, Model, ModelCost,
+    ModelInputLimits, ProviderId, ProviderResponse, StopReason, TextContent, ThinkingContent,
+    ToolCall, TranscriptContext, Usage, UserContent, UserContentBlock,
 };
 use futures::future::BoxFuture;
 
-use crate::api::{ProviderStreams, StreamFn, StreamSimpleFn};
+use crate::api::{done_reason, ProviderStreams, StreamFn, StreamSimpleFn};
 use crate::auth::{ApiKeyAuth, ApiKeyResolveInput, AuthResult, ProviderAuth};
 use crate::models::{build_provider, CreateProviderOptions, Provider, ProviderApi};
 use crate::types::{
@@ -566,11 +566,10 @@ fn aborted(signal: Option<&AbortSignal>) -> bool {
 
 fn end_aborted(stream: &AssistantMessageEventStream, partial: &AssistantMessage) {
     let message = create_aborted_message(partial);
-    stream.push(AssistantMessageEvent::Error {
+    stream.push_with_result(AssistantMessageEvent::Error {
         reason: ErrorReason::Aborted,
-        error: message.clone(),
+        error: message,
     });
-    stream.end(Some(message));
 }
 
 /// The faux "pending stop reason" failure.
@@ -722,32 +721,28 @@ async fn stream_with_deltas(
             } else {
                 ErrorReason::Aborted
             };
-            stream.push(AssistantMessageEvent::Error {
+            stream.push_with_result(AssistantMessageEvent::Error {
                 reason,
-                error: message.clone(),
+                error: message,
             });
-            stream.end(Some(message));
             return Ok(());
         }
-        StopReason::Stop => DoneReason::Stop,
-        StopReason::Length => DoneReason::Length,
-        StopReason::ToolUse => DoneReason::ToolUse,
-        StopReason::Deferred => DoneReason::Deferred,
+        StopReason::Stop | StopReason::Length | StopReason::ToolUse | StopReason::Deferred => {
+            done_reason(message.stop_reason)
+        }
     };
-    stream.push(AssistantMessageEvent::Done {
+    stream.push_with_result(AssistantMessageEvent::Done {
         reason: done_reason,
-        message: message.clone(),
+        message,
     });
-    stream.end(Some(message));
     Ok(())
 }
 
 fn end_with_error(stream: &AssistantMessageEventStream, message: AssistantMessage) {
-    stream.push(AssistantMessageEvent::Error {
+    stream.push_with_result(AssistantMessageEvent::Error {
         reason: ErrorReason::Error,
-        error: message.clone(),
+        error: message,
     });
-    stream.end(Some(message));
 }
 
 struct DeferredEntry {

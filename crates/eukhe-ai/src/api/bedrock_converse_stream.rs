@@ -28,6 +28,7 @@ pub(crate) mod convert;
 mod credentials;
 mod event_stream_codec;
 mod events;
+mod retry;
 mod shape_codec;
 mod sigv4;
 mod smithy_schema;
@@ -48,6 +49,7 @@ use super::cache_breakpoints::{excess_breakpoints_error, placed_marks};
 use super::lazy::lazy_stream;
 use super::simple_options::{adjust_max_tokens_for_thinking, build_base_options, clamp_reasoning};
 use super::ProviderStreams;
+use crate::quirks::Quirks;
 use crate::types::{ProviderStreamOptions, SimpleStreamOptions, StreamOptions};
 use crate::utils::diagnostics::{
     append_assistant_message_diagnostic, error_name, type_error, AssistantMessageDiagnostic,
@@ -377,17 +379,14 @@ fn build_command_input(
     context: &TranscriptContext,
     options: &BedrockOptions,
 ) -> Result<JsonObject, BedrockFailure> {
+    let quirks = Quirks::of(model);
     let env = options.stream.request.env.as_ref();
     let supports_strict_mode = model
         .compat
         .as_ref()
         .and_then(|compat| compat.as_bedrock())
         .and_then(|compat| compat.supports_strict_mode)
-        .unwrap_or_else(|| {
-            crate::quirks::Quirks::of(model)
-                .strict_tools()
-                .unwrap_or(false)
-        });
+        .unwrap_or_else(|| quirks.strict_tools().unwrap_or(false));
     let cache_retention = super::resolve_cache_retention(options.stream.cache_retention, env);
     let inference_max_tokens = options
         .stream
@@ -422,7 +421,7 @@ fn build_command_input(
         options.tool_choice.as_ref(),
         crate::api::constrained_sampling::StrictSupport {
             supported: supports_strict_mode,
-            cap: crate::quirks::Quirks::of(model).strict_cap(),
+            cap: quirks.strict_cap(),
         },
     )
     .map_err(|error| BedrockFailure::Thrown(error.into()))?;
@@ -433,16 +432,14 @@ fn build_command_input(
     // forced choice and sends no additional model fields. Thinking that is
     // explicitly disabled leaves both as they are.
     if let Some(config) = tool_config.as_mut().and_then(JsonValue::as_object_mut) {
-        let forced = config
-            .get("toolChoice")
-            .and_then(JsonValue::as_object)
-            .is_some_and(|choice| choice.contains_key("any") || choice.contains_key("tool"));
-        let thinking_disabled = fields
-            .as_ref()
-            .and_then(|fields| fields.pointer("/thinking/type"))
-            .is_some_and(|kind| kind == "disabled");
-        if forced && !thinking_disabled {
-            if prefix_bound(model) {
+        let forced = options.tool_choice.as_ref().is_some_and(|choice| {
+            matches!(
+                choice,
+                BedrockToolChoice::Any | BedrockToolChoice::Tool { .. }
+            )
+        });
+        if forced && !thinking_disabled(&quirks, model, options.reasoning) {
+            if prefix_bound(&quirks) {
                 config.insert("toolChoice".to_owned(), serde_json::json!({ "auto": {} }));
             } else {
                 fields = None;
@@ -666,8 +663,19 @@ pub fn stream(
 /// Whether `model` is prefix-bound (the rulebook's `thinking_block_binding`:
 /// Claude Opus, Sonnet and Haiku 5.5, Fable 5): it thinks adaptively even
 /// when a request sends no thinking field.
-fn prefix_bound(model: &Model) -> bool {
-    crate::quirks::Quirks::of(model).thinking_block_binding() == Some(true)
+fn prefix_bound(quirks: &Quirks<'_>) -> bool {
+    quirks.thinking_block_binding() == Some(true)
+}
+
+/// Whether `model`'s thinking is explicitly disabled for `reasoning`: a
+/// reasoning model with no reasoning level whose rulebook answer is
+/// `disabled_thinking`.
+pub(crate) fn thinking_disabled(
+    quirks: &Quirks<'_>,
+    model: &Model,
+    reasoning: Option<ThinkingLevel>,
+) -> bool {
+    model.reasoning && reasoning.is_none() && quirks.disabled_thinking() == Some(true)
 }
 
 /// Whether a `streamSimple` request of `model` with `reasoning` sends its
@@ -676,10 +684,8 @@ fn prefix_bound(model: &Model) -> bool {
 /// model of the rulebook's `disabled_thinking`); any other model keeps it
 /// and drops its thinking fields instead ([`build_command_input`]).
 pub(crate) fn keeps_forced_tool_choice(model: &Model, reasoning: Option<ThinkingLevel>) -> bool {
-    !prefix_bound(model)
-        || (model.reasoning
-            && reasoning.is_none()
-            && crate::quirks::Quirks::of(model).disabled_thinking() == Some(true))
+    let quirks = Quirks::of(model);
+    !prefix_bound(&quirks) || thinking_disabled(&quirks, model, reasoning)
 }
 
 /// Maps provider-neutral [`SimpleStreamOptions`] to Bedrock options (TS

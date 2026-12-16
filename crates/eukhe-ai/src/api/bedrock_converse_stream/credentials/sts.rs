@@ -7,11 +7,12 @@ use eukhe_types::pi_ai::JsonValue;
 use reqwest::Method;
 
 use super::super::client_config::AwsCredentials;
+use super::super::retry::Retry;
 use super::super::sigv4::escape_uri;
 use super::js_compat::{node_fs_error, now_ms};
 use super::sdk_client::{
-    classify_service_error, nested_client, retry_after_hint, reused_proxy, AttemptError,
-    AwsService, HttpReply, NestedClientConfig, PreparedRequest, RetryErrorType,
+    nested_client, retry_after_hint, reused_proxy, AttemptError, AwsService, HttpReply,
+    NestedClientConfig, PreparedRequest,
 };
 use super::{ProviderFailure, ProviderResult, Resolution};
 use crate::env_api_keys::AWS_WEB_IDENTITY_TOKEN_FILE_ENV;
@@ -117,7 +118,7 @@ fn query_error(reply: &HttpReply) -> AttemptError {
     if is_unparsable_xml(&reply.body) {
         return AttemptError {
             error: xml_parse_error().thrown(),
-            kind: RetryErrorType::ClientError,
+            retry: None,
             retry_after: None,
         };
     }
@@ -132,10 +133,11 @@ fn query_error(reply: &HttpReply) -> AttemptError {
         None if reply.status == 404 => ("NotFound".to_owned(), false),
         None => ("Unknown".to_owned(), false),
     };
-    let mut error = ErrorObject::named(name.clone(), message);
+    let retry = Retry::classify(&name, Some(reply.status), || retryable);
+    let mut error = ErrorObject::named(name, message);
     error.metadata_http_status_code = Some(JsonValue::from(reply.status));
     AttemptError {
-        kind: classify_service_error(&name, reply.status, retryable),
+        retry,
         error: error.thrown(),
         retry_after: retry_after_hint(&reply.headers),
     }
@@ -147,7 +149,7 @@ fn parse_credentials(reply: &HttpReply) -> Result<Option<AwsCredentials>, Attemp
     if is_unparsable_xml(&reply.body) {
         return Err(AttemptError {
             error: xml_parse_error().thrown(),
-            kind: RetryErrorType::ClientError,
+            retry: None,
             retry_after: None,
         });
     }

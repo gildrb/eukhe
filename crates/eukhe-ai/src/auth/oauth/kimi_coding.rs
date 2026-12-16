@@ -14,9 +14,9 @@ use serde_json::Value;
 use super::device_code::{
     poll_oauth_device_code_flow, OAuthDeviceCodePollOptions, OAuthDeviceCodePollResult,
 };
-use super::http::{fetch, FetchRequest, FetchResponse};
+use super::http::{device_request_signal, fetch, FetchRequest, FetchResponse};
 use super::{positive_number, shared, string_field, trusted_http_url};
-use crate::auth::errors::{date_now, js_error, timeout_signal};
+use crate::auth::errors::{date_now, js_error};
 use crate::auth::types::{
     AuthEvent, LoginOptions, ModelAuth, OAuthAuth, OAuthCredential, ProviderAuthInteraction,
 };
@@ -28,7 +28,6 @@ const CLIENT_ID: &str = "17e5f671-d194-4dfb-9706-5516cb48c098";
 const DEFAULT_OAUTH_HOST: &str = "https://auth.kimi.com";
 const DEVICE_CODE_TIMEOUT_SECONDS: f64 = 15.0 * 60.0;
 const DEFAULT_POLL_INTERVAL_SECONDS: f64 = 5.0;
-const REQUEST_TIMEOUT_MS: u64 = 30 * 1000;
 const REFRESH_MAX_RETRIES: u32 = 3;
 
 struct DeviceAuthorization {
@@ -50,18 +49,6 @@ fn get_oauth_host() -> String {
         .or_else(|| get_provider_env_value("KIMI_OAUTH_HOST", None))
         .unwrap_or_else(|| DEFAULT_OAUTH_HOST.to_owned());
     host.trim_end_matches('/').to_owned()
-}
-
-fn request_signal(signal: &AbortSignal) -> AbortSignal {
-    AbortSignal::any(&[timeout_signal(REQUEST_TIMEOUT_MS), signal.clone()])
-}
-
-/// The body as a JSON object/array, else `Null`.
-fn read_json(response: &FetchResponse) -> Value {
-    match response.json() {
-        Ok(json @ (Value::Object(_) | Value::Array(_))) => json,
-        _ => Value::Null,
-    }
 }
 
 fn form_request(url: String, fields: &[(&str, &str)]) -> FetchRequest {
@@ -88,7 +75,7 @@ async fn start_device_authorization(
             format!("{oauth_host}/api/oauth/device_authorization"),
             &[("client_id", CLIENT_ID)],
         ),
-        Some(&request_signal(signal)),
+        Some(&device_request_signal(signal)),
     )
     .await?;
 
@@ -100,7 +87,7 @@ async fn start_device_authorization(
         )));
     }
 
-    let json = read_json(&response);
+    let json = response.json_container();
     let trusted_field = |field: &str| {
         string_field(&json, field).filter(|_| trusted_http_url(json.get(field)).is_some())
     };
@@ -163,7 +150,7 @@ async fn poll_once(
                 ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
             ],
         ),
-        Some(&request_signal(signal)),
+        Some(&device_request_signal(signal)),
     )
     .await?;
 
@@ -177,7 +164,7 @@ async fn poll_once(
         });
     }
 
-    let json = read_json(&response);
+    let json = response.json_container();
     if response.ok() && string_field(&json, "access_token").is_some() {
         return Ok(match parse_token_response(&json, "poll") {
             Ok(value) => OAuthDeviceCodePollResult::Complete { value },
@@ -258,7 +245,7 @@ async fn refresh_token(
                     ("refresh_token", refresh_token_value),
                 ],
             ),
-            Some(&request_signal(signal)),
+            Some(&device_request_signal(signal)),
         )
         .await
         {
@@ -269,7 +256,7 @@ async fn refresh_token(
             }
         };
 
-        let json = read_json(&response);
+        let json = response.json_container();
         if response.ok() {
             return parse_token_response(&json, "refresh");
         }

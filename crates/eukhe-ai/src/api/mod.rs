@@ -282,11 +282,7 @@ impl AssistantMessageEventStream {
                 Err(ErrorReason::Error)
             }
         };
-        let result = match end {
-            StreamEnd::EventOnly => None,
-            StreamEnd::WithResult => Some(output.clone()),
-        };
-        self.push(match reason {
+        let event = match reason {
             Ok(reason) => AssistantMessageEvent::Done {
                 reason,
                 message: output,
@@ -295,12 +291,15 @@ impl AssistantMessageEventStream {
                 reason,
                 error: output,
             },
-        });
-        self.end(result);
+        };
+        match end {
+            StreamEnd::EventOnly => self.push(event),
+            StreamEnd::WithResult => self.push_with_result(event),
+        }
     }
 }
 
-fn done_reason(stop: StopReason) -> DoneReason {
+pub(crate) fn done_reason(stop: StopReason) -> DoneReason {
     match stop {
         StopReason::Length => DoneReason::Length,
         StopReason::ToolUse => DoneReason::ToolUse,

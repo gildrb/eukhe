@@ -6,9 +6,9 @@ use std::sync::Arc;
 
 use eukhe_chord::context::AbortSignal;
 use eukhe_types::pi_ai::{
-    AnyModel, AssistantImages, AssistantMessage, AssistantMessageEvent, ClassifierContext,
-    ClassifierModel, ClassifierResult, Context, DeferredHandle, DiagnosticKind, ImageModel,
-    ImagesContext, Model, ProviderEnv, ProviderHeaders, StreamFailureKind,
+    AssistantImages, AssistantMessage, AssistantMessageEvent, ClassifierContext, ClassifierModel,
+    ClassifierResult, Context, DeferredHandle, DiagnosticKind, ImageModel, ImagesContext, Model,
+    ProviderEnv, ProviderHeaders, StreamFailureKind,
 };
 use futures::future::BoxFuture;
 use futures::StreamExt;
@@ -28,8 +28,7 @@ use crate::utils::abort::operation_signal;
 use crate::utils::diagnostics::Thrown;
 use crate::utils::event_stream::AssistantMessageEventStream;
 use crate::utils::model_operations::{
-    assert_chat_model, assert_classifier_input_supported, assert_classifier_model,
-    assert_image_model, classifier_error_result, image_error_result,
+    assert_classifier_input_supported, classifier_error_result, image_error_result,
 };
 use crate::utils::models_error::ModelsErrorCode;
 use crate::utils::stream_idle::StreamIdle;
@@ -157,12 +156,6 @@ impl Models {
                 format!("Unknown provider: {}", model.provider_id()),
             )
         })
-    }
-
-    fn require_chat_provider(&self, model: &Model) -> Result<Arc<Provider>, Thrown> {
-        assert_chat_model(&AnyModel::Chat(model.clone()))
-            .map_err(|error| Arc::new(error) as Thrown)?;
-        self.require_provider(model)
     }
 
     /// Resolves auth for `model` and merges it into the request: explicit
@@ -360,7 +353,7 @@ impl Models {
             repeat: Some(StreamRepeat::arm(&mut stream.request)),
         };
         watched_lazy_stream(model, watch, async move {
-            let provider = this.require_chat_provider(&request)?;
+            let provider = this.require_provider(&request)?;
             let issue = provider.stream.clone();
             this.issue_with_reauth(&request, options, move |model, options| {
                 issue(model, &transcript, options)
@@ -400,7 +393,7 @@ impl Models {
             repeat: Some(StreamRepeat::arm(&mut stream.request)),
         };
         watched_lazy_stream(model, watch, async move {
-            let provider = this.require_chat_provider(&request)?;
+            let provider = this.require_provider(&request)?;
             let issue = provider.stream_simple.clone();
             this.issue_with_reauth(&request, options, move |model, options| {
                 issue(model, &transcript, options)
@@ -438,7 +431,7 @@ impl Models {
             repeat: None,
         };
         watched_lazy_stream(model, watch, async move {
-            let provider = this.require_chat_provider(&request)?;
+            let provider = this.require_provider(&request)?;
             let fetch_deferred = provider.fetch_deferred.clone().ok_or_else(|| {
                 models_error(
                     ModelsErrorCode::Provider,
@@ -469,8 +462,8 @@ impl Models {
     ///
     /// # Errors
     ///
-    /// `ModelsError` "provider" for an unknown provider, a non-chat model, or
-    /// a provider without deferred cancellation; "auth" when the provider is
+    /// `ModelsError` "provider" for an unknown provider or a provider
+    /// without deferred cancellation; "auth" when the provider is
     /// unconfigured; the provider's cancellation failure.
     pub async fn cancel_deferred(
         &self,
@@ -478,7 +471,7 @@ impl Models {
         handle: &DeferredHandle,
         options: ModelsDeferredCancelOptions,
     ) -> Result<(), Thrown> {
-        let provider = self.require_chat_provider(model)?;
+        let provider = self.require_provider(model)?;
         let cancel_deferred = provider.cancel_deferred.clone().ok_or_else(|| {
             models_error(
                 ModelsErrorCode::Provider,
@@ -498,8 +491,6 @@ impl Models {
         context: &ImagesContext,
         options: ModelsImagesOptions,
     ) -> Result<AssistantImages, Thrown> {
-        assert_image_model(&AnyModel::Image(model.clone()))
-            .map_err(|error| Arc::new(error) as Thrown)?;
         let provider = self.require_provider(model)?;
         let generate_images = provider.generate_images.clone().ok_or_else(|| {
             models_error(
@@ -537,8 +528,6 @@ impl Models {
         context: &ClassifierContext,
         options: ModelsClassifierOptions,
     ) -> Result<ClassifierResult, Thrown> {
-        assert_classifier_model(&AnyModel::Classifier(model.clone()))
-            .map_err(|error| Arc::new(error) as Thrown)?;
         assert_classifier_input_supported(model, context)
             .map_err(|error| Arc::new(error) as Thrown)?;
         let provider = self.require_provider(model)?;

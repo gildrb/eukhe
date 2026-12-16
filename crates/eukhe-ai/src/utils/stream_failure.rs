@@ -3,6 +3,7 @@
 //! specific cause (refusal, safety filter, overload, ...) into a generic
 //! string before it is persisted.
 
+use eukhe_chord::json::utf16_prefix;
 use eukhe_types::pi_ai::{
     AssistantMessage, AssistantMessageDiagnostic, DiagnosticCode, DiagnosticErrorInfo,
     DiagnosticKind, JsonValue, StopReason, StreamFailureKind,
@@ -12,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use eukhe_bend::rules::stream_failure as rules;
 
 use crate::utils::diagnostics::append_assistant_message_diagnostic;
-use crate::utils::js::{utf16_len, utf16_prefix};
+use crate::utils::js::utf16_len;
 use crate::utils::now_ms;
 
 /// What a stream the repetition guard cut repeated
@@ -435,16 +436,23 @@ pub enum ProviderError {
     Aborted,
 }
 
+impl ProviderError {
+    fn raw_message(&self) -> std::borrow::Cow<'_, str> {
+        use std::borrow::Cow;
+        match self {
+            Self::StreamFailure(failure) => Cow::Borrowed(&failure.message),
+            Self::Http(http) => Cow::Borrowed(&http.message),
+            Self::Connection(connection) => Cow::Owned(connection.message()),
+            Self::Transport(transport) => Cow::Borrowed(&transport.message),
+            Self::Message(message) => Cow::Borrowed(message),
+            Self::Aborted => Cow::Borrowed("Request was aborted"),
+        }
+    }
+}
+
 impl std::fmt::Display for ProviderError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            ProviderError::StreamFailure(e) => write!(f, "{}", e.message),
-            ProviderError::Http(e) => write!(f, "{}", e.message),
-            ProviderError::Connection(e) => f.write_str(&e.message()),
-            ProviderError::Transport(e) => f.write_str(&e.message),
-            ProviderError::Message(m) => f.write_str(m),
-            ProviderError::Aborted => f.write_str("Request was aborted"),
-        }
+        f.write_str(&self.raw_message())
     }
 }
 
@@ -666,16 +674,15 @@ fn extract_parts_from_http(error: &ProviderHttpError) -> ExtractedParts {
         node.get("type")
             .or_else(|| node.get("code"))
             .and_then(JsonValue::as_str)
-            .map(str::to_owned)
     });
     let body_message = node
         .and_then(|node| node.get("message"))
-        .and_then(JsonValue::as_str)
-        .map(str::to_owned);
+        .and_then(JsonValue::as_str);
 
-    let header_request_id = header_value(&error.headers, "request-id")
-        .or_else(|| header_value(&error.headers, "x-request-id"));
-    let request_id = error.request_id.clone().or(header_request_id);
+    let request_id = error.request_id.as_deref().or_else(|| {
+        header_value(&error.headers, "request-id")
+            .or_else(|| header_value(&error.headers, "x-request-id"))
+    });
     // An error-resolved wait (Retry-After vs resets_at maximum) overrides the
     // raw header, like the TS `err.retryAfterMs` field takes precedence.
     let retry_after_ms = error
@@ -686,18 +693,18 @@ fn extract_parts_from_http(error: &ProviderHttpError) -> ExtractedParts {
     let cause = rules::http(&rules::HttpFacts {
         message: &error.message,
         status: error.status,
-        body_type: body_type.as_deref(),
-        body_message: body_message.as_deref(),
+        body_type,
+        body_message,
         code: error.provider_error_type.as_deref(),
         sdk_name: error.sdk_name.as_deref(),
-        request_id: request_id.as_deref(),
+        request_id,
     });
     ExtractedParts {
         info: StreamFailureInfo {
             kind: cause.kind,
             provider_error_type: cause.provider_error_type,
             status: error.status,
-            request_id,
+            request_id: request_id.map(str::to_owned),
             retry_after_ms,
             raw: None,
             repeated: None,
@@ -744,18 +751,13 @@ pub fn extract_stream_failure_info(error: &ProviderError) -> StreamFailureInfo {
 /// may depend on) is preserved.
 #[must_use]
 pub fn format_stream_failure_message(error: &ProviderError) -> String {
-    match error {
-        ProviderError::StreamFailure(failure) => failure.message.clone(),
-        ProviderError::Aborted => "Request was aborted".to_string(),
-        ProviderError::Connection(connection) => connection.message(),
-        // The TS WS transport errors classify as "unknown", so the raw
-        // runtime text passes through verbatim.
-        ProviderError::Transport(transport) => transport.message.clone(),
-        ProviderError::Http(http) => extract_parts_from_http(http)
+    if let ProviderError::Http(http) = error {
+        return extract_parts_from_http(http)
             .message
-            .unwrap_or_else(|| http.message.clone()),
-        ProviderError::Message(message) => message.clone(),
+            .unwrap_or_else(|| http.message.clone());
     }
+
+    error.raw_message().into_owned()
 }
 
 pub(crate) fn diagnostic_error_info(error: &ProviderError) -> DiagnosticErrorInfo {

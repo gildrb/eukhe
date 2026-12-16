@@ -108,9 +108,8 @@ pub fn excess_breakpoints_error(
         let stream = AssistantMessageEventStream::new();
         stream.push(AssistantMessageEvent::Error {
             reason: ErrorReason::Error,
-            error: message.clone(),
+            error: message,
         });
-        stream.end(Some(message));
         stream
     })
 }

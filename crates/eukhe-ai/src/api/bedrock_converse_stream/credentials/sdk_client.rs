@@ -14,6 +14,7 @@ use url::Url;
 use uuid::Uuid;
 
 use super::super::client_config::{AwsCredentials, BedrockRequestHandler};
+use super::super::retry::{sanitize_error_code, Retry};
 use super::super::sigv4::{sign_request, SignableRequest, SigningScope};
 use super::js_compat::{js_date_parse, js_parse_int, now_ms};
 use super::shared_ini::{boolean_value, load_config, PreferredFile};
@@ -439,65 +440,13 @@ pub(crate) async fn nested_client(
     })
 }
 
-/// How the retry strategy classifies a failed attempt.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RetryErrorType {
-    Throttling,
-    Transient,
-    ServerError,
-    ClientError,
-}
-
 /// One failed attempt: the error to throw and its retry classification.
 #[derive(Debug, Clone)]
 pub(crate) struct AttemptError {
     pub(crate) error: Thrown,
-    pub(crate) kind: RetryErrorType,
+    pub(crate) retry: Option<Retry>,
     /// The `retry-after` / `x-amz-retry-after` hint, as an epoch-ms instant.
     pub(crate) retry_after: Option<f64>,
-}
-
-/// `THROTTLING_ERROR_CODES`.
-const THROTTLING_ERROR_CODES: [&str; 14] = [
-    "BandwidthLimitExceeded",
-    "EC2ThrottledException",
-    "LimitExceededException",
-    "PriorRequestNotComplete",
-    "ProvisionedThroughputExceededException",
-    "RequestLimitExceeded",
-    "RequestThrottled",
-    "RequestThrottledException",
-    "SlowDown",
-    "ThrottledException",
-    "Throttling",
-    "ThrottlingException",
-    "TooManyRequestsException",
-    "TransactionInProgressException",
-];
-
-/// `TRANSIENT_ERROR_CODES`.
-const TRANSIENT_ERROR_CODES: [&str; 3] =
-    ["TimeoutError", "RequestTimeout", "RequestTimeoutException"];
-
-/// `getRetryErrorType` of a service error response.
-pub(crate) fn classify_service_error(
-    name: &str,
-    status: u16,
-    retryable_trait: bool,
-) -> RetryErrorType {
-    if status == 429 || THROTTLING_ERROR_CODES.contains(&name) {
-        return RetryErrorType::Throttling;
-    }
-    if retryable_trait
-        || TRANSIENT_ERROR_CODES.contains(&name)
-        || matches!(status, 500 | 502 | 503 | 504)
-    {
-        return RetryErrorType::Transient;
-    }
-    if (500..=599).contains(&status) {
-        return RetryErrorType::ServerError;
-    }
-    RetryErrorType::ClientError
 }
 
 /// `parseRetryAfterHeader`: the retry hint of an error response. The first
@@ -597,7 +546,7 @@ impl NestedClient {
             |port| format!("{host_name}:{port}"),
         );
         let invocation_id = Uuid::new_v4().to_string();
-        let mut capacity = 500.0;
+        let mut capacity = 500u32;
         let mut retry_count: u32 = 0;
         loop {
             let mut headers = request.headers.clone();
@@ -641,30 +590,17 @@ impl NestedClient {
                 Ok(value) => return Ok(value),
                 Err(failure) => failure,
             };
-            let retryable = matches!(
-                failure.kind,
-                RetryErrorType::Throttling | RetryErrorType::Transient
-            );
-            let cost = if failure.kind == RetryErrorType::Transient {
-                10.0
-            } else {
-                5.0
+            let Some(retry) = failure.retry else {
+                return Err(ProviderFailure::thrown(failure.error));
             };
-            if !retryable || f64::from(retry_count + 1) >= self.max_attempts || capacity < cost {
+            if f64::from(retry_count + 1) >= self.max_attempts || capacity < retry.cost {
                 return Err(ProviderFailure::thrown(failure.error));
             }
-            let base = if failure.kind == RetryErrorType::Throttling {
-                500.0
-            } else {
-                100.0
-            };
-            let exponent = i32::try_from(retry_count).unwrap_or(i32::MAX);
-            let backoff = (base * 2f64.powi(exponent)).min(20_000.0);
-            let mut delay = (rand::random::<f64>() * backoff).floor();
+            let mut delay = retry.backoff_ms(retry_count, rand::random());
             if let Some(hint) = failure.retry_after {
                 delay = delay.max((hint - now_ms()).min(delay + 5000.0));
             }
-            capacity -= cost;
+            capacity -= retry.cost;
             resolution.sleep(delay).await?;
             retry_count += 1;
         }
@@ -701,20 +637,10 @@ impl NestedClient {
             .await?
             .map_err(|error| AttemptError {
                 error: ErrorObject::new(error.to_string()).thrown(),
-                kind: RetryErrorType::Transient,
+                retry: Some(Retry::TRANSIENT),
                 retry_after: None,
             }))
     }
-}
-
-/// `sanitizeErrorCode`.
-fn sanitize_error_code(raw: &str) -> String {
-    // The code is the text before the first `,` or `:`.
-    let mut clean = raw.split([',', ':']).next().unwrap_or_default();
-    if let Some((_, after)) = clean.split_once('#') {
-        clean = after.split('#').next().unwrap_or_default();
-    }
-    clean.to_owned()
 }
 
 /// The `SyntaxError` of a malformed JSON response body.
@@ -723,8 +649,8 @@ fn json_body_error(reply: &HttpReply) -> AttemptError {
         .err()
         .map_or_else(String::new, |error| error.message);
     AttemptError {
+        retry: Retry::classify("SyntaxError", Some(reply.status), || false),
         error: ErrorObject::named("SyntaxError", message).thrown(),
-        kind: classify_service_error("SyntaxError", reply.status, false),
         retry_after: None,
     }
 }
@@ -761,11 +687,12 @@ pub(crate) fn rest_json_error(reply: &HttpReply) -> AttemptError {
     let message = string_field("message")
         .or_else(|| string_field("Message"))
         .unwrap_or_else(|| "Unknown".to_owned());
-    let mut error = ErrorObject::named(name.clone(), message);
+    let retry = Retry::classify(&name, Some(reply.status), || false);
+    let mut error = ErrorObject::named(name, message);
     error.error = body.get("error").cloned().map(SdkValue::Json);
     error.metadata_http_status_code = Some(JsonValue::from(reply.status));
     AttemptError {
-        kind: classify_service_error(&name, reply.status, false),
+        retry,
         error: error.thrown(),
         retry_after: retry_after_hint(&reply.headers),
     }

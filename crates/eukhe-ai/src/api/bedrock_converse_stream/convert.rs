@@ -23,7 +23,7 @@ use crate::api::constrained_sampling::{
 };
 use crate::api::simple_options::thinking_budget_for_level;
 use crate::api::tool_result_content::sent_blocks;
-use crate::api::transform_messages::transform_messages;
+use crate::api::transform_messages::{normalize_tool_call_id, transform_messages};
 use crate::models::{adaptive_thinking, thinking_level_map};
 use crate::quirks::Quirks;
 use crate::utils::diagnostics::{ErrorObject, Thrown};
@@ -167,23 +167,6 @@ pub(crate) fn build_system_prompt(
         })
         .collect();
     Some(blocks)
-}
-
-/// TS `normalizeToolCallId`: Bedrock tool-use ids are `[a-zA-Z0-9_-]{1,64}`.
-pub(crate) fn normalize_tool_call_id(id: &str) -> String {
-    let mut sanitized = String::with_capacity(id.len());
-    for c in id.chars() {
-        if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
-            sanitized.push(c);
-        } else {
-            // The TS regex replaces each UTF-16 code unit.
-            for _ in 0..c.len_utf16() {
-                sanitized.push('_');
-            }
-        }
-    }
-    sanitized.truncate(64);
-    sanitized
 }
 
 /// An existing Rust string is already valid Unicode. Trim only for the
@@ -549,6 +532,20 @@ fn is_gov_cloud_bedrock_target(model: &Model, options: &BedrockOptions) -> bool 
     model_id.starts_with("us-gov.") || model_id.starts_with("arn:aws-us-gov:")
 }
 
+/// Whether a model's thinking block binding is sent: the rulebook enables
+/// it and the target is not a `GovCloud` target.
+fn uses_block_binding(quirks: &Quirks<'_>, is_gov_cloud: bool) -> bool {
+    !is_gov_cloud && model_facts::flag(quirks.thinking_block_binding(), false)
+}
+
+fn block_binding() -> JsonValue {
+    json!({ "prefix_mismatch_behavior": "drop_block" })
+}
+
+fn thinking_binding_beta() -> JsonValue {
+    json!([THINKING_BINDING_CONTROLS_BETA])
+}
+
 /// The fields of a reasoning model with thinking off. A model that takes
 /// the explicit disabled form
 /// (the rulebook's `disabled_thinking`: Claude Haiku 5.5) sends it with
@@ -557,22 +554,20 @@ fn is_gov_cloud_bedrock_target(model: &Model, options: &BedrockOptions) -> bool 
 /// other fields. Every other model sends nothing.
 fn thinking_off_fields(model: &Model, options: &BedrockOptions) -> Option<JsonValue> {
     let quirks = Quirks::of(model);
-    if quirks.disabled_thinking() == Some(true) {
+    if super::thinking_disabled(&quirks, model, None) {
         return Some(json!({
             "thinking": { "type": "disabled" },
             "output_config": { "effort": "low" },
         }));
     }
     // GovCloud Bedrock rejects the block binding.
-    let bound = !is_gov_cloud_bedrock_target(model, options)
-        && model_facts::flag(quirks.thinking_block_binding(), false);
-    bound.then(|| {
+    uses_block_binding(&quirks, is_gov_cloud_bedrock_target(model, options)).then(|| {
         json!({
             "thinking": {
                 "type": "adaptive",
-                "block_binding": { "prefix_mismatch_behavior": "drop_block" },
+                "block_binding": block_binding(),
             },
-            "anthropic_beta": [THINKING_BINDING_CONTROLS_BETA],
+            "anthropic_beta": thinking_binding_beta(),
         })
     })
 }
@@ -622,8 +617,7 @@ pub(crate) fn build_additional_model_request_fields(
     let mut result = JsonObject::new();
     if adaptive {
         let quirks = Quirks::of(model);
-        let use_block_binding =
-            !is_gov_cloud && model_facts::flag(quirks.thinking_block_binding(), false);
+        let use_block_binding = uses_block_binding(&quirks, is_gov_cloud);
         let mut thinking = JsonObject::new();
         thinking.insert("type".to_owned(), "adaptive".into());
         // `display` goes only where the model takes it (the rulebook's
@@ -635,10 +629,7 @@ pub(crate) fn build_additional_model_request_fields(
                 thinking.insert("display".to_owned(), display.as_str().into());
             });
         if use_block_binding {
-            thinking.insert(
-                "block_binding".to_owned(),
-                json!({ "prefix_mismatch_behavior": "drop_block" }),
-            );
+            thinking.insert("block_binding".to_owned(), block_binding());
         }
         result.insert("thinking".to_owned(), JsonValue::Object(thinking));
         result.insert(
@@ -646,10 +637,7 @@ pub(crate) fn build_additional_model_request_fields(
             json!({ "effort": map_thinking_level_to_effort(model, reasoning) }),
         );
         if use_block_binding {
-            result.insert(
-                "anthropic_beta".to_owned(),
-                json!([THINKING_BINDING_CONTROLS_BETA]),
-            );
+            result.insert("anthropic_beta".to_owned(), thinking_binding_beta());
         }
     } else {
         // Budget-based Claude clamps extended levels to high; custom budgets

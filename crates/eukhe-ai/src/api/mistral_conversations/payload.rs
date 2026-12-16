@@ -13,13 +13,14 @@ use crate::api::constrained_sampling::{
     get_json_schema_tool_parameters, StrictPlan, StrictSupport, StrictToolParameters,
 };
 use crate::api::simple_options::{clamps_output_to_model_max, openai_output_cap};
+use crate::api::transform_messages::images;
 use crate::quirks::Quirks;
 use crate::utils::diagnostics::{thrown, type_error, Thrown};
 
 use super::MistralOptions;
 use crate::utils::js::{js_number_value, js_trim, js_truthy, json_stringify};
 use crate::utils::sanitize_unicode::sanitize_surrogates;
-use crate::utils::text::{get_system_message_text, render_system_message_update};
+use crate::utils::text::{get_system_message_text, render_system_message_update, MessageContent};
 use crate::utils::transcript::get_current_tools;
 
 /// TS `buildChatPayload`: the SDK-style payload, keys in TS insertion order.
@@ -242,35 +243,20 @@ fn assistant_message(assistant: &AssistantMessage) -> Option<JsonValue> {
 }
 
 fn tool_result_message(message: &ToolResultMessage, supports_images: bool) -> JsonValue {
-    let text_result = message
-        .content
-        .iter()
-        .filter_map(|part| match part {
-            UserContentBlock::Text(text) => Some(sanitize_surrogates(&text.text)),
-            UserContentBlock::Image(_) => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    let has_images = message
-        .content
-        .iter()
-        .any(|part| matches!(part, UserContentBlock::Image(_)));
+    let mut images = images(&message.content).peekable();
+    let has_images = images.peek().is_some();
+    let text_result = message.content.content_text("\n");
     let tool_text =
         build_tool_result_text(&text_result, has_images, supports_images, message.is_error);
     let mut tool_content = vec![json!({ "type": "text", "text": tool_text })];
-    tool_content.extend(
-        supports_images
-            .then_some(message.content.as_slice())
-            .into_iter()
-            .flatten()
-            .filter_map(|part| match part {
-                UserContentBlock::Text(_) => None,
-                UserContentBlock::Image(image) => Some(json!({
-                    "type": "image_url",
-                    "imageUrl": image_url(&image.mime_type, &image.data),
-                })),
-            }),
-    );
+    if supports_images {
+        tool_content.extend(images.map(|image| {
+            json!({
+                "type": "image_url",
+                "imageUrl": image_url(&image.mime_type, &image.data),
+            })
+        }));
+    }
     json!({
         "role": "tool",
         "toolCallId": message.tool_call_id,

@@ -17,16 +17,16 @@
 //! that is expensive to tile, so the longest match is not always the cheapest.
 //!
 //! Stream and vocabulary are both UTF-8 byte strings, never decoded character
-//! sequences: a tile boundary is a byte offset, a transition is one byte, and a
-//! character is decoded only where no piece covers it. Byte matching is exact
+//! sequences: a tile boundary is a byte offset, a transition is one byte, and
+//! the byte floor sees only uncovered characters. Byte matching is exact
 //! because a substring of valid UTF-8 that is itself valid UTF-8 must start on
 //! a character boundary — a continuation byte cannot open a sequence — so no
 //! piece can match across a character seam, and no match can be shorter than
 //! its final character.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::VecDeque;
 
-use super::{constants::is_marker_byte, normalize::FrameParams};
+use super::normalize::FrameParams;
 
 /// Whether `b` continues a multi-byte UTF-8 sequence, so it is not the start of
 /// a character and no tile may begin or end there.
@@ -68,9 +68,10 @@ struct State {
 /// front-coded), so the trie grows along one path stack without any hashing,
 /// and each parent's edges are created in increasing byte order.
 struct Builder {
-    terminal: Vec<bool>,
-    depth: Vec<u32>,
-    edges: Vec<(u32, u8, u32)>,
+    out_len: Vec<u16>,
+    max_len: usize,
+    /// Each edge creates one state: edge i targets state i + 1.
+    edges: Vec<(u32, u8)>,
     /// States along the piece last inserted, indexed by prefix length.
     path: Vec<u32>,
 }
@@ -78,8 +79,8 @@ struct Builder {
 impl Builder {
     fn new(piece_count: usize) -> Self {
         Self {
-            terminal: vec![false],
-            depth: vec![0],
+            out_len: vec![0],
+            max_len: 0,
             edges: Vec::with_capacity(piece_count * 2),
             path: vec![0],
         }
@@ -91,43 +92,48 @@ impl Builder {
         self.path.truncate(shared + 1);
         let mut at = *self.path.last().expect("root state");
         for &b in suffix {
-            let child = u32::try_from(self.terminal.len()).expect("state count fits u32");
-            self.terminal.push(false);
-            self.depth.push(self.depth[at as usize] + 1);
-            self.edges.push((at, b, child));
+            let child = u32::try_from(self.out_len.len()).expect("state count fits u32");
+            self.out_len.push(0);
+            self.edges.push((at, b));
             self.path.push(child);
             at = child;
         }
-        self.terminal[at as usize] = true;
+        let len = shared + suffix.len();
+        self.out_len[at as usize] = u16::try_from(len).expect("piece length fits u16");
+        self.max_len = self.max_len.max(len);
     }
 
     /// Group the edges by parent and link the automaton.
     fn freeze(self) -> PieceMatcher {
-        let count = self.terminal.len();
-        // Counting sort by parent; within a parent the creation order is
-        // already byte-sorted, so the groups come out sorted.
-        let mut offsets = vec![0u32; count + 1];
-        for &(parent, ..) in &self.edges {
-            offsets[parent as usize + 1] += 1;
+        // Fill each parent's range backwards. Its end becomes its start,
+        // preserving byte order without a second cursor array.
+        let mut offsets = vec![0u32; self.out_len.len() + 1];
+        for &(parent, _) in &self.edges {
+            offsets[parent as usize] += 1;
         }
-        for i in 0..count {
-            offsets[i + 1] += offsets[i];
+        let mut end = 0;
+        for offset in &mut offsets {
+            end += *offset;
+            *offset = end;
         }
         let mut edge_bytes = vec![0u8; self.edges.len()];
         let mut edge_targets = vec![0u32; self.edges.len()];
-        let mut cursor = offsets.clone();
-        for &(parent, b, child) in &self.edges {
-            let at = cursor[parent as usize] as usize;
-            cursor[parent as usize] += 1;
-            edge_bytes[at] = b;
+        for ((parent, byte), child) in self.edges.into_iter().rev().zip((1..=end).rev()) {
+            let offset = &mut offsets[parent as usize];
+            *offset -= 1;
+            let at = *offset as usize;
+            edge_bytes[at] = byte;
             edge_targets[at] = child;
         }
 
-        let states = (0..count)
-            .map(|i| State {
+        let states = self
+            .out_len
+            .into_iter()
+            .enumerate()
+            .map(|(i, out_len)| State {
                 edge_start: offsets[i],
                 edge_count: u16::try_from(offsets[i + 1] - offsets[i]).expect("byte fanout"),
-                out_len: 0,
+                out_len,
                 fail: 0,
                 dict: 0,
             })
@@ -137,18 +143,18 @@ impl Builder {
             edge_bytes,
             edge_targets,
             root_goto: [0; 256],
-            max_len: 0,
+            max_len: self.max_len,
         };
-        matcher.link(&self.terminal, &self.depth);
+        matcher.link();
         matcher
     }
 }
 
 impl PieceMatcher {
-    /// Fill the fail links, piece lengths and dictionary links breadth-first: a
+    /// Fill the fail and dictionary links breadth-first: a
     /// state's fail link points at a strictly shallower state, so every lookup
     /// below reads a state this loop has already linked.
-    fn link(&mut self, terminal: &[bool], depth: &[u32]) {
+    fn link(&mut self) {
         let mut queue: VecDeque<u32> = VecDeque::new();
         let root = &self.states[0];
         let (start, count) = (root.edge_start as usize, usize::from(root.edge_count));
@@ -159,12 +165,6 @@ impl PieceMatcher {
         }
         while let Some(u) = queue.pop_front() {
             let fail = self.states[u as usize].fail;
-            self.states[u as usize].out_len = if terminal[u as usize] {
-                self.max_len = self.max_len.max(depth[u as usize] as usize);
-                u16::try_from(depth[u as usize]).expect("piece length fits u16")
-            } else {
-                0
-            };
             // Shortcut straight to the next shorter piece, so the DP walks
             // matches only, never the whole fail chain.
             self.states[u as usize].dict = if self.states[fail as usize].out_len > 0 {
@@ -263,8 +263,7 @@ impl Iterator for Matches<'_> {
 /// Incremental min-cost tiling over the cost-1 vocabulary plus a guaranteed
 /// one-character floor, fed the marked stream in chunks
 /// ([`push`](Self::push)) so the stream is never materialized whole. A
-/// character no piece covers is priced by [`VocabCore::uncovered_cost`] (may
-/// be > 1: a 4-byte letter with no piece costs its byte tiling).
+/// character no piece spells on its own falls back to its byte tiling.
 ///
 /// Long pieces make `best` non-monotone — covering a longer prefix can cost
 /// fewer tokens than covering a shorter one — so every piece ending at a
@@ -327,8 +326,10 @@ impl Tiler<'_> {
                 cost = cost.min(best[(end - len) & mask] + 1);
                 spelled |= len == ch_len;
             }
+            // The dictionary already includes every whole-character token.
+            // No such token can be a proper substring of another UTF-8 scalar.
             if !spelled {
-                cost = cost.min(best[(end - ch_len) & mask] + core.uncovered_cost(&ch[..ch_len]));
+                cost = cost.min(best[(end - ch_len) & mask] + core.floor.cost_bytes(&ch[..ch_len]));
             }
             best[end & mask] = cost;
         }
@@ -360,13 +361,13 @@ fn pack_bytes(bs: &[u8]) -> u64 {
 impl ByteFloor {
     fn cost_bytes(&self, bs: &[u8]) -> u32 {
         let n = bs.len();
-        let mut best = [u32::MAX; 5];
-        best[0] = 0;
+        let mut best = [0; char::MAX_LEN_UTF8 + 1];
         for i in 1..=n {
-            for j in i.saturating_sub(self.max_len)..i {
-                if best[j] != u32::MAX
-                    && (i - j == 1 || self.tokens.binary_search(&pack_bytes(&bs[j..i])).is_ok())
-                    && best[j] + 1 < best[i]
+            best[i] = best[i - 1] + 1;
+            let first = i.saturating_sub(self.max_len);
+            for j in first..i - 1 {
+                if best[j] + 1 < best[i]
+                    && self.tokens.binary_search(&pack_bytes(&bs[j..i])).is_ok()
                 {
                     best[i] = best[j] + 1;
                 }
@@ -374,33 +375,6 @@ impl ByteFloor {
         }
         best[n]
     }
-
-    fn cost_char(&self, c: char) -> u32 {
-        let mut buf = [0u8; char::MAX_LEN_UTF8];
-        self.cost_bytes(c.encode_utf8(&mut buf).as_bytes())
-    }
-}
-
-/// The first character of `bytes`, whose length the lead byte gives — valid
-/// UTF-8 is guaranteed by both callers (vocabulary pieces and the encoder's own
-/// output).
-#[inline]
-fn decode_char(bytes: &[u8]) -> char {
-    #[inline]
-    const fn cont(b: u8) -> u32 {
-        (b & 0x3f) as u32
-    }
-    let lead = u32::from(bytes[0]);
-    let cp = if lead < 0x80 {
-        lead
-    } else if lead < 0xe0 {
-        (lead & 0x1f) << 6 | cont(bytes[1])
-    } else if lead < 0xf0 {
-        (lead & 0x0f) << 12 | cont(bytes[1]) << 6 | cont(bytes[2])
-    } else {
-        (lead & 0x07) << 18 | cont(bytes[1]) << 12 | cont(bytes[2]) << 6 | cont(bytes[3])
-    };
-    char::from_u32(cp).expect("valid UTF-8")
 }
 
 /// Byte cursor over the embedded vocabulary blob. The data is generated and
@@ -456,8 +430,6 @@ pub(crate) struct VocabCore {
     /// See [`FrameParams::allcaps_min`].
     pub(crate) allcaps_min: Option<usize>,
     vocab: PieceMatcher,
-    /// Sorted codepoints of the cost-1 whole-character pieces.
-    unit_pieces: Vec<u32>,
     /// Sorted lengths of the pure-newline pieces; coins for the
     /// trailing-newline ladder, where nothing else can match.
     newline_ladder: Vec<u32>,
@@ -483,17 +455,16 @@ impl VocabCore {
         let byte_token_count = usize::from(cur.u16());
         let piece_count = cur.u32();
 
-        let mut tokens = HashSet::with_capacity(byte_token_count + 512);
+        let mut tokens = Vec::with_capacity(byte_token_count);
         let mut max_len = 1usize;
         for _ in 0..byte_token_count {
             let len = usize::from(cur.u8());
             assert!((1..=4).contains(&len), "byte token out of range: {len}");
             max_len = max_len.max(len);
-            tokens.insert(pack_bytes(cur.take(len)));
+            tokens.push(pack_bytes(cur.take(len)));
         }
 
         let mut builder = Builder::new(piece_count as usize);
-        let mut unit_pieces = Vec::new();
         let mut newline_ladder = Vec::new();
         let mut scratch: Vec<u8> = Vec::with_capacity(64);
         for _ in 0..piece_count {
@@ -508,29 +479,15 @@ impl VocabCore {
             scratch.extend_from_slice(suffix);
             builder.push_piece(shared, suffix);
             assert!(
-                std::str::from_utf8(&scratch).is_ok(),
-                "ctok piece should be UTF-8"
+                !scratch.is_empty() && std::str::from_utf8(&scratch).is_ok(),
+                "ctok piece should be nonempty UTF-8"
             );
             if scratch.iter().all(|&b| b == b'\n') {
                 newline_ladder.push(u32::try_from(scratch.len()).expect("piece length fits u32"));
             }
-            // Cost-1 whole-character pieces fold into the byte floor's
-            // membership set, so an uncovered character still prices at 1.
-            // Marker atoms are pieces too, but they spell no character.
-            if scratch.len() == 1 && is_marker_byte(scratch[0]) {
-                continue;
-            }
-            let c = decode_char(&scratch);
-            if scratch.len() == c.len_utf8() {
-                unit_pieces.push(c as u32);
-                max_len = max_len.max(scratch.len());
-                tokens.insert(pack_bytes(&scratch));
-            }
         }
         assert_eq!(cur.pos, blob.len(), "trailing ctok vocabulary bytes");
         newline_ladder.sort_unstable();
-        unit_pieces.sort_unstable();
-        let mut tokens: Vec<u64> = tokens.into_iter().collect();
         tokens.sort_unstable();
 
         Self {
@@ -538,24 +495,8 @@ impl VocabCore {
             fold_quotes,
             allcaps_min,
             vocab: builder.freeze(),
-            unit_pieces,
             newline_ladder,
             floor: ByteFloor { tokens, max_len },
-        }
-    }
-
-    /// One character standing where the vocabulary covers nothing: markers and
-    /// whole-character pieces cost one token, everything else falls to the byte
-    /// floor.
-    fn uncovered_cost(&self, bytes: &[u8]) -> u32 {
-        if bytes.len() == 1 && is_marker_byte(bytes[0]) {
-            return 1; // a marker no piece absorbs tiles as itself
-        }
-        let c = decode_char(bytes);
-        if self.unit_pieces.binary_search(&(c as u32)).is_ok() {
-            1
-        } else {
-            self.floor.cost_char(c)
         }
     }
 

@@ -27,7 +27,6 @@ use crate::utils::error_body::provider_error_display;
 use crate::utils::event_stream::AssistantMessageEventStream;
 use crate::utils::js::{js_to_string, js_truthy, json_stringify};
 use crate::utils::now_ms;
-use crate::utils::sanitize_unicode::sanitize_surrogates;
 use crate::utils::stream_failure::{stream_failure_from_stop_reason, ProviderError};
 use crate::utils::text::get_system_message_text;
 use crate::utils::transcript::{collapse_system_messages, get_initial_system_message};
@@ -101,10 +100,7 @@ pub(crate) fn build_params(
     )?;
     let system_instruction = initial_system_message.map_or_default(get_system_message_text);
     if !system_instruction.is_empty() {
-        config.insert(
-            "systemInstruction".into(),
-            sanitize_surrogates(&system_instruction).into_owned().into(),
-        );
+        config.insert("systemInstruction".into(), system_instruction.into());
     }
     if let Some((tools, any_strict)) = google_tools(
         current_tools,
@@ -379,7 +375,7 @@ fn handle_chunk(
         let thoughts = count(usage, "thoughtsTokenCount");
         output.usage = Usage {
             input: count(usage, "promptTokenCount").saturating_sub(cached),
-            output: count(usage, "candidatesTokenCount") + thoughts,
+            output: count(usage, "candidatesTokenCount").saturating_add(thoughts),
             cache_read: cached,
             cache_write: 0,
             cache_write_1h: None,

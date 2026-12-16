@@ -14,8 +14,10 @@
 //! e.g. routing response headers). They are forwarded as the JSON given.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::{Arc, LazyLock};
 
+use eukhe_chord::json::utf16_prefix;
 use eukhe_types::pi_ai::{
     AssistantContentBlock, AssistantMessage, AssistantMessageDiagnostic, AssistantMessageEvent,
     CacheRetention, DiagnosticCode, DiagnosticKind, DoneReason, ErrorReason, JsonObject, JsonValue,
@@ -34,9 +36,7 @@ use crate::utils::diagnostics::{
 };
 use crate::utils::event_stream::AssistantMessageEventStream;
 use crate::utils::headers::provider_headers_to_record;
-use crate::utils::js::{
-    js_number_value, js_trim, js_truthy, json_stringify, utf16_len, utf16_prefix,
-};
+use crate::utils::js::{js_number_value, js_trim, js_truthy, json_stringify, utf16_len};
 use crate::utils::json_parse::{json_parse, parse_streaming_json_object};
 use crate::utils::now_ms;
 use crate::utils::provider_env::get_provider_env_value;
@@ -278,6 +278,10 @@ fn missing_block(property: &str) -> Thrown {
     ))
 }
 
+fn wrong_block(index: usize, expected: &str) -> Thrown {
+    type_error(format!("content block {index} is not a {expected} block"))
+}
+
 impl EventConverter {
     fn new(model: &Model) -> Self {
         let partial = create_empty_message(model, StopReason::Pending);
@@ -307,9 +311,9 @@ impl EventConverter {
     fn text_block(&mut self, index: usize) -> Result<&mut TextContent, Thrown> {
         match self.partial.content.get_mut(index) {
             Some(AssistantContentBlock::Text(text)) => Ok(text),
-            Some(AssistantContentBlock::Thinking(_) | AssistantContentBlock::ToolCall(_)) => Err(
-                type_error(format!("content block {index} is not a text block")),
-            ),
+            Some(AssistantContentBlock::Thinking(_) | AssistantContentBlock::ToolCall(_)) => {
+                Err(wrong_block(index, "text"))
+            }
             None => Err(missing_block("text")),
         }
     }
@@ -317,19 +321,22 @@ impl EventConverter {
     fn thinking_block(&mut self, index: usize) -> Result<&mut ThinkingContent, Thrown> {
         match self.partial.content.get_mut(index) {
             Some(AssistantContentBlock::Thinking(thinking)) => Ok(thinking),
-            Some(AssistantContentBlock::Text(_) | AssistantContentBlock::ToolCall(_)) => Err(
-                type_error(format!("content block {index} is not a thinking block")),
-            ),
+            Some(AssistantContentBlock::Text(_) | AssistantContentBlock::ToolCall(_)) => {
+                Err(wrong_block(index, "thinking"))
+            }
             None => Err(missing_block("thinking")),
         }
     }
 
-    fn tool_call_block(&mut self, index: usize) -> Result<&mut ToolCall, Thrown> {
-        match self.partial.content.get_mut(index) {
+    fn tool_call_block(
+        content: &mut [AssistantContentBlock],
+        index: usize,
+    ) -> Result<&mut ToolCall, Thrown> {
+        match content.get_mut(index) {
             Some(AssistantContentBlock::ToolCall(call)) => Ok(call),
-            Some(AssistantContentBlock::Text(_) | AssistantContentBlock::Thinking(_)) => Err(
-                type_error(format!("content block {index} is not a tool call block")),
-            ),
+            Some(AssistantContentBlock::Text(_) | AssistantContentBlock::Thinking(_)) => {
+                Err(wrong_block(index, "tool call"))
+            }
             None => Err(missing_block("arguments")),
         }
     }
@@ -428,7 +435,7 @@ impl EventConverter {
                 content_signature,
             } => {
                 let block = self.text_block(content_index)?;
-                block.text.clone_from(&Arc::from(content.as_str()));
+                block.text = Arc::from(content.as_str());
                 block.text_signature = content_signature;
                 AssistantMessageEvent::TextEnd {
                     content_index,
@@ -465,7 +472,7 @@ impl EventConverter {
                 redacted,
             } => {
                 let block = self.thinking_block(content_index)?;
-                block.thinking.clone_from(&Arc::from(content.as_str()));
+                block.thinking = Arc::from(content.as_str());
                 block.thinking_signature = content_signature;
                 block.redacted = redacted;
                 AssistantMessageEvent::ThinkingEnd {
@@ -499,15 +506,10 @@ impl EventConverter {
                 content_index,
                 delta,
             } => {
-                let json = format!(
-                    "{}{delta}",
-                    self.tool_json
-                        .get(&content_index)
-                        .map_or("", String::as_str)
-                );
-                self.tool_call_block(content_index)?.arguments =
-                    parse_streaming_json_object(Some(&json));
-                self.tool_json.insert(content_index, json);
+                let block = Self::tool_call_block(&mut self.partial.content, content_index)?;
+                let json = self.tool_json.entry(content_index).or_default();
+                json.push_str(&delta);
+                block.arguments = parse_streaming_json_object(Some(json));
                 AssistantMessageEvent::ToolCallDelta {
                     content_index,
                     delta,
@@ -519,7 +521,7 @@ impl EventConverter {
                 tool_call,
             } => {
                 // TS `Object.assign(block, event.toolCall)`.
-                let block = self.tool_call_block(content_index)?;
+                let block = Self::tool_call_block(&mut self.partial.content, content_index)?;
                 let JsonValue::Object(mut merged) =
                     serde_json::to_value(&*block).map_err(thrown)?
                 else {
@@ -557,6 +559,21 @@ fn parse_pi_messages_event(raw: &str) -> Result<Option<JsonValue>, Thrown> {
     }
 }
 
+async fn abortable<T, E>(
+    signal: Option<&eukhe_chord::context::AbortSignal>,
+    future: impl Future<Output = T>,
+    cancelled: impl Fn(Thrown) -> E,
+) -> Result<T, E> {
+    let Some(signal) = signal else {
+        return Ok(future.await);
+    };
+    signal.throw_if_aborted().map_err(&cancelled)?;
+    tokio::select! {
+        reason = signal.cancelled() => Err(cancelled(reason)),
+        value = future => Ok(value),
+    }
+}
+
 /// TS `readPiMessagesEvents`: the raw JSON events of the SSE body.
 struct PiMessagesEventReader {
     response: reqwest::Response,
@@ -584,17 +601,15 @@ impl PiMessagesEventReader {
                 let raw = std::mem::take(&mut self.buffer);
                 return parse_pi_messages_event(&raw);
             }
-            let chunk = match &self.signal {
-                Some(signal) => {
-                    signal.throw_if_aborted()?;
-                    tokio::select! {
-                        reason = signal.cancelled() => return Err(reason),
-                        chunk = self.response.chunk() => chunk,
-                    }
-                }
-                None => self.response.chunk().await,
-            }
-            .map_err(|error| type_error(format!("terminated: {error}")))?;
+            let Self {
+                response, signal, ..
+            } = self;
+            let chunk = abortable(
+                signal.as_ref(),
+                async { response.chunk().await.map_err(terminated) },
+                |reason| reason,
+            )
+            .await??;
             if let Some(bytes) = chunk {
                 self.decoder.decode_into(&bytes, &mut self.buffer);
             } else {
@@ -604,6 +619,10 @@ impl PiMessagesEventReader {
             self.buffer = self.buffer.replace("\r\n", "\n");
         }
     }
+}
+
+fn terminated(error: impl std::fmt::Display) -> Thrown {
+    type_error(format!("terminated: {error}"))
 }
 
 /// TS `resolveCacheRetention`: backend defaults apply when unset; only the
@@ -638,6 +657,19 @@ fn messages_url(base_url: &str, debug: bool) -> Result<reqwest::Url, Thrown> {
     Ok(url)
 }
 
+fn upsert<K: PartialEq, V>(
+    entries: &mut Vec<(K, V)>,
+    key: K,
+    value: V,
+    merge: impl FnOnce(&mut V, V),
+) {
+    if let Some((_, existing)) = entries.iter_mut().find(|(existing, _)| *existing == key) {
+        merge(existing, value);
+    } else {
+        entries.push((key, value));
+    }
+}
+
 /// Request headers: the defaults spread with the caller's headers (an
 /// object literal, so keys are exact-case), then combined per name like a
 /// fetch `Headers` init.
@@ -650,22 +682,18 @@ fn request_headers(api_key: &str, options: &StreamOptions) -> Result<HeaderMap, 
     for (name, value) in
         provider_headers_to_record(&[options.request.headers.as_ref()]).unwrap_or_default()
     {
-        match record.iter_mut().find(|(existing, _)| *existing == name) {
-            Some(entry) => entry.1 = value,
-            None => record.push((name, value)),
-        }
+        upsert(&mut record, name, value, |existing, value| {
+            *existing = value;
+        });
     }
     let mut combined: Vec<(HeaderName, String)> = Vec::new();
     for (name, value) in record {
         let name = HeaderName::from_bytes(name.as_bytes())
             .map_err(|_| type_error(format!("Invalid header name: {name}")))?;
-        match combined.iter_mut().find(|(existing, _)| *existing == name) {
-            Some(entry) => {
-                entry.1.push_str(", ");
-                entry.1.push_str(&value);
-            }
-            None => combined.push((name, value)),
-        }
+        upsert(&mut combined, name, value, |existing, value| {
+            existing.push_str(", ");
+            existing.push_str(&value);
+        });
     }
     let mut headers = HeaderMap::new();
     for (name, value) in combined {
@@ -773,16 +801,7 @@ async fn run_stream(
         None => default_fetch(request),
     };
     let signal = request_options.signal.clone();
-    let response = match &signal {
-        Some(signal) => {
-            signal.throw_if_aborted()?;
-            tokio::select! {
-                reason = signal.cancelled() => return Err(reason.into()),
-                response = exchange => response?,
-            }
-        }
-        None => exchange.await?,
-    };
+    let response = abortable(signal.as_ref(), exchange, PiMessagesFailure::from).await??;
 
     request_options
         .notify_response(model, response.status().as_u16(), response.headers())
@@ -790,10 +809,7 @@ async fn run_stream(
 
     let status = response.status();
     if !status.is_success() {
-        let body = response
-            .text()
-            .await
-            .map_err(|error| type_error(format!("terminated: {error}")))?;
+        let body = response.text().await.map_err(terminated)?;
         return Err(create_pi_messages_response_error(
             model,
             &url,

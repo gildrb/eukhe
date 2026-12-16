@@ -1,7 +1,7 @@
 //! Lazily-decoded embedded tables and per-family wiring.
 //!
 //! Each family agent: add your `LazyLock`, your pattern constant(s), and
-//! your arm in [`bpe_for`]. Data blobs live in `data/<name>.bin.zst`
+//! your arm in [`engine_for`]. Data blobs live in `data/<name>.bin.zst`
 //! (UTOK1 + zstd; see `data/families.json`). Patterns come from
 //! `data/families.json` — do not invent them.
 
@@ -10,8 +10,15 @@ use std::sync::LazyLock;
 use crate::utok::{
     Encoding,
     bpe::{BpeEncoding, RankTable},
+    claude::Family,
     pretoken::Splitter,
 };
+
+pub(super) enum Engine {
+    Bpe(&'static BpeEncoding),
+    Claude(Family),
+    Jev,
+}
 
 // ── OpenAI ──────────────────────────────────────────────────────────────
 // Codepoint scanners in src/scan/{o200k,cl100k}.rs, hand-ported from the
@@ -132,22 +139,20 @@ static GLM5: LazyLock<BpeEncoding> = LazyLock::new(|| BpeEncoding {
     ignore_merges: true,
 });
 
-/// Resolve the BPE encoding for a non-Claude family.
-pub(crate) fn bpe_for(enc: Encoding) -> &'static BpeEncoding {
+/// Resolve the tokenizer engine for an encoding.
+pub(super) fn engine_for(enc: Encoding) -> Engine {
     match enc {
-        Encoding::O200kBase => &O200K_BASE,
-        Encoding::Cl100kBase => &CL100K_BASE,
-        Encoding::Qwen3 => &QWEN3,
-        Encoding::DeepSeekV3 => &DEEPSEEK3,
-        Encoding::KimiK2 => &KIMI_K2,
-        Encoding::Glm5 => &GLM5,
-        Encoding::ClaudeV3
-        | Encoding::ClaudeV47
-        | Encoding::ClaudeV5
-        | Encoding::ClaudeV5Sonnet
-        | Encoding::Jev => {
-            unreachable!("count-only families (claude, jev) never reach bpe_for")
-        }
+        Encoding::O200kBase => Engine::Bpe(&O200K_BASE),
+        Encoding::Cl100kBase => Engine::Bpe(&CL100K_BASE),
+        Encoding::Qwen3 => Engine::Bpe(&QWEN3),
+        Encoding::DeepSeekV3 => Engine::Bpe(&DEEPSEEK3),
+        Encoding::KimiK2 => Engine::Bpe(&KIMI_K2),
+        Encoding::Glm5 => Engine::Bpe(&GLM5),
+        Encoding::ClaudeV3 => Engine::Claude(Family::V3),
+        Encoding::ClaudeV47 => Engine::Claude(Family::V47),
+        Encoding::ClaudeV5 => Engine::Claude(Family::V5),
+        Encoding::ClaudeV5Sonnet => Engine::Claude(Family::V5Sonnet),
+        Encoding::Jev => Engine::Jev,
     }
 }
 

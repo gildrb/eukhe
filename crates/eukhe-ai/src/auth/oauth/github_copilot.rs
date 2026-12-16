@@ -21,7 +21,7 @@ use crate::auth::types::{
 };
 use crate::providers::github_copilot_models::GITHUB_COPILOT_MODELS;
 use crate::utils::diagnostics::Thrown;
-use crate::utils::js::days_from_civil;
+use crate::utils::provider_retry::HttpDate;
 use crate::utils::sleep::sleep;
 
 static CLIENT_ID: LazyLock<String> = LazyLock::new(|| {
@@ -199,79 +199,27 @@ fn parse_github_copilot_model_catalog(
 /// JS `Number.parseFloat`: the longest numeric prefix after leading
 /// whitespace, else NaN.
 fn js_parse_float(value: &str) -> f64 {
-    let text = value.trim_start();
-    let bytes = text.as_bytes();
-    // The end of the run of ASCII digits starting at `from`.
-    let digits_end = |from: usize| {
-        from + bytes[from..]
-            .iter()
-            .take_while(|&&byte| byte.is_ascii_digit())
-            .count()
-    };
-    let mut end = usize::from(matches!(bytes.first(), Some(b'+' | b'-')));
-    if text[end..].starts_with("Infinity") {
-        let sign = if bytes.first() == Some(&b'-') {
-            -1.0
-        } else {
-            1.0
-        };
-        return sign * f64::INFINITY;
-    }
-    let digits_start = end;
-    end = digits_end(end);
-    let mut mantissa_digits = end - digits_start;
-    if bytes.get(end) == Some(&b'.') {
-        let fraction_end = digits_end(end + 1);
-        mantissa_digits += fraction_end - end - 1;
-        if mantissa_digits > 0 {
-            end = fraction_end;
-        }
-    }
-    if mantissa_digits == 0 {
-        return f64::NAN;
-    }
-    if matches!(bytes.get(end), Some(b'e' | b'E')) {
-        let mut exponent_end = end + 1;
-        exponent_end += usize::from(matches!(bytes.get(exponent_end), Some(b'+' | b'-')));
-        let exponent_digits_start = exponent_end;
-        exponent_end = digits_end(exponent_end);
-        if exponent_end > exponent_digits_start {
-            end = exponent_end;
-        }
-    }
-    text[..end].parse().unwrap_or(f64::NAN)
+    crate::utils::js::decimal_prefix(value.trim_start())
 }
 
 /// JS `Date.parse` for the HTTP-date (IMF-fixdate) form of `Retry-After`,
 /// e.g. `Sun, 06 Nov 1994 08:49:37 GMT`; NaN for anything else.
 fn parse_http_date_ms(value: &str) -> f64 {
-    const MONTHS: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
-    let parts: Vec<&str> = value.split_whitespace().collect();
-    let [_, day, month, year, time, "GMT"] = parts.as_slice() else {
+    let Some(date) = HttpDate::gmt(value) else {
         return f64::NAN;
     };
-    let (Ok(day), Some(month), Ok(year)) = (
-        day.parse::<i64>(),
-        MONTHS.iter().position(|name| name == month),
-        year.parse::<i64>(),
-    ) else {
+    // This provider counts numeric fields, skipping malformed ones.
+    let mut clock = date.time.split(':').filter_map(|part| part.parse().ok());
+    let (Some(hour), Some(minute), Some(second), None) =
+        (clock.next(), clock.next(), clock.next(), clock.next())
+    else {
         return f64::NAN;
     };
-    let clock: Vec<i64> = time
-        .split(':')
-        .filter_map(|part| part.parse().ok())
-        .collect();
-    let [hour, minute, second] = clock.as_slice() else {
-        return f64::NAN;
-    };
-    let month = i64::try_from(month).unwrap_or_default() + 1;
-    let days = days_from_civil(year, month, day);
-    let seconds = days * 86_400 + hour * 3600 + minute * 60 + second;
     // Realistic dates stay far below 2^53 milliseconds.
     #[allow(clippy::cast_precision_loss)] // see comment above
-    let ms = (seconds * 1000) as f64;
+    let ms = date
+        .millis([hour, minute, second])
+        .map_or(f64::NAN, |value| value as f64);
     ms
 }
 

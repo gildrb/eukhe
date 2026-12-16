@@ -3,6 +3,9 @@
 //! Port of ctok's `constants.py`. The tables were measured against Anthropic's
 //! `count_tokens`; tables noted as enumerated must stay enumerated — no Unicode
 //! category rule reproduces them.
+//!
+//! The marker alphabet uses one C0 byte per marker. Text cannot collide:
+//! [`super::normalize::nfc`] folds NUL to space and strips the other C0 controls.
 
 /// ⟨bow⟩ — begin-of-word marker byte.
 pub(crate) const BOW: u8 = 0x01;
@@ -14,19 +17,6 @@ pub(crate) const EOW: u8 = 0x02;
 pub(crate) const SHIFT: u8 = 0x04;
 /// ⟨caps⟩ — all-caps marker byte.
 pub(crate) const CAPS: u8 = 0x05;
-
-/// Whether `b` is one of the five marker bytes, ⟨bow⟩ through ⟨caps⟩.
-///
-/// ctok writes its markers as the noncharacters U+FDD0..=U+FDD4; this port and
-/// its vocabulary generator write one C0 byte each instead, three times shorter
-/// in the stream and in the matching automaton. Text cannot collide with them:
-/// [`super::normalize::nfc`] folds NUL to a space and strips every other C0
-/// control before a stream is written, so a marker byte in a stream is always a
-/// marker — where ctok's spelling has to escape literal noncharacters out of
-/// the way, this needs nothing.
-pub(crate) const fn is_marker_byte(b: u8) -> bool {
-    matches!(b, BOW..=CAPS)
-}
 
 /// Non-ASCII symbols/punctuation that tile over the punct vocabulary rather
 /// than standing alone. Enumerated: the behaviour splits per codepoint with no

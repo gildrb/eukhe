@@ -41,6 +41,22 @@ pub struct Usage {
     pub cost: UsageCost,
 }
 
+impl Usage {
+    /// Prompt tokens including cache reads and writes, for request-wide pricing.
+    #[must_use]
+    pub const fn prompt_tokens(&self) -> u64 {
+        self.input
+            .saturating_add(self.cache_read)
+            .saturating_add(self.cache_write)
+    }
+
+    /// Total from the disjoint counts. Reasoning and long writes are subsets.
+    #[must_use]
+    pub const fn component_tokens(&self) -> u64 {
+        self.prompt_tokens().saturating_add(self.output)
+    }
+}
+
 string_enum! {
     /// Why an assistant response stopped.
     pub enum StopReason {

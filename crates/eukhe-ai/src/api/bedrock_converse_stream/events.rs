@@ -350,11 +350,11 @@ pub(crate) fn handle_metadata(event: &JsonObject, model: &Model, output: &mut As
                     .iter()
                     .filter(|detail| detail.get("ttl").and_then(JsonValue::as_str) == Some("1h"))
                     .map(|detail| count_or_zero(detail.get("inputTokens")))
-                    .sum()
+                    .fold(0_u64, u64::saturating_add)
             });
     let total = count_or_zero(usage.get("totalTokens"));
     output.usage.total_tokens = if total == 0 {
-        output.usage.input + output.usage.output
+        output.usage.input.saturating_add(output.usage.output)
     } else {
         total
     };

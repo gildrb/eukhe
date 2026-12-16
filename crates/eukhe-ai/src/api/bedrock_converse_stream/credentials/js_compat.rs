@@ -6,11 +6,11 @@
 use std::io;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use eukhe_types::calendar::{days_from_civil, days_in_month};
 use eukhe_types::pi_ai::JsonValue;
 
-use super::super::sigv4::civil_from_unix;
 use crate::utils::diagnostics::{error_name, ErrorObject, Thrown};
-use crate::utils::js::{days_from_civil, is_js_whitespace};
+use crate::utils::js::is_js_whitespace;
 
 /// `Date.now()`: milliseconds since the Unix epoch.
 pub(crate) fn now_ms() -> f64 {
@@ -53,19 +53,6 @@ pub(crate) fn js_parse_int(text: &str, radix: Option<u32>) -> f64 {
     value.map_or(f64::NAN, |value| if negative { -value } else { value })
 }
 
-fn is_leap_year(year: i64) -> bool {
-    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
-}
-
-fn days_in_month(year: i64, month: i64) -> i64 {
-    match month {
-        2 if is_leap_year(year) => 29,
-        2 => 28,
-        4 | 6 | 9 | 11 => 30,
-        _ => 31,
-    }
-}
-
 /// `MakeDate` in milliseconds; `None` outside the JS time range (±8.64e15 ms).
 fn make_time_ms(year: i64, month: i64, day: i64, hms: (i64, i64, i64), millis: i64) -> Option<f64> {
     let (hour, minute, second) = hms;
@@ -84,17 +71,23 @@ fn make_time_ms(year: i64, month: i64, day: i64, hms: (i64, i64, i64), millis: i
 
 /// A run of exactly `count` ASCII digits at the start of `text`.
 fn fixed_digits(text: &str, count: usize) -> Option<(i64, &str)> {
-    let digits = text.get(..count)?;
-    digits
-        .bytes()
-        .all(|byte| byte.is_ascii_digit())
-        .then_some(digits)
-        .and_then(|digits| {
-            digits
-                .parse::<i64>()
-                .ok()
-                .map(|value| (value, &text[count..]))
-        })
+    let (digits, rest) = text.split_at_checked(count)?;
+    let value = digits.bytes().try_fold(0_i64, |value, byte| {
+        byte.is_ascii_digit()
+            .then(|| value * 10 + i64::from(byte - b'0'))
+    })?;
+    Some((value, rest))
+}
+
+/// Optional fractional seconds: absent is zero, while a present fraction
+/// requires at least one ASCII digit.
+fn fraction_millis(text: &str) -> Option<(i64, &str)> {
+    let Some(after_dot) = text.strip_prefix('.') else {
+        return Some((0, text));
+    };
+    let (digits, rest) = nonempty_digit_run(after_dot)?;
+    let millis = eukhe_types::calendar::fraction_ms(digits)?;
+    Some((i64::from(millis), rest))
 }
 
 /// The `count` digits of `text` after `separator`, when the separator leads.
@@ -111,16 +104,6 @@ fn nonempty_digit_run(text: &str) -> Option<(&str, &str)> {
         .position(|byte| !byte.is_ascii_digit())
         .unwrap_or(text.len());
     (end != 0).then(|| (&text[..end], &text[end..]))
-}
-
-/// The leading milliseconds of a fraction (`.5` → 500, `.123456` → 123).
-fn fraction_millis(digits: &str) -> i64 {
-    digits
-        .bytes()
-        .take(3)
-        .enumerate()
-        .map(|(index, byte)| i64::from(byte - b'0') * [100, 10, 1][index])
-        .sum()
 }
 
 /// JS `Date.parse` for the ECMAScript date-time string format
@@ -171,11 +154,7 @@ fn parse_date_time_string(text: &str) -> Option<f64> {
         if let Some((value, after)) = digits_after(rest, ':', 2) {
             second = value;
             rest = after;
-            if let Some(after) = rest.strip_prefix('.') {
-                let (digits, after) = nonempty_digit_run(after)?;
-                millis = fraction_millis(digits);
-                rest = after;
-            }
+            (millis, rest) = fraction_millis(rest)?;
         }
         if let Some(after) = rest.strip_prefix(['Z', 'z']) {
             rest = after;
@@ -220,13 +199,8 @@ pub(crate) fn parse_rfc3339_date_time(value: &str) -> Result<f64, ErrorObject> {
     let rest = rest.strip_prefix(['T', 't']).ok_or_else(invalid)?;
     let (hour, rest) = fixed_digits(rest, 2).ok_or_else(invalid)?;
     let (minute, rest) = digits_after(rest, ':', 2).ok_or_else(invalid)?;
-    let (second, mut rest) = digits_after(rest, ':', 2).ok_or_else(invalid)?;
-    let mut millis = 0;
-    if let Some(after) = rest.strip_prefix('.') {
-        let (digits, after) = nonempty_digit_run(after).ok_or_else(invalid)?;
-        millis = fraction_millis(digits);
-        rest = after;
-    }
+    let (second, rest) = digits_after(rest, ':', 2).ok_or_else(invalid)?;
+    let (millis, rest) = fraction_millis(rest).ok_or_else(invalid)?;
     if !matches!(rest, "Z" | "z") {
         return Err(invalid());
     }
@@ -299,11 +273,7 @@ pub(crate) fn to_iso_string(time_ms: f64) -> Result<String, ErrorObject> {
     let millis = time_ms.rem_euclid(1000);
     let days = seconds.div_euclid(86_400);
     let second_of_day = seconds.rem_euclid(86_400);
-    let (year, month, day, ..) = if days >= 0 {
-        civil_from_unix(u64::try_from(seconds).unwrap_or_default())
-    } else {
-        civil_from_negative_days(days)
-    };
+    let (year, month, day) = eukhe_types::calendar::civil_from_days(days);
     let hour = second_of_day / 3600;
     let minute = second_of_day % 3600 / 60;
     let second = second_of_day % 60;
@@ -317,33 +287,6 @@ pub(crate) fn to_iso_string(time_ms: f64) -> Result<String, ErrorObject> {
     Ok(format!(
         "{year_text}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z"
     ))
-}
-
-/// Civil date of a day count before the epoch (Howard Hinnant's
-/// `civil_from_days`), shaped like [`civil_from_unix`].
-fn civil_from_negative_days(days: i64) -> (i64, u32, u32, u32, u32, u32) {
-    let shifted = days + 719_468;
-    let era = shifted.div_euclid(146_097);
-    let day_of_era = shifted - era * 146_097;
-    let year_of_era =
-        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month_index = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * month_index + 2) / 5 + 1;
-    let month = if month_index < 10 {
-        month_index + 3
-    } else {
-        month_index - 9
-    };
-    let year = year_of_era + era * 400 + i64::from(month <= 2);
-    (
-        year,
-        u32::try_from(month).unwrap_or_default(),
-        u32::try_from(day).unwrap_or_default(),
-        0,
-        0,
-        0,
-    )
 }
 
 /// JS `String(error)`: `name: message`, or the name alone for an empty message.

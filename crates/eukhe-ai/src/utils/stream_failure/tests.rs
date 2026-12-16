@@ -19,6 +19,16 @@ fn parses_retry_after_headers() {
     headers.clear();
     headers.insert("retry-after".to_string(), "3".to_string());
     assert_eq!(parse_retry_after_ms(&headers), Some(3000));
+    headers.insert(
+        "retry-after".into(),
+        "Sun, 1 Jan 1970 9223372036854775807:00:00 GMT".into(),
+    );
+    assert_eq!(parse_retry_after_ms(&headers), None);
+    headers.insert(
+        "retry-after".into(),
+        "Sun, 1 Jan 1970 00:00:-9223372036854775 GMT".into(),
+    );
+    assert_eq!(parse_retry_after_ms(&headers), Some(0));
 }
 
 /// Connection-level failures carry the per-family texts the TS binary

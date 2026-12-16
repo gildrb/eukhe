@@ -24,7 +24,6 @@
 //! almost nothing. Revisit only with profile evidence.
 
 use std::{
-    borrow::Cow,
     cell::RefCell,
     cmp::Reverse,
     collections::{BinaryHeap, HashMap},
@@ -549,43 +548,24 @@ pub(crate) fn for_each_piece<U: Unit>(
     f: &mut impl FnMut(&[u8]),
 ) {
     if let Some(bytes) = U::as_utf8(units) {
-        // UTF-8 flavor: valid by construction (`str`/`String` input).
-        if nfc
-            && let Ok(text) = std::str::from_utf8(bytes)
-            && let Cow::Owned(norm) = pretoken::nfc(text)
-        {
-            return scan(splitter, norm.as_bytes(), f);
+        if nfc && let Ok(text) = std::str::from_utf8(bytes) {
+            return splitter.for_each_piece(pretoken::nfc(text).as_bytes(), f);
         }
-        return scan(splitter, bytes, f);
+        return splitter.for_each_piece(bytes, f);
     }
-    // Non-UTF-8 flavors: owned UTF-8 needed only when NFC actually has
-    // work to do, or while the test-only regex oracle is active.
+    if nfc && !nfc_quick(units) {
+        return splitter.for_each_piece(pretoken::nfc(&decode_lossy(units)).as_bytes(), f);
+    }
     #[cfg(test)]
-    let regex_splitter = splitter.is_regex();
-    #[cfg(not(test))]
-    let regex_splitter = false;
-    if (nfc && !nfc_quick(units)) || regex_splitter {
-        let s = decode_lossy(units);
-        let s = match pretoken::nfc(&s) {
-            Cow::Owned(o) if nfc => o,
-            _ => s,
-        };
-        return scan(splitter, s.as_bytes(), f);
+    if splitter.is_regex() {
+        return splitter.for_each_piece(decode_lossy(units).as_bytes(), f);
     }
-    scan(splitter, units, f);
-}
-
-fn scan<U: Unit>(splitter: &Splitter, units: &[U], f: &mut impl FnMut(&[u8])) {
     let mut buf = Vec::new();
     splitter.for_each_piece(units, |piece| f(piece_bytes(piece, &mut buf)));
 }
 
-/// UTF-8 bytes of one piece: identity for `u8`, otherwise re-encoded into
-/// `buf` (reused across pieces — one allocation per call, amortized nil).
+/// UTF-8 bytes of one non-UTF-8 piece, re-encoded into `buf` and reused.
 fn piece_bytes<'a, U: Unit>(piece: &'a [U], buf: &'a mut Vec<u8>) -> &'a [u8] {
-    if let Some(bytes) = U::as_utf8(piece) {
-        return bytes;
-    }
     buf.clear();
     buf.reserve(piece.len());
     let mut i = 0;

@@ -87,45 +87,28 @@ fn u24_le(header: &[u8], offset: usize) -> u32 {
 
 /// JPEG magic already matched. Walk segments until the first frame.
 fn parse_jpeg(header: &[u8]) -> Option<ImageSize> {
-    let mut offset = 2;
-    while offset + 9 < header.len() {
-        if header[offset] != 0xff {
-            offset += 1;
-            continue;
-        }
-        let mut marker_offset = offset + 1;
-        while marker_offset < header.len() && header[marker_offset] == 0xff {
-            marker_offset += 1;
-        }
-        if marker_offset >= header.len() {
-            break;
-        }
-        let marker = header[marker_offset];
-        let segment_offset = marker_offset + 1;
+    let mut remaining = header.get(2..)?;
+    while let Some(marker_start) = remaining.iter().position(|&byte| byte == 0xff) {
+        remaining = &remaining[marker_start + 1..];
+        let marker_end = remaining.iter().position(|&byte| byte != 0xff)?;
+        let marker = remaining[marker_end];
+        remaining = &remaining[marker_end + 1..];
         if matches!(marker, 0xd8 | 0xd9 | 0x01 | 0xd0..=0xd7) {
-            offset = segment_offset;
             continue;
         }
-        if segment_offset + 1 >= header.len() {
-            break;
-        }
-        let segment_length = usize::from(u16_be(header, segment_offset));
+        let segment_length = usize::from(u16::from_be_bytes(*remaining.first_chunk()?));
         if segment_length < 2 {
             break;
         }
         let start_of_frame = matches!(marker, 0xc0..=0xcf) && !matches!(marker, 0xc4 | 0xc8 | 0xcc);
         if start_of_frame {
-            if segment_offset + 7 >= header.len() {
-                break;
-            }
-            let height = u16_be(header, segment_offset + 3);
-            let width = u16_be(header, segment_offset + 5);
+            let frame = remaining.get(..8)?;
             return Some(ImageSize {
-                width: u32::from(width),
-                height: u32::from(height),
+                height: u32::from(u16_be(frame, 3)),
+                width: u32::from(u16_be(frame, 5)),
             });
         }
-        offset = segment_offset + segment_length;
+        remaining = remaining.get(segment_length..)?;
     }
     None
 }

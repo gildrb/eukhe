@@ -8,7 +8,7 @@ use reqwest::header::HeaderMap;
 use crate::utils::diagnostics::{
     error_name, format_thrown_value, ErrorObject, Thrown, ThrownValue,
 };
-use crate::utils::js::{js_to_string, js_trim, js_truthy, number_to_js_string};
+use crate::utils::js::{js_to_string, js_trim, js_truthy, number_to_js_string, number_with_radix};
 use crate::utils::provider_retry::parse_http_date;
 use crate::utils::stream_failure::{ProviderError, ProviderHttpError, ProviderWsTransportError};
 
@@ -158,47 +158,16 @@ pub(crate) fn is_retryable_error(status: u16, error_text: &str) -> bool {
 /// `0x`/`0o`/`0b` integer literal; the empty string is `0`; anything else
 /// is `NaN`.
 pub(crate) fn js_number(text: &str) -> f64 {
-    let text = js_trim(text);
-    if text.is_empty() {
-        return 0.0;
-    }
-    let (sign, unsigned) = match text.as_bytes()[0] {
-        b'+' => (1.0, &text[1..]),
-        b'-' => (-1.0, &text[1..]),
-        _ => (1.0, text),
-    };
-    if unsigned == "Infinity" {
-        return sign * f64::INFINITY;
-    }
-    let radix_prefix = [
-        ("0x", 16),
-        ("0X", 16),
-        ("0o", 8),
-        ("0O", 8),
-        ("0b", 2),
-        ("0B", 2),
-    ]
-    .into_iter()
-    .find_map(|(prefix, radix)| text.strip_prefix(prefix).map(|digits| (digits, radix)));
-    if let Some((digits, radix)) = radix_prefix {
-        if digits.is_empty() || !digits.chars().all(|c| c.is_digit(radix)) {
-            return f64::NAN;
-        }
-        return digits
+    number_with_radix(text, |digits, radix| {
+        digits
             .chars()
-            .filter_map(|c| c.to_digit(radix))
-            .fold(0.0, |value, digit| {
-                value * f64::from(radix) + f64::from(digit)
-            });
-    }
-    let decimal = unsigned
-        .bytes()
-        .all(|byte| matches!(byte, b'0'..=b'9' | b'.' | b'e' | b'E' | b'+' | b'-'))
-        && unsigned.bytes().any(|byte| byte.is_ascii_digit());
-    if !decimal {
-        return f64::NAN;
-    }
-    text.parse::<f64>().unwrap_or(f64::NAN)
+            .try_fold(0.0, |value, character| {
+                character
+                    .to_digit(radix)
+                    .map(|digit| value * f64::from(radix) + f64::from(digit))
+            })
+            .unwrap_or(f64::NAN)
+    })
 }
 
 fn header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {

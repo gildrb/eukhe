@@ -3,11 +3,12 @@
 //! `providers/radius-config.ts`.
 
 use eukhe_chord::context::AbortSignal;
+use eukhe_chord::json::utf16_prefix;
 use eukhe_types::pi_ai::{JsonObject, JsonValue, Model};
 
 use crate::auth::OAuthCredential;
 use crate::utils::diagnostics::{type_error, ErrorObject, Thrown};
-use crate::utils::js::{js_trim, utf16_len, utf16_prefix};
+use crate::utils::js::{js_trim, utf16_len};
 
 /// Default Radius gateway.
 pub const DEFAULT_RADIUS_GATEWAY: &str = "https://radius.pi.dev";

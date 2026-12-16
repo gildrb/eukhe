@@ -10,7 +10,7 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use super::content::{
-    null_as_default, AssistantContentBlock, SystemContent, UserContent, UserContentBlock,
+    null_as_default, AssistantContentBlock, SystemContent, ToolCall, UserContent, UserContentBlock,
 };
 use super::settings::ModelThinkingLevel;
 use super::string_enum::{open_string_enum, string_enum};
@@ -225,6 +225,16 @@ pub struct AssistantMessage {
     /// with `duration_ms`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timing: Option<ResponseTiming>,
+}
+
+impl AssistantMessage {
+    /// Tool calls in content order, including repeated IDs.
+    pub fn tool_calls(&self) -> impl Iterator<Item = &ToolCall> {
+        self.content.iter().filter_map(|block| match block {
+            AssistantContentBlock::ToolCall(call) => Some(call),
+            AssistantContentBlock::Text(_) | AssistantContentBlock::Thinking(_) => None,
+        })
+    }
 }
 
 string_enum! {

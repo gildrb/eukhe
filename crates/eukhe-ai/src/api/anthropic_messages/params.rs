@@ -65,25 +65,29 @@ const CLAUDE_CODE_TOOLS: [&str; 17] = [
     "WebSearch",
 ];
 
+/// The first candidate whose lowercase form equals `name`'s.
+fn find_case_insensitive<'a>(
+    name: &str,
+    candidates: impl IntoIterator<Item = &'a str>,
+) -> Option<&'a str> {
+    let lower = name.to_lowercase();
+    candidates
+        .into_iter()
+        .find(|candidate| candidate.to_lowercase() == lower)
+}
+
 /// TS `toClaudeCodeName`: CC canonical casing when the name matches
 /// case-insensitively.
 pub(crate) fn to_claude_code_name(name: &str) -> String {
-    let lower = name.to_lowercase();
-    CLAUDE_CODE_TOOLS
-        .iter()
-        .copied()
-        .find(|tool| tool.to_lowercase() == lower)
+    find_case_insensitive(name, CLAUDE_CODE_TOOLS.iter().copied())
         .unwrap_or(name)
         .to_owned()
 }
 
 /// TS `fromClaudeCodeName`.
 pub(crate) fn from_claude_code_name(name: &str, tools: &[Tool]) -> String {
-    let lower = name.to_lowercase();
-    tools
-        .iter()
-        .find(|tool| tool.name.to_lowercase() == lower)
-        .map_or(name, |tool| tool.name.as_str())
+    find_case_insensitive(name, tools.iter().map(|tool| tool.name.as_str()))
+        .unwrap_or(name)
         .to_owned()
 }
 
@@ -165,24 +169,24 @@ fn convert_content_blocks<B: Borrow<UserContentBlock>>(content: &[B]) -> JsonVal
     if !has_images {
         // No image block is there, so every block is text and the texts join
         // into one string.
-        let text: Vec<&str> = content
-            .iter()
-            .filter_map(|block| block.borrow().text_block())
-            .collect();
-        return JsonValue::String(sanitize_surrogates(&text.join("\n")).into_owned());
+        return JsonValue::String(crate::utils::text::join_with(
+            "\n",
+            content
+                .iter()
+                .filter_map(|block| block.borrow().text_block()),
+        ));
     }
+    let mut has_text = false;
     let mut blocks: Vec<JsonValue> = content
         .iter()
         .map(|block| match block.borrow() {
             UserContentBlock::Text(text) => {
+                has_text = true;
                 json!({ "type": "text", "text": sanitize_surrogates(&text.text) })
             }
             UserContentBlock::Image(image) => image_block(&image.data, &image.mime_type),
         })
         .collect();
-    let has_text = content
-        .iter()
-        .any(|block| block.borrow().text_block().is_some());
     if !has_text {
         blocks.insert(0, json!({ "type": "text", "text": "(see attached image)" }));
     }
@@ -1056,27 +1060,18 @@ pub(crate) fn build_params(
     }
 
     let tools_cache = tool_cache_control.filter(|_| tools_mark);
-    if native_tool_changes {
+    if !request_tools.is_empty() {
         let mut tools = convert_tools(
-            initial_tools,
+            &request_tools,
             is_oauth_token,
             compat.supports_eager_tool_input_streaming,
             &strict,
             tools_cache,
         )?;
-        tools.push(deferred_tool_placeholder());
+        if native_tool_changes {
+            tools.push(deferred_tool_placeholder());
+        }
         params.insert("tools".into(), JsonValue::Array(tools));
-    } else if !request_tools.is_empty() {
-        params.insert(
-            "tools".into(),
-            JsonValue::Array(convert_tools(
-                &request_tools,
-                is_oauth_token,
-                compat.supports_eager_tool_input_streaming,
-                &strict,
-                tools_cache,
-            )?),
-        );
     }
 
     let recorded_effort = effort_plan.map(|plan| {

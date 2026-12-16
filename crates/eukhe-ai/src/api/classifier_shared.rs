@@ -317,15 +317,17 @@ pub(crate) fn parse_classifier_usage(
     model: &ClassifierModel,
 ) -> Option<Usage> {
     let record = value.and_then(as_record)?;
-    if !record.contains_key("input_tokens") && !record.contains_key("output_tokens") {
+    let input = record.get("input_tokens");
+    let output = record.get("output_tokens");
+    if input.is_none() && output.is_none() {
         return None;
     }
-    let input = token_count(record.get("input_tokens"));
-    let output = token_count(record.get("output_tokens"));
+    let input = token_count(input);
+    let output = token_count(output);
     let mut usage = Usage {
         input,
         output,
-        total_tokens: input + output,
+        total_tokens: input.saturating_add(output),
         ..Usage::default()
     };
     calculate_cost(model, &mut usage);

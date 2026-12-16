@@ -174,12 +174,12 @@ pub(crate) fn glob_match(pattern: &str, value: &str) -> bool {
 /// `value` is `token`, or starts with it followed by `-`, `_`, `.`, `:` or a
 /// digit.
 fn bounded_match(value: &str, token: &str) -> bool {
-    value == token
-        || value.strip_prefix(token).is_some_and(|tail| {
-            tail.bytes()
-                .next()
-                .is_some_and(|next| matches!(next, b'-' | b'_' | b'.' | b':' | b'0'..=b'9'))
-        })
+    value.strip_prefix(token).is_some_and(|tail| {
+        matches!(
+            tail.as_bytes(),
+            [] | [b'-' | b'_' | b'.' | b':' | b'0'..=b'9', ..]
+        )
+    })
 }
 
 fn matcher_matches(matcher: &Matcher, lower: &str, bare: &str) -> bool {
@@ -326,46 +326,36 @@ fn classify_ranks(model: &str, pinned: Option<&str>) -> ModelIdentity {
     }
 }
 
-/// The best pattern override scoped to `provider` (`None`: unscoped ones),
-/// `Err` when two tie.
-fn rank_pattern_overrides(
-    provider: Option<&str>,
-    bare_model: &str,
-) -> Result<Option<&'static IdentityOverride>, ()> {
-    let patterns = RULES
-        .classes
-        .iter()
-        .flat_map(|class| &class.overrides)
-        .filter(|rule| rule.model.is_none() && rule.provider.as_deref() == provider)
-        .filter_map(|rule| rule.glob.as_deref().map(|glob| (rule, glob)))
-        .filter(|(_, glob)| glob_match(glob, bare_model))
-        .map(|(rule, glob)| (non_wildcard_bytes(glob), rule));
-    // Even two identical declarations count as competing overrides.
-    unique_best(patterns, |_, _| false)
-}
-
 /// The reviewed identity override for a bare wire id: exact model first
 /// (provider-scoped, then unscoped), then the most specific glob (scoped,
 /// else unscoped).
-fn find_identity_override(provider: &str, bare_model: &str) -> Option<&'static IdentityOverride> {
-    let lower_provider = provider.to_lowercase();
+fn find_identity_override(
+    lower_provider: &str,
+    bare_model: &str,
+) -> Option<&'static IdentityOverride> {
     let lower_bare = bare_model.to_lowercase();
-    let exact = || {
-        RULES
-            .classes
-            .iter()
-            .flat_map(|class| &class.overrides)
-            .filter(|rule| rule.model.as_deref() == Some(&lower_bare))
+    let rules = RULES.classes.iter().flat_map(|class| &class.overrides);
+    let in_scope = |rule: &&IdentityOverride| {
+        rule.provider
+            .as_deref()
+            .is_none_or(|scope| scope == lower_provider)
     };
-    // The first declaration wins within each bucket.
-    let scoped = exact().find(|rule| rule.provider.as_deref() == Some(&lower_provider));
-    if let Some(found) = scoped.or_else(|| exact().find(|o| o.provider.is_none())) {
-        return Some(found);
-    }
-    match rank_pattern_overrides(Some(&lower_provider), &lower_bare) {
-        Ok(None) => rank_pattern_overrides(None, &lower_bare).ok().flatten(),
-        ranked => ranked.ok().flatten(),
-    }
+    // Scoped rules precede global ones; ties keep the first exact declaration.
+    let exact = rules
+        .clone()
+        .filter(|rule| rule.model.as_deref() == Some(&lower_bare))
+        .filter(in_scope)
+        .min_by_key(|rule| rule.provider.is_none());
+    exact.or_else(|| {
+        let patterns = rules
+            .filter(|rule| rule.model.is_none())
+            .filter(in_scope)
+            .filter_map(|rule| rule.glob.as_deref().map(|glob| (rule, glob)))
+            .filter(|(_, glob)| glob_match(glob, &lower_bare))
+            .map(|(rule, glob)| ((rule.provider.is_some(), non_wildcard_bytes(glob)), rule));
+        // A tie at the winning scope and specificity is ambiguous.
+        unique_best(patterns, |_, _| false).ok().flatten()
+    })
 }
 
 /// The longest declared suffix `subject` (a lowercased id) ends in, effort
@@ -423,12 +413,11 @@ pub fn thinking_variant_logical_id<'a>(
 
 /// The logical id after collapsing a declared thinking or effort suffix
 /// (the effort it names does not change identity).
-fn collapse_variant_id<'a>(provider: &str, model: &'a str) -> std::borrow::Cow<'a, str> {
+fn collapse_variant_id<'a>(lower_provider: &str, model: &'a str) -> std::borrow::Cow<'a, str> {
     use std::borrow::Cow;
     let collapse = &RULES.collapse;
     let lower = model.to_lowercase();
-    let lower_provider = provider.to_lowercase();
-    if let Some(family) = effort_family(&lower_provider, &lower) {
+    if let Some(family) = effort_family(lower_provider, &lower) {
         return Cow::Owned(family.logical.clone());
     }
     let prefix = |end: usize| id_prefix(model, &lower, end);
@@ -436,7 +425,9 @@ fn collapse_variant_id<'a>(provider: &str, model: &'a str) -> std::borrow::Cow<'
         return prefix(lower.len() - rule.suffix.len());
     }
     for lane in &collapse.lanes {
-        if !lane.providers.contains(&lower_provider) || !lower.ends_with(lane.suffix.as_str()) {
+        if !lane.providers.iter().any(|id| id == lower_provider)
+            || !lower.ends_with(lane.suffix.as_str())
+        {
             continue;
         }
         let trimmed = &lower[..lower.len() - lane.suffix.len()];
@@ -468,7 +459,8 @@ fn collapse_variant_id<'a>(provider: &str, model: &'a str) -> std::borrow::Cow<'
 /// over the logical id.
 pub(crate) fn classify_model(provider: &str, model_id: &str) -> ModelIdentity {
     let trimmed = model_id.trim();
-    if let Some(found) = find_identity_override(provider, bare_of(trimmed)) {
+    let lower_provider = provider.to_lowercase();
+    if let Some(found) = find_identity_override(&lower_provider, bare_of(trimmed)) {
         let logical = found.logical.as_deref().unwrap_or(trimmed);
         let identity = classify_ranks(logical, found.class.as_deref());
         return ModelIdentity {
@@ -482,7 +474,7 @@ pub(crate) fn classify_model(provider: &str, model_id: &str) -> ModelIdentity {
         };
     }
     if trimmed.len() == model_id.len() {
-        classify_ranks(&collapse_variant_id(provider, trimmed), None)
+        classify_ranks(&collapse_variant_id(&lower_provider, trimmed), None)
     } else {
         classify_ranks(trimmed, None)
     }

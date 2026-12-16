@@ -1,6 +1,8 @@
 //! Transcript → Chat Completions `messages` and `tools` (TS `convertMessages`,
 //! `convertTools`), plus the `reasoning_details` replay helpers.
 
+use eukhe_chord::json::utf16_prefix;
+
 use crate::types::IndexMap;
 use eukhe_bend::rules::model_facts;
 use serde_json::json;
@@ -11,15 +13,15 @@ use crate::api::constrained_sampling::{
     get_grammar_tool_input, get_json_schema_tool_parameters, resolve_grammar_constrained_sampling,
     ConstrainedSamplingError, StrictPlan, StrictSupport, StrictToolParameters,
 };
-use crate::api::transform_messages::transform_messages;
+use crate::api::transform_messages::{images, transform_messages};
 use crate::quirks::Quirks;
 use crate::types::{
-    AssistantContentBlock, AssistantMessage, JsonObject, JsonValue, Message, Modality, Model,
-    TextContent, Tool, TranscriptContext, UserContent, UserContentBlock,
+    AssistantContentBlock, AssistantMessage, JsonObject, JsonValue, Message, Model, TextContent,
+    Tool, TranscriptContext, UserContent, UserContentBlock,
 };
 use crate::utils::diagnostics::Thrown;
 use crate::utils::hash::short_hash;
-use crate::utils::js::{js_trim, js_truthy, json_stringify, utf16_len, utf16_prefix};
+use crate::utils::js::{js_trim, js_truthy, json_stringify, utf16_len};
 use crate::utils::sanitize_unicode::sanitize_surrogates;
 use crate::utils::text::{
     join_with, render_system_message_update, split_system_prompt, MessageContent,
@@ -335,17 +337,20 @@ pub(super) fn convert_transcript(
                 } else {
                     (render_system_message_update(system), String::new())
                 };
-                let instruction = match (text.is_empty(), tail.is_empty()) {
+                let content = match (text.is_empty(), tail.is_empty()) {
                     (true, true) => None,
-                    (false, true) => Some(json!(sanitize_surrogates(&text))),
-                    (true, false) => Some(json!(sanitize_surrogates(&tail))),
+                    (false, true) => Some(JsonValue::String(text)),
+                    (true, false) => Some(JsonValue::String(tail)),
                     (false, false) => Some(json!([
-                        { "type": "text", "text": sanitize_surrogates(&text) },
-                        { "type": "text", "text": sanitize_surrogates(&tail) },
+                        { "type": "text", "text": text },
+                        { "type": "text", "text": tail },
                     ])),
                 };
-                if let Some(content) = instruction {
-                    params.push(json!({ "role": instruction_role, "content": content }));
+                if let Some(content) = content {
+                    let mut instruction = JsonObject::new();
+                    instruction.insert("role".into(), instruction_role.into());
+                    instruction.insert("content".into(), content);
+                    params.push(JsonValue::Object(instruction));
                 }
             }
             Message::User(user) => match &user.content {
@@ -377,20 +382,17 @@ pub(super) fn convert_transcript(
             }
             Message::ToolResult(tool_msg) => {
                 let text_result = tool_msg.content.content_text("\n");
-                let has_images = tool_msg
-                    .content
-                    .iter()
-                    .any(|block| matches!(block, UserContentBlock::Image(_)));
+                let mut images = images(&tool_msg.content).peekable();
                 let tool_result_text = if !text_result.is_empty() {
                     text_result.as_ref()
-                } else if has_images {
+                } else if images.peek().is_some() {
                     "(see attached image)"
                 } else {
                     "(no tool output)"
                 };
                 let mut tool_result_msg = json!({
                     "role": "tool",
-                    "content": sanitize_surrogates(tool_result_text),
+                    "content": tool_result_text,
                     "tool_call_id": tool_msg.tool_call_id,
                 });
                 if compat.requires_tool_result_name && !tool_msg.tool_name.is_empty() {
@@ -398,13 +400,7 @@ pub(super) fn convert_transcript(
                 }
                 params.push(tool_result_msg);
 
-                if has_images && model.input.contains(&Modality::Image) {
-                    for block in &tool_msg.content {
-                        if let UserContentBlock::Image(image) = block {
-                            image_blocks.push(image_url(&image.mime_type, &image.data));
-                        }
-                    }
-                }
+                image_blocks.extend(images.map(|image| image_url(&image.mime_type, &image.data)));
 
                 // Batch a run's images after the last result, before the next role.
                 if !image_blocks.is_empty()

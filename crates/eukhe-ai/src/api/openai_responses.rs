@@ -30,6 +30,7 @@ use crate::types::{
 use crate::utils::diagnostics::Thrown;
 use crate::utils::error_body::provider_error_display;
 use crate::utils::event_stream::AssistantMessageEventStream;
+use crate::utils::headers::has_nonblank_header;
 use crate::utils::transcript::{get_declared_tools, resolve_transcript, resolve_transcript_tools};
 
 /// `OpenAI` Responses rejects `max_output_tokens` below 16.
@@ -44,17 +45,6 @@ fn is_chatgpt_sign_in(model: &Model, api_key: Option<&str>) -> bool {
         && api_key.is_some_and(|key| !key.starts_with("sk-"))
 }
 
-fn has_header(headers: Option<&ProviderHeaders>, name: &str) -> bool {
-    headers.is_some_and(|headers| {
-        headers.iter().any(|(key, value)| {
-            key.eq_ignore_ascii_case(name)
-                && value
-                    .as_deref()
-                    .is_some_and(|value| !crate::utils::js::js_trim(value).is_empty())
-        })
-    })
-}
-
 /// TS `getClientApiKey`.
 pub(crate) fn get_client_api_key(
     provider: &str,
@@ -64,7 +54,7 @@ pub(crate) fn get_client_api_key(
     if let Some(api_key) = api_key.filter(|key| !key.is_empty()) {
         return Ok(api_key.to_owned());
     }
-    if has_header(headers, "authorization") || has_header(headers, "cf-aig-authorization") {
+    if has_nonblank_header(headers, &["authorization", "cf-aig-authorization"]) {
         return Ok("unused".to_owned());
     }
     Err(super::no_api_key_error(provider))

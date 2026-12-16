@@ -43,19 +43,18 @@ fn process_env(name: &str) -> Option<String> {
     get_provider_env_value(name, None)
 }
 
-fn get_proxy_env(key: &str, env: Option<&ProviderEnv>, process: ProcessEnv<'_>) -> String {
-    let lowercase_key = key.to_lowercase();
-    let uppercase_key = key.to_uppercase();
+// Keys come from literal lowercase names or the parsed URL's scheme.
+fn get_proxy_env(key: &str, env: Option<&ProviderEnv>, process: ProcessEnv<'_>) -> Option<String> {
+    let uppercase_key = key.to_ascii_uppercase();
     let scoped = |name: &str| {
         env.and_then(|env| env.get(name))
             .filter(|value| !value.is_empty())
             .cloned()
     };
-    scoped(&lowercase_key)
+    scoped(key)
         .or_else(|| scoped(&uppercase_key))
-        .or_else(|| process(&lowercase_key))
+        .or_else(|| process(key))
         .or_else(|| process(&uppercase_key))
-        .unwrap_or_default()
 }
 
 fn strip_brackets(host: &str) -> &str {
@@ -66,10 +65,8 @@ fn strip_brackets(host: &str) -> &str {
     }
 }
 
-/// JS `Number.parseInt(text, 10)`: leading decimal digits (after an optional
-/// sign and whitespace), `None` for `NaN`.
+/// Decimal port prefix. The entry splitter already consumed JS whitespace.
 fn parse_int(text: &str) -> Option<i64> {
-    let text = text.trim_start_matches(super::js::is_js_whitespace);
     let (negative, digits) = match text.as_bytes().first() {
         Some(b'-') => (true, &text[1..]),
         Some(b'+') => (false, &text[1..]),
@@ -80,30 +77,22 @@ fn parse_int(text: &str) -> Option<i64> {
     Some(if negative { -value } else { value })
 }
 
-fn parse_no_proxy_entry(entry: &str) -> Option<(String, i64)> {
-    let trimmed = entry
-        .trim_matches(super::js::is_js_whitespace)
-        .to_lowercase();
-    if trimmed.is_empty() {
-        return None;
+/// Entries borrow the lowercased list. Unbracketed IPv6 has no port suffix.
+fn parse_no_proxy_entry(entry: &str) -> (&str, i64) {
+    if let Some((host, rest)) = entry
+        .strip_prefix('[')
+        .and_then(|inner| inner.split_once(']'))
+    {
+        return (
+            host,
+            rest.strip_prefix(':').and_then(parse_int).unwrap_or(0),
+        );
     }
-    if trimmed.starts_with('[') {
-        if let Some(closing_bracket) = trimmed.find(']') {
-            let host = trimmed[1..closing_bracket].to_owned();
-            let rest = &trimmed[closing_bracket + 1..];
-            let port = rest.strip_prefix(':').and_then(parse_int).unwrap_or(0);
-            return Some((host, port));
-        }
-    }
-    if trimmed.split(':').count() > 2 {
-        return Some((trimmed, 0));
-    }
-    if let Some(colon_index) = trimmed.rfind(':') {
-        if let Some(port) = parse_int(&trimmed[colon_index + 1..]) {
-            return Some((trimmed[..colon_index].to_owned(), port));
-        }
-    }
-    Some((trimmed, 0))
+    entry
+        .split_once(':')
+        .filter(|(_, port)| !port.contains(':'))
+        .and_then(|(host, port)| parse_int(port).map(|port| (host, port)))
+        .unwrap_or((entry, 0))
 }
 
 fn should_proxy_hostname(
@@ -112,57 +101,39 @@ fn should_proxy_hostname(
     env: Option<&ProviderEnv>,
     process: ProcessEnv<'_>,
 ) -> bool {
-    let no_proxy = get_proxy_env("no_proxy", env, process).to_lowercase();
-    if no_proxy.is_empty() {
+    let Some(no_proxy) = get_proxy_env("no_proxy", env, process) else {
         return true;
-    }
+    };
     if no_proxy == "*" {
         return false;
     }
     let lowered = hostname.to_lowercase();
     let normalized_target_host = strip_brackets(&lowered);
     no_proxy
-        .split(|c: char| c == ',' || is_regexp_whitespace(c))
+        .to_lowercase()
+        .split(|c| c == ',' || super::js::is_js_whitespace(c))
         .all(|entry| {
-            let Some((host, entry_port)) = parse_no_proxy_entry(entry) else {
-                return true;
-            };
+            let (host, entry_port) = parse_no_proxy_entry(entry);
             if entry_port != 0 && entry_port != port {
                 return true;
             }
-            let mut domain = strip_brackets(&host);
-            if let Some(rest) = domain.strip_prefix("*.") {
-                domain = rest;
-            } else if let Some(rest) = domain
-                .strip_prefix('.')
-                .or_else(|| domain.strip_prefix('*'))
-            {
-                domain = rest;
-            }
-            if domain.is_empty() {
-                return true;
-            }
-            normalized_target_host != domain
-                && !normalized_target_host.ends_with(&format!(".{domain}"))
+            let domain = strip_brackets(host);
+            let domain = domain.strip_prefix('*').unwrap_or(domain);
+            let domain = domain.strip_prefix('.').unwrap_or(domain);
+            domain.is_empty()
+                || normalized_target_host
+                    .strip_suffix(domain)
+                    .is_none_or(|prefix| !prefix.is_empty() && !prefix.ends_with('.'))
         })
-}
-
-/// JS `RegExp` `\s`: `WhiteSpace` and `LineTerminator` code points.
-fn is_regexp_whitespace(c: char) -> bool {
-    super::js::is_js_whitespace(c)
 }
 
 fn get_proxy_for_url(
     target_url: &str,
     env: Option<&ProviderEnv>,
     process: ProcessEnv<'_>,
-) -> String {
-    let Ok(parsed_url) = Url::parse(target_url) else {
-        return String::new();
-    };
-    let Some(host) = parsed_url.host_str().filter(|host| !host.is_empty()) else {
-        return String::new();
-    };
+) -> Option<String> {
+    let parsed_url = Url::parse(target_url).ok()?;
+    let host = parsed_url.host_str().filter(|host| !host.is_empty())?;
     let protocol = parsed_url.scheme();
     let hostname = strip_brackets(host);
     let port = parsed_url
@@ -172,16 +143,15 @@ fn get_proxy_for_url(
         .or_else(|| default_proxy_port(protocol).map(i64::from))
         .unwrap_or(0);
     if !should_proxy_hostname(hostname, port, env, process) {
-        return String::new();
+        return None;
     }
-    let mut proxy = get_proxy_env(&format!("{protocol}_proxy"), env, process);
-    if proxy.is_empty() {
-        proxy = get_proxy_env("all_proxy", env, process);
-    }
-    if !proxy.is_empty() && !proxy.contains("://") {
-        proxy = format!("{protocol}://{proxy}");
-    }
-    proxy
+    let proxy = get_proxy_env(&format!("{protocol}_proxy"), env, process)
+        .or_else(|| get_proxy_env("all_proxy", env, process))?;
+    Some(if proxy.contains("://") {
+        proxy
+    } else {
+        format!("{protocol}://{proxy}")
+    })
 }
 
 fn resolve_with(
@@ -189,12 +159,11 @@ fn resolve_with(
     env: Option<&ProviderEnv>,
     process: ProcessEnv<'_>,
 ) -> Result<Option<Url>, ProxyError> {
-    let proxy = get_proxy_for_url(target_url, env, process);
-    if proxy.is_empty() {
+    let Some(proxy) = get_proxy_for_url(target_url, env, process) else {
         return Ok(None);
-    }
+    };
     let proxy_url = Url::parse(&proxy).map_err(|_| ProxyError::InvalidUrl {
-        proxy: proxy.clone(),
+        proxy,
         reason: "Invalid URL".to_owned(),
     })?;
     match proxy_url.scheme() {

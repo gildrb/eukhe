@@ -33,44 +33,25 @@ pub(crate) fn parse_revision(value: &str) -> Option<Revision> {
 /// a letter is a size token (`qwen3-32b`, `llama-3.3-70b`), never a revision
 /// component.
 pub(crate) fn parse_revision_prefix(value: &str) -> Option<Revision> {
-    let bytes = value.as_bytes();
-    let mut out = [0; 3];
-    let mut count = 0;
-    let mut index = 0;
-    while count < 3 {
-        let start = index;
-        while index < bytes.len() && bytes[index].is_ascii_digit() {
-            index += 1;
+    fn component(value: &str) -> Option<(u8, &str)> {
+        let rest = value.trim_start_matches(|c: char| c.is_ascii_digit());
+        if rest.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) {
+            return None;
         }
-        let trailing = bytes.get(index).copied().unwrap_or(0);
-        let component = if trailing.is_ascii_alphabetic() {
-            None
-        } else {
-            parse_component(&value[start..index])
-        };
-        let Some(component) = component else {
-            return (count > 0).then_some(out);
-        };
-        out[count] = component;
-        count += 1;
-        let Some(&separator) = bytes.get(index) else {
-            break;
-        };
-        let next_is_digit = bytes.get(index + 1).is_some_and(u8::is_ascii_digit);
-        if (separator != b'.' && separator != b'-') || !next_is_digit {
-            break;
-        }
-        index += 1;
+        let digits = &value[..value.len() - rest.len()];
+        Some((digits.parse().ok()?, rest))
     }
-    Some(out)
-}
 
-/// Whether `revision` is present and at or above the literal `floor`; an
-/// absent revision never is.
-pub(crate) fn revision_at_least(revision: Option<Revision>, floor: &str) -> bool {
-    revision
-        .zip(parse_revision(floor))
-        .is_some_and(|(value, floor)| value >= floor)
+    let (major, mut rest) = component(value)?;
+    let mut revision = [major, 0, 0];
+    for slot in &mut revision[1..] {
+        let Some((number, tail)) = rest.strip_prefix(['.', '-']).and_then(component) else {
+            break;
+        };
+        *slot = number;
+        rest = tail;
+    }
+    Some(revision)
 }
 
 /// One comparison of a cascade rule's `revision ">=2.5 <4"` conjunction.
@@ -121,15 +102,6 @@ mod tests {
         assert_eq!(parse_revision_prefix("1.2.3.4"), Some([1, 2, 3]));
         assert_eq!(parse_revision_prefix("4-"), Some([4, 0, 0]));
         assert_eq!(parse_revision_prefix("x"), None);
-    }
-
-    #[test]
-    fn compares_against_floors() {
-        assert!(revision_at_least(Some([5, 0, 0]), "5"));
-        assert!(revision_at_least(Some([4, 7, 0]), "4.7"));
-        assert!(!revision_at_least(Some([4, 6, 9]), "4.7"));
-        assert!(!revision_at_least(None, "0"));
-        assert!(!revision_at_least(Some([9, 9, 9]), "x"));
     }
 
     #[test]

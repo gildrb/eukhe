@@ -1,11 +1,11 @@
 //! Which embedded tokenizer a model reads with, by model id and provider.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex, PoisonError};
 
 use crate::Encoding;
 
-use super::revision::revision_at_least as at_least;
 use super::taxonomy::{ModelIdentity, bare_of, classify_model};
 
 /// An embedded tokenizer a model's text is billed in.
@@ -77,15 +77,15 @@ impl ModelTokenizer {
 fn claude_tokenizer(identity: &ModelIdentity) -> ModelTokenizer {
     let revision = identity.revision;
     match identity.family {
-        Some("opus") if at_least(revision, "5") => ModelTokenizer::ClaudeV5,
-        Some("opus") if at_least(revision, "4.7") => ModelTokenizer::ClaudeV47,
-        Some("sonnet" | "fable" | "mythos") if at_least(revision, "5") => {
+        Some("opus") if revision >= Some([5, 0, 0]) => ModelTokenizer::ClaudeV5,
+        Some("opus") if revision >= Some([4, 7, 0]) => ModelTokenizer::ClaudeV47,
+        Some("sonnet" | "fable" | "mythos") if revision >= Some([5, 0, 0]) => {
             ModelTokenizer::ClaudeV5Sonnet
         }
         // Haiku 5.5 moved to the post-4.7 tokenizer (~30% more tokens than
         // Haiku 4.5). No Haiku-measured vocabulary is embedded; Sonnet 5's
         // is the nearest.
-        Some("haiku") if at_least(revision, "5.5") => ModelTokenizer::ClaudeV5Sonnet,
+        Some("haiku") if revision >= Some([5, 5, 0]) => ModelTokenizer::ClaudeV5Sonnet,
         _ => ModelTokenizer::ClaudeV3,
     }
 }
@@ -94,11 +94,11 @@ fn claude_tokenizer(identity: &ModelIdentity) -> ModelTokenizer {
 /// `cl100k_base`. GPT-4.1, GPT-4.5, gpt-4o and the o-series are `o200k`
 /// too, which is the default for a model without a tokenizer.
 fn openai_tokenizer(identity: &ModelIdentity) -> Option<ModelTokenizer> {
-    let revision = identity.revision;
-    if at_least(revision, "5") {
+    let revision = identity.revision?;
+    if revision >= [5, 0, 0] {
         return Some(ModelTokenizer::O200k);
     }
-    (identity.family == Some("gpt") && at_least(revision, "3.5") && !at_least(revision, "4.1"))
+    (identity.family == Some("gpt") && ([3, 5, 0]..[4, 1, 0]).contains(&revision))
         .then_some(ModelTokenizer::Cl100k)
 }
 
@@ -111,10 +111,10 @@ fn resolve_uncached(model_id: &str, provider: &str) -> Option<ModelTokenizer> {
     // `class` is a taxonomy id from the embedded class table.
     match identity.class {
         "anthropic" => Some(claude_tokenizer(&identity)),
-        "qwen" => at_least(revision, "3.5").then_some(ModelTokenizer::Qwen3),
+        "qwen" => (revision >= Some([3, 5, 0])).then_some(ModelTokenizer::Qwen3),
         "deepseek" => Some(ModelTokenizer::DeepSeekV3),
         "kimi" => Some(ModelTokenizer::KimiK2),
-        "glm" => at_least(revision, "5").then_some(ModelTokenizer::Glm5),
+        "glm" => (revision >= Some([5, 0, 0])).then_some(ModelTokenizer::Glm5),
         "openai" => openai_tokenizer(&identity),
         _ => None,
     }
@@ -123,7 +123,9 @@ fn resolve_uncached(model_id: &str, provider: &str) -> Option<ModelTokenizer> {
 // Resolution is pure and catalog ids recur across providers and aliases.
 const MAX_TOKENIZER_CACHE_ENTRIES: usize = 2048;
 
-static CACHE: LazyLock<Mutex<HashMap<String, Option<ModelTokenizer>>>> =
+type CacheKey<'a> = (Cow<'a, str>, Cow<'a, str>);
+
+static CACHE: LazyLock<Mutex<HashMap<CacheKey<'static>, Option<ModelTokenizer>>>> =
     LazyLock::new(|| Mutex::new(HashMap::with_capacity(MAX_TOKENIZER_CACHE_ENTRIES)));
 
 /// The exact locally embedded tokenizer for a model id on `provider` (`""`
@@ -132,7 +134,7 @@ static CACHE: LazyLock<Mutex<HashMap<String, Option<ModelTokenizer>>>> =
 /// a cache cleared whenever it reaches 2,048 entries.
 #[must_use]
 pub fn resolve_model_tokenizer(model_id: &str, provider: &str) -> Option<ModelTokenizer> {
-    let key = format!("{provider}\0{model_id}");
+    let key = (Cow::Borrowed(provider), Cow::Borrowed(model_id));
     if let Some(&cached) = CACHE
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -145,7 +147,13 @@ pub fn resolve_model_tokenizer(model_id: &str, provider: &str) -> Option<ModelTo
     if cache.len() == MAX_TOKENIZER_CACHE_ENTRIES {
         cache.clear();
     }
-    cache.insert(key, tokenizer);
+    cache.insert(
+        (
+            Cow::Owned(provider.to_owned()),
+            Cow::Owned(model_id.to_owned()),
+        ),
+        tokenizer,
+    );
     tokenizer
 }
 
@@ -202,6 +210,20 @@ mod tests {
             tok("claude-sonnet-5@20260101", "google-vertex"),
             Some("claude-v5-sonnet")
         );
+    }
+
+    #[test]
+    fn gpt_floor_requires_a_revision_and_excludes_the_next_generation() {
+        assert_eq!(tok("gpt", "openai"), None);
+        assert_eq!(tok("gpt-3.4.255", "openai"), None);
+        assert_eq!(tok("gpt-3.5", "openai"), Some("cl100k"));
+        assert_eq!(tok("gpt-4.1", "openai"), None);
+    }
+
+    #[test]
+    fn cache_keeps_provider_and_model_boundaries() {
+        assert_eq!(tok("gpt-4-turbo", "p\0opaque"), Some("cl100k"));
+        assert_eq!(tok("opaque\0gpt-4-turbo", "p"), None);
     }
 
     #[test]

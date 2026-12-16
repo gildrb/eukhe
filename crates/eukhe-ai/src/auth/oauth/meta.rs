@@ -18,9 +18,9 @@ use serde_json::Value;
 use super::device_code::{
     poll_oauth_device_code_flow, OAuthDeviceCodePollOptions, OAuthDeviceCodePollResult,
 };
-use super::http::{fetch, FetchRequest, FetchResponse};
+use super::http::{device_request_signal, fetch, FetchRequest, FetchResponse};
 use super::{positive_number, shared, trusted_http_url};
-use crate::auth::errors::{date_now, js_error, timeout_signal};
+use crate::auth::errors::{date_now, js_error};
 use crate::auth::types::{
     AuthEvent, LoginOptions, OAuthAuth, OAuthCredential, ProviderAuthInteraction,
 };
@@ -32,7 +32,6 @@ const DEVICE_AUTHORIZATION_URL: &str = "https://auth.meta.com/oidc/device/author
 const DEVICE_TOKEN_URL: &str = "https://auth.meta.com/oidc/device/token/";
 const API_KEY_MINT_URL: &str = "https://api.meta.ai/muse-code/key";
 const API_KEY_LIFETIME_MS: f64 = 24.0 * 60.0 * 60.0 * 1000.0;
-const REQUEST_TIMEOUT_MS: u64 = 30 * 1000;
 
 struct DeviceAuthorization {
     device_code: String,
@@ -40,18 +39,6 @@ struct DeviceAuthorization {
     verification_uri: String,
     interval_seconds: Option<f64>,
     expires_in_seconds: Option<f64>,
-}
-
-fn request_signal(signal: &AbortSignal) -> AbortSignal {
-    AbortSignal::any(&[timeout_signal(REQUEST_TIMEOUT_MS), signal.clone()])
-}
-
-/// The body as a JSON object/array, else `Null` (TS `readJson`).
-fn read_json(response: &FetchResponse) -> Value {
-    match response.json() {
-        Ok(json @ (Value::Object(_) | Value::Array(_))) => json,
-        _ => Value::Null,
-    }
 }
 
 fn error_detail(json: &Value) -> String {
@@ -64,7 +51,7 @@ fn error_detail(json: &Value) -> String {
 }
 
 async fn post(request: FetchRequest, signal: &AbortSignal) -> Result<FetchResponse, Thrown> {
-    fetch(request, Some(&request_signal(signal))).await
+    fetch(request, Some(&device_request_signal(signal))).await
 }
 
 async fn start_device_authorization(signal: &AbortSignal) -> Result<DeviceAuthorization, Thrown> {
@@ -76,7 +63,7 @@ async fn start_device_authorization(signal: &AbortSignal) -> Result<DeviceAuthor
         signal,
     )
     .await?;
-    let json = read_json(&response);
+    let json = response.json_container();
     if !response.ok() {
         return Err(js_error(format!(
             "Meta device authorization failed with status {}{}",
@@ -120,7 +107,7 @@ async fn poll_once(
         signal,
     )
     .await?;
-    let json = read_json(&response);
+    let json = response.json_container();
     if response.ok() {
         if let Some(access_token) = super::truthy_str(&json, "access_token") {
             return Ok(OAuthDeviceCodePollResult::Complete {
@@ -180,7 +167,7 @@ async fn mint_api_key(
         signal,
     )
     .await?;
-    let json = read_json(&response);
+    let json = response.json_container();
     if matches!(response.status, 401 | 403) {
         // Identity token is not renewable (see module docs); only a fresh device flow helps.
         return Err(js_error(format!(

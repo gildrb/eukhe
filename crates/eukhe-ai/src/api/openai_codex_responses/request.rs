@@ -212,10 +212,7 @@ pub(crate) fn resolve_codex_websocket_url(base_url: Option<&str>) -> Result<Stri
 /// TS `extractAccountId`.
 pub(crate) fn extract_account_id(token: &str) -> Result<String, Thrown> {
     let failed = || ErrorObject::new("Failed to extract accountId from token").thrown();
-    let parts: Vec<&str> = token.split('.').collect();
-    if parts.len() != 3 {
-        return Err(failed());
-    }
+    let payload = crate::auth::oauth::jwt_payload(token).ok_or_else(failed)?;
     // `atob`: forgiving base64 (padding optional, ASCII whitespace ignored).
     let engine = GeneralPurpose::new(
         &alphabet::STANDARD,
@@ -223,11 +220,17 @@ pub(crate) fn extract_account_id(token: &str) -> Result<String, Thrown> {
             .with_decode_padding_mode(DecodePaddingMode::Indifferent)
             .with_decode_allow_trailing_bits(true),
     );
-    let compact: String = parts[1]
-        .chars()
-        .filter(|c| !matches!(c, '\t' | '\n' | '\u{c}' | '\r' | ' '))
-        .collect();
-    let bytes = engine.decode(compact).map_err(|_| failed())?;
+    let compact;
+    let encoded = if payload.bytes().any(|byte| byte.is_ascii_whitespace()) {
+        compact = payload
+            .bytes()
+            .filter(|byte| !byte.is_ascii_whitespace())
+            .collect::<Vec<_>>();
+        compact.as_slice()
+    } else {
+        payload.as_bytes()
+    };
+    let bytes = engine.decode(encoded).map_err(|_| failed())?;
     // `atob` yields a binary string: one Latin-1 char per byte.
     let text: String = bytes.iter().map(|&byte| char::from(byte)).collect();
     let payload: JsonValue = serde_json::from_str(&text).map_err(|_| failed())?;

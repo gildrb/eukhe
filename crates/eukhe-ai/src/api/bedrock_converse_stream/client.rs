@@ -24,6 +24,7 @@ use eukhe_types::pi_ai::{IndexMap, JsonObject, JsonValue, Model, ProviderRespons
 use super::client_config::{AwsCredentials, BedrockClientConfig, BedrockRequestHandler};
 use super::credentials::{resolve_default_credentials, resolve_default_region};
 use super::event_stream_codec::{decode_message, EventMessage, HeaderValue, MessageChunker};
+use super::retry::{sanitize_error_code, Retry, MAXIMUM_RETRY_DELAY_MS};
 use super::shape_codec::{deserialize_struct, Shape};
 use super::sigv4::{escape_uri, set_header, sign_request, SignableRequest, SigningScope};
 use super::smithy_schema::STREAM_OUTPUT;
@@ -31,9 +32,10 @@ use crate::types::OnResponse;
 use crate::utils::diagnostics::{
     DiagnosticCode, ErrorObject, SdkResponse, SdkValue, Thrown, ThrownValue,
 };
-use crate::utils::js::{days_from_civil, js_to_string};
+use crate::utils::js::js_to_string;
 use crate::utils::json_parse::json_parse;
 use crate::utils::provider_env::get_provider_env_value;
+use crate::utils::provider_retry::HttpDate;
 use crate::utils::wire_type::parse_tag;
 
 /// The SDK version the request headers announce.
@@ -41,34 +43,11 @@ const SDK_VERSION: &str = "3.1126.0";
 
 /// `DEFAULT_MAX_ATTEMPTS`.
 const MAX_ATTEMPTS: u32 = 3;
-/// `DEFAULT_RETRY_DELAY_BASE` / `THROTTLING_RETRY_DELAY_BASE` / `MAXIMUM_RETRY_DELAY`.
-const RETRY_DELAY_BASE_MS: f64 = 100.0;
-const THROTTLING_RETRY_DELAY_BASE_MS: f64 = 500.0;
-const MAXIMUM_RETRY_DELAY_MS: f64 = 20_000.0;
 
 /// The deserializer middleware's hint for failures while reading a response.
 pub(crate) const DESERIALIZATION_HINT: &str =
     "\n  Deserialization error: to see the raw response, inspect the hidden field {error}.$response on this object.";
 
-const THROTTLING_ERROR_CODES: [&str; 14] = [
-    "BandwidthLimitExceeded",
-    "EC2ThrottledException",
-    "LimitExceededException",
-    "PriorRequestNotComplete",
-    "ProvisionedThroughputExceededException",
-    "RequestLimitExceeded",
-    "RequestThrottled",
-    "RequestThrottledException",
-    "SlowDown",
-    "ThrottledException",
-    "Throttling",
-    "ThrottlingException",
-    "TooManyRequestsException",
-    "TransactionInProgressException",
-];
-const TRANSIENT_ERROR_CODES: [&str; 3] =
-    ["TimeoutError", "RequestTimeout", "RequestTimeoutException"];
-const TRANSIENT_ERROR_STATUS_CODES: [u16; 4] = [500, 502, 503, 504];
 const NODEJS_TRANSIENT_CODES: [&str; 8] = [
     "ECONNRESET",
     "ECONNREFUSED",
@@ -145,6 +124,11 @@ impl SdkError {
             ..ErrorObject::default()
         }
     }
+}
+
+/// The plain SDK error for a codec or event failure carrying a name and message.
+fn plain_from_error(error: ErrorObject) -> SdkError {
+    SdkError::plain(error.name, error.message)
 }
 
 /// What a Bedrock request or stream failed with (TS `unknown` in `catch`).
@@ -346,30 +330,7 @@ fn response_headers(response: &reqwest::Response) -> Vec<(String, String)> {
 
 /// RFC 7231 IMF-fixdate (`Tue, 06 Oct 2026 20:25:28 GMT`) in epoch ms.
 fn parse_http_date(value: &str) -> Option<i64> {
-    let parts: Vec<&str> = value.split_whitespace().collect();
-    let [_, day, month, year, time, "GMT"] = parts.as_slice() else {
-        return None;
-    };
-    let month = i64::from(
-        u8::try_from(
-            [
-                "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-            ]
-            .iter()
-            .position(|name| name == month)?,
-        )
-        .ok()?,
-    ) + 1;
-    let day: i64 = day.parse().ok()?;
-    let year: i64 = year.parse().ok()?;
-    let mut clock = time.split(':').map(str::parse::<i64>);
-    let (Some(Ok(hour)), Some(Ok(minute)), Some(Ok(second))) =
-        (clock.next(), clock.next(), clock.next())
-    else {
-        return None;
-    };
-    let days = days_from_civil(year, month, day);
-    Some(((days * 86_400) + hour * 3600 + minute * 60 + second) * 1000)
+    HttpDate::gmt(value)?.prefix_millis()
 }
 
 fn now_ms() -> i64 {
@@ -383,7 +344,7 @@ fn now_ms() -> i64 {
 /// The per-client mutable state the SDK keeps (`systemClockOffset`).
 #[derive(Default)]
 struct ClockSkew {
-    offset_ms: i64,
+    offset_ms: i128,
 }
 
 impl ClockSkew {
@@ -396,9 +357,9 @@ impl ClockSkew {
         else {
             return false;
         };
-        let local = now_ms() + self.offset_ms;
-        if (local - server_ms).abs() >= 300_000 {
-            let next = server_ms - now_ms();
+        let local = i128::from(now_ms()) + self.offset_ms;
+        if (local - i128::from(server_ms)).abs() >= 300_000 {
+            let next = i128::from(server_ms) - i128::from(now_ms());
             let changed = next != self.offset_ms;
             self.offset_ms = next;
             return changed;
@@ -407,49 +368,28 @@ impl ClockSkew {
     }
 
     fn signing_time(&self) -> SystemTime {
-        let ms = now_ms() + self.offset_ms;
+        let ms = i128::from(now_ms()) + self.offset_ms;
         UNIX_EPOCH + Duration::from_millis(u64::try_from(ms).unwrap_or(0))
     }
 }
 
-/// The retry classification of `getRetryErrorType`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RetryErrorType {
-    Throttling,
-    Transient,
-    ServerError,
-    ClientError,
-}
-
-fn retry_error_type(error: &SdkError) -> RetryErrorType {
-    let status = error
-        .metadata
-        .as_ref()
-        .and_then(|metadata| metadata.http_status_code);
-    if status == Some(429) || THROTTLING_ERROR_CODES.contains(&error.name.as_str()) {
-        return RetryErrorType::Throttling;
+fn retry_for(error: &SdkError) -> Option<Retry> {
+    let metadata = error.metadata.as_ref();
+    let status = metadata.and_then(|m| m.http_status_code);
+    // Runtime abort suppresses transient failures, but throttling takes priority.
+    if error.name == "AbortError" {
+        return (status == Some(429)).then_some(Retry::THROTTLING);
     }
-    let transient = error.name != "AbortError"
-        && (error.retryable
-            || error
-                .metadata
-                .as_ref()
-                .is_some_and(|metadata| metadata.clock_skew_corrected)
+    Retry::classify(&error.name, status, || {
+        error.retryable
+            || metadata.is_some_and(|m| m.clock_skew_corrected)
             || (error.name == "InvalidSignatureException"
                 && error.message.contains("Signature expired"))
-            || TRANSIENT_ERROR_CODES.contains(&error.name.as_str())
             || error
                 .code
                 .as_deref()
                 .is_some_and(|code| NODEJS_TRANSIENT_CODES.contains(&code))
-            || status.is_some_and(|status| TRANSIENT_ERROR_STATUS_CODES.contains(&status)));
-    if transient {
-        return RetryErrorType::Transient;
-    }
-    if status.is_some_and(|status| (500..=599).contains(&status)) {
-        return RetryErrorType::ServerError;
-    }
-    RetryErrorType::ClientError
+    })
 }
 
 /// `parseRetryAfterHeader` of the error's raw response, in ms from now.
@@ -459,7 +399,8 @@ fn retry_after_hint_ms(error: &SdkError) -> Option<f64> {
     for (name, value) in error.response_headers.as_ref()? {
         if name == "retry-after" {
             if value.ends_with("GMT") {
-                return parse_http_date(value).map(|at| (at - now_ms()) as f64);
+                return parse_http_date(value)
+                    .map(|at| (i128::from(at) - i128::from(now_ms())) as f64);
             }
             return value
                 .parse::<f64>()
@@ -477,15 +418,8 @@ fn retry_after_hint_ms(error: &SdkError) -> Option<f64> {
 /// `StandardRetryStrategy.refreshRetryTokenForRetry`'s delay.
 // The delay is a non-negative millisecond count far below 2^53.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn retry_delay_ms(error: &SdkError, error_type: RetryErrorType, retry_count: u32) -> u64 {
-    let base = if error_type == RetryErrorType::Throttling {
-        THROTTLING_RETRY_DELAY_BASE_MS
-    } else {
-        RETRY_DELAY_BASE_MS
-    };
-    let ceiling = (base * 2f64.powi(i32::try_from(retry_count).unwrap_or(i32::MAX)))
-        .min(MAXIMUM_RETRY_DELAY_MS);
-    let delay = (rand::random::<f64>() * ceiling).floor();
+fn retry_delay_ms(error: &SdkError, retry: Retry, retry_count: u32) -> u64 {
+    let delay = retry.backoff_ms(retry_count, rand::random());
     let delay =
         retry_after_hint_ms(error).map_or(delay, |hint| delay.max(hint.min(delay + 5_000.0)));
     delay.clamp(0.0, MAXIMUM_RETRY_DELAY_MS) as u64
@@ -622,10 +556,9 @@ fn read_event_member(name: &str, body: &[u8]) -> Result<Option<StreamValue>, Sdk
         return Ok(None);
     };
     let value = match parse_body(body)? {
-        JsonValue::Object(object) => JsonValue::Object(
-            deserialize_struct(shape, false, &object)
-                .map_err(|error| SdkError::plain(error.name, error.message))?,
-        ),
+        JsonValue::Object(object) => {
+            JsonValue::Object(deserialize_struct(shape, false, &object).map_err(plain_from_error)?)
+        }
         other => other,
     };
     Ok(Some(if is_exception_shape(shape.name) {
@@ -781,15 +714,15 @@ impl ConverseStream {
                 return Ok(None);
             }
             if let Some(chunk) = self.body.chunk().await? {
-                self.pending
-                    .extend(self.chunker.push(&chunk).into_iter().map(|message| {
-                        message.map_err(|error| SdkError::plain(error.name, error.message))
-                    }));
+                self.pending.extend(
+                    self.chunker
+                        .push(&chunk)
+                        .into_iter()
+                        .map(|message| message.map_err(plain_from_error)),
+                );
             } else {
                 self.finished = true;
-                self.chunker
-                    .finish()
-                    .map_err(|error| SdkError::plain(error.name, error.message))?;
+                self.chunker.finish().map_err(plain_from_error)?;
             }
         }
     }
@@ -800,7 +733,7 @@ impl ConverseStream {
                 return Ok(None);
             };
             let message = decode_message(&bytes)
-                .map_err(|error| BedrockFailure::Sdk(SdkError::plain(error.name, error.message)))?;
+                .map_err(|error| BedrockFailure::Sdk(plain_from_error(error)))?;
             if let Some(item) = unmarshal_message(&message)? {
                 return Ok(Some(item));
             }
@@ -916,15 +849,10 @@ pub(crate) async fn send(request: SendRequest<'_>) -> Result<ConverseStream, Bed
             Err(AttemptError::Fatal(failure)) => return Err(failure),
             Err(AttemptError::Sdk(error)) => error,
         };
-        let error_type = retry_error_type(&error);
-        let retryable = matches!(
-            error_type,
-            RetryErrorType::Throttling | RetryErrorType::Transient
-        );
-        if !retryable || attempts + 1 >= max_attempts {
+        let Some(retry) = retry_for(&error).filter(|_| attempts + 1 < max_attempts) else {
             return Err(BedrockFailure::Sdk(error));
-        }
-        let delay = Duration::from_millis(retry_delay_ms(&error, error_type, attempts));
+        };
+        let delay = Duration::from_millis(retry_delay_ms(&error, retry, attempts));
         race_abort(tokio::time::sleep(delay), request.signal).await;
         attempts += 1;
     }
@@ -1020,12 +948,6 @@ async fn attempt(
     }
 }
 
-/// `loadRestJsonErrorCode`'s `sanitizeErrorCode`.
-fn sanitize_error_code(raw: &str) -> String {
-    let clean = raw.split([',', ':']).next().unwrap_or(raw);
-    clean.split('#').nth(1).unwrap_or(clean).to_owned()
-}
-
 /// The deserializer middleware's decoration of a failed read: its hint,
 /// `$metadata` (status, request id), and the raw `$response` headers. An
 /// error that already carries `$metadata` (a modeled event-stream
@@ -1069,17 +991,19 @@ async fn deserialize_http_error(
         .iter()
         .find(|(name, _)| name.eq_ignore_ascii_case("x-amzn-errortype"))
         .map(|(_, value)| sanitize_error_code(value));
-    let body_code = object.and_then(|object| {
-        let code = object
-            .iter()
-            .find(|(key, _)| key.eq_ignore_ascii_case("code"))
-            .map(|(_, value)| value);
-        let type_name = object.get("__type");
-        code.or(type_name)
-            .map(|value| sanitize_error_code(&js_to_string(value)))
-    });
+    let body_code = || {
+        object.and_then(|object| {
+            let code = object
+                .iter()
+                .find(|(key, _)| key.eq_ignore_ascii_case("code"))
+                .map(|(_, value)| value);
+            let type_name = object.get("__type");
+            code.or(type_name)
+                .map(|value| sanitize_error_code(&js_to_string(value)))
+        })
+    };
     let name = header_code
-        .or(body_code)
+        .or_else(body_code)
         .unwrap_or_else(|| "Unknown".to_owned());
     if data.is_null() {
         return with_deserialization_context(
@@ -1129,6 +1053,10 @@ mod tests {
         let ms = parse_http_date("Tue, 06 Oct 2026 20:25:28 GMT").expect("parses");
         assert_eq!(civil(ms), (2026, 10, 6, 20, 25, 28));
         assert_eq!(parse_http_date("garbage"), None);
+        let mut skew = ClockSkew::default();
+        let date = "Sun, 1 Jan 1970 00:00:-9223372036854775 GMT";
+        assert!(skew.update(&[("date".to_owned(), date.to_owned())]));
+        assert_eq!(skew.signing_time(), UNIX_EPOCH);
     }
 
     #[test]
@@ -1155,13 +1083,10 @@ mod tests {
     fn classifies_retryable_errors() {
         let mut throttled = SdkError::plain("ThrottlingException", "slow");
         throttled.service_exception = true;
-        assert_eq!(retry_error_type(&throttled), RetryErrorType::Throttling);
+        assert_eq!(retry_for(&throttled), Some(Retry::THROTTLING));
         let refused =
             SdkError::plain("Error", "connect ECONNREFUSED 127.0.0.1:1").with_code("ECONNREFUSED");
-        assert_eq!(retry_error_type(&refused), RetryErrorType::Transient);
-        assert_eq!(
-            retry_error_type(&request_aborted()),
-            RetryErrorType::ClientError
-        );
+        assert_eq!(retry_for(&refused), Some(Retry::TRANSIENT));
+        assert_eq!(retry_for(&request_aborted()), None);
     }
 }

@@ -84,16 +84,7 @@ fn hmac_sha256(key: &[u8], data: &[u8]) -> Vec<u8> {
 pub(crate) fn civil_from_unix(secs: u64) -> (i64, u32, u32, u32, u32, u32) {
     let days = i64::try_from(secs / 86_400).unwrap_or(i64::MAX);
     let secs_of_day = secs % 86_400;
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = u32::try_from(doy - (153 * mp + 2) / 5 + 1).unwrap_or(1);
-    let month = u32::try_from(if mp < 10 { mp + 3 } else { mp - 9 }).unwrap_or(1);
-    let year = if month <= 2 { y + 1 } else { y };
+    let (year, month, day) = eukhe_types::calendar::civil_from_days(days);
     let hour = u32::try_from(secs_of_day / 3600).unwrap_or(0);
     let minute = u32::try_from((secs_of_day % 3600) / 60).unwrap_or(0);
     let second = u32::try_from(secs_of_day % 60).unwrap_or(0);

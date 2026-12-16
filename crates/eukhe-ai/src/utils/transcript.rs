@@ -92,6 +92,16 @@ pub fn without_initial_system_message(messages: &[Message]) -> &[Message] {
     }
 }
 
+/// Apply one system message's ordered tool removals and additions.
+fn apply_tool_delta<'a>(tools: &mut IndexMap<&'a str, &'a Tool>, message: &'a SystemMessage) {
+    for tool in message.tools_removed.iter().flatten() {
+        tools.shift_remove(tool.name.as_str());
+    }
+    for tool in message.tools_added.iter().flatten() {
+        tools.insert(&tool.name, tool);
+    }
+}
+
 /// Resolve the tools available after applying every transcript delta in order.
 #[must_use]
 pub fn get_current_tools<M: TranscriptMessage>(messages: &[M]) -> Vec<Tool> {
@@ -100,24 +110,19 @@ pub fn get_current_tools<M: TranscriptMessage>(messages: &[M]) -> Vec<Tool> {
         let Some(message) = message.as_system_message() else {
             continue;
         };
-        for tool in message.tools_removed.iter().flatten() {
-            tools.shift_remove(tool.name.as_str());
-        }
-        for tool in message.tools_added.iter().flatten() {
-            tools.insert(&tool.name, tool);
-        }
+        apply_tool_delta(&mut tools, message);
     }
     tools.into_values().cloned().collect()
 }
 
 /// Replay every system message into one leading system message holding the
 /// current prompt and tools. Later `content` is appended to the base prompt,
-/// `sections` are patched by name, and tools are resolved with
-/// [`get_current_tools`].
+/// `sections` are patched by name, and tools are resolved in transcript order.
 #[must_use]
 pub fn get_current_system_message<M: TranscriptMessage>(messages: &[M]) -> Option<SystemMessage> {
     let mut content = String::new();
     let mut sections: IndexMap<&str, &str> = IndexMap::new();
+    let mut tools: IndexMap<&str, &Tool> = IndexMap::new();
     let mut timestamp: Option<u64> = None;
     for message in messages {
         let Some(message) = message.as_system_message() else {
@@ -138,11 +143,10 @@ pub fn get_current_system_message<M: TranscriptMessage>(messages: &[M]) -> Optio
                 sections.shift_remove(name.as_str());
             }
         }
+        apply_tool_delta(&mut tools, message);
     }
-    let tools = get_current_tools(messages);
-    if timestamp.is_none() && tools.is_empty() {
-        return None;
-    }
+    let timestamp = timestamp?;
+    let tools: Vec<Tool> = tools.into_values().cloned().collect();
     Some(SystemMessage {
         content: SystemContent::Text(content),
         sections: (!sections.is_empty()).then(|| {
@@ -153,7 +157,7 @@ pub fn get_current_system_message<M: TranscriptMessage>(messages: &[M]) -> Optio
         }),
         tools_added: (!tools.is_empty()).then_some(tools),
         tools_removed: None,
-        timestamp: timestamp.unwrap_or(0),
+        timestamp,
     })
 }
 

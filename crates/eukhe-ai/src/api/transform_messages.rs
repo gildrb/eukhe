@@ -4,8 +4,8 @@
 use std::collections::{HashMap, HashSet};
 
 use eukhe_types::pi_ai::{
-    AssistantContentBlock, AssistantMessage, Message, Modality, Model, StopReason, TextContent,
-    ToolCall, ToolResultMessage, UserContent, UserContentBlock,
+    AssistantContentBlock, AssistantMessage, ImageContent, Message, Modality, Model, StopReason,
+    TextContent, ToolResultMessage, UserContent, UserContentBlock, UserMessage,
 };
 
 const NON_VISION_USER_IMAGE_PLACEHOLDER: &str = "(image omitted: model does not support images)";
@@ -14,6 +14,26 @@ const NON_VISION_TOOL_IMAGE_PLACEHOLDER: &str =
 
 /// TS `normalizeToolCallId?: (id, model, source) => string`.
 pub type NormalizeToolCallId<'a> = &'a dyn Fn(&str, &Model, &AssistantMessage) -> String;
+/// Replace characters outside the tool-call ID alphabet with `_`, up to 64 UTF-16 units.
+pub(crate) fn normalize_tool_call_id(id: &str) -> String {
+    let mut sanitized = String::with_capacity(id.len().min(64));
+    for unit in id.encode_utf16().take(64) {
+        let character = u8::try_from(unit)
+            .ok()
+            .filter(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+            .map_or('_', char::from);
+        sanitized.push(character);
+    }
+    sanitized
+}
+
+/// In a transformed transcript every remaining image is supported by the target.
+pub(super) fn images(content: &[UserContentBlock]) -> impl Iterator<Item = &ImageContent> {
+    content.iter().filter_map(|block| match block {
+        UserContentBlock::Image(image) => Some(image),
+        UserContentBlock::Text(_) => None,
+    })
+}
 
 fn replace_images_with_placeholder(
     content: &[UserContentBlock],
@@ -38,37 +58,6 @@ fn replace_images_with_placeholder(
     result
 }
 
-fn downgrade_unsupported_images(messages: &[Message], model: &Model) -> Vec<Message> {
-    if model.input.contains(&Modality::Image) {
-        return messages.to_vec();
-    }
-    messages
-        .iter()
-        .map(|message| match message {
-            Message::User(user) => {
-                let UserContent::Blocks(blocks) = &user.content else {
-                    return message.clone();
-                };
-                let mut user = user.clone();
-                user.content = UserContent::Blocks(replace_images_with_placeholder(
-                    blocks,
-                    NON_VISION_USER_IMAGE_PLACEHOLDER,
-                ));
-                Message::User(user)
-            }
-            Message::ToolResult(result) => {
-                let mut result = result.clone();
-                result.content = replace_images_with_placeholder(
-                    &result.content,
-                    NON_VISION_TOOL_IMAGE_PLACEHOLDER,
-                );
-                Message::ToolResult(result)
-            }
-            Message::System(_) | Message::Assistant(_) => message.clone(),
-        })
-        .collect()
-}
-
 fn transform_assistant(
     assistant: &AssistantMessage,
     model: &Model,
@@ -79,61 +68,54 @@ fn transform_assistant(
         && assistant.api == model.api
         && assistant.model.as_ref() == model.id.as_ref();
 
-    let content = assistant
-        .content
-        .iter()
-        .filter_map(|block| match block {
+    let mut transformed = assistant.clone();
+    transformed.content.retain_mut(|block| {
+        match block {
             AssistantContentBlock::Thinking(thinking) => {
                 // Redacted thinking is opaque encrypted content, only valid for the same model.
                 if thinking.redacted == Some(true) {
-                    return is_same_model.then(|| block.clone());
+                    return is_same_model;
                 }
-                // Same model: keep signed thinking (needed for replay) even when empty.
-                // Cross-model thinking survives only as text.
-                let signed = thinking
-                    .thinking_signature
-                    .as_deref()
-                    .is_some_and(|signature| !signature.is_empty());
-                let has_text = !crate::utils::js::js_trim(&thinking.thinking).is_empty();
-                let retain = (is_same_model && signed) || has_text;
-                if !retain {
-                    return None;
+                if is_same_model
+                    && thinking
+                        .thinking_signature
+                        .as_deref()
+                        .is_some_and(|s| !s.is_empty())
+                {
+                    return true;
                 }
-                Some(if is_same_model {
-                    block.clone()
-                } else {
-                    AssistantContentBlock::Text(TextContent::new(thinking.thinking.clone()))
-                })
+                if crate::utils::js::js_trim(&thinking.thinking).is_empty() {
+                    return false;
+                }
+                if !is_same_model {
+                    *block = AssistantContentBlock::Text(TextContent::new(std::sync::Arc::clone(
+                        &thinking.thinking,
+                    )));
+                }
             }
             AssistantContentBlock::Text(text) => {
-                if is_same_model {
-                    return Some(block.clone());
+                if !is_same_model {
+                    text.text_signature = None;
+                    text.cache_breakpoint = None;
                 }
-                Some(AssistantContentBlock::Text(TextContent::new(
-                    text.text.clone(),
-                )))
             }
             AssistantContentBlock::ToolCall(tool_call) => {
-                let mut normalized = tool_call.clone();
                 if !is_same_model {
                     // A thought signature names the source model; keep none.
-                    normalized.thought_signature =
-                        normalized.thought_signature.filter(String::is_empty);
+                    tool_call.thought_signature =
+                        tool_call.thought_signature.take().filter(String::is_empty);
                     if let Some(normalize) = normalize_tool_call_id {
                         let normalized_id = normalize(&tool_call.id, model, assistant);
                         if normalized_id != tool_call.id {
                             tool_call_id_map.insert(tool_call.id.clone(), normalized_id.clone());
-                            normalized.id = normalized_id;
+                            tool_call.id = normalized_id;
                         }
                     }
                 }
-                Some(AssistantContentBlock::ToolCall(normalized))
             }
-        })
-        .collect();
-
-    let mut transformed = assistant.clone();
-    transformed.content = content;
+        }
+        true
+    });
     transformed
 }
 
@@ -155,26 +137,41 @@ pub fn transform_messages(
     normalize_tool_call_id: Option<NormalizeToolCallId<'_>>,
 ) -> Vec<Message> {
     let mut tool_call_id_map: HashMap<String, String> = HashMap::new();
-    let image_aware = downgrade_unsupported_images(messages, model);
+    let supports_images = model.input.contains(&Modality::Image);
 
-    // First pass: thinking blocks and tool call ID normalization.
-    let transformed: Vec<Message> = image_aware
-        .into_iter()
+    // Complete all ID callbacks before generating any timed synthetic results.
+    let transformed: Vec<Message> = messages
+        .iter()
         .map(|message| match message {
-            Message::System(_) | Message::User(_) => message,
-            Message::ToolResult(mut result) => {
-                let normalized = tool_call_id_map
-                    .get(&result.tool_call_id)
-                    .filter(|normalized| {
-                        !normalized.is_empty() && **normalized != result.tool_call_id
-                    });
-                if let Some(normalized) = normalized {
+            Message::User(UserMessage {
+                content: UserContent::Blocks(blocks),
+                timestamp,
+            }) if !supports_images => Message::User(UserMessage {
+                content: UserContent::Blocks(replace_images_with_placeholder(
+                    blocks,
+                    NON_VISION_USER_IMAGE_PLACEHOLDER,
+                )),
+                timestamp: *timestamp,
+            }),
+            Message::System(_) | Message::User(_) => message.clone(),
+            Message::ToolResult(source) => {
+                let mut result = source.clone();
+                if !supports_images {
+                    result.content = replace_images_with_placeholder(
+                        &source.content,
+                        NON_VISION_TOOL_IMAGE_PLACEHOLDER,
+                    );
+                }
+                if let Some(normalized) = tool_call_id_map
+                    .get(&source.tool_call_id)
+                    .filter(|id| !id.is_empty())
+                {
                     result.tool_call_id.clone_from(normalized);
                 }
                 Message::ToolResult(result)
             }
             Message::Assistant(assistant) => Message::Assistant(transform_assistant(
-                &assistant,
+                assistant,
                 model,
                 normalize_tool_call_id,
                 &mut tool_call_id_map,
@@ -185,7 +182,10 @@ pub fn transform_messages(
     // Second pass: synthetic results for orphaned tool calls. System messages
     // between a tool call and its results are held back until after the
     // results so they never cause a duplicate result.
-    let mut pass = SecondPass::default();
+    let mut pass = SecondPass {
+        result: Vec::with_capacity(transformed.len()),
+        ..SecondPass::default()
+    };
     for message in transformed {
         match message {
             Message::Assistant(assistant) => {
@@ -197,18 +197,11 @@ pub fn transform_messages(
                 ) {
                     continue;
                 }
-                let tool_calls: Vec<ToolCall> = assistant
-                    .content
-                    .iter()
-                    .filter_map(|block| match block {
-                        AssistantContentBlock::ToolCall(call) => Some(call.clone()),
-                        AssistantContentBlock::Text(_) | AssistantContentBlock::Thinking(_) => None,
-                    })
-                    .collect();
-                if !tool_calls.is_empty() {
-                    pass.pending_tool_calls = tool_calls;
-                    pass.existing_tool_result_ids = HashSet::new();
-                }
+                pass.pending_tool_calls.extend(
+                    assistant
+                        .tool_calls()
+                        .map(|call| (call.id.clone(), call.name.clone())),
+                );
                 pass.result.push(Message::Assistant(assistant));
             }
             Message::ToolResult(result) => {
@@ -236,36 +229,34 @@ pub fn transform_messages(
 #[derive(Default)]
 struct SecondPass {
     result: Vec<Message>,
-    pending_tool_calls: Vec<ToolCall>,
+    pending_tool_calls: Vec<(String, String)>,
     existing_tool_result_ids: HashSet<String>,
     held_system_messages: Vec<Message>,
 }
 
 impl SecondPass {
     fn close_pending_tool_calls(&mut self) {
-        if !self.pending_tool_calls.is_empty() {
-            self.result.extend(
-                std::mem::take(&mut self.pending_tool_calls)
-                    .into_iter()
-                    .filter(|call| !self.existing_tool_result_ids.contains(&call.id))
-                    .map(|call| {
-                        Message::ToolResult(ToolResultMessage {
-                            tool_call_id: call.id,
-                            tool_name: call.name,
-                            content: vec![UserContentBlock::Text(TextContent::new(
-                                "No result provided",
-                            ))],
-                            details: None,
-                            usage: None,
-                            nested_calls: None,
-                            is_error: true,
-                            timestamp: crate::utils::now_ms(),
-                            duration_ms: None,
-                        })
-                    }),
-            );
-            self.existing_tool_result_ids = HashSet::new();
-        }
+        self.result.extend(
+            self.pending_tool_calls
+                .drain(..)
+                .filter(|(id, _)| !self.existing_tool_result_ids.contains(id))
+                .map(|(id, name)| {
+                    Message::ToolResult(ToolResultMessage {
+                        tool_call_id: id,
+                        tool_name: name,
+                        content: vec![UserContentBlock::Text(TextContent::new(
+                            "No result provided",
+                        ))],
+                        details: None,
+                        usage: None,
+                        nested_calls: None,
+                        is_error: true,
+                        timestamp: crate::utils::now_ms(),
+                        duration_ms: None,
+                    })
+                }),
+        );
+        self.existing_tool_result_ids.clear();
         self.result.append(&mut self.held_system_messages);
     }
 }

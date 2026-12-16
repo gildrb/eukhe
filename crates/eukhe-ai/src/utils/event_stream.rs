@@ -1,7 +1,7 @@
 //! Push-based async event streams.
 //!
 //! [`EventStream`] is a cloneable handle: producers `push` events and `end`
-//! the stream, consumers iterate with [`EventStream::iter`] (TS
+//! the stream, consumers iterate with [`EventStream::events`] (TS
 //! `for await`) and await the final result with [`EventStream::result`].
 //! As in TS, an event pushed while a consumer is waiting goes straight to the
 //! longest-waiting consumer; otherwise it is queued.
@@ -14,12 +14,11 @@ use std::task::{Context as TaskContext, Poll, Waker};
 use std::time::{Duration, Instant};
 
 use futures::Stream;
-use tokio::sync::watch;
+use tokio::sync::Notify;
 
 use eukhe_types::pi_ai::{AssistantMessage, AssistantMessageEvent, Partial, ResponseTiming};
 
-type Predicate<T> = Box<dyn Fn(&T) -> bool + Send + Sync>;
-type Extractor<T, R> = Box<dyn Fn(&T) -> R + Send + Sync>;
+type Completion<T, R> = Box<dyn Fn(&T) -> Option<R> + Send + Sync>;
 
 /// What a waiting consumer received.
 enum Delivery<T> {
@@ -34,13 +33,14 @@ struct Waiter<T> {
 }
 
 impl<T> Waiter<T> {
-    fn deliver(&self, value: Option<T>) {
+    fn deliver(&self, value: Option<T>) -> Option<Waker> {
         let previous = std::mem::replace(
             &mut *self.delivery.lock().unwrap_or_else(PoisonError::into_inner),
             Delivery::Ready(value),
         );
-        if let Delivery::Waiting(waker) = previous {
-            waker.wake();
+        match previous {
+            Delivery::Waiting(waker) => Some(waker),
+            Delivery::Ready(_) => None,
         }
     }
 }
@@ -56,9 +56,9 @@ struct State<T> {
 
 struct Inner<T, R> {
     state: Mutex<State<T>>,
-    result: watch::Sender<Option<R>>,
-    is_complete: Predicate<T>,
-    extract_result: Extractor<T, R>,
+    result: OnceLock<R>,
+    resolved: Notify,
+    completion: Completion<T, R>,
 }
 
 impl<T, R> Inner<T, R> {
@@ -66,15 +66,21 @@ impl<T, R> Inner<T, R> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Resolve the final result; only the first resolution counts (a promise).
-    fn resolve(&self, result: R) {
-        self.result.send_if_modified(|slot| {
-            if slot.is_some() {
-                return false;
+    fn finish(&self, mut state: std::sync::MutexGuard<'_, State<T>>, wake: Option<Waker>) {
+        state.done = true;
+        let waiting = std::mem::take(&mut state.waiting);
+        drop(state);
+        if self.result.get().is_some() {
+            self.resolved.notify_waiters();
+        }
+        if let Some(waker) = wake {
+            waker.wake();
+        }
+        for waiter in waiting {
+            if let Some(waker) = waiter.deliver(None) {
+                waker.wake();
             }
-            *slot = Some(result);
-            true
-        });
+        }
     }
 }
 
@@ -110,6 +116,10 @@ impl<T: Send + 'static, R: Clone + Send + Sync + 'static> EventStream<T, R> {
         is_complete: impl Fn(&T) -> bool + Send + Sync + 'static,
         extract_result: impl Fn(&T) -> R + Send + Sync + 'static,
     ) -> Self {
+        Self::with_completion(move |event| is_complete(event).then(|| extract_result(event)))
+    }
+
+    fn with_completion(completion: impl Fn(&T) -> Option<R> + Send + Sync + 'static) -> Self {
         Self {
             inner: Arc::new(Inner {
                 state: Mutex::new(State {
@@ -118,49 +128,52 @@ impl<T: Send + 'static, R: Clone + Send + Sync + 'static> EventStream<T, R> {
                     done: false,
                     discard: false,
                 }),
-                result: watch::Sender::new(None),
-                is_complete: Box::new(is_complete),
-                extract_result: Box::new(extract_result),
+                result: OnceLock::new(),
+                resolved: Notify::new(),
+                completion: Box::new(completion),
             }),
         }
     }
 
     /// Deliver an event. Ignored after the stream is done.
     pub fn push(&self, event: T) {
-        let waiter = {
-            let mut state = self.inner.lock();
-            if state.done {
-                return;
+        self.push_or(event, drop);
+    }
+
+    fn push_or(&self, event: T, closed: impl FnOnce(T)) {
+        let mut state = self.inner.lock();
+        if state.done {
+            drop(state);
+            return closed(event);
+        }
+        let resolved = (self.inner.completion)(&event)
+            .is_some_and(|result| self.inner.result.set(result).is_ok());
+        // Selection and delivery are indivisible to a cancelling consumer.
+        let wake = if let Some(waiter) = state.waiting.pop_front() {
+            waiter.deliver(Some(event))
+        } else {
+            if !state.discard {
+                state.queue.push_back(event);
             }
-            if (self.inner.is_complete)(&event) {
-                state.done = true;
-                self.inner.resolve((self.inner.extract_result)(&event));
-            }
-            let Some(waiter) = state.waiting.pop_front() else {
-                if !state.discard {
-                    state.queue.push_back(event);
-                }
-                return;
-            };
-            waiter
+            None
         };
-        waiter.deliver(Some(event));
+        if resolved {
+            return self.inner.finish(state, wake);
+        }
+        drop(state);
+        if let Some(waker) = wake {
+            waker.wake();
+        }
     }
 
     /// End the stream, resolving the final result with `result` when given
     /// (and not resolved yet). Waiting consumers see the end.
     pub fn end(&self, result: Option<R>) {
-        let waiters = {
-            let mut state = self.inner.lock();
-            state.done = true;
-            if let Some(result) = result {
-                self.inner.resolve(result);
-            }
-            std::mem::take(&mut state.waiting)
-        };
-        for waiter in waiters {
-            waiter.deliver(None);
+        let state = self.inner.lock();
+        if let Some(result) = result {
+            let _ = self.inner.result.set(result);
         }
+        self.inner.finish(state, /*wake*/ None);
     }
 
     /// A consumer (TS `for await`) that yields queued and future events until
@@ -175,16 +188,13 @@ impl<T: Send + 'static, R: Clone + Send + Sync + 'static> EventStream<T, R> {
 
     /// The final result. Pending forever when the stream ends without one.
     pub async fn result(&self) -> R {
-        let mut receiver = self.inner.result.subscribe();
         loop {
-            if let Some(result) = receiver.borrow_and_update().as_ref() {
+            // Register before reading: a resolution between the two cannot be lost.
+            let notified = self.inner.resolved.notified();
+            if let Some(result) = self.inner.result.get() {
                 return result.clone();
             }
-            if receiver.changed().await.is_err() {
-                // The sender lives in `self.inner`, so it is never dropped
-                // while `self` exists; mirror a promise that never settles.
-                std::future::pending::<()>().await;
-            }
+            notified.await;
         }
     }
 
@@ -251,24 +261,32 @@ impl<T, R> Stream for EventStreamIter<T, R> {
 }
 
 impl<T, R> Drop for EventStreamIter<T, R> {
-    /// A dropped consumer gives up its place: an event already handed to it
-    /// but not yet yielded returns to the front of the queue.
+    /// Forward an unconsumed event to the next waiter, or return it to the queue.
     fn drop(&mut self) {
         let Some(waiter) = self.waiter.take() else {
             return;
         };
         let mut state = self.stream.inner.lock();
-        state.waiting.retain(|queued| !Arc::ptr_eq(queued, &waiter));
-        let delivered = match &mut *waiter
+        let delivery = &mut *waiter
             .delivery
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-        {
-            Delivery::Ready(value) => value.take(),
-            Delivery::Waiting(_) => None,
-        };
-        if let Some(event) = delivered {
-            state.queue.push_front(event);
+            .unwrap_or_else(PoisonError::into_inner);
+        match delivery {
+            Delivery::Waiting(_) => state.waiting.retain(|queued| !Arc::ptr_eq(queued, &waiter)),
+            Delivery::Ready(value) => {
+                let Some(event) = value.take() else {
+                    return;
+                };
+                let Some(next) = state.waiting.pop_front() else {
+                    state.queue.push_front(event);
+                    return;
+                };
+                let wake = next.deliver(Some(event));
+                drop(state);
+                if let Some(waker) = wake {
+                    waker.wake();
+                }
+            }
         }
     }
 }
@@ -310,41 +328,14 @@ impl Default for AssistantMessageEventStream {
 
 impl AssistantMessageEventStream {
     /// An empty stream.
-    ///
-    /// # Panics
-    ///
-    /// The result extractor only runs for `done`/`error` events and panics
-    /// with TS's "Unexpected event type for final result" otherwise.
     #[must_use]
     pub fn new() -> Self {
         let started_at = crate::utils::now_ms();
         let started_at_monotonic = Instant::now();
         Self {
-            inner: EventStream::new(
-                |event| {
-                    matches!(
-                        event,
-                        AssistantMessageEvent::Done { .. } | AssistantMessageEvent::Error { .. }
-                    )
-                },
-                |event| match event {
-                    AssistantMessageEvent::Done { message, .. } => message.clone(),
-                    AssistantMessageEvent::Error { error, .. } => error.clone(),
-                    AssistantMessageEvent::Start { .. }
-                    | AssistantMessageEvent::PromptProgress { .. }
-                    | AssistantMessageEvent::TextStart { .. }
-                    | AssistantMessageEvent::TextDelta { .. }
-                    | AssistantMessageEvent::TextEnd { .. }
-                    | AssistantMessageEvent::ThinkingStart { .. }
-                    | AssistantMessageEvent::ThinkingDelta { .. }
-                    | AssistantMessageEvent::ThinkingEnd { .. }
-                    | AssistantMessageEvent::ToolCallStart { .. }
-                    | AssistantMessageEvent::ToolCallDelta { .. }
-                    | AssistantMessageEvent::ToolCallEnd { .. } => {
-                        unreachable!("Unexpected event type for final result")
-                    }
-                },
-            ),
+            inner: EventStream::with_completion(|event: &AssistantMessageEvent| {
+                event.terminal_message().cloned()
+            }),
             partial: Arc::new(OnceLock::new()),
             started_at,
             started_at_monotonic,
@@ -355,9 +346,22 @@ impl AssistantMessageEventStream {
     /// See [`EventStream::push`]. Marks the first byte and the tokens, and
     /// times the final message of a `done` or `error` event.
     pub fn push(&self, mut event: AssistantMessageEvent) {
-        match &mut event {
-            AssistantMessageEvent::Done { message, .. } => self.time(message),
-            AssistantMessageEvent::Error { error, .. } => self.time(error),
+        self.mark(&mut event);
+        self.inner.push(event);
+    }
+
+    /// A consumer can close the event queue without settling the result.
+    pub(crate) fn push_with_result(&self, mut event: AssistantMessageEvent) {
+        self.mark(&mut event);
+        self.inner.push_or(event, |rejected| {
+            self.inner.end(rejected.terminal_message().cloned());
+        });
+    }
+
+    fn mark(&self, event: &mut AssistantMessageEvent) {
+        match event {
+            AssistantMessageEvent::Done { message, .. }
+            | AssistantMessageEvent::Error { error: message, .. } => self.time(message),
             AssistantMessageEvent::Start { .. } => {
                 let at = self.started_at_monotonic.elapsed();
                 let mut marks = self.marks.lock().unwrap_or_else(PoisonError::into_inner);
@@ -379,25 +383,21 @@ impl AssistantMessageEventStream {
             | AssistantMessageEvent::ThinkingEnd { .. }
             | AssistantMessageEvent::ToolCallEnd { .. } => {}
         }
-        self.inner.push(event);
     }
 
     /// Publish `output` as the stream's live partial, then push the event
-    /// `event` builds around it. The producer's way to emit a non-terminal
-    /// event: the partial is shared, so a delta copies only the delta.
+    /// `event` builds around it. The partial is shared, so publication reuses
+    /// its immutable text.
     pub fn push_partial(
         &self,
         output: &AssistantMessage,
         event: impl FnOnce(Partial) -> AssistantMessageEvent,
     ) {
         let mut fresh = false;
-        let partial = self
-            .partial
-            .get_or_init(|| {
-                fresh = true;
-                Partial::new(output.clone())
-            })
-            .clone();
+        let partial = self.partial.get_or_init(|| {
+            fresh = true;
+            Partial::new(output.clone())
+        });
         let event = event(partial.clone());
         // A partial made from `output` already equals it.
         if !fresh {
@@ -567,6 +567,43 @@ mod tests {
         assert_eq!(second.next().await, Some(1));
     }
 
+    #[test]
+    fn cancelling_a_delivery_hands_it_to_the_next_waiter() {
+        let stream = numbers(|_| false);
+        let mut first = stream.events();
+        let mut next = stream.events();
+        assert_eq!(first.next().now_or_never(), None);
+        assert_eq!(next.next().now_or_never(), None);
+        stream.push(1);
+        drop(first);
+        assert_eq!(next.next().now_or_never(), Some(Some(1)));
+    }
+
+    #[test]
+    fn terminal_push_resolves_the_result_and_releases_all_waiters() {
+        let stream = numbers(|n| *n == 3);
+        let mut first = stream.events();
+        let mut next = stream.events();
+        assert_eq!(first.next().now_or_never(), None);
+        assert_eq!(next.next().now_or_never(), None);
+        stream.push(3);
+        assert_eq!(next.next().now_or_never(), Some(None));
+        assert_eq!(first.next().now_or_never(), Some(Some(3)));
+        stream.end(Some(4));
+        assert_eq!(stream.result().now_or_never(), Some(3));
+    }
+
+    #[test]
+    fn explicit_result_can_settle_an_already_closed_queue() {
+        let stream = AssistantMessageEventStream::new();
+        stream.end(None);
+        stream.push(done(message(1, None)));
+        assert_eq!(stream.result().now_or_never(), None);
+        stream.push_with_result(done(message(2, None)));
+        assert_eq!(stream.result().now_or_never(), Some(message(2, None)));
+        assert_eq!(stream.events().next().now_or_never(), Some(None));
+    }
+
     fn message(timestamp: u64, duration_ms: Option<u64>) -> AssistantMessage {
         let mut message: AssistantMessage = serde_json::from_value(serde_json::json!({
             "role": "assistant",
@@ -584,6 +621,27 @@ mod tests {
         .unwrap();
         message.duration_ms = duration_ms;
         message
+    }
+
+    #[test]
+    fn a_delta_that_is_not_an_append_replaces_the_text() {
+        use eukhe_types::pi_ai::{AssistantContentBlock, TextContent};
+
+        let mut output = message(1, None);
+        output
+            .content
+            .push(AssistantContentBlock::Text(TextContent::new("hello")));
+        let partial = Partial::new(output.clone());
+        let event = AssistantMessageEvent::TextDelta {
+            content_index: 0,
+            delta: "!".into(),
+            partial: partial.clone(),
+        };
+        for text in ["hello world", "HELLO world!", "short"] {
+            output.content[0] = AssistantContentBlock::Text(TextContent::new(text));
+            partial.publish(&output, &event);
+            partial.read(|live| assert_eq!(live, &output));
+        }
     }
 
     fn done(message: AssistantMessage) -> AssistantMessageEvent {

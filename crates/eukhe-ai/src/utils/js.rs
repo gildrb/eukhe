@@ -64,27 +64,15 @@ pub(crate) fn number_with_radix(text: &str, parse_radix: impl FnOnce(&str, u32) 
 pub(crate) fn utf16_len(text: &str) -> usize {
     text.chars().map(char::len_utf16).sum()
 }
-
-/// The longest prefix of `text` with at most `max_units` UTF-16 code units
-/// that does not split a character (JS `text.slice(0, max_units)` without a
-/// dangling surrogate).
-#[must_use]
-pub(crate) fn utf16_prefix(text: &str, max_units: usize) -> &str {
-    let mut units = 0;
-    for (index, c) in text.char_indices() {
-        units += c.len_utf16();
-        if units > max_units {
-            return &text[..index];
-        }
-    }
-    text
-}
-
 /// JS `Number.parseFloat(text)`: the longest decimal-literal prefix after
 /// leading whitespace (`"1000ms"` → 1000, `"Infinity"` → ∞), `NaN` when none.
 #[must_use]
 pub(crate) fn js_parse_float(text: &str) -> f64 {
-    let text = text.trim_start_matches(is_js_whitespace);
+    decimal_prefix(text.trim_start_matches(is_js_whitespace))
+}
+
+/// The caller strips its own whitespace: JS and HTTP clients differ on BOM and NEL.
+pub(crate) fn decimal_prefix(text: &str) -> f64 {
     let bytes = text.as_bytes();
     let mut end = usize::from(matches!(bytes.first(), Some(b'+' | b'-')));
     if text[end..].starts_with("Infinity") {
@@ -94,18 +82,13 @@ pub(crate) fn js_parse_float(text: &str) -> f64 {
             f64::INFINITY
         };
     }
-    let digits_start = end;
+    let integer_start = end;
     end = scan_digits(bytes, end);
-    let mut has_digits = end > digits_start;
     if bytes.get(end) == Some(&b'.') {
-        let fraction_start = end + 1;
-        let fraction_end = scan_digits(bytes, fraction_start);
-        if has_digits || fraction_end > fraction_start {
-            has_digits = true;
-            end = fraction_end;
-        }
+        end = scan_digits(bytes, end + 1);
     }
-    if !has_digits {
+    // A sign or decimal point alone is not a mantissa.
+    if end == integer_start || &text[integer_start..end] == "." {
         return f64::NAN;
     }
     if matches!(bytes.get(end), Some(b'e' | b'E')) {
@@ -222,20 +205,6 @@ pub(crate) fn js_to_string(value: &JsonValue) -> String {
         ),
         JsonValue::Object(_) => "[object Object]".to_owned(),
     }
-}
-
-/// Days since 1970-01-01 of a proleptic Gregorian date (Howard Hinnant's
-/// `days_from_civil`): the calendar arithmetic behind every `Date.parse`
-/// and HTTP-date reader in the crate.
-#[must_use]
-pub(crate) fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let year = if month <= 2 { year - 1 } else { year };
-    let era = year.div_euclid(400);
-    let year_of_era = year - era * 400;
-    let month_index = (month + 9) % 12;
-    let day_of_year = (153 * month_index + 2) / 5 + day - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    era * 146_097 + day_of_era - 719_468
 }
 
 /// The array index a JS property key denotes: a canonical decimal below
@@ -448,6 +417,6 @@ mod tests {
         );
         assert_eq!(js_trim("\u{FEFF} a \u{2028}"), "a");
         assert_eq!(utf16_len("a🙈"), 3);
-        assert_eq!(utf16_prefix("a🙈b", 2), "a");
+        assert_eq!(eukhe_chord::json::utf16_prefix("a🙈b", 2), "a");
     }
 }

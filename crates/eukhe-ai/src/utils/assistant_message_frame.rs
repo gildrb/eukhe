@@ -11,7 +11,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use eukhe_types::pi_ai::{
-    AssistantContentBlock, AssistantMessage, AssistantMessageEvent, JsonObject, JsonValue,
+    AssistantContentBlock, AssistantMessage, AssistantMessageEvent, JsonObject, JsonValue, Partial,
     StopReason, TextContent, ThinkingContent, ToolCall,
 };
 
@@ -123,35 +123,25 @@ impl BlockKind {
             Self::ToolCall => "toolCall",
         }
     }
-
-    const fn of(block: &AssistantContentBlock) -> Self {
-        match block {
-            AssistantContentBlock::Text(_) => Self::Text,
-            AssistantContentBlock::Thinking(_) => Self::Thinking,
-            AssistantContentBlock::ToolCall(_) => Self::ToolCall,
-        }
-    }
 }
 
 enum EncoderBlockState {
-    /// Text or thinking: UTF-16 units already in the start snapshot, and delta units seen.
-    Text {
-        kind: BlockKind,
-        covered_chars: usize,
-        delta_chars: usize,
+    /// UTF-16 units from the start snapshot still covered by queued deltas.
+    Text(usize),
+    Thinking(usize),
+    CatchingUp {
+        snapshot: String,
+        json: String,
     },
-    ToolCall {
-        caught_up: bool,
-        catchup_json: String,
-        snapshot_arguments: String,
-    },
+    StreamingTool,
 }
 
 impl EncoderBlockState {
     const fn kind(&self) -> BlockKind {
         match self {
-            Self::Text { kind, .. } => *kind,
-            Self::ToolCall { .. } => BlockKind::ToolCall,
+            Self::Text(_) => BlockKind::Text,
+            Self::Thinking(_) => BlockKind::Thinking,
+            Self::CatchingUp { .. } | Self::StreamingTool => BlockKind::ToolCall,
         }
     }
 }
@@ -187,15 +177,23 @@ fn clone_start_message(message: &AssistantMessage) -> AssistantMessage {
     }
 }
 
-fn event_block<'a>(
-    event_type: &str,
-    partial: &'a AssistantMessage,
-    content_index: usize,
-) -> Result<&'a AssistantContentBlock, AssistantMessageFrameError> {
-    partial.content.get(content_index).ok_or_else(|| {
-        error(format!(
-            "{event_type} event has no content block at index {content_index}"
-        ))
+fn block_frame(
+    event: &AssistantMessageEvent,
+    partial: &Partial,
+    index: usize,
+    encode: impl FnOnce(
+        usize,
+        &AssistantContentBlock,
+    ) -> Result<AssistantMessageFrame, AssistantMessageFrameError>,
+) -> Result<Option<AssistantMessageFrame>, AssistantMessageFrameError> {
+    partial.read(|message| {
+        let block = message.content.get(index).ok_or_else(|| {
+            error(format!(
+                "{} event has no content block at index {index}",
+                event.type_name()
+            ))
+        })?;
+        encode(index, block).map(Some)
     })
 }
 
@@ -209,14 +207,6 @@ fn wrong_block(
         block.type_name()
     ))
 }
-
-/// `JSON.stringify(arguments)`.
-fn serialized_arguments(arguments: &JsonValue) -> String {
-    json_stringify(arguments)
-}
-
-/// `serializedArguments(parseStreamingJson(""))`.
-const EMPTY_PARSED_TOOL_ARGUMENTS: &str = "{}";
 
 /// Whether `current` extends `snapshot` (strings by prefix, arrays and
 /// objects element-wise).
@@ -245,16 +235,19 @@ fn is_json_prefix(snapshot: &JsonValue, current: &JsonValue) -> bool {
     }
 }
 
-/// `text.slice(units)` in UTF-16 code units, never splitting a character.
-fn utf16_suffix(text: &str, units: usize) -> &str {
-    let mut seen = 0;
-    text.char_indices()
-        .find_map(|(index, c)| {
-            let suffix = (seen >= units).then_some(&text[index..]);
-            seen += c.len_utf16();
-            suffix
-        })
-        .unwrap_or("")
+/// Consume the snapshot prefix, rounding a split surrogate pair forward.
+fn uncovered<'a>(delta: &'a str, remaining: &mut usize) -> Option<&'a str> {
+    let mut chars = delta.chars();
+    while *remaining > 0 {
+        let width = chars.next()?.len_utf16();
+        if width > *remaining {
+            *remaining = 0;
+            return Some(chars.as_str());
+        }
+        *remaining -= width;
+    }
+    let suffix = chars.as_str();
+    (!suffix.is_empty()).then_some(suffix)
 }
 
 /// Encodes one assistant stream. Events may carry a live, advanced `partial`
@@ -291,6 +284,7 @@ impl AssistantMessageFrameEncoder {
     ///
     /// The stream breaks the event protocol (events after a terminal event,
     /// a second start, updates before start, blocks of the wrong kind, ...).
+    #[allow(clippy::too_many_lines)] // One dispatch, with a snapshot only for starts and ends.
     pub fn encode(
         &mut self,
         event: &AssistantMessageEvent,
@@ -301,7 +295,18 @@ impl AssistantMessageFrameEncoder {
                 event.type_name()
             )));
         }
-        let (content_index, partial) = match event {
+        if !self.started
+            && !matches!(
+                event,
+                AssistantMessageEvent::Start { .. } | AssistantMessageEvent::Error { .. }
+            )
+        {
+            return Err(error(format!(
+                "Assistant message {} event appears before start",
+                event.type_name()
+            )));
+        }
+        match event {
             AssistantMessageEvent::Start { partial } => {
                 if self.started {
                     return Err(error(
@@ -309,240 +314,134 @@ impl AssistantMessageFrameEncoder {
                     ));
                 }
                 self.started = true;
-                return Ok(Some(AssistantMessageFrame::Start {
+                Ok(Some(AssistantMessageFrame::Start {
                     partial: partial.read(clone_start_message),
-                }));
+                }))
             }
-            AssistantMessageEvent::Done { .. } => {
-                if !self.started {
-                    return Err(error(
-                        "Assistant message done event appears before start".to_owned(),
-                    ));
-                }
+            AssistantMessageEvent::Done { .. } | AssistantMessageEvent::Error { .. } => {
                 self.terminal = true;
-                return Ok(None);
-            }
-            AssistantMessageEvent::Error { .. } => {
-                self.terminal = true;
-                return Ok(None);
+                Ok(None)
             }
             // Progress changes no block: the frame protocol has no frame
             // for it.
-            AssistantMessageEvent::PromptProgress { .. } => {
-                if !self.started {
-                    return Err(error(
-                        "Assistant message prompt_progress event appears before start".to_owned(),
-                    ));
-                }
-                return Ok(None);
-            }
+            AssistantMessageEvent::PromptProgress { .. } => Ok(None),
             AssistantMessageEvent::TextStart {
                 content_index,
                 partial,
-            }
-            | AssistantMessageEvent::TextDelta {
-                content_index,
-                partial,
-                ..
-            }
-            | AssistantMessageEvent::TextEnd {
-                content_index,
-                partial,
-                ..
-            }
-            | AssistantMessageEvent::ThinkingStart {
-                content_index,
-                partial,
-            }
-            | AssistantMessageEvent::ThinkingDelta {
-                content_index,
-                partial,
-                ..
-            }
-            | AssistantMessageEvent::ThinkingEnd {
-                content_index,
-                partial,
-                ..
-            }
-            | AssistantMessageEvent::ToolCallStart {
-                content_index,
-                partial,
-            }
-            | AssistantMessageEvent::ToolCallDelta {
-                content_index,
-                partial,
-                ..
-            }
-            | AssistantMessageEvent::ToolCallEnd {
-                content_index,
-                partial,
-                ..
-            } => (*content_index, partial),
-        };
-        partial.read(|partial| self.encode_update(event, content_index, partial))
-    }
-
-    /// [`Self::encode`] for a block event, with its partial read.
-    #[allow(clippy::too_many_lines)] // One arm per event type, as in TS.
-    fn encode_update(
-        &mut self,
-        event: &AssistantMessageEvent,
-        content_index: usize,
-        partial: &AssistantMessage,
-    ) -> Result<Option<AssistantMessageFrame>, AssistantMessageFrameError> {
-        if !self.started {
-            return Err(error(format!(
-                "Assistant message {} event appears before start",
-                event.type_name()
-            )));
-        }
-        let event_type = event.type_name();
-
-        match event {
-            AssistantMessageEvent::TextStart { .. } => {
-                let AssistantContentBlock::Text(content) =
-                    event_block(event_type, partial, content_index)?
-                else {
-                    return Err(wrong_block(
-                        event_type,
-                        &partial.content[content_index],
-                        content_index,
-                    ));
+            } => block_frame(event, partial, *content_index, |content_index, block| {
+                let AssistantContentBlock::Text(content) = block else {
+                    return Err(wrong_block(event.type_name(), block, content_index));
                 };
                 self.start_block(
                     content_index,
-                    EncoderBlockState::Text {
-                        kind: BlockKind::Text,
-                        covered_chars: utf16_len(&content.text),
-                        delta_chars: 0,
-                    },
+                    EncoderBlockState::Text(utf16_len(&content.text)),
                 )?;
-                Ok(Some(AssistantMessageFrame::TextStart {
+                Ok(AssistantMessageFrame::TextStart {
                     content_index,
                     content: clone_text_content(content),
-                }))
-            }
-            AssistantMessageEvent::TextDelta { delta, .. } => {
-                self.encode_text_delta(content_index, delta, BlockKind::Text)
-            }
-            AssistantMessageEvent::TextEnd { content, .. } => {
-                let AssistantContentBlock::Text(block) =
-                    event_block(event_type, partial, content_index)?
-                else {
-                    return Err(wrong_block(
-                        event_type,
-                        &partial.content[content_index],
-                        content_index,
-                    ));
+                })
+            }),
+            AssistantMessageEvent::TextDelta {
+                content_index,
+                delta,
+                ..
+            } => self.encode_delta(*content_index, delta, BlockKind::Text),
+            AssistantMessageEvent::TextEnd {
+                content,
+                content_index,
+                partial,
+            } => block_frame(event, partial, *content_index, |content_index, block| {
+                let AssistantContentBlock::Text(block) = block else {
+                    return Err(wrong_block(event.type_name(), block, content_index));
                 };
-                self.end_block(content_index, BlockKind::Text)?;
-                Ok(Some(AssistantMessageFrame::TextEnd {
+                self.block(content_index, BlockKind::Text)?.remove();
+                Ok(AssistantMessageFrame::TextEnd {
                     content_index,
                     content: content.clone(),
                     text_signature: block.text_signature.clone(),
-                }))
-            }
-            AssistantMessageEvent::ThinkingStart { .. } => {
-                let AssistantContentBlock::Thinking(content) =
-                    event_block(event_type, partial, content_index)?
-                else {
-                    return Err(wrong_block(
-                        event_type,
-                        &partial.content[content_index],
-                        content_index,
-                    ));
+                })
+            }),
+            AssistantMessageEvent::ThinkingStart {
+                content_index,
+                partial,
+            } => block_frame(event, partial, *content_index, |content_index, block| {
+                let AssistantContentBlock::Thinking(content) = block else {
+                    return Err(wrong_block(event.type_name(), block, content_index));
                 };
                 self.start_block(
                     content_index,
-                    EncoderBlockState::Text {
-                        kind: BlockKind::Thinking,
-                        covered_chars: utf16_len(&content.thinking),
-                        delta_chars: 0,
-                    },
+                    EncoderBlockState::Thinking(utf16_len(&content.thinking)),
                 )?;
-                Ok(Some(AssistantMessageFrame::ThinkingStart {
+                Ok(AssistantMessageFrame::ThinkingStart {
                     content_index,
                     content: content.clone(),
-                }))
-            }
-            AssistantMessageEvent::ThinkingDelta { delta, .. } => {
-                self.encode_text_delta(content_index, delta, BlockKind::Thinking)
-            }
-            AssistantMessageEvent::ThinkingEnd { content, .. } => {
-                let AssistantContentBlock::Thinking(block) =
-                    event_block(event_type, partial, content_index)?
-                else {
-                    return Err(wrong_block(
-                        event_type,
-                        &partial.content[content_index],
-                        content_index,
-                    ));
+                })
+            }),
+            AssistantMessageEvent::ThinkingDelta {
+                content_index,
+                delta,
+                ..
+            } => self.encode_delta(*content_index, delta, BlockKind::Thinking),
+            AssistantMessageEvent::ThinkingEnd {
+                content,
+                content_index,
+                partial,
+            } => block_frame(event, partial, *content_index, |content_index, block| {
+                let AssistantContentBlock::Thinking(block) = block else {
+                    return Err(wrong_block(event.type_name(), block, content_index));
                 };
-                self.end_block(content_index, BlockKind::Thinking)?;
-                Ok(Some(AssistantMessageFrame::ThinkingEnd {
+                self.block(content_index, BlockKind::Thinking)?.remove();
+                Ok(AssistantMessageFrame::ThinkingEnd {
                     content_index,
                     content: content.clone(),
                     thinking_signature: block.thinking_signature.clone(),
                     redacted: block.redacted,
-                }))
-            }
-            AssistantMessageEvent::ToolCallStart { .. } => {
-                let AssistantContentBlock::ToolCall(content) =
-                    event_block(event_type, partial, content_index)?
-                else {
-                    return Err(wrong_block(
-                        event_type,
-                        &partial.content[content_index],
-                        content_index,
-                    ));
+                })
+            }),
+            AssistantMessageEvent::ToolCallStart {
+                content_index,
+                partial,
+            } => block_frame(event, partial, *content_index, |content_index, block| {
+                let AssistantContentBlock::ToolCall(content) = block else {
+                    return Err(wrong_block(event.type_name(), block, content_index));
                 };
-                let snapshot_arguments =
-                    serialized_arguments(&JsonValue::Object(content.arguments.clone()));
-                let caught_up = snapshot_arguments == EMPTY_PARSED_TOOL_ARGUMENTS;
-                self.start_block(
-                    content_index,
-                    EncoderBlockState::ToolCall {
-                        caught_up,
-                        catchup_json: String::new(),
-                        snapshot_arguments: if caught_up {
-                            String::new()
-                        } else {
-                            snapshot_arguments
-                        },
-                    },
-                )?;
-                Ok(Some(AssistantMessageFrame::ToolCallStart {
+                let state = if content.arguments.is_empty() {
+                    EncoderBlockState::StreamingTool
+                } else {
+                    EncoderBlockState::CatchingUp {
+                        snapshot: json_stringify(&JsonValue::Object(content.arguments.clone())),
+                        json: String::new(),
+                    }
+                };
+                self.start_block(content_index, state)?;
+                Ok(AssistantMessageFrame::ToolCallStart {
                     content_index,
                     tool_call: content.clone(),
-                }))
-            }
-            AssistantMessageEvent::ToolCallDelta { delta, .. } => {
-                self.encode_tool_call_delta(content_index, delta)
-            }
-            AssistantMessageEvent::ToolCallEnd { tool_call, .. } => {
-                let AssistantContentBlock::ToolCall(_) =
-                    event_block(event_type, partial, content_index)?
-                else {
-                    return Err(wrong_block(
-                        event_type,
-                        &partial.content[content_index],
-                        content_index,
-                    ));
+                })
+            }),
+            AssistantMessageEvent::ToolCallDelta {
+                content_index,
+                delta,
+                ..
+            } => self.encode_delta(*content_index, delta, BlockKind::ToolCall),
+            AssistantMessageEvent::ToolCallEnd {
+                tool_call,
+                content_index,
+                partial,
+            } => block_frame(event, partial, *content_index, |content_index, block| {
+                let AssistantContentBlock::ToolCall(_) = block else {
+                    return Err(wrong_block(event.type_name(), block, content_index));
                 };
-                self.end_block(content_index, BlockKind::ToolCall)?;
-                Ok(Some(AssistantMessageFrame::ToolCallEnd {
+                self.block(content_index, BlockKind::ToolCall)?.remove();
+                Ok(AssistantMessageFrame::ToolCallEnd {
                     content_index,
                     id: tool_call.id.clone(),
                     name: tool_call.name.clone(),
                     arguments: tool_call.arguments.clone(),
                     thought_signature: tool_call.thought_signature.clone(),
                     namespace: tool_call.namespace.clone(),
-                }))
-            }
-            AssistantMessageEvent::Start { .. }
-            | AssistantMessageEvent::PromptProgress { .. }
-            | AssistantMessageEvent::Done { .. }
-            | AssistantMessageEvent::Error { .. } => Ok(None),
+                })
+            }),
         }
     }
 
@@ -551,12 +450,13 @@ impl AssistantMessageFrameEncoder {
         content_index: usize,
         state: EncoderBlockState,
     ) -> Result<(), AssistantMessageFrameError> {
-        if self.blocks.contains_key(&content_index) {
+        let std::collections::hash_map::Entry::Vacant(slot) = self.blocks.entry(content_index)
+        else {
             return Err(error(format!(
                 "Assistant message block {content_index} starts more than once"
             )));
-        }
-        self.blocks.insert(content_index, state);
+        };
+        slot.insert(state);
         Ok(())
     }
 
@@ -564,181 +464,188 @@ impl AssistantMessageFrameEncoder {
         &mut self,
         content_index: usize,
         kind: BlockKind,
-    ) -> Result<&mut EncoderBlockState, AssistantMessageFrameError> {
-        let state = self.blocks.get_mut(&content_index).ok_or_else(|| {
-            error(format!(
+    ) -> Result<
+        std::collections::hash_map::OccupiedEntry<'_, usize, EncoderBlockState>,
+        AssistantMessageFrameError,
+    > {
+        let std::collections::hash_map::Entry::Occupied(slot) = self.blocks.entry(content_index)
+        else {
+            return Err(error(format!(
                 "Assistant message {} block {content_index} has not started",
                 kind.as_str()
-            ))
-        })?;
-        if state.kind() != kind {
+            )));
+        };
+        let actual = slot.get().kind();
+        if actual != kind {
             return Err(error(format!(
                 "Assistant message block {content_index} is {}, not {}",
-                state.kind().as_str(),
+                actual.as_str(),
                 kind.as_str()
             )));
         }
-        Ok(state)
+        Ok(slot)
     }
 
-    fn end_block(
+    fn encode_delta(
         &mut self,
         content_index: usize,
+        delta: &str,
         kind: BlockKind,
+    ) -> Result<Option<AssistantMessageFrame>, AssistantMessageFrameError> {
+        use AssistantMessageFrame as Frame;
+        use EncoderBlockState as State;
+
+        let state = self.block(content_index, kind)?.into_mut();
+        Ok(match state {
+            State::Text(remaining) => uncovered(delta, remaining).map(|text| Frame::TextDelta {
+                content_index,
+                delta: text.to_owned(),
+            }),
+            State::Thinking(remaining) => {
+                uncovered(delta, remaining).map(|text| Frame::ThinkingDelta {
+                    content_index,
+                    delta: text.to_owned(),
+                })
+            }
+            State::StreamingTool => (!delta.is_empty()).then(|| Frame::ToolCallDelta {
+                content_index,
+                delta: delta.to_owned(),
+            }),
+            State::CatchingUp { snapshot, json } => {
+                json.push_str(delta);
+                let arguments = parse_streaming_json(Some(json));
+                // Legacy calls may extend the snapshot without matching it exactly.
+                if json_stringify(&arguments) != *snapshot
+                    && !is_json_prefix(&parse_streaming_json(Some(snapshot)), &arguments)
+                {
+                    return Ok(None);
+                }
+                let json = std::mem::take(json);
+                *state = State::StreamingTool;
+                (!json.is_empty()).then_some(Frame::ToolCallCheckpoint {
+                    content_index,
+                    json,
+                })
+            }
+        })
+    }
+}
+
+/// A frame can only start the next block. Snapshot content precedes this
+/// dense suffix and never counts as a block opened by a frame.
+struct Replay<'a> {
+    prefix: usize,
+    blocks: Vec<ReplayBlock<'a>>,
+}
+
+enum ReplayBlock<'a> {
+    Text(&'a TextContent, String),
+    Thinking(&'a ThinkingContent, String),
+    ToolCall(&'a ToolCall, Option<String>),
+    Ended(AssistantContentBlock),
+}
+
+impl ReplayBlock<'_> {
+    fn invalid(
+        &self,
+        frame: &AssistantMessageFrame,
+        index: usize,
+        expected: BlockKind,
+    ) -> AssistantMessageFrameError {
+        let actual = match self {
+            Self::Text(..) | Self::Ended(AssistantContentBlock::Text(_)) => BlockKind::Text,
+            Self::Thinking(..) | Self::Ended(AssistantContentBlock::Thinking(_)) => {
+                BlockKind::Thinking
+            }
+            Self::ToolCall(..) | Self::Ended(AssistantContentBlock::ToolCall(_)) => {
+                BlockKind::ToolCall
+            }
+        };
+        let tag = frame.type_name();
+        if actual == expected {
+            return error(format!(
+                "{tag} frame follows the end of block at index {index}"
+            ));
+        }
+        error(format!(
+            "{tag} frame expected {} block at index {index}, found {}",
+            expected.as_str(),
+            actual.as_str()
+        ))
+    }
+
+    fn finish(self) -> AssistantContentBlock {
+        match self {
+            Self::Text(start, delta) => AssistantContentBlock::Text(TextContent {
+                text: combined_text(&start.text, delta),
+                text_signature: start.text_signature.clone(),
+                cache_breakpoint: start.cache_breakpoint,
+            }),
+            Self::Thinking(start, delta) => AssistantContentBlock::Thinking(ThinkingContent {
+                thinking: combined_text(&start.thinking, delta),
+                thinking_signature: start.thinking_signature.clone(),
+                redacted: start.redacted,
+            }),
+            Self::ToolCall(start, json) => AssistantContentBlock::ToolCall(ToolCall {
+                id: start.id.clone(),
+                name: start.name.clone(),
+                arguments: json.as_deref().map_or_else(
+                    || start.arguments.clone(),
+                    |text| parse_streaming_json_object(Some(text)),
+                ),
+                thought_signature: start.thought_signature.clone(),
+                namespace: start.namespace.clone(),
+            }),
+            Self::Ended(content) => content,
+        }
+    }
+}
+
+fn combined_text(start: &Arc<str>, mut delta: String) -> Arc<str> {
+    if delta.is_empty() {
+        Arc::clone(start)
+    } else {
+        delta.insert_str(0, start);
+        delta.into()
+    }
+}
+
+impl<'a> Replay<'a> {
+    fn append(
+        &mut self,
+        index: usize,
+        block: ReplayBlock<'a>,
     ) -> Result<(), AssistantMessageFrameError> {
-        self.block(content_index, kind)?;
-        self.blocks.remove(&content_index);
+        let next = self.prefix + self.blocks.len();
+        if index != next {
+            let reason = if index < next {
+                "already exists"
+            } else {
+                "would leave a gap"
+            };
+            return Err(error(format!(
+                "Cannot start assistant message block at index {index}: {reason}"
+            )));
+        }
+        self.blocks.push(block);
         Ok(())
     }
 
-    fn encode_text_delta(
+    fn block(
         &mut self,
-        content_index: usize,
-        delta: &str,
-        kind: BlockKind,
-    ) -> Result<Option<AssistantMessageFrame>, AssistantMessageFrameError> {
-        let EncoderBlockState::Text {
-            covered_chars,
-            delta_chars,
-            ..
-        } = self.block(content_index, kind)?
-        else {
-            return Err(error("Unreachable text encoder state".to_owned()));
-        };
-        let delta_start = *delta_chars;
-        let delta_length = utf16_len(delta);
-        *delta_chars += delta_length;
-        let covered = covered_chars.saturating_sub(delta_start);
-        if covered >= delta_length {
-            return Ok(None);
-        }
-        let uncovered = utf16_suffix(delta, covered).to_owned();
-        Ok(Some(match kind {
-            BlockKind::Text => AssistantMessageFrame::TextDelta {
-                content_index,
-                delta: uncovered,
-            },
-            BlockKind::Thinking | BlockKind::ToolCall => AssistantMessageFrame::ThinkingDelta {
-                content_index,
-                delta: uncovered,
-            },
-        }))
+        frame: &AssistantMessageFrame,
+        index: usize,
+    ) -> Result<&mut ReplayBlock<'a>, AssistantMessageFrameError> {
+        index
+            .checked_sub(self.prefix)
+            .and_then(|offset| self.blocks.get_mut(offset))
+            .ok_or_else(|| {
+                error(format!(
+                    "{} frame has no started block at index {index}",
+                    frame.type_name()
+                ))
+            })
     }
-
-    fn encode_tool_call_delta(
-        &mut self,
-        content_index: usize,
-        delta: &str,
-    ) -> Result<Option<AssistantMessageFrame>, AssistantMessageFrameError> {
-        let EncoderBlockState::ToolCall {
-            caught_up,
-            catchup_json,
-            snapshot_arguments,
-        } = self.block(content_index, BlockKind::ToolCall)?
-        else {
-            return Err(error("Unreachable tool-call encoder state".to_owned()));
-        };
-        if *caught_up {
-            return Ok(
-                (!delta.is_empty()).then(|| AssistantMessageFrame::ToolCallDelta {
-                    content_index,
-                    delta: delta.to_owned(),
-                }),
-            );
-        }
-        catchup_json.push_str(delta);
-        let arguments = parse_streaming_json(Some(catchup_json));
-        if serialized_arguments(&arguments) != *snapshot_arguments {
-            // Legacy grammar calls include the initial input in toolcall_start,
-            // but their JSON delta stream still begins at an empty input. Its
-            // parsed arguments can therefore extend, rather than exactly
-            // reproduce, the start snapshot.
-            let snapshot = parse_streaming_json(Some(snapshot_arguments));
-            if !is_json_prefix(&snapshot, &arguments) {
-                return Ok(None);
-            }
-        }
-        *caught_up = true;
-        snapshot_arguments.clear();
-        let json = std::mem::take(catchup_json);
-        Ok(
-            (!json.is_empty()).then_some(AssistantMessageFrame::ToolCallCheckpoint {
-                content_index,
-                json,
-            }),
-        )
-    }
-}
-
-/// Reducer-side state of a started block.
-struct ReducerBlockState {
-    kind: BlockKind,
-    ended: bool,
-    /// Tool-call JSON received since the last checkpoint.
-    json: String,
-}
-
-fn append_block(
-    message: &mut AssistantMessage,
-    states: &mut Vec<(usize, ReducerBlockState)>,
-    content_index: usize,
-    block: AssistantContentBlock,
-) -> Result<(), AssistantMessageFrameError> {
-    if content_index != message.content.len() {
-        let reason = if content_index < message.content.len() {
-            "already exists"
-        } else {
-            "would leave a gap"
-        };
-        return Err(error(format!(
-            "Cannot start assistant message block at index {content_index}: {reason}"
-        )));
-    }
-    let kind = BlockKind::of(&block);
-    message.content.push(block);
-    states.retain(|(index, _)| *index != content_index);
-    states.push((
-        content_index,
-        ReducerBlockState {
-            kind,
-            ended: false,
-            json: String::new(),
-        },
-    ));
-    Ok(())
-}
-
-fn active_block<'a>(
-    message: &'a mut AssistantMessage,
-    states: &'a mut [(usize, ReducerBlockState)],
-    content_index: usize,
-    expected_kind: BlockKind,
-    frame_type: &str,
-) -> Result<(&'a mut AssistantContentBlock, &'a mut ReducerBlockState), AssistantMessageFrameError>
-{
-    let state = states
-        .iter_mut()
-        .find(|(index, _)| *index == content_index)
-        .map(|(_, state)| state);
-    let block = message.content.get_mut(content_index);
-    let (Some(state), Some(block)) = (state, block) else {
-        return Err(error(format!(
-            "{frame_type} frame has no started block at index {content_index}"
-        )));
-    };
-    if state.kind != expected_kind || BlockKind::of(block) != expected_kind {
-        return Err(error(format!(
-            "{frame_type} frame expected {} block at index {content_index}, found {}",
-            expected_kind.as_str(),
-            block.type_name()
-        )));
-    }
-    if state.ended {
-        return Err(error(format!(
-            "{frame_type} frame follows the end of block at index {content_index}"
-        )));
-    }
-    Ok((block, state))
 }
 
 /// Replay frames without mutating them. `Ok(None)` when there is no start frame.
@@ -751,166 +658,120 @@ fn active_block<'a>(
 pub fn reduce_assistant_message_frames<'a>(
     frames: impl IntoIterator<Item = &'a AssistantMessageFrame>,
 ) -> Result<Option<AssistantMessage>, AssistantMessageFrameError> {
-    let mut message: Option<AssistantMessage> = None;
-    let mut frame_before_start: Option<&'static str> = None;
-    // Started blocks in insertion order (TS `Map` iteration order).
-    let mut states: Vec<(usize, ReducerBlockState)> = Vec::new();
+    use AssistantMessageFrame as Frame;
+    use ReplayBlock::{Ended, Text, Thinking, ToolCall as Call};
 
+    let mut frames = frames.into_iter();
+    let Some(first) = frames.next() else {
+        return Ok(None);
+    };
+    let Frame::Start { partial } = first else {
+        if frames.any(|frame| matches!(frame, Frame::Start { .. })) {
+            return Err(error(format!(
+                "{} frame appears before the start frame",
+                first.type_name()
+            )));
+        }
+        return Ok(None);
+    };
+    let mut replay = Replay {
+        prefix: partial.content.len(),
+        blocks: Vec::new(),
+    };
     for frame in frames {
-        if let AssistantMessageFrame::Start { partial } = frame {
-            if message.is_some() {
+        match frame {
+            Frame::Start { .. } => {
                 return Err(error(
                     "Assistant message frame sequence contains more than one start frame"
                         .to_owned(),
-                ));
+                ))
             }
-            if let Some(before) = frame_before_start {
-                return Err(error(format!(
-                    "{before} frame appears before the start frame"
-                )));
-            }
-            message = Some(partial.clone());
-            continue;
-        }
-        let Some(message) = message.as_mut() else {
-            frame_before_start.get_or_insert_with(|| frame.type_name());
-            continue;
-        };
-        let frame_type = frame.type_name();
-
-        match frame {
-            AssistantMessageFrame::Start { .. } => {}
-            AssistantMessageFrame::TextStart {
+            Frame::TextStart {
                 content_index,
                 content,
-            } => {
-                append_block(
-                    message,
-                    &mut states,
-                    *content_index,
-                    AssistantContentBlock::Text(content.clone()),
-                )?;
-            }
-            AssistantMessageFrame::TextDelta {
+            } => replay.append(*content_index, Text(content, String::new()))?,
+            Frame::ThinkingStart {
+                content_index,
+                content,
+            } => replay.append(*content_index, Thinking(content, String::new()))?,
+            Frame::ToolCallStart {
+                content_index,
+                tool_call,
+            } => replay.append(*content_index, Call(tool_call, None))?,
+            Frame::TextDelta {
                 content_index,
                 delta,
             } => {
-                let (block, _) = active_block(
-                    message,
-                    &mut states,
-                    *content_index,
-                    BlockKind::Text,
-                    frame_type,
-                )?;
-                if let AssistantContentBlock::Text(text) = block {
-                    text.text = format!("{}{delta}", text.text).into();
+                let block = replay.block(frame, *content_index)?;
+                let Text(_, buffer) = block else {
+                    return Err(block.invalid(frame, *content_index, BlockKind::Text));
+                };
+                buffer.push_str(delta);
+            }
+            Frame::ThinkingDelta {
+                content_index,
+                delta,
+            } => {
+                let block = replay.block(frame, *content_index)?;
+                let Thinking(_, buffer) = block else {
+                    return Err(block.invalid(frame, *content_index, BlockKind::Thinking));
+                };
+                buffer.push_str(delta);
+            }
+            Frame::ToolCallDelta {
+                content_index,
+                delta,
+            } => {
+                let block = replay.block(frame, *content_index)?;
+                let Call(_, json) = block else {
+                    return Err(block.invalid(frame, *content_index, BlockKind::ToolCall));
+                };
+                if !delta.is_empty() {
+                    json.get_or_insert_with(String::new).push_str(delta);
                 }
             }
-            AssistantMessageFrame::TextEnd {
+            Frame::ToolCallCheckpoint {
+                content_index,
+                json,
+            } => {
+                let block = replay.block(frame, *content_index)?;
+                let Call(_, buffer) = block else {
+                    return Err(block.invalid(frame, *content_index, BlockKind::ToolCall));
+                };
+                buffer.get_or_insert_with(String::new).clone_from(json);
+            }
+            Frame::TextEnd {
                 content_index,
                 content,
                 text_signature,
             } => {
-                let (block, state) = active_block(
-                    message,
-                    &mut states,
-                    *content_index,
-                    BlockKind::Text,
-                    frame_type,
-                )?;
-                if let AssistantContentBlock::Text(text) = block {
-                    text.text.clone_from(&Arc::from(&**content));
-                    text.text_signature.clone_from(text_signature);
-                }
-                state.ended = true;
+                let block = replay.block(frame, *content_index)?;
+                let Text(start, _) = block else {
+                    return Err(block.invalid(frame, *content_index, BlockKind::Text));
+                };
+                *block = Ended(AssistantContentBlock::Text(TextContent {
+                    text: Arc::from(content.as_str()),
+                    text_signature: text_signature.clone(),
+                    cache_breakpoint: start.cache_breakpoint,
+                }));
             }
-            AssistantMessageFrame::ThinkingStart {
-                content_index,
-                content,
-            } => {
-                append_block(
-                    message,
-                    &mut states,
-                    *content_index,
-                    AssistantContentBlock::Thinking(content.clone()),
-                )?;
-            }
-            AssistantMessageFrame::ThinkingDelta {
-                content_index,
-                delta,
-            } => {
-                let (block, _) = active_block(
-                    message,
-                    &mut states,
-                    *content_index,
-                    BlockKind::Thinking,
-                    frame_type,
-                )?;
-                if let AssistantContentBlock::Thinking(thinking) = block {
-                    thinking.thinking = format!("{}{delta}", thinking.thinking).into();
-                }
-            }
-            AssistantMessageFrame::ThinkingEnd {
+            Frame::ThinkingEnd {
                 content_index,
                 content,
                 thinking_signature,
                 redacted,
             } => {
-                let (block, state) = active_block(
-                    message,
-                    &mut states,
-                    *content_index,
-                    BlockKind::Thinking,
-                    frame_type,
-                )?;
-                if let AssistantContentBlock::Thinking(thinking) = block {
-                    thinking.thinking.clone_from(&Arc::from(&**content));
-                    thinking.thinking_signature.clone_from(thinking_signature);
-                    thinking.redacted = *redacted;
-                }
-                state.ended = true;
+                let block = replay.block(frame, *content_index)?;
+                let Thinking(..) = block else {
+                    return Err(block.invalid(frame, *content_index, BlockKind::Thinking));
+                };
+                *block = Ended(AssistantContentBlock::Thinking(ThinkingContent {
+                    thinking: Arc::from(content.as_str()),
+                    thinking_signature: thinking_signature.clone(),
+                    redacted: *redacted,
+                }));
             }
-            AssistantMessageFrame::ToolCallStart {
-                content_index,
-                tool_call,
-            } => {
-                append_block(
-                    message,
-                    &mut states,
-                    *content_index,
-                    AssistantContentBlock::ToolCall(tool_call.clone()),
-                )?;
-            }
-            AssistantMessageFrame::ToolCallCheckpoint {
-                content_index,
-                json,
-            } => {
-                let (block, state) = active_block(
-                    message,
-                    &mut states,
-                    *content_index,
-                    BlockKind::ToolCall,
-                    frame_type,
-                )?;
-                state.json.clone_from(json);
-                if let AssistantContentBlock::ToolCall(call) = block {
-                    call.arguments = parse_streaming_json_object(Some(json));
-                }
-            }
-            AssistantMessageFrame::ToolCallDelta {
-                content_index,
-                delta,
-            } => {
-                let (_, state) = active_block(
-                    message,
-                    &mut states,
-                    *content_index,
-                    BlockKind::ToolCall,
-                    frame_type,
-                )?;
-                state.json.push_str(delta);
-            }
-            AssistantMessageFrame::ToolCallEnd {
+            Frame::ToolCallEnd {
                 content_index,
                 id,
                 name,
@@ -918,36 +779,24 @@ pub fn reduce_assistant_message_frames<'a>(
                 thought_signature,
                 namespace,
             } => {
-                let (block, state) = active_block(
-                    message,
-                    &mut states,
-                    *content_index,
-                    BlockKind::ToolCall,
-                    frame_type,
-                )?;
-                if let AssistantContentBlock::ToolCall(call) = block {
-                    call.id.clone_from(id);
-                    call.name.clone_from(name);
-                    call.arguments.clone_from(arguments);
-                    call.thought_signature.clone_from(thought_signature);
-                    call.namespace.clone_from(namespace);
-                }
-                state.ended = true;
+                let block = replay.block(frame, *content_index)?;
+                let Call(..) = block else {
+                    return Err(block.invalid(frame, *content_index, BlockKind::ToolCall));
+                };
+                *block = Ended(AssistantContentBlock::ToolCall(ToolCall {
+                    id: id.clone(),
+                    name: name.clone(),
+                    arguments: arguments.clone(),
+                    thought_signature: thought_signature.clone(),
+                    namespace: namespace.clone(),
+                }));
             }
         }
     }
-
-    let Some(mut message) = message else {
-        return Ok(None);
-    };
-    for (content_index, state) in states.iter().filter(|(_, state)| {
-        state.kind == BlockKind::ToolCall && !state.ended && !state.json.is_empty()
-    }) {
-        if let Some(AssistantContentBlock::ToolCall(call)) = message.content.get_mut(*content_index)
-        {
-            call.arguments = parse_streaming_json_object(Some(&state.json));
-        }
-    }
+    let mut message = partial.clone();
+    message
+        .content
+        .extend(replay.blocks.into_iter().map(ReplayBlock::finish));
     Ok(Some(message))
 }
 

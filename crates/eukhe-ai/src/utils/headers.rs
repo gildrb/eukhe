@@ -4,9 +4,33 @@ use reqwest::header::HeaderMap;
 
 use eukhe_types::pi_ai::{IndexMap, ProviderHeaders};
 
+/// Auth is supplied by any accepted, nonblank header, even among case aliases.
+pub(crate) fn has_nonblank_header(headers: Option<&ProviderHeaders>, names: &[&str]) -> bool {
+    headers.is_some_and(|headers| {
+        headers.iter().any(|(key, value)| {
+            names.iter().any(|name| key.eq_ignore_ascii_case(name))
+                && value
+                    .as_deref()
+                    .is_some_and(|value| !super::js::js_trim(value).is_empty())
+        })
+    })
+}
+
 /// Fetch's isomorphic decode of a header value: each byte is one code point.
 fn isomorphic_decode(bytes: &[u8]) -> String {
-    bytes.iter().map(|&byte| char::from(byte)).collect()
+    bytes.iter().copied().map(char::from).collect()
+}
+
+/// Join all values for `name`, decoding each byte as one code point.
+pub(super) fn joined_header(headers: &HeaderMap, name: &str) -> Option<String> {
+    let mut values = headers.get_all(name).iter();
+    let first = values.next()?;
+    let mut joined = isomorphic_decode(first.as_bytes());
+    for value in values {
+        joined.push_str(", ");
+        joined.extend(value.as_bytes().iter().copied().map(char::from));
+    }
+    Some(joined)
 }
 
 /// TS `headersToRecord(headers)`: the `Headers.entries()` view of a response's
@@ -21,14 +45,14 @@ pub fn headers_to_record(headers: &HeaderMap) -> IndexMap<String, String> {
     names.sort_unstable();
     let mut record = IndexMap::with_capacity(names.len());
     for name in names {
-        let mut values = headers
-            .get_all(name)
-            .iter()
-            .map(|value| isomorphic_decode(value.as_bytes()));
         let value = if name == "set-cookie" {
-            values.next_back().unwrap_or_default()
+            headers
+                .get_all(name)
+                .iter()
+                .next_back()
+                .map_or_default(|value| isomorphic_decode(value.as_bytes()))
         } else {
-            values.collect::<Vec<_>>().join(", ")
+            joined_header(headers, name).unwrap_or_default()
         };
         record.insert(name.to_owned(), value);
     }

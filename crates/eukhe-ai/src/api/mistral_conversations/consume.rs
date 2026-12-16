@@ -15,7 +15,6 @@ use crate::utils::diagnostics::{type_error, Thrown};
 use crate::utils::event_stream::AssistantMessageEventStream;
 use crate::utils::js::{js_to_string, js_truthy, json_stringify};
 use crate::utils::json_parse::{parse_streaming_json_object, parse_tool_call_arguments};
-use crate::utils::sanitize_unicode::sanitize_surrogates;
 use crate::utils::wire_type::parse_tag;
 
 /// A content chunk's `type`.
@@ -162,7 +161,11 @@ impl ChatStreamState<'_> {
         }
     }
 
+    /// Empty deltas around tool calls must not split a thinking block.
     fn append_text(&mut self, delta: String) {
+        if delta.is_empty() {
+            return;
+        }
         if self.current != Some(CurrentBlock::Text) {
             self.finish_current_block();
             self.current = Some(CurrentBlock::Text);
@@ -208,17 +211,6 @@ impl ChatStreamState<'_> {
         });
     }
 
-    /// Sanitize a content delta and append it when non-empty. GLM models on
-    /// Mistral send empty content deltas around thinking and tool calls.
-    /// Opening a block for them splits thinking into multiple blocks, which
-    /// Mistral rejects on replay.
-    fn append_text_delta(&mut self, text: &str) {
-        let delta = sanitize_surrogates(text).into_owned();
-        if !delta.is_empty() {
-            self.append_text(delta);
-        }
-    }
-
     fn apply_usage(&mut self, model: &Model, usage: &JsonObject) {
         let prompt_tokens = number_or_zero(usage.get("prompt_tokens"));
         let cached_prompt_tokens = get_mistral_cached_prompt_tokens(usage, prompt_tokens);
@@ -229,10 +221,7 @@ impl ChatStreamState<'_> {
         output_usage.cache_write = 0;
         let total = number_or_zero(usage.get("total_tokens"));
         output_usage.total_tokens = if total == 0.0 {
-            output_usage.input
-                + output_usage.output
-                + output_usage.cache_read
-                + output_usage.cache_write
+            output_usage.component_tokens()
         } else {
             tokens(total)
         };
@@ -240,9 +229,9 @@ impl ChatStreamState<'_> {
     }
 
     fn apply_content(&mut self, content: &JsonValue) -> Result<(), Thrown> {
-        let items: Vec<&JsonValue> = match content {
-            JsonValue::String(_) => vec![content],
-            JsonValue::Array(items) => items.iter().collect(),
+        let items: &[JsonValue] = match content {
+            JsonValue::String(_) => std::slice::from_ref(content),
+            JsonValue::Array(items) => items,
             JsonValue::Null => return Ok(()),
             JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::Object(_) => {
                 return Err(type_error("delta.content is not iterable"))
@@ -250,7 +239,7 @@ impl ChatStreamState<'_> {
         };
         for item in items {
             match item {
-                JsonValue::String(text) => self.append_text_delta(text),
+                JsonValue::String(text) => self.append_text(text.clone()),
                 JsonValue::Null => {
                     return Err(type_error(
                         "Cannot read properties of null (reading 'type')",
@@ -262,22 +251,18 @@ impl ChatStreamState<'_> {
                     .and_then(parse_tag)
                 {
                     Some(ChunkType::Thinking) => {
-                        let delta_text: String = chunk
+                        let delta: String = chunk
                             .get("thinking")
                             .and_then(JsonValue::as_array)
                             .into_iter()
                             .flatten()
                             .filter_map(|part| part.get("text").and_then(JsonValue::as_str))
                             .collect();
-                        let delta = sanitize_surrogates(&delta_text).into_owned();
                         if !delta.is_empty() {
                             self.append_thinking(delta);
                         }
                     }
-                    Some(ChunkType::Text) => {
-                        let text = text_or_empty(chunk.get("text"));
-                        self.append_text_delta(&text);
-                    }
+                    Some(ChunkType::Text) => self.append_text(text_or_empty(chunk.get("text"))),
                     None => {}
                 },
                 JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::Array(_) => {}
@@ -288,19 +273,19 @@ impl ChatStreamState<'_> {
 
     fn apply_tool_call(&mut self, tool_call: &JsonValue) -> Result<(), Thrown> {
         self.finish_current_block();
-        let index = tool_call.get("index").filter(|value| !value.is_null());
+        let index = tool_call
+            .get("index")
+            .filter(|value| !value.is_null())
+            .map(js_to_string);
         let call_id = match tool_call.get("id").and_then(JsonValue::as_str) {
             Some(id) if !id.is_empty() && id != "null" => id.to_owned(),
             _ => derive_mistral_tool_call_id(
-                &format!(
-                    "toolcall:{}",
-                    index.map_or_else(|| "0".to_owned(), js_to_string)
-                ),
+                &format!("toolcall:{}", index.as_deref().unwrap_or("0")),
                 0,
             ),
         };
         let key = match index {
-            Some(index) => ToolKey::Index(js_to_string(index)),
+            Some(index) => ToolKey::Index(index),
             None => ToolKey::Id(call_id.clone()),
         };
         let function = match tool_call.get("function") {

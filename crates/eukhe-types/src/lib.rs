@@ -17,6 +17,8 @@ pub mod acceptance;
 pub mod ai;
 pub mod budget;
 pub mod budget_input;
+pub mod calendar;
+pub mod cron;
 pub mod custom_type;
 pub mod cvar;
 pub mod daemon;

@@ -161,6 +161,12 @@ pub(crate) fn js_number_from_string(value: &str) -> f64 {
     trimmed.parse::<f64>().unwrap_or(f64::NAN)
 }
 
+pub(crate) fn jwt_payload(token: &str) -> Option<&str> {
+    let (_, rest) = token.split_once('.')?;
+    let (payload, signature) = rest.split_once('.')?;
+    (!signature.contains('.')).then_some(payload)
+}
+
 /// `JSON.parse(atob(token.split(".")[1]))` for a three-part JWT; `None` when
 /// anything fails. `atob` yields one char per byte (Latin-1).
 pub(crate) fn decode_jwt_payload(token: &str) -> Option<serde_json::Value> {
@@ -171,11 +177,7 @@ pub(crate) fn decode_jwt_payload(token: &str) -> Option<serde_json::Value> {
         &base64::alphabet::STANDARD,
         GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent),
     );
-    let parts: Vec<&str> = token.split('.').collect();
-    if parts.len() != 3 {
-        return None;
-    }
-    let bytes = FORGIVING.decode(parts[1]).ok()?;
+    let bytes = FORGIVING.decode(jwt_payload(token)?).ok()?;
     let decoded: String = bytes.iter().map(|&byte| char::from(byte)).collect();
     serde_json::from_str(&decoded).ok()
 }

@@ -130,8 +130,6 @@ pub(crate) fn test(format: &str, value: &str) -> bool {
     }
 }
 
-const DAYS: [u32; 13] = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-
 /// Both grammars check ASCII digits and field widths before conversion.
 fn digits(group: &str) -> u32 {
     group
@@ -143,12 +141,11 @@ fn is_date(value: &str) -> bool {
     if !DATE.test(value) {
         return false;
     }
-    let year = digits(&value[..4]);
-    let month = digits(&value[5..7]) as usize;
-    let day = digits(&value[8..]);
-    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
-    let limit = DAYS.get(month).copied().unwrap_or(0) + u32::from(month == 2 && leap);
-    (1..=limit).contains(&day)
+    eukhe_types::calendar::valid_date(
+        i64::from(digits(&value[..4])),
+        digits(&value[5..7]),
+        digits(&value[8..]),
+    )
 }
 
 /// `IsTime(value, strictTimeZone = true)`.

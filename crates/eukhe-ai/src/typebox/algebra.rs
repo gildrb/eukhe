@@ -30,6 +30,11 @@ pub(crate) fn is_kind(value: &JsonValue, expected: &str) -> bool {
     kind(value) == Some(expected)
 }
 
+/// Whether `value` is `Any` or `Unknown`, the two kinds every type extends.
+fn is_any_or_unknown(value: &JsonValue) -> bool {
+    matches!(kind(value), Some("Any" | "Unknown"))
+}
+
 fn has_key(value: &JsonValue, key: &str) -> bool {
     field(value, key).is_some()
 }
@@ -63,12 +68,10 @@ fn array_field<'a>(value: &'a JsonValue, key: &str) -> &'a [JsonValue] {
 }
 
 /// `Guard.Keys(object)` entries of a properties-like map, in JS order.
-fn entries(value: Option<&JsonValue>) -> Vec<(String, JsonValue)> {
+fn entries(value: Option<&JsonValue>) -> Vec<(&String, &JsonValue)> {
     value
         .and_then(JsonValue::as_object)
-        .map_or_else(Vec::new, |map| {
-            js_ordered_object(map.clone()).into_iter().collect()
-        })
+        .map_or_else(Vec::new, js_object_entries)
 }
 
 // ------------------------------------------------------------------
@@ -116,8 +119,9 @@ pub(crate) fn update(
     hidden: &[(&str, JsonValue)],
     enumerable: &JsonObject,
 ) -> JsonValue {
-    let JsonValue::Object(mut map) = memory_clone(value) else {
-        return memory_clone(value);
+    let cloned = memory_clone(value);
+    let JsonValue::Object(mut map) = cloned else {
+        return cloned;
     };
     for (key, value) in hidden {
         define(&mut map, key, value.clone());
@@ -148,32 +152,20 @@ fn options_of(value: &JsonValue, keys: &[&str]) -> JsonObject {
         .collect()
 }
 
-fn add_optional(value: &JsonValue) -> JsonValue {
-    update(
-        value,
-        &[("~optional", JsonValue::Bool(true))],
-        &JsonObject::new(),
-    )
-}
-
-fn add_readonly(value: &JsonValue) -> JsonValue {
-    update(
-        value,
-        &[("~readonly", JsonValue::Bool(true))],
-        &JsonObject::new(),
-    )
-}
-
 /// Re-applies the optional and readonly modifiers, optional first: the order
 /// `Memory.Update` writes them in.
 fn with_modifiers(value: JsonValue, optional: bool, readonly: bool) -> JsonValue {
-    let value = if optional {
-        add_optional(&value)
-    } else {
-        value
-    };
-    if readonly {
-        add_readonly(&value)
+    let value = apply_modifier(value, optional, "~optional");
+    apply_modifier(value, readonly, "~readonly")
+}
+
+fn apply_modifier(value: JsonValue, enabled: bool, marker: &str) -> JsonValue {
+    if enabled {
+        update(
+            &value,
+            &[(marker, JsonValue::Bool(true))],
+            &JsonObject::new(),
+        )
     } else {
         value
     }
@@ -198,19 +190,11 @@ fn literal_kind(constant: &JsonValue) -> Option<&'static str> {
     }
 }
 
-/// The enumerable fields every `~kind` whose JSON `type` is `object` starts
-/// with (`object` and `record`).
-fn object_type_fields() -> JsonObject {
+/// The enumerable fields every `~kind` whose JSON `type` is `type_name`
+/// starts with (`object` for `object`/`record`, `array` for `array`/`tuple`).
+fn type_fields(type_name: &str) -> JsonObject {
     let mut fields = JsonObject::new();
-    fields.insert("type".to_owned(), JsonValue::String("object".to_owned()));
-    fields
-}
-
-/// The enumerable fields every `~kind` whose JSON `type` is `array` starts
-/// with (`array` and `tuple`).
-fn array_type_fields() -> JsonObject {
-    let mut fields = JsonObject::new();
-    fields.insert("type".to_owned(), JsonValue::String("array".to_owned()));
+    fields.insert("type".to_owned(), JsonValue::String(type_name.to_owned()));
     fields
 }
 
@@ -254,7 +238,7 @@ pub(crate) fn object(properties: JsonObject, options: &JsonObject) -> JsonValue 
         .filter(|(_, property)| !is_optional(property))
         .map(|(key, _)| JsonValue::String(key.clone()))
         .collect();
-    let mut enumerable = object_type_fields();
+    let mut enumerable = type_fields("object");
     if !required.is_empty() {
         enumerable.insert("required".to_owned(), JsonValue::Array(required));
     }
@@ -263,14 +247,14 @@ pub(crate) fn object(properties: JsonObject, options: &JsonObject) -> JsonValue 
 }
 
 fn array(items: JsonValue, options: &JsonObject) -> JsonValue {
-    let mut enumerable = array_type_fields();
+    let mut enumerable = type_fields("array");
     enumerable.insert("items".to_owned(), items);
     create("Array", enumerable, options)
 }
 
 pub(crate) fn tuple(items: Vec<JsonValue>, options: &JsonObject) -> JsonValue {
     let length = items.len();
-    let mut enumerable = array_type_fields();
+    let mut enumerable = type_fields("array");
     enumerable.insert("additionalItems".to_owned(), JsonValue::Bool(false));
     enumerable.insert("items".to_owned(), JsonValue::Array(items));
     enumerable.insert("minItems".to_owned(), JsonValue::from(length));
@@ -289,7 +273,7 @@ fn union_with(types: Vec<JsonValue>, options: &JsonObject) -> JsonValue {
 pub(crate) fn record(pattern: &str, value: JsonValue) -> JsonValue {
     let mut pattern_properties = JsonObject::new();
     pattern_properties.insert(pattern.to_owned(), value);
-    let mut enumerable = object_type_fields();
+    let mut enumerable = type_fields("object");
     enumerable.insert(
         "patternProperties".to_owned(),
         JsonValue::Object(pattern_properties),
@@ -299,11 +283,10 @@ pub(crate) fn record(pattern: &str, value: JsonValue) -> JsonValue {
 
 /// `RecordPattern(type)` and `RecordValue(type)`: the first
 /// `patternProperties` entry.
-fn record_entry(value: &JsonValue) -> Option<(String, JsonValue)> {
-    field(value, "patternProperties")
-        .and_then(JsonValue::as_object)
-        .and_then(|map| js_object_entries(map).into_iter().next())
-        .map(|(key, value)| (key.clone(), value.clone()))
+fn record_entry(value: &JsonValue) -> Option<(&String, &JsonValue)> {
+    entries(field(value, "patternProperties"))
+        .into_iter()
+        .next()
 }
 
 // ------------------------------------------------------------------
@@ -329,13 +312,13 @@ pub(crate) fn instantiate(value: &JsonValue) -> JsonValue {
         Some("Object") => object(
             entries(field(value, "properties"))
                 .into_iter()
-                .map(|(key, property)| (key, instantiate(&property)))
+                .map(|(key, property)| (key.clone(), instantiate(property)))
                 .collect(),
             &options_of(value, &["~kind", "type", "properties", "required"]),
         ),
         Some("Record") => record_entry(value).map_or_else(
             || value.clone(),
-            |(pattern, property)| record(&pattern, instantiate(&property)),
+            |(pattern, property)| record(pattern, instantiate(property)),
         ),
         Some("Tuple") => tuple(
             array_field(value, "items")
@@ -396,7 +379,9 @@ pub(crate) fn evaluate_union(types: &[JsonValue]) -> Result<JsonValue, JsError> 
 
 /// `EvaluateIntersect(types)`.
 pub(crate) fn evaluate_intersect(types: &[JsonValue]) -> Result<JsonValue, JsError> {
-    let distribution = distribute(types, Vec::new())?;
+    let distribution = types.iter().try_fold(Vec::new(), |previous, value| {
+        distribute(&previous, value, Vec::new())
+    })?;
     let broadened = broaden(&distribution)?;
     evaluate_union(&broadened)
 }
@@ -445,22 +430,26 @@ fn flatten(types: Vec<JsonValue>) -> Vec<JsonValue> {
     result
 }
 
-fn distribute(types: &[JsonValue], mut result: Vec<JsonValue>) -> Result<Vec<JsonValue>, JsError> {
-    for value in types {
-        result = match (is_kind(value, "Union"), result.is_empty()) {
-            (true, _) => {
-                let mut distributed = Vec::new();
-                for member in array_field(value, "anyOf") {
-                    distributed.extend(distribute(std::slice::from_ref(member), result.clone())?);
-                }
-                distributed
-            }
-            (false, true) => vec![value.clone()],
-            (false, false) => result
-                .iter()
-                .map(|left| distribute_operation(left, value))
-                .collect::<Result<_, _>>()?,
-        };
+/// Every arm distributes over the same preceding operands, in member order.
+fn distribute(
+    previous: &[JsonValue],
+    value: &JsonValue,
+    mut result: Vec<JsonValue>,
+) -> Result<Vec<JsonValue>, JsError> {
+    if is_kind(value, "Union") {
+        return array_field(value, "anyOf")
+            .iter()
+            .try_fold(result, |output, member| {
+                distribute(previous, member, output)
+            });
+    }
+    if previous.is_empty() {
+        result.push(value.clone());
+    } else {
+        result.reserve(previous.len());
+        for left in previous {
+            result.push(distribute_operation(left, value)?);
+        }
     }
     Ok(result)
 }
@@ -474,10 +463,6 @@ fn distribute_operation(left: &JsonValue, right: &JsonValue) -> Result<JsonValue
     }
 }
 
-fn can_composite(value: &JsonValue) -> bool {
-    is_kind(value, "Object") || is_kind(value, "Tuple")
-}
-
 #[allow(clippy::match_same_arms)] // `Narrow` tests the left operand before the right; the order matters.
 fn narrow(left: JsonValue, right: JsonValue) -> Result<JsonValue, JsError> {
     Ok(match (kind(&left), kind(&right)) {
@@ -485,58 +470,53 @@ fn narrow(left: JsonValue, right: JsonValue) -> Result<JsonValue, JsError> {
         (Some("Unknown"), _) => right,
         (_, Some("Never" | "Any")) => right,
         (_, Some("Unknown")) => left,
-        _ => match (can_composite(&left), can_composite(&right)) {
-            (true, true) => composite(&left, &right)?,
-            (true, false) => left,
-            (false, true) => right,
-            (false, false) => match compare(&left, &right)? {
-                Comparison::LeftInside => left,
-                Comparison::RightInside | Comparison::Equal => right,
-                Comparison::Disjoint => never(),
-            },
+        (Some("Object" | "Tuple"), Some("Object" | "Tuple")) => composite(left, right)?,
+        (Some("Object" | "Tuple"), _) => left,
+        (_, Some("Object" | "Tuple")) => right,
+        _ => match compare(&left, &right)? {
+            Comparison::LeftInside => left,
+            Comparison::RightInside | Comparison::Equal => right,
+            Comparison::Disjoint => never(),
         },
     })
 }
 
-fn composite_properties_of(value: &JsonValue) -> Vec<(String, JsonValue)> {
-    if is_kind(value, "Object") {
-        entries(field(value, "properties"))
-    } else if is_kind(value, "Tuple") {
-        array_field(value, "items")
-            .iter()
-            .enumerate()
-            .map(|(index, item)| (index.to_string(), item.clone()))
-            .collect()
-    } else {
-        Vec::new()
+/// Both operands have already narrowed to objects or tuples.
+fn composite_properties_of(mut value: JsonValue) -> JsonObject {
+    if is_kind(&value, "Tuple") {
+        return match value.as_object_mut().and_then(|map| map.remove("items")) {
+            Some(JsonValue::Array(items)) => items
+                .into_iter()
+                .enumerate()
+                .map(|(index, item)| (index.to_string(), item))
+                .collect(),
+            Some(_) | None => JsonObject::new(),
+        };
+    }
+    match value
+        .as_object_mut()
+        .and_then(|map| map.remove("properties"))
+    {
+        Some(JsonValue::Object(properties)) => js_ordered_object(properties),
+        Some(_) | None => JsonObject::new(),
     }
 }
 
 /// `Composite(left, right)`: an object with the properties of both; shared
 /// properties intersect.
-fn composite(left: &JsonValue, right: &JsonValue) -> Result<JsonValue, JsError> {
-    let left = composite_properties_of(left);
+fn composite(left: JsonValue, right: JsonValue) -> Result<JsonValue, JsError> {
+    let mut properties = composite_properties_of(left);
     let right = composite_properties_of(right);
-    let mut keys: Vec<&str> = left.iter().map(|(key, _)| key.as_str()).collect();
-    for (key, _) in &right {
-        if !keys.contains(&key.as_str()) {
-            keys.push(key);
+    // Shared properties can throw. Evaluate them in the left operand's order.
+    for (key, property) in &mut properties {
+        if let Some(other) = right.get(key) {
+            *property = composite_property(property, other)?;
         }
     }
-    let find = |properties: &[(String, JsonValue)], key: &str| {
-        properties
-            .iter()
-            .find(|(name, _)| name == key)
-            .map(|(_, value)| value.clone())
-    };
-    let mut properties = JsonObject::new();
-    for key in keys {
-        let property = match (find(&left, key), find(&right, key)) {
-            (Some(left), Some(right)) => composite_property(&left, &right)?,
-            (Some(only), None) | (None, Some(only)) => only,
-            (None, None) => never(),
-        };
-        properties.insert(key.to_owned(), property);
+    for (key, property) in right {
+        if !properties.contains_key(&key) {
+            properties.insert(key, property);
+        }
     }
     Ok(object(properties, &JsonObject::new()))
 }
@@ -563,26 +543,22 @@ pub(crate) enum Comparison {
 }
 
 fn compare(left: &JsonValue, right: &JsonValue) -> Result<Comparison, JsError> {
-    Ok(match (extends(left, right)?, extends(right, left)?) {
-        (true, true) => Comparison::Equal,
-        (true, false) => Comparison::LeftInside,
-        (false, true) => Comparison::RightInside,
-        (false, false) => Comparison::Disjoint,
-    })
+    // Both directions use the same canonical operands. Unsafe schemas are Unknown.
+    let left_unknown = is_unsafe(left).then(unknown);
+    let right_unknown = is_unsafe(right).then(unknown);
+    let left = left_unknown.as_ref().unwrap_or(left);
+    let right = right_unknown.as_ref().unwrap_or(right);
+    Ok(
+        match (extends_left(left, right)?, extends_left(right, left)?) {
+            (true, true) => Comparison::Equal,
+            (true, false) => Comparison::LeftInside,
+            (false, true) => Comparison::RightInside,
+            (false, false) => Comparison::Disjoint,
+        },
+    )
 }
 
 /// `Extends({}, left, right)` is true-like (`ExtendsTrue` or `ExtendsUnion`).
-fn extends(left: &JsonValue, right: &JsonValue) -> Result<bool, JsError> {
-    let canonical = |value: &JsonValue| {
-        if is_unsafe(value) {
-            unknown()
-        } else {
-            value.clone()
-        }
-    };
-    extends_left(&canonical(left), &canonical(right))
-}
-
 fn extends_left(left: &JsonValue, right: &JsonValue) -> Result<bool, JsError> {
     match kind(left) {
         // `ExtendsAny` yields `ExtendsUnion` (true-like) when not true.
@@ -617,7 +593,7 @@ fn extends_left(left: &JsonValue, right: &JsonValue) -> Result<bool, JsError> {
             let right_types = array_field(right, "anyOf");
             all_of(left_types, |member| some_extends(member, right_types))
         }
-        Some("Unknown") => Ok(matches!(kind(right), Some("Any" | "Unknown"))),
+        Some("Unknown") => Ok(is_any_or_unknown(right)),
         _ => Ok(false),
     }
 }
@@ -699,28 +675,28 @@ fn extends_property(left: &JsonValue, right: &JsonValue) -> Result<bool, JsError
 }
 
 fn extends_object(left: &JsonValue, right: &JsonValue) -> Result<bool, JsError> {
-    let left_properties = entries(field(left, "properties"));
-    if is_kind(right, "Record") {
-        let Some((_, value)) = record_entry(right) else {
-            return Ok(false);
-        };
-        return all_of(&left_properties, |(_, property)| {
-            extends_left(property, &value)
-        });
-    }
-    if is_kind(right, "Object") {
-        for (key, right_property) in entries(field(right, "properties")) {
-            let satisfied = match left_properties.iter().find(|(name, _)| *name == key) {
-                Some((_, left_property)) => extends_property(left_property, &right_property)?,
-                None => is_optional(&right_property),
-            };
-            if !satisfied {
+    let properties = field(left, "properties");
+    match kind(right) {
+        Some("Record") => {
+            let Some((_, value)) = record_entry(right) else {
                 return Ok(false);
-            }
+            };
+            all_of(entries(properties), |(_, property)| {
+                extends_left(property, value)
+            })
         }
-        return Ok(true);
+        Some("Object") => {
+            let properties = properties.and_then(JsonValue::as_object);
+            all_of(
+                entries(field(right, "properties")),
+                |(key, right_property)| match properties.and_then(|map| map.get(key)) {
+                    Some(left_property) => extends_property(left_property, right_property),
+                    None => Ok(is_optional(right_property)),
+                },
+            )
+        }
+        _ => extends_right(left, right),
     }
-    extends_right(left, right)
 }
 
 fn extends_record(left: &JsonValue, right: &JsonValue) -> Result<bool, JsError> {
@@ -728,10 +704,12 @@ fn extends_record(left: &JsonValue, right: &JsonValue) -> Result<bool, JsError> 
         Some("Record") => record_entry(left)
             .zip(record_entry(right))
             .map_or(Ok(false), |((_, left), (_, right))| {
-                extends_left(&left, &right)
+                extends_left(left, right)
             }),
-        Some("Object") => Ok(entries(field(right, "properties")).is_empty()),
-        _ => Ok(is_kind(right, "Any") || is_kind(right, "Unknown")),
+        Some("Object") => Ok(field(right, "properties")
+            .and_then(JsonValue::as_object)
+            .is_none_or(JsonObject::is_empty)),
+        _ => Ok(is_any_or_unknown(right)),
     }
 }
 

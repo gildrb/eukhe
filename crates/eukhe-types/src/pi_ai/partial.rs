@@ -95,14 +95,14 @@ fn grow(shared: &mut AssistantMessage, output: &AssistantMessage, index: usize) 
     };
     match (target, source) {
         (AssistantContentBlock::Text(target), AssistantContentBlock::Text(source)) => {
-            append(&mut target.text, &source.text);
+            target.text = Arc::clone(&source.text);
             assign(&mut target.text_signature, &source.text_signature);
             assign(&mut target.cache_breakpoint, &source.cache_breakpoint);
         }
         (AssistantContentBlock::Thinking(target), AssistantContentBlock::Thinking(source)) => {
-            append(&mut target.thinking, &source.thinking);
+            target.thinking = Arc::clone(&source.thinking);
             assign(&mut target.thinking_signature, &source.thinking_signature);
-            assign(&mut target.redacted, &source.redacted);
+            target.redacted = source.redacted;
         }
         (AssistantContentBlock::ToolCall(target), AssistantContentBlock::ToolCall(source)) => {
             assign(target, source);
@@ -149,18 +149,11 @@ fn grow(shared: &mut AssistantMessage, output: &AssistantMessage, index: usize) 
     assign(&mut shared.deferred, deferred);
     assign(&mut shared.error_message, error_message);
     assign(&mut shared.raw_stop_reason, raw_stop_reason);
-    assign(&mut shared.end_turn, end_turn);
-    assign(&mut shared.timestamp, timestamp);
-    assign(&mut shared.duration_ms, duration_ms);
-    assign(&mut shared.timing, timing);
+    shared.end_turn = *end_turn;
+    shared.timestamp = *timestamp;
+    shared.duration_ms = *duration_ms;
+    shared.timing = *timing;
     true
-}
-
-/// The grown block's text is `source` itself: it carries the shared head as
-/// its prefix (a provider that rewrote the block changes the head, and the
-/// copy is the same assignment).
-fn append(target: &mut Arc<str>, source: &str) {
-    *target = Arc::from(source);
 }
 
 fn assign<T: PartialEq + Clone>(target: &mut T, source: &T) {
@@ -200,24 +193,5 @@ impl Serialize for Partial {
 impl<'de> Deserialize<'de> for Partial {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         AssistantMessage::deserialize(deserializer).map(Self::new)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::append;
-    use std::sync::Arc;
-
-    #[test]
-    fn a_delta_that_is_not_an_append_replaces_the_text() {
-        let mut target = Arc::from("hello");
-        append(&mut target, "hello world");
-        assert_eq!(&*target, "hello world");
-        // Same length prefix, other content: release builds must not keep
-        // the stale head.
-        append(&mut target, "HELLO world!");
-        assert_eq!(&*target, "HELLO world!");
-        append(&mut target, "short");
-        assert_eq!(&*target, "short");
     }
 }

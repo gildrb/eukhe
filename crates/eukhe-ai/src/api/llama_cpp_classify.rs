@@ -231,7 +231,8 @@ pub fn render_question(context: &ClassifierContext, id: &str) -> Result<LabeledQ
         render_task(question, Some(&labels)),
         answer_instruction(question)
     );
-    let message = [state.clone(), render_overview(context), state, last].join("\n\n");
+    let overview = render_overview(context);
+    let message = format!("{state}\n\n{overview}\n\n{state}\n\n{last}");
     Ok(LabeledQuestion {
         content: message,
         labels,
@@ -692,7 +693,8 @@ async fn run(
         )));
     }
     // Validate every question before the first request.
-    for (id, _) in js_order(&context.questions) {
+    let ordered_questions = js_order(&context.questions);
+    for (id, _) in &ordered_questions {
         render_question(context, id)?;
     }
     let root = llama_server_root(&model.base_url);
@@ -704,7 +706,7 @@ async fn run(
     let mut answers = IndexMap::new();
     // One question at a time: each prompt starts with the same text up to its final
     // question, which the server's prompt cache then evaluates only once.
-    for (id, question) in js_order(&context.questions) {
+    for (id, question) in ordered_questions {
         let answer = classify_question(&request, context, id, question, temperature).await?;
         answers.insert(id.clone(), answer);
     }

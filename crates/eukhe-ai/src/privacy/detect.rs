@@ -904,20 +904,23 @@ fn digits_at(text: &str, at: usize, count: usize) -> bool {
         .is_some_and(|run| run.iter().all(u8::is_ascii_digit))
 }
 
+/// Whether a number goes on at `end`: a word char, or `separator` and a digit.
+fn number_continues(text: &str, end: usize, separator: u8) -> bool {
+    word_at(text, end)
+        || (byte(text, end) == Some(separator)
+            && byte(text, end + 1).is_some_and(|b| b.is_ascii_digit()))
+}
+
 /// Whether a dashed number goes on at `end` (a word char, or a dash and
 /// a digit).
 fn continues(text: &str, end: usize) -> bool {
-    word_at(text, end)
-        || (byte(text, end) == Some(b'-')
-            && byte(text, end + 1).is_some_and(|b| b.is_ascii_digit()))
+    number_continues(text, end, b'-')
 }
 
 /// Whether a number goes on at `end` (a word char, or a decimal point
 /// and a digit).
 fn number_goes_on(text: &str, end: usize) -> bool {
-    word_at(text, end)
-        || (byte(text, end) == Some(b'.')
-            && byte(text, end + 1).is_some_and(|b| b.is_ascii_digit()))
+    number_continues(text, end, b'.')
 }
 
 /// A dashed digit number at `at` — the shape the social security

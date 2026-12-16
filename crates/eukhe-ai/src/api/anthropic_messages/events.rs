@@ -267,7 +267,7 @@ impl BlockScratch {
 
 fn update_total_and_cost(output: &mut AssistantMessage, usage_model: &Model) {
     let usage = &mut output.usage;
-    usage.total_tokens = usage.input + usage.output + usage.cache_read + usage.cache_write;
+    usage.total_tokens = usage.component_tokens();
     calculate_cost(usage_model, usage);
 }
 

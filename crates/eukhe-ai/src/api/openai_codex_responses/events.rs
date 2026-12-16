@@ -15,6 +15,7 @@ use crate::quota::CredentialId;
 use crate::utils::diagnostics::Thrown;
 use crate::utils::event_stream::AssistantMessageEventStream;
 use crate::utils::js::{js_trim, json_stringify};
+use crate::utils::text::join_with;
 use crate::utils::utf8_stream::Utf8StreamDecoder;
 use crate::utils::wire_type::parse_tag;
 
@@ -265,29 +266,37 @@ async fn read_sse_chunk(state: &mut SseState) -> Result<(), Thrown> {
         }
     };
 
-    while let Some(index) = state.buffer.find("\n\n") {
-        let chunk: String = state.buffer[..index].to_owned();
-        state.buffer.drain(..index + 2);
+    let mut consumed = 0;
+    while let Some((frame, _)) = state.buffer[consumed..].split_once("\n\n") {
+        consumed += frame.len() + 2;
 
-        let data_lines: Vec<&str> = chunk
+        let mut data_lines = frame
             .split('\n')
-            .filter(|line| line.starts_with("data:"))
-            .map(|line| js_trim(&line[5..]))
-            .collect();
-        let joined = data_lines.join("\n");
-        let data = js_trim(&joined);
-        if !data.is_empty() && data != "[DONE]" {
-            match serde_json::from_str::<JsonValue>(data) {
-                Ok(event) => state.ready.push_back(Ok(event)),
-                Err(cause) => {
-                    state.ready.push_back(Err(codex_protocol_error(format!(
-                        "Invalid Codex SSE JSON: {cause}"
-                    ))));
-                    break;
-                }
+            .filter_map(|line| line.strip_prefix("data:").map(js_trim));
+        let Some(first) = data_lines.next() else {
+            continue;
+        };
+        let joined;
+        let data = if let Some(second) = data_lines.next() {
+            joined = join_with("\n", [first, second].into_iter().chain(data_lines));
+            js_trim(&joined)
+        } else {
+            first
+        };
+        if data.is_empty() || data == "[DONE]" {
+            continue;
+        }
+        match serde_json::from_str::<JsonValue>(data) {
+            Ok(event) => state.ready.push_back(Ok(event)),
+            Err(cause) => {
+                state.ready.push_back(Err(codex_protocol_error(format!(
+                    "Invalid Codex SSE JSON: {cause}"
+                ))));
+                break;
             }
         }
     }
+    state.buffer.drain(..consumed);
 
     state.done = done;
     Ok(())

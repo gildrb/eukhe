@@ -9,10 +9,12 @@ use eukhe_chord::context::AbortSignal;
 use reqwest::header::HeaderMap;
 
 use super::diagnostics::{ErrorObject, Thrown};
-use super::js::{days_from_civil, js_parse_float};
+use super::headers::joined_header;
+use super::js::js_parse_float;
 use super::now_ms;
 use super::retry::RetryWait;
 use super::sleep::timer_duration;
+use eukhe_types::calendar::checked_epoch_ms;
 
 const DEFAULT_MAX_RETRY_DELAY_MS: f64 = 60_000.0;
 
@@ -70,23 +72,12 @@ fn as_provider_error(error: &Thrown) -> Option<ProviderError<'_>> {
     })
 }
 
-fn header(headers: Option<&HeaderMap>, name: &str) -> Option<String> {
-    let values: Vec<String> = headers?
-        .get_all(name)
-        .iter()
-        .map(|value| {
-            value
-                .as_bytes()
-                .iter()
-                .map(|&byte| char::from(byte))
-                .collect()
-        })
-        .collect();
-    (!values.is_empty()).then(|| values.join(", "))
-}
-
 fn is_retryable_provider_error(error: &ProviderError<'_>) -> bool {
-    match header(error.headers, "x-should-retry").as_deref() {
+    match error
+        .headers
+        .and_then(|headers| joined_header(headers, "x-should-retry"))
+        .as_deref()
+    {
         Some("true") => return true,
         Some("false") => return false,
         _ => {}
@@ -124,29 +115,8 @@ fn get_retry_delay_ms(
     retry_index: u32,
     max_retry_delay_ms: Option<f64>,
 ) -> Result<f64, Thrown> {
-    if let Some(value) = header(error.headers, "retry-after-ms")
-        .filter(|value| !value.is_empty())
-        .map(|value| js_parse_float(&value))
-        .filter(|value| value.is_finite())
-    {
-        return validate_server_retry_delay_ms(value, max_retry_delay_ms, error.message);
-    }
-
-    if let Some(retry_after) =
-        header(error.headers, "retry-after").filter(|value| !value.is_empty())
-    {
-        let seconds = js_parse_float(&retry_after);
-        let delay_ms = if seconds.is_nan() {
-            // `Date.parse(retryAfter) - Date.now()`.
-            #[allow(clippy::cast_precision_loss)]
-            let now = now_ms() as f64;
-            parse_http_date(&retry_after).map_or(f64::NAN, |date| date - now)
-        } else {
-            seconds * 1000.0
-        };
-        if delay_ms.is_finite() {
-            return validate_server_retry_delay_ms(delay_ms, max_retry_delay_ms, error.message);
-        }
+    if let Some(delay) = error.headers.and_then(server_delay_ms) {
+        return validate_server_retry_delay_ms(delay, max_retry_delay_ms, error.message);
     }
 
     let exponent = i32::try_from(retry_index).unwrap_or(i32::MAX);
@@ -154,26 +124,121 @@ fn get_retry_delay_ms(
     Ok(exponential_delay * (1.0 - rand::random::<f64>() * 0.25))
 }
 
+fn server_delay_ms(headers: &HeaderMap) -> Option<f64> {
+    if let Some(delay) = joined_header(headers, "retry-after-ms")
+        .map(|value| js_parse_float(&value))
+        .filter(|value| value.is_finite())
+    {
+        return Some(delay);
+    }
+    let raw = joined_header(headers, "retry-after").filter(|value| !value.is_empty())?;
+    let seconds = js_parse_float(&raw);
+    if seconds.is_nan() {
+        #[allow(clippy::cast_precision_loss)] // Real epoch milliseconds fit the mantissa.
+        let now = now_ms() as f64;
+        return parse_http_date(&raw).map(|date| date - now);
+    }
+    let delay = seconds * 1000.0;
+    delay.is_finite().then_some(delay)
+}
+
+/// Month spelling and clock acceptance differ across provider headers.
+fn month_number(name: &[u8]) -> Option<u8> {
+    match name {
+        b"Jan" => Some(1),
+        b"Feb" => Some(2),
+        b"Mar" => Some(3),
+        b"Apr" => Some(4),
+        b"May" => Some(5),
+        b"Jun" => Some(6),
+        b"Jul" => Some(7),
+        b"Aug" => Some(8),
+        b"Sep" => Some(9),
+        b"Oct" => Some(10),
+        b"Nov" => Some(11),
+        b"Dec" => Some(12),
+        _ => None,
+    }
+}
+
+fn folded_month(name: &str) -> Option<u8> {
+    let [first, second, third] = name.as_bytes() else {
+        return None;
+    };
+    month_number(&[
+        first.to_ascii_uppercase(),
+        second.to_ascii_lowercase(),
+        third.to_ascii_lowercase(),
+    ])
+}
+
+pub(crate) struct HttpDate<'a> {
+    year: i64,
+    month: u8,
+    day: i64,
+    pub(crate) time: &'a str,
+}
+
+impl<'a> HttpDate<'a> {
+    fn read_fields(
+        fields: &mut std::str::SplitWhitespace<'a>,
+        parse_month: impl FnOnce(&str) -> Option<u8>,
+    ) -> Option<Self> {
+        Some(Self {
+            day: fields.nth(1)?.parse().ok()?,
+            month: parse_month(fields.next()?)?,
+            year: fields.next()?.parse().ok()?,
+            time: fields.next()?,
+        })
+    }
+
+    /// Both cloud signing and OAuth require exactly six fields and literal GMT.
+    pub(crate) fn gmt(value: &'a str) -> Option<Self> {
+        let mut fields = value.split_whitespace();
+        let date = Self::read_fields(&mut fields, |name| month_number(name.as_bytes()))?;
+        (fields.next()? == "GMT" && fields.next().is_none()).then_some(date)
+    }
+
+    /// Stream failures only require a zone field; trailing fields are ignored.
+    pub(super) fn stream_header(value: &'a str) -> Option<Self> {
+        let mut fields = value.split_whitespace();
+        let date = Self::read_fields(&mut fields, folded_month)?;
+        fields.next()?;
+        Some(date)
+    }
+
+    pub(crate) fn millis(&self, clock: [i64; 3]) -> Option<i64> {
+        checked_epoch_ms(self.year, self.month, self.day, clock)
+    }
+
+    pub(crate) fn prefix_millis(&self) -> Option<i64> {
+        let mut fields = self.time.split(':');
+        self.millis(clock_prefix(&mut fields)?)
+    }
+}
+
+fn clock_prefix(fields: &mut std::str::Split<'_, char>) -> Option<[i64; 3]> {
+    Some([
+        fields.next()?.parse().ok()?,
+        fields.next()?.parse().ok()?,
+        fields.next()?.parse().ok()?,
+    ])
+}
+
 /// `Date.parse` of an HTTP-date (RFC 9110: IMF-fixdate, obsolete RFC 850,
 /// or asctime), the formats a `Retry-After` date takes, in Unix milliseconds.
 pub(crate) fn parse_http_date(text: &str) -> Option<f64> {
-    const MONTHS: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
-    let month_number = |name: &str| {
-        MONTHS
-            .iter()
-            .position(|month| month.eq_ignore_ascii_case(name))
-    };
-    let parts: Vec<&str> = text
-        .split([' ', ','])
-        .filter(|part| !part.is_empty())
-        .collect();
-    let (day, month, year, time) = match parts.as_slice() {
+    let mut parts = [""; 6];
+    let mut count = 0;
+    for field in text.split([' ', ',']).filter(|part| !part.is_empty()) {
+        *parts.get_mut(count)? = field;
+        count += 1;
+    }
+    let (day, month, year, time) = match &parts[..count] {
         // IMF-fixdate: `Sun, 06 Nov 1994 08:49:37 GMT`; asctime: `Sun Nov  6 08:49:37 1994`.
         [_, day, month, year, time, "GMT"] | [_, month, day, time, year] => (
             day.parse().ok()?,
-            month_number(month)?,
+            folded_month(month)?,
             year.parse::<i64>().ok()?,
             *time,
         ),
@@ -181,23 +246,19 @@ pub(crate) fn parse_http_date(text: &str) -> Option<f64> {
         [_, date, time, "GMT"] => {
             let mut fields = date.split('-');
             let day = fields.next()?.parse().ok()?;
-            let month = month_number(fields.next()?)?;
+            let month = folded_month(fields.next()?)?;
             let year: i64 = fields.next()?.parse().ok()?;
             (
                 day,
                 month,
-                if year < 50 { 2000 + year } else { 1900 + year },
+                year.checked_add(if year < 50 { 2000 } else { 1900 })?,
                 *time,
             )
         }
         _ => return None,
     };
-    let mut clock = time.split(':').map(str::parse::<i64>);
-    let (hours, minutes, seconds) = (
-        clock.next()?.ok()?,
-        clock.next()?.ok()?,
-        clock.next()?.ok()?,
-    );
+    let mut clock = time.split(':');
+    let [hours, minutes, seconds] = clock_prefix(&mut clock)?;
     if clock.next().is_some()
         || !(1..=31).contains(&day)
         || hours > 23
@@ -206,9 +267,13 @@ pub(crate) fn parse_http_date(text: &str) -> Option<f64> {
     {
         return None;
     }
-    let month = i64::try_from(month).ok()? + 1;
-    let days = days_from_civil(year, month, day);
-    let millis = (((days * 24 + hours) * 60 + minutes) * 60 + seconds) * 1000;
+    let date = HttpDate {
+        year,
+        month,
+        day,
+        time,
+    };
+    let millis = date.millis([hours, minutes, seconds])?;
     // Millisecond timestamps of real dates are far below 2^53.
     #[allow(clippy::cast_precision_loss)]
     Some(millis as f64)
@@ -464,5 +529,13 @@ mod tests {
         let asctime = parse_http_date("Sun Nov  6 08:49:37 1994").unwrap();
         assert!((asctime - imf).abs() < f64::EPSILON);
         assert_eq!(parse_http_date("soon"), None);
+        assert_eq!(
+            parse_http_date("Sun, 06 Jan -9223372036854775808 00:00:00 GMT"),
+            None
+        );
+        assert_eq!(
+            parse_http_date("Sunday, 06-Nov-9223372036854775807 00:00:00 GMT"),
+            None
+        );
     }
 }

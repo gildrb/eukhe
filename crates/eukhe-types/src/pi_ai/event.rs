@@ -121,6 +121,25 @@ impl AssistantMessageEvent {
         }
     }
 
+    /// The completed response, whether successful or failed.
+    #[must_use]
+    pub const fn terminal_message(&self) -> Option<&AssistantMessage> {
+        match self {
+            Self::Done { message, .. } | Self::Error { error: message, .. } => Some(message),
+            Self::Start { .. }
+            | Self::PromptProgress { .. }
+            | Self::TextStart { .. }
+            | Self::TextDelta { .. }
+            | Self::TextEnd { .. }
+            | Self::ThinkingStart { .. }
+            | Self::ThinkingDelta { .. }
+            | Self::ThinkingEnd { .. }
+            | Self::ToolCallStart { .. }
+            | Self::ToolCallDelta { .. }
+            | Self::ToolCallEnd { .. } => None,
+        }
+    }
+
     /// The live partial; `None` for `done` and `error`.
     #[must_use]
     pub const fn partial(&self) -> Option<&Partial> {
