@@ -112,21 +112,13 @@ pub(crate) fn session_line(
 /// Epoch milliseconds of an RFC 3339 UTC timestamp
 /// (`YYYY-MM-DDTHH:MM:SS[.fff]Z`, the daemon's form); `None` otherwise.
 fn unix_ms(iso: &str) -> Option<u64> {
-    let field = |range: std::ops::Range<usize>| iso.get(range)?.parse::<u32>().ok();
-    let separators = iso.as_bytes();
-    if separators.len() < 20
-        || separators[4] != b'-'
-        || separators[7] != b'-'
-        || separators[10] != b'T'
-        || separators[13] != b':'
-        || separators[16] != b':'
-        || !iso.ends_with('Z')
-    {
+    let timestamp = iso.strip_suffix('Z')?;
+    if timestamp.as_bytes().get(10) != Some(&b'T') {
         return None;
     }
-    let (year, month, day) = (field(0..4)?, field(5..7)?, field(8..10)?);
-    let (hour, minute, second) = (field(11..13)?, field(14..16)?, field(17..19)?);
-    let millis = match iso.get(19..iso.len() - 1)? {
+    let stamp = eukhe_types::calendar::UtcPrefix::<u32>::parse(timestamp)?;
+    let [hour, minute, second] = stamp.clock;
+    let millis = match stamp.suffix {
         "" => 0,
         fraction => {
             let digits = fraction.strip_prefix('.')?;
@@ -134,14 +126,17 @@ fn unix_ms(iso: &str) -> Option<u64> {
             padded.get(..3)?.parse::<u64>().ok()?
         }
     };
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 {
+    if !(1..=12).contains(&stamp.month) || !(1..=31).contains(&stamp.day) || hour > 23 {
         return None;
     }
     if minute > 59 || second > 60 {
         return None;
     }
-    let days =
-        eukhe_types::calendar::days_from_civil(i64::from(year), i64::from(month), i64::from(day));
+    let days = eukhe_types::calendar::days_from_civil(
+        stamp.year,
+        i64::from(stamp.month),
+        i64::from(stamp.day),
+    );
     let seconds =
         u64::try_from(days).ok()? * 86_400 + u64::from((hour * 60 + minute) * 60 + second);
     Some(seconds * 1000 + millis)

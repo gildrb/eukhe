@@ -541,31 +541,18 @@ pub fn filter_unified_sessions(
 
 /// Epoch milliseconds from an RFC 3339 timestamp (`YYYY-MM-DDTHH:MM:SS.sssZ`).
 pub(crate) fn iso_to_unix_ms(iso: &str) -> Option<i64> {
-    let bytes = iso.as_bytes();
-    if bytes.len() < 19
-        || bytes[4] != b'-'
-        || bytes[7] != b'-'
-        || (bytes[10] != b'T' && bytes[10] != b' ')
-        || bytes[13] != b':'
-        || bytes[16] != b':'
-    {
-        return None;
-    }
-    let year: i64 = iso.get(0..4)?.parse().ok()?;
-    let month: i64 = iso.get(5..7)?.parse().ok()?;
-    let day: i64 = iso.get(8..10)?.parse().ok()?;
-    let hour: i64 = iso.get(11..13)?.parse().ok()?;
-    let minute: i64 = iso.get(14..16)?.parse().ok()?;
-    let second: i64 = iso.get(17..19)?.parse().ok()?;
-    let mut millis: i64 = 0;
-    if bytes.len() > 20 && bytes[19] == b'.' {
-        let digits: String = iso[20..].chars().take_while(char::is_ascii_digit).collect();
-        if !digits.is_empty() {
-            let fraction: f64 = format!("0.{digits}").parse().ok()?;
+    let stamp = eukhe_types::calendar::UtcPrefix::<i64>::parse(iso)?;
+    let [hour, minute, second] = stamp.clock;
+    let mut millis = 0;
+    if let Some(fraction) = stamp.suffix.strip_prefix('.') {
+        let digits = fraction.bytes().take_while(u8::is_ascii_digit).count();
+        if digits > 0 {
+            // The original decimal, including the dot, keeps the legacy f64 rounding.
+            let fraction: f64 = stamp.suffix[..=digits].parse().ok()?;
             millis = (fraction * 1000.0) as i64;
         }
     }
-    let days = eukhe_types::calendar::days_from_civil(year, month, day);
+    let days = eukhe_types::calendar::days_from_civil(stamp.year, stamp.month, stamp.day);
     Some(((days * 86_400 + hour * 3_600 + minute * 60 + second) * 1000) + millis)
 }
 

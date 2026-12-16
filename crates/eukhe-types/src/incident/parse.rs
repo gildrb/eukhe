@@ -75,12 +75,7 @@ fn parse_timestamp(mut rest: &str, source: Source) -> Option<i64> {
                 if len == 0 || (len > 3 && matches!(source, Source::Bound)) {
                     return None;
                 }
-                let scale = match len {
-                    1 => 100,
-                    2 => 10,
-                    _ => 1,
-                };
-                time_ms += rest[..len.min(3)].parse::<i64>().ok()? * scale;
+                time_ms += i64::from(crate::calendar::fraction_ms(&rest[..len])?);
                 rest = &rest[len..];
             }
         }

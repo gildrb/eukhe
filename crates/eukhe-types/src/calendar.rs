@@ -21,31 +21,59 @@ pub fn valid_date(year: i64, month: u32, day: u32) -> bool {
         && (1..=days_in_month(year, i64::from(month))).contains(&i64::from(day))
 }
 
+/// Fixed-width fields before date and clock validation. Legacy rows allow
+/// signed components; the daemon and gateway read unsigned ones.
+pub struct UtcPrefix<'a, T> {
+    pub year: i64,
+    pub month: T,
+    pub day: T,
+    pub clock: [T; 3],
+    pub suffix: &'a str,
+}
+
+impl<'a, T: std::str::FromStr> UtcPrefix<'a, T> {
+    /// Read the first 19 bytes, with `T` or space between date and clock.
+    #[must_use]
+    pub fn parse(text: &'a str) -> Option<Self> {
+        let (stamp, suffix) = text.split_at_checked(19)?;
+        let bytes = stamp.as_bytes();
+        if bytes[4] != b'-'
+            || bytes[7] != b'-'
+            || !matches!(bytes[10], b'T' | b' ')
+            || bytes[13] != b':'
+            || bytes[16] != b':'
+        {
+            return None;
+        }
+        // The ASCII separators and the checked split bound every field on both sides.
+        Some(Self {
+            year: stamp[..4].parse().ok()?,
+            month: stamp[5..7].parse().ok()?,
+            day: stamp[8..10].parse().ok()?,
+            clock: [
+                stamp[11..13].parse().ok()?,
+                stamp[14..16].parse().ok()?,
+                stamp[17..].parse().ok()?,
+            ],
+            suffix,
+        })
+    }
+}
+
 /// Signed milliseconds for the fixed-width UTC prefix of a daemon timestamp.
 /// Accepts `T` or space; stops at the third fractional digit or the first non-digit.
 #[must_use]
 pub fn utc_prefix_ms(text: &str) -> Option<i64> {
-    let (stamp, suffix) = text.split_at_checked(19)?;
-    let bytes = stamp.as_bytes();
-    if bytes[4] != b'-'
-        || bytes[7] != b'-'
-        || !matches!(bytes[10], b'T' | b' ')
-        || bytes[13] != b':'
-        || bytes[16] != b':'
+    let stamp = UtcPrefix::<u32>::parse(text)?;
+    let [hour, minute, second] = stamp.clock;
+    if !valid_date(stamp.year, stamp.month, stamp.day) || hour > 23 || minute > 59 || second > 59 {
+        return None;
+    }
+    let millis = if let Some(fraction) = stamp
+        .suffix
+        .strip_prefix('.')
+        .filter(|part| !part.is_empty())
     {
-        return None;
-    }
-    // The ASCII separators and the checked split bound every field on both sides.
-    let year = stamp[..4].parse().ok()?;
-    let month = stamp[5..7].parse().ok()?;
-    let day = stamp[8..10].parse().ok()?;
-    let hour = stamp[11..13].parse::<u32>().ok()?;
-    let minute = stamp[14..16].parse::<u32>().ok()?;
-    let second = stamp[17..].parse::<u32>().ok()?;
-    if !valid_date(year, month, day) || hour > 23 || minute > 59 || second > 59 {
-        return None;
-    }
-    let millis = if let Some(fraction) = suffix.strip_prefix('.').filter(|part| !part.is_empty()) {
         let mut digits = fraction.bytes().take_while(u8::is_ascii_digit);
         let hundreds = digits.next()? - b'0';
         let tens = digits.next().unwrap_or(b'0') - b'0';
@@ -54,7 +82,7 @@ pub fn utc_prefix_ms(text: &str) -> Option<i64> {
     } else {
         0
     };
-    let days = days_from_civil(year, i64::from(month), i64::from(day));
+    let days = days_from_civil(stamp.year, i64::from(stamp.month), i64::from(stamp.day));
     let seconds = hour * 3600 + minute * 60 + second;
     Some((days * 86_400 + i64::from(seconds)) * 1000 + millis)
 }
