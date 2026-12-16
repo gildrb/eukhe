@@ -5,7 +5,7 @@
 
 use eukhe_bend::rules::agent_tree::Patch;
 use eukhe_chord::json::{from_json, to_json};
-use eukhe_durable::documents::{ConversationDoc, DocDefinition};
+use eukhe_durable::documents::ConversationDoc;
 use eukhe_durable::session::{SessionResult, Tx};
 use eukhe_durable::types::{ConversationId, LatestFork};
 use eukhe_types::pi_ai::IndexMap;
@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use super::batch::{plan, wave, Batch, BatchRefusal, Outcome, Wave};
 use super::tree::Facts;
+use crate::durable::{v1_doc, Checkpoint};
 
 /// The batches of one conversation, by key.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -20,21 +21,13 @@ pub(crate) struct Batches {
     pub(crate) batches: IndexMap<String, Batch>,
 }
 
-pub(crate) static BATCHES_DOC: ConversationDoc<Batches> = match ConversationDoc::define(
-    DocDefinition {
-        kind: "eukhe.workflow.batches",
-        version: 1,
-        initial: Batches::default,
-        migrate: None,
-        checkpoint_when: None,
-    },
+pub(crate) static BATCHES_DOC: ConversationDoc<Batches> = v1_doc(
+    "eukhe.workflow.batches",
     // Batches belong to the conversation whose runs started them; a fork
     // starts without any.
     LatestFork::Initial,
-) {
-    Ok(token) => token,
-    Err(_) => panic!("eukhe.workflow.batches has a valid version"),
-};
+    Checkpoint::Default,
+);
 
 /// The batches of `conversation_id` inside a commit.
 pub(crate) async fn tx_batches(tx: &Tx, conversation_id: ConversationId) -> SessionResult<Batches> {

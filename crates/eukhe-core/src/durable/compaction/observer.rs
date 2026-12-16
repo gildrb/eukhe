@@ -29,7 +29,7 @@ use std::sync::Arc;
 use eukhe_ai::utils::overflow::is_context_overflow;
 use eukhe_chord::context::{Context, BACKGROUND_CONTEXT};
 use eukhe_chord::json::{from_json, JsonError};
-use eukhe_durable::documents::{ConversationDoc, DocDefinition};
+use eukhe_durable::documents::ConversationDoc;
 use eukhe_durable::entries::{ASSISTANT_ENTRY, COMPACTION_ENTRY};
 use eukhe_durable::harness::agent::resolve_settings;
 use eukhe_durable::harness::types::{
@@ -53,8 +53,8 @@ use super::{CompactionRuntime, HostDeps};
 use crate::durable::messages::{
     create_compaction_outcome_message, CompactionOutcomeKind, CompactionOutcomeReason,
 };
-
 pub use crate::durable::OutcomesState;
+use crate::durable::{v1_doc, Checkpoint};
 
 /// The reported failure of a run whose one overflow compaction did not make
 /// the retried request fit (TS `_checkCompaction` text).
@@ -66,19 +66,11 @@ pub const OVERFLOW_RECOVERY_FAILED: &str = "Context overflow recovery failed aft
 /// both remedies).
 pub const OVERFLOW_TURN_TOO_LARGE: &str = "Auto-compaction skipped: The most recent turn alone is too large to reduce further; shrink it (e.g. clear large tool output) or switch to a larger-context model.";
 
-static OUTCOMES_DOC: ConversationDoc<OutcomesState> = match ConversationDoc::define(
-    DocDefinition {
-        kind: "eukhe.compaction.outcomes",
-        version: 1,
-        initial: OutcomesState::default,
-        migrate: None,
-        checkpoint_when: Some(|_, _, _| true),
-    },
+static OUTCOMES_DOC: ConversationDoc<OutcomesState> = v1_doc(
+    "eukhe.compaction.outcomes",
     LatestFork::Initial,
-) {
-    Ok(token) => token,
-    Err(_) => panic!("eukhe.compaction.outcomes has a valid version"),
-};
+    Checkpoint::Always,
+);
 
 /// One commit fact the observer services.
 enum Observed {

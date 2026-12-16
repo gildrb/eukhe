@@ -1,9 +1,10 @@
 //! The conversation documents of `eukhe.optchat`: the pinned view of the
 //! current call, and the chat logger's cursor.
 
+use crate::durable::{v1_doc, Checkpoint};
 use eukhe_chord::delta::Draft;
 use eukhe_chord::json::{from_json, to_json, JsonObject, JsonValue};
-use eukhe_durable::documents::{ConversationDoc, DocDefinition};
+use eukhe_durable::documents::ConversationDoc;
 use eukhe_durable::session::SessionResult;
 use eukhe_durable::types::{EntryId, LatestFork};
 use serde::{Deserialize, Serialize};
@@ -35,19 +36,11 @@ pub struct CallState {
 }
 
 /// `eukhe.optchat.call`: a fork starts its own call.
-pub static CALL_DOC: ConversationDoc<CallState> = match ConversationDoc::define(
-    DocDefinition {
-        kind: "eukhe.optchat.call",
-        version: 1,
-        initial: CallState::default,
-        migrate: None,
-        checkpoint_when: None,
-    },
+pub static CALL_DOC: ConversationDoc<CallState> = v1_doc(
+    "eukhe.optchat.call",
     LatestFork::Initial,
-) {
-    Ok(token) => token,
-    Err(_) => panic!("invalid eukhe.optchat.call definition"),
-};
+    Checkpoint::Default,
+);
 
 /// Where a root conversation's chat logging stands: every entry through
 /// `through` is in the chat log, as `lines` lines in all (the next line's
@@ -62,19 +55,11 @@ pub struct LoggedState {
 
 /// `eukhe.optchat.logged`: a fork carries its parent's cursor, so the
 /// history it shares is not logged twice.
-pub static LOGGED_DOC: ConversationDoc<LoggedState> = match ConversationDoc::define(
-    DocDefinition {
-        kind: "eukhe.optchat.logged",
-        version: 1,
-        initial: LoggedState::default,
-        migrate: None,
-        checkpoint_when: None,
-    },
+pub static LOGGED_DOC: ConversationDoc<LoggedState> = v1_doc(
+    "eukhe.optchat.logged",
     LatestFork::Current,
-) {
-    Ok(token) => token,
-    Err(_) => panic!("invalid eukhe.optchat.logged definition"),
-};
+    Checkpoint::Default,
+);
 
 /// A committed document value as its type.
 pub(crate) fn decode<T: serde::de::DeserializeOwned>(value: &Arc<JsonObject>) -> SessionResult<T> {

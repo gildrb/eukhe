@@ -11,7 +11,7 @@ use anyhow::{anyhow, bail};
 use eukhe_bend::rules::work_list::{outcome, Outcome};
 use eukhe_chord::context::Context;
 use eukhe_chord::json::{from_json, to_json};
-use eukhe_durable::documents::{ConversationDoc, DocDefinition};
+use eukhe_durable::documents::ConversationDoc;
 use eukhe_durable::session::{SessionResult, Tx};
 use eukhe_durable::types::{ConversationId, DocumentReader, LatestFork};
 use serde::{Deserialize, Serialize};
@@ -19,6 +19,7 @@ use serde_json::Value;
 
 use super::requests::{list_argument, optional_argument, trimmed};
 use crate::durable::autonomous::read_doc;
+use crate::durable::{v1_doc, Checkpoint};
 
 /// How a child accounts for one item.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,19 +45,8 @@ pub struct ItemAccount {
     pub items: BTreeMap<String, ItemMark>,
 }
 
-pub(crate) static ITEMS_DOC: ConversationDoc<ItemAccount> = match ConversationDoc::define(
-    DocDefinition {
-        kind: "eukhe.rlm.items",
-        version: 1,
-        initial: ItemAccount::default,
-        migrate: None,
-        checkpoint_when: None,
-    },
-    LatestFork::Initial,
-) {
-    Ok(token) => token,
-    Err(_) => panic!("eukhe.rlm.items has a valid version"),
-};
+pub(crate) static ITEMS_DOC: ConversationDoc<ItemAccount> =
+    v1_doc("eukhe.rlm.items", LatestFork::Initial, Checkpoint::Default);
 
 /// The account `conversation_id` keeps of its items; `None` when it gave
 /// none.

@@ -5,13 +5,12 @@
 //! through [`snapshots`].
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 use eukhe_chord::context::Context;
-use eukhe_chord::json::{from_json, to_json, JsonObject, JsonValue};
-use eukhe_durable::documents::{ConversationDoc, DocDefinition};
+use eukhe_chord::json::{from_json, to_json};
+use eukhe_durable::documents::ConversationDoc;
 use eukhe_durable::session::{SessionError, SessionResult, Tx};
-use eukhe_durable::types::{ConversationId, DocumentReader, DocumentReaderExt, LatestFork, TaskId};
+use eukhe_durable::types::{ConversationId, DocumentReader, LatestFork, TaskId};
 use eukhe_types::pi_ai::IndexMap;
 use eukhe_types::workflow::{
     WorkflowAgent, WorkflowAgentStatus, WorkflowPhase, WorkflowPhaseState, WorkflowRunSnapshot,
@@ -21,6 +20,8 @@ use serde::{Deserialize, Serialize};
 
 use super::meta::WorkflowMeta;
 use super::tree::lend_key;
+use crate::durable::autonomous::read_doc;
+use crate::durable::{v1_doc, Checkpoint};
 
 /// Runs of one conversation, keyed by the run task's id.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -361,28 +362,13 @@ pub(super) fn answer_text(value: &serde_json::Value) -> std::borrow::Cow<'_, str
     }
 }
 
-pub(crate) static WORKFLOW_RUNS_DOC: ConversationDoc<WorkflowRuns> = match ConversationDoc::define(
-    DocDefinition {
-        kind: "eukhe.workflow.runs",
-        version: 1,
-        initial: WorkflowRuns::default,
-        migrate: None,
-        checkpoint_when: None,
-    },
+pub(crate) static WORKFLOW_RUNS_DOC: ConversationDoc<WorkflowRuns> = v1_doc(
+    "eukhe.workflow.runs",
     // Runs belong to the conversation that ran them; a fork starts without
     // any.
     LatestFork::Initial,
-) {
-    Ok(token) => token,
-    Err(_) => panic!("eukhe.workflow.runs has a valid version"),
-};
-
-fn decode(value: Option<Arc<JsonObject>>) -> SessionResult<WorkflowRuns> {
-    match value {
-        None => Ok(WorkflowRuns::default()),
-        Some(value) => Ok(from_json(&JsonValue::Object(value))?),
-    }
-}
+    Checkpoint::Default,
+);
 
 /// The committed runs of `conversation_id`.
 ///
@@ -394,13 +380,10 @@ pub(crate) async fn read_runs(
     conversation_id: ConversationId,
     cx: &Context,
 ) -> SessionResult<WorkflowRuns> {
-    decode(
-        reader
-            .snapshot(&WORKFLOW_RUNS_DOC, conversation_id, cx)
-            .await?,
-    )
+    Ok(read_doc(reader, &WORKFLOW_RUNS_DOC, conversation_id, cx)
+        .await?
+        .unwrap_or_default())
 }
-
 /// The record of `run_id` inside a commit.
 pub(crate) async fn tx_run(
     tx: &Tx,

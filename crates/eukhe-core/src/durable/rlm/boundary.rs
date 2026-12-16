@@ -16,7 +16,7 @@ use std::sync::{Arc, Weak};
 use eukhe_ai::utils::context_tokens::{calculate_context_tokens, model_tokenizer};
 use eukhe_chord::context::Context;
 use eukhe_chord::json::{from_json, to_json, JsonError, JsonValue};
-use eukhe_durable::documents::{ConversationDoc, DocDefinition};
+use eukhe_durable::documents::ConversationDoc;
 use eukhe_durable::entries::COMPACTION_ENTRY;
 use eukhe_durable::harness::agent::resolve_settings;
 use eukhe_durable::harness::compaction::{context_tokens, select_cut};
@@ -30,7 +30,7 @@ use futures::FutureExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::super::{HostCall, HostCallHandler};
+use super::super::{v1_doc, Checkpoint, HostCall, HostCallHandler};
 use super::host::{optional, SESSION_ENDED};
 use super::{background, RlmRuntime};
 
@@ -57,19 +57,11 @@ pub struct BoundaryState {
 }
 
 /// The `eukhe.rlm.boundary` conversation document.
-pub static BOUNDARY_DOC: ConversationDoc<BoundaryState> = match ConversationDoc::define(
-    DocDefinition {
-        kind: "eukhe.rlm.boundary",
-        version: 1,
-        initial: BoundaryState::default,
-        migrate: None,
-        checkpoint_when: Some(|_, _, _| true),
-    },
+pub static BOUNDARY_DOC: ConversationDoc<BoundaryState> = v1_doc(
+    "eukhe.rlm.boundary",
     LatestFork::Initial,
-) {
-    Ok(token) => token,
-    Err(_) => panic!("eukhe.rlm.boundary has a valid version"),
-};
+    Checkpoint::Always,
+);
 
 /// Register the boundary requests the session's settings allow; returns
 /// whether `refine.*` registered (the refine hook installs with it).

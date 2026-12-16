@@ -3,8 +3,10 @@
 //! note and its throttle window survive a restart (the old store lived in
 //! process memory).
 
-use eukhe_chord::json::{from_json, to_json};
-use eukhe_durable::documents::{ConversationDoc, DocDefinition};
+use crate::durable::autonomous::open_doc;
+use crate::durable::{v1_doc, Checkpoint};
+use eukhe_chord::json::to_json;
+use eukhe_durable::documents::ConversationDoc;
 use eukhe_durable::session::{SessionResult, Tx};
 use eukhe_durable::types::{ConversationId, LatestFork};
 use serde::{Deserialize, Serialize};
@@ -31,19 +33,11 @@ pub(crate) struct ProgressNote {
     pub(crate) at: f64,
 }
 
-pub(crate) static PROGRESS_DOC: ConversationDoc<ProgressState> = match ConversationDoc::define(
-    DocDefinition {
-        kind: "eukhe.rlm.progress",
-        version: 1,
-        initial: ProgressState::default,
-        migrate: None,
-        checkpoint_when: None,
-    },
+pub(crate) static PROGRESS_DOC: ConversationDoc<ProgressState> = v1_doc(
+    "eukhe.rlm.progress",
     LatestFork::Initial,
-) {
-    Ok(token) => token,
-    Err(_) => panic!("eukhe.rlm.progress has a valid version"),
-};
+    Checkpoint::Default,
+);
 
 /// Outcome of one note.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -63,8 +57,7 @@ pub(crate) async fn tx_note(
     message: &str,
     now: f64,
 ) -> SessionResult<NoteOutcome> {
-    let draft = tx.doc(&PROGRESS_DOC, conversation_id).await?;
-    let state: ProgressState = from_json(&draft.value()?)?;
+    let (draft, state) = open_doc(tx, &PROGRESS_DOC, conversation_id).await?;
     if let Some(latest) = &state.latest {
         let elapsed = (now - latest.at).max(0.0);
         if elapsed < RLM_PROGRESS_NOTE_MIN_INTERVAL_MS {

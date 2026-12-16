@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use eukhe_bend::rules::attack::Outcome;
 use eukhe_bend::rules::strength::{self, Bar, Gauge, Mark};
 use eukhe_bend::rules::verify::{self, Slot};
-use eukhe_durable::documents::{ConversationDoc, DocDefinition};
+use eukhe_durable::documents::ConversationDoc;
 use eukhe_durable::session::{SessionError, SessionResult};
 use eukhe_durable::types::{LatestFork, TaskId};
 use eukhe_types::acceptance::{
@@ -20,21 +20,12 @@ use eukhe_types::acceptance::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::durable::{v1_doc, Checkpoint};
+
 /// The acceptance of one conversation; a fork starts with no checks, so a
 /// fork is unverified until its owner sets checks.
-pub(crate) static ACCEPTANCE_DOC: ConversationDoc<AcceptanceDoc> = match ConversationDoc::define(
-    DocDefinition {
-        kind: ACCEPTANCE_DOC_KIND,
-        version: 1,
-        initial: AcceptanceDoc::default,
-        migrate: None,
-        checkpoint_when: Some(|_, _, _| true),
-    },
-    LatestFork::Initial,
-) {
-    Ok(token) => token,
-    Err(_) => panic!("eukhe.acceptance has a valid version"),
-};
+pub(crate) static ACCEPTANCE_DOC: ConversationDoc<AcceptanceDoc> =
+    v1_doc(ACCEPTANCE_DOC_KIND, LatestFork::Initial, Checkpoint::Always);
 
 /// The document kind of [`ACCEPTANCE_DOC`].
 pub(crate) const ACCEPTANCE_DOC_KIND: &str = "eukhe.acceptance";

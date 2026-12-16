@@ -29,7 +29,7 @@ use eukhe_ai::models::Models;
 use eukhe_ai::utils::overflow::is_context_overflow;
 use eukhe_chord::context::{Context, BACKGROUND_CONTEXT};
 use eukhe_chord::json::{from_json, JsonError, JsonValue};
-use eukhe_durable::documents::{ConversationDoc, DocDefinition};
+use eukhe_durable::documents::ConversationDoc;
 use eukhe_durable::entries::ASSISTANT_ENTRY;
 use eukhe_durable::harness::define::define_extension;
 use eukhe_durable::harness::types::Extension;
@@ -42,7 +42,7 @@ use eukhe_durable::types::{
 use eukhe_types::pi_ai::{AssistantMessage, Message, StopReason, UserContent};
 use futures::FutureExt;
 
-use super::{custom_entry_draft, HostDeps, OpenedSession, ServiceStop};
+use super::{custom_entry_draft, v1_doc, Checkpoint, HostDeps, OpenedSession, ServiceStop};
 use crate::durable::messages::{
     provider_retry_exhausted_text, provider_retry_recovered_text,
     PROVIDER_RETRY_OUTCOME_CUSTOM_TYPE,
@@ -57,19 +57,11 @@ pub const RETRY_OUTCOME_EXTENSION: &str = "eukhe.retry_outcome";
 /// disclosure gate excludes it).
 const FAUX_QUEUE_EXHAUSTED: &str = "No more faux responses queued";
 
-static OUTCOMES_DOC: ConversationDoc<OutcomesState> = match ConversationDoc::define(
-    DocDefinition {
-        kind: "eukhe.provider_retry.outcomes",
-        version: 1,
-        initial: OutcomesState::default,
-        migrate: None,
-        checkpoint_when: Some(|_, _, _| true),
-    },
+static OUTCOMES_DOC: ConversationDoc<OutcomesState> = v1_doc(
+    "eukhe.provider_retry.outcomes",
     LatestFork::Initial,
-) {
-    Ok(token) => token,
-    Err(_) => panic!("eukhe.provider_retry.outcomes has a valid version"),
-};
+    Checkpoint::Always,
+);
 
 /// One episode end the observer services.
 #[derive(Debug, PartialEq)]

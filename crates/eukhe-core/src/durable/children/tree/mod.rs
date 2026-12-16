@@ -25,7 +25,7 @@ use eukhe_bend::rules::agent_tree::{
 };
 use eukhe_chord::context::Context;
 use eukhe_chord::json::{from_json, to_json};
-use eukhe_durable::documents::{ConversationDoc, DocDefinition};
+use eukhe_durable::documents::ConversationDoc;
 use eukhe_durable::session::{SessionResult, Tx};
 use eukhe_durable::types::{ConversationId, DocumentReader, LatestFork};
 use eukhe_types::budget::BudgetDimension;
@@ -34,6 +34,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::durable::autonomous::read_doc;
 use crate::durable::deps::{SessionRole, SessionShape};
+use crate::durable::{v1_doc, Checkpoint};
 pub(crate) use plan::{child_limits, dimension, hold, mask, paths, spent, unit_path, MAX_NODES};
 
 /// The text a spawn of a session outside the agent tree reads.
@@ -185,20 +186,12 @@ pub(crate) struct TreeState {
     pub(crate) local: Option<Local>,
 }
 
-pub(crate) static TREE_DOC: ConversationDoc<TreeState> = match ConversationDoc::define(
-    DocDefinition {
-        kind: "eukhe.rlm.tree",
-        version: 1,
-        initial: TreeState::default,
-        migrate: None,
-        checkpoint_when: None,
-    },
+pub(crate) static TREE_DOC: ConversationDoc<TreeState> = v1_doc(
+    "eukhe.rlm.tree",
     // A fork starts outside any split: its children are not the fork's.
     LatestFork::Initial,
-) {
-    Ok(token) => token,
-    Err(_) => panic!("eukhe.rlm.tree has a valid version"),
-};
+    Checkpoint::Default,
+);
 
 /// The committed local crown of `conversation_id`, if it has one.
 ///

@@ -43,8 +43,8 @@ impl<T> Drop for DocumentUpdates<T> {
     }
 }
 
-fn changes_document(
-    kind: &str,
+pub(super) fn changes_document(
+    kinds: &[&str],
     publication: &CommitPublication,
     conversation_id: ConversationId,
 ) -> bool {
@@ -53,12 +53,12 @@ fn changes_document(
             record,
             conversation_id: owner,
             ..
-        }) => record.kind() == kind && *owner == Some(conversation_id),
+        }) => kinds.contains(&record.kind()) && *owner == Some(conversation_id),
         CommitChange::Document(DocumentCommitChange::Copy {
             record,
             conversation_id: owner,
             ..
-        }) => record.kind() == kind && *owner == conversation_id,
+        }) => kinds.contains(&record.kind()) && *owner == conversation_id,
         CommitChange::Conversation(_)
         | CommitChange::Entry(_)
         | CommitChange::Task(_)
@@ -74,7 +74,7 @@ pub(super) fn watch<T: Snapshot>(
     // One pending tick covers every commit before the next snapshot read.
     let (ticks, mut ticked) = mpsc::channel(1);
     let listener: CommitListener = Arc::new(move |publication, _| {
-        if changes_document(T::KIND, publication, conversation_id) {
+        if changes_document(&[T::KIND], publication, conversation_id) {
             // Full means already scheduled; closed means the reader stopped.
             let _ = ticks.try_send(());
         }

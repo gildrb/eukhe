@@ -2,12 +2,14 @@
 //! `eukhe.rlm.max-depth` conversation document so the bound a user set
 //! survives a restart.
 
+use crate::durable::autonomous::{conversation_of, read_doc};
+use crate::durable::{v1_doc, Checkpoint};
 use eukhe_chord::context::Context;
-use eukhe_chord::json::{from_json, to_json, JsonValue};
-use eukhe_durable::documents::{ConversationDoc, DocDefinition};
+use eukhe_chord::json::to_json;
+use eukhe_durable::documents::ConversationDoc;
 use eukhe_durable::harness::Harness;
-use eukhe_durable::session::{SessionError, SessionResult};
-use eukhe_durable::types::{ConversationId, DocumentReader, DocumentReaderExt, LatestFork};
+use eukhe_durable::session::SessionResult;
+use eukhe_durable::types::{ConversationId, DocumentReader, LatestFork};
 use serde::{Deserialize, Serialize};
 
 /// The override of one conversation.
@@ -18,20 +20,12 @@ pub(crate) struct MaxDepthState {
     pub(crate) max_depth: Option<u32>,
 }
 
-pub(crate) static MAX_DEPTH_DOC: ConversationDoc<MaxDepthState> = match ConversationDoc::define(
-    DocDefinition {
-        kind: "eukhe.rlm.max-depth",
-        version: 1,
-        initial: MaxDepthState::default,
-        migrate: None,
-        checkpoint_when: None,
-    },
+pub(crate) static MAX_DEPTH_DOC: ConversationDoc<MaxDepthState> = v1_doc(
+    "eukhe.rlm.max-depth",
     // A fork starts from the session's configured bound.
     LatestFork::Initial,
-) {
-    Ok(token) => token,
-    Err(_) => panic!("eukhe.rlm.max-depth has a valid version"),
-};
+    Checkpoint::Default,
+);
 
 /// The runtime depth bound of `conversation_id`, when one was set.
 ///
@@ -43,13 +37,9 @@ pub async fn read_max_depth_override(
     conversation_id: ConversationId,
     cx: &Context,
 ) -> SessionResult<Option<u32>> {
-    match reader.snapshot(&MAX_DEPTH_DOC, conversation_id, cx).await? {
-        None => Ok(None),
-        Some(value) => {
-            let state: MaxDepthState = from_json(&JsonValue::Object(value))?;
-            Ok(state.max_depth)
-        }
-    }
+    Ok(read_doc(reader, &MAX_DEPTH_DOC, conversation_id, cx)
+        .await?
+        .and_then(|state| state.max_depth))
 }
 
 /// Set (or, with `None`, clear) the runtime depth bound of
@@ -64,12 +54,7 @@ pub async fn set_max_depth_override(
     max_depth: Option<u32>,
     cx: &Context,
 ) -> SessionResult<()> {
-    let conversation = harness
-        .conversation(conversation_id, cx)
-        .await?
-        .ok_or_else(|| {
-            SessionError::error(format!("Conversation {conversation_id} does not exist"))
-        })?;
+    let conversation = conversation_of(harness, conversation_id, cx).await?;
     conversation
         .commit(
             move |tx| async move {

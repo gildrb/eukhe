@@ -56,6 +56,41 @@ mod tool_contract;
 pub mod tool_surface;
 pub mod workflow;
 
+/// Checkpoint policy for a version-one conversation document.
+#[derive(Clone, Copy)]
+enum Checkpoint {
+    Default,
+    Always,
+    Never,
+}
+
+/// Version one has no earlier version to migrate; the store default is
+/// distinct from explicitly never checkpointing.
+const fn v1_doc<T: Default>(
+    kind: &'static str,
+    fork: eukhe_durable::types::LatestFork,
+    checkpoint: Checkpoint,
+) -> eukhe_durable::documents::ConversationDoc<T> {
+    use eukhe_durable::documents::{ConversationDoc, DocDefinition};
+
+    let definition = DocDefinition {
+        kind,
+        version: 1,
+        initial: T::default,
+        migrate: None,
+        checkpoint_when: match checkpoint {
+            Checkpoint::Default => None,
+            Checkpoint::Always => Some(|_, _, _| true),
+            Checkpoint::Never => Some(|_, _, _| false),
+        },
+    };
+
+    match ConversationDoc::define(definition, fork) {
+        Ok(token) => token,
+        Err(_) => panic!("version one is a valid document version"),
+    }
+}
+
 /// Record `key` and append its entry in one conversation commit.
 ///
 /// Replayed observations do not append another entry.

@@ -2,25 +2,16 @@
 //! core steps (`bend/loop.bend` `St`), and what Rust keeps beside it to
 //! carry out the core's answers exactly once across a crash.
 
-use eukhe_durable::documents::{ConversationDoc, DocDefinition};
+use eukhe_durable::documents::ConversationDoc;
 use eukhe_durable::types::{LatestFork, SubmissionId, TaskId};
 use eukhe_types::loop_mode::{LoopLimit, LoopPhase, LoopState};
 use serde::{Deserialize, Serialize};
 
+use crate::durable::{v1_doc, Checkpoint};
+
 /// The loop of one conversation; a fork starts with no loop.
-pub static LOOP_MODE_DOC: ConversationDoc<LoopDoc> = match ConversationDoc::define(
-    DocDefinition {
-        kind: LOOP_DOC_KIND,
-        version: 1,
-        initial: LoopDoc::default,
-        migrate: None,
-        checkpoint_when: Some(|_, _, _| true),
-    },
-    LatestFork::Initial,
-) {
-    Ok(token) => token,
-    Err(_) => panic!("eukhe.loop has a valid version"),
-};
+pub static LOOP_MODE_DOC: ConversationDoc<LoopDoc> =
+    v1_doc(LOOP_DOC_KIND, LatestFork::Initial, Checkpoint::Always);
 
 /// The document kind of [`LOOP_MODE_DOC`].
 pub(crate) const LOOP_DOC_KIND: &str = "eukhe.loop";

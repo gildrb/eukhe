@@ -30,17 +30,16 @@ use eukhe_ai::typebox::Type;
 use eukhe_bend::rules::worker::forward_pick;
 use eukhe_chord::context::{await_with_context, Context};
 use eukhe_chord::json::to_json;
-use eukhe_durable::documents::{ConversationDoc, DocDefinition};
+use eukhe_durable::documents::ConversationDoc;
 use eukhe_durable::entries::{UserData, USER_ENTRY};
 use eukhe_durable::harness::define::define_tool;
 use eukhe_durable::harness::types::{
     ToolExecutionApi, ToolExecutionApiExt, ToolExecutionResult, ToolRegistration,
 };
-use eukhe_durable::harness::{Conversation, ConversationEntryQuery, Harness};
+use eukhe_durable::harness::{ConversationEntryQuery, Harness};
 use eukhe_durable::session::{CommitListener, SessionError, SessionResult, Tx, Unsubscribe};
 use eukhe_durable::types::{
-    CommitChange, CommitPublication, ConversationId, DocumentCommitChange, DocumentIdentity,
-    DocumentReader, EntryData, EntryId, EntryRecord, LatestFork, ScanOrder,
+    ConversationId, DocumentReader, EntryData, EntryId, EntryRecord, LatestFork, ScanOrder,
 };
 use eukhe_types::daemon::{SessionWorker, WorkerRunState};
 use eukhe_types::input_origin::InputOrigin;
@@ -61,9 +60,10 @@ use super::registry::{read_children, ChildRow, CHILDREN_DOC};
 use super::requests::optional_argument;
 use super::spawn::{admit_spawns, Admission, SpawnKwargs, SpawnSpec};
 use super::Children;
-use crate::durable::autonomous::read_doc;
+use crate::durable::autonomous::{conversation_of, read_doc};
 use crate::durable::optchat::{user_images, user_text};
 use crate::durable::tool_contract;
+use crate::durable::{v1_doc, Checkpoint};
 
 /// `worker_assign`: a new task for a worker.
 pub const WORKER_ASSIGN: &str = "worker_assign";
@@ -110,20 +110,12 @@ pub(crate) struct WorkersState {
     pub(crate) paused: bool,
 }
 
-pub(crate) static WORKERS_DOC: ConversationDoc<WorkersState> = match ConversationDoc::define(
-    DocDefinition {
-        kind: "eukhe.workers",
-        version: 1,
-        initial: WorkersState::default,
-        migrate: None,
-        checkpoint_when: None,
-    },
+pub(crate) static WORKERS_DOC: ConversationDoc<WorkersState> = v1_doc(
+    "eukhe.workers",
     // A fork's messages were handed over by the conversation it forked.
     LatestFork::Current,
-) {
-    Ok(token) => token,
-    Err(_) => panic!("eukhe.workers has a valid version"),
-};
+    Checkpoint::Default,
+);
 
 async fn read_state(
     reader: &(impl DocumentReader + ?Sized),
@@ -148,26 +140,13 @@ pub(super) async fn tx_hand_over(
     Ok(())
 }
 
-async fn require_conversation(
-    harness: &Harness,
-    conversation_id: ConversationId,
-    cx: &Context,
-) -> SessionResult<Conversation> {
-    harness
-        .conversation(conversation_id, cx)
-        .await?
-        .ok_or_else(|| {
-            SessionError::error(format!("Conversation {conversation_id} does not exist"))
-        })
-}
-
 async fn set_paused(
     harness: &Harness,
     conversation_id: ConversationId,
     paused: bool,
     cx: &Context,
 ) -> SessionResult<()> {
-    require_conversation(harness, conversation_id, cx)
+    conversation_of(harness, conversation_id, cx)
         .await?
         .commit(
             move |tx| async move {
@@ -219,7 +198,7 @@ async fn user_messages(
     cursor: u64,
     cx: &Context,
 ) -> SessionResult<Vec<UserWords>> {
-    let conversation = require_conversation(harness, conversation_id, cx).await?;
+    let conversation = conversation_of(harness, conversation_id, cx).await?;
     let mut messages = Vec::new();
     let mut pages = conversation.entry_pages(
         ConversationEntryQuery {
@@ -421,30 +400,6 @@ impl Drop for WorkerUpdates {
     }
 }
 
-/// Whether `publication` changed a document of `conversation_id` that
-/// main's worker rows read.
-fn changes_workers(publication: &CommitPublication, conversation_id: ConversationId) -> bool {
-    let read = |kind: &str| {
-        kind == CHILDREN_DOC.definition().kind || kind == WORKERS_DOC.definition().kind
-    };
-    publication.changes.iter().any(|change| match change {
-        CommitChange::Document(DocumentCommitChange::Document {
-            record,
-            conversation_id: owner,
-            ..
-        }) => read(record.kind()) && *owner == Some(conversation_id),
-        CommitChange::Document(DocumentCommitChange::Copy {
-            record,
-            conversation_id: owner,
-            ..
-        }) => read(record.kind()) && *owner == conversation_id,
-        CommitChange::Conversation(_)
-        | CommitChange::Entry(_)
-        | CommitChange::Task(_)
-        | CommitChange::Submission(_) => false,
-    })
-}
-
 /// Watch the workers of `conversation_id`: the current rows first, then
 /// every change (running, paused, idle, stopped). Cancelling `cx` ends the
 /// stream.
@@ -459,7 +414,14 @@ pub fn watch_workers(
 ) -> SessionResult<WorkerUpdates> {
     let (ticks, mut ticked) = mpsc::unbounded_channel::<()>();
     let listener: CommitListener = Arc::new(move |publication, _| {
-        if changes_workers(publication, conversation_id) {
+        if crate::durable::document_updates::changes_document(
+            &[
+                CHILDREN_DOC.definition().kind,
+                WORKERS_DOC.definition().kind,
+            ],
+            publication,
+            conversation_id,
+        ) {
             // A closed receiver means the stream ended; nothing to notify.
             let _ = ticks.send(());
         }

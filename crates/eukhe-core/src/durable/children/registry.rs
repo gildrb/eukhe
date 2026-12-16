@@ -11,10 +11,11 @@ use crate::durable::autonomous::read_doc;
 use crate::durable::observe::rlm_usage::{
     attributed_aggregate, attribution_draft, entry_assistant_usage, CHILD_USAGE_ATTRIBUTED_KIND,
 };
+use crate::durable::{v1_doc, Checkpoint};
 use eukhe_chord::context::Context;
 use eukhe_chord::delta::Draft;
 use eukhe_chord::json::{from_json, to_json};
-use eukhe_durable::documents::{ConversationDoc, DocDefinition};
+use eukhe_durable::documents::ConversationDoc;
 use eukhe_durable::harness::usage::{record_usage, UsageBucket};
 use eukhe_durable::harness::Harness;
 use eukhe_durable::session::{SessionError, SessionResult, Tx};
@@ -319,21 +320,13 @@ pub(crate) enum ChildDeletion {
     Deleted,
 }
 
-pub(crate) static CHILDREN_DOC: ConversationDoc<ChildrenState> = match ConversationDoc::define(
-    DocDefinition {
-        kind: "eukhe.rlm.children",
-        version: 1,
-        initial: ChildrenState::default,
-        migrate: None,
-        checkpoint_when: None,
-    },
+pub(crate) static CHILDREN_DOC: ConversationDoc<ChildrenState> = v1_doc(
+    "eukhe.rlm.children",
     // Children belong to the conversation that spawned them; a fork starts
     // without any.
     LatestFork::Initial,
-) {
-    Ok(token) => token,
-    Err(_) => panic!("eukhe.rlm.children has a valid version"),
-};
+    Checkpoint::Default,
+);
 
 /// The deterministic identity of the child of task `task_id` in parent
 /// session `parent_session_id`: a rerun of the spawn names the same child.

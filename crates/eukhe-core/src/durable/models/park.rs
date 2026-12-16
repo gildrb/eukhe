@@ -14,10 +14,12 @@
 //! the clock, the document, and the
 //! wake job.
 
-use eukhe_durable::documents::{ConversationDoc, DocDefinition};
+use eukhe_durable::documents::ConversationDoc;
 use eukhe_durable::types::LatestFork;
 use eukhe_types::pi_ai::{AssistantMessage, AssistantMessageDiagnostic};
 use serde::{Deserialize, Serialize};
+
+use crate::durable::{v1_doc, Checkpoint};
 
 /// Parks wake slightly after the reported reset so the window has actually
 /// rolled over (TS `PROVIDER_RESUME_GRACE_MS`).
@@ -331,19 +333,8 @@ pub struct ParkDocState {
 /// The durable quota-park document of the root conversation. The default
 /// state is "no park"; the runtime clears a park by resetting the document
 /// to the default.
-pub static PARK_DOC: ConversationDoc<ParkDocState> = match ConversationDoc::define(
-    DocDefinition {
-        kind: "eukhe.quota_park",
-        version: 1,
-        initial: ParkDocState::default,
-        migrate: None,
-        checkpoint_when: Some(|_, _, _| false),
-    },
-    LatestFork::Initial,
-) {
-    Ok(token) => token,
-    Err(_) => panic!("eukhe.quota_park has a valid version"),
-};
+pub static PARK_DOC: ConversationDoc<ParkDocState> =
+    v1_doc("eukhe.quota_park", LatestFork::Initial, Checkpoint::Never);
 
 /// The transcript row data of one park transition (the old
 /// `provider_quota_park` entry's payload, same keys).
