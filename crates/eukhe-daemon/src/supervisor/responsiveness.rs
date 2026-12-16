@@ -55,26 +55,21 @@ impl Supervisor {
 
     #[tracing::instrument(skip(self, resident))]
     async fn probe_responsiveness(self: Arc<Self>, resident: Weak<ResidentWorker>, epoch: u64) {
-        loop {
+        'probe: loop {
             tokio::time::sleep(Duration::from_millis(WORKER_PROBE_INTERVAL_MS)).await;
             let Some(resident) = resident.upgrade() else {
                 return;
             };
-            if !self.probes(&resident, epoch) {
-                return;
-            }
-            match self.ping(&resident, WORKER_UNRESPONSIVE_MS).await {
-                Ping::Answered => continue,
-                Ping::Disconnected => return,
-                Ping::Unanswered => {}
-            }
-            if !self.probes(&resident, epoch) {
-                return;
-            }
-            match self.ping(&resident, WORKER_PROBE_INTERVAL_MS).await {
-                Ping::Answered => continue,
-                Ping::Disconnected => return,
-                Ping::Unanswered => {}
+            // Confirm a timeout with a fresh ping. Either answer starts a new round.
+            for wait_ms in [WORKER_UNRESPONSIVE_MS, WORKER_PROBE_INTERVAL_MS] {
+                if !self.probes(&resident, epoch) {
+                    return;
+                }
+                match self.ping(&resident, wait_ms).await {
+                    Ping::Answered => continue 'probe,
+                    Ping::Disconnected => return,
+                    Ping::Unanswered => {}
+                }
             }
             if !self.probes(&resident, epoch) {
                 return;
