@@ -289,33 +289,6 @@ fn json_line(value: &JsonValue) -> String {
     format!("{value}\n")
 }
 
-/// A `document.create` that `MemoryStorage` resolved from a `document.copy`:
-/// TS builds its content as the literal `{ kind: "base", version, value }`,
-/// so its keys serialize kind-first.
-fn resolved_copy_json(mut write: JsonValue) -> JsonValue {
-    let Some(content) = get(&write, "content") else {
-        return write;
-    };
-    let reordered = object([
-        (
-            "kind",
-            get(content, "kind").cloned().unwrap_or(JsonValue::Null),
-        ),
-        (
-            "version",
-            get(content, "version").cloned().unwrap_or(JsonValue::Null),
-        ),
-        (
-            "value",
-            get(content, "value").cloned().unwrap_or(JsonValue::Null),
-        ),
-    ]);
-    if let Some(fields) = write.as_object_mut() {
-        fields.insert("content", reordered);
-    }
-    write
-}
-
 fn object<const N: usize>(entries: [(&str, JsonValue); N]) -> JsonValue {
     JsonValue::Object(Arc::new(entries.into_iter().collect::<JsonObject>()))
 }
@@ -434,16 +407,13 @@ struct SidecarChanges {
 impl SidecarChanges {
     fn document_marker(
         &mut self,
-        kind: &str,
         write: &JsonValue,
+        content: JsonValue,
         add_sidecar: impl FnOnce(String, JsonValue) -> i64,
     ) -> JsonValue {
-        let content = get(write, "content").cloned().unwrap_or(JsonValue::Null);
         let record = get(write, "record");
-        let id = get(record.unwrap_or(write), "id")
-            .cloned()
-            .unwrap_or(JsonValue::Null);
-        let numeric = safe_integer(Some(&id));
+        let id = &record.unwrap_or(write)["id"];
+        let numeric = safe_integer(Some(id));
         let field = if let Some(record) = record {
             if let Some(id) = numeric.filter(|_| is_current_only(record)) {
                 self.current_only.insert(id);
@@ -459,11 +429,15 @@ impl SidecarChanges {
             Sidecar::Document(numeric.unwrap_or(0)).file_name(),
             object([
                 ("type", "document".into()),
-                ("id", id),
+                ("id", id.clone()),
                 ("content", content),
             ]),
         );
-        object([("type", kind.into()), field, ("ordinal", number(ordinal))])
+        object([
+            ("type", write["type"].clone()),
+            field,
+            ("ordinal", number(ordinal)),
+        ])
     }
 
     fn adopt(self, state: &mut State) {
@@ -924,10 +898,7 @@ impl JsonlStorage {
         };
 
         for (index, write) in prepared.writes().iter().enumerate() {
-            let mut write = to_json(write).map_err(failed)?;
-            if prepared.is_resolved_copy(index) {
-                write = resolved_copy_json(write);
-            }
+            let write = to_json(write).map_err(failed)?;
             match type_of(&write) {
                 Some("conversation" | "entry" | "submission") => main_writes.push(write),
                 Some("document.retire") => {
@@ -937,20 +908,20 @@ impl JsonlStorage {
                     main_writes.push(write);
                 }
                 Some("task") => {
-                    let value = get(&write, "value").cloned().unwrap_or(JsonValue::Null);
-                    let terminal = is_terminal(&value);
-                    let task_id = safe_integer(get(&value, "id"));
+                    let value = &write["value"];
+                    let terminal = is_terminal(value);
+                    let id = &value["id"];
+                    let task_id = safe_integer(Some(id));
                     if let Some(id) = task_id {
                         changes.final_tasks.insert(id, terminal);
                     }
                     if terminal {
                         main_writes.push(write);
                     } else {
-                        let id = value.get("id").cloned().unwrap_or(JsonValue::Null);
-                        let ordinal = add_sidecar(
-                            Sidecar::Task(task_id.unwrap_or(0)).file_name(),
-                            object([("type", "task".into()), ("value", value)]),
-                        );
+                        // The serialized task write is already the complete sidecar payload.
+                        let id = id.clone();
+                        let ordinal =
+                            add_sidecar(Sidecar::Task(task_id.unwrap_or(0)).file_name(), write);
                         main_writes.push(object([
                             ("type", "task.sidecar".into()),
                             ("id", id),
@@ -958,8 +929,19 @@ impl JsonlStorage {
                         ]));
                     }
                 }
-                Some(kind @ ("document.create" | "document.change")) => {
-                    main_writes.push(changes.document_marker(kind, &write, &mut add_sidecar));
+                Some("document.create" | "document.change") => {
+                    let content = &write["content"];
+                    // Copied bases use kind-first order; declared bases are version-first.
+                    let content = if prepared.is_resolved_copy(index) {
+                        object([
+                            ("kind", content["kind"].clone()),
+                            ("version", content["version"].clone()),
+                            ("value", content["value"].clone()),
+                        ])
+                    } else {
+                        content.clone()
+                    };
+                    main_writes.push(changes.document_marker(&write, content, &mut add_sidecar));
                 }
                 // Prepared commits contain no `document.copy`; the TS switch
                 // has no other cases.
