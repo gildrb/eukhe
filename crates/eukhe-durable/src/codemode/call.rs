@@ -19,8 +19,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use eukhe_ai::utils::context_tokens::model_tokenizer;
-use eukhe_chord::context::{AbortSignal, Context};
-use eukhe_chord::json::{from_json, to_json, JsonValue};
+use eukhe_chord::context::{AbortReason, AbortSignal, Context};
+use eukhe_chord::delta::DraftItem;
+use eukhe_chord::json::{from_json, to_json, utf16_prefix, JsonValue};
 use eukhe_tokens::Tokenizer;
 use eukhe_types::pi_ai::{JsonObject as PiJsonObject, TextContent, UserContentBlock};
 use futures::future::BoxFuture;
@@ -39,8 +40,7 @@ use super::models::{
     MAX_CONCURRENT_MODEL_CALLS, MODEL_CALL_GLOBALS,
 };
 use super::output::{
-    format_result, utf16_prefix, FormatOptions, OutputFiles, OutputWriteError,
-    DEFAULT_MAX_OUTPUT_TOKENS,
+    format_result, FormatOptions, OutputFiles, OutputWriteError, DEFAULT_MAX_OUTPUT_TOKENS,
 };
 use super::sandbox::{CodemodeRun, CodemodeRunEvent, CodemodeRunHandle, CodemodeRunOptions};
 use super::source::parse_codemode_source;
@@ -66,6 +66,16 @@ const ERROR_PREVIEW_CHARS: usize = 500;
 /// sees what the first run saw.
 pub(super) const DISCOVERY_GLOBALS: [&str; 3] =
     ["searchTools", "describeTool", "describeNamespace"];
+
+/// Whether a tool is internal to code mode, hidden from the script's `tools`.
+fn is_internal_tool(name: &str) -> bool {
+    name.starts_with(CODEMODE_INTERNAL_PREFIX)
+}
+
+/// A tool's name as the script sees it: internal tools lose their prefix.
+fn script_tool_name(name: &str) -> &str {
+    name.strip_prefix(CODEMODE_INTERNAL_PREFIX).unwrap_or(name)
+}
 
 /// `text` cut to `max` UTF-16 code units for display, ending in `...`.
 fn cut(text: &str, max: usize) -> String {
@@ -100,6 +110,12 @@ fn now_ms() -> f64 {
         .floor()
 }
 
+/// The reason a context has already been aborted with, if any.
+fn abort_reason(cx: &Context) -> Option<AbortReason> {
+    cx.abort_signal()
+        .and_then(|signal: AbortSignal| signal.reason())
+}
+
 /// `JSON.stringify(value) ?? ""`.
 fn json_text(value: Option<&JsonValue>) -> String {
     value.map_or_default(ToString::to_string)
@@ -110,12 +126,21 @@ fn call_key(id: u64) -> String {
     format!("c{id}")
 }
 
-fn describe_call(call: &CodemodeHostCall) -> String {
-    let prefix = match call.target {
+/// A result number as a list index; past `usize` it is past every list.
+fn result_index(seq: u64) -> usize {
+    usize::try_from(seq).unwrap_or(usize::MAX)
+}
+
+fn describe_call_of(target: CodemodeCallTarget, name: &str, args: Option<&JsonValue>) -> String {
+    let prefix = match target {
         CodemodeCallTarget::Tool => "tools.",
         CodemodeCallTarget::Global => "",
     };
-    format!("{prefix}{}({})", call.name, json_text(call.args.as_ref()))
+    format!("{prefix}{name}({})", json_text(args))
+}
+
+fn describe_call(call: &CodemodeHostCall) -> String {
+    describe_call_of(call.target, &call.name, call.args.as_ref())
 }
 
 /// The text of a schema-less tool's collapsed output: a string, or an array
@@ -324,7 +349,7 @@ pub(super) async fn execute(
             js_name: to_codemode_identifier(&tool.name),
             description: describe::sample_of(tool),
             structured: tool.structured_output_schema.is_some(),
-            hidden: tool.name.starts_with(CODEMODE_INTERNAL_PREFIX),
+            hidden: is_internal_tool(&tool.name),
         })
         .collect();
     let mut namespaces: Vec<StartNamespace> = Vec::new();
@@ -636,7 +661,7 @@ impl CodemodeCall {
         if let Some(ended) = self.ended.take() {
             return Ok(ended);
         }
-        if let Some(reason) = self.cx.abort_signal().and_then(|signal| signal.reason()) {
+        if let Some(reason) = abort_reason(&self.cx) {
             return Err(SessionError::Aborted(reason));
         }
         // Aborted, but not by this call: the host closed the sandbox, for
@@ -655,8 +680,8 @@ impl CodemodeCall {
         }
         // A replay that ends where the live run went on is a divergence.
         if let Some(during) = result.during.filter(|_| self.rerun) {
-            let seq = usize::try_from(during.seq).unwrap_or(usize::MAX);
-            let continued = self.recorded_issued(seq).is_some()
+            let seq = result_index(during.seq);
+            let continued = self.recorded_issued(during.seq).is_some()
                 || (seq == 0 && !self.replayed.is_empty())
                 || self
                     .replayed
@@ -664,10 +689,10 @@ impl CodemodeCall {
                     .is_some_and(|later| later.iter().any(|entry| entry.id > during.issued));
             if continued {
                 let message = format!(
-                    "The script took a different path when resumed after a restart: it ended after result {}, where it went on before.",
+                    "it ended after result {}, where it went on before.",
                     during.seq
                 );
-                return self.decide(error_result(message)).await;
+                return self.decide(divergence(&message)).await;
             }
         }
         self.complete(result).await
@@ -687,8 +712,8 @@ impl CodemodeCall {
                     CodemodeRunEvent::Idle { seq, issued } => self.on_idle(seq, issued),
                     CodemodeRunEvent::Finished(result) => return Some(result),
                 },
-                Some(work) = self.commits.next(), if !self.commits.is_empty() => self.on_work(work),
-                Some(completion) = self.calls.next(), if !self.calls.is_empty() => self.finish_call(completion),
+                Some(work) = self.commits.next() => self.on_work(work),
+                Some(completion) = self.calls.next() => self.finish_call(completion),
                 reason = async { abort.as_mut().expect("guarded").await }, if abort.is_some() => {
                     abort = None;
                     self.abort_run(reason.to_string());
@@ -828,12 +853,11 @@ impl CodemodeCall {
             Ok(done) => done,
             Err(error) => return self.call_failed(&call, error),
         };
-        match call.target {
-            CodemodeCallTarget::Tool => self.finish_tool(call.id, &done),
-            CodemodeCallTarget::Global => {}
-        }
         let global = match call.target {
-            CodemodeCallTarget::Tool => None,
+            CodemodeCallTarget::Tool => {
+                self.finish_tool(call.id, &done);
+                None
+            }
             CodemodeCallTarget::Global => Some(JournalGlobal {
                 name: call.name,
                 args: call.args,
@@ -1015,11 +1039,11 @@ impl CodemodeCall {
     }
 
     /// Result zero is the first run; subsequent counts live on their entries.
-    fn recorded_issued(&self, seq: usize) -> Option<u64> {
+    fn recorded_issued(&self, seq: u64) -> Option<u64> {
         if seq == 0 {
             self.first_issued
         } else {
-            self.replayed.get(seq - 1)?.issued_after
+            self.replayed.get(result_index(seq - 1))?.issued_after
         }
     }
 
@@ -1030,7 +1054,7 @@ impl CodemodeCall {
         // A count an earlier attempt recorded must match; a missing one is
         // recorded now.
         if self.rerun {
-            let recorded = self.recorded_issued(usize::try_from(seq).unwrap_or(usize::MAX));
+            let recorded = self.recorded_issued(seq);
             if let Some(recorded) = recorded.filter(|recorded| *recorded != issued) {
                 let message = if seq == 0 {
                     format!("its first run made {issued} calls, where it had made {recorded}")
@@ -1122,10 +1146,8 @@ impl CodemodeCall {
     }
 
     /// Run one live call; its result is journaled when it finishes.
+    /// The caller has checked that the run is not stopped.
     fn launch(&self, call: CodemodeHostCall) {
-        if self.stopped() {
-            return;
-        }
         let running = match call.target {
             CodemodeCallTarget::Tool => self.call_tool(&call),
             CodemodeCallTarget::Global => self.call_global(&call),
@@ -1169,7 +1191,7 @@ impl CodemodeCall {
                 return futures::future::ready(Ok(CallDone::rejected(error.to_string()))).boxed()
             }
         };
-        let model = name.starts_with(CODEMODE_INTERNAL_PREFIX);
+        let model = is_internal_tool(&name);
         let (api, cx) = (Arc::clone(&self.api), self.cx.clone());
         let slots = Arc::clone(&self.model_slots);
         let stopped = Arc::clone(&self.stopped_flag);
@@ -1240,11 +1262,7 @@ impl CodemodeCall {
             .entry(call.id)
             .or_insert_with(|| CodemodeNestedCall {
                 id: call.id,
-                name: call
-                    .name
-                    .strip_prefix(CODEMODE_INTERNAL_PREFIX)
-                    .unwrap_or(&call.name)
-                    .to_owned(),
+                name: script_tool_name(&call.name).to_owned(),
                 args: cut(&json_text(call.args.as_ref()), ARGS_PREVIEW_CHARS),
                 status: CodemodeCallStatus::Running,
                 duration_ms: None,
@@ -1259,7 +1277,7 @@ impl CodemodeCall {
             return;
         };
         if let Some(result) = &done.result {
-            if row.name == GENERATE_IMAGES_TOOL.trim_start_matches(CODEMODE_INTERNAL_PREFIX) {
+            if row.name == script_tool_name(GENERATE_IMAGES_TOOL) {
                 self.generated_images += count_images(result.structured_output.as_ref());
             }
             row.duration_ms = result.duration_ms;
@@ -1336,7 +1354,7 @@ impl CodemodeCall {
                     let (record, field) = if seq == 0 {
                         (&journal, "firstIssued")
                     } else {
-                        let index = usize::try_from(seq - 1).unwrap_or(usize::MAX);
+                        let index = result_index(seq - 1);
                         if index >= list.len()? {
                             continue;
                         }
@@ -1456,10 +1474,7 @@ fn global_result(
         Ok(value) => return Ok(CallDone::resolved(value)),
         Err(error) => error.to_string(),
     };
-    match cx
-        .abort_signal()
-        .and_then(|signal: AbortSignal| signal.reason())
-    {
+    match abort_reason(cx) {
         Some(reason) => Err(SessionError::Aborted(reason)),
         None => Ok(CallDone::rejected(message)),
     }
@@ -1491,13 +1506,21 @@ async fn check_held(
             || made.name != call.name
             || made_arguments != arguments
         {
-            return Ok(Some((
-                index,
-                format!("tools.{}({made_arguments})", made.name),
-            )));
+            let description =
+                describe_call_of(CodemodeCallTarget::Tool, &made.name, Some(&made_arguments));
+            return Ok(Some((index, description)));
         }
     }
     Ok(None)
+}
+
+/// The run's recorded output directory, when it is a string.
+fn output_dir(item: Option<DraftItem>) -> Option<String> {
+    item.and_then(|item| {
+        item.as_value()
+            .and_then(JsonValue::as_str)
+            .map(str::to_owned)
+    })
 }
 
 /// Writes the result's files under fixed names into the run's output
@@ -1519,11 +1542,7 @@ impl RunFiles {
             .commit(
                 move |tx| async move {
                     let run = tx.doc(&CODEMODE_RUN_DOC, task_id).await?;
-                    Ok(run.get("outputDir")?.and_then(|item| {
-                        item.as_value()
-                            .and_then(JsonValue::as_str)
-                            .map(str::to_owned)
-                    }))
+                    Ok(output_dir(run.get("outputDir")?))
                 },
                 &self.cx,
             )
@@ -1540,11 +1559,7 @@ impl RunFiles {
             .commit(
                 move |tx| async move {
                     let run = tx.doc(&CODEMODE_RUN_DOC, task_id).await?;
-                    if let Some(recorded) = run.get("outputDir")?.and_then(|item| {
-                        item.as_value()
-                            .and_then(JsonValue::as_str)
-                            .map(str::to_owned)
-                    }) {
+                    if let Some(recorded) = output_dir(run.get("outputDir")?) {
                         return Ok(recorded);
                     }
                     run.set("outputDir", created.as_str())?;

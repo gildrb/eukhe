@@ -63,26 +63,30 @@ pub(crate) const GENERATE_IMAGES_TOOL: &str = "pi.codemode.models.generateImages
 const CLASSIFY_GLOBAL: &str = "models.classify";
 const GENERATE_IMAGES_GLOBAL: &str = "models.generateImages";
 
+const MODEL_CALLS: [(&str, &str); 2] = [
+    (CLASSIFY_GLOBAL, CLASSIFY_TOOL),
+    (GENERATE_IMAGES_GLOBAL, GENERATE_IMAGES_TOOL),
+];
+
 /// `MODEL_CALLS`: the internal tool behind a script global
 /// (`models.classify` → [`CLASSIFY_TOOL`], `models.generateImages` →
 /// [`GENERATE_IMAGES_TOOL`]).
 pub(crate) fn model_call_tool(global: &str) -> Option<&'static str> {
-    match global {
-        CLASSIFY_GLOBAL => Some(CLASSIFY_TOOL),
-        GENERATE_IMAGES_GLOBAL => Some(GENERATE_IMAGES_TOOL),
-        _ => None,
-    }
+    MODEL_CALLS
+        .iter()
+        .find_map(|(name, tool)| (*name == global).then_some(*tool))
 }
 
 /// The globals of `MODEL_CALLS`, in `Object.keys` order.
-pub(crate) const MODEL_CALL_GLOBALS: [&str; 2] = [CLASSIFY_GLOBAL, GENERATE_IMAGES_GLOBAL];
+pub(crate) const MODEL_CALL_GLOBALS: [&str; 2] = [MODEL_CALLS[0].0, MODEL_CALLS[1].0];
+
+const GET_MODELS_OF_TYPE: &str = "models.getModelsOfType";
+const GET_AVAILABLE_OF_TYPE: &str = "models.getAvailableOfType";
+const GET_MODEL_OF_TYPE: &str = "models.getModelOfType";
 
 /// The catalog functions, host globals of the `models` namespace.
-pub(crate) const CATALOG_GLOBALS: [&str; 3] = [
-    "models.getModelsOfType",
-    "models.getAvailableOfType",
-    "models.getModelOfType",
-];
+pub(crate) const CATALOG_GLOBALS: [&str; 3] =
+    [GET_MODELS_OF_TYPE, GET_AVAILABLE_OF_TYPE, GET_MODEL_OF_TYPE];
 
 /// `models.classify()` and `models.generateImages()` calls one script may
 /// have in flight; the rest wait.
@@ -333,11 +337,11 @@ pub(crate) async fn catalog_call(
     let list = args.and_then(JsonValue::as_array).unwrap_or_default();
     let list: Vec<_> = list.iter().map(PiJsonValue::from).collect();
     let (type_arg, provider, id) = (list.first(), list.get(1), list.get(2));
-    if name == "models.getModelsOfType" {
+    if name == GET_MODELS_OF_TYPE {
         let found = models.get_models_of_type(to_model_type(type_arg)?, to_provider(provider)?);
         return model_infos(&found).map(Some);
     }
-    if name == "models.getAvailableOfType" {
+    if name == GET_AVAILABLE_OF_TYPE {
         let model_type = to_model_type(type_arg)?;
         let available = models
             .get_available_of_type(
@@ -379,6 +383,36 @@ fn is_image_block(value: &PiJsonValue) -> bool {
 fn is_strings<'a>(mut values: impl ExactSizeIterator<Item = &'a PiJsonValue>) -> bool {
     values.len() > 0 && values.all(PiJsonValue::is_string)
 }
+
+type CriteriaCheck = fn(Option<&PiJsonValue>) -> bool;
+type CriteriaProblem = fn(String) -> ContextProblem;
+
+const CRITERIA_RULES: [(&str, CriteriaCheck, CriteriaProblem); 3] = [
+    (
+        "choice",
+        |criteria| record(criteria).is_some_and(|map| is_strings(map.values())),
+        |id| ContextProblem::ChoiceCriteria { id },
+    ),
+    (
+        "score",
+        |criteria| {
+            criteria
+                .and_then(PiJsonValue::as_array)
+                .is_some_and(|levels| is_strings(levels.iter()))
+        },
+        |id| ContextProblem::ScoreCriteria { id },
+    ),
+    (
+        "bool",
+        |criteria| {
+            record(criteria).is_some_and(|map| {
+                map.get("true").is_some_and(PiJsonValue::is_string)
+                    && map.get("false").is_some_and(PiJsonValue::is_string)
+            })
+        },
+        |id| ContextProblem::BoolCriteria { id },
+    ),
+];
 
 /// Check a script's classifier context, so mistakes fail with the expected
 /// shape instead of a provider error.
@@ -433,34 +467,17 @@ fn check_classifier_context(context: Option<&PiJsonValue>) -> Result<(), ModelsC
         }
         let criteria = question.get("criteria");
         let question_type = question.get("type");
-        match question_type.and_then(PiJsonValue::as_str) {
-            Some("choice") => {
-                if !record(criteria).is_some_and(|map| is_strings(map.values())) {
-                    return fail(ContextProblem::ChoiceCriteria { id: id.clone() });
-                }
-            }
-            Some("score") => {
-                if !criteria
-                    .and_then(PiJsonValue::as_array)
-                    .is_some_and(|levels| is_strings(levels.iter()))
-                {
-                    return fail(ContextProblem::ScoreCriteria { id: id.clone() });
-                }
-            }
-            Some("bool") => {
-                if !record(criteria).is_some_and(|map| {
-                    map.get("true").is_some_and(PiJsonValue::is_string)
-                        && map.get("false").is_some_and(PiJsonValue::is_string)
-                }) {
-                    return fail(ContextProblem::BoolCriteria { id: id.clone() });
-                }
-            }
-            Some(_) | None => {
-                return fail(ContextProblem::QuestionType {
-                    id: id.clone(),
-                    got: stringify(question_type),
-                });
-            }
+        let Some(&(_, valid, problem)) = question_type
+            .and_then(PiJsonValue::as_str)
+            .and_then(|kind| CRITERIA_RULES.iter().find(|(name, ..)| *name == kind))
+        else {
+            return fail(ContextProblem::QuestionType {
+                id: id.clone(),
+                got: stringify(question_type),
+            });
+        };
+        if !valid(criteria) {
+            return fail(problem(id.clone()));
         }
     }
     Ok(())

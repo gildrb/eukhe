@@ -11,7 +11,7 @@ use base64::alphabet;
 use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig};
 use base64::engine::DecodePaddingMode;
 use base64::Engine as _;
-use eukhe_chord::json::JsonValue;
+use eukhe_chord::json::{utf16_len, utf16_prefix, utf16_suffix, JsonValue};
 use eukhe_tokens::Tokenizer;
 use eukhe_types::pi_ai::{ImageContent, TextContent, UserContentBlock};
 
@@ -97,41 +97,6 @@ pub(crate) struct FormattedResult {
 enum Item {
     Text(String),
     Image { data: String, mime_type: String },
-}
-
-fn utf16_len(text: &str) -> usize {
-    text.encode_utf16().count()
-}
-
-/// The first `units` UTF-16 code units of `text`. A character the bound
-/// splits is left out: JS would keep its lone surrogate, which a Rust
-/// string cannot hold.
-pub(super) fn utf16_prefix(text: &str, units: usize) -> &str {
-    let mut count = 0;
-    let mut end = 0;
-    for (index, c) in text.char_indices() {
-        count += c.len_utf16();
-        if count > units {
-            break;
-        }
-        end = index + c.len_utf8();
-    }
-    &text[..end]
-}
-
-/// The last `units` UTF-16 code units of `text` (JS `slice(-units)`), a
-/// split character left out.
-fn utf16_suffix(text: &str, units: usize) -> &str {
-    let mut count = 0;
-    let mut start = text.len();
-    for (index, c) in text.char_indices().rev() {
-        count += c.len_utf16();
-        if count > units {
-            break;
-        }
-        start = index;
-    }
-    &text[start..]
 }
 
 /// The range of JS `array.slice(start, end)` on `len` elements.

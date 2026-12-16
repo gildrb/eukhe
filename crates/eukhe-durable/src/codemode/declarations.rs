@@ -231,6 +231,14 @@ fn resolve_ref<'a>(reference: &str, root: &'a Value) -> Option<&'a Value> {
     }
 }
 
+/// The first of `first` or `second` that holds a JSON array.
+fn first_array<'a>(first: Option<&'a Value>, second: Option<&'a Value>) -> Option<&'a [Value]> {
+    match (first, second) {
+        (Some(Value::Array(values)), _) | (_, Some(Value::Array(values))) => Some(values),
+        _ => None,
+    }
+}
+
 fn to_type(schema: &Value, context: &mut Context<'_>) -> String {
     let object = match schema {
         Value::Bool(true) => return "unknown".to_owned(),
@@ -259,11 +267,7 @@ fn to_type(schema: &Value, context: &mut Context<'_>) -> String {
     if let Some(Value::Array(values)) = object.get("enum") {
         return union(values.iter().map(stringify).collect());
     }
-    let variants = match (object.get("anyOf"), object.get("oneOf")) {
-        (Some(Value::Array(variants)), _) | (_, Some(Value::Array(variants))) => Some(variants),
-        _ => None,
-    };
-    if let Some(variants) = variants {
+    if let Some(variants) = first_array(object.get("anyOf"), object.get("oneOf")) {
         return union(
             variants
                 .iter()
@@ -335,10 +339,7 @@ fn array_type(schema: &Map<String, Value>, context: &mut Context<'_>) -> String 
     if let Some(items) = items.filter(|items| !items.is_array()) {
         return format!("Array<{}>", to_type(items, context));
     }
-    let tuple = match (schema.get("prefixItems"), items) {
-        (Some(Value::Array(tuple)), _) | (_, Some(Value::Array(tuple))) => tuple.as_slice(),
-        _ => &[],
-    };
+    let tuple = first_array(schema.get("prefixItems"), items).unwrap_or_default();
     if tuple.is_empty() {
         return "unknown[]".to_owned();
     }
@@ -370,13 +371,7 @@ fn constraint_tags(schema: &Value) -> String {
     // Optional fields such as Pydantic's `int | None` keep their constraints
     // in the non-null branch. The branch's constraints apply together with
     // the property's, so both are read.
-    let variants = match property.get("anyOf") {
-        Some(Value::Array(variants)) => Some(variants),
-        _ => match property.get("oneOf") {
-            Some(Value::Array(variants)) => Some(variants),
-            _ => None,
-        },
-    };
+    let variants = first_array(property.get("anyOf"), property.get("oneOf"));
     let non_null: Vec<&Value> = variants.map_or_default(|variants| {
         variants
             .iter()
@@ -513,14 +508,16 @@ fn object_type(schema: &Map<String, Value>, context: &mut Context<'_>) -> String
             )
         })
         .collect();
+    // An absent additionalProperties allows unknown keys when the object has
+    // no properties.
+    let unknown = Value::Bool(true);
     match schema.get("additionalProperties") {
         Some(Value::Bool(false)) => {}
-        Some(Value::Bool(true)) => members.push("[key: string]: unknown;".to_owned()),
-        Some(additional) => {
+        None if !names.is_empty() => {}
+        additional => {
+            let additional = additional.unwrap_or(&unknown);
             members.push(format!("[key: string]: {};", to_type(additional, context)));
         }
-        None if names.is_empty() => members.push("[key: string]: unknown;".to_owned()),
-        None => {}
     }
     if members.is_empty() {
         return "{}".to_owned();
