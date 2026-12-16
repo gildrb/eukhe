@@ -148,12 +148,6 @@ fn members<'s>(
     members.values().all(valid).then_some(members)
 }
 
-/// `type`: a string or an array of strings.
-pub(crate) fn type_(schema: &JsValue) -> Option<&JsValue> {
-    get(schema, "type")
-        .filter(|value| matches!(value, JsValue::String(_)) || string_array(value).is_some())
-}
-
 /// `required`: an array of strings.
 pub(crate) fn required(schema: &JsValue) -> Option<&[JsValue]> {
     get(schema, "required").and_then(string_array)

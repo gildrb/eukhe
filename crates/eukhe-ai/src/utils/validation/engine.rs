@@ -153,7 +153,7 @@ pub(crate) fn can_additional_properties_fast(schema: &JsValue) -> Option<usize> 
 }
 
 /// `Schema.IsType` value checks (`CheckTypeName`).
-pub(crate) fn check_type_name(name: &str, value: &JsValue) -> bool {
+fn check_type_name(name: &str, value: &JsValue) -> bool {
     match name {
         "object" => matches!(value, JsValue::Object(_)),
         "array" => matches!(value, JsValue::Array(_)),
@@ -169,15 +169,27 @@ pub(crate) fn check_type_name(name: &str, value: &JsValue) -> bool {
     }
 }
 
-pub(crate) fn check_type(type_: &JsValue, value: &JsValue) -> bool {
-    match type_ {
-        JsValue::String(name) => check_type_name(name, value),
-        JsValue::Array(names) => keywords::strings(names).any(|name| check_type_name(name, value)),
+pub(super) enum TypeMismatch<'s> {
+    Name(&'s str),
+    Alternatives(&'s [JsValue]),
+}
+
+/// One matching name admits the value. One non-string invalidates the
+/// keyword, so only an array of mismatches (including an empty one) fails.
+pub(super) fn type_mismatch<'s>(schema: &'s JsValue, value: &JsValue) -> Option<TypeMismatch<'s>> {
+    match keywords::get(schema, "type")? {
+        JsValue::String(name) => {
+            (!check_type_name(name, value)).then_some(TypeMismatch::Name(name))
+        }
+        JsValue::Array(names) => names
+            .iter()
+            .all(|item| super::js_string(item).is_some_and(|name| !check_type_name(name, value)))
+            .then_some(TypeMismatch::Alternatives(names)),
         JsValue::Null
         | JsValue::Bool(_)
         | JsValue::Number(_)
         | JsValue::Object(_)
-        | JsValue::Function(_) => true,
+        | JsValue::Function(_) => None,
     }
 }
 

@@ -8,8 +8,8 @@
 
 use super::context::{ErrorContext, SchemaError};
 use super::engine::{
-    check_type, const_matches, hash, instance_entries, is_max_length, is_min_length,
-    properties_pattern, ref_target, Engine, RefTarget,
+    const_matches, hash, instance_entries, is_max_length, is_min_length, properties_pattern,
+    ref_target, type_mismatch, Engine, RefTarget, TypeMismatch,
 };
 use super::format;
 use super::js_value::{usize_to_f64, JsError, JsObject, JsValue, TRUE_SCHEMA};
@@ -148,21 +148,15 @@ impl<'s> Engine<'_, 's> {
         if let JsValue::Bool(flag) = schema {
             return Ok(*flag || cx.add_error(error("boolean", path, "schema is false".to_owned())));
         }
-        let mut ok = true;
-        ok &= keywords::type_(schema).is_none_or(|type_| {
-            let message = match type_ {
-                JsValue::String(name) => format!("must be {name}"),
-                JsValue::Array(names) => format!(
+        let mut ok = type_mismatch(schema, value).is_none_or(|mismatch| {
+            let message = match mismatch {
+                TypeMismatch::Name(name) => format!("must be {name}"),
+                TypeMismatch::Alternatives(names) => format!(
                     "must be either {}",
-                    keywords::strings(names).collect::<Vec<_>>().join(" or ")
+                    crate::utils::text::join_with(" or ", keywords::strings(names))
                 ),
-                JsValue::Null
-                | JsValue::Bool(_)
-                | JsValue::Number(_)
-                | JsValue::Object(_)
-                | JsValue::Function(_) => String::new(),
             };
-            check_type(type_, value) || cx.add_error(error("type", path, message))
+            cx.add_error(error("type", path, message))
         });
         match value {
             JsValue::Object(object) => {

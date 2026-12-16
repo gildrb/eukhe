@@ -8,8 +8,8 @@
 
 use super::context::CheckContext;
 use super::engine::{
-    can_additional_properties_fast, check_type, const_matches, hash, instance_entries,
-    is_max_length, is_min_length, is_multiple_of, properties_pattern, ref_target, Engine, Mode,
+    can_additional_properties_fast, const_matches, hash, instance_entries, is_max_length,
+    is_min_length, is_multiple_of, properties_pattern, ref_target, type_mismatch, Engine, Mode,
     RefTarget,
 };
 use super::format;
@@ -64,7 +64,7 @@ impl<'s> Engine<'_, 's> {
         if let JsValue::Bool(flag) = schema {
             return Ok(*flag);
         }
-        if keywords::type_(schema).is_some_and(|type_| !check_type(type_, value)) {
+        if type_mismatch(schema, value).is_some() {
             return Ok(false);
         }
         // The value's own keywords: one dispatch on its type. A non-finite
