@@ -6,7 +6,7 @@
 //! context; `allOf`/`anyOf`/`oneOf`/`$ref` operands collect into their own
 //! contexts first.
 
-use super::context::{CheckContext, ErrorContext, SchemaError};
+use super::context::{CheckContext, ErrorContext, Reports, SchemaError};
 use super::engine::{
     const_matches, hash, instance_entries, is_max_length, is_min_length, properties_pattern,
     ref_target, type_mismatch, Engine, RefTarget, TypeMismatch,
@@ -16,7 +16,7 @@ use super::js_value::{usize_to_f64, JsError, JsObject, JsValue, TRUE_SCHEMA};
 use super::keywords::{self, Items};
 use super::resolve::Resolved;
 use super::stack::RefScope;
-use crate::utils::js::number_to_js_string;
+use crate::utils::js::JsNumber;
 
 type ErrorResult = Result<bool, JsError>;
 
@@ -97,6 +97,22 @@ fn error(keyword: &'static str, instance_path: &str, message: String) -> SchemaE
     }
 }
 
+impl Reports {
+    /// A full report buffer suppresses formatting, never the check or its result.
+    fn require(
+        &mut self,
+        passed: bool,
+        keyword: &'static str,
+        path: &str,
+        message: impl std::fmt::Display,
+    ) -> bool {
+        if !passed {
+            self.record(|| error(keyword, path, message.to_string()));
+        }
+        passed
+    }
+}
+
 /// The message for `dependencies` and `dependentRequired`: `keys` must be
 /// present when `key` is.
 fn required_when_present(key: &str, keys: &[JsValue]) -> String {
@@ -115,7 +131,7 @@ impl<'s> Engine<'_, 's> {
         schema: &'s JsValue,
         value: &JsValue,
     ) -> ErrorResult {
-        if cx.at_capacity() {
+        if cx.reports.at_capacity() {
             return Ok(false);
         }
         self.enter()?;
@@ -134,18 +150,24 @@ impl<'s> Engine<'_, 's> {
         value: &JsValue,
     ) -> ErrorResult {
         if let JsValue::Bool(flag) = schema {
-            return Ok(*flag || cx.add_error(error("boolean", path, "schema is false".to_owned())));
+            return Ok(cx
+                .reports
+                .require(*flag, "boolean", path, "schema is false"));
         }
-        let mut ok = type_mismatch(schema, value).is_none_or(|mismatch| {
-            let message = match mismatch {
-                TypeMismatch::Name(name) => format!("must be {name}"),
-                TypeMismatch::Alternatives(names) => format!(
-                    "must be either {}",
-                    crate::utils::text::join_with(" or ", keywords::strings(names))
-                ),
-            };
-            cx.add_error(error("type", path, message))
-        });
+        let mut ok = true;
+        if let Some(mismatch) = type_mismatch(schema, value) {
+            cx.reports.record(|| {
+                let message = match mismatch {
+                    TypeMismatch::Name(name) => format!("must be {name}"),
+                    TypeMismatch::Alternatives(names) => format!(
+                        "must be either {}",
+                        crate::utils::text::join_with(" or ", keywords::strings(names))
+                    ),
+                };
+                error("type", path, message)
+            });
+            ok = false;
+        }
         match value {
             JsValue::Object(object) => {
                 ok &= self.error_object(cx, path, schema, value, object)?;
@@ -169,23 +191,27 @@ impl<'s> Engine<'_, 's> {
             };
         }
         ok &= keywords::const_(schema).is_none_or(|constant| {
-            const_matches(value, constant)
-                || cx.add_error(error("const", path, "must be equal to constant".to_owned()))
+            cx.reports.require(
+                const_matches(value, constant),
+                "const",
+                path,
+                "must be equal to constant",
+            )
         });
         ok &= keywords::enum_(schema).is_none_or(|options| {
-            options.iter().any(|option| const_matches(value, option))
-                || cx.add_error(error(
-                    "enum",
-                    path,
-                    "must be equal to one of the allowed values".to_owned(),
-                ))
+            cx.reports.require(
+                options.iter().any(|option| const_matches(value, option)),
+                "enum",
+                path,
+                "must be equal to one of the allowed values",
+            )
         });
         ok &= keywords::if_(schema).map_or(Ok(true), |condition| {
             self.error_if(cx, path, schema, condition, value)
         })?;
         if let Some(negated) = keywords::not(schema) {
-            ok &= self.check_not(&mut cx.check, negated, value)?
-                || cx.add_error(error("not", path, "must not be valid".to_owned()));
+            let passed = self.check_not(&mut cx.check, negated, value)?;
+            ok &= cx.reports.require(passed, "not", path, "must not be valid");
         }
         for (combination, schemas) in keywords::combinations(schema) {
             let (passed, failed) = self.error_each(path, schemas, value)?;
@@ -196,10 +222,11 @@ impl<'s> Engine<'_, 's> {
             ok = false;
             // A oneOf with several successes reports only the summary.
             if combination == keywords::Combination::All || passed.is_empty() {
-                add_errors(cx, failed);
+                cx.reports.merge(failed);
             }
             if let Some((keyword, message)) = combination.summary() {
-                cx.add_error(error(keyword, path, message.to_owned()));
+                cx.reports
+                    .record(|| error(keyword, path, message.to_owned()));
             }
         }
         if let (Some(unevaluated), JsValue::Array(items)) =
@@ -215,21 +242,22 @@ impl<'s> Engine<'_, 's> {
         Ok(ok)
     }
 
-    /// Runs each operand into its own error context: (passed, failed).
+    /// Each operand runs independently. Retain only successful check frames and
+    /// the first reportable failures in operand order.
     fn error_each(
         &mut self,
         path: &str,
         schemas: &'s [JsValue],
         value: &JsValue,
-    ) -> Result<(Vec<CheckContext>, Vec<ErrorContext>), JsError> {
+    ) -> Result<(Vec<CheckContext>, Reports), JsError> {
         let mut passed = Vec::new();
-        let mut failed = Vec::new();
+        let mut failed = Reports::default();
         for schema in schemas {
             let mut next = ErrorContext::new();
             if self.error_schema(&mut next, path, schema, value)? {
                 passed.push(next.check);
             } else {
-                failed.push(next);
+                failed.merge(next.reports);
             }
         }
         Ok((passed, failed))
@@ -252,8 +280,8 @@ impl<'s> Engine<'_, 's> {
             } else {
                 (&mut *cx, else_schema, "must match \"else\" schema")
             };
-        let is_if = self.error_schema(context, path, branch, value)?
-            || cx.add_error(error("if", path, message.to_owned()));
+        let passed = self.error_schema(context, path, branch, value)?;
+        let is_if = cx.reports.require(passed, "if", path, message);
         if is_if {
             cx.check.merge([true_context.check]);
         }
@@ -270,7 +298,7 @@ impl<'s> Engine<'_, 's> {
     ) -> ErrorResult {
         let mut next = ErrorContext::new();
         if !self.error_scoped_ref(&mut next, path, target, value)? {
-            add_errors(cx, [next]);
+            cx.reports.merge(next.reports);
             return Ok(false);
         }
         cx.check.merge([next.check]);
@@ -352,14 +380,15 @@ impl<'s> Engine<'_, 's> {
             keywords::active_dependencies(keywords::dependencies(schema), object)
         {
             dependencies_ok &= match dependency {
-                JsValue::Array(keys) => keywords::strings(keys).all(|dependency| {
-                    object.has_property_key(dependency)
-                        || cx.add_error(error(
-                            "dependencies",
-                            path,
-                            required_when_present(&key, keys),
-                        ))
-                }),
+                JsValue::Array(keys) => {
+                    let present = keywords::strings(keys).all(|name| object.has_property_key(name));
+                    if !present {
+                        cx.reports.record(|| {
+                            error("dependencies", path, required_when_present(&key, keys))
+                        });
+                    }
+                    present
+                }
                 _ => self.error_schema(cx, path, dependency, value)?,
             };
         }
@@ -370,11 +399,12 @@ impl<'s> Engine<'_, 's> {
                 let mut message = None;
                 for _ in keywords::strings(keys).filter(|name| !object.has_property_key(name)) {
                     dependencies_ok = false;
-                    if cx.at_capacity() {
+                    if cx.reports.at_capacity() {
                         break;
                     }
                     let message = message.get_or_insert_with(|| required_when_present(&key, keys));
-                    cx.add_error(error("dependentRequired", path, message.clone()));
+                    cx.reports
+                        .record(|| error("dependentRequired", path, message.clone()));
                 }
             }
         }
@@ -403,12 +433,11 @@ impl<'s> Engine<'_, 's> {
             .map(str::to_owned)
             .collect();
         if !missing.is_empty() {
-            let message = format!("must have required properties {}", missing.join(", "));
-            cx.add_error(SchemaError {
+            cx.reports.record(|| SchemaError {
                 keyword: "required",
                 instance_path: path.to_owned(),
+                message: format!("must have required properties {}", missing.join(", ")),
                 required_properties: missing,
-                message,
             });
             ok = false;
         }
@@ -420,13 +449,12 @@ impl<'s> Engine<'_, 's> {
                     || self.error_property(cx, path, key, additional, property_value)?;
                 additional_keys |= !is_additional_property;
             }
-            if additional_keys {
-                ok &= cx.add_error(error(
-                    "additionalProperties",
-                    path,
-                    "must not have additional properties".to_owned(),
-                ));
-            }
+            ok &= cx.reports.require(
+                !additional_keys,
+                "additionalProperties",
+                path,
+                "must not have additional properties",
+            );
         }
         ok &= self.error_dependencies(cx, path, schema, value, object)?;
         if let Some(pattern_properties) = keywords::pattern_properties(schema) {
@@ -455,12 +483,16 @@ impl<'s> Engine<'_, 's> {
                 )?;
                 invalid.extend((!valid).then_some(key));
             }
-            ok &= invalid.is_empty()
-                || cx.add_error(error(
-                    "propertyNames",
-                    path,
-                    format!("property names {} are invalid", invalid.join(", ")),
-                ));
+            if !invalid.is_empty() {
+                cx.reports.record(|| {
+                    error(
+                        "propertyNames",
+                        path,
+                        format!("property names {} are invalid", invalid.join(", ")),
+                    )
+                });
+                ok = false;
+            }
         }
         ok &= error_count(cx, path, schema, object.len(), "properties");
         Ok(ok)
@@ -474,7 +506,7 @@ impl<'s> Engine<'_, 's> {
         schema: &'s JsValue,
         items: &[JsValue],
     ) -> ErrorResult {
-        let contains_message = || "must contain at least 1 valid item".to_owned();
+        let contains_message = "must contain at least 1 valid item";
         let contains = keywords::contains(schema);
         let min_contains = keywords::min_contains(schema);
         let max_contains = keywords::max_contains(schema);
@@ -495,7 +527,9 @@ impl<'s> Engine<'_, 's> {
         if let Some(contains) = contains.filter(|_| min_contains != Some(0.0)) {
             let matched =
                 self.count_contains(&mut cx.check, contains, items, /*add_index*/ true)?;
-            ok &= matched > 0.0 || cx.add_error(error("contains", path, contains_message()));
+            ok &= cx
+                .reports
+                .require(matched > 0.0, "contains", path, contains_message);
         }
         if let Some(item_schemas) = item_schemas {
             match item_schemas {
@@ -511,14 +545,19 @@ impl<'s> Engine<'_, 's> {
             }
         }
         if let (Some(limit), Some(contains)) = (max_contains, contains) {
-            ok &= self.count_contains(&mut cx.check, contains, items, /*add_index*/ false)?
-                <= limit
-                || cx.add_error(error("contains", path, contains_message()));
+            let passed =
+                self.count_contains(&mut cx.check, contains, items, /*add_index*/ false)? <= limit;
+            ok &= cx
+                .reports
+                .require(passed, "contains", path, contains_message);
         }
         ok &= error_count(cx, path, schema, items.len(), "items");
         if let (Some(limit), Some(contains)) = (min_contains, contains) {
-            ok &= self.count_contains(&mut cx.check, contains, items, /*add_index*/ true)? >= limit
-                || cx.add_error(error("contains", path, contains_message()));
+            let passed =
+                self.count_contains(&mut cx.check, contains, items, /*add_index*/ true)? >= limit;
+            ok &= cx
+                .reports
+                .require(passed, "contains", path, contains_message);
         }
         if let Some(prefix) = prefix_items {
             ok &= self.error_items(cx, path, prefix, items)?;
@@ -526,12 +565,9 @@ impl<'s> Engine<'_, 's> {
         if keywords::unique_items(schema) == Some(true) {
             let mut seen = std::collections::HashSet::new();
             let unique = items.iter().all(|item| seen.insert(hash(item)));
-            ok &= unique
-                || cx.add_error(error(
-                    "uniqueItems",
-                    path,
-                    "must not have duplicate items".to_owned(),
-                ));
+            ok &= cx
+                .reports
+                .require(unique, "uniqueItems", path, "must not have duplicate items");
         }
         Ok(ok)
     }
@@ -545,42 +581,37 @@ impl<'s> Engine<'_, 's> {
     ) -> ErrorResult {
         let mut ok = true;
         ok &= keywords::max_length(schema).is_none_or(|limit| {
-            is_max_length(text, limit)
-                || cx.add_error(error(
-                    "maxLength",
-                    path,
-                    format!(
-                        "must not have more than {} characters",
-                        number_to_js_string(limit)
-                    ),
-                ))
+            cx.reports.require(
+                is_max_length(text, limit),
+                "maxLength",
+                path,
+                format_args!("must not have more than {} characters", JsNumber(limit)),
+            )
         });
         ok &= keywords::min_length(schema).is_none_or(|limit| {
-            is_min_length(text, limit)
-                || cx.add_error(error(
-                    "minLength",
-                    path,
-                    format!(
-                        "must not have fewer than {} characters",
-                        number_to_js_string(limit)
-                    ),
-                ))
+            cx.reports.require(
+                is_min_length(text, limit),
+                "minLength",
+                path,
+                format_args!("must not have fewer than {} characters", JsNumber(limit)),
+            )
         });
         ok &= keywords::format(schema).is_none_or(|name| {
-            format::test(name, text)
-                || cx.add_error(error(
-                    "format",
-                    path,
-                    format!("must match format \"{name}\""),
-                ))
+            cx.reports.require(
+                format::test(name, text),
+                "format",
+                path,
+                format_args!("must match format \"{name}\""),
+            )
         });
         if let Some(pattern) = keywords::pattern(schema) {
-            ok &= self.regexps.unicode(pattern)?.test(text)
-                || cx.add_error(error(
-                    "pattern",
-                    path,
-                    format!("must match pattern \"{pattern}\""),
-                ));
+            let passed = self.regexps.unicode(pattern)?.test(text);
+            ok &= cx.reports.require(
+                passed,
+                "pattern",
+                path,
+                format_args!("must match pattern \"{pattern}\""),
+            );
         }
         Ok(ok)
     }
@@ -603,12 +634,12 @@ impl<'s> Engine<'_, 's> {
                 all_evaluated = false;
             }
         }
-        Ok(all_evaluated
-            || cx.add_error(error(
-                "unevaluatedItems",
-                path,
-                "must not have unevaluated items".to_owned(),
-            )))
+        Ok(cx.reports.require(
+            all_evaluated,
+            "unevaluatedItems",
+            path,
+            "must not have unevaluated items",
+        ))
     }
 
     fn error_unevaluated_properties(
@@ -630,19 +661,12 @@ impl<'s> Engine<'_, 's> {
                 all_evaluated = false;
             }
         }
-        Ok(all_evaluated
-            || cx.add_error(error(
-                "unevaluatedProperties",
-                path,
-                "must not have unevaluated properties".to_owned(),
-            )))
-    }
-}
-
-/// Re-adds the errors of failed operand contexts (`failed.GetErrors().forEach(AddError)`).
-fn add_errors(cx: &mut ErrorContext, failed: impl IntoIterator<Item = ErrorContext>) {
-    for schema_error in failed.into_iter().flat_map(ErrorContext::into_errors) {
-        cx.add_error(schema_error);
+        Ok(cx.reports.require(
+            all_evaluated,
+            "unevaluatedProperties",
+            path,
+            "must not have unevaluated properties",
+        ))
     }
 }
 
@@ -650,21 +674,21 @@ fn error_number(cx: &mut ErrorContext, path: &str, schema: &JsValue, number: f64
     let mut ok = true;
     for (keyword, limit_of, comparison, passes) in NUMBER_LIMITS {
         ok &= limit_of(schema).is_none_or(|limit| {
-            passes(number, limit)
-                || cx.add_error(error(
-                    keyword,
-                    path,
-                    format!("must be {comparison} {}", number_to_js_string(limit)),
-                ))
+            cx.reports.require(
+                passes(number, limit),
+                keyword,
+                path,
+                format_args!("must be {comparison} {}", JsNumber(limit)),
+            )
         });
     }
     ok &= keywords::multiple_of(schema).is_none_or(|divisor| {
-        super::engine::is_multiple_of(number, divisor)
-            || cx.add_error(error(
-                "multipleOf",
-                path,
-                format!("must be multiple of {}", number_to_js_string(divisor)),
-            ))
+        cx.reports.require(
+            super::engine::is_multiple_of(number, divisor),
+            "multipleOf",
+            path,
+            format_args!("must be multiple of {}", JsNumber(divisor)),
+        )
     });
     ok
 }
@@ -681,12 +705,12 @@ fn error_count(
     let mut ok = true;
     for (keyword, limit_of, verb, passes) in COUNT_LIMITS {
         ok &= limit_of(schema).is_none_or(|limit| {
-            passes(usize_to_f64(count), limit)
-                || cx.add_error(error(
-                    keyword,
-                    path,
-                    format!("must not have {verb} {} {unit}", number_to_js_string(limit)),
-                ))
+            cx.reports.require(
+                passes(usize_to_f64(count), limit),
+                keyword,
+                path,
+                format_args!("must not have {verb} {} {unit}", JsNumber(limit)),
+            )
         });
     }
     ok

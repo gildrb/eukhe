@@ -100,30 +100,39 @@ pub(crate) struct SchemaError {
 /// `maxErrors` per context.
 pub(crate) struct ErrorContext {
     pub(crate) check: CheckContext,
-    errors: Vec<SchemaError>,
+    pub(super) reports: Reports,
 }
 
 impl ErrorContext {
     pub(crate) fn new() -> Self {
         Self {
             check: CheckContext::new(),
-            errors: Vec::new(),
+            reports: Reports::default(),
         }
-    }
-
-    pub(crate) fn at_capacity(&self) -> bool {
-        self.errors.len() >= MAX_ERRORS
-    }
-
-    /// `AddError(error)`: always `false`, so `check || AddError(..)` fails.
-    pub(crate) fn add_error(&mut self, error: SchemaError) -> bool {
-        if !self.at_capacity() {
-            self.errors.push(error);
-        }
-        false
     }
 
     pub(crate) fn into_errors(self) -> Vec<SchemaError> {
-        self.errors
+        self.reports.0
+    }
+}
+
+/// The ordered prefix that can be replayed into the enclosing context.
+#[derive(Default)]
+pub(super) struct Reports(Vec<SchemaError>);
+
+impl Reports {
+    pub(super) fn at_capacity(&self) -> bool {
+        self.0.len() >= MAX_ERRORS
+    }
+
+    pub(super) fn record(&mut self, build: impl FnOnce() -> SchemaError) {
+        if !self.at_capacity() {
+            self.0.push(build());
+        }
+    }
+
+    pub(super) fn merge(&mut self, other: Self) {
+        self.0
+            .extend(other.0.into_iter().take(MAX_ERRORS - self.0.len()));
     }
 }
