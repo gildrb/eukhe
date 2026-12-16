@@ -4,11 +4,11 @@
 use futures::future::join_all;
 
 use super::{
-    anyhow, json, list_sessions, mpsc, paths, reservation_key, subscribers, Arc, DaemonCommand,
-    DaemonResponse, DaemonSessionLifecycle, NameScope, NameUnavailable, Outbound, Path, PathBuf,
-    ResidentWorker, Result, RouteAdmission, Supervisor, Value, ROUTE_TIMEOUT_MS,
-    SUMMARY_TIMEOUT_MS,
+    anyhow, json, mpsc, paths, reservation_key, subscribers, Arc, DaemonCommand, DaemonResponse,
+    DaemonSessionLifecycle, NameScope, NameUnavailable, Outbound, Path, PathBuf, ResidentWorker,
+    Result, RouteAdmission, Supervisor, Value, ROUTE_TIMEOUT_MS, SUMMARY_TIMEOUT_MS,
 };
+use crate::session_scan::list_sessions_with;
 
 /// One spawn-name reservation held across a fresh-launch create (TS
 /// `createRlmSubagentRuntime`'s `pendingSessionNames` hold, #2396): the
@@ -46,8 +46,10 @@ pub(super) fn list_response(
     crate::protocol::result_response(command_id, command, data)
 }
 
-fn scan_failure(error: tokio::task::JoinError) -> anyhow::Error {
-    anyhow!("the saved-session scan failed: {error}")
+async fn run_scan<T: Send + 'static>(scan: impl FnOnce() -> T + Send + 'static) -> Result<T> {
+    tokio::task::spawn_blocking(scan)
+        .await
+        .map_err(|error| anyhow!("the saved-session scan failed: {error}"))
 }
 
 impl Supervisor {
@@ -190,6 +192,8 @@ impl Supervisor {
     ) -> Result<Vec<Value>> {
         // Session-addressed form: use the live worker's cwd and session dir.
         let resident_dir;
+        let current = scope.as_str() == Some("current");
+        let scoped_cwd = |cwd: &str| current.then_some(cwd).map(str::to_owned);
         let (cwd, session_dir) = if let Some(id) = active_session_id {
             let resident = self
                 .registry
@@ -203,16 +207,15 @@ impl Supervisor {
                 .get("sessionDir")
                 .and_then(Value::as_str)
                 .map(str::to_owned);
-            (cwd.to_owned(), resident_dir.as_deref())
+            (scoped_cwd(cwd), resident_dir.as_deref())
         } else {
             // Preserve the wire error for a cwd-addressed request without a cwd.
             let cwd = cwd.ok_or_else(|| {
                 anyhow!("The \"paths[0]\" property must be of type string, got undefined")
             })?;
-            (cwd.to_owned(), session_dir)
+            (scoped_cwd(cwd), session_dir)
         };
         let dir = self.list_directory(session_dir)?;
-        let scope_current = scope.as_str() == Some("current");
         // The catalog streams WHILE the scan runs (TS
         // `listSessionsFromDir`'s per-file `onSession`/`onProgress`: the
         // client's rows appear through the scan instead of after it). The
@@ -223,58 +226,47 @@ impl Supervisor {
         let stream_rows = stream.clone();
         let scan_command_id = command_id.to_string();
         let scan_active_session_id = active_session_id.map(str::to_owned);
-        let scan = tokio::task::spawn_blocking(move || {
-            let mut file_total = 0usize;
-            let infos = crate::session_scan::list_sessions_with(&dir, |index, total, info| {
-                file_total = total;
-                if scope_current && info.cwd != cwd {
-                    // The row is out of scope, but the scan itself goes on.
-                    return true;
-                }
-                let item = session_list_item(
-                    &scan_command_id,
-                    saved_session_row(info),
-                    scan_active_session_id.as_deref(),
-                );
-                let progress = session_list_progress(
-                    &scan_command_id,
-                    index + 1,
-                    total,
-                    scan_active_session_id.as_deref(),
-                );
-                // A failed send is the connection loop's death notice (its
-                // receiver is gone): the remaining folds serve nobody, so
-                // the callback stops the scan (the response travels the
-                // same dead channel and drops with it). The scan runs on
-                // the blocking pool, so it must never wait on client I/O:
-                // a FULL queue skips the PROGRESS frame first and retries
-                // the row (the row is the data; the frame is a UI hint),
-                // and a still-full queue skips the row too — the terminal
-                // response carries the authoritative rows regardless,
-                // and the fold still has to visit every file for the data
-                // itself.
-                let bundle = (vec![Outbound::Line(item), Outbound::Line(progress)], false);
-                match stream_rows.try_send(bundle) {
-                    Ok(()) => true,
-                    Err(mpsc::error::TrySendError::Closed(_)) => false,
-                    Err(mpsc::error::TrySendError::Full((mut unsent, stopped))) => {
-                        unsent.pop();
-                        !matches!(
-                            stream_rows.try_send((unsent, stopped)),
-                            Err(mpsc::error::TrySendError::Closed(_))
-                        )
+        let (mut infos, file_total, cwd) = run_scan(move || {
+            let (infos, file_total) =
+                list_sessions_with(&dir, cwd.as_deref(), |index, total, info| {
+                    let item = session_list_item(
+                        &scan_command_id,
+                        saved_session_row(info),
+                        scan_active_session_id.as_deref(),
+                    );
+                    let progress = session_list_progress(
+                        &scan_command_id,
+                        index + 1,
+                        total,
+                        scan_active_session_id.as_deref(),
+                    );
+                    // A failed send is the connection loop's death notice (its
+                    // receiver is gone): the remaining folds serve nobody, so
+                    // the callback stops the scan (the response travels the
+                    // same dead channel and drops with it). The scan runs on
+                    // the blocking pool, so it must never wait on client I/O:
+                    // a FULL queue skips the PROGRESS frame first and retries
+                    // the row (the row is the data; the frame is a UI hint),
+                    // and a still-full queue skips the row too — the terminal
+                    // response carries the authoritative rows regardless,
+                    // and the fold still has to visit every file for the data
+                    // itself.
+                    let bundle = (vec![Outbound::Line(item), Outbound::Line(progress)], false);
+                    match stream_rows.try_send(bundle) {
+                        Ok(()) => true,
+                        Err(mpsc::error::TrySendError::Closed(_)) => false,
+                        Err(mpsc::error::TrySendError::Full((mut unsent, stopped))) => {
+                            unsent.pop();
+                            !matches!(
+                                stream_rows.try_send((unsent, stopped)),
+                                Err(mpsc::error::TrySendError::Closed(_))
+                            )
+                        }
                     }
-                }
-            });
+                });
             (infos, file_total, cwd)
-        });
-        let (mut infos, file_total, cwd) = scan.await.map_err(scan_failure)?;
-        // The current-cwd scope keeps only the session's own rows in the
-        // terminal array (the stream above already skipped the others'
-        // frames): the response is the authoritative catalog.
-        if scope_current {
-            infos.retain(|info| info.cwd == cwd);
-        }
+        })
+        .await?;
         // The saved catalog scan never visits session-artifacts, where RLM
         // children persist: merge the passive ledger walk so a passivated
         // descendant stays catalog-visible (TS
@@ -315,7 +307,7 @@ impl Supervisor {
             passive
                 .into_iter()
                 .map(crate::rlm_roster::passive_child_info)
-                .filter(|info| !scope_current || info.cwd == cwd),
+                .filter(|info| cwd.as_deref().is_none_or(|cwd| info.cwd == cwd)),
         );
         for info in &infos[saved_count..] {
             let item = session_list_item(command_id, saved_session_row(info), active_session_id);
@@ -397,11 +389,8 @@ impl Supervisor {
         }
         let summaries_by_resident = self.worker_summaries(&residents).await;
         let ledger = self.rlm_spawn_ledger_for(session_dir).await?;
-        let scan = tokio::task::spawn_blocking(move || -> Result<Vec<Value>> {
-            let mut infos = list_sessions(&dir);
-            if let Some(cwd) = &cwd {
-                infos.retain(|info| info.cwd == *cwd);
-            }
+        run_scan(move || -> Result<Vec<Value>> {
+            let (infos, _) = list_sessions_with(&dir, cwd.as_deref(), |_, _, _| true);
             let mut resident_by_file = Vec::with_capacity(resident_roots.len());
             for ((session_file, active_session_id), summary) in
                 resident_roots.into_iter().zip(summaries_by_resident)
@@ -449,10 +438,9 @@ impl Supervisor {
             );
             summaries.append(&mut resident_only);
             Ok(summaries)
-        });
-        scan.await
-            .map_err(scan_failure)?
-            .inspect_err(|error| self.log_line(&error.to_string()))
+        })
+        .await?
+        .inspect_err(|error| self.log_line(&error.to_string()))
     }
 
     /// One resident's live summary (`get_state`), with the recovering-row

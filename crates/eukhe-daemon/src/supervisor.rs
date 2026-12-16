@@ -85,7 +85,6 @@ use crate::registry::{
     ResidentWorker, SessionRegistry, WorkerRegistration, WorkerReply, WorkerRequest,
 };
 use crate::saved_session_commands::{reservation_key, NameScope, NameUnavailable};
-use crate::session_store::list_sessions;
 use crate::snapshot_stream::{attach_client_capabilities, stream_attach, wants_chunked};
 use crate::{socket, util};
 

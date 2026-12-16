@@ -141,32 +141,35 @@ fn roster_items(session_dir: &Path) -> Vec<(RosterItem, SystemTime)> {
 /// stays the loop the scan replaced.
 #[must_use]
 pub fn list_sessions(session_dir: &Path) -> Vec<SessionInfo> {
-    list_sessions_with(session_dir, |_, _, _| true)
+    list_sessions_with(session_dir, None, |_, _, _| true).0
 }
 
 /// [`list_sessions`] with the saved-catalog stream's per-file callback (TS
-/// `listSessionsFromDir`'s `onSession`): `on_row` receives every row as its
-/// own session's fold completes - the session's scan index and the scan's
-/// total ride along (TS `onProgress`'s counts) - so a slow directory's rows
+/// `listSessionsFromDir`'s `onSession`): `on_row` receives each in-scope
+/// row as its fold completes, with the original directory index and total
+/// (TS `onProgress`'s counts), so a slow directory's rows
 /// reach the client DURING the scan instead of after it. The metadata pass
 /// runs first, so the scan order (newest first) is known before any fold:
 /// the stream's first row is the newest session (the agents view's entry
 /// anchor), where TS streams readdir order and only sorts at the end.
 /// `false` stops the scan (the stream consumer is gone).
+/// The completion count is zero until a valid row folds, even out of scope.
 ///
 /// The folds run on one reader thread with its own current-thread runtime
 /// (the storage views are async) and hand each row over as it lands.
-pub fn list_sessions_with(
+pub(crate) fn list_sessions_with(
     session_dir: &Path,
+    cwd: Option<&str>,
     mut on_row: impl FnMut(usize, usize, &SessionInfo) -> bool,
-) -> Vec<SessionInfo> {
+) -> (Vec<SessionInfo>, usize) {
     let mut items = roster_items(session_dir);
     items.sort_by_key(|(_, modified)| std::cmp::Reverse(*modified));
     let total = items.len();
     let mut infos = Vec::new();
     if total == 0 {
-        return infos;
+        return (infos, 0);
     }
+    let mut file_total = 0;
     std::thread::scope(|scope| {
         // A rendezvous channel: the reader folds one row ahead at most,
         // so a stopped scan stops the reads.
@@ -198,6 +201,10 @@ pub fn list_sessions_with(
             let Some(info) = info else {
                 continue;
             };
+            file_total = total;
+            if cwd.is_some_and(|cwd| info.cwd != cwd) {
+                continue;
+            }
             // `false` stops the scan: the stream consumer is gone (the
             // connection loop dropped its channel), so the remaining
             // folds serve nobody - the scan returns the rows it has.
@@ -207,7 +214,7 @@ pub fn list_sessions_with(
             infos.push(info);
         }
     });
-    infos
+    (infos, file_total)
 }
 
 #[cfg(test)]
@@ -389,6 +396,12 @@ mod tests {
     fn list_sessions_with_emits_rows_newest_first_with_scan_counts() {
         let dir = temp_dir();
         let base = SystemTime::now() - std::time::Duration::from_hours(1);
+        let outside =
+            |_, _, _: &SessionInfo| -> bool { panic!("an out-of-scope row reached the stream") };
+        assert_eq!(
+            list_sessions_with(&dir, Some("/other"), outside),
+            (Vec::new(), 0)
+        );
         for (index, name) in ["old row", "mid row", "new row"].iter().enumerate() {
             let path = write_session(&dir, "/repo/x", Some(name), 1);
             let file = fs::File::options().write(true).open(&path).unwrap();
@@ -396,11 +409,16 @@ mod tests {
             file.set_times(std::fs::FileTimes::new().set_modified(modified))
                 .unwrap();
         }
+        assert_eq!(
+            list_sessions_with(&dir, Some("/other"), outside),
+            (Vec::new(), 3)
+        );
         let mut seen: Vec<(usize, usize, Option<String>)> = Vec::new();
-        let rows = list_sessions_with(&dir, |index, total, info| {
+        let (rows, total) = list_sessions_with(&dir, None, |index, total, info| {
             seen.push((index, total, info.name.clone()));
             true
         });
+        assert_eq!(total, 3);
         assert_eq!(rows.len(), 3);
         assert_eq!(seen.len(), 3, "every row emitted as its fold completes");
         assert_eq!(
@@ -435,7 +453,7 @@ mod tests {
         write_session(&dir, "/repo/b", Some("second"), 1);
         write_session(&dir, "/repo/c", Some("third"), 1);
         let mut emitted = 0usize;
-        let rows = list_sessions_with(&dir, |_, _, _| {
+        let (rows, _) = list_sessions_with(&dir, None, |_, _, _| {
             emitted += 1;
             emitted < 2
         });
