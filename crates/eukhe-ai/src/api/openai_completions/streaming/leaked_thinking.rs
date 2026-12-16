@@ -57,263 +57,250 @@ static TAGS: [Tag; 6] = [
 /// (DeepSeek-R1, Qwen3-Thinking): the model streams only this.
 const IMPLIED_CLOSE: &str = "</think>";
 
-/// A held tail is a proper prefix of a delimiter, so it is shorter than
-/// the longest one (the rendered harmony opener).
-const MAX_DELIMITER_LEN: usize = 48;
-
-/// The next boundary in idle visible text.
+/// The transition after a visible prefix, including code.
 enum Hit {
-    Open(usize, &'static Tag),
-    ImpliedClose(usize),
+    Open(&'static Tag),
+    ImpliedClose,
     /// A Markdown code span or fence opener: a run of this many backticks.
-    Code(usize, usize),
-    /// The tail may still grow into a delimiter or a longer backtick run.
-    Hold(usize),
+    Code(usize),
+    /// Finish this delta, retaining the incomplete suffix.
+    Hold,
+    /// A code span or fence closed.
+    Resume,
 }
 
 /// Splits streamed content into visible text and leaked reasoning. A
 /// reasoning tag inside a Markdown code span or fenced block stays text.
 pub(crate) struct LeakedThinkingScanner {
     buffer: String,
-    /// The close tag of the open reasoning section.
-    close: Option<&'static str>,
-    /// Backticks that opened the code span or fence the text is inside.
-    code_ticks: usize,
-    /// The open code region is a fenced block (it closes on a fence line).
-    code_fenced: bool,
+    mode: Mode,
     /// Leading spaces of the current output line; `None` once the line has
     /// another character. A fence may open the stream or sit at most three
     /// spaces in.
     line_indent: Option<usize>,
 }
 
+#[derive(Clone, Copy)]
+enum Mode {
+    Visible,
+    Thinking(&'static str),
+    Span(usize),
+    Fence(usize),
+}
+
 impl LeakedThinkingScanner {
     pub(crate) const fn new() -> Self {
         Self {
             buffer: String::new(),
-            close: None,
-            code_ticks: 0,
-            code_fenced: false,
+            mode: Mode::Visible,
             line_indent: Some(0),
         }
     }
 
-    /// Scan the next content delta.
+    /// Scan the next content delta. Borrow it unless it continues a held
+    /// delimiter, backtick run or fence line.
     pub(crate) fn feed(&mut self, text: &str) -> Vec<Scanned> {
+        if self.buffer.is_empty() {
+            let (out, tail) = self.consume(text, /*at_end*/ false);
+            self.buffer.push_str(tail);
+            return out;
+        }
         self.buffer.push_str(text);
-        self.consume(/*at_end*/ false)
+        // Only a newline can complete a fence line. In other modes the
+        // only unbounded hold is a run of backticks. Inspect just the
+        // new bytes while either is still growing.
+        if matches!(self.mode, Mode::Fence(_)) && !text.contains('\n') {
+            return Vec::new();
+        }
+        if self.buffer.starts_with('`') && text.bytes().all(|byte| byte == b'`') {
+            return Vec::new();
+        }
+        let joined = std::mem::take(&mut self.buffer);
+        let (out, tail) = self.consume(&joined, /*at_end*/ false);
+        // An incomplete fence line or backtick run can grow without bound.
+        // Reuse it until it advances, then keep just the unfinished suffix.
+        if tail.len() == joined.len() {
+            self.buffer = joined;
+        } else {
+            self.buffer.push_str(tail);
+        }
+        out
     }
 
     /// The stream ended: release what was held back. An unterminated
     /// reasoning section is reasoning.
     pub(crate) fn flush(&mut self) -> Vec<Scanned> {
-        // At end the scanner holds neither a delimiter prefix nor a code tail.
-        let out = self.consume(/*at_end*/ true);
-        self.close = None;
+        let held = std::mem::take(&mut self.buffer);
+        let (out, _) = self.consume(&held, /*at_end*/ true);
+        if matches!(self.mode, Mode::Thinking(_)) {
+            self.mode = Mode::Visible;
+        }
         out
     }
 
-    fn consume(&mut self, at_end: bool) -> Vec<Scanned> {
+    /// Advance over the borrowed suffix, never copying the remainder at a
+    /// delimiter. Only the unfinished tail survives this delta.
+    fn consume<'a>(&mut self, mut input: &'a str, at_end: bool) -> (Vec<Scanned>, &'a str) {
         let mut out = Vec::new();
-        while !self.buffer.is_empty() {
-            if let Some(close) = self.close {
-                let Some(at) = self.buffer.find(close) else {
+        while !input.is_empty() {
+            let (at, hit) = match self.mode {
+                Mode::Visible => scan_visible(input, at_end),
+                Mode::Span(ticks) => scan_span(input, ticks, at_end),
+                Mode::Fence(ticks) => scan_fence(input, ticks, at_end),
+                Mode::Thinking(close) => {
+                    if let Some((thinking, rest)) = input.split_once(close) {
+                        push_thinking(&mut out, thinking);
+                        input = rest;
+                        self.mode = Mode::Visible;
+                        continue;
+                    }
                     // Hold a tail that may grow into the close tag.
                     let kept = if at_end {
                         0
                     } else {
-                        (1..close.len().min(self.buffer.len() + 1))
+                        (1..close.len().min(input.len() + 1))
                             .rev()
-                            .find(|&len| self.buffer.ends_with(&close[..len]))
+                            .find(|&len| input.ends_with(&close[..len]))
                             .unwrap_or(0)
                     };
-                    let tail = self.buffer.split_off(self.buffer.len() - kept);
-                    push_thinking(&mut out, std::mem::replace(&mut self.buffer, tail));
+                    let (thinking, rest) = input.split_at(input.len() - kept);
+                    push_thinking(&mut out, thinking);
+                    input = rest;
                     break;
-                };
-                let rest = self.buffer.split_off(at + close.len());
-                self.buffer.truncate(at);
-                push_thinking(&mut out, std::mem::replace(&mut self.buffer, rest));
-                self.close = None;
-                continue;
-            }
-            if self.code_ticks > 0 {
-                if self.emit_code(at_end, &mut out) {
-                    continue;
                 }
-                break;
-            }
-            let Some(hit) = scan_visible(&self.buffer, at_end) else {
-                let text = std::mem::take(&mut self.buffer);
-                self.push_text(&mut out, text);
-                break;
             };
-            let (Hit::Open(index, _)
-            | Hit::ImpliedClose(index)
-            | Hit::Code(index, _)
-            | Hit::Hold(index)) = hit;
-            let rest = self.buffer.split_off(index);
-            let before = std::mem::replace(&mut self.buffer, rest);
-            self.push_text(&mut out, before);
+            let (text, rest) = input.split_at(at);
+            self.push_text(&mut out, text);
+            input = rest;
             match hit {
-                Hit::Hold(_) => break,
-                Hit::ImpliedClose(_) => {
-                    self.buffer.drain(..IMPLIED_CLOSE.len());
+                Hit::Hold => {
+                    if at_end {
+                        self.mode = Mode::Visible;
+                    }
+                    break;
+                }
+                Hit::Resume => self.mode = Mode::Visible,
+                Hit::ImpliedClose => {
+                    input = &input[IMPLIED_CLOSE.len()..];
                     out.push(Scanned::ImpliedClose);
                 }
-                Hit::Code(_, ticks) => {
-                    let fenced = ticks >= 3 && self.line_indent.is_some_and(|indent| indent <= 3);
-                    let rest = self.buffer.split_off(ticks);
-                    let run = std::mem::replace(&mut self.buffer, rest);
+                Hit::Code(ticks) => {
+                    self.mode = if ticks >= 3 && self.line_indent.is_some_and(|indent| indent <= 3)
+                    {
+                        Mode::Fence(ticks)
+                    } else {
+                        Mode::Span(ticks)
+                    };
+                    let (run, rest) = input.split_at(ticks);
                     self.push_text(&mut out, run);
-                    self.code_ticks = ticks;
-                    self.code_fenced = fenced;
+                    input = rest;
                 }
-                Hit::Open(_, tag) => {
-                    self.buffer.drain(..tag.open.len());
-                    self.close = Some(tag.close);
+                Hit::Open(tag) => {
+                    input = &input[tag.open.len()..];
+                    self.mode = Mode::Thinking(tag.close);
                 }
             }
         }
-        out
+        (out, input)
     }
 
-    /// Emit buffered content inside a Markdown code region, where no
-    /// reasoning tag is recognized. A fenced block closes on a fence line
-    /// (only backticks, at least as many as its opener); an inline span on
-    /// the first backtick run of exactly the opener's length. `true` when
-    /// the region closed and scanning goes on, `false` when it held back.
-    fn emit_code(&mut self, at_end: bool, out: &mut Vec<Scanned>) -> bool {
-        let ticks = self.code_ticks;
-        let close_end = if self.code_fenced {
-            fence_close_end(&self.buffer, ticks, at_end)
-        } else {
-            backtick_run_of(&self.buffer, ticks)
-                .map(|start| start + ticks)
-                .filter(|&end| at_end || end < self.buffer.len())
-        };
-        // A fence holds its last partial line; a span holds an unfinished
-        // backtick run. At end both release the entire remaining buffer.
-        let end = if let Some(end) = close_end {
-            end
-        } else if at_end {
-            self.buffer.len()
-        } else if self.code_fenced {
-            self.buffer.rfind('\n').map_or(0, |newline| newline + 1)
-        } else {
-            self.buffer.trim_end_matches('`').len()
-        };
-        if end > 0 {
-            let rest = self.buffer.split_off(end);
-            let code = std::mem::replace(&mut self.buffer, rest);
-            self.push_text(out, code);
-        }
-        if close_end.is_some() || at_end {
-            self.code_ticks = 0;
-            self.code_fenced = false;
-        }
-        close_end.is_some()
-    }
-
-    fn push_text(&mut self, out: &mut Vec<Scanned>, text: String) {
+    fn push_text(&mut self, out: &mut Vec<Scanned>, text: &str) {
         if text.is_empty() {
             return;
         }
-        let line_start = text.rfind('\n').map(|newline| newline + 1);
-        let mut indent = if line_start.is_some() {
-            Some(0)
-        } else {
-            self.line_indent
-        };
-        for character in text[line_start.unwrap_or(0)..].chars() {
-            indent = indent.filter(|_| character == ' ').map(|indent| indent + 1);
-        }
-        self.line_indent = indent;
+        let (indent, line) = text
+            .rsplit_once('\n')
+            .map_or((self.line_indent, text), |(_, line)| (Some(0), line));
+        self.line_indent = indent
+            .filter(|_| line.bytes().all(|byte| byte == b' '))
+            .map(|indent| indent + line.len());
         match out.last_mut() {
-            Some(Scanned::Text(last)) => last.push_str(&text),
+            Some(Scanned::Text(last)) => last.push_str(text),
             Some(Scanned::Thinking(_) | Scanned::ImpliedClose) | None => {
-                out.push(Scanned::Text(text));
+                out.push(Scanned::Text(text.to_owned()));
             }
         }
     }
 }
 
-fn push_thinking(out: &mut Vec<Scanned>, thinking: String) {
+fn push_thinking(out: &mut Vec<Scanned>, thinking: &str) {
     if !thinking.is_empty() {
-        out.push(Scanned::Thinking(thinking));
+        out.push(Scanned::Thinking(thinking.to_owned()));
     }
 }
 
 /// The earliest boundary in idle visible text: a reasoning section's
 /// opener, a bare implied close, a Markdown code opener, or (while more
 /// content may follow) a tail that is a proper prefix of a delimiter.
-fn scan_visible(buffer: &str, at_end: bool) -> Option<Hit> {
-    // Only the tail can be a proper prefix of a delimiter.
-    let hold_from = if at_end {
-        buffer.len()
-    } else {
-        (buffer.len() + 1).saturating_sub(MAX_DELIMITER_LEN)
-    };
+fn scan_visible(buffer: &str, at_end: bool) -> (usize, Hit) {
     for (index, byte) in buffer.bytes().enumerate() {
-        // Every delimiter starts with `<`; code starts with a backtick.
-        if byte != b'<' && byte != b'`' {
+        // Every delimiter is ASCII: byte offsets here are UTF-8 boundaries.
+        if byte == b'`' {
+            let hit = backticks(&buffer[index..], at_end).map_or(Hit::Hold, Hit::Code);
+            return (index, hit);
+        }
+
+        if byte != b'<' {
             continue;
         }
         let rest = &buffer[index..];
         if let Some(tag) = TAGS.iter().find(|tag| rest.starts_with(tag.open)) {
-            return Some(Hit::Open(index, tag));
+            return (index, Hit::Open(tag));
         }
         if rest.starts_with(IMPLIED_CLOSE) {
-            return Some(Hit::ImpliedClose(index));
+            return (index, Hit::ImpliedClose);
         }
-        if index >= hold_from
+        if !at_end
             && TAGS
                 .iter()
                 .map(|tag| tag.open)
                 .chain([IMPLIED_CLOSE])
-                .any(|delimiter| delimiter.len() > rest.len() && delimiter.starts_with(rest))
+                .any(|delimiter| delimiter.starts_with(rest))
         {
-            return Some(Hit::Hold(index));
-        }
-        if byte == b'`' {
-            let ticks = rest.len() - rest.trim_start_matches('`').len();
-            if !at_end && ticks == rest.len() {
-                return Some(Hit::Hold(index));
-            }
-            return Some(Hit::Code(index, ticks));
+            return (index, Hit::Hold);
         }
     }
-    None
+
+    (buffer.len(), Hit::Hold)
 }
 
-/// The index of the first maximal backtick run of exactly `ticks`.
-fn backtick_run_of(buffer: &str, ticks: usize) -> Option<usize> {
+/// A run at the chunk boundary may grow. Neither opener nor closer can
+/// use its length before the next character or end of stream.
+fn backticks(run: &str, at_end: bool) -> Option<usize> {
+    let ticks = run.len() - run.trim_start_matches('`').len();
+    (at_end || ticks < run.len()).then_some(ticks)
+}
+
+/// A span closes on a maximal run matching its opener. The last run in a
+/// non-final chunk can still grow, regardless of its current length.
+fn scan_span(buffer: &str, ticks: usize, at_end: bool) -> (usize, Hit) {
     let mut from = 0;
     while let Some(offset) = buffer[from..].find('`') {
         let start = from + offset;
-        let run = buffer.len() - start - buffer[start..].trim_start_matches('`').len();
-        if run == ticks {
-            return Some(start);
-        }
+        let Some(run) = backticks(&buffer[start..], at_end) else {
+            return (start, Hit::Hold);
+        };
         from = start + run;
+        if run == ticks {
+            return (from, Hit::Resume);
+        }
     }
-    None
+    (buffer.len(), Hit::Hold)
 }
 
-/// The index just past the first closing fence line of a block opened with
-/// `ticks` backticks: a line of only backticks, at least `ticks` of them. A
-/// line without its newline counts only when no more content follows.
-fn fence_close_end(buffer: &str, ticks: usize, at_end: bool) -> Option<usize> {
-    let mut start = 0;
-    loop {
-        let newline = buffer[start..].find('\n').map(|offset| start + offset);
-        let line = buffer[start..newline.unwrap_or(buffer.len())].trim();
-        if line.len() >= ticks
-            && line.bytes().all(|byte| byte == b'`')
-            && (newline.is_some() || at_end)
-        {
-            return Some(newline.map_or(buffer.len(), |newline| newline + 1));
+/// A closing fence line contains only backticks, at least as many as its
+/// opener, ignoring surrounding whitespace. Hold the last incomplete line.
+fn scan_fence(buffer: &str, ticks: usize, at_end: bool) -> (usize, Hit) {
+    let mut end = 0;
+    for line in buffer.split_inclusive('\n') {
+        if !at_end && !line.ends_with('\n') {
+            break;
         }
-        start = newline? + 1;
+        end += line.len();
+        let trimmed = line.trim();
+        if trimmed.len() >= ticks && trimmed.bytes().all(|byte| byte == b'`') {
+            return (end, Hit::Resume);
+        }
     }
+    (end, Hit::Hold)
 }
