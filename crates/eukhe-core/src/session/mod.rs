@@ -295,6 +295,22 @@ fn ancestors<'a>(
     .take_while(move |&index| visited.insert(index))
 }
 
+/// File indices from root to leaf, stopping at a missing parent or cycle.
+pub(crate) fn session_path(entries: &[FileEntry], leaf_id: Option<&str>) -> Vec<usize> {
+    let by_id: HashMap<&str, usize> = entries
+        .iter()
+        .enumerate()
+        .filter_map(|(index, entry)| entry.id().map(|id| (id, index)))
+        .collect();
+    let start = match leaf_id {
+        Some(id) => by_id.get(id).copied(),
+        None => entries.len().checked_sub(1),
+    };
+    let mut path: Vec<_> = ancestors(entries, start, |id| by_id.get(id).copied()).collect();
+    path.reverse();
+    path
+}
+
 /// Walk the parent chain from the leaf, reconstructing the model context
 /// (summary-first when a compaction is on the path).
 #[must_use]
@@ -307,18 +323,7 @@ fn context_for(
     leaf_id: Option<&str>,
     window: Option<&window::WindowedSessionStore>,
 ) -> SessionContext {
-    let by_id: HashMap<&str, usize> = entries
-        .iter()
-        .enumerate()
-        .filter_map(|(index, entry)| entry.id().map(|id| (id, index)))
-        .collect();
-
-    let leaf_index: Option<usize> = match leaf_id {
-        Some("") | None => entries.len().checked_sub(1),
-        Some(id) => by_id.get(id).copied(),
-    };
-    let mut path: Vec<_> = ancestors(entries, leaf_index, |id| by_id.get(id).copied()).collect();
-    path.reverse();
+    let path = session_path(entries, leaf_id.filter(|id| !id.is_empty()));
 
     let mut context = empty_context();
     if let Some(settings) = window

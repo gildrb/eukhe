@@ -6,7 +6,7 @@
 //! conversation's model context equals the old session's active context.
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use eukhe_durable::entries::{
     CompactionData, CompactionSummary, ToolResultData, ASSISTANT_ENTRY, COMPACTION_ENTRY,
@@ -29,8 +29,9 @@ use crate::durable::entries::{
     BRANCH_SUMMARY_ENTRY, COMPACTION_SUMMARY_ENTRY, CUSTOM_STATE_ENTRY,
 };
 use crate::durable::messages::convert_to_llm;
-use crate::session::tree::SessionTree;
-use crate::session::{migrate_to_current_version, parse_session_entries, timestamp_to_millis};
+use crate::session::{
+    migrate_to_current_version, parse_session_entries, session_path, timestamp_to_millis,
+};
 
 /// Where an imported entry's context range starts (`EntryRecord.head`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,14 +80,15 @@ pub(super) fn plan_import(content: &str) -> Result<ImportPlan, ImportError> {
         _ => return Err(ImportError::MissingHeader),
     };
     // A header-only file has no entries, so no leaf (the header is not one).
-    let leaf_id = SessionTree::build(&entries)
-        .default_leaf(&entries)
-        .filter(|_| !matches!(entries.last(), Some(FileEntry::Header { .. })));
-    let path = branch_path(&entries, leaf_id.as_deref());
-    let branch: Vec<FileEntry> = path.iter().map(|&index| entries[index].clone()).collect();
-
-    let mut planner = Planner::new(&branch);
-    for position in 0..branch.len() {
+    let leaf_id = entries
+        .last()
+        .filter(|entry| !matches!(entry, FileEntry::Header { .. }))
+        .and_then(|entry| entry.id().map(str::to_owned));
+    let path = leaf_id
+        .as_deref()
+        .map_or_else(Vec::new, |id| session_path(&entries, Some(id)));
+    let mut planner = Planner::new(&entries, &path);
+    for position in 0..path.len() {
         planner.plan_row(position)?;
     }
     let thinking_level = planner
@@ -109,35 +111,10 @@ pub(super) fn plan_import(content: &str) -> Result<ImportPlan, ImportError> {
     })
 }
 
-/// File indices from the root down to `leaf_id`, following `parentId`; a
-/// parent cycle in a corrupt file ends the walk (as `build_session_context`).
-fn branch_path(entries: &[FileEntry], leaf_id: Option<&str>) -> Vec<usize> {
-    let Some(leaf_id) = leaf_id else {
-        return Vec::new();
-    };
-    let by_id: HashMap<&str, usize> = entries
-        .iter()
-        .enumerate()
-        .filter_map(|(index, entry)| entry.id().map(|id| (id, index)))
-        .collect();
-    let mut path = Vec::new();
-    let mut visited = HashSet::new();
-    let mut current = by_id.get(leaf_id).copied();
-    while let Some(index) = current {
-        if !visited.insert(index) {
-            break;
-        }
-        path.push(index);
-        current = entries[index]
-            .parent_id()
-            .and_then(|parent_id| by_id.get(parent_id).copied());
-    }
-    path.reverse();
-    path
-}
-
 struct Planner<'a> {
-    branch: &'a [FileEntry],
+    source: &'a [FileEntry],
+    /// File indices in the active branch, in root-to-leaf order.
+    branch: &'a [usize],
     model: Option<ModelRef>,
     thinking_level: Option<&'a str>,
     entries: Vec<PlannedEntry>,
@@ -149,8 +126,9 @@ struct Planner<'a> {
 }
 
 impl<'a> Planner<'a> {
-    fn new(branch: &'a [FileEntry]) -> Self {
+    fn new(source: &'a [FileEntry], branch: &'a [usize]) -> Self {
         Self {
+            source,
             branch,
             model: None,
             thinking_level: None,
@@ -167,8 +145,7 @@ impl<'a> Planner<'a> {
     }
 
     fn plan_row(&mut self, position: usize) -> Result<(), ImportError> {
-        let branch = self.branch;
-        let entry = &branch[position];
+        let entry = &self.source[self.branch[position]];
         let id = entry.id().unwrap_or_default();
         let timestamp = timestamp_to_millis(entry.timestamp());
         match entry {
@@ -284,9 +261,9 @@ impl<'a> Planner<'a> {
         id: &str,
         timestamp: u64,
     ) -> Result<(EntryDraft, PlannedHead), ImportError> {
-        let first_kept = self.branch[..position]
-            .iter()
-            .position(|entry| entry.id() == Some(payload.first_kept_entry_id.as_str()));
+        let first_kept = self.branch[..position].iter().position(|&index| {
+            self.source[index].id() == Some(payload.first_kept_entry_id.as_str())
+        });
         let head = first_kept
             .and_then(|first_kept| {
                 self.positions
