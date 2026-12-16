@@ -88,14 +88,13 @@ fn legacy_read_session_info(path: &Path) -> Option<SessionInfo> {
                 message_count += 1;
                 if let Some(message) = entry.fields.get("message") {
                     let role = message_role(message);
-                    usage_scan.fold_message(
-                        &entry.id,
-                        role,
-                        message.get("usage").and_then(|usage| {
-                            serde_json::from_value::<eukhe_types::ai::Usage>(usage.clone()).ok()
-                        }),
-                    );
                     if role == Some(MessageRole::Assistant) {
+                        usage_scan.fold_assistant(
+                            std::borrow::Cow::Borrowed(entry.id.as_str()),
+                            message.get("usage").and_then(|usage| {
+                                serde_json::from_value::<eukhe_types::ai::Usage>(usage.clone()).ok()
+                            }),
+                        );
                         if let (Some(provider), Some(model_id)) = (
                             message.get("provider").and_then(Value::as_str),
                             message.get("model").and_then(Value::as_str),

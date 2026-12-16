@@ -26,7 +26,7 @@ fn field<'a, T: Deserialize<'a>>(message: &'a Value, key: &str) -> Option<T> {
         .and_then(|value| T::deserialize(value).ok())
 }
 
-/// `totalTokens` when present, else the four-field sum (TS
+/// `totalTokens` when positive, else the four-field sum (TS
 /// `calculateContextTokens` over the raw usage object).
 pub fn calculate_context_tokens(usage: &Value) -> u64 {
     usage
@@ -34,22 +34,10 @@ pub fn calculate_context_tokens(usage: &Value) -> u64 {
         .and_then(Value::as_u64)
         .filter(|total| *total > 0)
         .unwrap_or_else(|| {
-            usage
-                .get("input")
-                .and_then(Value::as_u64)
-                .unwrap_or_default()
-                + usage
-                    .get("output")
-                    .and_then(Value::as_u64)
-                    .unwrap_or_default()
-                + usage
-                    .get("cacheRead")
-                    .and_then(Value::as_u64)
-                    .unwrap_or_default()
-                + usage
-                    .get("cacheWrite")
-                    .and_then(Value::as_u64)
-                    .unwrap_or_default()
+            ["input", "output", "cacheRead", "cacheWrite"]
+                .into_iter()
+                .filter_map(|field| usage.get(field).and_then(Value::as_u64))
+                .fold(0, u64::saturating_add)
         })
 }
 

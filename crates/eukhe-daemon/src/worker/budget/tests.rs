@@ -440,7 +440,7 @@ async fn each_idle_message_starts_its_own_run() {
     let refused = worker
         .dispatch(
             "prompt_and_wait",
-            &json!({ "activeSessionId": "budget-session", "message": "/b cost=abc first" }),
+            &json!({ "activeSessionId": "budget-session", "admissionId": "refused", "message": "/b cost=abc first" }),
         )
         .await;
     assert_eq!(
@@ -456,6 +456,17 @@ async fn each_idle_message_starts_its_own_run() {
         ),
         "{refused:?}"
     );
+    let cancellation = worker
+        .dispatch(
+            "cancel_prompt_admission",
+            &json!({
+                "activeSessionId": "budget-session",
+                "admissionId": "refused",
+                "cancelOwned": true,
+            }),
+        )
+        .await;
+    assert_eq!(cancellation.data, Some(json!({ "status": "unknown" })));
     let prompted = worker
         .dispatch(
             "prompt_and_wait",

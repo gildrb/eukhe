@@ -112,13 +112,10 @@ fn prompt_runs_session_command(command: &DaemonCommand) -> bool {
         && eukhe_core::durable::classify_session_command(message).is_some()
 }
 
-/// Whether a command's answer settles only with turn-long work: a whole
-/// autonomous run, a summarizer or branch-summary model call, a prompt the
-/// worker runs as a session command, or an editor question parked until it
-/// answers. Its route waits the worker-request budget and watches
-/// settlement rather than holding an in-flight permit.
-fn settles_with_turn_long_work(command: &DaemonCommand) -> bool {
-    matches!(
+/// A turn-long route watches settlement without taking an in-flight permit.
+/// Choose the deadline and permit together: a prompt needs one command parse.
+pub(crate) fn client_route(command: &DaemonCommand) -> (u64, RouteAdmission) {
+    if matches!(
         command,
         DaemonCommand::PromptAndWait { .. }
             | DaemonCommand::WaitForIdle { .. }
@@ -127,39 +124,22 @@ fn settles_with_turn_long_work(command: &DaemonCommand) -> bool {
             | DaemonCommand::NavigateTree { .. }
             | DaemonCommand::RelayEditorPermission { .. }
     ) || prompt_runs_session_command(command)
-}
-
-/// The route budget of a client command: turn-long waits ride TS's 24 h
-/// worker-request budget, a kill rides the stop grace
-/// ([`crate::timeouts::Derived::stop_grace_ms`]), everything else is a short
-/// control route.
-pub(crate) fn client_route_timeout(command: &DaemonCommand) -> u64 {
-    if settles_with_turn_long_work(command) {
-        WORKER_REQUEST_TIMEOUT_MS
+    {
+        (WORKER_REQUEST_TIMEOUT_MS, RouteAdmission::Watch)
     } else if matches!(command, DaemonCommand::Kill { .. }) {
-        crate::timeouts::derived().stop_grace_ms
-    } else {
-        ROUTE_TIMEOUT_MS
-    }
-}
-
-/// The admission class of a client command (see `crate::backpressure`):
-/// watches on settlement state and control-plane commands never take an
-/// in-flight permit and are never refused as overloaded; everything else
-/// is a bounded client request.
-pub(crate) fn client_route_admission(command: &DaemonCommand) -> RouteAdmission {
-    if settles_with_turn_long_work(command) {
-        RouteAdmission::Watch
+        // Kill has persisted its stop tombstone. A saturation rejection would
+        // promise that nothing happened, so it always gets a control route.
+        (
+            crate::timeouts::derived().stop_grace_ms,
+            RouteAdmission::Control,
+        )
     } else if matches!(
         command,
-        // `Kill` also carries a durable pre-route side effect (its stop
-        // tombstone persists before the route), which a saturation
-        // refusal ("nothing happened, retry") would contradict.
-        DaemonCommand::Kill { .. } | DaemonCommand::Abort { .. } | DaemonCommand::GetState { .. }
+        DaemonCommand::Abort { .. } | DaemonCommand::GetState { .. }
     ) {
-        RouteAdmission::Control
+        (ROUTE_TIMEOUT_MS, RouteAdmission::Control)
     } else {
-        RouteAdmission::ClientRequest
+        (ROUTE_TIMEOUT_MS, RouteAdmission::ClientRequest)
     }
 }
 
@@ -168,29 +148,49 @@ pub(crate) fn client_route_admission(command: &DaemonCommand) -> RouteAdmission 
 /// back) and whether it is an editor's — it asked for the
 /// `editor_permission` capability (an ACP attach), so its connection gets
 /// the session's `editor_permission` frames.
-struct AttachTarget {
+struct AttachTarget<'a> {
+    recovery_config: Option<&'a Value>,
+    purpose: SnapshotPurpose,
     client_capabilities: Vec<String>,
     editor: bool,
 }
 
-/// The declared capabilities of an attach (or reattach); `None` for every
-/// other command. One parse answers all three questions the route asks of
-/// them: the chunked-snapshot choice, the editor subscription, and the
-/// attach result's echo.
-fn attach_target(command: &DaemonCommand) -> Option<AttachTarget> {
-    let capabilities = match command {
-        DaemonCommand::Attach { capabilities, .. }
-        | DaemonCommand::Reattach { capabilities, .. } => capabilities.as_deref(),
+/// A reattach keeps its replacement purpose even if the worker handles it as an attach.
+fn attach_target(command: &DaemonCommand) -> Option<AttachTarget<'_>> {
+    let (capabilities, recovery_config, purpose) = match command {
+        DaemonCommand::Attach {
+            capabilities,
+            recovery_config,
+            ..
+        } => (capabilities, recovery_config, SnapshotPurpose::Attach),
+        DaemonCommand::Reattach {
+            capabilities,
+            recovery_config,
+            ..
+        } => (capabilities, recovery_config, SnapshotPurpose::Replacement),
         _ => return None,
     };
-    let client_capabilities = attach_client_capabilities(capabilities);
+    let client_capabilities = attach_client_capabilities(capabilities.as_deref());
     let editor = client_capabilities
         .iter()
         .any(|cap| cap == crate::editor_permission::EDITOR_PERMISSION_CAPABILITY);
     Some(AttachTarget {
+        recovery_config: recovery_config.as_ref(),
+        purpose,
         client_capabilities,
         editor,
     })
+}
+
+/// Whether a worker descriptor's create names an RLM child (`rlmDepth > 0`).
+fn is_rlm_child(descriptor: &eukhe_types::daemon::DaemonWorkerDescriptor) -> bool {
+    descriptor
+        .create_command
+        .rest
+        .get("rlmDepth")
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
+        >= 1
 }
 
 /// The routed attach's response lines: the snapshot reply re-chunked into
@@ -541,7 +541,7 @@ impl Supervisor {
         &self,
         resident: &Arc<ResidentWorker>,
         active_id: &str,
-        attach: &AttachTarget,
+        attach: &AttachTarget<'_>,
         attached: &Arc<crate::supervisor::subscribers::ClientSubscriptions>,
     ) {
         let (session_id, session_file) = {
@@ -600,14 +600,24 @@ impl Supervisor {
                 "Supervisor cannot route daemon command: {type_name}"
             ));
         };
-        let selector = selector.to_string();
+        // A delete flows through the kill route with the `rlmLedgerDelete`
+        // marker (the parent-side `delete_subagent`); parse it once for the
+        // stopped-child and resident-child delete paths.
+        let rlm_ledger_delete = match command {
+            DaemonCommand::Kill { rest, .. } => rest
+                .get("rlmLedgerDelete")
+                .and_then(Value::as_str)
+                .and_then(crate::rlm_ledger::RlmLedgerDeleteReason::from_wire)
+                .map(|reason| (reason, rest.get("rlmChildId").and_then(Value::as_str))),
+            _ => None,
+        };
         // The rebind target when the selector addresses a superseded id: a
         // binding whose session has a live resident again (a new worker took
         // the session file over). The routed command is rewritten to the
         // current id, so the rest of this route - and the response handling
         // below - addresses the session's current worker.
         let mut rebound_to: Option<String> = None;
-        let resident = match self.registry.resolve(&selector).await {
+        let resident = match self.registry.resolve(selector).await {
             Ok(resident) => resident,
             Err(_) => {
                 // The stale-active-id rebind: the selector is a
@@ -616,7 +626,7 @@ impl Supervisor {
                 // owns that identity now. The command failed before
                 // it ever reached a worker, so routing it once to
                 // the current resident delivers it exactly once.
-                if let Some(resident) = self.binding_target(&selector).await {
+                if let Some(resident) = self.binding_target(selector).await {
                     // A detach addressed to a superseded id has
                     // no worker to reach: the stale worker is
                     // gone (its client-side state died with it),
@@ -627,11 +637,11 @@ impl Supervisor {
                     // supervisor retires the stale address
                     // itself and answers the detach.
                     if matches!(command, DaemonCommand::Detach { .. }) {
-                        attached.unsubscribe(&self.editor_subscribers, &selector);
-                        attached.detach(&self.session_subscribers, &selector);
+                        attached.unsubscribe(&self.editor_subscribers, selector);
+                        attached.detach(&self.session_subscribers, selector);
                         return success();
                     }
-                    rebound_to = Some(self.rebind_connection(&selector, &resident, attached).await);
+                    rebound_to = Some(self.rebind_connection(selector, &resident, attached).await);
                     resident
                 } else {
                     // The passivated-session surfaces (TS's
@@ -646,31 +656,20 @@ impl Supervisor {
                     // parent-directed rename must hydrate its target
                     // the same way (TS `renameAgentFamilySession`
                     // resolves through the hydrated target).
-                    if let DaemonCommand::Kill { rest, .. } = command {
-                        if let Some(reason) = rest
-                            .get("rlmLedgerDelete")
-                            .and_then(Value::as_str)
-                            .and_then(crate::rlm_ledger::RlmLedgerDeleteReason::from_wire)
+                    if let Some((reason, child_id)) = &rlm_ledger_delete {
+                        // The delete of a stopped child: no worker to
+                        // kill — the ledger tombstone IS the deletion
+                        // boundary (TS `recordRlmSubagentDeletion`
+                        // without a stop).
+                        match self
+                            .tombstone_saved_rlm_child(selector, *child_id, *reason)
+                            .await
                         {
-                            // The delete of a stopped child: no worker
-                            // to kill — the ledger tombstone IS the
-                            // deletion boundary (TS
-                            // `recordRlmSubagentDeletion` without a
-                            // stop).
-                            let child_id = rest
-                                .get("rlmChildId")
-                                .and_then(Value::as_str)
-                                .map(str::to_string);
-                            match self
-                                .tombstone_saved_rlm_child(&selector, child_id.as_deref(), reason)
-                                .await
-                            {
-                                Ok(()) => return success(),
-                                Err(error) => {
-                                    return failure(&format!(
-                                        "Failed to delete RLM subagent: {error:#}"
-                                    ));
-                                }
+                            Ok(()) => return success(),
+                            Err(error) => {
+                                return failure(&format!(
+                                    "Failed to delete RLM subagent: {error:#}"
+                                ));
                             }
                         }
                     }
@@ -693,24 +692,15 @@ impl Supervisor {
                     // An attach names the faux script of a scripted
                     // client in its `recoveryConfig` (the verification
                     // seam of a create's `script`).
-                    let script = if let DaemonCommand::Attach {
-                        recovery_config, ..
-                    }
-                    | DaemonCommand::Reattach {
-                        recovery_config, ..
-                    } = &command
-                    {
-                        recovery_config
-                            .as_ref()
-                            .and_then(|config| config.get("script"))
-                            .and_then(Value::as_str)
-                    } else {
-                        None
-                    };
-                    match self.wake_saved_session(&selector, script).await {
+                    let script = attach
+                        .as_ref()
+                        .and_then(|target| target.recovery_config)
+                        .and_then(|config| config.get("script"))
+                        .and_then(Value::as_str);
+                    match self.wake_saved_session(selector, script).await {
                         WakeRoute::Woken(resident) => {
                             rebound_to =
-                                Some(self.rebind_connection(&selector, &resident, attached).await);
+                                Some(self.rebind_connection(selector, &resident, attached).await);
                             resident
                         }
                         WakeRoute::Fallthrough(message) => return failure(&message),
@@ -718,6 +708,10 @@ impl Supervisor {
                 }
             }
         };
+        let rebound_reattach = rebound_to.is_some()
+            && attach
+                .as_ref()
+                .is_some_and(|target| target.purpose == SnapshotPurpose::Replacement);
         // A kill is the worker's own root kill (TS `isRootKill`) — a
         // parent's child-close cascade carries the `rlmCloseReason` marker
         // and is NOT one (TS forwards a child close without a supervisor
@@ -736,16 +730,11 @@ impl Supervisor {
         let plain_kill = match command {
             DaemonCommand::Kill { rest, .. } => {
                 let no_marker = !rest.contains_key("rlmCloseReason");
-                let target_depth = resident
-                    .descriptor
-                    .lock()
-                    .await
-                    .create_command
-                    .rest
-                    .get("rlmDepth")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0);
-                no_marker || target_depth == 0
+                let is_child = {
+                    let descriptor = resident.descriptor.lock().await;
+                    is_rlm_child(&descriptor)
+                };
+                no_marker || !is_child
             }
             _ => false,
         };
@@ -754,31 +743,20 @@ impl Supervisor {
                 return failure(&format!("Failed to persist the session stop: {error:#}"));
             }
         }
-        // A delete flows through the kill route with the `rlmLedgerDelete`
-        // marker (the parent-side `delete_subagent`). The deletion boundary
-        // is persisted BEFORE the teardown (TS `recordRlmSubagentDeletion`):
-        // a failed tombstone is a failed deletion with the child still
-        // alive and retryable; a plain stop carries no marker and must not
-        // tombstone the child - its passive row survives the stop.
-        if let DaemonCommand::Kill { rest, .. } = command {
-            if let Some(reason) = rest
-                .get("rlmLedgerDelete")
-                .and_then(Value::as_str)
-                .and_then(crate::rlm_ledger::RlmLedgerDeleteReason::from_wire)
+        // The deletion boundary is persisted BEFORE the teardown (TS
+        // `recordRlmSubagentDeletion`): a failed tombstone is a failed
+        // deletion with the child still alive and retryable; a plain stop
+        // carries no marker and must not tombstone the child - its passive
+        // row survives the stop.
+        if let Some((reason, child_id)) = &rlm_ledger_delete {
+            if let Err(error) = self
+                .tombstone_rlm_child(&resident, *child_id, *reason)
+                .await
             {
-                let child_id = rest
-                    .get("rlmChildId")
-                    .and_then(Value::as_str)
-                    .map(str::to_string);
-                if let Err(error) = self
-                    .tombstone_rlm_child(&resident, child_id.as_deref(), reason)
-                    .await
-                {
-                    return failure(&format!("Failed to delete RLM subagent: {error:#}"));
-                }
+                return failure(&format!("Failed to delete RLM subagent: {error:#}"));
             }
         }
-        let timeout = client_route_timeout(command);
+        let (timeout, admission) = client_route(command);
         let (worker_command, mut payload) = match client_command_payload(command, client_id) {
             Ok(payload) => payload,
             Err(error) => return failure(&error.to_string()),
@@ -793,7 +771,7 @@ impl Supervisor {
             if let Some(object) = payload.as_object_mut() {
                 object.insert("activeSessionId".to_string(), json!(current));
             }
-            if matches!(command, DaemonCommand::Reattach { .. }) {
+            if rebound_reattach {
                 worker_command = "attach";
             }
         }
@@ -803,7 +781,6 @@ impl Supervisor {
         // replay) must not be lost to the dead window, and must never
         // overtake the replayed session into existence. Watches and
         // control-plane commands never take an in-flight permit.
-        let admission = client_route_admission(command);
         // TS daemon-supervisor's `routeClientCommand` wraps the live
         // `rename`/`set_session_name` forward in the name-reservation
         // ladder: name uniqueness is daemon-owned, so a session worker's
@@ -865,9 +842,10 @@ impl Supervisor {
             .as_ref()
             .is_some_and(|attach| wants_chunked(&attach.client_capabilities));
         let attach_family = attach.is_some();
-        let echo = match (&rebound_to, command) {
-            (Some(_), DaemonCommand::Reattach { .. }) => SpliceEcho::Reattach,
-            _ => SpliceEcho::Worker,
+        let echo = if rebound_reattach {
+            SpliceEcho::Reattach
+        } else {
+            SpliceEcho::Worker
         };
         let typed_needed = client_wants_chunked
             || matches!(
@@ -935,7 +913,7 @@ impl Supervisor {
                 response.id = Some(command_id.to_owned());
                 // A rebound reattach routed as the worker's attach still
                 // answers as the command the client sent.
-                if rebound_to.is_some() && matches!(command, DaemonCommand::Reattach { .. }) {
+                if rebound_reattach {
                     response.command = type_name.to_owned();
                 }
                 if let Some(attach) = &attach {
@@ -953,15 +931,9 @@ impl Supervisor {
                             if let Some(client) = data.get_mut("client") {
                                 client["capabilities"] = json!(attach.client_capabilities);
                             }
-                            if wants_chunked(&attach.client_capabilities) {
-                                let purpose = if matches!(command, DaemonCommand::Reattach { .. }) {
-                                    SnapshotPurpose::Replacement
-                                } else {
-                                    SnapshotPurpose::Attach
-                                };
-                                return streamed_attach_lines(response, &active_id, purpose);
+                            if client_wants_chunked {
+                                return streamed_attach_lines(response, &active_id, attach.purpose);
                             }
-                            return local_reply(&response);
                         }
                     }
                     return local_reply(&response);
@@ -1029,13 +1001,7 @@ impl Supervisor {
                     // supervisor-side block.
                     if response.success {
                         let descriptor = resident.descriptor.lock().await;
-                        let is_child = descriptor
-                            .create_command
-                            .rest
-                            .get("rlmDepth")
-                            .and_then(Value::as_u64)
-                            .unwrap_or(0)
-                            >= 1;
+                        let is_child = is_rlm_child(&descriptor);
                         let session_file = descriptor.session_file.clone();
                         drop(descriptor);
                         if is_child {
@@ -1127,33 +1093,26 @@ impl Supervisor {
     /// carrying this active session id names the session file to launch
     /// a worker over (the passivated child's revival path).
     async fn wake_roster_session(self: &Arc<Self>, selector: &str) -> Option<WakeRoute> {
-        let session_file = {
+        // The passive row's durable summary carries the session file and
+        // the child identity: the depth + the agent id ride the create's
+        // rest so the revived worker keeps them (the supervisor's
+        // parent-owned passivation fence reads `rest.rlmDepth` - without
+        // it the revived child never re-passivates).
+        let (session_file, depth, child_id) = {
             let roster = self.roster.lock().unwrap();
             let row = roster.by_active_session_id(selector)?;
-            row.summary.get("sessionFile")?.as_str()?.to_string()
-        };
-        // The passive row's durable summary carries the child identity:
-        // the depth + the agent id ride the create's rest so the revived
-        // worker keeps them (the supervisor's parent-owned passivation
-        // fence reads `rest.rlmDepth` - without it the revived child
-        // never re-passivates).
-        let (depth, child_id) = {
-            let roster = self.roster.lock().unwrap();
-            roster
-                .by_active_session_id(selector)
-                .map_or((0, String::new()), |row| {
-                    (
-                        row.summary
-                            .get("rlmDepth")
-                            .and_then(Value::as_u64)
-                            .unwrap_or_default(),
-                        row.summary
-                            .get("agentId")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_string(),
-                    )
-                })
+            (
+                row.summary.get("sessionFile")?.as_str()?.to_string(),
+                row.summary
+                    .get("rlmDepth")
+                    .and_then(Value::as_u64)
+                    .unwrap_or_default(),
+                row.summary
+                    .get("agentId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+            )
         };
         // Reuse before launching (TS `createOrReuseWorker`): a concurrent
         // revival — or the resident the previous wake launched — may
@@ -1180,46 +1139,10 @@ impl Supervisor {
             launch_env: None,
             rest: serde_json::Map::default(),
         };
-        // The caller's route budget bounds the WAIT, not the launch
-        // (the round-7 bots' finding: dropping the future skipped the
-        // launch's own cleanup): the launch detaches and runs to
-        // completion; a timeout tries the join lookup first and answers
-        // with the retryable budget note otherwise.
-        let launch = tokio::spawn({
-            let supervisor = Arc::clone(self);
-            async move { supervisor.launch_worker(&create, None).await }
-        });
-        let launched =
-            tokio::time::timeout(std::time::Duration::from_millis(ROUTE_TIMEOUT_MS), launch).await;
-        match launched {
-            Ok(Ok(Ok((resident, _create_summary)))) => {
-                self.refresh_roster_entry(&resident).await;
-                Some(WakeRoute::Woken(resident))
-            }
-            Ok(Ok(Err(error))) => {
-                // The check-and-launch race (two concurrent prompt/
-                // attach wakes for the same passivated row): the rival
-                // wins the session lease while this launch runs, so the
-                // loser joins the rival's registered resident instead
-                // of failing its command (TS's in-flight-join revival
-                // semantics, `hydratePassiveRlmSubagent`'s single-flight
-                // outcome).
-                if let Some(resident) = self.registry.find_by_session_file(&session_file).await {
-                    return Some(WakeRoute::Woken(resident));
-                }
-                Some(WakeRoute::Fallthrough(format!("{error:#}")))
-            }
-            Ok(Err(join_error)) => Some(WakeRoute::Fallthrough(format!(
-                "the revival launch task: {join_error}"
-            ))),
-            Err(_budget) => {
-                if let Some(resident) = self.registry.find_by_session_file(&session_file).await {
-                    return Some(WakeRoute::Woken(resident));
-                }
-                Some(WakeRoute::Fallthrough(
-                    "the revival launch exceeded the route budget; retry the command".to_string(),
-                ))
-            }
+        match self.launch_revival_wake(create, &session_file).await {
+            crate::messaging::WakeOutcome::Woken(resident) => Some(WakeRoute::Woken(resident)),
+            crate::messaging::WakeOutcome::Failed(message) => Some(WakeRoute::Fallthrough(message)),
+            crate::messaging::WakeOutcome::Unknown => None,
         }
     }
 
@@ -1400,8 +1323,7 @@ pub(crate) fn spliced_client_line(
 #[cfg(test)]
 mod route_class_tests {
     use super::{
-        client_route_admission, client_route_timeout, DaemonCommand, RouteAdmission,
-        ROUTE_TIMEOUT_MS, WORKER_REQUEST_TIMEOUT_MS,
+        client_route, DaemonCommand, RouteAdmission, ROUTE_TIMEOUT_MS, WORKER_REQUEST_TIMEOUT_MS,
     };
     use serde_json::json;
 
@@ -1419,13 +1341,12 @@ mod route_class_tests {
         let compact = command(json!({
             "type": "prompt", "activeSessionId": "s", "message": "/compact focus",
         }));
-        assert_eq!(client_route_timeout(&compact), WORKER_REQUEST_TIMEOUT_MS);
-        assert_eq!(client_route_admission(&compact), RouteAdmission::Watch);
-        let compact_command = command(json!({ "type": "compact", "activeSessionId": "s" }));
         assert_eq!(
-            client_route_timeout(&compact_command),
-            client_route_timeout(&compact)
+            client_route(&compact),
+            (WORKER_REQUEST_TIMEOUT_MS, RouteAdmission::Watch)
         );
+        let compact_command = command(json!({ "type": "compact", "activeSessionId": "s" }));
+        assert_eq!(client_route(&compact_command), client_route(&compact));
         for model_prompt in [
             json!({ "type": "prompt", "activeSessionId": "s", "message": "compact this" }),
             json!({
@@ -1435,13 +1356,8 @@ mod route_class_tests {
         ] {
             let prompt = command(model_prompt);
             assert_eq!(
-                client_route_timeout(&prompt),
-                ROUTE_TIMEOUT_MS,
-                "{prompt:?}"
-            );
-            assert_eq!(
-                client_route_admission(&prompt),
-                RouteAdmission::ClientRequest,
+                client_route(&prompt),
+                (ROUTE_TIMEOUT_MS, RouteAdmission::ClientRequest),
                 "{prompt:?}"
             );
         }

@@ -16,7 +16,9 @@ use eukhe_types::cvar::{parse_list, render_list, Aliases, Command, ParseError};
 use serde::{Deserialize, Serialize};
 
 use super::open::EukheSession;
-use crate::settings::cvar::{registry, AgentLayer, CvarError, CvarWriteError, Flag, Set, Sets};
+use crate::settings::cvar::{
+    registry, AgentLayer, CvarError, CvarWriteError, Decl, Flag, Set, Sets,
+};
 use crate::settings::{SettingsError, SettingsManager, SettingsScope};
 
 /// The cfg file of every subagent's profile (Global scope).
@@ -255,11 +257,45 @@ pub async fn run_cvar_line(
 ) -> Result<Vec<Set>, CvarLineError> {
     let commands = parse_list(line)
         .map_err(|kind| CvarLineError::Cvar(CvarError::Parse(ParseError { line: 1, kind })))?;
+    let manager = apply_commands(session, commands, scope, cx).await?;
+    Ok(manager.cvars().replicated())
+}
+
+/// Apply a switch whose declaration and value are already separate words.
+///
+/// # Errors
+///
+/// The setting was rejected or its write failed.
+#[tracing::instrument(skip(session, decl, value, cx), fields(id = decl.id))]
+pub async fn set_cvar(
+    session: &EukheSession,
+    decl: &Decl,
+    value: &str,
+    scope: CvarLineScope,
+    cx: &Context,
+) -> Result<(), CvarLineError> {
+    let set = Command::Set {
+        id: decl.id.to_owned(),
+        value: value.to_owned(),
+    };
+    apply_commands(session, [set], scope, cx).await?;
+    Ok(())
+}
+
+/// Capture the immutable post-write settings under the commit gate. Only a
+/// client that asked for the replicated values needs to materialize them.
+async fn apply_commands(
+    session: &EukheSession,
+    commands: impl AsRef<[Command]> + Send + 'static,
+    scope: CvarLineScope,
+    cx: &Context,
+) -> Result<std::sync::Arc<SettingsManager>, CvarLineError> {
     let settings = &session.deps().settings;
     let _gate = session.cvar_gate().lock().await;
     match scope {
         CvarLineScope::Global => {
             if let Some(command) = commands
+                .as_ref()
                 .iter()
                 .find(|command| !matches!(command, Command::Set { .. } | Command::Toggle { .. }))
             {
@@ -270,14 +306,17 @@ pub async fn run_cvar_line(
             // Locked, fsync'd file writes and a full reload: off the
             // async worker.
             let global = std::sync::Arc::clone(settings);
-            tokio::task::spawn_blocking(move || global.run_global(&commands))
+            tokio::task::spawn_blocking(move || global.run_global(commands.as_ref()))
                 .await
                 .map_err(|error| {
                     CvarLineError::Io(format!("the global write did not finish: {error}"))
                 })??;
         }
         CvarLineScope::Session => {
-            if let Some(state) = settings.plan(&commands).map_err(CvarLineError::Cvar)? {
+            if let Some(state) = settings
+                .plan(commands.as_ref())
+                .map_err(CvarLineError::Cvar)?
+            {
                 write_agent_state(&session.main(), &state, cx)
                     .await
                     .map_err(|error| CvarLineError::Io(error.to_string()))?;
@@ -285,7 +324,7 @@ pub async fn run_cvar_line(
             }
         }
     }
-    Ok(settings.manager().cvars().replicated())
+    Ok(settings.manager())
 }
 
 /// Write the session's own sets of `persist` cvars to its

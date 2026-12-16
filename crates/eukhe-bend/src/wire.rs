@@ -16,31 +16,20 @@ pub const NAT_MAX: u64 = 99_999_999_999_999;
 /// than half of that.
 pub const STR_MAX: usize = 8 << 20;
 
-/// A text as the wire carries it: its first [`STR_MAX`] chars.
-pub(crate) fn wire_text(text: &str) -> &str {
-    text.char_indices()
-        .nth(STR_MAX)
-        .map_or(text, |(end, _)| &text[..end])
+/// A byte bound proves the whole text fits. Otherwise advance by scalars.
+fn split_chunk(text: &str) -> (&str, &str) {
+    if text.len() <= STR_MAX {
+        return (text, "");
+    }
+    let mut chars = text.chars();
+    let _ = chars.nth(STR_MAX - 1);
+    text.split_at(text.len() - chars.as_str().len())
 }
 
 /// A number as the wire carries it: past [`NAT_MAX`] it is [`NAT_MAX`]
 /// (past every limit a rule bounds, so the bound never changes a decision).
 pub(crate) fn saturate<T: TryInto<u64>>(n: T) -> u64 {
     n.try_into().unwrap_or(u64::MAX).min(NAT_MAX)
-}
-
-/// `text` cut into runs of at most [`STR_MAX`] chars, in order.
-pub(crate) fn chunks(text: &str) -> Vec<&str> {
-    let mut chunks = Vec::new();
-    let mut rest = text;
-    while let Some((end, _)) = rest.char_indices().nth(STR_MAX) {
-        chunks.push(&rest[..end]);
-        rest = &rest[end..];
-    }
-    if !rest.is_empty() {
-        chunks.push(rest);
-    }
-    chunks
 }
 
 /// Why a value could not be written or read.
@@ -103,9 +92,7 @@ impl Writer {
     /// Records `error` unless one is already recorded: the first failure
     /// wins, and `finish` answers it.
     fn fail(&mut self, error: WireError) {
-        if self.error.is_none() {
-            self.error = Some(error);
-        }
+        self.error.get_or_insert(error);
     }
 
     /// A Nat: canonical decimal, then `,`. Above [`NAT_MAX`] the writer
@@ -154,8 +141,31 @@ impl Writer {
             self.fail(WireError::StrTooLong(n));
             return self;
         }
-        self.count(n);
-        self.buf.push_str(s);
+        self.put_str(s, n)
+    }
+
+    /// A bounded string whose scalar count the caller already knows.
+    fn put_str(&mut self, text: &str, chars: usize) -> &mut Writer {
+        self.digits(chars as u64);
+        self.buf.push_str(text);
+        self
+    }
+
+    /// Only the first `STR_MAX` chars.
+    pub(crate) fn prefix(&mut self, text: &str) -> &mut Writer {
+        let (first, _) = split_chunk(text);
+        self.put_str(first, first.chars().count())
+    }
+
+    /// All of `text` as a list of strings of at most `STR_MAX` chars.
+    pub(crate) fn chunks(&mut self, mut text: &str) -> &mut Writer {
+        let chars = text.chars().count();
+        self.count(chars.div_ceil(STR_MAX));
+        for offset in (0..chars).step_by(STR_MAX) {
+            let (chunk, rest) = split_chunk(text);
+            self.put_str(chunk, (chars - offset).min(STR_MAX));
+            text = rest;
+        }
         self
     }
 
@@ -213,6 +223,7 @@ impl Writer {
     /// [`WireError::StrTooLong`]).
     pub fn finish(&mut self) -> Result<String, WireError> {
         if let Some(e) = self.error.take() {
+            self.buf.clear();
             return Err(e);
         }
         Ok(std::mem::take(&mut self.buf))
@@ -253,23 +264,36 @@ impl<'a> Reader<'a> {
         WireError::Malformed { at, expected }
     }
 
+    // At most thirteen more digits and the comma. Commit the cursor only
+    // after both the grammar and the destination type accept the number.
+    fn number<T: TryFrom<u64>>(&mut self, expected: &'static str) -> Result<T, WireError> {
+        let rest = &self.src.as_bytes()[self.at..];
+        let [first @ b'0'..=b'9', tail @ ..] = rest else {
+            return Err(Self::malformed_at(self.at, "a Nat"));
+        };
+        let mut value = u64::from(first - b'0');
+        for (i, &byte) in tail.iter().take(14).enumerate() {
+            if byte == b',' {
+                let number =
+                    T::try_from(value).map_err(|_| Self::malformed_at(self.at, expected))?;
+                self.at += i + 2;
+                return Ok(number);
+            }
+            if !byte.is_ascii_digit() || value == 0 {
+                break;
+            }
+            value = value * 10 + u64::from(byte - b'0');
+        }
+        Err(Self::malformed_at(self.at, "a Nat"))
+    }
+
     /// A Nat: 1 to 14 digits, no leading zero, then `,`.
     ///
     /// # Errors
     ///
     /// [`WireError::Malformed`] (see the impl docs).
     pub fn nat(&mut self) -> Result<u64, WireError> {
-        let rest = &self.src.as_bytes()[self.at..];
-        let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
-        let canonical = digits == 1 || (digits > 1 && rest[0] != b'0');
-        if digits == 0 || digits > 14 || !canonical || rest.get(digits) != Some(&b',') {
-            return Err(Self::malformed_at(self.at, "a Nat"));
-        }
-        let n = rest[..digits]
-            .iter()
-            .fold(0u64, |acc, b| acc * 10 + u64::from(b - b'0'));
-        self.at += digits + 1;
-        Ok(n)
+        self.number("a Nat")
     }
 
     /// A U32: a Nat that is at most `u32::MAX`.
@@ -278,12 +302,7 @@ impl<'a> Reader<'a> {
     ///
     /// [`WireError::Malformed`] (see the impl docs).
     pub fn u32(&mut self) -> Result<u32, WireError> {
-        let at = self.at;
-        let n = self.nat()?;
-        u32::try_from(n).map_err(|_| {
-            self.at = at;
-            Self::malformed_at(at, "a U32")
-        })
+        self.number("a U32")
     }
 
     /// A Bool: `T` or `F`.
@@ -344,14 +363,32 @@ impl<'a> Reader<'a> {
     /// [`WireError::Malformed`] at the tag's offset, `expected` naming the
     /// type, for a tag at or past `ctors` (and as in the impl docs).
     pub fn tag_of(&mut self, ctors: u32, expected: &'static str) -> Result<u32, WireError> {
+        self.constructor(expected, |tag| (tag < ctors).then_some(tag))
+    }
+
+    /// Constructors without payloads, in wire order.
+    ///
+    /// # Errors
+    ///
+    /// A malformed tag or a tag outside `variants` leaves the cursor unchanged.
+    pub fn choice<T: Copy>(
+        &mut self,
+        expected: &'static str,
+        variants: &[T],
+    ) -> Result<T, WireError> {
+        self.constructor(expected, |tag| variants.get(tag as usize).copied())
+    }
+
+    fn constructor<T>(
+        &mut self,
+        expected: &'static str,
+        select: impl FnOnce(u32) -> Option<T>,
+    ) -> Result<T, WireError> {
         let at = self.at;
-        let t = self.u32()?;
-        if t < ctors {
-            Ok(t)
-        } else {
+        select(self.u32()?).ok_or_else(|| {
             self.at = at;
-            Err(Self::malformed_at(at, expected))
-        }
+            Self::malformed_at(at, expected)
+        })
     }
 
     /// A list's length; the items follow.
@@ -360,12 +397,7 @@ impl<'a> Reader<'a> {
     ///
     /// [`WireError::Malformed`] (see the impl docs).
     pub fn count(&mut self) -> Result<usize, WireError> {
-        let at = self.at;
-        let n = self.nat()?;
-        usize::try_from(n).map_err(|_| {
-            self.at = at;
-            Self::malformed_at(at, "a count")
-        })
+        self.number("a count")
     }
 
     /// `Maybe`: true for Some (the value follows), false for None.
@@ -378,7 +410,11 @@ impl<'a> Reader<'a> {
     }
 
     /// Decode the payload only when the `Maybe` tag is `Some`.
-    pub(crate) fn optional<T>(
+    ///
+    /// # Errors
+    ///
+    /// Propagates malformed tags and errors from the payload decoder.
+    pub fn optional<T>(
         &mut self,
         read: impl FnOnce(&mut Self) -> Result<T, WireError>,
     ) -> Result<Option<T>, WireError> {
@@ -392,10 +428,61 @@ impl<'a> Reader<'a> {
     /// Decode exactly the number of elements declared by a wire list.
     pub(crate) fn list<T>(
         &mut self,
-        mut element: impl FnMut(&mut Self) -> Result<T, WireError>,
+        element: impl FnMut(&mut Self) -> Result<T, WireError>,
     ) -> Result<Vec<T>, WireError> {
         let count = self.count()?;
-        let mut items = Vec::with_capacity(count);
+        self.items(count, element)
+    }
+
+    /// Validate cardinality before consuming any payload or allocating a result.
+    pub(crate) fn exact_count(
+        &mut self,
+        count: usize,
+        expected: &'static str,
+    ) -> Result<(), WireError> {
+        if self.count()? != count {
+            return Err(WireError::malformed(expected));
+        }
+        Ok(())
+    }
+
+    /// A fixed-size list, decoded directly into the result array.
+    pub(crate) fn array<T: Copy + Default, const N: usize>(
+        &mut self,
+        expected: &'static str,
+        mut element: impl FnMut(&mut Self) -> Result<T, WireError>,
+    ) -> Result<[T; N], WireError> {
+        self.exact_count(N, expected)?;
+        let mut items = [T::default(); N];
+        for item in &mut items {
+            *item = element(self)?;
+        }
+        Ok(items)
+    }
+
+    /// One reply element per request item, in order.
+    ///
+    /// # Errors
+    ///
+    /// Rejects a mismatched length before reading any element. Propagates
+    /// malformed counts and element errors.
+    pub fn one_per<T>(
+        &mut self,
+        count: usize,
+        expected: &'static str,
+        element: impl FnMut(&mut Self) -> Result<T, WireError>,
+    ) -> Result<Vec<T>, WireError> {
+        self.exact_count(count, expected)?;
+        self.items(count, element)
+    }
+
+    fn items<T>(
+        &mut self,
+        count: usize,
+        mut element: impl FnMut(&mut Self) -> Result<T, WireError>,
+    ) -> Result<Vec<T>, WireError> {
+        // A declared count alone cannot justify allocating beyond the frame.
+        let mut items = Vec::with_capacity(count.min(self.src.len() - self.at));
         for _ in 0..count {
             items.push(element(self)?);
         }
@@ -427,7 +514,11 @@ pub(crate) fn reject_error(reply: &str) -> Result<(), WireError> {
 
 /// One reply decoded whole: `read` must consume every byte of it, so a
 /// decoder that stops early is a [`WireError::Trailing`], not a value.
-pub(crate) fn read_reply<T>(
+///
+/// # Errors
+///
+/// Propagates a rejected reply, `read`'s error or trailing bytes, in that order.
+pub fn read_reply<T>(
     reply: &str,
     read: impl FnOnce(&mut Reader<'_>) -> Result<T, WireError>,
 ) -> Result<T, WireError> {
@@ -438,11 +529,21 @@ pub(crate) fn read_reply<T>(
 }
 
 // Unlike a Reader method item, each decoder accepts any reply lifetime.
-pub(crate) fn read_bool(reader: &mut Reader<'_>) -> Result<bool, WireError> {
+/// A boolean decoder for [`crate::Entry::query`] and [`crate::decide`].
+///
+/// # Errors
+///
+/// As [`Reader::bool`].
+pub fn read_bool(reader: &mut Reader<'_>) -> Result<bool, WireError> {
     reader.bool()
 }
 
-pub(crate) fn read_nat(reader: &mut Reader<'_>) -> Result<u64, WireError> {
+/// A natural number decoder for [`crate::Entry::query`] and [`crate::decide`].
+///
+/// # Errors
+///
+/// As [`Reader::nat`].
+pub fn read_nat(reader: &mut Reader<'_>) -> Result<u64, WireError> {
     reader.nat()
 }
 
@@ -511,6 +612,19 @@ mod tests {
             Writer::new().str(&long).finish(),
             Err(WireError::StrTooLong(STR_MAX + 1))
         );
+    }
+
+    #[test]
+    fn failed_request_leaves_no_bytes_in_the_next_one() {
+        let mut writer = Writer::new();
+        let failed = writer
+            .bool(true)
+            .nat(NAT_MAX + 1)
+            .nat(NAT_MAX + 2)
+            .str("tail")
+            .finish();
+        assert_eq!(failed, Err(WireError::NatTooLarge(NAT_MAX + 1)));
+        assert_eq!(writer.str("ok").finish(), Ok("2,ok".to_owned()));
     }
 
     #[test]

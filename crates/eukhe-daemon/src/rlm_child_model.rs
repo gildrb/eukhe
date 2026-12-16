@@ -8,20 +8,17 @@ use std::path::Path;
 use anyhow::{anyhow, bail, Result};
 use eukhe_ai::models::registry_thinking_levels;
 use eukhe_core::durable::fallback;
-use eukhe_core::kernel::rlm_runtime::{find_rlm_model_matches, RlmModelInfo};
+use eukhe_core::kernel::rlm_runtime::{resolve_rlm_catalog_reference, RlmModelInfo};
 use eukhe_core::models::roles::role_model;
 use eukhe_types::ai::Model;
 use eukhe_types::ai::ModelThinkingLevel;
 use eukhe_types::model_roles::ModelRole;
 
-/// Close matches listed in model-resolution errors (TS suggestion limit).
-const MODEL_ERROR_SUGGESTION_LIMIT: usize = 3;
 /// The report of a spawn that found no model: no reference, no parent
 /// model, and no configured model whose provider has credentials.
 const NO_CHILD_MODEL: &str = "No model for the child: no model was named, the parent has none, and no configured model has a provider with credentials.";
 /// Cap on the answer preview handed to the parent model (TS `compactRlmText`).
 pub const ANSWER_PREVIEW_MAX_CHARS: usize = 160;
-const ELLIPSIS: &str = "...";
 
 /// The model catalog the RLM surface resolves against: the same
 /// credential-backed list `rlm.find_models` searches (the worker-style
@@ -158,42 +155,9 @@ fn resolve_child_model_unchecked(
             .map(str::to_string)
             .ok_or_else(|| anyhow!("{NO_CHILD_MODEL}"));
     };
-    let reference = reference.trim();
-    let normalized = reference.to_lowercase();
-    if let Some(parent) = parent_model {
-        if parent.to_lowercase() == normalized {
-            return Ok(parent.to_string());
-        }
-    }
-    let candidates = catalog_models(agent_dir);
-    let selector_of = |model: &RlmModelInfo| format!("{}/{}", model.provider, model.id);
-    if let Some(exact) = candidates
-        .iter()
-        .find(|model| selector_of(model).to_lowercase() == normalized)
-    {
-        return Ok(selector_of(exact));
-    }
-    // Short form: the full selector ends with "/<reference>".
-    let short_matches: Vec<&RlmModelInfo> = candidates
-        .iter()
-        .filter(|model| {
-            selector_of(model)
-                .to_lowercase()
-                .ends_with(&format!("/{normalized}"))
-        })
-        .collect();
-    match short_matches.len() {
-        1 => return Ok(selector_of(short_matches[0])),
-        0 => {
-            if let Some(parent) = parent_model {
-                if parent.to_lowercase().ends_with(&format!("/{normalized}")) {
-                    return Ok(parent.to_string());
-                }
-            }
-        }
-        _ => {}
-    }
-    Err(model_unavailable_error(reference, target, &candidates))
+    resolve_rlm_catalog_reference(reference, target, parent_model, || {
+        crate::state_getters::worker_model_registry(agent_dir)
+    })
 }
 
 /// A requested thinking level must be supported by the resolved model (the
@@ -242,46 +206,10 @@ pub fn assert_thinking_supported(
     );
 }
 
-/// Rejection message for an unresolved model reference (TS
-/// `formatRlmModelUnavailableError`): the unavailability, the selector form,
-/// and close matches so the caller can retry with a full selector.
-fn model_unavailable_error(
-    reference: &str,
-    target: &str,
-    candidates: &[RlmModelInfo],
-) -> anyhow::Error {
-    let base = format!(
-        "Requested {target} model \"{reference}\" is unavailable, unauthenticated, or expired"
-    );
-    let hint =
-        "selectors use the form \"provider/model-id\" (e.g. \"anthropic/claude-sonnet-4-5\")";
-    let close_matches = find_rlm_model_matches(reference, candidates, MODEL_ERROR_SUGGESTION_LIMIT);
-    if close_matches.is_empty() {
-        anyhow!("{base}; {hint}")
-    } else {
-        let selectors = close_matches
-            .iter()
-            .map(|match_| format!("\"{}\"", match_.selector))
-            .collect::<Vec<_>>()
-            .join(", ");
-        anyhow!("{base}; {hint}; close matches: {selectors}")
-    }
-}
-
 /// Collapse whitespace and cap at the roster limit (TS `compactRlmText`).
 #[must_use]
 pub fn compact_rlm_text(text: &str) -> String {
-    let compact: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    cap_text(&compact, ANSWER_PREVIEW_MAX_CHARS)
-}
-
-/// Whitespace-collapsed text capped at `max` chars with an ellipsis.
-fn cap_text(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text.to_string();
-    }
-    let kept: String = text.chars().take(max - ELLIPSIS.len()).collect();
-    format!("{}{}", kept.trim_end(), ELLIPSIS)
+    crate::types::compact_preview([text], ANSWER_PREVIEW_MAX_CHARS)
 }
 
 #[cfg(test)]

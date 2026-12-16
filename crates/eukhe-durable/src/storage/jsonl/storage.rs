@@ -33,6 +33,12 @@ const MAIN_FILE: &str = "main.jsonl";
 const RECLAIM_SUFFIX: &str = ".reclaim";
 const JSONL_SUFFIX: &str = ".jsonl";
 
+/// Best-effort removal of one sidecar or stale reclaim file.
+const REMOVE_FILE: RemoveOptions = RemoveOptions {
+    recursive: false,
+    force: true,
+};
+
 type Cause = Arc<dyn Error + Send + Sync + 'static>;
 
 /// Options of [`JsonlStorage::open`].
@@ -167,24 +173,6 @@ struct ClosedError;
 #[error("JSONL plan: {0}")]
 struct JsonlPlanError(String);
 
-/// Why a step of a plan failed.
-enum StepFailure {
-    File(JsonlFileError),
-    Plan(JsonlPlanError),
-}
-
-impl From<JsonlFileError> for StepFailure {
-    fn from(error: JsonlFileError) -> Self {
-        StepFailure::File(error)
-    }
-}
-
-impl From<JsonlPlanError> for StepFailure {
-    fn from(error: JsonlPlanError) -> Self {
-        StepFailure::Plan(error)
-    }
-}
-
 /// What the steps of a commit's plan act on: its sidecar files, their
 /// paths, and its marker.
 struct Publish<'a> {
@@ -194,14 +182,14 @@ struct Publish<'a> {
 
 impl Publish<'_> {
     /// The commit's sidecar file at `index`: its name, its records, its path.
-    fn sidecar(&self, step: Act, index: usize) -> Result<(&str, &str, &str), JsonlPlanError> {
+    fn sidecar(&self, step: Act, index: usize) -> Result<(&str, &str, &str), Cause> {
         let (Some((file, content)), Some(path)) = (
             self.encoded.sidecars.get_index(index),
             self.paths.get(index),
         ) else {
-            return Err(JsonlPlanError(format!(
+            return Err(plan_cause(JsonlPlanError(format!(
                 "{step:?} names no sidecar file of the commit"
-            )));
+            ))));
         };
         Ok((file, content, path))
     }
@@ -212,6 +200,14 @@ fn error_from_file(action: impl Into<String>, error: FileError) -> JsonlFileErro
         action: action.into(),
         cause: error,
     }
+}
+
+fn file_cause(action: impl Into<String>, error: FileError) -> Cause {
+    Arc::new(error_from_file(action, error))
+}
+
+fn plan_cause(error: JsonlPlanError) -> Cause {
+    Arc::new(error)
 }
 
 fn failed(error: impl Error + Send + Sync + 'static) -> StorageError {
@@ -232,6 +228,14 @@ fn is_object(value: Option<&JsonValue>) -> bool {
 
 fn type_of(value: &JsonValue) -> Option<&str> {
     get(value, "type").and_then(JsonValue::as_str)
+}
+
+fn content_kind(content: &JsonValue) -> Option<&str> {
+    get(content, "kind").and_then(JsonValue::as_str)
+}
+
+fn is_base_content(content: &JsonValue) -> bool {
+    content_kind(content) == Some("base")
 }
 
 fn status_of(task: &JsonValue) -> Option<&str> {
@@ -423,6 +427,7 @@ struct SidecarChanges {
     current_only: HashSet<i64>,
     retired: IndexSet<i64>,
     bases: IndexSet<i64>,
+    /// Task id → whether its final main write is terminal.
     final_tasks: IndexMap<i64, bool>,
 }
 
@@ -445,9 +450,7 @@ impl SidecarChanges {
             }
             ("record", record.clone())
         } else {
-            if let Some(id) = numeric
-                .filter(|_| get(&content, "kind").and_then(JsonValue::as_str) == Some("base"))
-            {
+            if let Some(id) = numeric.filter(|_| is_base_content(&content)) {
                 self.bases.insert(id);
             }
             ("id", id.clone())
@@ -577,7 +580,7 @@ fn document_content<'a>(
     let content = value
         .filter(|content| safe_integer(get(content, "version")).is_some_and(|version| version >= 1))
         .ok_or_else(invalid)?;
-    match get(content, "kind").and_then(JsonValue::as_str) {
+    match content_kind(content) {
         Some("base") if is_object(get(content, "value")) => Ok(content),
         Some("delta") if get(content, "ops").is_some_and(JsonValue::is_array) => Ok(content),
         _ => Err(invalid()),
@@ -660,7 +663,7 @@ impl Drop for Publication<'_> {
     fn drop(&mut self) {
         if !self.settled {
             // Keeps the cause of an I/O failure that already poisoned it.
-            self.storage.poison(JsonlCommitCancelledError);
+            self.storage.poison(Arc::new(JsonlCommitCancelledError));
         }
     }
 }
@@ -735,12 +738,10 @@ impl JsonlStorage {
         // power loss must not drop a new storage with acknowledged commits
         // (laws/log.bend, `log_plan_ack_durable`). An open acknowledges no
         // commit.
-        if let Err(failure) = storage.run_plan(&opening, None, cx).await {
-            return Err(match failure {
-                StepFailure::File(error) => failed(error),
-                StepFailure::Plan(error) => failed(error),
-            });
-        }
+        storage
+            .run_plan(&opening, None, cx)
+            .await
+            .map_err(StorageError::Failed)?;
         storage.recover(cx).await?;
         Ok(storage)
     }
@@ -754,6 +755,17 @@ impl JsonlStorage {
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Record a commit in the kept history, building its writes only when
+    /// history is kept.
+    fn keep_history(&self, seq: Seq, writes: impl FnOnce() -> Vec<StorageWrite>) {
+        if let Some(history) = &mut self.lock().history {
+            history.push(HistoryCommit {
+                seq,
+                writes: writes(),
+            });
+        }
     }
 
     async fn commit_writes(
@@ -793,7 +805,7 @@ impl JsonlStorage {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .commit(&durable);
-        let acts = planned.map_err(|error| self.poison(error))?;
+        let acts = planned.map_err(|error| self.poison(Arc::new(error)))?;
         let commit = Publish {
             encoded: &encoded,
             paths: &paths,
@@ -803,21 +815,15 @@ impl JsonlStorage {
         match self.run_plan(&acts, Some(&commit), cx).await {
             Ok(true) => {}
             Ok(false) => {
-                return Err(self.poison(JsonlPlanError(
+                return Err(self.poison(plan_cause(JsonlPlanError(
                     "a commit's plan acknowledges nothing".to_owned(),
-                )))
+                ))))
             }
-            Err(StepFailure::File(error)) => return Err(self.poison(error)),
-            Err(StepFailure::Plan(error)) => return Err(self.poison(error)),
+            Err(cause) => return Err(self.poison(cause)),
         }
         let seq = prepared.apply();
         changes.adopt(&mut self.lock());
-        if let Some(history) = &mut self.lock().history {
-            history.push(HistoryCommit {
-                seq,
-                writes: writes.to_vec(),
-            });
-        }
+        self.keep_history(seq, || writes.to_vec());
         self.reclaim_sidecars(&reclamations, cx).await;
         publication.settle();
         Ok(seq)
@@ -832,9 +838,12 @@ impl JsonlStorage {
         acts: &[Act],
         commit: Option<&Publish<'_>>,
         cx: &Context,
-    ) -> Result<bool, StepFailure> {
-        let no_commit =
-            |step: Act| JsonlPlanError(format!("{step:?} acts on a commit outside one"));
+    ) -> Result<bool, Cause> {
+        let no_commit = |step: Act| {
+            plan_cause(JsonlPlanError(format!(
+                "{step:?} acts on a commit outside one"
+            )))
+        };
         let mut acked = false;
         for &step in acts {
             match step {
@@ -1038,17 +1047,7 @@ impl JsonlStorage {
         self.lock().durable_entries.remove(file);
         if content.is_empty() {
             // Best-effort: a sidecar left behind is reclaimed on the next open.
-            let _ = self
-                .fs
-                .remove(
-                    &path,
-                    RemoveOptions {
-                        recursive: false,
-                        force: true,
-                    },
-                    cx,
-                )
-                .await;
+            let _ = self.fs.remove(&path, REMOVE_FILE, cx).await;
             return;
         }
         if self.publish_staged(file, &path, content, cx).await {
@@ -1065,11 +1064,11 @@ impl JsonlStorage {
         content: &[u8],
         action: String,
         cx: &Context,
-    ) -> Result<(), StepFailure> {
+    ) -> Result<(), Cause> {
         self.fs
             .append_file(path, content, cx)
             .await
-            .map_err(|error| StepFailure::from(error_from_file(action, error)))
+            .map_err(|error| file_cause(action, error))
     }
 
     /// Flushes the storage directory (a plan's `FlushParent`, `FlushDir`):
@@ -1079,25 +1078,20 @@ impl JsonlStorage {
         path: &str,
         action: &'static str,
         cx: &Context,
-    ) -> Result<(), StepFailure> {
+    ) -> Result<(), Cause> {
         self.fs
             .flush_directory(path, cx)
             .await
-            .map_err(|error| StepFailure::from(error_from_file(action, error)))
+            .map_err(|error| file_cause(action, error))
     }
 
     /// Flushes one file (a plan's `FlushSide`, `FlushMain`): the one flush
     /// call, wrapped as the TS `errorFromFile` error of `action`.
-    async fn flush_file(
-        &self,
-        path: &str,
-        action: String,
-        cx: &Context,
-    ) -> Result<(), StepFailure> {
+    async fn flush_file(&self, path: &str, action: String, cx: &Context) -> Result<(), Cause> {
         self.fs
             .flush_file(path, cx)
             .await
-            .map_err(|error| StepFailure::from(error_from_file(action, error)))
+            .map_err(|error| file_cause(action, error))
     }
 
     /// Publishes a staged reclamation: writes `content` to the temporary
@@ -1165,16 +1159,7 @@ impl JsonlStorage {
         for info in &listed {
             if info.kind == FileKind::File && is_reclaim_file_name(&info.name) {
                 // Best-effort, like the TS `await fs.remove(...)` whose result is unused.
-                let _ = fs
-                    .remove(
-                        &info.path,
-                        RemoveOptions {
-                            recursive: false,
-                            force: true,
-                        },
-                        cx,
-                    )
-                    .await;
+                let _ = fs.remove(&info.path, REMOVE_FILE, cx).await;
             }
         }
         let mut sidecar_files: Vec<&str> = listed
@@ -1260,8 +1245,7 @@ impl JsonlStorage {
                 }
                 let key = (Sidecar::Document(id), marker.value.seq, ordinal);
                 if let Some(record) = record_by_key.get(&key).copied().flatten().filter(|record| {
-                    record.sidecar == Sidecar::Document(id)
-                        && get(&record.value, "kind").and_then(JsonValue::as_str) == Some("base")
+                    record.sidecar == Sidecar::Document(id) && is_base_content(&record.value)
                 }) {
                     let latest = latest_bases.entry(id).or_default();
                     *latest = (*latest).max(record.position());
@@ -1308,9 +1292,7 @@ impl JsonlStorage {
                             reclaimed,
                         )?;
                         if let Some(record) = record {
-                            if content.is_some_and(|content| {
-                                get(content, "kind").and_then(JsonValue::as_str) != Some("base")
-                            }) {
+                            if content.is_some_and(|content| !is_base_content(content)) {
                                 return Err(corruption(format!(
                                     "Document creation lacks a confirmed base in commit {}",
                                     marker.seq
@@ -1430,12 +1412,7 @@ impl JsonlStorage {
             .prepare_commit(&typed, Some(Seq::from_number(sequence)))
             .map_err(|error| invalid(Arc::new(error)))?;
         prepared.apply();
-        if let Some(history) = &mut self.lock().history {
-            history.push(HistoryCommit {
-                seq: Seq::from_number(sequence),
-                writes: typed,
-            });
-        }
+        self.keep_history(Seq::from_number(sequence), || typed);
         Ok(())
     }
 
@@ -1458,15 +1435,11 @@ impl JsonlStorage {
         })
     }
 
-    fn poison(&self, cause: impl Error + Send + Sync + 'static) -> StorageError {
+    fn poison(&self, cause: Cause) -> StorageError {
         let mut state = self.lock();
         let poison = state
             .poison
-            .get_or_insert_with(|| {
-                Arc::new(JsonlStoragePoisonedError {
-                    cause: Arc::new(cause),
-                })
-            })
+            .get_or_insert_with(|| Arc::new(JsonlStoragePoisonedError { cause }))
             .clone();
         StorageError::Failed(poison)
     }

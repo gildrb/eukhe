@@ -47,8 +47,8 @@ pub(crate) use clients::client_command_payload;
 // (external callers: supervisor_parent_death, create_reuse, prompt_admission,
 // scheduling_catalog).
 pub(crate) use routing::{
-    client_route_admission, client_route_timeout, ROUTE_TIMEOUT_MS, SUMMARY_TIMEOUT_MS,
-    WORKER_NOT_CONNECTED, WORKER_REQUEST_TIMEOUT_MS,
+    client_route, ROUTE_TIMEOUT_MS, SUMMARY_TIMEOUT_MS, WORKER_NOT_CONNECTED,
+    WORKER_REQUEST_TIMEOUT_MS,
 };
 
 use worker_lifecycle::{probe_worker_socket, worker_connect_deadline};
@@ -76,7 +76,6 @@ use crate::descriptor::{
 };
 use crate::framing::{write_frame, PrivateFrameReader, DEFAULT_PRIVATE_FRAME_LIMITS};
 use crate::paths;
-use crate::prompt_admission::input_admission_id;
 use crate::protocol::{
     current_protocol_info, local_reply, parse_supervisor_command_line, response_failure,
     response_line, response_success, DaemonResponse, DaemonRuntimeIdentity, EnvelopeParseError,

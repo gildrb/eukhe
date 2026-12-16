@@ -680,31 +680,28 @@ fn follow_block(
     offset: usize,
     index: usize,
 ) {
-    let grown = match (
+    match (
         shown.content.get_mut(offset + index),
         answer.content.get(index),
     ) {
         (Some(AssistantContentBlock::Text(target)), Some(AssistantContentBlock::Text(source))) => {
-            grow(&mut target.text, &source.text);
+            target.text = Arc::clone(&source.text);
             target.text_signature.clone_from(&source.text_signature);
-            true
         }
         (
             Some(AssistantContentBlock::Thinking(target)),
             Some(AssistantContentBlock::Thinking(source)),
         ) => {
-            grow(&mut target.thinking, &source.thinking);
+            target.thinking = Arc::clone(&source.thinking);
             target
                 .thinking_signature
                 .clone_from(&source.thinking_signature);
-            true
         }
         (
             Some(AssistantContentBlock::ToolCall(target)),
             Some(AssistantContentBlock::ToolCall(source)),
         ) => {
             target.clone_from(source);
-            true
         }
         (
             Some(
@@ -714,13 +711,9 @@ fn follow_block(
             )
             | None,
             Some(_) | None,
-        ) => false,
-    };
-    if grown {
-        follow_fields(shown, answer);
-    } else {
-        follow_all(shown, answer, offset);
+        ) => return follow_all(shown, answer, offset),
     }
+    follow_fields(shown, answer);
 }
 
 /// Make `shown` the streamed blocks, then `answer` whole.
@@ -728,13 +721,6 @@ fn follow_all(shown: &mut AssistantMessage, answer: &AssistantMessage, offset: u
     shown.content.truncate(offset);
     shown.content.extend(answer.content.iter().cloned());
     follow_fields(shown, answer);
-}
-
-/// The grown block's text is `source` itself: it carries the shared head as
-/// its prefix (a provider that rewrote the block changes the head, and the
-/// copy is the same assignment).
-fn grow(target: &mut Arc<str>, source: &str) {
-    *target = Arc::from(source);
 }
 
 /// A work turn stopped at its granted time, on its way to be sent again as
@@ -784,7 +770,6 @@ impl<O: GatedOptions> Request<O> {
                 timing: None,
             },
         });
-        self.sink.end(None);
     }
 
     /// Send the request as it came: the session has no budget after all
@@ -1241,7 +1226,6 @@ impl<O: GatedOptions> Request<O> {
                     self.gate.park_deferred(deferred_key(handle), held);
                     self.sink
                         .push(AssistantMessageEvent::Done { reason, message });
-                    self.sink.end(None);
                     return None;
                 }
                 // Only an agent's own response updates its longest request
@@ -1272,13 +1256,11 @@ impl<O: GatedOptions> Request<O> {
                         let streamed = partial.snapshot();
                         // The provider puts what it counted on its error;
                         // without one, the live message carries it.
-                        let reported =
-                            if let Some(AssistantMessageEvent::Error { error, .. }) = &last {
-                                error.usage
-                            } else {
-                                streamed.usage
-                            };
-                        failed_spend(&model.cost, tokenizer, &reported, &streamed, held.full)
+                        let reported = last
+                            .as_ref()
+                            .and_then(AssistantMessageEvent::terminal_message)
+                            .map_or(&streamed.usage, |message| &message.usage);
+                        failed_spend(&model.cost, tokenizer, reported, &streamed, held.full)
                     }
                 };
                 if timed_out {

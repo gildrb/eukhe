@@ -63,11 +63,19 @@ impl ChildCloseReason {
     /// The `rlmCloseReason` rest marker of the kill command the parent
     /// routes to the child worker (the plain client kill carries none and
     /// stays `Killed`).
-    fn wire_marker(self) -> Option<&'static str> {
+    pub(crate) fn wire_marker(self) -> Option<&'static str> {
         match self {
             Self::Killed => None,
             Self::Shutdown => Some("shutdown"),
             Self::Replaced => Some("replaced"),
+        }
+    }
+
+    pub(crate) fn from_payload(payload: &Value) -> Self {
+        match payload.get("rlmCloseReason").and_then(Value::as_str) {
+            Some("shutdown") => Self::Shutdown,
+            Some("replaced") => Self::Replaced,
+            Some(_) | None => Self::Killed,
         }
     }
 }

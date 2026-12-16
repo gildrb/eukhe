@@ -14,8 +14,8 @@
 //! every answer is `Quiesced`; otherwise it opens the gates again and
 //! refuses the shutdown as busy. The client never decides.
 
-use eukhe_bend::wire::{Reader, Writer};
-use eukhe_bend::{Entry, Error};
+use eukhe_bend::wire::{read_bool, Writer};
+use eukhe_bend::Entry;
 
 /// The work a worker holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,14 +46,26 @@ impl WorkGate {
     /// Whether a new run may start now (the core's answer: only at an
     /// open gate).
     pub(crate) fn admits(self) -> bool {
-        eukhe_bend::expect_core(Entry::Launcher, admits(self.closed))
+        let mut request = Writer::new();
+        request.tag(0).bool(self.closed);
+        Entry::Launcher.evaluate(&mut request, read_bool)
     }
 
     /// Quiesce with the worker's `work`, read under the same lock as this
     /// call: an idle worker closes its gate, a busy one keeps it as it is
     /// (the core's answer).
     pub(crate) fn quiesce(&mut self, work: Work) -> QuiesceAnswer {
-        let (closed, answer) = eukhe_bend::expect_core(Entry::Launcher, quiesce(work, self.closed));
+        let mut request = Writer::new();
+        request.tag(1).bool(work == Work::Ongoing).bool(self.closed);
+        let (closed, answer) = Entry::Launcher.evaluate(&mut request, |reader| {
+            let closed = reader.bool()?;
+            let answer = if reader.bool()? {
+                QuiesceAnswer::Quiesced
+            } else {
+                QuiesceAnswer::Busy
+            };
+            Ok((closed, answer))
+        });
         self.closed = closed;
         answer
     }
@@ -64,70 +76,26 @@ impl WorkGate {
     }
 }
 
-fn admits(closed: bool) -> Result<bool, Error> {
-    let mut request = Writer::new();
-    request.tag(0).bool(closed);
-    let reply = eukhe_bend::call(Entry::Launcher, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let admits = reader.bool()?;
-    reader.end()?;
-    Ok(admits)
-}
-
-fn quiesce(work: Work, closed: bool) -> Result<(bool, QuiesceAnswer), Error> {
-    let mut request = Writer::new();
-    request.tag(1).bool(work == Work::Ongoing).bool(closed);
-    let reply = eukhe_bend::call(Entry::Launcher, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let closed = reader.bool()?;
-    let answer = if reader.bool()? {
-        QuiesceAnswer::Quiesced
-    } else {
-        QuiesceAnswer::Busy
-    };
-    reader.end()?;
-    Ok((closed, answer))
-}
-
 /// Whether an idle shutdown commits (the core's answer: only when every
 /// worker quiesced).
-pub(crate) fn idle_shutdown_commits(answers: impl IntoIterator<Item = QuiesceAnswer>) -> bool {
-    eukhe_bend::expect_core(Entry::Launcher, commits(answers))
-}
-
-fn commits(answers: impl IntoIterator<Item = QuiesceAnswer>) -> Result<bool, Error> {
-    let answers: Vec<bool> = answers
-        .into_iter()
-        .map(|answer| answer == QuiesceAnswer::Quiesced)
-        .collect();
+pub(crate) fn idle_shutdown_commits(answers: &[QuiesceAnswer]) -> bool {
     let mut request = Writer::new();
-    request.tag(2).count(answers.len());
-    for quiesced in answers {
-        request.bool(quiesced);
-    }
-    let reply = eukhe_bend::call(Entry::Launcher, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let commits = reader.bool()?;
-    reader.end()?;
-    Ok(commits)
+    request.tag(2).list(answers, |writer, answer| {
+        writer.bool(*answer == QuiesceAnswer::Quiesced);
+    });
+    Entry::Launcher.evaluate(&mut request, read_bool)
 }
 
 /// The core's adoption verdict for a worker that reports a build (`None`:
 /// none): `Some(true)` the supervisor's build, `Some(false)` another.
 /// `true`: the worker is adopted.
 pub(crate) fn adopts(worker_build: Option<bool>) -> bool {
-    eukhe_bend::expect_core(Entry::Launcher, adopt(worker_build))
-}
-
-fn adopt(worker_build: Option<bool>) -> Result<bool, Error> {
     let mut request = Writer::new();
     request.tag(3);
     request.optional(worker_build.map(|same| u64::from(!same)), Writer::nat);
-    let reply = eukhe_bend::call(Entry::Launcher, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let adopt = reader.tag_of(2, "an adoption verdict")? == 0;
-    reader.end()?;
-    Ok(adopt)
+    Entry::Launcher.evaluate(&mut request, |reader| {
+        Ok(reader.tag_of(2, "an adoption verdict")? == 0)
+    })
 }
 
 /// How a worker whose supervisor is lost exits.
@@ -153,33 +121,21 @@ pub(crate) fn orphan_decision(
     absent_ms: u64,
     work: Work,
 ) -> (bool, OrphanExit) {
-    eukhe_bend::expect_core(
-        eukhe_bend::Entry::Orphan,
-        orphan_call(window_ms, absent_ms, work),
-    )
-}
-
-fn orphan_call(
-    window_ms: Option<u64>,
-    absent_ms: u64,
-    work: Work,
-) -> Result<(bool, OrphanExit), eukhe_bend::Error> {
-    let mut request = eukhe_bend::wire::Writer::new();
+    let mut request = Writer::new();
     request.optional(window_ms, Writer::nat);
     request.nat(absent_ms).tag(match work {
         Work::Idle => 0,
         Work::Ongoing => 1,
     });
-    let reply = eukhe_bend::call(eukhe_bend::Entry::Orphan, &request.finish()?)?;
-    let mut reader = eukhe_bend::wire::Reader::reply(&reply)?;
-    let due = reader.bool()?;
-    let exit = if reader.tag_of(2, "an orphan exit")? == 0 {
-        OrphanExit::Close
-    } else {
-        OrphanExit::Handover
-    };
-    reader.end()?;
-    Ok((due, exit))
+    Entry::Orphan.evaluate(&mut request, |reader| {
+        let due = reader.bool()?;
+        let exit = if reader.tag_of(2, "an orphan exit")? == 0 {
+            OrphanExit::Close
+        } else {
+            OrphanExit::Handover
+        };
+        Ok((due, exit))
+    })
 }
 
 /// The orphan exit for a worker that holds `work`: [`OrphanExit::Close`]
@@ -207,7 +163,7 @@ mod tests {
                 open,
                 answer,
                 gate.admits(),
-                idle_shutdown_commits([QuiesceAnswer::Quiesced, QuiesceAnswer::Busy]),
+                idle_shutdown_commits(&[QuiesceAnswer::Quiesced, QuiesceAnswer::Busy]),
                 adopts(Some(true)),
                 adopts(None),
             ),

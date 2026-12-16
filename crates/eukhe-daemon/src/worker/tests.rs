@@ -58,12 +58,10 @@ fn session_event(frame: &OutboundFrame) -> Option<Value> {
 }
 
 /// Every session event already on `events`.
-fn drain(events: &mut broadcast::Receiver<Arc<OutboundFrame>>) -> Vec<Value> {
-    let mut out = Vec::new();
-    while let Ok(frame) = events.try_recv() {
-        out.extend(session_event(&frame));
-    }
-    out
+pub(super) fn drain(events: &mut broadcast::Receiver<Arc<OutboundFrame>>) -> Vec<Value> {
+    (0..events.len())
+        .filter_map(|_| session_event(&events.try_recv().expect("queued worker frame")))
+        .collect()
 }
 
 /// Receive session events until one matches `stop` (returned last).
@@ -582,7 +580,7 @@ async fn suspended_inputs_survive_a_worker_restart() {
     // durable document seeded the cache.
     let snapshot = {
         let core = lock_core(&second.core);
-        super::session_snapshot(&core)
+        super::summary::session_snapshot(&core)
     };
     let texts = |items: &[eukhe_types::daemon::QueuedItem]| {
         items
@@ -633,7 +631,7 @@ async fn an_input_pause_lease_holds_admissions_until_released() {
     assert_eq!(waiting.error.as_deref(), Some("Session input is paused"));
     let snapshot = {
         let core = lock_core(&worker.core);
-        super::session_snapshot(&core)
+        super::summary::session_snapshot(&core)
     };
     assert_eq!(
         snapshot.follow_ups,
@@ -671,7 +669,7 @@ async fn an_input_pause_lease_holds_admissions_until_released() {
     assert_eq!(texts_of(&transcript, "user"), ["held"]);
     let snapshot = {
         let core = lock_core(&worker.core);
-        super::session_snapshot(&core)
+        super::summary::session_snapshot(&core)
     };
     assert!(
         snapshot.follow_ups.is_empty(),

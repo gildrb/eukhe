@@ -8,9 +8,7 @@ use std::borrow::Borrow;
 use std::fmt::Write as _;
 use std::num::NonZeroU32;
 
-use eukhe_types::pi_ai::{
-    AssistantContentBlock, JsonObject, JsonValue, Message, ToolCall, UserContentBlock,
-};
+use eukhe_types::pi_ai::{JsonObject, JsonValue, Message, ToolCall, UserContentBlock};
 
 /// The intent parameter of every tool schema: it
 /// says why, not what, so two calls that differ only in it are the same.
@@ -105,13 +103,7 @@ pub(crate) fn rounds_in_a_row<M: Borrow<Message>>(
             }
             Message::Assistant(reply) => {
                 results.reverse();
-                let round = (
-                    call_set(reply.content.iter().filter_map(|content| match content {
-                        AssistantContentBlock::ToolCall(call) => Some(call),
-                        AssistantContentBlock::Text(_) | AssistantContentBlock::Thinking(_) => None,
-                    })),
-                    std::mem::take(&mut results),
-                );
+                let round = (call_set(reply.tool_calls()), std::mem::take(&mut results));
                 let same = !round.0.is_empty()
                     && match &last {
                         None => round.0 == set,

@@ -61,6 +61,14 @@ const DEFAULT_MAX_DIRECTORIES: usize = 10_000;
 /// Rescans one sync makes while new watchers keep appearing.
 const MAX_SYNC_ROUNDS: usize = 10;
 
+fn watch_mode(polling: bool) -> WatchMode {
+    if polling {
+        WatchMode::Polling
+    } else {
+        WatchMode::Native
+    }
+}
+
 /// How `NativeExecutionEnv` watches (TS `NodeWatchOptions`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NativeWatchOptions {
@@ -191,10 +199,14 @@ impl State {
         for timer in self.stray_timers.drain(..) {
             timer.clear();
         }
-        for (_, installed) in self.watchers.drain() {
-            self.backend.remove(installed.handle);
-        }
+        remove_watchers(&mut self.watchers, &self.backend);
         self.backend.close();
+    }
+}
+
+fn remove_watchers(watchers: &mut HashMap<String, Installed>, backend: &Backend) {
+    for (_, installed) in watchers.drain() {
+        backend.remove(installed.handle);
     }
 }
 
@@ -239,11 +251,7 @@ impl NativeFileWatcher {
             mode
         } else {
             let paths: Vec<String> = resolved.iter().map(|target| target.path.clone()).collect();
-            if blocking(move || scan::any_unreliable(&paths)).await {
-                WatchMode::Polling
-            } else {
-                WatchMode::Native
-            }
+            watch_mode(blocking(move || scan::any_unreliable(&paths)).await)
         };
         let watcher = Self {
             shared: Shared::new(resolved, on_change, mode, options),
@@ -348,11 +356,7 @@ impl Shared {
     }
 
     fn mode(&self) -> WatchMode {
-        if self.polling.load(Ordering::SeqCst) {
-            WatchMode::Polling
-        } else {
-            WatchMode::Native
-        }
+        watch_mode(self.polling.load(Ordering::SeqCst))
     }
 
     /// Wait until no callback is in progress.
@@ -399,7 +403,7 @@ impl Shared {
 
     /// TS `#scheduleFlush`.
     fn schedule_flush(self: &Arc<Self>, state: &mut State) {
-        if state.closed || state.timer.is_some() {
+        if state.timer.is_some() {
             return;
         }
         state.timer = Some(self.start_timer(DEBOUNCE, TimerAction::Flush));
@@ -669,9 +673,7 @@ impl Shared {
             let State {
                 watchers, backend, ..
             } = &mut *state;
-            for (_, installed) in watchers.drain() {
-                backend.remove(installed.handle);
-            }
+            remove_watchers(watchers, backend);
         }
         self.deliver(WatchChange::Overflow);
         let mut state = self.lock();
@@ -684,28 +686,28 @@ impl Shared {
     /// Handle what the backend read.
     fn notify(self: &Arc<Self>, notices: Vec<Notice>) {
         for notice in notices {
+            let mut state = self.lock();
+            if state.closed {
+                return;
+            }
             match notice {
-                Notice::Event { listener, filename } => {
-                    let mut state = self.lock();
-                    match listener {
-                        Listener::Directory(path) => {
-                            self.on_event(&mut state, &path, filename.as_deref());
-                        }
-                        Listener::LinkedFile(target) => {
-                            self.on_linked_file_event(&mut state, target);
-                        }
-                        #[cfg(target_os = "macos")]
-                        Listener::File { directory, name } => {
-                            self.on_event(&mut state, &directory, Some(&name));
-                        }
+                Notice::Event { listener, filename } => match listener {
+                    Listener::Directory(path) => {
+                        self.on_event(&mut state, &path, filename.as_deref());
                     }
-                }
+                    Listener::LinkedFile(target) => {
+                        self.on_linked_file_event(&mut state, target);
+                    }
+                    #[cfg(target_os = "macos")]
+                    Listener::File { directory, name } => {
+                        self.on_event(&mut state, &directory, Some(&name));
+                    }
+                },
                 #[cfg(target_os = "linux")]
-                Notice::Overflow => self.schedule_flush(&mut self.lock()),
+                Notice::Overflow => self.schedule_flush(&mut state),
                 Notice::Broken => {
-                    if !self.lock().closed {
-                        self.switch_to_polling();
-                    }
+                    drop(state);
+                    self.switch_to_polling();
                 }
             }
         }
@@ -713,9 +715,6 @@ impl Shared {
 
     /// TS `#onEvent`.
     fn on_event(self: &Arc<Self>, state: &mut State, directory: &str, filename: Option<&str>) {
-        if state.closed {
-            return;
-        }
         let path = match filename {
             None => directory.to_owned(),
             Some(name) => join(directory, name),
@@ -733,9 +732,6 @@ impl Shared {
     /// TS `#onLinkedFileEvent`: the file a target links to changed; report
     /// the target.
     fn on_linked_file_event(self: &Arc<Self>, state: &mut State, target: String) {
-        if state.closed {
-            return;
-        }
         state.events.insert(target);
         self.schedule_flush(state);
     }
@@ -746,7 +742,7 @@ impl Shared {
             if is_within(&target.path, path) {
                 return true;
             }
-            if !is_within(path, &target.path) || path == target.path {
+            if !is_within(path, &target.path) {
                 continue;
             }
             let components = components_below(&target.path, path);

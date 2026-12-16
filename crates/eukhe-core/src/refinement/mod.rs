@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+pub use eukhe_types::refinement::{RefinementAction, RefinementKind};
 use serde::{Deserialize, Serialize};
 
 /// Refinement entry kinds (the continual harness component set).
@@ -20,17 +21,6 @@ pub const DEFAULT_OVERVIEW_ENTRY_LIMIT: usize = 3;
 pub const DEFAULT_OVERVIEW_REFINEMENT_LIMIT: usize = 10;
 pub const DEFAULT_OVERVIEW_CONTENT_LIMIT: usize = 140;
 
-/// Harness component kind.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum RefinementKind {
-    Prompt,
-    Memory,
-    Skill,
-    Subagent,
-    Factory,
-}
-
 const KINDS: [RefinementKind; 5] = [
     RefinementKind::Prompt,
     RefinementKind::Memory,
@@ -38,15 +28,6 @@ const KINDS: [RefinementKind; 5] = [
     RefinementKind::Subagent,
     RefinementKind::Factory,
 ];
-
-/// Edit action against a harness entry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum RefinementAction {
-    Create,
-    Update,
-    Delete,
-}
 
 /// Session scope of a harness entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

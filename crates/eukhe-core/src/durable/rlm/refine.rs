@@ -310,12 +310,9 @@ pub(crate) async fn session_refinement_history(
     cx: &Context,
 ) -> anyhow::Result<Vec<RefinementResult>> {
     let mut history = Vec::new();
-    let mut cursor = None;
-    loop {
-        let page = conversation
-            .entries(ConversationEntryQuery::default(), HISTORY_PAGE, cursor, cx)
-            .await?;
-        for entry in page.items {
+    let mut pages = conversation.entry_pages(ConversationEntryQuery::default(), HISTORY_PAGE, cx);
+    while let Some(entries) = pages.next_page().await? {
+        for entry in entries {
             let Some(audit) = CUSTOM_STATE_ENTRY.narrow(entry)? else {
                 continue;
             };
@@ -327,10 +324,6 @@ pub(crate) async fn session_refinement_history(
                 history.push(RefinementResult::deserialize(value)?);
             }
         }
-        let Some(next) = page.next else {
-            break;
-        };
-        cursor = Some(next);
     }
     // Pages are newest first.
     history.reverse();

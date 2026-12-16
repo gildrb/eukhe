@@ -40,6 +40,42 @@ pub struct ConversationEntryQuery {
     pub order: Option<ScanOrder>,
 }
 
+/// A lazy scan. The query and page size stay fixed for the cursor's lifetime.
+pub struct EntryPages<'a> {
+    conversation: &'a Conversation,
+    cx: &'a Context,
+    query: ConversationEntryQuery,
+    limit: usize,
+    position: PagePosition,
+}
+
+enum PagePosition {
+    First,
+    After(Cursor),
+    Done,
+}
+
+impl EntryPages<'_> {
+    /// Fetch the next page, returning `None` after the scan is complete.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the storage error. A failed or cancelled fetch ends the scan.
+    pub async fn next_page(&mut self) -> SessionResult<Option<Vec<EntryRecord>>> {
+        let cursor = match std::mem::replace(&mut self.position, PagePosition::Done) {
+            PagePosition::First => None,
+            PagePosition::After(cursor) => Some(cursor),
+            PagePosition::Done => return Ok(None),
+        };
+        let page = self
+            .conversation
+            .entries(self.query, self.limit, cursor, self.cx)
+            .await?;
+        self.position = page.next.map_or(PagePosition::Done, PagePosition::After);
+        Ok(Some(page.items))
+    }
+}
+
 fn reach(options: ConversationAbortOptions) -> ConversationAbortReach {
     if options.background {
         ConversationAbortReach::Background
@@ -255,6 +291,37 @@ impl Conversation {
                     .await?)
             })
             .boxed()
+    }
+
+    /// Fetch pages on demand, in the order of `query`.
+    #[must_use]
+    pub fn entry_pages<'a>(
+        &'a self,
+        query: ConversationEntryQuery,
+        limit: usize,
+        cx: &'a Context,
+    ) -> EntryPages<'a> {
+        EntryPages {
+            conversation: self,
+            cx,
+            query,
+            limit,
+            position: PagePosition::First,
+        }
+    }
+
+    /// Collect all entries oldest first, reading `page_size` at a time.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first page-fetch error.
+    pub async fn history(&self, page_size: usize, cx: &Context) -> SessionResult<Vec<EntryRecord>> {
+        let mut entries = super::scan_all(|cursor| {
+            self.entries(ConversationEntryQuery::default(), page_size, cursor, cx)
+        })
+        .await?;
+        entries.reverse();
+        Ok(entries)
     }
 
     /// Fork this conversation at the visible entry `at`.

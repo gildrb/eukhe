@@ -6,7 +6,7 @@ use eukhe_types::pi_ai::{
     TranscriptContext,
 };
 
-use eukhe_bend::wire::{Reader, WireError, Writer, NAT_MAX};
+use eukhe_bend::wire::{read_nat, Reader, WireError, Writer, NAT_MAX};
 use eukhe_bend::Entry;
 
 use crate::api::openai_completions::compat::id_has_prefix;
@@ -204,7 +204,7 @@ pub fn build_base_options(
             writer.nat(saturated(model.max_tokens)).bool(needs);
             write_window(writer, model, context);
         },
-        |reader| reader.maybe()?.then(|| reader.nat()).transpose(),
+        |reader| reader.optional(read_nat),
     );
     base.max_tokens = eukhe_bend::expect_core(Entry::Facts, cap);
     if let Some(api_key) = api_key.filter(|key| !key.is_empty()) {
@@ -274,16 +274,7 @@ pub(crate) fn budgets_call<T>(
     let mut writer = Writer::new();
     writer.tag(tag);
     write(&mut writer);
-    let reply = eukhe_bend::call(Entry::Facts, &writer.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let value = read(&mut reader)?;
-    reader.end()?;
-    Ok(value)
-}
-
-/// A Nat of a budget reply.
-fn read_nat(reader: &mut Reader<'_>) -> Result<u64, WireError> {
-    reader.nat()
+    Entry::Facts.query(&mut writer, read)
 }
 
 /// Token budget of a thinking level: the custom budget of the level, else

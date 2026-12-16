@@ -127,10 +127,7 @@ impl Worker {
             Ok(model) => model,
             Err(error) => return error.response(COMMAND),
         };
-        if let Some(refusal) = self.model_allowlist_refusal(COMMAND, &model) {
-            return refusal;
-        }
-        if let Err(error) = apply_model(&hosted, &model, None, save).await {
+        if let Err(error) = self.apply_model(&hosted, &model, None, save).await {
             return response_failure(None, COMMAND, &error.to_string(), None);
         }
         if payload.get("allRoles").and_then(Value::as_bool) == Some(true) {
@@ -203,22 +200,6 @@ impl Worker {
             Err(error) => response_failure(None, COMMAND, &error.to_string(), None),
         }
     }
-
-    /// The daemon model allowlist gate for `model` (settings
-    /// `allowedModels`): `None` when allowed, else the loud command
-    /// failure.
-    pub(crate) fn model_allowlist_refusal(
-        &self,
-        command: &str,
-        model: &Model,
-    ) -> Option<DaemonResponse> {
-        let selector = format!("{}/{}", model.provider, model.id);
-        let cwd = lock_core(&self.core).cwd.clone();
-        let cwd = Path::new(&cwd);
-        let allowlist = crate::model_allowlist::load(cwd, &self.config.agent_dir);
-        let refusal = crate::model_allowlist::assert_allowed(&allowlist, &selector).err()?;
-        Some(response_failure(None, command, &refusal.to_string(), None))
-    }
 }
 
 /// Resolve one `(provider, modelId)` pair against the session's available
@@ -276,70 +257,80 @@ pub(crate) async fn resolve_available_model(
     }
 }
 
-/// Switch the main conversation to `model` in one `configure` commit: the
-/// model and the thinking level, clamped to what the model supports
-/// (`thinking` when given, else [`carried_thinking_level`]). Then the
-/// model is saved where `save` says (the chat default: TS
-/// `session.setModel` persists it so the next session starts here).
-/// Returns the applied level once the event mirror shows the switch.
-pub(crate) async fn apply_model(
-    hosted: &HostedSession,
-    model: &Model,
-    thinking: Option<ModelThinkingLevel>,
-    save: ModelSave,
-) -> SessionResult<ModelThinkingLevel> {
-    let main = hosted.main()?;
-    let cx = &BACKGROUND_CONTEXT;
-    let deps = hosted.deps();
-    let current = if let Some(level) = thinking {
-        level
-    } else {
-        let agent = main.agent(cx).await?;
-        let current = agent
-            .model
-            .as_ref()
-            .and_then(|current| deps.models.get_model(&current.provider, &current.model_id));
-        carried_thinking_level(current.as_ref(), agent.thinking_level, || {
-            default_thinking_level(&SettingsManager::create(&deps.cwd, &deps.agent_dir))
-        })
-    };
-    let level = clamp_thinking_level(model, current);
-    main.configure(
-        AgentChange {
-            model: FieldChange::Set(ModelRef {
-                provider: model.provider.as_str().to_owned(),
-                model_id: model.id.as_ref().to_owned(),
-            }),
-            thinking_level: FieldChange::Set(level),
-            ..AgentChange::default()
-        },
-        cx,
-    )
-    .await?;
-    // The tier re-clamp and the roster push read the mirror.
-    hosted.events_delivered().await;
-    // The switch itself landed; a model that is not saved, or that the
-    // project sets over, is a row of the session. The manual override
-    // also resets the `model.backups` failover state: the sticky serving
-    // choice and every parked model go.
-    if let Some(runtime) = hosted.deps().provider_runtime.get() {
-        runtime.reset_model_failover();
+impl Worker {
+    /// Switch the main conversation to `model` in one `configure` commit: the
+    /// model and the thinking level, clamped to what the model supports
+    /// (`thinking` when given, else [`carried_thinking_level`]). Then the
+    /// model is saved where `save` says (the chat default: TS
+    /// `session.setModel` persists it so the next session starts here).
+    /// Returns the applied level once the event mirror shows the switch.
+    pub(crate) async fn apply_model(
+        &self,
+        hosted: &HostedSession,
+        model: &Model,
+        thinking: Option<ModelThinkingLevel>,
+        save: ModelSave,
+    ) -> anyhow::Result<ModelThinkingLevel> {
+        // Both explicit switches and cycling enforce the same policy before configuration.
+        let cwd = lock_core(&self.core).cwd.clone();
+        let allowlist = crate::model_allowlist::load(Path::new(&cwd), &self.config.agent_dir);
+        crate::model_allowlist::assert_allowed(
+            &allowlist,
+            &format!("{}/{}", model.provider, model.id),
+        )?;
+        let main = hosted.main()?;
+        let cx = &BACKGROUND_CONTEXT;
+        let deps = hosted.deps();
+        let current = if let Some(level) = thinking {
+            level
+        } else {
+            let agent = main.agent(cx).await?;
+            let current = agent
+                .model
+                .as_ref()
+                .and_then(|current| deps.models.get_model(&current.provider, &current.model_id));
+            carried_thinking_level(current.as_ref(), agent.thinking_level, || {
+                default_thinking_level(&SettingsManager::create(&deps.cwd, &deps.agent_dir))
+            })
+        };
+        let level = clamp_thinking_level(model, current);
+        main.configure(
+            AgentChange {
+                model: FieldChange::Set(ModelRef {
+                    provider: model.provider.as_str().to_owned(),
+                    model_id: model.id.as_ref().to_owned(),
+                }),
+                thinking_level: FieldChange::Set(level),
+                ..AgentChange::default()
+            },
+            cx,
+        )
+        .await?;
+        // The tier re-clamp and the roster push read the mirror.
+        hosted.events_delivered().await;
+        // The switch itself landed; a model that is not saved, or that the
+        // project sets over, is a row of the session. The manual override
+        // also resets the `model.backups` failover state: the sticky serving
+        // choice and every parked model go.
+        if let Some(runtime) = hosted.deps().provider_runtime.get() {
+            runtime.reset_model_failover();
+        }
+        let mut settings = SettingsManager::create(&deps.cwd, &deps.agent_dir);
+        match save {
+            ModelSave::Chat => report_saved(
+                deps,
+                "the default model",
+                settings.set_default_model_and_provider(model.provider.as_str(), &model.id),
+            ),
+            ModelSave::Gateway => report_saved(
+                deps,
+                "the gateway model",
+                settings.set_gateway_model(&format!("{}/{}", model.provider, model.id)),
+            ),
+            ModelSave::Nothing => {}
+        }
+        Ok(level)
     }
-    let mut settings = SettingsManager::create(&deps.cwd, &deps.agent_dir);
-    match save {
-        ModelSave::Chat => report_saved(
-            deps,
-            "the default model",
-            settings.set_default_model_and_provider(model.provider.as_str(), &model.id),
-        ),
-        ModelSave::Gateway => report_saved(
-            deps,
-            "the gateway model",
-            settings.set_gateway_model(&format!("{}/{}", model.provider, model.id)),
-        ),
-        ModelSave::Nothing => {}
-    }
-    Ok(level)
 }
 
 /// Apply one thinking level to the main conversation, clamped to the

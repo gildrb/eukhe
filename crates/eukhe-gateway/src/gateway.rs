@@ -192,7 +192,7 @@ impl<L: DaemonLauncher> Gateway<L> {
         let (signal, inbound) = SignalCli::spawn(&config.signal)
             .await
             .context("start signal-cli")?;
-        let route = home_route(config.root_heartbeat.as_deref());
+        let route = Self::home_route(&config);
         let staged = restart.restarter().map(|restarter| restarter.staged());
         let mut gateway = Self {
             config,
@@ -232,13 +232,13 @@ impl<L: DaemonLauncher> Gateway<L> {
 
     /// Where the phone's messages go when nothing is pinned: the root
     /// session with `gateway.rootHeartbeat` set, else the newest session.
-    fn home_route(&self) -> Route {
-        home_route(self.config.root_heartbeat.as_deref())
+    fn home_route(config: &GatewayConfig) -> Route {
+        home_route(config.root_heartbeat.as_deref())
     }
 
     /// Where `/latest` sends messages.
-    fn home_session(&self) -> &'static str {
-        match self.home_route() {
+    fn home_session(route: &Route) -> &'static str {
+        match route {
             Route::Root => "the root session",
             Route::Follow | Route::Pinned(_) => "the newest session",
         }
@@ -246,7 +246,10 @@ impl<L: DaemonLauncher> Gateway<L> {
 
     /// The line that says how to leave a pinned session for the home one.
     fn latest_hint(&self) -> String {
-        format!("Send /latest to use {}.", self.home_session())
+        format!(
+            "Send /latest to use {}.",
+            Self::home_session(&Self::home_route(&self.config))
+        )
     }
 
     /// Serve until shutdown or `/restart`: inbound messages strictly in
@@ -531,8 +534,10 @@ impl<L: DaemonLauncher> Gateway<L> {
                 ))
             }
             PhoneCommand::Latest => {
-                self.route = home_route(self.config.root_heartbeat.as_deref());
-                Ok(format!("Messages go to {}.", self.home_session()))
+                let route = Self::home_route(&self.config);
+                let session = Self::home_session(&route);
+                self.route = route;
+                Ok(format!("Messages go to {session}."))
             }
             PhoneCommand::New => {
                 let (_, binding) = self.open(None, None).await?;

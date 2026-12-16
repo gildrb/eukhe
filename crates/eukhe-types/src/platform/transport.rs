@@ -414,9 +414,7 @@ async fn connect_tokio_reached(path: &Path) -> std::io::Result<(tokio::net::Unix
             },
             Err(error) => error,
         };
-        if !super::endpoints::is_socket_file(path) {
-            return Err(no_endpoint(abstract_error));
-        }
+        allow_socket_file_fallback(path, abstract_error)?;
     }
     let stream = tokio::net::UnixStream::connect(UnixSocketAddress::new(path)?.effective()).await?;
     Ok((stream, false))
@@ -436,9 +434,18 @@ fn unnameable(path: &Path) -> std::io::Error {
     )
 }
 
-/// The error of an abstract connect at a path with no socket file: a
-/// refused connect means nothing listens at that name, reported as a
-/// missing socket file was (`ENOENT`).
+/// Permit the socket-file retry only when a file endpoint exists.
+#[cfg(target_os = "linux")]
+fn allow_socket_file_fallback(path: &Path, abstract_error: std::io::Error) -> std::io::Result<()> {
+    if super::endpoints::is_socket_file(path) {
+        Ok(())
+    } else {
+        Err(no_endpoint(abstract_error))
+    }
+}
+
+/// Convert an absent abstract listener's refusal to the socket-file
+/// equivalent: no endpoint exists.
 #[cfg(target_os = "linux")]
 fn no_endpoint(error: std::io::Error) -> std::io::Error {
     if error.kind() == std::io::ErrorKind::ConnectionRefused {
@@ -471,9 +478,7 @@ fn connect_std_reached(path: &Path) -> std::io::Result<(std::os::unix::net::Unix
             },
             Err(error) => error,
         };
-        if !super::endpoints::is_socket_file(path) {
-            return Err(no_endpoint(abstract_error));
-        }
+        allow_socket_file_fallback(path, abstract_error)?;
     }
     let stream =
         std::os::unix::net::UnixStream::connect(UnixSocketAddress::new(path)?.effective())?;
@@ -535,6 +540,14 @@ fn record_pending(verdict: ServerVerdict) -> bool {
     matches!(verdict, ServerVerdict::NoRecord | ServerVerdict::OtherPid)
 }
 
+/// Apply the socket-file peer rule to the listener's uid.
+fn check_peer(path: &Path, rules: PeerRules, uid: u32) -> std::io::Result<()> {
+    match (rules.peer)(uid, current_uid()) {
+        PeerVerdict::Accept => Ok(()),
+        PeerVerdict::Drop => Err(foreign_listener(path, uid)),
+    }
+}
+
 /// Apply `rules` to the listener behind a connected stream: the server
 /// rule at an abstract endpoint (waiting up to [`RECORD_WAIT`] for its
 /// record), the peer rule at a socket file.
@@ -546,10 +559,7 @@ async fn check_listener(
     pid: u32,
 ) -> std::io::Result<()> {
     if !is_abstract {
-        return match (rules.peer)(uid, current_uid()) {
-            PeerVerdict::Accept => Ok(()),
-            PeerVerdict::Drop => Err(foreign_listener(path, uid)),
-        };
+        return check_peer(path, rules, uid);
     }
     let deadline = tokio::time::Instant::now() + RECORD_WAIT;
     loop {
@@ -573,10 +583,7 @@ fn check_listener_blocking(
     pid: u32,
 ) -> std::io::Result<()> {
     if !is_abstract {
-        return match (rules.peer)(uid, current_uid()) {
-            PeerVerdict::Accept => Ok(()),
-            PeerVerdict::Drop => Err(foreign_listener(path, uid)),
-        };
+        return check_peer(path, rules, uid);
     }
     let deadline = std::time::Instant::now() + RECORD_WAIT;
     loop {

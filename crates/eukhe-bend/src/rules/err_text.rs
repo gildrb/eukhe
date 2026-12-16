@@ -4,7 +4,7 @@
 //! gap char, a run of digits, whole-word edges) searched in the text
 //! folded for case (`bend/text_pat.bend` `fold_str`).
 
-use crate::wire::{wire_text, Writer};
+use crate::wire::Writer;
 use crate::Entry;
 
 /// The rules of the entry, each one table of phrases.
@@ -38,7 +38,7 @@ pub fn holds(rule: Rule, texts: &[&str]) -> bool {
     let mut request = Writer::new();
     request.tag(rule.tag()).count(texts.len());
     for text in texts {
-        request.str(wire_text(text));
+        request.prefix(text);
     }
     Entry::ErrText.evaluate(&mut request, crate::wire::read_bool)
 }

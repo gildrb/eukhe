@@ -1,13 +1,13 @@
 //! `session/load`: a saved session's history as the `session/update`s a
 //! client rebuilds its view from, in the shapes a live turn streams.
 
-use crate::types::{message_role, BlockKind, MessageRole};
+use crate::types::{content_parts, message_role, BlockKind, MessageRole};
 use std::path::Path;
 
 use serde_json::Value;
 
 use super::types::{AcpSessionUpdate, TextBlock};
-use super::wire_events::{completed_tool_call, text_blocks, tool_call_start, tool_result_text};
+use super::wire_events::{completed_tool_call, tool_call_start, tool_result_text};
 
 /// The updates that replay `messages` (the `get_messages` rows, oldest
 /// first) of a session that runs in `cwd`.
@@ -23,8 +23,9 @@ pub(super) fn replay_updates(messages: &[Value], cwd: &Path) -> Vec<AcpSessionUp
 /// message's text, thinking and tool calls, a tool result's end.
 fn message_updates(index: usize, message: &Value, cwd: &Path) -> Vec<AcpSessionUpdate> {
     match message_role(message) {
-        Some(MessageRole::User) => user_texts(message.get("content"))
+        Some(MessageRole::User) => content_parts(&message["content"])
             .into_iter()
+            .flatten()
             .map(|text| AcpSessionUpdate::UserMessageChunk {
                 content: TextBlock::new(text),
             })
@@ -32,15 +33,6 @@ fn message_updates(index: usize, message: &Value, cwd: &Path) -> Vec<AcpSessionU
         Some(MessageRole::Assistant) => assistant_updates(index, message, cwd),
         Some(MessageRole::ToolResult) => tool_result_update(message).into_iter().collect(),
         Some(MessageRole::Custom | MessageRole::Other) | None => Vec::new(),
-    }
-}
-
-/// A user message's text: a string, or its text blocks.
-fn user_texts(content: Option<&Value>) -> Vec<String> {
-    match content {
-        Some(Value::String(text)) => vec![text.clone()],
-        Some(Value::Array(blocks)) => text_blocks(blocks).map(str::to_string).collect(),
-        Some(_) | None => Vec::new(),
     }
 }
 

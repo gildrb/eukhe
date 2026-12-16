@@ -112,11 +112,14 @@ pub fn check(pattern: &str) -> Result<Result<(), GlobError>, Error> {
 pub fn match_groups<P: AsRef<str>, T: AsRef<str>>(
     options: GlobOptions,
     patterns: &[P],
-    groups: &[Vec<T>],
+    groups: &[impl AsRef<[T]>],
 ) -> Result<Vec<bool>, Error> {
-    let texts: Vec<&str> = groups.iter().flatten().map(AsRef::as_ref).collect();
-    let sizes: Vec<usize> = groups.iter().map(Vec::len).collect();
-    lists_query(1, options, patterns, &texts, &sizes)
+    let mut writer = list_header(1, options);
+    writer.list(patterns, |w, pattern| {
+        w.str(pattern.as_ref());
+    });
+    write_groups(&mut writer, groups);
+    group_answers(writer, groups)
 }
 
 /// For each rule (a list of patterns), whether one of its patterns
@@ -131,34 +134,35 @@ pub fn match_rules<P: AsRef<str>, T: AsRef<str>>(
     rules: &[Vec<P>],
     texts: &[T],
 ) -> Result<Vec<bool>, Error> {
-    let patterns: Vec<&str> = rules.iter().flatten().map(AsRef::as_ref).collect();
-    let sizes: Vec<usize> = rules.iter().map(Vec::len).collect();
-    lists_query(3, options, &patterns, texts, &sizes)
+    let mut writer = list_header(3, options);
+    write_groups(&mut writer, rules);
+    writer.list(texts, |w, text| {
+        w.str(text.as_ref());
+    });
+    group_answers(writer, rules)
 }
 
 /// The group query (tag 1: `sizes` group the texts) and the rules query
 /// (tag 3: `sizes` group the patterns): the same fields on the wire.
-fn lists_query<P: AsRef<str>, T: AsRef<str>>(
-    tag: u32,
-    options: GlobOptions,
-    patterns: &[P],
-    texts: &[T],
-    sizes: &[usize],
-) -> Result<Vec<bool>, Error> {
+fn list_header(tag: u32, options: GlobOptions) -> Writer {
     let mut writer = Writer::new();
     writer
         .tag(tag)
         .bool(options.literal_separator)
-        .bool(options.case_insensitive)
-        .count(patterns.len());
-    for pattern in patterns {
-        writer.str(pattern.as_ref());
+        .bool(options.case_insensitive);
+    writer
+}
+
+fn write_groups<T: AsRef<str>>(writer: &mut Writer, groups: &[impl AsRef<[T]>]) {
+    writer.count(groups.iter().map(|group| group.as_ref().len()).sum());
+    for text in groups.iter().flat_map(AsRef::as_ref) {
+        writer.str(text.as_ref());
     }
-    writer.list(texts, |w, text| {
-        w.str(text.as_ref());
-    });
-    writer.list(sizes, |w, size| {
-        w.count(*size);
+}
+
+fn group_answers<T>(mut writer: Writer, groups: &[impl AsRef<[T]>]) -> Result<Vec<bool>, Error> {
+    writer.list(groups, |w, group| {
+        w.count(group.as_ref().len());
     });
     Entry::Glob.query(&mut writer, read_answers)
 }
@@ -245,8 +249,7 @@ pub fn matches_any<P: AsRef<str>, T: AsRef<str>>(
     patterns: &[P],
     texts: &[T],
 ) -> Result<bool, Error> {
-    let group: Vec<&str> = texts.iter().map(AsRef::as_ref).collect();
-    Ok(match_groups(options, patterns, &[group])?.contains(&true))
+    Ok(match_groups(options, patterns, &[texts])?.contains(&true))
 }
 
 /// Whether the daemon model allowlist `patterns` allows the model

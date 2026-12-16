@@ -1,38 +1,14 @@
-//! The persisted RLM child nodes of the /context tree: the daemon-side
-//! port of the TS `core/context-tree.ts` disk walk
-//! (`loadContextTreeChildFromDisk` / `loadContextTreeChildrenFromDisk`).
+//! Persisted child nodes of the /context tree.
 //! The worker's live child registry covers only children THIS worker
 //! spawned; every other child — idle, settled, or orphaned by a worker
 //! restart — is read from its persisted session dir, so the tree survives
 //! child disposal and session resume exactly like the TS session's tree.
 //!
-//! Layout (the port's own writer, `rlm_children.rs`:
-//! `SupervisorChildSessions::child_session_dir`): children of a session
-//! live under `<agent-dir>/session-artifacts/<parent-session-id>/sub-<id>/`,
-//! and GRANDCHILDREN under the sibling tree
-//! `<agent-dir>/session-artifacts/<child-session-id>/sub-<id>/`. The TS
-//! nests grandchildren inside `sub-<id>/sub-<id>/`, but nothing in this
-//! port writes that layout, so the walk follows the writer, one level per
-//! session id.
-//!
-//! Deliberate deltas against the TS: the TS prefers a resident child's
-//! live in-process session over its file (daemon children live in
-//! separate worker processes, so the file is always the source here —
-//! the same rows at settle boundaries, TS's own
-//! `loadContextTreeChildFromDisk` fallback); and user-deleted subagents
-//! stay hidden — the TS re-surfaces them after a restart because its
-//! deletion guard is in-memory only, while this port consults the
-//! durable RLM ledger tombstones at every level of the walk (the caller
-//! resolves this session's deletions into skip ids and hands the whole
-//! record down, so each recursion level skips its own).
-//!
-//! Caller cadence: the walk is a pure function of the artifact tree, so
-//! it runs from the worker's background context-tree cache
-//! (`context_tree_cache.rs`) as a refresh, not per `/context` call —
-//! `handle_get_context_tree` serves the cached snapshot with the live
-//! roster overlaid.
+//! Children live in `session-artifacts/<parent-id>/sub-<id>/`. Each level
+//! follows the session header to its sibling artifact tree and consults
+//! the parent file's ledger tombstones. Only the cache refresh reads disk.
 
-use crate::types::{message_role, BlockKind, MessageRole};
+use crate::types::{compact_preview, content_parts, message_role, MessageRole};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -47,7 +23,6 @@ use crate::state_getters::ContextMeter;
 
 /// Label cap (TS `compactLabel`'s default).
 const LABEL_MAX_CHARS: usize = 80;
-const ELLIPSIS: &str = "...";
 
 /// User-deleted child ids keyed by the deleted child's parent session
 /// file path (the RLM ledger's durable tombstones, canonicalized): every
@@ -63,255 +38,174 @@ pub fn session_artifacts_dir(agent_dir: &Path) -> PathBuf {
     agent_dir.join(RLM_SESSION_ARTIFACTS_DIR)
 }
 
-/// Build one child node from its persisted session dir (TS
-/// `loadContextTreeChildFromDisk`): the newest valid session file's usage
-/// totals over the gap-bridged branch, the label from the first user
-/// message, the terminal status from the last assistant turn, the model
-/// from its `model_change` entries, the context utilization against the
-/// registry's window, and the recursive grandchild nodes from the
-/// child's own session id's tree. The child's own deleted subagents stay
-/// hidden at the next level: `tombstones` carries the ledger's deletion
-/// record keyed by the deleted child's parent session file. `None` when
-/// the dir holds no readable session (TS `findSessionFile` miss).
-pub fn load_context_tree_child(
-    artifacts_root: &Path,
-    child_dir: &Path,
-    registry: &ModelRegistry,
-    tombstones: &TombstonedChildren,
-) -> Option<Value> {
-    // The newest VALID session file: artifact dirs carry sibling `.jsonl`
-    // files (`semantic-edges.jsonl`, harness state) that are not sessions,
-    // so candidates are tried newest-first until one opens.
-    let store = newest_session_files(child_dir)
-        .iter()
-        .find_map(|file| SessionFile::open(file).ok())?;
-    // Label, status, and model follow the same gap-bridged branch as the
-    // usage totals: a ghost-parent gap must not strip a child of its
-    // identity either. The context count below stays strict — it mirrors
-    // the model-facing truth.
+/// A session and its ancestors on this path. A repeated id on a sibling
+/// branch is independent; a repeated ancestor would recurse indefinitely.
+pub(crate) struct ChildTree<'a> {
+    root: &'a Path,
+    session_id: &'a str,
+    registry: &'a ModelRegistry,
+    tombstones: &'a TombstonedChildren,
+    parent: Option<&'a ChildTree<'a>>,
+}
+
+impl<'a> ChildTree<'a> {
+    pub(crate) fn root(
+        root: &'a Path,
+        session_id: &'a str,
+        registry: &'a ModelRegistry,
+        tombstones: &'a TombstonedChildren,
+    ) -> Self {
+        Self {
+            root,
+            session_id,
+            registry,
+            tombstones,
+            parent: None,
+        }
+    }
+
+    pub(crate) fn children(&self, skip: impl Fn(&str) -> bool) -> Vec<Value> {
+        let dir = self.root.join(self.session_id);
+        paths_by_time(
+            &dir,
+            |entry| {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                name.starts_with("sub-")
+                    && !skip(&name)
+                    && entry.file_type().is_ok_and(|kind| kind.is_dir())
+            },
+            std::convert::identity,
+        )
+        .filter_map(|path| self.child(&path))
+        .collect()
+    }
+
+    pub(crate) fn child(&self, dir: &Path) -> Option<Value> {
+        // Sibling JSONL files may not be sessions. Keep the newest readable one.
+        let (id, deleted, mut node) = {
+            let store = paths_by_time(
+                dir,
+                |entry| entry.file_name().to_string_lossy().ends_with(".jsonl"),
+                std::cmp::Reverse,
+            )
+            .find_map(|file| SessionFile::open(&file).ok())?;
+            if std::iter::successors(Some(self), |tree| tree.parent)
+                .any(|tree| tree.session_id == store.session_id())
+            {
+                return None;
+            }
+            let node = child_node(
+                &store,
+                dir.file_name()?.to_string_lossy().as_ref(),
+                self.registry,
+            );
+            let deleted = self
+                .tombstones
+                .get(&crate::lease::canonical_session_path(&store.path));
+            (store.header.id, deleted, node)
+        };
+        let subtree = ChildTree {
+            session_id: &id,
+            parent: Some(self),
+            ..*self
+        };
+        node["children"] =
+            Value::Array(subtree.children(|id| deleted.is_some_and(|ids| ids.contains(id))));
+        Some(node)
+    }
+}
+
+/// Stable on ties: child directories oldest first, session files newest first.
+fn paths_by_time<K: Ord + Copy>(
+    dir: &Path,
+    accept: impl Fn(&std::fs::DirEntry) -> bool,
+    key: impl Fn(std::time::SystemTime) -> K,
+) -> impl Iterator<Item = PathBuf> {
+    let mut paths: Vec<_> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter(accept)
+        .filter_map(|entry| Some((key(entry.metadata().ok()?.modified().ok()?), entry.path())))
+        .collect();
+    paths.sort_by_key(|(time, _)| *time);
+    paths.into_iter().map(|(_, path)| path)
+}
+
+/// Identity and spend bridge lost parents. Context usage stays on the strict branch.
+fn child_node(store: &SessionFile, id: &str, registry: &ModelRegistry) -> Value {
     let branch = store.branch_bridged();
-    let all_entries = store.entries();
-    let (own_usage, total_usage) =
-        crate::state_getters::compute_own_and_total_usage(&branch, all_entries);
-    // The per-model own-usage breakdown rides the child node too (a
-    // subagent on another model — or a child that itself switched —
-    // shows which model billed its spend).
-    let own_usage_by_model = crate::state_getters::compute_own_usage_by_model(
-        &branch,
-        all_entries,
-        &own_usage,
-        store.window_boundary_model().as_ref(),
-    );
+    let usage =
+        crate::state_getters::branch_usage(&branch, store.entries(), store.window_boundary_model());
     let label = branch
         .iter()
         .find_map(|entry| branch_user_label(entry))
         .filter(|label| !label.is_empty())
-        .unwrap_or_else(|| "child agent".to_string());
-    let status = status_from_branch(&branch);
-    let model = branch_model(&branch);
-    let mut node = json!({
-        "id": child_dir.file_name()?.to_string_lossy(),
-        "label": label,
-        "status": status,
-        "ownUsage": own_usage,
-        "totalUsage": total_usage,
-        "children": Value::Array(Vec::new()),
-    });
-    if let Some((provider, model_id)) = &model {
+        .unwrap_or_else(|| "child agent".to_owned());
+    let mut node = json!({ "id": id });
+    node["label"] = Value::String(label);
+    node["status"] = status_from_branch(&branch).into();
+    node["ownUsage"] = usage.own;
+    node["totalUsage"] = usage.total;
+    node["children"] = Value::Array(Vec::new());
+    if let Some(model) = branch
+        .iter()
+        .rev()
+        .find(|row| row.type_ == EntryType::ModelChange)
+    {
+        let provider = model.fields["provider"].as_str().unwrap_or_default();
+        let model_id = model.fields["modelId"].as_str().unwrap_or_default();
         node["model"] = json!({ "provider": provider, "id": model_id });
-        if let Some(usage) = store_context_usage(
-            &store,
-            context_meter_of(registry, provider, model_id).as_ref(),
-        ) {
-            node["contextUsage"] = usage;
+        let meter = registry
+            .get_all()
+            .find(|model| model.provider == provider && &*model.id == model_id)
+            .filter(|model| model.context_window > 0)
+            .map(|model| ContextMeter {
+                window: model.context_window,
+                tokenizer: Tokenizer::for_model(ModelRef {
+                    id: model_id,
+                    provider,
+                    api: model.api.as_str(),
+                }),
+            });
+        if let Some(context) = store_context_usage(store, meter.as_ref()) {
+            node["contextUsage"] = context;
         }
     }
-    if let Some(by_model) = own_usage_by_model {
-        node["ownUsageByModel"] = json!(by_model);
+    if let Some(by_model) = usage.by_model {
+        node["ownUsageByModel"] = Value::Array(by_model);
     }
-    // The child's own deleted subagents stay hidden one level down: the
-    // tombstones key by the deleted child's parent session file, and the
-    // grandchild edges' parent is this child's session file.
-    let deleted_ids = tombstones
-        .get(&crate::lease::canonical_session_path(&store.path))
-        .cloned()
-        .unwrap_or_default();
-    node["children"] = Value::Array(load_context_tree_children(
-        artifacts_root,
-        store.session_id(),
-        registry,
-        &deleted_ids,
-        tombstones,
-    ));
-    Some(node)
-}
-
-/// Build the nodes for every persisted child dir of one session (TS
-/// `loadContextTreeChildrenFromDisk`): the `sub-*` dirs under
-/// `<artifacts_root>/<session_id>/`, skipping the ids already represented
-/// live or tombstoned in the RLM ledger (the caller resolves this
-/// session's deletions into `skip_ids`; `tombstones` carries every
-/// session's record so each recursion level resolves its own).
-pub fn load_context_tree_children(
-    artifacts_root: &Path,
-    session_id: &str,
-    registry: &ModelRegistry,
-    skip_ids: &HashSet<String>,
-    tombstones: &TombstonedChildren,
-) -> Vec<Value> {
-    child_session_dirs(&artifacts_root.join(session_id))
-        .into_iter()
-        .filter(|child_dir| {
-            child_dir.file_name().is_some_and(|name| {
-                let name = name.to_string_lossy();
-                !skip_ids.contains(name.as_ref())
-            })
-        })
-        .filter_map(|child_dir| {
-            load_context_tree_child(artifacts_root, &child_dir, registry, tombstones)
-        })
-        .collect()
-}
-
-/// `sub-*` child session dirs sorted by modification time (TS
-/// `listChildSessionDirs`).
-fn child_session_dirs(dir: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut dirs: Vec<(std::time::SystemTime, PathBuf)> = entries
-        .filter_map(std::result::Result::ok)
-        .filter(|entry| entry.file_name().to_string_lossy().starts_with("sub-"))
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-        .filter_map(|entry| {
-            let mtime = entry.metadata().ok()?.modified().ok()?;
-            Some((mtime, entry.path()))
-        })
-        .collect();
-    dirs.sort_by_key(|(mtime, _)| *mtime);
-    dirs.into_iter().map(|(_, path)| path).collect()
-}
-
-/// The `.jsonl` files in a dir, newest first (TS `findSessionFile`
-/// considers every `.jsonl`; this port opens them newest-first and keeps
-/// the first that is a readable session, skipping non-session siblings).
-fn newest_session_files(dir: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut files: Vec<(std::time::SystemTime, PathBuf)> = entries
-        .filter_map(std::result::Result::ok)
-        .filter(|entry| entry.file_name().to_string_lossy().ends_with(".jsonl"))
-        .filter_map(|entry| {
-            let mtime = entry.metadata().ok()?.modified().ok()?;
-            Some((mtime, entry.path()))
-        })
-        .collect();
-    files.sort_by_key(|(mtime, _)| std::cmp::Reverse(*mtime));
-    files.into_iter().map(|(_, path)| path).collect()
+    node
 }
 
 /// The first user message's compacted text on the branch (TS
 /// `readUserMessageText` + `compactLabel`).
 fn branch_user_label(entry: &crate::session_store::SessionEntry) -> Option<String> {
-    let message = entry.fields.get("message")?;
+    let message = &entry.fields["message"];
     if message_role(message) != Some(MessageRole::User) {
         return None;
     }
-    let text = match message.get("content") {
-        Some(Value::String(text)) => Some(text.clone()),
-        Some(Value::Array(blocks)) => Some(
-            blocks
-                .iter()
-                .filter_map(|block| {
-                    (BlockKind::of(block) == BlockKind::Text)
-                        .then(|| block.get("text").and_then(Value::as_str))
-                        .flatten()
-                        .map(str::to_string)
-                })
-                .collect::<Vec<_>>()
-                .join("\n"),
-        ),
-        _ => None,
-    }?;
-    let compact: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    Some(compact_label(&compact))
-}
-
-/// Collapse to one line and cap at 80 chars with an ellipsis (TS
-/// `compactLabel`).
-fn compact_label(text: &str) -> String {
-    if text.chars().count() <= LABEL_MAX_CHARS {
-        return text.to_string();
-    }
-    let kept: String = text
-        .chars()
-        .take(LABEL_MAX_CHARS - ELLIPSIS.len())
-        .collect();
-    format!("{}{}", kept.trim_end(), ELLIPSIS)
+    let parts = content_parts(&message["content"])?;
+    Some(compact_preview(parts, LABEL_MAX_CHARS))
 }
 
 /// The terminal status a persisted branch implies (TS `statusFromBranch`):
 /// errored and aborted runs must not render as successful.
 fn status_from_branch(branch: &[&crate::session_store::SessionEntry]) -> &'static str {
-    for entry in branch.iter().rev() {
-        let Some(message) = entry.fields.get("message") else {
-            continue;
-        };
-        if message_role(message) != Some(MessageRole::Assistant) {
-            continue;
-        }
-        return match message.get("stopReason").and_then(Value::as_str) {
-            Some("error") => "error",
-            Some("aborted") => "cancelled",
-            _ => "done",
-        };
+    let reason = branch
+        .iter()
+        .rev()
+        .map(|row| &row.fields["message"])
+        .find(|message| message_role(message) == Some(MessageRole::Assistant))
+        .and_then(|message| message["stopReason"].as_str());
+    match reason {
+        Some("error") => "error",
+        Some("aborted") => "cancelled",
+        _ => "done",
     }
-    "done"
 }
 
-/// The branch's effective model (TS walks `model_change` entries, last
-/// wins).
-fn branch_model(branch: &[&crate::session_store::SessionEntry]) -> Option<(String, String)> {
-    branch.iter().rev().find_map(|entry| {
-        (entry.type_ == EntryType::ModelChange).then(|| {
-            let provider = entry
-                .fields
-                .get("provider")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            let model_id = entry
-                .fields
-                .get("modelId")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            (provider, model_id)
-        })
-    })
-}
-
-/// The registry's context window for one model (the TS
-/// `ContextWindowResolver`) and its tokenizer.
-fn context_meter_of(
-    registry: &ModelRegistry,
-    provider: &str,
-    model_id: &str,
-) -> Option<ContextMeter> {
-    registry
-        .get_all()
-        .find(|model| model.provider == provider && &*model.id == model_id)
-        .filter(|model| model.context_window > 0)
-        .map(|model| ContextMeter {
-            window: model.context_window,
-            tokenizer: Tokenizer::for_model(ModelRef {
-                id: &model.id,
-                provider: model.provider.as_str(),
-                api: model.api.as_str(),
-            }),
-        })
-}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -385,12 +279,13 @@ mod tests {
         let artifacts = root.join("session-artifacts");
         let parent = artifacts.join("01a0parent-0000");
         let child_dir = write_child(&parent, "sub-003f741a", "01a0child-0000", "stop");
-        let node = load_context_tree_child(
+        let node = ChildTree::root(
             &artifacts,
-            &child_dir,
+            "01a0parent-0000",
             &registry(),
             &TombstonedChildren::new(),
         )
+        .child(&child_dir)
         .expect("node builds");
         assert_eq!(node["id"], json!("sub-003f741a"));
         assert_eq!(node["label"], json!("fix the login bug please"));
@@ -404,21 +299,23 @@ mod tests {
 
         // An errored child renders as errored; an aborted one as cancelled.
         let errored = write_child(&parent, "sub-errored", "01a0child-0001", "error");
-        let node = load_context_tree_child(
+        let node = ChildTree::root(
             &artifacts,
-            &errored,
+            "01a0parent-0000",
             &registry(),
             &TombstonedChildren::new(),
         )
+        .child(&errored)
         .expect("node builds");
         assert_eq!(node["status"], json!("error"));
         let aborted = write_child(&parent, "sub-aborted", "01a0child-0002", "aborted");
-        let node = load_context_tree_child(
+        let node = ChildTree::root(
             &artifacts,
-            &aborted,
+            "01a0parent-0000",
             &registry(),
             &TombstonedChildren::new(),
         )
+        .child(&aborted)
         .expect("node builds");
         assert_eq!(node["status"], json!("cancelled"));
         let _ = std::fs::remove_dir_all(&root);
@@ -496,12 +393,13 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
         std::fs::write(child_dir.join("01a0child-opus.jsonl"), content).unwrap();
-        let node = load_context_tree_child(
+        let node = ChildTree::root(
             &artifacts,
-            &child_dir,
+            "01a0parent-0000",
             &registry(),
             &TombstonedChildren::new(),
         )
+        .child(&child_dir)
         .expect("node builds");
         assert_eq!(
             node["model"],
@@ -558,12 +456,13 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
         std::fs::write(modelless.join("01a0child-bare.jsonl"), content).unwrap();
-        let node = load_context_tree_child(
+        let node = ChildTree::root(
             &artifacts,
-            &modelless,
+            "01a0parent-0000",
             &registry(),
             &TombstonedChildren::new(),
         )
+        .child(&modelless)
         .expect("node builds");
         assert!(node.get("ownUsageByModel").is_none());
         assert!(node.get("model").is_none());
@@ -581,26 +480,42 @@ mod tests {
         write_child(&parent, "sub-b", "01a0child-b", "stop");
         std::fs::create_dir_all(parent.join("not-a-child")).unwrap();
         let registry = registry();
-        let nodes = load_context_tree_children(
-            &artifacts,
-            "01a0parent-0000",
-            &registry,
-            &HashSet::default(),
-            &TombstonedChildren::new(),
-        );
+        let tombstones = TombstonedChildren::new();
+        let tree = ChildTree::root(&artifacts, "01a0parent-0000", &registry, &tombstones);
+        let nodes = tree.children(|_| false);
         assert_eq!(nodes.len(), 2, "non-sub dirs and empty dirs drop out");
 
-        let skip: HashSet<String> = ["sub-a".to_string()].into_iter().collect();
-        let nodes = load_context_tree_children(
-            &artifacts,
-            "01a0parent-0000",
-            &registry,
-            &skip,
-            &TombstonedChildren::new(),
-        );
+        let nodes = tree.children(|id| id == "sub-a");
         assert_eq!(nodes.len(), 1);
         assert_eq!(nodes[0]["id"], json!("sub-b"));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cycles_stop_at_the_ancestor_without_hiding_siblings() {
+        let root = tempfile::TempDir::new().unwrap();
+        let artifacts = root.path();
+        let parent = artifacts.join("parent");
+        write_child(&parent, "sub-a", "child", "stop");
+        write_child(&parent, "sub-b", "child", "stop");
+        let child = artifacts.join("child");
+        write_child(&child, "sub-back", "parent", "stop");
+        write_child(&child, "sub-self", "child", "stop");
+        write_child(&child, "sub-valid", "leaf", "stop");
+        let nodes = ChildTree::root(artifacts, "parent", &registry(), &TombstonedChildren::new())
+            .children(|_| false);
+        let grandchildren: Vec<_> = nodes
+            .iter()
+            .map(|node| {
+                node["children"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|child| child["id"].as_str().unwrap())
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        assert_eq!(grandchildren, [["sub-valid"], ["sub-valid"]]);
     }
 
     /// Grandchildren load from the CHILD's own session id's tree (the port's
@@ -625,12 +540,13 @@ mod tests {
             "stop",
         );
         std::fs::create_dir_all(child_dir.join("sub-nested-decoy")).unwrap();
-        let node = load_context_tree_child(
+        let node = ChildTree::root(
             &artifacts,
-            &child_dir,
+            "01a0parent-0000",
             &registry(),
             &TombstonedChildren::new(),
         )
+        .child(&child_dir)
         .expect("node builds");
         let grandchildren = node["children"].as_array().expect("children");
         assert_eq!(grandchildren.len(), 1, "the decoy dir drops out");
@@ -672,7 +588,8 @@ mod tests {
             ))
             .or_default()
             .insert("sub-dead".to_string());
-        let node = load_context_tree_child(&artifacts, &child_dir, &registry(), &tombstones)
+        let node = ChildTree::root(&artifacts, "01a0parent-0000", &registry(), &tombstones)
+            .child(&child_dir)
             .expect("node builds");
         let grandchildren = node["children"].as_array().expect("children");
         assert_eq!(
@@ -705,12 +622,13 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
         std::fs::write(child_dir.join("01a0child-0000.jsonl"), content).unwrap();
-        let node = load_context_tree_child(
+        let node = ChildTree::root(
             &artifacts,
-            &child_dir,
+            "01a0parent-0000",
             &registry(),
             &TombstonedChildren::new(),
         )
+        .child(&child_dir)
         .expect("node builds");
         assert_eq!(node["ownUsage"]["input"], json!(7));
         assert_eq!(node["ownUsage"]["totalTokens"], json!(9));

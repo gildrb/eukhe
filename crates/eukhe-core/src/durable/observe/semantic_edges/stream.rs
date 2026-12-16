@@ -10,9 +10,7 @@ use std::sync::Arc;
 use eukhe_ai::api::{StreamFn, StreamSimpleFn};
 use eukhe_ai::types::StreamOptions;
 use eukhe_ai::utils::event_stream::AssistantMessageEventStream;
-use eukhe_types::pi_ai::{
-    AssistantMessage, AssistantMessageEvent, Message, Model, StopReason, TranscriptContext,
-};
+use eukhe_types::pi_ai::{Message, Model, StopReason, TranscriptContext};
 use futures::StreamExt as _;
 use serde_json::Value as JsonValue;
 use sha2::{Digest as _, Sha256};
@@ -97,38 +95,23 @@ fn observe(
     let outer = AssistantMessageEventStream::new();
     let sink = outer.clone();
     tokio::spawn(async move {
-        let mut settled = false;
         let mut events = inner.events();
         while let Some(event) = events.next().await {
-            if !settled {
-                if let Some(message) = terminal_message(&event) {
-                    settled = true;
-                    if matches!(message.stop_reason, StopReason::Error | StopReason::Aborted) {
-                        recorder.fail_request(&request_id);
-                    } else {
-                        recorder.finish_request(&request_id);
-                    }
+            if let Some(message) = event.terminal_message() {
+                if matches!(message.stop_reason, StopReason::Error | StopReason::Aborted) {
+                    recorder.fail_request(&request_id);
+                } else {
+                    recorder.finish_request(&request_id);
                 }
+                sink.push(event);
+                return;
             }
             sink.push(event);
         }
-        // A stream that ended without a terminal event never settles its
-        // request: it is a failed request, not a stuck in-flight one.
-        if !settled {
-            recorder.fail_request(&request_id);
-        }
+        recorder.fail_request(&request_id);
         sink.end(None);
     });
     outer
-}
-
-/// The final message of a terminal event (`done` / `error`), else `None`.
-fn terminal_message(event: &AssistantMessageEvent) -> Option<&AssistantMessage> {
-    match event {
-        AssistantMessageEvent::Done { message, .. } => Some(message),
-        AssistantMessageEvent::Error { error, .. } => Some(error),
-        _ => None,
-    }
 }
 
 fn sha256(bytes: &[u8]) -> [u8; 32] {

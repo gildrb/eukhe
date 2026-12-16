@@ -20,13 +20,14 @@ use std::sync::{Mutex, PoisonError};
 
 use eukhe_ai::models::Models;
 use eukhe_bend::wire::{Reader, Writer, NAT_MAX};
-use eukhe_bend::{expect_core, Entry, WireError};
+use eukhe_bend::{Entry, WireError};
 use eukhe_chord::context::Context;
 use eukhe_durable::harness::types::{SubmissionDraft, WriteSubmissionDraft};
 use eukhe_durable::harness::Conversation;
 use eukhe_types::model_roles::ModelRole;
 use eukhe_types::pi_ai::Model;
 
+use crate::models::resolver::{canonical_match, model_key};
 use crate::models::roles::{role_model, RoleSource};
 
 /// The custom type of the row that tells why a summarizer pass did not use
@@ -65,7 +66,7 @@ impl AuxiliarySelector {
         else {
             return Self::Unset;
         };
-        if format!("{session_provider}/{session_model_id}").to_lowercase() == selector {
+        if canonical_match((session_provider, session_model_id), &selector) {
             Self::SessionModel
         } else {
             Self::Other(selector)
@@ -126,22 +127,6 @@ pub(crate) enum Gate<'a> {
     Lookup(&'a str),
 }
 
-/// Both routing stages use one complete reply, with the same wire and
-/// compiled-core failure contract.
-fn auxiliary_reply<T>(
-    mut request: Writer,
-    decode: impl FnOnce(&mut Reader<'_>) -> Result<T, WireError>,
-) -> T {
-    let result = (|| -> Result<T, eukhe_bend::Error> {
-        let reply = eukhe_bend::call(Entry::AuxFallback, &request.finish()?)?;
-        let mut reader = Reader::reply(&reply)?;
-        let decoded = decode(&mut reader)?;
-        reader.end()?;
-        Ok(decoded)
-    })();
-    expect_core(Entry::AuxFallback, result)
-}
-
 /// The fallback key of a reply (`p`, `s`, `r`); the purpose and the
 /// selector are the opaque 0 the requests send.
 fn read_reason(reader: &mut Reader<'_>) -> Result<FallbackReason, WireError> {
@@ -187,7 +172,7 @@ fn gate<'a>(selector: &'a AuxiliarySelector, allowlist: Option<&[String]>) -> Ga
             Some(name.as_str())
         }
     };
-    auxiliary_reply(request, |reader| {
+    Entry::AuxFallback.evaluate(&mut request, |reader| {
         let out_of_shape = || WireError::Malformed {
             at: 0,
             expected: "a gate of the selector",
@@ -231,7 +216,7 @@ pub(crate) fn settle<T>(
         Ok(found) => request.tag(1).nat(found.context_window.min(NAT_MAX)),
     };
     request.nat(required_context_tokens.unwrap_or(0).min(NAT_MAX));
-    auxiliary_reply(request, |reader| {
+    Entry::AuxFallback.evaluate(&mut request, |reader| {
         match (reader.tag_of(3, "a route")?, found) {
             (1, Ok(found)) => Ok(Ok(found.model)),
             (2, _) => Ok(Err(read_reason(reader)?)),
@@ -430,7 +415,7 @@ pub fn resolve_auxiliary_model(
             let model = registry
                 .get_rlm_searchable_models()
                 .into_iter()
-                .find(|model| format!("{}/{}", model.provider, model.id).to_lowercase() == selector)
+                .find(|model| canonical_match(model_key(model), selector))
                 .cloned()
                 .ok_or(FallbackReason::NotFound)?;
             let resolved = registry.get_api_key_and_headers(&model);

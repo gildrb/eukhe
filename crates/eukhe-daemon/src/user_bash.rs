@@ -684,6 +684,14 @@ impl OutputStream {
     }
 }
 
+/// Kill a run's process group when it has one; a group already gone has
+/// nothing left to kill.
+fn kill_process_group(group: Option<i32>) {
+    if let Some(group) = group {
+        let _ = eukhe_core::platform::process::kill_process_group_or_pid(group);
+    }
+}
+
 /// Run one command to its end, then end its job: a run that could not
 /// spawn exits 127 (the shell's code for a command it cannot run), a
 /// cancelled run or a signal death is killed, else it exits with its
@@ -774,10 +782,7 @@ async fn run_bash(run: RunBash<'_>) -> BashEnd {
         tokio::select! {
             () = &mut pumps => {}
             () = cancel.cancelled() => {
-                if let Some(group) = group {
-                    // A group already gone has nothing left to kill.
-                    let _ = eukhe_core::platform::process::kill_process_group_or_pid(group);
-                }
+                kill_process_group(group);
                 pumps.await;
             }
         }
@@ -788,10 +793,7 @@ async fn run_bash(run: RunBash<'_>) -> BashEnd {
             biased;
             waited = child.wait() => waited,
             () = cancel.cancelled() => {
-                if let Some(group) = group {
-                    // A group already gone has nothing left to kill.
-                    let _ = eukhe_core::platform::process::kill_process_group_or_pid(group);
-                }
+                kill_process_group(group);
                 child.wait().await
             }
         };

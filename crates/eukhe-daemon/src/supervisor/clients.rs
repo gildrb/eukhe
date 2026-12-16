@@ -1,37 +1,34 @@
 //! Client connections: the per-connection task - read loop, dispatch,
 //! and the parsed-command execution surface.
 use super::{
-    broadcast, current_protocol_info, daemon_closing_shutdown_event, input_admission_id, json,
-    local_reply, parse_supervisor_command_line, response_failure, response_line, response_success,
-    subscribers, util, Arc, AsyncBufReadExt, AsyncWriteExt, BufReader, ClientRouting,
-    DaemonCommand, DaemonOutbound, DaemonRuntimeIdentity, Duration, EnvelopeParseError, Map,
-    Ordering, Outbound, ResidentWorker, Result, RouteAdmission, Supervisor, TransportStream,
-    TypedCreateRejection, Value, DAEMON_APP_VERSION, DAEMON_SCHEMA_ID, DAEMON_SCHEMA_REVISION,
-    ROUTE_TIMEOUT_MS,
+    broadcast, current_protocol_info, daemon_closing_shutdown_event, json, local_reply,
+    parse_supervisor_command_line, response_failure, response_line, response_success, subscribers,
+    util, Arc, AsyncBufReadExt, AsyncWriteExt, BufReader, ClientRouting, DaemonCommand,
+    DaemonOutbound, DaemonRuntimeIdentity, Duration, EnvelopeParseError, Map, Ordering, Outbound,
+    ResidentWorker, Result, RouteAdmission, Supervisor, TransportStream, TypedCreateRejection,
+    Value, DAEMON_APP_VERSION, DAEMON_SCHEMA_ID, DAEMON_SCHEMA_REVISION, ROUTE_TIMEOUT_MS,
 };
 
 /// TS `OWNED_WORKER_DISCONNECT_GRACE_MS`: how long a client-owned worker
 /// keeps running after its owner's last connection closes.
 const OWNED_WORKER_DISCONNECT_GRACE: Duration = Duration::from_secs(30);
 
-/// The request id of an unparsable line, so the failure stays matchable by
-/// the client (TS `salvageDaemonCommandId`).
-fn salvage_id(line: &str) -> Option<String> {
-    serde_json::from_str::<Value>(line)
-        .ok()
-        .and_then(|value| value.get("id").and_then(Value::as_str).map(str::to_string))
-}
-
-/// The command type of an unparsable line, salvaged for the failure echo
-/// (bare commands carry the type at the top level; envelopes nest it).
-fn salvage_command_type(line: &str) -> Option<String> {
-    let value = serde_json::from_str::<Value>(line).ok()?;
-    value
+/// The fields an unparsable line still carries for the failure echo: the
+/// request id (TS `salvageDaemonCommandId`) and the command type (bare
+/// commands carry the type at the top level; envelopes nest it). One parse
+/// answers both.
+fn salvage_failure_fields(line: &str) -> (Option<String>, Option<String>) {
+    let Ok(value) = serde_json::from_str::<Value>(line) else {
+        return (None, None);
+    };
+    let id = value.get("id").and_then(Value::as_str).map(str::to_string);
+    let command_type = value
         .get("command")
         .unwrap_or(&value)
         .get("type")
         .and_then(Value::as_str)
-        .map(str::to_string)
+        .map(str::to_string);
+    (id, command_type)
 }
 
 async fn write_line<W: AsyncWriteExt + Unpin>(writer: &mut W, value: &Value) -> Result<()> {
@@ -92,6 +89,21 @@ pub(crate) fn client_command_payload(
 }
 
 impl Supervisor {
+    /// Start the stop pass when this connection owns an accepted shutdown
+    /// and the runtime has not exited. A failed event write or a disconnect
+    /// in the response window must not strand the stop pass; a non-owner
+    /// connection must not preempt the acknowledgement.
+    async fn ensure_shutdown_if_owner(self: &Arc<Self>, connection_id: &str) {
+        let is_shutdown_owner =
+            self.shutdown_owner.lock().unwrap().as_deref() == Some(connection_id);
+        if is_shutdown_owner
+            && self.shutting_down.load(Ordering::SeqCst)
+            && !self.accept_exit.load(Ordering::SeqCst)
+        {
+            self.ensure_shutdown_started().await;
+        }
+    }
+
     /// Register the connection, serve it, then deregister and arm the
     /// owner-disconnect cleanup (TS socket `cleanup`) on every exit path.
     pub(crate) async fn handle_client(
@@ -266,18 +278,7 @@ impl Supervisor {
                             // The initiating connection left before its response
                             // was selected. Only the shutdown's owning
                             // connection runs the descriptor-deleting stop pass.
-                            let is_shutdown_owner = supervisor
-                                .shutdown_owner
-                                .lock()
-                                .unwrap()
-                                .as_deref()
-                                == Some(connection_id.as_str());
-                            if is_shutdown_owner
-                                && supervisor.shutting_down.load(Ordering::SeqCst)
-                                && !supervisor.accept_exit.load(Ordering::SeqCst)
-                            {
-                                supervisor.ensure_shutdown_started().await;
-                            }
+                            supervisor.ensure_shutdown_if_owner(&connection_id).await;
                         }
                         // The slot frees only once the bundle is in the
                         // queue: a task parked on a full outbound queue
@@ -298,18 +299,7 @@ impl Supervisor {
                             // An event-write failure must not strand an
                             // accepted shutdown: if this connection owns
                             // the stop, it still starts the pass.
-                            let is_shutdown_owner = self
-                                .shutdown_owner
-                                .lock()
-                                .unwrap()
-                                .as_deref()
-                                == Some(connection_id.as_str());
-                            if is_shutdown_owner
-                                && self.shutting_down.load(Ordering::SeqCst)
-                                && !self.accept_exit.load(Ordering::SeqCst)
-                            {
-                                self.ensure_shutdown_started().await;
-                            }
+                            self.ensure_shutdown_if_owner(&connection_id).await;
                             return Err(error);
                         }
                     } else {
@@ -359,18 +349,7 @@ impl Supervisor {
                                     // An event-write failure must not strand an
                                     // accepted shutdown: if this connection owns
                                     // the stop, it still starts the pass.
-                                    let is_shutdown_owner = self
-                                        .shutdown_owner
-                                        .lock()
-                                        .unwrap()
-                                        .as_deref()
-                                        == Some(connection_id.as_str());
-                                    if is_shutdown_owner
-                                        && self.shutting_down.load(Ordering::SeqCst)
-                                        && !self.accept_exit.load(Ordering::SeqCst)
-                                    {
-                                        self.ensure_shutdown_started().await;
-                                    }
+                                    self.ensure_shutdown_if_owner(&connection_id).await;
                                     return Err(error);
                                 }
                             }
@@ -397,14 +376,7 @@ impl Supervisor {
         // that accepted the shutdown may run the stop pass from this
         // fallback: another client disconnecting in the response window
         // must not preempt the acknowledgement.
-        let is_shutdown_owner =
-            self.shutdown_owner.lock().unwrap().as_deref() == Some(connection_id.as_str());
-        if is_shutdown_owner
-            && self.shutting_down.load(Ordering::SeqCst)
-            && !self.accept_exit.load(Ordering::SeqCst)
-        {
-            self.ensure_shutdown_started().await;
-        }
+        self.ensure_shutdown_if_owner(&connection_id).await;
         // Detach from every attached session on disconnect (a TUI exit does
         // not stop the session; the worker keeps running). The registry
         // entries go first — no session event may be enqueued for a
@@ -555,13 +527,12 @@ impl Supervisor {
         let envelope = match parse_supervisor_command_line(line) {
             Ok(envelope) => envelope,
             Err(error) => {
-                let id = salvage_id(line);
                 // TS has two failure spellings: envelope/protocol failures
                 // answer `command: "parse"` (`failure(salvageDaemonCommandId,
                 // "parse", ...)`), while a known envelope holding an unknown
                 // or malformed command type echoes that type
                 // (`failure(command.id, command.type, ...)`).
-                let salvaged_type = salvage_command_type(line);
+                let (id, salvaged_type) = salvage_failure_fields(line);
                 let type_name = if matches!(
                     error,
                     EnvelopeParseError::UnknownCommand(_) | EnvelopeParseError::Invalid(_)
@@ -599,16 +570,12 @@ impl Supervisor {
         // a prompt/prompt_and_wait carrying an admissionId reserves it
         // before dispatch; duplicates and empty ids answer the TS parse
         // errors with `command: "parse"`.
-        if let Some(admission_id) = crate::prompt_admission::input_admission_id(&envelope.command) {
-            let active_session_id = envelope
-                .command
-                .active_session_id()
-                .unwrap_or_default()
-                .to_string();
-            if let Err(error) = connection
-                .prompt_admissions
-                .register(&active_session_id, admission_id)
-            {
+        let admission = match connection
+            .prompt_admissions
+            .register_prompt(&envelope.command)
+        {
+            Ok(route) => route,
+            Err(error) => {
                 return (
                     vec![Outbound::Line(response_line(&response_failure(
                         Some(&command_id),
@@ -619,7 +586,7 @@ impl Supervisor {
                     false,
                 );
             }
-        }
+        };
         let type_name = envelope.command.wire_name().to_string();
         // Terminal shutdown admission gate: once the shutdown command has
         // flipped `shutting_down`, no later client command may reach a
@@ -637,8 +604,19 @@ impl Supervisor {
                 false,
             );
         }
-        let outcome = self
-            .execute_parsed_command(
+        let outcome = if let Some(route) = admission {
+            let client_id = effective_client_id.lock().unwrap().clone();
+            self.route_prompt_with_admission(
+                route,
+                &envelope.command,
+                &client_id,
+                attached,
+                command_id,
+                type_name,
+            )
+            .await
+        } else {
+            self.execute_parsed_command(
                 &envelope.command,
                 effective_client_id,
                 &request_client_id,
@@ -651,7 +629,8 @@ impl Supervisor {
                 type_name,
                 stream,
             )
-            .await;
+            .await
+        };
         (
             outcome
                 .0
@@ -995,52 +974,57 @@ impl Supervisor {
                     .await;
                 local_reply(&response)
             }
-            DaemonCommand::Prompt {
-                active_session_id, ..
-            }
-            | DaemonCommand::PromptAndWait {
-                active_session_id, ..
-            } if input_admission_id(command).is_some_and(|id| !id.is_empty()) => {
-                // An admitted prompt (wave b9): the cancellation checks,
-                // the admission-id rewrite, and the owned commit around
-                // the routed prompt.
-                let client_id = effective_client_id.lock().unwrap().clone();
-                self.route_prompt_with_admission(
-                    connection,
-                    command,
-                    &client_id,
-                    attached,
-                    command_id,
-                    type_name,
+            DaemonCommand::CancelPromptAdmission {
+                active_session_id,
+                admission_id,
+                cancel_owned,
+                ..
+            } => {
+                self.handle_cancel_prompt_admission(
+                    &connection.prompt_admissions,
                     active_session_id,
+                    admission_id,
+                    *cancel_owned,
+                    &command_id,
+                    &type_name,
                 )
                 .await
             }
-            DaemonCommand::CancelPromptAdmission { .. } => {
-                // `cancel_prompt_admission` (wave b9): the supervisor's
-                // status ladder over the admission registry.
-                self.handle_cancel_prompt_admission(connection, command, &command_id, &type_name)
-                    .await
-            }
-            DaemonCommand::CompleteOwnedSession { .. } => {
+            DaemonCommand::CompleteOwnedSession {
+                active_session_id, ..
+            } => {
                 // Wave b9: the owner stops its session worker (TS
                 // supervisor arm).
                 let client_id = effective_client_id.lock().unwrap().clone();
-                self.handle_complete_owned_session(command, &client_id, &command_id, &type_name)
-                    .await
+                self.handle_complete_owned_session(
+                    active_session_id,
+                    &client_id,
+                    &command_id,
+                    &type_name,
+                )
+                .await
             }
-            DaemonCommand::PromoteOwnedSession { .. } => {
+            DaemonCommand::PromoteOwnedSession {
+                active_session_id, ..
+            } => {
                 // Wave b9: the owner clears the ownership (TS
                 // `promoteOwnedWorker`).
                 let client_id = effective_client_id.lock().unwrap().clone();
-                self.handle_promote_owned_session(command, &client_id, &command_id, &type_name)
-                    .await
+                self.handle_promote_owned_session(
+                    active_session_id,
+                    &client_id,
+                    &command_id,
+                    &type_name,
+                )
+                .await
             }
-            DaemonCommand::RetryWorker { .. } => {
+            DaemonCommand::RetryWorker {
+                active_session_id, ..
+            } => {
                 // Wave b9 (the audit's retry_worker fix): the recovery is
                 // a supervisor arm - the worker never sees the command.
                 let client_id = effective_client_id.lock().unwrap().clone();
-                self.handle_retry_worker(command, &client_id, &command_id, &type_name)
+                self.handle_retry_worker(active_session_id, &client_id, &command_id, &type_name)
                     .await
             }
             DaemonCommand::AbortCompaction { .. } => {
@@ -1173,10 +1157,14 @@ impl Supervisor {
                 )
                 .await
             }
-            DaemonCommand::ListAgentPeers { .. } => {
+            DaemonCommand::ListAgentPeers {
+                worker_token,
+                scope,
+                ..
+            } => {
                 // `list_agent_peers` (wave b11, TS supervisor arm): the
                 // worker-token-authenticated peer roster.
-                self.handle_list_agent_peers(command, &command_id, &type_name)
+                self.handle_list_agent_peers(worker_token, *scope, &command_id, &type_name)
                     .await
             }
             DaemonCommand::RenameSavedSession { .. } => {

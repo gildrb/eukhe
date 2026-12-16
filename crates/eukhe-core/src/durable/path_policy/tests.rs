@@ -142,7 +142,10 @@ fn a_write_whose_links_looped_is_outside_even_when_its_real_path_is_inside() {
     std::os::unix::fs::symlink("a", ws.join("a")).unwrap();
     let policy = PathPolicy::new(vec![ws.clone()], Vec::new(), Vec::new());
     assert_eq!(
-        effects(&policy, Access::Write, &resolve(&ws.join("a/../x"))),
+        effects(
+            Access::Write,
+            eukhe_shell::paths::judge(&policy, &resolve(&ws.join("a/../x")))
+        ),
         ShellEffects::write_to(PathClass::Outside)
     );
 }

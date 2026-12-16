@@ -20,23 +20,13 @@ pub fn to256(rgb: [u8; 3]) -> u8 {
 /// Whether `rgb` is light: its relative luminance is above one half.
 #[must_use]
 pub fn light(rgb: [u8; 3]) -> bool {
-    // `Reader::bool` is fixed to one reader lifetime; `ask` needs a reader
-    // of any lifetime, which only a closure gives.
-    #[allow(clippy::redundant_closure_for_method_calls)]
-    ask(1, rgb, |r| r.bool())
+    ask(1, rgb, crate::wire::read_bool)
 }
 
 /// The xterm-256 palette, read once from the core.
 static PALETTE: LazyLock<[[u8; 3]; 256]> = LazyLock::new(|| {
     Entry::Color.evaluate(Writer::new().tag(2), |r| {
-        if r.count()? != 256 {
-            return Err(WireError::malformed("the 256 colors of the palette"));
-        }
-        let mut colors = [[0; 3]; 256];
-        for color in &mut colors {
-            *color = get_rgb(r)?;
-        }
-        Ok(colors)
+        r.array("the 256 colors of the palette", get_rgb)
     })
 });
 
@@ -69,9 +59,7 @@ fn ask<T>(
         .u32(green.into())
         .u32(blue.into());
     Entry::Color.evaluate(&mut w, |r| {
-        if r.count()? != 1 {
-            return Err(WireError::malformed("an answer per color"));
-        }
+        r.exact_count(1, "an answer per color")?;
         item(r)
     })
 }

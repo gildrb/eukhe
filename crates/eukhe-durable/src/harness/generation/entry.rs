@@ -6,10 +6,10 @@
 //! `run_ffi` laws of `laws/run/entry.bend` pin the codec. eukhe encodes every request itself, its u64
 //! counts saturated at [`NAT_MAX`] (laws `run_reply_saturates_the_wait`
 //! and `run_reply_saturates_the_attempt`), so a failure of the core can
-//! only be an inconsistent build: [`expect_core`].
+//! only be an inconsistent build: [`eukhe_bend::expect_core`].
 
 use eukhe_bend::wire::{Reader, WireError, Writer, NAT_MAX};
-use eukhe_bend::{call, expect_core, Entry};
+use eukhe_bend::{decide, Entry};
 
 /// The decision a request asks for: the index of its constructor in
 /// `Ask` of `bend/ffi_run.bend`.
@@ -31,18 +31,13 @@ pub(super) fn ask<T>(
     write: impl FnOnce(&mut Writer),
     read: impl FnOnce(&mut Reader<'_>) -> Result<T, WireError>,
 ) -> T {
-    let mut writer = Writer::new();
-    writer.tag(ask as u32);
-    write(&mut writer);
-    let input = expect_core(Entry::Run, writer.finish());
-    let answer = expect_core(Entry::Run, call(Entry::Run, &input));
-    expect_core(
+    decide(
         Entry::Run,
-        Reader::reply(&answer).and_then(|mut reader| {
-            let value = read(&mut reader)?;
-            reader.end()?;
-            Ok(value)
-        }),
+        |writer| {
+            writer.tag(ask as u32);
+            write(writer);
+        },
+        read,
     )
 }
 

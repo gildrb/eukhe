@@ -221,21 +221,17 @@ async fn user_messages(
 ) -> SessionResult<Vec<UserWords>> {
     let conversation = require_conversation(harness, conversation_id, cx).await?;
     let mut messages = Vec::new();
-    let mut page_cursor = None;
-    loop {
-        let page = conversation
-            .entries(
-                ConversationEntryQuery {
-                    min_entry_id: Some(EntryId::from_number(cursor.saturating_add(1))),
-                    max_entry_id: None,
-                    order: Some(ScanOrder::Ascending),
-                },
-                MESSAGES_PAGE,
-                page_cursor,
-                cx,
-            )
-            .await?;
-        for entry in &page.items {
+    let mut pages = conversation.entry_pages(
+        ConversationEntryQuery {
+            min_entry_id: Some(EntryId::from_number(cursor.saturating_add(1))),
+            max_entry_id: None,
+            order: Some(ScanOrder::Ascending),
+        },
+        MESSAGES_PAGE,
+        cx,
+    );
+    while let Some(entries) = pages.next_page().await? {
+        for entry in &entries {
             if entry.kind != USER_ENTRY.kind() {
                 continue;
             }
@@ -248,10 +244,6 @@ async fn user_messages(
                 images: user_images(content),
             }));
         }
-        let Some(next) = page.next else {
-            break;
-        };
-        page_cursor = Some(next);
     }
     Ok(messages)
 }

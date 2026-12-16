@@ -315,11 +315,7 @@ fn get_fault(r: &mut Reader<'_>) -> Result<Fault, WireError> {
     Ok(match r.tag_of(4, "why a file is invalid")? {
         0 => Fault::Unknown(r.str()?.to_string()),
         1 => Fault::InColor(r.str()?.to_string(), get_why(r)?),
-        2 => Fault::Missing(
-            (0..r.count()?)
-                .map(|_| r.u32())
-                .collect::<Result<Vec<_>, _>>()?,
-        ),
+        2 => Fault::Missing(r.list(Reader::u32)?),
         _ => {
             let at = usize::try_from(r.tag_of(3, "an export background")?).unwrap_or(0);
             Fault::InExport(at, get_why(r)?)
@@ -337,27 +333,12 @@ fn get_value(r: &mut Reader<'_>) -> Result<Value, WireError> {
     })
 }
 
-/// A value per token: a count of [`TOKENS`], then each value.
-fn get_tokens<T: Copy + Default>(
-    r: &mut Reader<'_>,
-    item: fn(&mut Reader<'_>) -> Result<T, WireError>,
-) -> Result<[T; TOKENS], WireError> {
-    if r.count()? != TOKENS {
-        return Err(WireError::malformed("a value per token"));
-    }
-    let mut out = [T::default(); TOKENS];
-    for slot in &mut out {
-        *slot = item(r)?;
-    }
-    Ok(out)
-}
-
 fn get_parsed(r: &mut Reader<'_>) -> Result<Parsed, WireError> {
     if r.tag_of(2, "a parse")? == 0 {
         return Ok(Parsed::Rejected(get_fault(r)?));
     }
-    let values = get_tokens(r, get_value)?;
-    let paints = get_tokens(r, get_rgb)?;
+    let values = r.array("a value per token", get_value)?;
+    let paints = r.array("a value per token", get_rgb)?;
     let light = r.bool()?;
     let declared = get_mrgb(r)?;
     let export = [get_mrgb(r)?, get_mrgb(r)?, get_mrgb(r)?];

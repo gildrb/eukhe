@@ -4,10 +4,12 @@
 use crate::agent_messaging::sanitize_message_header_value;
 use crate::cron::AgentCronJob;
 use eukhe_types::ai::{TextContent, UserContent, UserContentBlock, UserMessage};
+use eukhe_types::effects::command_excerpt;
 use eukhe_types::input_origin::Report;
 use eukhe_types::job::JobSettled;
 use eukhe_types::output::{bound_notice, OmittedOutput};
 use eukhe_types::session::AgentMessage;
+use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
@@ -247,56 +249,48 @@ pub fn create_heartbeat_prompt_message(
 const JOB_OUTPUT_PREVIEW_LINES: usize = 12;
 const JOB_OUTPUT_PREVIEW_BYTES: usize = 1200;
 
-/// The head line a settled command renders: its first non-empty line,
-/// capped, plus a more-lines count; the ledger (`details.command`) keeps
-/// the whole script. Mirrors the effects report's excerpt.
-#[must_use]
-fn preview_command(command: &str) -> String {
-    const CAP: usize = 100;
-    let mut lines = command.lines().map(str::trim);
-    let head = lines.find(|line| !line.is_empty()).unwrap_or_default();
-    let mut more = lines.count();
-    let mut excerpt = head.to_owned();
-    if head.chars().count() > CAP {
-        excerpt = head.chars().take(CAP).collect();
-        more += 1;
-    }
-    match more {
-        0 => excerpt,
-        n => format!("{excerpt} ... (+{n} more lines)"),
+/// Cap command echoes as in the effects report; keep outcome lines intact.
+fn preview_line(line: &str) -> Cow<'_, str> {
+    if line.starts_with("$ ") {
+        command_excerpt(line)
+    } else {
+        Cow::Borrowed(line)
     }
 }
 
-/// The bounded transcript of a settled job: the first two lines and the
-/// last eight, with one marker between; unchanged when it already fits.
+/// Called only when the line or byte budget was exceeded.
 #[must_use]
-fn preview_job_output(output: &str) -> String {
-    let lines: Vec<&str> = output.lines().collect();
-    if lines.len() <= JOB_OUTPUT_PREVIEW_LINES && output.len() <= JOB_OUTPUT_PREVIEW_BYTES {
-        return output.to_owned();
-    }
-    // A `$ <command>` echo is the job's own command again, not its outcome:
-    // cap it as `preview_command` caps one, keep the outcome lines whole.
-    let cap = |line: &str| {
-        if line.starts_with("$ ") {
-            preview_command(line)
-        } else {
-            line.to_owned()
+fn preview_job_output(output: &str, lines: usize) -> String {
+    let bytes = output.len();
+    // A lone oversized line has no useful head/tail line boundary. Keep
+    // byte-bounded ends, rounding each cut inward to a UTF-8 boundary.
+    if lines == 1 {
+        if output.starts_with("$ ") {
+            return command_excerpt(output).into_owned();
         }
-    };
-    let earlier = lines.len().saturating_sub(8).saturating_sub(2);
-    let head: Vec<String> = lines[..2].iter().copied().map(cap).collect();
-    let tail: Vec<String> = lines[lines.len().saturating_sub(8)..]
-        .iter()
-        .copied()
-        .map(cap)
-        .collect();
-    format!(
-        "{}\n... (+{earlier} earlier lines, {} bytes total)\n{}",
-        head.join("\n"),
-        output.len(),
-        tail.join("\n")
-    )
+        let head = &output[..output.floor_char_boundary(JOB_OUTPUT_PREVIEW_BYTES / 2)];
+        let tail = &output[output.ceil_char_boundary(bytes - JOB_OUTPUT_PREVIEW_BYTES / 2)..];
+        let omitted = bytes - head.len() - tail.len();
+        return format!("{head}\n... ({omitted} bytes omitted, {bytes} bytes total)\n{tail}");
+    }
+
+    let mut preview = String::new();
+    for line in output.lines().take(2) {
+        preview.push_str(&preview_line(line));
+        preview.push('\n');
+    }
+    let earlier = lines.saturating_sub(10);
+    let _ = write!(
+        preview,
+        "... (+{earlier} earlier lines, {bytes} bytes total)"
+    );
+    let mut reversed = output.lines().rev();
+    let tail: [_; 8] = std::array::from_fn(|_| reversed.next());
+    for line in tail.into_iter().rev().flatten() {
+        preview.push('\n');
+        preview.push_str(&preview_line(line));
+    }
+    preview
 }
 
 /// The row a settled job admits as the woken turn's injected prompt (the
@@ -335,7 +329,7 @@ pub fn create_job_settled_message(
             }
             // The row is one line even for a script: the quoted excerpt.
             // The ledger (details.command) keeps the whole script.
-            let excerpt = serde_json::to_string(&preview_command(command)).unwrap_or_default();
+            let excerpt = serde_json::to_string(&command_excerpt(command)).unwrap_or_default();
             (
                 ASYNC_BASH_COMPLETION_CUSTOM_TYPE,
                 report.render(&format!("Command: {excerpt}")),
@@ -355,9 +349,15 @@ pub fn create_job_settled_message(
             let lines = output.lines().count();
             let bytes = output.len();
             let truncated = lines > JOB_OUTPUT_PREVIEW_LINES || bytes > JOB_OUTPUT_PREVIEW_BYTES;
+
+            let preview = if truncated {
+                Cow::Owned(preview_job_output(output, lines))
+            } else {
+                Cow::Borrowed(output.as_str())
+            };
             (
                 JOB_SETTLED_CUSTOM_TYPE,
-                report.render(&preview_job_output(output)),
+                report.render(&preview),
                 serde_json::json!({
                     "job": job.as_str(),
                     "status": status.label(),
@@ -391,21 +391,18 @@ fn bash_output_to_text(
     if output.is_empty() {
         text.push_str("(no output)");
     } else {
-        let longest = output
-            .match_indices('`')
-            .fold(0usize, |longest, (index, _)| {
-                output[index..]
-                    .chars()
-                    .take_while(|&c| c == '`')
-                    .count()
-                    .max(longest)
-            });
-        let fence = "`".repeat(longest.max(3).max(longest + 1));
-        text.push_str(&fence);
+        let mut rest = output;
+        let mut fence_len = 3;
+        while let Some((_, after_tick)) = rest.split_once('`') {
+            rest = after_tick.trim_start_matches('`');
+            fence_len = fence_len.max(after_tick.len() - rest.len() + 2);
+        }
+        text.reserve(output.len() + 2 * fence_len + 2);
+        text.extend(std::iter::repeat_n('`', fence_len));
         text.push('\n');
         text.push_str(output);
         text.push('\n');
-        text.push_str(&fence);
+        text.extend_from_within(..fence_len);
     }
     if cancelled {
         text.push_str("\n\n(command cancelled)");
@@ -873,6 +870,41 @@ mod tests {
                 .as_ref()
                 .and_then(|details| details["outputTruncated"].as_bool()),
             Some(true)
+        );
+    }
+
+    #[test]
+    fn a_single_oversized_utf8_output_line_is_bounded_at_character_boundaries() {
+        let output = format!(
+            "{}𐐀{}𐐀{}",
+            "a".repeat(599),
+            "b".repeat(596),
+            "c".repeat(597)
+        );
+        let settled = JobSettled::Cell {
+            job: eukhe_types::job::JobId::new("cell-3").expect("id"),
+            status: eukhe_types::job::CellStatus::Ok,
+            output,
+        };
+
+        let message = create_job_settled_message(&settled, 5_000);
+        assert_eq!(
+            message.content,
+            UserContent::Text(format!(
+                "[job-settled job:cell-3 status:ok]\n\nResume your work using the result below.\n\n{}\n... (604 bytes omitted, 1800 bytes total)\n{}",
+                "a".repeat(599),
+                "c".repeat(597),
+            ))
+        );
+        assert_eq!(
+            message.details,
+            Some(serde_json::json!({
+                "job": "cell-3",
+                "status": "ok",
+                "outputBytes": 1800,
+                "outputLines": 1,
+                "outputTruncated": true,
+            }))
         );
     }
 

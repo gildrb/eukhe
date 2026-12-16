@@ -454,11 +454,13 @@ pub(crate) fn report_step<S>(
 /// The report an abort of the task at `checkpoint` hands on (`cut.ph` in
 /// `bend/child.bend`, run by the compiled Bend core; `child_ffi_answers`):
 /// the report phase's, under its request ids, or the cancelled report a
-/// delete of the running child `row` owes.
+/// delete of the running child `row` owes (`cancelled`: the row's delete
+/// mark while the child has not ended).
 fn owed_on_abort(
     checkpoint: &ChildCheckpoint,
     child: TaskId,
     row: &ChildRow,
+    cancelled: bool,
 ) -> SessionResult<Option<OwedReport>> {
     let pending = match checkpoint {
         ChildCheckpoint::Report { report, withdrawn } => Some((report, *withdrawn)),
@@ -491,7 +493,7 @@ fn owed_on_abort(
                 request.tag(0).none().nat(0).nat(0);
             }
             // A delete of a child that has not ended owes the cancelled report.
-            request.bool(row.delete_requested() && !row.status.is_terminal());
+            request.bool(cancelled);
         },
         |reply| {
             Ok(match reply.tag_of(3, "a child task's phase")? {
@@ -623,39 +625,39 @@ impl ChildrenServices {
     }
 }
 
-/// The child task whose work `task` serves: its own, or, for a task
-/// carrying an aborted child task's report, that task's. Its id names the
-/// report's request ids and the host requests' idempotency keys.
-fn report_task_id(task: &Running) -> TaskId {
-    task.input
+/// The task ids `task` works under: the spawn task whose registry row it
+/// owns, and the task whose id names its report's request ids and the host
+/// requests' idempotency keys (its own, or the aborted task's it reports
+/// for).
+fn task_ids(task: &Running) -> (TaskId, TaskId) {
+    let request_id = task
+        .input
         .owed
         .as_ref()
-        .map_or_else(|| task.id.erase(), |owed| TaskId::from_number(owed.child))
-}
-
-/// The spawn task of the child `task` serves: its registry row is keyed by
-/// it and the child's identity derives from it.
-fn row_task_id(task: &Running) -> TaskId {
-    task.input
-        .child
-        .map_or_else(|| report_task_id(task), TaskId::from_number)
+        .map_or_else(|| task.id.erase(), |owed| TaskId::from_number(owed.child));
+    let row_id = task.input.child.map_or(request_id, TaskId::from_number);
+    (row_id, request_id)
 }
 
 /// The child `task` serves: its registry row's key and its host identity,
 /// both derived from the spawn task. The spawn phase runs on the spawn
 /// task itself, so the row there is the task's own id.
 fn served_child(services: &ChildrenServices, task: &Running) -> (TaskId, RlmChildIdentity) {
-    let row_id = row_task_id(task);
+    let (row_id, _) = task_ids(task);
     (row_id, child_identity(&services.parent_session_id, row_id))
 }
 
-async fn require_row(runtime: &Runtime, task: &Running, cx: &Context) -> SessionResult<ChildRow> {
-    let task_id = row_task_id(task);
-    read_children(runtime, task.conversation_id, cx)
+async fn require_row(
+    runtime: &Runtime,
+    conversation_id: ConversationId,
+    row_id: TaskId,
+    cx: &Context,
+) -> SessionResult<ChildRow> {
+    read_children(runtime, conversation_id, cx)
         .await?
         .children
-        .swap_remove(&task_id.to_string())
-        .ok_or_else(|| missing_row(task_id))
+        .swap_remove(&row_id.to_string())
+        .ok_or_else(|| missing_row(row_id))
 }
 
 /// `spawn`: create the child session under the task's identity. A failed
@@ -667,15 +669,15 @@ async fn spawn(
     runtime: Runtime,
     cx: Context,
 ) -> SessionResult<()> {
-    let row = require_row(&runtime, &task, &cx).await?;
+    let (task_id, identity) = served_child(&services, &task);
+    let row = require_row(&runtime, task.conversation_id, task_id, &cx).await?;
     // Exactly once (spec O1, O7): the task and its row are the intent; the
     // host dedupes a repeat of the spawn on its idempotency key and the
     // child's identity, so a spawn a restart repeats creates one child.
     kill_point("spawn", "intended");
-    let task_id = task.id.erase();
     let request = RlmChildSpawnRequest {
         idempotency_key: host_key(task_id, "spawn"),
-        child: child_identity(&services.parent_session_id, task_id),
+        child: identity,
         name: row.session_name,
         prompt: task.input.prompt,
         model: task.input.model,
@@ -941,9 +943,7 @@ fn watched_next(
     let report = match (seen, why) {
         (Seen::Answered { answer_preview, acceptance, work }, None | Some(Report::Completed)) => {
             row.answer_preview.clone_from(&answer_preview);
-            if acceptance.is_some() {
-                row.acceptance.clone_from(&acceptance);
-            }
+            keep_acceptance(row, acceptance.as_ref());
             match work {
                 HandBack::Finished => {
                     row.status = ChildStatus::Done;
@@ -1001,6 +1001,14 @@ fn watched_next(
     })
 }
 
+/// Keep the verdict on the child's final state its harness read; a poll
+/// that read none leaves the row's earlier verdict in place.
+fn keep_acceptance(row: &mut ChildRow, acceptance: Option<&RlmChildVerdict>) {
+    if let Some(acceptance) = acceptance {
+        row.acceptance = Some(acceptance.clone());
+    }
+}
+
 /// The row of a child the watch ends as failed with `failure`, and the
 /// report of it; `acceptance` is the verdict on the child's final state
 /// its harness read, when it read one.
@@ -1013,9 +1021,7 @@ fn watch_failed(
     row.status = ChildStatus::Error;
     row.error = Some(error.clone());
     row.failure = Some(failure);
-    if acceptance.is_some() {
-        row.acceptance.clone_from(&acceptance);
-    }
+    keep_acceptance(row, acceptance.as_ref());
     ChildReport::Failed {
         session_name: row.session_name.clone(),
         failure: Some(failure),
@@ -1190,7 +1196,7 @@ async fn watch(
                 tree_spent(&local, usage.as_ref()),
                 &End::Failed(patch),
             );
-            let dir = (*dir).into();
+            let dir = *dir;
             let extra = match local.crown().tree.at(&[dir]).map(|node| node.info().limit) {
                 Some(eukhe_bend::rules::agent_tree::Lim::Value(limit)) => limit,
                 Some(eukhe_bend::rules::agent_tree::Lim::Unlimited) | None => 0,
@@ -1473,8 +1479,8 @@ async fn report(
     runtime: Runtime,
     cx: Context,
 ) -> SessionResult<()> {
-    let (conversation_id, task_id) = (task.conversation_id, row_task_id(&task));
-    let report_id = report_task_id(&task);
+    let (task_id, report_id) = task_ids(&task);
+    let conversation_id = task.conversation_id;
     let ChildCheckpoint::Report { report, withdrawn } = task.checkpoint else {
         return Err(phase_mismatch("report"));
     };
@@ -1602,9 +1608,8 @@ async fn abort(
     runtime: Runtime,
     cx: Context,
 ) -> SessionResult<()> {
-    let row = require_row(&runtime, &task, &cx).await?;
-    let task_id = report_task_id(&task);
-    let row_id = row_task_id(&task);
+    let (row_id, task_id) = task_ids(&task);
+    let row = require_row(&runtime, task.conversation_id, row_id, &cx).await?;
     let running = !row.status.is_terminal();
     let prompt_admissible = !matches!(task.checkpoint, ChildCheckpoint::Spawn);
     let deleted = row.delete_requested();
@@ -1658,7 +1663,7 @@ async fn abort(
         End::Finished(handback.handback.patch.clone())
     });
     let owed = match task.input.report {
-        ReportMode::Inbox => owed_on_abort(&task.checkpoint, task_id, &row)?,
+        ReportMode::Inbox => owed_on_abort(&task.checkpoint, task_id, &row, deleted && running)?,
         ReportMode::Silent => None,
     };
     let mut input = task.input;

@@ -3,8 +3,8 @@
 //! in the Bend heap, the caller sends one id per
 //! chunk (equal chunks, equal ids) and reads whether it cut the stream.
 
-use crate::wire::{read_reply, Reader, WireError};
-use crate::{expect_core, Entry, Error, Stepper};
+use crate::wire::{Reader, WireError};
+use crate::{expect_core, Entry, Stepper};
 
 /// Where the guard cut its stream (`Cuts`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,14 +28,15 @@ impl Guard {
     /// A guard that read no chunk yet.
     #[must_use]
     pub fn new(limit: u32) -> Guard {
-        let opened = (|| -> Result<Guard, Error> {
-            let (core, reply) = Stepper::open_with(Entry::InferGuard, |w| {
+        let opened = Stepper::open_with(
+            Entry::InferGuard,
+            |w| {
                 w.u32(limit);
-            })?;
-            read_reply(&reply, |_| Ok(()))?;
-            Ok(Guard { core })
-        })();
-        expect_core(Entry::InferGuard, opened)
+            },
+            |_| Ok(()),
+        );
+        let (core, ()) = expect_core(Entry::InferGuard, opened);
+        Guard { core }
     }
 
     /// Read the next chunk, by its id (below [`crate::wire::NAT_MAX`]: an

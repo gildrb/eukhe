@@ -349,12 +349,11 @@ impl Supervisor {
         {
             Ok(child) => child,
             Err(error) => {
-                self.registry.remove(&worker_id).await;
                 // The half-launched worker's descriptor dies with the
                 // launch: a restart must not adopt it and replay its
                 // durable create after the client was told the create
                 // failed.
-                let _ = std::fs::remove_file(&resident.descriptor_path);
+                self.rollback_launch(&resident).await;
                 return Err(error);
             }
         };
@@ -378,11 +377,9 @@ impl Supervisor {
         {
             Ok(created) => created,
             Err(error) => {
-                self.registry.remove(&worker_id).await;
-                // The half-launched worker's descriptor dies with the launch.
                 // A failed kill is not proof of death, so its recovery
                 // journal is preserved.
-                let _ = std::fs::remove_file(&resident.descriptor_path);
+                self.rollback_launch(&resident).await;
                 return Err(error);
             }
         };
@@ -449,8 +446,7 @@ impl Supervisor {
             // Never leave the spawned worker behind a degraded create:
             // the shutdown is graceful, and the awaited kill reaps the
             // child (the monitor that would own it is not spawned yet).
-            let _ = self.stop_worker(&resident).await;
-            self.discard_launched_worker(&resident, &mut child).await;
+            self.rollback_created_worker(&resident, &mut child).await;
             return Err(anyhow!("session worker create returned no session file"));
         }
         let persisted_binding =
@@ -482,8 +478,7 @@ impl Supervisor {
             Err(error) => {
                 // A create whose completed identity did not persist must
                 // not leave a live worker or a stale registry entry behind.
-                let _ = self.stop_worker(&resident).await;
-                self.discard_launched_worker(&resident, &mut child).await;
+                self.rollback_created_worker(&resident, &mut child).await;
                 return Err(error);
             }
         };
@@ -503,6 +498,22 @@ impl Supervisor {
         resident.note_session_ready();
         self.spawn_monitor(Arc::clone(&resident), Some(child), /*adopted_pid*/ 0);
         Ok((resident, create_summary))
+    }
+
+    /// Drop a resident whose launch failed before any create answer.
+    async fn rollback_launch(&self, resident: &Arc<ResidentWorker>) {
+        self.registry.remove(&resident.worker_id).await;
+        let _ = std::fs::remove_file(&resident.descriptor_path);
+    }
+
+    /// Tear down a spawned worker whose create never became usable.
+    async fn rollback_created_worker(
+        self: &Arc<Self>,
+        resident: &Arc<ResidentWorker>,
+        child: &mut super::Child,
+    ) {
+        let _ = self.stop_worker(resident).await;
+        self.discard_launched_worker(resident, child).await;
     }
 
     /// Tear down a spawned worker whose create never became usable: kill the
@@ -606,14 +617,13 @@ impl Supervisor {
         // retries; best-effort because the ledger tombstone is the
         // authority.
         let display = crate::rlm_ledger::read_rlm_subagent_display(Path::new(&session_dir));
-        let status = crate::rlm_ledger::DisplayStatus::Deleted;
         let tombstone = match display {
-            Some(entry) => crate::rlm_ledger::RlmSubagentDisplayEntry {
-                child_id,
-                session_dir,
-                status,
-                ..entry
-            },
+            Some(mut display) => {
+                display.status = crate::rlm_ledger::DisplayStatus::Deleted;
+                display.child_id = child_id;
+                display.session_dir = session_dir;
+                display
+            }
             None => crate::rlm_ledger::RlmSubagentDisplayEntry {
                 type_tag: crate::rlm_ledger::DisplayTag::RlmSubagent,
                 child_id,
@@ -624,7 +634,7 @@ impl Supervisor {
                 prompt: None,
                 spawn_code: None,
                 model: None,
-                status,
+                status: crate::rlm_ledger::DisplayStatus::Deleted,
                 created_at: 0,
             },
         };

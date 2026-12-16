@@ -21,7 +21,7 @@
 use std::borrow::Borrow;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use eukhe_bend::wire::{Reader, WireError, Writer, NAT_MAX};
+use eukhe_bend::wire::{read_reply, WireError, Writer, NAT_MAX};
 use eukhe_bend::{Entry, Stepper};
 use eukhe_durable::types::{EntryId, EntryRecord};
 use eukhe_types::pi_ai::{AssistantContentBlock, Message, UserContentBlock};
@@ -123,35 +123,30 @@ impl WorkLedger {
     /// One event to the core's ledger; keeps its answer.
     fn send(&mut self, mut request: Writer) -> Result<Answer, eukhe_bend::Error> {
         let request = request.finish()?;
-        let core = if let Some(core) = self.core.take() {
-            core
-        } else {
-            let (core, reply) = Stepper::open(Entry::Work, "")?;
-            Reader::reply(&reply)?.end()?;
-            core
-        };
-        let core = self.core.insert(core);
-        let reply = core.step(&request)?;
-        let mut reply = Reader::reply(&reply)?;
-        let answer = match reply.tag_of(2, "a ledger's answer")? {
-            0 => {
-                let work = reply.nat()?;
-                let read = reply.nat()?;
-                let last = if reply.maybe()? {
-                    Some(EntryId::from_number(reply.nat()?))
-                } else {
-                    None
-                };
-                self.work = work;
-                self.read = usize::try_from(read).unwrap_or(usize::MAX);
-                self.last = last;
-                Answer::Read
+        let core = match &mut self.core {
+            Some(core) => core,
+            slot @ None => {
+                let (core, ()) = Stepper::open_with(Entry::Work, |_| {}, |_| Ok(()))?;
+                slot.insert(core)
             }
-            // `tag_of` answers a tag below 2: this is 1.
-            _ => Answer::Again,
         };
-        reply.end()?;
-        Ok(answer)
+        let reply = core.step(&request)?;
+        let update = read_reply(&reply, |reader| {
+            if reader.tag_of(2, "a ledger's answer")? == 1 {
+                return Ok(None);
+            }
+            let work = reader.nat()?;
+            let read = usize::try_from(reader.nat()?).unwrap_or(usize::MAX);
+            let last = reader.optional(|r| Ok(EntryId::from_number(r.nat()?)))?;
+            Ok(Some((work, read, last)))
+        })?;
+        let Some((work, read, last)) = update else {
+            return Ok(Answer::Again);
+        };
+        self.work = work;
+        self.read = read;
+        self.last = last;
+        Ok(Answer::Read)
     }
 }
 

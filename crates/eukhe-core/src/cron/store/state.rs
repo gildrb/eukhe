@@ -29,7 +29,7 @@ use eukhe_bend::rules::cron::{self as rule, Back, Hold, Reading, Slot, Took};
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::facts::{fact_of, job_status, next_text, next_text_at};
+use super::facts::{fact_of, next_text, next_text_at};
 use super::owner::ClaimOwner;
 use super::{
     iso_from_millis, now_millis, AgentCronDispatch, AgentCronDispatchRecord, AgentCronJob,
@@ -242,23 +242,19 @@ impl CronJobsState {
         claim: impl Fn(Option<u64>, &AgentCronDispatchRecord) -> T,
         unread: impl Iterator<Item = T>,
     ) -> (Vec<Slot>, Vec<T>) {
-        let mut keys = HashMap::new();
-        for (at, job) in (0u64..).zip(&self.jobs) {
-            keys.entry(job.id.as_str()).or_insert(at);
-        }
+        let mut keys = HashMap::with_capacity(self.jobs.len());
+        let slots = (0u64..)
+            .zip(&self.jobs)
+            .map(|(index, job)| Slot {
+                key: *keys.entry(job.id.as_str()).or_insert(index),
+                fact: fact_of(job),
+            })
+            .collect();
         let claims = self
             .dispatches
             .iter()
             .map(|record| claim(keys.get(record.job_id.as_str()).copied(), record))
             .chain(unread)
-            .collect();
-        let slots = self
-            .jobs
-            .iter()
-            .map(|job| Slot {
-                key: keys[job.id.as_str()],
-                fact: fact_of(job),
-            })
             .collect();
         (slots, claims)
     }
@@ -353,7 +349,7 @@ pub(crate) fn recover_interrupted_in_state(
         match back {
             Back::Kept => continue,
             Back::Interrupted { status, next } => {
-                job.status = job_status(status);
+                job.status = status;
                 job.next_run_at = next_text_at(job, next);
             }
             Back::Refire => {
@@ -544,6 +540,29 @@ pub(crate) fn write_jobs_state(path: &Path, state: &CronJobsState) -> anyhow::Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn duplicate_ids_share_the_first_slot_but_keep_their_own_schedule() -> anyhow::Result<()> {
+        use crate::cron::{store::input, JobSource};
+
+        let job =
+            input("poll", "every 1m", 1_700_000_000_000).heartbeat(JobSource::Heartbeat, "poll")?;
+        let mut duplicate = job.clone();
+        duplicate.next_run_at = None;
+        let state = CronJobsState {
+            jobs: vec![job, duplicate],
+            ..Default::default()
+        };
+        let (slots, _) = state.project(|key, _| key, std::iter::empty());
+        assert_eq!(
+            slots
+                .iter()
+                .map(|slot| (slot.key, slot.fact.next))
+                .collect::<Vec<_>>(),
+            [(0, Some(1_700_000_060_000)), (0, None)]
+        );
+        Ok(())
+    }
 
     #[test]
     fn jobs_state_write_propagates_physical_failure() {

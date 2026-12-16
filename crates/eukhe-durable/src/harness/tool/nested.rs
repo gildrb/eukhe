@@ -2,10 +2,11 @@
 //! its nested calls and their results, admission of a nested call, and the
 //! results and summaries a nested call settles with.
 
-use eukhe_ai::utils::text::MessageContent;
 use eukhe_chord::context::Context;
 use eukhe_chord::json::{to_json, JsonValue};
-use eukhe_types::pi_ai::{JsonObject as PiJsonObject, JsonValue as PiJsonValue, ToolCall};
+use eukhe_types::pi_ai::{
+    ContentBlockText, JsonObject as PiJsonObject, JsonValue as PiJsonValue, ToolCall,
+};
 use futures::future::BoxFuture;
 use futures::FutureExt;
 use indexmap::IndexMap;
@@ -318,47 +319,42 @@ pub(super) fn summary_of(
     output: &[UserContentBlock],
 ) -> NestedToolSummary {
     let error = if result.is_error {
-        utf16_prefix(&error_text_of(result, output), MAX_SUMMARY_ERROR_CHARS)
+        let mut errors = result
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.severity == ToolDiagnosticSeverity::Error)
+            .map(|diagnostic| diagnostic.message.as_str())
+            .peekable();
+        if errors.peek().is_some() {
+            summary_error(errors)
+        } else {
+            summary_error(output.iter().filter_map(ContentBlockText::text_block))
+        }
     } else {
-        String::new()
+        None
     };
     NestedToolSummary {
         is_error: result.is_error,
         duration_ms: result.duration_ms,
         usage: result.usage,
-        error: (!error.is_empty()).then_some(error),
+        error,
     }
 }
 
-/// The first `units` UTF-16 code units of `text`. A character the bound
-/// splits is left out: JS would keep its lone high surrogate, which a Rust
-/// string cannot hold.
-fn utf16_prefix(text: &str, units: usize) -> String {
-    let mut count = 0;
-    let mut end = 0;
-    for (index, c) in text.char_indices() {
-        count += c.len_utf16();
-        if count > units {
+/// Bound the join itself: the output may be much larger than its summary.
+fn summary_error<'a>(mut parts: impl Iterator<Item = &'a str>) -> Option<String> {
+    let first = parts.next()?;
+    let rest = parts.flat_map(|part| std::iter::once('\n').chain(part.chars()));
+    let mut remaining = MAX_SUMMARY_ERROR_CHARS;
+    let mut summary = String::new();
+    for character in first.chars().chain(rest) {
+        let Some(next) = remaining.checked_sub(character.len_utf16()) else {
             break;
-        }
-        end = index + c.len_utf8();
+        };
+        remaining = next;
+        summary.push(character);
     }
-    text[..end].to_owned()
-}
-
-/// The error messages of a nested result, else the text items of its
-/// output, joined with newlines.
-fn error_text_of(result: &NestedToolExecutionResult, output: &[UserContentBlock]) -> String {
-    let errors: Vec<&str> = result
-        .diagnostics
-        .iter()
-        .filter(|diagnostic| diagnostic.severity == ToolDiagnosticSeverity::Error)
-        .map(|diagnostic| diagnostic.message.as_str())
-        .collect();
-    if !errors.is_empty() {
-        return errors.join("\n");
-    }
-    output.content_text("\n").into_owned()
+    (!summary.is_empty()).then_some(summary)
 }
 
 /// Explicit nested call keys are path segments of the call ID, so IDs of

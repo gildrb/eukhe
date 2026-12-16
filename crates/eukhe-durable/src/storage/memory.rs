@@ -3,7 +3,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Bound;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use eukhe_chord::context::Context;
 use eukhe_chord::delta::{try_apply_immutable_batches, BatchError, Op};
@@ -24,28 +24,7 @@ use crate::types::{
     StorageWrite, StoredDocument, StoredEntry, SubmissionId, SubmissionQuery, SubmissionRecord,
     SubmissionStatus, TaskId, TaskQuery, TaskStatus,
 };
-
-/// Record table an ID belongs to; the name is part of error messages.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TableName {
-    Conversation,
-    Entry,
-    Task,
-    Submission,
-    Document,
-}
-
-impl TableName {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Conversation => "conversation",
-            Self::Entry => "entry",
-            Self::Task => "task",
-            Self::Submission => "submission",
-            Self::Document => "document",
-        }
-    }
-}
+use eukhe_types::daemon::StateTreeKind as TableName;
 
 /// One stored content revision and the commit that wrote it.
 #[derive(Clone, Debug)]
@@ -66,6 +45,12 @@ struct DocumentAction {
     create: Option<DocumentCreate>,
     content: Option<DocumentContent>,
     retire: bool,
+}
+
+impl DocumentAction {
+    fn makes_current(&self) -> bool {
+        self.create.is_some() && !self.retire
+    }
 }
 
 type DocumentActions = IndexMap<DocumentId, DocumentAction>;
@@ -212,23 +197,23 @@ fn materialize(
     let Some(stored) = state.documents.get(&id.get()) else {
         return Ok(None);
     };
-    if at != DocumentPoint::Current && is_current_only(stored.record.scope) {
-        return Err(StorageError::request(format!(
-            "Document {id} does not retain historical content"
-        )));
-    }
-    if !is_alive_at(&stored.record, at) {
-        return Ok(None);
-    }
     // Revisions are appended in commit order, so those at or before `at` are a prefix.
     let revisions = match at {
         DocumentPoint::Current => &stored.revisions[..],
         DocumentPoint::At(at) => {
+            if is_current_only(stored.record.scope) {
+                return Err(StorageError::request(format!(
+                    "Document {id} does not retain historical content"
+                )));
+            }
             &stored.revisions[..stored
                 .revisions
                 .partition_point(|revision| revision.seq <= at)]
         }
     };
+    if !is_alive_at(&stored.record, at) {
+        return Ok(None);
+    }
     let Some((base_index, base)) =
         revisions
             .iter()
@@ -330,6 +315,11 @@ impl State {
         Ok(())
     }
 
+    fn register_record(&mut self, id: u64, table: TableName) {
+        self.record_types.insert(id, table);
+        self.next_id = self.next_id.max(id + 1);
+    }
+
     fn resolve_document_copies(
         &self,
         writes: &[StorageWrite],
@@ -409,10 +399,7 @@ impl State {
             let replaceable = matches!(table, TableName::Task | TableName::Submission);
             let conflicts = |existing: &TableName| !replaceable || *existing != table;
             if let Some(existing) = self.record_types.get(&id).copied().filter(conflicts) {
-                return Err(failure(format!(
-                    "ID {id} already belongs to {}",
-                    existing.as_str()
-                )));
+                return Err(failure(format!("ID {id} already belongs to {existing}")));
             }
             if claimed
                 .insert(id, table)
@@ -435,13 +422,15 @@ impl State {
             let existing = self.documents.get(&id.get());
             let key = match (&action.create, existing) {
                 (Some(create), None) => record_address(create),
-                (None, Some(existing)) => record_address(&existing.record),
+                (None, Some(existing)) => {
+                    if existing.record.retired_at.is_some() {
+                        return Err(failure(format!("Document {id} is retired")));
+                    }
+                    record_address(&existing.record)
+                }
                 (None, None) => return Err(failure(format!("Unknown document: {id}"))),
                 (Some(_), Some(_)) => return Err(failure(format!("Document {id} already exists"))),
             };
-            if existing.is_some_and(|existing| existing.record.retired_at.is_some()) {
-                return Err(failure(format!("Document {id} is retired")));
-            }
             if let Some(DocumentContent::Delta(delta)) = &action.content {
                 let Some(previous) = existing.and_then(|existing| existing.revisions.last()) else {
                     return Err(failure(format!("Document {id} delta has no base")));
@@ -460,12 +449,8 @@ impl State {
             let live = live_counts
                 .entry(key)
                 .or_insert_with(|| i64::from(current_id.is_some()));
-            if action.retire && current_id == Some(id.get()) {
-                *live -= 1;
-            }
-            if action.create.is_some() && !action.retire {
-                *live += 1;
-            }
+            let retires_current = action.retire && current_id == Some(id.get());
+            *live += i64::from(action.makes_current()) - i64::from(retires_current);
         }
         if live_counts.values().any(|live| *live > 1) {
             return Err(failure(
@@ -485,7 +470,7 @@ impl State {
             match write {
                 StorageWrite::Conversation { value } => {
                     let id = value.id.get();
-                    self.record_types.insert(id, TableName::Conversation);
+                    self.register_record(id, TableName::Conversation);
                     self.conversations.insert(id, *value);
                     self.conversation_ids.insert(id);
                     if let Some(owner) = value.owner {
@@ -498,11 +483,10 @@ impl State {
                             .or_default()
                             .insert(id);
                     }
-                    self.next_id = self.next_id.max(id + 1);
                 }
                 StorageWrite::Entry { value } => {
                     let id = value.id.get();
-                    self.record_types.insert(id, TableName::Entry);
+                    self.register_record(id, TableName::Entry);
                     self.entries.insert(id, value.clone());
                     self.entry_commit_seqs.insert(id, seq);
                     self.entry_ids
@@ -515,11 +499,10 @@ impl State {
                             .or_default()
                             .insert(id);
                     }
-                    self.next_id = self.next_id.max(id + 1);
                 }
                 StorageWrite::Task { value } => {
                     let id = value.id.get();
-                    self.record_types.insert(id, TableName::Task);
+                    self.register_record(id, TableName::Task);
                     let previous = self.tasks.insert(id, value.clone());
                     index_status(
                         &mut self.task_ids,
@@ -528,7 +511,6 @@ impl State {
                         previous.map(|task| task_status_index(task.state.status())),
                         task_status_index(value.state.status()),
                     );
-                    self.next_id = self.next_id.max(id + 1);
                 }
                 StorageWrite::Submission { value } => self.apply_submission(value),
                 StorageWrite::DocumentCopy { .. } => {
@@ -545,7 +527,7 @@ impl State {
 
     fn apply_submission(&mut self, value: &SubmissionRecord) {
         let id = value.id.get();
-        self.record_types.insert(id, TableName::Submission);
+        self.register_record(id, TableName::Submission);
         let previous = self.submissions.insert(id, value.clone());
         index_status(
             &mut self.submission_ids,
@@ -580,7 +562,6 @@ impl State {
                 .or_default()
                 .insert(request_id.clone(), id);
         }
-        self.next_id = self.next_id.max(id + 1);
     }
 
     fn apply_document_actions(&mut self, actions: &DocumentActions, seq: Seq) {
@@ -591,7 +572,7 @@ impl State {
                 let content = action.content.clone().expect("a creation carries its base");
                 let scope = record.scope.scope();
                 let key = record_address(&record);
-                self.record_types.insert(id, TableName::Document);
+                self.register_record(id, TableName::Document);
                 self.documents.insert(
                     id,
                     StoredDocumentState {
@@ -601,14 +582,13 @@ impl State {
                 );
                 let address = self.document_addresses.entry(key).or_default();
                 address.ids.insert(id);
-                if !action.retire {
+                if action.makes_current() {
                     address.current_id = Some(id);
                 }
                 self.document_ids_by_scope
                     .entry(scope)
                     .or_default()
                     .insert(id);
-                self.next_id = self.next_id.max(id + 1);
             } else if let Some(content) = &action.content {
                 let stored = self.documents.get_mut(&id).expect("checked document");
                 let revision = DocumentRevision {
@@ -716,7 +696,7 @@ impl PreparedMemoryCommit {
     /// Apply the commit once; later calls only return its sequence.
     pub fn apply(&self) -> Seq {
         if !self.applied.swap(true, Ordering::AcqRel) {
-            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut state = lock_state(&self.state);
             state.apply_prepared_commit(&self.writes, &self.document_actions, self.seq);
         }
         self.seq
@@ -739,6 +719,13 @@ impl Default for MemoryStorage {
     }
 }
 
+fn stored_entry(state: &State, id: EntryId, entry: &EntryRecord) -> StoredEntry {
+    StoredEntry {
+        entry: entry.clone(),
+        commit_seq: state.entry_commit_seqs[&id.get()],
+    }
+}
+
 impl MemoryStorage {
     /// An empty store.
     #[must_use]
@@ -752,7 +739,7 @@ impl MemoryStorage {
         &self,
         read: impl FnOnce(&State) -> Result<T, StorageError>,
     ) -> Result<T, StorageError> {
-        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let state = lock_state(&self.state);
         state.assert_open()?;
         read(&state)
     }
@@ -769,7 +756,7 @@ impl MemoryStorage {
         writes: &[StorageWrite],
         seq: Option<Seq>,
     ) -> Result<PreparedMemoryCommit, StorageError> {
-        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let state = lock_state(&self.state);
         state.assert_open()?;
         let seq = seq.unwrap_or_else(|| Seq::from_number(state.next_seq));
         if id_number(seq.get()) > MAX_SAFE_INTEGER || seq.get() < state.next_seq {
@@ -840,10 +827,7 @@ impl MemoryStorage {
             let bound = id_number(id.get());
             let mut entries =
                 descending_entries(state, &state.entry_ids, conversation_id, bound, bound)?;
-            Ok(entries.next().map(|entry| StoredEntry {
-                entry: entry.clone(),
-                commit_seq: state.entry_commit_seqs[&id.get()],
-            }))
+            Ok(entries.next().map(|entry| stored_entry(state, id, entry)))
         })
     }
 
@@ -874,34 +858,30 @@ impl MemoryStorage {
         self.read(|state| {
             let ScanStart { order, after } =
                 scan_start(query.order, cursor, ScanOrder::Descending)?;
-            // The cursor narrows the bound on the side the scan moves away from.
-            let mut max_entry_id = query
+            let max_bound = query
                 .max_entry_id
                 .map_or(f64::INFINITY, |id| id_number(id.get()));
-            let mut min_entry_id = query
+            let min_bound = query
                 .min_entry_id
                 .map_or(f64::NEG_INFINITY, |id| id_number(id.get()));
             #[expect(clippy::cast_precision_loss, reason = "cursor IDs are safe integers")]
             let after = after.map(|after| after as f64);
-            if let Some(after) = after {
-                match order {
-                    ScanOrder::Descending => max_entry_id = max_entry_id.min(after - 1.0),
-                    ScanOrder::Ascending => min_entry_id = min_entry_id.max(after + 1.0),
-                }
-            }
             let conversation = query.conversation_id;
+            // The cursor narrows the bound on the side the scan moves away from.
             Ok(match order {
                 ScanOrder::Descending => {
+                    let max_entry_id = after.map_or(max_bound, |after| max_bound.min(after - 1.0));
                     let entries = descending_entries(
                         state,
                         &state.entry_ids,
                         conversation,
-                        min_entry_id,
+                        min_bound,
                         max_entry_id,
                     )?;
                     page(entries, limit, order)
                 }
                 ScanOrder::Ascending => {
+                    let min_entry_id = after.map_or(min_bound, |after| min_bound.max(after + 1.0));
                     // Visit the fork chain's segments from the root forward.
                     #[expect(
                         clippy::cast_possible_truncation,
@@ -909,7 +889,7 @@ impl MemoryStorage {
                         reason = "a positive bound; above every ID it selects nothing"
                     )]
                     let lower = min_entry_id.max(0.0).ceil() as u64;
-                    let chain = segments(state, conversation, min_entry_id, max_entry_id)?;
+                    let chain = segments(state, conversation, min_entry_id, max_bound)?;
                     let entries =
                         chain
                             .collect::<Vec<_>>()
@@ -1032,6 +1012,10 @@ fn ready<'a, T: Send + 'a>(
     Box::pin(std::future::ready(result))
 }
 
+fn lock_state(state: &Mutex<State>) -> MutexGuard<'_, State> {
+    state.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 impl Storage for MemoryStorage {
     fn commit<'a>(
         &'a self,
@@ -1045,7 +1029,7 @@ impl Storage for MemoryStorage {
     }
 
     fn mint_id(&self) -> BoxFuture<'_, Result<u64, StorageError>> {
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut state = lock_state(&self.state);
         let result = state.assert_open().and_then(|()| {
             if id_number(state.next_id) > MAX_SAFE_INTEGER {
                 return Err(failure("ID space is exhausted"));
@@ -1082,10 +1066,10 @@ impl Storage for MemoryStorage {
         _cx: &'a Context,
     ) -> BoxFuture<'a, Result<Option<StoredEntry>, StorageError>> {
         ready(self.read(|state| {
-            Ok(state.entries.get(&id.get()).map(|entry| StoredEntry {
-                entry: entry.clone(),
-                commit_seq: state.entry_commit_seqs[&id.get()],
-            }))
+            Ok(state
+                .entries
+                .get(&id.get())
+                .map(|entry| stored_entry(state, id, entry)))
         }))
     }
 
@@ -1197,10 +1181,7 @@ impl Storage for MemoryStorage {
     }
 
     fn close<'a>(&'a self, _cx: &'a Context) -> BoxFuture<'a, Result<(), StorageError>> {
-        self.state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .closed = true;
+        lock_state(&self.state).closed = true;
         ready(Ok(()))
     }
 }
@@ -1210,9 +1191,6 @@ impl MemoryStorage {
     /// Reopen after `close()`, as a fresh process would reopen the same
     /// database, keeping every committed record (TS test `reopen()`).
     pub(crate) fn reopen(&self) {
-        self.state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .closed = false;
+        lock_state(&self.state).closed = false;
     }
 }

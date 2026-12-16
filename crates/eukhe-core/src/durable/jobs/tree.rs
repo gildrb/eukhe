@@ -405,37 +405,33 @@ enum Stale {
 }
 
 impl Stale {
-    /// The status its notice reports.
-    fn status(self) -> CellStatus {
-        match self {
-            Self::Ran { code: 0 } => CellStatus::Ok,
-            Self::Ran { .. } => CellStatus::Error,
-            Self::Interrupted => CellStatus::Interrupted,
-        }
-    }
-
     /// The notice of the job `id` of `kind` that ran `label`, for the main
     /// conversation: a `job_settled` row on the steer lane, under a request
     /// id the harness admits once.
     fn notice(self, id: &JobId, kind: &str, label: &str) -> SessionResult<InputSubmissionDraft> {
-        let status = self.status();
-        let report = Report::JobSettled {
-            job: id.clone(),
-            status,
-        };
-        let (body, request_id) = match self {
+        let (status, body, request_id) = match self {
             Self::Ran { code } => (
+                if code == 0 {
+                    CellStatus::Ok
+                } else {
+                    CellStatus::Error
+                },
                 format!(
                     "The background {kind} job {id} ({label:?}) ran to its end with exit code {code} before a crash or restart; its output is lost. It was not run again."
                 ),
                 format!("job-exited:{id}"),
             ),
             Self::Interrupted => (
+                CellStatus::Interrupted,
                 format!(
                     "The background {kind} job {id} ({label:?}) was cut by a crash or restart before its end was recorded: treated as not run. It may have partially run, and its output is lost. It was not run again; check the state it changes before you run it again."
                 ),
                 format!("job-interrupted:{id}"),
             ),
+        };
+        let report = Report::JobSettled {
+            job: id.clone(),
+            status,
         };
         let text = report.render(&body);
         let entry = input_entry(

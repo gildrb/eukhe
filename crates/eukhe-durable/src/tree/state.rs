@@ -41,41 +41,7 @@ use crate::types::{
     DocumentRecordScope, EntryRecord, Seq, StorageWrite, SubmissionRecord,
 };
 
-/// The kind of a state node: the storage table of its record.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum StateKind {
-    /// A conversation.
-    Conversation,
-    /// A transcript entry.
-    Entry,
-    /// A durable task.
-    Task,
-    /// A submission.
-    Submission,
-    /// A document incarnation.
-    Document,
-}
-
-impl StateKind {
-    /// The name: `conversation`, `entry`, `task`, `submission`, or `document`.
-    #[must_use]
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Conversation => "conversation",
-            Self::Entry => "entry",
-            Self::Task => "task",
-            Self::Submission => "submission",
-            Self::Document => "document",
-        }
-    }
-}
-
-impl fmt::Display for StateKind {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.name())
-    }
-}
+pub use eukhe_types::daemon::StateTreeKind as StateKind;
 
 /// The storage identity of a state node: its kind and its record id.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

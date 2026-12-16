@@ -9,32 +9,74 @@ use serde_json::Value;
 /// Extract the text of a message content field (string or content blocks).
 #[must_use]
 pub fn message_text(message: &Value) -> String {
-    let Some(content) = message.get("content") else {
-        return String::new();
-    };
-    content_to_text(content)
+    content_to_text(&message["content"])
 }
 
 #[must_use]
 pub fn content_to_text(content: &Value) -> String {
-    match content {
-        Value::String(s) => s.clone(),
-        Value::Array(blocks) => {
-            let mut text = String::new();
-            let texts = blocks
-                .iter()
-                .filter(|block| BlockKind::of(block) == BlockKind::Text)
-                .filter_map(|block| block.get("text").and_then(Value::as_str));
-            for (index, part) in texts.enumerate() {
-                if index > 0 {
-                    text.push(' ');
-                }
-                text.push_str(part);
-            }
-            text
-        }
-        _ => String::new(),
+    join_parts(content_parts(content).into_iter().flatten(), ' ').unwrap_or_default()
+}
+
+pub(crate) fn text_blocks(blocks: &[Value]) -> impl Iterator<Item = &str> {
+    blocks
+        .iter()
+        .filter(|block| BlockKind::of(block) == BlockKind::Text)
+        .filter_map(|block| block["text"].as_str())
+}
+
+/// An empty string or block list is valid content; other shapes are absent.
+pub(crate) fn content_parts(content: &Value) -> Option<impl Iterator<Item = &str>> {
+    let (plain, blocks) = match content {
+        Value::String(text) => (Some(text.as_str()), &[][..]),
+        Value::Array(blocks) => (None, blocks.as_slice()),
+        _ => return None,
+    };
+    Some(plain.into_iter().chain(text_blocks(blocks)))
+}
+
+pub(crate) fn join_parts<'a>(
+    mut parts: impl Iterator<Item = &'a str>,
+    separator: char,
+) -> Option<String> {
+    let mut text = parts.next()?.to_owned();
+    for part in parts {
+        text.push(separator);
+        text.push_str(part);
     }
+    Some(text)
+}
+
+/// Keep exactly `max` scalars when they fit. Only a further scalar costs the ellipsis.
+pub(crate) fn compact_preview<'a>(parts: impl IntoIterator<Item = &'a str>, max: usize) -> String {
+    const ELLIPSIS: &str = "...";
+    let mut text = String::with_capacity(max);
+    let mut remaining = max;
+    for part in parts {
+        let mut separator = !text.is_empty();
+        for ch in part.chars() {
+            if ch.is_whitespace() {
+                separator = !text.is_empty();
+                continue;
+            }
+            let width = 1 + usize::from(separator);
+            if width > remaining {
+                // A pending space can leave one of the ellipsis slots free.
+                for _ in remaining..ELLIPSIS.len() {
+                    text.pop();
+                }
+                text.truncate(text.trim_end().len());
+                text.push_str(ELLIPSIS);
+                return text;
+            }
+            if separator {
+                text.push(' ');
+                separator = false;
+            }
+            text.push(ch);
+            remaining -= width;
+        }
+    }
+    text
 }
 
 /// A wire message's `role`, parsed off the raw message.

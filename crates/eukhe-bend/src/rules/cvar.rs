@@ -145,18 +145,21 @@ impl Presses {
     pub fn new(binds: &Binds, aliases: &Aliases) -> Self {
         let mut opaque = Opaque::of(aliases);
         let mut keys: HashMap<String, usize> = HashMap::new();
-        let opened = Stepper::open_with(Entry::Cvar, |w| {
-            w.count(binds.iter().count());
-            for (key, body) in binds.iter() {
-                let next = keys.len();
-                let n = *keys.entry(key.to_owned()).or_insert(next);
-                w.count(n);
-                opaque.commands(w, body);
-            }
-            opaque.aliases(w, aliases);
-        });
-        let (table, reply) = expect_core(Entry::Cvar, opened);
-        expect_core(Entry::Cvar, read_reply(&reply, |_| Ok(())));
+        let opened = Stepper::open_with(
+            Entry::Cvar,
+            |w| {
+                w.count(binds.iter().count());
+                for (key, body) in binds.iter() {
+                    let next = keys.len();
+                    let n = *keys.entry(key.to_owned()).or_insert(next);
+                    w.count(n);
+                    opaque.commands(w, body);
+                }
+                opaque.aliases(w, aliases);
+            },
+            |_| Ok(()),
+        );
+        let (table, ()) = expect_core(Entry::Cvar, opened);
         Presses {
             opaque: Arc::new(opaque),
             keys: Arc::new(keys),

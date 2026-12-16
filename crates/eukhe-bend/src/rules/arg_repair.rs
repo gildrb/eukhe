@@ -217,9 +217,7 @@ enum To {
 
 fn decide(reader: &mut Reader<'_>, args: Vec<Arg>) -> Result<Verdict, WireError> {
     let verdict = if reader.tag_of(2, "an argument repair verdict")? == 0 {
-        if reader.count()? != args.len() {
-            return Err(WireError::malformed("one out per sent argument"));
-        }
+        reader.exact_count(args.len(), "one out per sent argument")?;
         let mut arguments = JsonObject::new();
         let mut coerced = Vec::new();
         for Arg { value, reading, .. } in args {

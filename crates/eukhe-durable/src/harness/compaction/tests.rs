@@ -458,6 +458,26 @@ fn a_compaction_counts_pastes_exactly_and_keeps_the_context_within_the_target() 
     assert_eq!(select_cut(&view, &EUKHE, WINDOW, &tokenizer), Some(7));
 }
 
+#[test]
+fn zero_usage_answer_does_not_replace_the_preceding_measured_turn() {
+    let tokenizer = Tokenizer::unknown_model();
+    let mut ids = Ids(0);
+    let entries = vec![
+        ids.entry("pi.assistant", vec![counted_answer("measured", 19)], None),
+        ids.entry(
+            "pi.assistant",
+            vec![counted_answer(&text("new", 7), 0)],
+            None,
+        ),
+    ];
+    let view = view(entries, None);
+    let extra = [user(text("planned", 11))];
+    assert_eq!(
+        super::measured_context(&view, extra.iter(), &tokenizer),
+        (19 + 7 + 11, 19)
+    );
+}
+
 /// The plan of a request that follows a turn the provider counted at
 /// `last` tokens and adds a paste of `paste` counted tokens.
 fn after_turn(last: u64, paste: usize) -> super::range::Plan {

@@ -8,7 +8,7 @@
 //! one shape, with char spans and the text each capture took.
 //! [`INCIDENT_RULES`] hands the incident shapes to eukhe-types' classifier.
 
-use crate::wire::{wire_text, Reader, Writer};
+use crate::wire::{Reader, Writer};
 use crate::{Entry, WireError};
 use eukhe_types::incident::{IncidentRules, IncidentShape, ShapeFit};
 
@@ -36,7 +36,7 @@ pub fn first(ids: &[u32], text: &str) -> Option<(usize, Fit)> {
     for id in ids {
         request.u32(*id);
     }
-    request.str(wire_text(text));
+    request.prefix(text);
     Entry::Shape.evaluate(&mut request, |reader| {
         reader.optional(|reader| Ok((reader.count()?, read_fit(reader)?)))
     })
@@ -52,7 +52,7 @@ pub fn first(ids: &[u32], text: &str) -> Option<(usize, Fit)> {
 #[must_use]
 pub fn all(id: u32, text: &str) -> Vec<Fit> {
     let mut request = Writer::new();
-    request.tag(1).u32(id).str(wire_text(text));
+    request.tag(1).u32(id).prefix(text);
     Entry::Shape.evaluate(&mut request, |reader| {
         (0..reader.count()?).map(|_| read_fit(reader)).collect()
     })

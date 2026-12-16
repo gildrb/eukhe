@@ -717,40 +717,37 @@ pub(super) fn fold_scan_entry(acc: &mut SessionScanAccumulator, raw: &str) -> Op
         }
         EntryType::Message => {
             acc.message_count += 1;
-            if let Some(message) = entry.message {
-                // The role span parses back on the read the fold always
-                // made; a non-string role parses to `None` here exactly as
-                // `Value::as_str` returned `None` for it before.
-                let role = raw_string(message.role).as_deref().map(MessageRole::parse);
-                acc.usage_scan
-                    .fold_message(&entry.id, role, message.usage.map(Usage::from));
-                if role == Some(MessageRole::Assistant) {
+            let Some(message) = entry.message else {
+                return Some(());
+            };
+            let first_user = match raw_string(message.role).as_deref().map(MessageRole::parse) {
+                Some(MessageRole::User) => acc.first_message.is_empty(),
+                Some(MessageRole::Assistant) => {
+                    acc.usage_scan
+                        .fold_assistant(entry.id, message.usage.map(Usage::from));
                     if let (Some(provider), Some(model_id)) =
                         (raw_string(message.provider), raw_string(message.model))
                     {
                         acc.model = Some((provider.into_owned(), model_id.into_owned()));
                     }
+                    false
                 }
-                if matches!(role, Some(MessageRole::User | MessageRole::Assistant)) {
-                    if let Some(timestamp) = raw_u64(message.timestamp) {
-                        acc.last_activity_ms =
-                            Some(acc.last_activity_ms.unwrap_or(0).max(timestamp));
-                    }
-                    let first_user =
-                        role == Some(MessageRole::User) && acc.first_message.is_empty();
-                    if first_user || acc.search_text_chars < SESSION_LIST_SEARCH_TEXT_MAX_CHARS {
-                        // Parse only the borrowed content span, and only
-                        // while the first message or corpus needs text.
-                        let text = message_content_text(message.content);
-                        acc.search_text_chars = append_capped_search_text(
-                            &mut acc.all_messages_text,
-                            &text,
-                            acc.search_text_chars,
-                        );
-                        if first_user {
-                            acc.first_message = text;
-                        }
-                    }
+                Some(MessageRole::ToolResult | MessageRole::Custom | MessageRole::Other) | None => {
+                    return Some(());
+                }
+            };
+            if let Some(timestamp) = raw_u64(message.timestamp) {
+                acc.last_activity_ms = Some(acc.last_activity_ms.unwrap_or(0).max(timestamp));
+            }
+            if first_user || acc.search_text_chars < SESSION_LIST_SEARCH_TEXT_MAX_CHARS {
+                let text = message_content_text(message.content);
+                acc.search_text_chars = append_capped_search_text(
+                    &mut acc.all_messages_text,
+                    &text,
+                    acc.search_text_chars,
+                );
+                if first_user {
+                    acc.first_message = text;
                 }
             }
         }

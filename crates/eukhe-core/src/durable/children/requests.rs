@@ -38,8 +38,7 @@ use super::Children;
 use crate::durable::deps::{HostCall, HostCallHandler, HostRequestRegistry};
 use crate::kernel::cancellation::AbortSignal;
 use crate::kernel::rlm_runtime::{
-    find_rlm_model_matches, RlmModelInfo, DEFAULT_RLM_MODEL_SEARCH_LIMIT,
-    MAX_RLM_MODEL_SEARCH_LIMIT,
+    ranked_models, DEFAULT_RLM_MODEL_SEARCH_LIMIT, MAX_RLM_MODEL_SEARCH_LIMIT,
 };
 
 /// Register every `rlm.*` handler of `children` onto `registry`. A spawn
@@ -252,20 +251,18 @@ async fn find_models(children: Arc<Children>, call: HostCall) -> anyhow::Result<
         .get_available(None, AuthOperationOptions::default())
         .await
         .map_err(|error| anyhow!("{error}"))?;
-    let models: Vec<RlmModelInfo> = available
-        .into_iter()
-        .map(|model| RlmModelInfo {
-            name: if model.name.is_empty() {
-                model.id.to_string()
-            } else {
-                model.name.to_string()
-            },
-            provider: model.provider.as_str().to_owned(),
-            id: model.id.to_string(),
-        })
-        .collect();
     let limit = usize::try_from(limit)?;
-    Ok(json!({ "models": find_rlm_model_matches(query, &models, limit) }))
+    Ok(json!({
+        "models": ranked_models(
+            query,
+            available.iter().map(|model| (
+                model.provider.as_str(),
+                model.id.as_ref(),
+                model.name.as_ref(),
+            )),
+            limit,
+        )
+    }))
 }
 
 async fn progress_note(children: Arc<Children>, call: HostCall) -> anyhow::Result<Value> {

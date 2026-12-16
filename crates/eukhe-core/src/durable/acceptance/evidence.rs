@@ -30,7 +30,6 @@ use futures::future::BoxFuture;
 use futures::FutureExt;
 use sha2::{Digest, Sha256};
 
-use super::docs::verdict_of;
 use super::ran::ran_commands;
 use super::strength::Pass;
 use super::workspace::{committed_work, user_messages, workspace_files};
@@ -502,7 +501,7 @@ impl Gatherer {
         Ok((
             verdict,
             CheckResult {
-                verdict: verdict_of(verdict),
+                verdict,
                 at: round.at,
                 summary,
                 evidence: cut(&evidence, MAX_EVIDENCE_CHARS),

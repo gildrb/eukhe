@@ -23,13 +23,13 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use eukhe_bend::rules::budget as core;
+pub use eukhe_types::budget::BudgetUse as Use;
 use eukhe_types::budget::{
     BudgetAmounts, BudgetDimension, BudgetLimits, BudgetReport, BUDGET_AMOUNT_MAX,
 };
 
 use crate::amounts::{
-    add, counted, deadline_ms, dimension, from_ask, limits_amounts, mask, sub, to_amt, to_ask,
-    unlimited,
+    add, counted, deadline_ms, from_ask, limits_amounts, mask, sub, to_amt, to_ask, unlimited,
 };
 use crate::record::{
     Account, ChildCarve, HoldRecord, Member, Op, Outcome, ParentRef, Record, RefusalRecord, State,
@@ -40,7 +40,7 @@ mod runs;
 mod step;
 
 use file::{remove_link, Locked, OpenMode};
-use step::{above, clip_offers, resume, sharing, side_keep, step, use_record};
+use step::{clip_offers, resume, sharing, side_keep, step, time_left};
 
 pub use runs::floor;
 
@@ -57,22 +57,6 @@ pub const TOOL_MIN_MS: u64 = 10_000;
 /// reserve's time once the stop is settled and the answer asked; one with
 /// less time left is refused.
 pub const FINAL_MIN_MS: u64 = 10_000;
-
-/// What a reservation is for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Use {
-    /// Work: it must leave the agent's final-answer reserve free.
-    Work,
-    /// The final answer: it may use everything past the reserves of the
-    /// agents above.
-    Final,
-    /// A side request of the agent, not its own turn (a title, a
-    /// classifier, a compaction, a memory or side question): it must leave
-    /// the agent's final-answer reserve free like work, is admitted while
-    /// the agent can still answer (`Working`, `WrapUp`), and a refusal changes
-    /// nothing of the agent: its phase stays.
-    Side,
-}
 
 /// Why nothing was taken.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -251,7 +235,7 @@ impl ReservationAsk<'_> {
         Op::Reserve {
             id: state.next_id,
             agent: agent.to_owned(),
-            use_: use_record(use_),
+            use_,
             label: label.to_owned(),
             key: key.map(str::to_owned),
             now_ms: now,
@@ -266,19 +250,13 @@ impl ReservationAsk<'_> {
 enum Standing<'a> {
     Root,
     Carved(&'a ParentRef),
-    Returned(&'a Account),
-}
-
-#[derive(Clone, Copy)]
-enum InFlight {
-    Wait,
-    Charge,
+    Returned,
 }
 
 fn standing(state: &State) -> Standing<'_> {
     match (&state.parent, &state.returned) {
         (Some(parent), _) => Standing::Carved(parent),
-        (None, Some(account)) => Standing::Returned(account),
+        (None, Some(_)) => Standing::Returned,
         (None, None) => Standing::Root,
     }
 }
@@ -329,13 +307,7 @@ fn carve_op(
         .ok_or_else(|| LedgerError::NotMember(agent.to_owned()))?;
     let time = match (limits.time_ms, state.limits.time_ms) {
         (Some(ms), _) => Some(ms),
-        (None, Some(_)) => Some(
-            state
-                .account
-                .until
-                .saturating_sub(now)
-                .saturating_sub(add(member.keep, above(state, agent)).time_ms),
-        ),
+        (None, Some(_)) => Some(time_left(state, agent, member.keep.time_ms, now)),
         (None, None) => None,
     };
     let limits = limits.with(BudgetDimension::Time, time);
@@ -351,16 +323,20 @@ fn carve_op(
     ))
 }
 
-fn carve_refusal(outcome: Outcome) -> Option<Refusal> {
+/// The refusal a caller sees for `outcome`: a short offer names its
+/// dimension, and an answer that grants nothing (or a grant a caller
+/// asks about) is stopped. A reservation's id is the account's next: it
+/// is never held, so an answer with no grant refuses.
+fn refusal_of(outcome: Outcome) -> Refusal {
     match outcome {
-        Outcome::Done => None,
+        Outcome::Refused {
+            refusal: RefusalRecord::Short(dimension),
+        } => Refusal::Short(dimension),
         Outcome::Granted { .. }
         | Outcome::Refused {
             refusal: RefusalRecord::Held | RefusalRecord::Stopped,
-        } => Some(Refusal::Stopped),
-        Outcome::Refused {
-            refusal: RefusalRecord::Short(dimension),
-        } => Some(Refusal::Short(dimension)),
+        }
+        | Outcome::Done => Refusal::Stopped,
     }
 }
 
@@ -384,7 +360,7 @@ fn receive_op(
     };
     match standing(state) {
         Standing::Carved(current) if current == &parent => None,
-        Standing::Returned(_) => Some(open(parent)),
+        Standing::Returned => Some(open(parent)),
         Standing::Root | Standing::Carved(_) => {
             let time = if until >= BUDGET_AMOUNT_MAX {
                 0
@@ -583,7 +559,7 @@ impl Ledger {
         if let Some(own) = Locked::open(&self.path(), OpenMode::Existing)? {
             let handed_back = own
                 .state()
-                .is_none_or(|state| matches!(standing(state), Standing::Returned(_)));
+                .is_none_or(|state| matches!(standing(state), Standing::Returned));
             if !handed_back {
                 return Err(LedgerError::AlreadyOpen(self.session_id.clone()));
             }
@@ -756,19 +732,8 @@ impl Ledger {
                 },
                 report,
             },
-            Outcome::Refused {
-                refusal: RefusalRecord::Short(dimension),
-            } => Reserved::Refused {
-                refusal: Refusal::Short(dimension),
-                report,
-            },
-            // The id is the account's next: it is never held. An answer
-            // with no grant refuses.
-            Outcome::Refused {
-                refusal: RefusalRecord::Held | RefusalRecord::Stopped,
-            }
-            | Outcome::Done => Reserved::Refused {
-                refusal: Refusal::Stopped,
+            refused => Reserved::Refused {
+                refusal: refusal_of(refused),
                 report,
             },
         })
@@ -929,9 +894,9 @@ impl Ledger {
         let carve = state.next_carve;
         let (op, limits) = carve_op(state, agent, child_session_id, limits, carve, now)?;
         let (locked, outcome) = locked.apply(op, now)?;
-        if let Some(refusal) = carve_refusal(outcome) {
+        if !matches!(outcome, Outcome::Done) {
             return Ok(CarveOutcome::Refused {
-                refusal,
+                refusal: refusal_of(outcome),
                 report: locked.report(&owner.session_id, agent, now),
             });
         }
@@ -1032,14 +997,9 @@ impl Ledger {
         let Some(lent) = locked.current.children.get(child_session_id) else {
             return Ok(ReclaimOutcome::NotLent);
         };
-        let in_flight = if force {
-            InFlight::Charge
-        } else {
-            InFlight::Wait
-        };
         let Some(handed) =
             self.sibling(child_session_id)
-                .hand_back(&owner.session_id, lent, in_flight)?
+                .hand_back(&owner.session_id, lent, force)?
         else {
             return Ok(ReclaimOutcome::Busy);
         };
@@ -1073,7 +1033,7 @@ impl Ledger {
         &self,
         parent_owner: &str,
         lent: &ChildCarve,
-        in_flight: InFlight,
+        force: bool,
     ) -> Result<Option<Account>, LedgerError> {
         let untouched = || Account {
             free: limits_amounts(&lent.limits).with(BudgetDimension::Time, 0),
@@ -1087,8 +1047,7 @@ impl Ledger {
         };
         match standing(state) {
             Standing::Carved(parent) if parent.session_id == parent_owner => {}
-            Standing::Returned(account) => return Ok(Some(account.clone())),
-            Standing::Root | Standing::Carved(_) => {
+            Standing::Returned | Standing::Root | Standing::Carved(_) => {
                 return Ok(Some(state.returned.clone().unwrap_or_default()));
             }
         }
@@ -1096,17 +1055,14 @@ impl Ledger {
         // The child's own live children first, each forced as this one is.
         drop(locked);
         for grandchild in &grandchildren {
-            if matches!(
-                self.reclaim(grandchild, matches!(in_flight, InFlight::Charge))?,
-                ReclaimOutcome::Busy
-            ) {
+            if matches!(self.reclaim(grandchild, force)?, ReclaimOutcome::Busy) {
                 return Ok(None);
             }
         }
         let (_, locked) = self.lock()?;
         let now = (self.clock)();
         // Every agent with a hold, once each, in order.
-        if matches!(in_flight, InFlight::Wait) && !locked.current.account.holds.is_empty() {
+        if !force && !locked.current.account.holds.is_empty() {
             return Ok(None);
         }
         let agents: BTreeSet<String> = locked

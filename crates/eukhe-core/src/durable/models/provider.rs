@@ -508,6 +508,25 @@ struct LoginWatch {
     accounts: Arc<AccountBook>,
 }
 
+impl LoginWatch {
+    /// Record this provider's failed refresh (`error`), which makes its next
+    /// request fail without leaving.
+    fn record_login_failure(&self, error: String) {
+        self.logins
+            .lock()
+            .unwrap_or_else(poisoned)
+            .insert(self.provider.clone(), error);
+    }
+
+    /// Clear this provider's recorded failed refresh.
+    fn clear_login_failure(&self) {
+        self.logins
+            .lock()
+            .unwrap_or_else(poisoned)
+            .remove(&self.provider);
+    }
+}
+
 impl OAuthAuth for LoginWatch {
     fn name(&self) -> &str {
         self.oauth.name()
@@ -535,10 +554,7 @@ impl OAuthAuth for LoginWatch {
                 .lock()
                 .unwrap_or_else(poisoned)
                 .remove(&(self.provider.clone(), identity));
-            self.logins
-                .lock()
-                .unwrap_or_else(poisoned)
-                .remove(&self.provider);
+            self.clear_login_failure();
             Ok(credential)
         })
     }
@@ -561,26 +577,20 @@ impl OAuthAuth for LoginWatch {
                 .get(&account)
                 .map(|dead| dead.error.clone());
             if let Some(error) = dead {
-                self.logins
-                    .lock()
-                    .unwrap_or_else(poisoned)
-                    .insert(self.provider.clone(), error);
+                self.record_login_failure(error);
                 return Ok(credential);
             }
             match self.oauth.refresh(credential.clone(), signal.clone()).await {
                 Ok(refreshed) => {
-                    self.logins
-                        .lock()
-                        .unwrap_or_else(poisoned)
-                        .remove(&self.provider);
+                    self.clear_login_failure();
                     Ok(refreshed)
                 }
                 Err(error) if signal.aborted() => Err(error),
                 Err(error) => {
-                    self.logins.lock().unwrap_or_else(poisoned).insert(
-                        self.provider.clone(),
-                        format!("OAuth refresh failed for {}: {error}", self.provider),
-                    );
+                    self.record_login_failure(format!(
+                        "OAuth refresh failed for {}: {error}",
+                        self.provider
+                    ));
                     Ok(credential)
                 }
             }
@@ -1013,7 +1023,8 @@ fn account_turn(
     waits: u64,
 ) -> AccountTurn {
     let provider = provider.as_str();
-    let Some(failure) = AccountFailure::of(message, wait_cap_ms(settings)) else {
+    let cap = wait_cap_ms(settings);
+    let Some(failure) = AccountFailure::of(message, cap) else {
         return AccountTurn::Stays;
     };
     let accounts = inner.accounts.accounts(provider);
@@ -1047,10 +1058,7 @@ fn account_turn(
             cause: cause.clone(),
         }
     };
-    match inner
-        .accounts
-        .step(provider, failure, now, wait_cap_ms(settings), waits)
-    {
+    match inner.accounts.step(provider, failure, now, cap, waits) {
         None => AccountTurn::Stays,
         Some(AccountStep::Use(account)) => go(&account.identity, 0),
         Some(AccountStep::Hold { account, until_ms }) => {
@@ -1203,6 +1211,8 @@ async fn backup_move(
     let now = now_millis();
     // The chain's facts, read under one lock: the guard ends with the
     // block, so no await point sees it.
+    let primary = model_reference(request.primary);
+    let moved: Vec<String> = request.moved.iter().map(model_reference).collect();
     let entries: Vec<backups::Entry> = {
         let parked = inner.parked_models.lock().unwrap_or_else(poisoned);
         std::iter::once(failing)
@@ -1211,21 +1221,20 @@ async fn backup_move(
                     .iter()
                     .filter_map(|reference| super::model_by_reference(&all, reference)),
             )
-            .map(|model| backups::Entry {
-                tried: model_reference(model) == model_reference(request.primary)
-                    || request
-                        .moved
-                        .iter()
-                        .any(|moved| model_reference(moved) == model_reference(model)),
-                dead: parked.contains_key(&model_reference(model)),
-                credentialed: credentialed(model),
-                allowed: allowlist_allows(settings, model),
-                images: !request.images || model.input.contains(&Modality::Image),
-                exhausted: backups::quota_exhausted(
-                    QuotaBoard::latest(model.provider.as_str()).as_ref(),
-                    now,
-                ),
-                model,
+            .map(|model| {
+                let reference = model_reference(model);
+                backups::Entry {
+                    tried: reference == primary || moved.iter().any(|moved| moved == &reference),
+                    dead: parked.contains_key(&reference),
+                    credentialed: credentialed(model),
+                    allowed: allowlist_allows(settings, model),
+                    images: model_serves_images(request, model),
+                    exhausted: backups::quota_exhausted(
+                        QuotaBoard::latest(model.provider.as_str()).as_ref(),
+                        now,
+                    ),
+                    model,
+                }
             })
             .collect()
     };
@@ -1277,10 +1286,8 @@ async fn model_move(
         return Move::Stays;
     };
     let available = credentialed_models(inner, carried, failing).await;
-    let serves = |model: &Model| {
-        allowlist_allows(settings, model)
-            && (!request.images || model.input.contains(&Modality::Image))
-    };
+    let serves =
+        |model: &Model| allowlist_allows(settings, model) && model_serves_images(request, model);
     let candidates: Vec<Model> = fallback::configured_models(settings, &available)
         .into_iter()
         .filter(|model| serves(model))
@@ -1404,6 +1411,12 @@ fn record_move(inner: &Inner, from: &Model, to: &Model, reason: &str) {
 /// unreadable policy: no failover may bypass the configured allowlist).
 fn allowlist_allows(settings: &SettingsManager, candidate: &Model) -> bool {
     super::enforce_allowlist(settings, &model_reference(candidate)).is_ok()
+}
+
+/// Whether `model` can serve `request`'s images (a request without images
+/// is served by every model).
+fn model_serves_images(request: &MoveRequest<'_>, model: &Model) -> bool {
+    !request.images || model.input.contains(&Modality::Image)
 }
 
 // ---------------------------------------------------------------------------
@@ -1762,30 +1775,34 @@ async fn create_wake_job(inner: &Inner, resume_at_ms: u64) -> Option<String> {
     Some(job.id)
 }
 
-/// Whether the job `job_id` is still scheduled (Active) among `jobs`: the
-/// live-park check and the cancel guard ask it of one job list.
-fn job_is_active(jobs: &[AgentCronJob], job_id: &str) -> bool {
-    jobs.iter()
-        .any(|job| job.id == job_id && job.status == JobStatus::Active)
+/// The park's wake job `job_id` in `store`, read by `read`, when present.
+fn wake_job_in<T>(
+    store: &AgentCronJobStore,
+    job_id: &str,
+    read: impl FnOnce(&AgentCronJob) -> T,
+) -> Option<T> {
+    store.list().iter().find(|job| job.id == job_id).map(read)
+}
+
+/// Whether `store`'s wake job `job_id` is still scheduled (Active).
+fn wake_job_active_in(store: &AgentCronJobStore, job_id: &str) -> bool {
+    wake_job_in(store, job_id, |job| job.status == JobStatus::Active).unwrap_or(false)
 }
 
 /// Whether the park's wake job is still scheduled (Active).
 fn wake_job_active(inner: &Inner, job_id: &str) -> bool {
-    job_is_active(&cron_store(inner).list(), job_id)
+    wake_job_active_in(&cron_store(inner), job_id)
 }
 
 /// Whether the park's wake job has fired its resume marker.
 fn wake_job_fired(inner: &Inner, job_id: &str) -> bool {
-    cron_store(inner)
-        .list()
-        .iter()
-        .any(|job| job.id == job_id && job.run_count > 0)
+    wake_job_in(&cron_store(inner), job_id, |job| job.run_count > 0).unwrap_or(false)
 }
 
 /// Cancel a pending wake job (a completed — fired — job stays).
 fn cancel_wake_job(inner: &Inner, job_id: &str) {
     let store = cron_store(inner);
-    if job_is_active(&store.list(), job_id) {
+    if wake_job_active_in(&store, job_id) {
         if let Err(error) = store.cancel(job_id, now_millis()) {
             tracing::warn!(%error, "quota park wake-job cancel failed");
         }

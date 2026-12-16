@@ -8,7 +8,7 @@ use crate::cron::JobSource;
 
 use eukhe_bend::rules::cron::{self as rule, Again, Halt};
 
-use super::facts::{fact_of, job_status, next_text};
+use super::facts::{fact_of, next_text};
 use super::state::heartbeat_of;
 use super::{
     iso_from_millis, AgentCronJobStore, CreateAgentCronJobInput, HeartbeatManagementAction,
@@ -145,7 +145,7 @@ impl AgentCronJobStore {
                         }
                     };
                     job.next_run_at = next_text(job, becomes.next, now)?;
-                    job.status = job_status(becomes.status);
+                    job.status = becomes.status;
                     job.failure_streak = becomes.streak;
                     job.updated_at = now_iso;
                     Some(job)

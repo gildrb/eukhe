@@ -39,8 +39,8 @@ pub(crate) use pending::pending_work_hook;
 pub(crate) use progress::{compared, stall_check, Last, Stall};
 pub use stack::{End, Layer, LayerKind, Loop, Verdict};
 pub use work_left::{
-    extension as work_left_extension, run_left, tool_acted, FoundLeft, WorkLeftOutcome,
-    WorkLeftRecord,
+    entry_acted, extension as work_left_extension, run_left, tool_acted, FoundLeft,
+    WorkLeftOutcome, WorkLeftRecord,
 };
 pub(crate) use work_left::{
     found_left, judge_answer, left_continuation, left_notice, newest_input, read_work,

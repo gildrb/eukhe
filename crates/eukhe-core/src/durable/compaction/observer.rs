@@ -24,7 +24,6 @@
 //! `_checkCompaction` reported state, keyed `overflow:<entry id>`); with
 //! nothing to cut it appends the skip row.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use eukhe_ai::utils::overflow::is_context_overflow;
@@ -47,7 +46,6 @@ use eukhe_durable::types::{
 use eukhe_types::pi_ai::{Message, StopReason};
 use eukhe_types::session::CustomMessage;
 use futures::FutureExt;
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::super::{custom_entry_draft, OpenedSession, SessionHost};
@@ -55,6 +53,8 @@ use super::{CompactionRuntime, HostDeps};
 use crate::durable::messages::{
     create_compaction_outcome_message, CompactionOutcomeKind, CompactionOutcomeReason,
 };
+
+pub use crate::durable::OutcomesState;
 
 /// The reported failure of a run whose one overflow compaction did not make
 /// the retried request fit (TS `_checkCompaction` text).
@@ -79,13 +79,6 @@ static OUTCOMES_DOC: ConversationDoc<OutcomesState> = match ConversationDoc::def
     Ok(token) => token,
     Err(_) => panic!("eukhe.compaction.outcomes has a valid version"),
 };
-
-/// The task ids whose settle already produced its outcome row, `true`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct OutcomesState {
-    /// The task ids whose settle already produced its outcome row.
-    pub recorded: HashMap<String, bool>,
-}
 
 /// One commit fact the observer services.
 enum Observed {
@@ -134,7 +127,7 @@ pub(crate) fn start(
     opened: OpenedSession,
 ) -> futures::future::BoxFuture<'static, SessionResult<Option<super::super::ServiceStop>>> {
     async move {
-        let (events, mut event_rx) = tokio::sync::mpsc::unbounded_channel::<Observed>();
+        let (events, event_rx) = tokio::sync::mpsc::unbounded_channel::<Observed>();
         let barrier_events = events.clone();
         let (barrier_harness, barrier_root) = (opened.harness.clone(), opened.root.id());
         let barrier: super::super::deps::ObserverBarrier = Arc::new(move || {
@@ -189,45 +182,11 @@ pub(crate) fn start(
                 }
             },
         ))?;
-        let close = Arc::new(tokio::sync::Notify::new());
-        let close_signal = Arc::clone(&close);
-        // `notify_one` stores a permit for the next waiter, so a close fired
-        // before the service task first polls (nothing else parks between the
-        // service start and the stop) still ends it, like a TS promise.
-        let subscription = opened.harness.subscribe_close(Arc::new(move || {
-            close_signal.notify_one();
-        }))?;
-        let service_runtime = Arc::clone(&runtime);
-        let task_close = Arc::clone(&close);
-        let task = tokio::spawn(async move {
-            loop {
-                tokio::select! {
-                    event = event_rx.recv() => {
-                        let Some(event) = event else { break };
-                        service(&service_runtime, event).await;
-                    }
-                    () = task_close.notified() => {
-                        // A session close stops the service right after a
-                        // run settles (print mode): the facts its last
-                        // commits queued still get their rows.
-                        while let Ok(event) = event_rx.try_recv() {
-                            service(&service_runtime, event).await;
-                        }
-                        break;
-                    }
-                }
-            }
-        });
-        let stop: super::super::ServiceStop = Box::new(move || {
-            async move {
-                drop(commits);
-                drop(subscription);
-                close.notify_one();
-                let _ = task.await;
-            }
-            .boxed()
-        });
-        Ok(Some(stop))
+        crate::durable::service_task::start(&opened.harness, [commits], move |close| {
+            crate::durable::service_task::drain(event_rx, close, async move |event| {
+                service(&runtime, event).await;
+            })
+        })
     }
     .boxed()
 }
@@ -327,12 +286,9 @@ async fn run_compacted_for_overflow(
     entry_id: EntryId,
     cx: &Context,
 ) -> anyhow::Result<bool> {
-    let mut cursor = None;
-    loop {
-        let page = conversation
-            .entries(ConversationEntryQuery::default(), 64, cursor, cx)
-            .await?;
-        for entry in page.items {
+    let mut pages = conversation.entry_pages(ConversationEntryQuery::default(), 64, cx);
+    while let Some(entries) = pages.next_page().await? {
+        for entry in entries {
             if entry.id >= entry_id {
                 continue;
             }
@@ -346,11 +302,8 @@ async fn run_compacted_for_overflow(
                 return Ok(true);
             }
         }
-        cursor = page.next;
-        if cursor.is_none() {
-            return Ok(false);
-        }
     }
+    Ok(false)
 }
 
 /// The settle of one task record, when it is a terminal `pi.compaction`.
@@ -489,34 +442,8 @@ async fn outcome_row(
     cx: &Context,
 ) -> anyhow::Result<()> {
     let draft_entry = row_draft(row)?;
-    let conversation_id = conversation.id();
-    conversation
-        .commit(
-            move |tx| async move {
-                let draft = tx.doc(&OUTCOMES_DOC, conversation_id).await?;
-                // The document root is `OutcomesState`: its `recorded` key
-                // holds the task-id map.
-                let mut recorded: HashMap<String, bool> = match draft.get("recorded")? {
-                    Some(item) => eukhe_chord::json::from_json(&item.to_value()?)?,
-                    None => HashMap::new(),
-                };
-                if recorded.contains_key(task_id.as_str()) {
-                    // Already recorded: this settle is a replay.
-                    return Ok(());
-                }
-                recorded.insert(task_id, true);
-                draft.set(
-                    "recorded",
-                    eukhe_chord::json::to_json(&recorded)
-                        .map_err(eukhe_durable::session::SessionError::other)?,
-                )?;
-                tx.append_entry(conversation_id, draft_entry).await?;
-                Ok(())
-            },
-            cx,
-        )
-        .await?;
-    Ok(())
+    crate::durable::append_recorded_entry(conversation, &OUTCOMES_DOC, task_id, draft_entry, cx)
+        .await
 }
 
 /// Submit the post-compaction `ipython_state` notice when a kernel of the

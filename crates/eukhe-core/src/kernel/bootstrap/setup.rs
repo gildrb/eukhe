@@ -11,8 +11,8 @@
 //! `kernel_setup_uses_only_present` and `kernel_setup_ends_started` in
 //! `laws/kernel_local.bend`).
 
-use eukhe_bend::wire::{Reader, WireError, Writer};
-use eukhe_bend::{Entry, Error};
+use eukhe_bend::wire::{WireError, Writer};
+use eukhe_bend::Entry;
 
 /// What of the pinned kernel toolchain is on disk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,7 +42,27 @@ pub(crate) enum SetupStep {
 
 /// The steps for what the setup finds (the compiled Bend core's plan).
 pub(crate) fn setup_steps(have: Have) -> Vec<SetupStep> {
-    eukhe_bend::expect_core(Entry::KernelLocal, ask(have))
+    let mut request = Writer::new();
+    request
+        .tag(0)
+        .bool(have.uv)
+        .bool(have.python)
+        .bool(have.env);
+    let actions = Entry::KernelLocal.evaluate(&mut request, |reader| {
+        let count = reader.count()?;
+        let mut acts = Vec::with_capacity(count.min(4));
+        for _ in 0..count {
+            acts.push(match reader.tag_of(4, "a setup action")? {
+                0 => Act::FetchUv(reader.bool()?),
+                1 => Act::FetchPython(reader.bool()?),
+                2 => Act::MakeEnv,
+                // `tag_of` answers a tag below 4: this is 3.
+                _ => Act::Run,
+            });
+        }
+        Ok(acts)
+    });
+    eukhe_bend::expect_core(Entry::KernelLocal, steps_of(&actions))
 }
 
 /// One action of the core's plan.
@@ -58,30 +78,6 @@ enum Act {
     MakeEnv,
     /// The kernel starts.
     Run,
-}
-
-fn ask(have: Have) -> Result<Vec<SetupStep>, Error> {
-    let mut request = Writer::new();
-    request
-        .tag(0)
-        .bool(have.uv)
-        .bool(have.python)
-        .bool(have.env);
-    let reply = eukhe_bend::call(Entry::KernelLocal, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let count = reader.count()?;
-    let mut acts = Vec::with_capacity(count.min(4));
-    for _ in 0..count {
-        acts.push(match reader.tag_of(4, "a setup action")? {
-            0 => Act::FetchUv(reader.bool()?),
-            1 => Act::FetchPython(reader.bool()?),
-            2 => Act::MakeEnv,
-            // `tag_of` answers a tag below 4: this is 3.
-            _ => Act::Run,
-        });
-    }
-    reader.end()?;
-    steps_of(&acts).map_err(Error::from)
 }
 
 /// The steps the plan `acts` describes. A plan ends with the start and

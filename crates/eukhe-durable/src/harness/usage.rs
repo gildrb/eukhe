@@ -129,20 +129,22 @@ fn add_usage_to_draft(total: &Draft, usage: &Usage) -> SessionResult<()> {
     Ok(())
 }
 
-/// Add every counter of `usage` to `total`; optional counters are added
-/// once either side reports them.
+/// Add every counter of `usage` to `total`; counters saturate at `u64::MAX`,
+/// and optional counters are added once either side reports them.
 pub fn add_usage(total: &mut Usage, usage: &Usage) {
-    total.input += usage.input;
-    total.output += usage.output;
-    total.cache_read += usage.cache_read;
-    total.cache_write += usage.cache_write;
-    total.total_tokens += usage.total_tokens;
-    if let Some(value) = usage.cache_write_1h {
-        total.cache_write_1h = Some(total.cache_write_1h.unwrap_or(0) + value);
-    }
-    if let Some(value) = usage.reasoning {
-        total.reasoning = Some(total.reasoning.unwrap_or(0) + value);
-    }
+    let add_optional = |current: Option<u64>, next: Option<u64>| {
+        next.map_or(current, |n| {
+            Some(current.unwrap_or_default().saturating_add(n))
+        })
+    };
+
+    total.input = total.input.saturating_add(usage.input);
+    total.output = total.output.saturating_add(usage.output);
+    total.cache_read = total.cache_read.saturating_add(usage.cache_read);
+    total.cache_write = total.cache_write.saturating_add(usage.cache_write);
+    total.total_tokens = total.total_tokens.saturating_add(usage.total_tokens);
+    total.cache_write_1h = add_optional(total.cache_write_1h, usage.cache_write_1h);
+    total.reasoning = add_optional(total.reasoning, usage.reasoning);
     total.cost.input += usage.cost.input;
     total.cost.output += usage.cost.output;
     total.cost.cache_read += usage.cost.cache_read;

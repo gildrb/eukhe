@@ -5,7 +5,7 @@
 //! string of the status, the body, the message and a provider's prefix;
 //! and the cut of a text to a cap.
 
-use crate::wire::{saturate, wire_text, Writer};
+use crate::wire::{saturate, Writer};
 use crate::Entry;
 
 /// What one place of a provider error holds, as the core reads it.
@@ -35,7 +35,7 @@ pub struct Shown<'a> {
 }
 
 fn put_text(writer: &mut Writer, text: Option<&str>) {
-    writer.optional(text.map(wire_text), Writer::str);
+    writer.optional(text, Writer::prefix);
 }
 
 fn put_probe(writer: &mut Writer, probe: Probe<'_>) {
@@ -44,10 +44,10 @@ fn put_probe(writer: &mut Writer, probe: Probe<'_>) {
             writer.tag(0);
         }
         Probe::Text(text) => {
-            writer.tag(1).str(wire_text(text));
+            writer.tag(1).prefix(text);
         }
         Probe::Object(text) => {
-            writer.tag(2).str(wire_text(text));
+            writer.tag(2).prefix(text);
         }
     }
 }
@@ -73,7 +73,7 @@ pub fn show(parts: &Shown<'_>) -> String {
     put_text(&mut request, parts.status);
     put_text(&mut request, parts.body);
     put_text(&mut request, parts.prefix);
-    request.str(wire_text(parts.message));
+    request.prefix(parts.message);
     Entry::ErrorBody.evaluate(&mut request, crate::wire::read_string)
 }
 
@@ -82,7 +82,7 @@ pub fn show(parts: &Shown<'_>) -> String {
 #[must_use]
 pub fn truncate(text: &str, cap: usize) -> String {
     let mut request = Writer::new();
-    request.tag(2).str(wire_text(text)).nat(saturate(cap));
+    request.tag(2).prefix(text).nat(saturate(cap));
     Entry::ErrorBody.evaluate(&mut request, crate::wire::read_string)
 }
 

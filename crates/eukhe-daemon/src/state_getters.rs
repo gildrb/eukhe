@@ -18,7 +18,7 @@ use eukhe_durable::harness::derive_view;
 use eukhe_durable::harness::types::{ContextOptions, ContextView, PromptInput};
 use eukhe_durable::session::SessionResult;
 use eukhe_durable::types::EntryRecord;
-use eukhe_tokens::{ModelRef, Tokenizer};
+use eukhe_tokens::Tokenizer;
 use eukhe_types::daemon::{
     ChatViewSnapshot, MemoryReply, MemorySnapshot, MemoryStatusSnapshot, MemoryTree,
     MemoryTreeReply, MemoryZoom,
@@ -30,7 +30,7 @@ use crate::context_tree_cache::WalkRequest;
 use crate::worker::durable_host::wire_messages::{
     assistant_context_tokens, entry_wire_message_with, transcript_messages_of, transcript_rows,
 };
-use crate::worker::{lock_core, model_metadata, CommandResult, HostedSession, Worker};
+use crate::worker::{lock_core, model_identity, shown_model, CommandResult, HostedSession, Worker};
 
 impl Worker {
     /// `get_connection_state`: the connection state block (the same shape
@@ -59,8 +59,9 @@ impl Worker {
     /// overlaid.
     pub(crate) async fn handle_get_context_tree(&self) -> CommandResult {
         let hosted = self.ready_session()?;
-        let (label, ledger, model, session_id, parent_id) = {
+        let (label, ledger, identity, catalog, session_id, parent_id) = {
             let core = lock_core(&self.core);
+            let catalog = shown_model(&core, &self.session);
             (
                 core.session_name
                     .clone()
@@ -68,12 +69,13 @@ impl Worker {
                 core.view
                     .as_ref()
                     .map_or_default(|view| view.translator.mirror().usage.clone()),
-                model_metadata(&core, &self.session),
+                model_identity(&core, catalog.as_ref()),
+                catalog,
                 (!core.session_id.is_empty()).then(|| core.session_id.clone()),
                 core.rlm_child_id.clone(),
             )
         };
-        let meter = ContextMeter::of_wire(model.as_ref());
+        let meter = catalog.as_ref().and_then(ContextMeter::of_model);
         let main = hosted.main()?;
         let context_usage = match meter {
             Some(meter) => {
@@ -97,10 +99,7 @@ impl Worker {
         let (own_usage, own_usage_by_model) = ledger_usage(&ledger);
         // The total is the session's own spend plus each child's total
         // (the children's spend lives in their own sessions).
-        let mut total_usage = own_usage.clone();
-        for child_total in children.iter().filter_map(|child| child.get("totalUsage")) {
-            usage::add_usage(&mut total_usage, child_total);
-        }
+        let total_usage = usage::tree_total(&own_usage, &children);
         let mut tree = json!({
             "id": "root",
             "label": label,
@@ -109,16 +108,14 @@ impl Worker {
             "totalUsage": total_usage,
             "children": children,
         });
-        if let Some(model) = model.as_ref().and_then(|model| {
-            Some(json!({ "provider": model.get("provider")?, "id": model.get("id")? }))
-        }) {
+        if let Some(model) = identity {
             tree["model"] = model;
         }
         if let Some(usage) = context_usage {
             tree["contextUsage"] = usage;
         }
         if let Some(by_model) = own_usage_by_model {
-            tree["ownUsageByModel"] = json!(by_model);
+            tree["ownUsageByModel"] = Value::Array(by_model);
         }
         Ok(Some(tree))
     }
@@ -141,7 +138,7 @@ impl Worker {
             })
         });
         self.context_tree
-            .poke_refresh(self.config.agent_dir.clone(), request);
+            .poke_refresh(&self.config.agent_dir, request);
     }
 
     /// `get_commands` (TS `createAgentConnectionCommands`): prompt
@@ -331,26 +328,6 @@ pub struct ContextMeter {
 }
 
 impl ContextMeter {
-    /// The meter of a wire model (`model_metadata`): its positive
-    /// `contextWindow` and the tokenizer of its `id`, `provider` and `api`;
-    /// `None` when the model or its window is unknown.
-    pub(crate) fn of_wire(model: Option<&Value>) -> Option<Self> {
-        let model = model?;
-        let window = model
-            .get("contextWindow")
-            .and_then(Value::as_u64)
-            .filter(|window| *window > 0)?;
-        let field = |key: &str| model.get(key).and_then(Value::as_str).unwrap_or_default();
-        Some(Self {
-            window,
-            tokenizer: Tokenizer::for_model(ModelRef {
-                id: field("id"),
-                provider: field("provider"),
-                api: field("api"),
-            }),
-        })
-    }
-
     /// The meter of a catalog model; `None` when its window is unknown.
     pub(crate) fn of_model(model: &Model) -> Option<Self> {
         (model.context_window > 0).then(|| Self {
@@ -545,10 +522,7 @@ async fn render_system_prompt(hosted: &HostedSession, cx: &Context) -> SessionRe
 // lives in the child module.
 mod usage;
 
-pub(crate) use usage::{
-    compute_own_and_total_usage, compute_own_usage_by_model, empty_usage, ledger_usage,
-    worker_model_registry,
-};
+pub(crate) use usage::{branch_usage, empty_usage, ledger_usage, worker_model_registry};
 
 mod resources;
 pub(crate) use resources::connection_commands;

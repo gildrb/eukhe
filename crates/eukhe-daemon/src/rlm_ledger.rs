@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::lease::canonical_session_path;
+use crate::session_usage::SessionUsageSummary;
 use crate::util::now_iso;
 
 // The read-back machinery (the wire record grammar, the line parser, the
@@ -70,6 +71,13 @@ pub const RLM_LEDGER_DIR: &str = "rlm-ledger";
 /// Bounded read: a ledger beyond these limits fails closed loudly.
 pub const RLM_LEDGER_MAX_BYTES: u64 = 32 * 1024 * 1024;
 pub const RLM_LEDGER_MAX_RECORDS: usize = 100_000;
+
+/// An empty spend bucket (no captured or readable descendant usage).
+const ZERO_USAGE: SessionUsageSummary = SessionUsageSummary {
+    input_tokens: 0,
+    output_tokens: 0,
+    cost: 0.0,
+};
 
 /// Why a child's edge was tombstoned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -140,6 +148,11 @@ pub fn rlm_ledger_path(agent_dir: &Path, sessions_dir: &Path) -> PathBuf {
     agent_dir.join(RLM_LEDGER_DIR).join(format!("{hash}.jsonl"))
 }
 
+/// Whether `edge` is live and its canonical child path is `target`.
+fn live_edge_at_path(edge: &RlmLedgerEdge, target: &Path) -> bool {
+    edge.deleted.is_none() && canonical_session_path(Path::new(&edge.child)) == target
+}
+
 impl RlmSpawnLedger {
     /// Ledger over one sessions dir, with a caller-supplied log sink for
     /// degraded reads and seed skips.
@@ -199,9 +212,7 @@ impl RlmSpawnLedger {
         let child_path_text = child_path.to_string_lossy().to_string();
         let state = self.replay_cached()?;
         for edge in state.iter() {
-            let edge_child = canonical_session_path(Path::new(&edge.child));
-            if edge.deleted.is_none() && edge_child == child_path && edge.child_id != input.child_id
-            {
+            if live_edge_at_path(edge, &child_path) && edge.child_id != input.child_id {
                 bail!(
                     "RLM ledger: duplicate child session path {child_path_text} (already {})",
                     edge.child_id
@@ -252,7 +263,7 @@ impl RlmSpawnLedger {
         let target = canonical_session_path(Path::new(child));
         let state = self.replay_cached()?;
         for edge in state.iter() {
-            if edge.deleted.is_none() && canonical_session_path(Path::new(&edge.child)) == target {
+            if live_edge_at_path(edge, &target) {
                 self.append_canonical_rename(&edge.child_id, &target, name)?;
             }
         }
@@ -387,7 +398,6 @@ impl RlmSpawnLedger {
     pub fn deleted_descendant_usage_by_parent(
         &self,
     ) -> Result<HashMap<String, crate::session_usage::SessionUsageSummary>> {
-        use crate::session_usage::SessionUsageSummary;
         self.seed_once();
         let edges = self.replay_cached()?;
         let canonical = |path: &str| {
@@ -428,11 +438,6 @@ impl RlmSpawnLedger {
             snapshot_by_path.insert(child.clone(), edge.deleted_usage.as_ref());
             children_by_parent.entry(parent).or_default().push(child);
         }
-        let zero = || SessionUsageSummary {
-            input_tokens: 0,
-            output_tokens: 0,
-            cost: 0.0,
-        };
         let add = |mut left: SessionUsageSummary, right: &SessionUsageSummary| {
             // Saturating: the bucket feeds billable rollups — a huge
             // snapshot must not panic in debug or wrap to an underbill in
@@ -450,7 +455,7 @@ impl RlmSpawnLedger {
                 // surviving legacy transcript is one stat per child.
                 None => crate::session_store::read_session_info(Path::new(path))
                     .and_then(|info| info.usage)
-                    .unwrap_or_else(zero),
+                    .unwrap_or(ZERO_USAGE),
             }
         };
         // A claimed path has one parent, so no two siblings can queue
@@ -488,7 +493,7 @@ impl RlmSpawnLedger {
             let total = children
                 .iter()
                 .filter_map(|child| contribution.get(child.as_str()))
-                .fold(zero(), add);
+                .fold(ZERO_USAGE, add);
             if total.input_tokens > 0 || total.output_tokens > 0 || total.cost > 0.0 {
                 usage_by_parent.insert(parent.clone(), total);
             }
@@ -567,8 +572,7 @@ impl RlmSpawnLedger {
         self.replay_cached().is_ok_and(|state| {
             state.iter().any(|edge| {
                 edge.child_id == child_id
-                    && edge.deleted.is_none()
-                    && canonical_session_path(Path::new(&edge.child)) == child
+                    && live_edge_at_path(edge, &child)
                     && is_session(Path::new(&edge.child))
                     && is_session(Path::new(&edge.parent))
             })

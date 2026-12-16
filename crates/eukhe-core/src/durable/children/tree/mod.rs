@@ -12,7 +12,6 @@
 //! units ([`plan::refine`], [`plan::mask`]) and keeps the crown between
 //! calls.
 
-mod crown;
 mod plan;
 
 #[cfg(test)]
@@ -35,11 +34,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::durable::autonomous::read_doc;
 use crate::durable::deps::{SessionRole, SessionShape};
-use crown::CrownDoc;
-pub(crate) use crown::DirDoc;
-pub(crate) use plan::{
-    child_limits, dimension, hold, mask, paths, refine_all, spent, unit_path, MAX_NODES,
-};
+pub(crate) use plan::{child_limits, dimension, hold, mask, paths, spent, unit_path, MAX_NODES};
 
 /// The text a spawn of a session outside the agent tree reads.
 pub(crate) const OUTSIDE_TREE: &str =
@@ -88,21 +83,13 @@ pub(crate) fn split_room(place: &TreePlace) -> Option<(u64, u64)> {
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub(crate) enum Slot {
     /// A split child of this session.
-    Side { dir: DirDoc },
+    Side { dir: Dir },
     /// Help leaf `index` of this session.
     Help { index: usize },
     /// The tree's root under main (main keeps no crown).
     Root,
     /// A node of a crown its spawner keeps itself (a workflow's batch).
     External,
-}
-
-impl Slot {
-    /// The split side, for a split child.
-    #[must_use]
-    pub(crate) fn side(dir: Dir) -> Self {
-        Self::Side { dir: dir.into() }
-    }
 }
 
 /// How a node's run ended, as its parent records it.
@@ -163,7 +150,7 @@ pub(crate) struct Facts {
 pub(crate) struct Local {
     /// Unit paths; index = position in every scope and patch.
     pub(crate) units: Vec<String>,
-    crown: CrownDoc,
+    crown: Crown,
     /// The session's depth below the tree's root.
     pub(crate) depth: u64,
     /// The nodes the session may hold, itself included.
@@ -183,7 +170,7 @@ pub(crate) struct Local {
     pub(crate) helps: Vec<u64>,
     /// The sides already run again once.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    redone: Vec<DirDoc>,
+    redone: Vec<Dir>,
     /// Nodes lent to crowns its spawner keeps itself (a workflow's
     /// batches), by key; they count in `given` until returned.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -271,7 +258,7 @@ fn deadline_ms(deadline: Lim) -> Option<u64> {
 /// The node at `slot` in `crown`, for a slot of this session's crown.
 fn status_at(crown: &Crown, slot: Slot) -> Option<Status> {
     match slot {
-        Slot::Side { dir } => crown.tree.at(&[dir.into()]).map(|node| node.info().status),
+        Slot::Side { dir } => crown.tree.at(&[dir]).map(|node| node.info().status),
         Slot::Help { index } => crown.helps.get(index).map(|help| help.status),
         Slot::Root | Slot::External => None,
     }
@@ -291,7 +278,7 @@ impl Local {
         let crown = Crown::root(vec![true; units.len()], limit, deadline_lim(place.deadline));
         Self {
             units,
-            crown: (&crown).into(),
+            crown,
             depth: u64::try_from(place.path.len()).unwrap_or(u64::MAX),
             allowance: place.allowance,
             given: 0,
@@ -306,26 +293,34 @@ impl Local {
 
     /// The local crown.
     #[must_use]
-    pub(crate) fn crown(&self) -> Crown {
-        (&self.crown).into()
+    pub(crate) fn crown(&self) -> &Crown {
+        &self.crown
     }
 
-    fn with_crown(&self, crown: &Crown) -> Self {
+    fn with_crown(&self, crown: Crown, units: Vec<String>) -> Self {
         Self {
-            crown: crown.into(),
-            ..self.clone()
+            crown,
+            units,
+            depth: self.depth,
+            allowance: self.allowance,
+            given: self.given,
+            dimension: self.dimension,
+            left: self.left,
+            right: self.right,
+            helps: self.helps.clone(),
+            redone: self.redone.clone(),
+            lent: self.lent.clone(),
         }
     }
 
     /// The bounds the core decides this crown's events under.
     #[must_use]
     pub(crate) fn bounds(&self) -> Bounds {
-        let crown = self.crown();
         plan::bounds(
             self.depth,
             self.allowance,
             self.given,
-            crown.tree.info().deadline,
+            self.crown.tree.info().deadline,
         )
     }
 
@@ -335,32 +330,29 @@ impl Local {
     ///
     /// The core's refusal; the crown stays.
     pub(crate) fn step(&self, event: &CrownEvent) -> Result<Self, Refusal> {
-        agent_tree::step(self.bounds(), &self.crown(), event).map(|crown| self.with_crown(&crown))
+        agent_tree::step(self.bounds(), &self.crown, event)
+            .map(|crown| self.with_crown(crown, self.units.clone()))
     }
 
     /// What the session may still spend or give.
     #[must_use]
     pub(crate) fn free(&self) -> Lim {
-        agent_tree::free(&self.crown(), &[]).unwrap_or(Lim::Value(0))
+        agent_tree::free(&self.crown, &[]).unwrap_or(Lim::Value(0))
     }
 
     /// The session's facts for a spawner outside its crown.
     #[must_use]
     pub(crate) fn facts(&self) -> Facts {
-        let crown = self.crown();
-        let own = match &crown.tree {
-            Node::Leaf(info) => info.scope.clone(),
-            Node::Split { own, .. } => own.clone(),
+        let own = match &self.crown.tree {
+            Node::Leaf(info) => &info.scope,
+            Node::Split { own, .. } => own,
         };
         Facts {
-            write_scope: paths(&self.units, &own),
+            write_scope: paths(&self.units, own),
             depth: self.depth,
-            remaining: self
-                .allowance
-                .saturating_sub(self.given)
-                .saturating_sub(plan::size(&crown)),
+            remaining: self.remaining(),
             free: self.free(),
-            deadline: crown.tree.info().deadline,
+            deadline: self.crown.tree.info().deadline,
         }
     }
 
@@ -382,13 +374,10 @@ impl Local {
             |paths: &[String]| paths.iter().map(|path| unit_path(path)).collect::<Vec<_>>();
         let (left, right) = (normal(&request.left), normal(&request.right));
         let own = request.own.as_deref().map(normal);
-        let named: Vec<String> = left
-            .iter()
-            .chain(&right)
-            .chain(own.iter().flatten())
-            .cloned()
-            .collect();
-        let (crown, units) = refine_all(self.crown(), &self.units, &named);
+        let (crown, units) = left.iter().chain(&right).chain(own.iter().flatten()).fold(
+            (self.crown.clone(), self.units.clone()),
+            |(crown, units), path| plan::refine(crown, units, path),
+        );
         let (left_mask, right_mask) = (mask(&units, &left), mask(&units, &right));
         let own_mask = match &own {
             Some(own) => mask(&units, own),
@@ -398,26 +387,23 @@ impl Local {
             .hold
             .unwrap_or_else(|| plan::hold(self.free(), worst_request));
         let size = plan::size(&crown);
-        let refined = Self {
-            units: units.clone(),
-            ..self.with_crown(&crown)
-        };
-        let split = refined.step(&CrownEvent::Tree(Event::Split {
-            at: Vec::new(),
-            own: own_mask,
-            left: left_mask.clone(),
-            right: right_mask.clone(),
-            hold,
-        }))?;
+        let split = agent_tree::step(
+            self.bounds(),
+            &crown,
+            &CrownEvent::Tree(Event::Split {
+                at: Vec::new(),
+                own: own_mask,
+                left: left_mask.clone(),
+                right: right_mask.clone(),
+                hold,
+            }),
+        )?;
         let (left_allowance, right_allowance) = plan::child_allowances(self.allowance, size);
-        let after = split.crown();
         let half = |dir: Dir, mask: Scope, allowance: u64| {
-            let info = after
+            let info = split
                 .tree
                 .at(&[dir])
-                .map(Node::info)
-                .cloned()
-                .unwrap_or_else(|| after.tree.info().clone());
+                .map_or_else(|| split.tree.info(), Node::info);
             Half {
                 scope: paths(&units, &mask),
                 mask,
@@ -432,8 +418,8 @@ impl Local {
         };
         Ok((
             Self {
-                given: split.given + (left_allowance - 1) + (right_allowance - 1),
-                ..split
+                given: self.given + (left_allowance - 1) + (right_allowance - 1),
+                ..self.with_crown(split, units)
             },
             halves,
         ))
@@ -449,7 +435,7 @@ impl Local {
             at: Vec::new(),
             amount,
         })?;
-        let index = next.crown().helps.len().saturating_sub(1);
+        let index = next.crown.helps.len().saturating_sub(1);
         Ok((next, index))
     }
 
@@ -471,12 +457,12 @@ impl Local {
             |local: &Self, event: CrownEvent| local.step(&event).unwrap_or_else(|_| local.clone());
         match slot {
             Slot::Side { dir } => {
-                let at = vec![Dir::from(dir)];
+                let at = vec![dir];
                 let amount = crown
                     .tree
                     .at(&at)
                     .map_or(0, |node| spent.saturating_sub(node.info().spent));
-                let charge = match agent_tree::free(&crown, &at) {
+                let charge = match agent_tree::free(crown, &at) {
                     Some(Lim::Value(free)) => amount.min(free),
                     Some(Lim::Unlimited) => amount,
                     None => 0,
@@ -533,18 +519,16 @@ impl Local {
     ///
     /// The side already ran again (`NotRedoable`), or the core's refusal.
     pub(crate) fn redo(&self, dir: Dir, extra: u64) -> Result<Self, Refusal> {
-        let side = DirDoc::from(dir);
-        if self.redone.contains(&side) {
+        if self.redone.contains(&dir) {
             return Err(Refusal::NotRedoable);
         }
-        let next = self.step(&CrownEvent::Tree(Event::Redo {
+        let mut next = self.step(&CrownEvent::Tree(Event::Redo {
             at: Vec::new(),
             side: dir,
             extra,
         }))?;
-        let mut redone = next.redone.clone();
-        redone.push(side);
-        Ok(Self { redone, ..next })
+        next.redone.push(dir);
+        Ok(next)
     }
 
     /// The crown after the clock read `now`, and the tasks of the children
@@ -557,12 +541,12 @@ impl Local {
         };
         let after = next.crown();
         let cancelled = |slot: Slot| {
-            status_at(&before, slot).is_some_and(Status::is_running)
-                && status_at(&after, slot) == Some(Status::Cancelled)
+            status_at(before, slot).is_some_and(Status::is_running)
+                && status_at(after, slot) == Some(Status::Cancelled)
         };
         let sides = [(Dir::Left, self.left), (Dir::Right, self.right)]
             .into_iter()
-            .filter_map(|(dir, task)| task.filter(|_| cancelled(Slot::side(dir))));
+            .filter_map(|(dir, task)| task.filter(|_| cancelled(Slot::Side { dir })));
         let helps = self
             .helps
             .iter()
@@ -578,7 +562,7 @@ impl Local {
     pub(crate) fn remaining(&self) -> u64 {
         self.allowance
             .saturating_sub(self.given)
-            .saturating_sub(plan::size(&self.crown()))
+            .saturating_sub(plan::size(&self.crown))
     }
 
     /// Lend `nodes` under `key` to a crown kept outside this one (once per
@@ -594,25 +578,19 @@ impl Local {
         if nodes > self.remaining() {
             return Err(Refusal::TooMany);
         }
-        let mut lent = self.lent.clone();
-        lent.insert(key.to_owned(), nodes);
-        Ok(Self {
-            lent,
-            given: self.given + nodes,
-            ..self.clone()
-        })
+        let mut next = self.clone();
+        next.lent.insert(key.to_owned(), nodes);
+        next.given += nodes;
+        Ok(next)
     }
 
     /// The nodes lent under `key` come back (once).
     #[must_use]
     pub(crate) fn take_back(&self, key: &str) -> Self {
-        let mut lent = self.lent.clone();
-        let nodes = lent.remove(key).unwrap_or(0);
-        Self {
-            lent,
-            given: self.given.saturating_sub(nodes),
-            ..self.clone()
-        }
+        let mut next = self.clone();
+        let nodes = next.lent.remove(key).unwrap_or(0);
+        next.given = self.given.saturating_sub(nodes);
+        next
     }
 
     /// The deadline of a child of this crown, as its place names it.

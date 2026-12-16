@@ -5,7 +5,7 @@
 //! pseudo-region's real region. Each is an explicit rule stated in plain
 //! words in the laws.
 
-use crate::wire::{chunks, read_optional_string, read_string, wire_text, Writer};
+use crate::wire::{read_optional_string, read_string, Writer};
 use crate::Entry;
 
 /// The AWS partitions, in the order the rule tries them (the SDK's
@@ -38,7 +38,7 @@ pub enum Base64 {
 #[must_use]
 pub fn partition(region: &str) -> Option<usize> {
     let mut request = Writer::new();
-    request.tag(0).str(wire_text(region));
+    request.tag(0).prefix(region);
     index_answer(&mut request, 8)
 }
 
@@ -49,7 +49,7 @@ pub fn request_id_header(names: &[&str]) -> Option<usize> {
     let mut request = Writer::new();
     request.tag(1).count(names.len());
     for name in names {
-        request.str(wire_text(name));
+        request.prefix(name);
     }
     let below = u32::try_from(names.len()).unwrap_or(u32::MAX);
     index_answer(&mut request, below)
@@ -60,11 +60,7 @@ pub fn request_id_header(names: &[&str]) -> Option<usize> {
 #[must_use]
 pub fn base64(text: &str) -> Base64 {
     let mut request = Writer::new();
-    let chunks = chunks(text);
-    request.tag(2).count(chunks.len());
-    for chunk in chunks {
-        request.str(chunk);
-    }
+    request.tag(2).chunks(text);
     Entry::AwsText.evaluate(&mut request, |reader| {
         reader.choice(
             "a base64 verdict",
@@ -78,7 +74,7 @@ pub fn base64(text: &str) -> Base64 {
 #[must_use]
 pub fn endpoint_region(host: &str) -> Option<String> {
     let mut request = Writer::new();
-    request.tag(3).str(wire_text(host));
+    request.tag(3).prefix(host);
     Entry::AwsText.evaluate(&mut request, read_optional_string)
 }
 
@@ -86,7 +82,7 @@ pub fn endpoint_region(host: &str) -> Option<String> {
 #[must_use]
 pub fn arn_region(id: &str) -> Option<String> {
     let mut request = Writer::new();
-    request.tag(4).str(wire_text(id));
+    request.tag(4).prefix(id);
     Entry::AwsText.evaluate(&mut request, read_optional_string)
 }
 
@@ -96,7 +92,7 @@ pub fn arn_region(id: &str) -> Option<String> {
 #[must_use]
 pub fn without_fips(region: &str) -> String {
     let mut request = Writer::new();
-    request.tag(5).str(wire_text(region));
+    request.tag(5).prefix(region);
     Entry::AwsText.evaluate(&mut request, read_string)
 }
 

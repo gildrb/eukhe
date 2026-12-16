@@ -2,7 +2,7 @@
 //! compiled core's (`eukhe_bend::rules::budget`), and the dimensions a
 //! budget does not limit.
 
-use eukhe_bend::rules::budget::{Amt, Ask, Dim};
+use eukhe_bend::rules::budget::{Amt, Ask};
 use eukhe_types::budget::{BudgetAmounts, BudgetDimension, BudgetLimits, BUDGET_AMOUNT_MAX};
 
 /// `amounts` for the core, each within a budget's range: the spent
@@ -39,16 +39,6 @@ pub(crate) fn from_ask(ask: Ask) -> BudgetAmounts {
     BudgetAmounts {
         time_ms: ask.ms,
         ..from_amt(ask.amt)
-    }
-}
-
-pub(crate) fn dimension(dim: Dim) -> BudgetDimension {
-    match dim {
-        Dim::Cost => BudgetDimension::Cost,
-        Dim::Tokens => BudgetDimension::Tokens,
-        Dim::Time => BudgetDimension::Time,
-        Dim::Calls => BudgetDimension::ToolCalls,
-        Dim::Reqs => BudgetDimension::Requests,
     }
 }
 

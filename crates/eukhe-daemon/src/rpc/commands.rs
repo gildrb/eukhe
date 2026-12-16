@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use eukhe_chord::context::Context;
 use eukhe_core::durable::acceptance::acceptance_state;
-use eukhe_core::durable::cvar_agent::{run_cvar_line, CvarLineScope};
+use eukhe_core::durable::cvar_agent::{set_cvar, CvarLineScope};
 use eukhe_core::durable::loop_mode::{
     hold_loop_for_compaction, loop_status, resume_loop_after_compaction,
 };
@@ -18,7 +18,6 @@ use eukhe_core::durable::EukheSession;
 use eukhe_core::settings::cvar::{table, Decl};
 use eukhe_core::settings::SettingsManager;
 use eukhe_durable::harness::{Conversation, InboxItem, INBOX_DOC, LIVE_DOC};
-use eukhe_types::cvar::Command;
 use eukhe_types::daemon::{CompactionReason, SessionEvent};
 use serde_json::{json, Value};
 
@@ -361,7 +360,7 @@ async fn set_enabled(
         .get("enabled")
         .and_then(Value::as_bool)
         .ok_or_else(|| RpcCommandError::missing(name, "enabled"))?;
-    set_session_cvar(state, decl, &enabled.to_string()).await
+    set_session_cvar(state, decl, if enabled { "true" } else { "false" }).await
 }
 
 /// Set `decl` to `value` in the session's own cvar layer (committed with
@@ -372,13 +371,15 @@ pub(crate) async fn set_session_cvar(
     decl: &Decl,
     value: &str,
 ) -> Result<ResponseData, RpcCommandError> {
-    let line = Command::Set {
-        id: decl.id.to_string(),
-        value: value.to_string(),
-    }
-    .to_string();
     let session = state.session.session().await;
-    run_cvar_line(&session, &line, CvarLineScope::Session, &rpc_context()).await?;
+    set_cvar(
+        &session,
+        decl,
+        value,
+        CvarLineScope::Session,
+        &rpc_context(),
+    )
+    .await?;
     Ok(ResponseData::Absent)
 }
 

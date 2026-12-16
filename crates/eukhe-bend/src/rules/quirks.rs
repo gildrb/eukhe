@@ -5,7 +5,7 @@
 //! caller gives. [`Book::open`] compiles one in the core's stepper, which
 //! keeps it, so a lookup ships only the query.
 
-use crate::wire::{read_reply, Reader, WireError};
+use crate::wire::{Reader, WireError};
 use crate::{Entry, Error, Stepper};
 
 /// The layer of a rule (`If.Lay`, its wire tag). A higher layer wins.
@@ -69,20 +69,22 @@ impl Book {
     /// [`Error`] only from an inconsistent build (see [`crate::expect_core`]),
     /// or a number past the wire's largest Nat.
     pub fn open(known: &[u64], rules: &[Rule]) -> Result<(Option<Book>, Vec<Verdict>), Error> {
-        let opened = Stepper::open_with(Entry::Quirks, |w| {
-            w.list(known, |w, directive| {
-                w.nat(*directive);
-            });
-            w.count(rules.len() * 4);
-            for rule in rules {
-                w.nat(rule.layer.tag())
-                    .nat(rule.target)
-                    .nat(rule.directive)
-                    .nat(rule.value);
-            }
-        });
-        let (stepper, reply) = opened?;
-        let (compiles, verdicts) = read_reply(&reply, get_open)?;
+        let (stepper, (compiles, verdicts)) = Stepper::open_with(
+            Entry::Quirks,
+            |w| {
+                w.list(known, |w, directive| {
+                    w.nat(*directive);
+                });
+                w.count(rules.len() * 4);
+                for rule in rules {
+                    w.nat(rule.layer.tag())
+                        .nat(rule.target)
+                        .nat(rule.directive)
+                        .nat(rule.value);
+                }
+            },
+            get_open,
+        )?;
         Ok((compiles.then_some(Book { stepper }), verdicts))
     }
 

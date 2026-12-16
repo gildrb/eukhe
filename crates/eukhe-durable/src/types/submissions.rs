@@ -327,47 +327,37 @@ impl SubmissionWire {
             detail,
             ..
         } = self;
-        let member = match (submission_type, status) {
-            (SubmissionType::Input, SubmissionStatus::Queued) => "a queued input submission",
-            (SubmissionType::Input, SubmissionStatus::Placed) => "a placed input submission",
-            (SubmissionType::Input, SubmissionStatus::Done) => "a done input submission",
-            (SubmissionType::Input, SubmissionStatus::Unanswered) => {
-                "an unanswered input submission"
-            }
-            (SubmissionType::Write, SubmissionStatus::Queued) => "a queued write submission",
-            (SubmissionType::Write, SubmissionStatus::Placed) => "a write submission",
-            (SubmissionType::Write, SubmissionStatus::Done) => "a done write submission",
-            (SubmissionType::Write, SubmissionStatus::Unanswered) => {
-                "an unanswered write submission"
-            }
-        };
         let settled_fields =
-            |reason: Option<&String>, detail: Option<&JsonValue>| -> Result<(), E> {
+            |member: &str, reason: Option<&String>, detail: Option<&JsonValue>| -> Result<(), E> {
                 forbidden(reason, "reason", member)?;
                 forbidden(detail, "detail", member)
             };
         Ok(match (submission_type, status) {
             (SubmissionType::Input, SubmissionStatus::Queued) => {
+                let member = "a queued input submission";
                 forbidden(entry.as_ref(), "entry", member)?;
                 forbidden(answer.as_ref(), "answer", member)?;
-                settled_fields(reason.as_ref(), detail.as_ref())?;
+                settled_fields(member, reason.as_ref(), detail.as_ref())?;
                 SubmissionState::Input(InputSubmission::Queued)
             }
             (SubmissionType::Input, SubmissionStatus::Placed) => {
+                let member = "a placed input submission";
                 forbidden(answer.as_ref(), "answer", member)?;
-                settled_fields(reason.as_ref(), detail.as_ref())?;
+                settled_fields(member, reason.as_ref(), detail.as_ref())?;
                 SubmissionState::Input(InputSubmission::Placed {
                     entry: required(entry, "entry", member)?,
                 })
             }
             (SubmissionType::Input, SubmissionStatus::Done) => {
-                settled_fields(reason.as_ref(), detail.as_ref())?;
+                let member = "a done input submission";
+                settled_fields(member, reason.as_ref(), detail.as_ref())?;
                 SubmissionState::Input(InputSubmission::Done {
                     entry: required(entry, "entry", member)?,
                     answer: required(answer, "answer", member)?,
                 })
             }
             (SubmissionType::Input, SubmissionStatus::Unanswered) => {
+                let member = "an unanswered input submission";
                 forbidden(answer.as_ref(), "answer", member)?;
                 SubmissionState::Input(InputSubmission::Unanswered {
                     entry,
@@ -376,22 +366,25 @@ impl SubmissionWire {
                 })
             }
             (SubmissionType::Write, SubmissionStatus::Queued) => {
+                let member = "a queued write submission";
                 forbidden(entry.as_ref(), "entry", member)?;
                 forbidden(answer.as_ref(), "answer", member)?;
-                settled_fields(reason.as_ref(), detail.as_ref())?;
+                settled_fields(member, reason.as_ref(), detail.as_ref())?;
                 SubmissionState::Write(WriteSubmission::Queued)
             }
             (SubmissionType::Write, SubmissionStatus::Placed) => {
                 return Err(E::custom("a write submission cannot be placed"));
             }
             (SubmissionType::Write, SubmissionStatus::Done) => {
+                let member = "a done write submission";
                 forbidden(answer.as_ref(), "answer", member)?;
-                settled_fields(reason.as_ref(), detail.as_ref())?;
+                settled_fields(member, reason.as_ref(), detail.as_ref())?;
                 SubmissionState::Write(WriteSubmission::Done {
                     entry: required(entry, "entry", member)?,
                 })
             }
             (SubmissionType::Write, SubmissionStatus::Unanswered) => {
+                let member = "an unanswered write submission";
                 forbidden(entry.as_ref(), "entry", member)?;
                 forbidden(answer.as_ref(), "answer", member)?;
                 SubmissionState::Write(WriteSubmission::Unanswered {

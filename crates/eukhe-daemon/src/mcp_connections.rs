@@ -9,20 +9,17 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
+use anyhow::{anyhow, bail};
 use eukhe_core::mcp::McpManager;
 use serde_json::{json, Value};
 
-use crate::protocol::{response_failure, response_success, DaemonResponse};
-use crate::worker::Worker;
+use crate::worker::{CommandResult, Worker};
 
 impl Worker {
     /// The hosted session's MCP manager (the one its prompt gating and
     /// kernel MCP bridge read).
-    // DaemonResponse is the wide wire response; the error channel carries it.
-    #[allow(clippy::result_large_err)]
-    fn mcp_manager(&self, command: &str) -> Result<Arc<Mutex<McpManager>>, DaemonResponse> {
-        let hosted = self.hosted(command)?;
-        Ok(Arc::clone(&hosted.deps().mcp))
+    fn mcp_manager(&self) -> anyhow::Result<Arc<Mutex<McpManager>>> {
+        Ok(Arc::clone(&self.ready_session()?.deps().mcp))
     }
 
     /// `get_mcp_connections`: the roster from the session's MCP manager
@@ -35,16 +32,10 @@ impl Worker {
     /// interactive client just stored is visible on the next open. The
     /// roster read gates through the auth store, whose snapshot takes a
     /// blocking lock — never on the runtime.
-    pub(crate) async fn handle_get_mcp_connections(&self) -> DaemonResponse {
-        let manager = match self.mcp_manager("get_mcp_connections") {
-            Ok(manager) => manager,
-            Err(response) => return response,
-        };
-        let roster_manager = Arc::clone(&manager);
-        let (roster, services, diagnostics) = match tokio::task::spawn_blocking(move || {
-            let mut manager = roster_manager
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
+    pub(crate) async fn handle_get_mcp_connections(&self) -> CommandResult {
+        let manager = self.mcp_manager()?;
+        let (roster, services, diagnostics) = tokio::task::spawn_blocking(move || {
+            let mut manager = manager.lock().unwrap_or_else(PoisonError::into_inner);
             // The auth store re-read comes FIRST: the interactive client
             // stores credentials through its own storage instance (the
             // `/mcp` login flows run client-side), so the view's reads
@@ -58,110 +49,59 @@ impl Worker {
             )
         })
         .await
-        {
-            Ok(read) => read,
-            Err(error) => {
-                return response_failure(
-                    None,
-                    "get_mcp_connections",
-                    &format!("MCP roster read failed: {error}"),
-                    None,
-                );
-            }
-        };
+        .map_err(|error| anyhow!("MCP roster read failed: {error}"))?;
         let connections: Vec<Value> = roster
             .into_iter()
             .map(|entry| serde_json::to_value(&entry).unwrap_or(Value::Null))
             .collect();
         let services = serde_json::to_value(&services).unwrap_or(Value::Array(Vec::new()));
-        response_success(
-            None,
-            "get_mcp_connections",
-            Some(json!({
-                "connections": connections,
-                "services": services,
-                "catalogDiagnostics": diagnostics,
-            })),
-        )
+        Ok(Some(json!({
+            "connections": connections,
+            "services": services,
+            "catalogDiagnostics": diagnostics,
+        })))
     }
 
     /// `set_mcp_static_token`: the inline paste flow's install step. Stores
     /// the credential bound to the service endpoint (the pin), verifies with
     /// a real handshake, and persists the connection record.
-    pub(crate) async fn handle_set_mcp_static_token(&self, payload: &Value) -> DaemonResponse {
-        let manager = match self.mcp_manager("set_mcp_static_token") {
-            Ok(manager) => manager,
-            Err(response) => return response,
-        };
+    pub(crate) async fn handle_set_mcp_static_token(&self, payload: &Value) -> CommandResult {
+        let manager = self.mcp_manager()?;
         let Some(server) = payload.get("server").and_then(Value::as_str) else {
-            return response_failure(
-                None,
-                "set_mcp_static_token",
-                "set_mcp_static_token requires a server",
-                None,
-            );
+            bail!("set_mcp_static_token requires a server");
         };
         let Some(token) = payload.get("token").and_then(Value::as_str) else {
-            return response_failure(
-                None,
-                "set_mcp_static_token",
-                "set_mcp_static_token requires a token",
-                None,
-            );
+            bail!("set_mcp_static_token requires a token");
         };
         // Gather under a short manager lock; the install (credential store +
         // handshake probe) awaits without holding it.
         let inputs = {
             let manager = manager.lock().unwrap_or_else(PoisonError::into_inner);
-            manager.paste_install_inputs(server)
+            manager.paste_install_inputs(server)?
         };
-        let install = match inputs {
-            Ok(inputs) => eukhe_core::mcp::install_static_token(inputs, token).await,
-            Err(error) => Err(error),
-        };
-        match install {
-            Ok(outcome) => response_success(
-                None,
-                "set_mcp_static_token",
-                Some(json!({
-                    "server": server,
-                    "endpoint": outcome.endpoint,
-                    "verified": outcome.verified,
-                    "toolCount": outcome.tool_count,
-                    "error": outcome.error,
-                })),
-            ),
-            Err(error) => response_failure(None, "set_mcp_static_token", &error.to_string(), None),
-        }
+        let outcome = eukhe_core::mcp::install_static_token(inputs, token).await?;
+        Ok(Some(json!({
+            "server": server,
+            "endpoint": outcome.endpoint,
+            "verified": outcome.verified,
+            "toolCount": outcome.tool_count,
+            "error": outcome.error,
+        })))
     }
 
     /// `remove_mcp_connection`: remove one connection's credential and its
     /// connection record (the durable endpoint pin) in one step — the
     /// view's remove-account action.
-    pub(crate) async fn handle_remove_mcp_connection(&self, payload: &Value) -> DaemonResponse {
-        let manager = match self.mcp_manager("remove_mcp_connection") {
-            Ok(manager) => manager,
-            Err(response) => return response,
-        };
+    pub(crate) async fn handle_remove_mcp_connection(&self, payload: &Value) -> CommandResult {
+        let manager = self.mcp_manager()?;
         let Some(server) = payload.get("server").and_then(Value::as_str) else {
-            return response_failure(
-                None,
-                "remove_mcp_connection",
-                "remove_mcp_connection requires a server",
-                None,
-            );
+            bail!("remove_mcp_connection requires a server");
         };
         let handles = {
             let manager = manager.lock().unwrap_or_else(PoisonError::into_inner);
             manager.connection_handles()
         };
-        match eukhe_core::mcp::remove_mcp_connection(&handles, server).await {
-            Ok(()) => response_success(
-                None,
-                "remove_mcp_connection",
-                Some(json!({ "server": server })),
-            ),
-            Err(error) => response_failure(None, "remove_mcp_connection", &error.to_string(), None),
-        }
+        eukhe_core::mcp::remove_mcp_connection(&handles, server).await?;
+        Ok(Some(json!({ "server": server })))
     }
 }

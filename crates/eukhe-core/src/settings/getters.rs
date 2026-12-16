@@ -5,6 +5,7 @@
 //! grammar needs (`idleEvictionMinutes`' `number | "off"`) and takes the
 //! declared default for anything else.
 
+pub use eukhe_types::budget::BudgetLimitsMode;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
@@ -27,28 +28,6 @@ pub struct SignalGateway {
     pub cli_path: Option<String>,
     /// The working directory of new sessions.
     pub cwd: Option<String>,
-}
-
-/// `budget.limits`: whether a run fills the dimensions the principal
-/// leaves unset.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum BudgetLimitsMode {
-    /// Unset dimensions stay unlimited: runs go until finished.
-    Off,
-    /// Unset dimensions fill from the profile, else the limits profile.
-    On,
-}
-
-impl BudgetLimitsMode {
-    /// The setting's word.
-    #[must_use]
-    pub fn word(self) -> &'static str {
-        match self {
-            BudgetLimitsMode::Off => "off",
-            BudgetLimitsMode::On => "on",
-        }
-    }
 }
 
 /// `sessionShape`.

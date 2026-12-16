@@ -83,47 +83,24 @@ pub fn local_time(instant: SystemTime) -> io::Result<LocalTime> {
 pub fn parse_utc_iso(text: &str) -> Option<SystemTime> {
     let text = text.strip_suffix('Z')?;
     let (date, time) = text.split_once('T')?;
-    let mut date_parts = date.split('-');
-    let year: i64 = date_parts.next()?.parse().ok()?;
-    let month: u32 = date_parts.next()?.parse().ok()?;
-    let day: u32 = date_parts.next()?.parse().ok()?;
-    if date_parts.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
-        return None;
-    }
+    let days = eukhe_types::calendar::parse_date_days(date)?;
     let (clock, fraction) = time.split_once('.').unwrap_or((time, ""));
     let mut clock_parts = clock.split(':');
-    let hour: i64 = clock_parts.next()?.parse().ok()?;
-    let minute: i64 = clock_parts.next()?.parse().ok()?;
-    let second: i64 = clock_parts.next()?.parse().ok()?;
+    let hour: i32 = clock_parts.next()?.parse().ok()?;
+    let minute: i32 = clock_parts.next()?.parse().ok()?;
+    let second: i32 = clock_parts.next()?.parse().ok()?;
     if clock_parts.next().is_some() || hour > 23 || minute > 59 || second > 60 {
         return None;
     }
-    let millis: u64 = if fraction.is_empty() {
-        0
-    } else {
-        let digits: String = fraction
-            .chars()
-            .chain(std::iter::repeat('0'))
-            .take(3)
-            .collect();
-        digits.parse().ok()?
-    };
-    let seconds = days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second;
+    // Session times pad the field before parsing, including an empty field.
+    let mut digits = *b"000";
+    let width = fraction.len().min(digits.len());
+    digits[..width].copy_from_slice(&fraction.as_bytes()[..width]);
+    let millis = std::str::from_utf8(&digits).ok()?.parse::<u64>().ok()?;
+    let seconds =
+        days * 86_400 + i64::from(hour) * 3600 + i64::from(minute) * 60 + i64::from(second);
     let seconds = u64::try_from(seconds).ok()?;
     UNIX_EPOCH.checked_add(std::time::Duration::from_millis(
         seconds.checked_mul(1000)?.checked_add(millis)?,
     ))
-}
-
-/// Days since 1970-01-01 of a proleptic Gregorian date (Howard Hinnant's
-/// `days_from_civil`).
-fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
-    let year = if month <= 2 { year - 1 } else { year };
-    let era = if year >= 0 { year } else { year - 399 } / 400;
-    let year_of_era = year - era * 400;
-    let month = i64::from(month);
-    let shifted_month = if month > 2 { month - 3 } else { month + 9 };
-    let day_of_year = (153 * shifted_month + 2) / 5 + i64::from(day) - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    era * 146_097 + day_of_era - 719_468
 }

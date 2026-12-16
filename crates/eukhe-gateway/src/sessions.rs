@@ -112,7 +112,7 @@ pub(crate) fn session_line(
 /// Epoch milliseconds of an RFC 3339 UTC timestamp
 /// (`YYYY-MM-DDTHH:MM:SS[.fff]Z`, the daemon's form); `None` otherwise.
 fn unix_ms(iso: &str) -> Option<u64> {
-    let field = |range: std::ops::Range<usize>| iso.get(range)?.parse::<u64>().ok();
+    let field = |range: std::ops::Range<usize>| iso.get(range)?.parse::<u32>().ok();
     let separators = iso.as_bytes();
     if separators.len() < 20
         || separators[4] != b'-'
@@ -134,22 +134,17 @@ fn unix_ms(iso: &str) -> Option<u64> {
             padded.get(..3)?.parse::<u64>().ok()?
         }
     };
-    if year < 1970 || !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 {
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 {
         return None;
     }
     if minute > 59 || second > 60 {
         return None;
     }
-    // Days from the civil date (Howard Hinnant's `days_from_civil`), for
-    // years from 1970 on: the March-based year keeps February last.
-    let shifted_year = if month <= 2 { year - 1 } else { year };
-    let era = shifted_year / 400;
-    let year_of_era = shifted_year - era * 400;
-    let march_month = (month + 9) % 12;
-    let day_of_year = (153 * march_month + 2) / 5 + day - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    let days = (era * 146_097 + day_of_era).checked_sub(719_468)?;
-    Some((((days * 24 + hour) * 60 + minute) * 60 + second) * 1000 + millis)
+    let days =
+        eukhe_types::calendar::days_from_civil(i64::from(year), i64::from(month), i64::from(day));
+    let seconds =
+        u64::try_from(days).ok()? * 86_400 + u64::from((hour * 60 + minute) * 60 + second);
+    Some(seconds * 1000 + millis)
 }
 
 #[cfg(test)]

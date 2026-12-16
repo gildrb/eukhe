@@ -175,8 +175,13 @@ impl Entry {
         self.query(&mut writer, read)
     }
 
-    /// A typed reply is valid only if the decoder consumed its whole frame.
-    fn query<T>(
+    /// Send `request` once and decode the entire reply.
+    ///
+    /// # Errors
+    ///
+    /// Propagates encoding, [`call`] and decoding errors, including any
+    /// trailing bytes left by `read`.
+    pub fn query<T>(
         self,
         request: &mut wire::Writer,
         read: impl FnOnce(&mut wire::Reader<'_>) -> Result<T, WireError>,
@@ -184,8 +189,12 @@ impl Entry {
         round_trip(request, |input| call(self, input), read)
     }
 
-    /// For inputs whose bounds the caller has already established.
-    fn evaluate<T>(
+    /// [`Self::query`] for inputs whose bounds the caller has established.
+    ///
+    /// # Panics
+    ///
+    /// As [`expect_core`] on an inconsistent build.
+    pub fn evaluate<T>(
         self,
         request: &mut wire::Writer,
         read: impl FnOnce(&mut wire::Reader<'_>) -> Result<T, WireError>,
@@ -228,15 +237,21 @@ impl Stepper {
         ffi::step(self.handle, input)
     }
 
-    /// Opens a state of `entry` from the request `write` writes; answers it
-    /// and the reply of the entry's `open`, for the caller to decode.
-    pub(crate) fn open_with(
+    /// Open a state and decode its entire first reply. A failed decode
+    /// drops the state before it can reach the caller.
+    ///
+    /// # Errors
+    ///
+    /// Propagates encoding, [`Self::open`] and reply errors.
+    pub fn open_with<T>(
         entry: Entry,
         write: impl FnOnce(&mut wire::Writer),
-    ) -> Result<(Stepper, String), Error> {
+        read: impl FnOnce(&mut wire::Reader<'_>) -> Result<T, WireError>,
+    ) -> Result<(Stepper, T), Error> {
         let mut writer = wire::Writer::new();
         write(&mut writer);
-        Ok(Stepper::open(entry, &writer.finish()?)?)
+        let (stepper, reply) = Self::open(entry, &writer.finish()?)?;
+        Ok((stepper, wire::read_reply(&reply, read)?))
     }
 
     /// The reply of the state's `step` to the request `write` writes, read
@@ -245,7 +260,7 @@ impl Stepper {
     /// # Panics
     ///
     /// As [`decide`].
-    pub(crate) fn decide<T>(
+    pub fn decide<T>(
         &mut self,
         write: impl FnOnce(&mut wire::Writer),
         read: impl FnOnce(&mut wire::Reader<'_>) -> Result<T, WireError>,
@@ -253,8 +268,13 @@ impl Stepper {
         expect_core(self.entry, self.try_decide(write, read))
     }
 
-    /// [`decide`](Stepper::decide) for a rule that answers the failure.
-    pub(crate) fn try_decide<T>(
+    /// Advance the state once and decode the entire reply.
+    ///
+    /// # Errors
+    ///
+    /// Encoding errors leave the state untouched. A reply error after a
+    /// successful [`Self::step`] leaves the state advanced.
+    pub fn try_decide<T>(
         &mut self,
         write: impl FnOnce(&mut wire::Writer),
         read: impl FnOnce(&mut wire::Reader<'_>) -> Result<T, WireError>,

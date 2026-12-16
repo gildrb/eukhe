@@ -177,21 +177,22 @@ async fn a_reply_of_only_thinking_is_no_answer_and_the_run_goes_on() {
 
 /// The round note of a run capped at 3 rounds, `left` rounds left.
 fn round_note(left: u32) -> String {
-    let rounds =
-        match left {
-            0 => return user(
+    let rounds = match left {
+        0 => {
+            return user(
                 "Harness note: no tool round remains in this turn (maxToolRounds 3): a tool call \
                  now ends the turn unfinished at the cap. End with a final answer that states \
                  what is done and exactly what remains.",
-            ),
-            1 => "1 tool round remains in this turn (maxToolRounds 3). Use it for the remaining \
+            );
+        }
+        1 => "1 tool round remains in this turn (maxToolRounds 3). Use it for the remaining \
               work; if the work cannot finish in it"
-                .to_owned(),
-            2..=u32::MAX => format!(
-                "{left} tool rounds remain in this turn (maxToolRounds 3). Use them for the \
+            .to_owned(),
+        2..=u32::MAX => format!(
+            "{left} tool rounds remain in this turn (maxToolRounds 3). Use them for the \
              remaining work; if the work cannot finish in them"
-            ),
-        };
+        ),
+    };
     user(&format!(
         "Harness note: {rounds}, end with a final answer that states what is done and exactly \
          what remains."

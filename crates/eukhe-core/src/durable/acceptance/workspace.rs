@@ -97,13 +97,9 @@ fn is_parents_message(entry: &EntryRecord) -> bool {
 /// none).
 async fn marks(conversation: &Conversation, cx: &Context) -> SessionResult<Marks> {
     let mut found = Marks::default();
-    let mut cursor = None;
-    loop {
-        // Newest first.
-        let page = conversation
-            .entries(ConversationEntryQuery::default(), PAGE, cursor, cx)
-            .await?;
-        for entry in &page.items {
+    let mut pages = conversation.entry_pages(ConversationEntryQuery::default(), PAGE, cx);
+    while let Some(entries) = pages.next_page().await? {
+        for entry in &entries {
             if found.effect == 0 && is_effect(entry) {
                 found.effect = entry.id.get();
             }
@@ -114,11 +110,8 @@ async fn marks(conversation: &Conversation, cx: &Context) -> SessionResult<Marks
                 return Ok(found);
             }
         }
-        match page.next {
-            Some(next) => cursor = Some(next),
-            None => return Ok(found),
-        }
     }
+    Ok(found)
 }
 
 /// What a state is made of: the conversation's newest effect and newest
@@ -466,20 +459,16 @@ pub(crate) async fn user_messages(
     cx: &Context,
 ) -> SessionResult<Vec<String>> {
     let mut messages = Vec::new();
-    let mut cursor = None;
-    loop {
-        let page = conversation
-            .entries(
-                ConversationEntryQuery {
-                    order: Some(ScanOrder::Ascending),
-                    ..ConversationEntryQuery::default()
-                },
-                PAGE,
-                cursor,
-                cx,
-            )
-            .await?;
-        for entry in page.items.iter().filter(|entry| is_users(entry)) {
+    let mut pages = conversation.entry_pages(
+        ConversationEntryQuery {
+            order: Some(ScanOrder::Ascending),
+            ..ConversationEntryQuery::default()
+        },
+        PAGE,
+        cx,
+    );
+    while let Some(entries) = pages.next_page().await? {
+        for entry in entries.iter().filter(|entry| is_users(entry)) {
             let Some(Message::User(message)) = entry.model.as_ref().and_then(|model| model.first())
             else {
                 continue;
@@ -492,11 +481,8 @@ pub(crate) async fn user_messages(
                 text
             });
         }
-        match page.next {
-            Some(next) => cursor = Some(next),
-            None => return Ok(messages),
-        }
     }
+    Ok(messages)
 }
 
 #[cfg(test)]

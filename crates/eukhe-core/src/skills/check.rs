@@ -10,7 +10,7 @@
 //! description (the frontmatter's, else its body's first line). Rust reads
 //! the file and parses the YAML.
 
-use eukhe_bend::wire::{Reader, Writer};
+use eukhe_bend::wire::Writer;
 use eukhe_bend::{Entry, Error};
 
 /// What the loader makes of a skill file.
@@ -41,20 +41,19 @@ pub(super) fn check_skill(
     request.optional(name, Writer::str);
     request.str(parent);
     request.optional(description, Writer::str);
-    let reply = eukhe_bend::call(Entry::SkillLoad, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let loaded = reader.bool()?;
-    let name = reader.str()?.to_string();
-    let count = reader.count()?;
-    let mut messages = Vec::with_capacity(count.min(8));
-    for _ in 0..count {
-        messages.push(reader.str()?.to_string());
-    }
-    reader.end()?;
-    Ok(SkillCheck {
-        loaded,
-        name,
-        messages,
+    Entry::SkillLoad.query(&mut request, |reader| {
+        let loaded = reader.bool()?;
+        let name = reader.str()?.to_string();
+        let count = reader.count()?;
+        let mut messages = Vec::with_capacity(count.min(8));
+        for _ in 0..count {
+            messages.push(reader.str()?.to_string());
+        }
+        Ok(SkillCheck {
+            loaded,
+            name,
+            messages,
+        })
     })
 }
 
@@ -69,11 +68,7 @@ pub(super) fn template_description(description: Option<&str>, body: &str) -> Res
     request.tag(1);
     request.optional(description, Writer::str);
     request.str(body);
-    let reply = eukhe_bend::call(Entry::SkillLoad, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let description = reader.str()?.to_string();
-    reader.end()?;
-    Ok(description)
+    Entry::SkillLoad.query(&mut request, |reader| Ok(reader.str()?.to_string()))
 }
 
 #[cfg(test)]

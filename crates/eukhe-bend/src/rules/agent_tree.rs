@@ -9,99 +9,7 @@
 use crate::wire::{Reader, WireError, Writer, NAT_MAX};
 use crate::Entry;
 
-/// An amount or a deadline: none, or a value.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Lim {
-    Unlimited,
-    Value(u64),
-}
-
-/// A node's life: running, or settled one of three ways.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Status {
-    Running,
-    Finished,
-    Failed,
-    Cancelled,
-}
-
-impl Status {
-    #[must_use]
-    pub fn is_running(self) -> bool {
-        matches!(self, Status::Running)
-    }
-}
-
-/// A step from a split to one of its children.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Dir {
-    Left,
-    Right,
-}
-
-/// A mask over the units: `true` = owned.
-pub type Scope = Vec<bool>;
-
-/// Per unit: `Some(v)` = the unit's new version `v`, `None` = untouched.
-pub type Patch = Vec<Option<u64>>;
-
-/// What every node carries.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Info {
-    pub status: Status,
-    pub scope: Scope,
-    pub limit: Lim,
-    pub spent: u64,
-    pub deadline: Lim,
-    /// A leaf: its work; a split: its own work and integration fixes.
-    pub patch: Patch,
-}
-
-/// A node of the tree.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Node {
-    Leaf(Info),
-    Split {
-        info: Info,
-        /// The part of the scope the split keeps for itself.
-        own: Scope,
-        left: Box<Node>,
-        right: Box<Node>,
-    },
-}
-
-impl Node {
-    /// The root: a running leaf over `scope`, nothing spent.
-    #[must_use]
-    pub fn root(scope: Scope, limit: Lim, deadline: Lim) -> Node {
-        Node::Leaf(Info {
-            status: Status::Running,
-            scope,
-            limit,
-            spent: 0,
-            deadline,
-            patch: Vec::new(),
-        })
-    }
-
-    #[must_use]
-    pub fn info(&self) -> &Info {
-        match self {
-            Node::Leaf(info) | Node::Split { info, .. } => info,
-        }
-    }
-
-    /// The node at `path`, if any.
-    #[must_use]
-    pub fn at(&self, path: &[Dir]) -> Option<&Node> {
-        match (path.split_first(), self) {
-            (None, node) => Some(node),
-            (Some(_), Node::Leaf(_)) => None,
-            (Some((Dir::Left, rest)), Node::Split { left, .. }) => left.at(rest),
-            (Some((Dir::Right, rest)), Node::Split { right, .. }) => right.at(rest),
-        }
-    }
-}
+pub use eukhe_types::agent_tree::{Crown, Dir, Help, Info, Lim, Node, Patch, Scope, Status};
 
 /// The configured bounds: depth, node count, and the time a child's
 /// deadline keeps before its parent's (for the parent to integrate).
@@ -199,37 +107,6 @@ pub enum Action {
     Integrate,
     WorkOwn,
     Wait,
-}
-
-/// A read-only help leaf of a node: no write scope; it counts in the node
-/// bound, takes its limit from the node's free and is cancelled with the
-/// node's subtree.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Help {
-    /// The path of the node the leaf helps.
-    pub at: Vec<Dir>,
-    pub status: Status,
-    pub limit: Lim,
-    pub spent: u64,
-    pub deadline: Lim,
-}
-
-/// The tree of writers and every help leaf admitted, in order.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Crown {
-    pub tree: Node,
-    pub helps: Vec<Help>,
-}
-
-impl Crown {
-    /// The root alone: a running leaf over `scope`, no help leaf.
-    #[must_use]
-    pub fn root(scope: Scope, limit: Lim, deadline: Lim) -> Crown {
-        Crown {
-            tree: Node::root(scope, limit, deadline),
-            helps: Vec::new(),
-        }
-    }
 }
 
 /// An event of the crown.

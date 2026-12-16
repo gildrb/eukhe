@@ -2,7 +2,8 @@
 //! `startToolRound`, `finishToolRound`, the sequential `tools` phase,
 //! `readCalls`, `createToolTask`).
 
-use std::collections::HashSet;
+use indexmap::IndexMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_chord::context::Context;
@@ -14,8 +15,7 @@ use eukhe_types::pi_ai::{
 
 use super::decide::{round_end, Ending, RoundEnd, Rounds};
 use super::{
-    failed, limits, tool_calls, GenerationCheckpoint, GenerationInput, GenerationResult, Next,
-    Request, Runtime,
+    failed, limits, GenerationCheckpoint, GenerationInput, GenerationResult, Next, Request, Runtime,
 };
 use crate::entries::{UserData, ASSISTANT_ENTRY, DROP_ENTRY, RESET_ENTRY, USER_ENTRY};
 use crate::harness::agent::add_tools;
@@ -61,19 +61,24 @@ pub(super) async fn read_calls(
     cx: &Context,
 ) -> SessionResult<Vec<ToolCall>> {
     let entry = runtime.typed_entry(&ASSISTANT_ENTRY, assistant, cx).await?;
-    let message = entry.and_then(|entry| {
-        entry
-            .model
-            .as_ref()
-            .and_then(|model| model.first().cloned())
-    });
-    let calls: Vec<ToolCall> = match message {
-        Some(Message::Assistant(message)) => tool_calls(&message),
-        Some(Message::System(_) | Message::User(_) | Message::ToolResult(_)) | None => Vec::new(),
+    let message = entry
+        .as_ref()
+        .and_then(|entry| entry.model.as_deref())
+        .and_then(|model| model.first())
+        .and_then(Message::as_assistant);
+    let Some(message) = message else {
+        return Ok(Vec::new());
     };
+
+    let mut by_id = HashMap::new();
+    for call in message.tool_calls() {
+        by_id.entry(call.id.as_str()).or_insert(call);
+    }
+
     Ok(call_ids
         .iter()
-        .filter_map(|id| calls.iter().find(|call| &call.id == id).cloned())
+        .filter_map(|id| by_id.get(id.as_str()).copied())
+        .cloned()
         .collect())
 }
 
@@ -153,6 +158,14 @@ pub(super) async fn start_next_call(
             cx,
         )
         .await
+}
+
+/// The wording of a reply's output limit, by the output tokens the provider reported.
+pub(super) fn output_limit(tokens: u64) -> String {
+    match tokens {
+        0 => "the output limit".to_owned(),
+        tokens => format!("the {tokens}-token output limit"),
+    }
 }
 
 /// The rows that show the warning of an answer that hit the output limit
@@ -280,9 +293,8 @@ pub(super) async fn answer(
                     timestamp(runtime.now()?)?,
                 )
                 .await?;
-                if let Some(warning) =
-                    warning.filter(|_| outcome.users.is_empty() && !outcome.reset)
-                {
+                let quiet = outcome.users.is_empty() && !outcome.reset;
+                if let Some(warning) = warning.filter(|_| quiet) {
                     let feedback = tx.append_entry(conversation_id, warning).await?;
                     let input = GenerationInput {
                         feedback: Some(feedback.id),
@@ -300,7 +312,7 @@ pub(super) async fn answer(
                     origin,
                 }) = continuation
                 {
-                    if outcome.users.is_empty() && !outcome.reset {
+                    if quiet {
                         let user = UserMessage {
                             content,
                             timestamp: timestamp(runtime.now()?)?,
@@ -434,10 +446,7 @@ pub(super) async fn start_tool_round(
     let generation = runtime.task_id().erase();
     let tool = runtime.registry().builtins().tool.clone();
     let truncated =
-        (message.stop_reason == StopReason::Length).then(|| match message.usage.output {
-            0 => "the output limit".to_owned(),
-            tokens => format!("the {tokens}-token output limit"),
-        });
+        (message.stop_reason == StopReason::Length).then(|| output_limit(message.usage.output));
     let commit_runtime = runtime.clone();
     runtime
         .commit(
@@ -552,7 +561,7 @@ pub(super) async fn finish_tool_round(
         .map(|id| TaskId::from_number(id.get()))
         .collect();
     let outcomes = runtime.outcomes(&typed, cx).await?;
-    let mut controls: Vec<(TaskId, Option<ToolControl>)> = Vec::with_capacity(tools.len());
+    let mut controls: IndexMap<TaskId, Option<ToolControl>> = IndexMap::with_capacity(tools.len());
     for (id, outcome) in tools.iter().zip(outcomes) {
         let control = match outcome {
             // Version 1 results have no kind; every result a generation's round reads is a model-issued call's.
@@ -567,11 +576,7 @@ pub(super) async fn finish_tool_round(
             | TaskOutcome::Orphaned { .. }
             | TaskOutcome::Faulted { .. } => None,
         };
-        // A JS `Map.set` of an existing key keeps its position.
-        match controls.iter_mut().find(|(other, _)| other == id) {
-            Some(existing) => existing.1 = control,
-            None => controls.push((*id, control)),
-        }
+        controls.insert(*id, control);
     }
     let live = runtime.snapshot(&LIVE_DOC, conversation_id, cx).await?;
     let slots: Vec<ToolSlot> = match live.as_ref().and_then(|live| live.get("tools")) {
@@ -587,12 +592,7 @@ pub(super) async fn finish_tool_round(
             |hook| hook(assistant, &results, &api, cx),
         )
         .await?;
-    let control_of = |task_id: TaskId| {
-        controls
-            .iter()
-            .find(|(id, _)| *id == task_id)
-            .and_then(|(_, control)| control.as_ref())
-    };
+    let control_of = |task_id: TaskId| controls.get(&task_id).and_then(Option::as_ref);
     // Every call of the round, including those answered without a task, must
     // ask to terminate.
     let terminate = !slots.is_empty()
@@ -602,15 +602,15 @@ pub(super) async fn finish_tool_round(
                 .is_some_and(|control| control.terminate)
         });
     let added: Vec<String> = controls
-        .iter()
-        .filter_map(|(_, control)| control.as_ref())
+        .values()
+        .filter_map(Option::as_ref)
         .flat_map(|control| control.add_tools.iter().flatten().cloned())
         .collect();
     // The last handoff in call order wins.
     let handoff = controls
-        .iter()
+        .values()
         .rev()
-        .find_map(|(_, control)| control.as_ref().and_then(|control| control.handoff.clone()));
+        .find_map(|control| control.as_ref().and_then(|control| control.handoff.clone()));
     // A round that no control ends counts toward the cap. A round has no
     // deferred job: no time to wait. The end decides the boundary; a queued
     // reset that the boundary applies asks again.

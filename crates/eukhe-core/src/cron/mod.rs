@@ -17,14 +17,7 @@ pub const DEFAULT_HEARTBEAT_DELIVERY_MODE: DeliveryMode = DeliveryMode::Steer;
 const ONE_SECOND_MS: u64 = 1000;
 const ONE_MINUTE_MS: u64 = 60 * ONE_SECOND_MS;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum JobStatus {
-    Active,
-    Paused,
-    Completed,
-    Cancelled,
-}
+pub use eukhe_types::cron::JobStatus;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -434,21 +427,9 @@ fn civil_time(timestamp_ms: u64) -> (u32, u32, u32, u32, u32) {
     let minute = (seconds_of_day / 60) % 60;
     let hour = seconds_of_day / 3600;
     // Civil date from days-since-epoch (Howard Hinnant's algorithm).
-    let z = days as i64 + 719_468;
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let (_, month, day) = eukhe_types::calendar::civil_from_days(days as i64);
     let weekday = ((days + 4) % 7) as u32; // 1970-01-01 was a Thursday.
-    (
-        minute as u32,
-        hour as u32,
-        day as u32,
-        month as u32,
-        weekday,
-    )
+    (minute as u32, hour as u32, day, month, weekday)
 }
 
 fn normalize_cron_alias(text: &str) -> String {
@@ -474,69 +455,39 @@ fn strip_matching_quotes(value: &str) -> &str {
 
 /// ISO-8601 parse to epoch millis (RFC 3339 subset).
 pub(crate) fn parse_iso_millis(text: &str) -> Option<u64> {
-    // Delegate to time-like parsing: chrono is available via eukhe-ai? Keep a
-    // small parser for the common ISO shapes.
     let text = text.trim();
     let (date, time) = text.split_once('T')?;
-    let (year, rest) = date.split_once('-')?;
-    let (month, day) = rest.split_once('-')?;
-    let days =
-        crate::session::civil_days(year.parse().ok()?, month.parse().ok()?, day.parse().ok()?)?;
-    let (time, offset_ms) = parse_time_with_offset(time)?;
-    let millis = days * 24 * 60 * 60 * 1000 + time - offset_ms;
-    Some(millis as u64)
-}
-
-/// Time-of-day parse: HH:MM[:SS[.fff]][Z|(+/-HH:MM)] -> millis + offset.
-fn parse_time_with_offset(time: &str) -> Option<(i64, i64)> {
-    let (time, offset) = if let Some(stripped) = time.strip_suffix('Z') {
-        (stripped, 0i64)
-    } else if let Some(index) = time
-        .rfind('+')
-        .or_else(|| time[1..].rfind('-').map(|i| i + 1))
-    {
-        // The delimiter found above is the offset's sign.
-        let sign = if time.as_bytes()[index] == b'+' {
-            1
-        } else {
-            -1
-        };
-        let (hours, minutes, _) = clock_fields(&time[index + 1..])?;
-        (&time[..index], sign * (hours * 60 + minutes) * 60_000)
-    } else {
-        (time, 0)
+    let days = eukhe_types::calendar::parse_date_days(date)?;
+    let (time, offset) = eukhe_types::calendar::split_offset_ms(time)?;
+    let mut fields = time.splitn(3, ':');
+    let hours: i32 = fields.next()?.parse().ok()?;
+    let minutes: i32 = fields.next().unwrap_or("0").parse().ok()?;
+    let seconds_part = fields.next().unwrap_or("0");
+    let (seconds_part, fraction) = match seconds_part.split_once('.') {
+        Some((seconds, fraction)) => {
+            if !fraction.bytes().all(|byte| byte.is_ascii_digit()) {
+                return None;
+            }
+            (
+                seconds,
+                i64::from(eukhe_types::calendar::fraction_ms(fraction)?),
+            )
+        }
+        None => (seconds_part, 0),
     };
-    let (hours, minutes, seconds_part) = clock_fields(time)?;
-    let (seconds, millis) = if let Some((seconds, fraction)) = seconds_part.split_once('.') {
-        (seconds, fraction_pad(fraction)?)
-    } else {
-        (seconds_part, 0)
-    };
-    let seconds: i64 = seconds.parse().ok()?;
+    let seconds: i32 = seconds_part.parse().ok()?;
     if hours > 23 || minutes > 59 || seconds > 59 {
         return None;
     }
-    Some((
-        hours * 3_600_000 + minutes * 60_000 + seconds * 1000 + millis,
-        offset,
-    ))
-}
-
-fn fraction_pad(fraction: &str) -> Option<i64> {
-    if fraction.is_empty() || !fraction.chars().all(|char| char.is_ascii_digit()) {
-        return None;
-    }
-    let digits = &fraction[..fraction.len().min(3)];
-    Some(digits.parse::<i64>().ok()? * 10_i64.pow(3 - digits.len() as u32))
-}
-
-/// Offsets use only hours and minutes. A time must parse the whole
-/// remaining field as seconds, so an extra colon there is invalid.
-fn clock_fields(text: &str) -> Option<(i64, i64, &str)> {
-    let mut fields = text.splitn(3, ':');
-    let hours = fields.next()?.parse().ok()?;
-    let minutes = fields.next().unwrap_or("0").parse().ok()?;
-    Some((hours, minutes, fields.next().unwrap_or("0")))
+    let clock_ms = i64::from(hours) * 3_600_000
+        + i64::from(minutes) * 60_000
+        + i64::from(seconds) * 1000
+        + fraction;
+    let millis = days
+        .checked_mul(86_400_000)?
+        .checked_add(clock_ms)?
+        .checked_sub(offset.unwrap_or(0))?;
+    u64::try_from(millis).ok()
 }
 
 /// Whether a job is due at `now_millis`: what a claim pass of the compiled
@@ -604,6 +555,18 @@ mod tests {
         assert!(parse_agent_cron_schedule("* * * *", BASE).is_err());
         assert!(parse_agent_cron_schedule("60 * * * *", BASE).is_err());
         assert!(parse_agent_cron_schedule("a * * * *", BASE).is_err());
+    }
+
+    #[test]
+    fn iso_schedule_parsing_rejects_overflow_and_pre_epoch() {
+        assert!(parse_iso_millis("2024-1-1T").is_none());
+        assert!(parse_iso_millis("2024-1-1Tλ").is_none());
+        assert!(parse_iso_millis("999999999999999999999-1-1T00:00:00Z").is_none());
+        assert!(parse_iso_millis("2024-1-1T00:00:00+2147483648:00").is_none());
+        assert!(parse_iso_millis("2024-1-1T-9223372036854775808:00:00Z").is_none());
+        assert!(parse_agent_cron_schedule("at 1969-12-31T23:59:59Z", 0).is_err());
+        let (_, next) = parse_agent_cron_schedule("at 2024-1-1T00:00:00", BASE).unwrap();
+        assert_eq!(next, 1_704_067_200_000);
     }
 
     #[test]

@@ -279,33 +279,33 @@ impl Gathered {
         deadline: Lim,
         named: Option<BudgetLimits>,
     ) -> Option<BudgetLimits> {
-        match (limit, local.dimension, &self.report) {
-            (Lim::Value(amount), Some(dimension), Some(report)) => {
-                let time_left = Local::deadline_of(deadline).map(|at| at.saturating_sub(self.now));
-                Some(tree::child_limits(report, dimension, amount, time_left))
-            }
-            _ => named,
+        if let (Lim::Value(amount), Some(dimension), Some(report)) =
+            (limit, local.dimension, &self.report)
+        {
+            let time_left = Local::deadline_of(deadline).map(|at| at.saturating_sub(self.now));
+            Some(tree::child_limits(report, dimension, amount, time_left))
+        } else {
+            named
         }
     }
 
     fn place(&self) -> Result<&TreePlace, String> {
         place_of(self.place.as_ref())
     }
+}
 
-    /// The place of child `dir` of this session.
-    fn child_place(&self, dir: Dir, half: &Half) -> Result<TreePlace, String> {
-        let place = self.place()?;
-        let (role, step) = match dir {
-            Dir::Left => (TreeRole::Left, 'L'),
-            Dir::Right => (TreeRole::Right, 'R'),
-        };
-        Ok(TreePlace {
-            role,
-            scope: half.scope.clone(),
-            path: format!("{}{step}", place.path),
-            allowance: half.allowance,
-            deadline: Local::deadline_of(half.deadline),
-        })
+/// The place of child `dir` of a session at `place`.
+fn child_place(place: &TreePlace, dir: Dir, half: &Half) -> TreePlace {
+    let (role, step) = match dir {
+        Dir::Left => (TreeRole::Left, 'L'),
+        Dir::Right => (TreeRole::Right, 'R'),
+    };
+    TreePlace {
+        role,
+        scope: half.scope.clone(),
+        path: format!("{}{step}", place.path),
+        allowance: half.allowance,
+        deadline: Local::deadline_of(half.deadline),
     }
 }
 
@@ -320,14 +320,15 @@ fn place_children(
     rows: &ChildrenState,
     named: Option<BudgetLimits>,
 ) -> Result<Placed, String> {
-    let local = || -> Result<Local, String> {
+    let local_at = |place: &TreePlace| {
         local
             .cloned()
-            .map_or_else(|| Ok(open_local(facts.place()?, facts.report.as_ref())), Ok)
+            .unwrap_or_else(|| open_local(place, facts.report.as_ref()))
     };
     match admission {
         Admission::Help => {
-            let local = local()?;
+            let place = facts.place()?;
+            let local = local_at(place);
             let amount = named
                 .zip(local.dimension)
                 .and_then(|(limits, dimension)| limits.get(dimension))
@@ -335,8 +336,7 @@ fn place_children(
             let (local, index) = local
                 .help(amount)
                 .map_err(|refusal| refusal.text().to_owned())?;
-            let help = local.crown().helps[index].clone();
-            let place = facts.place()?;
+            let help = &local.crown().helps[index];
             let tree = TreeSpawn {
                 place: TreePlace {
                     role: TreeRole::Help,
@@ -356,7 +356,8 @@ fn place_children(
             })
         }
         Admission::Split(request) => {
-            let local = local()?;
+            let place = facts.place()?;
+            let local = local_at(place);
             let worst = local
                 .dimension
                 .map_or(0, |dimension| facts.keep.get(dimension));
@@ -366,10 +367,10 @@ fn place_children(
             let mut children = Vec::with_capacity(2);
             for (dir, half) in [(Dir::Left, &halves.left), (Dir::Right, &halves.right)] {
                 let tree = TreeSpawn {
-                    place: facts.child_place(dir, half)?,
+                    place: child_place(place, dir, half),
                     units: local.units.clone(),
                     scope: half.mask.clone(),
-                    slot: Slot::side(dir),
+                    slot: Slot::Side { dir },
                 };
                 children.push((tree, facts.carve(&local, half.limit, half.deadline, None)));
             }
@@ -486,12 +487,8 @@ pub(super) async fn admit_spawns(
                         .await?;
                     if let Some(local) = local.as_mut() {
                         match slot {
-                            Slot::Side {
-                                dir: tree::DirDoc::Left,
-                            } => local.left = Some(task_id.get()),
-                            Slot::Side {
-                                dir: tree::DirDoc::Right,
-                            } => local.right = Some(task_id.get()),
+                            Slot::Side { dir: Dir::Left } => local.left = Some(task_id.get()),
+                            Slot::Side { dir: Dir::Right } => local.right = Some(task_id.get()),
                             Slot::Help { .. } => local.helps.push(task_id.get()),
                             Slot::Root | Slot::External => {}
                         }

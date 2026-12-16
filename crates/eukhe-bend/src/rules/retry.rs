@@ -9,7 +9,7 @@
 //! first, where the laws state the model's answer does not change (or
 //! saturates with it).
 
-use crate::wire::{read_reply, Reader, WireError, Writer, NAT_MAX};
+use crate::wire::{Reader, WireError, Writer, NAT_MAX};
 use crate::{expect_core, Entry, Error, Stepper};
 
 /// The kind a stream failure recorded, in the order of `Cause` in
@@ -197,16 +197,19 @@ impl Idle {
             reason = "a whole, non-negative f64 saturates into u64; the wire saturates it once more"
         )]
         let whole = (magnitude.trunc() as u64).min(NAT_MAX);
-        let opened = Stepper::open_with(Entry::RetryIdle, |w| {
-            w.bool(timeout_ms.is_nan())
-                .bool(timeout_ms < 0.0)
-                .nat(whole)
-                .bool(magnitude.fract() != 0.0)
-                .nat(deadline_us.min(NAT_MAX));
-        });
-        let (stepper, reply) = expect_core(Entry::RetryIdle, opened);
-        expect_core(Entry::RetryIdle, read_reply(&reply, get_answer))
-            .map(|first| (Idle { stepper }, first))
+        let opened = Stepper::open_with(
+            Entry::RetryIdle,
+            |w| {
+                w.bool(timeout_ms.is_nan())
+                    .bool(timeout_ms < 0.0)
+                    .nat(whole)
+                    .bool(magnitude.fract() != 0.0)
+                    .nat(deadline_us.min(NAT_MAX));
+            },
+            get_answer,
+        );
+        let (stepper, answer) = expect_core(Entry::RetryIdle, opened);
+        answer.map(|first| (Idle { stepper }, first))
     }
 
     /// The stream showed life at `now_us`.

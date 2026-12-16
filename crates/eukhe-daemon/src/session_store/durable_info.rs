@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::SystemTime;
 
+use eukhe_ai::utils::text::MessageContent;
 use eukhe_chord::context::{Context, BACKGROUND_CONTEXT};
 use eukhe_core::durable::{read_main_transcript, read_session_document, SessionLocation};
 use eukhe_durable::entries::{ASSISTANT_ENTRY, TOOL_RESULT_ENTRY, USER_ENTRY};
@@ -293,8 +294,11 @@ struct TranscriptFold {
 impl TranscriptFold {
     fn message(&mut self, message: &Message) {
         self.message_count += 1;
-        let timestamp = match message {
-            Message::User(user) => user.timestamp,
+        let first_user = matches!(message, Message::User(_)) && self.first_message.is_empty();
+        let capture_text =
+            first_user || self.search_text_chars < SESSION_LIST_SEARCH_TEXT_MAX_CHARS;
+        let (timestamp, content) = match message {
+            Message::User(user) => (user.timestamp, &user.content as &dyn MessageContent),
             Message::Assistant(assistant) => {
                 self.model = Some((
                     assistant.provider.as_str().to_owned(),
@@ -308,7 +312,10 @@ impl TranscriptFold {
                     .saturating_add(usage.cache_write);
                 self.output_tokens = self.output_tokens.saturating_add(usage.output);
                 self.cost += usage.cost.total;
-                assistant.timestamp
+                (
+                    assistant.timestamp,
+                    &assistant.content as &dyn MessageContent,
+                )
             }
             Message::System(_) | Message::ToolResult(_) => return,
         };
@@ -322,17 +329,15 @@ impl TranscriptFold {
                     .map_or(timestamp, |last| last.max(timestamp)),
             );
         }
-        let first_user = matches!(message, Message::User(_)) && self.first_message.is_empty();
-        if first_user || self.search_text_chars < SESSION_LIST_SEARCH_TEXT_MAX_CHARS {
-            let text = serde_json::to_value(message)
-                .map_or_default(|value| crate::types::content_to_text(&value["content"]));
+        if capture_text {
+            let text = content.content_text(" ");
             self.search_text_chars = append_capped_search_text(
                 &mut self.all_messages_text,
                 &text,
                 self.search_text_chars,
             );
             if first_user {
-                self.first_message = text;
+                self.first_message = text.into_owned();
             }
         }
     }

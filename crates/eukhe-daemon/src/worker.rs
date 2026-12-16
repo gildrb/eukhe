@@ -15,7 +15,6 @@ mod env;
 mod session_core;
 
 pub(crate) use config::WorkerConfig;
-use env::KillCloseReason;
 mod agent_reply;
 mod budget;
 mod checks;
@@ -47,8 +46,8 @@ mod interrupted_run;
 pub(crate) use create::CreateParams;
 use create::{active_session_id_of, worker_server_capabilities};
 pub(crate) use summary::{
-    compact_action_label, emit_action_update_locked, emit_event_locked, emit_worker_event_with,
-    model_metadata, push_roster_delta, session_snapshot, RosterPushContext,
+    emit_action_update_locked, emit_event_locked, emit_worker_event_with, model_identity,
+    push_roster_delta, shown_model, RosterPushContext,
 };
 
 mod commands;
@@ -57,7 +56,6 @@ mod commands;
 pub(crate) type CommandResult = Result<Option<Value>>;
 pub(crate) use commands::resubmit_suspended;
 pub(crate) use commands::{drain_withdrawn, mutate_withdrawn, set_withdrawn, WithdrawnList};
-pub(crate) use commands::{INITIALIZING, SHUTTING_DOWN};
 
 #[cfg(test)]
 mod tests;
@@ -385,16 +383,11 @@ impl Worker {
         }
     }
 
-    /// The hosted session, or the command failure a command answers before
-    /// `create` (or while shutting down): the shared command gate answers
-    /// every typed arm, [`Worker::ready_session`] the plain-reply paths.
+    /// Render readiness failures for handlers that return a wire response.
     // DaemonResponse is the wire response struct and is deliberately wide;
     // the error channel carries the whole response.
     #[allow(clippy::result_large_err)]
     pub(crate) fn hosted(&self, command_type: &str) -> Result<Arc<HostedSession>, DaemonResponse> {
-        let core = lock_core(&self.core);
-        crate::protocol::worker_command_gate(command_type, core.created, core.shutdown_requested)?;
-        drop(core);
         self.ready_session()
             .map_err(|error| response_failure(None, command_type, &error.to_string(), None))
     }

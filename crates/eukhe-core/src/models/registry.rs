@@ -219,9 +219,7 @@ impl ModelRegistry {
     /// stale or expired provider credential.
     pub fn get_rlm_searchable_models(&self) -> Vec<&Model> {
         self.filter_per_provider(self.get_available().into_iter(), |registry, model| {
-            let status = registry.auth.get_auth_status(&model.provider);
-            status.source != Some(crate::auth::types::AuthSource::Stale)
-                && status.label.as_deref() != Some("expired")
+            !registry.provider_auth_expired(&model.provider)
         })
     }
 
@@ -239,6 +237,14 @@ impl ModelRegistry {
     /// vs stale providers read it instead of probing for keys.
     pub fn get_provider_auth_status(&self, provider: &str) -> crate::auth::types::AuthStatus {
         self.auth.get_auth_status(provider)
+    }
+
+    /// An absent credential is distinct from a stale one: a session may
+    /// supply its own model outside the credential-backed catalog.
+    pub(crate) fn provider_auth_expired(&self, provider: &str) -> bool {
+        let status = self.get_provider_auth_status(provider);
+        status.source == Some(crate::auth::types::AuthSource::Stale)
+            || status.label.as_deref() == Some("expired")
     }
 
     /// The catalog's models of `provider`, mutable: a subscription

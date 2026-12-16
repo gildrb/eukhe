@@ -433,14 +433,22 @@ impl Supervisor {
             launch_env: None,
             rest: Map::default(),
         };
-        // The caller's route budget bounds the WAIT, not the launch (the
-        // round-7 bots' finding: dropping the future skipped the launch's
-        // own cleanup): the launch detaches and runs to completion; a
-        // timeout tries the join lookup first and answers with the
-        // retryable budget note otherwise.
+        self.launch_revival_wake(create, &session_path).await
+    }
+
+    /// Launch one revival create under the caller's route budget. The
+    /// launch detaches and runs to completion (the round-7 bots' finding:
+    /// dropping the future skipped the launch's own cleanup); a timeout
+    /// tries the join lookup first and answers with the retryable budget
+    /// note otherwise. A launch refusal joins the rival resident that won
+    /// the session lease (the concurrent-wake race).
+    pub(crate) async fn launch_revival_wake(
+        self: &Arc<Self>,
+        create: DaemonCommand,
+        session_file: &str,
+    ) -> WakeOutcome {
         let launch = tokio::spawn({
             let supervisor = Arc::clone(self);
-            let create = create;
             async move { supervisor.launch_worker(&create, None).await }
         });
         let launched = tokio::time::timeout(
@@ -454,11 +462,7 @@ impl Supervisor {
                 WakeOutcome::Woken(resident)
             }
             Ok(Ok(Err(error))) => {
-                // The check-and-launch race (two concurrent wakes for the
-                // same saved file): the rival wins the session lease while
-                // this launch runs — join its resident instead of failing
-                // the command (TS's in-flight-join revival semantics).
-                if let Some(resident) = self.registry.find_by_session_file(&session_path).await {
+                if let Some(resident) = self.registry.find_by_session_file(session_file).await {
                     return WakeOutcome::Woken(resident);
                 }
                 WakeOutcome::Failed(format!("{error:#}"))
@@ -467,7 +471,7 @@ impl Supervisor {
                 WakeOutcome::Failed(format!("the revival launch task: {join_error}"))
             }
             Err(_budget) => {
-                if let Some(resident) = self.registry.find_by_session_file(&session_path).await {
+                if let Some(resident) = self.registry.find_by_session_file(session_file).await {
                     return WakeOutcome::Woken(resident);
                 }
                 WakeOutcome::Failed(
@@ -580,51 +584,7 @@ impl Supervisor {
             launch_env: None,
             rest: Map::default(),
         };
-        // The launch bounded by the caller's route budget, DETACHED (the
-        // round-7 bots' finding: dropping the launch future at the
-        // budget skipped launch_worker's own cleanup and left a
-        // half-registered resident): the launch runs to completion on
-        // its own task - its registry/descriptor/monitor bookkeeping
-        // all land - and only THIS caller's wait is bounded. A timeout
-        // is not an error: the join lookup runs (the background launch
-        // may have registered by then) and the caller answers with the
-        // retryable budget note.
-        let launch = tokio::spawn({
-            let supervisor = Arc::clone(self);
-            let create = create;
-            async move { supervisor.launch_worker(&create, None).await }
-        });
-        let launched = tokio::time::timeout(
-            std::time::Duration::from_millis(crate::supervisor::ROUTE_TIMEOUT_MS),
-            launch,
-        )
-        .await;
-        match launched {
-            Ok(Ok(Ok((resident, _create_summary)))) => {
-                self.refresh_roster_entry(&resident).await;
-                WakeOutcome::Woken(resident)
-            }
-            Ok(Ok(Err(error))) => {
-                // The check-and-launch race: the rival wins the session
-                // lease while this launch runs — join its resident (TS's
-                // in-flight-join revival semantics).
-                if let Some(resident) = self.registry.find_by_session_file(session_file).await {
-                    return WakeOutcome::Woken(resident);
-                }
-                WakeOutcome::Failed(format!("{error:#}"))
-            }
-            Ok(Err(join_error)) => {
-                WakeOutcome::Failed(format!("the revival launch task: {join_error}"))
-            }
-            Err(_budget) => {
-                if let Some(resident) = self.registry.find_by_session_file(session_file).await {
-                    return WakeOutcome::Woken(resident);
-                }
-                WakeOutcome::Failed(
-                    "the revival launch exceeded the route budget; retry the command".to_string(),
-                )
-            }
-        }
+        self.launch_revival_wake(create, session_file).await
     }
 }
 

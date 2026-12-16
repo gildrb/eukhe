@@ -10,13 +10,13 @@ use std::path::PathBuf;
 
 use eukhe_bend::rules::attack::Outcome;
 use eukhe_bend::rules::strength::{self, Bar, Gauge, Mark};
-use eukhe_bend::rules::verify::{self, Slot, Verdict};
+use eukhe_bend::rules::verify::{self, Slot};
 use eukhe_durable::documents::{ConversationDoc, DocDefinition};
 use eukhe_durable::session::{SessionError, SessionResult};
 use eukhe_durable::types::{LatestFork, TaskId};
 use eukhe_types::acceptance::{
-    AcceptanceCheck, AcceptanceEnd, AttackMark, AttackOutcome, CheckResult, CheckVerdict,
-    StrengthBar, StrengthMark, DEFAULT_MAX_RETURNS,
+    AcceptanceCheck, AcceptanceEnd, AttackMark, AttackOutcome, CheckResult, StrengthBar,
+    StrengthMark, DEFAULT_MAX_RETURNS,
 };
 use serde::{Deserialize, Serialize};
 
@@ -109,24 +109,6 @@ pub(crate) struct YieldRecord {
     pub r#continue: Option<String>,
 }
 
-pub(crate) fn verdict_of(verdict: Verdict) -> CheckVerdict {
-    match verdict {
-        Verdict::Confirmed => CheckVerdict::Confirmed,
-        Verdict::Refuted => CheckVerdict::Refuted,
-        Verdict::Broken => CheckVerdict::Broken,
-        Verdict::Unjudged => CheckVerdict::Unjudged,
-    }
-}
-
-fn core_verdict(verdict: CheckVerdict) -> Verdict {
-    match verdict {
-        CheckVerdict::Confirmed => Verdict::Confirmed,
-        CheckVerdict::Refuted => Verdict::Refuted,
-        CheckVerdict::Broken => Verdict::Broken,
-        CheckVerdict::Unjudged => Verdict::Unjudged,
-    }
-}
-
 impl AcceptanceDoc {
     /// The slots of the checks, as the compiled core reads them.
     pub(crate) fn slots(&self) -> Vec<Slot> {
@@ -135,7 +117,7 @@ impl AcceptanceDoc {
             .map(|check| match &check.result {
                 None => Slot::Open,
                 Some(result) => Slot::Judged {
-                    verdict: core_verdict(result.verdict),
+                    verdict: result.verdict,
                     at: result.at,
                 },
             })
@@ -236,9 +218,10 @@ impl AcceptanceDoc {
                     {
                         check.result = Some(result);
                     }
-                    let held = check.result.as_ref().is_some_and(|result| {
-                        result.verdict == verdict_of(verdict) && result.at == at
-                    });
+                    let held = check
+                        .result
+                        .as_ref()
+                        .is_some_and(|result| result.verdict == verdict && result.at == at);
                     if !held {
                         return Err(SessionError::error(format!(
                             "the compiled core answered a verdict for acceptance check {index} that the session does not hold"

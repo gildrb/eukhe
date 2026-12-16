@@ -120,14 +120,18 @@ pub(super) async fn run_request(
             None => dispatch(&serving, &context),
         }
         .events();
-        let mut terminal = None;
-        while let Some(event) = events.next().await {
+        let mut message = loop {
+            let Some(event) = events.next().await else {
+                // The provider ended without a terminal event.
+                out.end(None);
+                return;
+            };
             if let Some(clock) = timing_clock.as_mut() {
                 clock.event(&event);
             }
             match event {
                 AssistantMessageEvent::Done { message, .. }
-                | AssistantMessageEvent::Error { error: message, .. } => terminal = Some(message),
+                | AssistantMessageEvent::Error { error: message, .. } => break message,
                 AssistantMessageEvent::PromptProgress { progress, .. } => {
                     let _ = inner
                         .events
@@ -145,12 +149,6 @@ pub(super) async fn run_request(
                 | AssistantMessageEvent::ToolCallDelta { .. }
                 | AssistantMessageEvent::ToolCallEnd { .. } => out.push(event),
             }
-        }
-        let Some(mut message) = terminal else {
-            // A stream that ends without a terminal event keeps the
-            // provider's own contract breach: surface nothing further.
-            out.end(None);
-            return;
         };
         // The message, not the event envelope, determines the outcome.
         // Only errors and pending terminals enter the failure walk.
@@ -200,7 +198,6 @@ pub(super) async fn run_request(
             }
             resume_if_parked(&inner).await;
             out.push(AssistantMessageEvent::Done { reason, message });
-            out.end(None);
             return;
         }
 

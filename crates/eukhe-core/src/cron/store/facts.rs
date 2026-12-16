@@ -5,31 +5,10 @@
 //! (when a job is due, which claims clear, the finish step with its
 //! backoff and stop, cancel, resume) runs in the core.
 
-use eukhe_bend::rules::cron::{Fact, Next, Plan, Status};
+use eukhe_bend::rules::cron::{Fact, Next, Plan};
 
 use super::iso_from_millis;
-use crate::cron::{
-    next_run_at_for_schedule, parse_iso_millis, AgentCronJob, JobStatus, ScheduleKind,
-};
-
-fn status_fact(status: JobStatus) -> Status {
-    match status {
-        JobStatus::Active => Status::Active,
-        JobStatus::Paused => Status::Paused,
-        JobStatus::Completed => Status::Completed,
-        JobStatus::Cancelled => Status::Cancelled,
-    }
-}
-
-/// The job status the core answered.
-pub(crate) fn job_status(status: Status) -> JobStatus {
-    match status {
-        Status::Active => JobStatus::Active,
-        Status::Paused => JobStatus::Paused,
-        Status::Completed => JobStatus::Completed,
-        Status::Cancelled => JobStatus::Cancelled,
-    }
-}
+use crate::cron::{next_run_at_for_schedule, parse_iso_millis, AgentCronJob, ScheduleKind};
 
 pub(super) fn stored_next(job: &AgentCronJob) -> Option<u64> {
     job.next_run_at.as_deref().and_then(parse_iso_millis)
@@ -44,7 +23,7 @@ pub(crate) fn fact_of(job: &AgentCronJob) -> Fact {
         (ScheduleKind::Interval | ScheduleKind::Cron, _) => Plan::Rule,
     };
     Fact {
-        status: status_fact(job.status),
+        status: job.status,
         plan,
         next: stored_next(job),
         streak: job.failure_streak,

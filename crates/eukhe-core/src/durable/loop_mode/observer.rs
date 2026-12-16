@@ -99,36 +99,24 @@ fn start(
                 }
             },
         ))?;
-        let close = Arc::new(tokio::sync::Notify::new());
-        let close_signal = Arc::clone(&close);
-        let subscription = opened.harness.subscribe_close(Arc::new(move || {
-            close_signal.notify_one();
-        }))?;
         let harness = opened.harness.clone();
         let main = opened.main.id();
-        let task_close = Arc::clone(&close);
-        let task = tokio::spawn(async move {
-            take_up(&host, &harness, main).await;
-            loop {
-                tokio::select! {
-                    run = event_rx.recv() => {
-                        let Some(run) = run else { break };
-                        run_ended(&host, &closing, &harness, run).await;
+        crate::durable::service_task::start(
+            &opened.harness,
+            [commits],
+            move |task_close| async move {
+                take_up(&host, &harness, main).await;
+                loop {
+                    tokio::select! {
+                        run = event_rx.recv() => {
+                            let Some(run) = run else { break };
+                            run_ended(&host, &closing, &harness, run).await;
+                        }
+                        () = task_close.notified() => break,
                     }
-                    () = task_close.notified() => break,
                 }
-            }
-        });
-        let stop: ServiceStop = Box::new(move || {
-            async move {
-                drop(commits);
-                drop(subscription);
-                close.notify_one();
-                let _ = task.await;
-            }
-            .boxed()
-        });
-        Ok(Some(stop))
+            },
+        )
     }
     .boxed()
 }

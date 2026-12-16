@@ -68,8 +68,14 @@ impl SessionFile {
     /// same guard `build_session_context` has).
     #[must_use]
     pub fn branch(&self) -> Vec<&SessionEntry> {
-        let mut path = self
-            .ancestor_positions(|_| None)
+        let mut path = self.active_rows().collect::<Vec<_>>();
+        path.reverse();
+        path
+    }
+
+    /// Walk the strict leaf-to-root chain, restricted to the loaded window.
+    pub(super) fn active_rows(&self) -> impl Iterator<Item = &SessionEntry> {
+        self.ancestor_positions(|_| None)
             .take_while(|&position| {
                 self.window.as_ref().is_none_or(|window| {
                     position >= window.loaded_entries
@@ -77,9 +83,6 @@ impl SessionFile {
                 })
             })
             .map(|position| &self.entries[position])
-            .collect::<Vec<_>>();
-        path.reverse();
-        path
     }
 
     /// The leaf-to-root walk with parent gaps bridged: a session file can
@@ -99,23 +102,23 @@ impl SessionFile {
     /// parent bridges.
     #[must_use]
     pub fn branch_bridged(&self) -> Vec<&SessionEntry> {
-        self.branch_bridged_positions()
-            .into_iter()
-            .map(|position| &self.entries[position])
-            .collect()
+        self.bridged(|position| &self.entries[position])
+    }
+
+    fn bridged<T>(&self, project: impl Fn(usize) -> T) -> Vec<T> {
+        let mut branch = self
+            .ancestor_positions(|position| position.checked_sub(1))
+            .map(project)
+            .collect::<Vec<_>>();
+        branch.reverse();
+        branch
     }
 
     /// [`Self::branch_bridged`] as file positions — the accounting walks
     /// (the compaction-kept region of `get_session_stats`) restrict the
     /// chain by file position.
     pub(crate) fn branch_bridged_positions(&self) -> Vec<usize> {
-        // A minted-but-never-persisted parent: bridge to the file
-        // predecessor. The first entry has none, just like a plain root.
-        let mut positions = self
-            .ancestor_positions(|position| position.checked_sub(1))
-            .collect::<Vec<_>>();
-        positions.reverse();
-        positions
+        self.bridged(std::convert::identity)
     }
 
     /// Parents resolve by id. Only an explicit but missing parent can
@@ -141,8 +144,8 @@ impl SessionFile {
     /// load): the per-model cost fold seeds its timeline with it, so
     /// retained rows before the branch's first in-window `model_change`
     /// bill on the boundary's model instead of the leaf's.
-    pub(crate) fn window_boundary_model(&self) -> Option<(String, String)> {
-        self.window.as_ref()?.boundary_model.clone()
+    pub(crate) fn window_boundary_model(&self) -> Option<&(String, String)> {
+        self.window.as_ref()?.boundary_model.as_ref()
     }
     /// Session name from the latest `session_info` entry.
     pub fn session_name(&self) -> Option<&str> {

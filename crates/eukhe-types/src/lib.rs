@@ -14,7 +14,9 @@
 //! original parsed JSON.
 
 pub mod acceptance;
+pub mod agent_tree;
 pub mod ai;
+pub mod autoresearch;
 pub mod budget;
 pub mod budget_input;
 pub mod calendar;
@@ -36,6 +38,7 @@ pub mod path_policy;
 pub mod pi_ai;
 pub mod platform;
 pub mod quota;
+pub mod refinement;
 pub mod session;
 pub mod shell;
 pub mod skill_blocks;

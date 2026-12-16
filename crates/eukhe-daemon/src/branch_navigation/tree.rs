@@ -14,7 +14,7 @@
 //! nearest shown ancestor. The leaf is the main conversation's newest shown
 //! entry.
 
-use crate::types::BlockKind;
+use crate::types::text_blocks;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -266,12 +266,8 @@ pub(crate) fn custom_entry_text(record: &EntryRecord) -> Option<String> {
     match message.get("content") {
         Some(Value::String(text)) => Some(text.clone()),
         Some(Value::Array(blocks)) => {
-            let text: String = blocks
-                .iter()
-                .filter(|block| BlockKind::of(block) == BlockKind::Text)
-                .filter_map(|block| block.get("text").and_then(Value::as_str))
-                .collect();
-            Some(text).filter(|text| !text.is_empty())
+            let text = text_blocks(blocks).collect::<String>();
+            (!text.is_empty()).then_some(text)
         }
         _ => None,
     }

@@ -1,5 +1,6 @@
 //! Client connections: accept, authenticate, and the frame/event plumbing
 //! between the worker and its supervisor.
+use super::create::client_herdr_config;
 use super::{
     active_session_id_of, anyhow, broadcast, create_daemon_replay_info, current_protocol_info,
     default_client_capabilities, json, normalize_client_capabilities, peer_command_allowed,
@@ -85,6 +86,15 @@ impl From<DaemonResponse> for WorkerAnswer {
     fn from(response: DaemonResponse) -> Self {
         WorkerAnswer::Typed(response)
     }
+}
+
+/// The client id an attach or detach payload names (older clients send none).
+fn payload_client_id(payload: &Value) -> String {
+    payload
+        .get("clientId")
+        .and_then(Value::as_str)
+        .unwrap_or("anonymous")
+        .to_string()
 }
 
 /// Whether the attach transcript keeps its image payloads.
@@ -182,63 +192,53 @@ pub(crate) struct OutboundFrame {
 }
 
 impl OutboundFrame {
-    pub(crate) fn session_event(payload: Vec<u8>) -> Self {
+    fn new(payload: Vec<u8>, outbound_type: OutboundType) -> Self {
         OutboundFrame {
             payload,
-            outbound_type: OutboundType::SessionEvent,
+            outbound_type,
             seq: 0,
         }
     }
 
+    pub(crate) fn session_event(payload: Vec<u8>) -> Self {
+        Self::new(payload, OutboundType::SessionEvent)
+    }
+
     pub(crate) fn side_question_event(payload: Vec<u8>) -> Self {
-        OutboundFrame {
-            payload,
-            outbound_type: OutboundType::SideQuestionEvent,
-            seq: 0,
-        }
+        Self::new(payload, OutboundType::SideQuestionEvent)
     }
 
     /// `editor_permission`: one question to the session's editors, for
     /// the supervisor to route to the client connections that attached
     /// with the `editor_permission` capability.
     pub(crate) fn editor_permission(payload: Vec<u8>) -> Self {
-        OutboundFrame {
-            payload,
-            outbound_type: OutboundType::EditorPermission,
-            seq: 0,
-        }
+        Self::new(payload, OutboundType::EditorPermission)
     }
 
     /// `state_tree_update`: new state tree records, for the supervisor to
     /// route to the subscribed client connections.
     pub(crate) fn state_tree_update(payload: Vec<u8>) -> Self {
-        OutboundFrame {
-            payload,
-            outbound_type: OutboundType::StateTreeUpdate,
-            seq: 0,
-        }
+        Self::new(payload, OutboundType::StateTreeUpdate)
     }
 
     /// `heartbeats_changed` (TS daemon-mode `broadcastGlobal`): the store's
     /// heartbeat-catalog-change notification, re-broadcast daemon-wide by
     /// the supervisor.
     pub(crate) fn heartbeats_changed() -> Self {
-        OutboundFrame {
-            payload: br#"{"type":"heartbeats_changed"}"#.to_vec(),
-            outbound_type: OutboundType::HeartbeatsChanged,
-            seq: 0,
-        }
+        Self::new(
+            br#"{"type":"heartbeats_changed"}"#.to_vec(),
+            OutboundType::HeartbeatsChanged,
+        )
     }
 
     /// `cron_changed`: the worker's job catalog changed (any job or claim
     /// record written), so the supervisor's cached `cron_list` slice of
     /// this worker is stale. Supervisor-only; never re-broadcast.
     pub(crate) fn cron_changed() -> Self {
-        OutboundFrame {
-            payload: br#"{"type":"cron_changed"}"#.to_vec(),
-            outbound_type: OutboundType::CronChanged,
-            seq: 0,
-        }
+        Self::new(
+            br#"{"type":"cron_changed"}"#.to_vec(),
+            OutboundType::CronChanged,
+        )
     }
 }
 
@@ -795,21 +795,24 @@ impl Worker {
                             .await;
                         continue;
                     }
-                    // Shutdown stays sequential: the reply must precede the
-                    // exit. Every other command runs concurrently, like the
-                    // TS daemon's async handlers: a long-running command (a
-                    // turn, a compaction) must not block aborts or state
-                    // reads from other clients.
-                    if command == LoopCommand::Shutdown {
+                    // Shutdown and handover stay sequential: the reply must
+                    // precede the exit. Every other command runs
+                    // concurrently, like the TS daemon's async handlers: a
+                    // long-running command (a turn, a compaction) must not
+                    // block aborts or state reads from other clients.
+                    if command == LoopCommand::Shutdown || command == LoopCommand::Handover {
                         let response = self.dispatch(&command_type, &payload).await;
                         // The reply must precede the exit (the response is
                         // consumed by the write), so capture the outcome
-                        // before handing the response over. The durable
-                        // close tail lands BEFORE the reply: the supervisor
-                        // escalates against a still-running worker as soon
-                        // as the reply arrives, and a tail after the reply
-                        // would race that signal (the leaked socket file).
-                        let response = if response.success {
+                        // before handing the response over. Shutdown's
+                        // durable close tail lands BEFORE the reply: the
+                        // supervisor escalates against a still-running
+                        // worker as soon as the reply arrives, and a tail
+                        // after the reply would race that signal (the leaked
+                        // socket file). Handover has no close tail (the
+                        // session is not closed; the next worker resumes it
+                        // from storage).
+                        let response = if command == LoopCommand::Shutdown && response.success {
                             match self.finish_close().await {
                                 Ok(()) => response,
                                 Err(error) => response_failure(
@@ -822,19 +825,6 @@ impl Worker {
                         } else {
                             response
                         };
-                        let success = response.success;
-                        self.write_response_frame(&sink, &request_id, response)
-                            .await;
-                        if success {
-                            std::process::exit(0);
-                        }
-                        continue;
-                    }
-                    // The handover stays sequential too: its reply precedes
-                    // the exit. It has no close tail (the session is not
-                    // closed; the next worker resumes it from storage).
-                    if command == LoopCommand::Handover {
-                        let response = self.dispatch(&command_type, &payload).await;
                         let success = response.success;
                         self.write_response_frame(&sink, &request_id, response)
                             .await;
@@ -898,13 +888,8 @@ impl Worker {
                     // A direct peer may only run session-plane commands for
                     // the grant's session (TS `peerClaims` gate).
                     if !peer_command_allowed(&command_type, &payload, &session.grant) {
-                        let failure = response_failure(
-                            Some(&request_id),
-                            &command_type,
-                            PEER_COMMAND_NOT_ALLOWED,
-                            None,
-                        );
-                        self.write_response_frame(&sink, &request_id, failure).await;
+                        self.refuse_peer_command(&sink, &request_id, &command_type)
+                            .await;
                         continue;
                     }
                     // Session-plane commands run concurrently for the same
@@ -942,13 +927,8 @@ impl Worker {
                     // grant's session; everything else bounces with the TS
                     // gate string.
                     if !worker_peer_command_allowed(&command_type, &payload, &session.grant) {
-                        let failure = response_failure(
-                            Some(&request_id),
-                            &command_type,
-                            PEER_COMMAND_NOT_ALLOWED,
-                            None,
-                        );
-                        self.write_response_frame(&sink, &request_id, failure).await;
+                        self.refuse_peer_command(&sink, &request_id, &command_type)
+                            .await;
                         continue;
                     }
                     // Delivery runs concurrently, like the other planes.
@@ -980,7 +960,7 @@ impl Worker {
         if command == LoopCommand::PeerAuth {
             return self.handle_peer_auth(payload, request_id, role, sink).await;
         }
-        if command != LoopCommand::WorkerAuth {
+        if command != LoopCommand::WorkerAuth || !self.authenticate(payload) {
             let failure = response_failure(
                 Some(request_id),
                 "worker_auth",
@@ -990,44 +970,33 @@ impl Worker {
             self.write_response_frame(sink, request_id, failure).await;
             return AuthOutcome::Failed;
         }
-        match self.authenticate(payload) {
-            Ok(()) => {
-                if std::env::var("EUKHE_DAEMON_DEBUG").is_ok() {
-                    eprintln!("[worker {}] auth ok", std::process::id());
-                }
-                let generation = payload
-                    .get("supervisorGeneration")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string();
-                // The roster capability is always granted; the peer
-                // transport capability rides on the worker instance
-                // id, like the TS worker.
-                let mut capabilities = vec!["agent_roster".to_string()];
-                if !self.config.worker_instance_id.is_empty() {
-                    capabilities.push("direct_peer_transport".to_string());
-                }
-                let success = response_success(
-                    Some(request_id),
-                    "worker_auth",
-                    Some(json!({ "capabilities": capabilities })),
-                );
-                *role.lock().unwrap() = ConnectionRole::Supervisor { generation };
-                self.supervisor_claims
-                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                self.write_response_frame(sink, request_id, success).await;
-                AuthOutcome::Authenticated
-            }
-            Err(error) => {
-                let failure =
-                    response_failure(Some(request_id), "worker_auth", &error.to_string(), None);
-                self.write_response_frame(sink, request_id, failure).await;
-                AuthOutcome::Failed
-            }
+        if std::env::var("EUKHE_DAEMON_DEBUG").is_ok() {
+            eprintln!("[worker {}] auth ok", std::process::id());
         }
+        let generation = payload
+            .get("supervisorGeneration")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        // The roster capability is always granted; the peer transport
+        // capability rides on the worker instance id, like the TS worker.
+        let mut capabilities = vec!["agent_roster".to_string()];
+        if !self.config.worker_instance_id.is_empty() {
+            capabilities.push("direct_peer_transport".to_string());
+        }
+        let success = response_success(
+            Some(request_id),
+            "worker_auth",
+            Some(json!({ "capabilities": capabilities })),
+        );
+        *role.lock().unwrap() = ConnectionRole::Supervisor { generation };
+        self.supervisor_claims
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.write_response_frame(sink, request_id, success).await;
+        AuthOutcome::Authenticated
     }
 
-    fn authenticate(&self, payload: &Value) -> Result<()> {
+    fn authenticate(&self, payload: &Value) -> bool {
         let token = payload
             .get("token")
             .and_then(Value::as_str)
@@ -1035,28 +1004,28 @@ impl Worker {
         // TS `worker_auth` validation: token, generation, pid, socket path are
         // mandatory; instance and process-start ids only checked when present.
         if token.is_empty() || token != self.config.token {
-            return Err(anyhow!("Worker authentication failed"));
+            return false;
         }
         if payload
             .get("supervisorGeneration")
             .and_then(Value::as_str)
             .is_none()
         {
-            return Err(anyhow!("Worker authentication failed"));
+            return false;
         }
         let pid = payload
             .get("supervisorPid")
             .and_then(Value::as_u64)
             .unwrap_or(0);
         if pid == 0 {
-            return Err(anyhow!("Worker authentication failed"));
+            return false;
         }
         if payload
             .get("supervisorSocketPath")
             .and_then(Value::as_str)
             .is_none()
         {
-            return Err(anyhow!("Worker authentication failed"));
+            return false;
         }
         if let Some(instance) = payload.get("workerInstanceId") {
             if !instance.is_null()
@@ -1064,10 +1033,10 @@ impl Worker {
                 && instance.as_str().map(str::to_string)
                     != Some(self.config.worker_instance_id.clone())
             {
-                return Err(anyhow!("Worker authentication failed"));
+                return false;
             }
         }
-        Ok(())
+        true
     }
 
     pub(crate) async fn write_frame(
@@ -1095,6 +1064,21 @@ impl Worker {
         write_frame_segments(&mut *guard, header, payload, DEFAULT_PRIVATE_FRAME_LIMITS)
             .await
             .context("write private frame")
+    }
+
+    async fn refuse_peer_command(
+        &self,
+        sink: &ConnectionSink,
+        request_id: &str,
+        command_type: &str,
+    ) {
+        let failure = response_failure(
+            Some(request_id),
+            command_type,
+            PEER_COMMAND_NOT_ALLOWED,
+            None,
+        );
+        self.write_response_frame(sink, request_id, failure).await;
     }
 
     /// Write one command response. The response is CONSUMED: its trees and
@@ -1245,11 +1229,7 @@ impl Worker {
         // next `/context` finds it ready instead of walking the artifact
         // tree inline.
         self.poke_context_tree_refresh();
-        let client_id = payload
-            .get("clientId")
-            .and_then(Value::as_str)
-            .unwrap_or("anonymous")
-            .to_string();
+        let client_id = payload_client_id(payload);
         // An attach without a kind (older clients) is interactive.
         let client_kind = payload
             .get("clientKind")
@@ -1287,6 +1267,8 @@ impl Worker {
             .cloned()
             .filter(|value| !value.is_null())
             .and_then(|value| serde_json::from_value::<DaemonResumeCursor>(value).ok());
+        let slim = capabilities.iter().any(|cap| cap == "slim_attach");
+        let client_capabilities = echoed_client_capabilities.unwrap_or(capabilities);
 
         let mut core = self.core.lock().unwrap();
         // The connection-scoped registry (the fresh bots' release
@@ -1314,9 +1296,7 @@ impl Worker {
             // An editor (an ACP attach) is asked about each irreversible
             // effect of the session.
             let editor = client_kind != DaemonClientKind::Watch
-                && echoed_client_capabilities
-                    .as_ref()
-                    .unwrap_or(&capabilities)
+                && client_capabilities
                     .iter()
                     .any(|cap| cap == crate::editor_permission::EDITOR_PERMISSION_CAPABILITY);
             core.editor_client_ids.retain(|id| id != &client_id);
@@ -1341,9 +1321,6 @@ impl Worker {
         // metadata rows travel in the marker); the client's own set is
         // the worker-facing `capabilities` here unless the supervisor's
         // routed attach carried the client's set in `clientCapabilities`.
-        let client_capabilities = echoed_client_capabilities
-            .clone()
-            .unwrap_or_else(|| capabilities.clone());
         let images = if crate::snapshot_stream::wants_image_elision(&client_capabilities) {
             ImagePayloads::Elided
         } else {
@@ -1375,7 +1352,6 @@ impl Worker {
         // Slim clients read summary/messages from the snapshot; duplicating
         // them at the top level would serialize the history twice per attach
         // (port of `createAttachResult`).
-        let slim = capabilities.iter().any(|cap| cap == "slim_attach");
         let line = crate::protocol::success_line_bytes(
             "attach",
             &AttachResult {
@@ -1397,7 +1373,7 @@ impl Worker {
                 last_event_cursor: &cursor,
                 client: json!({
                     "id": client_id,
-                    "capabilities": echoed_client_capabilities.unwrap_or(capabilities),
+                    "capabilities": client_capabilities,
                 }),
             },
         );
@@ -1408,12 +1384,7 @@ impl Worker {
         // watchers must not send env at all (the client contract) and a
         // second pane cannot steal the identity mid-session.
         {
-            let client_env: std::collections::BTreeMap<String, String> = payload
-                .get("env")
-                .cloned()
-                .and_then(|env| serde_json::from_value(env).ok())
-                .map_or_default(|env| crate::herdr::filter_client_env(&env));
-            if let Some(config) = crate::herdr::HerdrConfig::from_env(&client_env) {
+            if let Some(config) = client_herdr_config(payload) {
                 let (active, session_ref, rlm_depth) = {
                     let core = self.core.lock().unwrap();
                     (
@@ -1432,18 +1403,7 @@ impl Worker {
                     // no env never reaches here at all.
                     let mut slot = self.herdr.lock().unwrap();
                     if !slot.enabled() {
-                        let generation = self
-                            .herdr_generation
-                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-                            + 1;
-                        let reporter = crate::herdr::HerdrReporter::start(
-                            config,
-                            session_ref.clone(),
-                            generation,
-                            std::sync::Arc::clone(&self.herdr_generation),
-                        );
-                        reporter.session_started(active, session_ref);
-                        *slot = reporter;
+                        *slot = self.start_herdr_reporter(config, active, session_ref);
                     }
                 }
             }
@@ -1488,6 +1448,28 @@ impl Worker {
         true
     }
 
+    /// Whether any live connection still retains `client_id` in the
+    /// session-attachment registry.
+    fn held_elsewhere(&self, client_id: &str) -> bool {
+        self.session_attachments
+            .lock()
+            .unwrap()
+            .values()
+            .any(|other| other.iter().any(|entry| entry.as_str() == client_id))
+    }
+
+    /// Drop `ids` from the core's attached/editor sets unless another live
+    /// connection still holds them, then notify the editor permissions.
+    fn release_attached_clients(&self, core: &mut super::SessionCore, ids: &[String]) {
+        for id in ids {
+            if !self.held_elsewhere(id) {
+                core.attached_client_ids.retain(|entry| entry != id);
+                core.editor_client_ids.retain(|entry| entry != id);
+            }
+        }
+        self.editor_permissions.detached(core);
+    }
+
     /// Release one connection's retained attaches (the registry's
     /// release arm, run from the connection guard's Drop on every return
     /// path AND the explicit detach command): a shared id leaves the
@@ -1522,27 +1504,11 @@ impl Worker {
         if ids.is_empty() {
             return;
         }
-        for id in &ids {
-            let held_elsewhere = self
-                .session_attachments
-                .lock()
-                .unwrap()
-                .values()
-                .any(|other| other.iter().any(|entry| entry == id));
-            if !held_elsewhere {
-                core.attached_client_ids.retain(|entry| entry != id);
-                core.editor_client_ids.retain(|entry| entry != id);
-            }
-        }
-        self.editor_permissions.detached(&core);
+        self.release_attached_clients(&mut core, &ids);
     }
 
     pub(crate) fn handle_detach(&self, payload: &Value) -> DaemonResponse {
-        let client_id = payload
-            .get("clientId")
-            .and_then(Value::as_str)
-            .unwrap_or("anonymous")
-            .to_string();
+        let client_id = payload_client_id(payload);
         self.side_questions.abort_for_client(&client_id);
         // The detaching client's input-pause leases go with the detach
         // (TS worker `detach` arm releases the client's pauses).
@@ -1560,17 +1526,7 @@ impl Worker {
         // connection still retains it (a reconnect sharing the client
         // id keeps its own hold - the same set-membership rule the
         // registry's release applies).
-        let held_elsewhere = self
-            .session_attachments
-            .lock()
-            .unwrap()
-            .values()
-            .any(|other| other.iter().any(|entry| entry == &client_id));
-        if !held_elsewhere {
-            core.attached_client_ids.retain(|id| id != &client_id);
-            core.editor_client_ids.retain(|id| id != &client_id);
-        }
-        self.editor_permissions.detached(&core);
+        self.release_attached_clients(&mut core, std::slice::from_ref(&client_id));
         // The last client left the session for another one: the idle
         // window shrinks to the left grace (the park re-arms it now).
         let left = core.attached_client_ids.is_empty()

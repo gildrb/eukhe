@@ -11,9 +11,9 @@ use eukhe_core::models::refresh::{local_clock, refresh_models, report_lines, Pro
 use serde_json::{json, Value};
 
 use crate::model_catalog::catalog_snapshot;
-use crate::protocol::{response_failure, response_success, DaemonResponse};
-use crate::worker::Worker;
+use crate::worker::{CommandResult, Worker};
 
+#[cfg(test)]
 const COMMAND: &str = "refresh_models";
 
 /// The providers a `refresh_models` payload names: every signed-in one
@@ -38,11 +38,8 @@ impl Worker {
     /// `refresh_models`: refresh, join the new models into the session,
     /// answer the report and the catalog.
     #[tracing::instrument(skip_all)]
-    pub(crate) async fn handle_refresh_models(&self, payload: &Value) -> DaemonResponse {
-        let hosted = match self.hosted(COMMAND) {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
+    pub(crate) async fn handle_refresh_models(&self, payload: &Value) -> CommandResult {
+        let hosted = self.ready_session()?;
         let agent_dir = self.config.agent_dir.clone();
         // A fresh collection: the credentials as they are now.
         let loaded = eukhe_core::durable::create_models(&agent_dir);
@@ -50,17 +47,13 @@ impl Worker {
             &loaded.models,
             &eukhe_core::durable::budget::BudgetGate::daemon(&agent_dir),
         );
-        let refreshed = match refresh_models(
+        let refreshed = refresh_models(
             &agent_dir,
             &loaded.models,
             &selection(payload),
             SystemTime::now(),
         )
-        .await
-        {
-            Ok(refreshed) => refreshed,
-            Err(error) => return response_failure(None, COMMAND, &format!("{error:#}"), None),
-        };
+        .await?;
         eukhe_core::durable::join_refreshed_models(&hosted.deps().models, &refreshed.models);
         let lines = report_lines(
             &refreshed.report,
@@ -71,7 +64,7 @@ impl Worker {
             object.insert("report".to_owned(), json!(refreshed.report));
             object.insert("lines".to_owned(), json!(lines));
         }
-        response_success(None, COMMAND, Some(data))
+        Ok(Some(data))
     }
 }
 

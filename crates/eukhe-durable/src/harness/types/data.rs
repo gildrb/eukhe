@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+pub use eukhe_types::daemon::CompactionReason;
 pub use eukhe_types::output::{OmittedAt, OmittedOutput};
 
 /// Severity of a [`ToolDiagnostic`].
@@ -45,17 +46,4 @@ pub struct ToolDiagnostic {
 pub struct LineSpan {
     pub first: u64,
     pub last: u64,
-}
-
-/// Why a compaction runs: `compact()`, a threshold in generation preparation,
-/// or a context overflow.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum CompactionReason {
-    /// `"manual"`.
-    Manual,
-    /// `"threshold"`.
-    Threshold,
-    /// `"overflow"`.
-    Overflow,
 }

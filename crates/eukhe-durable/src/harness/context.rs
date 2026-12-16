@@ -518,30 +518,25 @@ pub fn order_tool_results(messages: &[Arc<Message>]) -> Vec<Arc<Message>> {
         let Message::Assistant(assistant) = message.as_ref() else {
             continue;
         };
-        let calls: Vec<&ToolCall> = assistant
-            .content
-            .iter()
-            .filter_map(|content| match content {
-                AssistantContentBlock::ToolCall(call) => Some(call),
-                AssistantContentBlock::Text(_) | AssistantContentBlock::Thinking(_) => None,
-            })
-            .collect();
-        if calls.is_empty() {
+        let mut calls = assistant.tool_calls().peekable();
+        if calls.peek().is_none() {
             continue;
         }
-        let mut results: HashMap<&str, usize> = HashMap::new();
-        for (next, candidate) in messages.iter().enumerate().skip(index + 1) {
+        let mut results: HashMap<&str, &Arc<Message>> = HashMap::new();
+        for candidate in &messages[index + 1..] {
             match candidate.as_ref() {
                 Message::Assistant(_) => break,
                 Message::ToolResult(result) => {
-                    results.entry(result.tool_call_id.as_str()).or_insert(next);
+                    results
+                        .entry(result.tool_call_id.as_str())
+                        .or_insert(candidate);
                 }
                 Message::System(_) | Message::User(_) => {}
             }
         }
         for call in calls {
             ordered.push(match results.get(call.id.as_str()) {
-                Some(&result) => Arc::clone(&messages[result]),
+                Some(result) => Arc::clone(result),
                 None => Arc::new(missing_result(call, assistant.timestamp)),
             });
         }

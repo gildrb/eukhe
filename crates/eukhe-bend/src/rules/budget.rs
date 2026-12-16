@@ -24,6 +24,9 @@
 
 use crate::wire::{Reader, WireError, Writer};
 use crate::{Entry, Error};
+pub use eukhe_types::budget::{
+    BudgetDimension as Dim, BudgetPhase as Phase, BudgetRefusal as Why, BudgetUse as Use,
+};
 
 /// An amount in each spent dimension: money, tokens, tool calls, model
 /// requests.
@@ -42,34 +45,11 @@ pub struct Ask {
     pub ms: u64,
 }
 
-/// A dimension of a budget, in the core's order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Dim {
-    Cost,
-    Tokens,
-    /// The deadline.
-    Time,
-    Calls,
-    Reqs,
-}
-
 /// An open reservation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Hold {
     pub id: u64,
     pub amt: Amt,
-}
-
-/// What an agent is admitted.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Phase {
-    /// Work, side requests and a final answer.
-    #[default]
-    Working,
-    /// A final answer and side requests.
-    WrapUp,
-    /// Nothing.
-    Exhausted,
 }
 
 /// The ledger of one account: what is free, spent, lent and overrun, the
@@ -82,32 +62,6 @@ pub struct Acct {
     pub over: Amt,
     pub holds: Vec<Hold>,
     pub until: u64,
-}
-
-/// What a reservation is for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Use {
-    /// Work: it must leave the agent's own final-answer reserve.
-    Work,
-    /// The final answer: it may use everything past the reserves above.
-    Final,
-    /// A side request of the agent, not its own turn (a title, a
-    /// classifier, a compaction, a memory or side question): it must leave
-    /// the agent's own final-answer reserve like work, is admitted while the
-    /// agent can still answer (`Working`, `WrapUp`), and a refusal leaves the
-    /// agent's phase as it was.
-    Side,
-}
-
-/// Why nothing was taken.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Why {
-    /// No offer fits; the last one lacks this dimension first.
-    Short(Dim),
-    /// The id is already held.
-    Held,
-    /// The agent's phase does not admit the request.
-    Stopped,
 }
 
 /// The answer to a reservation.
@@ -160,12 +114,6 @@ pub(crate) fn put_amt(w: &mut Writer, amt: Amt) {
 pub(crate) fn put_ask(w: &mut Writer, ask: Ask) {
     put_amt(w, ask.amt);
     w.nat(ask.ms);
-}
-
-impl Use {
-    fn tag(self) -> u32 {
-        self as u32
-    }
 }
 
 fn put_phase(w: &mut Writer, phase: Phase) {
@@ -229,24 +177,13 @@ pub(crate) fn get_acct(r: &mut Reader<'_>) -> Result<Acct, WireError> {
     })
 }
 
-impl Dim {
-    pub(super) fn read(r: &mut Reader<'_>) -> Result<Self, WireError> {
-        r.choice(
-            "a budget dimension",
-            &[
-                Self::Cost,
-                Self::Tokens,
-                Self::Time,
-                Self::Calls,
-                Self::Reqs,
-            ],
-        )
-    }
+pub(super) fn get_dimension(r: &mut Reader<'_>) -> Result<Dim, WireError> {
+    r.choice("a budget dimension", &Dim::ALL)
 }
 
 fn get_why(r: &mut Reader<'_>) -> Result<Why, WireError> {
     Ok(match r.tag_of(3, "a budget refusal")? {
-        0 => Why::Short(Dim::read(r)?),
+        0 => Why::Short(get_dimension(r)?),
         1 => Why::Held,
         // `tag_of` answers a tag below 3: this is 2.
         _ => Why::Stopped,
@@ -282,7 +219,7 @@ pub fn reserve(
 ) -> Result<Grant, Error> {
     Entry::Budget.try_decide(
         |w| {
-            w.tag(0).tag(use_.tag());
+            w.tag(0).tag(use_ as u32);
             put_phase(w, phase);
             w.nat(id).nat(now);
             put_ask(w, base);
@@ -435,7 +372,7 @@ pub fn share_start(
     until: u64,
 ) -> Result<usize, Error> {
     let mut request = Writer::new();
-    request.nat(n).tag(use_.tag());
+    request.nat(n).tag(use_ as u32);
     put_ask(&mut request, base);
     put_ask(&mut request, keep);
     put_ask(&mut request, want);
@@ -586,7 +523,7 @@ mod tests {
             )
             .unwrap(),
             Grant::Refused {
-                why: Why::Short(Dim::Reqs),
+                why: Why::Short(Dim::Requests),
                 phase: Phase::Exhausted
             }
         );

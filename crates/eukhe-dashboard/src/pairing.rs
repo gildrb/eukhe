@@ -342,8 +342,8 @@ pub(crate) struct Gate {
 impl Gate {
     /// The gate of a new socket: it waits for its pairing.
     pub(crate) fn open() -> Gate {
-        let (stepper, reply) = expect_core(Entry::Dash, Stepper::open(Entry::Dash, ""));
-        expect_core(Entry::Dash, Reader::reply(&reply).and_then(Reader::end));
+        let opened = Stepper::open_with(Entry::Dash, |_| {}, |_| Ok(()));
+        let (stepper, ()) = expect_core(Entry::Dash, opened);
         Gate {
             stepper,
             presented: None,
@@ -352,55 +352,50 @@ impl Gate {
 
     /// The socket's first frame, with the token file as `disk`.
     pub(crate) fn first(&mut self, first: &First, disk: &Disk) -> Verdict {
-        self.presented = match first {
-            First::Pair(text) => presented(text),
-            First::NoText | First::NotPairing => None,
-        };
-        let mut event = Writer::new();
-        event.tag(0);
-        match first {
-            First::NoText => event.tag(0),
-            First::NotPairing => event.tag(1),
-            First::Pair(text) => {
-                event.tag(2);
-                said(&mut event, text);
-                &mut event
-            }
-        };
-        self.seal(event, disk)
+        self.seal(disk, Some(first))
     }
 
     /// A later text frame of the socket, with the token file as `disk`.
     pub(crate) fn frame(&mut self, disk: &Disk) -> Verdict {
-        let mut event = Writer::new();
-        event.tag(1);
-        self.seal(event, disk)
+        self.seal(disk, /*first*/ None)
     }
 
     /// The end every event carries: the token file as spelled now, then
     /// whether the socket's token still equals it, then the stepper's
     /// verdict.
-    fn seal(&mut self, mut event: Writer, disk: &Disk) -> Verdict {
-        disk.spell(&mut event);
-        event.bool(equal(self.presented.as_ref(), stored(disk).as_ref()));
-        self.step(&mut event)
-    }
-
-    /// The stepper's verdict on the event in `event`.
-    fn step(&mut self, event: &mut Writer) -> Verdict {
-        let mut answer = || -> Result<Verdict, Error> {
-            let reply = self.stepper.step(&event.finish()?)?;
-            let mut reader = Reader::reply(&reply)?;
-            let verdict = match reader.tag_of(4, "a verdict")? {
-                0 => Verdict::Paired,
-                1 => Verdict::Run,
-                2 => Verdict::Refuse(reader.str()?.to_owned()),
-                3.. => Verdict::Closed,
-            };
-            reader.end()?;
-            Ok(verdict)
-        };
-        expect_core(Entry::Dash, answer())
+    fn seal(&mut self, disk: &Disk, first: Option<&First>) -> Verdict {
+        self.stepper.decide(
+            |event| {
+                match first {
+                    Some(First::NoText) => {
+                        self.presented = None;
+                        event.tag(0).tag(0);
+                    }
+                    Some(First::NotPairing) => {
+                        self.presented = None;
+                        event.tag(0).tag(1);
+                    }
+                    Some(First::Pair(text)) => {
+                        self.presented = presented(text);
+                        event.tag(0).tag(2);
+                        said(event, text);
+                    }
+                    None => {
+                        event.tag(1);
+                    }
+                }
+                disk.spell(event);
+                event.bool(equal(self.presented.as_ref(), stored(disk).as_ref()));
+            },
+            |reader| {
+                Ok(match reader.tag_of(4, "a verdict")? {
+                    0 => Verdict::Paired,
+                    1 => Verdict::Run,
+                    2 => Verdict::Refuse(reader.str()?.to_owned()),
+                    3.. => Verdict::Closed,
+                })
+            },
+        )
     }
 }
 

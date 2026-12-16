@@ -504,6 +504,13 @@ fn permissions_if_unchanged(
     Ok(Some(std::fs::metadata(canonical)?.permissions()))
 }
 
+/// What the target held when the write locked it.
+struct Existing {
+    bytes: Vec<u8>,
+    permissions: Permissions,
+    digest: String,
+}
+
 /// Create or overwrite `absolute` with `content` under its path lock, when
 /// its current bytes are `base`, after `gate` let the write of its real
 /// path and `witness` recorded the change.
@@ -547,10 +554,14 @@ pub(crate) fn write_file(
                 display: display.to_owned(),
             })
         }
-        Ok(metadata) => Some((
-            std::fs::read(&canonical).map_err(io)?,
-            metadata.permissions(),
-        )),
+        Ok(metadata) => {
+            let bytes = std::fs::read(&canonical).map_err(io)?;
+            Some(Existing {
+                digest: crate::store::digest(&bytes),
+                bytes,
+                permissions: metadata.permissions(),
+            })
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => return Err(io(error)),
     };
@@ -561,19 +572,26 @@ pub(crate) fn write_file(
         display: display.to_owned(),
     };
     let seen = store.seen_digests(&canonical);
-    let digest = existing
-        .as_ref()
-        .map(|(bytes, _)| crate::store::digest(bytes));
-    let disk = match (&existing, &digest) {
-        (Some((bytes, _)), Some(digest)) => crate::commit::Disk::Present {
-            digest,
-            expected: matches!(base, Base::Bytes(expected) if bytes.as_slice() == expected),
-        },
-        (None, _) | (_, None) => crate::commit::Disk::Absent,
-    };
-    let on = match base {
-        Base::Seen => crate::commit::Base::OnSeen(&seen),
-        Base::Bytes(_) => crate::commit::Base::OnBytes,
+    let (disk, on) = match (base, &existing) {
+        (Base::Seen, None) => (
+            crate::commit::Disk::Absent,
+            crate::commit::Base::OnSeen(&seen),
+        ),
+        (Base::Seen, Some(held)) => (
+            crate::commit::Disk::Present {
+                digest: held.digest.as_str(),
+                expected: false,
+            },
+            crate::commit::Base::OnSeen(&seen),
+        ),
+        (Base::Bytes(expected), Some(held)) => (
+            crate::commit::Disk::Present {
+                digest: held.digest.as_str(),
+                expected: held.bytes.as_slice() == expected,
+            },
+            crate::commit::Base::OnBytes,
+        ),
+        (Base::Bytes(_), None) => (crate::commit::Disk::Absent, crate::commit::Base::OnBytes),
     };
     match crate::commit::gate(&on, &disk) {
         crate::commit::Gate::Proceed => {}
@@ -581,8 +599,8 @@ pub(crate) fn write_file(
         crate::commit::Gate::Stale => return Err(changed()),
     }
     let mut warnings = Vec::new();
-    let (persisted, permissions, disposition, mode) = if let Some((bytes, permissions)) = &existing
-    {
+    let (persisted, permissions, disposition, mode) = if let Some(held) = &existing {
+        let bytes = &held.bytes;
         let previous = String::from_utf8_lossy(bytes);
         if matches!(previous, std::borrow::Cow::Owned(_)) {
             warnings.push(format!(
@@ -604,7 +622,7 @@ pub(crate) fn write_file(
         let persisted = asked.join(kept.bom, kept.sep);
         (
             persisted,
-            Some(permissions.clone()),
+            Some(held.permissions.clone()),
             WriteDisposition::Overwrote,
             Publish::Replace { base: bytes },
         )
@@ -622,7 +640,7 @@ pub(crate) fn write_file(
     witness
         .changing(&[Change {
             real: &canonical,
-            base: existing.as_ref().map(|(bytes, _)| bytes.as_slice()),
+            base: existing.as_ref().map(|held| held.bytes.as_slice()),
             next: Some(persisted.as_bytes()),
         }])
         .map_err(io)?;
@@ -828,7 +846,7 @@ impl LockedWriter<'_> {
             Err(_) => Spot::No,
         };
         let mut remove_warning = None;
-        let (facts, written, result) = match &plan.action {
+        let (facts, staged, result) = match &plan.action {
             Action::Update(content) => {
                 let result = publish(
                     source,
@@ -892,13 +910,21 @@ impl LockedWriter<'_> {
                     .unwrap_or_else(|| crate::commit::inconsistent("a landed publish")),
             );
         };
-        let (rebased, unsynced) = match result {
-            Ok(Some(Placed { rebased, unsynced })) => (rebased, unsynced),
-            Ok(None) | Err(_) => (None, None),
-        };
-        let (written, basis, mut warnings) = match rebased {
-            Some(text) => (text, Basis::Rebased, vec![rebased_warning(display)]),
-            None => (written.to_owned(), Basis::Staged, Vec::new()),
+        let (written, basis, mut warnings, unsynced) = match result {
+            Ok(Some(Placed {
+                rebased: Some(text),
+                unsynced,
+            })) => (
+                text,
+                Basis::Rebased,
+                vec![rebased_warning(display)],
+                unsynced,
+            ),
+            Ok(Some(Placed {
+                rebased: None,
+                unsynced,
+            })) => (staged.to_owned(), Basis::Staged, Vec::new(), unsynced),
+            Ok(None) | Err(_) => (staged.to_owned(), Basis::Staged, Vec::new(), None),
         };
         warnings.extend(match warn {
             Warn::None => None,

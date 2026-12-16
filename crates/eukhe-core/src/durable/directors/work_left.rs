@@ -408,21 +408,15 @@ async fn newest_match<T>(
     cx: &Context,
     inspect: impl Fn(&EntryRecord) -> SessionResult<Option<T>>,
 ) -> SessionResult<Option<T>> {
-    let mut cursor = None;
-    loop {
-        let page = conversation
-            .entries(ConversationEntryQuery::default(), PAGE, cursor, cx)
-            .await?;
-        for entry in &page.items {
+    let mut pages = conversation.entry_pages(ConversationEntryQuery::default(), PAGE, cx);
+    while let Some(entries) = pages.next_page().await? {
+        for entry in &entries {
             if let Some(found) = inspect(entry)? {
                 return Ok(Some(found));
             }
         }
-        let Some(next) = page.next else {
-            return Ok(None);
-        };
-        cursor = Some(next);
     }
+    Ok(None)
 }
 
 /// What the conversation's last run found left of its task, for its
@@ -552,14 +546,19 @@ async fn acted_since_user(conversation: &Conversation, cx: &Context) -> SessionR
                 return Ok(Some(false));
             }
         }
-        let acted = entry.model.iter().flatten().any(|message| match message {
-            Message::ToolResult(result) => tool_acted(result),
-            Message::System(_) | Message::User(_) | Message::Assistant(_) => false,
-        });
-        Ok(acted.then_some(true))
+        Ok(entry_acted(entry).then_some(true))
     })
     .await?;
     Ok(acted.unwrap_or(false))
+}
+
+/// Whether the entry records a tool call with an effect.
+#[must_use]
+pub fn entry_acted(entry: &EntryRecord) -> bool {
+    entry.model.iter().flatten().any(|message| match message {
+        Message::ToolResult(result) => tool_acted(result),
+        Message::System(_) | Message::User(_) | Message::Assistant(_) => false,
+    })
 }
 
 /// Whether the call behind `result` had an effect: every tool but the

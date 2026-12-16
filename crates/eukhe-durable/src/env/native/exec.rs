@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsString;
+use std::future::Future;
 use std::io;
 use std::os::unix::process::ExitStatusExt;
 use std::process::{ExitStatus, Stdio};
@@ -167,11 +168,9 @@ async fn run_command(command: &str, args: &[&str], timeout: Duration) -> (String
 
 async fn find_bash_on_path() -> Option<String> {
     let (stdout, status) = run_command("which", &["bash"], Duration::from_millis(5000)).await;
-    if status != Some(0) || stdout.is_empty() {
-        return None;
-    }
     let first_match = stdout.trim().lines().next().unwrap_or_default().to_owned();
-    (!first_match.is_empty() && path_exists(&first_match).await).then_some(first_match)
+    (status == Some(0) && !first_match.is_empty() && path_exists(&first_match).await)
+        .then_some(first_match)
 }
 
 /// How a shell receives its command.
@@ -202,7 +201,7 @@ fn is_legacy_wsl_bash_path(path: &str) -> bool {
     rest == ":\\windows\\system32\\bash.exe" || rest == ":\\windows\\sysnative\\bash.exe"
 }
 
-fn bash_shell_config(shell: String) -> ShellConfig {
+fn shell_config_for(shell: String) -> ShellConfig {
     if is_legacy_wsl_bash_path(&shell) {
         ShellConfig {
             shell,
@@ -221,7 +220,7 @@ fn bash_shell_config(shell: String) -> ShellConfig {
 async fn shell_config(custom_shell_path: Option<&str>) -> Result<ShellConfig, ExecutionError> {
     if let Some(custom) = custom_shell_path.filter(|path| !path.is_empty()) {
         if path_exists(custom).await {
-            return Ok(bash_shell_config(custom.to_owned()));
+            return Ok(shell_config_for(custom.to_owned()));
         }
         return Err(ExecutionError::new(
             ExecutionErrorCode::ShellUnavailable,
@@ -229,16 +228,16 @@ async fn shell_config(custom_shell_path: Option<&str>) -> Result<ShellConfig, Ex
         ));
     }
     if path_exists("/bin/bash").await {
-        return Ok(bash_shell_config("/bin/bash".to_owned()));
+        return Ok(shell_config_for("/bin/bash".to_owned()));
     }
     if let Some(bash) = find_bash_on_path().await {
-        return Ok(bash_shell_config(bash));
+        return Ok(shell_config_for(bash));
     }
-    Ok(ShellConfig {
-        shell: "sh".to_owned(),
-        args: vec!["-c".to_owned()],
-        transport: CommandTransport::Argv,
-    })
+    Ok(shell_config_for("sh".to_owned()))
+}
+
+fn extend_env(env: &mut BTreeMap<OsString, OsString>, vars: &BTreeMap<String, String>) {
+    env.extend(vars.iter().map(|(key, value)| (key.into(), value.into())));
 }
 
 /// `getShellEnv`: the process environment, then the environment's variables,
@@ -252,11 +251,11 @@ fn shell_env(
     if inherit_env {
         env.extend(std::env::vars_os());
         if let Some(base) = base_env {
-            env.extend(base.iter().map(|(key, value)| (key.into(), value.into())));
+            extend_env(&mut env, base);
         }
     }
     if let Some(extra) = extra_env {
-        env.extend(extra.iter().map(|(key, value)| (key.into(), value.into())));
+        extend_env(&mut env, extra);
     }
     env
 }
@@ -645,6 +644,17 @@ pub(super) async fn exec(
     }
 }
 
+/// Await `future`, or stay pending forever when there is none.
+async fn or_pending<F, T>(future: Option<F>) -> T
+where
+    F: Future<Output = T>,
+{
+    match future {
+        Some(future) => future.await,
+        None => std::future::pending().await,
+    }
+}
+
 /// Kill the command on timeout or abort until it settles.
 async fn watch_timeout_and_abort(
     pid: u32,
@@ -653,20 +663,12 @@ async fn watch_timeout_and_abort(
     timed_out: Arc<AtomicBool>,
     settled: CancellationToken,
 ) {
-    let timeout = async {
-        match timeout_ms {
-            Some(ms) => tokio::time::sleep(Duration::from_secs_f64(ms.max(1.0) / 1000.0)).await,
-            None => std::future::pending().await,
-        }
-    };
-    let aborted = async {
-        match cx.abort_signal() {
-            Some(signal) => {
-                signal.cancelled().await;
-            }
-            None => std::future::pending().await,
-        }
-    };
+    let timeout = or_pending(timeout_ms.map(|ms| async move {
+        tokio::time::sleep(Duration::from_secs_f64(ms.max(1.0) / 1000.0)).await;
+    }));
+    let aborted = or_pending(cx.abort_signal().map(|signal| async move {
+        signal.cancelled().await;
+    }));
     tokio::pin!(timeout, aborted);
     let (mut timeout_done, mut abort_done) = (false, false);
     loop {
@@ -705,16 +707,10 @@ async fn drive(
                 break status;
             }
         }
-        let exit_state = exited;
-        let idle = async move {
-            match exit_state {
-                Some((status, deadline)) => {
-                    tokio::time::sleep_until(deadline).await;
-                    status
-                }
-                None => std::future::pending().await,
-            }
-        };
+        let idle = or_pending(exited.map(|(status, deadline)| async move {
+            tokio::time::sleep_until(deadline).await;
+            status
+        }));
         let (stream, chunk) = tokio::select! {
             read = read_pipe(&mut stdout, &mut stdout_buffer), if stdout.is_some() => (OutputStream::Stdout, read),
             read = read_pipe(&mut stderr, &mut stderr_buffer), if stderr.is_some() => (OutputStream::Stderr, read),

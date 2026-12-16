@@ -26,7 +26,7 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::Condvar;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use eukhe_bend::wire::{Reader, WireError, Writer, NAT_MAX};
+use eukhe_bend::wire::{WireError, Writer, NAT_MAX};
 use eukhe_bend::{Entry, Stepper};
 
 use super::refresh_error::{AuthFileError, RefreshError};
@@ -81,15 +81,17 @@ pub(crate) trait RefreshIo {
     fn store(&mut self, credential: AuthCredential, stands: &dyn Fn(&Read) -> bool) -> Outcome;
 }
 
-/// What a read is for (the core's `Ask`).
+/// What a read is for (the core's `Ask`), tagged as the wire carries it.
 #[derive(Clone, Copy)]
+#[repr(u32)]
 enum Ask {
-    Load,
-    Check,
-    Store,
+    Load = 0,
+    Check = 1,
+    Store = 2,
 }
 
 /// The core's judgment of a read (its `Verdict`).
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Verdict {
     /// The read credential is fresh: serve it, or land the flight on it.
     Serve,
@@ -132,13 +134,7 @@ fn wire_ms(ms: i64) -> u64 {
 /// epoch) found.
 fn judge(ask: Ask, at: i64, found: Seen<'_>) -> Result<Verdict, eukhe_bend::Error> {
     let mut request = Writer::new();
-    request
-        .tag(match ask {
-            Ask::Load => 0,
-            Ask::Check => 1,
-            Ask::Store => 2,
-        })
-        .nat(wire_ms(at));
+    request.tag(ask as u32).nat(wire_ms(at));
     match found {
         Seen::Unreadable => request.tag(0),
         Seen::Missing => request.tag(1),
@@ -149,45 +145,65 @@ fn judge(ask: Ask, at: i64, found: Seen<'_>) -> Result<Verdict, eukhe_bend::Erro
             request.tag(3).nat(wire_ms(*expires))
         }
     };
-    let reply = eukhe_bend::call(Entry::AuthRead, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let verdict = match reader.tag_of(5, "a verdict on a read")? {
-        0 => Verdict::Serve,
-        1 => Verdict::Refresh,
-        2 => Verdict::Refuse,
-        3 => Verdict::KeepPeer,
-        // `tag_of` answers a tag below 5: this is 4.
-        _ => Verdict::Write,
-    };
-    reader.end()?;
-    Ok(verdict)
+    Entry::AuthRead.query(&mut request, |reader| {
+        let verdict = match reader.tag_of(5, "a verdict on a read")? {
+            0 => Verdict::Serve,
+            1 => Verdict::Refresh,
+            2 => Verdict::Refuse,
+            3 => Verdict::KeepPeer,
+            // `tag_of` answers a tag below 5: this is 4.
+            _ => Verdict::Write,
+        };
+        Ok(verdict)
+    })
+}
+
+/// The core's yes/no judgment of a read: `yes` and `no` are its two answers,
+/// and any other verdict is inconsistent with `expected`.
+fn judged_bool(
+    ask: Ask,
+    at: i64,
+    found: Seen<'_>,
+    yes: Verdict,
+    no: Verdict,
+    expected: &'static str,
+) -> bool {
+    let judged = judge(ask, at, found).and_then(|verdict| {
+        if verdict == yes {
+            Ok(true)
+        } else if verdict == no {
+            Ok(false)
+        } else {
+            Err(inconsistent(expected))
+        }
+    });
+    eukhe_bend::expect_core(Entry::AuthRead, judged)
 }
 
 /// Whether the stored credential `read` found stands against the fetched
 /// one at the store: the core's judgment.
 fn peer_stands(read: &Read) -> bool {
-    let stands = judge(Ask::Store, read.at, read.seen()).and_then(|verdict| match verdict {
-        Verdict::KeepPeer => Ok(true),
-        Verdict::Write => Ok(false),
-        Verdict::Serve | Verdict::Refresh | Verdict::Refuse => {
-            Err(inconsistent("a kept peer or a write"))
-        }
-    });
-    eukhe_bend::expect_core(Entry::AuthRead, stands)
+    judged_bool(
+        Ask::Store,
+        read.at,
+        read.seen(),
+        Verdict::KeepPeer,
+        Verdict::Write,
+        "a kept peer or a write",
+    )
 }
 
 /// Whether `credential` is fresh at `now` (ms since the epoch): the core's
 /// judgment of a stored credential the auth lookup read.
 pub(crate) fn fresh(credential: &AuthCredential, now: i64) -> bool {
-    let fresh =
-        judge(Ask::Check, now, Seen::Credential(credential)).and_then(|verdict| match verdict {
-            Verdict::Serve => Ok(true),
-            Verdict::Refresh => Ok(false),
-            Verdict::Refuse | Verdict::KeepPeer | Verdict::Write => {
-                Err(inconsistent("a serve or a refresh"))
-            }
-        });
-    eukhe_bend::expect_core(Entry::AuthRead, fresh)
+    judged_bool(
+        Ask::Check,
+        now,
+        Seen::Credential(credential),
+        Verdict::Serve,
+        Verdict::Refresh,
+        "a serve or a refresh",
+    )
 }
 
 /// What a caller's read, fetch or write found (the desk's `Fd`), with the
@@ -364,8 +380,7 @@ struct Desk {
 impl Desk {
     /// An empty desk (the stepper's open answers nothing).
     fn open() -> Result<Self, eukhe_bend::Error> {
-        let (core, reply) = Stepper::open(Entry::AuthFlight, "")?;
-        Reader::reply(&reply)?.end()?;
+        let (core, ()) = Stepper::open_with(Entry::AuthFlight, |_| {}, |_| Ok(()))?;
         Ok(Desk {
             core,
             mailboxes: HashMap::new(),
@@ -373,27 +388,29 @@ impl Desk {
     }
 
     /// The (caller, act) pairs the desk answers to `event`.
-    fn pairs(&mut self, mut event: Writer) -> Result<Vec<(u64, Act)>, eukhe_bend::Error> {
-        let reply = self.core.step(&event.finish()?)?;
-        let mut reader = Reader::reply(&reply)?;
-        let count = reader.count()?;
-        let mut pairs = Vec::with_capacity(count);
-        for _ in 0..count {
-            let caller = reader.nat()?;
-            let act = match reader.tag_of(7, "an act of the desk")? {
-                0 => Act::Load,
-                1 => Act::Check,
-                2 => Act::Fetch,
-                3 => Act::Store,
-                4 => Act::Wait,
-                5 => Act::Done,
-                // `tag_of` answers a tag below 7: this is 6.
-                _ => Act::Fail(reader.str()?.to_owned()),
-            };
-            pairs.push((caller, act));
-        }
-        reader.end()?;
-        Ok(pairs)
+    fn pairs(
+        &mut self,
+        event: impl FnOnce(&mut Writer),
+    ) -> Result<Vec<(u64, Act)>, eukhe_bend::Error> {
+        self.core.try_decide(event, |reader| {
+            let count = reader.count()?;
+            let mut pairs = Vec::with_capacity(count);
+            for _ in 0..count {
+                let caller = reader.nat()?;
+                let act = match reader.tag_of(7, "an act of the desk")? {
+                    0 => Act::Load,
+                    1 => Act::Check,
+                    2 => Act::Fetch,
+                    3 => Act::Store,
+                    4 => Act::Wait,
+                    5 => Act::Done,
+                    // `tag_of` answers a tag below 7: this is 6.
+                    _ => Act::Fail(reader.str()?.to_owned()),
+                };
+                pairs.push((caller, act));
+            }
+            Ok(pairs)
+        })
     }
 
     /// Deliver each pair to its caller's mailbox; a caller whose refresh
@@ -421,9 +438,9 @@ impl Desk {
     /// A caller of `provider` arrives with its mailbox: its number at the
     /// desk, the caller of the reply's one pair.
     fn arrive(&mut self, provider: &str, mailbox: Sender<Order>) -> Result<u64, eukhe_bend::Error> {
-        let mut event = Writer::new();
-        event.tag(0).str(provider);
-        let pairs = self.pairs(event)?;
+        let pairs = self.pairs(|event| {
+            event.tag(0).str(provider);
+        })?;
         let caller = match pairs.as_slice() {
             [(caller, _)] => *caller,
             _ => return Err(inconsistent("the arrival's one pair")),
@@ -436,17 +453,17 @@ impl Desk {
     /// Caller `caller` found `found`.
     fn found(&mut self, caller: u64, found: Found) -> Result<(), eukhe_bend::Error> {
         let (code, payload) = found.split();
-        let mut event = Writer::new();
-        event.tag(1).nat(caller).nat(code);
-        let pairs = self.pairs(event)?;
+        let pairs = self.pairs(|event| {
+            event.tag(1).nat(caller).nat(code);
+        })?;
         self.deliver(pairs, payload.as_ref())
     }
 
     /// Caller `caller` left with no outcome.
     fn unwind(&mut self, caller: u64) -> Result<(), eukhe_bend::Error> {
-        let mut event = Writer::new();
-        event.tag(2).nat(caller);
-        let pairs = self.pairs(event)?;
+        let pairs = self.pairs(|event| {
+            event.tag(2).nat(caller);
+        })?;
         self.mailboxes.remove(&caller);
         self.deliver(pairs, None)
     }
@@ -454,17 +471,12 @@ impl Desk {
     /// How many wait on `provider`'s flight; `None` when it has none.
     #[cfg(test)]
     fn joiners(&mut self, provider: &str) -> Result<Option<u64>, eukhe_bend::Error> {
-        let mut event = Writer::new();
-        event.tag(3).str(provider);
-        let reply = self.core.step(&event.finish()?)?;
-        let mut reader = Reader::reply(&reply)?;
-        let joiners = if reader.maybe()? {
-            Some(reader.nat()?)
-        } else {
-            None
-        };
-        reader.end()?;
-        Ok(joiners)
+        self.core.try_decide(
+            |event| {
+                event.tag(3).str(provider);
+            },
+            |reader| reader.optional(eukhe_bend::wire::read_nat),
+        )
     }
 }
 

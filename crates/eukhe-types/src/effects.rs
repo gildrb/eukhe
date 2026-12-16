@@ -310,6 +310,30 @@ pub enum RanKind {
     McpCall,
 }
 
+/// The command as a report shows it: its first non-empty line, cut at
+/// 100 Unicode scalar values, plus ` ... (+N more lines)` when the command
+/// has more lines or the line ran past the cap. The ledger keeps the
+/// full command.
+#[must_use]
+pub fn command_excerpt(command: &str) -> std::borrow::Cow<'_, str> {
+    let mut lines = command.lines();
+    let head = lines
+        .by_ref()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or_default();
+    let mut more = lines.count();
+    let mut excerpt = head;
+    if let Some((end, _)) = head.char_indices().nth(100) {
+        excerpt = &head[..end];
+        more += 1;
+    }
+    match more {
+        0 => std::borrow::Cow::Borrowed(excerpt),
+        n => std::borrow::Cow::Owned(format!("{excerpt} ... (+{n} more lines)")),
+    }
+}
+
 /// An irreversible effect that ran, as its root session's ledger keeps it
 /// (spec I4, I5).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -337,34 +361,10 @@ pub struct RanEffect {
 }
 
 impl RanEffect {
-    /// The report cap: a command's shown excerpt is at most this many
-    /// characters of its first line.
-    const COMMAND_CAP: usize = 100;
-
-    /// The command as a report shows it: its first non-empty line, cut at
-    /// [`Self::COMMAND_CAP`], plus ` ... (+N more lines)` when the command
-    /// has more lines or the line ran past the cap. The ledger keeps the
-    /// full command.
-    #[must_use]
-    fn command_excerpt(&self) -> String {
-        let mut lines = self.command.lines().map(str::trim);
-        let head = lines.find(|line| !line.is_empty()).unwrap_or_default();
-        let mut more = lines.count();
-        let mut excerpt = head.to_owned();
-        if head.chars().count() > Self::COMMAND_CAP {
-            excerpt = head.chars().take(Self::COMMAND_CAP).collect();
-            more += 1;
-        }
-        match more {
-            0 => excerpt,
-            n => format!("{excerpt} ... (+{n} more lines)"),
-        }
-    }
-
     /// The effect's line in the end-of-run message: `- e3 git push origin
     /// main (net)`, `- e4 curl -X POST https://x (exec+net; subagent
     /// fix-tests)`; a long command by its excerpt
-    /// ([`Self::command_excerpt`]).
+    /// ([`command_excerpt`]).
     #[must_use]
     pub fn report_line(&self) -> String {
         let classes = EffectClass::names(&self.classes);
@@ -372,21 +372,25 @@ impl RanEffect {
             Some(agent) => format!(
                 "- {} {} ({classes}; subagent {agent})",
                 self.id,
-                self.command_excerpt()
+                command_excerpt(&self.command)
             ),
-            None => format!("- {} {} ({classes})", self.id, self.command_excerpt()),
+            None => format!(
+                "- {} {} ({classes})",
+                self.id,
+                command_excerpt(&self.command)
+            ),
         }
     }
 
     /// What the model reads in the tool result that caused it:
     /// `[irreversible: e3 git push origin main (net)]`; a long command by
-    /// its excerpt ([`Self::command_excerpt`]).
+    /// its excerpt ([`command_excerpt`]).
     #[must_use]
     pub fn tool_note(&self) -> String {
         format!(
             "[irreversible: {} {} ({})]",
             self.id,
-            self.command_excerpt(),
+            command_excerpt(&self.command),
             EffectClass::names(&self.classes)
         )
     }

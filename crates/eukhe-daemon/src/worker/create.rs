@@ -994,9 +994,12 @@ impl Worker {
         // first prompt's path, under the core lock its summary holds.
         let model = {
             let core = lock_core(&self.core);
-            super::model_metadata(&core, &self.session)
+            super::shown_model(&core, &self.session)
         };
-        if let Some(meter) = crate::state_getters::ContextMeter::of_wire(model.as_ref()) {
+        if let Some(meter) = model
+            .as_ref()
+            .and_then(crate::state_getters::ContextMeter::of_model)
+        {
             let _ = tokio::task::spawn_blocking(move || meter.tokenizer.count_text("warm")).await;
         }
         let mut core = lock_core(&self.core);
@@ -1015,37 +1018,53 @@ impl Worker {
 
     /// The `models` patterns (else settings `enabledModels`) resolved into
     /// the session's scoped list `{ model, thinkingLevel? }`.
-    fn resolve_scoped_models(&self, params: &CreateParams) -> Vec<Value> {
-        let patterns = params.model_patterns.clone().unwrap_or_else(|| {
-            eukhe_core::settings::SettingsManager::create(&params.cwd, &self.config.agent_dir)
-                .get_enabled_models()
-                .unwrap_or_default()
-        });
+    fn resolve_scoped_models(&self, params: &CreateParams) -> Arc<[Value]> {
+        let settings_patterns;
+        let patterns = if let Some(patterns) = params.model_patterns.as_deref() {
+            patterns
+        } else {
+            settings_patterns =
+                eukhe_core::settings::SettingsManager::create(&params.cwd, &self.config.agent_dir)
+                    .get_enabled_models()
+                    .unwrap_or_default();
+            &settings_patterns
+        };
         if patterns.is_empty() {
-            return Vec::new();
+            return Arc::default();
         }
         let registry = crate::state_getters::worker_model_registry(&self.config.agent_dir);
-        let available: Vec<eukhe_types::ai::Model> =
-            registry.get_available().into_iter().cloned().collect();
-        eukhe_core::models::resolve_model_scope_from_models(&patterns, &available)
+        let available = registry.get_available();
+        eukhe_core::models::resolve_model_scope_from_models(patterns, &available)
             .iter()
-            .map(|scoped| {
-                let mut entry = json!({ "model": scoped.model });
-                if let Some(level) = scoped.thinking_level {
-                    entry["thinkingLevel"] = json!(level);
-                }
-                entry
-            })
+            .map(|scoped| json!(scoped))
             .collect()
+    }
+
+    /// Start a fresh reporter generation for `config`, report the current
+    /// session state, and return the reporter for the caller's slot.
+    pub(super) fn start_herdr_reporter(
+        &self,
+        config: crate::herdr::HerdrConfig,
+        active: bool,
+        session_ref: crate::herdr::HerdrSessionRef,
+    ) -> crate::herdr::HerdrReporter {
+        let generation = self
+            .herdr_generation
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            + 1;
+        let reporter = crate::herdr::HerdrReporter::start(
+            config,
+            session_ref.clone(),
+            generation,
+            Arc::clone(&self.herdr_generation),
+        );
+        reporter.session_started(active, session_ref);
+        reporter
     }
 
     /// (Re)bind the pane reporter from the create payload's client env.
     pub(super) fn rebind_herdr_reporter(&self, payload: &Value) {
-        let client_env: std::collections::BTreeMap<String, String> = payload
-            .get("env")
-            .cloned()
-            .and_then(|env| serde_json::from_value(env).ok())
-            .map_or_default(|env| crate::herdr::filter_client_env(&env));
+        let herdr_config = client_herdr_config(payload);
         // A live RLM child shares the parent's pane: it never reports.
         let spawned_as_child = payload
             .get("rlmDepth")
@@ -1059,26 +1078,26 @@ impl Worker {
             .herdr
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let reporter = match crate::herdr::HerdrConfig::from_env(&client_env) {
+        let reporter = match herdr_config {
             Some(config) if !spawned_as_child => {
-                let generation = self
-                    .herdr_generation
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-                    + 1;
-                crate::herdr::HerdrReporter::start(
-                    config,
-                    session_ref.clone(),
-                    generation,
-                    Arc::clone(&self.herdr_generation),
-                )
+                self.start_herdr_reporter(config, active, session_ref)
             }
             // A re-create without a pane identity keeps the existing binding.
             None if !spawned_as_child && slot.enabled() => return,
             _ => crate::herdr::HerdrReporter::default(),
         };
-        reporter.session_started(active, session_ref);
         *slot = reporter;
     }
+}
+
+/// The pane reporter identity a create or attach payload's client env names.
+pub(super) fn client_herdr_config(payload: &Value) -> Option<crate::herdr::HerdrConfig> {
+    let client_env: std::collections::BTreeMap<String, String> = payload
+        .get("env")
+        .cloned()
+        .and_then(|env| serde_json::from_value(env).ok())
+        .map_or_default(|env| crate::herdr::filter_client_env(&env));
+    crate::herdr::HerdrConfig::from_env(&client_env)
 }
 
 /// Apply an explicit create model/thinking to an existing session's main

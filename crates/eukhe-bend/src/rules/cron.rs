@@ -17,14 +17,7 @@ use crate::Entry;
 /// time (past the year 3500) is encoded as this one.
 const TIME_MAX: u64 = NAT_MAX / 2;
 
-/// A job's status.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Status {
-    Active,
-    Paused,
-    Completed,
-    Cancelled,
-}
+pub use eukhe_types::cron::JobStatus as Status;
 
 /// A job's schedule as the store keeps it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

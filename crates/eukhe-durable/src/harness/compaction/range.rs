@@ -12,7 +12,7 @@ use std::sync::Arc;
 use eukhe_ai::utils::context_tokens::{calculate_context_tokens, message_tokens};
 use eukhe_bend::rules::infer_threshold::{whole, Compaction, Over, Range};
 use eukhe_tokens::Tokenizer;
-use eukhe_types::pi_ai::{AssistantContentBlock, AssistantMessage, Message};
+use eukhe_types::pi_ai::{AssistantMessage, Message};
 
 use crate::harness::context::order_tool_results;
 use crate::harness::types::{CompactionPolicy, ContextView};
@@ -88,10 +88,7 @@ pub(crate) fn plan(
                 .sum()
         })
         .collect();
-    let cuts: Vec<u64> = (start..len)
-        .filter(|&index| is_candidate(contributions, index))
-        .map(|index| (len - index) as u64)
-        .collect();
+    let cuts = candidate_cuts(contributions, start);
     let full = (start..len)
         .find(|&index| !contributions[index].is_empty())
         .map_or(0, |index| (len - index) as u64);
@@ -129,54 +126,44 @@ pub(super) fn js_number(tokens: u64) -> f64 {
     tokens as f64
 }
 
-fn is_candidate(contributions: &[Arc<[Arc<Message>]>], index: usize) -> bool {
-    match contributions[index].first().map(AsRef::as_ref) {
-        Some(Message::Assistant(_)) => return true,
-        Some(Message::User(_)) => {}
-        Some(Message::System(_) | Message::ToolResult(_)) | None => return false,
-    }
-    // A result of the preceding assistant's calls that follows this entry,
-    // before the next assistant, belongs before it.
-    let mut calls: HashSet<&str> = HashSet::new();
-    for before in (0..index).rev() {
-        let Some(assistant) = contributions[before]
-            .iter()
-            .rev()
-            .find_map(|message| match message.as_ref() {
-                Message::Assistant(assistant) => Some(assistant),
-                Message::System(_) | Message::User(_) | Message::ToolResult(_) => None,
-            })
-        else {
-            continue;
-        };
-        calls = assistant
-            .content
-            .iter()
-            .filter_map(|content| match content {
-                AssistantContentBlock::ToolCall(call) => Some(call.id.as_str()),
-                AssistantContentBlock::Text(_) | AssistantContentBlock::Thinking(_) => None,
-            })
-            .collect();
-        break;
-    }
-    if calls.is_empty() {
-        return true;
-    }
-    for (after, contribution) in contributions.iter().enumerate().skip(index) {
-        for (position, message) in contribution.iter().enumerate() {
+// Only user cuts since the preceding assistant can split a call from its
+// result. Index the calls only if a result follows such a cut.
+fn candidate_cuts(contributions: &[Arc<[Arc<Message>]>], start: usize) -> Vec<u64> {
+    let mut cuts = Vec::new();
+    let mut settled = 0;
+    let mut preceding = None;
+    let mut calls = HashSet::new();
+    for (index, contribution) in contributions.iter().enumerate() {
+        if index >= start
+            && matches!(
+                contribution.first().map(AsRef::as_ref),
+                Some(Message::Assistant(_) | Message::User(_))
+            )
+        {
+            cuts.push((contributions.len() - index) as u64);
+        }
+        for message in contribution.iter() {
             match message.as_ref() {
-                Message::Assistant(_) if after > index || position > 0 => return true,
-                Message::ToolResult(result) if calls.contains(result.tool_call_id.as_str()) => {
-                    return false;
+                Message::Assistant(assistant) => {
+                    preceding = Some(assistant);
+                    settled = cuts.len();
                 }
-                Message::Assistant(_)
-                | Message::ToolResult(_)
-                | Message::System(_)
-                | Message::User(_) => {}
+                Message::ToolResult(result) if cuts.len() > settled => {
+                    if let Some(assistant) = preceding.take() {
+                        calls = assistant
+                            .tool_calls()
+                            .map(|call| call.id.as_str())
+                            .collect();
+                    }
+                    if calls.contains(result.tool_call_id.as_str()) {
+                        cuts.truncate(settled);
+                    }
+                }
+                Message::System(_) | Message::User(_) | Message::ToolResult(_) => {}
             }
         }
     }
-    true
+    cuts
 }
 
 /// Model messages of the entries before `cut`: the head marker first,
@@ -204,55 +191,54 @@ pub fn summarized_messages(view: &ContextView, cut: usize) -> Vec<Message> {
 /// message: an assistant carries its own usage and timestamp.
 #[must_use]
 pub fn context_tokens(view: &ContextView, extra: &[Message], tokenizer: &Tokenizer) -> u64 {
-    let measured = last_turn(view);
-    let from = measured.map_or(0, |measured| {
-        view.messages
-            .iter()
-            .rposition(|message| {
-                matches!(message.as_ref(), Message::Assistant(assistant) if assistant == measured)
-            })
-            .map_or(0, |index| index + 1)
-    });
-    let counted = measured.map_or(0, |measured| calculate_context_tokens(&measured.usage));
-    let trailing: u64 = view.messages[from..]
+    measured_context(view, extra.iter(), tokenizer).0
+}
+
+/// Returns total tokens and the newest provider-counted turn's tokens;
+/// trailing view messages precede `extra`, matching model context order.
+pub(crate) fn measured_context<'a>(
+    view: &'a ContextView,
+    extra: impl Iterator<Item = &'a Message>,
+    tokenizer: &Tokenizer,
+) -> (u64, u64) {
+    let (counted, trailing) =
+        last_turn(view).map_or((0, view.messages.as_slice()), |(measured, tokens)| {
+            let from = view
+                .messages
+                .iter()
+                .rposition(|message| message.as_assistant() == Some(measured))
+                .map_or(0, |index| index + 1);
+            (tokens, &view.messages[from..])
+        });
+    let tokens = trailing
         .iter()
         .map(AsRef::as_ref)
         .chain(extra)
         .map(|message| message_tokens(tokenizer, message))
-        .sum();
-    counted + trailing
+        .fold(counted, u64::saturating_add);
+    (tokens, counted)
 }
 
 /// The tokens the provider counted for the newest answer appended after the
 /// head marker (its request and answer): the context the last turn
 /// reached; 0 when no answer since the head was counted.
 pub(crate) fn last_turn_tokens(view: &ContextView) -> u64 {
-    last_turn(view).map_or(0, |turn| calculate_context_tokens(&turn.usage))
+    last_turn(view).map_or(0, |(_, tokens)| tokens)
 }
 
 /// The newest assistant appended after the head marker that the provider
 /// counted: its request included the marker.
-fn last_turn(view: &ContextView) -> Option<&AssistantMessage> {
+fn last_turn(view: &ContextView) -> Option<(&AssistantMessage, u64)> {
     let after = view.head.as_ref().map(|head| head.id);
     view.entries
         .iter()
         .zip(&view.contributions)
         .rev()
         .filter(|(entry, _)| after.is_none_or(|after| entry.id > after))
-        .find_map(|(_, contribution)| {
-            contribution
-                .iter()
-                .rev()
-                .find_map(|message| match message.as_ref() {
-                    Message::Assistant(assistant)
-                        if calculate_context_tokens(&assistant.usage) > 0 =>
-                    {
-                        Some(assistant)
-                    }
-                    Message::Assistant(_)
-                    | Message::System(_)
-                    | Message::User(_)
-                    | Message::ToolResult(_) => None,
-                })
+        .flat_map(|(_, contribution)| contribution.iter().rev())
+        .filter_map(|message| message.as_assistant())
+        .find_map(|assistant| {
+            let tokens = calculate_context_tokens(&assistant.usage);
+            (tokens > 0).then_some((assistant, tokens))
         })
 }

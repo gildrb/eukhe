@@ -19,7 +19,7 @@
 //! stored bytes), below [`NAT_MAX`] (100 TB). This is a trusted boundary:
 //! the laws reason about unbounded numbers and cannot see the runtime's.
 
-use crate::wire::{read_reply, saturate, Reader, WireError, Writer, NAT_MAX};
+use crate::wire::{saturate, Reader, WireError, Writer, NAT_MAX};
 use crate::{expect_core, Entry, Error, Stepper};
 
 /// Why a stream refuses a text or a skip.
@@ -150,12 +150,15 @@ impl Stream {
     }
 
     fn open_call(cap: Cap) -> Result<Stream, Error> {
-        let opened = Stepper::open_with(Entry::Bound, |w| {
-            w.count(3);
-            write_cap(w, cap);
-        });
-        let (core, reply) = opened?;
-        let skips = flag(&read_reply(&reply, get_nats)?, "whether it takes skips")?;
+        let (core, answer) = Stepper::open_with(
+            Entry::Bound,
+            |w| {
+                w.count(3);
+                write_cap(w, cap);
+            },
+            get_nats,
+        )?;
+        let skips = flag(&answer, "whether it takes skips")?;
         Ok(Stream {
             core,
             cap,

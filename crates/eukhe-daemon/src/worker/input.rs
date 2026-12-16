@@ -20,12 +20,12 @@ use eukhe_types::pi_ai::{ImageContent, TextContent, UserContent, UserContentBloc
 use serde_json::{json, Value};
 
 use super::durable_host::suspended::WithdrawnInput;
-use super::{lock_core, HostedSession, RunAdmission, Worker};
+use super::{lock_core, CommandResult, HostedSession, RunAdmission, Worker};
 use crate::agent_message_delivery::{AgentMessageDelivery, Recipient, RecipientRun};
 use crate::compaction::durable::ManualCompactionError;
 use crate::compaction::{CompactionManager, RunningTurn};
 use crate::error_chain::ErrorChain;
-use crate::prompt_admission::{AdmissionCancelled, CommittedAdmission};
+use crate::prompt_admission::{AdmissionCancelled, CommittedAdmission, PendingAdmission};
 use crate::protocol::{response_failure, response_success, DaemonResponse};
 
 /// Why an input's display row does not build its input entry.
@@ -208,14 +208,13 @@ pub(crate) async fn submit_input(
 /// error (pi-durable settles a failed run `model_error` with the provider
 /// error text as its detail), else the
 /// bare reason.
-fn unsettled_text(state: &eukhe_durable::types::SubmissionState) -> String {
+fn unsettled_text(state: &eukhe_durable::types::SubmissionState) -> &str {
     state
         .detail()
         .and_then(eukhe_chord::json::JsonValue::as_str)
         .filter(|detail| !detail.is_empty())
         .or_else(|| state.reason())
         .unwrap_or("Prompt did not complete")
-        .to_owned()
 }
 
 /// The `/compact [instructions]` run: the echo row, then the `compact`
@@ -285,9 +284,8 @@ enum InputReply<'a> {
 
 impl InputReply<'_> {
     /// Only steer and follow-up acknowledge with queue data, even when held.
-    fn acknowledge(&self, command: &str) -> DaemonResponse {
-        let data = matches!(self, Self::Queued).then(|| json!({ "queued": true }));
-        response_success(None, command, data)
+    fn acknowledgement(&self) -> Option<Value> {
+        matches!(self, Self::Queued).then(|| json!({ "queued": true }))
     }
 }
 
@@ -320,16 +318,12 @@ impl Worker {
         &self,
         hosted: &HostedSession,
         request: &InputRequest,
-        command: &str,
         reply: InputReply<'_>,
         mut committed: Option<CommittedAdmission>,
-    ) -> DaemonResponse {
-        let entry = match request.entry() {
-            Ok(entry) => entry,
-            Err(error) => {
-                return response_failure(None, command, &ErrorChain(&error).to_string(), None)
-            }
-        };
+    ) -> CommandResult {
+        let entry = request
+            .entry()
+            .map_err(|error| anyhow::anyhow!("{}", ErrorChain(&error)))?;
         let held = WithdrawnInput {
             id: None,
             mode: request.when_busy.into(),
@@ -346,30 +340,21 @@ impl Worker {
             ),
         };
         let starting = &mut committed;
-        let parked = super::mutate_withdrawn(hosted, &self.core, &self.events, move |mut state| {
+        super::mutate_withdrawn(hosted, &self.core, &self.events, move |mut state| {
             if let Some(Err(cancelled)) = starting.as_mut().map(CommittedAdmission::start) {
                 return (state, Err(cancelled));
             }
             state.held.push(held);
             (state, Ok(()))
         })
-        .await;
-        match parked {
-            Ok(Ok(())) => {
-                if let Some(committed) = committed {
-                    committed.held();
-                }
-            }
-            Ok(Err(cancelled)) => {
-                return response_failure(None, command, &cancelled.to_string(), None)
-            }
-            Err(error) => return response_failure(None, command, &error.to_string(), None),
+        .await??;
+        if let Some(committed) = committed {
+            committed.held();
         }
         if matches!(reply, InputReply::Wait) {
-            response_failure(None, command, "Session input is paused", None)
-        } else {
-            reply.acknowledge(command)
+            anyhow::bail!("Session input is paused");
         }
+        Ok(reply.acknowledgement())
     }
 
     pub(crate) async fn handle_prompt(&self, command: &str, payload: &Value) -> DaemonResponse {
@@ -392,21 +377,13 @@ impl Worker {
         let admission_id = payload
             .get("admissionId")
             .and_then(Value::as_str)
-            .filter(|id| !id.is_empty())
-            .map(str::to_string);
+            .filter(|id| !id.is_empty());
         // The admission commits right before the prompt acts, so a cancel
         // that comes while its run starts still cancels it. The commit
         // lives until the prompt starts on what it becomes; a `cancelOwned`
         // cancel withdraws it before then, and waits for the outcome after.
-        if let Some(id) = &admission_id {
-            self.register_prompt_admission(id);
-        }
-        let commit_admission = || {
-            admission_id
-                .as_deref()
-                .map(|id| self.prompt_admissions.commit(id))
-                .transpose()
-        };
+        let pending = admission_id.map(|id| self.prompt_admissions.register(id));
+        let commit_admission = || pending.map(PendingAdmission::commit).transpose();
         let cancelled =
             |error: AdmissionCancelled| response_failure(None, command, &error.to_string(), None);
         // `/budget on` and `/budget off` turn the principal's limits on or
@@ -479,7 +456,7 @@ impl Worker {
             images,
             custom_row,
             when_busy,
-            request_id: admission_id,
+            request_id: admission_id.map(str::to_owned),
             origin: InputOrigin::User,
         };
         // A user's `@name` message from another session owes that session
@@ -499,8 +476,13 @@ impl Worker {
         } else {
             InputReply::Acknowledge
         };
-        self.deliver_input(&hosted, &request, command, reply, committed)
+        match self
+            .deliver_input(&hosted, &request, reply, committed)
             .await
+        {
+            Ok(data) => response_success(None, command, data),
+            Err(error) => response_failure(None, command, &error.to_string(), None),
+        }
     }
 
     /// Prompts, queued inputs and agent messages take the same pause and
@@ -509,57 +491,47 @@ impl Worker {
         &self,
         hosted: &HostedSession,
         request: &InputRequest,
-        command: &str,
         reply: InputReply<'_>,
         mut committed: Option<CommittedAdmission>,
-    ) -> DaemonResponse {
+    ) -> CommandResult {
         // A live input-pause lease holds the admission (TS
         // `_sessionInputAdmissionPauses`): the input parks durable-held
         // until the release delivers it; a waiting prompt answers the
         // pause error instead of waiting the lease out.
         if self.input_pauses.paused() {
-            return self
-                .hold_input(hosted, request, command, reply, committed)
-                .await;
+            return self.hold_input(hosted, request, reply, committed).await;
         }
-        let handle = match self.admit_input(hosted, request, committed.as_mut()).await {
-            Ok(handle) => handle,
-            Err(error) => {
-                return response_failure(None, command, &ErrorChain(&error).to_string(), None)
-            }
-        };
-        if let (Some(committed), Some(id)) = (committed, request.request_id.as_ref()) {
+        let handle = self
+            .admit_input(hosted, request, committed.as_mut())
+            .await
+            .map_err(|error| anyhow::anyhow!("{}", ErrorChain(&error)))?;
+        if let Some(committed) = committed {
             // The admission stays owned until its submission settles.
-            committed.admitted(handle.id());
-            let id = id.clone();
-            let admissions = self.prompt_admissions.clone();
+            let admitted = committed.admitted(handle.id());
             let settled = handle.clone();
             tokio::spawn(async move {
                 let _ = settled.wait(&BACKGROUND_CONTEXT).await;
-                admissions.clear(&id);
+                drop(admitted);
             });
         }
         if let InputReply::Agent(delivery, run) = reply {
             // An agent's message waits while the run is paused: the held
             // boundary places it when the run goes on.
             heard(hosted, Wake::Waits).await;
-            return response_success(None, command, Some(delivery.receipt(run)));
+            return Ok(Some(delivery.receipt(run)));
         }
         // A prompt is the user's words or main's hand-over: it wakes a
         // paused run, which places it at the boundary it parked at.
         self.heard_waking(hosted).await;
         if matches!(reply, InputReply::Wait) {
-            let settled = match handle.wait(&BACKGROUND_CONTEXT).await {
-                Ok(settled) => settled,
-                Err(error) => return response_failure(None, command, &error.to_string(), None),
-            };
+            let settled = handle.wait(&BACKGROUND_CONTEXT).await?;
             hosted.events_delivered().await;
             let state = &settled.record().state;
             if state.status() != SubmissionStatus::Done {
-                return response_failure(None, command, &unsettled_text(state), None);
+                anyhow::bail!("{}", unsettled_text(state));
             }
         }
-        reply.acknowledge(command)
+        Ok(reply.acknowledgement())
     }
 
     /// Run one typed session command on the main conversation. The answer
@@ -691,24 +663,13 @@ impl Worker {
         response_success(None, command, Some(json!({ "compactionQueued": true })))
     }
 
-    pub(crate) async fn handle_queue(
-        &self,
-        command: &str,
-        payload: &Value,
-        when_busy: WhenBusy,
-    ) -> DaemonResponse {
-        let hosted = match self.hosted(command) {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
+    pub(crate) async fn handle_queue(&self, payload: &Value, when_busy: WhenBusy) -> CommandResult {
+        let hosted = self.ready_session()?;
         let message = payload
             .get("message")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        let custom_row = match intake_custom_message(payload) {
-            Ok(row) => row,
-            Err(error) => return response_failure(None, command, &error, None),
-        };
+        let custom_row = intake_custom_message(payload).map_err(anyhow::Error::msg)?;
         let request = InputRequest {
             text: message.to_string(),
             images: parse_prompt_images(payload),
@@ -720,7 +681,7 @@ impl Worker {
                 .map(str::to_string),
             origin: InputOrigin::User,
         };
-        self.deliver_input(&hosted, &request, command, InputReply::Queued, None)
+        self.deliver_input(&hosted, &request, InputReply::Queued, None)
             .await
     }
 
@@ -729,31 +690,20 @@ impl Worker {
     /// ([`AgentMessageDelivery`]) behind this worker's pause gate and
     /// input-pause lease. Answers with the delivery receipt: `queued`
     /// while a run is busy, else `delivered`.
-    pub(crate) async fn handle_worker_deliver_message(&self, payload: &Value) -> DaemonResponse {
-        const COMMAND: &str = "worker_deliver_message";
-        let hosted = match self.hosted(COMMAND) {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
-        let message = match AgentMessageDelivery::validated_message(payload) {
-            Ok(message) => message,
-            Err(error) => return response_failure(None, COMMAND, &error.to_string(), None),
-        };
-        if let Err(response) = self.refuse_delivery_if_paused() {
-            return response;
+    pub(crate) async fn handle_worker_deliver_message(&self, payload: &Value) -> CommandResult {
+        let hosted = self.ready_session()?;
+        let message = AgentMessageDelivery::validated_message(payload)?;
+        if self.agent_messages.paused() {
+            anyhow::bail!("Agent messaging is paused");
         }
-        let prepared = {
+        let (delivery, run) = {
             let core = lock_core(&self.core);
-            let summary = self.summary_locked(&core);
             let mut target = json!({
-                "activeSessionId": summary.active_session_id.clone().unwrap_or_default(),
-                "sessionId": summary.session_id,
-                "runtimeKind": summary
-                    .runtime_kind
-                    .clone()
-                    .unwrap_or(eukhe_types::daemon::agent_roster::RuntimeKind::TOP_LEVEL),
+                "activeSessionId": core.active_session_id,
+                "sessionId": core.session_id,
+                "runtimeKind": core.runtime_kind.as_str(),
             });
-            if let Some(name) = summary.session_name.filter(|name| !name.is_empty()) {
+            if let Some(name) = core.session_name.as_deref().filter(|name| !name.is_empty()) {
                 target["sessionName"] = json!(name);
             }
             let recipient = Recipient {
@@ -767,12 +717,9 @@ impl Worker {
             } else {
                 RecipientRun::Idle
             };
-            AgentMessageDelivery::prepare(payload, message, &recipient, pending, target)
-                .map(|delivery| (delivery, run))
-        };
-        let (delivery, run) = match prepared {
-            Ok(prepared) => prepared,
-            Err(error) => return response_failure(None, COMMAND, &error.to_string(), None),
+            let delivery =
+                AgentMessageDelivery::prepare(payload, message, &recipient, pending, target)?;
+            (delivery, run)
         };
         delivery
             .record_child_reply(hosted.harness(), || Ok(hosted.main()?))
@@ -782,7 +729,6 @@ impl Worker {
         self.deliver_input(
             &hosted,
             &delivery.request,
-            COMMAND,
             InputReply::Agent(&delivery, run),
             None,
         )

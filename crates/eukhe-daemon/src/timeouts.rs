@@ -17,7 +17,7 @@
 
 use std::sync::LazyLock;
 
-use eukhe_bend::wire::{Reader, Writer};
+use eukhe_bend::wire::Writer;
 use eukhe_bend::Entry;
 use eukhe_core::kernel::shared::{
     HOST_REQUEST_SHUTDOWN_TIMEOUT_MS, KERNEL_KILL_VERIFY_MS, KERNEL_SHUTDOWN_TIMEOUT_MS,
@@ -127,13 +127,12 @@ pub struct Derived {
 /// asked once per process.
 #[must_use]
 pub fn derived() -> &'static Derived {
-    static DERIVED: LazyLock<Derived> =
-        LazyLock::new(|| eukhe_bend::expect_core(Entry::Timeouts, derive()));
+    static DERIVED: LazyLock<Derived> = LazyLock::new(derive);
     &DERIVED
 }
 
 /// Every base value is a small constant: each fits the wire.
-fn derive() -> Result<Derived, eukhe_bend::Error> {
+fn derive() -> Derived {
     let mut request = Writer::new();
     request
         .nat(SNAPSHOT_EXECUTION_TIMEOUT_MS)
@@ -155,21 +154,19 @@ fn derive() -> Result<Derived, eukhe_bend::Error> {
         .nat(RESTART_MAX_BACKOFF_MS)
         .nat(RESTART_CRASH_LOOP_MS)
         .nat(QUIESCE_ANSWER_MS);
-    let reply = eukhe_bend::call(Entry::Timeouts, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let derived = Derived {
-        kernel_teardown_ms: reader.nat()?,
-        stop_grace_ms: reader.nat()?,
-        supervisor_drain_ms: reader.nat()?,
-        launcher_shutdown_wait_ms: reader.nat()?,
-        rlm_child_kill_timeout_ms: reader.nat()?,
-        worker_lost_exit_default_ms: reader.nat()?,
-        revival_busy_evidence_max_age_ms: reader.nat()?,
-        quiesce_hold_ms: reader.nat()?,
-        restart_window_ms: reader.nat()?,
-    };
-    reader.end()?;
-    Ok(derived)
+    Entry::Timeouts.evaluate(&mut request, |reader| {
+        Ok(Derived {
+            kernel_teardown_ms: reader.nat()?,
+            stop_grace_ms: reader.nat()?,
+            supervisor_drain_ms: reader.nat()?,
+            launcher_shutdown_wait_ms: reader.nat()?,
+            rlm_child_kill_timeout_ms: reader.nat()?,
+            worker_lost_exit_default_ms: reader.nat()?,
+            revival_busy_evidence_max_age_ms: reader.nat()?,
+            quiesce_hold_ms: reader.nat()?,
+            restart_window_ms: reader.nat()?,
+        })
+    })
 }
 
 #[cfg(test)]

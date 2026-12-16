@@ -6,7 +6,7 @@
 //! length stop with no output that fills 99% of it; and whether a length
 //! stop is worth one compact-and-retry.
 
-use crate::wire::{read_bool, wire_text, Writer, NAT_MAX};
+use crate::wire::{read_bool, Writer, NAT_MAX};
 use crate::Entry;
 
 /// How a reply stopped, as the rule tells the cases apart.
@@ -46,8 +46,8 @@ pub fn is_overflow(reply: &Reply<'_>) -> bool {
     request
         .tag(0)
         .tag(reply.stop.tag())
-        .str(wire_text(reply.message))
-        .str(wire_text(reply.provider))
+        .prefix(reply.message)
+        .prefix(reply.provider)
         .nat(reply.window.min(NAT_MAX))
         .nat(reply.input.min(NAT_MAX))
         .nat(reply.cache_read.min(NAT_MAX))

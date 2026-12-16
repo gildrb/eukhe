@@ -102,11 +102,11 @@ impl Session {
     ///
     /// [`Refused`], a core failure, or a failed append (the slot then
     /// closes: the next operation replays the log on disk).
-    fn accept(&mut self, event: Event, durability: Durability) -> anyhow::Result<Outcome> {
+    fn accept(&mut self, event: &Event, durability: Durability) -> anyhow::Result<Outcome> {
         let opened = self.opened()?;
         let outcome = opened
             .lab
-            .step(&event)?
+            .step(event)?
             .map_err(|refusal| Refused(refusal.text))?;
         if let Err(error) = opened.store.append(event, durability) {
             *self.slot = None;

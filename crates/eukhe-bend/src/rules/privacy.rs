@@ -17,7 +17,7 @@
 //!   asks the tokens of one text's values, one step the values of one
 //!   text's tokens.
 
-use crate::wire::{read_reply, Reader, WireError, Writer};
+use crate::wire::{Reader, WireError, Writer};
 use crate::{expect_core, Entry, Error, Stepper};
 
 /// The class of a scrubbed value (`Tk.Class`, in its wire order).
@@ -138,8 +138,8 @@ impl Tokens {
     /// An empty map.
     #[must_use]
     pub fn open() -> Self {
-        let (stepper, reply) = expect_core(Entry::Privacy, Stepper::open(Entry::Privacy, ""));
-        let mapped = expect_core(Entry::Privacy, read_reply(&reply, get_classes));
+        let opened = Stepper::open_with(Entry::Privacy, |_| {}, get_classes);
+        let (stepper, mapped) = expect_core(Entry::Privacy, opened);
         Tokens { stepper, mapped }
     }
 

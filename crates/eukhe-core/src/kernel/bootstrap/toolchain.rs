@@ -14,6 +14,7 @@
 
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
+use std::future::Future;
 use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
@@ -107,6 +108,10 @@ fn home_dir() -> PathBuf {
     eukhe_types::platform::home_dir().unwrap_or_else(|| PathBuf::from("/"))
 }
 
+fn agent_home() -> PathBuf {
+    home_dir().join(eukhe_types::platform::dirs::AGENT_DIR_NAME)
+}
+
 pub(crate) fn expand_home(path: &str) -> PathBuf {
     if path == "~" {
         return home_dir();
@@ -127,9 +132,7 @@ fn env_nonempty(key: &str) -> Option<String> {
 /// is still on disk: nothing uses it any more.
 #[must_use]
 pub fn unused_kernel_venv() -> Option<PathBuf> {
-    let dir = home_dir()
-        .join(eukhe_types::platform::dirs::AGENT_DIR_NAME)
-        .join("kernel-venv");
+    let dir = agent_home().join("kernel-venv");
     dir.is_dir().then_some(dir)
 }
 
@@ -146,9 +149,7 @@ impl KernelDir {
                 .with_context(|| format!("{KERNEL_DIR_ENV}: cannot create {}", dir.display()))?;
             return Ok(Self(dir));
         }
-        let primary = home_dir()
-            .join(eukhe_types::platform::dirs::AGENT_DIR_NAME)
-            .join("kernel");
+        let primary = agent_home().join("kernel");
         if std::fs::create_dir_all(&primary).is_ok() {
             return Ok(Self(primary));
         }
@@ -302,16 +303,24 @@ pub(crate) async fn ensure(
     for step in setup_steps(dir.have(&env)) {
         match step {
             SetupStep::FetchUv => {
-                let what = format!("uv {}", pin().uv.version);
-                stage(report, &format!("Fetching {what} for the Python kernel..."));
-                refuse_offline(&what)?;
-                fetch_uv(&dir, reached).await?;
+                fetch_step(
+                    report,
+                    "uv",
+                    &pin().uv.version,
+                    "for the Python kernel",
+                    fetch_uv(&dir, reached),
+                )
+                .await?;
             }
             SetupStep::FetchPython => {
-                let what = format!("Python {}", pin().python.version);
-                stage(report, &format!("Fetching {what} for the kernel..."));
-                refuse_offline(&what)?;
-                fetch_python(&dir).await?;
+                fetch_step(
+                    report,
+                    "Python",
+                    &pin().python.version,
+                    "for the kernel",
+                    fetch_python(&dir),
+                )
+                .await?;
             }
             SetupStep::MakeEnv => {
                 stage(report, "Creating the kernel's Python environment...");
@@ -330,6 +339,19 @@ pub(crate) async fn ensure(
 fn stage(report: &(dyn Fn(&str) + Send + Sync), message: &str) {
     set_stage(message);
     report(message);
+}
+
+async fn fetch_step(
+    report: &(dyn Fn(&str) + Send + Sync),
+    name: &str,
+    version: &str,
+    purpose: &str,
+    fetch: impl Future<Output = anyhow::Result<()>>,
+) -> anyhow::Result<()> {
+    let what = format!("{name} {version}");
+    stage(report, &format!("Fetching {what} {purpose}..."));
+    refuse_offline(&what)?;
+    fetch.await
 }
 
 fn refuse_offline(what: &str) -> anyhow::Result<()> {

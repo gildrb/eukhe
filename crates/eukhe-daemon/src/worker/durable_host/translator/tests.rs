@@ -808,6 +808,10 @@ fn a_faulted_tool_ends_with_its_batch_failure_or_the_bare_fact() {
         })]
     );
 
+    // A standalone failure after the tool ended cannot explain the next call.
+    translator.translate_wire(&event(json!({
+        "type": "task_failed", "taskId": 9, "kind": "pi.tool", "message": "late",
+    })));
     start_tool(&mut translator);
     let frames = translator.translate_wire(&event(end));
     assert_eq!(
@@ -1005,6 +1009,50 @@ fn a_faulted_compaction_ends_with_its_failure() {
             "type": "compaction_end", "reason": "manual", "aborted": false,
             "willRetry": false, "errorMessage": "boom",
         })]
+    );
+}
+
+#[test]
+fn a_faulted_manual_compaction_ends_in_one_batch() {
+    let mut translator = translator(CoalesceMode::Immediate);
+    let frames = translator.translate_batch_wire(&[
+        event(json!({
+            "type": "compaction_start", "taskId": 8, "reason": "manual", "blocking": false,
+        })),
+        event(json!({ "type": "compaction_end", "taskId": 8, "reason": "manual" })),
+        event(json!({ "type": "task_failed", "taskId": 8, "kind": "pi.compaction", "message": "boom" })),
+    ]);
+    assert_eq!(
+        frames,
+        [
+            json!({ "type": "compaction_start", "reason": "manual" }),
+            json!({
+                "type": "compaction_end", "reason": "manual", "aborted": false,
+                "willRetry": false, "errorMessage": "boom",
+            }),
+        ]
+    );
+}
+
+#[test]
+fn a_tool_failure_is_consumed_by_its_task_not_another_live_tool() {
+    let mut translator = translator(CoalesceMode::Immediate);
+    start_tool(&mut translator);
+    translator.translate_wire(&event(json!({
+        "type": "tool_execution_start", "toolCallId": "c2", "toolName": "bash", "args": {},
+    })));
+
+    let frames = translator.translate_batch_wire(&[
+        event(json!({ "type": "tool_execution_end", "toolCallId": "c1", "toolName": "bash", "taskId": 9 })),
+        event(json!({ "type": "task_failed", "taskId": 9, "kind": "pi.tool", "message": "crashed" })),
+        event(json!({ "type": "tool_execution_end", "toolCallId": "c2", "toolName": "bash" })),
+    ]);
+    assert_eq!(
+        frames
+            .iter()
+            .map(|frame| &frame["result"]["content"][0]["text"])
+            .collect::<Vec<_>>(),
+        ["crashed", "Tool execution ended without a result"]
     );
 }
 

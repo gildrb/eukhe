@@ -18,7 +18,7 @@ use eukhe_types::model_roles::ModelRole;
 use eukhe_types::pi_ai::Model;
 
 use super::failover::model_reference;
-use crate::models::resolver::scope_matches;
+use crate::models::resolver::{model_reference as registry_reference, scope_matches};
 use crate::models::roles::role_table;
 use crate::settings::SettingsManager;
 
@@ -63,12 +63,11 @@ pub fn configured_references(
     settings: &SettingsManager,
     available: &[RegistryModel],
 ) -> Vec<String> {
-    let reference = |model: &RegistryModel| format!("{}/{}", model.provider, model.id);
     let scoped = settings
         .get_enabled_models()
         .map_or_default(|patterns| scope_matches(&patterns, available).models)
         .into_iter()
-        .map(|scoped| reference(&scoped.model));
+        .map(|scoped| registry_reference(scoped.model));
     let roles = role_table(settings.cvars())
         .into_iter()
         .filter(|row| does_work(row.role))
@@ -77,7 +76,7 @@ pub fn configured_references(
             available
                 .iter()
                 .find(|model| model.provider == provider && model.id.as_ref() == id)
-                .map(reference)
+                .map(registry_reference)
         });
     let mut references: Vec<String> = Vec::new();
     for candidate in scoped.chain(roles) {

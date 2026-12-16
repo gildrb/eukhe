@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::hash::Hash;
 use std::sync::{Mutex, PoisonError};
 
-use eukhe_bend::wire::{Reader, WireError, Writer};
+use eukhe_bend::wire::{read_reply, Reader, WireError, Writer};
 use eukhe_bend::{expect_core, Entry, Stepper};
 
 use super::{Applied, Node, NodeId, RewindEffect, SessionTree, TreeOp, TreeRecord};
@@ -98,16 +98,17 @@ impl<V: Clone + Eq + Hash> Journal<V> {
     /// When the compiled core fails to open (an inconsistent build).
     #[must_use]
     pub fn new() -> Self {
-        let opened = (|| -> Result<Stepper, eukhe_bend::Error> {
-            let mut halves = Writer::new();
-            halves.count(HALVES as usize);
-            for depth in (0..HALVES).rev() {
-                halves.nat(1 << depth);
-            }
-            let (core, reply) = Stepper::open(Entry::Tree, &halves.finish()?)?;
-            Reader::reply(&reply)?.end()?;
-            Ok(core)
-        })();
+        let opened = Stepper::open_with(
+            Entry::Tree,
+            |halves| {
+                halves.count(HALVES as usize);
+                for depth in (0..HALVES).rev() {
+                    halves.nat(1 << depth);
+                }
+            },
+            |_| Ok(()),
+        );
+        let (core, ()) = expect_core(Entry::Tree, opened);
         Self {
             records: Vec::new(),
             tree: SessionTree::default(),
@@ -115,7 +116,7 @@ impl<V: Clone + Eq + Hash> Journal<V> {
                 list: Vec::new(),
                 index: HashMap::new(),
             },
-            core: Mutex::new(expect_core(Entry::Tree, opened)),
+            core: Mutex::new(core),
         }
     }
 
@@ -142,10 +143,9 @@ impl<V: Clone + Eq + Hash> Journal<V> {
             }
         }
         let core = self.core.get_mut().unwrap_or_else(PoisonError::into_inner);
-        let taken = (|| -> Result<Taken, eukhe_bend::Error> {
-            let reply = core.step(&ask.finish()?)?;
-            Ok(read_taken(&reply)?)
-        })();
+        let input = expect_core(Entry::Tree, ask.finish());
+        let reply = expect_core(Entry::Tree, core.step(&input));
+        let taken = read_reply(&reply, |reader| read_taken(reader, reply.len()));
         let applied = match expect_core(Entry::Tree, taken) {
             Taken::Kept => Applied::Rejected,
             Taken::Took => {
@@ -190,7 +190,10 @@ impl<V: Clone + Eq + Hash> Journal<V> {
     #[must_use]
     pub fn snapshot_at(&self, n: usize) -> SessionTree<V> {
         let reply = self.ask(2, n);
-        expect_core(Entry::Tree, self.read_nodes(&reply))
+        expect_core(
+            Entry::Tree,
+            read_reply(&reply, |reader| self.read_nodes(reader)),
+        )
     }
 
     /// What a rewind from the live tree to the snapshot after the first
@@ -204,7 +207,10 @@ impl<V: Clone + Eq + Hash> Journal<V> {
     #[must_use]
     pub fn rewind_plan(&self, n: usize) -> Vec<RewindEffect> {
         let reply = self.ask(1, n);
-        expect_core(Entry::Tree, read_plan(&reply))
+        expect_core(
+            Entry::Tree,
+            read_reply(&reply, |reader| read_plan(reader, reply.len())),
+        )
     }
 
     /// The core's reply to the question `tag` (1: the rewind plan, 2: the
@@ -212,18 +218,16 @@ impl<V: Clone + Eq + Hash> Journal<V> {
     /// the records asks for all of them, as `n` does.
     fn ask(&self, tag: u32, n: usize) -> String {
         let n = n.min(self.records.len()) as u64;
+        let input = expect_core(Entry::Tree, Writer::new().tag(tag).nat(n).finish());
+        // Decoding and cloning snapshot values must not hold the stepper lock.
         let mut core = self.core.lock().unwrap_or_else(PoisonError::into_inner);
-        let reply = (|| -> Result<String, eukhe_bend::Error> {
-            Ok(core.step(&Writer::new().tag(tag).nat(n).finish()?)?)
-        })();
-        expect_core(Entry::Tree, reply)
+        expect_core(Entry::Tree, core.step(&input))
     }
 
     /// A snapshot's nodes: `4`, then each node as `id, parent, value
     /// index`, in id order.
-    fn read_nodes(&self, reply: &str) -> Result<SessionTree<V>, WireError> {
-        let mut reader = Reader::reply(reply)?;
-        expect_tag(&mut reader, 4, "a snapshot")?;
+    fn read_nodes(&self, reader: &mut Reader<'_>) -> Result<SessionTree<V>, WireError> {
+        expect_tag(reader, 4, "a snapshot")?;
         let mut tree = SessionTree::default();
         for _ in 0..reader.count()? {
             let id = NodeId(reader.nat()?);
@@ -240,7 +244,6 @@ impl<V: Clone + Eq + Hash> Journal<V> {
                 },
             );
         }
-        reader.end()?;
         Ok(tree)
     }
 }
@@ -257,8 +260,7 @@ fn expect_tag(reader: &mut Reader<'_>, tag: u32, expected: &'static str) -> Resu
 
 /// The answer to a record: `0` kept, `1` took, `2` and the ids a delete
 /// cut.
-fn read_taken(reply: &str) -> Result<Taken, WireError> {
-    let mut reader = Reader::reply(reply)?;
+fn read_taken(reader: &mut Reader<'_>, frame_len: usize) -> Result<Taken, WireError> {
     let tag = reader.tag_of(3, "the answer to a record")?;
     let taken = if tag == 0 {
         Taken::Kept
@@ -266,23 +268,21 @@ fn read_taken(reply: &str) -> Result<Taken, WireError> {
         Taken::Took
     } else {
         let count = reader.count()?;
-        let mut ids = Vec::with_capacity(count.min(reply.len()));
+        let mut ids = Vec::with_capacity(count.min(frame_len));
         for _ in 0..count {
             ids.push(NodeId(reader.nat()?));
         }
         Taken::Cut(ids)
     };
-    reader.end()?;
     Ok(taken)
 }
 
 /// A rewind plan: `3`, then each effect as its tag (`0` start, `1` stop,
 /// `2` restore) and the node's id.
-fn read_plan(reply: &str) -> Result<Vec<RewindEffect>, WireError> {
-    let mut reader = Reader::reply(reply)?;
-    expect_tag(&mut reader, 3, "a rewind plan")?;
+fn read_plan(reader: &mut Reader<'_>, frame_len: usize) -> Result<Vec<RewindEffect>, WireError> {
+    expect_tag(reader, 3, "a rewind plan")?;
     let count = reader.count()?;
-    let mut effects = Vec::with_capacity(count.min(reply.len()));
+    let mut effects = Vec::with_capacity(count.min(frame_len));
     for _ in 0..count {
         let tag = reader.tag_of(3, "a rewind effect")?;
         let id = NodeId(reader.nat()?);
@@ -294,7 +294,6 @@ fn read_plan(reply: &str) -> Result<Vec<RewindEffect>, WireError> {
             RewindEffect::Restore(id)
         });
     }
-    reader.end()?;
     Ok(effects)
 }
 

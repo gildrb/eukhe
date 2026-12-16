@@ -8,7 +8,7 @@
 //! (`wait_entry_once`), whatever order the polls come in
 //! (`wait_step_is_model`).
 
-use crate::wire::{read_reply, Reader, WireError};
+use crate::wire::{Reader, WireError};
 use crate::{expect_core, Entry, Stepper};
 
 /// What a race found ready at one poll.
@@ -52,19 +52,20 @@ impl Wait {
     /// A wait with `deadline`, and the end its open answers.
     #[must_use]
     pub fn open(deadline: Deadline) -> (Self, Option<End>) {
-        let opened = Stepper::open_with(Entry::WaitRace, |w| match deadline {
-            Deadline::Never => {
-                w.none();
-            }
-            Deadline::Set => {
-                w.some().nat(1);
-            }
-        });
-        let (stepper, reply) = expect_core(Entry::WaitRace, opened);
-        (
-            Wait { stepper },
-            expect_core(Entry::WaitRace, read_reply(&reply, get_end)),
-        )
+        let opened = Stepper::open_with(
+            Entry::WaitRace,
+            |w| match deadline {
+                Deadline::Never => {
+                    w.none();
+                }
+                Deadline::Set => {
+                    w.some().nat(1);
+                }
+            },
+            get_end,
+        );
+        let (stepper, end) = expect_core(Entry::WaitRace, opened);
+        (Wait { stepper }, end)
     }
 
     /// The end the poll that found `ready` brings; `None`: none yet.

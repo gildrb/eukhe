@@ -197,10 +197,13 @@ fn split(left: &[&str], right: &[&str]) -> SplitRequest {
 }
 
 #[test]
-fn a_split_of_the_root_halves_its_allowance_and_budget() {
+fn a_split_of_the_root_halves_its_allowance_and_budget() -> Result<(), eukhe_chord::json::JsonError>
+{
     let (after, halves) = root(Lim::Value(1000))
         .split(&split(&["src/a"], &["src/b"]), 50)
         .unwrap();
+    let stored = super::to_json(&after)?;
+    assert_eq!(super::from_json::<Local>(&stored)?, after);
     assert_eq!(
         halves,
         Halves {
@@ -221,11 +224,12 @@ fn a_split_of_the_root_halves_its_allowance_and_budget() {
         }
     );
     assert_eq!(
-        (after.units.clone(), after.given, size(&after.crown())),
+        (after.units.clone(), after.given, size(after.crown())),
         (units(&["src", "docs", "src/a", "src/b"]), 12, 3)
     );
     // No room left for a help leaf: the allowance went to the children.
     assert_eq!(after.help(10).map(|_| ()), Err(Refusal::TooMany));
+    Ok(())
 }
 
 #[test]
@@ -291,7 +295,7 @@ fn a_settled_child_returns_what_it_left() {
     // their limits (400 each), 200 stays free.
     assert_eq!(after.free(), Lim::Value(200));
     let finished = after.settle(
-        Slot::side(Dir::Left),
+        Slot::Side { dir: Dir::Left },
         200,
         &End::Finished(vec![None, None, Some(1), None]),
     );
@@ -299,7 +303,7 @@ fn a_settled_child_returns_what_it_left() {
     assert_eq!(finished.free(), Lim::Value(400));
     // A child the tree already settled stays as it is.
     assert_eq!(
-        finished.settle(Slot::side(Dir::Left), 300, &End::Cancelled),
+        finished.settle(Slot::Side { dir: Dir::Left }, 300, &End::Cancelled),
         finished
     );
 }
@@ -309,7 +313,7 @@ fn a_failed_child_runs_again_once() {
     let (after, _) = root(Lim::Unlimited)
         .split(&split(&["src"], &["docs"]), 0)
         .unwrap();
-    let failed = after.settle(Slot::side(Dir::Right), 0, &End::Failed(Vec::new()));
+    let failed = after.settle(Slot::Side { dir: Dir::Right }, 0, &End::Failed(Vec::new()));
     let redone = failed.redo(Dir::Right, 0).unwrap();
     assert_eq!(
         redone
@@ -319,7 +323,7 @@ fn a_failed_child_runs_again_once() {
             .map(|node| node.info().status),
         Some(Status::Running)
     );
-    let failed_again = redone.settle(Slot::side(Dir::Right), 0, &End::Failed(Vec::new()));
+    let failed_again = redone.settle(Slot::Side { dir: Dir::Right }, 0, &End::Failed(Vec::new()));
     assert_eq!(
         failed_again.redo(Dir::Right, 0).map(|_| ()),
         Err(Refusal::NotRedoable)

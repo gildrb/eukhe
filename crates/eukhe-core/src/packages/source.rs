@@ -96,98 +96,8 @@ pub enum ParsedSource {
     Local(LocalSource),
 }
 
-/// The part of a package source a [`SourceParseError`] rejects.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SourcePart {
-    GitHost,
-    GitPath,
-    GitRef,
-    CloneUrl,
-    NpmSpec,
-    NpmName,
-}
-
-impl From<SourcePart> for rules::Part {
-    fn from(part: SourcePart) -> Self {
-        match part {
-            SourcePart::GitHost => rules::Part::GitHost,
-            SourcePart::GitPath => rules::Part::GitPath,
-            SourcePart::GitRef => rules::Part::GitRef,
-            SourcePart::CloneUrl => rules::Part::CloneUrl,
-            SourcePart::NpmSpec => rules::Part::NpmSpec,
-            SourcePart::NpmName => rules::Part::NpmName,
-        }
-    }
-}
-
-impl From<rules::Part> for SourcePart {
-    fn from(part: rules::Part) -> Self {
-        match part {
-            rules::Part::GitHost => SourcePart::GitHost,
-            rules::Part::GitPath => SourcePart::GitPath,
-            rules::Part::GitRef => SourcePart::GitRef,
-            rules::Part::CloneUrl => SourcePart::CloneUrl,
-            rules::Part::NpmSpec => SourcePart::NpmSpec,
-            rules::Part::NpmName => SourcePart::NpmName,
-        }
-    }
-}
-
-impl std::fmt::Display for SourcePart {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&rules::part_text((*self).into()))
-    }
-}
-
-/// Why a source part is unsafe to hand to git/npm or to join onto an install
-/// root.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SourceDefect {
-    Empty,
-    EmptySegment,
-    DotSegment,
-    DrivePrefix,
-    Backslash,
-    ControlCharacter,
-    LeadingDash,
-    Slash,
-}
-
-impl From<SourceDefect> for rules::Defect {
-    fn from(defect: SourceDefect) -> Self {
-        match defect {
-            SourceDefect::Empty => rules::Defect::Empty,
-            SourceDefect::EmptySegment => rules::Defect::EmptySegment,
-            SourceDefect::DotSegment => rules::Defect::DotSegment,
-            SourceDefect::DrivePrefix => rules::Defect::DrivePrefix,
-            SourceDefect::Backslash => rules::Defect::Backslash,
-            SourceDefect::ControlCharacter => rules::Defect::ControlCharacter,
-            SourceDefect::LeadingDash => rules::Defect::LeadingDash,
-            SourceDefect::Slash => rules::Defect::Slash,
-        }
-    }
-}
-
-impl From<rules::Defect> for SourceDefect {
-    fn from(defect: rules::Defect) -> Self {
-        match defect {
-            rules::Defect::Empty => SourceDefect::Empty,
-            rules::Defect::EmptySegment => SourceDefect::EmptySegment,
-            rules::Defect::DotSegment => SourceDefect::DotSegment,
-            rules::Defect::DrivePrefix => SourceDefect::DrivePrefix,
-            rules::Defect::Backslash => SourceDefect::Backslash,
-            rules::Defect::ControlCharacter => SourceDefect::ControlCharacter,
-            rules::Defect::LeadingDash => SourceDefect::LeadingDash,
-            rules::Defect::Slash => SourceDefect::Slash,
-        }
-    }
-}
-
-impl std::fmt::Display for SourceDefect {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&rules::defect_text((*self).into()))
-    }
-}
+/// A package source parse error names the rejected part and defect.
+pub use rules::{Defect as SourceDefect, Part as SourcePart};
 
 /// A package source that has a recognized npm/git shape but carries a part
 /// that could escape the install root or be read as a command-line option.
@@ -203,8 +113,8 @@ impl std::fmt::Display for SourceParseError {
         f.write_str(&rules::error_text(
             &self.input,
             rules::Flaw {
-                part: self.part.into(),
-                defect: self.defect.into(),
+                part: self.part,
+                defect: self.defect,
             },
         ))
     }
@@ -215,8 +125,8 @@ impl std::error::Error for SourceParseError {}
 fn rejection(input: &str, flaw: rules::Flaw) -> SourceParseError {
     SourceParseError {
         input: input.to_string(),
-        part: flaw.part.into(),
-        defect: flaw.defect.into(),
+        part: flaw.part,
+        defect: flaw.defect,
     }
 }
 

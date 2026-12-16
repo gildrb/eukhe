@@ -6,7 +6,7 @@
 //! each only when the request wants it. More than three marked blocks is a
 //! caller bug the request fails with ([`excess`]).
 
-use crate::wire::{saturate, WireError, Writer};
+use crate::wire::{saturate, Writer};
 use crate::Entry;
 
 /// The error text of a request that marks `marked` user text blocks, when
@@ -28,14 +28,7 @@ pub fn grant<const N: usize>(placed: usize, wants: [bool; N]) -> [bool; N] {
         request.bool(want);
     }
     Entry::CacheMarks.evaluate(&mut request, |reader| {
-        if reader.count()? != N {
-            return Err(WireError::malformed("one answer per wanted mark"));
-        }
-        let mut granted = [false; N];
-        for slot in &mut granted {
-            *slot = reader.bool()?;
-        }
-        Ok(granted)
+        reader.array("one answer per wanted mark", crate::wire::read_bool)
     })
 }
 

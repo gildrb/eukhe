@@ -206,6 +206,20 @@ pub(crate) fn multi_thread_runtime() -> std::io::Result<tokio::runtime::Runtime>
         .build()
 }
 
+/// Report a runtime startup failure once and yield no runtime for it.
+fn runtime_or_report(
+    runtime: std::io::Result<tokio::runtime::Runtime>,
+    context: impl std::fmt::Display,
+) -> Option<tokio::runtime::Runtime> {
+    match runtime {
+        Ok(runtime) => Some(runtime),
+        Err(error) => {
+            eprintln!("Error: {context}: {error}");
+            None
+        }
+    }
+}
+
 /// Both foreground services send the log to stderr before starting their runtime.
 pub(crate) fn foreground_runtime(name: &str) -> Option<tokio::runtime::Runtime> {
     if let Err(error) = tracing_subscriber::fmt()
@@ -217,24 +231,18 @@ pub(crate) fn foreground_runtime(name: &str) -> Option<tokio::runtime::Runtime> 
         eprintln!("Error: could not start the {name} log: {error}");
         return None;
     }
-    match multi_thread_runtime() {
-        Ok(runtime) => Some(runtime),
-        Err(error) => {
-            eprintln!("Error: could not start the {name} runtime: {error}");
-            None
-        }
-    }
+    runtime_or_report(
+        multi_thread_runtime(),
+        format_args!("could not start the {name} runtime"),
+    )
 }
 
 /// The current-thread runtime for kernel and tiny-model downloads.
 pub(crate) fn async_runtime() -> Option<tokio::runtime::Runtime> {
-    match current_thread_runtime() {
-        Ok(runtime) => Some(runtime),
-        Err(error) => {
-            eprintln!("Error: cannot start the async runtime: {error}");
-            None
-        }
-    }
+    runtime_or_report(
+        current_thread_runtime(),
+        format_args!("cannot start the async runtime"),
+    )
 }
 
 /// A usage error (unknown command or option, missing or invalid input,

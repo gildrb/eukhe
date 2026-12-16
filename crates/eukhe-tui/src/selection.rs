@@ -193,14 +193,9 @@ fn read_cell(r: &mut Reader<'_>) -> Result<Cell, WireError> {
     })
 }
 
-fn read_reply(reply: &str) -> Result<Reply, WireError> {
-    let mut r = Reader::reply(reply)?;
-    let sel = if r.maybe()? {
-        Some((read_cell(&mut r)?, read_cell(&mut r)?))
-    } else {
-        None
-    };
-    let copy = if r.maybe()? {
+fn read_reply(r: &mut Reader<'_>) -> Result<Reply, WireError> {
+    let sel = r.optional(|r| Ok((read_cell(r)?, read_cell(r)?)))?;
+    let copy = r.optional(|r| {
         let n = r.count()?;
         let mut pieces = Vec::with_capacity(n.min(4096));
         for _ in 0..n {
@@ -211,17 +206,14 @@ fn read_reply(reply: &str) -> Result<Reply, WireError> {
                 nl: r.bool()?,
             });
         }
-        Some(pieces)
-    } else {
-        None
-    };
+        Ok(pieces)
+    })?;
     let pan = match r.tag_of(3, "a Pan tag")? {
         0 => Pan::None,
         1 => Pan::Up,
         _ => Pan::Down,
     };
     let eat = r.bool()?;
-    r.end()?;
     Ok(Reply {
         sel,
         copy,
@@ -239,18 +231,14 @@ pub(crate) struct Selection {
 impl Selection {
     /// Nothing selected.
     pub(crate) fn open() -> Selection {
-        let (stepper, reply) = expect_core(Entry::Selection, Stepper::open(Entry::Selection, ""));
-        expect_core(Entry::Selection, read_reply(&reply));
+        let opened = Stepper::open_with(Entry::Selection, |_| {}, read_reply);
+        let (stepper, _) = expect_core(Entry::Selection, opened);
         Selection { stepper }
     }
 
     /// Feed one input; the model's answer.
     pub(crate) fn step(&mut self, event: &Event<'_>) -> Reply {
-        let mut w = Writer::new();
-        event.write(&mut w);
-        let input = expect_core(Entry::Selection, w.finish());
-        let reply = expect_core(Entry::Selection, self.stepper.step(&input));
-        expect_core(Entry::Selection, read_reply(&reply))
+        self.stepper.decide(|w| event.write(w), read_reply)
     }
 }
 

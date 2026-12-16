@@ -152,6 +152,28 @@ impl BudgetLimits {
     }
 }
 
+/// `budget.limits`: whether a run fills the dimensions the principal
+/// leaves unset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BudgetLimitsMode {
+    /// Unset dimensions stay unlimited: runs go until finished.
+    Off,
+    /// Unset dimensions fill from the profile, else the limits profile.
+    On,
+}
+
+impl BudgetLimitsMode {
+    /// The setting's word.
+    #[must_use]
+    pub fn word(self) -> &'static str {
+        match self {
+            BudgetLimitsMode::Off => "off",
+            BudgetLimitsMode::On => "on",
+        }
+    }
+}
+
 /// The kind of a run: what one fill of a session's limits lasts for.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -159,17 +181,17 @@ pub enum RunKind {
     /// One message sent while the session is idle; queued and steering
     /// messages and autonomous continuations join it.
     #[default]
-    Interactive,
+    Interactive = 0,
     /// One `-p` prompt.
-    Headless,
+    Headless = 1,
     /// One prompt of an embedding host.
-    Sdk,
+    Sdk = 2,
     /// One fire of a scheduled job.
-    Scheduled,
+    Scheduled = 3,
     /// One whole `/loop`.
-    Loop,
+    Loop = 4,
     /// One whole `/autoresearch`.
-    Autoresearch,
+    Autoresearch = 5,
 }
 
 impl RunKind {
@@ -202,11 +224,11 @@ impl RunKind {
 #[serde(rename_all = "snake_case")]
 pub enum AuthClass {
     /// A subscription login: quota windows, no price per request.
-    Plan,
+    Plan = 0,
     /// An API key: a price per request.
-    ApiKey,
+    ApiKey = 1,
     /// A local model: no price.
-    Local,
+    Local = 2,
 }
 
 /// One dimension's limit as asked: a number, or unlimited as the
@@ -379,6 +401,30 @@ impl BudgetSources {
     pub fn until_finished(&self) -> bool {
         *self == BudgetSources::default()
     }
+}
+
+/// The reservation's purpose. The discriminants are the compiled ledger's tags.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BudgetUse {
+    /// Leave the agent's final-answer reserve free.
+    Work = 0,
+    /// Spend the agent's own reserve, never its ancestors' reserves.
+    Final = 1,
+    /// Leave the reserve free even during wrap-up. A refusal keeps the agent's phase.
+    Side = 2,
+}
+
+/// The ledger's reason for refusing a reservation or carve.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "why", content = "dimension")]
+pub enum BudgetRefusal {
+    /// The smallest offer falls short in this dimension first.
+    Short(BudgetDimension),
+    /// The id is already held.
+    Held,
+    /// The agent's phase does not admit the request.
+    Stopped,
 }
 
 /// What an agent of a budget's tree is still admitted.

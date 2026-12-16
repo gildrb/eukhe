@@ -32,7 +32,7 @@ use self::prompt::{
     SUMMARY_SUFFIX,
 };
 pub use self::range::{context_tokens, select_cut, summarized_messages};
-pub(crate) use self::range::{last_turn_tokens, plan};
+pub(crate) use self::range::{last_turn_tokens, measured_context, plan};
 use crate::entries::{CompactionData, CompactionSummary, COMPACTION_ENTRY};
 use crate::harness::inbox::QueueModes;
 use crate::harness::live::run::{timestamp, CompactionInput};

@@ -5,7 +5,7 @@
 //! facts and does the steps.
 
 use eukhe_bend::wire::{Reader, WireError, Writer};
-use eukhe_bend::{call, Entry, Error, Stepper};
+use eukhe_bend::{Entry, Error, Stepper};
 
 /// What an open does with a file (`Lg.Tail`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,18 +29,17 @@ pub(super) fn tail(len: usize, last: Option<usize>) -> Result<Tail, Error> {
     let mut request = Writer::new();
     request.count(len);
     request.optional(last, Writer::count);
-    let reply = call(Entry::Log, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let tag = reader.tag_of(3, "an open of a file")?;
-    let tail = if tag == 0 {
-        Tail::Whole
-    } else if tag == 1 {
-        Tail::Torn(reader.count()?)
-    } else {
-        Tail::Odd
-    };
-    reader.end()?;
-    Ok(tail)
+    Entry::Log.query(&mut request, |reader| {
+        let tag = reader.tag_of(3, "an open of a file")?;
+        let tail = if tag == 0 {
+            Tail::Whole
+        } else if tag == 1 {
+            Tail::Torn(reader.count()?)
+        } else {
+            Tail::Odd
+        };
+        Ok(tail)
+    })
 }
 
 /// A step of [`super::JsonlStorage`] (`Lg.Act`).
@@ -62,8 +61,7 @@ pub(super) enum Act {
     Ack,
 }
 
-fn read_acts(reply: &str) -> Result<Vec<Act>, WireError> {
-    let mut reader = Reader::reply(reply)?;
+fn read_acts(reader: &mut Reader<'_>) -> Result<Vec<Act>, WireError> {
     let count = reader.count()?;
     let mut acts = Vec::new();
     for _ in 0..count {
@@ -84,7 +82,6 @@ fn read_acts(reply: &str) -> Result<Vec<Act>, WireError> {
             Act::Ack
         });
     }
-    reader.end()?;
     Ok(acts)
 }
 
@@ -104,10 +101,14 @@ impl Plan {
     ///
     /// [`Error`] only from an inconsistent build (see [`eukhe_bend::expect_core`]).
     pub(super) fn open(fsync: bool) -> Result<(Plan, Vec<Act>), Error> {
-        let mut request = Writer::new();
-        request.bool(fsync);
-        let (core, reply) = Stepper::open(Entry::Log, &request.finish()?)?;
-        Ok((Plan { core }, read_acts(&reply)?))
+        let (core, opening) = Stepper::open_with(
+            Entry::Log,
+            |writer| {
+                writer.bool(fsync);
+            },
+            read_acts,
+        )?;
+        Ok((Plan { core }, opening))
     }
 
     /// The steps of a commit whose sidecar files have durable directory
@@ -117,13 +118,14 @@ impl Plan {
     ///
     /// [`Error`] only from an inconsistent build (see [`eukhe_bend::expect_core`]).
     pub(super) fn commit(&mut self, durable: &[bool]) -> Result<Vec<Act>, Error> {
-        let mut request = Writer::new();
-        request.count(durable.len());
-        for &entry in durable {
-            request.bool(entry);
-        }
-        let reply = self.core.step(&request.finish()?)?;
-        Ok(read_acts(&reply)?)
+        self.core.try_decide(
+            |writer| {
+                writer.list(durable, |w, entry| {
+                    w.bool(*entry);
+                });
+            },
+            read_acts,
+        )
     }
 }
 

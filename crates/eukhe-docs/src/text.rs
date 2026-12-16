@@ -40,12 +40,7 @@ impl LineEnding {
 
     /// The ending a wire tag names.
     pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Self, WireError> {
-        // tag_of answers 0 or 1.
-        Ok(if reader.tag_of(2, "a line ending")? == 0 {
-            Self::Lf
-        } else {
-            Self::CrLf
-        })
+        reader.choice("a line ending", &[Self::Lf, Self::CrLf])
     }
 }
 
@@ -175,14 +170,10 @@ pub(crate) fn carry(file: &Projection<'_>) -> LineEnding {
     let mut request = Writer::new();
     file.put(&mut request);
     let reply = call_lines('L', &mut request);
-    expect_core(Entry::DocLines, read_carry(&reply))
-}
-
-fn read_carry(reply: &str) -> Result<LineEnding, WireError> {
-    let mut reader = Reader::reply(reply)?;
-    let end = LineEnding::read(&mut reader)?;
-    reader.end()?;
-    Ok(end)
+    expect_core(
+        Entry::DocLines,
+        eukhe_bend::wire::read_reply(&reply, LineEnding::read),
+    )
 }
 
 /// What a whole-file write keeps of the file it replaces (model `Kept`).
@@ -202,18 +193,16 @@ pub(crate) fn kept(previous: &Projection<'_>, content: &Projection<'_>) -> Kept 
     previous.put(&mut request);
     content.put(&mut request);
     let reply = call_lines('W', &mut request);
-    expect_core(Entry::DocLines, read_kept(&reply))
-}
-
-fn read_kept(reply: &str) -> Result<Kept, WireError> {
-    let mut reader = Reader::reply(reply)?;
-    let kept = Kept {
-        bom: reader.bool()?,
-        sep: LineEnding::read(&mut reader)?,
-        warn: reader.bool()?,
-    };
-    reader.end()?;
-    Ok(kept)
+    expect_core(
+        Entry::DocLines,
+        eukhe_bend::wire::read_reply(&reply, |reader| {
+            Ok(Kept {
+                bom: reader.bool()?,
+                sep: LineEnding::read(reader)?,
+                warn: reader.bool()?,
+            })
+        }),
+    )
 }
 
 /// What a file that is not UTF-8 text is: its BOM names UTF-16, else it is

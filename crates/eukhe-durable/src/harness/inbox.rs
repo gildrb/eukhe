@@ -1,7 +1,7 @@
 //! The built-in `pi.inbox` document and boundaries (`harness/inbox.ts`, spec
 //! §6): queued submissions of one conversation and their placement.
 
-use eukhe_chord::delta::{Draft, DraftItem, Op};
+use eukhe_chord::delta::{Draft, DraftItem, Op, TrackerError};
 use eukhe_chord::json::{from_json, to_json, JsonObject, JsonValue};
 use eukhe_types::input_origin::InputOrigin;
 use eukhe_types::pi_ai::{Message, UserContent, UserMessage};
@@ -131,16 +131,10 @@ impl Serialize for InboxItem {
                     Some(entry) => item.serialize_field("entry", entry)?,
                     None => item.skip_field("entry")?,
                 }
-                match origin {
-                    InputOrigin::User => item.skip_field("origin")?,
-                    InputOrigin::Goal { .. }
-                    | InputOrigin::Loop { .. }
-                    | InputOrigin::Autonomous { .. }
-                    | InputOrigin::Director
-                    | InputOrigin::QuotaResume
-                    | InputOrigin::CompactionResume
-                    | InputOrigin::RestartResume
-                    | InputOrigin::Report { .. } => item.serialize_field("origin", origin)?,
+                if *origin == InputOrigin::User {
+                    item.skip_field("origin")?;
+                } else {
+                    item.serialize_field("origin", origin)?;
                 }
                 item.end()
             }
@@ -274,6 +268,23 @@ fn submission_id_of(item: &JsonValue) -> SessionResult<SubmissionId> {
     Ok(from_json(&item["id"])?)
 }
 
+fn is_write_item(item: &JsonValue) -> bool {
+    mode_of(item) == Some("write")
+}
+
+fn remove_item_at(items: &Draft, index: usize) -> Result<(), TrackerError> {
+    items
+        .splice(index_i64(index), 1, Vec::<JsonValue>::new())
+        .map(|_| ())
+}
+
+fn unanswered(reason: &str) -> SubmissionSettlement {
+    SubmissionSettlement::Unanswered {
+        reason: reason.to_owned(),
+        detail: None,
+    }
+}
+
 /// Place the queued items a boundary selects (spec §6): every write, the
 /// first or all steers, and at `final` the first or all follow-ups. A
 /// selected reset turns a `postTools` boundary into `final`. Writes are placed
@@ -321,13 +332,7 @@ pub async fn apply_boundary(
         let id = submission_id_of(item)?;
         let draft: EntryDraft = from_json(&item["entry"])?;
         if is_stale(boundary, &draft) {
-            tx.settle_submission(
-                id,
-                SubmissionSettlement::Unanswered {
-                    reason: "stale".to_owned(),
-                    detail: None,
-                },
-            )?;
+            tx.settle_submission(id, unanswered("stale"))?;
             continue;
         }
         let head = draft.head;
@@ -359,7 +364,7 @@ pub async fn apply_boundary(
     let mut removed: Vec<usize> = writes.into_iter().chain(users).collect();
     removed.sort_unstable_by(|a, b| b.cmp(a));
     for index in removed {
-        items_draft.splice(index_i64(index), 1, Vec::<JsonValue>::new())?;
+        remove_item_at(&items_draft, index)?;
     }
     Ok(BoundaryResult {
         users: placed,
@@ -428,8 +433,7 @@ pub fn is_display_only(entry: &EntryDraft) -> bool {
 #[must_use]
 pub fn has_queued_reset(items: &[JsonValue]) -> bool {
     items.iter().any(|item| {
-        mode_of(item) == Some("write")
-            && item["entry"].get("head").and_then(JsonValue::as_str) == Some("self")
+        is_write_item(item) && item["entry"].get("head").and_then(JsonValue::as_str) == Some("self")
     })
 }
 
@@ -438,7 +442,7 @@ pub fn has_queued_reset(items: &[JsonValue]) -> bool {
 #[must_use]
 pub(crate) fn has_queued_summary(items: &[JsonValue]) -> bool {
     items.iter().any(|item| {
-        mode_of(item) == Some("write")
+        is_write_item(item)
             && item["entry"].get("kind").and_then(JsonValue::as_str)
                 == Some(crate::entries::COMPACTION_ENTRY.kind())
     })
@@ -485,7 +489,7 @@ pub async fn remove_inbox_item(
 ) -> SessionResult<()> {
     let items = tx.doc(&INBOX_DOC, conversation_id).await?.child("items")?;
     if let Some(index) = find_item(&items, id)? {
-        items.splice(index_i64(index), 1, Vec::<JsonValue>::new())?;
+        remove_item_at(&items, index)?;
     }
     Ok(())
 }
@@ -506,17 +510,11 @@ pub fn withdraw_queued_inputs(
         let values = values.as_array().unwrap_or_default();
         for index in (0..values.len()).rev() {
             let item = &values[index];
-            if mode_of(item) == Some("write") {
+            if is_write_item(item) {
                 continue;
             }
-            tx.settle_submission(
-                submission_id_of(item)?,
-                SubmissionSettlement::Unanswered {
-                    reason: "aborted".to_owned(),
-                    detail: None,
-                },
-            )?;
-            items.splice(index_i64(index), 1, Vec::<JsonValue>::new())?;
+            tx.settle_submission(submission_id_of(item)?, unanswered("aborted"))?;
+            remove_item_at(&items, index)?;
         }
         Ok(())
     }

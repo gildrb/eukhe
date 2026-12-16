@@ -12,30 +12,18 @@
 use crate::wire::{Reader, WireError, Writer, NAT_MAX};
 use crate::{Entry, Error};
 
-/// The verdict of one check on one state (`V.Verdict`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Verdict {
-    /// The check passed.
-    Confirmed,
-    /// The check failed.
-    Refuted,
-    /// The check itself failed to judge: never read as passed or failed.
-    Broken,
-    /// Nothing was learned (a cancelled check).
-    Unjudged,
-}
+pub use eukhe_types::acceptance::CheckVerdict as Verdict;
 
-impl Verdict {
-    fn tag(self) -> u32 {
-        self as u32
-    }
-
-    fn read(reader: &mut Reader<'_>) -> Result<Self, WireError> {
-        reader.choice(
-            "a verdict",
-            &[Self::Confirmed, Self::Refuted, Self::Broken, Self::Unjudged],
-        )
-    }
+fn read_verdict(reader: &mut Reader<'_>) -> Result<Verdict, WireError> {
+    reader.choice(
+        "a verdict",
+        &[
+            Verdict::Confirmed,
+            Verdict::Refuted,
+            Verdict::Broken,
+            Verdict::Unjudged,
+        ],
+    )
 }
 
 /// What the harness saw of a check's command (`V.Evidence`).
@@ -92,7 +80,7 @@ impl Slot {
     fn write(self, request: &mut Writer) {
         match self {
             Slot::Open => request.tag(0),
-            Slot::Judged { verdict, at } => request.tag(1).tag(verdict.tag()).nat(at.min(NAT_MAX)),
+            Slot::Judged { verdict, at } => request.tag(1).tag(verdict as u32).nat(at.min(NAT_MAX)),
         };
     }
 
@@ -101,7 +89,7 @@ impl Slot {
             0 => Slot::Open,
             // `tag_of` answers a tag below 2: this is 1.
             _ => Slot::Judged {
-                verdict: Verdict::read(reader)?,
+                verdict: read_verdict(reader)?,
                 at: reader.nat()?,
             },
         })
@@ -238,7 +226,7 @@ pub fn grade_command(expect: u64, intact: bool, evidence: Evidence) -> Result<Ve
     let mut request = Writer::new();
     request.tag(4).nat(expect.min(NAT_MAX)).bool(intact);
     evidence.write(&mut request);
-    Entry::Verify.query(&mut request, Verdict::read)
+    Entry::Verify.query(&mut request, read_verdict)
 }
 
 /// The verdict of a loop's until-condition.
@@ -250,7 +238,7 @@ pub fn grade_until(evidence: Evidence) -> Result<Verdict, Error> {
     let mut request = Writer::new();
     request.tag(5);
     evidence.write(&mut request);
-    Entry::Verify.query(&mut request, Verdict::read)
+    Entry::Verify.query(&mut request, read_verdict)
 }
 
 /// The verdict of a judge's answer.
@@ -262,7 +250,7 @@ pub fn grade_judge(answer: Answer) -> Result<Verdict, Error> {
     let tag = answer as u32;
     let mut request = Writer::new();
     request.tag(6).tag(tag);
-    Entry::Verify.query(&mut request, Verdict::read)
+    Entry::Verify.query(&mut request, read_verdict)
 }
 
 /// One act of `who` on `acceptance`: whether it is admitted, and the
@@ -286,7 +274,7 @@ pub fn act(who: Actor, op: Op, acceptance: &Acceptance) -> Result<(bool, Accepta
             .tag(2)
             .nat(revision.min(NAT_MAX))
             .nat(index.min(NAT_MAX))
-            .tag(verdict.tag())
+            .tag(verdict as u32)
             .nat(at.min(NAT_MAX)),
     };
     acceptance.write(&mut request);

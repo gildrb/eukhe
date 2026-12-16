@@ -104,11 +104,11 @@ use eukhe_types::pi_ai::{Model, ModelThinkingLevel, TranscriptContext};
 use serde_json::Value;
 
 use super::deps::ModelRequest;
+use crate::models::resolver::default_selection;
 use crate::models::roles::{role_model, RoleSource};
 use crate::models::{
-    find_initial_model, model_allowed, resolve_cli_model, resolve_default,
-    resolve_model_scope_from_models, saved_default_facts, DefaultMiss, DefaultResolution,
-    InitialModelOptions, ModelAllowlistRefusal,
+    model_allowed, resolve_cli_model, resolve_model_scope_from_models, DefaultMiss,
+    ModelAllowlistRefusal,
 };
 use crate::settings::SettingsManager;
 
@@ -390,7 +390,7 @@ pub fn compose_models_json(models: &Models, agent_dir: &Path) -> Vec<String> {
 /// 1. `requested` resolves against the full catalog like `--provider` +
 ///    `--model` (`resolve_cli_model`), whether or not it has credentials;
 /// 2. otherwise the startup chain over the models with credentials
-///    (`find_initial_model`): the settings `enabledModels` scope (the saved
+///    (`default_selection`): the settings `enabledModels` scope (the saved
 ///    chat model when in scope, else the first scoped model), the saved
 ///    chat model (the chat role's: `defaultProvider`/`defaultModel`, else
 ///    `modelRoles.all`), a provider default, the first available model.
@@ -443,19 +443,9 @@ pub async fn resolve_session_model(
             requested.provider.as_deref(),
             &requested.pattern,
             &all_legacy,
-        );
-        let Some(resolved) = result.model else {
-            return Err(ModelsError::Requested(result.error.unwrap_or_else(|| {
-                let selector = requested.provider.as_deref().map_or_else(
-                    || requested.pattern.clone(),
-                    |provider| format!("{provider}/{}", requested.pattern),
-                );
-                format!(
-                    "Model \"{selector}\" not found. Use \"eukhe model list\" to see available models."
-                )
-            })));
-        };
-        (resolved, result.thinking_level, None)
+        )
+        .map_err(ModelsError::Requested)?;
+        (result.model, result.thinking_level, None)
     } else {
         let patterns = settings.get_enabled_models().unwrap_or_default();
         let scoped = resolve_model_scope_from_models(&patterns, &available_legacy);
@@ -465,23 +455,13 @@ pub async fn resolve_session_model(
             RoleSource::All => Some(SavedSetting::AllRoles),
             RoleSource::Default => None,
         };
-        let saved = chat.provider_model();
-        let options = InitialModelOptions {
-            cli_provider: None,
-            cli_model: None,
-            scoped_models: &scoped,
-            is_continuing: false,
-            default_provider: saved.map(|(provider, _)| provider),
-            default_model_id: saved.map(|(_, model_id)| model_id),
-            all_models: &all_legacy,
-            available_models: &available_legacy,
-        };
-        // The chain's pick past the saved model.
-        let next = find_initial_model(&InitialModelOptions {
-            default_model_id: None,
-            ..options
-        });
-        let substitution = |reason| {
+        let choice = default_selection(
+            chat.provider_model(),
+            all_legacy.iter(),
+            &available_legacy,
+            &scoped,
+        );
+        let substituted = choice.miss.and_then(|reason| {
             setting
                 .zip(chat.selector.as_deref())
                 .map(|(setting, wanted)| Substitution {
@@ -489,31 +469,18 @@ pub async fn resolve_session_model(
                     setting,
                     reason,
                 })
+        });
+        let Some(picked) = choice.selected else {
+            return substituted.map_or(Ok(None), |substitution| {
+                Err(ModelsError::DefaultUnusable(substitution))
+            });
         };
-        let (picked, substituted) =
-            match resolve_default(saved_default_facts(&options), next.is_some()) {
-                DefaultResolution::Saved => (find_initial_model(&options), None),
-                DefaultResolution::Next(miss) => (next, miss.and_then(substitution)),
-                DefaultResolution::Nothing => return Ok(None),
-                DefaultResolution::Refused(miss) => {
-                    return substitution(miss).map_or(Ok(None), |substitution| {
-                        Err(ModelsError::DefaultUnusable(substitution))
-                    });
-                }
-            };
-        let Some(picked) = picked else {
-            return Ok(None);
-        };
-        let thinking = scoped
-            .iter()
-            .find(|scoped| scoped.model.provider == picked.provider && scoped.model.id == picked.id)
-            .and_then(|scoped| scoped.thinking_level);
-        (picked, thinking, substituted)
+        (picked.model, picked.thinking_level, substituted)
     };
 
     let model = model_by_id(&all, &model.provider, &model.id).ok_or_else(|| {
         ModelsError::ModelNotFound {
-            provider: model.provider,
+            provider: model.provider.clone(),
             model_id: model.id.to_string(),
         }
     })?;

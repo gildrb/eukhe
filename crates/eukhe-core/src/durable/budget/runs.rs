@@ -269,55 +269,6 @@ fn profile_layer(kind: RunKind, profile: &Value) -> Result<RunLimits, RunError> 
     )
 }
 
-fn core_kind(kind: RunKind) -> core::Kind {
-    match kind {
-        RunKind::Interactive => core::Kind::Interactive,
-        RunKind::Headless => core::Kind::Headless,
-        RunKind::Sdk => core::Kind::Sdk,
-        RunKind::Scheduled => core::Kind::Scheduled,
-        RunKind::Loop => core::Kind::Loop,
-        RunKind::Autoresearch => core::Kind::Autoresearch,
-    }
-}
-
-fn core_auth(auth: AuthClass) -> core::Auth {
-    match auth {
-        AuthClass::Plan => core::Auth::Plan,
-        AuthClass::ApiKey => core::Auth::ApiKey,
-        AuthClass::Local => core::Auth::Local,
-    }
-}
-
-fn core_lims(limits: &RunLimits) -> core::Lims {
-    let val = |value: Option<LimitValue>| match value {
-        None => core::Val::Unset,
-        Some(LimitValue::At(at)) => core::Val::At(at),
-        Some(LimitValue::Unlimited) => core::Val::Unlimited,
-    };
-    core::Lims {
-        cost: val(limits.cost_micros),
-        tok: val(limits.tokens),
-        ms: val(limits.time_ms),
-        calls: val(limits.tool_calls),
-        reqs: val(limits.requests),
-    }
-}
-
-fn run_limits(lims: &core::Lims) -> RunLimits {
-    let value = |val: core::Val| match val {
-        core::Val::Unset => None,
-        core::Val::At(at) => Some(LimitValue::At(at)),
-        core::Val::Unlimited => Some(LimitValue::Unlimited),
-    };
-    RunLimits {
-        cost_micros: value(lims.cost),
-        tokens: value(lims.tok),
-        time_ms: value(lims.ms),
-        tool_calls: value(lims.calls),
-        requests: value(lims.reqs),
-    }
-}
-
 /// The limits a run of `kind` paid by `auth` gets with limits on when the
 /// principal sets none: `profile` (`budget.profile`) for the kind, else
 /// the limits profile; unlimited where neither fills.
@@ -333,13 +284,13 @@ pub fn active_profile(
     let own = profile_layer(kind, profile)?;
     let filled = core::fill(
         core::Toggle::On,
-        core_kind(kind),
-        core_auth(auth),
-        &core::Lims::default(),
+        kind,
+        auth,
+        &RunLimits::default(),
         &[],
-        &core_lims(&own),
+        &own,
     )?;
-    Ok(run_limits(&filled.lims))
+    Ok(filled.lims)
 }
 
 /// The plan windows told of per provider, in this process: a window is
@@ -638,8 +589,6 @@ impl BudgetGate {
             ),
             (Begin::New | Begin::Current, _) => (start.set.over(next.limits), start.presets),
         };
-        let kind = core_kind(start.kind);
-        let auth = core_auth(facts.auth);
         let presets = names
             .iter()
             .map(|name| {
@@ -650,35 +599,36 @@ impl BudgetGate {
                         "deep" => core::Scale::Deep,
                         _ => return Err(RunError::Preset(name.clone())),
                     };
-                    core::preset(scale, kind, auth).map_err(RunError::from)
+                    core::preset(scale, start.kind, facts.auth).map_err(RunError::from)
                 } else {
-                    layer(&format!("presets.{name}"), preset).map(|limits| core_lims(&limits))
+                    layer(&format!("presets.{name}"), preset)
                 }
             })
             .collect::<Result<Vec<_>, RunError>>()?;
         let own = profile_layer(start.kind, &facts.profile)?;
         let fill = |asked: &RunLimits| {
             core::fill(
-                match facts.limits {
-                    BudgetLimitsMode::Off => core::Toggle::Off,
-                    BudgetLimitsMode::On => core::Toggle::On,
-                },
-                kind,
-                auth,
-                &core_lims(&asked.over(standing)),
+                facts.limits,
+                start.kind,
+                facts.auth,
+                &asked.over(standing),
                 &presets,
-                &core_lims(&own),
+                &own,
             )
         };
         let mut filled = fill(&asked)?;
         // What was added for the next run: a dimension the run leaves
         // unlimited takes the amount as its limit, set by the principal; a
         // limited one grows by it.
-        let first_fill = run_limits(&filled.lims).counted();
         let taken = BudgetDimension::ALL
             .into_iter()
             .filter(|dimension| {
-                next.added.get(*dimension) > 0 && first_fill.get(*dimension).is_none()
+                next.added.get(*dimension) > 0
+                    && filled
+                        .lims
+                        .get(*dimension)
+                        .and_then(LimitValue::at)
+                        .is_none()
             })
             .fold(RunLimits::default(), |taken, dimension| {
                 taken.with(dimension, Some(LimitValue::At(next.added.get(dimension))))
@@ -711,7 +661,7 @@ impl BudgetGate {
             presets: names,
         };
         let limits = BudgetDimension::ALL.into_iter().fold(
-            run_limits(&filled.lims).counted(),
+            filled.lims.counted(),
             |limits, dimension| match (limits.get(dimension), taken.get(dimension)) {
                 (Some(limit), None) => limits.with(
                     dimension,

@@ -32,7 +32,7 @@ use eukhe_ai::api::simple_options::aux_output_cap;
 use eukhe_ai::models::ModelsSimpleStreamOptions;
 use eukhe_ai::types::{SimpleStreamOptions, StreamOptions};
 use eukhe_chord::context::AbortController;
-use eukhe_types::ai::{Model, ModelThinkingLevel};
+use eukhe_types::ai::ModelThinkingLevel;
 use eukhe_types::daemon::AdmissionPriority;
 use eukhe_types::model_roles::ModelRole;
 use eukhe_types::pi_ai::{self, Context, ThinkingBudgets};
@@ -300,33 +300,29 @@ fn resolve(agent_dir: &Path) -> anyhow::Result<Target> {
         // past it in silence. The memory role defaults only with
         // `modelRoles.all` unset, so the chat role's model here is its
         // own (`defaultProvider`/`defaultModel`).
-        let all: Vec<Model> = registry.get_all().cloned().collect();
-        let available: Vec<Model> = registry.get_available().into_iter().cloned().collect();
+        let all = registry.get_all();
+        let available = registry.get_available();
         let chat = role_model(settings.cvars(), ModelRole::Chat);
-        let saved = chat.provider_model();
-        let options = crate::models::InitialModelOptions {
-            cli_provider: None,
-            cli_model: None,
-            scoped_models: &[],
-            is_continuing: false,
-            default_provider: saved.map(|(provider, _)| provider),
-            default_model_id: saved.map(|(_, model_id)| model_id),
-            all_models: &all,
-            available_models: &available,
-        };
-        if let Some(reason) = crate::models::saved_default_miss(&options) {
+        let choice = crate::models::resolver::default_selection(
+            chat.provider_model(),
+            all.clone(),
+            &available,
+            &[],
+        );
+        if let Some(miss) = choice.miss {
             anyhow::bail!(
-                "the saved default model {} did not run the memory compactor: {reason}{models_json}. Fix the default, or set memory.model (provider/model-id) in settings.json.",
+                "the saved default model {} did not run the memory compactor: {miss}{models_json}. Fix the default, or set memory.model (provider/model-id) in settings.json.",
                 chat.selector.as_deref().unwrap_or_default()
-            );
+            )
         }
-        let model = crate::models::find_initial_model(&options).ok_or_else(|| {
+        let selected = choice.selected.ok_or_else(|| {
             anyhow::anyhow!(
                 "no model for the memory compactor: {} Or set memory.model (provider/model-id) in settings.json.",
-                crate::models::initial_model_unavailable_message(&options)
+                crate::models::resolver::unavailable_catalog_message(all.len())
             )
         })?;
-        (format!("{}/{}", model.provider, model.id), model)
+        let selector = crate::models::resolver::model_reference(selected.model);
+        (selector, selected.model.clone())
     };
     if let Some(allowlist) = settings.get_allowed_models() {
         if !crate::models::model_allowed(&selector, &allowlist) {

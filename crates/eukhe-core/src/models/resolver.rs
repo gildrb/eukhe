@@ -1,26 +1,34 @@
 //! Model resolution, scoping, and CLI selection. Port of model-resolver.ts.
 
+use std::borrow::{Borrow, Cow};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use eukhe_ai::quirks::provider_default_model;
+use eukhe_bend::rules::default_model::{
+    resolve_default, DefaultMiss, DefaultResolution, SavedDefaultFacts,
+};
 use eukhe_bend::rules::glob::{self, GlobOptions};
 use eukhe_bend::{expect_core, Entry};
 use eukhe_types::ai::Model;
 use eukhe_types::pi_ai::ModelThinkingLevel;
 
 /// A resolved model plus an explicit thinking level from the pattern.
-#[derive(Debug, Clone)]
-pub struct ScopedModel {
-    pub model: Model,
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScopedModel<'a> {
+    pub model: &'a Model,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub thinking_level: Option<ModelThinkingLevel>,
 }
 
 /// True when a model id looks like an alias (no date suffix).
 fn is_alias(id: &str) -> bool {
-    id.ends_with("-latest")
-        || id.len() < 9
-        || !id[id.len() - 9..].starts_with('-')
-        || id[id.len() - 8..].parse::<u32>().is_err()
+    let Some([b'-', date @ ..]) = id.as_bytes().last_chunk::<9>() else {
+        return true;
+    };
+
+    !std::str::from_utf8(date).is_ok_and(|date| date.parse::<u32>().is_ok())
 }
 
 /// Model ids a provider's catalog once carried that now name another of
@@ -64,14 +72,14 @@ fn aliased_model<'a>(
 }
 
 /// An ambiguous match stops the search. Only a miss tries the next spelling.
-fn unique_or_else<'a>(
-    mut matches: impl Iterator<Item = &'a Model>,
-    fallback: impl FnOnce() -> Option<&'a Model>,
-) -> Option<&'a Model> {
+pub(crate) fn unique_or_else<T>(
+    mut matches: impl Iterator<Item = T>,
+    fallback: impl FnOnce() -> Option<T>,
+) -> Option<T> {
     let Some(first) = matches.next() else {
         return fallback();
     };
-    (matches.count() == 0).then_some(first)
+    matches.next().is_none().then_some(first)
 }
 
 /// Exact reference match: canonical provider/id, provider/id split (an
@@ -83,47 +91,101 @@ where
     I: IntoIterator<Item = &'a Model>,
     I::IntoIter: Clone,
 {
-    let available_models = models.into_iter();
+    exact_reference(reference, &models.into_iter(), model_key, aliased_model)
+}
+
+/// A catalog key is normally already lowercase. Keep Unicode's full string
+/// mapping for custom providers and ids, including contextual final sigma.
+fn lowercase(value: &str) -> Cow<'_, str> {
+    if value
+        .bytes()
+        .all(|byte| byte.is_ascii() && !byte.is_ascii_uppercase())
+    {
+        Cow::Borrowed(value)
+    } else {
+        Cow::Owned(value.to_lowercase())
+    }
+}
+
+/// Compare the complete spelling without formatting every catalog entry.
+/// Both fields can contain slashes, so the provider fixes the boundary.
+pub(crate) fn canonical_match((provider, id): (&str, &str), normalized: &str) -> bool {
+    normalized
+        .strip_prefix(lowercase(provider).as_ref())
+        .and_then(|tail| tail.strip_prefix('/'))
+        .is_some_and(|tail| lowercase(id) == tail)
+}
+
+/// A slash-prefixed suffix either lies within the id or crosses the
+/// separator into a provider that itself contains slashes.
+pub(crate) fn suffix_match((provider, id): (&str, &str), suffix: &str) -> bool {
+    let id = lowercase(id);
+    id.ends_with(suffix)
+        || suffix
+            .strip_suffix(id.as_ref())
+            .and_then(|prefix| prefix.strip_suffix('/'))
+            .is_some_and(|prefix| lowercase(provider).ends_with(prefix))
+}
+
+/// Both catalogs use the same match priority. Only the registry accepts
+/// provider aliases after a qualified miss.
+pub(crate) fn exact_reference<'a, M: 'a, I: Iterator<Item = &'a M> + Clone>(
+    reference: &str,
+    available_models: &I,
+    key: impl Fn(&M) -> (&str, &str),
+    alias: impl FnOnce(&str, &str, I) -> Option<&'a M>,
+) -> Option<&'a M> {
     let trimmed = reference.trim();
     if trimmed.is_empty() {
         return None;
     }
-    let normalized = trimmed.to_lowercase();
-    let canonical = available_models
-        .clone()
-        .filter(|model| model_reference(model).to_lowercase() == normalized);
+    let normalized = lowercase(trimmed);
     let bare = || {
         let matches = available_models
             .clone()
-            .filter(|model| model.id.to_lowercase() == normalized);
+            .filter(|model| lowercase(key(model).1) == normalized);
         unique_or_else(matches, || None)
     };
+    let Some((provider, id)) = trimmed.split_once('/') else {
+        return bare();
+    };
+    let canonical = available_models
+        .clone()
+        .filter(|model| canonical_match(key(model), &normalized));
     unique_or_else(canonical, || {
-        let Some((provider, id)) = trimmed
-            .split_once('/')
-            .map(|(provider, id)| (provider.trim(), id.trim()))
-            .filter(|(provider, id)| !provider.is_empty() && !id.is_empty())
-        else {
+        let parts = (provider.trim(), id.trim());
+        let unchanged = parts == (provider, id);
+        let (provider, id) = parts;
+        if provider.is_empty() || id.is_empty() {
             return bare();
-        };
-        let provider_key = provider.to_lowercase();
-        let id_key = id.to_lowercase();
+        }
+        let alias_or_bare = || alias(provider, id, available_models.clone()).or_else(bare);
+        // Without padding around the separator, a qualified match would
+        // already have matched the full spelling.
+        if unchanged {
+            return alias_or_bare();
+        }
+        let provider_key = lowercase(provider);
+        let id_key = lowercase(id);
         let matches = available_models.clone().filter(|model| {
-            model.provider.to_lowercase() == provider_key && model.id.to_lowercase() == id_key
+            let (candidate, name) = key(model);
+            lowercase(candidate) == provider_key && lowercase(name) == id_key
         });
-        unique_or_else(matches, || {
-            aliased_model(provider, id, available_models.clone()).or_else(bare)
-        })
+        unique_or_else(matches, alias_or_bare)
     })
 }
 
-fn fuzzy_match_model<'a>(pattern: &str, available_models: &'a [Model]) -> Option<&'a Model> {
-    let normalized = pattern.to_lowercase();
+fn fuzzy_match_model<'a>(
+    pattern: &str,
+    available_models: &'a [impl Borrow<Model>],
+) -> Option<&'a Model> {
+    let normalized = lowercase(pattern);
     available_models
         .iter()
+        .map(Borrow::borrow)
         .filter(|model| {
-            model.id.to_lowercase().contains(&normalized)
-                || model.name.to_lowercase().contains(&normalized)
+            lowercase(&model.id).contains(normalized.as_ref())
+                || lowercase(&model.name).contains(normalized.as_ref())
         })
         .max_by_key(|model| (is_alias(&model.id), &model.id))
 }
@@ -161,10 +223,15 @@ fn preferred_or_first<'a, 'id>(
 /// Preferred default: the first available model that is its provider's
 /// default (the quirks rulebook's `provider_defaults`).
 #[must_use]
-pub fn find_preferred_default_model(available_models: &[Model]) -> Option<&Model> {
+pub fn find_preferred_default_model(available_models: &[impl Borrow<Model>]) -> Option<&Model> {
     available_models
         .iter()
+        .map(Borrow::borrow)
         .find(|model| provider_default_model(&model.provider) == Some(model.id.as_ref()))
+}
+
+fn preferred_available(available: &[impl Borrow<Model>]) -> Option<&Model> {
+    find_preferred_default_model(available).or_else(|| available.first().map(Borrow::borrow))
 }
 
 pub(crate) fn split_thinking_level(pattern: &str) -> (&str, Option<ModelThinkingLevel>) {
@@ -189,7 +256,7 @@ struct ParsedModelResult<'a> {
 /// ([`fuzzy_exact`]).
 fn parse_model_pattern<'a>(
     pattern: &str,
-    available_models: &'a [Model],
+    available_models: &'a [impl Borrow<Model>],
     strict: bool,
     provider: Option<&str>,
 ) -> Option<ParsedModelResult<'a>> {
@@ -233,11 +300,12 @@ fn parse_model_pattern<'a>(
 /// run `anthropic/claude-opus-4.8:batch`).
 fn fuzzy_exact<'a>(
     pattern: &str,
-    available_models: &'a [Model],
+    available_models: &'a [impl Borrow<Model>],
     provider: Option<&str>,
 ) -> Option<&'a Model> {
     let candidates = available_models
         .iter()
+        .map(Borrow::borrow)
         .filter(|model| provider.is_none_or(|provider| model.provider == provider));
     if let Some(exact) = find_exact_model_reference_match(pattern, candidates.clone()) {
         return Some(exact);
@@ -249,7 +317,7 @@ fn fuzzy_exact<'a>(
     let names_a_provider = pattern.split_once('/').is_some_and(|(prefix, _)| {
         available_models
             .iter()
-            .any(|model| model.provider.eq_ignore_ascii_case(prefix.trim()))
+            .any(|model| model.borrow().provider.eq_ignore_ascii_case(prefix.trim()))
     });
     if names_a_provider {
         return None;
@@ -267,23 +335,17 @@ fn thinking_variant<'a>(
     models.find(|model| model.id.eq_ignore_ascii_case(&logical))
 }
 
-/// The models a glob (`?*[]` patterns, globset defaults) matches, as
-/// written or lowercased, against provider/id or id; the compiled core
-/// decides every model in one call.
-fn glob_matching<'a>(pattern: &str, available_models: &'a [Model]) -> Vec<&'a Model> {
-    let patterns = [pattern.to_lowercase(), pattern.to_string()];
-    let groups: Vec<Vec<String>> = available_models
+/// A catalog's selector spellings are independent of the wildcard pattern.
+fn glob_groups(models: &[impl Borrow<Model>]) -> Vec<[Cow<'_, str>; 2]> {
+    models
         .iter()
-        .map(|model| vec![model_reference(model), model.id.to_string()])
-        .collect();
-    let hits = expect_core(
-        Entry::Glob,
-        glob::match_groups(GlobOptions::default(), &patterns, &groups),
-    );
-    available_models
-        .iter()
-        .zip(hits)
-        .filter_map(|(model, hit)| hit.then_some(model))
+        .map(Borrow::borrow)
+        .map(|model| {
+            [
+                Cow::Owned(model_reference(model)),
+                Cow::Borrowed(model.id.as_ref()),
+            ]
+        })
         .collect()
 }
 
@@ -291,10 +353,10 @@ fn glob_matching<'a>(pattern: &str, available_models: &'a [Model]) -> Vec<&'a Mo
 /// glob expansion for wildcard patterns; `pattern:level` applies a level.
 /// Each warning ([`scope_matches`]) goes to stderr.
 #[must_use]
-pub fn resolve_model_scope_from_models(
+pub fn resolve_model_scope_from_models<'a>(
     patterns: &[String],
-    available_models: &[Model],
-) -> Vec<ScopedModel> {
+    available_models: &'a [impl Borrow<Model>],
+) -> Vec<ScopedModel<'a>> {
     let matched = scope_matches(patterns, available_models);
     for warning in &matched.warnings {
         eprintln!("Warning: {warning}");
@@ -304,8 +366,8 @@ pub fn resolve_model_scope_from_models(
 
 /// The models a scope's patterns name, and what the user is warned of.
 #[derive(Debug, Default)]
-pub struct ScopeMatches {
-    pub models: Vec<ScopedModel>,
+pub struct ScopeMatches<'a> {
+    pub models: Vec<ScopedModel<'a>>,
     /// A pattern that matches no model, or names an invalid level.
     pub warnings: Vec<String>,
 }
@@ -313,15 +375,39 @@ pub struct ScopeMatches {
 /// The scoped models of `patterns` among `available_models`, in pattern
 /// order, each once, with the warnings of the patterns that miss.
 #[must_use]
-pub fn scope_matches(patterns: &[String], available_models: &[Model]) -> ScopeMatches {
+pub fn scope_matches<'a>(
+    patterns: &[String],
+    available_models: &'a [impl Borrow<Model>],
+) -> ScopeMatches<'a> {
     let mut matched = ScopeMatches::default();
+    let mut groups = None;
+    let mut seen = HashSet::new();
+    let mut include = |model: &'a Model, thinking_level| {
+        if seen.insert(model_key(model)) {
+            matched.models.push(ScopedModel {
+                model,
+                thinking_level,
+            });
+        }
+    };
     for pattern in patterns {
         if pattern.contains(['*', '?', '[']) {
             let (glob_pattern, thinking_level) = split_thinking_level(pattern);
-            let matching = glob_matching(glob_pattern, available_models);
-            if !matching.is_empty() {
+            let spellings = groups.get_or_insert_with(|| glob_groups(available_models));
+            let variants = [lowercase(glob_pattern), Cow::Borrowed(glob_pattern)];
+            let hits = expect_core(
+                Entry::Glob,
+                glob::match_groups(GlobOptions::default(), &variants, spellings),
+            );
+            // A duplicate-only pattern matched, even though it adds no rows.
+            let mut matching = available_models
+                .iter()
+                .zip(hits)
+                .filter_map(|(model, hit)| hit.then_some(model.borrow()))
+                .peekable();
+            if matching.peek().is_some() {
                 for model in matching {
-                    push_scoped(&mut matched.models, model, thinking_level);
+                    include(model, thinking_level);
                 }
                 continue;
             }
@@ -329,7 +415,7 @@ pub fn scope_matches(patterns: &[String], available_models: &[Model]) -> ScopeMa
             parse_model_pattern(pattern, available_models, /*strict*/ false, None)
         {
             matched.warnings.extend(parsed.warning);
-            push_scoped(&mut matched.models, parsed.model, parsed.thinking_level);
+            include(parsed.model, parsed.thinking_level);
             continue;
         }
         matched
@@ -339,23 +425,6 @@ pub fn scope_matches(patterns: &[String], available_models: &[Model]) -> ScopeMa
     matched
 }
 
-/// `model` at `thinking_level` joins `scoped` unless it is there.
-fn push_scoped(
-    scoped: &mut Vec<ScopedModel>,
-    model: &Model,
-    thinking_level: Option<ModelThinkingLevel>,
-) {
-    if !scoped
-        .iter()
-        .any(|sm| model_key(&sm.model) == model_key(model))
-    {
-        scoped.push(ScopedModel {
-            model: model.clone(),
-            thinking_level,
-        });
-    }
-}
-
 /// The `provider/id` selector spelling of a model.
 pub(crate) fn model_reference(model: &Model) -> String {
     format!("{}/{}", model.provider, model.id)
@@ -363,15 +432,6 @@ pub(crate) fn model_reference(model: &Model) -> String {
 
 pub(crate) fn model_key(model: &Model) -> (&str, &str) {
     (&model.provider, &model.id)
-}
-
-/// Result of CLI model resolution.
-#[derive(Debug, Default)]
-pub struct ResolveCliModelResult {
-    pub model: Option<Model>,
-    pub thinking_level: Option<ModelThinkingLevel>,
-    pub warning: Option<String>,
-    pub error: Option<String>,
 }
 
 const EMPTY_CATALOG: &str =
@@ -389,12 +449,10 @@ fn model_not_found(display: &str) -> String {
 /// one too (`split_once('/')` then names no provider): try the selector
 /// verbatim before parsing any level or shorthand.
 fn unscoped_cli_model<'a>(pattern: &str, models: &'a [Model]) -> Option<ParsedModelResult<'a>> {
-    let lower = pattern.to_lowercase();
+    let lower = lowercase(pattern);
     models
         .iter()
-        .find(|model| {
-            model.id.to_lowercase() == lower || model_reference(model).to_lowercase() == lower
-        })
+        .find(|model| lowercase(&model.id) == lower || canonical_match(model_key(model), &lower))
         .map(|model| ParsedModelResult {
             model,
             thinking_level: None,
@@ -409,62 +467,58 @@ fn unscoped_cli_model<'a>(pattern: &str, models: &'a [Model]) -> Option<ParsedMo
 /// provider's model of the id, its retired thinking variant or its alias
 /// ([`MODEL_ID_ALIASES`]), else to "not found": never to another model
 /// of the provider, nor to an id the catalog does not have.
-#[must_use]
-pub fn resolve_cli_model(
+///
+/// # Errors
+///
+/// An empty catalog, unknown provider or unresolved selector.
+pub fn resolve_cli_model<'a>(
     cli_provider: Option<&str>,
     cli_model: &str,
-    all_models: &[Model],
-) -> ResolveCliModelResult {
-    let failure = |error| ResolveCliModelResult {
-        error: Some(error),
-        ..ResolveCliModelResult::default()
-    };
+    all_models: &'a [Model],
+) -> Result<ScopedModel<'a>, String> {
     if all_models.is_empty() {
-        return failure(EMPTY_CATALOG.to_owned());
+        return Err(EMPTY_CATALOG.to_owned());
     }
     let canonical = |name: &str| {
         let lower = name.to_lowercase();
         all_models
             .iter()
-            .find(|model| model.provider.to_lowercase() == lower)
-            .map(|model| model.provider.as_str())
+            .find(|model| lowercase(&model.provider) == lower)
+            .map(|model| (model.provider.as_str(), lower))
     };
-    let scoped = if let Some(flag) = cli_provider {
-        let Some(provider) = canonical(flag) else {
-            return failure(unknown_provider(flag));
+    let within = |(provider, pattern)| {
+        parse_model_pattern(pattern, all_models, /*strict*/ true, Some(provider))
+    };
+    let (resolved, scoped) = if let Some(flag) = cli_provider {
+        let Some((provider, key)) = canonical(flag) else {
+            return Err(unknown_provider(flag));
         };
-        let prefix = format!("{provider}/");
-        let pattern = if cli_model.to_lowercase().starts_with(&prefix.to_lowercase()) {
-            &cli_model[prefix.len()..]
-        } else {
-            cli_model
-        };
-        Some((provider, pattern))
+        // Case conversion can change byte lengths. The separator belongs to
+        // the input, even when the provider itself contains slashes.
+        let pattern = cli_model
+            .match_indices('/')
+            .nth(provider.matches('/').count())
+            .filter(|(end, _)| cli_model[..*end].to_lowercase() == key)
+            .map_or(cli_model, |(end, _)| &cli_model[end + 1..]);
+        let scoped = (provider, pattern);
+        (within(scoped), Some(scoped))
     } else {
-        cli_model
+        let scoped = cli_model
             .split_once('/')
-            .and_then(|(name, pattern)| canonical(name).map(|provider| (provider, pattern)))
+            .and_then(|(name, pattern)| canonical(name).map(|(provider, _)| (provider, pattern)));
+        let parsed = scoped
+            .and_then(within)
+            .or_else(|| unscoped_cli_model(cli_model, all_models));
+        (parsed, scoped)
     };
-    let resolved = scoped
-        .and_then(|(provider, pattern)| {
-            parse_model_pattern(pattern, all_models, /*strict*/ true, Some(provider))
-        })
-        .or_else(|| {
-            if cli_provider.is_some() {
-                return None;
-            }
-            unscoped_cli_model(cli_model, all_models)
-        });
     let Some(parsed) = resolved else {
         let display = scoped.map(|(provider, pattern)| format!("{provider}/{pattern}"));
-        return failure(model_not_found(display.as_deref().unwrap_or(cli_model)));
+        return Err(model_not_found(display.as_deref().unwrap_or(cli_model)));
     };
-    ResolveCliModelResult {
-        model: Some(parsed.model.clone()),
+    Ok(ScopedModel {
+        model: parsed.model,
         thinking_level: parsed.thinking_level,
-        warning: parsed.warning,
-        error: None,
-    }
+    })
 }
 
 /// Provider-failover candidates for `current`: the other providers serving
@@ -516,7 +570,7 @@ pub struct InitialModelOptions<'a> {
     pub cli_model: Option<&'a str>,
     /// Models resolved from `--models` patterns (against the available
     /// catalog, TS `resolveModelScope`).
-    pub scoped_models: &'a [ScopedModel],
+    pub scoped_models: &'a [ScopedModel<'a>],
     /// A continued/resumed session skips the scoped-model step (TS
     /// `isContinuing`).
     pub is_continuing: bool,
@@ -531,7 +585,7 @@ pub struct InitialModelOptions<'a> {
 }
 
 impl InitialModelOptions<'_> {
-    fn active_scope(&self) -> Option<&[ScopedModel]> {
+    fn active_scope(&self) -> Option<&[ScopedModel<'_>]> {
         (!self.is_continuing && !self.scoped_models.is_empty()).then_some(self.scoped_models)
     }
 
@@ -563,7 +617,9 @@ pub fn find_initial_model(options: &InitialModelOptions<'_>) -> Option<Model> {
         // A flagged model that cannot resolve fails the whole lookup; the
         // caller surfaces the error (TS exits the process at this point).
         if let Some(pattern) = options.cli_model {
-            return resolve_cli_model(Some(provider), pattern, options.all_models).model;
+            return resolve_cli_model(Some(provider), pattern, options.all_models)
+                .ok()
+                .map(|selected| selected.model.clone());
         }
         let saved_id = options
             .default_provider
@@ -583,7 +639,7 @@ pub fn find_initial_model(options: &InitialModelOptions<'_>) -> Option<Model> {
     let saved = options.saved_key();
     if let Some(scope) = options.active_scope() {
         let preferred =
-            saved.and_then(|key| scope.iter().find(|entry| model_key(&entry.model) == key));
+            saved.and_then(|key| scope.iter().find(|entry| model_key(entry.model) == key));
         return preferred
             .or_else(|| scope.first())
             .map(|entry| entry.model.clone());
@@ -599,139 +655,83 @@ pub fn find_initial_model(options: &InitialModelOptions<'_>) -> Option<Model> {
                 .cloned()
                 .or_else(|| build_fallback_model(key.0, key.1, available))
         })
-        .or_else(|| {
-            find_preferred_default_model(available)
-                .or_else(|| available.first())
-                .cloned()
-        })
+        .or_else(|| preferred_available(available).cloned())
 }
 
-/// Why the saved default model (settings `defaultProvider`/`defaultModel`)
-/// cannot be the startup model. The startup chain never moves past the
-/// saved default in silence: the caller reports the reason.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum DefaultMiss {
-    /// The model catalog has no model with this provider and id.
-    NotInCatalog,
-    /// The provider of the model has no credentials.
-    NoCredentials,
-    /// The set `enabledModels` scope does not include the model.
-    NotInScope,
+/// Keep the credentialed and scoped hits that supplied the facts. A saved
+/// pick uses those exact rows, including the first matching scope's level.
+fn checked_default<'a, 'catalog>(
+    saved: Option<(&str, &str)>,
+    mut all: impl Iterator<Item = &'catalog Model>,
+    available: &'a [impl Borrow<Model>],
+    scope: &[ScopedModel<'a>],
+) -> Option<(SavedDefaultFacts, Option<ScopedModel<'a>>)> {
+    let key = saved?;
+    let credentialed = available
+        .iter()
+        .map(Borrow::borrow)
+        .find(|model| model_key(model) == key);
+    let scoped = scope
+        .iter()
+        .find(|row| model_key(row.model) == key)
+        .copied();
+    let facts = SavedDefaultFacts {
+        in_catalog: all.any(|model| model_key(model) == key),
+        has_credentials: credentialed.is_some(),
+        out_of_scope: !scope.is_empty() && scoped.is_none(),
+    };
+    Some((facts, scoped.or_else(|| credentialed.map(unscoped))))
 }
 
-impl std::fmt::Display for DefaultMiss {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            DefaultMiss::NotInCatalog => "the model catalog does not have it",
-            DefaultMiss::NoCredentials => "its provider has no credentials",
-            DefaultMiss::NotInScope => "the enabledModels setting does not include it",
-        })
+fn unscoped(model: &Model) -> ScopedModel<'_> {
+    ScopedModel {
+        model,
+        thinking_level: None,
     }
-}
-
-/// What the resolution knows of the saved default model
-/// (`bend/default_model.bend` `In`): whether the full catalog has it,
-/// whether the catalog with credentials has it, and whether a set
-/// `--models` scope (the session is not continuing) leaves it out.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SavedDefaultFacts {
-    pub in_catalog: bool,
-    pub has_credentials: bool,
-    pub out_of_scope: bool,
 }
 
 /// The facts of the saved default of `options`; `None` when nothing is
 /// saved. The CLI flags of `options` are not read.
 #[must_use]
 pub fn saved_default_facts(options: &InitialModelOptions<'_>) -> Option<SavedDefaultFacts> {
-    let key = options.saved_key()?;
-    let is_saved = |model: &Model| model_key(model) == key;
-    Some(SavedDefaultFacts {
-        in_catalog: options.all_models.iter().any(is_saved),
-        has_credentials: options.available_models.iter().any(is_saved),
-        out_of_scope: options
-            .active_scope()
-            .is_some_and(|scope| !scope.iter().any(|scoped| is_saved(&scoped.model))),
-    })
+    checked_default(
+        options.saved_key(),
+        options.all_models.iter(),
+        options.available_models,
+        options.active_scope().unwrap_or_default(),
+    )
+    .map(|(facts, _)| facts)
 }
 
-/// What the startup chain resolves with no model requested
-/// (`bend/default_model.bend` `Res`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DefaultResolution {
-    /// The saved default runs.
-    Saved,
-    /// The chain's pick without the saved default runs; in place of the
-    /// saved default (for this reason) when one is saved.
-    Next(Option<DefaultMiss>),
-    /// Nothing is saved and no model has credentials.
-    Nothing,
-    /// The saved default cannot run and no model runs in its place.
-    Refused(DefaultMiss),
+/// The pick and notice are independent: a miss may substitute or refuse.
+pub(crate) struct DefaultSelection<'a> {
+    pub selected: Option<ScopedModel<'a>>,
+    pub miss: Option<DefaultMiss>,
 }
 
-/// The resolution rule (`bend/default_model.bend` `resolve`, run by the
-/// compiled core): the saved default's checks in order (the catalog, the
-/// credentials, the scope), and whether the chain picks a model without
-/// it (`has_next`). A saved default without credentials never gives way
-/// to another provider.
-///
-/// # Panics
-///
-/// When the compiled core fails or answers out of shape: an inconsistent
-/// build ([`eukhe_bend::expect_core`]).
-#[must_use]
-pub fn resolve_default(saved: Option<SavedDefaultFacts>, has_next: bool) -> DefaultResolution {
-    use eukhe_bend::wire::{Reader, WireError, Writer};
-    // The model ids are opaque to the rule: the saved default is 0 and
-    // the chain's pick 1.
-    let resolved = (|| -> Result<DefaultResolution, eukhe_bend::Error> {
-        let mut request = Writer::new();
-        let facts = saved.unwrap_or(SavedDefaultFacts {
-            in_catalog: false,
-            has_credentials: false,
-            out_of_scope: false,
-        });
-        request
-            .optional(saved.map(|_| 0), Writer::nat)
-            .bool(facts.in_catalog)
-            .bool(facts.has_credentials)
-            .bool(facts.out_of_scope)
-            .optional(has_next.then_some(1), Writer::nat);
-        let reply = eukhe_bend::call(Entry::DefaultModel, &request.finish()?)?;
-        let mut reader = Reader::reply(&reply)?;
-        let out_of_shape = |expected| WireError::Malformed { at: 0, expected };
-        let key = |reader: &mut Reader<'_>| -> Result<DefaultMiss, WireError> {
-            reader.nat()?;
-            match reader.tag_of(3, "a reason")? {
-                0 => Ok(DefaultMiss::NotInCatalog),
-                1 => Ok(DefaultMiss::NoCredentials),
-                2 => Ok(DefaultMiss::NotInScope),
-                _tag => Err(out_of_shape("a reason")),
-            }
-        };
-        let resolution = match reader.tag_of(3, "a resolution")? {
-            0 => {
-                let saved_runs = reader.tag_of(2, "a pick")? == 0;
-                if !saved_runs {
-                    reader.nat()?;
-                }
-                let swapped = reader.tag_of(2, "a substitution")? == 1;
-                match (saved_runs, swapped) {
-                    (true, false) => DefaultResolution::Saved,
-                    (true, true) => return Err(out_of_shape("a resolution").into()),
-                    (false, false) => DefaultResolution::Next(None),
-                    (false, true) => DefaultResolution::Next(Some(key(&mut reader)?)),
-                }
-            }
-            1 => DefaultResolution::Nothing,
-            2 => DefaultResolution::Refused(key(&mut reader)?),
-            _tag => return Err(out_of_shape("a resolution").into()),
-        };
-        reader.end()?;
-        Ok(resolution)
-    })();
-    eukhe_bend::expect_core(Entry::DefaultModel, resolved)
+pub(crate) fn default_selection<'a, 'catalog>(
+    saved: Option<(&str, &str)>,
+    all: impl Iterator<Item = &'catalog Model>,
+    available: &'a [impl Borrow<Model>],
+    scope: &[ScopedModel<'a>],
+) -> DefaultSelection<'a> {
+    let checked = checked_default(saved, all, available, scope);
+    let facts = checked.map(|(facts, _)| facts);
+    // Existence suffices for the rule. Search provider defaults only on Next.
+    let has_next = !scope.is_empty() || !available.is_empty();
+    let (selected, miss) = match resolve_default(facts, has_next) {
+        DefaultResolution::Saved => (checked.and_then(|(_, row)| row), None),
+        DefaultResolution::Next(miss) => (
+            scope
+                .first()
+                .copied()
+                .or_else(|| preferred_available(available).map(unscoped)),
+            miss,
+        ),
+        DefaultResolution::Nothing => (None, None),
+        DefaultResolution::Refused(miss) => (None, Some(miss)),
+    };
+    DefaultSelection { selected, miss }
 }
 
 /// The first check the saved default of `options` fails, in this order:
@@ -749,22 +749,27 @@ pub fn saved_default_miss(options: &InitialModelOptions<'_>) -> Option<DefaultMi
     }
 }
 
+pub(crate) fn unavailable_catalog_message(catalog_len: usize) -> String {
+    if catalog_len == 0 {
+        EMPTY_CATALOG.to_owned()
+    } else {
+        "No model has credentials. Run \"eukhe\" and use /login, set the provider's API key environment variable, or pass --model <provider>/<id> with --api-key.".to_owned()
+    }
+}
+
 /// Why [`find_initial_model`] resolved nothing for `options`, naming the
 /// fix: an empty catalog, the flagged model's resolution error, an unknown
 /// `--provider`, or no model with credentials.
 #[must_use]
 pub fn initial_model_unavailable_message(options: &InitialModelOptions<'_>) -> String {
-    if options.all_models.is_empty() {
-        return EMPTY_CATALOG.to_owned();
-    }
     match (options.cli_provider, options.cli_model) {
         (Some(provider), Some(pattern)) => {
             resolve_cli_model(Some(provider), pattern, options.all_models)
-                .error
+                .err()
                 .unwrap_or_else(|| model_not_found(&format!("{provider}/{pattern}")))
         }
-        (Some(provider), None) => unknown_provider(provider),
-        (None, Some(_) | None) => "No model has credentials. Run \"eukhe\" and use /login, set the provider's API key environment variable, or pass --model <provider>/<id> with --api-key.".to_string(),
+        (Some(provider), None) if !options.all_models.is_empty() => unknown_provider(provider),
+        (None, _) | (Some(_), None) => unavailable_catalog_message(options.all_models.len()),
     }
 }
 
@@ -824,6 +829,26 @@ mod tests {
     }
 
     #[test]
+    fn model_selectors_use_the_input_boundaries() {
+        let provider = model("team/\u{212a}", "éclair", "Lightning");
+        let resolved = resolve_cli_model(
+            Some("team/k"),
+            "team/k/éclair",
+            std::slice::from_ref(&provider),
+        );
+        assert_eq!(resolved.unwrap().model, &provider);
+
+        let candidates = [
+            model("p", "é12345678", "match"),
+            model("p", "zzz-20251201", "match"),
+        ];
+        assert_eq!(
+            fuzzy_match_model("match", &candidates),
+            Some(&candidates[0])
+        );
+    }
+
+    #[test]
     fn scoped_patterns_and_thinking_levels() {
         let catalog = catalog();
         let patterns = vec!["claude-sonnet".to_string(), "z-ai/glm-5.3:high".to_string()];
@@ -835,34 +860,53 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_globs_keep_first_level_and_only_misses_warn() {
+        let catalog = catalog();
+        let patterns = [
+            "claude-sonnet*:high",
+            "claude-sonnet*:low",
+            "missing*",
+            "z-ai/glm-5.3:bad",
+        ]
+        .map(str::to_owned);
+        let matched = scope_matches(&patterns, &catalog);
+        let high = Some(ModelThinkingLevel::High);
+        assert_eq!(
+            matched
+                .models
+                .iter()
+                .map(|entry| (entry.model, entry.thinking_level))
+                .collect::<Vec<_>>(),
+            [
+                (&catalog[0], high),
+                (&catalog[1], high),
+                (&catalog[2], None)
+            ]
+        );
+        assert_eq!(matched.warnings, [
+            "No models match pattern \"missing*\"",
+            "Invalid thinking level \"bad\" in pattern \"z-ai/glm-5.3:bad\". Using default instead."
+        ]);
+    }
+
+    #[test]
     fn cli_provider_model_resolution() {
         let catalog = catalog();
         let resolved = resolve_cli_model(Some("anthropic"), "claude-sonnet-4-5", &catalog);
-        assert!(resolved.error.is_none());
-        assert_eq!(
-            resolved.model.as_ref().map(|m| m.id.as_ref()),
-            Some("claude-sonnet-4-5")
-        );
+        assert_eq!(resolved.unwrap().model, &catalog[0]);
 
         let inferred = resolve_cli_model(None, "anthropic/claude-sonnet-4-5", &catalog);
-        assert!(inferred.error.is_none());
-        assert_eq!(
-            inferred.model.as_ref().map(|m| m.provider.as_str()),
-            Some("anthropic")
-        );
+        assert_eq!(inferred.unwrap().model, &catalog[0]);
 
         let unknown = resolve_cli_model(Some("nope"), "x", &catalog);
-        assert!(unknown.error.unwrap().contains("Unknown provider"));
+        assert!(unknown.unwrap_err().contains("Unknown provider"));
 
         // An id the provider does not carry is not found: no model runs
         // under an id the catalog does not have.
         let missing = resolve_cli_model(Some("anthropic"), "missing-model", &catalog);
-        assert!(missing.model.is_none());
         assert_eq!(
-            missing.error.as_deref(),
-            Some(
-                "Model \"anthropic/missing-model\" not found. Use \"eukhe model list\" to see available models."
-            )
+            missing.unwrap_err(),
+            "Model \"anthropic/missing-model\" not found. Use \"eukhe model list\" to see available models."
         );
     }
 
@@ -923,40 +967,26 @@ mod tests {
         ] {
             let resolved = resolve_cli_model(provider, selector, &catalog);
             assert_eq!(
-                (resolved.model.map(|model| model.id.to_string()), resolved.error),
-                (
-                    None,
-                    Some(format!(
-                        "Model \"{display}\" not found. Use \"eukhe model list\" to see available models."
-                    ))
-                ),
+                resolved.unwrap_err(),
+                format!("Model \"{display}\" not found. Use \"eukhe model list\" to see available models."),
                 "{provider:?} {selector}"
             );
         }
         // The ids the catalog has still resolve, a level suffix included.
         let resolved = |provider: Option<&str>, selector: &str| {
-            let result = resolve_cli_model(provider, selector, &catalog);
-            (
-                result.model.map(|model| model.id.to_string()),
-                result.thinking_level,
-            )
+            let result = resolve_cli_model(provider, selector, &catalog).unwrap();
+            (result.model.id.as_ref(), result.thinking_level)
         };
         assert_eq!(
             resolved(Some("openrouter"), "anthropic/claude-opus-4.8:batch"),
-            (Some("anthropic/claude-opus-4.8:batch".to_owned()), None)
+            ("anthropic/claude-opus-4.8:batch", None)
         );
         assert_eq!(
             resolved(None, "openai-codex/gpt-5.3-codex-spark:high"),
-            (
-                Some("gpt-5.3-codex-spark".to_owned()),
-                Some(ModelThinkingLevel::High)
-            )
+            ("gpt-5.3-codex-spark", Some(ModelThinkingLevel::High))
         );
         // A selector naming no provider keeps the shorthand match.
-        assert_eq!(
-            resolved(None, "claude-sonnet"),
-            (Some("claude-sonnet-4-5".to_owned()), None)
-        );
+        assert_eq!(resolved(None, "claude-sonnet"), ("claude-sonnet-4-5", None));
     }
 
     /// Cloudflare AI Gateway's 8 dotted Claude ids, which its catalog once
@@ -995,12 +1025,13 @@ mod tests {
                     .any(|model| model.provider == PROVIDER && model.id.as_ref() == dotted),
                 "{dotted} is no catalog id"
             );
-            let flagged = resolve_cli_model(Some(PROVIDER), dotted, catalog);
-            assert_eq!(named(flagged.model.as_ref()), want, "--model {dotted}");
+            let flagged = resolve_cli_model(Some(PROVIDER), dotted, catalog).unwrap();
+            assert_eq!(named(Some(flagged.model)), want, "--model {dotted}");
             assert_eq!(flagged.thinking_level, None);
-            let selector = resolve_cli_model(None, &format!("{PROVIDER}/{dotted}:high"), catalog);
+            let selector =
+                resolve_cli_model(None, &format!("{PROVIDER}/{dotted}:high"), catalog).unwrap();
             assert_eq!(
-                named(selector.model.as_ref()),
+                named(Some(selector.model)),
                 want,
                 "{PROVIDER}/{dotted}:high"
             );
@@ -1009,7 +1040,7 @@ mod tests {
                 find_exact_model_reference_match(&format!("{PROVIDER}/{dotted}"), catalog);
             assert_eq!(named(reference), want, "reference {dotted}");
             let elsewhere = resolve_cli_model(Some("anthropic"), dotted, catalog);
-            assert!(elsewhere.model.is_none(), "anthropic/{dotted}");
+            assert!(elsewhere.is_err(), "anthropic/{dotted}");
         }
     }
 
@@ -1018,6 +1049,13 @@ mod tests {
     /// carries the id itself wins.
     #[test]
     fn thinking_variant_selectors_resolve_to_the_logical_model() {
+        fn resolved<'a>(
+            pattern: &str,
+            catalog: &'a [Model],
+        ) -> (&'a str, Option<ModelThinkingLevel>) {
+            let result = resolve_cli_model(Some("vercel-ai-gateway"), pattern, catalog).unwrap();
+            (&result.model.id, result.thinking_level)
+        }
         let mut catalog = catalog();
         catalog.push(model("vercel-ai-gateway", "alibaba/qwen3-max", "Qwen3 Max"));
         catalog.push(model(
@@ -1025,25 +1063,13 @@ mod tests {
             "alibaba/qwen3-max-preview",
             "Qwen3 Max Preview",
         ));
-        let resolved = |pattern: &str, catalog: &[Model]| {
-            let result = resolve_cli_model(Some("vercel-ai-gateway"), pattern, catalog);
-            (
-                result.model.map(|model| model.id.to_string()),
-                result.thinking_level,
-                result.warning,
-            )
-        };
         assert_eq!(
             resolved("alibaba/qwen3-max-thinking", &catalog),
-            (Some("alibaba/qwen3-max".to_owned()), None, None)
+            ("alibaba/qwen3-max", None)
         );
         assert_eq!(
             resolved("alibaba/qwen3-max-thinking:high", &catalog),
-            (
-                Some("alibaba/qwen3-max".to_owned()),
-                Some(ModelThinkingLevel::High),
-                None
-            )
+            ("alibaba/qwen3-max", Some(ModelThinkingLevel::High))
         );
         catalog.push(model(
             "vercel-ai-gateway",
@@ -1051,10 +1077,8 @@ mod tests {
             "Qwen3 Max Thinking",
         ));
         assert_eq!(
-            resolved("alibaba/qwen3-max-thinking", &catalog)
-                .0
-                .as_deref(),
-            Some("alibaba/qwen3-max-thinking")
+            resolved("alibaba/qwen3-max-thinking", &catalog).0,
+            "alibaba/qwen3-max-thinking"
         );
     }
 
@@ -1062,11 +1086,7 @@ mod tests {
     fn openrouter_slash_ids_resolve_without_provider_inference() {
         let catalog = catalog();
         let resolved = resolve_cli_model(None, "openai/gpt-4o", &catalog);
-        assert!(resolved.error.is_none());
-        assert_eq!(
-            resolved.model.as_ref().map(|m| m.provider.as_str()),
-            Some("openrouter")
-        );
+        assert_eq!(resolved.unwrap().model, &catalog[3]);
     }
 
     #[test]

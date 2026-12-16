@@ -58,7 +58,6 @@ use eukhe_core::cron::{
 use eukhe_types::heartbeat_command::normalize_heartbeat_schedule;
 
 use crate::agent_message_ingest::{any_queued, withdraw_queued};
-use crate::protocol::{response_failure, response_success, DaemonResponse};
 use crate::worker::durable_host::{meta, session_exists, storage_for_path};
 use crate::worker::{submit_input, InputRequest, SessionCore, SessionSlot, Worker};
 
@@ -116,16 +115,6 @@ pub(crate) fn job_is_live(job: &AgentCronJob) -> bool {
 /// the signature keeps the projection total.
 pub(crate) fn job_wire(job: &AgentCronJob) -> Value {
     serde_json::to_value(job).unwrap_or(Value::Null)
-}
-
-/// A payload string field. The scheduling commands carry theirs as optional
-/// strings, so an absent or non-string field reads as the empty string.
-pub(crate) fn payload_text(payload: &Value, key: &str) -> String {
-    payload
-        .get(key)
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string()
 }
 
 /// The scheduler hooks: how a claimed job reaches this session.
@@ -450,7 +439,7 @@ impl ScheduledJobs {
             for job in changed.iter().filter(|job| {
                 job.source == JobSource::Heartbeat && job.status == JobStatus::Cancelled
             }) {
-                self.remove_queued_heartbeat_follow_up(job).await;
+                self.hooks.remove_queued_heartbeat_follow_up(job).await;
             }
         }
         let mut guard = self.scheduler.lock().await;
@@ -490,20 +479,27 @@ impl ScheduledJobs {
         Arc::new(move |mutation| {
             let scheduled = Arc::clone(&scheduled);
             Box::pin(async move {
-                if mutation.drop_queued {
-                    scheduled
-                        .remove_queued_heartbeat_follow_up(&mutation.job)
-                        .await;
-                }
-                scheduled.wake().await;
+                let withdraw = mutation.drop_queued.then_some(&mutation.job);
+                scheduled.rearm(withdraw).await;
             })
         })
     }
 
-    /// `removeQueuedHeartbeatFollowUp` (TS daemon-mode): withdraw the
-    /// queued fire of a heartbeat job from the session's inbox.
-    pub(crate) async fn remove_queued_heartbeat_follow_up(&self, job: &AgentCronJob) {
-        self.hooks.remove_queued_heartbeat_follow_up(job).await;
+    /// Withdraw the old fire before the next timer can enqueue a replacement.
+    async fn rearm(&self, withdraw: Option<&AgentCronJob>) {
+        if let Some(job) = withdraw {
+            self.hooks.remove_queued_heartbeat_follow_up(job).await;
+        }
+        self.wake().await;
+    }
+
+    async fn finish_cancellation(&self, cancelled: &[AgentCronJob]) {
+        for job in cancelled {
+            self.hooks.remove_queued_heartbeat_follow_up(job).await;
+        }
+        if !cancelled.is_empty() {
+            self.wake().await;
+        }
     }
 }
 
@@ -596,12 +592,7 @@ impl Worker {
             },
             crate::util::now_ms(),
         )?;
-        for job in &cancelled {
-            self.scheduled.remove_queued_heartbeat_follow_up(job).await;
-        }
-        if !cancelled.is_empty() {
-            self.scheduled.wake().await;
-        }
+        self.scheduled.finish_cancellation(&cancelled).await;
         Ok(())
     }
 
@@ -626,12 +617,7 @@ impl Worker {
             .scheduled
             .store()
             .cancel_rlm_heartbeats_for_session(&active_session_id, crate::util::now_ms())?;
-        for job in &cancelled {
-            self.scheduled.remove_queued_heartbeat_follow_up(job).await;
-        }
-        if !cancelled.is_empty() {
-            self.scheduled.wake().await;
-        }
+        self.scheduled.finish_cancellation(&cancelled).await;
         Ok(())
     }
 
@@ -673,11 +659,6 @@ impl Worker {
     }
 }
 
-// The nine scheduling protocol arms (cron_list, heartbeats_list, heartbeat_manage,
-// cron_add, cron_cancel, heartbeat_get, heartbeat_set, heartbeat_update) live in
-// the child module (scheduled_jobs::arms) as the same inherent impl Worker block -
-// every arm keeps its pub(crate) level, so the command dispatcher and the tests
-// resolve them through the type, ZERO path churn.
 mod arms;
 
 // The inline unit battery lives in the child module (scheduled_jobs::tests);

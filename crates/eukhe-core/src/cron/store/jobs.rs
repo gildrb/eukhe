@@ -19,7 +19,7 @@ use super::state::{
 };
 use eukhe_bend::rules::cron::{self as rule, Cut, Finished, Halt, Pin};
 
-use super::facts::{fact_of, job_status, next_text, next_text_at, stored_next};
+use super::facts::{fact_of, next_text, next_text_at, stored_next};
 use super::{
     iso_from_millis, now_millis, AgentCronJobStore, CancelJobsFilter, CreateAgentCronJobInput,
     DispatchOutcome, DispatchResultOptions, RunningDispatch, SessionBinding,
@@ -58,7 +58,7 @@ impl CreateAgentCronJobInput {
         let made = rule::make(first_run);
         AgentCronJob {
             id: Uuid::new_v4().to_string(),
-            status: job_status(made.status),
+            status: made.status,
             source,
             runtime_kind: self.runtime_kind.clone(),
             delivery_mode,
@@ -109,7 +109,7 @@ impl AgentCronJob {
             return None;
         };
         self.next_run_at = next_text_at(self, next);
-        self.status = job_status(status);
+        self.status = status;
         Some(self)
     }
 
@@ -368,7 +368,7 @@ impl AgentCronJobStore {
                     }
                 };
                 job.next_run_at = next_text(job, becomes.next, now).ok().flatten();
-                job.status = job_status(becomes.status);
+                job.status = becomes.status;
                 job.failure_streak = becomes.streak;
                 job.updated_at.clone_from(&now_iso);
                 updated = Some(job.clone());

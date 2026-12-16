@@ -147,7 +147,7 @@ impl Actor {
             &mut problems,
         );
         if !unlogged.is_empty() {
-            let day = crate::platform::local_time(SystemTime::now())?.date();
+            let day = local_date()?;
             for record in &unlogged {
                 store.append_merge(record, &day)?;
             }
@@ -209,38 +209,26 @@ impl Actor {
                     receiver.recv_timeout(deadline.saturating_duration_since(Instant::now()))
                 }
             };
-            let command = match next {
-                Ok(command) => command,
-                Err(mpsc::RecvTimeoutError::Timeout) => {
-                    self.expire_waiters();
-                    self.answer_closers();
-                    self.publish_built();
-                    continue;
-                }
-                Err(mpsc::RecvTimeoutError::Disconnected) => return,
-            };
-            match command {
-                Command::Request { request, reply } => self.handle(request, reply),
-                Command::Subscribe { sender } => self.subscribers.push(sender),
-                Command::Started { part, build } => {
+            match next {
+                Ok(Command::Request { request, reply }) => self.handle(request, reply),
+                Ok(Command::Subscribe { sender }) => self.subscribers.push(sender),
+                Ok(Command::Started { part, build }) => {
                     if self.current(part, build) {
                         // The prefix is written: its waiters read it now.
-                        for (waiter, request) in self.gate.finished(part, true) {
-                            self.spawn_build(waiter, request);
-                        }
+                        self.wake_prefix_waiters(part, true);
                     }
                 }
-                Command::Built {
+                Ok(Command::Built {
                     part,
                     build,
                     result,
                     input,
-                } => {
+                }) => {
                     if self.current(part, build) {
                         self.built(part, result, input);
                     }
                 }
-                Command::Retry { part, generation } => {
+                Ok(Command::Retry { part, generation }) => {
                     let current = self
                         .failures
                         .get(&part)
@@ -252,8 +240,9 @@ impl Actor {
                         self.pump();
                     }
                 }
-                Command::Persisted(result) => self.persisted(result),
-                Command::Shutdown => return,
+                Ok(Command::Persisted(result)) => self.persisted(result),
+                Ok(Command::Shutdown) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                Err(mpsc::RecvTimeoutError::Timeout) => self.expire_waiters(),
             }
             self.answer_closers();
             self.publish_built();
@@ -380,7 +369,7 @@ impl Actor {
         date: String,
         key: Option<AppendKey>,
     ) -> anyhow::Result<u64> {
-        let day = crate::platform::local_time(SystemTime::now())?.date();
+        let day = local_date()?;
         let i = self.chat.total();
         saved::save_images(&self.dir, i, images)?;
         let record = MessageRecord {
@@ -616,6 +605,14 @@ impl Actor {
             .is_some_and(|(running, _)| *running == build)
     }
 
+    /// Start the builds that waited for `part`'s prefix once it settled
+    /// (`succeeded`: its summary is built).
+    fn wake_prefix_waiters(&mut self, part: Part, succeeded: bool) {
+        for (waiter, request) in self.gate.finished(part, succeeded) {
+            self.spawn_build(waiter, request);
+        }
+    }
+
     fn prepare(&mut self, part: Part) -> anyhow::Result<Prepared> {
         let step = self.chat.step(part).ok_or_else(|| {
             anyhow::anyhow!("node {}+{} has no sources", part.start(), part.count())
@@ -650,7 +647,7 @@ impl Actor {
     }
 
     fn save_node(&mut self, part: Part, text: String) -> anyhow::Result<()> {
-        let day = crate::platform::local_time(SystemTime::now())?.date();
+        let day = local_date()?;
         let record = NodeRecord {
             l: part.l,
             i: part.i,
@@ -670,9 +667,7 @@ impl Actor {
 
     fn built(&mut self, part: Part, result: anyhow::Result<String>, input: String) {
         self.builds.remove(&part);
-        for (waiter, request) in self.gate.finished(part, result.is_ok()) {
-            self.spawn_build(waiter, request);
-        }
+        self.wake_prefix_waiters(part, result.is_ok());
         match result {
             Ok(text) => {
                 if let Err(error) = self.save_node(part, text) {
@@ -766,7 +761,7 @@ impl Actor {
         self.calls = Calls::Start;
         self.due = self.due.max(end);
         if self.chat.settled(end) {
-            let _ = reply.send(self.history(end));
+            self.answer_waiters(std::iter::once(Waiter { end, reply }));
             return;
         }
         self.view_waiters
@@ -828,6 +823,13 @@ impl Actor {
         }
     }
 
+    /// Answer each waiting turn with the history it waited for.
+    fn answer_waiters(&self, waiters: impl IntoIterator<Item = Waiter>) {
+        for waiter in waiters {
+            let _ = waiter.reply.send(self.history(waiter.end));
+        }
+    }
+
     /// Answer the waiting turns whose lines are all summaries: the check
     /// and the render are one step, so the view they get is the one that
     /// was checked (an append can only come after). Returns whether it
@@ -843,9 +845,7 @@ impl Actor {
             .map(|(_, waiter)| waiter)
             .collect();
         let answered = !settled.is_empty();
-        for waiter in settled {
-            let _ = waiter.reply.send(self.history(waiter.end));
-        }
+        self.answer_waiters(settled);
         answered
     }
 
@@ -857,9 +857,7 @@ impl Actor {
         if expired.is_empty() {
             return;
         }
-        for waiter in expired.into_values() {
-            let _ = waiter.reply.send(self.history(waiter.end));
-        }
+        self.answer_waiters(expired.into_values());
         self.pump();
     }
 
@@ -1040,6 +1038,11 @@ pub(super) fn display_date(date: &str) -> String {
     } else {
         format!("{day} {clock} {offset}")
     }
+}
+
+/// Today's local date, as the log's records name it.
+fn local_date() -> anyhow::Result<String> {
+    Ok(crate::platform::local_time(SystemTime::now())?.date())
 }
 
 fn now_millis() -> u64 {

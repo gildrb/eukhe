@@ -81,20 +81,26 @@ fn expand_path_platform(file_path: &str, home: Option<&str>) -> String {
     normalized
 }
 
-/// Node `path.posix.join(a, b)`: single-slash separation plus lexical normalization.
-fn posix_join(a: &str, b: &str) -> String {
-    let mut segments: Vec<String> = Vec::new();
-    for part in [a, b] {
-        for seg in part.split('/') {
-            match seg {
+/// Apply the shared lexical segment rules to borrowed path components.
+fn normalize_path_segments<'a>(parts: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
+    let mut segments = Vec::new();
+    for part in parts {
+        for segment in part.split('/') {
+            match segment {
                 "" | "." => {}
                 ".." => {
                     segments.pop();
                 }
-                other => segments.push(other.to_string()),
+                other => segments.push(other),
             }
         }
     }
+    segments
+}
+
+/// Node `path.posix.join(a, b)`: single-slash separation plus lexical normalization.
+fn posix_join(a: &str, b: &str) -> String {
+    let segments = normalize_path_segments([a, b]);
     let mut joined = segments.join("/");
     if a.starts_with('/') {
         joined.insert(0, '/');
@@ -108,38 +114,19 @@ fn posix_join(a: &str, b: &str) -> String {
 /// Node `path.posix.resolve(base, path)`: right-to-left resolution with
 /// lexical normalization of `.` and `..` segments.
 fn node_path_resolve(base: &str, path: &str) -> String {
-    let mut absolute: Option<Vec<String>> = None;
-
-    for part in [base, path] {
-        if part.starts_with('/') {
-            absolute = Some(Vec::new());
-        } else if absolute.is_none() {
-            // Neither is absolute: Node resolves against process.cwd().
-            let cwd = std::env::current_dir().unwrap_or_default();
-            let cwd = cwd.to_string_lossy();
-            absolute = Some(
-                cwd.split('/')
-                    .filter(|s| !s.is_empty())
-                    .map(String::from)
-                    .collect(),
-            );
-        }
-        let segs = absolute.get_or_insert_with(Vec::new);
-        for seg in part.split('/') {
-            match seg {
-                "" | "." => {}
-                ".." => {
-                    segs.pop();
-                }
-                other => segs.push(other.to_string()),
-            }
-        }
-    }
-
-    let mut joined = absolute.unwrap_or_default().join("/");
-    if !joined.starts_with('/') {
-        joined.insert(0, '/');
-    }
+    let cwd;
+    let cwd_path;
+    let segments = if path.starts_with('/') {
+        normalize_path_segments([path])
+    } else if base.starts_with('/') {
+        normalize_path_segments([base, path])
+    } else {
+        cwd = std::env::current_dir().unwrap_or_default();
+        cwd_path = cwd.to_string_lossy();
+        normalize_path_segments([cwd_path.as_ref(), base, path])
+    };
+    let mut joined = segments.join("/");
+    joined.insert(0, '/');
     joined
 }
 

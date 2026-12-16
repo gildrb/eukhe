@@ -12,67 +12,13 @@
 //! Every number crosses the wire, so each stays within
 //! [`NAT_MAX`](crate::wire::NAT_MAX); a number past it is an [`Error`].
 
-use crate::rules::budget::{get_acct, put_acct, put_amt, put_ask, Acct, Amt, Ask, Dim};
+use crate::rules::budget::{
+    get_acct, get_dimension, put_acct, put_amt, put_ask, Acct, Amt, Ask, Dim,
+};
 use crate::wire::{Reader, WireError, Writer};
 use crate::{Entry, Error};
-
-/// The kind of a run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
-    /// One message sent while the session is idle.
-    Interactive,
-    /// One `-p` prompt.
-    Headless,
-    /// One prompt of an SDK session.
-    Sdk,
-    /// One cron fire.
-    Scheduled,
-    /// A whole `/loop`.
-    Loop,
-    /// A whole autoresearch run.
-    Autoresearch,
-}
-
-/// How the run's model is paid.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Auth {
-    /// A subscription login.
-    Plan,
-    /// An API key.
-    ApiKey,
-    /// A local model (a provider with no price).
-    Local,
-}
-
-/// Whether unset dimensions fill from the profiles (`budget.limits`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Toggle {
-    Off,
-    On,
-}
-
-/// One dimension's limit.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Val {
-    /// Not given.
-    #[default]
-    Unset,
-    At(u64),
-    /// Unlimited, as the principal gave it (or until finished, after
-    /// [`fill`]).
-    Unlimited,
-}
-
-/// A limit per dimension: money (micro-dollars), tokens, time (ms), tool
-/// calls, model requests.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Lims {
-    pub cost: Val,
-    pub tok: Val,
-    pub ms: Val,
-    pub calls: Val,
-    pub reqs: Val,
-}
+pub use eukhe_types::budget::{AuthClass as Auth, BudgetLimitsMode as Toggle, RunKind as Kind};
+use eukhe_types::budget::{LimitValue, RunLimits};
 
 /// Where a dimension's limit came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,7 +35,7 @@ pub enum Src {
     Preset(usize),
 }
 
-/// A source per dimension, in the order of [`Lims`].
+/// A source per dimension, in the order of [`RunLimits`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Srcs {
     pub cost: Src,
@@ -99,10 +45,10 @@ pub struct Srcs {
     pub reqs: Src,
 }
 
-/// A run's limits (no dimension [`Val::Unset`]) and their sources.
+/// A run's limits, every dimension filled, and their sources.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Filled {
-    pub lims: Lims,
+    pub lims: RunLimits,
     pub srcs: Srcs,
 }
 
@@ -166,36 +112,38 @@ fn put_auth(w: &mut Writer, auth: Auth) {
     w.tag(auth as u32);
 }
 
-fn put_val(w: &mut Writer, val: Val) {
+fn put_val(w: &mut Writer, val: Option<LimitValue>) {
     match val {
-        Val::Unset => w.tag(0),
-        Val::At(n) => w.tag(1).nat(n),
-        Val::Unlimited => w.tag(2),
+        None => w.tag(0),
+        Some(LimitValue::At(n)) => w.tag(1).nat(n),
+        Some(LimitValue::Unlimited) => w.tag(2),
     };
 }
 
-fn put_lims(w: &mut Writer, lims: &Lims) {
-    for val in [lims.cost, lims.tok, lims.ms, lims.calls, lims.reqs] {
-        put_val(w, val);
-    }
+fn put_lims(w: &mut Writer, lims: &RunLimits) {
+    put_val(w, lims.cost_micros);
+    put_val(w, lims.tokens);
+    put_val(w, lims.time_ms);
+    put_val(w, lims.tool_calls);
+    put_val(w, lims.requests);
 }
 
-fn get_val(r: &mut Reader<'_>) -> Result<Val, WireError> {
+fn get_val(r: &mut Reader<'_>) -> Result<Option<LimitValue>, WireError> {
     Ok(match r.tag_of(3, "a limit")? {
-        0 => Val::Unset,
-        1 => Val::At(r.nat()?),
+        0 => None,
+        1 => Some(LimitValue::At(r.nat()?)),
         // `tag_of` answers a tag below 3: this is 2.
-        _ => Val::Unlimited,
+        _ => Some(LimitValue::Unlimited),
     })
 }
 
-fn get_lims(r: &mut Reader<'_>) -> Result<Lims, WireError> {
-    Ok(Lims {
-        cost: get_val(r)?,
-        tok: get_val(r)?,
-        ms: get_val(r)?,
-        calls: get_val(r)?,
-        reqs: get_val(r)?,
+fn get_lims(r: &mut Reader<'_>) -> Result<RunLimits, WireError> {
+    Ok(RunLimits {
+        cost_micros: get_val(r)?,
+        tokens: get_val(r)?,
+        time_ms: get_val(r)?,
+        tool_calls: get_val(r)?,
+        requests: get_val(r)?,
     })
 }
 
@@ -223,9 +171,9 @@ pub fn fill(
     toggle: Toggle,
     kind: Kind,
     auth: Auth,
-    set: &Lims,
-    presets: &[Lims],
-    own: &Lims,
+    set: &RunLimits,
+    presets: &[RunLimits],
+    own: &RunLimits,
 ) -> Result<Filled, Error> {
     Entry::Limits.try_decide(
         |w| {
@@ -260,7 +208,7 @@ pub fn fill(
 /// # Errors
 ///
 /// A failure of the compiled core.
-pub fn profile(kind: Kind, auth: Auth) -> Result<Lims, Error> {
+pub fn profile(kind: Kind, auth: Auth) -> Result<RunLimits, Error> {
     Entry::Limits.try_decide(
         |w| {
             w.tag(1);
@@ -276,7 +224,7 @@ pub fn profile(kind: Kind, auth: Auth) -> Result<Lims, Error> {
 /// # Errors
 ///
 /// A failure of the compiled core.
-pub fn preset(scale: Scale, kind: Kind, auth: Auth) -> Result<Lims, Error> {
+pub fn preset(scale: Scale, kind: Kind, auth: Auth) -> Result<RunLimits, Error> {
     Entry::Limits.try_decide(
         |w| {
             w.tag(2).tag(scale as u32);
@@ -345,7 +293,7 @@ pub fn plan_notice(
 /// # Errors
 ///
 /// A number past the wire, or a failure of the compiled core.
-pub fn floor(lims: &Lims, first: Ask, keep: Ask) -> Result<Option<Dim>, Error> {
+pub fn floor(lims: &RunLimits, first: Ask, keep: Ask) -> Result<Option<Dim>, Error> {
     Entry::Limits.try_decide(
         |w| {
             w.tag(5);
@@ -353,7 +301,7 @@ pub fn floor(lims: &Lims, first: Ask, keep: Ask) -> Result<Option<Dim>, Error> {
             put_ask(w, first);
             put_ask(w, keep);
         },
-        |r| r.optional(Dim::read),
+        |r| r.optional(get_dimension),
     )
 }
 
@@ -365,7 +313,7 @@ pub fn floor(lims: &Lims, first: Ask, keep: Ask) -> Result<Option<Dim>, Error> {
 /// # Errors
 ///
 /// A number past the wire, or a failure of the compiled core.
-pub fn renew(lims: &Lims, mark: Amt, now: u64, acct: &Acct) -> Result<Acct, Error> {
+pub fn renew(lims: &RunLimits, mark: Amt, now: u64, acct: &Acct) -> Result<Acct, Error> {
     Entry::Limits.try_decide(
         |w| {
             w.tag(6);
@@ -418,22 +366,15 @@ pub fn prefix(text: &str, names: &[&str]) -> Result<Prefix, Error> {
 mod tests {
     use super::*;
 
-    const UNSET: Lims = Lims {
-        cost: Val::Unset,
-        tok: Val::Unset,
-        ms: Val::Unset,
-        calls: Val::Unset,
-        reqs: Val::Unset,
-    };
-
     /// With limits off a run is until finished unless the principal sets
     /// a limit; with limits on the limits profile fills time, tool calls
     /// and requests, money and tokens stay until finished.
     #[test]
     fn a_run_fills_from_set_presets_and_the_profiles() {
-        let set = Lims {
-            cost: Val::At(2_000_000),
-            ..UNSET
+        let unset = RunLimits::default();
+        let set = RunLimits {
+            cost_micros: Some(LimitValue::At(2_000_000)),
+            ..unset
         };
         let quick = preset(Scale::Quick, Kind::Interactive, Auth::ApiKey).unwrap();
         assert_eq!(
@@ -444,28 +385,28 @@ mod tests {
                     Auth::ApiKey,
                     &set,
                     &[],
-                    &UNSET
+                    &unset
                 )
                 .unwrap(),
-                fill(Toggle::On, Kind::Loop, Auth::Local, &UNSET, &[], &UNSET).unwrap(),
+                fill(Toggle::On, Kind::Loop, Auth::Local, &unset, &[], &unset).unwrap(),
                 fill(
                     Toggle::Off,
                     Kind::Interactive,
                     Auth::ApiKey,
-                    &UNSET,
+                    &unset,
                     &[quick],
-                    &UNSET
+                    &unset
                 )
                 .unwrap(),
             ],
             [
                 Filled {
-                    lims: Lims {
-                        cost: Val::At(2_000_000),
-                        tok: Val::Unlimited,
-                        ms: Val::Unlimited,
-                        calls: Val::Unlimited,
-                        reqs: Val::Unlimited,
+                    lims: RunLimits {
+                        cost_micros: Some(LimitValue::At(2_000_000)),
+                        tokens: Some(LimitValue::Unlimited),
+                        time_ms: Some(LimitValue::Unlimited),
+                        tool_calls: Some(LimitValue::Unlimited),
+                        requests: Some(LimitValue::Unlimited),
                     },
                     srcs: Srcs {
                         cost: Src::Set,
@@ -476,12 +417,12 @@ mod tests {
                     },
                 },
                 Filled {
-                    lims: Lims {
-                        cost: Val::Unlimited,
-                        tok: Val::Unlimited,
-                        ms: Val::At(28_800_000),
-                        calls: Val::Unlimited,
-                        reqs: Val::At(6400),
+                    lims: RunLimits {
+                        cost_micros: Some(LimitValue::Unlimited),
+                        tokens: Some(LimitValue::Unlimited),
+                        time_ms: Some(LimitValue::At(28_800_000)),
+                        tool_calls: Some(LimitValue::Unlimited),
+                        requests: Some(LimitValue::At(6400)),
                     },
                     srcs: Srcs {
                         cost: Src::UntilFinished,
@@ -492,12 +433,12 @@ mod tests {
                     },
                 },
                 Filled {
-                    lims: Lims {
-                        cost: Val::Unlimited,
-                        tok: Val::Unlimited,
-                        ms: Val::At(3_600_000),
-                        calls: Val::At(1000),
-                        reqs: Val::At(800),
+                    lims: RunLimits {
+                        cost_micros: Some(LimitValue::Unlimited),
+                        tokens: Some(LimitValue::Unlimited),
+                        time_ms: Some(LimitValue::At(3_600_000)),
+                        tool_calls: Some(LimitValue::At(1000)),
+                        requests: Some(LimitValue::At(800)),
                     },
                     srcs: Srcs {
                         cost: Src::UntilFinished,
@@ -547,10 +488,10 @@ mod tests {
     /// dimension; renewal counts what the run holds.
     #[test]
     fn floor_and_renewal() {
-        let lims = Lims {
-            reqs: Val::At(1),
-            ms: Val::At(60_000),
-            ..UNSET
+        let lims = RunLimits {
+            requests: Some(LimitValue::At(1)),
+            time_ms: Some(LimitValue::At(60_000)),
+            ..RunLimits::default()
         };
         let one = Ask {
             amt: Amt {
@@ -584,7 +525,7 @@ mod tests {
             ),
             (
                 None,
-                Some(Dim::Reqs),
+                Some(Dim::Requests),
                 Acct {
                     free: Amt::default(),
                     until: 61_000,

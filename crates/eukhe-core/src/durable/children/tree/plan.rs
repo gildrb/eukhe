@@ -36,62 +36,38 @@ pub(crate) fn unit_path(path: &str) -> String {
 /// owned exactly where the unit enclosing it is (a path no unit encloses
 /// is owned nowhere).
 #[must_use]
-pub(crate) fn refine(crown: Crown, mut units: Vec<String>, path: &str) -> (Crown, Vec<String>) {
+pub(crate) fn refine(mut crown: Crown, mut units: Vec<String>, path: &str) -> (Crown, Vec<String>) {
     if units.iter().any(|unit| unit == path) {
         return (crown, units);
     }
     let enclosing = unit_of(&units, Path::new(path));
     let column = |scope: &Scope| enclosing.is_some_and(|unit| scope[unit]);
-    let tree = refine_node(&crown.tree, units.len(), &column);
+    refine_node(&mut crown.tree, units.len(), &column);
     units.push(path.to_owned());
-    (
-        Crown {
-            tree,
-            helps: crown.helps,
-        },
-        units,
-    )
+    (crown, units)
 }
 
-fn refine_node(node: &Node, before: usize, column: &impl Fn(&Scope) -> bool) -> Node {
-    let widen = |info: &eukhe_bend::rules::agent_tree::Info| {
-        let mut info = info.clone();
-        let owned = column(&info.scope);
-        info.scope.push(owned);
-        if info.patch.len() == before {
-            info.patch.push(None);
-        }
-        info
-    };
-    match node {
-        Node::Leaf(info) => Node::Leaf(widen(info)),
+fn refine_node(node: &mut Node, before: usize, column: &impl Fn(&Scope) -> bool) {
+    let info = match node {
+        Node::Leaf(info) => info,
         Node::Split {
             info,
             own,
             left,
             right,
         } => {
-            let mut own = own.clone();
-            let owned = column(&own);
+            let owned = column(own);
             own.push(owned);
-            Node::Split {
-                info: widen(info),
-                own,
-                left: Box::new(refine_node(left, before, column)),
-                right: Box::new(refine_node(right, before, column)),
-            }
+            refine_node(left, before, column);
+            refine_node(right, before, column);
+            info
         }
+    };
+    let owned = column(&info.scope);
+    info.scope.push(owned);
+    if info.patch.len() == before {
+        info.patch.push(None);
     }
-}
-
-/// `crown` and `units` refined by every path of `paths`, in order.
-#[must_use]
-pub(crate) fn refine_all(crown: Crown, units: &[String], paths: &[String]) -> (Crown, Vec<String>) {
-    paths
-        .iter()
-        .fold((crown, units.to_vec()), |(crown, units), path| {
-            refine(crown, units, path)
-        })
 }
 
 /// The scope `paths` name over `units`: each unit inside one of them.

@@ -16,8 +16,7 @@ use eukhe_core::durable::children::{
 };
 use serde_json::{json, Value};
 
-use crate::protocol::{response_failure, response_success, DaemonResponse};
-use crate::worker::{lock_core, HostedSession, Worker};
+use crate::worker::{lock_core, CommandResult, HostedSession, Worker};
 
 fn cx() -> &'static Context {
     &BACKGROUND_CONTEXT
@@ -145,105 +144,57 @@ impl Worker {
     /// `get_rlm_children`: the authoritative child roster plus the session's
     /// event sequence captured before the read (TS
     /// `buildRlmChildSnapshotsWithPassiveRlmSubagents` freshness contract).
-    pub(crate) async fn handle_get_rlm_children(&self) -> DaemonResponse {
-        let hosted = match self.hosted("get_rlm_children") {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
+    pub(crate) async fn handle_get_rlm_children(&self) -> CommandResult {
+        let hosted = self.ready_session()?;
         let (event_sequence, parent_id) = {
             let core = self.core.lock().unwrap();
             (core.last_event_sequence, core.rlm_child_id.clone())
         };
-        match rlm_child_snapshots(&hosted, parent_id.as_deref()).await {
-            Ok(children) => response_success(
-                None,
-                "get_rlm_children",
-                Some(json!({ "children": children, "eventSequence": event_sequence })),
-            ),
-            Err(error) => response_failure(None, "get_rlm_children", &format!("{error:#}"), None),
-        }
+        let children = rlm_child_snapshots(&hosted, parent_id.as_deref()).await?;
+        Ok(Some(
+            json!({ "children": children, "eventSequence": event_sequence }),
+        ))
     }
 
     /// `cancel_rlm_child`: cancel one live child run by id. The TS wire
     /// contract is `{ cancelled: boolean }` - an unknown or already-settled
     /// child id answers `false`, never an error.
-    pub(crate) async fn handle_cancel_rlm_child(&self, payload: &Value) -> DaemonResponse {
-        let hosted = match self.hosted("cancel_rlm_child") {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
+    pub(crate) async fn handle_cancel_rlm_child(&self, payload: &Value) -> CommandResult {
+        let hosted = self.ready_session()?;
         let Some(child_id) = payload.get("childId").and_then(Value::as_str) else {
-            return response_failure(
-                None,
-                "cancel_rlm_child",
-                "cancel_rlm_child requires a childId",
-                None,
-            );
+            anyhow::bail!("cancel_rlm_child requires a childId");
         };
-        let cancelled = async {
-            let main = hosted.main()?;
-            cancel_child(hosted.harness(), main.id(), child_id, cx()).await
-        }
-        .await;
-        match cancelled {
-            Ok(cancelled) => response_success(
-                None,
-                "cancel_rlm_child",
-                Some(json!({ "cancelled": cancelled.is_some() })),
-            ),
-            Err(error) => response_failure(None, "cancel_rlm_child", &format!("{error:#}"), None),
-        }
+        let main = hosted.main()?;
+        let cancelled = cancel_child(hosted.harness(), main.id(), child_id, cx()).await?;
+        Ok(Some(json!({ "cancelled": cancelled.is_some() })))
     }
 
     /// `delete_rlm_subagent`: delete one inactive child by id. The TS wire
     /// contract is `{ deleted: boolean }`, plus `reason: "running"` when a
     /// live child refused the delete; a teardown failure surfaces as the
     /// command failure.
-    pub(crate) async fn handle_delete_rlm_subagent(&self, payload: &Value) -> DaemonResponse {
-        let hosted = match self.hosted("delete_rlm_subagent") {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
+    pub(crate) async fn handle_delete_rlm_subagent(&self, payload: &Value) -> CommandResult {
+        let hosted = self.ready_session()?;
         let Some(child_id) = payload.get("childId").and_then(Value::as_str) else {
-            return response_failure(
-                None,
-                "delete_rlm_subagent",
-                "delete_rlm_subagent requires a childId",
-                None,
-            );
+            anyhow::bail!("delete_rlm_subagent requires a childId");
         };
         let host: Arc<dyn RlmSubagentHost> = hosted
             .deps()
             .children
             .clone()
             .unwrap_or_else(|| Arc::new(NoRlmChildren));
-        let outcome = async {
-            let main = hosted.main()?;
-            delete_inactive_child(hosted.harness(), host.as_ref(), main.id(), child_id, cx()).await
-        }
-        .await;
-        match outcome {
-            Ok(DeleteChildOutcome::Deleted(entry)) => {
+        let main = hosted.main()?;
+        match delete_inactive_child(hosted.harness(), host.as_ref(), main.id(), child_id, cx())
+            .await?
+        {
+            DeleteChildOutcome::Deleted(entry) => {
                 self.context_tree.invalidate_child(&entry.rlm_child_id);
-                response_success(
-                    None,
-                    "delete_rlm_subagent",
-                    Some(json!({ "deleted": true })),
-                )
+                Ok(Some(json!({ "deleted": true })))
             }
-            Ok(DeleteChildOutcome::Running) => response_success(
-                None,
-                "delete_rlm_subagent",
-                Some(json!({ "deleted": false, "reason": "running" })),
-            ),
-            Ok(DeleteChildOutcome::NotFound) => response_success(
-                None,
-                "delete_rlm_subagent",
-                Some(json!({ "deleted": false })),
-            ),
-            Err(error) => {
-                response_failure(None, "delete_rlm_subagent", &format!("{error:#}"), None)
+            DeleteChildOutcome::Running => {
+                Ok(Some(json!({ "deleted": false, "reason": "running" })))
             }
+            DeleteChildOutcome::NotFound => Ok(Some(json!({ "deleted": false }))),
         }
     }
 
@@ -252,32 +203,18 @@ impl Worker {
     /// settings default. The response is the TS `SetRlmMaxDepthResult`
     /// (`{ maxDepth, source, globalSaved }` plus `globalError` when the
     /// global write failed).
-    pub(crate) async fn handle_set_rlm_max_depth(&self, payload: &Value) -> DaemonResponse {
-        let hosted = match self.hosted("set_rlm_max_depth") {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
+    pub(crate) async fn handle_set_rlm_max_depth(&self, payload: &Value) -> CommandResult {
+        let hosted = self.ready_session()?;
         let Some(max_depth) = payload
             .get("maxDepth")
             .and_then(Value::as_u64)
             .and_then(|depth| u32::try_from(depth).ok())
         else {
-            return response_failure(
-                None,
-                "set_rlm_max_depth",
-                "RLM max depth must be a non-negative integer.",
-                None,
-            );
+            anyhow::bail!("RLM max depth must be a non-negative integer.");
         };
         let global = payload.get("global").and_then(Value::as_bool) == Some(true);
-        let persisted = async {
-            let main = hosted.main()?;
-            set_max_depth_override(hosted.harness(), main.id(), Some(max_depth), cx()).await
-        }
-        .await;
-        if let Err(error) = persisted {
-            return response_failure(None, "set_rlm_max_depth", &error.to_string(), None);
-        }
+        let main = hosted.main()?;
+        set_max_depth_override(hosted.harness(), main.id(), Some(max_depth), cx()).await?;
         let mut result = json!({ "maxDepth": max_depth, "source": "chat", "globalSaved": false });
         if global {
             let deps = hosted.deps();
@@ -291,39 +228,21 @@ impl Worker {
                 Err(error) => result["globalError"] = json!(format!("{error:#}")),
             }
         }
-        response_success(None, "set_rlm_max_depth", Some(result))
+        Ok(Some(result))
     }
 
     /// `get_rlm_max_depth_status` (TS `getRlmMaxDepthStatus`): the runtime
     /// bound set in this session (`source: "chat"`), else the session's
     /// configured bound (`source: "default"`).
-    pub(crate) async fn handle_get_rlm_max_depth_status(&self) -> DaemonResponse {
-        let hosted = match self.hosted("get_rlm_max_depth_status") {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
-        let status = async {
-            let main = hosted.main()?;
-            read_max_depth_override(hosted.harness(), main.id(), cx()).await
-        }
-        .await;
-        match status {
-            Ok(Some(max_depth)) => response_success(
-                None,
-                "get_rlm_max_depth_status",
-                Some(json!({ "maxDepth": max_depth, "source": "chat" })),
-            ),
-            Ok(None) => response_success(
-                None,
-                "get_rlm_max_depth_status",
-                Some(json!({
-                    "maxDepth": hosted.deps().role.rlm_max_depth,
-                    "source": "default",
-                })),
-            ),
-            Err(error) => {
-                response_failure(None, "get_rlm_max_depth_status", &error.to_string(), None)
-            }
+    pub(crate) async fn handle_get_rlm_max_depth_status(&self) -> CommandResult {
+        let hosted = self.ready_session()?;
+        let main = hosted.main()?;
+        match read_max_depth_override(hosted.harness(), main.id(), cx()).await? {
+            Some(max_depth) => Ok(Some(json!({ "maxDepth": max_depth, "source": "chat" }))),
+            None => Ok(Some(json!({
+                "maxDepth": hosted.deps().role.rlm_max_depth,
+                "source": "default",
+            }))),
         }
     }
 }

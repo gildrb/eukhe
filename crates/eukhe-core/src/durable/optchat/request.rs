@@ -16,15 +16,16 @@ use std::sync::Arc;
 
 use eukhe_ai::utils::transcript::get_current_system_message;
 use eukhe_chord::context::Context;
+use eukhe_durable::documents::ConversationDoc;
 use eukhe_durable::harness::types::{HookApi, HookResult, RequestMessages};
-use eukhe_durable::harness::{Harness, LiveRun, LiveState, LIVE_DOC};
+use eukhe_durable::harness::{Harness, LiveRun, LIVE_DOC};
 use eukhe_durable::session::SessionResult;
 use eukhe_durable::types::{ConversationId, EntryId, EntryRecord};
 use eukhe_types::pi_ai::{
     CacheBreakpoint, Message, TextContent, UserContent, UserContentBlock, UserMessage,
 };
 
-use super::docs::{decode, write, CallState, LoggedState, CALL_DOC, LOGGED_DOC};
+use super::docs::{decode, write, CallState, CALL_DOC, LOGGED_DOC};
 use super::lines::{entry_lines, lead_of, Lead};
 use super::tools::memory_error;
 use super::OptChat;
@@ -186,12 +187,28 @@ async fn shape(
 /// before a run pins, the logger holds the run's own entries back). The
 /// view keeps only the lines before these.
 fn verbatim_lines(entries: &[Arc<EntryRecord>], logged: Option<EntryId>) -> SessionResult<u64> {
+    let Some(through) = logged else {
+        return Ok(0);
+    };
     entries
         .iter()
-        .filter(|entry| logged.is_some_and(|through| entry.id <= through))
+        .filter(|entry| entry.id <= through)
         .map(|entry| entry_lines(entry).map(|lines| lines.len() as u64))
-        .collect::<SessionResult<Vec<_>>>()
-        .map(|counts| counts.into_iter().sum())
+        .sum()
+}
+
+async fn snapshot<T: serde::Serialize + serde::de::DeserializeOwned + 'static>(
+    harness: &Harness,
+    token: &ConversationDoc<T>,
+    conversation: ConversationId,
+    cx: &Context,
+) -> SessionResult<Option<T>> {
+    harness
+        .snapshot(token, conversation, cx)
+        .await?
+        .as_ref()
+        .map(decode)
+        .transpose()
 }
 
 /// The last entry of `conversation` the chat log holds, if any.
@@ -200,10 +217,9 @@ async fn logged_through(
     conversation: ConversationId,
     cx: &Context,
 ) -> SessionResult<Option<EntryId>> {
-    match harness.snapshot(&LOGGED_DOC, conversation, cx).await? {
-        Some(value) => Ok(decode::<LoggedState>(&value)?.through),
-        None => Ok(None),
-    }
+    Ok(snapshot(harness, &LOGGED_DOC, conversation, cx)
+        .await?
+        .and_then(|state| state.through))
 }
 
 /// Whether `conversation` is a root conversation of the session (no task
@@ -227,10 +243,9 @@ pub(super) async fn live_run(
     conversation: ConversationId,
     cx: &Context,
 ) -> SessionResult<Option<LiveRun>> {
-    match harness.snapshot(&LIVE_DOC, conversation, cx).await? {
-        Some(value) => Ok(decode::<LiveState>(&value)?.run),
-        None => Ok(None),
-    }
+    Ok(snapshot(harness, &LIVE_DOC, conversation, cx)
+        .await?
+        .and_then(|state| state.run))
 }
 
 /// The pinned call of `conversation`, if any.
@@ -239,10 +254,7 @@ pub(super) async fn call_state(
     conversation: ConversationId,
     cx: &Context,
 ) -> SessionResult<Option<CallState>> {
-    match harness.snapshot(&CALL_DOC, conversation, cx).await? {
-        Some(value) => Ok(Some(decode(&value)?)),
-        None => Ok(None),
-    }
+    snapshot(harness, &CALL_DOC, conversation, cx).await
 }
 
 /// A run's key: its first input (`pi.live.run.inputs[0]`), or its task for

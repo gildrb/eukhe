@@ -141,14 +141,6 @@ impl JobState {
     /// [`NAT_MAX`] (`job_feed_fills`). An ended job ignores every event.
     #[must_use]
     pub fn step(self, cap: Option<u64>, event: JobEvent) -> (Self, Option<JobEnd>) {
-        eukhe_bend::expect_core(Entry::Job, self.feed(cap, event))
-    }
-
-    fn feed(
-        self,
-        cap: Option<u64>,
-        event: JobEvent,
-    ) -> Result<(Self, Option<JobEnd>), eukhe_bend::Error> {
         let mut request = Writer::new();
         // The bound of the bytes kept plus dropped: the wire's largest Nat.
         request.nat(NAT_MAX);
@@ -174,27 +166,26 @@ impl JobState {
                 request.tag(2);
             }
         }
-        let reply = eukhe_bend::call(Entry::Job, &request.finish()?)?;
-        let mut reply = Reader::reply(&reply)?;
-        let next = match reply.tag_of(2, "a job")? {
-            0 => Self::Live {
-                kept: reply.nat()?,
-                dropped: reply.nat()?,
-            },
-            // `tag_of` answers a tag below 2: this is 1.
-            _ => Self::Ended {
-                kept: reply.nat()?,
-                dropped: reply.nat()?,
-                end: get_end(&mut reply)?,
-            },
-        };
-        // The ends the event reported: none, or its one end.
-        let end = match reply.tag_of(2, "at most one job end")? {
-            0 => None,
-            _ => Some(get_end(&mut reply)?),
-        };
-        reply.end()?;
-        Ok((next, end))
+        Entry::Job.evaluate(&mut request, |reply| {
+            let tag = reply.tag_of(2, "a job")?;
+            let kept = reply.nat()?;
+            let dropped = reply.nat()?;
+            let next = if tag == 0 {
+                Self::Live { kept, dropped }
+            } else {
+                Self::Ended {
+                    kept,
+                    dropped,
+                    end: get_end(reply)?,
+                }
+            };
+            // The ends the event reported: none, or its one end.
+            let end = match reply.tag_of(2, "at most one job end")? {
+                0 => None,
+                _ => Some(get_end(reply)?),
+            };
+            Ok((next, end))
+        })
     }
 
     /// The job still runs.
@@ -255,21 +246,17 @@ fn rewind_kills(target: Option<Seq>, jobs: &[Job]) -> Result<Vec<bool>, eukhe_be
         request.bool(job.is_running());
         put_commit(&mut request, job.inner.after);
     }
-    let reply = eukhe_bend::call(Entry::JobRewind, &request.finish()?)?;
-    let mut reply = Reader::reply(&reply)?;
-    if reply.count()? != jobs.len() {
-        return Err(WireError::Malformed {
-            at: 0,
-            expected: "one kill per job",
+    Entry::JobRewind.query(&mut request, |reply| {
+        if reply.count()? != jobs.len() {
+            return Err(WireError::Malformed {
+                at: 0,
+                expected: "one kill per job",
+            });
         }
-        .into());
-    }
-    let kills = jobs
-        .iter()
-        .map(|_| reply.bool())
-        .collect::<Result<Vec<_>, _>>()?;
-    reply.end()?;
-    Ok(kills)
+        jobs.iter()
+            .map(|_| reply.bool())
+            .collect::<Result<Vec<_>, _>>()
+    })
 }
 
 /// The kill of a job: it sends the kill signal to what runs (a process, a
@@ -455,12 +442,15 @@ const END: u32 = 1;
 /// budget ([`HostDeps::blocking_budget`](super::HostDeps::blocking_budget)).
 pub async fn wait_until<F: Future>(deadline: tokio::time::Instant, end: F) -> Wait<F::Output> {
     let mut value = None;
-    let opened = (|| {
-        let (core, reply) = Stepper::open(Entry::JobWait, &Writer::new().nat(1).finish()?)?;
-        Ok::<_, eukhe_bend::Error>((core, turn(&reply, &mut value)?))
-    })();
-    let (mut core, opened) = eukhe_bend::expect_core(Entry::JobWait, opened);
-    if let Some(waited) = opened {
+    let opened = Stepper::open_with(
+        Entry::JobWait,
+        |writer| {
+            writer.nat(1);
+        },
+        read_turn,
+    );
+    let (mut core, first) = eukhe_bend::expect_core(Entry::JobWait, opened);
+    if let Some(waited) = turn(first, &mut value) {
         return waited;
     }
     let mut timer = std::pin::pin!(tokio::time::sleep_until(deadline));
@@ -492,27 +482,38 @@ pub async fn wait_until<F: Future>(deadline: tokio::time::Instant, end: F) -> Wa
 
 /// Sends a wait's stepper `event` ([`TICK`] or [`END`]); answers its turn.
 fn send<T>(core: &mut Stepper, event: u32, value: &mut Option<T>) -> Option<Wait<T>> {
-    eukhe_bend::expect_core(
-        Entry::JobWait,
-        (|| turn(&core.step(&Writer::new().tag(event).finish()?)?, value))(),
-    )
+    let next = core.decide(
+        |writer| {
+            writer.tag(event);
+        },
+        read_turn,
+    );
+    turn(next, value)
+}
+
+fn read_turn(reply: &mut Reader<'_>) -> Result<u32, WireError> {
+    reply.tag_of(3, "a turn of a wait")
 }
 
 /// The turn a wait's stepper replied: `None` while the call waits,
 /// `Settled` with the end's `value`, or `Detached`.
-fn turn<T>(reply: &str, value: &mut Option<T>) -> Result<Option<Wait<T>>, eukhe_bend::Error> {
-    let mut reply = Reader::reply(reply)?;
-    let turn = reply.tag_of(3, "a turn of a wait")?;
-    reply.end()?;
-    Ok(match turn {
+fn turn<T>(turn: u32, value: &mut Option<T>) -> Option<Wait<T>> {
+    match turn {
         0 => None,
-        1 => Some(Wait::Settled(value.take().ok_or(WireError::Malformed {
-            at: 0,
-            expected: "a settle after the end came",
-        })?)),
-        // `tag_of` answers a tag below 3: this is 2.
-        _ => Some(Wait::Detached),
-    })
+        1 => {
+            // Take the outcome only after the whole frame has been validated.
+            let ended = value.take().ok_or(WireError::Malformed {
+                at: 0,
+                expected: "a settle after the end came",
+            });
+            Some(Wait::Settled(eukhe_bend::expect_core(
+                Entry::JobWait,
+                ended,
+            )))
+        }
+        // read_turn bounds the tag below 3.
+        2.. => Some(Wait::Detached),
+    }
 }
 
 /// The entries the session committed since it opened, in commit order.

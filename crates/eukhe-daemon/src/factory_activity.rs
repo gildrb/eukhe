@@ -16,8 +16,8 @@ use eukhe_core::durable::rlm::factory::FactoryActivityRequest;
 use eukhe_core::durable::rlm::kernel_factory_activity;
 use serde_json::Value;
 
-use crate::protocol::{response_failure, response_success, DaemonResponse};
-use crate::worker::Worker;
+use crate::worker::{CommandResult, Worker};
+use anyhow::bail;
 
 /// The `factory_activity` capability's advertisement gate: the factory is
 /// opt-in (`factory.enabled` in the shared settings file, default off),
@@ -48,39 +48,27 @@ impl Worker {
     /// `factory_activity`: one factory action over the main conversation's
     /// kernel (never booting one: "Kernel is not running" otherwise). A
     /// `run` is model-preflighted first (the allowlist pin, request auth).
-    pub(crate) async fn handle_factory_activity(&self, payload: &Value) -> DaemonResponse {
-        let hosted = match self.hosted("factory_activity") {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
+    pub(crate) async fn handle_factory_activity(&self, payload: &Value) -> CommandResult {
+        let hosted = self.ready_session()?;
         let action = payload
             .get("action")
             .and_then(Value::as_str)
             .unwrap_or_default();
+
         if action.is_empty() {
-            return response_failure(None, "factory_activity", "action is required", None);
+            bail!("action is required");
         }
-        let request = match FactoryActivityRequest::parse(
+        let request = FactoryActivityRequest::parse(
             action,
             payload.get("runId").and_then(Value::as_str),
             payload.get("specId").and_then(Value::as_str),
             payload.get("timeoutMs").and_then(Value::as_u64),
-        ) {
-            Ok(request) => request,
-            Err(error) => {
-                return response_failure(None, "factory_activity", &format!("{error:#}"), None)
-            }
-        };
-        let main = match hosted.main() {
-            Ok(main) => main,
-            Err(error) => {
-                return response_failure(None, "factory_activity", &error.to_string(), None)
-            }
-        };
-        match kernel_factory_activity(hosted.deps(), &main, request, &BACKGROUND_CONTEXT).await {
-            Ok(result) => response_success(None, "factory_activity", Some(result)),
-            Err(error) => response_failure(None, "factory_activity", &error.to_string(), None),
-        }
+        )
+        .map_err(|error| anyhow::anyhow!("{error:#}"))?;
+        let main = hosted.main()?;
+        let result =
+            kernel_factory_activity(hosted.deps(), &main, request, &BACKGROUND_CONTEXT).await?;
+        Ok(Some(result))
     }
 }
 

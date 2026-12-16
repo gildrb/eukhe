@@ -20,6 +20,7 @@ use eukhe_bend::rules::tool_call::{
     self as effect, AbortCause, Attempt, Begin, CallJournal, Enter, Intent, Recover, Replay, Stop,
 };
 use eukhe_chord::context::Context;
+use eukhe_chord::delta::Draft;
 use eukhe_chord::json::{from_json, to_json, JsonValue};
 use eukhe_types::pi_ai::{
     AssistantContentBlock, JsonObject as PiJsonObject, JsonValue as PiJsonValue, Message,
@@ -358,9 +359,10 @@ async fn execute(task: Running, runtime: Runtime, cx: Context) -> SessionResult<
     let (call, tool) = resolve_call(&runtime, &input, &cx).await?;
     let tool = offered(tool);
     let probe = tool.as_ref().and_then(|(tool, _)| tool.probe.clone());
+    let stored = policy(replay);
     let recovery = match (call, tool, probe) {
         (Some(call), Some((tool, now)), Some(probe)) => {
-            let policy = repeat_policy(policy(replay), now);
+            let policy = repeat_policy(stored, now);
             match probed(&probe, record, Mode::Resume, policy).await {
                 Verdict::Launch => Recover::Rerun { call, tool },
                 Verdict::Adopt => return adopted(&runtime, &input, &call, &cx).await,
@@ -373,7 +375,7 @@ async fn execute(task: Running, runtime: Runtime, cx: Context) -> SessionResult<
                 }
             }
         }
-        (call, tool, _unprobed) => effect::recover(call, policy(replay), tool),
+        (call, tool, _unprobed) => effect::recover(call, stored, tool),
     };
     let (call, tool) = match recovery {
         Recover::Rerun { call, tool } => (call, tool),
@@ -853,6 +855,25 @@ async fn before_tool(
     Ok(state.into_inner().unwrap_or_else(PoisonError::into_inner))
 }
 
+/// Finish a call's slot when it has the call's kind: a nested call's slot
+/// records its summary, a model-issued call's its result entry. `value`
+/// builds the field's JSON only when the slot is written.
+fn finish_call_slot(
+    slot: Option<&Draft>,
+    nested: bool,
+    field: &str,
+    value: impl FnOnce() -> SessionResult<JsonValue>,
+) -> SessionResult<()> {
+    let Some(slot) = slot else {
+        return Ok(());
+    };
+    if is_nested_slot(slot)? == nested {
+        finish_slot(slot)?;
+        slot.set(field, value()?)?;
+    }
+    Ok(())
+}
+
 /// Commit the tool's terminal state and mark its slot done. A model-issued
 /// call appends its result entry and ends with the entry ID; a nested call
 /// writes its result to the caller's `NestedResultDoc`, records its usage,
@@ -943,13 +964,10 @@ where
                         let stored = NestedResultState { result: nested };
                         tx.doc_member(&NESTED_RESULT_DOC, (*parent, &task_id.to_string()), &stored)
                             .await?;
-                        if let Some(slot) = &slot {
-                            if is_nested_slot(slot)? {
-                                finish_slot(slot)?;
-                                let output = result.output.as_deref().unwrap_or_default();
-                                slot.set("summary", to_json(&summary_of(&stored.result, output))?)?;
-                            }
-                        }
+                        finish_call_slot(slot.as_ref(), true, "summary", || {
+                            let output = result.output.as_deref().unwrap_or_default();
+                            Ok(to_json(&summary_of(&stored.result, output))?)
+                        })?;
                         ToolTaskResult::Nested
                     }
                     ToolTaskInput::Model { .. } => {
@@ -959,12 +977,9 @@ where
                         };
                         let entry =
                             append_tool_result(&tx, conversation_id, &call, &result, meta).await?;
-                        if let Some(slot) = &slot {
-                            if !is_nested_slot(slot)? {
-                                finish_slot(slot)?;
-                                slot.set("entry", to_json(&entry.id)?)?;
-                            }
-                        }
+                        finish_call_slot(slot.as_ref(), false, "entry", || {
+                            Ok(to_json(&entry.id)?)
+                        })?;
                         let control = match ending {
                             ToolEnding::Completed => result.control,
                             ToolEnding::Aborted | ToolEnding::Failed { .. } => None,

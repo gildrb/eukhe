@@ -8,9 +8,7 @@
 
 use eukhe_types::pi_ai::StreamFailureKind;
 
-use crate::wire::{
-    read_optional_string, read_string, wire_text, Reader, WireError, Writer, NAT_MAX,
-};
+use crate::wire::{read_optional_string, read_string, Reader, WireError, Writer, NAT_MAX};
 use crate::Entry;
 
 /// The content block a dropped stream was inside.
@@ -70,7 +68,7 @@ fn read_kind(reader: &mut Reader<'_>) -> Result<StreamFailureKind, WireError> {
 }
 
 fn put_text(writer: &mut Writer, text: Option<&str>) {
-    writer.optional(text.map(wire_text), Writer::str);
+    writer.optional(text, Writer::prefix);
 }
 
 pub(super) fn put_status(writer: &mut Writer, status: Option<u16>) {
@@ -105,7 +103,7 @@ pub fn message(parts: &Qualified<'_>) -> String {
 #[must_use]
 pub fn http(facts: &HttpFacts<'_>) -> HttpCause {
     let mut request = Writer::new();
-    request.tag(2).str(wire_text(facts.message));
+    request.tag(2).prefix(facts.message);
     put_status(&mut request, facts.status);
     put_text(&mut request, facts.body_type);
     put_text(&mut request, facts.body_message);
@@ -149,7 +147,7 @@ pub fn dropped(block: Block) -> String {
 #[must_use]
 pub fn stalled(idle_ms: &str) -> String {
     let mut request = Writer::new();
-    request.tag(5).str(wire_text(idle_ms));
+    request.tag(5).prefix(idle_ms);
     Entry::StreamFailure.evaluate(&mut request, read_string)
 }
 
@@ -158,7 +156,7 @@ pub fn stalled(idle_ms: &str) -> String {
 #[must_use]
 pub fn shown(line: &str) -> String {
     let mut request = Writer::new();
-    request.tag(6).str(wire_text(line));
+    request.tag(6).prefix(line);
     Entry::StreamFailure.evaluate(&mut request, read_string)
 }
 
@@ -172,7 +170,7 @@ pub fn repeating(limit: u32, period: u32, quoted: &str) -> (String, u32) {
         .tag(7)
         .nat(u64::from(limit))
         .nat(u64::from(period))
-        .str(wire_text(quoted));
+        .prefix(quoted);
     Entry::StreamFailure.evaluate(&mut request, |reader| {
         Ok((reader.str()?.to_owned(), reader.u32()?))
     })

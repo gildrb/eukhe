@@ -30,16 +30,12 @@ mod stream_tests;
 #[path = "session_store_window_tests.rs"]
 mod window_tests;
 
-// The index concern (the entry-chain index maintenance: the push-side
-// by_id/leaf_id bookkeeping, the child-usage attribution folds, and the
-// entry-id mint) moved to the child module at the same tree position
-// (session_store::index); the facade re-imports keep the bare-path callers
-// in scope (the read/write arms and the stream equivalence tests).
 mod entry_type;
 pub use entry_type::EntryType;
 
 mod index;
 
+#[cfg(test)]
 use index::fold_child_usage_attributions;
 
 // The read arm (the file-IO load surface: the streamed and windowed

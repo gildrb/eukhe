@@ -9,7 +9,7 @@ use crate::cron::JobSource;
 
 use eukhe_bend::rules::cron::{self as rule, Again, Edit, Halt};
 
-use super::facts::{fact_of, job_status, next_text};
+use super::facts::{fact_of, next_text};
 use super::state::normalize_optional_label;
 use super::{
     iso_from_millis, now_millis, AgentCronJobStore, CreateAgentCronJobInput,
@@ -77,13 +77,12 @@ impl AgentCronJobStore {
             else {
                 return Ok(None);
             };
-            let Some(edited) = edited_rlm_heartbeat(job, update, now, &now_iso) else {
+            if edit_rlm_heartbeat(job, update, now, &now_iso).is_none() {
                 anyhow::bail!(
                     "RLM heartbeat update rejected (empty instruction or non-recurring schedule)"
                 );
-            };
-            job.clone_from(&edited);
-            Ok(Some(edited))
+            }
+            Ok(Some(job.clone()))
         })
     }
 
@@ -120,17 +119,14 @@ impl AgentCronJobStore {
     }
 }
 
-/// What `update` makes of the RLM heartbeat `job` at `now` (the compiled
-/// core decides its status and next run: `rule::edit`, then a pause or
-/// resume), or `None` when the update is rejected: the new schedule does
-/// not parse or is not recurring, the core locks the job (finished or
-/// cancelled), or the new instruction is empty.
-fn edited_rlm_heartbeat(
-    job: &AgentCronJob,
+/// Validate before changing the stored job. Only a recurring schedule and
+/// a nonempty instruction can reach the pause or resume step.
+fn edit_rlm_heartbeat(
+    job: &mut AgentCronJob,
     update: &RlmHeartbeatUpdate,
     now: u64,
     now_iso: &str,
-) -> Option<AgentCronJob> {
+) -> Option<()> {
     let schedule = update
         .schedule_text
         .as_deref()
@@ -151,42 +147,42 @@ fn edited_rlm_heartbeat(
     else {
         return None;
     };
-    let mut next = job.clone();
-    if let Some(label) = &update.label {
-        next.label = normalize_optional_label(Some(label));
+    let prompt = update.prompt.as_deref().map(str::trim);
+    if prompt == Some("") {
+        return None;
     }
-    next.delivery_mode = update.delivery_mode.or(job.delivery_mode);
-    if let Some(prompt) = &update.prompt {
-        let prompt = prompt.trim();
-        if prompt.is_empty() {
-            return None;
-        }
-        next.prompt = prompt.to_string();
+
+    if let Some(label) = &update.label {
+        job.label = normalize_optional_label(Some(label));
+    }
+    job.delivery_mode = update.delivery_mode.or(job.delivery_mode);
+    if let Some(prompt) = prompt {
+        prompt.clone_into(&mut job.prompt);
     }
     if let Some(parsed) = schedule {
-        next.schedule = parsed.0;
+        job.schedule = parsed.0;
     }
-    next.status = job_status(status);
+    job.status = status;
     // The record keeps its next run as written unless the core answers
     // another one than it read.
     if next_run != fact.next {
-        next.next_run_at = next_run.map(iso_from_millis);
+        job.next_run_at = next_run.map(iso_from_millis);
     }
     match update.status {
         Some(RlmHeartbeatStatusUpdate::Pause) => {
-            next.apply_cut(rule::halt(&fact_of(&next), Halt::Pause));
+            job.apply_cut(rule::halt(&fact_of(job), Halt::Pause));
         }
         Some(RlmHeartbeatStatusUpdate::Resume) => {
-            if let Again::Resumed(becomes) = rule::resume(&fact_of(&next), now) {
-                next.next_run_at = next_text(&next, becomes.next, now).ok().flatten();
-                next.status = job_status(becomes.status);
-                next.failure_streak = becomes.streak;
+            if let Again::Resumed(becomes) = rule::resume(&fact_of(job), now) {
+                job.next_run_at = next_text(job, becomes.next, now).ok().flatten();
+                job.status = becomes.status;
+                job.failure_streak = becomes.streak;
             }
         }
         None => {}
     }
-    now_iso.clone_into(&mut next.updated_at);
-    Some(next)
+    now_iso.clone_into(&mut job.updated_at);
+    Some(())
 }
 
 #[cfg(test)]
@@ -204,6 +200,20 @@ mod tests {
         rlm_input.source = Some(JobSource::RlmHeartbeat);
         let rlm = store.create_rlm_heartbeat(&rlm_input).unwrap();
         assert_eq!(store.list_rlm_heartbeats("live-1", false).len(), 1);
+        let rejected = RlmHeartbeatUpdate {
+            label: Some("not applied".to_owned()),
+            schedule_text: Some("every 1m".to_owned()),
+            prompt: Some("  ".to_owned()),
+            now: Some(now + 1),
+            ..Default::default()
+        };
+        assert!(store
+            .update_rlm_heartbeat("live-1", &rlm.id, &rejected)
+            .is_err());
+        assert_eq!(
+            store.list_rlm_heartbeats("live-1", false),
+            std::slice::from_ref(&rlm)
+        );
         // Pause via update.
         let paused = store
             .update_rlm_heartbeat(

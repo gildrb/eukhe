@@ -249,26 +249,17 @@ impl Supervisor {
                     // The row is out of scope, but the scan itself goes on.
                     return true;
                 }
-                let row = saved_session_row(info);
-                let mut item = json!({
-                    "id": scan_command_id,
-                    "type": "session_list_item",
-                    "command": "list_saved_sessions",
-                    "session": row,
-                });
-                if let Some(active_session_id) = scan_active_session_id.as_deref() {
-                    item["activeSessionId"] = json!(active_session_id);
-                }
-                let mut progress = json!({
-                    "id": scan_command_id,
-                    "type": "session_list_progress",
-                    "command": "list_saved_sessions",
-                    "loaded": index + 1,
-                    "total": total,
-                });
-                if let Some(active_session_id) = scan_active_session_id.as_deref() {
-                    progress["activeSessionId"] = json!(active_session_id);
-                }
+                let item = session_list_item(
+                    &scan_command_id,
+                    saved_session_row(info),
+                    scan_active_session_id.as_deref(),
+                );
+                let progress = session_list_progress(
+                    &scan_command_id,
+                    index + 1,
+                    total,
+                    scan_active_session_id.as_deref(),
+                );
                 // A failed send is the connection loop's death notice (its
                 // receiver is gone): the remaining folds serve nobody, so
                 // the callback stops the scan (the response travels the
@@ -365,16 +356,11 @@ impl Supervisor {
             .filter(|info| !scope_current || info.cwd == cwd)
             .collect();
         for info in &merged {
-            let row = saved_session_row(info);
-            let mut item = json!({
-                "id": command_id,
-                "type": "session_list_item",
-                "command": "list_saved_sessions",
-                "session": row,
-            });
-            if let Some(active_session_id) = active_session_id {
-                item["activeSessionId"] = json!(active_session_id);
-            }
+            let item = session_list_item(
+                command_id,
+                saved_session_row(info),
+                active_session_id.as_deref(),
+            );
             let _ = stream.send((vec![Outbound::Line(item)], false)).await;
         }
         infos.append(&mut merged);
@@ -408,16 +394,12 @@ impl Supervisor {
         // One final frame names the scan's end exactly; a consumer
         // waiting for `loaded == total` observes completion.
         if file_total > 0 {
-            let mut completion = json!({
-                "id": command_id,
-                "type": "session_list_progress",
-                "command": "list_saved_sessions",
-                "loaded": file_total,
-                "total": file_total,
-            });
-            if let Some(active_session_id) = active_session_id {
-                completion["activeSessionId"] = json!(active_session_id);
-            }
+            let completion = session_list_progress(
+                command_id,
+                file_total,
+                file_total,
+                active_session_id.as_deref(),
+            );
             let _ = stream.send((vec![Outbound::Line(completion)], false)).await;
         }
         // The streamed rows already reached the client through the scan
@@ -861,30 +843,40 @@ pub(super) fn saved_session_summary(info: &crate::session_store::SessionInfo) ->
     });
     // TS `summaryForInactiveSession` publishes the header binding: the
     // parent path only when one is recorded (TS's `undefined` is omitted).
-    if let Some(parent) = &info.parent_session_path {
-        if let Some(object) = row.as_object_mut() {
-            object.insert("parentSessionPath".to_string(), json!(parent));
-        }
-    }
+    insert_optional(
+        &mut row,
+        "parentSessionPath",
+        info.parent_session_path
+            .as_ref()
+            .map(|parent| json!(parent)),
+    );
     // The persisted thinking level rides every saved-session summary row
     // (the durable `thinking_level_change` entry): the agents-view Model
     // column renders "model:level" for sessions without a live worker,
     // top-level and subagent alike.
-    if let Some(level) = &info.thinking_level {
-        if let Some(object) = row.as_object_mut() {
-            object.insert("thinkingLevel".to_string(), json!(level));
-        }
-    }
+    insert_optional(
+        &mut row,
+        "thinkingLevel",
+        info.thinking_level.as_ref().map(|level| json!(level)),
+    );
     // TS `summaryForInactiveSession` publishes the scan's own-usage
     // summary: the agents-view roster record reads it before the saved
     // catalog row's (own cost `daemon.usage ?? saved.usage`). The child's
     // own row carries the child spend, so rollups never double count.
-    if let Some(usage) = &info.usage {
-        if let Some(object) = row.as_object_mut() {
-            object.insert("usage".to_string(), json!(usage));
-        }
-    }
+    insert_optional(
+        &mut row,
+        "usage",
+        info.usage.as_ref().map(|usage| json!(usage)),
+    );
     row
+}
+
+/// Insert `value` under `key` when present; absent optional fields stay
+/// omitted from the summary object.
+fn insert_optional(object: &mut Value, key: &str, value: Option<Value>) {
+    if let Some(value) = value {
+        object[key] = value;
+    }
 }
 
 fn offline_summary(worker_id: &str) -> Value {
@@ -903,6 +895,46 @@ fn offline_summary(worker_id: &str) -> Value {
     })
 }
 
+/// A streamed saved-session row frame, decorated with the addressed session
+/// when the request names one.
+fn session_list_item(command_id: &str, session: Value, active_session_id: Option<&str>) -> Value {
+    let mut item = json!({
+        "id": command_id,
+        "type": "session_list_item",
+        "command": "list_saved_sessions",
+    });
+    item["session"] = session;
+    insert_optional(
+        &mut item,
+        "activeSessionId",
+        active_session_id.map(Value::from),
+    );
+    item
+}
+
+/// A saved-session scan progress frame, decorated with the addressed session
+/// when the request names one.
+fn session_list_progress(
+    command_id: &str,
+    loaded: usize,
+    total: usize,
+    active_session_id: Option<&str>,
+) -> Value {
+    let mut progress = json!({
+        "id": command_id,
+        "type": "session_list_progress",
+        "command": "list_saved_sessions",
+        "loaded": loaded,
+        "total": total,
+    });
+    insert_optional(
+        &mut progress,
+        "activeSessionId",
+        active_session_id.map(Value::from),
+    );
+    progress
+}
+
 /// Saved-session row (port of `serializeSavedSessionInfo`).
 pub(super) fn saved_session_row(info: &crate::session_store::SessionInfo) -> Value {
     let mut row = json!({
@@ -919,40 +951,50 @@ pub(super) fn saved_session_row(info: &crate::session_store::SessionInfo) -> Val
         "allMessagesText": info.all_messages_text,
         "state": info.state.as_ref().map(|state| json!({ "status": state })),
     });
-    let object = row.as_object_mut().expect("row object");
-    if let Some(name) = &info.name {
-        object.insert("name".to_string(), json!(name));
-    }
-    if let Some(parent) = &info.parent_session_path {
-        object.insert("parentSessionPath".to_string(), json!(parent));
-    }
-    if let Some((provider, model_id)) = &info.model {
-        object.insert(
-            "model".to_string(),
-            json!({ "provider": provider, "modelId": model_id }),
-        );
-    }
+    insert_optional(&mut row, "name", info.name.as_ref().map(|name| json!(name)));
+    insert_optional(
+        &mut row,
+        "parentSessionPath",
+        info.parent_session_path
+            .as_ref()
+            .map(|parent| json!(parent)),
+    );
+    insert_optional(
+        &mut row,
+        "model",
+        info.model
+            .as_ref()
+            .map(|(provider, model_id)| json!({ "provider": provider, "modelId": model_id })),
+    );
     // TS `serializeSavedSessionInfo` publishes the scan's own-usage
     // summary: the agents-view spend columns and the archived-row
     // keep-condition read `saved.usage.cost`. The child's own row
     // carries the child spend, so rollups never double count.
-    if let Some(usage) = &info.usage {
-        object.insert("usage".to_string(), json!(usage));
-    }
+    insert_optional(
+        &mut row,
+        "usage",
+        info.usage.as_ref().map(|usage| json!(usage)),
+    );
     // TS #2506 `serializeSavedSessionInfo`'s optional
     // `deletedDescendantUsage`: the recursive spend of ledger-tombstoned
     // descendants (the listing arm attaches it from the spawn ledger's
     // bucket). The agents-view recursive cost rollup adds it to this
     // row's own cost — the deleted child keeps no row anywhere, its
     // spend bills here exactly once.
-    if let Some(deleted) = &info.deleted_descendant_usage {
-        object.insert("deletedDescendantUsage".to_string(), json!(deleted));
-    }
+    insert_optional(
+        &mut row,
+        "deletedDescendantUsage",
+        info.deleted_descendant_usage
+            .as_ref()
+            .map(|deleted| json!(deleted)),
+    );
     // The persisted thinking level rides the catalog row too: the TUI merges
     // it into live summaries that lack one (the same enrichment as `model`).
-    if let Some(level) = &info.thinking_level {
-        object.insert("thinkingLevel".to_string(), json!(level));
-    }
+    insert_optional(
+        &mut row,
+        "thinkingLevel",
+        info.thinking_level.as_ref().map(|level| json!(level)),
+    );
     row
 }
 

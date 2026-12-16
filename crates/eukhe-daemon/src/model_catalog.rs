@@ -10,18 +10,14 @@
 use eukhe_types::ai::AccountOffer;
 use serde_json::{json, Value};
 
-use crate::protocol::{response_success, DaemonResponse};
-use crate::worker::Worker;
+use crate::worker::{CommandResult, Worker};
 
 impl Worker {
     /// `get_model_catalog`: the full catalog and the providers with
     /// configured auth.
-    pub(crate) fn handle_get_model_catalog(&self) -> DaemonResponse {
-        if let Err(response) = self.hosted("get_model_catalog") {
-            return response;
-        }
-        let served = catalog_snapshot(&self.config.agent_dir);
-        response_success(None, "get_model_catalog", Some(served))
+    pub(crate) fn handle_get_model_catalog(&self) -> CommandResult {
+        self.ready_session()?;
+        Ok(Some(catalog_snapshot(&self.config.agent_dir)))
     }
 }
 

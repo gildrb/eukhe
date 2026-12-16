@@ -17,8 +17,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use eukhe_bend::wire::{Reader, WireError, Writer};
-use eukhe_bend::{call, expect_core, Entry};
+use eukhe_bend::{decide, Entry};
 use eukhe_chord::context::Context;
 
 use super::decide::Stuck;
@@ -99,27 +98,6 @@ pub(super) async fn pending(runtime: &Runtime, cx: &Context) -> SessionResult<bo
     Ok(pending.load(Ordering::Relaxed))
 }
 
-/// The answer of the stop entry to the request `write` writes, as `read`
-/// reads it (the whole answer). eukhe encodes every request itself, within
-/// the wire's bounds, so a failure can only be an inconsistent build.
-fn ask<T>(
-    write: impl FnOnce(&mut Writer),
-    read: impl FnOnce(&mut Reader<'_>) -> Result<T, WireError>,
-) -> T {
-    let mut writer = Writer::new();
-    write(&mut writer);
-    let input = expect_core(Entry::Stop, writer.finish());
-    let answer = expect_core(Entry::Stop, call(Entry::Stop, &input));
-    expect_core(
-        Entry::Stop,
-        Reader::reply(&answer).and_then(|mut reader| {
-            let value = read(&mut reader)?;
-            reader.end()?;
-            Ok(value)
-        }),
-    )
-}
-
 /// What the walk picks at the stop `facts`: the stop stands, a Director
 /// continues the run (the recovery that caps it), or the stop stands
 /// without the reply (laws `stop_walk_refines`,
@@ -136,7 +114,8 @@ pub(crate) fn walk(facts: Facts) -> Pick {
         cuttable: false,
         lower: false,
     });
-    ask(
+    decide(
+        Entry::Stop,
         |w| {
             w.tag(0)
                 .bool(facts.cut.is_some())
@@ -177,16 +156,11 @@ pub(crate) fn walk(facts: Facts) -> Pick {
 /// `max` (`maxToolRounds`): the rounds left, once few remain (laws
 /// `stop_rounds_quiet_while_many_left`, `stop_rounds_note_near_the_cap`).
 pub(crate) fn rounds_note(max: u32, done: u32) -> Option<String> {
-    ask(
+    decide(
+        Entry::Stop,
         |w| {
             w.tag(1).nat(u64::from(max)).nat(u64::from(done));
         },
-        |r| {
-            if r.maybe()? {
-                Ok(Some(r.str()?.to_owned()))
-            } else {
-                Ok(None)
-            }
-        },
+        |r| r.optional(|r| Ok(r.str()?.to_owned())),
     )
 }

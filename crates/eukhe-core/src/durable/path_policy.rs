@@ -268,11 +268,9 @@ pub(crate) async fn call_policy(
     session_policy(&deps.agent_dir, &deps.settings, workspace, &protect)
 }
 
-/// The effects of `access` to `real` under `policy`, judged on `real` as
-/// it is (no second resolution: a loop stays a loop): a search of a
-/// directory that holds a secret reads the secret.
-pub(crate) fn effects(policy: &PathPolicy, access: Access, real: &RealPath) -> ShellEffects {
-    let judged = eukhe_shell::paths::judge(policy, real);
+/// A search reads any secret below the directory. All other accesses use
+/// the path's own class, including the result of a looped resolution.
+fn effects(access: Access, judged: eukhe_shell::paths::Judged) -> ShellEffects {
     match access {
         Access::Search if judged.holds_secret => ShellEffects::read_of(PathClass::Secret),
         Access::Read | Access::List | Access::Search => ShellEffects::read_of(judged.class),
@@ -331,19 +329,30 @@ fn access_command(access: Access, real: &RealPath) -> String {
 
 impl AccessGate for DocumentsGate {
     fn check(&self, access: Access, real: &RealPath, _display: &str) -> Result<(), AccessRefusal> {
+        if self.editor.is_none() && access != Access::Write {
+            return Ok(());
+        }
+        self.allowed_effects(access, real).map(drop)
+    }
+}
+
+impl DocumentsGate {
+    // Permission and recording refer to the same resolved path and policy.
+    fn allowed_effects(
+        &self,
+        access: Access,
+        real: &RealPath,
+    ) -> Result<ShellEffects, AccessRefusal> {
+        let judged = eukhe_shell::paths::judge(&self.policy, real);
+        let effects = effects(access, judged);
         if access == Access::Write {
-            let judged = eukhe_shell::paths::judge(&self.policy, real).class;
-            if let Some(own) = eukhe_shell::paths::own_write(&self.policy, real, judged) {
-                return Err(AccessRefusal::new(DocumentsRefusal::Own {
-                    effects: ShellEffects::write_to(judged),
-                    own,
-                }));
+            if let Some(own) = eukhe_shell::paths::own_write(&self.policy, real, judged.class) {
+                return Err(AccessRefusal::new(DocumentsRefusal::Own { effects, own }));
             }
         }
         let Some(editor) = &self.editor else {
-            return Ok(());
+            return Ok(effects);
         };
-        let effects = effects(&self.policy, access, real);
         let asked = editor.asked.fetch_add(1, Ordering::Relaxed);
         let allowed = editor.runtime.block_on(editor_permission::allows(
             Some(std::sync::Arc::clone(&editor.sink)),
@@ -353,7 +362,7 @@ impl AccessGate for DocumentsGate {
             EffectClass::of_shell(effects),
         ));
         if allowed {
-            Ok(())
+            Ok(effects)
         } else {
             Err(AccessRefusal::new(DocumentsRefusal::Editor { effects }))
         }
@@ -392,9 +401,8 @@ impl RecordingGate {
 }
 
 impl AccessGate for RecordingGate {
-    fn check(&self, access: Access, real: &RealPath, display: &str) -> Result<(), AccessRefusal> {
-        self.gate.check(access, real, display)?;
-        let classes = EffectClass::of_shell(effects(&self.gate.policy, access, real));
+    fn check(&self, access: Access, real: &RealPath, _display: &str) -> Result<(), AccessRefusal> {
+        let classes = EffectClass::of_shell(self.gate.allowed_effects(access, real)?);
         if eukhe_bend::rules::irreversible::is_irreversible(&classes) {
             self.ran
                 .lock()

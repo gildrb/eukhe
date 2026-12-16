@@ -448,35 +448,96 @@ impl<'a> Parts<'a> {
     }
 }
 
+/// The mutable progress fields shared by model-issued and nested slots.
+struct ProgressFields<'a> {
+    output: &'a mut Option<String>,
+    dropped_bytes: &'a mut Option<u64>,
+    dropped_lines: &'a mut Option<u64>,
+    details: &'a mut Option<JsonValue>,
+    diagnostics: &'a mut Option<Vec<ToolDiagnostic>>,
+}
+
+/// A slot that can receive the progress of its running call.
+trait ProgressSlot {
+    fn task_id(&self) -> Option<TaskId>;
+    fn status(&self) -> ToolSlotStatus;
+    fn progress_fields(&mut self) -> ProgressFields<'_>;
+}
+
+impl ProgressSlot for ToolSlot {
+    fn task_id(&self) -> Option<TaskId> {
+        self.task_id
+    }
+
+    fn status(&self) -> ToolSlotStatus {
+        self.status
+    }
+
+    fn progress_fields(&mut self) -> ProgressFields<'_> {
+        ProgressFields {
+            output: &mut self.output,
+            dropped_bytes: &mut self.dropped_bytes,
+            dropped_lines: &mut self.dropped_lines,
+            details: &mut self.details,
+            diagnostics: &mut self.diagnostics,
+        }
+    }
+}
+
+impl ProgressSlot for NestedToolSlot {
+    fn task_id(&self) -> Option<TaskId> {
+        Some(self.task_id)
+    }
+
+    fn status(&self) -> ToolSlotStatus {
+        self.status
+    }
+
+    fn progress_fields(&mut self) -> ProgressFields<'_> {
+        ProgressFields {
+            output: &mut self.output,
+            dropped_bytes: &mut self.dropped_bytes,
+            dropped_lines: &mut self.dropped_lines,
+            details: &mut self.details,
+            diagnostics: &mut self.diagnostics,
+        }
+    }
+}
+
+/// Overlay the last published progress on every running slot that has one.
+fn overlay_progress<Slot: ProgressSlot>(
+    slots: &mut [Slot],
+    progress: &HashMap<TaskId, SlotProgress>,
+) {
+    for slot in slots {
+        let running = slot
+            .task_id()
+            .filter(|_| slot.status() == ToolSlotStatus::Running);
+        if let Some(progress) = running.and_then(|task_id| progress.get(&task_id)) {
+            let ProgressFields {
+                output,
+                dropped_bytes,
+                dropped_lines,
+                details,
+                diagnostics,
+            } = slot.progress_fields();
+            output.clone_from(&progress.output);
+            *dropped_bytes = progress.dropped_bytes;
+            *dropped_lines = progress.dropped_lines;
+            details.clone_from(&progress.details);
+            diagnostics.clone_from(&progress.diagnostics);
+        }
+    }
+}
+
 /// The view's snapshot, with the last published progress of each running
 /// call in its slot.
 fn snapshot_of(current: &Current) -> SnapshotEvent {
     let parts = Parts::of(&current.view);
     let mut tools: Vec<ToolSlot> = parts.live("tools").map_or_default(decode);
     let mut nested_tools: Vec<NestedToolSlot> = parts.live("nestedTools").map_or_default(decode);
-    let published = |task_id: Option<TaskId>, status: ToolSlotStatus| {
-        task_id
-            .filter(|_| status == ToolSlotStatus::Running)
-            .and_then(|task_id| current.progress.get(&task_id))
-    };
-    for slot in &mut tools {
-        if let Some(progress) = published(slot.task_id, slot.status) {
-            slot.output.clone_from(&progress.output);
-            slot.dropped_bytes = progress.dropped_bytes;
-            slot.dropped_lines = progress.dropped_lines;
-            slot.details.clone_from(&progress.details);
-            slot.diagnostics.clone_from(&progress.diagnostics);
-        }
-    }
-    for slot in &mut nested_tools {
-        if let Some(progress) = published(Some(slot.task_id), slot.status) {
-            slot.output.clone_from(&progress.output);
-            slot.dropped_bytes = progress.dropped_bytes;
-            slot.dropped_lines = progress.dropped_lines;
-            slot.details.clone_from(&progress.details);
-            slot.diagnostics.clone_from(&progress.diagnostics);
-        }
-    }
+    overlay_progress(&mut tools, &current.progress);
+    overlay_progress(&mut nested_tools, &current.progress);
     SnapshotEvent {
         entries: current.view.entries().to_vec(),
         run: parts.live("run").map(|run| SnapshotRun {

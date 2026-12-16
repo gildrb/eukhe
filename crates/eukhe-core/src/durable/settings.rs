@@ -412,14 +412,8 @@ fn start(opened: OpenedSession) -> BoxFuture<'static, SessionResult<Option<Servi
     async move {
         let settings = Arc::clone(&opened.deps.settings);
         let ready = settings.unshown_ready();
-        let close = Arc::new(tokio::sync::Notify::new());
-        let close_signal = Arc::clone(&close);
-        let subscription = opened.harness.subscribe_close(Arc::new(move || {
-            close_signal.notify_one();
-        }))?;
         let main = opened.main.clone();
-        let task_close = Arc::clone(&close);
-        let task = tokio::spawn(async move {
+        crate::durable::service_task::start(&opened.harness, [], move |task_close| async move {
             loop {
                 show_errors(&main, &settings.take_unshown_errors()).await;
                 let retired = settings.take_unnamed_retired();
@@ -431,16 +425,7 @@ fn start(opened: OpenedSession) -> BoxFuture<'static, SessionResult<Option<Servi
                     () = task_close.notified() => break,
                 }
             }
-        });
-        let stop: ServiceStop = Box::new(move || {
-            async move {
-                drop(subscription);
-                close.notify_one();
-                let _ = task.await;
-            }
-            .boxed()
-        });
-        Ok(Some(stop))
+        })
     }
     .boxed()
 }

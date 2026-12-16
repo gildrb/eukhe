@@ -47,18 +47,22 @@ pub enum CreationModes {
     Private,
 }
 
-impl CreationModes {
-    fn file(self) -> u32 {
-        match self {
-            Self::Umask => 0o666,
-            Self::Private => eukhe_types::platform::access::PRIVATE_FILE_MODE,
-        }
-    }
+struct CreationModePair {
+    file: u32,
+    dir: u32,
+}
 
-    fn dir(self) -> u32 {
+impl CreationModes {
+    fn modes(self) -> CreationModePair {
         match self {
-            Self::Umask => 0o777,
-            Self::Private => eukhe_types::platform::access::PRIVATE_DIR_MODE,
+            Self::Umask => CreationModePair {
+                file: 0o666,
+                dir: 0o777,
+            },
+            Self::Private => CreationModePair {
+                file: eukhe_types::platform::access::PRIVATE_FILE_MODE,
+                dir: eukhe_types::platform::access::PRIVATE_DIR_MODE,
+            },
         }
     }
 }
@@ -172,6 +176,23 @@ where
     tokio::task::spawn_blocking(work)
         .await
         .map_err(io::Error::other)?
+}
+
+/// Run blocking file system work on `path`, reporting `syscall` if it fails.
+async fn blocking_fs<T, F>(path: &str, syscall: &str, work: F) -> Result<T, FileError>
+where
+    F: FnOnce(&str) -> io::Result<T> + Send + 'static,
+    T: Send + 'static,
+{
+    let target = path.to_owned();
+    blocking(move || work(&target))
+        .await
+        .map_err(|error| fs_error(error, syscall, path))
+}
+
+/// Whether a forced removal ignores a missing path.
+fn ignored_missing(force: bool, error: &io::Error) -> bool {
+    force && error.kind() == io::ErrorKind::NotFound
 }
 
 /// Keep the open and its dependent calls in one blocking job. Report the
@@ -301,15 +322,13 @@ fn symlink_refused(path: &str, cause: io::Error) -> FileError {
 /// `mkdir(path, { recursive, mode })`: every directory it creates gets
 /// `mode` (less the umask).
 async fn make_dir(path: &str, recursive: bool, mode: u32) -> Result<(), FileError> {
-    let target = path.to_owned();
-    blocking(move || {
+    blocking_fs(path, "mkdir", move |target| {
         std::fs::DirBuilder::new()
             .recursive(recursive)
             .mode(mode)
-            .create(&target)
+            .create(target)
     })
     .await
-    .map_err(|error| fs_error(error, "mkdir", path))
 }
 
 /// Six random characters of `mkdtemp`'s template.
@@ -357,10 +376,7 @@ impl NativeExecutionEnv {
         resolved: String,
         cx: &Context,
     ) -> Result<Box<dyn TextLineReader>, FileError> {
-        let target = resolved.clone();
-        let file = blocking(move || std::fs::File::open(target))
-            .await
-            .map_err(|error| fs_error(error, "open", &resolved))?;
+        let file = blocking_fs(&resolved, "open", |target| std::fs::File::open(target)).await?;
         abort_result(cx, Some(&resolved))?;
         Ok(Box::new(NativeTextLineReader::new(file, resolved)))
     }
@@ -451,15 +467,11 @@ impl NativeExecutionEnv {
         mode: WriteMode,
         cx: &Context,
     ) -> Result<(), FileError> {
-        make_dir(
-            &paths::resolve(&[&resolved, ".."]),
-            true,
-            self.creation.dir(),
-        )
-        .await?;
+        let modes = self.creation.modes();
+        make_dir(&paths::resolve(&[&resolved, ".."]), true, modes.dir).await?;
         abort_result(cx, Some(&resolved))?;
         let mut options = OpenOptions::new();
-        options.create(true).mode(self.creation.file());
+        options.create(true).mode(modes.file);
         let content = content.to_vec();
         let write = move |mut file: File, path: &str| {
             file.write_all(&content)
@@ -550,18 +562,15 @@ impl NativeExecutionEnv {
     }
 
     async fn file_info_inner(resolved: String) -> Result<FileInfo, FileError> {
-        let target = resolved.clone();
-        let metadata = blocking(move || std::fs::symlink_metadata(target))
-            .await
-            .map_err(|error| fs_error(error, "lstat", &resolved))?;
+        let metadata = blocking_fs(&resolved, "lstat", |target| {
+            std::fs::symlink_metadata(target)
+        })
+        .await?;
         file_info_from_metadata(&resolved, &metadata)
     }
 
     async fn list_dir_inner(resolved: String, cx: &Context) -> Result<Vec<FileInfo>, FileError> {
-        let target = resolved.clone();
-        let names = blocking(move || read_names(&target))
-            .await
-            .map_err(|error| fs_error(error, "scandir", &resolved))?;
+        let names = blocking_fs(&resolved, "scandir", read_names).await?;
         listed_entry_infos(&resolved, names, cx).await
     }
 
@@ -569,20 +578,17 @@ impl NativeExecutionEnv {
         resolved: String,
         cx: &Context,
     ) -> Result<Box<dyn DirReader>, FileError> {
-        let target = resolved.clone();
-        let entries = blocking(move || std::fs::read_dir(target))
-            .await
-            .map_err(|error| fs_error(error, "opendir", &resolved))?;
+        let entries = blocking_fs(&resolved, "opendir", |target| std::fs::read_dir(target)).await?;
         abort_result(cx, Some(&resolved))?;
         Ok(Box::new(NativeDirReader::new(entries, resolved)))
     }
 
     async fn canonical_path_inner(resolved: String) -> Result<String, FileError> {
-        let target = resolved.clone();
-        blocking(move || std::fs::canonicalize(target))
-            .await
-            .map(|path| path_string(&path))
-            .map_err(|error| fs_error(error, "realpath", &resolved))
+        blocking_fs(&resolved, "realpath", |target| {
+            std::fs::canonicalize(target)
+        })
+        .await
+        .map(|path| path_string(&path))
     }
 
     async fn exists_inner(resolved: String) -> Result<bool, FileError> {
@@ -597,7 +603,7 @@ impl NativeExecutionEnv {
         let target = resolved.clone();
         let metadata = match blocking(move || std::fs::symlink_metadata(target)).await {
             Ok(metadata) => metadata,
-            Err(error) if options.force && error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) if ignored_missing(options.force, &error) => return Ok(()),
             Err(error) => return Err(fs_error(error, "lstat", &resolved)),
         };
         if metadata.is_dir() && !options.recursive {
@@ -621,7 +627,7 @@ impl NativeExecutionEnv {
         .map_err(|error| fs_error(io::Error::other(error), "open", &resolved))?;
         match removed {
             Ok(()) => Ok(()),
-            Err((_, error)) if options.force && error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err((_, error)) if ignored_missing(options.force, &error) => Ok(()),
             Err((syscall, error)) => Err(fs_error(error, syscall, &resolved)),
         }
     }
@@ -660,10 +666,7 @@ pub(super) async fn create_temp_file(
         options.suffix.as_deref().unwrap_or("")
     );
     let file_path = paths::join(&[&dir, &name]);
-    let target = file_path.clone();
-    blocking(move || std::fs::write(target, b""))
-        .await
-        .map_err(|error| fs_error(error, "open", &file_path))?;
+    blocking_fs(&file_path, "open", |target| std::fs::write(target, b"")).await?;
     Ok(file_path)
 }
 
@@ -881,7 +884,7 @@ impl FileSystem for NativeExecutionEnv {
         cx: &'a Context,
     ) -> BoxFuture<'a, Result<(), FileError>> {
         self.at_path(path, cx, move |resolved| async move {
-            make_dir(&resolved, options.recursive, self.creation.dir()).await
+            make_dir(&resolved, options.recursive, self.creation.modes().dir).await
         })
     }
 

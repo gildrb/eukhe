@@ -98,23 +98,17 @@ fn counted(entry: &EntryRecord) -> SessionResult<Counted> {
 /// the conversation's last input of another origin.
 async fn continues_made(main: &Conversation, cx: &Context) -> SessionResult<u64> {
     let mut made = 0;
-    let mut cursor = None;
-    loop {
-        let page = main
-            .entries(ConversationEntryQuery::default(), PAGE, cursor, cx)
-            .await?;
-        for entry in &page.items {
+    let mut pages = main.entry_pages(ConversationEntryQuery::default(), PAGE, cx);
+    while let Some(entries) = pages.next_page().await? {
+        for entry in &entries {
             match counted(entry)? {
                 Counted::Continuation => made += 1,
                 Counted::TurnStart => return Ok(made),
                 Counted::Other => {}
             }
         }
-        match page.next {
-            Some(next) => cursor = Some(next),
-            None => return Ok(made),
-        }
     }
+    Ok(made)
 }
 
 /// Go on with the turn the supervisor interrupted: write the row that says

@@ -46,7 +46,7 @@
 
 use std::path::Path;
 
-use eukhe_bend::wire::{Reader, WireError, Writer, NAT_MAX};
+use eukhe_bend::wire::{WireError, Writer, NAT_MAX};
 use eukhe_bend::Entry;
 use eukhe_types::daemon::{DaemonWorkerDescriptor, DaemonWorkerLifecycle};
 
@@ -173,27 +173,26 @@ fn veto_call(
         .nat(facts.now_ms)
         .nat(crate::timeouts::derived().revival_busy_evidence_max_age_ms)
         .nat(REVIVAL_CLOCK_SKEW_MS);
-    let reply = eukhe_bend::call(Entry::Revive, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let veto = match reader.tag_of(6, "a revival veto")? {
-        0 => None,
-        1 => Some(RevivalVeto::GaveUp),
-        2 => Some(RevivalVeto::SessionArchived),
-        3 => Some(RevivalVeto::LiveLeaseHeld { pid: reader.u32()? }),
-        4 => Some(RevivalVeto::NoBusyEvidence),
-        // `tag_of` answers a tag below 6: this is 5.
-        _ => {
-            let recorded_at = busy_recorded_at.ok_or(WireError::Malformed {
-                at: 0,
-                expected: "a stale veto only on a stamped busy record",
-            })?;
-            Some(RevivalVeto::StaleBusyEvidence {
-                recorded_at: recorded_at.to_string(),
-            })
-        }
-    };
-    reader.end()?;
-    Ok(veto)
+    Entry::Revive.query(&mut request, |reader| {
+        let veto = match reader.tag_of(6, "a revival veto")? {
+            0 => None,
+            1 => Some(RevivalVeto::GaveUp),
+            2 => Some(RevivalVeto::SessionArchived),
+            3 => Some(RevivalVeto::LiveLeaseHeld { pid: reader.u32()? }),
+            4 => Some(RevivalVeto::NoBusyEvidence),
+            // `tag_of` answers a tag below 6: this is 5.
+            _ => {
+                let recorded_at = busy_recorded_at.ok_or(WireError::Malformed {
+                    at: 0,
+                    expected: "a stale veto only on a stamped busy record",
+                })?;
+                Some(RevivalVeto::StaleBusyEvidence {
+                    recorded_at: recorded_at.to_string(),
+                })
+            }
+        };
+        Ok(veto)
+    })
 }
 
 /// The session file's durable state is the archived belt (#2592's stop

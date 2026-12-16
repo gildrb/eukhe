@@ -2,24 +2,21 @@
 //! conversation's live and inbox documents, its fork-aware history, its
 //! context as wire `AgentMessage` JSON, and its resolved model.
 
-use crate::types::{message_role, BlockKind, MessageRole};
+use crate::types::{message_role, MessageRole};
 use eukhe_ai::utils::text::MessageContent;
 use eukhe_chord::context::{Context, BACKGROUND_CONTEXT};
 use eukhe_chord::json::{from_json, JsonValue};
 use eukhe_core::durable::EukheSession;
 use eukhe_durable::documents::ConversationDoc;
 use eukhe_durable::harness::types::Agent;
-use eukhe_durable::harness::{Conversation, ConversationEntryQuery, Harness, LIVE_DOC};
+use eukhe_durable::harness::{Conversation, Harness, LIVE_DOC};
 use eukhe_durable::session::SessionResult;
-use eukhe_durable::types::{ConversationId, DocumentReaderExt, EntryRecord};
+use eukhe_durable::types::{ConversationId, DocumentReaderExt};
 use eukhe_types::pi_ai::{Model, UserContent};
 use serde_json::Value;
 
 use super::error::DocReadError;
 use crate::worker::durable_host::wire_messages::transcript_messages_of;
-
-/// Entries read per history page.
-const HISTORY_PAGE: usize = 256;
 
 /// The context the RPC handlers run their durable operations under: the
 /// connection never cancels an admitted operation (the TS handlers await
@@ -55,27 +52,6 @@ pub(crate) async fn is_busy(
         .await?
         .run
         .is_some())
-}
-
-/// The fork-aware history of `conversation`, oldest first.
-pub(crate) async fn history_entries(
-    conversation: &Conversation,
-    cx: &Context,
-) -> SessionResult<Vec<EntryRecord>> {
-    let mut entries = Vec::new();
-    let mut cursor = None;
-    loop {
-        let page = conversation
-            .entries(ConversationEntryQuery::default(), HISTORY_PAGE, cursor, cx)
-            .await?;
-        entries.extend(page.items);
-        match page.next {
-            Some(next) => cursor = Some(next),
-            None => break,
-        }
-    }
-    entries.reverse();
-    Ok(entries)
 }
 
 /// The active context of `conversation` as wire `AgentMessage` JSON (TS
@@ -120,16 +96,9 @@ pub(crate) fn last_assistant_text(messages: &[Value]) -> Option<String> {
         .rev()
         .find(|message| message_role(message) == Some(MessageRole::Assistant))?;
     Some(
-        message
-            .get("content")
-            .and_then(Value::as_array)
-            .map_or_default(|blocks| {
-                blocks
-                    .iter()
-                    .filter(|block| BlockKind::of(block) == BlockKind::Text)
-                    .filter_map(|block| block.get("text").and_then(Value::as_str))
-                    .collect::<String>()
-            }),
+        message["content"]
+            .as_array()
+            .map_or_default(|blocks| crate::types::text_blocks(blocks).collect()),
     )
 }
 

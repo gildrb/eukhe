@@ -213,6 +213,12 @@ impl SupervisorChildSessionsInner {
             .map(ChildWorkspace::at)
     }
 
+    /// The child workspace, when its copies were created (not deleted).
+    fn created_child_workspace(&self, child_id: &str) -> Result<Option<ChildWorkspace>> {
+        let workspace = self.child_workspace(child_id)?;
+        Ok(workspace.is_created().then_some(workspace))
+    }
+
     /// Send `make(selector)` for keyed request `request` once; a child no
     /// worker answers has no run to `verb` (it is a no-op).
     async fn keyed_child_command(
@@ -922,10 +928,9 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
     ) -> durable::RlmHostFuture<'_, Option<ScopedHandback>> {
         let this = Arc::clone(&self.inner);
         Box::pin(async move {
-            let workspace = this.child_workspace(&request.rlm_child_id)?;
-            if !workspace.is_created() {
+            let Some(workspace) = this.created_child_workspace(&request.rlm_child_id)? else {
                 return Ok(None);
-            }
+            };
             // The child stops first (its kernel and background jobs with
             // its worker), as for a delete: it writes nothing during or
             // after the merge, and a later wake starts its kernel in the
@@ -968,10 +973,9 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
                 handback: request,
                 progress,
             } = request;
-            let workspace = this.child_workspace(&request.rlm_child_id)?;
-            if !workspace.is_created() {
+            let Some(workspace) = this.created_child_workspace(&request.rlm_child_id)? else {
                 return Ok(None);
-            }
+            };
             let parent_cwd = this
                 .identity
                 .lock()
@@ -1071,8 +1075,10 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
     ) -> durable::RlmHostFuture<'_, Option<Patch>> {
         let this = Arc::clone(&self.inner);
         Box::pin(async move {
-            let workspace = this.child_workspace(&request.rlm_child_id)?;
-            if !workspace.is_created() || workspace.is_handed_back() {
+            let Some(workspace) = this.created_child_workspace(&request.rlm_child_id)? else {
+                return Ok(None);
+            };
+            if workspace.is_handed_back() {
                 return Ok(None);
             }
             let changed = workspace.changed().await.with_context(|| {

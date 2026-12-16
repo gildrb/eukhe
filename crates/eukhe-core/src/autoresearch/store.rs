@@ -10,8 +10,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context as _};
-use eukhe_bend::rules::autoresearch::{Config, Direction, Event, Lab, Mode, Status};
-use serde::{Deserialize, Serialize};
+use eukhe_bend::rules::autoresearch::{Event, Lab};
 
 /// The log file in a store directory.
 const EVENTS: &str = "events.jsonl";
@@ -79,9 +78,9 @@ impl Store {
         let body = std::str::from_utf8(&text[..whole])
             .with_context(|| format!("{} is not UTF-8", path.display()))?;
         for (index, line) in body.lines().enumerate() {
-            let stored: Stored = serde_json::from_str(line)
+            let event: Event = serde_json::from_str(line)
                 .with_context(|| format!("{} line {}", path.display(), index + 1))?;
-            if let Err(refusal) = lab.step(&stored.into_event())? {
+            if let Err(refusal) = lab.step(&event)? {
                 bail!(
                     "{} line {}: the Lab refuses the logged event: {}",
                     path.display(),
@@ -122,8 +121,8 @@ impl Store {
     /// # Errors
     ///
     /// The write or the sync fails.
-    pub(crate) fn append(&mut self, event: Event, durability: Durability) -> anyhow::Result<()> {
-        let mut line = serde_json::to_string(&Stored::of(event))?;
+    pub(crate) fn append(&mut self, event: &Event, durability: Durability) -> anyhow::Result<()> {
+        let mut line = serde_json::to_string(event)?;
         line.push('\n');
         let path = self.dir.join(EVENTS);
         let log = match &mut self.log {
@@ -160,177 +159,5 @@ impl Store {
     /// The notes file.
     pub(crate) fn notes_path(&self) -> PathBuf {
         self.dir.join(NOTES)
-    }
-}
-
-/// One logged event: the JSON form of a Lab [`Event`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "event", rename_all = "snake_case")]
-enum Stored {
-    Init {
-        config: StoredConfig,
-        new_segment: bool,
-        harness: bool,
-    },
-    Start {
-        run: u32,
-    },
-    Line {
-        text: String,
-    },
-    Finish {
-        exit_code: i32,
-        timed_out: bool,
-    },
-    Log {
-        status: StoredStatus,
-        description: String,
-        justification: Option<String>,
-        deviations: u32,
-    },
-    Flag {
-        run: u32,
-        reason: String,
-    },
-    Mode {
-        on: bool,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct StoredConfig {
-    name: String,
-    goal: String,
-    metric: String,
-    unit: String,
-    higher_is_better: bool,
-    secondary: Vec<String>,
-    scope: Vec<String>,
-    off_limits: Vec<String>,
-    max_iterations: Option<u32>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum StoredStatus {
-    Keep,
-    Discard,
-    Crash,
-    ChecksFailed,
-}
-
-impl From<Status> for StoredStatus {
-    fn from(status: Status) -> Self {
-        match status {
-            Status::Keep => Self::Keep,
-            Status::Discard => Self::Discard,
-            Status::Crash => Self::Crash,
-            Status::ChecksFailed => Self::ChecksFailed,
-        }
-    }
-}
-
-impl Stored {
-    fn of(event: Event) -> Self {
-        match event {
-            Event::Init {
-                config,
-                new_segment,
-                harness,
-            } => Self::Init {
-                config: StoredConfig {
-                    name: config.name,
-                    goal: config.goal,
-                    metric: config.metric,
-                    unit: config.unit,
-                    higher_is_better: config.direction == Direction::Higher,
-                    secondary: config.secondary,
-                    scope: config.scope,
-                    off_limits: config.off_limits,
-                    max_iterations: config.max_iterations,
-                },
-                new_segment,
-                harness,
-            },
-            Event::Start { run } => Self::Start { run },
-            Event::Line { text } => Self::Line { text },
-            Event::Finish {
-                exit_code,
-                timed_out,
-            } => Self::Finish {
-                exit_code,
-                timed_out,
-            },
-            Event::Log {
-                status,
-                description,
-                justification,
-                deviations,
-            } => Self::Log {
-                status: status.into(),
-                description,
-                justification,
-                deviations,
-            },
-            Event::Flag { run, reason } => Self::Flag { run, reason },
-            Event::SetMode(mode) => Self::Mode {
-                on: mode == Mode::On,
-            },
-        }
-    }
-
-    fn into_event(self) -> Event {
-        match self {
-            Self::Init {
-                config,
-                new_segment,
-                harness,
-            } => Event::Init {
-                config: Config {
-                    name: config.name,
-                    goal: config.goal,
-                    metric: config.metric,
-                    unit: config.unit,
-                    direction: if config.higher_is_better {
-                        Direction::Higher
-                    } else {
-                        Direction::Lower
-                    },
-                    secondary: config.secondary,
-                    scope: config.scope,
-                    off_limits: config.off_limits,
-                    max_iterations: config.max_iterations,
-                },
-                new_segment,
-                harness,
-            },
-            Self::Start { run } => Event::Start { run },
-            Self::Line { text } => Event::Line { text },
-            Self::Finish {
-                exit_code,
-                timed_out,
-            } => Event::Finish {
-                exit_code,
-                timed_out,
-            },
-            Self::Log {
-                status,
-                description,
-                justification,
-                deviations,
-            } => Event::Log {
-                status: match status {
-                    StoredStatus::Keep => Status::Keep,
-                    StoredStatus::Discard => Status::Discard,
-                    StoredStatus::Crash => Status::Crash,
-                    StoredStatus::ChecksFailed => Status::ChecksFailed,
-                },
-                description,
-                justification,
-                deviations,
-            },
-            Self::Flag { run, reason } => Event::Flag { run, reason },
-            Self::Mode { on } => Event::SetMode(if on { Mode::On } else { Mode::Off }),
-        }
     }
 }

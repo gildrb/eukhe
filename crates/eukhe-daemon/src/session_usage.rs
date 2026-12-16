@@ -25,6 +25,7 @@ use std::io::{BufRead, BufReader};
 use std::path::Path;
 
 use eukhe_types::ai::{Usage, UsageCost};
+use eukhe_types::pi_ai::IndexMap;
 use eukhe_types::JsNumber;
 
 use crate::session_store::EntryType;
@@ -66,59 +67,46 @@ pub fn session_usage_summary_from(usage: &Usage) -> Option<SessionUsageSummary> 
     })
 }
 
-/// The per-assistant usage map. TS uses a `Map`: a later write replaces in
-/// place and iteration keeps first-insertion order — the final summary
-/// sums the cost floats in exactly the order TS does. The id index keeps
-/// `set`/`contains` constant-time over that insertion order (a plain
-/// `HashMap` would reorder the sums; a bare vec scan is the O(n²) fold
-/// long sessions would stall on).
-#[derive(Default, Clone)]
-struct AssistantUsageById {
-    entries: Vec<(String, Usage)>,
-    index: std::collections::HashMap<String, usize>,
-}
+/// Replacing an assistant keeps its first position: cost additions follow
+/// insertion order, including after a sidecar reload.
+mod assistant_rows {
+    use super::{IndexMap, PersistedUsage, Usage};
+    use serde::de::{SeqAccess, Visitor};
+    use serde::{Deserializer, Serializer};
 
-impl AssistantUsageById {
-    fn contains(&self, id: &str) -> bool {
-        self.index.contains_key(id)
-    }
-
-    /// The retained-entry count: TS `state.acc.assistantUsageById.size`.
-    pub(crate) fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    fn set(&mut self, id: &str, usage: Usage) {
-        if let Some(at) = self.index.get(id) {
-            self.entries[*at].1 = usage;
-        } else {
-            self.index.insert(id.to_string(), self.entries.len());
-            self.entries.push((id.to_string(), usage));
-        }
-    }
-}
-
-/// The persisted sidecar's per-assistant map: the entries vec in its
-/// insertion order (the fold's float-sum order — the index rebuilds from
-/// it on load, exactly what `set` maintains).
-impl Serialize for AssistantUsageById {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    pub(super) fn serialize<S: Serializer>(
+        entries: &IndexMap<String, Usage>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
         serializer.collect_seq(
-            self.entries
+            entries
                 .iter()
-                .map(|(id, usage)| (id.as_str(), PersistedUsage::from(*usage))),
+                .map(|(id, usage)| (id, PersistedUsage::from(*usage))),
         )
     }
-}
 
-impl<'de> Deserialize<'de> for AssistantUsageById {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let entries = Vec::<(String, PersistedUsage)>::deserialize(deserializer)?;
-        let mut map = AssistantUsageById::default();
-        for (id, usage) in entries {
-            map.set(&id, Usage::from(usage));
+    struct Rows;
+
+    impl<'de> Visitor<'de> for Rows {
+        type Value = IndexMap<String, Usage>;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("a sequence of assistant IDs and usage records")
         }
-        Ok(map)
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut rows: A) -> Result<Self::Value, A::Error> {
+            let mut entries = IndexMap::new();
+            while let Some((id, usage)) = rows.next_element::<(String, PersistedUsage)>()? {
+                entries.insert(id, Usage::from(usage));
+            }
+            Ok(entries)
+        }
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<IndexMap<String, Usage>, D::Error> {
+        deserializer.deserialize_seq(Rows)
     }
 }
 
@@ -282,7 +270,8 @@ mod usage_bits {
 /// the old build's prefix fold.
 #[derive(Default, Clone, Serialize, Deserialize)]
 pub struct UsageScan {
-    assistant_usage_by_id: AssistantUsageById,
+    #[serde(with = "assistant_rows")]
+    assistant_usage_by_id: IndexMap<String, Usage>,
     #[serde(with = "usage_bits")]
     attributed_child_usage: Usage,
     #[serde(with = "usage_bits")]
@@ -296,19 +285,10 @@ impl UsageScan {
         self.assistant_usage_by_id.len()
     }
 
-    /// TS `foldSessionScanLine`: the raw assistant usage keyed by entry id.
-    /// Only an assistant row with a usage block lands in the map.
-    pub(crate) fn fold_message(
-        &mut self,
-        id: &str,
-        role: Option<MessageRole>,
-        usage: Option<Usage>,
-    ) {
-        if role != Some(MessageRole::Assistant) {
-            return;
-        }
+    /// Record the billed assistant, moving an escaped ID out of the parser.
+    pub(crate) fn fold_assistant(&mut self, id: Cow<'_, str>, usage: Option<Usage>) {
         if let Some(usage) = usage {
-            self.assistant_usage_by_id.set(id, usage);
+            self.assistant_usage_by_id.insert(id.into_owned(), usage);
         }
     }
 
@@ -328,8 +308,8 @@ impl UsageScan {
         else {
             return;
         };
-        if self.assistant_usage_by_id.contains(target_id) {
-            self.assistant_usage_by_id.set(target_id, aggregate_usage);
+        if let Some(usage) = self.assistant_usage_by_id.get_mut(target_id) {
+            *usage = aggregate_usage;
             self.attributed_child_usage.add_usage(&child_usage);
         }
     }
@@ -348,7 +328,7 @@ impl UsageScan {
     #[must_use]
     pub fn totals(&self) -> SessionUsageTotals {
         let mut total = Usage::default();
-        for (_, usage) in &self.assistant_usage_by_id.entries {
+        for usage in self.assistant_usage_by_id.values() {
             total.add_usage(usage);
         }
         total.add_usage(&self.summarization_usage);
@@ -399,16 +379,15 @@ struct ScanMessage<'a> {
 impl ScanEntry<'_> {
     /// The standalone scanner's dispatch: fold this parsed entry into a
     /// scan (the same fold the listing scan drives).
-    fn fold_into(&self, scan: &mut UsageScan) {
+    fn fold_into(self, scan: &mut UsageScan) {
         match self.type_ {
             EntryType::Message => {
-                let (role, usage) = self.message.as_ref().map_or((None, None), |message| {
-                    (
-                        message.role.as_deref().map(MessageRole::parse),
-                        message.usage.map(Usage::from),
-                    )
-                });
-                scan.fold_message(&self.id, role, usage);
+                let Some(message) = self.message else {
+                    return;
+                };
+                if message.role.as_deref().map(MessageRole::parse) == Some(MessageRole::Assistant) {
+                    scan.fold_assistant(self.id, message.usage.map(Usage::from));
+                }
             }
             EntryType::ChildUsageAttributed => scan.fold_child_attribution(
                 self.target_id.as_deref(),

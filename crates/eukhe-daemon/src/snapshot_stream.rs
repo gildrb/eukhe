@@ -160,8 +160,8 @@ pub(crate) fn stream_attach(
         .get("lastEventCursor")
         .and_then(|cursor| cursor.get("generation"))
         .and_then(Value::as_str)
-        .ok_or_else(|| anyhow!("Session snapshot is missing its event cursor"))?
-        .to_string();
+        .ok_or_else(|| anyhow!("Session snapshot is missing its event cursor"))?;
+    let stream_id = snapshot_stream_id(active_session_id, generation, last_event_sequence);
     let snapshot = object
         .get_mut("snapshot")
         .and_then(Value::as_object_mut)
@@ -172,7 +172,7 @@ pub(crate) fn stream_attach(
         .and_then(Value::as_u64)
         .ok_or_else(|| anyhow!("Session snapshot is missing its message count"))?;
     let stream = SnapshotStream {
-        id: snapshot_stream_id(active_session_id, &generation, last_event_sequence),
+        id: stream_id,
         message_count,
         target_chunk_bytes: SNAPSHOT_TARGET_CHUNK_BYTES as u64,
     };
@@ -183,9 +183,7 @@ pub(crate) fn stream_attach(
     // Legacy (non-slim) attach results duplicate the transcript at the top
     // level; the streamed form drops the copy instead of shipping it empty.
     match object.get_mut("messages") {
-        Some(Value::Array(_)) => {
-            object.insert("messages".to_string(), Value::Array(Vec::new()));
-        }
+        Some(Value::Array(messages)) => *messages = Vec::new(),
         Some(Value::Null) | None => {
             object.remove("messages");
         }
@@ -291,12 +289,11 @@ fn snapshot_event_lines(
             ))
         }
     };
-    let snapshot_header = data.get("snapshot").cloned().unwrap_or_else(|| json!({}));
     let mut lines = vec![json!({
         "type": "session_snapshot_begin",
         "activeSessionId": active_session_id,
         "snapshotId": stream.id,
-        "snapshot": snapshot_header,
+        "snapshot": &data["snapshot"],
         "messageCount": stream.message_count,
         "targetChunkBytes": stream.target_chunk_bytes,
         "purpose": purpose,
@@ -319,11 +316,8 @@ fn snapshot_event_lines(
         "activeSessionId": active_session_id,
         "snapshotId": stream.id,
         "chunkCount": chunk_count,
-        "lastEventSequence": data
-            .get("lastEventSequence")
-            .cloned()
-            .unwrap_or(Value::Null),
-        "lastEventCursor": data.get("lastEventCursor").cloned().unwrap_or(Value::Null),
+        "lastEventSequence": &data["lastEventSequence"],
+        "lastEventCursor": &data["lastEventCursor"],
     }));
     SnapshotStreamEvents::Streamed(lines)
 }

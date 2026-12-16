@@ -27,7 +27,7 @@
 //! [`key`] is the idempotency key every send of one effect carries: two
 //! effects never share one (`once_key_distinct`).
 
-use crate::wire::{read_reply, reject_error, Reader, WireError, Writer};
+use crate::wire::{reject_error, Reader, WireError, Writer};
 use crate::{call, expect_core, Entry, Stepper};
 
 /// How the run of an effect comes back after a restart.
@@ -144,8 +144,8 @@ impl Effect {
     /// An effect with no record yet.
     #[must_use]
     pub fn open() -> Effect {
-        let (stepper, reply) = expect_core(Entry::Once, Stepper::open(Entry::Once, ""));
-        let life = expect_core(Entry::Once, read_reply(&reply, get_life));
+        let opened = Stepper::open_with(Entry::Once, |_| {}, get_life);
+        let (stepper, life) = expect_core(Entry::Once, opened);
         Effect { stepper, life }
     }
 

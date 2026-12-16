@@ -38,44 +38,16 @@ pub type ThinkingLevelMap = std::collections::BTreeMap<ModelThinkingLevel, Optio
 // Provider options
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Transport {
-    Sse,
-    Websocket,
-    #[serde(rename = "websocket-cached")]
-    WebsocketCached,
-    Auto,
-}
+pub use crate::pi_ai::Transport;
 
-crate::pi_ai::string_enum! {
-    /// TS `ServiceTier = "auto" | "default" | "flex" | "scale" | "priority" | null`.
-    /// The wire value can be absent or an explicit null, both mapping to `None`.
-    pub enum ServiceTier {
-        Auto => "auto",
-        Default => "default",
-        Flex => "flex",
-        Scale => "scale",
-        Priority => "priority",
-    }
-}
-
+/// TS `ServiceTier = "auto" | "default" | "flex" | "scale" | "priority" | null`.
+/// The wire value can be absent or an explicit null, both mapping to `None`.
+pub use crate::pi_ai::ServiceTier;
 // ---------------------------------------------------------------------------
 // Content blocks
 // ---------------------------------------------------------------------------
 
-/// An explicit prompt-cache breakpoint on a content block: a cacheable
-/// prefix of the request may end right after the marked block. Providers
-/// with explicit cache marks (Anthropic `cache_control`, Bedrock
-/// `cachePoint`, `OpenAI` Responses `prompt_cache_breakpoint`) emit one mark
-/// per marked block within their per-request mark budget; providers without
-/// explicit marks ignore it. The chat memory marks the pieces of its view.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum CacheBreakpoint {
-    /// The provider's default (shortest) cache lifetime.
-    Ephemeral,
-}
+pub use crate::pi_ai::CacheBreakpoint;
 
 /// Text content block (`type: "text"`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

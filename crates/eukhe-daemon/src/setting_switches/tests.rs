@@ -192,21 +192,25 @@ async fn cycle_model_applies_the_scoped_thinking_level() {
     } else {
         "mock-1"
     };
-    let scoped = worker
-        .dispatch(
-            "set_scoped_models",
-            &json!({
-                "scopedModels": [
-                    { "model": { "provider": "local-inference", "id": current } },
-                    {
-                        "model": { "provider": "local-inference", "id": other },
-                        "thinkingLevel": "high",
-                    }
-                ]
-            }),
-        )
+    let scoped = json!([
+        { "model": { "provider": "local-inference", "id": current } },
+        { "model": { "provider": "local-inference", "id": "unavailable-id" } },
+        {
+            "model": { "provider": "local-inference", "id": other },
+            "thinkingLevel": "high",
+            "extra": "preserved",
+        },
+        {
+            "model": { "provider": "local-inference", "id": current },
+            "thinkingLevel": "low",
+        },
+    ]);
+    let response = worker
+        .dispatch("set_scoped_models", &json!({ "scopedModels": scoped }))
         .await;
-    assert!(scoped.success, "scoped fixture: {scoped:?}");
+    assert!(response.success, "scoped fixture: {response:?}");
+    assert_eq!(connection_state(&worker).await["scopedModels"], scoped);
+
     let response = worker.dispatch("cycle_model", &json!({})).await;
     assert!(response.success, "cycle: {response:?}");
     let data = response.data.expect("cycle data");
@@ -215,6 +219,22 @@ async fn cycle_model_applies_the_scoped_thinking_level() {
     assert_eq!(data["thinkingLevel"], json!("high"));
     let state = connection_state(&worker).await;
     assert_eq!(state["thinkingLevel"], json!("high"), "{state}");
+
+    let response = worker
+        .dispatch(
+            "set_scoped_models",
+            &json!({
+                "scopedModels": [
+                    { "model": { "provider": "local-inference", "id": "unavailable-id" } },
+                    { "model": { "provider": "local-inference", "id": current } },
+                ]
+            }),
+        )
+        .await;
+    assert!(response.success, "single-model scope: {response:?}");
+    let response = worker.dispatch("cycle_model", &json!({})).await;
+    assert!(response.success, "single-model cycle: {response:?}");
+    assert_eq!(response.data, Some(Value::Null));
 }
 
 /// The create's `models` config resolves into the session's scoped list
@@ -470,9 +490,9 @@ async fn queue_mode_switches_update_the_state() {
     }
 }
 
-/// `set_auto_retry` sets the toggle the session's retry policy reads.
+/// Missing `enabled` rejects a retry switch but turns compaction off.
 #[tokio::test]
-async fn set_auto_retry_sets_the_session_toggle() {
+async fn retry_and_compaction_keep_their_distinct_enabled_defaults() {
     let dir = tempfile::tempdir().expect("tempdir");
     let worker = created_worker(dir.path(), Some(faux_script(false))).await;
     let response = worker
@@ -483,8 +503,38 @@ async fn set_auto_retry_sets_the_session_toggle() {
         session_settings(&worker).cvars().value_of("retry.enabled"),
         Some(json!(false))
     );
-    let response = worker.dispatch("set_auto_retry", &json!({})).await;
-    assert!(!response.success);
+
+    for payload in [json!({}), json!({ "enabled": "true" })] {
+        let response = worker.dispatch("set_auto_retry", &payload).await;
+        assert!(!response.success);
+        assert_eq!(
+            response.error.as_deref(),
+            Some("set_auto_retry requires enabled")
+        );
+    }
+    assert_eq!(
+        session_settings(&worker).cvars().value_of("retry.enabled"),
+        Some(json!(false))
+    );
+
+    let response = worker
+        .dispatch("set_auto_compaction", &json!({ "enabled": true }))
+        .await;
+    assert!(response.success, "failed: {response:?}");
+    assert_eq!(
+        session_settings(&worker)
+            .cvars()
+            .value_of("compaction.enabled"),
+        Some(json!(true))
+    );
+    let response = worker.dispatch("set_auto_compaction", &json!({})).await;
+    assert!(response.success, "failed: {response:?}");
+    assert_eq!(
+        session_settings(&worker)
+            .cvars()
+            .value_of("compaction.enabled"),
+        Some(json!(false))
+    );
 }
 
 /// Regression (S4 scope leak): the switches wrote the global

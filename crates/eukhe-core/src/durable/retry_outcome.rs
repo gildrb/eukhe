@@ -41,13 +41,14 @@ use eukhe_durable::types::{
 };
 use eukhe_types::pi_ai::{AssistantMessage, Message, StopReason, UserContent};
 use futures::FutureExt;
-use serde::{Deserialize, Serialize};
 
 use super::{custom_entry_draft, HostDeps, OpenedSession, ServiceStop};
 use crate::durable::messages::{
     provider_retry_exhausted_text, provider_retry_recovered_text,
     PROVIDER_RETRY_OUTCOME_CUSTOM_TYPE,
 };
+
+pub use crate::durable::OutcomesState;
 
 /// The extension name.
 pub const RETRY_OUTCOME_EXTENSION: &str = "eukhe.retry_outcome";
@@ -69,13 +70,6 @@ static OUTCOMES_DOC: ConversationDoc<OutcomesState> = match ConversationDoc::def
     Ok(token) => token,
     Err(_) => panic!("eukhe.provider_retry.outcomes has a valid version"),
 };
-
-/// The ending entry ids whose episode already produced its row, `true`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct OutcomesState {
-    /// The ending entry ids already recorded.
-    pub recorded: HashMap<String, bool>,
-}
 
 /// One episode end the observer services.
 #[derive(Debug, PartialEq)]
@@ -101,7 +95,7 @@ fn start(
     opened: OpenedSession,
 ) -> futures::future::BoxFuture<'static, SessionResult<Option<ServiceStop>>> {
     async move {
-        let (events, mut event_rx) = tokio::sync::mpsc::unbounded_channel::<Observed>();
+        let (events, event_rx) = tokio::sync::mpsc::unbounded_channel::<Observed>();
         // Conversations with a retry scheduled since their last episode
         // end: only those turn a settled answer into a recovered row (a
         // first-try answer needs no entry scan). In memory: a worker
@@ -126,40 +120,13 @@ fn start(
                 }
             },
         ))?;
-        let close = Arc::new(tokio::sync::Notify::new());
-        let close_signal = Arc::clone(&close);
-        let subscription = opened.harness.subscribe_close(Arc::new(move || {
-            close_signal.notify_one();
-        }))?;
         let harness = opened.harness.clone();
         let models = opened.deps.models.clone();
-        let task_close = Arc::clone(&close);
-        let task = tokio::spawn(async move {
-            loop {
-                tokio::select! {
-                    event = event_rx.recv() => {
-                        let Some(event) = event else { break };
-                        service(&harness, &models, event).await;
-                    }
-                    () = task_close.notified() => {
-                        while let Ok(event) = event_rx.try_recv() {
-                            service(&harness, &models, event).await;
-                        }
-                        break;
-                    }
-                }
-            }
-        });
-        let stop: ServiceStop = Box::new(move || {
-            async move {
-                drop(commits);
-                drop(subscription);
-                close.notify_one();
-                let _ = task.await;
-            }
-            .boxed()
-        });
-        Ok(Some(stop))
+        crate::durable::service_task::start(&opened.harness, [commits], move |close| {
+            crate::durable::service_task::drain(event_rx, close, async move |event| {
+                service(&harness, &models, event).await;
+            })
+        })
     }
     .boxed()
 }
@@ -335,20 +302,16 @@ async fn failed_attempts_before(
     cx: &Context,
 ) -> anyhow::Result<Vec<AssistantMessage>> {
     let mut failed = Vec::new();
-    let mut cursor = None;
-    loop {
-        let page = conversation
-            .entries(
-                ConversationEntryQuery {
-                    max_entry_id: Some(entry_id),
-                    ..ConversationEntryQuery::default()
-                },
-                16,
-                cursor,
-                cx,
-            )
-            .await?;
-        for entry in page.items.into_iter().filter(|entry| entry.id < entry_id) {
+    let mut pages = conversation.entry_pages(
+        ConversationEntryQuery {
+            max_entry_id: Some(entry_id),
+            ..ConversationEntryQuery::default()
+        },
+        16,
+        cx,
+    );
+    while let Some(entries) = pages.next_page().await? {
+        for entry in entries.into_iter().filter(|entry| entry.id < entry_id) {
             let attempt = (entry.kind == ASSISTANT_ENTRY.kind())
                 .then(|| {
                     entry
@@ -365,11 +328,8 @@ async fn failed_attempts_before(
             };
             failed.push(message);
         }
-        let Some(next) = page.next else {
-            return Ok(failed);
-        };
-        cursor = Some(next);
     }
+    Ok(failed)
 }
 
 /// The episode's row: `(success, attempts, error)` over the old texts, or
@@ -450,31 +410,7 @@ async fn record_row(
         crate::durable::rlm::now_millis(),
     )?;
     let key = entry_id.to_string();
-    let conversation_id = conversation.id();
-    conversation
-        .commit(
-            move |tx| async move {
-                let draft = tx.doc(&OUTCOMES_DOC, conversation_id).await?;
-                let mut recorded: HashMap<String, bool> = match draft.get("recorded")? {
-                    Some(item) => eukhe_chord::json::from_json(&item.to_value()?)?,
-                    None => HashMap::new(),
-                };
-                if recorded.contains_key(key.as_str()) {
-                    return Ok(());
-                }
-                recorded.insert(key, true);
-                draft.set(
-                    "recorded",
-                    eukhe_chord::json::to_json(&recorded)
-                        .map_err(eukhe_durable::session::SessionError::other)?,
-                )?;
-                tx.append_entry(conversation_id, draft_entry).await?;
-                Ok(())
-            },
-            cx,
-        )
-        .await?;
-    Ok(())
+    crate::durable::append_recorded_entry(conversation, &OUTCOMES_DOC, key, draft_entry, cx).await
 }
 
 #[cfg(test)]

@@ -18,7 +18,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use eukhe_bend::wire::{Reader, Writer, NAT_MAX};
+use eukhe_bend::wire::{Writer, NAT_MAX};
 use eukhe_bend::{Entry, Error};
 
 /// The suffix of the lock file beside the directory it guards.
@@ -116,14 +116,12 @@ fn keeps(files: &[Leftover]) -> Result<Vec<bool>, Error> {
             Leftover::Other => request.tag(2).bool(true),
         };
     }
-    let reply = eukhe_bend::call(Entry::KernelLocal, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let count = reader.count()?;
-    let kept = (0..count)
-        .map(|_| reader.bool())
-        .collect::<Result<Vec<bool>, _>>()?;
-    reader.end()?;
-    Ok(kept)
+    Entry::KernelLocal.query(&mut request, |reader| {
+        let count = reader.count()?;
+        (0..count)
+            .map(|_| reader.bool())
+            .collect::<Result<Vec<bool>, _>>()
+    })
 }
 
 /// Remove the leftovers of attempts whose process is gone: an attempt's
@@ -194,16 +192,14 @@ fn verdict(seen: Seen) -> Result<Verdict, Error> {
         Seen::NoOwner(None) => request.tag(3).none(),
         Seen::NoOwner(Some(age_ms)) => request.tag(3).some().nat(age_ms.min(NAT_MAX)),
     };
-    let reply = eukhe_bend::call(Entry::KernelLocal, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let verdict = match reader.tag_of(3, "a lock attempt's end")? {
-        0 => Verdict::Got,
-        1 => Verdict::Busy,
-        // `tag_of` answers a tag below 3: this is 2.
-        _ => Verdict::Free,
-    };
-    reader.end()?;
-    Ok(verdict)
+    Entry::KernelLocal.query(&mut request, |reader| {
+        Ok(match reader.tag_of(3, "a lock attempt's end")? {
+            0 => Verdict::Got,
+            1 => Verdict::Busy,
+            // `tag_of` answers a tag below 3: this is 2.
+            _ => Verdict::Free,
+        })
+    })
 }
 
 /// The age of the lock at `lock_path` in ms; `None` when its mtime cannot

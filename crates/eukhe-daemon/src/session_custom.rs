@@ -14,6 +14,7 @@ use eukhe_durable::harness::Conversation;
 use eukhe_types::daemon::SessionEvent;
 use eukhe_types::input_origin::InputOrigin;
 use eukhe_types::pi_ai::UserContent;
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::worker::{parse_prompt_images, submit_input, CommandResult, InputRequest, Worker};
@@ -28,9 +29,9 @@ impl Worker {
     /// broadcasts its `message_start`/`message_end` pair.
     pub(crate) async fn handle_append_custom_message(&self, payload: &Value) -> CommandResult {
         let hosted = self.ready_session()?;
-        let message = custom_message_value(payload.get("message"))
+        let row = CustomRow::parse(payload.get("message"))
             .ok_or_else(|| anyhow::Error::msg("append_custom_message requires a custom message"))?;
-        write_custom_row(&hosted.main()?, &message).await?;
+        write_custom_row(&hosted.main()?, row).await?;
         Ok(None)
     }
 
@@ -46,11 +47,11 @@ impl Worker {
             .ok_or_else(|| anyhow::Error::msg("restore_next_turn requires a messages array"))?;
         let rows = messages
             .iter()
-            .map(|message| custom_message_value(Some(message)))
+            .map(|message| CustomRow::parse(Some(message)))
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| anyhow::Error::msg("restore_next_turn requires custom messages"))?;
         let main = hosted.main()?;
-        for row in &rows {
+        for row in rows {
             write_custom_row(&main, row).await?;
         }
         Ok(None)
@@ -197,30 +198,21 @@ impl Worker {
     }
 }
 
-/// Write one wire custom row (`custom_message_value` shape) as an
-/// `eukhe.custom` entry on `conversation`: at once when idle or when the
-/// row is display-only (no model text), else at the next boundary.
+/// Write one validated custom row as an `eukhe.custom` entry on
+/// `conversation`: at once when idle or when display-only, else at the next
+/// boundary.
 pub(crate) async fn write_custom_row(
     conversation: &Conversation,
-    row: &Value,
+    row: CustomRow<'_>,
 ) -> anyhow::Result<()> {
-    let custom_type = row
-        .get("customType")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
-    let content: UserContent =
-        serde_json::from_value(row.get("content").cloned().unwrap_or(Value::Null))?;
-    let display = row.get("display").and_then(Value::as_bool).unwrap_or(true);
-    let details = row
-        .get("details")
-        .cloned()
-        .filter(|details| !details.is_null());
-    let timestamp = row
-        .get("timestamp")
-        .and_then(Value::as_u64)
-        .unwrap_or_else(crate::util::now_ms);
-    let entry = custom_entry_draft(custom_type, content, display, details, timestamp)?;
+    let content = UserContent::deserialize(row.content)?;
+    let entry = custom_entry_draft(
+        row.custom_type,
+        content,
+        row.display,
+        row.details.cloned(),
+        row.timestamp,
+    )?;
     conversation
         .submit(
             WriteSubmissionDraft {
@@ -233,32 +225,34 @@ pub(crate) async fn write_custom_row(
     Ok(())
 }
 
-/// The wire `CustomMessage` form (TS `Pick<CustomMessage, "customType" |
-/// "content" | "display" | "details">` plus the row's timestamp): the
-/// durable row the session appends and broadcasts.
-fn custom_message_value(message: Option<&Value>) -> Option<Value> {
-    let message = message?.as_object()?;
-    let custom_type = message.get("customType")?;
-    custom_type.as_str()?;
-    let content = message.get("content")?;
-    if !matches!(content, Value::String(_) | Value::Array(_)) {
-        return None;
+/// Validated input fields for a durable custom row.
+pub(crate) struct CustomRow<'a> {
+    pub(crate) custom_type: &'a str,
+    pub(crate) content: &'a Value,
+    pub(crate) display: bool,
+    pub(crate) details: Option<&'a Value>,
+    pub(crate) timestamp: u64,
+}
+
+impl<'a> CustomRow<'a> {
+    fn parse(message: Option<&'a Value>) -> Option<Self> {
+        let message = message?.as_object()?;
+        let custom_type = message.get("customType")?.as_str()?;
+        let content = message.get("content")?;
+        if !matches!(content, Value::String(_) | Value::Array(_)) {
+            return None;
+        }
+        Some(Self {
+            custom_type,
+            content,
+            display: message
+                .get("display")
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
+            details: message.get("details").filter(|details| !details.is_null()),
+            timestamp: crate::util::now_ms(),
+        })
     }
-    let display = message
-        .get("display")
-        .and_then(Value::as_bool)
-        .unwrap_or(true);
-    let mut row = json!({
-        "role": "custom",
-        "customType": custom_type,
-        "content": content,
-        "display": display,
-        "timestamp": crate::util::now_ms(),
-    });
-    if let Some(details) = message.get("details").filter(|details| !details.is_null()) {
-        row["details"] = details.clone();
-    }
-    Some(row)
 }
 
 /// One durable row in its wire message form (`role: "custom"`): the shape

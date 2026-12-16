@@ -9,23 +9,8 @@
 use crate::wire::{Reader, WireError, Writer, NAT_MAX};
 use crate::{Entry, Error};
 
-/// An edit's action.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Verb {
-    Create,
-    Update,
-    Delete,
-}
-
-/// A continual harness component.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Comp {
-    Prompt,
-    Memory,
-    Skill,
-    Subagent,
-    Factory,
-}
+pub use eukhe_types::refinement::RefinementAction as Verb;
+pub use eukhe_types::refinement::RefinementKind as Comp;
 
 /// A factory spec key's JSON value (`dag`, `machine`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -28,7 +28,9 @@ use serde_json::Value;
 
 use crate::kernel::shared::FACTIVITY_WATCH_TIMEOUT_MS_CAP;
 use crate::models::registry::ModelRegistry;
-use crate::models::resolver::find_exact_model_reference_match;
+use crate::models::resolver::{
+    find_exact_model_reference_match, model_key, suffix_match, unique_or_else,
+};
 use crate::refinement::{HarnessState, RefinementKind};
 use eukhe_types::ai::Model as AiModel;
 
@@ -204,13 +206,15 @@ impl FactoryHost {
             crate::auth::AuthStorage::create(&self.config.agent_dir),
             self.config.agent_dir.join("models.json"),
         );
-        let searchable: Vec<AiModel> = registry
-            .get_rlm_searchable_models()
-            .into_iter()
-            .cloned()
+        // Request auth can refresh the registry. Freeze only selected rows;
+        // check fallback credentials in request order after each refresh.
+        let searchable = registry.get_rlm_searchable_models();
+        let matches: Vec<Option<AiModel>> = selectors
+            .iter()
+            .map(|selector| resolve_declared_model(&searchable, selector).cloned())
             .collect();
-        for selector in selectors {
-            let model = resolve_declared_model(&searchable, &selector)
+        for (selector, model) in selectors.into_iter().zip(matches) {
+            let model = model
                 .or_else(|| self.session_model_fallback(&registry, &selector))
                 .ok_or_else(|| unavailable_error(&selector))?;
             if let Some(allowlist) = &self.config.allowed_models {
@@ -240,19 +244,19 @@ impl FactoryHost {
     /// #3184 session-model fallback gate.
     fn session_model_fallback(&self, registry: &ModelRegistry, selector: &str) -> Option<AiModel> {
         let session_model = self.config.session_model.as_ref()?;
-        let session_selector = format!("{}/{}", session_model.provider, session_model.id);
-        let matches = selector.trim().eq_ignore_ascii_case(&session_selector)
-            || is_short_form_selector(selector, &session_selector);
+        let provider = session_model.provider.as_str();
+        let matches = selector
+            .trim()
+            .eq_ignore_ascii_case(&format!("{provider}/{}", session_model.id))
+            || suffix_match(
+                (provider, &session_model.id),
+                &format!("/{}", selector.trim().to_lowercase()),
+            );
         if !matches {
             return None;
         }
-        let status = registry.get_provider_auth_status(session_model.provider.as_str());
-        if status.source != Some(crate::auth::types::AuthSource::Stale)
-            && status.label.as_deref() != Some("expired")
-        {
-            return Some(session_model_to_ai_model(session_model));
-        }
-        None
+        (!registry.provider_auth_expired(provider))
+            .then(|| session_model_to_ai_model(session_model))
     }
 }
 
@@ -293,28 +297,13 @@ pub(super) fn session_model_to_ai_model(model: &eukhe_types::pi_ai::Model) -> Ai
 /// The exact catalog match over the searchable set, then the TS short form
 /// (`_resolveRlmSubagentModel`'s unique-suffix rule): a bare id resolves
 /// only while it names exactly one model.
-fn resolve_declared_model(searchable: &[AiModel], selector: &str) -> Option<AiModel> {
-    if let Some(model) = find_exact_model_reference_match(selector, searchable) {
-        return Some(model.clone());
-    }
-    let short_form: Vec<&AiModel> = searchable
-        .iter()
-        .filter(|model| {
-            is_short_form_selector(selector, &format!("{}/{}", model.provider, model.id))
-        })
-        .collect();
-    match short_form.len() {
-        1 => Some(short_form[0].clone()),
-        _ => None,
-    }
-}
-
-/// The TS short form: a reference names a model when the full selector ends
-/// with `"/<reference>"`, so a bare id like "claude-sonnet-4-5" also matches
-/// "anthropic/claude-sonnet-4-5".
-fn is_short_form_selector(reference: &str, selector: &str) -> bool {
-    let normalized = reference.trim().to_lowercase();
-    !normalized.is_empty() && selector.to_lowercase().ends_with(&format!("/{normalized}"))
+fn resolve_declared_model<'a>(searchable: &[&'a AiModel], selector: &str) -> Option<&'a AiModel> {
+    let models = searchable.iter().copied();
+    find_exact_model_reference_match(selector, models.clone()).or_else(|| {
+        let suffix = format!("/{}", selector.trim().to_lowercase());
+        let matches = models.filter(|model| suffix_match(model_key(model), &suffix));
+        unique_or_else(matches, || None)
+    })
 }
 
 /// The unavailable-model refusal (the TS `formatRlmModelUnavailableError`

@@ -222,98 +222,40 @@ pub(crate) fn format_session_age(modified: Option<&str>, now_ms: u64) -> String 
 pub(crate) fn parse_iso_ms(text: &str) -> Option<u64> {
     let text = text.trim();
     let (date, rest) = text.split_once('T')?;
-    let (time, offset_ms) = if let Some(time) = rest.strip_suffix('Z') {
-        (time, 0i64)
-    } else {
-        let index = rest
-            .rfind('+')
-            .or_else(|| rest[1..].rfind('-').map(|i| i + 1))?;
-        let offset = parse_offset(&rest[index..])?;
-        (&rest[..index], offset)
-    };
-    let (year, month, day) = parse_date_parts(date)?;
+    let (time, offset_ms) = eukhe_types::calendar::split_offset_ms(rest)?;
+    let offset_ms = offset_ms?;
+    let days = eukhe_types::calendar::parse_date_days(date)?;
     let (hour, minute, second, millis) = parse_time_parts(time)?;
-    let days = days_from_civil(year, month, day);
-    let ms = days * 86_400_000
-        + i64::from(hour) * 3_600_000
+    let clock_ms = i64::from(hour) * 3_600_000
         + i64::from(minute) * 60_000
         + i64::from(second) * 1_000
-        + i64::from(millis)
-        - offset_ms;
+        + i64::from(millis);
+    let ms = days
+        .checked_mul(86_400_000)?
+        .checked_add(clock_ms)?
+        .checked_sub(offset_ms)?;
     u64::try_from(ms).ok()
-}
-
-fn parse_date_parts(date: &str) -> Option<(i64, u32, u32)> {
-    let mut parts = date.split('-');
-    let year: i64 = parts.next()?.parse().ok()?;
-    let month: u32 = parts.next()?.parse().ok()?;
-    let day: u32 = parts.next()?.parse().ok()?;
-    if parts.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
-        return None;
-    }
-    Some((year, month, day))
 }
 
 fn parse_time_parts(time: &str) -> Option<(u32, u32, u32, u32)> {
     let mut parts = time.split(':');
-    let hour: u32 = parts.next()?.parse().ok()?;
-    let minute: u32 = parts.next()?.parse().ok()?;
+    let hour = parts.next()?.parse::<u32>().ok()?;
+    let minute = parts.next()?.parse::<u32>().ok()?;
     let seconds_text = parts.next()?;
     if parts.next().is_some() {
         return None;
     }
     let (second, millis) = match seconds_text.split_once('.') {
-        Some((second, fraction)) => {
-            let second: u32 = second.parse().ok()?;
-            let digits: String = fraction.chars().take(3).collect();
-            let millis = fraction_millis(&digits)?;
-            (second, millis)
-        }
+        Some((second, fraction)) => (
+            second.parse().ok()?,
+            eukhe_types::calendar::fraction_ms(fraction)?,
+        ),
         None => (seconds_text.parse().ok()?, 0),
     };
     if hour > 23 || minute > 59 || second > 59 {
         return None;
     }
     Some((hour, minute, second, millis))
-}
-
-/// Fractional seconds to milliseconds, scaled like `new Date` parsing
-/// (`.27` is 270ms, not 27ms).
-fn fraction_millis(digits: &str) -> Option<u32> {
-    let value: u32 = digits.parse().ok()?;
-    match digits.len() {
-        1 => Some(value * 100),
-        2 => Some(value * 10),
-        3 => Some(value),
-        _ => None,
-    }
-}
-
-fn parse_offset(offset: &str) -> Option<i64> {
-    let sign = match offset.as_bytes().first()? {
-        b'+' => 1i64,
-        b'-' => -1i64,
-        _ => return None,
-    };
-    let mut parts = offset[1..].split(':');
-    let hours: i64 = parts.next()?.parse().ok()?;
-    let minutes: i64 = parts.next().unwrap_or("0").parse().ok()?;
-    Some(sign * (hours * 3_600_000 + minutes * 60_000))
-}
-
-/// Days since the epoch from a civil date (Howard Hinnant's algorithm).
-fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = y.div_euclid(400);
-    let yoe = y.rem_euclid(400);
-    let mp = if month > 2 {
-        i64::from(month) - 3
-    } else {
-        i64::from(month) + 9
-    };
-    let doy = (153 * mp + 2) / 5 + i64::from(day) - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
 }
 
 pub(crate) fn now_ms() -> u64 {
@@ -529,5 +471,22 @@ mod tests {
             Some(1_789_583_426_272 + 1_800_000)
         );
         assert_eq!(parse_iso_ms("bogus"), None);
+        assert_eq!(parse_iso_ms("1970-01-01T"), None);
+        assert_eq!(parse_iso_ms("1970-01-01Tλ:00:00Z"), None);
+        assert_eq!(
+            parse_iso_ms("999999999999999999999999-01-01T00:00:00Z"),
+            None
+        );
+        assert_eq!(
+            parse_iso_ms("1970-01-01T00:00:00+999999999999999999:00"),
+            None
+        );
+        assert_eq!(parse_iso_ms("1970-01-01T00:00:00"), None);
+        assert_eq!(parse_iso_ms("2026-03-19T13:02:01.123:99Z"), None);
+        assert_eq!(parse_iso_ms("1970-01-01Tλ:00:00"), None);
+        assert_eq!(
+            parse_iso_ms("1970-01-01T00:00:00.04-01:30"),
+            Some(5_400_040)
+        );
     }
 }

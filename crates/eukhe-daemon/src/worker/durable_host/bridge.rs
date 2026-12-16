@@ -29,7 +29,7 @@ use eukhe_durable::harness::{
 };
 use eukhe_durable::session::{SessionError, SessionResult, WatchListenerError};
 use eukhe_durable::types::{ConversationId, DocumentReaderExt, SubmissionId};
-use eukhe_types::daemon::{SessionEvent, SessionWorker};
+use eukhe_types::daemon::{SessionActionActive, SessionEvent, SessionWorker};
 use eukhe_types::effects::{RanEffect, UnknownEffect};
 use eukhe_types::input_origin::InputOrigin;
 use eukhe_types::loop_mode::LoopStatus;
@@ -57,6 +57,21 @@ static NEXT_EPOCH: AtomicU64 = AtomicU64::new(1);
 pub(crate) enum QueuedMode {
     Steer,
     FollowUp,
+}
+
+impl QueuedMode {
+    /// Both lanes retain inbox, suspended, then held order.
+    pub(crate) fn split<T>(inputs: impl Iterator<Item = (Self, T)>) -> (Vec<T>, Vec<T>) {
+        let mut steering = Vec::new();
+        let mut follow_ups = Vec::new();
+        for (mode, item) in inputs {
+            match mode {
+                Self::Steer => steering.push(item),
+                Self::FollowUp => follow_ups.push(item),
+            }
+        }
+        (steering, follow_ups)
+    }
 }
 
 impl From<WhenBusy> for QueuedMode {
@@ -107,7 +122,7 @@ pub(crate) struct ShownView {
     /// (`preparing` at pickup, `committing` once the turn's first row
     /// landed, `running` at its first assistant frame), cleared when the
     /// run ends.
-    pub(crate) active: Option<eukhe_types::daemon::SessionActionActive>,
+    pub(crate) active: Option<SessionActionActive>,
     /// The ledger of effects whose outcome a restart could not tell
     /// (`unknown_effects_update` payload), oldest first.
     pub(crate) unknown_effects: Vec<UnknownEffect>,
@@ -369,41 +384,18 @@ fn apply_batch(
 ) {
     let changes = {
         let mut core = lock(&sink.core);
-        let (steps, changes) = {
-            let Some(view) = core.view.as_mut().filter(|view| view.epoch == epoch) else {
-                return;
-            };
-            let frames = view.translator.translate_batch(batch);
-            // An inbox read answers what this batch picked up: the rows
-            // that disappeared. Whether a run is live is the batch's own
-            // (the stream projection's), not the durable state, which
-            // may already be past the batch.
-            let run_live = view.translator.mirror().is_streaming();
-            let armed = inbox
-                .as_ref()
-                .and_then(|inbox| armed_pickup(&view.inbox, inbox, run_live));
-            let changes = run_changes(&frames);
-            (plan_batch(view.active.take(), frames, armed), changes)
+        let Some(view) = core.view.as_mut().filter(|view| view.epoch == epoch) else {
+            return;
         };
-        let mut inbox = inbox;
-        for step in steps {
-            match step {
-                Step::Frame(frame) => {
-                    crate::worker::emit_event_locked(&mut core, &sink.events, *frame);
-                }
-                Step::Inbox => {
-                    if let (Some(view), Some(inbox)) = (&mut core.view, inbox.take()) {
-                        view.inbox = inbox;
-                    }
-                }
-                Step::Project(active) => {
-                    if let Some(view) = core.view.as_mut() {
-                        view.active = active;
-                    }
-                    crate::worker::emit_action_update_locked(&mut core, &sink.events);
-                }
-            }
-        }
+        let frames = view.translator.translate_batch(batch);
+        // The stream, not the durable state which can be ahead of this batch,
+        // tells whether disappearing rows were picked up or withdrawn.
+        let run_live = view.translator.mirror().is_streaming();
+        let armed = inbox
+            .as_ref()
+            .and_then(|inbox| armed_pickup(&view.inbox, inbox, run_live));
+        let changes = run_changes(&frames);
+        emit_batch(&mut core, &sink.events, frames, inbox, armed);
         changes
     };
     for change in changes {
@@ -411,15 +403,47 @@ fn apply_batch(
     }
 }
 
-/// One step of a batch's emission ([`plan_batch`]).
-#[derive(Debug, PartialEq)]
-enum Step {
-    /// A session event.
-    Frame(Box<SessionEvent>),
-    /// Apply the batch's inbox read: the lanes lose the picked-up rows.
-    Inbox,
-    /// Project the queue with this active action.
-    Project(Option<eukhe_types::daemon::SessionActionActive>),
+/// Apply the inbox exactly once, before the pickup frame or after the last
+/// frame. Only phase changes can affect the projection after that point.
+fn emit_batch(
+    core: &mut SessionCore,
+    events: &EventPump,
+    frames: Vec<SessionEvent>,
+    inbox: Option<Vec<QueuedInput>>,
+    armed: Option<SessionActionActive>,
+) {
+    let pickup = armed
+        .as_ref()
+        .map_or(frames.len(), |_| pickup_frame(&frames));
+    let mut frames = frames.into_iter();
+    emit_frames(core, events, frames.by_ref().take(pickup));
+    if let Some(view) = &mut core.view {
+        if let Some(inbox) = inbox {
+            view.inbox = inbox;
+        }
+        if armed.is_some() {
+            view.active = armed;
+        }
+    }
+    crate::worker::emit_action_update_locked(core, events);
+    emit_frames(core, events, frames);
+}
+
+fn emit_frames(
+    core: &mut SessionCore,
+    events: &EventPump,
+    frames: impl Iterator<Item = SessionEvent>,
+) {
+    for frame in frames {
+        let moved = core
+            .view
+            .as_mut()
+            .is_some_and(|view| step_active(&mut view.active, &frame));
+        crate::worker::emit_event_locked(core, events, frame);
+        if moved {
+            crate::worker::emit_action_update_locked(core, events);
+        }
+    }
 }
 
 /// The active action a batch's pickup arms (the strip's Starting row):
@@ -430,58 +454,18 @@ fn armed_pickup(
     before: &[QueuedInput],
     after: &[QueuedInput],
     run_live: bool,
-) -> Option<eukhe_types::daemon::SessionActionActive> {
+) -> Option<SessionActionActive> {
     if !run_live {
         return None;
     }
     let picked = before
         .iter()
         .find(|row| !after.iter().any(|kept| kept.id == row.id))?;
-    Some(eukhe_types::daemon::SessionActionActive {
+    Some(SessionActionActive {
         kind: "turn".to_string(),
         phase: "preparing".to_string(),
-        label: Some(super::super::compact_action_label(&picked.text)),
+        label: Some(crate::rlm_child_model::compact_rlm_text(&picked.text)),
     })
-}
-
-/// One batch's emission (TS #2063's projection, the old turn runner's
-/// phase ladder): the inbox read applies at the pickup frame
-/// ([`pickup_frame`]) when `armed` (a live pickup), else after the frames;
-/// the active action is `armed` from the pickup on, moves by every frame
-/// ([`step_active`]), and projects at the pickup, after each frame that
-/// moved it, and once more at the batch end.
-fn plan_batch(
-    mut active: Option<eukhe_types::daemon::SessionActionActive>,
-    frames: Vec<SessionEvent>,
-    mut armed: Option<eukhe_types::daemon::SessionActionActive>,
-) -> Vec<Step> {
-    let count = frames.len();
-    let pickup_at = if armed.is_some() {
-        pickup_frame(&frames)
-    } else {
-        count
-    };
-    let mut steps = Vec::with_capacity(count + 4);
-    for (index, frame) in frames.into_iter().enumerate() {
-        if index == pickup_at {
-            steps.push(Step::Inbox);
-            active = armed.take();
-            steps.push(Step::Project(active.clone()));
-        }
-        let moved = step_active(&mut active, &frame);
-        steps.push(Step::Frame(Box::new(frame)));
-        if moved {
-            steps.push(Step::Project(active.clone()));
-        }
-    }
-    if pickup_at == count {
-        steps.push(Step::Inbox);
-        if armed.is_some() {
-            active = armed;
-        }
-    }
-    steps.push(Step::Project(active));
-    steps
 }
 
 /// Where a live pickup projects: before the delivered run's `agent_start`
@@ -504,10 +488,7 @@ fn pickup_frame(frames: &[SessionEvent]) -> usize {
 /// delivered turn's first user row moves it to `committing`, its first
 /// assistant frame to `running`; phases only advance. Answers whether it
 /// moved.
-fn step_active(
-    active: &mut Option<eukhe_types::daemon::SessionActionActive>,
-    frame: &SessionEvent,
-) -> bool {
+fn step_active(active: &mut Option<SessionActionActive>, frame: &SessionEvent) -> bool {
     if matches!(frame, SessionEvent::AgentEnd { .. }) {
         return active.take().is_some();
     }
@@ -595,6 +576,17 @@ async fn flush_loop(epoch: u64, sink: BridgeSink) {
     }
 }
 
+/// A watch stream, or `None` after logging why it is unavailable.
+fn watch_or_log<T>(label: &str, result: SessionResult<T>) -> Option<T> {
+    match result {
+        Ok(updates) => Some(updates),
+        Err(error) => {
+            eprintln!("eukhe-daemon worker: {label} updates unavailable: {error}");
+            None
+        }
+    }
+}
+
 /// The ledger of `conversation_id` onto the view, each change of its
 /// unknown effects announced as `unknown_effects_update` and of its
 /// irreversible effects that ran as `ran_effects_update` (an empty list at
@@ -606,15 +598,13 @@ async fn effects_loop(
     sink: BridgeSink,
     cx: Context,
 ) {
-    let (mut unknown, mut ran) = match (
-        watch_unknown_effects(&harness, conversation_id, &cx),
-        watch_ran_effects(&harness, conversation_id, &cx),
-    ) {
-        (Ok(unknown), Ok(ran)) => (unknown, ran),
-        (Err(error), _) | (_, Err(error)) => {
-            eprintln!("eukhe-daemon worker: effect ledger updates unavailable: {error}");
-            return;
-        }
+    let unknown = watch_unknown_effects(&harness, conversation_id, &cx);
+    let ran = watch_ran_effects(&harness, conversation_id, &cx);
+    let Some(mut unknown) = watch_or_log("effect ledger", unknown) else {
+        return;
+    };
+    let Some(mut ran) = watch_or_log("effect ledger", ran) else {
+        return;
     };
     loop {
         let update = tokio::select! {
@@ -627,15 +617,20 @@ async fn effects_loop(
             return;
         };
         let event = match update {
-            Ledger::Unknown(effects) if view.unknown_effects != effects => {
+            Ledger::Unknown(effects) => {
+                if view.unknown_effects == effects {
+                    continue;
+                }
                 view.unknown_effects.clone_from(&effects);
                 SessionEvent::UnknownEffectsUpdate { effects }
             }
-            Ledger::Ran(effects) if view.ran_effects != effects => {
+            Ledger::Ran(effects) => {
+                if view.ran_effects == effects {
+                    continue;
+                }
                 view.ran_effects.clone_from(&effects);
                 SessionEvent::RanEffectsUpdate { effects }
             }
-            Ledger::Unknown(_) | Ledger::Ran(_) => continue,
         };
         crate::worker::emit_event_locked(&mut core, &sink.events, event);
     }
@@ -656,14 +651,12 @@ async fn loop_loop(
     sink: BridgeSink,
     cx: Context,
 ) {
-    let mut updates =
-        match eukhe_core::durable::loop_mode::watch_loop_updates(&harness, conversation_id, &cx) {
-            Ok(updates) => updates,
-            Err(error) => {
-                eprintln!("eukhe-daemon worker: loop updates unavailable: {error}");
-                return;
-            }
-        };
+    let Some(mut updates) = watch_or_log(
+        "loop",
+        eukhe_core::durable::loop_mode::watch_loop_updates(&harness, conversation_id, &cx),
+    ) else {
+        return;
+    };
     while let Some(status) = updates.next().await {
         let mut core = lock(&sink.core);
         let Some(view) = core.view.as_mut().filter(|view| view.epoch == epoch) else {
@@ -691,16 +684,11 @@ async fn acceptance_loop(
     sink: BridgeSink,
     cx: Context,
 ) {
-    let mut updates = match eukhe_core::durable::acceptance::watch_acceptance_updates(
-        &harness,
-        conversation_id,
-        &cx,
-    ) {
-        Ok(updates) => updates,
-        Err(error) => {
-            eprintln!("eukhe-daemon worker: acceptance updates unavailable: {error}");
-            return;
-        }
+    let Some(mut updates) = watch_or_log(
+        "acceptance",
+        eukhe_core::durable::acceptance::watch_acceptance_updates(&harness, conversation_id, &cx),
+    ) else {
+        return;
     };
     while let Some(acceptance) = updates.next().await {
         let mut core = lock(&sink.core);
@@ -738,13 +726,7 @@ async fn shape_loop(
     cx: Context,
 ) {
     let mut workers = match shape.shape {
-        SessionShape::Main => match watch_workers(&harness, conversation_id, &cx) {
-            Ok(updates) => Some(updates),
-            Err(error) => {
-                eprintln!("eukhe-daemon worker: worker updates unavailable: {error}");
-                None
-            }
-        },
+        SessionShape::Main => watch_or_log("worker", watch_workers(&harness, conversation_id, &cx)),
         SessionShape::Single => None,
     };
     let mut pause = shape.pause.subscribe();
@@ -915,29 +897,24 @@ pub(crate) fn content_preview(content: &UserContent) -> String {
     match content {
         UserContent::Text(text) => text.clone(),
         UserContent::Blocks(blocks) => {
-            let texts: Vec<&str> = blocks
-                .iter()
-                .filter_map(|block| match block {
-                    UserContentBlock::Text(text) => {
-                        Some(text.text.as_ref()).filter(|text| !text.is_empty())
-                    }
-                    UserContentBlock::Image(_) => None,
-                })
-                .collect();
-            let has_image = blocks
-                .iter()
-                .any(|block| matches!(block, UserContentBlock::Image(_)));
-            if texts.is_empty() && has_image {
-                "[image]".to_owned()
-            } else {
-                texts.join("\n")
-            }
+            let mut fallback = "";
+            let texts = blocks.iter().filter_map(|block| match block {
+                UserContentBlock::Text(text) => {
+                    (!text.text.is_empty()).then_some(text.text.as_ref())
+                }
+                UserContentBlock::Image(_) => {
+                    fallback = "[image]";
+                    None
+                }
+            });
+            crate::types::join_parts(texts, '\n').unwrap_or_else(|| fallback.to_owned())
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use eukhe_types::daemon::{QueuedItem, SessionActionSnapshot};
     use serde_json::json;
 
     use super::*;
@@ -979,12 +956,48 @@ mod tests {
         }
     }
 
-    fn active(phase: &str, label: &str) -> eukhe_types::daemon::SessionActionActive {
-        eukhe_types::daemon::SessionActionActive {
+    fn active(phase: &str, label: &str) -> SessionActionActive {
+        SessionActionActive {
             kind: "turn".to_owned(),
             phase: phase.to_owned(),
             label: Some(label.to_owned()),
         }
+    }
+
+    fn emitted(
+        current: Option<SessionActionActive>,
+        frames: Vec<SessionEvent>,
+        armed: Option<SessionActionActive>,
+    ) -> Vec<SessionEvent> {
+        let inbox = vec![queued(1, QueuedMode::Steer, "waiting")];
+        let mut core = crate::worker::summary::tests::core_with(inbox, vec![], vec![]);
+        core.view.as_mut().expect("shown view").active = current;
+        let events = EventPump::new();
+        crate::worker::emit_action_update_locked(&mut core, &events);
+        let mut received = events.subscribe();
+        emit_batch(&mut core, &events, frames, Some(vec![]), armed);
+        crate::worker::tests::drain(&mut received)
+            .into_iter()
+            .map(|value| serde_json::from_value(value).expect("session event"))
+            .collect()
+    }
+
+    fn projection(active: Option<SessionActionActive>, steering: Vec<QueuedItem>) -> SessionEvent {
+        SessionEvent::SessionActionUpdate {
+            actions: SessionActionSnapshot {
+                queued_count: u32::try_from(steering.len()).expect("queue size"),
+                steering,
+                follow_ups: vec![],
+                active,
+            },
+        }
+    }
+
+    fn waiting() -> Vec<QueuedItem> {
+        vec![QueuedItem {
+            text: "waiting".to_owned(),
+            origin: InputOrigin::User,
+        }]
     }
 
     /// TS #2063's ladder, projected where a client renders it: a run's end
@@ -1011,20 +1024,20 @@ mod tests {
             message_frame("message_end", "user"),
         ];
         let committing = Some(active("committing", "please do the thing"));
+        let actual = emitted(None, pickup.to_vec(), armed.clone());
+        let [answer, turn_end, run_end, run_start, turn_start, user_start, user_end] = pickup;
         assert_eq!(
-            plan_batch(None, pickup.to_vec(), armed.clone()),
-            vec![
-                Step::Frame(Box::new(pickup[0].clone())),
-                Step::Frame(Box::new(pickup[1].clone())),
-                Step::Frame(Box::new(pickup[2].clone())),
-                Step::Inbox,
-                Step::Project(armed),
-                Step::Frame(Box::new(pickup[3].clone())),
-                Step::Frame(Box::new(pickup[4].clone())),
-                Step::Frame(Box::new(pickup[5].clone())),
-                Step::Project(committing.clone()),
-                Step::Frame(Box::new(pickup[6].clone())),
-                Step::Project(committing.clone()),
+            actual,
+            [
+                answer,
+                turn_end,
+                run_end,
+                projection(armed, vec![]),
+                run_start,
+                turn_start,
+                user_start,
+                projection(committing.clone(), vec![]),
+                user_end,
             ]
         );
 
@@ -1035,27 +1048,26 @@ mod tests {
             message_frame("message_end", "user"),
         ];
         let running = Some(active("running", "please do the thing"));
+        let actual = emitted(committing, streaming.to_vec(), None);
+        let [assistant, user] = streaming;
         assert_eq!(
-            plan_batch(committing, streaming.to_vec(), None),
-            vec![
-                Step::Frame(Box::new(streaming[0].clone())),
-                Step::Project(running.clone()),
-                Step::Frame(Box::new(streaming[1].clone())),
-                Step::Inbox,
-                Step::Project(running.clone()),
+            actual,
+            [
+                assistant,
+                projection(running.clone(), waiting()),
+                user,
+                projection(running.clone(), vec![]),
             ]
         );
 
-        // The run end clears it.
-        let end = agent_end();
+        // The run end clears it before the inbox changes.
         assert_eq!(
-            plan_batch(running, vec![end.clone()], None),
-            vec![
-                Step::Frame(Box::new(end)),
-                Step::Project(None),
-                Step::Inbox,
-                Step::Project(None),
-            ]
+            emitted(running, vec![agent_end()], None),
+            [
+                agent_end(),
+                projection(None, waiting()),
+                projection(None, vec![])
+            ],
         );
     }
 
@@ -1078,16 +1090,16 @@ mod tests {
             message_frame("message_start", "user"),
         ];
         let committing = Some(active("committing", "steer"));
+        let actual = emitted(None, frames.to_vec(), armed.clone());
+        let [tool, result, user] = frames;
         assert_eq!(
-            plan_batch(None, frames.to_vec(), armed.clone()),
-            vec![
-                Step::Frame(Box::new(frames[0].clone())),
-                Step::Frame(Box::new(frames[1].clone())),
-                Step::Inbox,
-                Step::Project(armed),
-                Step::Frame(Box::new(frames[2].clone())),
-                Step::Project(committing.clone()),
-                Step::Project(committing),
+            actual,
+            [
+                tool,
+                result,
+                projection(armed, vec![]),
+                user,
+                projection(committing, vec![]),
             ]
         );
     }
@@ -1100,10 +1112,9 @@ mod tests {
         let before = [queued(1, QueuedMode::FollowUp, "x")];
         assert_eq!(armed_pickup(&before, &[], false), None);
         assert_eq!(armed_pickup(&before, &before, true), None);
-        let end = agent_end();
         assert_eq!(
-            plan_batch(None, vec![end.clone()], None),
-            vec![Step::Frame(Box::new(end)), Step::Inbox, Step::Project(None)]
+            emitted(None, vec![agent_end()], None),
+            [agent_end(), projection(None, vec![])],
         );
     }
 

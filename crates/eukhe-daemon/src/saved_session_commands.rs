@@ -996,7 +996,8 @@ impl Supervisor {
     /// whole tree, idle members included.
     pub(crate) async fn handle_list_agent_peers(
         self: &Arc<Self>,
-        command: &DaemonCommand,
+        worker_token: &str,
+        scope: Option<eukhe_types::daemon::AgentPeerScope>,
         command_id: &str,
         type_name: &str,
     ) -> (Vec<Value>, bool) {
@@ -1004,18 +1005,10 @@ impl Supervisor {
             command_id,
             type_name,
         };
-        let DaemonCommand::ListAgentPeers {
-            worker_token,
-            scope,
-            ..
-        } = command
-        else {
-            return reply.failure("invalid command");
-        };
         let Some(requester) = self.registry.find_by_token(worker_token).await else {
             return reply.failure("Worker authentication failed");
         };
-        let peers = if *scope == Some(eukhe_types::daemon::AgentPeerScope::Roster) {
+        let peers = if scope == Some(eukhe_types::daemon::AgentPeerScope::Roster) {
             let mut peers: Vec<Value> = {
                 let roster = self
                     .roster

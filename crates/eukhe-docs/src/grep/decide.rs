@@ -25,12 +25,6 @@ fn size(n: u64) -> usize {
     usize::try_from(n).unwrap_or(usize::MAX)
 }
 
-fn spell(nats: &[u64]) -> Result<String, WireError> {
-    let mut request = Writer::new();
-    put_nats(&mut request, nats);
-    request.finish()
-}
-
 /// A list of Nats: its length, then its numbers.
 fn put_nats(request: &mut Writer, nats: &[u64]) {
     request.count(nats.len());
@@ -56,7 +50,6 @@ fn bit(n: u64) -> Result<bool, WireError> {
         2.. => Err(malformed("a Bool (0 or 1)")),
     }
 }
-
 /// One call of the entry: the list of Nats `nats` in, `read` over its list
 /// out (a reply whose list does not read as `read` expects is an
 /// inconsistent build).
@@ -230,47 +223,48 @@ impl Walk {
     /// A walk of `files` files under `scope`, keeping `total` matches in all
     /// and searching `max_bytes` bytes of a file.
     pub(super) fn open(scope: Scope, total: u64, files: usize, max_bytes: u64) -> Walk {
-        let opened = (|| -> Result<Stepper, eukhe_bend::Error> {
-            let request = spell(&[
-                scope.per_file,
-                scope.skip,
-                scope.window,
-                nat(total),
-                nat_of(files),
-                nat(max_bytes),
-            ])?;
-            let (core, reply) = Stepper::open(Entry::DocSearch, &request)?;
-            Reader::reply(&reply)?.end()?;
-            Ok(core)
-        })();
-        Walk {
-            core: expect_core(Entry::DocSearch, opened),
-        }
+        let opened = Stepper::open_with(
+            Entry::DocSearch,
+            |request| {
+                put_nats(
+                    request,
+                    &[
+                        scope.per_file,
+                        scope.skip,
+                        scope.window,
+                        nat(total),
+                        nat_of(files),
+                        nat(max_bytes),
+                    ],
+                );
+            },
+            |_| Ok(()),
+        );
+        let (core, ()) = expect_core(Entry::DocSearch, opened);
+        Walk { core }
     }
 
     fn step(&mut self, event: &[u64]) -> Vec<u64> {
-        let mut stepped = || -> Result<Vec<u64>, eukhe_bend::Error> {
-            let reply = self.core.step(&spell(event)?)?;
-            let mut reader = Reader::reply(&reply)?;
-            let nats = read_nats(&mut reader)?;
-            reader.end()?;
-            Ok(nats)
-        };
-        expect_core(Entry::DocSearch, stepped())
+        self.core
+            .decide(|request| put_nats(request, event), read_nats)
     }
 
     /// The next file, whose roots select `ranges` (none: every line).
     pub(super) fn ask(&mut self, ranges: &[LineRange]) -> Ask {
-        let mut event = vec![0];
-        for range in ranges {
-            event.push(nat(range.start_line));
-            event.push(
-                range
-                    .end_line
-                    .map_or(0, |end| nat(end).min(NAT_MAX - 1) + 1),
-            );
-        }
-        let reply = self.step(&event);
+        let reply = self.core.decide(
+            |request| {
+                request.count(1 + 2 * ranges.len()).nat(0);
+                for range in ranges {
+                    request.nat(nat(range.start_line));
+                    request.nat(
+                        range
+                            .end_line
+                            .map_or(0, |end| nat(end).min(NAT_MAX - 1) + 1),
+                    );
+                }
+            },
+            read_nats,
+        );
         let read = match reply[..] {
             [0, left] => Ok(Ask::Stop { left }),
             [1, fetch] => Ok(Ask::Fetch(fetch)),

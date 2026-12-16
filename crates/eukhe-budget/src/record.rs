@@ -10,6 +10,7 @@ use eukhe_types::budget::{
     BudgetAmounts, BudgetDimension, BudgetLimits, BudgetPhase, BudgetSources, NextRun, PlanShare,
     RunKind, RunLimits,
 };
+pub use eukhe_types::budget::{BudgetRefusal as RefusalRecord, BudgetUse as UseRecord};
 use serde::{Deserialize, Serialize};
 
 use crate::amounts::{add, from_amt, to_amt};
@@ -156,28 +157,6 @@ pub struct ChildCarve {
     pub limits: BudgetLimits,
     /// The child's deadline.
     pub until: u64,
-}
-
-/// What a reservation is for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum UseRecord {
-    Work,
-    Final,
-    /// A side request of the agent, not its own turn (`"side"`).
-    Side,
-}
-
-/// Why nothing was taken.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", tag = "why", content = "dimension")]
-pub enum RefusalRecord {
-    /// No offer fits; the smallest lacks this dimension first.
-    Short(BudgetDimension),
-    /// The id is already held.
-    Held,
-    /// The agent's phase does not admit the request.
-    Stopped,
 }
 
 /// A run of an account: what its limits last for and who decided them.

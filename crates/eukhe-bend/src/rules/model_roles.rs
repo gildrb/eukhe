@@ -49,9 +49,7 @@ pub fn role_sources(
     }
     request.optional(all.then_some(ALL_SELECTOR), Writer::nat);
     Entry::ModelRoles.query(&mut request, |reader| {
-        if reader.count()? != ModelRole::ALL.len() {
-            return Err(WireError::malformed("one row per model role"));
-        }
+        reader.exact_count(ModelRole::ALL.len(), "one row per model role")?;
         let mut rows = Vec::with_capacity(ModelRole::ALL.len());
         for (tag, role) in (0u32..).zip(ModelRole::ALL) {
             if reader.tag()? != tag {

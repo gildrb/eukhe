@@ -5,7 +5,6 @@
 //! backends the in-process transport does not host (TS `rpc-mode.ts`
 //! cases; the daemon-attached transport serves them for real).
 
-use crate::types::{message_role, BlockKind, MessageRole};
 use eukhe_ai::utils::text::MessageContent;
 use std::sync::Arc;
 
@@ -14,6 +13,7 @@ use eukhe_core::durable::budget::BudgetError;
 use eukhe_core::durable::{
     fork_main_conversation, fork_session, hidden_input, ForkPoint, SessionLocation,
 };
+use eukhe_core::session::window::WindowStats;
 use eukhe_durable::entries::USER_ENTRY;
 use eukhe_durable::harness::types::ContextOptions;
 use eukhe_durable::types::{EntryId, EntryRecord};
@@ -24,15 +24,20 @@ use serde_json::{json, Value};
 use super::commands::RpcState;
 use super::error::RpcCommandError;
 use super::protocol::ResponseData;
-use super::reads::{
-    agent_model, context_messages, history_entries, last_assistant_text, main_agent, rpc_context,
-};
+use super::reads::{agent_model, context_messages, last_assistant_text, main_agent, rpc_context};
 use super::session::RpcEngineRequest;
 use crate::acceptance_commands::AcceptanceRequest;
 use crate::session_export::durable::export_html as export_session_html;
 use crate::state_getters::{connection_commands, context_usage, ContextMeter};
 use crate::worker::durable_host::meta::set_session_name as persist_session_name;
-use crate::worker::durable_host::wire_messages::transcript_messages_of;
+use crate::worker::durable_host::wire_messages::transcript_rows;
+
+/// The current session's fork-aware history, oldest first.
+async fn history(state: &RpcState) -> Result<Vec<EntryRecord>, RpcCommandError> {
+    const HISTORY_PAGE: usize = 256;
+    let main = state.session.session().await.main();
+    Ok(main.history(HISTORY_PAGE, &rpc_context()).await?)
+}
 
 /// Handle one session-level command.
 ///
@@ -155,7 +160,7 @@ async fn fork(state: &Arc<RpcState>, payload: &Value) -> Result<ResponseData, Rp
     // switch_session or new_session landing between them would fork the
     // retired session at the entry validated on the live one.
     let lease = state.session.replacement_lease().await;
-    let history = history_entries(&state.session.session().await.main(), &rpc_context()).await?;
+    let history = history(state).await?;
     let index = history
         .iter()
         .position(|entry| entry.id == entry_id)
@@ -177,7 +182,7 @@ async fn fork(state: &Arc<RpcState>, payload: &Value) -> Result<ResponseData, Rp
 /// error.
 async fn clone(state: &Arc<RpcState>) -> Result<ResponseData, RpcCommandError> {
     let lease = state.session.replacement_lease().await;
-    let history = history_entries(&state.session.session().await.main(), &rpc_context()).await?;
+    let history = history(state).await?;
     if history.is_empty() {
         return Err(RpcCommandError::CloneWithoutEntries);
     }
@@ -244,7 +249,7 @@ async fn fork_at(state: &Arc<RpcState>, point: ForkPoint) -> Result<(), RpcComma
 /// `get_fork_messages` (TS `getUserMessagesForForking`): the user
 /// messages with text, oldest first.
 async fn get_fork_messages(state: &Arc<RpcState>) -> Result<ResponseData, RpcCommandError> {
-    let history = history_entries(&state.session.session().await.main(), &rpc_context()).await?;
+    let history = history(state).await?;
     let messages: Vec<Value> = history
         .iter()
         .filter_map(|entry| {
@@ -360,64 +365,13 @@ async fn export_html(
     Ok(ResponseData::Present(json!({ "path": path })))
 }
 
-/// The per-role counts and token totals of `messages` (TS
-/// `getSessionStats`).
-fn message_stats(messages: &[Value]) -> Value {
-    let mut user_messages = 0u64;
-    let mut assistant_messages = 0u64;
-    let mut tool_calls = 0u64;
-    let mut tool_results = 0u64;
-    let mut input = 0u64;
-    let mut output = 0u64;
-    let mut cache_read = 0u64;
-    let mut cache_write = 0u64;
-    let mut cost = 0.0;
-    let usage_field = |usage: &Value, key: &str| usage.get(key).and_then(Value::as_u64);
-    for message in messages {
-        match message_role(message) {
-            Some(MessageRole::User) => user_messages += 1,
-            Some(MessageRole::Assistant) => {
-                assistant_messages += 1;
-                if let Some(blocks) = message.get("content").and_then(Value::as_array) {
-                    tool_calls += blocks
-                        .iter()
-                        .filter(|block| BlockKind::of(block) == BlockKind::ToolCall)
-                        .map(|_| 1)
-                        .sum::<u64>();
-                }
-                if let Some(usage) = message.get("usage") {
-                    input += usage_field(usage, "input").unwrap_or_default();
-                    output += usage_field(usage, "output").unwrap_or_default();
-                    cache_read += usage_field(usage, "cacheRead").unwrap_or_default();
-                    cache_write += usage_field(usage, "cacheWrite").unwrap_or_default();
-                    cost += usage
-                        .get("cost")
-                        .and_then(|cost| cost.get("total"))
-                        .and_then(Value::as_f64)
-                        .unwrap_or_default();
-                }
-            }
-            Some(MessageRole::ToolResult) => tool_results += 1,
-            Some(MessageRole::Custom | MessageRole::Other) | None => {}
-        }
-    }
-    json!({
-        "userMessages": user_messages,
-        "assistantMessages": assistant_messages,
-        "toolCalls": tool_calls,
-        "toolResults": tool_results,
-        // TS `SessionStats.totalMessages` counts the role rows (user +
-        // assistant); custom rows must not inflate it.
-        "totalMessages": user_messages + assistant_messages,
-        "tokens": {
-            "input": input,
-            "output": output,
-            "cacheRead": cache_read,
-            "cacheWrite": cache_write,
-            "total": input + output + cache_read + cache_write,
-        },
-        "cost": cost,
-    })
+fn message_stats(messages: impl IntoIterator<Item = Value>) -> WindowStats {
+    let mut counts = crate::session_stats::count_messages(messages);
+    // RPC totals count only user and assistant rows.
+    counts.total_messages = counts
+        .user_messages
+        .saturating_add(counts.assistant_messages);
+    counts
 }
 
 /// `get_session_stats` (TS `getSessionStats` over `state.messages`).
@@ -430,20 +384,10 @@ async fn get_session_stats(state: &Arc<RpcState>) -> Result<ResponseData, RpcCom
         .main()
         .context(&cx, ContextOptions::default())
         .await?;
-    let messages = transcript_messages_of(view.entries.iter().map(AsRef::as_ref));
+    let counts = message_stats(transcript_rows(view.entries.iter().map(AsRef::as_ref)));
     let agent = main_agent(session, &cx).await?;
-    let mut session_stats = json!({
-        "sessionFile": deps
-            .storage_dir
-            .as_ref()
-            .map(|dir| dir.display().to_string()),
-        "sessionId": deps.session_id,
-    });
-    if let (Value::Object(object), Value::Object(counts)) =
-        (&mut session_stats, message_stats(&messages))
-    {
-        object.extend(counts);
-    }
+    let mut session_stats =
+        crate::session_stats::totals(deps.storage_dir.as_deref(), &deps.session_id, &counts);
     if let Some(meter) = agent_model(session, &agent)
         .as_ref()
         .and_then(ContextMeter::of_model)
@@ -492,8 +436,10 @@ mod tests {
             json!({ "role": "custom", "content": "row" }),
         ];
         assert_eq!(
-            message_stats(&messages),
+            crate::session_stats::totals(None, "live", &message_stats(messages)),
             json!({
+                "sessionFile": null,
+                "sessionId": "live",
                 "userMessages": 1,
                 "assistantMessages": 1,
                 "toolCalls": 1,

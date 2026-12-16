@@ -11,7 +11,7 @@
 //! `laws/optchat.bend`). The chat keeps the texts and tells the planner
 //! only their sizes.
 
-use crate::wire::{read_reply, saturate, Reader, WireError, Writer, NAT_MAX};
+use crate::wire::{saturate, Reader, WireError, Writer, NAT_MAX};
 use crate::{expect_core, Entry, Stepper};
 
 /// A tree node: `(l, i)` covers the `2^l` messages from `i·2^l` on.
@@ -87,28 +87,31 @@ impl Planner {
         view: impl ExactSizeIterator<Item = Node>,
         last: LastBatch,
     ) -> (Self, Option<Batch>) {
-        let opened = Stepper::open_with(Entry::Optchat, |w| {
-            w.nat(saturate(sizes.placeholder))
-                .nat(saturate(sizes.ceiling))
-                .nat(saturate(sizes.floor))
-                .nat(saturate(sizes.compaction_ceiling))
-                .nat(saturate(sizes.compaction_floor))
-                .nat(saturate(sizes.jobs))
-                .nat(total)
-                .count(built.len());
-            for (node, size) in built {
-                put_node(w, node);
-                w.nat(saturate(size));
-            }
-            w.count(view.len());
-            for node in view {
-                put_node(w, node);
-            }
-            w.bool(last != LastBatch::Settled)
-                .bool(last == LastBatch::Missed);
-        });
-        let (stepper, reply) = expect_core(Entry::Optchat, opened);
-        let batch = expect_core(Entry::Optchat, read_reply(&reply, get_batch));
+        let opened = Stepper::open_with(
+            Entry::Optchat,
+            |w| {
+                w.nat(saturate(sizes.placeholder))
+                    .nat(saturate(sizes.ceiling))
+                    .nat(saturate(sizes.floor))
+                    .nat(saturate(sizes.compaction_ceiling))
+                    .nat(saturate(sizes.compaction_floor))
+                    .nat(saturate(sizes.jobs))
+                    .nat(total)
+                    .count(built.len());
+                for (node, size) in built {
+                    put_node(w, node);
+                    w.nat(saturate(size));
+                }
+                w.count(view.len());
+                for node in view {
+                    put_node(w, node);
+                }
+                w.bool(last != LastBatch::Settled)
+                    .bool(last == LastBatch::Missed);
+            },
+            get_batch,
+        );
+        let (stepper, batch) = expect_core(Entry::Optchat, opened);
         (Planner { stepper }, batch)
     }
 

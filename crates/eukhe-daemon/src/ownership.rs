@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 
-use eukhe_types::daemon::{DaemonCommand, DaemonWorkerLifecycle};
+use eukhe_types::daemon::DaemonWorkerLifecycle;
 
 use crate::backpressure::RouteAdmission;
 use crate::descriptor::persist_worker;
@@ -76,23 +76,20 @@ impl Supervisor {
     /// TS ownership check, then `stopWorker`).
     pub(crate) async fn handle_complete_owned_session(
         self: &Arc<Self>,
-        command: &DaemonCommand,
+        active_session_id: &str,
         effective_client_id: &str,
         command_id: &str,
         type_name: &str,
     ) -> (Vec<Value>, bool) {
-        let DaemonCommand::CompleteOwnedSession {
-            active_session_id, ..
-        } = command
-        else {
-            return Self::owned_failure(command_id, type_name, "invalid command");
-        };
         let resident = match self.resolve_retry_target(active_session_id).await {
             Ok(resident) => resident,
             Err(error) => return Self::owned_failure(command_id, type_name, &error.to_string()),
         };
-        let owner = resident.descriptor.lock().await.owner_client_id.clone();
-        if owner.as_deref() != Some(effective_client_id) {
+        let matches_owner = {
+            let descriptor = resident.descriptor.lock().await;
+            descriptor.owner_client_id.as_deref() == Some(effective_client_id)
+        };
+        if !matches_owner {
             return Self::owned_failure(
                 command_id,
                 type_name,
@@ -120,17 +117,11 @@ impl Supervisor {
     /// The response carries the session's public summary.
     pub(crate) async fn handle_promote_owned_session(
         self: &Arc<Self>,
-        command: &DaemonCommand,
+        active_session_id: &str,
         effective_client_id: &str,
         command_id: &str,
         type_name: &str,
     ) -> (Vec<Value>, bool) {
-        let DaemonCommand::PromoteOwnedSession {
-            active_session_id, ..
-        } = command
-        else {
-            return Self::owned_failure(command_id, type_name, "invalid command");
-        };
         let resident = match self.resolve_retry_target(active_session_id).await {
             Ok(resident) => resident,
             Err(error) => return Self::owned_failure(command_id, type_name, &error.to_string()),
@@ -152,17 +143,11 @@ impl Supervisor {
     /// session's summary (`data: null` when none can be read).
     pub(crate) async fn handle_retry_worker(
         self: &Arc<Self>,
-        command: &DaemonCommand,
+        active_session_id: &str,
         effective_client_id: &str,
         command_id: &str,
         type_name: &str,
     ) -> (Vec<Value>, bool) {
-        let DaemonCommand::RetryWorker {
-            active_session_id, ..
-        } = command
-        else {
-            return Self::owned_failure(command_id, type_name, "invalid command");
-        };
         let resident = match self.resolve_retry_target(active_session_id).await {
             Ok(resident) => resident,
             Err(error) => return Self::owned_failure(command_id, type_name, &error.to_string()),
@@ -195,15 +180,13 @@ impl Supervisor {
         // the durable stop state instead of a half-reset worker.
         let last_error = {
             let mut descriptor = resident.descriptor.lock().await;
-            let old_stop_requested_at = descriptor.stop_requested_at.clone();
+            let old_stop_requested_at = descriptor.stop_requested_at.take();
             let old_archive_on_stop = descriptor.archive_on_stop;
             let old_consecutive_failures = descriptor.consecutive_failures;
             let old_lifecycle = descriptor.lifecycle;
-            descriptor.stop_requested_at = None;
             descriptor.archive_on_stop = None;
             descriptor.consecutive_failures = 0;
             descriptor.lifecycle = DaemonWorkerLifecycle::Recovering;
-            let last_error = descriptor.last_error.clone();
             if let Err(error) = persist_worker(&resident.descriptor_path, &descriptor) {
                 descriptor.stop_requested_at = old_stop_requested_at;
                 descriptor.archive_on_stop = old_archive_on_stop;
@@ -215,7 +198,7 @@ impl Supervisor {
                     &format!("Failed to persist worker recovery: {error:#}"),
                 );
             }
-            last_error
+            descriptor.last_error.clone()
         };
         resident
             .intentional_stop
@@ -228,18 +211,11 @@ impl Supervisor {
             // reports a ready, connected worker as ready). A failed Ready
             // persist rolls the in-memory lifecycle back to Recovering and
             // surfaces the error so the next retry rewrites it.
-            let ready = {
-                let mut descriptor = resident.descriptor.lock().await;
-                descriptor.lifecycle = DaemonWorkerLifecycle::Ready;
-                match persist_worker(&resident.descriptor_path, &descriptor) {
-                    Ok(()) => Ok(()),
-                    Err(error) => {
-                        descriptor.lifecycle = DaemonWorkerLifecycle::Recovering;
-                        Err(error)
-                    }
-                }
-            };
-            if let Err(error) = ready {
+            let mut descriptor = resident.descriptor.lock().await;
+            descriptor.lifecycle = DaemonWorkerLifecycle::Ready;
+            if let Err(error) = persist_worker(&resident.descriptor_path, &descriptor) {
+                descriptor.lifecycle = DaemonWorkerLifecycle::Recovering;
+                drop(descriptor);
                 return Self::owned_failure(
                     command_id,
                     type_name,
@@ -299,8 +275,8 @@ impl Supervisor {
 mod tests {
     use std::sync::Arc;
 
-    use eukhe_types::daemon::{DaemonCommand, DaemonWorkerDescriptor, DaemonWorkerLifecycle};
-    use serde_json::{json, Map};
+    use eukhe_types::daemon::{DaemonWorkerDescriptor, DaemonWorkerLifecycle};
+    use serde_json::json;
 
     use crate::registry::ResidentWorker;
     use crate::supervisor::Supervisor;
@@ -441,16 +417,7 @@ mod tests {
         drop(cmd_rx);
 
         let (lines, stop) = supervisor
-            .handle_retry_worker(
-                &DaemonCommand::RetryWorker {
-                    id: None,
-                    active_session_id: "w-a".to_string(),
-                    rest: Map::default(),
-                },
-                "client",
-                "retry-1",
-                "retry_worker",
-            )
+            .handle_retry_worker("w-a", "client", "retry-1", "retry_worker")
             .await;
         assert!(!stop);
         assert_eq!(

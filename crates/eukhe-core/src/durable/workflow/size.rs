@@ -3,8 +3,8 @@
 //! (`bend/workflow.bend`, law `wf_limits_effective`), run by the compiled
 //! core.
 
-use eukhe_bend::wire::{Reader, Writer};
-use eukhe_bend::{expect_core, Entry};
+use eukhe_bend::wire::Writer;
+use eukhe_bend::Entry;
 use eukhe_types::workflow::{WorkflowLimits, WorkflowSize};
 
 /// The limits of a run of `size` in a session whose
@@ -14,22 +14,16 @@ use eukhe_types::workflow::{WorkflowLimits, WorkflowSize};
 #[must_use]
 pub fn effective_limits(size: WorkflowSize, subagent_max_concurrency: u32) -> WorkflowLimits {
     let limits = size.limits();
-    let decided = (|| -> Result<WorkflowLimits, eukhe_bend::Error> {
-        let request = Writer::new()
-            .tag(1)
-            .u32(limits.concurrency)
-            .u32(limits.max_agents)
-            .u32(subagent_max_concurrency)
-            .finish()?;
-        let reply = eukhe_bend::call(Entry::Workflow, &request)?;
-        let mut reader = Reader::reply(&reply)?;
-        let concurrency = reader.u32()?;
-        let max_agents = reader.u32()?;
-        reader.end()?;
+    let mut request = Writer::new();
+    request
+        .tag(1)
+        .u32(limits.concurrency)
+        .u32(limits.max_agents)
+        .u32(subagent_max_concurrency);
+    Entry::Workflow.evaluate(&mut request, |reader| {
         Ok(WorkflowLimits {
-            concurrency,
-            max_agents,
+            concurrency: reader.u32()?,
+            max_agents: reader.u32()?,
         })
-    })();
-    expect_core(Entry::Workflow, decided)
+    })
 }

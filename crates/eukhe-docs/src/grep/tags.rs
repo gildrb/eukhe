@@ -4,8 +4,8 @@
 //! is tagged with the text grep searched; any other gets no tag, and the
 //! choice says why.
 
-use eukhe_bend::wire::{Reader, WireError, Writer};
-use eukhe_bend::{call, expect_core, Entry, Error};
+use eukhe_bend::wire::Writer;
+use eukhe_bend::Entry;
 
 use super::engine::FileRead;
 
@@ -22,10 +22,6 @@ pub(super) enum Fate {
 
 /// The choice for each of `scans`, in order.
 pub(super) fn fates<'a>(scans: impl ExactSizeIterator<Item = (&'a [u8], FileRead)>) -> Vec<Fate> {
-    expect_core(Entry::DocTags, ask(scans))
-}
-
-fn ask<'a>(scans: impl ExactSizeIterator<Item = (&'a [u8], FileRead)>) -> Result<Vec<Fate>, Error> {
     let count = scans.len();
     let mut writer = Writer::new();
     writer.count(count);
@@ -35,23 +31,13 @@ fn ask<'a>(scans: impl ExactSizeIterator<Item = (&'a [u8], FileRead)>) -> Result
             FileRead::Whole => writer.tag(1).bool(std::str::from_utf8(bytes).is_ok()),
         };
     }
-    let reply = call(Entry::DocTags, &writer.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    if reader.count()? != count {
-        return Err(Error::Wire(WireError::Malformed {
-            at: 0,
-            expected: "one choice per shown file",
-        }));
-    }
-    let fates = (0..count)
-        .map(|_| {
-            Ok(match reader.tag_of(3, "a tag choice")? {
-                0 => Fate::Tagged,
-                1 => Fate::OverLimit,
-                2.. => Fate::NotUtf8,
-            })
+
+    Entry::DocTags.evaluate(&mut writer, |reader| {
+        reader.one_per(count, "one choice per shown file", |reader| {
+            reader.choice(
+                "a tag choice",
+                &[Fate::Tagged, Fate::OverLimit, Fate::NotUtf8],
+            )
         })
-        .collect::<Result<Vec<Fate>, Error>>()?;
-    reader.end()?;
-    Ok(fates)
+    })
 }

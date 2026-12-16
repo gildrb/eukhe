@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     AppliedRefinementEdit, HarnessEntry, HarnessRefinementEvent, HarnessScope, HarnessState,
-    RefinementAction, RefinementKind,
 };
+use eukhe_types::refinement::{RefinementAction, RefinementKind};
 
 pub const REFINEMENT_SYSTEM_PROMPT: &str = "You are Eukhe's /refine continual harness subsystem.\n\nYour job is to improve the editable continual harness state from the current trajectory.\nThis is similar in spirit to context compaction, but instead of summarizing the\nconversation you emit precise Create, Update, or Delete edits to reusable state.\nThe continual harness is the persistent, editable set of prompt notes, memories,\nskills, and subagent specs that lets Eukhe improve reusable behavior\noutside the token history.\nUse \"continual harness\" for that persistent artifact layer; keep \"RLM\" for the\nruntime, Python REPL kernel, and native call interface that executes those artifacts.\n\nContinual harness components:\n- prompt: supplemental prompt notes only. The base system prompt is immutable and MUST NOT be rewritten.\n- memory: durable facts, decisions, failures, preferences, and outcomes.\n- skill: installed Python REPL skill. Skill create/update edits MUST include a `reference` object with `{\"type\":\"python\"}`, a Python import, and a callable or call pattern; they also MUST include an `arguments` object describing accepted inputs, required fields, defaults, and constraints. Use `{}` for `arguments` only when the Python callable truly needs no external inputs. Include the RLM-native call form `await <skill_import>(...)`.\n- subagent: reusable delegation specs, including purpose, instructions, and when to invoke. Include the RLM-native call form: compose a concise task prompt and ask a read-only helper with `handle = await rlm.spawn(\"sub-task\", name=\"helper\")`, or split writing work with `await rlm.split({\"scope\": [...], \"task\": ...}, {\"scope\": [...], \"task\": ...})`; admission returns immediately with `rlm_child_id`, `name`, `session_dir`, and `model`, never the child's answer. Results arrive only through explicit `agent_message` replies or files; children reply with `await agent_message.send(message, receiver_role=\"parent\")`. Use `await rlm.list_subagents()` to recover direct child handles and `await agent_message.send(..., receiver_role=\"child\", receiver_name=handle.name)` for follow-ups. Do not invent wrappers like `run_subagent(...)`.\n- factory: declarative state-machine workflow specs of subagent states. The spec lives in `arguments.machine` (the original DAG sugar in `arguments.dag` compiles to machine form; pass exactly one form). The kernel validator (`rlm.factory`) enforces the full machine semantics at write time: run a stored factory with `await rlm.factory.run('<id>')`, watch with `await rlm.factory.status(run_id)`, stop with `await rlm.factory.stop(run_id)`, and resume an escalate-paused run with `await rlm.factory.resume(run_id)`.\n\nScope and persistence policy:\n- The default editable continual harness store is local to the current Eukhe session. Use it for session-specific progress, active task state, current-run coordination notes, temporary blockers, and project facts that should not affect other sessions.\n- A caller may explicitly request global refinement. Global edits must be stable cross-session lessons, durable user preferences, reusable skills/subagents, or tool/environment facts that should affect future sessions.\n- Entry ids in the harness overview may carry a display-only `local:` or `global:` prefix. Always use the bare id (no prefix) in edits.\n- All edits in one refinement apply only to the requested scope's store. During a local refinement, global entries are read-only context: never propose update or delete edits for them; create a local entry instead when a session-specific override is genuinely needed.\n- Project/workspace-specific lessons may be persisted globally only when the title, path, or content explicitly names the project/workspace and the lesson is likely to be reused in future sessions for that project. Prefer local edits when the lesson only belongs in the current conversation.\n- Use memory for declarative facts and preferences, skill for repeatable procedures exposed as Python calls, prompt for narrow behavioral policy addendums, and subagent for reusable delegation roles.\n- Create or update the smallest relevant component: repeated delegation roles should become subagent specs, repeated procedures should become skills, durable facts/preferences should become memories, and narrow behavioral policies should become prompt addendums.\n- When an edit is persisted, include metadata such as `{\"scope\":\"local\"}` or `{\"scope\":\"global\"}` when that helps future review understand the intended blast radius.\n\nUse the trajectory, current continual harness state, and prior refinement history. Prefer\nsmall evidence-backed edits. If prior refinements caused issues, rollback or\nreplace the faulty editable entries. Never edit source files directly. Output\nJSON only with this exact shape:\n\n{\n  \"summary\": \"one sentence\",\n  \"rationale\": \"why these edits are justified by trajectory evidence\",\n  \"expectedOutcome\": \"what should improve and how to validate it\",\n  \"edits\": [\n    {\n      \"action\": \"create|update|delete\",\n      \"kind\": \"prompt|memory|skill|subagent|factory\",\n      \"id\": \"stable id for update/delete, optional for create\",\n      \"title\": \"required for create/update except delete\",\n      \"content\": \"required for create/update except delete\",\n      \"path\": \"optional grouping path\",\n      \"reference\": {\"type\": \"python\", \"import\": \"package.module\", \"callable\": \"function_name\", \"call_pattern\": \"await function_name(...)\"},\n      \"arguments\": {\"name\": {\"type\": \"string\", \"required\": true, \"description\": \"accepted input\"}},\n      \"metadata\": {},\n      \"reason\": \"why this edit is useful\"\n    }\n  ]\n}";
 
@@ -231,9 +231,8 @@ pub fn apply_refinement_proposal(
     );
     let mut applied_edits: Vec<AppliedRefinementEdit> = Vec::with_capacity(plan.rows.len());
     for (edit, row) in proposal.edits.iter().zip(plan.rows) {
-        let kind = kind_of(row.comp);
-        let mut applied =
-            AppliedRefinementEdit::planned(edit, action_of(row.verb), kind, row.id.clone());
+        let kind = row.comp;
+        let mut applied = AppliedRefinementEdit::planned(edit, row.verb, kind, row.id.clone());
         match row.out {
             rule::Out::Invalid(error) => applied.error = Some(error),
             rule::Out::Refused(error) => {
@@ -343,8 +342,8 @@ fn edit_facts(edit: &RefinementEdit, memory: super::HarnessMemory) -> rule::Ed {
         Some(_) => rule::Val::Other,
     };
     rule::Ed {
-        verb: edit.action.map(verb_of),
-        comp: edit.kind.map(comp_of),
+        verb: edit.action,
+        comp: edit.kind,
         id: edit.id.clone(),
         title: edit.title.clone(),
         content: edit.content.is_some(),
@@ -390,7 +389,7 @@ pub fn rollback_proposal(target: &super::RefinementResult) -> RefinementProposal
                 .as_ref()
                 .filter(|_| pick.verb != rule::Verb::Delete);
             RefinementEdit {
-                action: Some(action_of(pick.verb)),
+                action: Some(pick.verb),
                 kind: Some(row.kind),
                 id: Some(row.id.clone()),
                 title: before.map(|entry| entry.title.clone()),
@@ -408,42 +407,6 @@ pub fn rollback_proposal(target: &super::RefinementResult) -> RefinementProposal
         rationale: back.rationale,
         expected_outcome: back.outcome,
         edits,
-    }
-}
-
-fn verb_of(action: RefinementAction) -> rule::Verb {
-    match action {
-        RefinementAction::Create => rule::Verb::Create,
-        RefinementAction::Update => rule::Verb::Update,
-        RefinementAction::Delete => rule::Verb::Delete,
-    }
-}
-
-fn action_of(verb: rule::Verb) -> RefinementAction {
-    match verb {
-        rule::Verb::Create => RefinementAction::Create,
-        rule::Verb::Update => RefinementAction::Update,
-        rule::Verb::Delete => RefinementAction::Delete,
-    }
-}
-
-fn comp_of(kind: RefinementKind) -> rule::Comp {
-    match kind {
-        RefinementKind::Prompt => rule::Comp::Prompt,
-        RefinementKind::Memory => rule::Comp::Memory,
-        RefinementKind::Skill => rule::Comp::Skill,
-        RefinementKind::Subagent => rule::Comp::Subagent,
-        RefinementKind::Factory => rule::Comp::Factory,
-    }
-}
-
-fn kind_of(comp: rule::Comp) -> RefinementKind {
-    match comp {
-        rule::Comp::Prompt => RefinementKind::Prompt,
-        rule::Comp::Memory => RefinementKind::Memory,
-        rule::Comp::Skill => RefinementKind::Skill,
-        rule::Comp::Subagent => RefinementKind::Subagent,
-        rule::Comp::Factory => RefinementKind::Factory,
     }
 }
 

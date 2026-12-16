@@ -20,6 +20,7 @@ use eukhe_core::durable::directors::run_left;
 use eukhe_core::durable::jobs::JobKind;
 use eukhe_core::durable::pending::{pending_work, PendingWorkError};
 use eukhe_durable::entries::{ASSISTANT_ENTRY, COMPACTION_ENTRY, USER_ENTRY};
+use eukhe_durable::harness::types::ModelRef;
 use eukhe_durable::harness::usage::UsageState;
 use eukhe_types::daemon::agent_tree::TreeStatus;
 use eukhe_types::daemon::{
@@ -39,10 +40,7 @@ use eukhe_types::daemon::SessionSummary;
 fn usage_summary(usage: &UsageState) -> Option<SessionUsageSummary> {
     let (mut input_tokens, mut output_tokens, mut cost) = (0u64, 0u64, 0.0);
     for usage in usage.models.values().chain(usage.tools.values()) {
-        input_tokens = input_tokens
-            .saturating_add(usage.input)
-            .saturating_add(usage.cache_read)
-            .saturating_add(usage.cache_write);
+        input_tokens = input_tokens.saturating_add(usage.prompt_tokens());
         output_tokens = output_tokens.saturating_add(usage.output);
         cost += usage.cost.total;
     }
@@ -53,69 +51,62 @@ fn usage_summary(usage: &UsageState) -> Option<SessionUsageSummary> {
     })
 }
 
-/// The shown conversation's model as the wire carries it (`state.model`,
-/// summary `model`): the catalog model when the session's Models knows it,
-/// else `{id, provider}`.
-pub(crate) fn model_metadata(core: &SessionCore, session: &SessionSlot) -> Option<Value> {
-    let model_ref = core
-        .view
-        .as_ref()?
-        .translator
-        .mirror()
-        .agent
-        .model
-        .clone()?;
-    let catalog = catalog_model(session, &model_ref.provider, &model_ref.model_id);
-    Some(match catalog {
-        Some(model) => serde_json::to_value(&model).unwrap_or(Value::Null),
-        None => json!({ "id": model_ref.model_id, "provider": model_ref.provider }),
-    })
+fn shown_reference(core: &SessionCore) -> Option<&ModelRef> {
+    core.view.as_ref()?.translator.mirror().agent.model.as_ref()
 }
 
-fn catalog_model(session: &SessionSlot, provider: &str, model_id: &str) -> Option<Model> {
-    session.get()?.deps().models.get_model(provider, model_id)
+/// A snapshot resolves its catalog entry once. Refresh can change the next lookup.
+pub(crate) fn shown_model(core: &SessionCore, session: &SessionSlot) -> Option<Model> {
+    let reference = shown_reference(core)?;
+    session
+        .get()?
+        .deps()
+        .models
+        .get_model(&reference.provider, &reference.model_id)
 }
 
-/// The shown conversation's thinking level as its requests send it: the stored level clamped to the model's
-/// ladder, the clamp every provider applies before it sends a level. An
-/// unset level shows as `default`, never as `off`: open settles every
-/// main conversation on a level, so `default` shows only before a
-/// conversation is shown.
-pub(crate) fn thinking_level(core: &SessionCore, session: &SessionSlot) -> String {
-    let Some(agent) = core
+/// The context tree needs only the provider and id, even for a known model.
+pub(crate) fn model_identity(core: &SessionCore, catalog: Option<&Model>) -> Option<Value> {
+    let (provider, id) = if let Some(model) = catalog {
+        (model.provider.as_str(), model.id.as_ref())
+    } else {
+        let reference = shown_reference(core)?;
+        (reference.provider.as_str(), reference.model_id.as_str())
+    };
+    Some(json!({ "provider": provider, "id": id }))
+}
+
+/// Summary and attach carry the full catalog model, or just its unresolved identity.
+fn model_metadata(core: &SessionCore, catalog: Option<&Model>) -> Option<Value> {
+    if let Some(model) = catalog {
+        return Some(serde_json::to_value(model).unwrap_or(Value::Null));
+    }
+    let reference = shown_reference(core)?;
+    Some(json!({ "id": reference.model_id, "provider": reference.provider }))
+}
+
+/// An unset level shows as `default`, not `off`. A known model clamps it to its ladder.
+fn thinking_level(core: &SessionCore, model: Option<&Model>) -> String {
+    let level = core
         .view
         .as_ref()
-        .map(|view| &view.translator.mirror().agent)
-    else {
-        return "default".to_string();
+        .and_then(|view| view.translator.mirror().agent.thinking_level);
+    let Some(level) = level else {
+        return "default".to_owned();
     };
-    let Some(level) = agent.thinking_level else {
-        return "default".to_string();
-    };
-    agent
-        .model
-        .as_ref()
-        .and_then(|model_ref| catalog_model(session, &model_ref.provider, &model_ref.model_id))
+    model
         .map_or(level, |model| {
-            eukhe_ai::models::clamp_thinking_level(&model, level)
+            eukhe_ai::models::clamp_thinking_level(model, level)
         })
         .as_str()
-        .to_string()
-}
-
-/// The shown model, from the catalog.
-fn shown_model(core: &SessionCore, session: &SessionSlot) -> Option<Model> {
-    core.view
-        .as_ref()
-        .and_then(|view| view.translator.mirror().agent.model.clone())
-        .and_then(|model_ref| catalog_model(session, &model_ref.provider, &model_ref.model_id))
+        .to_owned()
 }
 
 /// The thinking levels the shown model supports (`["off"]` without a
 /// reasoning model).
-pub(crate) fn available_thinking_levels(core: &SessionCore, session: &SessionSlot) -> Vec<String> {
-    match shown_model(core, session) {
-        Some(model) => eukhe_ai::models::get_supported_thinking_levels(&model)
+fn available_thinking_levels(model: Option<&Model>) -> Vec<String> {
+    match model {
+        Some(model) => eukhe_ai::models::get_supported_thinking_levels(model)
             .into_iter()
             .map(|level| level.as_str().to_string())
             .collect(),
@@ -125,9 +116,9 @@ pub(crate) fn available_thinking_levels(core: &SessionCore, session: &SessionSlo
 
 /// The service tiers the shown model honors (`["default"]` without one),
 /// by the quirks rulebook.
-fn available_service_tiers(core: &SessionCore, session: &SessionSlot) -> Vec<String> {
-    match shown_model(core, session) {
-        Some(model) => eukhe_ai::quirks::service_tiers((&model).into())
+fn available_service_tiers(model: Option<&Model>) -> Vec<String> {
+    match model {
+        Some(model) => eukhe_ai::quirks::service_tiers(model.into())
             .into_iter()
             .map(|tier| tier.as_str().to_string())
             .collect(),
@@ -139,8 +130,7 @@ impl Worker {
     pub(crate) fn summary_locked(&self, core: &SessionCore) -> SessionSummary {
         let mut summary = session_summary(
             core,
-            &thinking_level(core, &self.session),
-            model_metadata(core, &self.session),
+            shown_model(core, &self.session).as_ref(),
             self.user_bash.is_running(),
             quota_park(&self.session),
         );
@@ -176,7 +166,8 @@ impl Worker {
     pub(crate) fn connection_state_locked(&self, core: &SessionCore) -> AgentConnectionState {
         let mirror = core.view.as_ref().map(|view| view.translator.mirror());
         let settings = self.session_settings(core);
-        let model = model_metadata(core, &self.session);
+        let catalog = shown_model(core, &self.session);
+        let model = catalog.as_ref();
         // TS `createAgentConnectionState` carries `contextUsage:
         // session.getContextUsage()` in every attach snapshot, so the
         // client's first frame reads the tray's context usage off the
@@ -184,7 +175,7 @@ impl Worker {
         // round-trip. The same mirror count `get_session_stats` serves:
         // `None` without a model context window.
         let context_usage = mirror
-            .zip(crate::state_getters::ContextMeter::of_wire(model.as_ref()))
+            .zip(model.and_then(crate::state_getters::ContextMeter::of_model))
             .map(|(mirror, meter)| {
                 crate::state_getters::mirror_context_usage(&mirror.entries, &meter)
             });
@@ -193,21 +184,21 @@ impl Worker {
             is_compacting: core.is_compacting(),
             active_session_id: Some(core.active_session_id.clone()),
             cwd: core.cwd.clone(),
-            model,
-            thinking_level: thinking_level(core, &self.session),
+            model: model_metadata(core, model),
+            thinking_level: thinking_level(core, model),
             service_tier: core
                 .active_service_tier
                 .unwrap_or(eukhe_types::ai::ServiceTier::Auto)
                 .as_str()
                 .to_string(),
-            available_thinking_levels: available_thinking_levels(core, &self.session),
-            available_service_tiers: available_service_tiers(core, &self.session),
+            available_thinking_levels: available_thinking_levels(model),
+            available_service_tiers: available_service_tiers(model),
             is_bash_running: self.user_bash.is_running(),
             retry_attempt: mirror
                 .and_then(|mirror| mirror.retry.as_ref())
                 .map_or(0, |retry| u32::try_from(retry.attempt).unwrap_or(u32::MAX)),
-            steering_mode: queue_mode_setting(&settings, QueueKind::Steering),
-            follow_up_mode: queue_mode_setting(&settings, QueueKind::FollowUp),
+            steering_mode: queue_mode_setting(settings.get_steering_mode()),
+            follow_up_mode: queue_mode_setting(settings.get_follow_up_mode()),
             session_file: core.session_file(),
             session_id: core.session_id.clone(),
             session_name: core.session_name.clone(),
@@ -248,7 +239,7 @@ impl Worker {
                 .view
                 .as_ref()
                 .map_or(Value::Null, |view| view.acceptance.clone()),
-            scoped_models: core.scoped_models.clone(),
+            scoped_models: core.scoped_models.to_vec(),
             active_tool_names: Vec::new(),
             context_usage,
             kernel_unavailable: self
@@ -507,8 +498,7 @@ pub(crate) async fn push_roster_delta(context: &RosterPushContext) {
         core.note_waiting_on(waiting_on);
         let mut summary = session_summary(
             &core,
-            &thinking_level(&core, &context.session),
-            model_metadata(&core, &context.session),
+            shown_model(&core, &context.session).as_ref(),
             context.user_bash.is_running(),
             quota_park(&context.session),
         );
@@ -656,7 +646,7 @@ pub(crate) fn roster_note(candidates: &NoteCandidates) -> Option<String> {
         .or(candidates.task.as_deref())?;
     text.lines()
         .find(|line| !line.trim().is_empty())
-        .map(compact_action_label)
+        .map(crate::rlm_child_model::compact_rlm_text)
 }
 
 /// The newest message timestamp (ms) of the shown conversation.
@@ -716,10 +706,9 @@ fn tree_status(working: bool, last: Option<&AssistantMessage>) -> TreeStatus {
     }
 }
 
-pub(crate) fn session_summary(
+fn session_summary(
     core: &SessionCore,
-    thinking_level: &str,
-    model: Option<Value>,
+    model: Option<&Model>,
     bash_running: bool,
     quota_park: Option<QuotaPark>,
 ) -> SessionSummary {
@@ -753,7 +742,7 @@ pub(crate) fn session_summary(
             error: retry.error.clone(),
         });
     let context_usage = mirror
-        .zip(crate::state_getters::ContextMeter::of_wire(model.as_ref()))
+        .zip(model.and_then(crate::state_getters::ContextMeter::of_model))
         .map(|(mirror, meter)| crate::state_getters::mirror_context_usage(&mirror.entries, &meter));
     SessionSummary {
         id: core.active_session_id.clone(),
@@ -768,7 +757,7 @@ pub(crate) fn session_summary(
         session_file: core.session_file(),
         session_name: core.session_name.clone(),
         cwd: core.cwd.clone(),
-        thinking_level: Some(thinking_level.to_string()),
+        thinking_level: Some(thinking_level(core, model)),
         is_streaming: streaming,
         is_compacting: compacting,
         is_quota_parked: Some(quota_park.is_some()),
@@ -813,7 +802,7 @@ pub(crate) fn session_summary(
         worker_pid: Some(std::process::id()),
         roster_delta_sequence: None,
         worker_instance_id: None,
-        model,
+        model: model_metadata(core, model),
         model_fallback_message: None,
         accounts: std::collections::BTreeMap::new(),
         runtime_kind: Some(eukhe_types::daemon::agent_roster::RuntimeKind::parse(
@@ -833,54 +822,27 @@ pub(crate) fn session_summary(
 /// inputs an abort suspended and the admissions an input pause holds, each
 /// with its origin; `active` is the run the bridge's active action tracks
 /// (the strip's Starting row).
-pub(crate) fn session_snapshot(core: &SessionCore) -> SessionActionSnapshot {
-    let inbox = core
-        .view
-        .as_ref()
-        .map_or(&[][..], |view| view.inbox.as_slice());
-    let queued = || inbox.iter().chain(&core.suspended).chain(&core.held);
-    let lane = |mode: QueuedMode| {
-        queued()
-            .filter(|input| input.mode == mode)
-            .map(|input| QueuedItem {
+pub(super) fn session_snapshot(core: &SessionCore) -> SessionActionSnapshot {
+    let (steering, follow_ups) = QueuedMode::split(core.queued().map(|input| {
+        (
+            input.mode,
+            QueuedItem {
                 text: input.text.clone(),
                 origin: input.origin.clone(),
-            })
-            .collect::<Vec<QueuedItem>>()
-    };
+            },
+        )
+    }));
     SessionActionSnapshot {
-        queued_count: u32::try_from(queued_inputs(core)).unwrap_or(u32::MAX),
-        steering: lane(QueuedMode::Steer),
-        follow_ups: lane(QueuedMode::FollowUp),
+        queued_count: u32::try_from(steering.len() + follow_ups.len()).unwrap_or(u32::MAX),
+        steering,
+        follow_ups,
         active: core.view.as_ref().and_then(|view| view.active.clone()),
     }
 }
 
-/// The active action's queue label (TS `compactRlmText(text, 160)`):
-/// collapse whitespace and cap at 160 chars with an ellipsis.
-pub(crate) fn compact_action_label(text: &str) -> String {
-    const MAX_CHARS: usize = 160;
-    let compact: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if compact.chars().count() <= MAX_CHARS {
-        return compact;
-    }
-    let kept: String = compact.chars().take(MAX_CHARS - 3).collect();
-    format!("{}...", kept.trim_end())
-}
-
-#[derive(Clone, Copy)]
-enum QueueKind {
-    Steering,
-    FollowUp,
-}
-
 /// The configured queue delivery mode (settings; the Harness reads the same
 /// setting per use).
-fn queue_mode_setting(settings: &eukhe_core::settings::SettingsManager, kind: QueueKind) -> String {
-    let mode = match kind {
-        QueueKind::Steering => settings.get_steering_mode(),
-        QueueKind::FollowUp => settings.get_follow_up_mode(),
-    };
+fn queue_mode_setting(mode: eukhe_core::settings::QueueModeSetting) -> String {
     match mode {
         eukhe_core::settings::QueueModeSetting::All => "all".to_string(),
         eukhe_core::settings::QueueModeSetting::OneAtATime => "one-at-a-time".to_string(),
@@ -888,7 +850,7 @@ fn queue_mode_setting(settings: &eukhe_core::settings::SettingsManager, kind: Qu
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use eukhe_durable::harness::SnapshotEvent;
     use eukhe_durable::types::SubmissionId;
     use serde_json::json;
@@ -915,7 +877,7 @@ mod tests {
     }
 
     /// A core with the given inbox.
-    fn core_with(
+    pub(in crate::worker) fn core_with(
         inbox: Vec<QueuedInput>,
         suspended: Vec<QueuedInput>,
         held: Vec<QueuedInput>,
@@ -1020,9 +982,11 @@ mod tests {
     /// carries none.
     #[test]
     fn the_summary_carries_the_live_fields() {
+        use eukhe_ai::providers::faux::{faux_provider, RegisterFauxProviderOptions};
         let mut core = core_with(vec![], vec![], vec![]);
-        let model = json!({ "id": "m", "provider": "p", "contextWindow": 1_000 });
-        let idle = session_summary(&core, "high", Some(model.clone()), false, None);
+        let mut model = faux_provider(RegisterFauxProviderOptions::default()).get_model();
+        model.context_window = 1_000;
+        let idle = session_summary(&core, Some(&model), false, None);
         assert_eq!(
             (idle.current_tool, idle.retry),
             (None, None),
@@ -1044,7 +1008,7 @@ mod tests {
                 &snapshot,
                 super::super::durable_host::translator::CoalesceMode::Immediate,
             );
-        let live = session_summary(&core, "high", Some(model), false, None);
+        let live = session_summary(&core, Some(&model), false, None);
         assert_eq!(
             (live.current_tool, live.retry, live.context_usage),
             (
@@ -1066,8 +1030,8 @@ mod tests {
     /// The strip label collapses whitespace and caps at 160 chars.
     #[test]
     fn the_compact_label_matches_the_ts_shape() {
-        assert_eq!(compact_action_label("  a   b  "), "a b");
-        let long = compact_action_label(&"x".repeat(400));
+        assert_eq!(crate::rlm_child_model::compact_rlm_text("  a   b  "), "a b");
+        let long = crate::rlm_child_model::compact_rlm_text(&"x".repeat(400));
         assert_eq!(long.chars().count(), 160);
         assert!(long.ends_with("..."));
     }

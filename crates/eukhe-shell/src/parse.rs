@@ -389,12 +389,17 @@ fn literal_text(word: &Word) -> Option<String> {
         .collect()
 }
 
+fn is_name_start(c: char) -> bool {
+    c.is_ascii_alphabetic() || c == '_'
+}
+
+fn is_name_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
+}
+
 fn is_name(name: &str) -> bool {
     let mut chars = name.chars();
-    chars
-        .next()
-        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+    chars.next().is_some_and(is_name_start) && chars.all(is_name_char)
 }
 
 /// `NAME=value` when the word starts with an unquoted `NAME=`.
@@ -481,11 +486,11 @@ fn dollar(
             *at = start + len + 1;
             Part::Var { name, quoting }
         }
-        Some(c) if c.is_ascii_alphabetic() || c == '_' => {
+        Some(c) if is_name_start(c) => {
             let start = *at + 1;
             let len = chars[start..]
                 .iter()
-                .position(|&c| !(c.is_ascii_alphanumeric() || c == '_'))
+                .position(|&c| !is_name_char(c))
                 .unwrap_or(chars.len() - start);
             let name: String = chars[start..start + len].iter().collect();
             *at = start + len;

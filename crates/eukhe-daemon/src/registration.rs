@@ -186,11 +186,7 @@ impl RegistrationTask {
                         // that kept retrying would hold its session lease
                         // forever while staying invisible to every roster).
                         let message = format!("{error:#}");
-                        if is_definitive_rejection(&message) {
-                            debug_log(&format!(
-                                "registration refused for good: {message}; retiring"
-                            ));
-                            self.retired.notify_one();
+                        if self.retire_if_rejected(&message) {
                             return;
                         }
                         debug_log(&format!("registration connection lost: {message}"));
@@ -200,11 +196,7 @@ impl RegistrationTask {
                 }
                 Err(error) => {
                     let message = format!("{error:#}");
-                    if is_definitive_rejection(&message) {
-                        debug_log(&format!(
-                            "registration refused for good: {message}; retiring"
-                        ));
-                        self.retired.notify_one();
+                    if self.retire_if_rejected(&message) {
                         return;
                     }
                     debug_log(&format!(
@@ -215,6 +207,18 @@ impl RegistrationTask {
             tokio::time::sleep(Duration::from_millis(backoff)).await;
             backoff = (backoff * 2).min(MAX_BACKOFF_MS);
         }
+    }
+
+    fn retire_if_rejected(&self, message: &str) -> bool {
+        if !is_definitive_rejection(message) {
+            return false;
+        }
+
+        debug_log(&format!(
+            "registration refused for good: {message}; retiring"
+        ));
+        self.retired.notify_one();
+        true
     }
 
     /// Connect to the supervisor, consume its hello, and send one

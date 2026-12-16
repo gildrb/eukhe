@@ -109,7 +109,7 @@ pub(crate) struct SessionCore {
     /// The ACTIVE tier: the preference clamped to the current model.
     pub(crate) active_service_tier: Option<eukhe_types::ai::ServiceTier>,
     /// The scoped model list `{ model, thinkingLevel? }` the cycler uses.
-    pub(crate) scoped_models: Vec<Value>,
+    pub(crate) scoped_models: std::sync::Arc<[Value]>,
     /// The create command's prompt inputs (`systemPrompt`,
     /// `appendSystemPrompt`, `skills`, `promptTemplates`); a replacement
     /// session keeps them, like the TS runtime config.
@@ -170,7 +170,7 @@ impl SessionCore {
             child_script: None,
             service_tier: None,
             active_service_tier: None,
-            scoped_models: Vec::new(),
+            scoped_models: std::sync::Arc::default(),
             prompt: eukhe_core::durable::PromptConfig::default(),
             progress_note: None,
             work_ledger: eukhe_core::durable::children::WorkLedger::default(),
@@ -232,6 +232,14 @@ impl SessionCore {
         } else {
             self.work()
         }
+    }
+
+    pub(super) fn queued(&self) -> impl Iterator<Item = &QueuedInput> {
+        self.view
+            .iter()
+            .flat_map(|view| &view.inbox)
+            .chain(&self.suspended)
+            .chain(&self.held)
     }
 
     /// The session's storage path as the summaries report it

@@ -390,55 +390,11 @@ fn unix_now_ms() -> u64 {
 /// ISO-8601 UTC timestamp to epoch milliseconds (the ticket `expiresAt`
 /// check). Accepts the `new Date().toISOString()` shape with optional
 /// fraction.
-// `millis` is below 1000 (three digits), and a ticket's expiry is after
-// 1970, so the epoch milliseconds are non-negative.
-#[allow(clippy::cast_sign_loss, clippy::cast_possible_wrap)]
 fn iso_to_unix_ms(iso: &str) -> Option<u64> {
-    let bytes = iso.as_bytes();
-    if bytes.len() < 19 || bytes[4] != b'-' || bytes[7] != b'-' || bytes[10] != b'T' {
+    if iso.as_bytes().get(10) != Some(&b'T') {
         return None;
     }
-    let year: i64 = iso.get(0..4)?.parse().ok()?;
-    let month = iso.get(5..7)?.parse::<u32>().ok()?;
-    let day = iso.get(8..10)?.parse::<u32>().ok()?;
-    let hour = iso.get(11..13)?.parse::<u32>().ok()?;
-    let minute = iso.get(14..16)?.parse::<u32>().ok()?;
-    let second = iso.get(17..19)?.parse::<u32>().ok()?;
-    let millis: u64 = if bytes.len() > 20 && bytes[19] == b'.' {
-        let digits: String = iso[20..].chars().take_while(char::is_ascii_digit).collect();
-        if digits.is_empty() {
-            return None;
-        }
-        let mut scaled = [b'0'; 3];
-        for (slot, digit) in scaled.iter_mut().zip(digits.as_bytes()) {
-            *slot = *digit;
-        }
-        String::from_utf8(scaled.to_vec()).ok()?.parse().ok()?
-    } else {
-        0
-    };
-    if !(1..=12).contains(&month) || day == 0 || day > 31 || hour > 23 || minute > 59 || second > 59
-    {
-        return None;
-    }
-    let days = days_from_civil(year, month, day);
-    Some(
-        (days * 86_400 * 1000
-            + i64::from(hour) * 3_600_000
-            + i64::from(minute) * 60_000
-            + i64::from(second) * 1_000
-            + millis as i64) as u64,
-    )
-}
-
-fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y.rem_euclid(400);
-    let mp = (m + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + i64::from(doy);
-    era * 146_097 + doe - 719_468
+    u64::try_from(eukhe_types::calendar::utc_prefix_ms(iso)?).ok()
 }
 
 #[cfg(test)]
@@ -586,9 +542,25 @@ mod tests {
 
         // Wrong session target.
         assert!(read_session_transport_ticket(&value, "other").is_err());
-        // Expired.
-        let (expired, _d2) = ticket_json(STALE);
-        assert!(read_session_transport_ticket(&expired, "abc123").is_err());
+        // A pre-epoch time must not wrap, nor an invalid day roll into March.
+        let mut expired = value;
+        for expiry in [
+            STALE,
+            "1969-12-31T23:59:59.999Z",
+            "2999-02-29T00:00:00Z",
+            "2999-01-01T00x00x00Z",
+            "2999-01-01 00:00:00Z",
+        ] {
+            expired["expiresAt"] = json!(expiry);
+            assert_eq!(
+                read_session_transport_ticket(&expired, "abc123")
+                    .err()
+                    .map(|error| error.to_string())
+                    .as_deref(),
+                Some("direct transport ticket expired"),
+                "{expiry}"
+            );
+        }
         // Wrong socket identity (a different file).
         let (mut moved, _d3) = ticket_json(FRESH);
         moved["socketIdentity"]["ino"] = json!(1);

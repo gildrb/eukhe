@@ -27,8 +27,7 @@ use eukhe_types::pi_ai::UserContent;
 use serde_json::{json, Value};
 
 use super::durable_host::wire_messages::{entry_data, entry_wire_message};
-use super::{lock_core, HostedSession, SessionCore, Worker};
-use crate::protocol::{response_failure, response_success, DaemonResponse};
+use super::{lock_core, CommandResult, HostedSession, SessionCore, Worker};
 
 /// How long one delivery waits on the supervisor.
 const DELIVERY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -228,48 +227,32 @@ impl Worker {
     /// the `agent_reply` row, once per `replyId` (a redelivery answers the
     /// first row). A write never starts a turn: the row lands at once
     /// when idle, else at the running turn's next boundary.
-    pub(crate) async fn handle_agent_reply(&self, payload: &Value) -> DaemonResponse {
-        const NAME: &str = "agent_reply";
-        let hosted = match self.hosted(NAME) {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
+    pub(crate) async fn handle_agent_reply(&self, payload: &Value) -> CommandResult {
+        let hosted = self.ready_session()?;
         let field = |key: &str| payload.get(key).and_then(Value::as_str);
         let (Some(from), Some(text), Some(reply_id)) =
             (field("from"), field("text"), field("replyId"))
         else {
-            return response_failure(
-                None,
-                NAME,
-                "agent_reply needs from, text, and replyId",
-                None,
-            );
+            anyhow::bail!("agent_reply needs from, text, and replyId");
         };
-        let written = async {
-            let entry = custom_entry_draft(
-                AGENT_REPLY_CUSTOM_TYPE,
-                UserContent::Text(create_agent_reply_prompt(from, text)),
-                true,
-                Some(json!({ "id": reply_id, "from": from, "message": text })),
-                crate::util::now_ms(),
-            )?;
-            hosted
-                .main()?
-                .submit(
-                    WriteSubmissionDraft {
-                        request_id: Some(format!("agent-reply:{reply_id}")),
-                        entry,
-                    },
-                    &BACKGROUND_CONTEXT,
-                )
-                .await?;
-            anyhow::Ok(())
-        }
-        .await;
-        match written {
-            Ok(()) => response_success(None, NAME, None),
-            Err(error) => response_failure(None, NAME, &format!("{error:#}"), None),
-        }
+        let entry = custom_entry_draft(
+            AGENT_REPLY_CUSTOM_TYPE,
+            UserContent::Text(create_agent_reply_prompt(from, text)),
+            true,
+            Some(json!({ "id": reply_id, "from": from, "message": text })),
+            crate::util::now_ms(),
+        )?;
+        hosted
+            .main()?
+            .submit(
+                WriteSubmissionDraft {
+                    request_id: Some(format!("agent-reply:{reply_id}")),
+                    entry,
+                },
+                &BACKGROUND_CONTEXT,
+            )
+            .await?;
+        Ok(None)
     }
 }
 

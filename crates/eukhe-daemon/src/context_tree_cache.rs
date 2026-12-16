@@ -30,13 +30,12 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use anyhow::Result;
-use serde_json::{json, Value};
+use serde_json::Value;
 
-use crate::state_getters::empty_usage;
+mod rows;
 
 /// The refresh poke window: a read older than this re-arms the background
 /// walk (one walk in flight at a time). The TTL bounds the age of the
@@ -45,7 +44,7 @@ use crate::state_getters::empty_usage;
 pub(crate) const REFRESH_TTL: Duration = Duration::from_secs(1);
 
 /// One completed background walk.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub(crate) struct CachedWalk {
     pub(crate) computed_at: Instant,
     /// The durable session id the walk resolved against: a replaced
@@ -64,7 +63,7 @@ pub(crate) struct CachedWalk {
 /// What one background walk reads: the session it serves (the artifact
 /// tree and the ledger's tombstone record) and where its live child roster
 /// comes from (the hosted session's children document).
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub(crate) struct WalkRequest {
     /// The durable session id (the artifact tree key).
     pub(crate) session_id: String,
@@ -76,35 +75,142 @@ pub(crate) struct WalkRequest {
     pub(crate) parent_id: Option<String>,
 }
 
-/// The per-worker context-tree cache: the data swap under a std mutex
-/// (never held across an await) plus the single-flight refresh guard.
+/// Admission, handoff and publication share a lock. Reads borrow the published
+/// snapshot outside the lock; no lock is held over a roster or disk read.
 #[derive(Debug, Default)]
 pub(crate) struct ContextTreeCache {
-    state: Mutex<Option<CachedWalk>>,
-    refresh: tokio::sync::Mutex<()>,
-    /// Child ids invalidated since the last walk stored (`delete_subagent`):
-    /// an in-flight walk that started BEFORE a deletion must not
-    /// republish the child when its snapshot lands. The set drains as
-    /// each storing walk filters it (later walks never see the child:
-    /// the registry row is gone and the ledger tombstones the skip set).
-    invalidated: Mutex<HashSet<String>>,
-    /// A poke that arrived while another walk held the single-flight
-    /// guard and targets a session the in-flight walk does NOT serve
-    /// (a fork/switch racing a walk): the completing walk re-arms the
-    /// pending session itself, so the replaced tree does not stay cold
-    /// until a later read. The last poke wins (an overwritten earlier
-    /// session re-arms on its next read).
-    pending: Mutex<Option<WalkRequest>>,
-    /// The session the CURRENT in-flight walk serves (the guard holder's
-    /// own record — the published snapshot is NOT a proxy for it: after a
-    /// fork the in-flight walk serves the new session while the published
-    /// one is still the old).
-    in_flight: Mutex<Option<String>>,
+    state: Mutex<State>,
+}
+
+#[derive(Debug, Default)]
+struct State {
+    walk: Option<Arc<CachedWalk>>,
+    invalidated: HashSet<String>,
+    running: Option<Running>,
+}
+
+#[derive(Debug)]
+struct Running {
+    session_id: String,
+    pending: Option<WalkRequest>,
+}
+
+impl State {
+    fn admit(&mut self, request: WalkRequest) -> Option<WalkRequest> {
+        if let Some(running) = &mut self.running {
+            // A replacement may be fresh now but will lose its snapshot
+            // when the current walk publishes. Recheck it at handoff.
+            if running.session_id != request.session_id {
+                running.pending = Some(request);
+            }
+            return None;
+        }
+        if self.walk.as_ref().is_some_and(|walk| {
+            walk.session_id == request.session_id && walk.computed_at.elapsed() < REFRESH_TTL
+        }) {
+            return None;
+        }
+        self.running = Some(Running {
+            session_id: request.session_id.clone(),
+            pending: None,
+        });
+        Some(request)
+    }
+
+    fn publish(&mut self, mut walk: CachedWalk) {
+        // A deletion during this walk wins over both roster and disk rows.
+        if !self.invalidated.is_empty() {
+            for id in &self.invalidated {
+                walk.live_nodes.remove(id);
+            }
+            walk.persisted
+                .retain(|node| rows::id(node).is_none_or(|id| !self.invalidated.contains(id)));
+            self.invalidated.clear();
+        }
+        self.walk = Some(Arc::new(walk));
+    }
+
+    fn finish(&mut self, walk: Option<CachedWalk>) -> Option<WalkRequest> {
+        if let Some(walk) = walk {
+            self.publish(walk);
+        }
+        let next = self.running.take()?.pending?;
+        self.admit(next)
+    }
+}
+
+struct Refresh {
+    cache: Arc<ContextTreeCache>,
+    request: Option<WalkRequest>,
+}
+
+impl Drop for Refresh {
+    fn drop(&mut self) {
+        // Cancellation before the first poll or at either await must not
+        // leave a phantom owner blocking the next read.
+        if self.request.is_some() {
+            self.cache.state().running = None;
+        }
+    }
+}
+
+impl Refresh {
+    async fn run(mut self, agent_dir: PathBuf) {
+        while let Some(request) = &self.request {
+            let walk = request.walk(&agent_dir).await;
+            self.request = self.cache.state().finish(walk);
+        }
+    }
+}
+
+impl WalkRequest {
+    async fn walk(&self, agent_dir: &Path) -> Option<CachedWalk> {
+        let snapshots =
+            match crate::rlm_surface::rlm_child_snapshots(&self.hosted, self.parent_id.as_deref())
+                .await
+            {
+                Ok(snapshots) => snapshots,
+                Err(error) => {
+                    let error = error.context("reading the live child roster");
+                    eprintln!("context tree walk failed: {error:#}");
+                    return None;
+                }
+            };
+        let registry_dir = agent_dir.to_owned();
+        let session_id = self.session_id.clone();
+        let session_file = self.session_file.clone();
+        let walk = tokio::task::spawn_blocking(move || {
+            let (live_nodes, persisted) = walk_children(
+                &registry_dir,
+                &session_id,
+                &snapshots,
+                session_file.as_deref(),
+            );
+            (session_id, live_nodes, persisted)
+        })
+        .await;
+        match walk {
+            Ok((session_id, live_nodes, persisted)) => Some(CachedWalk {
+                computed_at: Instant::now(),
+                session_id,
+                live_nodes,
+                persisted,
+            }),
+            Err(error) => {
+                eprintln!("context tree walk join failed: {error:#}");
+                None
+            }
+        }
+    }
 }
 
 impl ContextTreeCache {
     pub(crate) fn new() -> Self {
         Self::default()
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Assemble the `get_context_tree` children from the cache and the
@@ -124,98 +230,15 @@ impl ContextTreeCache {
         current_session_id: Option<&str>,
         snapshots: &[Value],
     ) -> Vec<Value> {
-        let cached = self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
-            .filter(|walk| {
-                // A snapshot from a previous session (fork/switch) is not
-                // this session's tree: serve the live rows alone and let
-                // the poke refresh the new session.
-                Some(walk.session_id.as_str()) == current_session_id
-            });
-        // Deletions recorded since the last walk stored hide immediately —
-        // even if an in-flight walk (which filtered the set before the
-        // deletion landed) publishes a snapshot that still carries the
-        // child, the row must not come back between that publish and the
-        // next walk.
-        let invalidated = {
-            let invalidated = self
-                .invalidated
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            invalidated.clone()
-        };
-        let deleted = |node: &Value| {
-            node.get("id")
-                .and_then(Value::as_str)
-                .is_some_and(|id| invalidated.contains(id))
-        };
-        // A live row's cached body: the live-node entry first, then the
-        // persisted row with the same id — a child that went live AFTER the
-        // walk's roster snapshot often already carries real usage in
-        // `persisted`, and the fresh live identity overlays that body
-        // instead of the empty fallback.
-        let mut persisted_by_id: HashMap<String, Value> = HashMap::new();
-        if let Some(walk) = cached.as_ref() {
-            for node in &walk.persisted {
-                if let Some(id) = node.get("id").and_then(Value::as_str) {
-                    persisted_by_id.insert(id.to_string(), node.clone());
-                }
-            }
-        }
-        let mut children = Vec::with_capacity(
-            snapshots.len() + cached.as_ref().map_or(0, |walk| walk.persisted.len()),
-        );
-        let mut live_ids: HashSet<String> = HashSet::with_capacity(snapshots.len());
-        for snapshot in snapshots {
-            let id = snapshot
-                .get("id")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            live_ids.insert(id.to_string());
-            if invalidated.contains(id) {
-                // A deletion that outran the roster removal (the record
-                // is closing): the row must not come back.
-                continue;
-            }
-            let mut node = cached
+        let (walk, invalidated) = {
+            let state = self.state();
+            let walk = state
+                .walk
                 .as_ref()
-                .and_then(|walk| walk.live_nodes.get(id))
-                .cloned()
-                .or_else(|| persisted_by_id.get(id).cloned())
-                .unwrap_or_else(|| {
-                    json!({
-                        "ownUsage": empty_usage(),
-                        "totalUsage": empty_usage(),
-                        "children": [],
-                    })
-                });
-            node["id"] = snapshot.get("id").cloned().unwrap_or(Value::Null);
-            node["label"] = snapshot.get("label").cloned().unwrap_or(Value::Null);
-            node["status"] = snapshot.get("status").cloned().unwrap_or(Value::Null);
-            children.push(node);
-        }
-        if let Some(walk) = cached {
-            // Settled since the refresh: keep the last cached body in the
-            // tree until the next refresh files it under the persisted
-            // children (the registry no longer lists it; the disk walk
-            // will).
-            children.extend(walk.live_nodes.into_values().filter(|node| {
-                node.get("id")
-                    .and_then(Value::as_str)
-                    .is_some_and(|id| !live_ids.contains(id))
-                    && !deleted(node)
-            }));
-            children.extend(walk.persisted.into_iter().filter(|node| {
-                node.get("id")
-                    .and_then(Value::as_str)
-                    .is_none_or(|id| !live_ids.contains(id))
-                    && !deleted(node)
-            }));
-        }
-        children
+                .filter(|walk| Some(walk.session_id.as_str()) == current_session_id);
+            (walk.cloned(), state.invalidated.clone())
+        };
+        rows::children(walk.as_deref(), &invalidated, snapshots)
     }
 
     /// Drop one child's cached rows (the `delete_subagent` boundary): a
@@ -223,23 +246,7 @@ impl ContextTreeCache {
     /// refresh (the settled-children backfill would otherwise keep its
     /// last live row visible until the walk re-files or drops it).
     pub(crate) fn invalidate_child(&self, child_id: &str) {
-        {
-            let mut state = self
-                .state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(walk) = state.as_mut() {
-                walk.live_nodes.remove(child_id);
-                walk.persisted
-                    .retain(|node| node.get("id").and_then(Value::as_str) != Some(child_id));
-            }
-        }
-        // Remember the deletion: an in-flight walk that started before it
-        // must not republish the child when its snapshot lands.
-        self.invalidated
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(child_id.to_string());
+        self.state().invalidated.insert(child_id.to_owned());
     }
 
     /// Re-arm the background walk when the cached snapshot is missing,
@@ -251,172 +258,15 @@ impl ContextTreeCache {
     /// is read inside the task, so sync callers (create/attach warm, the
     /// request handler) never block on it. `None` (no session yet) walks
     /// nothing; the next read re-arms.
-    pub(crate) fn poke_refresh(self: &Arc<Self>, agent_dir: PathBuf, request: Option<WalkRequest>) {
-        {
-            let state = self
-                .state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if state.as_ref().is_some_and(|walk| {
-                Some(walk.session_id.as_str())
-                    == request.as_ref().map(|request| request.session_id.as_str())
-                    && walk.computed_at.elapsed() < REFRESH_TTL
-            }) {
-                return;
-            }
-        }
-        let Some(mut request) = request else {
+    pub(crate) fn poke_refresh(self: &Arc<Self>, agent_dir: &Path, request: Option<WalkRequest>) {
+        let Some(request) = request.and_then(|request| self.state().admit(request)) else {
             return;
         };
-        let cache = Arc::clone(self);
-        tokio::spawn(async move {
-            loop {
-                // Single flight: the guard is taken inside the task,
-                // against the owned cache clone (a guard on `self` cannot
-                // outlive this method's borrow); while one walk is in
-                // progress a poke's task takes nothing and records a
-                // pending session instead (below).
-                let Ok(_guard) = cache.refresh.try_lock() else {
-                    // A walk is in flight: record this poke unless the
-                    // in-flight walk already serves this session — the
-                    // completing walk re-arms a DIFFERENT session's tree
-                    // itself, so a replaced tree must not stay cold until
-                    // a later read. `in_flight` is the guard holder's own
-                    // record (the published snapshot is not a proxy for
-                    // it); an unread record (the tiny window between the
-                    // guard's acquisition and its write) records the poke,
-                    // which the drain then drops as already-served.
-                    let in_flight = {
-                        let in_flight = cache
-                            .in_flight
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        in_flight.clone()
-                    };
-                    if in_flight.as_deref() != Some(request.session_id.as_str()) {
-                        *cache
-                            .pending
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(request);
-                    }
-                    return;
-                };
-                let session_id = request.session_id.clone();
-                *cache
-                    .in_flight
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(session_id.clone());
-                // Another task may have completed a fresh walk between
-                // this poke's TTL check and its guard acquisition (a
-                // burst of expired reads): recheck so redundant walks
-                // cannot serialize behind each other. A pending session
-                // recorded meanwhile still gets served (the loop takes it
-                // instead of returning).
-                let already_fresh = {
-                    let state = cache
-                        .state
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    state.as_ref().is_some_and(|walk| {
-                        walk.session_id == session_id && walk.computed_at.elapsed() < REFRESH_TTL
-                    })
-                };
-                if already_fresh {
-                    request = match cache
-                        .pending
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .take()
-                    {
-                        Some(pending) if pending.session_id != session_id => pending,
-                        _ => {
-                            *cache
-                                .in_flight
-                                .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-                            return;
-                        }
-                    };
-                    continue;
-                }
-                let walk = match crate::rlm_surface::rlm_child_snapshots(
-                    &request.hosted,
-                    request.parent_id.as_deref(),
-                )
-                .await
-                {
-                    Ok(snapshots) => {
-                        let registry_dir = agent_dir.clone();
-                        let walk_session_id = session_id.clone();
-                        let walk_session_file = request.session_file.clone();
-                        tokio::task::spawn_blocking(move || {
-                            walk_children(
-                                &registry_dir,
-                                &walk_session_id,
-                                &snapshots,
-                                walk_session_file.as_deref(),
-                            )
-                        })
-                        .await
-                    }
-                    Err(error) => Ok(Err(error.context("reading the live child roster"))),
-                };
-                match walk {
-                    Ok(Ok((mut live_nodes, mut persisted))) => {
-                        let mut invalidated = cache
-                            .invalidated
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        // Deletions that landed while this walk ran: the
-                        // stale snapshot must not republish them. The set
-                        // drains here (later walks never see the
-                        // children: the registry rows are gone and the
-                        // ledger tombstones the skip set).
-                        for child_id in invalidated.iter() {
-                            live_nodes.remove(child_id);
-                            persisted.retain(|node| {
-                                node.get("id").and_then(Value::as_str) != Some(child_id)
-                            });
-                        }
-                        invalidated.clear();
-                        let mut state = cache
-                            .state
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        *state = Some(CachedWalk {
-                            computed_at: Instant::now(),
-                            session_id: session_id.clone(),
-                            live_nodes,
-                            persisted,
-                        });
-                    }
-                    Ok(Err(error)) => {
-                        eprintln!("context tree walk failed: {error:#}");
-                    }
-                    Err(error) => {
-                        eprintln!("context tree walk join failed: {error:#}");
-                    }
-                }
-                // Drain a pending session (a replaced session that poked
-                // while this walk ran): serve it in this same task while
-                // the guard is held, instead of leaving its tree cold.
-                request = match cache
-                    .pending
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .take()
-                {
-                    Some(pending) if pending.session_id != session_id => pending,
-                    _ => {
-                        *cache
-                            .in_flight
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-                        return;
-                    }
-                };
-            }
-        });
+        let refresh = Refresh {
+            cache: Arc::clone(self),
+            request: Some(request),
+        };
+        tokio::spawn(refresh.run(agent_dir.to_owned()));
     }
 }
 
@@ -430,21 +280,9 @@ fn walk_children(
     session_id: &str,
     snapshots: &[Value],
     session_file: Option<&Path>,
-) -> Result<(HashMap<String, Value>, Vec<Value>)> {
+) -> (HashMap<String, Value>, Vec<Value>) {
     let registry = crate::state_getters::worker_model_registry(agent_dir);
     let artifacts_root = crate::context_tree_children::session_artifacts_dir(agent_dir);
-    // User-deleted subagents stay hidden at every depth: the ledger's
-    // tombstones key by the deleted child's parent session file, so this
-    // session's deletions resolve into the root skip set and the record
-    // hands down for each recursion level to resolve its own (the TS
-    // in-memory guard is its restart-behavior; the ledger is the durable
-    // authority here). Unreadable ledgers degrade to no filtering, never
-    // a failed tree.
-    let mut skip_ids: HashSet<String> = snapshots
-        .iter()
-        .filter_map(|child| child.get("id").and_then(Value::as_str))
-        .map(str::to_string)
-        .collect();
     let mut tombstones = crate::context_tree_children::TombstonedChildren::new();
     let sessions_dir = agent_dir.join("sessions");
     let ledger = crate::rlm_ledger::RlmSpawnLedger::new(agent_dir, &sessions_dir, |_| {});
@@ -456,62 +294,42 @@ fn walk_children(
                         &edge.parent,
                     )))
                     .or_default()
-                    .insert(edge.child_id.clone());
+                    .insert(edge.child_id);
             }
         }
     }
-    if let Some(session_file) = session_file {
-        if let Some(deleted) = tombstones.get(&crate::lease::canonical_session_path(session_file)) {
-            skip_ids.extend(deleted.iter().cloned());
-        }
-    }
+    let deleted =
+        session_file.and_then(|path| tombstones.get(&crate::lease::canonical_session_path(path)));
+    let tree = crate::context_tree_children::ChildTree::root(
+        &artifacts_root,
+        session_id,
+        &registry,
+        &tombstones,
+    );
     // Live children (TS: `run.session?.getContextTree() ??
     // loadContextTreeChildFromDisk(...)`): the node carries the child's
     // real usage and its recursive grandchildren; the registry supplies
     // the fresher identity.
     let mut live_nodes = HashMap::with_capacity(snapshots.len());
     for child in snapshots {
-        let mut node = child
+        let body = child
             .get("sessionDir")
             .and_then(Value::as_str)
-            .and_then(|dir| {
-                crate::context_tree_children::load_context_tree_child(
-                    &artifacts_root,
-                    Path::new(dir),
-                    &registry,
-                    &tombstones,
-                )
-            })
-            .unwrap_or_else(|| {
-                json!({
-                    "ownUsage": empty_usage(),
-                    "totalUsage": empty_usage(),
-                    "children": [],
-                })
-            });
-        node["id"] = child.get("id").cloned().unwrap_or(Value::Null);
-        node["label"] = child.get("label").cloned().unwrap_or(Value::Null);
-        node["status"] = child.get("status").cloned().unwrap_or(Value::Null);
-        let id = node
-            .get("id")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
+            .and_then(|dir| tree.child(Path::new(dir)));
+        let node = rows::live_node(child, body);
+        let id = rows::id(child).unwrap_or_default().to_owned();
         live_nodes.insert(id, node);
     }
-    let persisted = crate::context_tree_children::load_context_tree_children(
-        &artifacts_root,
-        session_id,
-        &registry,
-        &skip_ids,
-        &tombstones,
-    );
-    Ok((live_nodes, persisted))
+    let persisted = tree
+        .children(|id| live_nodes.contains_key(id) || deleted.is_some_and(|ids| ids.contains(id)));
+    (live_nodes, persisted)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state_getters::empty_usage;
+    use serde_json::json;
 
     /// Seed the cache with one completed walk.
     fn cache_with_walk(
@@ -520,7 +338,7 @@ mod tests {
         persisted: &[&str],
     ) -> Arc<ContextTreeCache> {
         let cache = Arc::new(ContextTreeCache::new());
-        *cache.state.lock().unwrap() = Some(CachedWalk {
+        cache.state().publish(CachedWalk {
             computed_at: Instant::now(),
             session_id: session_id.to_string(),
             live_nodes: live
@@ -618,27 +436,12 @@ mod tests {
             children.is_empty(),
             "deleted children must leave the tree immediately: {children:?}"
         );
-        // A stale snapshot published after the invalidation (an in-flight
-        // walk that filtered the set before the deletion landed) must not
-        // bring the child back at serve time.
-        *cache.state.lock().unwrap() = Some(CachedWalk {
-            computed_at: Instant::now(),
-            session_id: "session-a".to_string(),
-            live_nodes: [(
-                "child-live".to_string(),
-                json!({ "id": "child-live", "totalUsage": empty_usage() }),
-            )]
-            .into_iter()
-            .collect(),
-            persisted: vec![json!({
-                "id": "child-disk",
-                "totalUsage": empty_usage(),
-            })],
-        });
-        let children = cache.serve_children(Some("session-a"), &[]);
+        // Even a roster captured before the deletion cannot revive it.
+        let children =
+            cache.serve_children(Some("session-a"), &[snapshot("child-live", "working")]);
         assert!(
             children.is_empty(),
-            "a stale walk's publish must not resurrect a deleted child: {children:?}"
+            "a stale roster must not resurrect a deleted child: {children:?}"
         );
     }
 
@@ -647,27 +450,66 @@ mod tests {
     /// (the store step drains the invalidated set).
     #[test]
     fn an_in_flight_walk_cannot_republish_a_deleted_child() {
-        let cache = cache_with_walk("session-a", &[("child-live", 100)], &[]);
+        let cache = cache_with_walk("session-a", &[("child-live", 100)], &["child-disk"]);
         cache.invalidate_child("child-live");
-        // Simulate the in-flight walk's store step (the stale snapshot
-        // still contains the child).
-        let mut live_nodes = HashMap::new();
-        live_nodes.insert(
-            "child-live".to_string(),
-            json!({ "id": "child-live", "totalUsage": empty_usage() }),
+        cache.invalidate_child("child-disk");
+        cache.state().publish(CachedWalk {
+            computed_at: Instant::now(),
+            session_id: "session-a".to_owned(),
+            live_nodes: HashMap::from([(
+                "child-live".to_owned(),
+                snapshot("child-live", "working"),
+            )]),
+            persisted: vec![
+                snapshot("child-disk", "idle"),
+                snapshot("kept", "completed"),
+            ],
+        });
+        assert_eq!(
+            cache.serve_children(Some("session-a"), &[]),
+            [snapshot("kept", "completed")]
         );
-        let mut invalidated = cache
-            .invalidated
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for child_id in invalidated.iter() {
-            live_nodes.remove(child_id);
-        }
-        invalidated.clear();
-        assert!(
-            live_nodes.is_empty(),
-            "the deleted child must not be republished"
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_switch_back_during_refresh_rearms_the_displaced_snapshot() {
+        use crate::durable_test_support::{hosted, Fixture};
+        let fixture = Fixture::new();
+        let hosted = hosted(&fixture).await;
+        let request = |session: &str| WalkRequest {
+            session_id: session.to_owned(),
+            hosted: Arc::clone(&hosted),
+            session_file: None,
+            parent_id: None,
+        };
+        let cache = cache_with_walk("old", &[], &[]);
+        let mut state = cache.state();
+        assert!(state.admit(request("new")).is_some());
+        assert!(state.admit(request("other")).is_none());
+        assert!(state.admit(request("old")).is_none());
+        assert!(state.admit(request("new")).is_none());
+        let next = state.finish(Some(CachedWalk {
+            computed_at: Instant::now(),
+            session_id: "new".to_owned(),
+            live_nodes: HashMap::new(),
+            persisted: Vec::new(),
+        }));
+        assert_eq!(
+            next.map(|request| request.session_id),
+            Some("old".to_owned())
         );
+        assert!(state.admit(request("replacement")).is_none());
+        let pending = state.finish(None);
+        assert_eq!(
+            pending.as_ref().map(|request| request.session_id.as_str()),
+            Some("replacement")
+        );
+        drop(state);
+        drop(Refresh {
+            cache: Arc::clone(&cache),
+            request: pending,
+        });
+        assert!(cache.state().admit(request("replacement")).is_some());
     }
 
     /// A child that went live AFTER the walk's roster snapshot (it sits in
@@ -679,7 +521,7 @@ mod tests {
         // the live snapshot only supplies identity, so a served
         // totalUsage matching it proves the persisted body rode the row.
         let cache = Arc::new(ContextTreeCache::new());
-        *cache.state.lock().unwrap() = Some(CachedWalk {
+        cache.state().publish(CachedWalk {
             computed_at: Instant::now(),
             session_id: "session-a".to_string(),
             live_nodes: HashMap::new(),

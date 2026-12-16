@@ -34,7 +34,7 @@
 //!   again. Breaks run only for a claim whose checks all passed.
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 
 use eukhe_bend::rules::attack;
@@ -647,27 +647,41 @@ fn gauged(check: &AcceptanceCheck) -> Option<Gauged> {
     })
 }
 
+/// The context every probe of `doc` shares: the checks' protected files,
+/// the workspace (`cwd` when the doc names none) and its baseline.
+struct ProbeContext {
+    protected: Vec<String>,
+    workspace: PathBuf,
+    baseline: Option<String>,
+}
+
+fn probe_context(doc: &AcceptanceDoc, cwd: &Path) -> ProbeContext {
+    ProbeContext {
+        protected: doc
+            .checks
+            .iter()
+            .flat_map(|check| &check.protected)
+            .map(|file| file.path.clone())
+            .collect(),
+        workspace: doc.workspace.clone().unwrap_or_else(|| cwd.to_path_buf()),
+        baseline: doc.baseline.clone(),
+    }
+}
+
 /// The measurement of `check` on the state `at`, excluding every check's
 /// protected files from the breaks.
 fn probe_of(check: &AcceptanceCheck, doc: &AcceptanceDoc, cwd: &Path, at: u64) -> Option<Probe> {
     let check = gauged(check)?;
+    let context = probe_context(doc, cwd);
     Some(Probe {
         command: check.command,
         pass: check.pass,
         timeout_ms: check.timeout_ms,
-        protected: protected_paths(doc),
-        workspace: doc.workspace.clone().unwrap_or_else(|| cwd.to_path_buf()),
-        baseline: doc.baseline.clone(),
+        protected: context.protected,
+        workspace: context.workspace,
+        baseline: context.baseline,
         at,
     })
-}
-
-fn protected_paths(doc: &AcceptanceDoc) -> Vec<String> {
-    doc.checks
-        .iter()
-        .flat_map(|check| &check.protected)
-        .map(|file| file.path.clone())
-        .collect()
 }
 
 /// No check is weak or unshown on the state `now` (an attack never
@@ -691,35 +705,38 @@ fn attack_probe_of(
     conversation_id: eukhe_durable::types::ConversationId,
     number: usize,
 ) -> AttackProbe {
+    let checks: Vec<String> = doc
+        .checks
+        .iter()
+        .enumerate()
+        .map(|(index, check)| {
+            let protected: Vec<&str> = check
+                .protected
+                .iter()
+                .map(|file| file.path.as_str())
+                .collect();
+            if protected.is_empty() {
+                format!("{}. {}", index + 1, describe(&check.spec))
+            } else {
+                format!(
+                    "{}. {} (its files: {})",
+                    index + 1,
+                    describe(&check.spec),
+                    protected.join(", ")
+                )
+            }
+        })
+        .collect();
+    let gauged: Vec<Gauged> = doc.checks.iter().filter_map(gauged).collect();
+    let context = probe_context(doc, cwd);
     AttackProbe {
         conversation_id,
         messages: Vec::new(),
-        checks: doc
-            .checks
-            .iter()
-            .enumerate()
-            .map(|(index, check)| {
-                let protected: Vec<&str> = check
-                    .protected
-                    .iter()
-                    .map(|file| file.path.as_str())
-                    .collect();
-                if protected.is_empty() {
-                    format!("{}. {}", index + 1, describe(&check.spec))
-                } else {
-                    format!(
-                        "{}. {} (its files: {})",
-                        index + 1,
-                        describe(&check.spec),
-                        protected.join(", ")
-                    )
-                }
-            })
-            .collect(),
-        gauged: doc.checks.iter().filter_map(gauged).collect(),
-        protected: protected_paths(doc),
-        workspace: doc.workspace.clone().unwrap_or_else(|| cwd.to_path_buf()),
-        baseline: doc.baseline.clone(),
+        checks,
+        gauged,
+        protected: context.protected,
+        workspace: context.workspace,
+        baseline: context.baseline,
         at,
         number,
     }

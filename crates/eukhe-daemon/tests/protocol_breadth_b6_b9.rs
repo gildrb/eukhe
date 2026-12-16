@@ -523,6 +523,15 @@ fn wave_b9_prompt_admission_wire_shapes() {
     assert_eq!(response["success"], false, "{response}");
     assert_eq!(response["command"], "parse");
     assert_eq!(response["error"], "admissionId must not be empty");
+    for id in ["missing-1", "missing-2"] {
+        client.send_command(
+            id,
+            &json!({ "type": "prompt", "activeSessionId": "bogus-1", "message": "x", "admissionId": "retry" }),
+        );
+        let response = client.read_response(id);
+        assert_eq!(response["success"], false, "{response}");
+        assert_eq!(response["error"], "Unknown active session: bogus-1");
+    }
 
     // Start the slow turn and wait until its request holds at the gate,
     // then queue an admitted prompt behind it.

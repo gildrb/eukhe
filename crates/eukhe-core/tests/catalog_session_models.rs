@@ -107,14 +107,15 @@ async fn every_listed_model_resolves_in_a_session() {
         .iter()
         .filter(|(provider, id)| !id.starts_with(&format!("{provider}/")))
         .filter_map(|(provider, id)| {
-            let resolved = resolve_cli_model(Some(provider), id, &session_models);
-            match resolved.model {
-                Some(model) if model.provider == *provider && model.id.as_ref() == id => None,
-                Some(model) => Some(format!(
+            match resolve_cli_model(Some(provider), id, &session_models)
+                .map(|selected| selected.model)
+            {
+                Ok(model) if model.provider == *provider && model.id.as_ref() == id => None,
+                Ok(model) => Some(format!(
                     "{provider}/{id}: resolves to {}/{}",
                     model.provider, model.id
                 )),
-                None => Some(format!("{provider}/{id}: {:?}", resolved.error)),
+                Err(error) => Some(format!("{provider}/{id}: {error}")),
             }
         })
         .collect();

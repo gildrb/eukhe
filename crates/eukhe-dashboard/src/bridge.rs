@@ -549,11 +549,6 @@ impl Tab {
             }
             Request::Export { format } => {
                 let active_session_id = self.bound()?;
-                let (extension, mime_type) = match format {
-                    ExportFormat::Html => ("html", "text/html"),
-                    ExportFormat::Jsonl => ("jsonl", "application/jsonl"),
-                };
-                let name = format!("eukhe-session-{active_session_id}.{extension}");
                 // A private folder: the transcript never sits where another
                 // user of the machine can read it.
                 let folder = std::env::temp_dir()
@@ -563,24 +558,44 @@ impl Tab {
                     .create(&folder)
                     .await
                     .with_context(|| format!("create {}", folder.display()))?;
-                let file = folder.join(&name);
-                let output_path = Some(file.display().to_string());
-                let command = match format {
-                    ExportFormat::Html => DaemonCommand::ExportHtml {
-                        id: None,
-                        active_session_id,
-                        output_path,
-                        // The dashboard registers no themes of its own: the
-                        // daemon resolves the session's resource themes.
-                        theme_paths: None,
-                        rest: Map::default(),
-                    },
-                    ExportFormat::Jsonl => DaemonCommand::ExportJsonl {
-                        id: None,
-                        active_session_id,
-                        output_path,
-                        rest: Map::default(),
-                    },
+                let export = |extension: &str| {
+                    let name = format!("eukhe-session-{active_session_id}.{extension}");
+                    let file = folder.join(&name);
+                    let output_path = Some(file.display().to_string());
+                    (name, file, output_path)
+                };
+                let (name, file, mime_type, command) = match format {
+                    ExportFormat::Html => {
+                        let (name, file, output_path) = export("html");
+                        (
+                            name,
+                            file,
+                            "text/html",
+                            DaemonCommand::ExportHtml {
+                                id: None,
+                                active_session_id,
+                                output_path,
+                                // The dashboard registers no themes of its own: the
+                                // daemon resolves the session's resource themes.
+                                theme_paths: None,
+                                rest: Map::default(),
+                            },
+                        )
+                    }
+                    ExportFormat::Jsonl => {
+                        let (name, file, output_path) = export("jsonl");
+                        (
+                            name,
+                            file,
+                            "application/jsonl",
+                            DaemonCommand::ExportJsonl {
+                                id: None,
+                                active_session_id,
+                                output_path,
+                                rest: Map::default(),
+                            },
+                        )
+                    }
                 };
                 let exported = match self.client.request_ok(command).await {
                     Ok(_) => tokio::fs::read(&file)

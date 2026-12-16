@@ -107,9 +107,8 @@ fn whole_lines(entry: &EntryRecord) -> SessionResult<Vec<WholeLine>> {
         let origin = input_origin(entry)?;
         return messages
             .iter()
-            .map(|message| user_input_line(message, &origin))
-            .collect::<SessionResult<Vec<_>>>()
-            .map(|lines| lines.into_iter().flatten().collect());
+            .filter_map(|message| user_input_line(message, &origin).transpose())
+            .collect();
     }
     if entry.kind == ASSISTANT_ENTRY.kind() {
         return Ok(messages.iter().flat_map(assistant_lines).collect());

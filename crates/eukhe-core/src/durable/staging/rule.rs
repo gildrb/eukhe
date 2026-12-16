@@ -9,12 +9,12 @@
 //!
 //! Every request is eukhe's own (each number saturated at the wire's
 //! largest Nat), so a failed call can only mean an inconsistent build:
-//! [`expect_core`] fails loud.
+//! [`eukhe_bend::expect_core`] reports it.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use eukhe_bend::wire::{Reader, WireError, Writer, NAT_MAX};
-use eukhe_bend::{call, expect_core, Entry, Error};
+use eukhe_bend::Entry;
 
 /// An entry's type, symlinks not followed (`Sg.Form`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -161,24 +161,12 @@ fn read_pick(r: &mut Reader<'_>) -> Result<Pick, WireError> {
     })
 }
 
-/// The reply of the entry to the request `w` spelled, read by `read`.
-fn ask<T>(w: &mut Writer, read: impl FnOnce(&mut Reader<'_>) -> Result<T, WireError>) -> T {
-    let answered = (|| -> Result<T, Error> {
-        let reply = call(Entry::Staging, &w.finish()?)?;
-        let mut reply = Reader::reply(&reply)?;
-        let value = read(&mut reply)?;
-        reply.end()?;
-        Ok(value)
-    })();
-    expect_core(Entry::Staging, answered)
-}
-
 /// Whether a publish moved its storage: its rename without replacement met
 /// an entry at the target (`taken`) or not (`Sg.settle`).
 pub(crate) fn moved(taken: bool) -> bool {
     let mut w = Writer::new();
     w.tag(0).bool(taken);
-    ask(&mut w, |r| Ok(r.tag_of(2, "a publish verdict")? == 0))
+    Entry::Staging.evaluate(&mut w, |r| Ok(r.tag_of(2, "a publish verdict")? == 0))
 }
 
 /// What the sweep does with each entry of a directory listing, in order
@@ -187,7 +175,7 @@ pub(crate) fn meet(seens: &[Seen<'_>]) -> Vec<Met> {
     let mut w = Writer::new();
     w.tag(1);
     put_seens(&mut w, seens);
-    ask(&mut w, |r| {
+    Entry::Staging.evaluate(&mut w, |r| {
         read_list(r, |r| {
             Ok(match r.tag_of(4, "a sweep class")? {
                 0 => Met::Keep,
@@ -222,7 +210,7 @@ pub(crate) fn judge(
     put_time(&mut w, now);
     put_time(&mut w, own);
     put_times(&mut w, inner);
-    ask(&mut w, |r| {
+    Entry::Staging.evaluate(&mut w, |r| {
         Ok(match r.tag_of(4, "a sweep plan")? {
             0 => Plan::Keep,
             1 => Plan::RemoveDir,
@@ -238,7 +226,7 @@ pub(crate) fn scan(seens: &[Seen<'_>]) -> Vec<Pick> {
     let mut w = Writer::new();
     w.tag(3);
     put_seens(&mut w, seens);
-    ask(&mut w, |r| read_list(r, read_pick))
+    Entry::Staging.evaluate(&mut w, |r| read_list(r, read_pick))
 }
 
 /// The listed sessions, newest first, then by id, then by place
@@ -248,13 +236,10 @@ pub(crate) fn rows(obs: &[Obs<'_>]) -> Vec<Row> {
     w.tag(4).count(obs.len());
     for entry in obs {
         put_seen(&mut w, entry.seen);
-        match entry.cwd {
-            Some(cwd) => w.tag(1).str(cwd),
-            None => w.tag(0),
-        };
+        w.optional(entry.cwd, Writer::str);
         put_times(&mut w, &entry.times);
     }
-    ask(&mut w, |r| {
+    Entry::Staging.evaluate(&mut w, |r| {
         read_list(r, |r| {
             Ok(Row {
                 at: r.count()?,

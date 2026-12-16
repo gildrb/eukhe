@@ -4,8 +4,8 @@
 
 use super::view::is_warning_shown_row;
 use super::{
-    anyhow, fold_child_usage_attributions, fs, message_text, BufRead, Context, HashMap, Map, Path,
-    Read, Result, SessionEntry, SessionFile, SessionHeader, SessionWindow, Value,
+    anyhow, fs, message_text, BufRead, Context, HashMap, Map, Path, Read, Result, SessionEntry,
+    SessionFile, SessionHeader, SessionWindow, Value,
 };
 
 #[must_use]
@@ -179,16 +179,13 @@ impl SessionFile {
             let line = line.with_context(read_context)?;
             // Malformed lines are skipped, matching the TS loader.
             if let Ok(entry) = serde_json::from_str::<SessionEntry>(line.trim()) {
-                file.push_index(entry);
+                file.entries.push(entry);
             }
         }
-        fold_child_usage_attributions(&mut file.entries);
-        // The once-per-lifecycle gate rides the ACTIVE branch, exactly
-        // like the windowed walk below: a marker on an abandoned or
-        // sibling branch never suppresses the warning for the open leaf
-        // (fail-open — an off-path marker must not hide the warning on a
-        // branch that never showed it).
-        file.anthropic_warning_shown = file.branch().iter().copied().any(is_warning_shown_row);
+        file.index_loaded();
+        file.leaf_id = file.entries.last().map(|entry| entry.id.clone());
+        let warned = file.active_rows().any(is_warning_shown_row);
+        file.anthropic_warning_shown = warned;
         Ok(file)
     }
 
@@ -229,13 +226,9 @@ impl SessionFile {
             let Ok(entry) = serde_json::from_str(&line) else {
                 return Self::open(path);
             };
-            file.push_index(entry);
+            file.entries.push(entry);
         }
-        // The window keeps the retained-target attributions as metadata and
-        // parses them BEFORE the raw retained rows, so the fold runs once
-        // every row is in (the push_index live-fold cannot see a target
-        // that has not joined the index yet).
-        fold_child_usage_attributions(&mut file.entries);
+        file.index_loaded();
         file.leaf_id = Some(window.leaf_id().to_owned());
         file.window = Some(SessionWindow {
             message_count: window.message_count(),
@@ -283,7 +276,8 @@ impl SessionFile {
         // from the merged ACTIVE branch — the full open's own-leaf answer
         // can disagree, a post-snapshot marker must hydrate, and an
         // off-path one must not (the full scan never wins here).
-        full.anthropic_warning_shown = full.branch().iter().copied().any(is_warning_shown_row);
+        let warned = full.active_rows().any(is_warning_shown_row);
+        full.anthropic_warning_shown = warned;
         *self = full;
     }
 }

@@ -12,8 +12,8 @@
 //! `laws/notice.bend` pins it. This file only spells each message (its
 //! role, or its custom kind and stored timestamp) and each ask on the wire.
 
-use eukhe_bend::wire::{Reader, Writer};
-use eukhe_bend::{expect_core, Entry, Error, Stepper};
+use eukhe_bend::wire::{read_bool, Writer};
+use eukhe_bend::{expect_core, Entry, Stepper};
 use eukhe_types::session::AgentMessage;
 
 /// The restore notices a view showed (session id and stored timestamp of
@@ -27,14 +27,9 @@ pub(crate) struct RestoreNotices {
 
 impl Default for RestoreNotices {
     fn default() -> Self {
-        let opened = (|| -> Result<Stepper, Error> {
-            let (record, reply) = Stepper::open(Entry::Notice, "")?;
-            Reader::reply(&reply)?.end()?;
-            Ok(record)
-        })();
-        RestoreNotices {
-            record: expect_core(Entry::Notice, opened),
-        }
+        let opened = Stepper::open_with(Entry::Notice, |_| {}, |_| Ok(()));
+        let (record, ()) = expect_core(Entry::Notice, opened);
+        RestoreNotices { record }
     }
 }
 
@@ -66,17 +61,13 @@ impl RestoreNotices {
     ///
     /// Only on an inconsistent build (see [`expect_core`]).
     pub(crate) fn shows(&mut self, session_id: &str, message: &AgentMessage) -> bool {
-        let shown = (|| -> Result<bool, Error> {
-            let mut ask = Writer::new();
-            ask.tag(0).str(session_id);
-            put_message(&mut ask, message);
-            let reply = self.record.step(&ask.finish()?)?;
-            let mut reply = Reader::reply(&reply)?;
-            let shown = reply.bool()?;
-            reply.end()?;
-            Ok(shown)
-        })();
-        expect_core(Entry::Notice, shown)
+        self.record.decide(
+            |ask| {
+                ask.tag(0).str(session_id);
+                put_message(ask, message);
+            },
+            read_bool,
+        )
     }
 
     /// Record the restore notices in `messages` of the session
@@ -88,20 +79,18 @@ impl RestoreNotices {
     pub(crate) fn record<'a>(
         &mut self,
         session_id: &str,
-        messages: impl IntoIterator<Item = &'a AgentMessage>,
+        messages: impl IntoIterator<Item = &'a AgentMessage, IntoIter: ExactSizeIterator>,
     ) {
-        let noted = (|| -> Result<(), Error> {
-            let messages: Vec<&AgentMessage> = messages.into_iter().collect();
-            let mut ask = Writer::new();
-            ask.tag(1).str(session_id).count(messages.len());
-            for message in messages {
-                put_message(&mut ask, message);
-            }
-            let reply = self.record.step(&ask.finish()?)?;
-            Reader::reply(&reply)?.end()?;
-            Ok(())
-        })();
-        expect_core(Entry::Notice, noted);
+        self.record.decide(
+            |ask| {
+                let messages = messages.into_iter();
+                ask.tag(1).str(session_id).count(messages.len());
+                for message in messages {
+                    put_message(ask, message);
+                }
+            },
+            |_| Ok(()),
+        );
     }
 }
 

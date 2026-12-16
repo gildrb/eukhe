@@ -230,22 +230,26 @@ impl DocumentRecordScope {
         }
     }
 
+    /// The persisted semantics of a conversation document.
+    fn conversation_semantics(self) -> Option<ConversationSemantics> {
+        match self {
+            Self::Conversation { semantics, .. } => Some(semantics),
+            Self::Session | Self::Task { .. } => None,
+        }
+    }
+
     /// The persisted history of a conversation document.
     #[must_use]
     pub fn history(self) -> Option<DocumentHistory> {
-        match self {
-            Self::Conversation { semantics, .. } => Some(semantics.history()),
-            Self::Session | Self::Task { .. } => None,
-        }
+        self.conversation_semantics()
+            .map(ConversationSemantics::history)
     }
 
     /// The persisted fork policy of a conversation document.
     #[must_use]
     pub fn fork(self) -> Option<DocumentFork> {
-        match self {
-            Self::Conversation { semantics, .. } => Some(semantics.fork()),
-            Self::Session | Self::Task { .. } => None,
-        }
+        self.conversation_semantics()
+            .map(ConversationSemantics::fork)
     }
 }
 
@@ -571,13 +575,33 @@ impl DocumentContent {
     }
 }
 
+fn serialize_content<S, V>(
+    serializer: S,
+    version: u64,
+    kind: &str,
+    field: &'static str,
+    value: &V,
+) -> Result<S::Ok, S::Error>
+where
+    S: Serializer,
+    V: Serialize + ?Sized,
+{
+    let mut out = serializer.serialize_struct("DocumentContent", 3)?;
+    out.serialize_field("version", &version)?;
+    out.serialize_field("kind", kind)?;
+    out.serialize_field(field, value)?;
+    out.end()
+}
+
 impl Serialize for DocumentBase {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut out = serializer.serialize_struct("DocumentContent", 3)?;
-        out.serialize_field("version", &self.version)?;
-        out.serialize_field("kind", "base")?;
-        out.serialize_field("value", &ObjectRef(&self.value))?;
-        out.end()
+        serialize_content(
+            serializer,
+            self.version,
+            "base",
+            "value",
+            &ObjectRef(&self.value),
+        )
     }
 }
 
@@ -586,11 +610,7 @@ impl Serialize for DocumentContent {
         match self {
             Self::Base(base) => base.serialize(serializer),
             Self::Delta(delta) => {
-                let mut out = serializer.serialize_struct("DocumentContent", 3)?;
-                out.serialize_field("version", &delta.version)?;
-                out.serialize_field("kind", "delta")?;
-                out.serialize_field("ops", &*delta.ops)?;
-                out.end()
+                serialize_content(serializer, delta.version, "delta", "ops", &*delta.ops)
             }
         }
     }

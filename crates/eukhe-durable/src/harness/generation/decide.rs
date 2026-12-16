@@ -15,6 +15,7 @@
 
 use std::num::NonZeroU32;
 
+use eukhe_bend::rules::infer_threshold::Over;
 use eukhe_bend::wire::Writer;
 use serde::{Deserialize, Serialize};
 
@@ -325,19 +326,12 @@ pub(crate) enum Failure {
 /// `run_note_budget`, `run_deferred_polls_until_deadline`,
 /// `run_overflow_compacts_once`, `run_reply_answers_or_runs_tools`); a poll
 /// goes on with the deferred reply's handle.
-pub(crate) fn after_reply<D>(
+pub(crate) fn after_reply<D: Copy>(
     at: Counts,
     reply: Reply<D>,
     stream: bool,
     limits: &Limits,
 ) -> Step<D> {
-    let (shape, handle) = match reply {
-        Reply::Deferred(handle) => (Reply::Deferred(()), Some(handle)),
-        Reply::Text => (Reply::Text, None),
-        Reply::Calls => (Reply::Calls, None),
-        Reply::Error { retryable, noted } => (Reply::Error { retryable, noted }, None),
-        Reply::Overflow { cut } => (Reply::Overflow { cut }, None),
-    };
     entry::ask(
         Ask::Reply,
         |w| {
@@ -347,10 +341,10 @@ pub(crate) fn after_reply<D>(
                 .nat(u64::from(at.streams))
                 .nat(entry::saturated(at.waited))
                 .bool(at.compacted);
-            match shape {
+            match reply {
                 Reply::Text => w.tag(0),
                 Reply::Calls => w.tag(1),
-                Reply::Deferred(()) => w.tag(2),
+                Reply::Deferred(_) => w.tag(2),
                 Reply::Error { retryable, noted } => w.tag(3).bool(retryable).bool(noted),
                 Reply::Overflow { cut } => w.tag(4).bool(cut),
             };
@@ -359,9 +353,13 @@ pub(crate) fn after_reply<D>(
         |r| match r.tag_of(8, "a step")? {
             0 => Ok(Step::Answer),
             1 => Ok(Step::Tools),
-            2 => handle
-                .map(Step::Poll)
-                .ok_or_else(|| entry::mismatch("a poll only of a deferred reply")),
+            2 => {
+                if let Reply::Deferred(handle) = reply {
+                    Ok(Step::Poll(handle))
+                } else {
+                    Err(entry::mismatch("a poll only of a deferred reply"))
+                }
+            }
             3 => Ok(Step::Retry),
             4 => Ok(Step::Note),
             5 => Ok(Step::Compact),
@@ -414,16 +412,6 @@ pub(crate) fn retry_note(
     }
 }
 
-/// Which threshold compaction preparation may start before its request
-/// (spec §8.3).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Threshold {
-    /// Above `contextWindow - reserveTokens`: the request waits for it.
-    Blocking,
-    /// Above the background threshold: it runs beside the request.
-    Background,
-}
-
 /// What preparation does with its request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Prepared {
@@ -437,16 +425,16 @@ pub(crate) enum Prepared {
 /// over `threshold` (which compaction the context is over, given a cut
 /// exists). A generation compacts at most once, so one that compacted
 /// reads no threshold (law `run_prepare_compacted_reads_no_threshold`): the
-/// caller need not measure its context and passes `None`. The decision is
-/// `decide.prepare` of `bend/run/decision.bend` (law `run_prepare_follows_the_thresholds`).
-pub(crate) fn before_request(at: Counts, threshold: Option<Threshold>) -> Prepared {
+/// caller need not measure its context and passes `Over::Under`. The decision
+/// is `decide.prepare` of `bend/run/decision.bend` (law `run_prepare_follows_the_thresholds`).
+pub(crate) fn before_request(at: Counts, threshold: Over) -> Prepared {
     entry::ask(
         Ask::Prepare,
         |w| {
             w.bool(at.compacted).tag(match threshold {
-                None => 0,
-                Some(Threshold::Background) => 1,
-                Some(Threshold::Blocking) => 2,
+                Over::Under => 0,
+                Over::Background => 1,
+                Over::Blocking => 2,
             });
         },
         |r| match r.tag_of(2, "a preparation")? {

@@ -3,16 +3,16 @@
 //! the current run replace them and keep its start; a plan share reached
 //! wraps the run up.
 
-use eukhe_bend::rules::limits::{self as limits_core, renew, Lims, Val};
+use eukhe_bend::rules::limits::{self as limits_core, renew};
 use eukhe_types::budget::{
-    BudgetAmounts, BudgetDimension, BudgetLimits, BudgetPhase, BudgetReport, LimitSource, NextRun,
-    PlanShare, BUDGET_AMOUNT_MAX,
+    BudgetAmounts, BudgetDimension, BudgetLimits, BudgetPhase, BudgetReport, LimitSource,
+    LimitValue, NextRun, PlanShare, RunLimits, BUDGET_AMOUNT_MAX,
 };
 
 use super::{
     resume, standing, step::checked_amounts, Ledger, LedgerError, Locked, OpenMode, Standing,
 };
-use crate::amounts::{add, deadline_ms, dimension, mask, to_amt, to_ask, unlimited};
+use crate::amounts::{add, deadline_ms, mask, to_amt, to_ask, unlimited};
 use crate::record::{Account, Op, RunRecord, State};
 
 /// Where a renewal counts the run's spend from.
@@ -26,14 +26,14 @@ enum Mark {
 
 /// `limits` as the core's limits: a dimension without a limit is
 /// unlimited.
-fn lims(limits: &BudgetLimits) -> Lims {
-    let val = |limit: Option<u64>| limit.map_or(Val::Unlimited, Val::At);
-    Lims {
-        cost: val(limits.cost_micros),
-        tok: val(limits.tokens),
-        ms: val(limits.time_ms),
-        calls: val(limits.tool_calls),
-        reqs: val(limits.requests),
+fn lims(limits: &BudgetLimits) -> RunLimits {
+    let val = |limit: Option<u64>| Some(limit.map_or(LimitValue::Unlimited, LimitValue::At));
+    RunLimits {
+        cost_micros: val(limits.cost_micros),
+        tokens: val(limits.tokens),
+        time_ms: val(limits.time_ms),
+        tool_calls: val(limits.tool_calls),
+        requests: val(limits.requests),
     }
 }
 
@@ -49,7 +49,7 @@ pub fn floor(
     first: BudgetAmounts,
     keep: BudgetAmounts,
 ) -> Result<Option<BudgetDimension>, eukhe_bend::Error> {
-    Ok(limits_core::floor(&lims(limits), to_ask(first), to_ask(keep))?.map(dimension))
+    limits_core::floor(&lims(limits), to_ask(first), to_ask(keep))
 }
 
 /// `state` renewed to `limits` at `now_ms` for `run`: the spend moves to

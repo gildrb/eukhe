@@ -90,34 +90,41 @@ pub(super) struct Rule {
 impl Rule {
     /// A provider with these limits and no ticket, and its state.
     pub(super) fn open(limit: Option<NonZeroU32>, queue_limit: u32) -> (Rule, Live) {
-        let opened = (|| -> Result<(Rule, Live), eukhe_bend::Error> {
-            let mut request = Writer::new();
-            write_limit(&mut request, limit);
-            let input = request.u32(queue_limit).finish()?;
-            let (stepper, reply) = Stepper::open(Entry::Admission, &input)?;
-            Ok((Rule { stepper }, read_live(&reply)?))
-        })();
-        expect_core(Entry::Admission, opened)
+        let opened = Stepper::open_with(
+            Entry::Admission,
+            |writer| {
+                write_limit(writer, limit);
+                writer.u32(queue_limit);
+            },
+            read_live,
+        );
+        let (stepper, live) = expect_core(Entry::Admission, opened);
+        (Rule { stepper }, live)
     }
 
     /// One op; the provider's new state.
     pub(super) fn step(&mut self, op: Op) -> Live {
-        let stepped = (|| -> Result<Live, eukhe_bend::Error> {
-            let mut request = Writer::new();
-            match op {
-                Op::Admit(class) => write_class(request.tag(0), class),
-                Op::Collect(number) => request.tag(1).nat(number),
-                Op::Release(number) => request.tag(2).nat(number),
-                Op::Leave(number) => request.tag(3).nat(number),
-                Op::Limit(limit, queue_limit) => {
-                    write_limit(request.tag(4), limit);
-                    request.u32(queue_limit)
+        self.stepper.decide(
+            |writer| match op {
+                Op::Admit(class) => {
+                    write_class(writer.tag(0), class);
                 }
-            };
-            let reply = self.stepper.step(&request.finish()?)?;
-            Ok(read_live(&reply)?)
-        })();
-        expect_core(Entry::Admission, stepped)
+                Op::Collect(number) => {
+                    writer.tag(1).nat(number);
+                }
+                Op::Release(number) => {
+                    writer.tag(2).nat(number);
+                }
+                Op::Leave(number) => {
+                    writer.tag(3).nat(number);
+                }
+                Op::Limit(limit, queue_limit) => {
+                    write_limit(writer.tag(4), limit);
+                    writer.u32(queue_limit);
+                }
+            },
+            read_live,
+        )
     }
 }
 
@@ -130,10 +137,7 @@ fn write_class(request: &mut Writer, class: AdmissionPriority) -> &mut Writer {
 
 /// `providerMaxInFlight`: unlimited, or `1 + p` slots.
 fn write_limit(request: &mut Writer, limit: Option<NonZeroU32>) -> &mut Writer {
-    match limit {
-        None => request.tag(0),
-        Some(limit) => request.tag(1).u32(limit.get() - 1),
-    }
+    request.optional(limit, |writer, limit| writer.u32(limit.get() - 1))
 }
 
 /// The classes by their wire tags.
@@ -165,8 +169,7 @@ fn read_tag<T: Copy>(
         .ok_or(WireError::Malformed { at: 0, expected })
 }
 
-fn read_live(reply: &str) -> Result<Live, WireError> {
-    let mut reader = Reader::reply(reply)?;
+fn read_live(reader: &mut Reader<'_>) -> Result<Live, WireError> {
     // The limit comes back as it went out; the controller keeps its own.
     if reader.tag_of(2, "a limit")? == 1 {
         reader.u32()?;
@@ -176,8 +179,8 @@ fn read_live(reply: &str) -> Result<Live, WireError> {
     let mut tickets = Vec::with_capacity(count);
     for _ in 0..count {
         let number = reader.nat()?;
-        let class = read_tag(&mut reader, &CLASSES, "a request class")?;
-        let status = read_tag(&mut reader, &STATUSES, "a live ticket's status")?;
+        let class = read_tag(reader, &CLASSES, "a request class")?;
+        let status = read_tag(reader, &STATUSES, "a live ticket's status")?;
         tickets.push(Ticket {
             number,
             class,
@@ -185,7 +188,6 @@ fn read_live(reply: &str) -> Result<Live, WireError> {
         });
     }
     let next = reader.nat()?;
-    reader.end()?;
     Ok(Live {
         queue_limit,
         tickets,

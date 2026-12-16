@@ -276,6 +276,21 @@ impl OlderPathUsage {
     }
 }
 
+impl WindowStats {
+    /// Add one usage row, parsing it with the older-path usage rules.
+    pub fn record_usage(&mut self, usage: &serde_json::Value) {
+        self.add_spend(&OlderPathUsage::from_usage(usage));
+    }
+
+    fn add_spend(&mut self, usage: &OlderPathUsage) {
+        self.input = self.input.saturating_add(usage.input);
+        self.output = self.output.saturating_add(usage.output);
+        self.cache_read = self.cache_read.saturating_add(usage.cache_read);
+        self.cache_write = self.cache_write.saturating_add(usage.cache_write);
+        self.cost += usage.cost;
+    }
+}
+
 /// An active compacted window plus verified settings from its older ancestry.
 /// The underlying JSONL is never rewritten by this reader.
 pub struct WindowedSessionStore {
@@ -619,11 +634,7 @@ impl WindowedSessionStore {
         // (`get_session_stats` sums these rows with the in-window walk).
         for (id, usage) in older_usage.iter().rev() {
             let folded = older_aggregates.get(id).unwrap_or(usage);
-            older_path_stats.input += folded.input;
-            older_path_stats.output += folded.output;
-            older_path_stats.cache_read += folded.cache_read;
-            older_path_stats.cache_write += folded.cache_write;
-            older_path_stats.cost += folded.cost;
+            older_path_stats.add_spend(folded);
         }
         let first_user_message = first_user_line
             .and_then(|line| serde_json::from_slice::<serde_json::Value>(&line).ok())

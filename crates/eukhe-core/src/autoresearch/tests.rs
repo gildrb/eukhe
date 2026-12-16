@@ -10,7 +10,7 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use eukhe_bend::rules::autoresearch::{Direction, Mode, Status};
+use eukhe_bend::rules::autoresearch::{Direction, Event, Mode, Status};
 use eukhe_shell::{StepRun, Steps, Unasked};
 use eukhe_types::path_policy::PathPolicy;
 use eukhe_types::shell::ShellEffects;
@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 use super::git::{Branch, Workspace};
 use super::ops::{InitArgs, LogArgs};
 use super::runner::RunGate;
-use super::store::Store;
+use super::store::{Durability, Store};
 use super::{Autoresearch, Refused};
 
 const HARNESS: &str = "#!/usr/bin/env bash\nset -e\necho \"warming up\"\necho \"METRIC time_ms=$(cat value.txt)\"\necho \"METRIC size_kb=3\"\nexit \"$(cat exit.txt 2>/dev/null || echo 0)\"\n";
@@ -121,6 +121,41 @@ impl Steps for Hooks {
 async fn section(lab: &Autoresearch) -> Option<String> {
     let (snapshot, branch) = lab.view().await.unwrap();
     super::prompt::text(&snapshot, branch.as_deref())
+}
+
+#[test]
+fn legacy_events_replay_and_append_in_the_same_format() -> anyhow::Result<()> {
+    const LOG: &str = r#"{"event":"init","config":{"name":"speed","goal":"parse","metric":"rows","unit":"rows","higher_is_better":true,"secondary":[],"scope":[],"off_limits":[],"max_iterations":null},"new_segment":false,"harness":true}
+{"event":"start","run":1}
+{"event":"line","text":"METRIC rows=10"}
+{"event":"finish","exit_code":0,"timed_out":false}
+{"event":"log","status":"keep","description":"baseline","justification":null,"deviations":0}
+{"event":"flag","run":1,"reason":"noise"}
+{"event":"mode","on":false}
+"#;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("events.jsonl");
+    std::fs::write(&path, format!(r#"{LOG}{{"event":"mode","on":true}}"#))?;
+    let (_, mut lab) = Store::open(dir.path().to_owned())?;
+    let state = lab.snapshot()?;
+    assert_eq!(
+        state.config.map(|config| config.direction),
+        Some(Direction::Higher)
+    );
+    assert_eq!(state.mode, Mode::Off);
+    assert_eq!(state.runs[0].status, Some(Status::Keep));
+    assert!(state.runs[0].flagged);
+    assert_eq!(std::fs::read_to_string(path)?, LOG);
+
+    let (mut output, _) = Store::open(dir.path().join("output"))?;
+    for line in LOG.lines() {
+        output.append(&serde_json::from_str::<Event>(line)?, Durability::Buffered)?;
+    }
+    assert_eq!(
+        std::fs::read_to_string(output.dir().join("events.jsonl"))?,
+        LOG
+    );
+    Ok(())
 }
 
 #[tokio::test]

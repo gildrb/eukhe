@@ -128,7 +128,6 @@ fn gate_fetch_deferred(gate: Arc<BudgetGate>, inner: FetchDeferredFn) -> FetchDe
                         DoneReason::Deferred => {
                             gate.park_deferred(key, held);
                             sink.push(AssistantMessageEvent::Done { reason, message });
-                            sink.end(None);
                             return;
                         }
                         DoneReason::Stop | DoneReason::Length | DoneReason::ToolUse => {
@@ -157,10 +156,9 @@ fn gate_fetch_deferred(gate: Arc<BudgetGate>, inner: FetchDeferredFn) -> FetchDe
             };
             let spend = spend.unwrap_or_else(|| {
                 // What streamed: the live message, else the error's own.
-                let error = match &last {
-                    Some(AssistantMessageEvent::Error { error, .. }) => Some(error),
-                    Some(_) | None => None,
-                };
+                let error = last
+                    .as_ref()
+                    .and_then(AssistantMessageEvent::terminal_message);
                 let snapshot = started.map(|partial| partial.snapshot());
                 let Some(streamed) = snapshot.as_ref().or(error) else {
                     // The stream ended with no event: nothing is known.

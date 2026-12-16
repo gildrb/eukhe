@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 
 use super::git::{self, ensure_branch, Branch, Workspace};
 use super::runner::{self, RunEnd, HARNESS, SCRIPT, TIMEOUT_EXIT};
-use super::store::{Durability, StoredStatus};
+use super::store::Durability;
 use super::{Autoresearch, Session};
 
 /// The last lines of a run's output its reply shows, and their bytes at
@@ -111,7 +111,7 @@ impl Autoresearch {
         };
         let harness = session.workspace.root.join(HARNESS).is_file();
         session.accept(
-            Event::Init {
+            &Event::Init {
                 config,
                 new_segment: args.new_segment,
                 harness,
@@ -169,13 +169,13 @@ impl Autoresearch {
             .ok()
             .and_then(|count| count.checked_add(1))
             .context("too many runs")?;
-        session.accept(Event::Start { run }, Durability::Synced)?;
+        session.accept(&Event::Start { run }, Durability::Synced)?;
         let log = session.opened()?.store.run_dir(run)?.join("benchmark.log");
         let gate = (self.gate)();
         let root = session.workspace.root.clone();
         let end = runner::run(gate, steps, root, &log, timeout, |text| {
             session
-                .accept(Event::Line { text }, Durability::Buffered)
+                .accept(&Event::Line { text }, Durability::Buffered)
                 .map(drop)
         })
         .await?;
@@ -186,7 +186,7 @@ impl Autoresearch {
         };
         if let Some(exit_code) = exit_code {
             session.accept(
-                Event::Finish {
+                &Event::Finish {
                     exit_code,
                     timed_out,
                 },
@@ -224,7 +224,7 @@ impl Autoresearch {
         let mut session = self.session().await?;
         let mut flagged = Vec::with_capacity(args.flags.len());
         for (run, reason) in args.flags {
-            session.accept(Event::Flag { run, reason }, Durability::Synced)?;
+            session.accept(&Event::Flag { run, reason }, Durability::Synced)?;
             flagged.push(run);
         }
         let before = session.snapshot()?;
@@ -237,7 +237,7 @@ impl Autoresearch {
             .as_ref()
             .map_or_default(|config| git::deviations(&changed, &config.scope, &config.off_limits));
         let outcome = session.accept(
-            Event::Log {
+            &Event::Log {
                 status: args.status,
                 description: args.description.clone(),
                 justification: args.justification,
@@ -297,7 +297,7 @@ impl Autoresearch {
     ///
     /// [`super::Refused`], a store or core failure.
     pub(crate) async fn flag(&self, run: u32, reason: String) -> anyhow::Result<Reply> {
-        self.update(Event::Flag { run, reason }).await
+        self.update(&Event::Flag { run, reason }).await
     }
 
     /// Replace the notes with `body`, and/or add `idea` to the ideas
@@ -382,11 +382,11 @@ impl Autoresearch {
     ///
     /// [`super::Refused`], a store or core failure.
     pub(crate) async fn set_mode(&self, mode: Mode) -> anyhow::Result<Reply> {
-        self.update(Event::SetMode(mode)).await
+        self.update(&Event::SetMode(mode)).await
     }
 
     /// Flag and mode changes return the state following the logged event.
-    async fn update(&self, event: Event) -> anyhow::Result<Reply> {
+    async fn update(&self, event: &Event) -> anyhow::Result<Reply> {
         let mut session = self.session().await?;
         let started = matches!(event, Event::SetMode(Mode::On));
         session.accept(event, Durability::Synced)?;
@@ -406,7 +406,7 @@ impl Autoresearch {
     /// A dirty tree off the branch, a git, store or core failure.
     pub(crate) async fn begin(&self, goal: &str) -> anyhow::Result<Branch> {
         let (branch, mut session) = self.branch_session(goal).await?;
-        session.accept(Event::SetMode(Mode::On), Durability::Synced)?;
+        session.accept(&Event::SetMode(Mode::On), Durability::Synced)?;
         Ok(branch)
     }
 
@@ -420,7 +420,7 @@ impl Autoresearch {
     /// A store, core or rename failure.
     pub(crate) async fn clear(&self) -> anyhow::Result<PathBuf> {
         let mut session = self.session().await?;
-        session.accept(Event::SetMode(Mode::Off), Durability::Synced)?;
+        session.accept(&Event::SetMode(Mode::Off), Durability::Synced)?;
         let dir = session.opened()?.store.dir().to_path_buf();
         *session.slot = None;
         let millis = SystemTime::now()
@@ -468,7 +468,7 @@ fn row_json(row: &RunRow) -> Value {
     json!({
         "id": row.id,
         "segment": row.segment,
-        "status": row.status.map(StoredStatus::from),
+        "status": row.status,
         "abandoned": row.abandoned,
         "finished": row.finished,
         "passed": row.passed,

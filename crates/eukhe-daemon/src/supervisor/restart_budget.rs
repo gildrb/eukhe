@@ -75,22 +75,21 @@ fn decide_call(
         request.nat(*age);
     }
     request.nat(gap_ms);
-    let reply = eukhe_bend::call(eukhe_bend::Entry::Supervise, &request.finish()?)?;
-    let mut reader = eukhe_bend::wire::Reader::reply(&reply)?;
-    let kept = (0..reader.count()?)
-        .map(|_| reader.nat())
-        .collect::<Result<Vec<u64>, _>>()?;
-    let verdict = if reader.tag_of(2, "a restart verdict")? == 0 {
-        let failure = count(reader.nat()?);
-        let backoff = Duration::from_millis(reader.nat()?);
-        RestartVerdict::Relaunch { failure, backoff }
-    } else {
-        RestartVerdict::GiveUp {
-            failures: count(reader.nat()?),
-        }
-    };
-    reader.end()?;
-    Ok((kept, verdict))
+    eukhe_bend::Entry::Supervise.query(&mut request, |reader| {
+        let kept = (0..reader.count()?)
+            .map(|_| reader.nat())
+            .collect::<Result<Vec<u64>, _>>()?;
+        let verdict = if reader.tag_of(2, "a restart verdict")? == 0 {
+            let failure = count(reader.nat()?);
+            let backoff = Duration::from_millis(reader.nat()?);
+            RestartVerdict::Relaunch { failure, backoff }
+        } else {
+            RestartVerdict::GiveUp {
+                failures: count(reader.nat()?),
+            }
+        };
+        Ok((kept, verdict))
+    })
 }
 
 /// A failure count, saturated at `u32::MAX`.

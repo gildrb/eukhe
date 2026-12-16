@@ -5,8 +5,8 @@
 //! request carries each content as the index of the first equal one
 //! (parent 0, base 0 or 1, child 0, 1 or 2); `None` is no file.
 
-use eukhe_bend::wire::{Reader, Writer};
-use eukhe_bend::{Entry, Error};
+use eukhe_bend::wire::Writer;
+use eukhe_bend::Entry;
 
 /// What the hand-back does with one path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,14 +26,6 @@ pub(super) enum Plan {
 
 /// The plan of a path whose parent, base and child contents are these.
 pub(super) fn plan<T: PartialEq>(parent: Option<&T>, base: Option<&T>, child: Option<&T>) -> Plan {
-    eukhe_bend::expect_core(Entry::Sandbox, ask(parent, base, child))
-}
-
-fn ask<T: PartialEq>(
-    parent: Option<&T>,
-    base: Option<&T>,
-    child: Option<&T>,
-) -> Result<Plan, Error> {
     let contents = [parent, base, child];
     let mut request = Writer::new();
     for (index, content) in contents.iter().enumerate() {
@@ -48,17 +40,15 @@ fn ask<T: PartialEq>(
             }
         };
     }
-    let reply = eukhe_bend::call(Entry::Sandbox, &request.finish()?)?;
-    let mut reader = Reader::reply(&reply)?;
-    let plan = match reader.tag_of(4, "a hand-back plan")? {
-        0 => Plan::Keep {
-            taken: reader.bool()?,
-        },
-        1 => Plan::Clash,
-        2 => Plan::Take,
-        // `tag_of` answers a tag below 4: this is 3.
-        _ => Plan::Drop,
-    };
-    reader.end()?;
-    Ok(plan)
+    Entry::Sandbox.evaluate(&mut request, |reader| {
+        Ok(match reader.tag_of(4, "a hand-back plan")? {
+            0 => Plan::Keep {
+                taken: reader.bool()?,
+            },
+            1 => Plan::Clash,
+            2 => Plan::Take,
+            // `tag_of` answers a tag below 4: this is 3.
+            _ => Plan::Drop,
+        })
+    })
 }

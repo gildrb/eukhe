@@ -44,6 +44,7 @@ mod registry;
 mod retry_outcome;
 pub mod rlm;
 mod runner;
+mod service_task;
 pub(crate) mod session_commands;
 mod settings;
 pub(crate) mod shell;
@@ -54,6 +55,53 @@ mod stream_rules;
 mod tool_contract;
 pub mod tool_surface;
 pub mod workflow;
+
+/// Record `key` and append its entry in one conversation commit.
+///
+/// Replayed observations do not append another entry.
+pub(crate) async fn append_recorded_entry(
+    conversation: &eukhe_durable::harness::Conversation,
+    outcomes_doc: &'static eukhe_durable::documents::ConversationDoc<OutcomesState>,
+    key: String,
+    entry: eukhe_durable::types::EntryDraft,
+    cx: &eukhe_chord::context::Context,
+) -> anyhow::Result<()> {
+    use std::collections::HashMap;
+
+    use eukhe_durable::session::SessionError;
+
+    let conversation_id = conversation.id();
+    conversation
+        .commit(
+            move |tx| async move {
+                let draft = tx.doc(outcomes_doc, conversation_id).await?;
+                let mut recorded: HashMap<String, bool> = match draft.get("recorded")? {
+                    Some(item) => eukhe_chord::json::from_json(&item.to_value()?)?,
+                    None => HashMap::new(),
+                };
+                if recorded.contains_key(key.as_str()) {
+                    return Ok(());
+                }
+                recorded.insert(key, true);
+                draft.set(
+                    "recorded",
+                    eukhe_chord::json::to_json(&recorded).map_err(SessionError::other)?,
+                )?;
+                tx.append_entry(conversation_id, entry).await?;
+                Ok(())
+            },
+            cx,
+        )
+        .await?;
+    Ok(())
+}
+
+/// Recorded task or entry ids whose outcome row has already been appended.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct OutcomesState {
+    /// The ids already recorded.
+    pub recorded: std::collections::HashMap<String, bool>,
+}
 
 pub use admission_gate::AdmissionStateSink;
 pub use computer::DesktopPort;

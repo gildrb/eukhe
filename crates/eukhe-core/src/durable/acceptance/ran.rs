@@ -67,12 +67,9 @@ pub(crate) async fn ran_commands(
     let mut runs = Vec::new();
     let mut settled = HashMap::new();
     let mut earlier = false;
-    let mut cursor = None;
-    'read: loop {
-        let page = conversation
-            .entries(ConversationEntryQuery::default(), PAGE, cursor, cx)
-            .await?;
-        for entry in page.items {
+    let mut pages = conversation.entry_pages(ConversationEntryQuery::default(), PAGE, cx);
+    'read: while let Some(entries) = pages.next_page().await? {
+        for entry in entries {
             if entry.kind == CUSTOM_ENTRY.kind() {
                 if let Some((job, end)) = job_settled(entry) {
                     settled.entry(job).or_insert(end);
@@ -84,10 +81,6 @@ pub(crate) async fn ran_commands(
                 }
                 runs.push(run);
             }
-        }
-        match page.next {
-            Some(next) => cursor = Some(next),
-            None => break,
         }
     }
     Ok(render(&runs, &settled, earlier))

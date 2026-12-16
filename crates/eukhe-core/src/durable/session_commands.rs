@@ -217,21 +217,21 @@ impl SessionCommandName {
     /// and the removed `goal` included); `None` for any other name.
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
-        match name {
-            "compact" => Some(Self::Compact),
-            "refine" => Some(Self::Refine),
-            "rules" => Some(Self::Rules),
-            "auto" => Some(Self::Auto(AutoName::Auto)),
-            "autonomous" => Some(Self::Auto(AutoName::Autonomous)),
-            "goal" => Some(Self::Goal),
-            "accept" => Some(Self::Accept),
-            "remind" => Some(Self::Remind),
-            "force" => Some(Self::Force),
-            "dynamic-workflow" => Some(Self::DynamicWorkflow),
-            "autoresearch" => Some(Self::Autoresearch),
-            "loop" => Some(Self::Loop),
-            _ => None,
-        }
+        Some(match name {
+            "compact" => Self::Compact,
+            "refine" => Self::Refine,
+            "rules" => Self::Rules,
+            "auto" => Self::Auto(AutoName::Auto),
+            "autonomous" => Self::Auto(AutoName::Autonomous),
+            "goal" => Self::Goal,
+            "accept" => Self::Accept,
+            "remind" => Self::Remind,
+            "force" => Self::Force,
+            "dynamic-workflow" => Self::DynamicWorkflow,
+            "autoresearch" => Self::Autoresearch,
+            "loop" => Self::Loop,
+            _ => return None,
+        })
     }
 }
 

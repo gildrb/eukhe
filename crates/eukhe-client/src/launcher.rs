@@ -631,10 +631,7 @@ impl ProcessLauncher {
             // with its own output; a concurrent launcher's daemon is used
             // only when the exited supervisor reported the socket in use.
             if let Some(status) = supervisor.try_wait().ok().flatten() {
-                let output = match startup_output.take() {
-                    Some(reader) => read_startup_output(reader).await,
-                    None => String::new(),
-                };
+                let output = read_startup_output(startup_output.take()).await;
                 return self.finish_exited(client, status, &output).await;
             }
             let probe = probe_daemon(socket_path);
@@ -644,10 +641,7 @@ impl ProcessLauncher {
                     result = &mut probe => break result,
                     () = tokio::time::sleep(Duration::from_millis(DAEMON_PROBE_INTERVAL_MS)) => {
                         if let Some(status) = supervisor.try_wait().ok().flatten() {
-                            let output = match startup_output.take() {
-                                Some(reader) => read_startup_output(reader).await,
-                                None => String::new(),
-                            };
+                            let output = read_startup_output(startup_output.take()).await;
                             return self.finish_exited(client, status, &output).await;
                         }
                         if Instant::now() > deadline {
@@ -665,10 +659,7 @@ impl ProcessLauncher {
                 } => {
                     if let Some(status) = supervisor.try_wait().ok().flatten() {
                         daemon_client.close();
-                        let output = match startup_output.take() {
-                            Some(reader) => read_startup_output(reader).await,
-                            None => String::new(),
-                        };
+                        let output = read_startup_output(startup_output.take()).await;
                         return self.finish_exited(client, status, &output).await;
                     }
                     if let Protocol::Compatible = protocol {
@@ -940,10 +931,13 @@ fn classify_probe_failure(error: &anyhow::Error) -> DaemonProbe {
     DaemonProbe::Unresponsive(format!("{error:#}"))
 }
 
-/// Read the startup stderr kept by the reader thread, bounded by
+/// Read the startup stderr kept by the reader thread (if any), bounded by
 /// [`STARTUP_OUTPUT_WAIT`] so a descendant holding the pipe cannot stall the
 /// start.
-async fn read_startup_output(reader: tokio::sync::oneshot::Receiver<Vec<u8>>) -> String {
+async fn read_startup_output(reader: Option<tokio::sync::oneshot::Receiver<Vec<u8>>>) -> String {
+    let Some(reader) = reader else {
+        return String::new();
+    };
     match tokio::time::timeout(STARTUP_OUTPUT_WAIT, reader).await {
         Ok(Ok(bytes)) => String::from_utf8_lossy(&bytes).trim().to_owned(),
         Ok(Err(_)) | Err(_) => String::new(),

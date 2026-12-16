@@ -124,7 +124,7 @@ impl Supervisor {
             }
         }))
         .await;
-        if idle_shutdown_commits(answers) {
+        if idle_shutdown_commits(&answers) {
             return IdleShutdown::Commit;
         }
         futures::future::join_all(residents.iter().map(|resident| async move {

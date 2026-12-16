@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use eukhe_bend::wire::{Reader, Writer};
+use eukhe_bend::wire::Writer;
 use eukhe_bend::Entry;
 use eukhe_types::pi_ai::{
     ConstrainedSamplingConfig, GrammarFormat, IndexMap, JsonObject, JsonSchemaStrictness,
@@ -505,28 +505,23 @@ pub struct StrictCandidate {
 /// The index of a loose candidate that is `required` (the first, highest
 /// priority first), when there is one (`laws/infer.bend` `plan_*`).
 pub fn strict_plan(candidates: &[StrictCandidate], cap: Option<u32>) -> Result<Vec<bool>, usize> {
-    let answer = || -> Result<Result<Vec<bool>, usize>, eukhe_bend::Error> {
-        let mut writer = Writer::new();
-        writer.optional(cap, Writer::u32);
-        writer.count(candidates.len());
-        for (id, candidate) in candidates.iter().enumerate() {
-            writer.count(id).u32(candidate.priority);
-        }
-        writer.count(
-            candidates
-                .iter()
-                .filter(|candidate| candidate.required)
-                .count(),
-        );
-        candidates
-            .iter()
-            .enumerate()
-            .filter(|(_, candidate)| candidate.required)
-            .for_each(|(id, _)| {
-                writer.count(id);
-            });
-        let reply = eukhe_bend::call(Entry::Infer, &writer.finish()?)?;
-        let mut reader = Reader::reply(&reply)?;
+    let mut writer = Writer::new();
+    writer.optional(cap, Writer::u32);
+    writer.count(candidates.len());
+    let mut required = 0;
+    for (id, candidate) in candidates.iter().enumerate() {
+        writer.count(id).u32(candidate.priority);
+        required += usize::from(candidate.required);
+    }
+    writer.count(required);
+    candidates
+        .iter()
+        .enumerate()
+        .filter(|(_, candidate)| candidate.required)
+        .for_each(|(id, _)| {
+            writer.count(id);
+        });
+    Entry::Infer.evaluate(&mut writer, |reader| {
         let plan = if reader.tag_of(2, "a strict plan")? == 0 {
             // An id names a tool of the request: below its count (a request
             // never holds u32::MAX tools).
@@ -539,10 +534,8 @@ pub fn strict_plan(candidates: &[StrictCandidate], cap: Option<u32>) -> Result<V
         } else {
             Err(reader.count()?)
         };
-        reader.end()?;
         Ok(plan)
-    };
-    eukhe_bend::expect_core(Entry::Infer, answer())
+    })
 }
 
 /// The strict schemas of one request under its budget ([`strict_plan`]

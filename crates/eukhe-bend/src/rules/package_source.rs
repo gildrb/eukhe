@@ -31,6 +31,18 @@ pub enum Defect {
     Slash,
 }
 
+impl std::fmt::Display for Part {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&part_text(*self))
+    }
+}
+
+impl std::fmt::Display for Defect {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&defect_text(*self))
+    }
+}
+
 /// A refused part and why.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Flaw {

@@ -105,6 +105,27 @@ fn streamed_open_matches_the_whole_file_reader_on_unix_files_with_a_trailing_new
 }
 
 #[test]
+fn replay_attributes_only_the_last_assistant_with_the_target_id() {
+    let body = br#"{"type":"session","id":"s","timestamp":"t","cwd":"/tmp","version":3}
+{"type":"message","id":"a","timestamp":"t","message":{"role":"assistant"}}
+{"type":"child_usage_attributed","id":"x","timestamp":"t","targetId":"a","aggregateUsage":{"input":7}}
+{"type":"message","id":"a","timestamp":"t","message":{"role":"assistant"}}
+{"type":"message","id":"b","timestamp":"t","message":{"role":"user"}}
+{"type":"child_usage_attributed","id":"y","timestamp":"t","targetId":"b","aggregateUsage":{"input":9}}"#;
+    let dir = tempfile::TempDir::new().unwrap();
+    let path = dir.path().join("duplicate.jsonl");
+    std::fs::write(&path, body).unwrap();
+    let file = SessionFile::open(&path).unwrap();
+    let usages: Vec<_> = file
+        .entries()
+        .iter()
+        .filter_map(|row| row.fields.get("message"))
+        .map(|message| message.get("usage"))
+        .collect();
+    assert_eq!(usages, [None, Some(&serde_json::json!({"input": 7})), None]);
+}
+
+#[test]
 fn streamed_open_fails_on_invalid_utf8_like_the_whole_file_read() {
     // The whole-body `read_to_string` failed on invalid UTF-8 anywhere in
     // the file; the streamed read surfaces the same failure as an open

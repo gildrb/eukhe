@@ -44,12 +44,10 @@ use eukhe_durable::types::{
 use eukhe_tokens::{ModelRef, Part, Tokenizer};
 use eukhe_types::ai::{TextContent, UserContent, UserContentBlock};
 use eukhe_types::daemon::{
-    CompactionReason as WireCompactionReason, CompactionResult, ErrorSeverity, Failover,
-    FailoverReason, SessionEvent, StreamUpdate, ToolOutput, TurnAnswer,
+    CompactionResult, ErrorSeverity, Failover, FailoverReason, SessionEvent, StreamUpdate,
+    ToolOutput, TurnAnswer,
 };
-use eukhe_types::pi_ai::{
-    AssistantContentBlock, AssistantMessage, Message, StopReason, ThinkingContent, ToolCall, Usage,
-};
+use eukhe_types::pi_ai::{AssistantContentBlock, AssistantMessage, Message, StopReason, Usage};
 use eukhe_types::session::{AgentMessage, CustomMessage};
 use serde::Deserialize as _;
 use serde_json::{Map, Value};
@@ -197,13 +195,49 @@ struct PlacedSummary {
     tokens_before: u64,
 }
 
-/// A task failure a later frame reports (`tool_execution_end` of a faulted
-/// tool, `compaction_end` of a faulted compaction).
-#[derive(Debug)]
-struct Failure {
-    task_id: TaskId,
-    kind: String,
-    message: String,
+/// Unreported failures in commit order within each kind. An old tool end
+/// without a task id takes the first tool failure, never a compaction's.
+#[derive(Debug, Default)]
+struct Failures {
+    generation: Option<String>,
+    tools: Vec<(TaskId, String)>,
+    compactions: Vec<(TaskId, String)>,
+}
+
+impl Failures {
+    /// A commit can include a task's start and end. Only a standalone
+    /// failure needs a matching live task in the current mirror.
+    fn record(
+        &mut self,
+        task_id: TaskId,
+        kind: &str,
+        message: &str,
+        live: Option<&ConversationMirror>,
+    ) {
+        if kind == GENERATION_TASK.definition().name() {
+            self.generation = Some(message.to_owned());
+        } else if kind == TOOL_TASK.definition().name()
+            && live.is_none_or(|mirror| !mirror.tools.is_empty())
+        {
+            self.tools.push((task_id, message.to_owned()));
+        } else if kind == COMPACTION_TASK.definition().name()
+            && live.is_none_or(|mirror| mirror.compactions.iter().any(|(id, _)| *id == task_id))
+        {
+            self.compactions.push((task_id, message.to_owned()));
+        }
+    }
+
+    fn take(pending: &mut Vec<(TaskId, String)>, task: Option<TaskId>) -> Option<String> {
+        let index = pending
+            .iter()
+            .position(|(id, _)| task.is_none_or(|task| task == *id))?;
+        Some(pending.remove(index).1)
+    }
+
+    fn clear_tasks(&mut self) {
+        self.tools.clear();
+        self.compactions.clear();
+    }
 }
 
 /// The `compact` command's claim on its manual compaction: the run's
@@ -259,8 +293,6 @@ pub struct EventTranslator {
     /// The least time between two output counts of a streaming message:
     /// [`OUTPUT_COUNT_INTERVAL`].
     count_interval: Duration,
-    /// A generation failure since the last turn boundary.
-    turn_error: Option<String>,
     /// Where the current turn's messages start in `run_messages`.
     turn_from: usize,
     summaries: Vec<PlacedSummary>,
@@ -269,10 +301,7 @@ pub struct EventTranslator {
     /// start, so a `MessageEnd` streaming one goes out ahead of the run
     /// start ([`Self::run_start_first`], [`Self::translate_into`]).
     placed_entries: Vec<EntryId>,
-    /// Tool and compaction failures not reported yet.
-    failures: Vec<Failure>,
-    /// A batch's failures were collected ahead ([`Self::translate_batch`]).
-    failures_prescanned: bool,
+    failures: Failures,
     /// The running run's messages, carried by its `agent_end`.
     run_messages: Vec<AgentMessage>,
     /// The `compact` command's manual run ([`Self::claim_manual_compaction`]).
@@ -408,12 +437,10 @@ impl EventTranslator {
             ended_blocks: Vec::new(),
             counted: None,
             count_interval: OUTPUT_COUNT_INTERVAL,
-            turn_error: None,
             turn_from: 0,
             summaries: Vec::new(),
-            failures: Vec::new(),
+            failures: Failures::default(),
             placed_entries: Vec::new(),
-            failures_prescanned: false,
             run_messages: Vec::new(),
             manual_claim: None,
             held_ends: Vec::new(),
@@ -492,10 +519,9 @@ impl EventTranslator {
                 message,
             } = event
             {
-                self.report_failed(*task_id, kind, message);
+                self.failures.record(*task_id, kind, message, /*live*/ None);
             }
         }
-        self.failures_prescanned = true;
         let mut frames = Vec::new();
         let mut ordered = run_start_first(events);
         // The durable runtime commits a retried attempt's entry with its
@@ -519,8 +545,7 @@ impl EventTranslator {
             self.translate_into(event, &mut frames);
         }
         // A failure the batch did not report belongs to no later frame.
-        self.failures.clear();
-        self.failures_prescanned = false;
+        self.failures.clear_tasks();
         frames
     }
 
@@ -531,6 +556,19 @@ impl EventTranslator {
     /// frame is preceded by the flushed parked update in the returned Vec.
     pub fn translate(&mut self, event: &AgentEvent) -> Vec<SessionEvent> {
         let mut out = Vec::new();
+        if let AgentEvent::TaskFailed {
+            task_id,
+            kind,
+            message,
+        } = event
+        {
+            self.failures
+                .record(*task_id, kind, message, Some(&self.mirror));
+            return out;
+        }
+        if matches!(event, AgentEvent::Snapshot(_)) {
+            self.failures.clear_tasks();
+        }
         self.translate_into(event, &mut out);
         out
     }
@@ -560,7 +598,7 @@ impl EventTranslator {
             }
             AgentEvent::TurnStart => {
                 self.flush_into(out);
-                self.turn_error = None;
+                self.failures.generation = None;
                 self.turn_from = self.run_messages.len();
                 out.push(SessionEvent::TurnStart);
             }
@@ -572,14 +610,6 @@ impl EventTranslator {
             AgentEvent::MessageStart { message } => self.message_start(message, out),
             AgentEvent::MessageUpdate { usage, changes } => {
                 self.message_update(*usage, changes, out);
-            }
-            AgentEvent::MessageEnd { entry } if self.placed_entries.contains(&entry.id) => {
-                // A submission's placed entry opens the wire's next run
-                // (TS order, [`Self::run_start_first`]): its frames go out
-                // ahead of the run start even though the run end streamed
-                // this message's entry first.
-                self.shown_message(entry, out);
-                self.message_end(entry, out);
             }
             AgentEvent::MessageEnd { entry } => self.message_end(entry, out),
             AgentEvent::EntryAppended { entry } => {
@@ -634,11 +664,13 @@ impl EventTranslator {
             }
             AgentEvent::AgentChanged { agent } => self.mirror.agent = agent.clone(),
             AgentEvent::UsageChanged { usage } => self.mirror.usage = usage.clone(),
-            AgentEvent::TaskFailed {
-                task_id,
-                kind,
-                message,
-            } => self.report_failed(*task_id, kind, message),
+            // TurnStart and snapshots clear the generation error, so replay
+            // it at its position as well as ahead of a preceding TurnEnd.
+            AgentEvent::TaskFailed { kind, message, .. } => {
+                if kind == GENERATION_TASK.definition().name() {
+                    self.failures.generation = Some(message.clone());
+                }
+            }
             AgentEvent::CompactionStart {
                 task_id, reason, ..
             } => {
@@ -656,7 +688,7 @@ impl EventTranslator {
                     }
                 }
                 out.push(SessionEvent::CompactionStart {
-                    reason: wire_reason(*reason),
+                    reason: *reason,
                     custom_instructions,
                 });
             }
@@ -679,7 +711,7 @@ impl EventTranslator {
     /// A failed turn needs a separate error only if there was no answer
     /// or if the failure followed the answer's tool calls.
     fn turn_end(&mut self) -> SessionEvent {
-        let mut error = self.turn_error.take();
+        let mut error = self.failures.generation.take();
         let turn = &self.run_messages[self.turn_from..];
         let answer = turn_answer(turn).inspect(|answer| {
             // A settled answer (not a tool-use turn) leaves no separate error.
@@ -914,26 +946,17 @@ impl EventTranslator {
         self.parked = None;
         self.ended_blocks.clear();
         self.counted = None;
-        self.turn_error = None;
+        self.failures.generation = None;
         self.summaries.clear();
         self.placed_entries.clear();
         // A snapshot replaces the conversation's state: an episode it
         // interrupted closes with no frame (the snapshot's own retry state
         // stands for it).
         self.retry_episode = None;
-        if !self.failures_prescanned {
-            self.failures.clear();
-        }
         // An end held for an outcome row may never see it (the row may be
         // in the events the snapshot replaces): it ends now, with no row.
         for (_, reason) in std::mem::take(&mut self.held_ends) {
-            out.push(crate::compaction::compaction_end_unsuccessful(
-                wire_reason(reason),
-                false,
-                None,
-                None,
-                None,
-            ));
+            out.push(unsuccessful_end(reason));
         }
         self.end_lost_placements(out);
     }
@@ -950,13 +973,7 @@ impl EventTranslator {
             self.flush_into(out);
         }
         for placing in lost {
-            out.push(crate::compaction::compaction_end_unsuccessful(
-                wire_reason(placing.reason),
-                false,
-                None,
-                None,
-                None,
-            ));
+            out.push(unsuccessful_end(placing.reason));
         }
     }
 
@@ -965,19 +982,6 @@ impl EventTranslator {
             .tools
             .iter_mut()
             .find(|tool| tool.call_id == call_id)
-    }
-
-    /// The running tool of `call_id`, pushed from `placeholder` when unseen.
-    fn tool_entry_or_push(
-        &mut self,
-        call_id: &str,
-        placeholder: impl FnOnce() -> RunningTool,
-    ) -> &mut RunningTool {
-        if !self.mirror.tools.iter().any(|tool| tool.call_id == call_id) {
-            self.mirror.tools.push(placeholder());
-        }
-        self.tool_mut(call_id)
-            .expect("the tool of the call was pushed above")
     }
 
     fn emit_message_end(&mut self, message: AgentMessage, out: &mut Vec<SessionEvent>) {
@@ -1043,8 +1047,8 @@ impl EventTranslator {
             content.insert(index.min(content.len()), block.clone());
             Some(update)
         };
-        // The change's block at `content_index`, if the partial has a slot
-        // there: [`slot_delta`] settles the slot, `update` the frame to go out.
+        // The change's block at `content_index`, if the partial has a slot:
+        // the delta updates the matching block and still emits otherwise.
         match change {
             MessageChange::TextStart {
                 content_index,
@@ -1062,19 +1066,10 @@ impl EventTranslator {
                 content_index,
                 delta,
             } => {
-                Self::slot_delta(
-                    &mut self.mirror.partial,
-                    *content_index,
-                    |block| match block {
-                        AssistantContentBlock::Text(text) => Some(text),
-                        AssistantContentBlock::Thinking(_) | AssistantContentBlock::ToolCall(_) => {
-                            None
-                        }
-                    },
-                    |text: &mut eukhe_types::pi_ai::TextContent| {
-                        text.text = format!("{}{delta}", text.text).into();
-                    },
-                )?;
+                let content = &mut self.mirror.partial.as_mut()?.content;
+                if let Some(AssistantContentBlock::Text(text)) = content.get_mut(*content_index) {
+                    text.text = format!("{}{delta}", text.text).into();
+                }
                 Some(StreamUpdate::TextDelta {
                     delta: delta.clone(),
                 })
@@ -1083,17 +1078,12 @@ impl EventTranslator {
                 content_index,
                 delta,
             } => {
-                Self::slot_delta(
-                    &mut self.mirror.partial,
-                    *content_index,
-                    |block| match block {
-                        AssistantContentBlock::Thinking(thinking) => Some(thinking),
-                        AssistantContentBlock::Text(_) | AssistantContentBlock::ToolCall(_) => None,
-                    },
-                    |thinking: &mut ThinkingContent| {
-                        thinking.thinking = format!("{}{delta}", thinking.thinking).into();
-                    },
-                )?;
+                let content = &mut self.mirror.partial.as_mut()?.content;
+                if let Some(AssistantContentBlock::Thinking(thinking)) =
+                    content.get_mut(*content_index)
+                {
+                    thinking.thinking = format!("{}{delta}", thinking.thinking).into();
+                }
                 Some(StreamUpdate::ThinkingDelta {
                     delta: delta.clone(),
                 })
@@ -1103,15 +1093,11 @@ impl EventTranslator {
                 path,
                 delta,
             } => {
-                Self::slot_delta(
-                    &mut self.mirror.partial,
-                    *content_index,
-                    |block| match block {
-                        AssistantContentBlock::ToolCall(call) => Some(call),
-                        AssistantContentBlock::Text(_) | AssistantContentBlock::Thinking(_) => None,
-                    },
-                    |call: &mut ToolCall| append_at(&mut call.arguments, path, delta),
-                )?;
+                let content = &mut self.mirror.partial.as_mut()?.content;
+                if let Some(AssistantContentBlock::ToolCall(call)) = content.get_mut(*content_index)
+                {
+                    append_at(&mut call.arguments, path, delta);
+                }
                 Some(StreamUpdate::ToolcallDelta {
                     delta: delta.clone(),
                 })
@@ -1141,26 +1127,6 @@ impl EventTranslator {
                 Some(StreamUpdate::Message)
             }
         }
-    }
-
-    /// Apply one delta of a streaming block: the slot at `index` of the
-    /// partial's content, when it holds a block whose payload `as_block`
-    /// yields, takes `extend`; the delta goes out whether or not the slot is
-    /// there, and `None` says the partial itself is absent.
-    fn slot_delta<P, E>(
-        partial: &mut Option<AssistantMessage>,
-        index: usize,
-        as_block: fn(&mut AssistantContentBlock) -> Option<&mut P>,
-        extend: E,
-    ) -> Option<()>
-    where
-        E: FnOnce(&mut P),
-    {
-        let content = &mut partial.as_mut()?.content;
-        if let Some(block) = content.get_mut(index).and_then(as_block) {
-            extend(block);
-        }
-        Some(())
     }
 
     /// Park `update`: a delta of the parked kind merges into it, any other
@@ -1207,15 +1173,14 @@ impl EventTranslator {
     fn message_end(&mut self, entry: &Arc<EntryRecord>, out: &mut Vec<SessionEvent>) {
         let kind = entry.kind.as_str();
         if self.placed_entries.contains(&entry.id) {
-            // A submission's placed entry: the run start's `message_start`
-            // frames opened it already (`translate_into`), so its entry is
-            // recorded without emitting (TS order).
+            // A submission's placed entry opens the wire's next run
+            // (TS order, [`Self::run_start_first`]): its frames go out
+            // ahead of the run start even though the run end streamed
+            // this message's entry first. The entry is then recorded
+            // without the message_end frames.
+            self.shown_message(entry, out);
         } else if kind == ASSISTANT_ENTRY.kind() {
-            let message = entry
-                .model
-                .as_deref()
-                .and_then(<[Message]>::first)
-                .and_then(Message::as_assistant);
+            let message = entry_message(entry).and_then(Message::as_assistant);
             if let Some(message) = message {
                 // The message's last update carries its count.
                 self.counted = None;
@@ -1283,14 +1248,25 @@ impl EventTranslator {
         out: &mut Vec<SessionEvent>,
     ) {
         self.flush_into(out);
-        let tool = self.tool_entry_or_push(call_id, || RunningTool {
-            call_id: call_id.to_owned(),
-            name: name.to_owned(),
-            args: Value::Object(Map::new()),
-            output: String::new(),
-            details: None,
-            started_at_ms: None,
-        });
+        let index = if let Some(index) = self
+            .mirror
+            .tools
+            .iter()
+            .position(|tool| tool.call_id == call_id)
+        {
+            index
+        } else {
+            self.mirror.tools.push(RunningTool {
+                call_id: call_id.to_owned(),
+                name: name.to_owned(),
+                args: Value::Object(Map::new()),
+                output: String::new(),
+                details: None,
+                started_at_ms: None,
+            });
+            self.mirror.tools.len() - 1
+        };
+        let tool = &mut self.mirror.tools[index];
         if let Some(output) = output {
             apply_output(&mut tool.output, output);
         }
@@ -1324,8 +1300,7 @@ impl EventTranslator {
         // failure is never its parent's), else the bare fact. The result
         // carries its own `is_error`; a failure is an error.
         let result_entry = entry
-            .and_then(|entry| entry.model.as_deref())
-            .and_then(<[Message]>::first)
+            .and_then(entry_message)
             .and_then(|message| match message {
                 Message::ToolResult(result) => Some(result),
                 Message::System(_) | Message::User(_) | Message::Assistant(_) => None,
@@ -1344,22 +1319,10 @@ impl EventTranslator {
             // A faulted or orphaned tool: its tool task's failure (commit
             // order; a nested call's task failure is never its parent's),
             // else the bare fact.
-            let message = self
-                .failures
-                .iter()
-                .position(|failure| {
-                    failure.kind == TOOL_TASK.definition().name()
-                        && call
-                            .task_id
-                            .is_none_or(|task_id| task_id == failure.task_id)
-                })
-                .map_or_else(
-                    || NO_RESULT_TEXT.to_owned(),
-                    |index| self.failures.remove(index).message,
-                );
+            let message = Failures::take(&mut self.failures.tools, call.task_id);
             (
                 ToolOutput {
-                    content: vec![text_block(&message)],
+                    content: vec![text_block(message.as_deref().unwrap_or(NO_RESULT_TEXT))],
                     details: None,
                 },
                 true,
@@ -1371,33 +1334,6 @@ impl EventTranslator {
             result,
             is_error,
         });
-    }
-
-    /// Record a task's failure for the frame that reports it: a
-    /// generation failure is the turn's error; a tool's or a compaction's
-    /// joins the kept failures. Outside a batch a failure follows the end
-    /// it explains, so a failure is kept only when a later frame can still
-    /// report it: a running tool's or a live compaction's; inside a batch
-    /// ([`Self::translate_batch`]) the ends it explains are still ahead.
-    fn report_failed(&mut self, task_id: TaskId, kind: &str, message: &str) {
-        if kind == GENERATION_TASK.definition().name() {
-            self.turn_error = Some(message.to_owned());
-            return;
-        }
-        let reportable = if kind == TOOL_TASK.definition().name() {
-            !self.failures_prescanned || !self.mirror.tools.is_empty()
-        } else if kind == COMPACTION_TASK.definition().name() {
-            self.failures_prescanned || self.mirror.compactions.iter().any(|(id, _)| *id == task_id)
-        } else {
-            false
-        };
-        if reportable {
-            self.failures.push(Failure {
-                task_id,
-                kind: kind.to_owned(),
-                message: message.to_owned(),
-            });
-        }
     }
 
     /// A committed non-assistant message: its pair, then the
@@ -1438,14 +1374,14 @@ impl EventTranslator {
             OutcomeKind::Other => return None,
         };
         if details.reported == Value::Bool(true) {
-            if reason != WireCompactionReason::Overflow || outcome != OutcomeKind::Failed {
+            if reason != CompactionReason::Overflow || outcome != OutcomeKind::Failed {
                 return None;
             }
         } else {
             let index = self
                 .held_ends
                 .iter()
-                .position(|(_, held)| wire_reason(*held) == reason)?;
+                .position(|(_, held)| *held == reason)?;
             self.held_ends.remove(index);
         }
         let error_message = (!aborted).then(|| content_text(&row.content));
@@ -1474,13 +1410,7 @@ impl EventTranslator {
             .position(|summary| summary.task_id == Some(task_id))
             .or_else(|| self.summaries.len().checked_sub(1))
             .map(|index| self.summaries.remove(index));
-        let failure = self
-            .failures
-            .iter()
-            .position(|failure| {
-                failure.kind == COMPACTION_TASK.definition().name() && failure.task_id == task_id
-            })
-            .map(|index| self.failures.remove(index));
+        let failure = Failures::take(&mut self.failures.compactions, Some(task_id));
         if let Some(claim) = self
             .manual_claim
             .as_mut()
@@ -1505,11 +1435,7 @@ impl EventTranslator {
             self.held_ends.push((task_id, reason));
             return;
         }
-        out.push(summary_end(
-            reason,
-            summary,
-            failure.map(|failure| failure.message),
-        ));
+        out.push(summary_end(reason, summary, failure));
     }
 
     /// A compaction summary's write submission ([`summary_task_id`]).
@@ -1527,7 +1453,6 @@ impl EventTranslator {
             return;
         };
         let names = |(id, _): &(TaskId, CompactionReason)| *id == task_id;
-        let places = |placing: &PlacingEnd| placing.task_id == task_id;
         match write {
             WriteSubmission::Queued => {
                 if let Some(index) = self.held_ends.iter().position(names) {
@@ -1545,25 +1470,38 @@ impl EventTranslator {
                     .iter()
                     .position(|summary| summary.entry_id == *entry)
                     .map(|index| self.summaries.remove(index));
-                if let Some(index) = self.placing.iter().position(places) {
-                    let PlacingEnd { reason, .. } = self.placing.remove(index);
-                    self.flush_into(out);
-                    out.push(summary_end(reason, summary, None));
-                }
+                self.finish_placing(task_id, out, |reason| summary_end(reason, summary, None));
             }
             WriteSubmission::Unanswered { .. } => {
-                if let Some(index) = self.placing.iter().position(places) {
-                    let PlacingEnd { reason, .. } = self.placing.remove(index);
-                    self.flush_into(out);
-                    out.push(crate::compaction::compaction_end_unsuccessful(
-                        wire_reason(reason),
+                self.finish_placing(task_id, out, |reason| {
+                    crate::compaction::compaction_end_unsuccessful(
+                        reason,
                         false,
                         Some(crate::compaction::durable::ALREADY_COMPACTED.to_owned()),
                         Some(ErrorSeverity::Warning),
                         None,
-                    ));
-                }
+                    )
+                });
             }
+        }
+    }
+
+    /// Remove `task_id`'s placing compaction, flush parked output, and push
+    /// the end `event` builds from its reason.
+    fn finish_placing(
+        &mut self,
+        task_id: TaskId,
+        out: &mut Vec<SessionEvent>,
+        event: impl FnOnce(CompactionReason) -> SessionEvent,
+    ) {
+        if let Some(index) = self
+            .placing
+            .iter()
+            .position(|placing| placing.task_id == task_id)
+        {
+            let PlacingEnd { reason, .. } = self.placing.remove(index);
+            self.flush_into(out);
+            out.push(event(reason));
         }
     }
 }
@@ -1581,7 +1519,7 @@ fn summary_end(
     let will_retry = reason == CompactionReason::Overflow && summary.is_some();
     let error_message = error_message.filter(|_| summary.is_none());
     SessionEvent::CompactionEnd {
-        reason: wire_reason(reason),
+        reason,
         result: summary.map(|summary| CompactionResult {
             summary: summary.summary,
             first_kept_entry_id: None,
@@ -1595,13 +1533,9 @@ fn summary_end(
     }
 }
 
-/// The wire form of a durable compaction reason.
-fn wire_reason(reason: CompactionReason) -> WireCompactionReason {
-    match reason {
-        CompactionReason::Manual => WireCompactionReason::Manual,
-        CompactionReason::Threshold => WireCompactionReason::Threshold,
-        CompactionReason::Overflow => WireCompactionReason::Overflow,
-    }
+/// An unsuccessful `compaction_end` with no error message or row.
+fn unsuccessful_end(reason: CompactionReason) -> SessionEvent {
+    crate::compaction::compaction_end_unsuccessful(reason, false, None, None, None)
 }
 
 /// A `compaction_outcome` row's details.
@@ -1612,7 +1546,7 @@ struct OutcomeDetails {
     #[serde(default)]
     outcome: Option<OutcomeKind>,
     #[serde(default)]
-    reason: Option<WireCompactionReason>,
+    reason: Option<CompactionReason>,
 }
 
 #[derive(serde::Deserialize, Clone, Copy, PartialEq, Eq)]
@@ -1738,56 +1672,73 @@ fn completion_changes(
             }
             Some(streamed) => streamed.clone(),
             None => {
-                let mut started = block.clone();
-                match &mut started {
-                    AssistantContentBlock::Text(text) => text.text = "".into(),
-                    AssistantContentBlock::Thinking(thinking) => thinking.thinking = "".into(),
-                    AssistantContentBlock::ToolCall(call) => call.arguments.clear(),
-                }
-                changes.push(match block {
-                    AssistantContentBlock::Text(_) => MessageChange::TextStart {
-                        content_index,
-                        block: started.clone(),
-                    },
-                    AssistantContentBlock::Thinking(_) => MessageChange::ThinkingStart {
-                        content_index,
-                        block: started.clone(),
-                    },
-                    AssistantContentBlock::ToolCall(_) => MessageChange::ToolcallStart {
-                        content_index,
-                        block: started.clone(),
-                    },
-                });
+                let (started, change) = match block {
+                    AssistantContentBlock::Text(settled) => {
+                        let mut started = settled.clone();
+                        started.text = "".into();
+                        let started = AssistantContentBlock::Text(started);
+                        let change = MessageChange::TextStart {
+                            content_index,
+                            block: started.clone(),
+                        };
+                        (started, change)
+                    }
+                    AssistantContentBlock::Thinking(settled) => {
+                        let mut started = settled.clone();
+                        started.thinking = "".into();
+                        let started = AssistantContentBlock::Thinking(started);
+                        let change = MessageChange::ThinkingStart {
+                            content_index,
+                            block: started.clone(),
+                        };
+                        (started, change)
+                    }
+                    AssistantContentBlock::ToolCall(settled) => {
+                        let mut started = settled.clone();
+                        started.arguments.clear();
+                        let started = AssistantContentBlock::ToolCall(started);
+                        let change = MessageChange::ToolcallStart {
+                            content_index,
+                            block: started.clone(),
+                        };
+                        (started, change)
+                    }
+                };
+                changes.push(change);
                 started
             }
         };
-        let rest = match (&streamed, block) {
+        let (rest, thinking) = match (&streamed, block) {
             (AssistantContentBlock::Text(streamed), AssistantContentBlock::Text(settled)) => {
-                settled.text.strip_prefix(streamed.text.as_ref())
+                (settled.text.strip_prefix(streamed.text.as_ref()), false)
             }
             (
                 AssistantContentBlock::Thinking(streamed),
                 AssistantContentBlock::Thinking(settled),
-            ) => settled.thinking.strip_prefix(streamed.thinking.as_ref()),
+            ) => (
+                settled.thinking.strip_prefix(streamed.thinking.as_ref()),
+                true,
+            ),
             // A call's arguments arrive whole with its end.
-            (AssistantContentBlock::ToolCall(_), AssistantContentBlock::ToolCall(_)) => Some(""),
-            _ => None,
+            (AssistantContentBlock::ToolCall(_), AssistantContentBlock::ToolCall(_)) => {
+                (Some(""), false)
+            }
+            _ => (None, false),
         };
         let Some(rest) = rest else {
             return whole();
         };
         if !rest.is_empty() {
             let delta = rest.to_owned();
-            changes.push(match block {
-                AssistantContentBlock::Thinking(_) => MessageChange::ThinkingDelta {
+            changes.push(if thinking {
+                MessageChange::ThinkingDelta {
                     content_index,
                     delta,
-                },
-                AssistantContentBlock::Text(_) | AssistantContentBlock::ToolCall(_) => {
-                    MessageChange::TextDelta {
-                        content_index,
-                        delta,
-                    }
+                }
+            } else {
+                MessageChange::TextDelta {
+                    content_index,
+                    delta,
                 }
             });
         }
@@ -1878,6 +1829,11 @@ fn turn_answer(turn: &[AgentMessage]) -> Option<TurnAnswer> {
     })
 }
 
+/// The first message of an entry's model (`None` when it has none).
+fn entry_message(entry: &EntryRecord) -> Option<&Message> {
+    entry.model.as_deref().and_then(<[Message]>::first)
+}
+
 /// The arguments of tool call `call_id` in the partial or the latest
 /// assistant entry that made it, else `{}`.
 fn tool_call_arguments(
@@ -1899,10 +1855,7 @@ fn tool_call_arguments(
         .and_then(find)
         .or_else(|| {
             entries.iter().rev().find_map(|entry| {
-                entry
-                    .model
-                    .as_deref()
-                    .and_then(<[Message]>::first)
+                entry_message(entry)
                     .and_then(Message::as_assistant)
                     .and_then(find)
             })

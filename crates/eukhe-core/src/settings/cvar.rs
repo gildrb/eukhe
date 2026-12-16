@@ -77,7 +77,9 @@ impl CvarType {
         match self {
             CvarType::Bool => value.is_boolean(),
             CvarType::Nat => value.is_u64(),
-            CvarType::NatOrOff => value.is_u64() || CvarType::Choice(OFF_WORDS).admits(value),
+            CvarType::NatOrOff => {
+                CvarType::Nat.admits(value) || CvarType::Choice(OFF_WORDS).admits(value)
+            }
             CvarType::Text => value.is_string(),
             CvarType::Choice(options) => value.as_str().is_some_and(|text| options.contains(&text)),
             CvarType::List => value
@@ -337,18 +339,15 @@ impl Registry {
             let number = *index.entry(decl.id).or_insert(at);
             model.push(decl.model(number as u64, at as u64));
         }
+        let refused_id = |n| decls[place(n, decls.len())].id;
         match cl::refusal(&model) {
             None => Ok(Self {
                 decls,
                 index,
                 model,
             }),
-            Some(cl::Refusal::Twice(n)) => Err(RegistryError::Duplicate {
-                id: decls[place(n, decls.len())].id,
-            }),
-            Some(cl::Refusal::BadInit(n)) => Err(RegistryError::BadDefault {
-                id: decls[place(n, decls.len())].id,
-            }),
+            Some(cl::Refusal::Twice(n)) => Err(RegistryError::Duplicate { id: refused_id(n) }),
+            Some(cl::Refusal::BadInit(n)) => Err(RegistryError::BadDefault { id: refused_id(n) }),
         }
     }
 

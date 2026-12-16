@@ -244,9 +244,8 @@ enum Seen<'a> {
     Locked,
 }
 
-fn read_do(reply: &str) -> Result<Do, WireError> {
-    let mut reader = Reader::reply(reply)?;
-    let next = match reader.tag_of(10, "what to do next")? {
+fn read_do(reader: &mut Reader<'_>) -> Result<Do, WireError> {
+    Ok(match reader.tag_of(10, "what to do next")? {
         0 => Do::Ping,
         1 => Do::Shutdown,
         2 => Do::Launch,
@@ -267,10 +266,34 @@ fn read_do(reply: &str) -> Result<Do, WireError> {
         7 => Do::Take,
         8 => Do::Fault,
         9.. => Do::Nothing,
-    };
+    })
+}
 
-    reader.end()?;
-    Ok(next)
+fn write_seen(writer: &mut Writer, seen: &Seen<'_>) {
+    match seen {
+        Seen::Pinged(met) => {
+            let probe = met.probe_wire();
+            writer.tag(0).tag(probe.tag);
+            if let Some(text) = probe.text {
+                writer.str(text);
+            }
+        }
+        Seen::Heard(heard) => {
+            writer.tag(1).tag(heard_tag(heard));
+        }
+        Seen::Came(launched) => {
+            writer.tag(2).tag(match launched {
+                Launched::Ready => 0,
+                Launched::Adopted => 1,
+            });
+        }
+        Seen::NoSpawn => {
+            writer.tag(3);
+        }
+        Seen::Locked => {
+            writer.tag(4);
+        }
+    }
 }
 
 /// A shutdown's answer as the run reads it (`ShutHeard`): 0 bye, 1 any
@@ -301,60 +324,31 @@ struct Run {
 }
 
 impl Run {
-    fn open(request: Result<String, WireError>) -> (Run, Do) {
-        let opened = || -> Result<(Run, Do), Error> {
-            let (core, reply) = Stepper::open(Entry::TinyRun, &request?)?;
-            Ok((Run { core }, read_do(&reply)?))
-        };
-        expect_core(Entry::TinyRun, opened())
+    fn open(write: impl FnOnce(&mut Writer)) -> (Run, Do) {
+        let (core, next) = expect_core(
+            Entry::TinyRun,
+            Stepper::open_with(Entry::TinyRun, write, read_do),
+        );
+        (Run { core }, next)
     }
 
     /// The election of a process with launch tag `tag`, and its first step.
     fn need(tag: &str) -> (Run, Do) {
-        let mut writer = Writer::new();
-        writer.tag(0).str(tag);
-        Run::open(writer.finish())
+        Self::open(|writer| {
+            writer.tag(0).str(tag);
+        })
     }
 
     /// A started worker's seat, and its first step.
     fn seat() -> (Run, Do) {
-        let mut writer = Writer::new();
-        writer.tag(1);
-        Run::open(writer.finish())
+        Self::open(|writer| {
+            writer.tag(1);
+        })
     }
 
     /// Reports `seen`; what to do next.
     fn step(&mut self, seen: &Seen<'_>) -> Do {
-        let mut writer = Writer::new();
-        match seen {
-            Seen::Pinged(met) => {
-                let probe = met.probe_wire();
-                writer.tag(0).tag(probe.tag);
-                if let Some(text) = probe.text {
-                    writer.str(text);
-                }
-            }
-            Seen::Heard(heard) => {
-                writer.tag(1).tag(heard_tag(heard));
-            }
-            Seen::Came(launched) => {
-                writer.tag(2).tag(match launched {
-                    Launched::Ready => 0,
-                    Launched::Adopted => 1,
-                });
-            }
-            Seen::NoSpawn => {
-                writer.tag(3);
-            }
-            Seen::Locked => {
-                writer.tag(4);
-            }
-        }
-        let mut stepped = || -> Result<Do, Error> {
-            let reply = self.core.step(&writer.finish()?)?;
-            Ok(read_do(&reply)?)
-        };
-        expect_core(Entry::TinyRun, stepped())
+        self.core.decide(|writer| write_seen(writer, seen), read_do)
     }
 }
 

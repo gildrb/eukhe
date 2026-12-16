@@ -142,6 +142,18 @@ fn read_owner(directory: &Path) -> Result<Option<LeaseOwner>> {
     Ok(Some(owner))
 }
 
+fn ensure_reclaimable(directory: &Path, canonical: &Path) -> Result<()> {
+    let existing = read_owner(directory)?;
+    if !lease_reclaimable(directory, existing.as_ref()) {
+        return Err(SessionAlreadyActiveError::for_owner(
+            &canonical.to_string_lossy(),
+            existing.as_ref(),
+        )
+        .into());
+    }
+    Ok(())
+}
+
 /// The holder of a lease touches its `owner.json` this often, so a reader
 /// that cannot verify the owner's identity can still see that it runs.
 const OWNER_REFRESH: Duration = Duration::from_secs(60);
@@ -512,14 +524,7 @@ pub fn acquire_runtime_session_lease(
                         continue;
                     }
                     if is_rename_target_contention(&error) {
-                        let existing = read_owner(&directory)?;
-                        if !lease_reclaimable(&directory, existing.as_ref()) {
-                            return Err(SessionAlreadyActiveError::for_owner(
-                                &canonical.to_string_lossy(),
-                                existing.as_ref(),
-                            )
-                            .into());
-                        }
+                        ensure_reclaimable(&directory, &canonical)?;
                         reclaim_stale(&directory);
                         continue;
                     }
@@ -527,14 +532,7 @@ pub fn acquire_runtime_session_lease(
                 }
             }
         }
-        let existing = read_owner(&directory)?;
-        if !lease_reclaimable(&directory, existing.as_ref()) {
-            return Err(SessionAlreadyActiveError::for_owner(
-                &canonical.to_string_lossy(),
-                existing.as_ref(),
-            )
-            .into());
-        }
+        ensure_reclaimable(&directory, &canonical)?;
         Err(anyhow!(
             "Could not acquire session lease: {}",
             canonical.display()

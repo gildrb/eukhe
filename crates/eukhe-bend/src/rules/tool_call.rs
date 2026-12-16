@@ -18,7 +18,7 @@
 //! after a restart only when its policy is safe (`effect_once`); the
 //! answers are the spec's (`tool_call_gate_is_spec`).
 
-use crate::wire::{read_reply, Reader, WireError, Writer};
+use crate::wire::{Reader, WireError, Writer};
 use crate::{expect_core, Entry, Stepper};
 
 /// Which attempt of a call opens.
@@ -60,11 +60,14 @@ impl CallJournal {
     /// The call of `attempt`, and what its open journals.
     #[must_use]
     pub fn open(attempt: Attempt) -> (Self, Begin) {
-        let opened = Stepper::open_with(Entry::ToolCall, |w| {
-            w.bool(attempt == Attempt::First);
-        });
-        let (stepper, reply) = expect_core(Entry::ToolCall, opened);
-        let begin = expect_core(Entry::ToolCall, read_reply(&reply, get_begin));
+        let opened = Stepper::open_with(
+            Entry::ToolCall,
+            |w| {
+                w.bool(attempt == Attempt::First);
+            },
+            get_begin,
+        );
+        let (stepper, begin) = expect_core(Entry::ToolCall, opened);
         (CallJournal { stepper }, begin)
     }
 

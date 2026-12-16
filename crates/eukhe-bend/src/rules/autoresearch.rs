@@ -12,35 +12,10 @@
 
 use std::fmt;
 
-use crate::wire::{read_reply, Reader, WireError, Writer};
+use crate::wire::{Reader, WireError, Writer};
 use crate::{Entry, Error, Stepper};
 
-/// Which way the primary metric improves.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Direction {
-    Lower,
-    Higher,
-}
-
-/// What a logged run became.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Status {
-    /// Kept: its changes are committed.
-    Keep,
-    /// Discarded: the tree goes back to HEAD.
-    Discard,
-    /// The benchmark failed (non-zero exit or timeout).
-    Crash,
-    /// The benchmark passed, but the checks failed.
-    ChecksFailed,
-}
-
-/// Whether the autoresearch loop runs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Mode {
-    On,
-    Off,
-}
+pub use eukhe_types::autoresearch::{Config, Direction, Event, Mode, Status};
 
 /// An exact decimal metric, as a `METRIC <name>=<value>` line printed it,
 /// in canonical form (no leading zero digit, no trailing zero after the
@@ -90,52 +65,6 @@ impl fmt::Display for Metric {
             write!(f, "0.{}{digits}", "0".repeat(scale - digits.len()))
         }
     }
-}
-
-/// The experiment.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Config {
-    pub name: String,
-    pub goal: String,
-    /// The primary metric's name, as its `METRIC` lines spell it.
-    pub metric: String,
-    pub unit: String,
-    pub direction: Direction,
-    pub secondary: Vec<String>,
-    pub scope: Vec<String>,
-    pub off_limits: Vec<String>,
-    /// The most runs a segment logs; then the step stops the loop.
-    pub max_iterations: Option<u32>,
-}
-
-/// What happens to the lab.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Event {
-    /// `autoresearch.init()`: the configuration, whether it opens a new
-    /// segment, whether the benchmark harness exists.
-    Init {
-        config: Config,
-        new_segment: bool,
-        harness: bool,
-    },
-    /// A run starts.
-    Start { run: u32 },
-    /// A line of its output.
-    Line { text: String },
-    /// It ended.
-    Finish { exit_code: i32, timed_out: bool },
-    /// `autoresearch.log()`.
-    Log {
-        status: Status,
-        description: String,
-        justification: Option<String>,
-        /// How many changed paths leave the scope.
-        deviations: u32,
-    },
-    /// A logged run is flagged: its metric no longer counts.
-    Flag { run: u32, reason: String },
-    /// The user turned the loop on or off.
-    SetMode(Mode),
 }
 
 /// What the host does to the tree after an accepted event.
@@ -224,8 +153,8 @@ impl Lab {
     /// A failure of the compiled core ([`Error`]): only an inconsistent
     /// build.
     pub fn open() -> Result<Lab, Error> {
-        let (stepper, reply) = Stepper::open(Entry::Autoresearch, "")?;
-        Ok(read_reply(&reply, get_open).map(|()| Lab { stepper })?)
+        let (stepper, ()) = Stepper::open_with(Entry::Autoresearch, |_| {}, get_open)?;
+        Ok(Lab { stepper })
     }
 
     /// One event: its outcome, or a refusal that leaves the lab as it was.
@@ -269,10 +198,6 @@ fn put_config(w: &mut Writer, c: &Config) {
     w.optional(c.max_iterations, Writer::u32);
 }
 
-fn status_tag(s: Status) -> u32 {
-    s as u32
-}
-
 fn put_event(w: &mut Writer, e: &Event) {
     match e {
         Event::Init {
@@ -305,7 +230,7 @@ fn put_event(w: &mut Writer, e: &Event) {
             justification,
             deviations,
         } => {
-            w.tag(4).tag(status_tag(*status)).str(description);
+            w.tag(4).tag(*status as u32).str(description);
             w.optional(justification.as_deref(), Writer::str);
             w.u32(*deviations);
         }
@@ -370,15 +295,7 @@ fn get_config(r: &mut Reader<'_>) -> Result<Config, WireError> {
 }
 
 fn get_status(r: &mut Reader<'_>) -> Result<Status, WireError> {
-    r.choice(
-        "a status",
-        &[
-            Status::Keep,
-            Status::Discard,
-            Status::Crash,
-            Status::ChecksFailed,
-        ],
-    )
+    r.choice("a status", Status::ALL)
 }
 
 /// A metric: its sign, its digits (each a `Nat` below 10, at most 15 of

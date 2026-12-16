@@ -10,13 +10,11 @@ use std::sync::{Arc, Mutex, Weak};
 
 use eukhe_core::durable::{EukheSession, TreeCursor};
 use eukhe_durable::tree::{
-    CursorAhead, NodeId, RewindEffect, StateKey, StateKind, StateNode, StateTree, TreeOp,
-    TreeRecord,
+    CursorAhead, NodeId, RewindEffect, StateKey, StateNode, StateTree, TreeOp, TreeRecord,
 };
 use eukhe_types::daemon::{
-    DaemonOutbound, StateRewindPlanReply, StateTreeEffect, StateTreeKind, StateTreeNode,
-    StateTreeNodeRef, StateTreeOp, StateTreeRecord, StateTreeRecords, StateTreeReply,
-    StateTreeSnapshot,
+    DaemonOutbound, StateRewindPlanReply, StateTreeEffect, StateTreeNode, StateTreeNodeRef,
+    StateTreeOp, StateTreeRecord, StateTreeRecords, StateTreeReply, StateTreeSnapshot,
 };
 use serde_json::Value;
 use tokio::sync::watch;
@@ -197,16 +195,6 @@ fn wire_cursor(cursor: usize) -> u64 {
     u64::try_from(cursor).unwrap_or(u64::MAX)
 }
 
-fn wire_kind(kind: StateKind) -> StateTreeKind {
-    match kind {
-        StateKind::Conversation => StateTreeKind::Conversation,
-        StateKind::Entry => StateTreeKind::Entry,
-        StateKind::Task => StateTreeKind::Task,
-        StateKind::Submission => StateTreeKind::Submission,
-        StateKind::Document => StateTreeKind::Document,
-    }
-}
-
 fn key_of(state: &StateTree, id: NodeId) -> Result<&StateKey, StateTreeWireError> {
     state.key(id).ok_or(StateTreeWireError::NoKey { id })
 }
@@ -215,7 +203,7 @@ fn node_ref(state: &StateTree, id: NodeId) -> Result<StateTreeNodeRef, StateTree
     let key = key_of(state, id)?;
     Ok(StateTreeNodeRef {
         id: id.0,
-        kind: wire_kind(key.kind()),
+        kind: key.kind(),
         key: key.id().to_owned(),
     })
 }
@@ -229,7 +217,7 @@ fn wire_node(
     Ok(StateTreeNode {
         id: id.0,
         parent: parent.0,
-        kind: wire_kind(node.kind),
+        kind: node.kind,
         key: key_of(state, id)?.id().to_owned(),
         value: (*node.value).clone(),
     })

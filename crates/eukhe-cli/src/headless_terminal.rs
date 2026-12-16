@@ -175,19 +175,13 @@ pub(crate) async fn select_terminal_result(
     cx: &Context,
 ) -> Result<HeadlessTerminalResult, eukhe_durable::session::SessionError> {
     let mut walk = Walk::default();
-    let mut cursor = None;
-    loop {
-        let page = conversation
-            .entries(ConversationEntryQuery::default(), PAGE, cursor, cx)
-            .await?;
-        if page.items.into_iter().any(|entry| walk.take(entry)) {
+    let mut pages = conversation.entry_pages(ConversationEntryQuery::default(), PAGE, cx);
+    while let Some(entries) = pages.next_page().await? {
+        if entries.into_iter().any(|entry| walk.take(entry)) {
             return Ok(walk.result);
         }
-        let Some(next) = page.next else {
-            return Ok(walk.result);
-        };
-        cursor = Some(next);
     }
+    Ok(walk.result)
 }
 
 /// The selection so far, newest entry first: the result, and the entries

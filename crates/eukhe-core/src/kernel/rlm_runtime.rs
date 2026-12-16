@@ -5,7 +5,13 @@
 //! the agent session (`createRlmRunHostHandler` and friends) live with the
 //! session wiring; this module holds the behavior they share.
 
+use std::collections::BinaryHeap;
+
 use serde_json::Value;
+
+use crate::models::resolver::{
+    canonical_match, model_key, model_reference, suffix_match, unique_or_else,
+};
 
 /// Thinking levels the RLM surface accepts, matching the TS `THINKING_LEVELS`
 /// (`core/thinking-levels.ts`); the values live in `eukhe-types`.
@@ -226,90 +232,74 @@ fn normalize_model_search_text(value: &str) -> String {
 
 /// Rank and cap model matches the same way `findRlmModelMatches` does:
 /// exact match, then prefix, then substring, then alphabetical order.
-///
-/// # Panics
-///
-/// Candidates are sorted by score with a `partial_cmp().unwrap()`; every
-/// score is finite by construction, so the unwrap cannot fail.
 #[must_use]
 pub fn find_rlm_model_matches(
     query: &str,
     models: &[RlmModelInfo],
     limit: usize,
 ) -> Vec<RlmModelMatch> {
-    let normalized_query = normalize_model_search_text(query.trim());
-    let mut candidates: Vec<(RlmModelMatch, f64)> = Vec::new();
-    for model in models {
-        let selector = model.selector();
-        let name = if model.name.is_empty() {
-            model.id.clone()
-        } else {
-            model.name.clone()
-        };
-        let fields = [selector.as_str(), model.id.as_ref(), name.as_str()];
-        let normalized_fields: Vec<String> = fields
-            .iter()
-            .map(|f| normalize_model_search_text(f))
-            .collect();
-        let mut score = if normalized_query.is_empty() {
-            0.0
-        } else {
-            f64::INFINITY
-        };
-        if !normalized_query.is_empty() {
-            if let Some(exact) = normalized_fields
-                .iter()
-                .position(|f| f == &normalized_query)
-            {
-                score = exact as f64;
-            } else if let Some(prefix) = normalized_fields
-                .iter()
-                .position(|f| f.starts_with(&normalized_query))
-            {
-                score = 3.0 + prefix as f64;
-            } else if let Some(partial) = normalized_fields
-                .iter()
-                .position(|f| f.contains(&normalized_query))
-            {
-                score = 6.0 + partial as f64;
-            }
-        }
-        if score.is_finite() {
-            candidates.push((
-                RlmModelMatch {
-                    provider: model.provider.clone(),
-                    id: model.id.clone(),
-                    name,
-                    selector,
-                },
-                score,
-            ));
-        }
-    }
-    candidates.sort_by(|a, b| {
-        a.1.partial_cmp(&b.1)
-            .unwrap()
-            .then_with(|| a.0.selector.cmp(&b.0.selector))
+    let fields = models.iter().map(|model| {
+        (
+            model.provider.as_str(),
+            model.id.as_str(),
+            model.name.as_str(),
+        )
     });
-    candidates.into_iter().take(limit).map(|(m, _)| m).collect()
+    ranked_models(query, fields, limit)
 }
 
-/// Models whose full selector ends with the reference, so a bare id like
-/// "claude-sonnet-4-5" also matches "anthropic/claude-sonnet-4-5".
-fn find_rlm_short_form_model_matches<'a>(
-    reference: &str,
-    models: &'a [RlmModelInfo],
-) -> Vec<&'a RlmModelInfo> {
-    let normalized = reference.trim().to_lowercase();
-    if normalized.is_empty() {
+/// A miss has no rank. Within each match class, selector precedes id and name.
+fn search_rank(query: &str, fields: [&str; 3]) -> Option<usize> {
+    if query.is_empty() {
+        return Some(0);
+    }
+    let fields = fields.map(normalize_model_search_text);
+    fields
+        .iter()
+        .position(|field| field == query)
+        .or_else(|| {
+            fields
+                .iter()
+                .position(|field| field.starts_with(query))
+                .map(|rank| 3 + rank)
+        })
+        .or_else(|| {
+            fields
+                .iter()
+                .position(|field| field.contains(query))
+                .map(|rank| 6 + rank)
+        })
+}
+
+/// Keep only the best `limit` hits. Catalog position breaks ties between
+/// identical selectors, preserving the original stable order.
+pub(crate) fn ranked_models<'a>(
+    query: &str,
+    models: impl Iterator<Item = (&'a str, &'a str, &'a str)>,
+    limit: usize,
+) -> Vec<RlmModelMatch> {
+    if limit == 0 {
         return Vec::new();
     }
-    models
-        .iter()
-        .filter(|model| {
-            format!("{}/{}", model.provider, model.id)
-                .to_lowercase()
-                .ends_with(&format!("/{normalized}"))
+    let query = normalize_model_search_text(query.trim());
+    let mut best = BinaryHeap::new();
+    for (index, (provider, id, name)) in models.enumerate() {
+        let selector = format!("{provider}/{id}");
+        let Some(rank) = search_rank(&query, [&selector, id, name]) else {
+            continue;
+        };
+        best.push((rank, selector, index, provider, id, name));
+        if best.len() > limit {
+            best.pop();
+        }
+    }
+    best.into_sorted_vec()
+        .into_iter()
+        .map(|(_, selector, _, provider, id, name)| RlmModelMatch {
+            provider: provider.to_owned(),
+            id: id.to_owned(),
+            name: if name.is_empty() { id } else { name }.to_owned(),
+            selector,
         })
         .collect()
 }
@@ -323,20 +313,63 @@ pub fn find_unique_rlm_short_form_model_match<'a>(
     models: &'a [RlmModelInfo],
     fallback: Option<&'a RlmModelInfo>,
 ) -> Option<&'a RlmModelInfo> {
-    let matches = find_rlm_short_form_model_matches(reference, models);
-    if matches.len() == 1 {
-        return Some(matches[0]);
+    let reference = reference.trim();
+    if reference.is_empty() {
+        return None;
     }
-    if matches.is_empty() {
-        if let Some(fallback) = fallback {
-            if find_rlm_short_form_model_matches(reference, std::slice::from_ref(fallback)).len()
-                == 1
-            {
-                return Some(fallback);
-            }
-        }
+    let suffix = format!("/{}", reference.to_lowercase());
+    let matches = |model: &&RlmModelInfo| suffix_match((&model.provider, &model.id), &suffix);
+    unique_or_else(models.iter().filter(matches), || fallback.filter(matches))
+}
+
+/// A parent's exact reference needs no catalog. Otherwise the first full
+/// selector wins; a short form must be unique before inheriting a parent.
+///
+/// # Errors
+///
+/// An unknown or ambiguous selector, with the closest available models.
+pub fn resolve_rlm_catalog_reference(
+    reference: &str,
+    target: &str,
+    parent: Option<&str>,
+    registry: impl FnOnce() -> crate::models::ModelRegistry,
+) -> anyhow::Result<String> {
+    let reference = reference.trim();
+    let normalized = reference.to_lowercase();
+    let parent = parent.map(|model| (model, model.to_lowercase()));
+    if let Some((model, _)) = parent.as_ref().filter(|(_, key)| *key == normalized) {
+        return Ok((*model).to_owned());
     }
-    None
+    let registry = registry();
+    let models = registry.get_rlm_searchable_models();
+    let catalog = models.iter().copied();
+    if let Some(model) = catalog
+        .clone()
+        .find(|model| canonical_match(model_key(model), &normalized))
+    {
+        return Ok(model_reference(model));
+    }
+    let suffix = format!("/{normalized}");
+    let matches = catalog
+        .clone()
+        .filter(|model| suffix_match(model_key(model), &suffix))
+        .map(model_reference);
+    unique_or_else(matches, || {
+        parent
+            .filter(|(_, key)| key.ends_with(&suffix))
+            .map(|(model, _)| model.to_owned())
+    })
+    .ok_or_else(|| {
+        let fields = catalog.map(|model| {
+            (
+                model.provider.as_str(),
+                model.id.as_ref(),
+                model.name.as_ref(),
+            )
+        });
+        let suggestions = ranked_models(reference, fields, RLM_MODEL_ERROR_SUGGESTION_LIMIT);
+        anyhow::Error::msg(unavailable_message(reference, target, suggestions))
+    })
 }
 
 /// Rejection message for an unresolved model reference, with the expected
@@ -347,25 +380,25 @@ pub fn format_rlm_model_unavailable_error(
     target: &str,
     models: &[RlmModelInfo],
 ) -> String {
-    let base = format!(
-        "Requested {target} model \"{reference}\" is unavailable, unauthenticated, or expired"
-    );
-    let hint =
-        "selectors use the form \"provider/model-id\" (e.g. \"anthropic/claude-sonnet-4-5\")";
-    let normalized_reference = normalize_model_search_text(reference);
-    let close_matches: Vec<String> = if normalized_reference.is_empty() {
+    let suggestions = if normalize_model_search_text(reference).is_empty() {
         Vec::new()
     } else {
         find_rlm_model_matches(reference, models, RLM_MODEL_ERROR_SUGGESTION_LIMIT)
-            .into_iter()
-            .map(|m| m.selector)
-            .collect()
     };
-    if close_matches.is_empty() {
-        return format!("{base}; {hint}");
+    unavailable_message(reference, target, suggestions)
+}
+
+fn unavailable_message(reference: &str, target: &str, suggestions: Vec<RlmModelMatch>) -> String {
+    let mut message = format!("Requested {target} model \"{reference}\" is unavailable, unauthenticated, or expired; selectors use the form \"provider/model-id\" (e.g. \"anthropic/claude-sonnet-4-5\")");
+    let mut separator = "; close matches: ";
+    for model in suggestions {
+        message.push_str(separator);
+        message.push('"');
+        message.push_str(&model.selector);
+        message.push('"');
+        separator = ", ";
     }
-    let quoted: Vec<String> = close_matches.iter().map(|s| format!("\"{s}\"")).collect();
-    format!("{base}; {hint}; close matches: {}", quoted.join(", "))
+    message
 }
 
 /// Parse the `kwargs` object of a kernel host request. Missing -> empty.
@@ -443,6 +476,19 @@ mod tests {
         );
         let matches = find_rlm_model_matches("", &models, 1);
         assert_eq!(matches.len(), 1, "empty query lists up to the limit");
+        let mut reversed = models;
+        reversed.reverse();
+        let matches = find_rlm_model_matches("", &reversed, 1);
+        assert_eq!(matches[0].selector, "a/glm-5.3");
+        assert_eq!(find_rlm_model_matches("", &reversed, 0), Vec::new());
+
+        let duplicate = RlmModelInfo {
+            name: "AAA".into(),
+            ..reversed[1].clone()
+        };
+        reversed.push(duplicate);
+        let matches = find_rlm_model_matches("glm-5.3", &reversed, 1);
+        assert_eq!(matches[0].name, "GLM 5.3");
     }
 
     #[test]
@@ -460,10 +506,24 @@ mod tests {
             },
         ];
         assert!(find_unique_rlm_short_form_model_match("glm-5.3", &models, None).is_none());
-        let one = vec![models[0].clone()];
-        let resolved = find_unique_rlm_short_form_model_match("glm-5.3", &one, None)
+        let one = &models[..1];
+        let fallback = &models[0];
+        assert!(
+            find_unique_rlm_short_form_model_match("glm-5.3", &models, Some(fallback)).is_none(),
+            "an ambiguous short form must not resolve through the matching parent model"
+        );
+        let resolved = find_unique_rlm_short_form_model_match("glm-5.3", one, None)
             .map(super::RlmModelInfo::selector);
         assert_eq!(resolved.as_deref(), Some("local-inference/z-ai/glm-5.3"));
+        assert_eq!(
+            find_unique_rlm_short_form_model_match("glm-5.3", &[], Some(fallback)),
+            Some(fallback),
+            "a matching parent resolves the reference when the catalog has no matches"
+        );
+        assert!(
+            find_unique_rlm_short_form_model_match("other", &[], Some(fallback)).is_none(),
+            "a nonmatching parent does not resolve a reference when the catalog has no matches"
+        );
         let message = format_rlm_model_unavailable_error("glm-5.3", "spawn", &models);
         assert!(message.contains("close matches"));
     }

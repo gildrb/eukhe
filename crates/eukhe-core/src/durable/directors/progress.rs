@@ -6,7 +6,7 @@
 //! continuations and the work-left Director's each keep a count; the
 //! work-left chain stops where the run is steered.
 
-use eukhe_bend::wire::{Reader, Writer, NAT_MAX};
+use eukhe_bend::wire::{Writer, NAT_MAX};
 use eukhe_bend::Entry;
 
 /// The last progress check of the same chain: its count of continuations
@@ -33,31 +33,21 @@ pub(crate) struct Last {
 /// `laws/work.bend`): the last check, when it was of the same run; else
 /// none, and the check starts the count.
 pub(crate) fn compared(last: Option<Last>) -> Option<Prior> {
-    eukhe_bend::expect_core(Entry::Work, compared_call(last))
-}
-
-fn compared_call(last: Option<Last>) -> Result<Option<Prior>, eukhe_bend::Error> {
     let mut request = Writer::new();
-    match last {
-        None => request.none(),
-        Some(last) => request
-            .some()
+    request.optional(last, |writer, last| {
+        writer
             .bool(last.same_run)
             .nat(last.stalls.min(NAT_MAX))
-            .nat(last.work.min(NAT_MAX)),
-    };
-    let reply = eukhe_bend::call(Entry::Work, &request.finish()?)?;
-    let mut reply = Reader::reply(&reply)?;
-    let prior = if reply.maybe()? {
-        Some(Prior {
-            stalls: reply.nat()?,
-            work: reply.nat()?,
+            .nat(last.work.min(NAT_MAX))
+    });
+    Entry::Work.evaluate(&mut request, |reader| {
+        reader.optional(|reader| {
+            Ok(Prior {
+                stalls: reader.nat()?,
+                work: reader.nat()?,
+            })
         })
-    } else {
-        None
-    };
-    reply.end()?;
-    Ok(prior)
+    })
 }
 
 /// The progress check's verdict at one continuation: the count of
@@ -88,31 +78,23 @@ impl Stall {
 /// grows by one: at `cap` the run is steered, at twice `cap` it stops.
 /// The counts saturate at the wire's [`NAT_MAX`].
 pub(crate) fn stall_check(cap: u64, prior: Option<Prior>, work: u64) -> Stall {
-    eukhe_bend::expect_core(Entry::Progress, check(cap, prior, work))
-}
-
-fn check(cap: u64, prior: Option<Prior>, work: u64) -> Result<Stall, eukhe_bend::Error> {
     let mut request = Writer::new();
     // The bound of the count of stalls: the wire's largest Nat.
     request.nat(NAT_MAX).nat(cap.min(NAT_MAX));
-    match prior {
-        None => request.none(),
-        Some(prior) => request
-            .some()
+    request.optional(prior, |writer, prior| {
+        writer
             .nat(prior.stalls.min(NAT_MAX))
-            .nat(prior.work.min(NAT_MAX)),
-    };
+            .nat(prior.work.min(NAT_MAX))
+    });
     request.nat(work.min(NAT_MAX));
-    let reply = eukhe_bend::call(Entry::Progress, &request.finish()?)?;
-    let mut reply = Reader::reply(&reply)?;
-    let tag = reply.tag_of(3, "a run check")?;
-    let stalls = reply.nat()?;
-    let stall = match tag {
-        0 => Stall::Go { stalls },
-        1 => Stall::Stop { stalls },
-        // `tag_of` answers a tag below 3: this is 2.
-        _ => Stall::Steer { stalls },
-    };
-    reply.end()?;
-    Ok(stall)
+    Entry::Progress.evaluate(&mut request, |reader| {
+        let tag = reader.tag_of(3, "a run check")?;
+        let stalls = reader.nat()?;
+        Ok(match tag {
+            0 => Stall::Go { stalls },
+            1 => Stall::Stop { stalls },
+            // `tag_of` answers a tag below 3: this is 2.
+            _ => Stall::Steer { stalls },
+        })
+    })
 }

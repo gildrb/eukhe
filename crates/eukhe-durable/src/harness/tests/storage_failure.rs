@@ -438,6 +438,45 @@ async fn fails_it_from_a_read_off_the_session_line_as_a_context_read_makes() {
 }
 
 #[tokio::test]
+async fn a_cancelled_entry_scan_cannot_restart_at_the_first_page() {
+    let calls = FailingCalls::default();
+    let Started { harness, root, .. } = started(calls.storage(&ControlledStorage::new())).await;
+    note(&root).await.expect("seed history");
+    let held = HeldRange {
+        entered: deferred(),
+        release: deferred(),
+    };
+    *lock(&calls.held_range) = Some(held.clone());
+    let mut cancelled = root.entry_pages(ConversationEntryQuery::default(), 2, context());
+    {
+        let mut reading = std::pin::pin!(cancelled.next_page());
+        tokio::select! {
+            () = held.entered.wait() => {}
+            result = &mut reading => panic!("read completed while storage was held: {result:?}"),
+        }
+    }
+    held.release.resolve(());
+    assert!(cancelled
+        .next_page()
+        .await
+        .expect("cancelled scan")
+        .is_none());
+    harness.close(context()).await.expect("close released read");
+}
+
+#[tokio::test]
+async fn a_failed_entry_scan_reports_the_cause_once() {
+    let calls = FailingCalls::default();
+    let Started { harness, root, .. } = started(calls.storage(&ControlledStorage::new())).await;
+    note(&root).await.expect("seed history");
+    calls.fail("scanRange");
+    let mut failed = root.entry_pages(ConversationEntryQuery::default(), 2, context());
+    assert_storage(failed.next_page().await, "disk gone");
+    assert!(failed.next_page().await.expect("failed scan").is_none());
+    assert_ended_failed(&harness.closed().await, "disk gone");
+}
+
+#[tokio::test]
 async fn ends_storage_calls_underway_with_session_failed_and_closes_once_they_have_settled() {
     let calls = FailingCalls::default();
     let Started { harness, root, .. } = started(calls.storage(&ControlledStorage::new())).await;

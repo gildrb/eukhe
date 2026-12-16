@@ -8,7 +8,7 @@
 //! `agent_begin/end`, `session_action_update`) map to nothing, exactly like
 //! the TS switch's default arm.
 
-use crate::types::{message_role, BlockKind, MessageRole};
+use crate::types::{join_parts, message_role, text_blocks, BlockKind, MessageRole};
 use std::collections::HashMap;
 
 use eukhe_types::acceptance::{AcceptanceCheck, AcceptanceState, CheckSpec, CheckVerdict};
@@ -599,13 +599,6 @@ fn assistant_answer(message: &Value) -> Option<String> {
     (!text.trim().is_empty()).then_some(text)
 }
 
-pub(super) fn text_blocks(blocks: &[Value]) -> impl Iterator<Item = &str> {
-    blocks
-        .iter()
-        .filter(|block| BlockKind::of(block) == BlockKind::Text)
-        .filter_map(|block| block["text"].as_str())
-}
-
 /// The synthetic tool-call id of a user-level bash run:
 /// `eukhe-bash-<runId>`; a run without an id keys the bare prefix
 /// (TS `bashToolCallId`).
@@ -625,10 +618,8 @@ pub(super) fn tool_result_text(result: Option<&Value>) -> Option<String> {
     if let Some(text) = result.as_str().or_else(|| result["output"].as_str()) {
         return (!text.is_empty()).then(|| text.to_string());
     }
-    let parts: Vec<&str> = text_blocks(result["content"].as_array()?)
-        .filter(|text| !text.is_empty())
-        .collect();
-    (!parts.is_empty()).then(|| parts.join("\n"))
+    let parts = text_blocks(result["content"].as_array()?).filter(|text| !text.is_empty());
+    join_parts(parts, '\n')
 }
 
 /// Decoded byte length of a base64 payload, without materializing it.

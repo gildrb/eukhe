@@ -3,7 +3,7 @@
 //! name rules of the quirks rulebook (families, 1h cache-write prices)
 //! and the separator rule of its match candidates.
 
-use crate::wire::{wire_text, Writer};
+use crate::wire::Writer;
 use crate::Entry;
 
 /// One rule over a name. Each rule is stated in plain words; a rule set
@@ -68,7 +68,7 @@ fn put_rule(request: &mut Writer, rule: &NameRule) {
             put_strs(request, heads);
         }
         NameRule::Then(first, second) => {
-            request.tag(3).str(wire_text(first)).str(wire_text(second));
+            request.tag(3).prefix(first).prefix(second);
         }
         NameRule::Number {
             after,
@@ -88,7 +88,7 @@ fn put_rule(request: &mut Writer, rule: &NameRule) {
 
 fn put_strs(request: &mut Writer, texts: &[String]) {
     request.list(texts, |w, text| {
-        w.str(wire_text(text));
+        w.prefix(text);
     });
 }
 
@@ -99,7 +99,7 @@ pub fn dash(texts: &[&str]) -> Vec<String> {
     let mut request = Writer::new();
     request.tag(1).count(texts.len());
     for text in texts {
-        request.str(wire_text(text));
+        request.prefix(text);
     }
     Entry::ModelName.evaluate(&mut request, |reader| {
         (0..reader.count()?)

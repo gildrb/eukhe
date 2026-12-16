@@ -609,6 +609,38 @@ async fn paginates_fork_aware_history_through_deep_ancestor_caps_and_same_commit
         entries_in(&grandchild, Some(ScanOrder::Ascending)).await,
         ["r1", "r2", "c1", "g1"]
     );
+    let history = grandchild
+        .history(2, context())
+        .await
+        .expect("fork history");
+    let texts = |entries: &[EntryRecord]| {
+        entries
+            .iter()
+            .map(|entry| text_of(entry.model.as_ref().and_then(|model| model.first())))
+            .collect::<Option<Vec<_>>>()
+            .expect("all four entries are messages")
+    };
+    assert_eq!(texts(&history), ["r1", "r2", "c1", "g1"]);
+    for (order, expected) in [
+        (ScanOrder::Ascending, [["r1", "r2"], ["c1", "g1"]]),
+        (ScanOrder::Descending, [["g1", "c1"], ["r2", "r1"]]),
+    ] {
+        let query = ConversationEntryQuery {
+            order: Some(order),
+            ..ConversationEntryQuery::default()
+        };
+        let mut pages = grandchild.entry_pages(query, 2, context());
+        for expected_page in expected {
+            let page = pages
+                .next_page()
+                .await
+                .expect("read fork page")
+                .expect("two pages");
+            assert_eq!(texts(&page), expected_page);
+        }
+        assert!(pages.next_page().await.expect("exhausted").is_none());
+        assert!(pages.next_page().await.expect("still exhausted").is_none());
+    }
     // TS also passes `conversationId: root.id`, which the handle ignores;
     // the Rust query has no such field.
     let bounded = grandchild

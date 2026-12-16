@@ -58,6 +58,19 @@ struct SessionAddress<'a> {
     active_session_id: Option<Cow<'a, str>>,
 }
 
+/// The active session an event frame addresses, when it names one.
+fn session_address(payload: &[u8]) -> Option<String> {
+    serde_json::from_slice::<SessionAddress<'_>>(payload)
+        .ok()
+        .and_then(|address| address.active_session_id)
+        .map(Cow::into_owned)
+}
+
+/// Stop a process holding a worker endpoint; `false` means it survived.
+async fn stop_worker_process(pid: u32, start_id: Option<String>) -> bool {
+    crate::boot_reap::stop_process(pid, start_id).await != crate::boot_reap::ReapOutcome::Survived
+}
+
 /// A failed/cancelled authentication must close both pump-owned socket halves.
 struct PreAuthPumps {
     writer: tokio::task::JoinHandle<()>,
@@ -274,20 +287,14 @@ impl Supervisor {
     ) -> Option<Child> {
         let survivor = resident.survivor.lock().await.clone();
         if let Some((survivor_pid, start_id)) = survivor {
-            match crate::boot_reap::stop_process(survivor_pid, start_id).await {
-                crate::boot_reap::ReapOutcome::Survived => {
-                    self.log_line(&format!(
-                            "session worker {}: the earlier process {survivor_pid} survived its stop again; no relaunch beside it",
-                            resident.worker_id
-                        ));
-                    return None;
-                }
-                crate::boot_reap::ReapOutcome::AlreadyGone
-                | crate::boot_reap::ReapOutcome::Term
-                | crate::boot_reap::ReapOutcome::Kill => {
-                    *resident.survivor.lock().await = None;
-                }
+            if !stop_worker_process(survivor_pid, start_id).await {
+                self.log_line(&format!(
+                    "session worker {}: the earlier process {survivor_pid} survived its stop again; no relaunch beside it",
+                    resident.worker_id
+                ));
+                return None;
             }
+            *resident.survivor.lock().await = None;
         }
         // No budget change on a successful relaunch: a spawn that dies
         // fast counts as one more failure in the restart window.
@@ -726,24 +733,18 @@ impl Supervisor {
                     resident.worker_id
                 );
             };
-            match crate::boot_reap::stop_process(pid, Some(start_id.clone())).await {
-                crate::boot_reap::ReapOutcome::Survived => {
-                    *resident.survivor.lock().await = Some((pid, Some(start_id)));
-                    bail!(
-                        "the process {pid} holding the endpoint {} of session worker {} survived its stop; no worker spawns beside it",
-                        worker_socket.display(),
-                        resident.worker_id
-                    );
-                }
-                crate::boot_reap::ReapOutcome::AlreadyGone
-                | crate::boot_reap::ReapOutcome::Term
-                | crate::boot_reap::ReapOutcome::Kill => {
-                    self.log_line(&format!(
-                        "session worker {}: stopped the process {pid} still holding its endpoint before the spawn",
-                        resident.worker_id
-                    ));
-                }
+            if !stop_worker_process(pid, Some(start_id.clone())).await {
+                *resident.survivor.lock().await = Some((pid, Some(start_id)));
+                bail!(
+                    "the process {pid} holding the endpoint {} of session worker {} survived its stop; no worker spawns beside it",
+                    worker_socket.display(),
+                    resident.worker_id
+                );
             }
+            self.log_line(&format!(
+                "session worker {}: stopped the process {pid} still holding its endpoint before the spawn",
+                resident.worker_id
+            ));
         }
 
         let image = crate::platform::worker_image()?;
@@ -1103,13 +1104,7 @@ impl Supervisor {
                             }
                         }
                         Some(OutboundType::SideQuestionEvent) => {
-                            let Ok(SessionAddress { active_session_id }) =
-                                serde_json::from_slice(&frame.payload)
-                            else {
-                                continue;
-                            };
-                            if let Some(active_session_id) = active_session_id.map(Cow::into_owned)
-                            {
+                            if let Some(active_session_id) = session_address(&frame.payload) {
                                 reader_supervisor.publish_session_line(
                                     &active_session_id,
                                     &super::subscribers::event_line(frame.payload),
@@ -1120,13 +1115,7 @@ impl Supervisor {
                             // Only the session's editors (the connections that
                             // attached with the `editor_permission` capability)
                             // get the question.
-                            let Ok(SessionAddress { active_session_id }) =
-                                serde_json::from_slice(&frame.payload)
-                            else {
-                                continue;
-                            };
-                            if let Some(active_session_id) = active_session_id.map(Cow::into_owned)
-                            {
+                            if let Some(active_session_id) = session_address(&frame.payload) {
                                 reader_supervisor.editor_subscribers.publish(
                                     &active_session_id,
                                     &super::subscribers::event_line(frame.payload),
@@ -1136,13 +1125,7 @@ impl Supervisor {
                         Some(OutboundType::StateTreeUpdate) => {
                             // Only the connections that subscribed to the
                             // session's state tree get the worker's bytes.
-                            let Ok(SessionAddress { active_session_id }) =
-                                serde_json::from_slice(&frame.payload)
-                            else {
-                                continue;
-                            };
-                            if let Some(active_session_id) = active_session_id.map(Cow::into_owned)
-                            {
+                            if let Some(active_session_id) = session_address(&frame.payload) {
                                 let outcome = reader_supervisor.state_tree_subscribers.publish(
                                     &active_session_id,
                                     &super::subscribers::event_line(frame.payload),

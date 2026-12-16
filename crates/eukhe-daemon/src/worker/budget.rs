@@ -230,13 +230,9 @@ impl Worker {
         } else {
             BudgetLimitsMode::Off
         };
-        let line = eukhe_types::cvar::Command::Set {
-            id: table::BUDGET_LIMITS.id.to_string(),
-            value: mode.word().to_string(),
-        }
-        .to_string();
-        self.cvar_line(command, &line, CvarLineScope::Global)
-            .await?;
+        self.write_cvar(&table::BUDGET_LIMITS, mode.word(), CvarLineScope::Global)
+            .await
+            .map_err(|error| crate::setting_switches::cvar_failure(command, error))?;
         if !on {
             return Ok(crate::limits_text::LIMITS_OFF.to_owned());
         }

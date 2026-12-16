@@ -36,9 +36,8 @@ use eukhe_core::agent_messaging::{
     DEFAULT_AGENT_MESSAGE_RATE_LIMIT_CAPACITY, DEFAULT_AGENT_MESSAGE_RATE_LIMIT_REFILL_MS,
 };
 
-use crate::protocol::{response_failure, response_success, DaemonResponse};
 use crate::worker::durable_host::bridge::content_preview;
-use crate::worker::{HostedSession, Worker};
+use crate::worker::{CommandResult, HostedSession, Worker};
 
 /// The request-id prefix of agent-message submissions.
 const AGENT_MESSAGE_REQUEST_PREFIX: &str = "agent-message:";
@@ -197,82 +196,35 @@ impl Worker {
     }
 
     /// `agent_messages_status`: the safety status, no side effects.
-    pub(crate) fn handle_agent_messages_status(&self) -> DaemonResponse {
-        if let Err(response) = self.hosted("agent_messages_status") {
-            return response;
-        }
-        response_success(
-            None,
-            "agent_messages_status",
-            Some(self.agent_message_safety_status()),
-        )
+    pub(crate) fn handle_agent_messages_status(&self) -> CommandResult {
+        self.ready_session()?;
+        Ok(Some(self.agent_message_safety_status()))
     }
 
     /// `agent_messages_pause`: set the flag, then drop every queued
     /// agent-message submission (TS also clears the rate limiter - see the
     /// module note) and answer the safety status.
-    pub(crate) async fn handle_agent_messages_pause(&self) -> DaemonResponse {
-        let hosted = match self.hosted("agent_messages_pause") {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
+    pub(crate) async fn handle_agent_messages_pause(&self) -> CommandResult {
+        let hosted = self.ready_session()?;
         self.agent_messages.set_paused(true);
-        if let Err(error) = clear_queued_agent_messages(&hosted).await {
-            return response_failure(None, "agent_messages_pause", &format!("{error:#}"), None);
-        }
-        response_success(
-            None,
-            "agent_messages_pause",
-            Some(self.agent_message_safety_status()),
-        )
+        clear_queued_agent_messages(&hosted).await?;
+        Ok(Some(self.agent_message_safety_status()))
     }
 
     /// `agent_messages_resume`: clear the flag and answer the safety
     /// status.
-    pub(crate) fn handle_agent_messages_resume(&self) -> DaemonResponse {
-        if let Err(response) = self.hosted("agent_messages_resume") {
-            return response;
-        }
+    pub(crate) fn handle_agent_messages_resume(&self) -> CommandResult {
+        self.ready_session()?;
         self.agent_messages.set_paused(false);
-        response_success(
-            None,
-            "agent_messages_resume",
-            Some(self.agent_message_safety_status()),
-        )
+        Ok(Some(self.agent_message_safety_status()))
     }
 
     /// `agent_messages_clear`: drop this session's queued agent-message
     /// submissions and answer the TS `clearQueuedAgentMessages` shape (the
     /// removed prompts per lane).
-    pub(crate) async fn handle_agent_messages_clear(&self) -> DaemonResponse {
-        let hosted = match self.hosted("agent_messages_clear") {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
-        match clear_queued_agent_messages(&hosted).await {
-            Ok(cleared) => response_success(None, "agent_messages_clear", Some(cleared)),
-            Err(error) => {
-                response_failure(None, "agent_messages_clear", &format!("{error:#}"), None)
-            }
-        }
-    }
-
-    /// The delivery gate (TS `sendAgentSessionMessage`'s paused check):
-    /// the exact TS error string, surfaced through the worker's private
-    /// `worker_deliver_message` arm so a client's `send_message` fails
-    /// with it.
-    // DaemonResponse is the wide wire response; the error channel carries it.
-    #[allow(clippy::result_large_err)]
-    pub(crate) fn refuse_delivery_if_paused(&self) -> Result<(), DaemonResponse> {
-        if self.agent_messages.paused() {
-            return Err(response_failure(
-                None,
-                "worker_deliver_message",
-                "Agent messaging is paused",
-                None,
-            ));
-        }
-        Ok(())
+    pub(crate) async fn handle_agent_messages_clear(&self) -> CommandResult {
+        let hosted = self.ready_session()?;
+        Ok(Some(clear_queued_agent_messages(&hosted).await?))
     }
 }
 

@@ -182,9 +182,11 @@ async fn daemon_acp_options(
 ) -> Result<eukhe_daemon::acp::daemon::DaemonAcpOptions, HeadlessModeError> {
     use eukhe_daemon::acp::daemon::{SavedSessionTarget, SessionStorage};
     let config = &options.config;
-    let (storage, first_session) = match crate::headless_session::select(options, cx).await? {
-        Selection::Memory => (SessionStorage::Memory, None),
-        Selection::Fresh { .. } => (SessionStorage::Saved, None),
+    let (storage, first_session, notice) = match crate::headless_session::select(options, cx)
+        .await?
+    {
+        Selection::Memory => (SessionStorage::Memory, None, None),
+        Selection::Fresh { .. } => (SessionStorage::Saved, None, None),
         Selection::Open {
             location,
             cwd_override,
@@ -197,15 +199,13 @@ async fn daemon_acp_options(
                 cx,
             )
             .await;
-            if let Some(notice) = &opened_cwd.notice {
-                eprintln!("eukhe: {notice}");
-            }
             (
                 SessionStorage::Saved,
                 Some(SavedSessionTarget {
                     session_path: location.path().display().to_string(),
                     cwd: opened_cwd.cwd,
                 }),
+                opened_cwd.notice,
             )
         }
         Selection::Fork {
@@ -216,18 +216,20 @@ async fn daemon_acp_options(
             // storage's lease when it opens it.
             let (session_id, dir, _lease) =
                 crate::headless_session::fork_into_fresh(options, &source, &config.cwd, cx).await?;
-            if let Some(other) = other_project {
-                eprintln!("eukhe: {}", other.forked_as(session_id));
-            }
+            let notice = other_project.map(|other| other.forked_as(session_id));
             (
                 SessionStorage::Saved,
                 Some(SavedSessionTarget {
                     session_path: dir.display().to_string(),
                     cwd: config.cwd.clone(),
                 }),
+                notice,
             )
         }
     };
+    if let Some(notice) = notice {
+        eprintln!("eukhe: {notice}");
+    }
     // The CLI session flags, under the TS `runtimeConfigFromArgs` names.
     // `--api-key` stays off: the create config is persisted.
     let mut create_config = serde_json::json!({

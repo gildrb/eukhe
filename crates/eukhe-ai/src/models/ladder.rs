@@ -23,10 +23,9 @@
 use eukhe_types::daemon::CycleDirection;
 use eukhe_types::pi_ai::{KnownProvider, Model, ModelThinkingLevel, ThinkingLevelMap};
 
+use crate::quirks::{Quirks, Rulebook};
 use eukhe_bend::wire::{Reader, WireError, Writer};
 use eukhe_bend::Entry;
-
-use crate::quirks::{Quirks, Rulebook};
 
 /// The Bend wire has seven rungs, in `ModelThinkingLevel` declaration order.
 const RUNGS: u32 = 7;
@@ -133,18 +132,15 @@ fn ladder_call<T>(
     write: impl FnOnce(&mut Writer),
     read: impl FnOnce(&mut Reader<'_>) -> Result<T, WireError>,
 ) -> T {
-    let answer = || -> Result<T, eukhe_bend::Error> {
-        let mut writer = Writer::new();
-        writer.tag(tag);
-        facts.write(&mut writer);
-        write(&mut writer);
-        let reply = eukhe_bend::call(Entry::Effort, &writer.finish()?)?;
-        let mut reader = Reader::reply(&reply)?;
-        let value = read(&mut reader)?;
-        reader.end()?;
-        Ok(value)
-    };
-    eukhe_bend::expect_core(Entry::Effort, answer())
+    eukhe_bend::decide(
+        Entry::Effort,
+        |writer| {
+            writer.tag(tag);
+            facts.write(writer);
+            write(writer);
+        },
+        read,
+    )
 }
 
 /// A rung on the wire.

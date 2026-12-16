@@ -474,7 +474,7 @@ mod tests {
             .map(|_| {
                 let supervisor = Arc::clone(&supervisor);
                 let resident = Arc::clone(&resident);
-                let admission = crate::supervisor::client_route_admission(&watch);
+                let (_, admission) = crate::supervisor::client_route(&watch);
                 tokio::spawn(async move {
                     supervisor
                         .route_command_typed(
@@ -525,7 +525,7 @@ mod tests {
                     command_type,
                     serde_json::json!({}),
                     1_000,
-                    crate::supervisor::client_route_admission(&command),
+                    crate::supervisor::client_route(&command).1,
                 )
                 .await
                 .unwrap_or_else(|error| panic!("{command_type} must route: {error:#}"));

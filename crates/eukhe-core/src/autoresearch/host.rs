@@ -284,14 +284,11 @@ fn init_args(data: &Value) -> anyhow::Result<InitArgs> {
 }
 
 fn log_args(data: &Value) -> anyhow::Result<LogArgs> {
-    let status = match text(data, "status")? {
-        "keep" => Status::Keep,
-        "discard" => Status::Discard,
-        "crash" => Status::Crash,
-        "checks_failed" => Status::ChecksFailed,
-        other => bail!(
-            "autoresearch: status must be \"keep\", \"discard\", \"crash\" or \"checks_failed\", not {other:?}"
-        ),
+    let value = text(data, "status")?;
+    let Some(status) = Status::parse(value) else {
+        bail!(
+            "autoresearch: status must be \"keep\", \"discard\", \"crash\" or \"checks_failed\", not {value:?}"
+        );
     };
     let flags = items(data, "flag_runs", "{run, reason}")?
         .iter()

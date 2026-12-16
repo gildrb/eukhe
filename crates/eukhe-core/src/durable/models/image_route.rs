@@ -40,55 +40,6 @@ fn takes_image_input(model: &Model) -> bool {
     model.input.contains(&Modality::Image)
 }
 
-/// TS `formatImageModelRequiredMessage`: the session model cannot serve the
-/// attached images and no image model is configured. Name the model, the
-/// setting, and the alternatives so the user can act immediately.
-fn format_image_model_required_message(session_model_id: &str) -> String {
-    format!(
-        "This turn attaches images, but the selected model ({session_model_id}) does not accept image input.\n\nPick one:\n- Switch the session model to an image-capable one with /model, or\n- Set imageModel in settings.json to an image-capable model (\"provider/model-id\" or a bare id), e.g. \"anthropic/claude-sonnet-4-5\"\n\nThen resend the message. Without it the request would silently drop the images."
-    )
-}
-
-/// Exact reference match against the catalog (over pi-ai models): canonical
-/// `provider/id`, the `provider/id` split, or an unambiguous bare id,
-/// case-insensitively; an ambiguous or unmatched reference resolves to
-/// nothing.
-fn find_exact_model_reference_match<'a>(
-    model_reference: &str,
-    catalog: &'a [Model],
-) -> Option<&'a Model> {
-    let trimmed = model_reference.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let normalized = trimmed.to_lowercase();
-    // An ambiguous match at a higher priority must not fall through to
-    // a less specific selector. Only the first two hits matter.
-    let mut canonical = catalog
-        .iter()
-        .filter(|model| super::failover::model_reference(model).to_lowercase() == normalized);
-    if let Some(model) = canonical.next() {
-        return canonical.next().is_none().then_some(model);
-    }
-    if let Some((provider, id)) = trimmed.split_once('/') {
-        let provider = provider.trim().to_lowercase();
-        let id = id.trim().to_lowercase();
-        if !provider.is_empty() && !id.is_empty() {
-            let mut qualified = catalog.iter().filter(|model| {
-                model.provider.as_str().to_lowercase() == provider && model.id.to_lowercase() == id
-            });
-            if let Some(model) = qualified.next() {
-                return qualified.next().is_none().then_some(model);
-            }
-        }
-    }
-    let mut bare = catalog
-        .iter()
-        .filter(|model| model.id.to_lowercase() == normalized);
-    let model = bare.next()?;
-    bare.next().is_none().then_some(model)
-}
-
 /// Resolve the routing decision for one dispatched request: the image
 /// role's model (`image_model`, read only for an image turn on a model
 /// without image input; a bare model id or `provider/model-id`) when the
@@ -112,14 +63,24 @@ pub(crate) fn resolve(
         RoleSource::Own => ("imageModel", "Fix the imageModel setting (settings.json) or authenticate the provider, then resend the message."),
         RoleSource::All => ("modelRoles.all", "Set imageModel to an image-capable model (\"provider/model-id\" or a bare id), change modelRoles.all, or authenticate the provider, then resend the message."),
         RoleSource::Default => {
-            return ImageRoute::Refuse(format_image_model_required_message(
-                &super::failover::model_reference(model),
-            ))
+            return ImageRoute::Refuse(
+                crate::models::image_model_routing::ImageModelRoutingError::ImageModelRequired {
+                    session_model: super::failover::model_reference(model),
+                }
+                .to_string(),
+            )
         }
     };
     let reference = image_model.selector.as_deref().unwrap_or_default();
     let catalog = models.get_models(None);
-    match find_exact_model_reference_match(reference, &catalog).filter(|model| takes_image_input(model)) {
+    match crate::models::resolver::exact_reference(
+        reference,
+        &catalog.iter(),
+        |model| (model.provider.as_str(), model.id.as_ref()),
+        |_, _, _| None,
+    )
+    .filter(|model| takes_image_input(model))
+    {
         Some(routed) => ImageRoute::Route(routed.clone()),
         None => ImageRoute::Refuse(format!(
             "{setting} \"{reference}\" could not be resolved to an available, image-capable, authenticated model.\n\n{fix}"

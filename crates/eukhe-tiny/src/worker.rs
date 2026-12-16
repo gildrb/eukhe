@@ -52,19 +52,16 @@ fn idle_window(
     idle_secs: u64,
     env: Result<String, std::env::VarError>,
 ) -> (Duration, Option<IgnoredEnv>) {
+    let fallback = Duration::from_secs(idle_secs);
     match env {
         Ok(value) => match value.parse() {
             Ok(millis) => (Duration::from_millis(millis), None),
-            Err(error) => (
-                Duration::from_secs(idle_secs),
-                Some(IgnoredEnv::Invalid { value, error }),
-            ),
+            Err(error) => (fallback, Some(IgnoredEnv::Invalid { value, error })),
         },
-        Err(std::env::VarError::NotPresent) => (Duration::from_secs(idle_secs), None),
-        Err(std::env::VarError::NotUnicode(value)) => (
-            Duration::from_secs(idle_secs),
-            Some(IgnoredEnv::NotUnicode(value)),
-        ),
+        Err(std::env::VarError::NotPresent) => (fallback, None),
+        Err(std::env::VarError::NotUnicode(value)) => {
+            (fallback, Some(IgnoredEnv::NotUnicode(value)))
+        }
     }
 }
 

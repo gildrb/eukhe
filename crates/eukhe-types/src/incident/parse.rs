@@ -4,6 +4,7 @@
 
 use super::rules::{IncidentRules, IncidentShape};
 use super::{IncidentLogEntry, LogLevel};
+use crate::calendar::{civil_from_days, days_from_civil, valid_date};
 
 /// `~/.eukhe/logs/agent.jsonl` is written with `Z`-suffixed ISO
 /// timestamps (the daemon's `now_iso`); the daemon-log fallback's
@@ -53,7 +54,7 @@ fn parse_timestamp(mut rest: &str, source: Source) -> Option<i64> {
     let month: u32 = take_digits(&mut rest, 2)?;
     rest = rest.strip_prefix('-')?;
     let day: u32 = take_digits(&mut rest, 2)?;
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+    if !valid_date(year, month, day) {
         return None;
     }
     // Time-of-day and zone are optional: a date-only timestamp is UTC
@@ -108,12 +109,7 @@ fn parse_timestamp(mut rest: &str, source: Source) -> Option<i64> {
     if second > 59 {
         return None;
     }
-    let days = days_from_civil(year, month, day);
-    // The date must round-trip: `2026-02-31` is not a day (Date.parse
-    // returns NaN there; the line is skipped as unreadable).
-    if civil_from_days(days) != (year, month, day) {
-        return None;
-    }
+    let days = days_from_civil(year, i64::from(month), i64::from(day));
     Some(days * 86_400_000 + time_ms + i64::from(second) * 1_000 - offset_ms)
 }
 
@@ -141,38 +137,6 @@ fn take_digits(rest: &mut &str, len: usize) -> Option<u32> {
     let value = rest[..len].parse().ok()?;
     *rest = &rest[len..];
     Some(value)
-}
-
-/// Days since 1970-01-01 for a proleptic Gregorian date (Howard Hinnant's
-/// `days_from_civil`). The parser supplies a four-digit year.
-fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
-    let month = i64::from(month);
-    let day = i64::from(day);
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let mp = if month > 2 { month - 3 } else { month + 9 };
-    let doy = (153 * mp + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
-
-/// `(year, month, day)` for days since 1970-01-01 (Howard Hinnant's
-/// `civil_from_days`).
-fn civil_from_days(days: i64) -> (i64, u32, u32) {
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = if month <= 2 { y + 1 } else { y };
-    let month = u32::try_from(month).expect("month of a civil date is 1..=12");
-    let day = u32::try_from(day).expect("day of a civil date is 1..=31");
-    (year, month, day)
 }
 
 /// Parse one `agent.jsonl` line; malformed lines return `None` (TS

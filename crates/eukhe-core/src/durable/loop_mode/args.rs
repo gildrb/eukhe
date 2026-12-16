@@ -319,9 +319,18 @@ fn take_condition(input: &str) -> Result<(Option<ConditionArg>, &str), String> {
     Ok((condition, rest))
 }
 
+/// `one` when `n` is one, `many` otherwise.
+fn plural<'a>(n: u64, one: &'a str, many: &'a str) -> &'a str {
+    if n == 1 {
+        one
+    } else {
+        many
+    }
+}
+
 /// `n` of a unit, spelled out.
 fn budget(duration_ms: u64) -> String {
-    let spell = |n: u64, unit: &str| format!("{n} {unit}{}", if n == 1 { "" } else { "s" });
+    let spell = |n: u64, unit: &str| format!("{n} {unit}{}", plural(n, "", "s"));
     if duration_ms.is_multiple_of(3_600_000) {
         spell(duration_ms / 3_600_000, "hour")
     } else if duration_ms.is_multiple_of(60_000) {
@@ -336,11 +345,7 @@ fn budget(duration_ms: u64) -> String {
 }
 
 fn repeats_word(n: u64) -> &'static str {
-    if n == 1 {
-        "repeat"
-    } else {
-        "repeats"
-    }
+    plural(n, "repeat", "repeats")
 }
 
 /// The command quoted for a status line: one line, bounded.

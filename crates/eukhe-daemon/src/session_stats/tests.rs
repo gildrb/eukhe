@@ -37,6 +37,30 @@ fn captured_attribution_fixture_stats_count_the_fold() {
     assert_eq!(stats["cost"].as_f64(), Some(0.008_995_7));
 }
 
+#[test]
+fn session_stats_saturates_each_component_and_the_total() {
+    let row = |usage: Value| {
+        (
+            "message",
+            json!({"message": {"role": "assistant", "usage": usage}}),
+        )
+    };
+    let store = store_with(&[
+        row(json!({"input": u64::MAX, "output": 2, "cacheRead": 3, "cost": {"total": 1.25}})),
+        row(
+            json!({"input": 1, "output": null, "cacheRead": "bad", "cacheWrite": 4, "cost": {"total": 2.5}}),
+        ),
+    ]);
+    let stats = session_stats(&store, None);
+    assert_eq!(
+        stats["tokens"],
+        json!({
+            "input": u64::MAX, "output": 2, "cacheRead": 3, "cacheWrite": 4, "total": u64::MAX,
+        })
+    );
+    assert_eq!(stats["cost"], json!(3.75));
+}
+
 fn message(role: &str, fields: &Value) -> Value {
     let mut value = json!({ "role": role });
     if let (Some(object), Some(fields)) = (value.as_object_mut(), fields.as_object()) {

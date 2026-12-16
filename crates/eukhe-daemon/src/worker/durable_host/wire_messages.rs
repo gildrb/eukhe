@@ -190,12 +190,9 @@ pub(crate) fn assistant_context_tokens(entry: &EntryRecord) -> Option<u64> {
         return None;
     }
     let message = entry_model_message(entry).and_then(Message::as_assistant)?;
-    let usage = &message.usage;
-    Some(if usage.total_tokens > 0 {
-        usage.total_tokens
-    } else {
-        usage.input + usage.output + usage.cache_read + usage.cache_write
-    })
+    Some(eukhe_ai::utils::context_tokens::calculate_context_tokens(
+        &message.usage,
+    ))
 }
 
 fn custom_message(entry: &EntryRecord) -> Option<Value> {

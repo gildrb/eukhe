@@ -8,12 +8,13 @@
 //! replay never calls one twice; a global cut off by a restart runs again
 //! and finds its batch, its agent row and its child by name.
 
+use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use eukhe_bend::wire::{Reader, WireError, Writer};
-use eukhe_bend::{expect_core, Entry};
+use eukhe_bend::wire::{WireError, Writer};
+use eukhe_bend::Entry;
 use eukhe_chord::context::Context;
 use eukhe_chord::json::JsonValue;
 use eukhe_durable::codemode::CodemodeGlobal;
@@ -167,13 +168,17 @@ pub(super) enum Access {
     Writes(Vec<String>),
 }
 
+/// The options `agent(prompt, opts)` takes.
+const AGENT_KEYS: [&str; 6] = ["label", "phase", "schema", "model", "effort", "scope"];
+
 /// Why `agent(prompt, opts)`'s `opts` are refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(super) enum WorkflowOptionError {
     #[error("agent(prompt, opts): opts must be an object")]
     NotObject,
     #[error(
-        "agent(prompt, opts): unknown option {key} (label, phase, schema, model, effort, scope)"
+        "agent(prompt, opts): unknown option {key} ({})",
+        AGENT_KEYS.join(", ")
     )]
     UnknownOption { key: String },
     #[error("agent(prompt, opts): {key} must be a non-empty string")]
@@ -191,11 +196,13 @@ pub(super) enum WorkflowOptionError {
 /// An unknown key, a value of the wrong type, or a `scope` that names no
 /// file.
 pub(super) fn agent_options(options: &Value) -> Result<AgentOptions, WorkflowOptionError> {
-    const KEYS: [&str; 6] = ["label", "phase", "schema", "model", "effort", "scope"];
     let Value::Object(object) = options else {
         return Err(WorkflowOptionError::NotObject);
     };
-    if let Some(key) = object.keys().find(|key| !KEYS.contains(&key.as_str())) {
+    if let Some(key) = object
+        .keys()
+        .find(|key| !AGENT_KEYS.contains(&key.as_str()))
+    {
         return Err(WorkflowOptionError::UnknownOption { key: key.clone() });
     }
     let text = |key: &'static str| {
@@ -251,31 +258,17 @@ pub(super) enum Admission {
 
 /// What the admission rule decided for one `agent()` call
 /// (`bend/workflow.bend` `Admit`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Decision {
+enum Decision<'a> {
     /// The call's ordinal has an ended row: replay its answer.
-    Ended,
+    Ended(&'a AgentRow),
     /// The call's ordinal has a queued or running row: reattach.
-    Reattach,
-    /// The earlier run's row at this position (in ordinal order) serves it.
-    Reuse(usize),
+    Reattach(&'a AgentRow),
+    /// The earlier run's first row that serves this call.
+    Reuse(&'a AgentRow),
     /// Spawn an agent: the budget has one left.
     Spawn,
     /// The budget is spent.
     Refused,
-}
-
-/// The facts the admission rule reads (`bend/workflow.bend` `admit`):
-/// the status of the call's ordinal in this run, the call's key, the
-/// earlier run's rows as (key, status) in ordinal order, and the budget.
-/// Keys are interned: equal resume keys get equal indexes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct AdmitFacts {
-    pub(super) prior: Option<WorkflowAgentStatus>,
-    pub(super) key: usize,
-    pub(super) rows: Vec<(usize, WorkflowAgentStatus)>,
-    pub(super) spawned: u32,
-    pub(super) max_agents: u32,
 }
 
 /// A row status's wire tag (`bend/ffi_workflow.bend`).
@@ -292,50 +285,58 @@ fn status_tag(status: WorkflowAgentStatus) -> u32 {
 
 /// The admission rule of one `agent()` call: the Bend model's `admit`
 /// (`bend/workflow.bend`), run by the compiled core.
-pub(super) fn decide(facts: &AdmitFacts) -> Decision {
-    let decided = (|| -> Result<Decision, eukhe_bend::Error> {
-        let mut request = Writer::new();
-        request.tag(0);
-        request.optional(facts.prior.map(status_tag), Writer::tag);
-        request.count(facts.key).count(facts.rows.len());
-        for &(key, status) in &facts.rows {
-            request.count(key).tag(status_tag(status));
+fn decide<'a>(
+    run: &'a RunRecord,
+    resumed: Option<&'a RunRecord>,
+    fresh: &AgentRow,
+) -> Decision<'a> {
+    let prior = run.agents.get(&fresh.ordinal);
+    let earlier: Vec<_> = resumed
+        .into_iter()
+        .flat_map(|run| run.agents.values())
+        .collect();
+    let spawned = run.spawned();
+    let mut request = Writer::new();
+    request.tag(0);
+    request.optional(prior.map(|row| status_tag(row.status)), Writer::tag);
+    // Key zero names this call. Number distinct earlier keys in ordinal order.
+    request.count(0).count(earlier.len());
+    if !earlier.is_empty() {
+        let mut keys = HashMap::with_capacity(earlier.len() + 1);
+        keys.insert(fresh.key.as_str(), 0);
+        for row in &earlier {
+            let next = keys.len();
+            let key = *keys.entry(row.key.as_str()).or_insert(next);
+            request.count(key).tag(status_tag(row.status));
         }
-        request
-            .u32(facts.spawned)
-            .u32(facts.max_agents.saturating_sub(facts.spawned));
-        let reply = eukhe_bend::call(Entry::Workflow, &request.finish()?)?;
-        let mut reader = Reader::reply(&reply)?;
+    }
+    request
+        .u32(spawned)
+        .u32(run.max_agents.saturating_sub(spawned));
+    Entry::Workflow.evaluate(&mut request, |reader| {
+        let prior_row = || {
+            prior.ok_or(WireError::Malformed {
+                at: 0,
+                expected: "a row of the current run",
+            })
+        };
         let decision = match reader.tag_of(5, "an admission")? {
-            0 => Decision::Ended,
-            1 => Decision::Reattach,
+            0 => Decision::Ended(prior_row()?),
+            1 => Decision::Reattach(prior_row()?),
             2 => {
                 let at = reader.count()?;
-                if at >= facts.rows.len() {
-                    return Err(WireError::Malformed {
-                        at: 0,
-                        expected: "a row of the earlier run",
-                    }
-                    .into());
-                }
-                Decision::Reuse(at)
+                Decision::Reuse(earlier.get(at).ok_or(WireError::Malformed {
+                    at: 0,
+                    expected: "a row of the earlier run",
+                })?)
             }
             3 => Decision::Spawn,
-            4 => Decision::Refused,
-            tag => {
-                return Err(WireError::Malformed {
-                    at: usize::try_from(tag).unwrap_or(usize::MAX),
-                    expected: "an admission",
-                }
-                .into())
-            }
+            4.. => Decision::Refused,
         };
         reader.nat()?;
         reader.nat()?;
-        reader.end()?;
         Ok(decision)
-    })();
-    expect_core(Entry::Workflow, decided)
+    })
 }
 
 /// Decide one `agent()` call against the run `run`, which may take the
@@ -347,39 +348,10 @@ pub(super) fn admit(
     fresh: AgentRow,
 ) -> Admission {
     let ordinal = fresh.ordinal;
-    let earlier: Vec<_> = resumed
-        .into_iter()
-        .flat_map(|run| run.agents.values())
-        .collect();
-    let facts = {
-        let mut keys: Vec<&str> = vec![fresh.key.as_str()];
-        let rows = earlier
-            .iter()
-            .map(|row| {
-                let key = row.key.as_str();
-                let at = keys
-                    .iter()
-                    .position(|known| *known == key)
-                    .unwrap_or_else(|| {
-                        keys.push(key);
-                        keys.len() - 1
-                    });
-                (at, row.status)
-            })
-            .collect();
-        AdmitFacts {
-            prior: run.agents.get(&ordinal).map(|row| row.status),
-            key: 0,
-            rows,
-            spawned: run.spawned(),
-            max_agents: run.max_agents,
-        }
-    };
-    match decide(&facts) {
-        Decision::Ended => Admission::Ended(run.agents[&ordinal].clone()),
-        Decision::Reattach => Admission::Run(run.agents[&ordinal].clone()),
-        Decision::Reuse(at) => {
-            let hit = earlier[at];
+    match decide(run, resumed, &fresh) {
+        Decision::Ended(row) => Admission::Ended(row.clone()),
+        Decision::Reattach(row) => Admission::Run(row.clone()),
+        Decision::Reuse(hit) => {
             let row = AgentRow {
                 status: WorkflowAgentStatus::Cached,
                 child_name: None,

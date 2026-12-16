@@ -7,8 +7,8 @@
 
 use std::num::NonZeroUsize;
 
-use eukhe_bend::wire::{Reader, WireError, Writer, NAT_MAX};
-use eukhe_bend::{expect_core, Entry, Error, Stepper};
+use eukhe_bend::wire::{read_bool, read_nat, WireError, NAT_MAX};
+use eukhe_bend::{Entry, Stepper};
 
 use super::{GlobError, GlobMatch};
 
@@ -31,22 +31,20 @@ impl Ranking {
     /// A ranking for the page of `skip` and `limit` (none: the default
     /// page); numbers past the wire's range are cut to it.
     pub(super) fn open(skip: u64, limit: Option<NonZeroUsize>) -> Ranking {
-        let opened = (|| -> Result<Stepper, Error> {
-            let mut request = Writer::new();
-            request.nat(skip.min(NAT_MAX));
-            match limit {
-                None => request.none(),
-                Some(limit) => request
-                    .some()
-                    .nat(u64::try_from(limit.get()).map_or(NAT_MAX, |limit| limit.min(NAT_MAX))),
-            };
-            let (core, reply) = Stepper::open(Entry::DocGlob, &request.finish()?)?;
-            Reader::reply(&reply)?.end()?;
-            Ok(core)
-        })();
-        Ranking {
-            core: expect_core(Entry::DocGlob, opened),
-        }
+        let (core, ()) = eukhe_bend::expect_core(
+            Entry::DocGlob,
+            Stepper::open_with(
+                Entry::DocGlob,
+                |request| {
+                    request.nat(skip.min(NAT_MAX));
+                    request.optional(limit, |writer, limit| {
+                        writer.nat(u64::try_from(limit.get()).map_or(NAT_MAX, |n| n.min(NAT_MAX)))
+                    });
+                },
+                |_| Ok(()),
+            ),
+        );
+        Ranking { core }
     }
 
     /// Feeds the next matched path, changed at `modified_ms`; `spell`
@@ -61,64 +59,52 @@ impl Ranking {
         spell: impl FnOnce() -> Result<String, GlobError>,
     ) -> Result<(), GlobError> {
         let modified_ms = modified_ms.min(NAT_MAX);
-        let wanted = (|| -> Result<bool, Error> {
-            let reply = self
-                .core
-                .step(&Writer::new().tag(0).nat(modified_ms).finish()?)?;
-            let mut reader = Reader::reply(&reply)?;
-            let wanted = reader.bool()?;
-            reader.end()?;
-            Ok(wanted)
-        })();
-        if !expect_core(Entry::DocGlob, wanted) {
+        let wanted = self.core.decide(
+            |request| {
+                request.tag(0).nat(modified_ms);
+            },
+            read_bool,
+        );
+        if !wanted {
             return Ok(());
         }
         let path = spell()?;
-        let added = (|| -> Result<(), Error> {
-            let reply = self
-                .core
-                .step(&Writer::new().tag(1).nat(modified_ms).str(&path).finish()?)?;
-            Reader::reply(&reply)?.end()?;
-            Ok(())
-        })();
-        expect_core(Entry::DocGlob, added);
+        self.core.decide(
+            |request| {
+                request.tag(1).nat(modified_ms).str(&path);
+            },
+            |_| Ok(()),
+        );
         Ok(())
     }
 
     /// The page of the paths met so far. A directory's path ends in `/`.
     pub(super) fn page(mut self) -> Page {
-        let page = (|| -> Result<Page, Error> {
-            let reply = self.core.step(&Writer::new().tag(2).finish()?)?;
-            let mut reader = Reader::reply(&reply)?;
-            let next_skip = maybe_nat(&mut reader)?;
-            let past_end = maybe_nat(&mut reader)?;
-            let count = reader.count()?;
-            let matches = (0..count)
-                .map(|_| {
-                    let modified_ms = reader.nat()?;
-                    let path = reader.str()?;
-                    Ok(GlobMatch {
-                        path: path.to_owned(),
-                        modified_ms,
-                        is_dir: path.ends_with('/'),
+        self.core.decide(
+            |request| {
+                request.tag(2);
+            },
+            |reader| {
+                let next_skip = reader.optional(read_nat)?;
+                let past_end = reader.optional(read_nat)?;
+                let count = reader.count()?;
+                let matches = (0..count)
+                    .map(|_| {
+                        let modified_ms = reader.nat()?;
+                        let path = reader.str()?;
+                        Ok(GlobMatch {
+                            path: path.to_owned(),
+                            modified_ms,
+                            is_dir: path.ends_with('/'),
+                        })
                     })
+                    .collect::<Result<Vec<_>, WireError>>()?;
+                Ok(Page {
+                    matches,
+                    next_skip,
+                    past_end,
                 })
-                .collect::<Result<Vec<_>, WireError>>()?;
-            reader.end()?;
-            Ok(Page {
-                matches,
-                next_skip,
-                past_end,
-            })
-        })();
-        expect_core(Entry::DocGlob, page)
-    }
-}
-
-fn maybe_nat(reader: &mut Reader<'_>) -> Result<Option<u64>, WireError> {
-    if reader.maybe()? {
-        Ok(Some(reader.nat()?))
-    } else {
-        Ok(None)
+            },
+        )
     }
 }

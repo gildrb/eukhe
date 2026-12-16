@@ -373,6 +373,11 @@ impl HostedSession {
         }
     }
 
+    /// Whether `acp_session_id` names this session.
+    fn is(&self, acp_session_id: &str) -> bool {
+        self.acp_session_id == acp_session_id
+    }
+
     /// The daemon session this hosts.
     fn daemon_session(&self) -> DaemonSession {
         DaemonSession {
@@ -390,6 +395,13 @@ struct ActiveTurn {
     admission_id: String,
     /// TS the per-turn `AbortController`.
     cancelled: bool,
+}
+
+impl ActiveTurn {
+    /// Whether `admission_id` names this turn.
+    fn belongs_to(&self, admission_id: &str) -> bool {
+        self.admission_id == admission_id
+    }
 }
 
 /// The ACP transport state: one hosted session at most.
@@ -415,21 +427,20 @@ impl DaemonAcpState {
     pub(crate) fn hosted(&self, acp_session_id: &str) -> Option<&HostedSession> {
         self.session
             .as_ref()
-            .filter(|hosted| hosted.acp_session_id == acp_session_id)
+            .filter(|hosted| hosted.is(acp_session_id))
     }
 
     /// [`Self::hosted`], mutably.
     pub(crate) fn hosted_mut(&mut self, acp_session_id: &str) -> Option<&mut HostedSession> {
         self.session
             .as_mut()
-            .filter(|hosted| hosted.acp_session_id == acp_session_id)
+            .filter(|hosted| hosted.is(acp_session_id))
     }
 
     /// Take the hosted session `acp_session_id` names, leaving the
     /// connection without one.
     pub(crate) fn take_hosted(&mut self, acp_session_id: &str) -> Option<HostedSession> {
-        self.session
-            .take_if(|hosted| hosted.acp_session_id == acp_session_id)
+        self.session.take_if(|hosted| hosted.is(acp_session_id))
     }
 }
 
@@ -809,6 +820,14 @@ struct CancelStop {
     done: tokio::sync::watch::Sender<bool>,
 }
 
+/// The `sessionId` a request carries; absent or non-string is empty.
+fn request_session_id(params: &Value) -> &str {
+    params
+        .get("sessionId")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+}
+
 /// Prompt admission and cancel marking, in the client's frame order.
 async fn frame_order_prefix(incoming: Incoming, state: &Arc<Mutex<DaemonAcpState>>) -> FrameOrder {
     match incoming {
@@ -823,18 +842,10 @@ async fn frame_order_prefix(incoming: Incoming, state: &Arc<Mutex<DaemonAcpState
             }
         }
         Incoming::Request { id, method, params } if method == "session/close" => {
-            let session_id = params
-                .get("sessionId")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
+            let session_id = request_session_id(&params).to_string();
             let (done_tx, done_rx) = tokio::sync::watch::channel(false);
             let mut guard = state.lock().await;
-            if guard
-                .session
-                .as_ref()
-                .is_none_or(|hosted| hosted.acp_session_id != session_id)
-            {
+            if guard.hosted(&session_id).is_none() {
                 return FrameOrder::Refused {
                     id,
                     refusal: AcpRefusal::UnknownSession { session_id },
@@ -868,10 +879,7 @@ async fn admit_prompt(
     params: &Value,
     state: &Arc<Mutex<DaemonAcpState>>,
 ) -> Result<String, AcpRefusal> {
-    let session_id = params
-        .get("sessionId")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
+    let session_id = request_session_id(params);
     let mut guard = state.lock().await;
     let session_closing = guard.session_close_done.is_some();
     let Some(hosted) = guard.hosted_mut(session_id) else {
@@ -961,10 +969,7 @@ async fn handle_extension(
             return;
         }
     };
-    let session_id = params
-        .get("sessionId")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
+    let session_id = request_session_id(params);
     let daemon_session_id = state
         .lock()
         .await
@@ -1105,7 +1110,7 @@ async fn release_turn_slot(state: &Arc<Mutex<DaemonAcpState>>, admission_id: &st
         let Some(turn) = hosted.turn.as_mut() else {
             return;
         };
-        if turn.admission_id != admission_id {
+        if !turn.belongs_to(admission_id) {
             return;
         }
         hosted.cancel_task.clone()
@@ -1114,9 +1119,7 @@ async fn release_turn_slot(state: &Arc<Mutex<DaemonAcpState>>, admission_id: &st
         let _ = cancel_task.changed().await;
     }
     if let Some(hosted) = state.lock().await.session.as_mut() {
-        hosted
-            .turn
-            .take_if(|turn| turn.admission_id == admission_id);
+        hosted.turn.take_if(|turn| turn.belongs_to(admission_id));
     }
 }
 
@@ -1127,7 +1130,7 @@ fn turn_cancelled(state: &DaemonAcpState, admission_id: &str) -> bool {
         .session
         .as_ref()
         .and_then(|hosted| hosted.turn.as_ref())
-        .is_some_and(|turn| turn.admission_id == admission_id && !turn.cancelled)
+        .is_some_and(|turn| turn.belongs_to(admission_id) && !turn.cancelled)
 }
 
 fn stop_response(id: &Value, stop_reason: types::AcpStopReason) -> Value {
@@ -1135,6 +1138,12 @@ fn stop_response(id: &Value, stop_reason: types::AcpStopReason) -> Value {
         id,
         &serde_json::to_value(types::AcpStopReasonResponse { stop_reason }).expect("serializes"),
     )
+}
+
+/// Finish the prompt and answer `Cancelled`.
+async fn cancelled_reply(id: &Value, producer: &Arc<UpdateProducer>, turn_id: u64) -> Value {
+    producer.finish_prompt(turn_id).await;
+    stop_response(id, types::AcpStopReason::Cancelled)
 }
 
 /// Run one admitted prompt turn and return its reply frame.
@@ -1150,10 +1159,8 @@ async fn prompt_turn(
     let hosted_daemon_session_id = turn.daemon_session_id.clone();
     let turn_id = turn.turn_id;
     // TS `abort.signal.aborted` before `promptAndWait`.
-    let cancelled = turn_cancelled(&*state.lock().await, admission_id);
-    if cancelled {
-        producer.finish_prompt(turn_id).await;
-        return stop_response(&id, types::AcpStopReason::Cancelled);
+    if turn_cancelled(&*state.lock().await, admission_id) {
+        return cancelled_reply(&id, &producer, turn_id).await;
     }
     let prompt = DaemonCommand::PromptAndWait {
         id: None,
@@ -1191,24 +1198,15 @@ async fn prompt_turn(
     };
     let response = match link.request_until_close(prompt).await {
         Ok(response) => response,
-        Err(error) => {
-            publish_error_boundary(&producer, turn_id).await;
-            producer.finish_prompt(turn_id).await;
-            return super::internal_error(&id, &error.to_string());
-        }
+        Err(error) => return failed_turn(&id, &producer, turn_id, &error).await,
     };
     // TS `abort.signal.aborted` after `promptAndWait`: every turn frame
     // is published by now - the worker flushes its session events before
     // the response leaves its socket, and the supervisor's per-client
     // writer writes a queued event ahead of a queued response - so the
     // settle reads the stream directly, with no marker wait.
-    let cancelled = {
-        let guard = state.lock().await;
-        turn_cancelled(&guard, admission_id)
-    };
-    if cancelled {
-        producer.finish_prompt(turn_id).await;
-        return stop_response(&id, types::AcpStopReason::Cancelled);
+    if turn_cancelled(&*state.lock().await, admission_id) {
+        return cancelled_reply(&id, &producer, turn_id).await;
     }
     // TS settle catch: one error boundary, no terminal-quiescence update.
     if !response.success {
@@ -1234,24 +1232,23 @@ async fn prompt_turn(
         // A prompt whose run never began (its `/b` prefix did not read)
         // sent nothing: its refusal is the answer, never the stop reason
         // the run before left on the session.
-        if prefix_refused {
-            return super::internal_error(&id, &format!("eukhe turn failed: {failure}"));
-        }
-        if truncated {
-            return stop_response(&id, types::AcpStopReason::MaxTokens);
-        }
-        // A turn the session's budget stopped (its request did not fit)
-        // ended at that limit: its stop reason (the budget short in tokens:
-        // `max_tokens`; else `max_turn_requests`).
-        let budget_stop =
+        let stop_reason = if prefix_refused {
+            None
+        } else if truncated {
+            Some(types::AcpStopReason::MaxTokens)
+        } else {
+            // A turn the session's budget stopped (its request did not fit)
+            // ended at that limit: its stop reason (the budget short in tokens:
+            // `max_tokens`; else `max_turn_requests`).
             fetch_autonomous_status(link, &hosted_daemon_session_id, CompletionWait::Run)
                 .await
                 .ok()
-                .and_then(|status| meta::budget_stop_reason(status.budget.as_ref()));
-        if let Some(stop_reason) = budget_stop {
-            return stop_response(&id, stop_reason);
-        }
-        return super::internal_error(&id, &format!("eukhe turn failed: {failure}"));
+                .and_then(|status| meta::budget_stop_reason(status.budget.as_ref()))
+        };
+        return match stop_reason {
+            Some(stop_reason) => stop_response(&id, stop_reason),
+            None => super::internal_error(&id, &format!("eukhe turn failed: {failure}")),
+        };
     }
     // The autonomous accounting for the completion envelope: the daemon's
     // headless-completion status (TS `waitForHeadlessCompletion`), fetched
@@ -1265,20 +1262,14 @@ async fn prompt_turn(
     // TS `abort.signal.aborted` after `waitForHeadlessCompletion`: queued
     // continuations (autonomous, post-compaction) run inside that wait.
     if turn_cancelled(&*state.lock().await, admission_id) {
-        producer.finish_prompt(turn_id).await;
-        return stop_response(&id, types::AcpStopReason::Cancelled);
+        return cancelled_reply(&id, &producer, turn_id).await;
     }
     let completion = match completion_snapshot(link, &hosted_daemon_session_id).await {
         Ok(completion) => completion,
-        Err(error) => {
-            publish_error_boundary(&producer, turn_id).await;
-            producer.finish_prompt(turn_id).await;
-            return super::internal_error(&id, &error.to_string());
-        }
+        Err(error) => return failed_turn(&id, &producer, turn_id, &error).await,
     };
     if turn_cancelled(&*state.lock().await, admission_id) {
-        producer.finish_prompt(turn_id).await;
-        return stop_response(&id, types::AcpStopReason::Cancelled);
+        return cancelled_reply(&id, &producer, turn_id).await;
     }
     let autonomous_meta = autonomous_status
         .as_ref()
@@ -1340,38 +1331,21 @@ async fn prompt_turn(
         };
         let status = tokio::select! {
             status = barrier => status,
-            () = lost => {
-                producer.finish_prompt(turn_id).await;
-                return stop_response(&id, types::AcpStopReason::Cancelled);
-            }
+            () = lost => return cancelled_reply(&id, &producer, turn_id).await,
         };
         let status = match status {
             Ok(status) => status,
-            Err(error) => {
-                producer.finish_prompt(turn_id).await;
-                return super::internal_error(
-                    &id,
-                    &format!("ACP lifecycle reconciliation failed: {error}"),
-                );
-            }
+            Err(error) => return lifecycle_failure(&id, &producer, turn_id, &error).await,
         };
         if turn_cancelled(&*state.lock().await, admission_id) {
-            producer.finish_prompt(turn_id).await;
-            return stop_response(&id, types::AcpStopReason::Cancelled);
+            return cancelled_reply(&id, &producer, turn_id).await;
         }
         let children = match fetch_rlm_children(link, &hosted_daemon_session_id).await {
             Ok(children) => children,
-            Err(error) => {
-                producer.finish_prompt(turn_id).await;
-                return super::internal_error(
-                    &id,
-                    &format!("ACP lifecycle reconciliation failed: {error}"),
-                );
-            }
+            Err(error) => return lifecycle_failure(&id, &producer, turn_id, &error).await,
         };
         if turn_cancelled(&*state.lock().await, admission_id) {
-            producer.finish_prompt(turn_id).await;
-            return stop_response(&id, types::AcpStopReason::Cancelled);
+            return cancelled_reply(&id, &producer, turn_id).await;
         }
         let terminal_quiescence = quiescence_meta(&children, None);
         if terminal_quiescence.outstanding_subagents != 0 {
@@ -1460,6 +1434,29 @@ async fn publish_error_boundary(producer: &Arc<UpdateProducer>, turn_id: u64) {
             Some(EukheOutcome::Error),
         )
         .await;
+}
+
+/// Publish the error boundary, finish the prompt, and answer with `error`.
+async fn failed_turn(
+    id: &Value,
+    producer: &Arc<UpdateProducer>,
+    turn_id: u64,
+    error: &impl std::fmt::Display,
+) -> Value {
+    publish_error_boundary(producer, turn_id).await;
+    producer.finish_prompt(turn_id).await;
+    super::internal_error(id, &error.to_string())
+}
+
+/// Finish the prompt and answer with a lifecycle reconciliation failure.
+async fn lifecycle_failure(
+    id: &Value,
+    producer: &Arc<UpdateProducer>,
+    turn_id: u64,
+    error: &impl std::fmt::Display,
+) -> Value {
+    producer.finish_prompt(turn_id).await;
+    super::internal_error(id, &format!("ACP lifecycle reconciliation failed: {error}"))
 }
 
 /// What the headless-completion wait holds for.

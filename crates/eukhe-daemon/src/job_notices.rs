@@ -45,6 +45,7 @@ use eukhe_core::durable::{EukheSession, SessionConfig, SessionStorage};
 use eukhe_durable::harness::types::WhenBusy;
 use eukhe_types::input_origin::InputOrigin;
 use eukhe_types::job::{BashStopper, JobSettled};
+use serde::Deserialize;
 use serde_json::Value;
 use tokio::sync::futures::Notified;
 use tokio::sync::Notify;
@@ -59,10 +60,10 @@ use crate::worker::{
 /// The kernel read a finished command's result before its notice
 /// delivered (the `bash.consumed` host request): the queued notice is
 /// stale and must withdraw (TS `_withdrawAsyncBashCompletionNotice`).
-#[derive(Debug, Clone)]
-struct BashConsumedNotice {
+#[derive(Debug, Clone, Copy)]
+struct BashConsumedNotice<'a> {
     pid: u32,
-    command: String,
+    command: &'a str,
 }
 
 /// One admitted bash notice a later `bash.consumed` may still withdraw.
@@ -195,7 +196,7 @@ impl JobNotices {
                 let notices = consumed.clone();
                 async move {
                     let notice = validate_consumed(&payload.data)?;
-                    notices.withdraw(&notice).await?;
+                    notices.withdraw(notice).await?;
                     Ok(serde_json::json!({}))
                 }
             }),
@@ -269,7 +270,7 @@ impl JobNotices {
     /// command's result before the notice delivered. One read withdraws
     /// one notice — the front-most still-queued one for this pid and
     /// command (pids are reused across handles).
-    async fn withdraw(&self, notice: &BashConsumedNotice) -> anyhow::Result<()> {
+    async fn withdraw(&self, notice: BashConsumedNotice<'_>) -> anyhow::Result<()> {
         let (harness, main) = match &self.target {
             WakeTarget::Worker { session, .. } => {
                 let Some(hosted) = session.get() else {
@@ -417,17 +418,17 @@ fn validate_completion(data: &Value) -> anyhow::Result<JobSettled> {
         .get("exitCode")
         .and_then(Value::as_i64)
         .ok_or_else(|| anyhow::anyhow!("bash.completed exitCode must be an integer"))?;
-    let stopped_by = match data.get("stoppedBy") {
-        None => None,
-        Some(stopper) => Some(
-            serde_json::from_value::<BashStopper>(stopper.clone()).map_err(|error| {
+    let stopped_by = data
+        .get("stoppedBy")
+        .map(|stopper| {
+            BashStopper::deserialize(stopper).map_err(|error| {
                 anyhow::anyhow!("bash.completed stoppedBy {stopper} is not a stopper: {error}")
-            })?,
-        ),
-    };
+            })
+        })
+        .transpose()?;
     Ok(JobSettled::Bash {
         pid: consumed.pid,
-        command: consumed.command,
+        command: consumed.command.to_owned(),
         exit_code,
         stopped_by,
     })
@@ -436,19 +437,18 @@ fn validate_completion(data: &Value) -> anyhow::Result<JobSettled> {
 /// TS `createAsyncBashConsumedHostHandler` validation: a positive
 /// integer pid and a non-empty string command (pids are reused across
 /// handles, so the command disambiguates).
-fn validate_consumed(data: &Value) -> anyhow::Result<BashConsumedNotice> {
+fn validate_consumed(data: &Value) -> anyhow::Result<BashConsumedNotice<'_>> {
     let pid = data
         .get("pid")
         .and_then(Value::as_u64)
-        .filter(|pid| *pid > 0 && u32::try_from(*pid).is_ok())
-        .ok_or_else(|| anyhow::anyhow!("bash.completed pid must be a positive integer"))?
-        as u32;
+        .and_then(|pid| u32::try_from(pid).ok())
+        .filter(|pid| *pid > 0)
+        .ok_or_else(|| anyhow::anyhow!("bash.completed pid must be a positive integer"))?;
     let command = data
         .get("command")
         .and_then(Value::as_str)
         .filter(|command| !command.is_empty())
-        .ok_or_else(|| anyhow::anyhow!("bash.completed command must be a non-empty string"))?
-        .to_string();
+        .ok_or_else(|| anyhow::anyhow!("bash.completed command must be a non-empty string"))?;
     Ok(BashConsumedNotice { pid, command })
 }
 
@@ -471,10 +471,10 @@ mod tests {
         }
     }
 
-    fn consumed() -> BashConsumedNotice {
+    fn consumed() -> BashConsumedNotice<'static> {
         BashConsumedNotice {
             pid: 4321,
-            command: "sleep 1".to_owned(),
+            command: "sleep 1",
         }
     }
 
@@ -500,14 +500,14 @@ mod tests {
         assert_eq!(worker_inbox(&worker).await, queued(2));
 
         notices
-            .withdraw(&BashConsumedNotice {
+            .withdraw(BashConsumedNotice {
                 pid: 4321,
-                command: "other".to_owned(),
+                command: "other",
             })
             .await
             .expect("foreign read");
         assert_eq!(worker_inbox(&worker).await, queued(2));
-        notices.withdraw(&consumed()).await.expect("read");
+        notices.withdraw(consumed()).await.expect("read");
         assert_eq!(
             worker_inbox(&worker).await,
             queued(1),

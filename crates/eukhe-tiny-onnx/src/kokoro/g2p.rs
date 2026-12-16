@@ -87,10 +87,7 @@ impl Lexicon {
         let mut next_vowel = None;
         for (piece, slot) in pieces.iter().zip(&mut phonemes).rev() {
             match &piece.token {
-                Token::Word(word) => {
-                    *slot = self.word(word, next_vowel);
-                    next_vowel = starts_with_vowel(slot).or(next_vowel);
-                }
+                Token::Word(word) => *slot = self.word(word, next_vowel),
                 Token::Number(number) => {
                     let words: Vec<String> = number
                         .words()
@@ -99,15 +96,16 @@ impl Lexicon {
                         .filter(|phonemes| !phonemes.is_empty())
                         .collect();
                     *slot = words.join(" ");
-                    next_vowel = starts_with_vowel(slot).or(next_vowel);
                 }
                 Token::Punctuation(mark) => {
                     slot.push(*mark);
                     if !QUOTES.contains(*mark) {
                         next_vowel = None;
                     }
+                    continue;
                 }
             }
+            next_vowel = starts_with_vowel(slot).or(next_vowel);
         }
         let mut sentences = Vec::new();
         let mut current = String::new();
@@ -179,15 +177,15 @@ impl Lexicon {
             return None;
         }
         let without_s = &word[..word.len() - 1];
+        let long = word.len() > 4;
         let stem = if !word.ends_with("ss") && self.lookup(without_s).is_some() {
             without_s.to_owned()
-        } else if (word.ends_with("'s")
-            || (word.len() > 4 && word.ends_with("es") && !word.ends_with("ies")))
+        } else if long && word.ends_with("ies") {
+            format!("{}y", &word[..word.len() - 3])
+        } else if (word.ends_with("'s") || (long && word.ends_with("es")))
             && self.lookup(&word[..word.len() - 2]).is_some()
         {
             word[..word.len() - 2].to_owned()
-        } else if word.len() > 4 && word.ends_with("ies") {
-            format!("{}y", &word[..word.len() - 3])
         } else {
             return None;
         };
@@ -326,9 +324,7 @@ fn pieces(text: &str) -> Vec<Piece> {
     // Words and numbers next to each other are read apart (`20%`, `$5`).
     let push = |pieces: &mut Vec<Piece>, token: Token| {
         if let Some(last) = pieces.last_mut() {
-            if last.token.sounds() && token.sounds() {
-                last.space_after = true;
-            }
+            last.space_after |= last.token.sounds() && token.sounds();
         }
         pieces.push(Piece {
             token,
@@ -464,13 +460,14 @@ fn expand_honorifics(pieces: Vec<Piece>) -> Vec<Piece> {
                 _ => None,
             };
         }
-        match (honorific, expanded.last_mut()) {
-            (Some(spoken), Some(last)) => {
+        if let Some(spoken) = honorific {
+            if let Some(last) = expanded.last_mut() {
                 last.token = Token::Word(spoken.to_owned());
                 last.space_after = piece.space_after;
+                continue;
             }
-            (Some(_) | None, _) => expanded.push(piece),
         }
+        expanded.push(piece);
     }
     expanded
 }

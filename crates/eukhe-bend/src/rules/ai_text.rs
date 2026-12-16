@@ -4,9 +4,7 @@
 //! boundaries and lines of a server-sent event stream. Each is an explicit
 //! rule stated in plain words in the laws.
 
-use crate::wire::{
-    chunks, read_bool, read_optional_string, read_string, wire_text, Reader, Writer,
-};
+use crate::wire::{read_bool, read_optional_string, read_string, Reader, Writer};
 use crate::Entry;
 
 /// The digits of a Gemini id's major version: the run of ASCII digits
@@ -14,7 +12,7 @@ use crate::Entry;
 #[must_use]
 pub fn gemini_major(id: &str) -> Option<String> {
     let mut request = Writer::new();
-    request.tag(0).str(wire_text(id));
+    request.tag(0).prefix(id);
     Entry::AiText.evaluate(&mut request, read_optional_string)
 }
 
@@ -23,7 +21,7 @@ pub fn gemini_major(id: &str) -> Option<String> {
 #[must_use]
 pub fn api_version(text: &str) -> bool {
     let mut request = Writer::new();
-    request.tag(1).str(wire_text(text));
+    request.tag(1).prefix(text);
     Entry::AiText.evaluate(&mut request, read_bool)
 }
 
@@ -32,11 +30,7 @@ pub fn api_version(text: &str) -> bool {
 #[must_use]
 pub fn data_url(text: &str) -> Option<(&str, &str)> {
     let mut request = Writer::new();
-    let chunks = chunks(text);
-    request.tag(2).count(chunks.len());
-    for chunk in chunks {
-        request.str(chunk);
-    }
+    request.tag(2).chunks(text);
     let mime_chars = Entry::AiText.evaluate(&mut request, |reader| reader.optional(Reader::nat))?;
     let body = text.strip_prefix("data:")?;
     let mime_end = char_offset(body, mime_chars)?;
@@ -49,7 +43,7 @@ pub fn data_url(text: &str) -> Option<(&str, &str)> {
 #[must_use]
 pub fn event_boundary(buffer: &str) -> Option<std::ops::Range<usize>> {
     let mut request = Writer::new();
-    request.tag(3).str(wire_text(buffer));
+    request.tag(3).prefix(buffer);
     let (start, len) = Entry::AiText.evaluate(&mut request, |reader| {
         reader.optional(|span| Ok((span.nat()?, span.nat()?)))
     })?;
@@ -62,7 +56,7 @@ pub fn event_boundary(buffer: &str) -> Option<std::ops::Range<usize>> {
 #[must_use]
 pub fn lines(raw: &str) -> Vec<String> {
     let mut request = Writer::new();
-    request.tag(4).str(wire_text(raw));
+    request.tag(4).prefix(raw);
     Entry::AiText.evaluate(&mut request, |reader| reader.list(read_string))
 }
 

@@ -68,11 +68,14 @@ pub(crate) fn run_daemon_command(command: &str, args: &[String]) -> Result<Optio
         "cron" => run_cron(&mut client, args, json),
         other => bail!("Unknown daemon command: {other}"),
     });
-    match result {
-        Ok(()) => Ok(None),
-        Err(error) if json => Ok(Some(crate::json_out::report_failure(&error, true))),
-        Err(error) => Err(error),
+    if let Err(error) = result {
+        return if json {
+            Ok(Some(crate::json_out::report_failure(&error, true)))
+        } else {
+            Err(error)
+        };
     }
+    Ok(None)
 }
 
 /// The CLI's hello budget: TS `waitForHello` waits 3s; 15s lets daemons busy
@@ -185,11 +188,13 @@ pub(crate) async fn request(
     timeout_ms: u64,
 ) -> Result<DaemonResponse> {
     let command_type = command.wire_name();
-    let protocol = client
+    let Some(protocol) = client
         .hello()
         .get("protocol")
         .and_then(|value| DaemonProtocolInfo::deserialize(value).ok())
-        .ok_or_else(|| anyhow!("invalid daemon hello"))?;
+    else {
+        bail!("invalid daemon hello");
+    };
     if protocol.version < DAEMON_PROTOCOL_VERSION {
         bail!("The running Eukhe daemon does not support {command_type}.");
     }
@@ -277,9 +282,9 @@ fn parse_daemon_command(command: &str, args: &[String]) -> Result<ParsedDaemonCo
                 break;
             }
             "--socket" | "--daemon-socket" => {
-                let value = args
-                    .next()
-                    .ok_or_else(|| usage_error(format!("{arg} requires a value")))?;
+                let Some(value) = args.next() else {
+                    return Err(usage_error(format!("{arg} requires a value")));
+                };
                 parsed.socket_path = normalize_socket_path(value);
             }
             "--json" => parsed.json = true,
@@ -307,9 +312,10 @@ fn print_json(value: &Value) -> Result<()> {
 
 /// `requireActiveSessionId`: the first operand.
 fn require_active_session_id(args: &[String]) -> Result<String> {
-    args.first()
-        .cloned()
-        .ok_or_else(|| usage_error("Missing agent id or name"))
+    let Some(id) = args.first().cloned() else {
+        return Err(usage_error("Missing agent id or name"));
+    };
+    Ok(id)
 }
 
 // ---------------------------------------------------------------------------
@@ -382,7 +388,10 @@ pub(crate) fn list_sessions(data: &Value) -> Option<&[Value]> {
 }
 
 fn session_rows(data: &Value) -> Result<&[Value]> {
-    list_sessions(data).ok_or_else(|| anyhow!("Daemon returned an invalid list response"))
+    let Some(sessions) = list_sessions(data) else {
+        return Err(anyhow!("Daemon returned an invalid list response"));
+    };
+    Ok(sessions)
 }
 
 /// `resolveLiveSessionSelector`: match a name/id/session-id selector against
@@ -522,9 +531,11 @@ fn run_state(client: &mut Daemon, args: &[String], json: bool) -> Result<()> {
     let rewind_target = operands
         .next_if_eq(&"rewind-plan")
         .map(|_| {
-            let cursor = operands
-                .next()
-                .ok_or_else(|| usage_error("Usage: eukhe state rewind-plan <cursor> [<agent>]"))?;
+            let Some(cursor) = operands.next() else {
+                return Err(usage_error(
+                    "Usage: eukhe state rewind-plan <cursor> [<agent>]",
+                ));
+            };
             cursor
                 .parse()
                 .map_err(|_| usage_error(format!("invalid cursor: {cursor}")))
@@ -535,9 +546,9 @@ fn run_state(client: &mut Daemon, args: &[String], json: bool) -> Result<()> {
     let mut selector: Option<&str> = None;
     while let Some(operand) = operands.next() {
         if operand == "--since" && rewind_target.is_none() {
-            let value = operands
-                .next()
-                .ok_or_else(|| usage_error("--since requires a cursor"))?;
+            let Some(value) = operands.next() else {
+                return Err(usage_error("--since requires a cursor"));
+            };
             since = Some(value.parse().map_err(|_| {
                 usage_error(format!("invalid cursor: {value} (--since takes a number)"))
             })?);
@@ -564,14 +575,14 @@ fn run_state(client: &mut Daemon, args: &[String], json: bool) -> Result<()> {
             let plan: StateRewindPlanReply =
                 serde_json::from_value(data).context("malformed state rewind plan")?;
             let mut lines = vec![format!("rewind {} -> {}", plan.cursor, plan.target)];
-            for effect in plan.effects {
+            lines.extend(plan.effects.into_iter().map(|effect| {
                 let (verb, node) = match effect {
                     StateTreeEffect::Start(node) => ("start", node),
                     StateTreeEffect::Stop(node) => ("stop", node),
                     StateTreeEffect::Restore(node) => ("restore", node),
                 };
-                lines.push(format!("{verb} {} {}", node.kind.name(), node.key));
-            }
+                format!("{verb} {} {}", node.kind.name(), node.key)
+            }));
             println!("{}", lines.join("\n"));
             Ok(())
         });
@@ -705,11 +716,11 @@ fn state_snapshot_lines(snapshot: &StateTreeSnapshot) -> Vec<String> {
     // the depth of every parent. A top node hangs under the root (`0`).
     let mut depths: HashMap<u64, usize> = HashMap::new();
     let mut children: HashMap<u64, Vec<&StateTreeNode>> = HashMap::new();
-    for node in &snapshot.nodes {
+    snapshot.nodes.iter().for_each(|node| {
         let depth = depths.get(&node.parent).map_or(0, |depth| depth + 1);
         depths.insert(node.id, depth);
         children.entry(node.parent).or_default().push(node);
-    }
+    });
     let mut stack: Vec<&StateTreeNode> = children
         .get(&0)
         .map_or_default(|top| top.iter().rev().copied().collect());
@@ -771,11 +782,11 @@ fn parse_effects_args(args: &[String]) -> Result<EffectsRequest<'_>> {
         let [_, effect_id, word, rest @ ..] = args else {
             return Err(usage_error(EFFECTS_RESOLVE_USAGE));
         };
-        let resolution = EffectResolution::from_word(word).ok_or_else(|| {
-            usage_error(format!(
+        let Some(resolution) = EffectResolution::from_word(word) else {
+            return Err(usage_error(format!(
                 "Unknown resolution: {word} (ran or not-run).\n\n{EFFECTS_RESOLVE_USAGE}"
-            ))
-        })?;
+            )));
+        };
         (
             Some(EffectCorrection {
                 effect_id,
@@ -790,13 +801,17 @@ fn parse_effects_args(args: &[String]) -> Result<EffectsRequest<'_>> {
         }
         (None, args)
     };
-    let selector = match operands {
-        [] => None,
-        [agent] if !agent.starts_with("--") => Some(agent.as_str()),
-        [extra, ..] => return Err(unknown(extra)),
+    let Some((first, rest)) = operands.split_first() else {
+        return Ok(EffectsRequest {
+            selector: None,
+            correction,
+        });
     };
+    if !rest.is_empty() || first.starts_with("--") {
+        return Err(unknown(first));
+    }
     Ok(EffectsRequest {
-        selector,
+        selector: Some(first.as_str()),
         correction,
     })
 }
@@ -950,10 +965,10 @@ fn parse_send_args(args: &[String]) -> Result<ParsedSendArgs> {
                 });
             }
             "--from" => {
-                from_active_session_id = Some(
-                    args.next()
-                        .ok_or_else(|| usage_error("--from requires a session id or name"))?,
-                );
+                let Some(value) = args.next() else {
+                    return Err(usage_error("--from requires a session id or name"));
+                };
+                from_active_session_id = Some(value);
             }
             "--message" => {
                 if words.is_empty() {
@@ -961,9 +976,9 @@ fn parse_send_args(args: &[String]) -> Result<ParsedSendArgs> {
                         "--message must appear after the target session",
                     ));
                 }
-                let message = args
-                    .next()
-                    .ok_or_else(|| usage_error("--message requires message text"))?;
+                let Some(message) = args.next() else {
+                    return Err(usage_error("--message requires message text"));
+                };
                 if words.len() != 1 || args.next().is_some() {
                     return Err(usage_error(USAGE));
                 }
@@ -978,7 +993,9 @@ fn parse_send_args(args: &[String]) -> Result<ParsedSendArgs> {
             word => words.push(word),
         }
     }
-    let (target, parts) = words.split_first().ok_or_else(|| usage_error(USAGE))?;
+    let Some((target, parts)) = words.split_first() else {
+        return Err(usage_error(USAGE));
+    };
     let message = parts.join(" ");
     let message = message.trim();
     if message.is_empty() {
@@ -1008,10 +1025,13 @@ fn run_cron(client: &mut Daemon, args: &[String], json: bool) -> Result<()> {
 
 fn run_cron_list(client: &mut Daemon, args: &[String], json: bool) -> Result<()> {
     let operands = args.iter().skip(1);
-    let include_inactive = operands.clone().any(|arg| arg == "--all" || arg == "-a");
+    let include_inactive = operands
+        .clone()
+        .any(|arg| matches!(arg.as_str(), "--all" | "-a"));
     let selector = operands
         .map(String::as_str)
-        .find(|arg| !arg.starts_with('-') && *arg != "list");
+        .filter(|arg| !arg.starts_with('-'))
+        .find(|arg| *arg != "list");
     let active_session_id = selector
         .map(|agent| resolve_live_session_selector(client, Some(agent)))
         .transpose()?;
@@ -1037,11 +1057,13 @@ fn run_cron_list(client: &mut Daemon, args: &[String], json: bool) -> Result<()>
 
 fn run_cron_add(client: &mut Daemon, args: &[String], json: bool) -> Result<()> {
     let usage = "Usage: eukhe schedule add <agent> <schedule> -- <message>";
-    let separator = args
+    let Some(separator) = args
         .iter()
         .position(|arg| arg == "--")
         .filter(|&separator| separator > 2)
-        .ok_or_else(|| usage_error(usage))?;
+    else {
+        return Err(usage_error(usage));
+    };
     let schedule = args[2..separator].join(" ").trim().to_string();
     let message = args[separator + 1..].join(" ").trim().to_string();
     if schedule.is_empty() || message.is_empty() {
@@ -1124,22 +1146,8 @@ fn cron_datetime(value: Option<&Value>) -> String {
     let hour12 = (hour24 + 11) % 12 + 1;
     let meridiem = if hour24 < 12 { "AM" } else { "PM" };
     let days = (ms / 1000) / 86_400;
-    let (year, month, day) = civil_from_days(days);
+    let (year, month, day) = eukhe_types::calendar::civil_from_days(days as i64);
     format!("{month}/{day}/{year}, {hour12}:{minute:02}:{second:02} {meridiem}")
-}
-
-/// Civil date from days since the epoch (Howard Hinnant's algorithm).
-fn civil_from_days(days: u64) -> (i64, u32, u32) {
-    let z = days as i64 + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    (if month <= 2 { y + 1 } else { y }, month, day)
 }
 
 #[cfg(test)]
