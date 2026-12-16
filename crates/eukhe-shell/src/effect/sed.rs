@@ -1,7 +1,7 @@
 //! The `sed` row of the classification table: a `sed` step reads unless
 //! it edits in place, and only while every script is a known-safe form.
 
-use super::long;
+use super::{long, long_value, short_value};
 use eukhe_types::shell::{ShellEffect, ShellEffects};
 
 /// `sed` long options that only change how the script reads its input
@@ -19,78 +19,67 @@ const SED_LONG: &[&str] = &[
 ];
 
 /// The scripts given by option, operands and in-place flag.
-struct SedCall<'a> {
+pub(super) struct SedCall<'a> {
     scripts: Vec<&'a str>,
     operands: Vec<&'a str>,
     in_place: bool,
     script_file: bool,
 }
 
-/// The effects of `sed` with `args`: every script must be a known-safe
-/// form, with no `e`, `r`, `w` command and no `e` or `w` flag of `s`.
-pub(super) fn classify(args: &[String]) -> ShellEffects {
-    let Some(mut call) = sed_call(args) else {
+/// Only known-safe scripts can be classified as reads or in-place writes.
+pub(super) fn classify(parsed: Option<SedCall<'_>>) -> ShellEffects {
+    let Some(call) = parsed else {
         return ShellEffects::of(&[ShellEffect::Exec]);
     };
-    if call.script_file {
-        return ShellEffects::of(&[ShellEffect::Exec]);
-    }
-    // Without `-e`, the first operand is the script.
-    if call.scripts.is_empty() {
-        match call.operands.first() {
-            Some(script) => call.scripts.push(script),
-            None => return ShellEffects::of(&[ShellEffect::Read]),
-        }
-    }
-    if !call.scripts.into_iter().all(known_script) {
+    let scripts = if call.scripts.is_empty() {
+        call.operands.get(..1).unwrap_or_default()
+    } else {
+        &call.scripts
+    };
+    if call.script_file || !scripts.iter().copied().all(known_script) {
         ShellEffects::of(&[ShellEffect::Exec])
-    } else if call.in_place {
+    } else if call.in_place && !scripts.is_empty() {
         ShellEffects::of(&[ShellEffect::Write])
     } else {
         ShellEffects::of(&[ShellEffect::Read])
     }
 }
 
-/// Only file operands of an in-place edit, never the script.
-pub(super) fn in_place_files(args: &[String]) -> impl Iterator<Item = &str> {
-    sed_call(args)
-        .filter(|call| call.in_place)
-        .into_iter()
-        .flat_map(|call| {
-            let skip = usize::from(call.scripts.is_empty() && !call.script_file);
-            call.operands.into_iter().skip(skip)
-        })
+impl<'a> SedCall<'a> {
+    /// With no `-e` or `-f`, the first operand is the script.
+    pub(super) fn in_place_files(&self) -> &[&'a str] {
+        if !self.in_place {
+            return &[];
+        }
+        let skip = usize::from(self.scripts.is_empty() && !self.script_file);
+        self.operands.get(skip..).unwrap_or_default()
+    }
 }
 
 /// The options and operands of `args`; `None` when an option is unknown
 /// or `-e` lacks its script.
-fn sed_call(args: &[String]) -> Option<SedCall<'_>> {
+pub(super) fn parse(args: &[String]) -> Option<SedCall<'_>> {
     let mut call = SedCall {
         scripts: Vec::new(),
         operands: Vec::new(),
         in_place: false,
         script_file: false,
     };
-    let mut options_end = false;
-    let mut rest = args.iter();
+    let mut rest = args.iter().map(String::as_str);
     while let Some(arg) = rest.next() {
-        if options_end || arg == "-" || !arg.starts_with('-') {
+        if arg == "-" || !arg.starts_with('-') {
             call.operands.push(arg);
         } else if arg == "--" {
-            options_end = true;
+            call.operands.extend(rest);
+            break;
         } else if arg.starts_with("--") {
             if long(arg, "in-place") {
                 call.in_place = true;
             } else if long(arg, "expression") {
-                match arg.split_once('=') {
-                    Some((_, script)) => call.scripts.push(script),
-                    None => call.scripts.push(rest.next()?),
-                }
+                call.scripts.push(long_value(arg, &mut rest)?);
             } else if long(arg, "file") {
                 call.script_file = true;
-                if !arg.contains('=') {
-                    rest.next()?;
-                }
+                long_value(arg, &mut rest)?;
             } else if !SED_LONG.iter().any(|name| long(arg, name)) {
                 return None;
             }
@@ -106,20 +95,12 @@ fn sed_call(args: &[String]) -> Option<SedCall<'_>> {
                     }
                     'f' => {
                         call.script_file = true;
-                        if flags[at + 1..].is_empty() {
-                            rest.next()?;
-                        }
+                        short_value(&flags[at + 1..], &mut rest)?;
                         break;
                     }
-                    // The rest of the word, else the next word, is the
-                    // script.
+                    // The value is the script, not a file.
                     'e' => {
-                        let attached = &flags[at + 1..];
-                        if attached.is_empty() {
-                            call.scripts.push(rest.next()?);
-                        } else {
-                            call.scripts.push(attached);
-                        }
+                        call.scripts.push(short_value(&flags[at + 1..], &mut rest)?);
                         break;
                     }
                     _ => return None,

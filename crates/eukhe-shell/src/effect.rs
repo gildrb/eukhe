@@ -5,7 +5,9 @@
 
 mod git;
 mod sed;
-pub(crate) mod targets;
+mod targets;
+
+use std::path::{Path, PathBuf};
 
 use eukhe_types::shell::{ShellEffect, ShellEffects};
 
@@ -385,6 +387,22 @@ fn collected(name: &str) -> Option<&'static Valued> {
         .map(|(_, valued)| valued)
 }
 
+/// An attached long value may be empty (`--name=`); only an absent `=`
+/// consumes the next word.
+fn long_value<'a>(arg: &'a str, rest: &mut impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    arg.split_once('=')
+        .map_or_else(|| rest.next(), |(_, value)| Some(value))
+}
+
+/// A short option consumes the remainder of its cluster or the next word.
+fn short_value<'a>(tail: &'a str, rest: &mut impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    if tail.is_empty() {
+        rest.next()
+    } else {
+        Some(tail)
+    }
+}
+
 /// The values the valued options of `valued` give in `args`: the word
 /// after the long or short option when its value is the next word, the
 /// attached value of a long `--name=VALUE` and of a short `-oVALUE`.
@@ -396,23 +414,14 @@ fn option_values<'a>(args: &'a [String], valued: &'a Valued) -> impl Iterator<It
         .take_while(|arg| *arg != "--");
     std::iter::from_fn(move || loop {
         let arg = rest.next()?;
-        if let Some(name) = arg.strip_prefix("--") {
-            if let Some((_, value)) = name.split_once('=') {
-                if valued.long.iter().any(|full| long(arg, full)) {
-                    return Some(value);
-                }
-            } else if valued.long.iter().any(|full| long(arg, full)) {
-                return rest.next();
+        if arg.starts_with("--") {
+            if valued.long.iter().any(|full| long(arg, full)) {
+                return long_value(arg, &mut rest);
             }
-        } else if let Some(flags) = arg.strip_prefix('-').filter(|flags| !flags.is_empty()) {
+        } else if let Some(flags) = arg.strip_prefix('-') {
             for (at, letter) in flags.char_indices() {
                 if valued.short.contains(letter) {
-                    let attached = &flags[at + letter.len_utf8()..];
-                    return Some(if attached.is_empty() {
-                        rest.next()?
-                    } else {
-                        attached
-                    });
+                    return short_value(&flags[at + letter.len_utf8()..], &mut rest);
                 }
             }
         }
@@ -467,11 +476,17 @@ fn operand_words<'a>(args: &'a [String], valued: &'a [&'a str]) -> impl Iterator
     })
 }
 
-/// The effects of a step with the assignments `assigns` and the expanded
-/// words `words` (no words: only assignments or redirections, which change
+/// Collect a step's output paths from its original arguments, then classify
+/// the step (no words: only assignments or redirections, which change
 /// shell state). A `git` step that is not `Exec` is rewritten in place
 /// ([`git::classify`]).
-pub(crate) fn classify(assigns: &[(String, String)], words: &mut Vec<String>) -> ShellEffects {
+pub(crate) fn classify(
+    cwd: &Path,
+    outputs: &mut Vec<PathBuf>,
+    assigns: &[(String, String)],
+    words: &mut Vec<String>,
+) -> ShellEffects {
+    let sed = targets::collect(cwd, words, outputs);
     let read = ShellEffects::of(&[ShellEffect::Read]);
     let write = ShellEffects::of(&[ShellEffect::Write]);
     let exec = ShellEffects::of(&[ShellEffect::Exec]);
@@ -492,7 +507,7 @@ pub(crate) fn classify(assigns: &[(String, String)], words: &mut Vec<String>) ->
         // changes the environment, as an assignment does.
         name if name.contains('/') || name == "export" => exec,
         "git" => git::classify(words),
-        "sed" => sed::classify(args),
+        "sed" => sed::classify(sed),
         "find"
             if args.iter().any(|arg| {
                 matches!(
@@ -856,6 +871,8 @@ mod tests {
             .iter()
             .map(|(assigns, words)| {
                 classify(
+                    Path::new("."),
+                    &mut Vec::new(),
                     &assigns
                         .iter()
                         .map(|(name, value)| (name.to_string(), value.to_string()))
@@ -1081,7 +1098,7 @@ mod tests {
         .iter()
         .map(|words| {
             let mut words: Vec<String> = words.iter().map(ToString::to_string).collect();
-            classify(&[], &mut words);
+            classify(Path::new("."), &mut Vec::new(), &[], &mut words);
             words
         })
         .collect();

@@ -26,7 +26,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 
 use crate::coreutils::{self, Io};
-use crate::effect::{classify, reads_cwd, shallow_list, targets};
+use crate::effect::{classify, reads_cwd, shallow_list};
 use crate::expand::Scope;
 use crate::parse::{self, Command, FileMode, Link, Pipeline, Redirect};
 use crate::paths::Judged;
@@ -500,10 +500,9 @@ impl Shell {
             redirects,
         } = expanded;
         let cwd_read = reads_cwd(argv);
-        targets::collect(&self.cwd, argv, outputs);
         let mut own_written = None;
         let mut parts = vec![StepPart {
-            own: classify(assigns, argv),
+            own: classify(&self.cwd, outputs, assigns, argv),
             names_secret: false,
             writes_own: false,
         }];

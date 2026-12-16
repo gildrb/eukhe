@@ -177,16 +177,24 @@ fn git_targets(cwd: &Path, words: &[String], outputs: &mut Vec<PathBuf>) {
     }
 }
 
-pub(crate) fn collect(cwd: &Path, words: &[String], outputs: &mut Vec<PathBuf>) {
-    let Some((program, args)) = words.split_first() else {
-        return;
-    };
+/// Reserve paths before any command rewrite. Keep the parsed `sed` call
+/// for classification, which also needs its scripts.
+pub(super) fn collect<'a>(
+    cwd: &Path,
+    words: &'a [String],
+    outputs: &mut Vec<PathBuf>,
+) -> Option<sed::SedCall<'a>> {
+    let (program, args) = words.split_first()?;
     let name = program.rsplit('/').next().unwrap_or_default();
     let path = |file: &str| (!file.is_empty() && file != "/dev/null").then(|| cwd.join(file));
     match name {
         "git" => git_targets(cwd, words, outputs),
         "cp" | "mv" | "ln" | "install" => transfer(cwd, name, args, outputs),
-        "sed" => outputs.extend(sed::in_place_files(args).filter_map(path)),
+        "sed" => {
+            let call = sed::parse(args)?;
+            outputs.extend(call.in_place_files().iter().copied().filter_map(path));
+            return Some(call);
+        }
         "dd" => outputs.extend(args.iter().filter_map(|arg| path(arg.strip_prefix("of=")?))),
         "uniq" | "xxd" => {
             let valued = if name == "uniq" { UNIQ } else { XXD };
@@ -205,9 +213,7 @@ pub(crate) fn collect(cwd: &Path, words: &[String], outputs: &mut Vec<PathBuf>) 
             );
         }
         _ => {
-            let Some(valued) = collected(name) else {
-                return;
-            };
+            let valued = collected(name)?;
             let mode = matches!(name, "chmod" | "chown" | "chgrp")
                 && option_values(args, &CHMOD_REFERENCE).next().is_none();
             outputs.extend(
@@ -218,6 +224,7 @@ pub(crate) fn collect(cwd: &Path, words: &[String], outputs: &mut Vec<PathBuf>) 
             );
         }
     }
+    None
 }
 
 #[cfg(test)]
@@ -233,7 +240,7 @@ mod tests {
         let claims = |command: &str| {
             let words: Vec<_> = command.split_whitespace().map(str::to_owned).collect();
             let mut out = Vec::new();
-            collect(&root, &words, &mut out);
+            let _ = collect(&root, &words, &mut out);
             out
         };
         for (command, files) in [
