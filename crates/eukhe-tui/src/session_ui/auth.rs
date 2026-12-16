@@ -2,7 +2,7 @@
 //! auth panel, the parked model sign-in, and the `/mcp` auth flow.
 use super::{
     picker_viewport_rows, AgentView, AuthSelectorAction, AuthSelectorKind, DaemonCommand, Duration,
-    Map, ModelSelectionApplied, Result, SessionUi, UI_REQUEST_TIMEOUT_MS,
+    Map, ModelSelectionApplied, SessionUi, UI_REQUEST_TIMEOUT_MS,
 };
 
 /// The outcome of one daemon `set_model` attempt: the switch landed, the
@@ -52,7 +52,7 @@ impl SessionUi {
         &mut self,
         kind: AuthSelectorKind,
         view: &mut AgentView,
-    ) -> Result<()> {
+    ) {
         let Some(auth) = self.provider_auth.clone() else {
             let command = if kind == AuthSelectorKind::Login {
                 "/login"
@@ -63,7 +63,7 @@ impl SessionUi {
                 &format!("{command} is not available in this client yet"),
                 view,
             );
-            return Ok(());
+            return;
         };
         let rows = match kind {
             AuthSelectorKind::Login => auth.0.login_options().await,
@@ -74,12 +74,11 @@ impl SessionUi {
                 "No stored credentials to remove. /logout only removes credentials saved by /login; environment variables and models.json config are unchanged.",
                 view,
             );
-            return Ok(());
+            return;
         }
         view.editor.set_text("");
         view.provider_auth = Some(crate::provider_auth::ProviderAuthSelector::new(kind, rows));
         self.dirty = true;
-        Ok(())
     }
 
     /// `/login <provider>`: the provider's login started as Enter on its
@@ -423,7 +422,7 @@ impl SessionUi {
         &mut self,
         resolved: &eukhe_types::slash_commands::ResolvedSlashCommand,
         view: &mut AgentView,
-    ) -> Result<()> {
+    ) {
         // `/mcp` is menu-only: the TS `handleMcpCommand` typed subcommands
         // (login/logout/...) are deliberately removed -- the connections
         // view resolves its own auth internally, and a submitted argument
@@ -432,10 +431,9 @@ impl SessionUi {
             view.editor
                 .set_text(&format!("/{} {}", resolved.original_name, resolved.args));
             self.error_row("Usage: /mcp (Tab filters the menu)", view);
-            return Ok(());
+            return;
         }
-        self.open_mcp_view("/mcp", view, "").await?;
-        Ok(())
+        self.open_mcp_view("/mcp", view, "").await;
     }
 
     /// Run one internal MCP auth request (the `/mcp` view's resolution):
@@ -477,7 +475,7 @@ impl SessionUi {
         command: &str,
         view: &mut AgentView,
         search: &str,
-    ) -> Result<()> {
+    ) {
         let data = match self
             .bounded_request(
                 Duration::from_millis(UI_REQUEST_TIMEOUT_MS),
@@ -492,7 +490,7 @@ impl SessionUi {
             Ok(data) => data,
             Err(error) => {
                 self.note(&format!("{command} failed: {error:#}"), view);
-                return Ok(());
+                return;
             }
         };
         let mut mcp_view = crate::mcp_view::McpView::from_response(
@@ -504,7 +502,6 @@ impl SessionUi {
         }
         view.mcp_view = Some(mcp_view);
         self.dirty = true;
-        Ok(())
     }
 
     /// One key press while the `/mcp` connections view is open: Esc or

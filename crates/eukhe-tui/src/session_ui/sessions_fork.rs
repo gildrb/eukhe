@@ -210,11 +210,11 @@ impl SessionUi {
         &mut self,
         action: UserMessageSelectorAction,
         view: &mut AgentView,
-    ) -> Result<()> {
+    ) {
         match action {
             UserMessageSelectorAction::Select(entry_id) => {
                 view.fork_selector = None;
-                self.fork(&entry_id, None, view).await?;
+                self.fork(&entry_id, None, view).await;
             }
             UserMessageSelectorAction::Cancel => {
                 view.fork_selector = None;
@@ -222,7 +222,6 @@ impl SessionUi {
             UserMessageSelectorAction::None => {}
         }
         self.dirty = true;
-        Ok(())
     }
 
     /// The `fork` request (TS `AgentSessionRuntime.fork`): the worker
@@ -232,7 +231,7 @@ impl SessionUi {
         entry_id: &str,
         position: Option<eukhe_types::daemon::ForkPosition>,
         view: &mut AgentView,
-    ) -> Result<()> {
+    ) {
         let data = match self
             .bounded_request(
                 Duration::from_millis(UI_REQUEST_TIMEOUT_MS * 3),
@@ -249,11 +248,11 @@ impl SessionUi {
             Ok(data) => data,
             Err(error) => {
                 self.note(&format!("fork failed: {error:#}"), view);
-                return Ok(());
+                return;
             }
         };
         if data.get("cancelled").and_then(Value::as_bool) == Some(true) {
-            return Ok(());
+            return;
         }
         self.rebuild_transcript(view).await;
         let selected_text = data.get("selectedText").and_then(Value::as_str);
@@ -263,7 +262,6 @@ impl SessionUi {
         }
         self.note("Forked to new session", view);
         self.dirty = true;
-        Ok(())
     }
 
     /// `/clone` (TS `handleCloneCommand`): fork at the current leaf.
@@ -287,7 +285,7 @@ impl SessionUi {
             return Ok(());
         }
         self.fork(leaf_id, Some(eukhe_types::daemon::ForkPosition::At), view)
-            .await?;
+            .await;
         self.note("Cloned to new session", view);
         self.dirty = true;
         Ok(())
@@ -420,7 +418,7 @@ impl SessionUi {
 
     /// `/switch`: resolve the argument against the cached `/list` rows (1-based
     /// index or session id), then reattach.
-    pub(super) async fn switch_to(&mut self, target: &str, view: &mut AgentView) -> Result<()> {
+    pub(super) async fn switch_to(&mut self, target: &str, view: &mut AgentView) {
         let id = match target.parse::<usize>() {
             Ok(index) => self
                 .list_rows
@@ -431,7 +429,7 @@ impl SessionUi {
         };
         if id == self.active_session_id {
             self.note("already attached to that session", view);
-            return Ok(());
+            return;
         }
         // The draft in the editor belongs to the session being left: stash
         // it as that session's restore-on-reopen head and clear the editor,
@@ -456,7 +454,6 @@ impl SessionUi {
                 self.note(&format!("switch to {id} failed: {error:#}"), view);
             }
         }
-        Ok(())
     }
 }
 

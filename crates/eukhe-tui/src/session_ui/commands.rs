@@ -121,7 +121,7 @@ impl SessionUi {
                 if args.is_empty() {
                     self.note("usage: /switch <n|id> (run /list first)", view);
                 } else {
-                    self.switch_to(&args, view).await?;
+                    self.switch_to(&args, view).await;
                 }
                 return Ok(());
             }
@@ -378,7 +378,7 @@ impl SessionUi {
                     .and_then(|_| selector.split_once('/'))
                     .filter(|(provider, model_id)| !provider.is_empty() && !model_id.is_empty());
                 if selector.is_empty() {
-                    self.open_model_hub(view, target).await?;
+                    self.open_model_hub(view, target).await;
                     return Ok(());
                 }
                 let Some((provider, model_id)) = all_roles else {
@@ -518,8 +518,7 @@ impl SessionUi {
             // login adds an account.
             "login" => {
                 if resolved.args.is_empty() {
-                    self.open_provider_auth(AuthSelectorKind::Login, view)
-                        .await?;
+                    self.open_provider_auth(AuthSelectorKind::Login, view).await;
                 } else if resolved.args.contains(char::is_whitespace) {
                     self.usage_error(
                         &format!("/{} {}", resolved.original_name, resolved.args),
@@ -536,7 +535,7 @@ impl SessionUi {
             "logout" => {
                 if resolved.args.is_empty() {
                     self.open_provider_auth(AuthSelectorKind::Logout, view)
-                        .await?;
+                        .await;
                 } else {
                     self.logout_account(&resolved.args, view).await;
                 }
@@ -658,7 +657,7 @@ impl SessionUi {
             // flows run in the client process (the composition root's
             // hook); the other management subcommands surface through the
             // `mcp` CLI command instead of the TUI.
-            "mcp" => self.handle_mcp_command(resolved, view).await?,
+            "mcp" => self.handle_mcp_command(resolved, view).await,
             // `/plugins [search]` (TS `handlePluginsCommand` ->
             // `showServiceCatalogPicker`): the external-services catalog
             // picker. This client folds the catalog into the `/mcp` view
@@ -666,7 +665,7 @@ impl SessionUi {
             // surfaces), so the command opens that view; an argument
             // prefills its search field like TS's initial search.
             "plugins" => {
-                self.open_mcp_view("/plugins", view, "").await?;
+                self.open_mcp_view("/plugins", view, "").await;
                 let search = resolved.args.trim();
                 if !search.is_empty() {
                     if let Some(mcp) = view.mcp_view.as_mut() {
@@ -786,7 +785,7 @@ impl SessionUi {
                 if sub.first().is_some_and(|word| word == "model") {
                     if resolved.args.trim().is_empty() {
                         self.open_model_hub(view, Some(HubTarget::Role(ModelRole::Memory)))
-                            .await?;
+                            .await;
                     } else {
                         self.usage_error(text, "/memory model", view);
                     }

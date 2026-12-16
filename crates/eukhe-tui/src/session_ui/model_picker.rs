@@ -3,7 +3,7 @@
 //! and the model/thinking-level application paths.
 use super::{
     streaming_tray_hint, AgentView, ChatEntry, CurrentModel, CycleDirection, DaemonCommand,
-    Duration, Map, ModelPicker, ModelPickerOptions, ModelSelectionApplied, Result, SessionUi,
+    Duration, Map, ModelPicker, ModelPickerOptions, ModelSelectionApplied, SessionUi,
     SetModelOutcome, StatusKind, SwitchScope, UI_REQUEST_TIMEOUT_MS,
 };
 use crate::client_settings::{all_roles_note, ModelRoleSource};
@@ -85,11 +85,7 @@ impl SessionUi {
     /// Open the `/model` hub (TS `showModelSelector` -> the model hub) on
     /// its rows, or at `target`'s model step. A stale catalog refreshes in
     /// the background and lands in the open hub.
-    pub(crate) async fn open_model_hub(
-        &mut self,
-        view: &mut AgentView,
-        target: Option<HubTarget>,
-    ) -> Result<()> {
+    pub(crate) async fn open_model_hub(&mut self, view: &mut AgentView, target: Option<HubTarget>) {
         let rows = self.model_role_rows(view);
         view.model_hub = Some(ModelHub::new(
             rows,
@@ -102,7 +98,6 @@ impl SessionUi {
             self.spawn_model_catalog_refresh();
         }
         self.dirty = true;
-        Ok(())
     }
 
     /// The session's model as a `provider/id` selector (empty: none).

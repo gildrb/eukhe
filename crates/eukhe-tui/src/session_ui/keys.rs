@@ -285,7 +285,8 @@ impl SessionUi {
         }
         if let Some(selector) = &mut view.fork_selector {
             let action = selector.handle_key(kb, &id);
-            return self.apply_fork_selector_action(action, view).await;
+            self.apply_fork_selector_action(action, view).await;
+            return Ok(());
         }
         if let Some(confirm) = &mut view.confirm {
             let action = confirm.handle_key(kb, &id);
@@ -670,7 +671,7 @@ impl SessionUi {
             // this same press must not materialize a dropdown over the
             // hub on the next idle tick.
             view.editor.cancel_autocomplete();
-            self.open_model_hub(view, None).await?;
+            self.open_model_hub(view, None).await;
             self.dirty = true;
             return Ok(());
         }
@@ -911,7 +912,7 @@ impl SessionUi {
                         self.picker_restored_draft = true;
                     });
                     self.sync_queue_selection(view);
-                    self.open_mcp_view("/mcp", view, partial.trim()).await?;
+                    self.open_mcp_view("/mcp", view, partial.trim()).await;
                     // A failed roster load leaves no view mounted: the
                     // editor keeps the restored draft (nothing lost), but
                     // the flag must not leak into the NEXT picker -- its
