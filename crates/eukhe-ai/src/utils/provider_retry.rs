@@ -13,7 +13,7 @@ use super::headers::joined_header;
 use super::js::js_parse_float;
 use super::now_ms;
 use super::retry::RetryWait;
-use super::sleep::timer_duration;
+use super::sleep::{sleep, timer_duration};
 use eukhe_types::calendar::checked_epoch_ms;
 
 const DEFAULT_MAX_RETRY_DELAY_MS: f64 = 60_000.0;
@@ -285,20 +285,11 @@ fn create_abort_error() -> Thrown {
 
 /// Sleep `ms` (at least 0) unless `signal` aborts.
 async fn abortable_sleep(ms: f64, signal: Option<&AbortSignal>) -> Result<(), Thrown> {
-    let duration = timer_duration(ms.max(0.0));
     let Some(signal) = signal else {
-        tokio::time::sleep(duration).await;
+        tokio::time::sleep(timer_duration(ms)).await;
         return Ok(());
     };
-    if signal.aborted() {
-        return Err(create_abort_error());
-    }
-    let token = signal.cancellation_token();
-    tokio::select! {
-        biased;
-        () = token.cancelled() => Err(create_abort_error()),
-        () = tokio::time::sleep(duration) => Ok(()),
-    }
+    sleep(ms, signal).await.map_err(|_| create_abort_error())
 }
 
 /// Reproduce the retry behavior of the `OpenAI` and Anthropic SDKs with an

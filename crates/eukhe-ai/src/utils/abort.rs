@@ -13,12 +13,19 @@ fn abort_reason(signal: &AbortSignal) -> Thrown {
         .unwrap_or_else(|| ErrorObject::named("AbortError", "The operation was aborted").thrown())
 }
 
+/// Register before the race starts. Dropping a losing wait cancels only
+/// its private token so the next registration can prune the follower.
+pub(crate) fn registered_abort(signal: &AbortSignal) -> impl Future<Output = ()> + 'static {
+    let guard = signal.cancellation_token().drop_guard();
+    async move { guard.token().cancelled().await }
+}
+
 /// A future that resolves only when `signal` aborts; it never resolves
 /// without one. The losing branch of a `select!` against a wait that must be
 /// cancelled by an abort.
 pub async fn abort_wait(signal: Option<&AbortSignal>) {
     match signal {
-        Some(signal) => signal.cancellation_token().cancelled_owned().await,
+        Some(signal) => registered_abort(signal).await,
         None => std::future::pending().await,
     }
 }
@@ -51,10 +58,10 @@ pub async fn race_with_abort_signal<T: Send + 'static>(
         return Err(abort_reason(signal));
     }
     let mut handle = tokio::spawn(operation);
-    let token = signal.cancellation_token();
+    let aborted = registered_abort(signal);
     tokio::select! {
         biased;
-        () = token.cancelled() => Err(abort_reason(signal)),
+        () = aborted => Err(abort_reason(signal)),
         joined = &mut handle => match joined {
             Ok(result) => result,
             Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),

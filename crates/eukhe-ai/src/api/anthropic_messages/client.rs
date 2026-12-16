@@ -5,6 +5,7 @@
 //! `APIConnectionError`, `APIConnectionTimeoutError`, `APIUserAbortError`).
 
 use std::collections::HashSet;
+use std::future::Future;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -15,6 +16,7 @@ use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 
 use super::federation::FederationAuth;
 use crate::types::FetchFunction;
+use crate::utils::abort::registered_abort;
 use crate::utils::diagnostics::{type_error, ErrorObject, Thrown};
 use crate::utils::js::{js_to_string, js_truthy, json_stringify};
 
@@ -383,16 +385,24 @@ impl SdkClient {
                 }),
             }
         };
-        match signal {
-            Some(signal) => {
-                let token = signal.cancellation_token();
-                tokio::select! {
-                    result = timed => result,
-                    () = token.cancelled() => Err(SendError::Aborted),
-                }
-            }
-            None => timed.await,
-        }
+        operation_or_abort(timed, signal)
+            .await
+            .unwrap_or(Err(SendError::Aborted))
+    }
+}
+
+/// Fetch and body reads race cancellation with equal priority.
+pub(super) async fn operation_or_abort<T>(
+    operation: impl Future<Output = T>,
+    signal: Option<&AbortSignal>,
+) -> Option<T> {
+    let Some(signal) = signal else {
+        return Some(operation.await);
+    };
+    let aborted = registered_abort(signal);
+    tokio::select! {
+        result = operation => Some(result),
+        () = aborted => None,
     }
 }
 

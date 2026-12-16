@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use eukhe_chord::context::{AbortError, AbortSignal};
 
+use super::abort::registered_abort;
 use super::diagnostics::Thrown;
 
 /// Largest `setTimeout` delay Node accepts (2^31 - 1 ms).
@@ -31,10 +32,10 @@ pub fn timer_duration(ms: f64) -> Duration {
 /// during the sleep.
 pub async fn sleep(ms: f64, signal: &AbortSignal) -> Result<(), Thrown> {
     signal.throw_if_aborted()?;
-    let token = signal.cancellation_token();
+    let aborted = registered_abort(signal);
     tokio::select! {
         biased;
-        () = token.cancelled() => Err(signal.reason().unwrap_or_else(|| std::sync::Arc::new(AbortError))),
+        () = aborted => Err(signal.reason().unwrap_or_else(|| std::sync::Arc::new(AbortError))),
         () = tokio::time::sleep(timer_duration(ms)) => Ok(()),
     }
 }

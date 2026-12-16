@@ -10,6 +10,7 @@ use crate::api::openai_responses_shared::stream::Processor;
 use crate::api::openai_responses_shared::tags::EventType;
 use crate::api::openai_responses_shared::GrammarToolInputProperties;
 use crate::quota::CredentialId;
+use crate::utils::abort::registered_abort;
 use crate::utils::diagnostics::Thrown;
 use crate::utils::event_stream::AssistantMessageEventStream;
 use crate::utils::js::{js_trim, json_stringify};
@@ -239,9 +240,9 @@ async fn read_sse_chunk(
     if signal.aborted() {
         return Err(aborted_error());
     }
-    let token = signal.cancellation_token();
+    let aborted = registered_abort(signal);
     let next = tokio::select! {
-        () = token.cancelled() => return Err(aborted_error()),
+        () = aborted => return Err(aborted_error()),
         next = body.next() => next,
     };
     if signal.aborted() {

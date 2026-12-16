@@ -4,6 +4,7 @@
 use eukhe_chord::context::AbortSignal;
 use eukhe_types::pi_ai::JsonValue;
 
+use super::client::operation_or_abort;
 use super::tags::EventType;
 use super::StreamFailure;
 use crate::api::sse::{Decoder, Dialect, ServerSentEvent};
@@ -90,18 +91,9 @@ impl AnthropicEvents {
             if self.signal.as_ref().is_some_and(AbortSignal::aborted) {
                 return Err(aborted_error());
             }
-            let chunk = match &self.signal {
-                Some(signal) => {
-                    let token = signal.cancellation_token();
-                    tokio::select! {
-                        chunk = self.response.chunk() => chunk,
-                        () = token.cancelled() => {
-                            return Err(aborted_error());
-                        }
-                    }
-                }
-                None => self.response.chunk().await,
-            };
+            let chunk = operation_or_abort(self.response.chunk(), self.signal.as_ref())
+                .await
+                .ok_or_else(aborted_error)?;
             let Some(bytes) =
                 chunk.map_err(|error| StreamFailure::plain(type_error(error.to_string())))?
             else {

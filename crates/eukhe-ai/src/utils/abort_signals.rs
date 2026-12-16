@@ -4,6 +4,8 @@ use eukhe_chord::context::{AbortController, AbortSignal};
 use futures::future::{select, select_all, Either};
 use tokio_util::sync::CancellationToken;
 
+use super::abort::registered_abort;
+
 /// The abort listeners of a combined signal.
 #[derive(Debug)]
 struct Listeners {
@@ -91,7 +93,7 @@ pub fn combine_abort_signals(signals: &[Option<AbortSignal>]) -> CombinedAbortSi
             let aborts = select_all(
                 watched
                     .iter()
-                    .map(|signal| Box::pin(signal.cancellation_token().cancelled_owned())),
+                    .map(|signal| Box::pin(registered_abort(signal))),
             );
             let stopped = Box::pin(stop.clone().cancelled_owned());
             if let Either::Left((((), index, _), _)) = select(aborts, stopped).await {
