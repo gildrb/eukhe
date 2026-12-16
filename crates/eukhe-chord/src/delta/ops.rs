@@ -360,36 +360,17 @@ impl WireOp {
     ///
     /// The TS `TypeError` message for a malformed tuple, or [`UnsafePathError`] for an unsafe segment.
     pub fn from_json(op: &JsonValue) -> Result<Self, DeltaError> {
-        assert_valid_wire_op(op)?;
-        let items = op.as_array().unwrap_or_default();
-        let verb = items[0].as_str().unwrap_or_default();
-        let wire_path = |value: &JsonValue| match value {
-            JsonValue::Number(_) => WirePath::Id(path_id(value)),
-            path => WirePath::Inline(segments(path)),
-        };
-        // Arity tells whether a ref is present: the short forms omit it.
-        let short = (verb == "d" && items.len() == 1)
-            || (verb != "d" && verb != "p" && items.len() == 2)
-            || (verb == "p" && items.len() == 4);
-        let (path, rest) = if short || verb == "r" || verb == "#" {
-            (WirePath::Previous, &items[1..])
-        } else {
-            (wire_path(&items[1]), &items[2..])
-        };
-        Ok(match verb {
-            "r" => Self::Replace(items[1].clone()),
-            "#" => Self::Define(path_id(&items[1]), segments(&items[2])),
-            "s" => Self::Set(path, rest[0].clone()),
-            "d" => Self::Delete(path),
-            "a" => Self::Append(path, rest[0].as_str().unwrap_or_default().to_owned()),
-            "t" => Self::Truncate(path, count(&rest[0])),
-            "p" => Self::Splice(
-                path,
-                count(&rest[0]),
-                count(&rest[1]),
-                rest[2].as_array().unwrap_or_default().to_vec(),
-            ),
-            _ => Self::Move(path, permutation(&rest[0])),
+        Ok(match wire_tuple(op)? {
+            WireTuple::Replace(value) => Self::Replace(value.clone()),
+            WireTuple::Define(id, path) => Self::Define(path_id(id), segments(path)),
+            WireTuple::Set(path, value) => Self::Set(path.decode(), value.clone()),
+            WireTuple::Delete(path) => Self::Delete(path.decode()),
+            WireTuple::Append(path, text) => Self::Append(path.decode(), text.to_owned()),
+            WireTuple::Truncate(path, n) => Self::Truncate(path.decode(), count(n)),
+            WireTuple::Splice(path, index, remove, items) => {
+                Self::Splice(path.decode(), count(index), count(remove), items.to_vec())
+            }
+            WireTuple::Move(path, order) => Self::Move(path.decode(), permutation(order)),
         })
     }
 }
@@ -574,21 +555,18 @@ fn unknown_verb(value: &JsonValue) -> DeltaError {
 
 /// Validate the payload shared by typed and wire splice tuples: index, remove
 /// count, and item array.
-fn assert_splice_payload(
+fn splice_items<'a>(
     index: &JsonValue,
     remove: &JsonValue,
-    items: &JsonValue,
-) -> Result<(), DeltaError> {
+    items: &'a JsonValue,
+) -> Result<&'a [JsonValue], DeltaError> {
     if !is_non_negative_integer(index) {
         return Err(DeltaError::Type("p index"));
     }
     if !is_non_negative_integer(remove) {
         return Err(DeltaError::Type("p remove"));
     }
-    if !items.is_array() {
-        return Err(DeltaError::Type("p items"));
-    }
-    Ok(())
+    items.as_array().ok_or(DeltaError::Type("p items"))
 }
 
 /// The non-empty tuple every op starts with.
@@ -641,7 +619,7 @@ pub fn assert_valid_op(op: &JsonValue) -> Result<(), DeltaError> {
                 return Err(DeltaError::Type("p arity"));
             }
             assert_path_arg(&items[1], false)?;
-            assert_splice_payload(&items[2], &items[3], &items[4])?;
+            splice_items(&items[2], &items[3], &items[4])?;
         }
         Some("m") => {
             if items.len() != 3 {
@@ -663,63 +641,93 @@ pub fn assert_valid_op(op: &JsonValue) -> Result<(), DeltaError> {
 ///
 /// The TS `TypeError` message for a malformed tuple, or [`UnsafePathError`] for an unsafe segment.
 pub fn assert_valid_wire_op(op: &JsonValue) -> Result<(), DeltaError> {
+    wire_tuple(op).map(drop)
+}
+
+/// Validation borrows the payload. Only decoding materializes paths and values.
+enum WireTuple<'a> {
+    Replace(&'a JsonValue),
+    Define(&'a JsonValue, &'a JsonValue),
+    Set(Reference<'a>, &'a JsonValue),
+    Delete(Reference<'a>),
+    Append(Reference<'a>, &'a str),
+    Truncate(Reference<'a>, &'a JsonValue),
+    Splice(Reference<'a>, &'a JsonValue, &'a JsonValue, &'a [JsonValue]),
+    Move(Reference<'a>, &'a JsonValue),
+}
+
+enum Reference<'a> {
+    Previous,
+    Id(&'a JsonValue),
+    Inline(&'a JsonValue),
+}
+
+impl Reference<'_> {
+    fn decode(self) -> WirePath {
+        match self {
+            Self::Previous => WirePath::Previous,
+            Self::Id(id) => WirePath::Id(path_id(id)),
+            Self::Inline(path) => WirePath::Inline(segments(path)),
+        }
+    }
+}
+
+fn wire_tuple(op: &JsonValue) -> Result<WireTuple<'_>, DeltaError> {
     let items = op_tuple(op)?;
-    let ok_ref = |reference: &JsonValue| -> Result<(), DeltaError> {
-        if reference.is_number() {
-            if !is_non_negative_integer(reference) {
+    let length = items.len();
+    // Arity decides whether a reference is present. Validate it before the payload.
+    let wire_payload = |count: usize, arity_error| {
+        if length == count + 1 {
+            return Ok((Reference::Previous, &items[1..]));
+        }
+        if length != count + 2 {
+            return Err(DeltaError::Type(arity_error));
+        }
+        let reference = &items[1];
+        let path = if let Some(id) = reference.as_number() {
+            if !id.is_non_negative_integer() {
                 return Err(DeltaError::Type("bad path id"));
             }
-            return Ok(());
-        }
-        // A string is not a path: unchecked it would resolve to the root.
-        let Some(path) = reference.as_array() else {
-            return Err(DeltaError::Type("path is not an array"));
-        };
-        assert_safe_json_path(path)?;
-        Ok(())
-    };
-    let length = items.len();
-    let wire_payload = |payload_count: usize, arity_error| -> Result<&[JsonValue], DeltaError> {
-        if length == payload_count + 2 {
-            ok_ref(&items[1])?;
-            Ok(&items[2..])
-        } else if length == payload_count + 1 {
-            Ok(&items[1..])
+            Reference::Id(reference)
         } else {
-            Err(DeltaError::Type(arity_error))
-        }
+            assert_path_arg(reference, /*non_empty*/ false)?;
+            Reference::Inline(reference)
+        };
+        Ok((path, &items[2..]))
     };
-    match items[0].as_str() {
+    Ok(match items[0].as_str() {
         Some("r") => {
             if length != 2 {
                 return Err(DeltaError::Type("r arity"));
             }
+            WireTuple::Replace(&items[1])
         }
         Some("s") => {
-            wire_payload(1, "s arity")?;
+            let (path, payload) = wire_payload(1, "s arity")?;
+            WireTuple::Set(path, &payload[0])
         }
-        Some("d") => {
-            wire_payload(0, "d arity")?;
-        }
+        Some("d") => WireTuple::Delete(wire_payload(0, "d arity")?.0),
         Some("a") => {
-            let payload = wire_payload(1, "a arity")?;
-            if !payload[0].is_string() {
-                return Err(DeltaError::Type("a value"));
-            }
+            let (path, payload) = wire_payload(1, "a arity")?;
+            let text = payload[0].as_str().ok_or(DeltaError::Type("a value"))?;
+            WireTuple::Append(path, text)
         }
         Some("t") => {
-            let payload = wire_payload(1, "t arity")?;
+            let (path, payload) = wire_payload(1, "t arity")?;
             if !is_non_negative_integer(&payload[0]) {
                 return Err(DeltaError::Type("t count"));
             }
+            WireTuple::Truncate(path, &payload[0])
         }
         Some("p") => {
-            let payload = wire_payload(3, "p arity")?;
-            assert_splice_payload(&payload[0], &payload[1], &payload[2])?;
+            let (path, payload) = wire_payload(3, "p arity")?;
+            let items = splice_items(&payload[0], &payload[1], &payload[2])?;
+            WireTuple::Splice(path, &payload[0], &payload[1], items)
         }
         Some("m") => {
-            let payload = wire_payload(1, "m arity")?;
+            let (path, payload) = wire_payload(1, "m arity")?;
             assert_permutation(&payload[0])?;
+            WireTuple::Move(path, &payload[0])
         }
         Some("#") => {
             if length != 3 || !is_non_negative_integer(&items[1]) {
@@ -729,10 +737,10 @@ pub fn assert_valid_wire_op(op: &JsonValue) -> Result<(), DeltaError> {
                 return Err(DeltaError::Type("# shape"));
             };
             assert_safe_json_path(path)?;
+            WireTuple::Define(&items[1], &items[2])
         }
         _ => return Err(unknown_verb(&items[0])),
-    }
-    Ok(())
+    })
 }
 
 /// Validate a typed op before applying it: what the tuple type cannot
