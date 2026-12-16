@@ -318,16 +318,7 @@ pub(crate) fn enable(out: &mut Stdout) -> Result<()> {
                 KeyboardCapability::Supported => {
                     KITTY_PROBED.store(true, Ordering::SeqCst);
                     record_kitty_supported();
-                    if !KITTY_ACTIVE.swap(true, Ordering::SeqCst) {
-                        // The stale-level drain: clear the levels a
-                        // killed session (or a miscounting relay) left
-                        // before this process's own push (see
-                        // STALE_LEVEL_DRAIN).
-                        for _ in 0..STALE_LEVEL_DRAIN {
-                            write_all(out, POP_KITTY_FLAGS)?;
-                        }
-                        write_all(out, ENABLE_KITTY_FLAGS)?;
-                    }
+                    push_kitty_flags(out)?;
                 }
                 KeyboardCapability::Unsupported => {
                     KITTY_PROBED.store(true, Ordering::SeqCst);
@@ -340,18 +331,20 @@ pub(crate) fn enable(out: &mut Stdout) -> Result<()> {
                 }
             }
         }
-        KittyAction::PushFlags => {
-            if !KITTY_ACTIVE.swap(true, Ordering::SeqCst) {
-                // The stale-level drain (see STALE_LEVEL_DRAIN): a
-                // suspend's pop and resume's re-push stay balanced; a
-                // stale level from a killed session levels out here.
-                for _ in 0..STALE_LEVEL_DRAIN {
-                    write_all(out, POP_KITTY_FLAGS)?;
-                }
-                write_all(out, ENABLE_KITTY_FLAGS)?;
-            }
-        }
+        KittyAction::PushFlags => push_kitty_flags(out)?,
         KittyAction::None => {}
+    }
+    Ok(())
+}
+
+/// Push kitty flags once, clearing stale stack levels before the push.
+/// The caller holds `MODE_LOCK` so the state change and terminal writes stay paired.
+fn push_kitty_flags(out: &mut Stdout) -> Result<()> {
+    if !KITTY_ACTIVE.swap(true, Ordering::SeqCst) {
+        for _ in 0..STALE_LEVEL_DRAIN {
+            write_all(out, POP_KITTY_FLAGS)?;
+        }
+        write_all(out, ENABLE_KITTY_FLAGS)?;
     }
     Ok(())
 }

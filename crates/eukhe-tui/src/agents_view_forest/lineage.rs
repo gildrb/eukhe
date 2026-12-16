@@ -3,8 +3,8 @@ use std::collections::{HashMap, HashSet};
 use serde_json::Value;
 
 use super::{AgentsViewScope, Rollup, SelectionKey};
-use crate::agents_view_state::{summary_for_record, UnifiedRecord};
-use crate::subagents::{depth_consistent_binding, is_subagent_summary, summary_parent_keys};
+use crate::agents_view_state::{alias_indices, parent_keys, UnifiedRecord};
+use crate::subagents::{depth_consistent_binding, is_subagent_summary};
 
 /// Both the record hierarchy and the displayed forest have at most one
 /// parent per node. They differ in which links they admit (scope lifting,
@@ -48,25 +48,14 @@ impl Hierarchy {
 /// writer wins). Try daemon keys first, then the saved parent path. A
 /// self-reference stops lookup without creating an edge.
 fn record_parents(records: &[UnifiedRecord]) -> Vec<Option<usize>> {
-    let by_key: HashMap<_, _> = records
-        .iter()
-        .enumerate()
-        .flat_map(|(index, record)| record.aliases.iter().map(move |alias| (alias, index)))
-        .collect();
+    let by_key = alias_indices(records);
     records
         .iter()
         .enumerate()
         .map(|(index, record)| {
-            let mut keys = record.daemon.as_ref().map_or_default(summary_parent_keys);
-            if let Some(path) = record
-                .saved
-                .as_ref()
-                .and_then(|saved| super::summary::get_str(saved, "parentSessionPath"))
-            {
-                keys.push(format!("file:{path}"));
-            }
-            keys.iter()
-                .find_map(|key| by_key.get(key).copied())
+            parent_keys(record)
+                .iter()
+                .find_map(|key| by_key.get(key.as_str()).copied())
                 .filter(|&parent| parent != index)
         })
         .collect()
@@ -195,12 +184,9 @@ fn scope_root_index(records: &[UnifiedRecord], scope: &AgentsViewScope) -> Optio
 
 fn find_record(records: &[UnifiedRecord], field: &str, value: Option<&str>) -> Option<usize> {
     let value = value?;
-    records.iter().position(|record| {
-        summary_for_record(record)
-            .get(field)
-            .and_then(Value::as_str)
-            == Some(value)
-    })
+    records
+        .iter()
+        .position(|record| record.summary.get(field).and_then(Value::as_str) == Some(value))
 }
 
 /// Restrict records to the scoped root and every descendant (TS
@@ -247,7 +233,8 @@ pub fn scope_ancestors(records: &[UnifiedRecord], scope: &AgentsViewScope) -> Ve
             break;
         }
         ancestors.push(
-            summary_for_record(&records[parent])
+            records[parent]
+                .summary
                 .get("sessionId")
                 .and_then(Value::as_str)
                 .unwrap_or_default()
@@ -292,7 +279,7 @@ pub(crate) fn resolve_scope(
 ) -> Option<(ScopeRoot, Vec<UnifiedRecord>)> {
     let root = scope_root_index(records, scope)?;
     let scoped = subtree(records, root);
-    let summary = summary_for_record(&records[root]);
+    let summary = &records[root].summary;
     // `rlmDepth` rides the wire as a u32 (the create check enforces
     // it); an out-of-range value falls back to the root's 0.
     let root_depth = summary
@@ -303,7 +290,7 @@ pub(crate) fn resolve_scope(
     let metadata = ScopeRoot {
         child_depth: root_depth + 1,
         session_file: parent_record_file(&records[root]).map(str::to_string),
-        cwd: super::summary::get_str(&summary, "cwd").map(str::to_string),
+        cwd: super::summary::get_str(summary, "cwd").map(str::to_string),
     };
     Some((metadata, scoped))
 }

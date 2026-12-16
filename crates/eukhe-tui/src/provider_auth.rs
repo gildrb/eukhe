@@ -428,13 +428,14 @@ impl ProviderAuthSelector {
         if key == "ctrl+c" {
             return AuthSelectorAction::Cancel;
         }
+        let matches = kb.matcher(key);
         match &mut self.mode {
             Mode::Prompt { provider, input } => {
-                if kb.matches(key, "tui.select.cancel") {
+                if matches("tui.select.cancel") {
                     self.mode = Mode::List;
                     return AuthSelectorAction::None;
                 }
-                if kb.matches(key, "tui.select.confirm") {
+                if matches("tui.select.confirm") {
                     let key_text = input.value().trim().to_string();
                     let provider = provider.clone();
                     if key_text.is_empty() {
@@ -455,10 +456,10 @@ impl ProviderAuthSelector {
                 AuthSelectorAction::None
             }
             Mode::List => {
-                if kb.matches(key, "tui.select.cancel") {
+                if matches("tui.select.cancel") {
                     return AuthSelectorAction::Cancel;
                 }
-                if kb.matches(key, "tui.select.up") {
+                if matches("tui.select.up") {
                     let count = self.filtered.len();
                     if count > 0 {
                         self.selected = if self.selected == 0 {
@@ -469,15 +470,16 @@ impl ProviderAuthSelector {
                     }
                     return AuthSelectorAction::None;
                 }
-                if kb.matches(key, "tui.select.down") {
+                if matches("tui.select.down") {
                     let count = self.filtered.len();
                     if count > 0 {
                         self.selected = (self.selected + 1) % count;
                     }
                     return AuthSelectorAction::None;
                 }
-                if kb.matches(key, "tui.select.pageUp") || kb.matches(key, "tui.select.pageDown") {
-                    let direction = if kb.matches(key, "tui.select.pageUp") {
+                let page_up = matches("tui.select.pageUp");
+                if page_up || matches("tui.select.pageDown") {
+                    let direction = if page_up {
                         -(self.visible as isize)
                     } else {
                         self.visible as isize
@@ -488,7 +490,7 @@ impl ProviderAuthSelector {
                     }
                     return AuthSelectorAction::None;
                 }
-                if kb.matches(key, "tui.select.confirm") {
+                if matches("tui.select.confirm") {
                     return self.confirm();
                 }
                 // Everything else edits the search field.

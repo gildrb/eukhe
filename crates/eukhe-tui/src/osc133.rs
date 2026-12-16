@@ -32,6 +32,14 @@ pub fn mark_end(line: &mut Line) {
     line.insert(0, crate::Span::raw(ZONE_END_PREFIX));
 }
 
+/// Mark the first and last rows of a rendered message.
+pub(crate) fn mark_message(rows: &mut [Line]) {
+    if let Some((first, rest)) = rows.split_first_mut() {
+        mark_start(first);
+        mark_end(rest.last_mut().unwrap_or(first));
+    }
+}
+
 /// Which zone sequences a rendered row carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct RowMarkers {

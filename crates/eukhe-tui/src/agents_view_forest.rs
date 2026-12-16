@@ -35,8 +35,8 @@ pub(crate) use lineage::{resolve_scope, ScopeRoot};
 pub(crate) use rows::build_rows;
 pub(crate) use selection::ancestor_rows;
 pub use selection::{ancestor_session_ids, resolve_selection};
-pub(crate) use summary::session_model;
 pub use summary::{selection_key, session_title, summary_identity};
+pub(crate) use summary::{session_model, NO_MESSAGES_PLACEHOLDER};
 
 /// The session available to open, rename or reply to. An empty field
 /// never shadows a usable file. Presence-only checks (delete, fallback

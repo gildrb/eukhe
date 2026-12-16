@@ -177,28 +177,7 @@ impl AgentsViewMode {
         removed: Vec<String>,
         resync: bool,
     ) {
-        if resync {
-            self.roster.clear();
-        }
-        for entry in changed {
-            let Some(agent_id) = entry.get("agentId").and_then(Value::as_str) else {
-                continue;
-            };
-            if let Some(existing) = self
-                .roster
-                .iter_mut()
-                .find(|row| row.get("agentId").and_then(Value::as_str) == Some(agent_id))
-            {
-                *existing = entry;
-            } else {
-                self.roster.push(entry);
-            }
-        }
-        for agent_id in removed {
-            self.roster.retain(|row| {
-                row.get("agentId").and_then(Value::as_str) != Some(agent_id.as_str())
-            });
-        }
+        crate::agents_view_state::update_roster(&mut self.roster, changed, removed, resync);
         self.rebuild_rows();
     }
 
@@ -460,7 +439,8 @@ impl AgentsViewMode {
         // disarms once the whole observed pair was handled without an
         // exit (this press armed the state); an exit re-arms from the
         // run loop's break.
-        if self.keybindings.matches(key, "app.clear") {
+        let matches = self.keybindings.matcher(key);
+        if matches("app.clear") {
             if key == "ctrl+c" {
                 self.exit_guard.note_ctrl_c_handled();
             }
@@ -482,14 +462,17 @@ impl AgentsViewMode {
         // meaning.
         if was_delete_armed.is_none()
             && !has_query
-            && self.keybindings.matches(key, "tui.select.cancel")
-            && self.dismiss_incident_notice()
+            && matches("tui.select.cancel")
+            && crate::incident_notices::dismiss_incident_notice_state(
+                &mut self.incident_notice_state,
+            )
         {
+            self.set_status("Incident notice dismissed");
             return;
         }
         // TS `app.agents.rename` (default ctrl+r, empty editor only,
         // before the delete arm -- TS :1153): enter the rename composer.
-        if !has_query && self.keybindings.matches(key, "app.agents.rename") {
+        if !has_query && matches("app.agents.rename") {
             self.enter_rename_mode();
             return;
         }
@@ -499,14 +482,14 @@ impl AgentsViewMode {
         // "stop" while the row has live work, "delete" otherwise -- TS
         // `hasLiveWork`), the second press on the same row executes, and
         // any other key clears the arm.
-        if !has_query && self.keybindings.matches(key, "app.agents.delete") {
+        if !has_query && matches("app.agents.delete") {
             self.confirm_delete_for_selected(was_delete_armed);
             return;
         }
         // TS `app.agents.reply` (default space, empty editor only --
         // TS :1164): arm the reply composer over the selected agent row;
         // the same target disarms. A space with a query is search text.
-        if !has_query && self.keybindings.matches(key, "app.agents.reply") {
+        if !has_query && matches("app.agents.reply") {
             self.toggle_reply();
             return;
         }
@@ -518,7 +501,7 @@ impl AgentsViewMode {
         // lists in this view and the agents-back return lands here. A
         // root with no session file (a `--no-session` root) has nothing
         // to bind and starts a root session.
-        if self.keybindings.matches(key, "app.agents.new") {
+        if matches("app.agents.new") {
             let (selection, rlm_depth, cwd) = match self.scope_root.clone() {
                 Some(ScopeRoot {
                     child_depth,
@@ -553,13 +536,13 @@ impl AgentsViewMode {
         // TS `app.agents.program` (default ctrl+o, empty editor only,
         // after the new-session action): show or hide the selected
         // row's target spawn program.
-        if !has_query && self.keybindings.matches(key, "app.agents.program") {
+        if !has_query && matches("app.agents.program") {
             self.cycle_program_for_selected();
             return;
         }
         // TS `app.agents.expand` (default alt+right, search empty): toggle
         // the selected parent's list when it has children.
-        if !has_query && self.keybindings.matches(key, "app.agents.expand") {
+        if !has_query && matches("app.agents.expand") {
             if self
                 .rows
                 .get(self.selected)
@@ -573,27 +556,25 @@ impl AgentsViewMode {
         // `tui.select.confirm` slot) both open the selection (a non-empty
         // query still opens while the cursor sits at its end -- always
         // true for this editor); the summary row toggles its list instead.
-        if self.keybindings.matches(key, "app.agents.open")
-            || self.keybindings.matches(key, "tui.select.confirm")
-        {
+        if matches("app.agents.open") || matches("tui.select.confirm") {
             self.open_selected();
             return;
         }
         // List navigation (TS `handleListNavigation`): the selection keys
         // and the page keys move the selection.
-        if self.keybindings.matches(key, "tui.select.up") {
+        if matches("tui.select.up") {
             self.move_selection(-1);
             return;
         }
-        if self.keybindings.matches(key, "tui.select.down") {
+        if matches("tui.select.down") {
             self.move_selection(1);
             return;
         }
-        if self.keybindings.matches(key, "tui.select.pageUp") {
+        if matches("tui.select.pageUp") {
             self.move_selection(-(self.page_step() as isize));
             return;
         }
-        if self.keybindings.matches(key, "tui.select.pageDown") {
+        if matches("tui.select.pageDown") {
             self.move_selection(self.page_step() as isize);
             return;
         }
@@ -602,7 +583,7 @@ impl AgentsViewMode {
         // so home/end and their ctrl/super variants select the first/
         // last row. The search editor keeps `ctrl+a`/`ctrl+e` for its
         // own line ends.
-        if self.keybindings.matches(key, "tui.select.top") {
+        if matches("tui.select.top") {
             self.select_manually(
                 self.rows
                     .iter()
@@ -611,7 +592,7 @@ impl AgentsViewMode {
             );
             return;
         }
-        if self.keybindings.matches(key, "tui.select.bottom") {
+        if matches("tui.select.bottom") {
             self.select_manually(
                 self.rows
                     .iter()
@@ -624,7 +605,7 @@ impl AgentsViewMode {
         // left): with an empty search it hands the terminal back to the
         // scope root's session and pops the scope; the global view has no
         // hierarchy parent and consumes the key without opening a chat.
-        if !has_query && self.keybindings.matches(key, "app.agents.back") {
+        if !has_query && matches("app.agents.back") {
             if self.scope_root.is_some() {
                 self.open_scope_root(true);
             }
@@ -634,7 +615,7 @@ impl AgentsViewMode {
         // clear the search; scoped, reopen the last-opened session (the
         // scope root in this flow) without touching the scope frame;
         // entered from a chat, return to it; otherwise exit.
-        if self.keybindings.matches(key, "app.input.clear") {
+        if matches("app.input.clear") {
             if has_query {
                 self.clear_query();
             } else if self.scope_root.is_some() {
@@ -646,17 +627,14 @@ impl AgentsViewMode {
         }
         // TS `app.exit` (default ctrl+d, empty editor -- the editor's
         // `onCtrlD`): leave the view without opening a session.
-        if !has_query && self.keybindings.matches(key, "app.exit") {
+        if !has_query && matches("app.exit") {
             self.running = false;
             return;
         }
         // Editor text keys (TS `Editor.handleInput`): backspace deletes the
         // last character, ctrl+u clears the line, and any single
         // character is search text.
-        if self
-            .keybindings
-            .matches(key, "tui.editor.deleteCharBackward")
-        {
+        if matches("tui.editor.deleteCharBackward") {
             // A no-op edit on an empty query changes nothing: the
             // re-arm's expensive retry must not fire behind it.
             if self.query.pop().is_some() {
@@ -664,20 +642,14 @@ impl AgentsViewMode {
             }
             return;
         }
-        if self
-            .keybindings
-            .matches(key, "tui.editor.deleteToLineStart")
-        {
+        if matches("tui.editor.deleteToLineStart") {
             if has_query {
                 self.clear_query();
             }
             return;
         }
         // TS `Editor.handleInput`'s `deleteWordBackward` (ctrl+w / alt+backspace).
-        if self
-            .keybindings
-            .matches(key, "tui.editor.deleteWordBackward")
-        {
+        if matches("tui.editor.deleteWordBackward") {
             if truncate_trailing_word(&mut self.query) {
                 self.query_changed(false);
             }
@@ -732,11 +704,9 @@ impl AgentsViewMode {
 /// whitespace-only scan would take the whole dotted word. Returns
 /// whether anything was deleted: a no-op edit re-arms nothing.
 fn truncate_trailing_word(query: &mut String) -> bool {
-    let chars: Vec<char> = query.chars().collect();
-    let start = crate::search_input::word_walk_start(query);
-    if start == chars.len() {
+    if query.is_empty() {
         return false;
     }
-    *query = chars[..start].iter().collect();
+    query.truncate(crate::search_input::word_start_byte(query));
     true
 }

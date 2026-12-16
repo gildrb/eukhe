@@ -51,12 +51,7 @@ pub fn render_slash_command(text: &str, theme: &Theme, width: usize) -> Vec<Line
         .collect();
     // Zone markers on the echo block (TS `SlashCommandMessageComponent`);
     // result rows render unmarked.
-    if let Some(first) = rows.first_mut() {
-        crate::osc133::mark_start(first);
-    }
-    if let Some(last) = rows.last_mut() {
-        crate::osc133::mark_end(last);
-    }
+    crate::osc133::mark_message(&mut rows);
     rows
 }
 

@@ -406,15 +406,19 @@ impl MemoryTreeView {
     /// Left closes or climbs, Esc/q/Ctrl+C close the panel; every other
     /// key is consumed.
     pub fn handle_key(&mut self, key: &str, kb: &KeybindingsManager) -> MemoryTreeAction {
-        if key == "ctrl+c" || key == "q" || kb.matches(key, "tui.select.cancel") {
+        if key == "ctrl+c" || key == "q" {
             return MemoryTreeAction::Close;
         }
-        if kb.matches(key, "tui.select.up") {
+        let matches = kb.matcher(key);
+        if matches("tui.select.cancel") {
+            return MemoryTreeAction::Close;
+        }
+        if matches("tui.select.up") {
             self.step(Direction::Back);
-        } else if kb.matches(key, "tui.select.down") {
+        } else if matches("tui.select.down") {
             self.step(Direction::Forward);
-        } else if kb.matches(key, "tui.select.pageUp") || kb.matches(key, "tui.select.pageDown") {
-            let direction = if kb.matches(key, "tui.select.pageDown") {
+        } else if matches("tui.select.pageUp") || matches("tui.select.pageDown") {
+            let direction = if matches("tui.select.pageDown") {
                 Direction::Forward
             } else {
                 Direction::Back
@@ -422,20 +426,20 @@ impl MemoryTreeView {
             for _ in 0..self.visible_rows.max(1) {
                 self.step(direction);
             }
-        } else if kb.matches(key, "tui.select.top") {
+        } else if matches("tui.select.top") {
             if let Some((first, _)) = self.items().first() {
                 self.select(*first);
             }
             self.scroll = 0;
-        } else if kb.matches(key, "tui.select.bottom") {
+        } else if matches("tui.select.bottom") {
             if let Some((last, _)) = self.items().last() {
                 self.select(*last);
             }
-        } else if kb.matches(key, "app.memory.expand") {
+        } else if matches("app.memory.expand") {
             return self.open(OpenKey::Descend);
-        } else if kb.matches(key, "tui.select.confirm") {
+        } else if matches("tui.select.confirm") {
             return self.open(OpenKey::Toggle);
-        } else if kb.matches(key, "app.modal.back") {
+        } else if matches("app.modal.back") {
             self.back();
         }
         MemoryTreeAction::None

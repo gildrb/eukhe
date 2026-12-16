@@ -39,24 +39,19 @@ impl SessionIdentity {
     /// the agents-view records speak).
     pub(crate) fn keys(&self) -> Vec<String> {
         self.identity_parts()
-            .iter()
+            .into_iter()
+            .flatten()
             .map(SessionKey::encode)
             .collect()
     }
 
     /// The same keys, borrowed: the walk compares them without encoding.
-    fn identity_parts(&self) -> Vec<SessionKey<'_>> {
-        let mut keys = Vec::new();
-        if let Some(id) = self.active_session_id.as_deref() {
-            keys.push(SessionKey::Active(id));
-        }
-        if let Some(id) = self.session_id.as_deref() {
-            keys.push(SessionKey::Session(id));
-        }
-        if let Some(path) = self.session_file.as_deref() {
-            keys.push(SessionKey::File(path));
-        }
-        keys
+    fn identity_parts(&self) -> SessionKeys<'_> {
+        session_keys(
+            self.active_session_id.as_deref(),
+            self.session_id.as_deref(),
+            self.session_file.as_deref(),
+        )
     }
 }
 
@@ -80,44 +75,19 @@ pub struct SubagentCounts {
 
 /// One parent-reference key without its wire encoding: which field kind
 /// it reads and the borrowed value it carries, so the roster walks build
-/// no key strings per row. `PartialEq` spans lifetimes (the values are
-/// compared, not the borrows); `Hash` is manual to hash exactly that
-/// equality (discriminant plus value), as clippy's
-/// `derived_hash_with_manual_eq` requires.
-#[derive(Debug, Clone, Copy, Eq)]
+/// no key strings per row.
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Hash)]
 enum SessionKey<'a> {
     Active(&'a str),
     Session(&'a str),
     File(&'a str),
 }
 
-impl<'a> PartialEq<SessionKey<'a>> for SessionKey<'_> {
-    fn eq(&self, other: &SessionKey<'a>) -> bool {
-        match (self, other) {
-            (SessionKey::Active(left), SessionKey::Active(right))
-            | (SessionKey::Session(left), SessionKey::Session(right))
-            | (SessionKey::File(left), SessionKey::File(right)) => left == right,
-            _ => false,
-        }
-    }
-}
-
-impl std::hash::Hash for SessionKey<'_> {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        std::mem::discriminant(self).hash(state);
-        match *self {
-            SessionKey::Active(value) | SessionKey::Session(value) | SessionKey::File(value) => {
-                value.hash(state);
-            }
-        }
-    }
-}
-
 impl SessionKey<'_> {
     /// The `active:`/`session:`/`file:` wire form the owned key builders
     /// (`summary_parent_keys`, `summary_identity_keys`) encode.
-    fn encode(&self) -> String {
-        match *self {
+    fn encode(self) -> String {
+        match self {
             SessionKey::Active(id) => format!("active:{id}"),
             SessionKey::Session(id) => format!("session:{id}"),
             SessionKey::File(path) => format!("file:{path}"),
@@ -125,34 +95,43 @@ impl SessionKey<'_> {
     }
 }
 
+type SessionKeys<'a> = [Option<SessionKey<'a>>; 3];
+
+fn session_keys<'a>(
+    active: Option<&'a str>,
+    session: Option<&'a str>,
+    file: Option<&'a str>,
+) -> SessionKeys<'a> {
+    [
+        active.map(SessionKey::Active),
+        session.map(SessionKey::Session),
+        file.map(SessionKey::File),
+    ]
+}
+
 /// The parent keys of one summary, borrowed from it.
-fn summary_parent_parts(summary: &Value) -> Vec<SessionKey<'_>> {
-    let mut keys = Vec::new();
-    if let Some(id) = get_str(summary, "parentActiveSessionId") {
-        keys.push(SessionKey::Active(id));
-    }
-    if let Some(id) = get_str(summary, "parentSessionId") {
-        keys.push(SessionKey::Session(id));
-    }
-    if let Some(path) = get_str(summary, "parentSessionPath") {
-        keys.push(SessionKey::File(path));
-    }
-    keys
+fn summary_parent_parts(summary: &Value) -> SessionKeys<'_> {
+    session_keys(
+        get_str(summary, "parentActiveSessionId"),
+        get_str(summary, "parentSessionId"),
+        get_str(summary, "parentSessionPath"),
+    )
 }
 
 /// The identity keys of one summary, borrowed from it.
-fn summary_identity_parts(summary: &Value) -> Vec<SessionKey<'_>> {
-    let mut keys = Vec::new();
-    if let Some(id) = get_str(summary, "activeSessionId") {
-        keys.push(SessionKey::Active(id));
-    }
-    if let Some(id) = get_str(summary, "sessionId") {
-        keys.push(SessionKey::Session(id));
-    }
-    if let Some(path) = get_str(summary, "sessionFile") {
-        keys.push(SessionKey::File(path));
-    }
-    keys
+fn summary_identity_parts(summary: &Value) -> SessionKeys<'_> {
+    session_keys(
+        get_str(summary, "activeSessionId"),
+        get_str(summary, "sessionId"),
+        get_str(summary, "sessionFile"),
+    )
+}
+
+fn matches_identity(summary: &Value, keys: &SessionKeys<'_>) -> bool {
+    summary_identity_parts(summary)
+        .into_iter()
+        .flatten()
+        .any(|key| keys.contains(&Some(key)))
 }
 
 fn get_str<'a>(value: &'a Value, field: &str) -> Option<&'a str> {
@@ -166,7 +145,8 @@ fn get_str<'a>(value: &'a Value, field: &str) -> Option<&'a str> {
 /// `active:<id>`, `session:<id>`, `file:<path>` over the parent fields.
 pub(crate) fn summary_parent_keys(summary: &Value) -> Vec<String> {
     summary_parent_parts(summary)
-        .iter()
+        .into_iter()
+        .flatten()
         .map(SessionKey::encode)
         .collect()
 }
@@ -174,7 +154,8 @@ pub(crate) fn summary_parent_keys(summary: &Value) -> Vec<String> {
 /// The keys a session is referenced by as a parent (TS `parentIdentityKeys`).
 pub(crate) fn summary_identity_keys(summary: &Value) -> Vec<String> {
     summary_identity_parts(summary)
-        .iter()
+        .into_iter()
+        .flatten()
         .map(SessionKey::encode)
         .collect()
 }
@@ -251,44 +232,34 @@ pub fn descendant_positions_with_depth<'a>(
     summaries: &[&'a Value],
     parent: &SessionIdentity,
 ) -> Vec<(usize, usize)> {
-    let mut by_parent_key: Vec<(SessionKey<'a>, Vec<usize>)> = Vec::new();
+    let mut by_parent_key: std::collections::HashMap<SessionKey<'_>, Vec<usize>> =
+        std::collections::HashMap::new();
     for (position, summary) in summaries.iter().enumerate() {
-        for key in summary_parent_parts(summary) {
-            if let Some((_, positions)) = by_parent_key.iter_mut().find(|(known, _)| *known == key)
-            {
-                positions.push(position);
-            } else {
-                by_parent_key.push((key, vec![position]));
-            }
+        for key in summary_parent_parts(summary).into_iter().flatten() {
+            by_parent_key.entry(key).or_default().push(position);
         }
     }
     let root_keys = parent.identity_parts();
     // The binding owner at the root is the session's own roster row; a
     // session missing from the roster it subscribed to keeps subagent-only
     // links.
-    let root_owner = summaries.iter().copied().find(|summary| {
-        summary_identity_parts(summary)
-            .iter()
-            .any(|key| root_keys.iter().any(|root| root == key))
-    });
-    let mut queue: Vec<(SessionKey<'_>, usize, Option<&'a Value>)> = parent
-        .identity_parts()
+    let root_owner = summaries
+        .iter()
+        .copied()
+        .find(|summary| matches_identity(summary, &root_keys));
+    let mut queue: Vec<(SessionKey<'_>, usize, Option<&'a Value>)> = root_keys
         .into_iter()
+        .flatten()
         .map(|key| (key, 0, root_owner))
         .collect();
     let mut positions: Vec<(usize, usize)> = Vec::new();
-    let mut linked: std::collections::HashSet<usize> = std::collections::HashSet::new();
+    let mut linked = vec![false; summaries.len()];
     let mut index = 0;
     while index < queue.len() {
         // The copy ends the slice borrow before the extend below mutates
         // the queue; the key copies, no string builds.
         let (key, owner_depth, owner) = queue[index];
-        for position in by_parent_key
-            .iter()
-            .find(|(known, _)| *known == key)
-            .into_iter()
-            .flat_map(|(_, positions)| positions.iter())
-        {
+        for position in by_parent_key.get(&key).into_iter().flatten() {
             let candidate = summaries[*position];
             let links = is_subagent_summary(candidate)
                 || (get_str(candidate, "lifecycle") == Some("live")
@@ -299,11 +270,12 @@ pub fn descendant_positions_with_depth<'a>(
                             owner.get("rlmDepth").and_then(Value::as_u64),
                         )
                     }));
-            if links && linked.insert(*position) {
+            if links && !std::mem::replace(&mut linked[*position], true) {
                 positions.push((*position, owner_depth + 1));
                 queue.extend(
                     summary_identity_parts(candidate)
                         .into_iter()
+                        .flatten()
                         .map(|key| (key, owner_depth + 1, Some(candidate))),
                 );
             }
@@ -315,28 +287,29 @@ pub fn descendant_positions_with_depth<'a>(
 
 /// The roster entries that descend from `parent`, with each entry's
 /// depth below it (1 = a direct child).
-///
-/// # Panics
-///
-/// Cannot panic: the `expect` re-reads the same `"summary"` key the
-/// filter kept, so it always resolves on the collected entries.
 #[must_use]
 pub fn descendant_entries_with_depth<'a>(
     roster: &'a [Value],
     parent: &SessionIdentity,
 ) -> Vec<(&'a Value, usize)> {
-    let with_summaries: Vec<&'a Value> = roster
+    let (with_summaries, summaries): (Vec<_>, Vec<_>) = roster
         .iter()
-        .filter(|entry| entry.get("summary").is_some())
-        .collect();
-    let summaries: Vec<&'a Value> = with_summaries
-        .iter()
-        .map(|entry| entry.get("summary").expect("filtered"))
-        .collect();
+        .filter_map(|entry| Some((entry, entry.get("summary")?)))
+        .unzip();
     descendant_positions_with_depth(&summaries, parent)
         .into_iter()
         .map(|(position, depth)| (with_summaries[position], depth))
         .collect()
+}
+
+/// Only an explicit classification. Views disagree on the fallback.
+pub(crate) fn explicit_status(entry: &Value) -> Option<AgentRosterStatus> {
+    match entry.get("status").and_then(Value::as_str) {
+        Some("running") => Some(AgentRosterStatus::Running),
+        Some("idle") => Some(AgentRosterStatus::Idle),
+        Some("inactive") => Some(AgentRosterStatus::Inactive),
+        Some(_) | None => None,
+    }
 }
 
 /// The roster status of one entry (the supervisor's classification, with
@@ -344,11 +317,8 @@ pub fn descendant_entries_with_depth<'a>(
 /// classifySessionRosterStatus`).
 #[must_use]
 pub fn entry_status(entry: &Value) -> AgentRosterStatus {
-    match get_str(entry, "status") {
-        Some("running") => AgentRosterStatus::Running,
-        Some("idle") => AgentRosterStatus::Idle,
-        Some("inactive") => AgentRosterStatus::Inactive,
-        _ => entry
+    explicit_status(entry).unwrap_or_else(|| {
+        entry
             .get("summary")
             .map_or(AgentRosterStatus::Idle, |summary| {
                 classify_summary_value(
@@ -358,8 +328,8 @@ pub fn entry_status(entry: &Value) -> AgentRosterStatus {
                         .and_then(Value::as_bool)
                         .unwrap_or(false),
                 )
-            }),
-    }
+            })
+    })
 }
 
 /// Count the live subagent descendants of one session (TS
@@ -402,11 +372,7 @@ pub(crate) fn family_cost(roster: &[Value], session: &SessionIdentity) -> Option
     let session_keys = session.identity_parts();
     records
         .iter()
-        .find(|record| {
-            summary_identity_parts(&crate::agents_view_state::summary_for_record(record))
-                .iter()
-                .any(|key| session_keys.contains(key))
-        })
+        .find(|record| matches_identity(&record.summary, &session_keys))
         .and_then(|record| rollups.get(&record.identity))
         .map(|rollup| rollup.cost)
 }

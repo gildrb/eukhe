@@ -173,6 +173,11 @@ impl SessionUi {
                     texts: withdrawn,
                 });
             }
+            let abort = |id: String| DaemonCommand::Abort {
+                id: None,
+                active_session_id: id,
+                rest: Map::default(),
+            };
             let mut result = if client.supports_server_capability("abort_and_send_queued") {
                 client
                     .request_ok(DaemonCommand::AbortAndSendQueued {
@@ -182,25 +187,13 @@ impl SessionUi {
                     })
                     .await
             } else {
-                client
-                    .request_ok(DaemonCommand::Abort {
-                        id: None,
-                        active_session_id: active_session_id.clone(),
-                        rest: Map::default(),
-                    })
-                    .await
+                client.request_ok(abort(active_session_id.clone())).await
             };
             // A daemon that rejects the command itself gets the plain
             // abort too (TS `isUnknownDaemonCommandError`'s arm).
             if matches!(&result, Err(error) if error.to_string().contains("abort_and_send_queued"))
             {
-                result = client
-                    .request_ok(DaemonCommand::Abort {
-                        id: None,
-                        active_session_id,
-                        rest: Map::default(),
-                    })
-                    .await;
+                result = client.request_ok(abort(active_session_id)).await;
             }
             if let Err(error) = result {
                 let _ = notes.send(InterruptNote::Failed(AbortFailed::Turn(error)));
@@ -311,11 +304,7 @@ impl SessionUi {
                     .last_prompt_turn_end
                     .saturating_sub(texts.len() as u64)
                     .max(self.turn_ends_seen);
-                if self.turn_active
-                    && !self.run_open
-                    && self.prompt_in_flight == 0
-                    && self.turn_ends_seen >= self.last_prompt_turn_end
-                {
+                if self.turn_active && !self.run_open && !self.prompts_owed() {
                     self.turn_active = false;
                     Self::settle_idle_surface(view);
                 }
@@ -625,14 +614,12 @@ impl SessionUi {
                 view.editor.set_prediction(None);
                 self.run_open = true;
                 self.run_rounds = 0;
-                self.run_awaits_turn = true;
                 self.run_interrupted = false;
                 self.retry_popped_attempt = None;
                 self.begin_request(view);
             }
             TurnUpdate::TurnStarted => {
                 self.run_rounds += 1;
-                self.run_awaits_turn = true;
                 self.begin_request(view);
             }
             TurnUpdate::UserMessage(text) => {
@@ -783,7 +770,10 @@ impl SessionUi {
                 // landed-result gate: the aborted card's late frames must
                 // not clobber the delivered turn's loader.
                 let loader_message = crate::snapshot::working_message_from_update(&partial);
-                if self.apply_tool_result(&tool_call_id, &partial, false, true, view) {
+                if self
+                    .apply_tool_result(&tool_call_id, &partial, false, true, view)
+                    .is_some()
+                {
                     if let (Some(message), Some(working)) = (loader_message, view.working.as_mut())
                     {
                         working.message = Some(message);
@@ -807,16 +797,11 @@ impl SessionUi {
                 // interrupt delivers the parked queue, a late end frame from
                 // the aborted run must not rewrite the new turn's activity
                 // label or clear its loader note.
-                if self.apply_tool_result(&tool_call_id, &result, is_error, false, view) {
-                    // The footer counts the calls their cards mark failed;
-                    // the result landed on the newest card with the id.
-                    let failed = view.chat.iter().rev().find_map(|entry| match entry {
-                        ChatEntry::Tool(card) if card.id == tool_call_id => {
-                            Some(crate::tool_card::marks_failed(card))
-                        }
-                        _ => None,
-                    });
-                    if failed == Some(true) {
+                if let Some(failed) =
+                    self.apply_tool_result(&tool_call_id, &result, is_error, false, view)
+                {
+                    // The footer counts the calls their cards mark failed.
+                    if failed {
                         self.turn_usage.tool_failed();
                     }
                     Self::set_working_phase(TurnPhase::Requesting, view);
@@ -854,14 +839,14 @@ impl SessionUi {
                 // resumes it): whether the turn ended without a reply is
                 // known only when the run ends owing it (`Idle`): a turn's end
                 // settles only once it is known that no re-run follows.
-                self.run_awaits_turn =
-                    matches!(outcome, TurnOutcome::Continues | TurnOutcome::Unreported);
+                self.run_awaits_turn = false;
                 match outcome {
                     // The answer's tools ran, or the turn resumes: the
                     // run's next request is on its way (its `turn_start`
                     // follows): the loader stays up and keeps the turn's
-                    // clock.
+                    // clock, and the run still owes its next turn.
                     TurnOutcome::Continues | TurnOutcome::Unreported => {
+                        self.run_awaits_turn = true;
                         self.enter_phase(view, TurnPhase::Requesting);
                     }
                     TurnOutcome::Answered | TurnOutcome::Aborted => {
@@ -1073,9 +1058,7 @@ impl SessionUi {
                 self.retry_popped_attempt = None;
                 // The run is over unless a later prompt of this client is
                 // still owed its turn (admitted in between, or traveling).
-                let owed =
-                    self.prompt_in_flight > 0 || self.turn_ends_seen < self.last_prompt_turn_end;
-                if !owed {
+                if !self.prompts_owed() {
                     self.turn_active = false;
                 }
                 if !self.turn_active {
@@ -1448,10 +1431,10 @@ impl SessionUi {
 
     /// Attach a (partial or final) tool result to the matching card.
     /// Returns whether the result landed (a card exists and is not
-    /// aborted): the caller's loader work rides the same gate -- the
-    /// aborted card's late frames must leave the loader untouched too
-    /// (TS `tool_execution_end` does nothing without a pending
-    /// component).
+    /// aborted) and whether that card marks failed: the caller's loader
+    /// work rides the same gate -- the aborted card's late frames must
+    /// leave the loader untouched too (TS `tool_execution_end` does
+    /// nothing without a pending component).
     fn apply_tool_result(
         &mut self,
         tool_call_id: &str,
@@ -1459,7 +1442,7 @@ impl SessionUi {
         is_error: bool,
         partial: bool,
         view: &mut AgentView,
-    ) -> bool {
+    ) -> Option<bool> {
         // The result lands on the newest card carrying the id: a re-armed
         // invocation pushed its own card, and the older settled card keeps
         // its sweep-written result (TS's pending map only ever holds the
@@ -1474,7 +1457,7 @@ impl SessionUi {
                 // result frames land on nothing (TS `tool_execution_end`
                 // finds no component in the cleared pending map).
                 if self.aborted_tools.contains(tool_call_id) || card.aborted {
-                    return false;
+                    return None;
                 }
                 card.result = Some(ToolResultView::new(card.name.as_str(), result, is_error));
                 card.result_partial = partial;
@@ -1482,11 +1465,12 @@ impl SessionUi {
                     card.ended_at = Some(std::time::Instant::now());
                     self.pending_tools.remove(tool_call_id);
                 }
+                let failed = crate::tool_card::marks_failed(card);
                 view.mark_entry_stale(index);
-                return true;
+                return Some(failed);
             }
         }
-        false
+        None
     }
 
     /// Move an up loader to `phase` (the agent-activity tracker subset): a
@@ -1505,6 +1489,7 @@ impl SessionUi {
     /// the request's failure state starts clean.
     fn begin_request(&mut self, view: &mut AgentView) {
         self.turn_active = true;
+        self.run_awaits_turn = true;
         self.turn_error_shown = false;
         self.settle_memory_gauge(view);
         // TS `agent_start` clears the pending tool map: no card
@@ -1520,6 +1505,12 @@ impl SessionUi {
     fn push_failure_row(&mut self, error: &str, view: &mut AgentView) {
         view.push_entry(crate::snapshot::failure_row(error));
         self.turn_error_shown = true;
+    }
+
+    /// A later prompt of this client is still owed its turn (admitted in
+    /// between, or traveling): the busy state outlives the run end.
+    fn prompts_owed(&self) -> bool {
+        self.prompt_in_flight > 0 || self.turn_ends_seen < self.last_prompt_turn_end
     }
 
     /// The loader after a compaction settled: the turn it ran inside goes

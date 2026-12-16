@@ -392,9 +392,10 @@ impl AgentsViewMode {
         was_delete_armed: Option<PendingDelete>,
         key: &str,
     ) {
+        let matches = self.keybindings.matcher(key);
         // TS `app.clear` (ctrl+c) disarms -- the composer's hints
         // advertise it as cancel, so it never starts the exit flow.
-        if self.keybindings.matches(key, "app.clear") {
+        if matches("app.clear") {
             self.disarm_reply();
             return;
         }
@@ -402,26 +403,26 @@ impl AgentsViewMode {
         if empty {
             // TS :1153: the rename gate disarms first (:1880), then
             // enters the rename composer.
-            if self.keybindings.matches(key, "app.agents.rename") {
+            if matches("app.agents.rename") {
                 self.enter_rename_mode();
                 return;
             }
             // TS :1157: the stop-or-delete two-press grammar -- the
             // reply stays armed behind the confirm (TS's gates never
             // touch the reply target).
-            if self.keybindings.matches(key, "app.agents.delete") {
+            if matches("app.agents.delete") {
                 self.confirm_delete_for_selected(was_delete_armed);
                 self.composer = Composer::Reply(reply);
                 return;
             }
             // TS :1164: the reply key toggles -- the same target disarms.
-            if self.keybindings.matches(key, "app.agents.reply") {
+            if matches("app.agents.reply") {
                 self.composer = Composer::Reply(reply);
                 self.toggle_reply();
                 return;
             }
             // TS :1176: the program toggle -- the reply stays armed.
-            if self.keybindings.matches(key, "app.agents.program") {
+            if matches("app.agents.program") {
                 self.cycle_program_for_selected();
                 self.composer = Composer::Reply(reply);
                 return;
@@ -429,7 +430,7 @@ impl AgentsViewMode {
         }
         // TS :1168: alt+enter queues the reply as a follow-up (the blank
         // draft is a no-op, `handleReplyFollowUp`).
-        if self.keybindings.matches(key, "app.message.followUp") {
+        if matches("app.message.followUp") {
             // Unlike Enter, this path skips the editor's clear -- the
             // send arm clears the buffer itself (TS `handleReplyFollowUp`
             // expands the paste markers here and submits).
@@ -442,15 +443,13 @@ impl AgentsViewMode {
         // motions -- Left never moves the cursor in the TS reply composer
         // (a surprising TS behavior, ported for parity) -- and escape
         // disarms (the editor's `onEscape`).
-        if self.keybindings.matches(key, "app.agents.back")
-            || self.keybindings.matches(key, "app.input.clear")
-        {
+        if matches("app.agents.back") || matches("app.input.clear") {
             self.disarm_reply();
             return;
         }
         // TS :1171 (the editor's `onCtrlD`): exit on an empty draft;
         // a draft in flight keeps the editor's delete-char reading.
-        if empty && self.keybindings.matches(key, "app.exit") {
+        if empty && matches("app.exit") {
             self.running = false;
             return;
         }

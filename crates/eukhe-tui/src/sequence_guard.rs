@@ -75,52 +75,45 @@ pub(crate) struct SequenceGuard {
 impl SequenceGuard {
     /// Feed one reader event; returns what to deliver in its place.
     pub(crate) fn feed(&mut self, event: Event, now: Instant) -> Vec<Event> {
-        match self.pending.take() {
-            None => match &event {
-                Event::Key(key) if is_bare_esc_press(key) => {
-                    self.pending = Some(PendingEscape {
-                        head: *key,
-                        assembled: vec![0x1b],
-                        first: None,
-                        deadline: now + HOLD,
-                    });
-                    Vec::new()
-                }
-                _ => vec![event],
-            },
-            Some(mut pending) => {
-                // The hold expired before this event arrived: the held
-                // `ESC` already stood alone (TS's timer flushed it), so the
-                // flush goes out first and the event is a fresh input --
-                // never a continuation (a late keystroke would otherwise
-                // arrive as Alt+<key>).
-                if now >= pending.deadline {
-                    let mut out = pending.flush();
-                    out.extend(self.feed(event, now));
-                    return out;
-                }
-                let Some(bytes) = continuation_bytes(&event) else {
-                    // Not a continuation: the held `ESC` stood alone (or
-                    // the sequence broke) -- flush it, pass the event on.
-                    let mut out = pending.flush();
-                    out.push(event);
-                    return out;
-                };
-                if pending.first.is_none() {
-                    pending.first = Some(event);
-                }
-                pending.assembled.extend_from_slice(&bytes);
-                // TS: every chunk that extends the buffer resets the
-                // flush timeout.
-                pending.deadline = now + HOLD;
-                if is_complete_sequence(&pending.assembled) {
-                    classify(&pending)
-                } else {
-                    self.pending = Some(pending);
-                    Vec::new()
-                }
-            }
+        let Some(mut pending) = self.pending.take() else {
+            let head = match &event {
+                Event::Key(key) if is_bare_esc_press(key) => *key,
+                _ => return vec![event],
+            };
+            self.pending = Some(PendingEscape {
+                head,
+                assembled: vec![0x1b],
+                first: None,
+                deadline: now + HOLD,
+            });
+            return Vec::new();
+        };
+        // The hold expired before this event arrived: the held `ESC`
+        // already stood alone (TS's timer flushed it), so the flush goes
+        // out first and the event is a fresh input -- never a
+        // continuation (a late keystroke would otherwise arrive as
+        // Alt+<key>).
+        if now >= pending.deadline {
+            let mut out = pending.flush();
+            out.extend(self.feed(event, now));
+            return out;
         }
+        let Some(bytes) = continuation_bytes(&event) else {
+            // Not a continuation: the held `ESC` stood alone (or the
+            // sequence broke) -- flush it, pass the event on.
+            let mut out = pending.flush();
+            out.push(event);
+            return out;
+        };
+        pending.first = Some(pending.first.take().unwrap_or(event));
+        pending.assembled.extend_from_slice(&bytes);
+        // TS: every chunk that extends the buffer resets the flush timeout.
+        pending.deadline = now + HOLD;
+        if is_complete_sequence(&pending.assembled) {
+            return classify(&pending);
+        }
+        self.pending = Some(pending);
+        Vec::new()
     }
 
     /// The parking wait: the remaining flush deadline while a partial
@@ -134,21 +127,24 @@ impl SequenceGuard {
 
     /// Flush whatever the deadline released.
     pub(crate) fn flush_expired(&mut self, now: Instant) -> Vec<Event> {
-        match self.pending.take() {
-            Some(pending) if now >= pending.deadline => pending.flush(),
-            Some(pending) => {
-                self.pending = Some(pending);
-                Vec::new()
-            }
-            None => Vec::new(),
+        let Some(pending) = self.pending.take() else {
+            return Vec::new();
+        };
+        if now >= pending.deadline {
+            return pending.flush();
         }
+        self.pending = Some(pending);
+        Vec::new()
     }
 }
 
 /// A bare `Esc` press: the event a committed lone-`ESC` byte produces
 /// (kitty releases and repeats are never sequence heads).
 fn is_bare_esc_press(key: &KeyEvent) -> bool {
-    key.code == KeyCode::Esc && key.kind == KeyEventKind::Press && key.modifiers.is_empty()
+    matches!(
+        (key.code, key.kind, key.modifiers.is_empty()),
+        (KeyCode::Esc, KeyEventKind::Press, true)
+    )
 }
 
 /// The byte(s) the event stands for in the terminal stream -- the
@@ -158,9 +154,9 @@ fn continuation_bytes(event: &Event) -> Option<Vec<u8>> {
     let Event::Key(key) = event else {
         return None;
     };
-    if key.kind != KeyEventKind::Press {
+    let KeyEventKind::Press = key.kind else {
         return None;
-    }
+    };
     match (&key.code, key.modifiers) {
         // A bare byte's parse: uppercase bytes carry SHIFT
         // (`char_code_to_event`), everything printable is itself.
@@ -183,34 +179,26 @@ fn continuation_bytes(event: &Event) -> Option<Vec<u8>> {
 /// 0x1c-0x1f arrive as `Char('4'..='7')`, so without those rows an
 /// Alt+Ctrl+digit combo after a read boundary would split wrong.
 fn control_byte(c: char) -> Option<u8> {
-    match c {
-        'a'..='z' => Some(c as u8 - b'a' + 1),
-        ' ' => Some(0),
-        '4'..='7' => Some(c as u8 - b'4' + 0x1c),
-        _ => None,
+    if c.is_ascii_lowercase() {
+        return Some(c as u8 - b'a' + 1);
     }
+    if c == ' ' {
+        return Some(0);
+    }
+    ('4'..='7').contains(&c).then(|| c as u8 - b'4' + 0x1c)
 }
 
 /// TS `isCompleteSequence`: whether `data` is a complete escape sequence
 /// or needs more bytes. Non-ESC payloads (plain bytes) are complete.
 fn is_complete_sequence(data: &[u8]) -> bool {
-    if data.first() != Some(&0x1b) {
-        return true;
-    }
-    if data.len() == 1 {
-        return false;
-    }
-    match data[1] {
-        b'[' => {
-            if data.len() >= 3 && data[2] == b'M' {
-                // X10 mouse report: `ESC [ M Cb Cx Cy` -- six bytes.
-                return data.len() >= 6;
-            }
-            is_complete_csi(data)
-        }
-        b']' => ends_with_terminator(&data[1..], true),
-        b'P' | b'_' => ends_with_terminator(&data[1..], false),
-        b'O' => data.len() >= 3,
+    match data {
+        [0x1b] => false,
+        // X10 mouse report: `ESC [ M Cb Cx Cy` -- six bytes.
+        [0x1b, b'[', b'M', ..] => data.len() >= 6,
+        [0x1b, b'[', ..] => is_complete_csi(data),
+        [0x1b, b']', ..] => ends_with_terminator(&data[1..], true),
+        [0x1b, b'P' | b'_', ..] => ends_with_terminator(&data[1..], false),
+        [0x1b, b'O', ..] => data.len() >= 3,
         _ => true,
     }
 }
@@ -220,34 +208,34 @@ fn is_complete_sequence(data: &[u8]) -> bool {
 /// an exact SGR mouse report, so a report split mid-numbers stays held
 /// instead of completing on the first stray final byte.
 fn is_complete_csi(data: &[u8]) -> bool {
-    if data.len() < 3 {
+    let Some(payload) = data.get(2..).filter(|payload| !payload.is_empty()) else {
         return false;
-    }
-    let payload = &data[2..];
+    };
     let last = payload[payload.len() - 1];
-    if !(0x40..=0x7e).contains(&last) {
-        return false;
-    }
-    if payload[0] != b'<' {
-        return true;
-    }
-    is_sgr_mouse_payload(payload)
+    (0x40..=0x7e).contains(&last) && (payload[0] != b'<' || is_sgr_mouse_payload(payload))
 }
 
 /// TS's SGR mouse matcher: `<cb;cx;cy` + `M|m`, three digit fields.
 fn is_sgr_mouse_payload(payload: &[u8]) -> bool {
-    let last = payload[payload.len() - 1];
-    if last != b'M' && last != b'm' {
-        return false;
-    }
-    let Ok(text) = std::str::from_utf8(&payload[1..payload.len() - 1]) else {
+    let Some((last, body)) = payload.split_last() else {
         return false;
     };
-    let fields: Vec<&str> = text.split(';').collect();
-    fields.len() == 3
-        && fields
-            .iter()
-            .all(|f| !f.is_empty() && f.bytes().all(|b| b.is_ascii_digit()))
+    let Some(text) = matches!(last, b'M' | b'm')
+        .then(|| body.get(1..))
+        .flatten()
+        .and_then(|body| std::str::from_utf8(body).ok())
+    else {
+        return false;
+    };
+    let mut fields = text.split(';');
+    let (Some(a), Some(b), Some(c), None) =
+        (fields.next(), fields.next(), fields.next(), fields.next())
+    else {
+        return false;
+    };
+    [a, b, c]
+        .iter()
+        .all(|f| !f.is_empty() && f.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// TS `isCompleteOscSequence` / DCS / APC: string sequences end at
@@ -265,15 +253,14 @@ fn classify(pending: &PendingEscape) -> Vec<Event> {
     let bytes = pending.assembled.as_slice();
     // Mouse reports (SGR, X10, rxvt `ESC [ cb ; cx ; cy M`): their
     // bodies must never reach the editor as text.
-    let mouse = bytes.starts_with(b"\x1b[<")
-        || (bytes.starts_with(b"\x1b[M") && bytes.len() == 6)
-        || (bytes.starts_with(b"\x1b[") && bytes.ends_with(b"M"));
-    if mouse {
-        return sgr_mouse(bytes).into_iter().collect();
-    }
-    classify_key(bytes, pending.first.as_ref())
-        .into_iter()
-        .collect()
+    let mouse = matches!(bytes, [0x1b, b'[', b'<', ..] | [0x1b, b'[', .., b'M'])
+        || matches!(bytes, [0x1b, b'[', b'M', ..] if bytes.len() == 6);
+    let event = if mouse {
+        sgr_mouse(bytes)
+    } else {
+        classify_key(bytes, pending.first.as_ref())
+    };
+    event.into_iter().collect()
 }
 
 /// An SGR wheel or left-button report (`ESC [ < cb ; cx ; cy M|m`:
@@ -281,17 +268,21 @@ fn classify(pending: &PendingEscape) -> Vec<Event> {
 /// released): crossterm's `parse_csi_sgr_mouse` event for it. `None` for
 /// every other report.
 fn sgr_mouse(bytes: &[u8]) -> Option<Event> {
-    let (last, body) = bytes.strip_prefix(b"\x1b[<")?.split_last()?;
-    if *last != b'M' && *last != b'm' {
+    let (last, body) = bytes.strip_prefix(b"\x1b[<").and_then(<[u8]>::split_last)?;
+    let text = matches!(last, b'M' | b'm')
+        .then_some(body)
+        .and_then(|body| std::str::from_utf8(body).ok())?;
+    let mut fields = text.split(';');
+    let (Some(cb), Some(column), Some(row), None) =
+        (fields.next(), fields.next(), fields.next(), fields.next())
+    else {
         return None;
-    }
-    let mut fields = std::str::from_utf8(body).ok()?.split(';');
-    let cb: u8 = fields.next()?.parse().ok()?;
-    let column: u16 = fields.next()?.parse().ok()?;
-    let row: u16 = fields.next()?.parse().ok()?;
-    if fields.next().is_some() {
+    };
+    let (Ok(cb), Ok(column), Ok(row)) =
+        (cb.parse::<u8>(), column.parse::<u16>(), row.parse::<u16>())
+    else {
         return None;
-    }
+    };
     let drag = cb & 0b0010_0000 != 0;
     let kind = match ((cb & 0b0000_0011) | ((cb & 0b1100_0000) >> 4), drag, *last) {
         (4, false, _) => MouseEventKind::ScrollUp,
@@ -301,16 +292,16 @@ fn sgr_mouse(bytes: &[u8]) -> Option<Event> {
         (0, true, b'M') => MouseEventKind::Drag(MouseButton::Left),
         _ => return None,
     };
-    let mut modifiers = KeyModifiers::empty();
-    for (bit, modifier) in [
+    let modifiers = [
         (0b0000_0100, KeyModifiers::SHIFT),
         (0b0000_1000, KeyModifiers::ALT),
         (0b0001_0000, KeyModifiers::CONTROL),
-    ] {
-        if cb & bit != 0 {
-            modifiers |= modifier;
-        }
-    }
+    ]
+    .into_iter()
+    .filter(|(bit, _)| cb & bit != 0)
+    .fold(KeyModifiers::empty(), |modifiers, (_, modifier)| {
+        modifiers | modifier
+    });
     Some(Event::Mouse(MouseEvent {
         kind,
         column: column.saturating_sub(1),
@@ -350,19 +341,20 @@ fn classify_key(bytes: &[u8], first: Option<&Event>) -> Option<Event> {
 /// The key a CSI/SS3 final byte names: the arrows, Home/End, and the first
 /// four function keys. `None` for every other byte.
 fn final_key_code(fin: u8) -> Option<KeyCode> {
-    Some(match fin {
-        b'A' => KeyCode::Up,
-        b'B' => KeyCode::Down,
-        b'C' => KeyCode::Right,
-        b'D' => KeyCode::Left,
-        b'H' => KeyCode::Home,
-        b'F' => KeyCode::End,
-        b'P' => KeyCode::F(1),
-        b'Q' => KeyCode::F(2),
-        b'R' => KeyCode::F(3),
-        b'S' => KeyCode::F(4),
-        _ => return None,
-    })
+    [
+        (b'A', KeyCode::Up),
+        (b'B', KeyCode::Down),
+        (b'C', KeyCode::Right),
+        (b'D', KeyCode::Left),
+        (b'H', KeyCode::Home),
+        (b'F', KeyCode::End),
+        (b'P', KeyCode::F(1)),
+        (b'Q', KeyCode::F(2)),
+        (b'R', KeyCode::F(3)),
+        (b'S', KeyCode::F(4)),
+    ]
+    .into_iter()
+    .find_map(|(byte, code)| (byte == fin).then_some(code))
 }
 
 /// SS3 (`ESC O <fin>`): arrows, Home/End, F1-F4.
@@ -392,8 +384,10 @@ fn csi_key(payload: &[u8]) -> Option<Event> {
             KeyEventKind::Press,
         ))),
         b'~' => tilde_key(body),
-        b'u' if body.first() == Some(&b'?') => None, // kitty flags reply
-        b'u' => csi_u_key(body),
+        // A kitty flags reply is consumed, never decoded as a key.
+        b'u' => (body.first() != Some(&b'?'))
+            .then(|| csi_u_key(body))
+            .flatten(),
         b'I' => Some(Event::FocusGained),
         b'O' => Some(Event::FocusLost),
         // Cursor position and device attributes: crossterm parks these as
@@ -456,51 +450,55 @@ fn modifier_tail(field: Option<&str>) -> (KeyModifiers, KeyEventKind, u8) {
 /// crossterm's `parse_modifiers`: the mask is one-based (bit 1 = shift).
 fn parse_modifiers(mask: u8) -> KeyModifiers {
     let mask = mask.saturating_sub(1);
-    let mut modifiers = KeyModifiers::empty();
-    if mask & 1 != 0 {
-        modifiers |= KeyModifiers::SHIFT;
-    }
-    if mask & 2 != 0 {
-        modifiers |= KeyModifiers::ALT;
-    }
-    if mask & 4 != 0 {
-        modifiers |= KeyModifiers::CONTROL;
-    }
-    if mask & 8 != 0 {
-        modifiers |= KeyModifiers::SUPER;
-    }
-    if mask & 16 != 0 {
-        modifiers |= KeyModifiers::HYPER;
-    }
-    if mask & 32 != 0 {
-        modifiers |= KeyModifiers::META;
-    }
-    modifiers
+    [
+        (1, KeyModifiers::SHIFT),
+        (2, KeyModifiers::ALT),
+        (4, KeyModifiers::CONTROL),
+        (8, KeyModifiers::SUPER),
+        (16, KeyModifiers::HYPER),
+        (32, KeyModifiers::META),
+    ]
+    .into_iter()
+    .filter(|(bit, _)| mask & bit != 0)
+    .fold(KeyModifiers::empty(), |modifiers, (_, modifier)| {
+        modifiers | modifier
+    })
 }
 
 fn parse_kind(kind: u8) -> KeyEventKind {
-    match kind {
-        2 => KeyEventKind::Repeat,
-        3 => KeyEventKind::Release,
-        _ => KeyEventKind::Press,
-    }
+    [
+        KeyEventKind::Press,
+        KeyEventKind::Press,
+        KeyEventKind::Repeat,
+        KeyEventKind::Release,
+    ]
+    .get(kind as usize)
+    .copied()
+    .unwrap_or(KeyEventKind::Press)
 }
 
 /// The tilde forms (`ESC [ <n> (;mods(:kind)?)? ~`): navigation and
 /// function keys, plus modifyOtherKeys reports (`ESC [ 27;mods;code ~`);
 /// every other number (paste markers included) is consumed.
 fn tilde_key(body: &[u8]) -> Option<Event> {
-    let text = std::str::from_utf8(body).ok()?;
+    let Ok(text) = std::str::from_utf8(body) else {
+        return None;
+    };
     let mut fields = text.split(';');
-    let first: u8 = fields.next()?.parse().ok()?;
+    let first = fields.next().and_then(|f| f.parse::<u8>().ok())?;
     // Ghostty uses modifyOtherKeys for Shift+Enter when Kitty is inactive.
     if first == 27 {
-        let modifiers = parse_modifiers(fields.next()?.parse().ok()?);
-        let codepoint = fields.next()?.parse().ok()?;
-        if fields.next().is_some() {
+        let (Some(modifiers), Some(codepoint), None) =
+            (fields.next(), fields.next(), fields.next())
+        else {
             return None;
-        }
-        let code = match char::from_u32(codepoint)? {
+        };
+        let (Ok(mask), Ok(codepoint)) = (modifiers.parse::<u8>(), codepoint.parse::<u32>()) else {
+            return None;
+        };
+        let modifiers = parse_modifiers(mask);
+        let c = char::from_u32(codepoint)?;
+        let code = match c {
             '\r' => KeyCode::Enter,
             '\x1b' => KeyCode::Esc,
             '\t' if modifiers.contains(KeyModifiers::SHIFT) => KeyCode::BackTab,
@@ -536,10 +534,12 @@ fn tilde_key(body: &[u8]) -> Option<Event> {
 /// carries crossterm's `BARE_CSI_U` provenance like the unsplit parse
 /// (the reader's kitty-printable dedup keys on it).
 fn csi_u_key(body: &[u8]) -> Option<Event> {
-    let text = std::str::from_utf8(body).ok()?;
+    let Ok(text) = std::str::from_utf8(body) else {
+        return None;
+    };
     let mut fields = text.split(';');
     let mut codepoints = fields.next()?.split(':');
-    let codepoint: u32 = codepoints.next()?.parse().ok()?;
+    let codepoint = codepoints.next().and_then(|c| c.parse::<u32>().ok())?;
     let (mut modifiers, kind, mask) = modifier_tail(fields.next());
     let lock_state = lock_state(mask);
     let bare_char_state = if body.iter().all(u8::is_ascii_digit) {
@@ -555,40 +555,31 @@ fn csi_u_key(body: &[u8]) -> Option<Event> {
         // split read. TS maps the same block
         // (keys.ts KITTY_FUNCTIONAL_KEY_EQUIVALENTS).
         57399..=57408 => (
-            KeyCode::Char(char::from_u32(codepoint - 57399 + u32::from(b'0'))?),
+            KeyCode::Char(char::from_u32(codepoint - 57399 + u32::from(b'0')).unwrap()),
             KeyEventState::KEYPAD,
         ),
         57409..=57413 => (
-            match codepoint {
-                57409 => KeyCode::Char('.'),
-                57410 => KeyCode::Char('/'),
-                57411 => KeyCode::Char('*'),
-                57412 => KeyCode::Char('-'),
-                _ => KeyCode::Char('+'),
-            },
+            KeyCode::Char(b"./*-+"[(codepoint - 57409) as usize] as char),
             KeyEventState::KEYPAD,
         ),
         57414 => (KeyCode::Enter, KeyEventState::KEYPAD),
         57415..=57416 => (
-            match codepoint {
-                57415 => KeyCode::Char('='),
-                _ => KeyCode::Char(','),
-            },
+            KeyCode::Char(b"=,"[(codepoint - 57415) as usize] as char),
             KeyEventState::KEYPAD,
         ),
         57417..=57426 => (
-            match codepoint {
-                57417 => KeyCode::Left,
-                57418 => KeyCode::Right,
-                57419 => KeyCode::Up,
-                57420 => KeyCode::Down,
-                57421 => KeyCode::PageUp,
-                57422 => KeyCode::PageDown,
-                57423 => KeyCode::Home,
-                57424 => KeyCode::End,
-                57425 => KeyCode::Insert,
-                _ => KeyCode::Delete,
-            },
+            [
+                KeyCode::Left,
+                KeyCode::Right,
+                KeyCode::Up,
+                KeyCode::Down,
+                KeyCode::PageUp,
+                KeyCode::PageDown,
+                KeyCode::Home,
+                KeyCode::End,
+                KeyCode::Insert,
+                KeyCode::Delete,
+            ][(codepoint - 57417) as usize],
             KeyEventState::KEYPAD,
         ),
         0x1b => (KeyCode::Esc, KeyEventState::empty()),
@@ -608,15 +599,15 @@ fn csi_u_key(body: &[u8]) -> Option<Event> {
         c if (57344..=63743).contains(&c) => return None,
         c => (KeyCode::Char(char::from_u32(c)?), bare_char_state),
     };
-    if modifiers.contains(KeyModifiers::SHIFT) {
-        if let Some(shifted) = codepoints
-            .next()
-            .and_then(|c| c.parse::<u32>().ok())
-            .and_then(char::from_u32)
-        {
-            code = KeyCode::Char(shifted);
-            modifiers.set(KeyModifiers::SHIFT, false);
-        }
+    let shifted = modifiers
+        .contains(KeyModifiers::SHIFT)
+        .then(|| codepoints.next())
+        .flatten()
+        .and_then(|c| c.parse::<u32>().ok())
+        .and_then(char::from_u32);
+    if let Some(shifted) = shifted {
+        code = KeyCode::Char(shifted);
+        modifiers.set(KeyModifiers::SHIFT, false);
     }
     Some(Event::Key(KeyEvent::new_with_kind_and_state(
         code,
@@ -631,14 +622,13 @@ fn csi_u_key(body: &[u8]) -> Option<Event> {
 /// state.
 fn lock_state(mask: u8) -> KeyEventState {
     let mask = mask.saturating_sub(1);
-    let mut state = KeyEventState::empty();
-    if mask & 64 != 0 {
-        state |= KeyEventState::CAPS_LOCK;
-    }
-    if mask & 128 != 0 {
-        state |= KeyEventState::NUM_LOCK;
-    }
-    state
+    [
+        (64, KeyEventState::CAPS_LOCK),
+        (128, KeyEventState::NUM_LOCK),
+    ]
+    .into_iter()
+    .filter(|(bit, _)| mask & bit != 0)
+    .fold(KeyEventState::empty(), |state, (_, flag)| state | flag)
 }
 #[cfg(test)]
 mod tests;

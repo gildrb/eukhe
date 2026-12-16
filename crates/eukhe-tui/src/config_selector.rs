@@ -51,9 +51,10 @@ const MAX_VISIBLE: usize = 15;
 
 /// Up takes precedence when a user binds both directions to the same key.
 pub(crate) fn selection_step(kb: &KeybindingsManager, key: &str) -> Option<isize> {
-    if kb.matches(key, "tui.select.up") {
+    let matches = kb.matcher(key);
+    if matches("tui.select.up") {
         Some(-1)
-    } else if kb.matches(key, "tui.select.down") {
+    } else if matches("tui.select.down") {
         Some(1)
     } else {
         None
@@ -252,23 +253,24 @@ impl ConfigSelector {
             self.move_item(step);
             return None;
         }
-        if kb.matches(key, "tui.select.pageUp") {
+        let matches = kb.matcher(key);
+        if matches("tui.select.pageUp") {
             let target = self.selected.saturating_sub(MAX_VISIBLE);
             self.select_item(target..self.filtered.len());
             return None;
         }
-        if kb.matches(key, "tui.select.pageDown") {
+        if matches("tui.select.pageDown") {
             let target = (self.selected + MAX_VISIBLE).min(self.filtered.len().saturating_sub(1));
             self.select_item((0..=target).rev());
             return None;
         }
-        if kb.matches(key, "tui.select.cancel") {
+        if matches("tui.select.cancel") {
             return Some(SelectorAction::Close);
         }
-        if kb.matches(key, "app.clear") {
+        if matches("app.clear") {
             return Some(SelectorAction::Exit);
         }
-        if key == "space" || kb.matches(key, "tui.select.confirm") {
+        if key == "space" || matches("tui.select.confirm") {
             return self.toggle_selected();
         }
         // TS `ConfigSelectorComponent.handleInput`'s final arm: every

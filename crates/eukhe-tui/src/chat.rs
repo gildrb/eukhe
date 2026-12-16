@@ -386,12 +386,7 @@ pub fn render_user_block(
     }
     // Zone markers: `A` on the first block row, `B`/`C` on the last (TS
     // `UserMessageComponent.render`).
-    if let Some(first) = rows.first_mut() {
-        crate::osc133::mark_start(first);
-    }
-    if let Some(last) = rows.last_mut() {
-        crate::osc133::mark_end(last);
-    }
+    crate::osc133::mark_message(&mut rows);
     rows
 }
 
@@ -516,12 +511,7 @@ pub fn render_assistant(
     // `AssistantMessageComponent.render`: tool-call messages return
     // unmarked).
     if !message.has_tool_calls {
-        if let Some(first) = out.first_mut() {
-            crate::osc133::mark_start(first);
-        }
-        if let Some(last) = out.last_mut() {
-            crate::osc133::mark_end(last);
-        }
+        crate::osc133::mark_message(&mut out);
     }
     out
 }

@@ -273,17 +273,6 @@ impl AgentsViewMode {
         )
     }
 
-    /// Dismiss the collapsed incident notice (TS `dismissIncidentNotice`):
-    /// `false` when none is showing; the dismissal status line confirms it.
-    pub(super) fn dismiss_incident_notice(&mut self) -> bool {
-        if !crate::incident_notices::dismiss_incident_notice_state(&mut self.incident_notice_state)
-        {
-            return false;
-        }
-        self.set_status("Incident notice dismissed");
-        true
-    }
-
     /// The incident notice lines for the header (TS `renderIncidentNotice`):
     /// the styled warning line wrapped over the pane width, each wrapped row
     /// prefixed with the one-column gutter like the startup notices.

@@ -213,6 +213,14 @@ fn is_token_start(text: &[char], index: usize) -> bool {
     index == 0 || is_path_delimiter(text[index - 1])
 }
 
+/// The token after the last path delimiter (the whole text when there is
+/// none).
+fn last_token(text: &[char]) -> &[char] {
+    text.iter()
+        .rposition(|c| is_path_delimiter(*c))
+        .map_or(text, |index| &text[index + 1..])
+}
+
 /// An unterminated quoted token from its opening quote (`@"...` or `"...`).
 fn extract_quoted_prefix(text: &[char]) -> Option<String> {
     let quote_start = find_unclosed_quote_start(text)?;
@@ -246,11 +254,11 @@ fn parse_path_prefix(prefix: &str) -> (String, bool, bool) {
 fn expand_home_path(path: &str) -> String {
     if let Some(rest) = path.strip_prefix("~/") {
         let home = home_dir();
-        let expanded = home.join(rest);
-        if path.ends_with('/') && !expanded.to_string_lossy().ends_with('/') {
-            expanded.to_string_lossy().to_string() + "/"
+        let expanded = home.join(rest).to_string_lossy().into_owned();
+        if path.ends_with('/') && !expanded.ends_with('/') {
+            expanded + "/"
         } else {
-            expanded.to_string_lossy().to_string()
+            expanded
         }
     } else if path == "~" {
         home_dir().to_string_lossy().to_string()
@@ -273,12 +281,9 @@ fn extract_at_prefix(text: &[char]) -> Option<String> {
             return Some(quoted);
         }
     }
-    let token_start = text
-        .iter()
-        .rposition(|c| is_path_delimiter(*c))
-        .map_or(0, |index| index + 1);
-    if text.get(token_start) == Some(&'@') {
-        return Some(text[token_start..].iter().collect());
+    let token = last_token(text);
+    if token.first() == Some(&'@') {
+        return Some(token.iter().collect());
     }
     None
 }
@@ -290,11 +295,7 @@ fn extract_path_prefix(text: &[char], force_extract: bool) -> Option<String> {
     if let Some(quoted) = extract_quoted_prefix(text) {
         return Some(quoted);
     }
-    let delimiter_index = text.iter().rposition(|c| is_path_delimiter(*c));
-    let path_prefix: String = match delimiter_index {
-        Some(index) => text[index + 1..].iter().collect(),
-        None => text.iter().collect(),
-    };
+    let path_prefix: String = last_token(text).iter().collect();
     if force_extract {
         return Some(path_prefix);
     }
@@ -484,13 +485,7 @@ impl PathCompletionProvider {
     fn file_suggestions(&self, prefix: &str) -> Vec<CompletionItem> {
         let (raw_prefix, is_at_prefix, is_quoted_prefix) = parse_path_prefix(prefix);
         let expanded_prefix = expand_home_path(&raw_prefix);
-        let is_root_prefix = raw_prefix.is_empty()
-            || raw_prefix == "./"
-            || raw_prefix == "../"
-            || raw_prefix == "~"
-            || raw_prefix == "~/"
-            || raw_prefix == "/"
-            || (is_at_prefix && raw_prefix.is_empty());
+        let is_root_prefix = raw_prefix.is_empty() || raw_prefix == "~";
         let (search_dir, search_prefix): (std::path::PathBuf, String) =
             if is_root_prefix || raw_prefix.ends_with('/') {
                 let dir = if raw_prefix.starts_with('~') || expanded_prefix.starts_with('/') {
@@ -592,30 +587,46 @@ impl PathCompletionProvider {
 fn display_relative_path(display_prefix: &str, name: &str) -> String {
     if display_prefix.ends_with('/') {
         format!("{display_prefix}{name}")
-    } else if display_prefix.contains('/') {
-        if let Some(dir) = display_prefix.rsplit_once('/').map(|(dir, _)| dir) {
-            if display_prefix.starts_with("~/") {
-                if dir == "~" {
-                    format!("~/{name}")
-                } else {
-                    format!("{dir}/{name}")
-                }
-            } else if display_prefix.starts_with('/') {
-                if dir.is_empty() {
-                    format!("/{name}")
-                } else {
-                    format!("{dir}/{name}")
-                }
-            } else {
-                format!("{dir}/{name}")
-            }
-        } else {
-            name.to_string()
-        }
+    } else if let Some((dir, _)) = display_prefix.rsplit_once('/') {
+        format!("{dir}/{name}")
     } else if display_prefix.starts_with('~') {
         format!("~/{name}")
     } else {
         name.to_string()
+    }
+}
+
+/// The editor text before the completed token and after the cursor. A
+/// quoted completion supplies its own closing quote, so a matching quote
+/// right after the cursor is dropped.
+struct CompletionLine {
+    before_prefix: String,
+    after_cursor: String,
+}
+
+fn completion_line(
+    lines: &[String],
+    cursor_line: usize,
+    cursor_col: usize,
+    item: &CompletionItem,
+    prefix: &str,
+) -> CompletionLine {
+    let line: Vec<char> = lines[cursor_line].chars().collect();
+    let prefix_len = prefix.chars().count();
+    let before_prefix: String = line[..cursor_col.saturating_sub(prefix_len).min(line.len())]
+        .iter()
+        .collect();
+    let after_cursor: String = line[cursor_col.min(line.len())..].iter().collect();
+    let is_quoted_prefix = prefix.starts_with('"') || prefix.starts_with("@\"");
+    let after_cursor =
+        if is_quoted_prefix && item.value.ends_with('"') && after_cursor.starts_with('"') {
+            after_cursor.chars().skip(1).collect()
+        } else {
+            after_cursor
+        };
+    CompletionLine {
+        before_prefix,
+        after_cursor,
     }
 }
 
@@ -629,19 +640,10 @@ fn apply_file_completion(
     item: &CompletionItem,
     prefix: &str,
 ) -> CompletionResult {
-    let line: Vec<char> = lines[cursor_line].chars().collect();
-    let prefix_len = prefix.chars().count();
-    let before_prefix: String = line[..cursor_col.saturating_sub(prefix_len).min(line.len())]
-        .iter()
-        .collect();
-    let after_cursor: String = line[cursor_col.min(line.len())..].iter().collect();
-    let is_quoted_prefix = prefix.starts_with('"') || prefix.starts_with("@\"");
-    let adjusted_after_cursor =
-        if is_quoted_prefix && item.value.ends_with('"') && after_cursor.starts_with('"') {
-            after_cursor.chars().skip(1).collect()
-        } else {
-            after_cursor
-        };
+    let CompletionLine {
+        before_prefix,
+        after_cursor,
+    } = completion_line(lines, cursor_line, cursor_col, item, prefix);
     let is_directory = item.label.ends_with('/');
     // TS `applyCompletion`'s `@` branch: a file leaves a trailing space
     // so the next word starts clean, a directory keeps the token open
@@ -657,10 +659,7 @@ fn apply_file_completion(
     } else {
         item.value.chars().count()
     };
-    let new_line = format!(
-        "{before_prefix}{}{suffix}{adjusted_after_cursor}",
-        item.value
-    );
+    let new_line = format!("{before_prefix}{}{suffix}{after_cursor}", item.value);
     let mut new_lines = lines.to_vec();
     new_lines[cursor_line] = new_line;
     CompletionResult {
@@ -725,9 +724,6 @@ fn autocomplete_source_tag(source_info: &serde_json::Value) -> Option<String> {
         .map_or_default(str::trim);
     if source == "builtin" {
         return Some("builtin".to_string());
-    }
-    if source == "auto" || source == "local" || source == "cli" {
-        return Some(scope_prefix.to_string());
     }
     if let Some(spec) = source.strip_prefix("npm:") {
         return Some(format!("{scope_prefix}:npm:{spec}"));
@@ -990,21 +986,10 @@ impl CombinedAutocompleteProvider {
         item: &CompletionItem,
         prefix: &str,
     ) -> CompletionResult {
-        let line: Vec<char> = lines[cursor_line].chars().collect();
-        let prefix_len = prefix.chars().count();
-        let before_prefix: String = line[..cursor_col.saturating_sub(prefix_len).min(line.len())]
-            .iter()
-            .collect();
-        let after_cursor: String = line[cursor_col.min(line.len())..].iter().collect();
-        let is_quoted_prefix = prefix.starts_with('"') || prefix.starts_with("@\"");
-        let has_leading_quote_after_cursor = after_cursor.starts_with('"');
-        let has_trailing_quote_in_item = item.value.ends_with('"');
-        let adjusted_after_cursor =
-            if is_quoted_prefix && has_trailing_quote_in_item && has_leading_quote_after_cursor {
-                after_cursor.chars().skip(1).collect::<String>()
-            } else {
-                after_cursor
-            };
+        let CompletionLine {
+            before_prefix,
+            after_cursor,
+        } = completion_line(lines, cursor_line, cursor_col, item, prefix);
         let takes_argument = self
             .commands
             .iter()
@@ -1012,16 +997,13 @@ impl CombinedAutocompleteProvider {
             .find(|command| command.name == item.value)
             .is_some_and(|command| command.takes_argument);
         let has_separator_after_cursor =
-            adjusted_after_cursor.starts_with(' ') || adjusted_after_cursor.starts_with('\t');
+            after_cursor.starts_with(' ') || after_cursor.starts_with('\t');
         let separator = if !takes_argument || has_separator_after_cursor {
             ""
         } else {
             " "
         };
-        let new_line = format!(
-            "{before_prefix}/{}{separator}{adjusted_after_cursor}",
-            item.value
-        );
+        let new_line = format!("{before_prefix}/{}{separator}{after_cursor}", item.value);
         let mut new_lines = lines.to_vec();
         new_lines[cursor_line] = new_line;
         CompletionResult {
@@ -1059,8 +1041,9 @@ impl CombinedAutocompleteProvider {
             )));
         }
         let mut argument = None;
-        if !force {
-            if let Some(context) = get_slash_command_context(lines, cursor_line, cursor_col) {
+        let context = get_slash_command_context(lines, cursor_line, cursor_col);
+        if let Some(context) = context {
+            if !force {
                 match context.kind {
                     SlashKind::Name => {
                         let items = self.slash_suggestions(&context.prefix);
@@ -1085,9 +1068,7 @@ impl CombinedAutocompleteProvider {
                             .map(SuggestionLookup::Ready);
                     }
                 }
-            }
-        } else if let Some(context) = get_slash_command_context(lines, cursor_line, cursor_col) {
-            if context.kind == SlashKind::Argument {
+            } else if context.kind == SlashKind::Argument {
                 argument = self.command_rows(lines, cursor_line, cursor_col, &before);
                 if argument.as_ref().is_some_and(|rows| !rows.items.is_empty()) {
                     return argument.map(SuggestionLookup::Ready);

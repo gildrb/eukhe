@@ -523,9 +523,7 @@ impl Vt {
     #[cfg(test)]
     pub(crate) fn all(&self) -> Vec<String> {
         let mut out: Vec<String> = self.rows().map(VtRow::text).collect();
-        while out.last().is_some_and(String::is_empty) {
-            out.pop();
-        }
+        trim_trailing_empty_rows(&mut out);
         out
     }
 
@@ -542,10 +540,16 @@ impl Vt {
             }
             joining = row.wrapped;
         }
-        while out.last().is_some_and(String::is_empty) {
-            out.pop();
-        }
+        trim_trailing_empty_rows(&mut out);
         out
+    }
+}
+
+/// Drop the trailing rows that hold no text.
+#[cfg(test)]
+fn trim_trailing_empty_rows(rows: &mut Vec<String>) {
+    while rows.last().is_some_and(String::is_empty) {
+        rows.pop();
     }
 }
 

@@ -55,21 +55,22 @@ impl ConfirmPanel {
     /// One key id (TS `handleInput`: up/down move, confirm selects, escape
     /// and ctrl+c cancel).
     pub fn handle_key(&mut self, kb: &KeybindingsManager, id: &str) -> ConfirmAction {
+        let matches = kb.matcher(id);
         if id == "ctrl+c" {
             return ConfirmAction::Cancel;
         }
-        if kb.matches(id, "tui.select.cancel") {
+        if matches("tui.select.cancel") {
             return ConfirmAction::Cancel;
         }
-        if kb.matches(id, "tui.select.up") {
+        if matches("tui.select.up") {
             self.selected = self.selected.saturating_sub(1);
             return ConfirmAction::None;
         }
-        if kb.matches(id, "tui.select.down") {
+        if matches("tui.select.down") {
             self.selected = (self.selected + 1).min(self.options.len().saturating_sub(1));
             return ConfirmAction::None;
         }
-        if kb.matches(id, "tui.select.confirm") {
+        if matches("tui.select.confirm") {
             return ConfirmAction::Select(
                 self.options.get(self.selected).cloned().unwrap_or_default(),
             );

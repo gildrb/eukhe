@@ -304,20 +304,21 @@ impl McpView {
         if key == "ctrl+c" {
             return McpViewAction::Cancel;
         }
-        if kb.matches(key, "tui.select.up") {
+        let matches = kb.matcher(key);
+        if matches("tui.select.up") {
             if !self.filtered.is_empty() {
                 self.selected = self.selected.saturating_sub(1);
             }
             return McpViewAction::None;
         }
-        if kb.matches(key, "tui.select.down") {
+        if matches("tui.select.down") {
             if !self.filtered.is_empty() {
                 self.selected = (self.selected + 1).min(self.filtered.len() - 1);
             }
             return McpViewAction::None;
         }
-        if kb.matches(key, "tui.select.pageUp") || kb.matches(key, "tui.select.pageDown") {
-            let direction = if kb.matches(key, "tui.select.pageUp") {
+        if matches("tui.select.pageUp") || matches("tui.select.pageDown") {
+            let direction = if matches("tui.select.pageUp") {
                 -(self.visible_items as isize)
             } else {
                 self.visible_items as isize
@@ -329,7 +330,7 @@ impl McpView {
             }
             return McpViewAction::None;
         }
-        if kb.matches(key, "tui.select.confirm") {
+        if matches("tui.select.confirm") {
             let selected_row = self
                 .filtered
                 .get(self.selected)
@@ -348,8 +349,7 @@ impl McpView {
         }
         // Esc/Ctrl+C close; the modal back key closes from an empty
         // search (its left-edge editing otherwise feeds the field).
-        if kb.matches(key, "tui.select.cancel")
-            || (kb.matches(key, "app.modal.back") && self.search.cursor() == 0)
+        if matches("tui.select.cancel") || (matches("app.modal.back") && self.search.cursor() == 0)
         {
             return McpViewAction::Cancel;
         }
@@ -425,6 +425,10 @@ impl McpView {
             lines.push(crate::width::truncate_line(&line, width, ""));
         }
 
+        let selected_row = self
+            .filtered
+            .get(self.selected)
+            .and_then(|index| self.rows.get(*index));
         if self.visible_items > 0 {
             if self.filtered.is_empty() {
                 // The empty state's message and its blank row spend the
@@ -451,11 +455,7 @@ impl McpView {
                 // One blank line between the last row and the description
                 // (TS), then the ONE fixed detail line.
                 lines.push(Vec::new());
-                if let Some(row) = self
-                    .filtered
-                    .get(self.selected)
-                    .and_then(|index| self.rows.get(*index))
-                {
+                if let Some(row) = selected_row {
                     // TS `secondaryText ?? statusText`: the detail falls
                     // back to the row's status when the entry carries no
                     // copy; the shared menu grammar's detail_row
@@ -470,11 +470,7 @@ impl McpView {
             }
         }
 
-        let action = self
-            .filtered
-            .get(self.selected)
-            .and_then(|index| self.rows.get(*index))
-            .map(McpServiceRow::action_text);
+        let action = selected_row.map(McpServiceRow::action_text);
         lines.push(hint_line(theme, width, kb, action));
         lines
     }

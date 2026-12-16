@@ -278,35 +278,25 @@ pub(crate) fn auth_actions_row(
         }
     }
     if let Some(state) = copy_state {
-        let tone = match state {
-            CopyStatus::Copied => ThemeColor::Success,
-            CopyStatus::Requested => ThemeColor::Warning,
-            CopyStatus::Failed => ThemeColor::Error,
-        };
-        let text = match state {
-            CopyStatus::Copied => "Copied sign-in link",
-            CopyStatus::Requested => "Sign-in link sent to terminal clipboard (unconfirmed)",
-            CopyStatus::Failed => "Failed to copy sign-in link",
+        let (tone, text) = match state {
+            CopyStatus::Copied => (ThemeColor::Success, "Copied sign-in link"),
+            CopyStatus::Requested => (
+                ThemeColor::Warning,
+                "Sign-in link sent to terminal clipboard (unconfirmed)",
+            ),
+            CopyStatus::Failed => (ThemeColor::Error, "Failed to copy sign-in link"),
         };
         parts.push(vec![theme.fg_span(tone, text.to_string())]);
     }
     // TS `copyHint`: the copy keys (the plain text-entry keys drop out
     // while the field is visible -- a typed key is field input), the
     // description turning to "retry" after a failed copy.
-    let configured_copy_keys = keybindings.get_keys("app.clipboard.copyLoginUrl");
-    let copy_keys = if input_visible {
-        configured_copy_keys
-            .iter()
-            .filter(|key| !is_text_entry_keybinding(key))
-            .cloned()
-            .collect::<Vec<_>>()
+    let mut copy_keys = keybindings.get_keys("app.clipboard.copyLoginUrl");
+    if input_visible {
+        copy_keys.retain(|key| !is_text_entry_keybinding(key));
     } else {
-        configured_copy_keys
-            .iter()
-            .take(1)
-            .cloned()
-            .collect::<Vec<_>>()
-    };
+        copy_keys.truncate(1);
+    }
     if !copy_keys.is_empty() {
         let action = if copy_state == Some(CopyStatus::Failed) {
             "retry"

@@ -252,16 +252,9 @@ const SAVED_CATALOG_RECONCILE_INTERVAL_MS: u64 = 75;
 const ANCHOR_LOADING_HINT: &str =
     "Still loading sessions -- press down or up to pick a session now.";
 
-/// The saved-catalog fetch's request budget: the LONG-RUNNING class, never
-/// the 30s default. The scan is the known-slow whole-file re-parse of every
-/// saved session (the operator's ~130-session dir takes over a minute), so
-/// the default class turned every large dir into a false `Saved sessions
-/// unavailable` timeout -- the loading state that never completes. The
-/// scan-state-cache lane owns the scan's speed; this is the lifecycle's
-/// budget so the state can complete at all.
-fn saved_catalog_timeout_ms() -> u64 {
-    eukhe_client::daemon_client::LONG_RUNNING_REQUEST_TIMEOUT_MS
-}
+/// The saved-catalog failure status's prefix: retired when the catalog
+/// later loads, so a settled success never leaves an unavailable report.
+const SAVED_CATALOG_UNAVAILABLE_PREFIX: &str = "Saved sessions unavailable";
 
 enum UiInput {
     Key(String),
@@ -583,6 +576,10 @@ impl Composer {
 }
 
 impl AgentsViewMode {
+    fn has_running_rows(&self) -> bool {
+        self.rows.iter().any(|row| row.section == Section::Running)
+    }
+
     fn apply_action(&mut self, update: ActionUpdate) {
         match update {
             ActionUpdate::DeleteResult {
@@ -737,14 +734,43 @@ async fn open_roster_link(
             snapshot.error.unwrap_or_default()
         );
     }
-    let roster = snapshot
-        .data
-        .as_ref()
-        .and_then(|data| data.get("roster"))
+    let roster = response_array(snapshot.data.as_ref(), "roster");
+    Ok((client, events, roster, saved_sessions, saved_catalog_loaded))
+}
+
+/// A response data object's array field, or empty when absent or malformed.
+fn response_array(data: Option<&Value>, key: &str) -> Vec<Value> {
+    data.and_then(|data| data.get(key))
         .and_then(Value::as_array)
         .cloned()
-        .unwrap_or_default();
-    Ok((client, events, roster, saved_sessions, saved_catalog_loaded))
+        .unwrap_or_default()
+}
+
+/// Spawn one confirmed action's dispatch when it is pending and retain the
+/// handle for the exit drain: the delete, rename, reply and `/kill` arms
+/// share the same take-spawn-retain contract.
+fn push_dispatch<T>(
+    action_dispatches: &mut Vec<tokio::task::JoinHandle<()>>,
+    client: &DaemonClient,
+    ui_tx: &mpsc::UnboundedSender<UiInput>,
+    pending: Option<T>,
+    spawn: fn(&DaemonClient, mpsc::UnboundedSender<UiInput>, T) -> tokio::task::JoinHandle<()>,
+) {
+    if let Some(request) = pending {
+        action_dispatches.push(spawn(client, ui_tx.clone(), request));
+    }
+}
+
+/// Settle the in-flight saved-catalog request: its stream stops applying,
+/// the batch window closes and a late frame can no longer match the gate.
+fn settle_saved_request(
+    mode: &mut AgentsViewMode,
+    saved_flush: &mut Option<tokio::time::Instant>,
+    catalog_request: &mut Option<String>,
+) {
+    mode.drop_saved_stream();
+    *saved_flush = None;
+    *catalog_request = None;
 }
 
 /// The saved-catalog fetch (TS `armSavedSearchFetch`): one request whose
@@ -788,18 +814,12 @@ fn spawn_saved_catalog_fetch(
                     rest: serde_json::Map::default(),
                 },
                 &request_id,
-                saved_catalog_timeout_ms(),
+                eukhe_client::daemon_client::LONG_RUNNING_REQUEST_TIMEOUT_MS,
             )
             .await;
         let input = match saved {
             Ok(response) if response.success => UiInput::SavedLoaded {
-                sessions: response
-                    .data
-                    .as_ref()
-                    .and_then(|data| data.get("sessions"))
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default(),
+                sessions: response_array(response.data.as_ref(), "sessions"),
             },
             Ok(response) => UiInput::SavedFailed {
                 error: SavedCatalogError::Refused {
@@ -1055,40 +1075,40 @@ async fn run_agents_view_surface(
                     // and its outcome lands as a `DeleteResult` status
                     // line (the roster push refreshes the rows behind
                     // it).
-                    if let Some(action) = mode.take_delete_action() {
-                        action_dispatches.push(spawn_delete_dispatch(
-                            &client,
-                            ui_tx.clone(),
-                            action,
-                        ));
-                    }
+                    push_dispatch(
+                        &mut action_dispatches,
+                        &client,
+                        &ui_tx,
+                        mode.take_delete_action(),
+                        spawn_delete_dispatch,
+                    );
                     // The confirmed rename, dispatched off the key loop; its outcome lands
                     // as a `RenameResult` status.
-                    if let Some(rename) = mode.pending_rename.take() {
-                        action_dispatches.push(spawn_rename_dispatch(
-                            &client,
-                            ui_tx.clone(),
-                            rename,
-                        ));
-                    }
+                    push_dispatch(
+                        &mut action_dispatches,
+                        &client,
+                        &ui_tx,
+                        mode.pending_rename.take(),
+                        spawn_rename_dispatch,
+                    );
                     // The reply composer's dispatches (the send and the
                     // `/kill` view command): the 2s exit drain covers an
                     // Enter-then-exit the same way it covers a confirmed
                     // stop-or-delete.
-                    if let Some(request) = mode.pending_reply.take() {
-                        action_dispatches.push(spawn_reply_dispatch(
-                            &client,
-                            ui_tx.clone(),
-                            request,
-                        ));
-                    }
-                    if let Some(request) = mode.pending_kill.take() {
-                        action_dispatches.push(spawn_kill_dispatch(
-                            &client,
-                            ui_tx.clone(),
-                            request,
-                        ));
-                    }
+                    push_dispatch(
+                        &mut action_dispatches,
+                        &client,
+                        &ui_tx,
+                        mode.pending_reply.take(),
+                        spawn_reply_dispatch,
+                    );
+                    push_dispatch(
+                        &mut action_dispatches,
+                        &client,
+                        &ui_tx,
+                        mode.pending_kill.take(),
+                        spawn_kill_dispatch,
+                    );
                     // The armed target's headline fetch: detached (the
                     // exit never waits on it), and its keyed result
                     // drops when the composer is gone or re-targeted.
@@ -1126,9 +1146,7 @@ async fn run_agents_view_surface(
                     // un-enriched row over the catalog the response just
                     // settled (the response's rows carry the ledger
                     // enrichment the streamed rows never see).
-                    mode.drop_saved_stream();
-                    saved_flush = None;
-                    catalog_request = None;
+                    settle_saved_request(&mut mode, &mut saved_flush, &mut catalog_request);
                     mode.apply_saved_loaded(sessions);
                     // The failure status is the fetch's own honest error;
                     // the catalog's success retires it (the status line
@@ -1136,7 +1154,7 @@ async fn run_agents_view_surface(
                     // it loaded).
                     if mode
                         .status_text()
-                        .is_some_and(|status| status.starts_with("Saved sessions unavailable"))
+                        .is_some_and(|status| status.starts_with(SAVED_CATALOG_UNAVAILABLE_PREFIX))
                     {
                         mode.status = None;
                     }
@@ -1162,13 +1180,11 @@ async fn run_agents_view_surface(
                     // request is settled too: the failure keeps the last
                     // good rows, and a late frame must not upsert over
                     // them.
-                    mode.drop_saved_stream();
-                    saved_flush = None;
-                    catalog_request = None;
+                    settle_saved_request(&mut mode, &mut saved_flush, &mut catalog_request);
                     mode.settle_anchor_wait_on_saved_failure();
                     mode.saved_fetch_failed = true;
                     mode.set_status_tone(
-                        &format!("Saved sessions unavailable: {error}"),
+                        &format!("{SAVED_CATALOG_UNAVAILABLE_PREFIX}: {error}"),
                         StatusTone::Error,
                     );
                 }
@@ -1258,7 +1274,7 @@ async fn run_agents_view_surface(
                     // Only a running row needs a periodic frame. The timer
                     // stays tied to the last pulse across unrelated inputs.
                     () = tokio::time::sleep_until(last_pulse + Duration::from_millis(PULSE_INTERVAL_MS)),
-                        if mode.rows.iter().any(|row| row.section == Section::Running) => {}
+                        if mode.has_running_rows() => {}
                     // The streamed-catalog batch window: the buffered rows
                     // flush as one rebuild. A closed window pends forever
                     // (the copied deadline is None) instead of unwrapping.
@@ -1429,7 +1445,7 @@ fn advance_running_pulse(
     last_pulse: &mut tokio::time::Instant,
     now: tokio::time::Instant,
 ) -> bool {
-    if mode.rows.iter().any(|row| row.section == Section::Running)
+    if mode.has_running_rows()
         && now.duration_since(*last_pulse) >= Duration::from_millis(PULSE_INTERVAL_MS)
     {
         *last_pulse = now;

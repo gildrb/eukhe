@@ -321,7 +321,8 @@ impl ScopedModelsSelector {
 
     /// One key id.
     pub fn handle_key(&mut self, key: &str, kb: &KeybindingsManager) -> ScopedModelsAction {
-        if self.navigate(key, kb) {
+        let matches = kb.matcher(key);
+        if self.navigate(matches) {
             return ScopedModelsAction::None;
         }
         let selected = self.selected_key().map(str::to_string);
@@ -329,7 +330,7 @@ impl ScopedModelsSelector {
             ("app.models.reorderUp", Step::Earlier),
             ("app.models.reorderDown", Step::Later),
         ] {
-            if kb.matches(key, binding) {
+            if matches(binding) {
                 let Some(selected) = selected else {
                     return ScopedModelsAction::None;
                 };
@@ -340,7 +341,7 @@ impl ScopedModelsSelector {
                 return self.change(next, Some(selected));
             }
         }
-        if kb.matches(key, "tui.select.confirm") {
+        if matches("tui.select.confirm") {
             return match selected {
                 Some(selected) => {
                     let next = toggled(&self.scope, &self.keys, &selected);
@@ -349,11 +350,11 @@ impl ScopedModelsSelector {
                 None => ScopedModelsAction::None,
             };
         }
-        if kb.matches(key, "app.models.enableAll") {
+        if matches("app.models.enableAll") {
             let next = with_enabled(&self.scope, &self.keys, &self.bulk_targets());
             return self.change(next, selected);
         }
-        if kb.matches(key, "app.models.clearAll") {
+        if matches("app.models.clearAll") {
             let targets = match (&self.scope, self.search.value().trim().is_empty()) {
                 (Scope::Only(keys), true) => keys.clone(),
                 (Scope::All | Scope::Only(_), _) => self.bulk_targets(),
@@ -361,7 +362,7 @@ impl ScopedModelsSelector {
             let next = with_disabled(&self.scope, &self.keys, &targets);
             return self.change(next, selected);
         }
-        if kb.matches(key, "app.models.toggleProvider") {
+        if matches("app.models.toggleProvider") {
             let Some(provider) = selected
                 .as_deref()
                 .and_then(|key| self.index_of(key))
@@ -383,7 +384,7 @@ impl ScopedModelsSelector {
             };
             return self.change(next, selected);
         }
-        if kb.matches(key, "app.models.save") {
+        if matches("app.models.save") {
             return ScopedModelsAction::Save(self.scope.clone());
         }
         if key == "ctrl+c" {
@@ -394,7 +395,7 @@ impl ScopedModelsSelector {
             self.refilter();
             return ScopedModelsAction::None;
         }
-        if kb.matches(key, "tui.select.cancel") {
+        if matches("tui.select.cancel") {
             return ScopedModelsAction::Close;
         }
         let before = self.search.value().to_string();
@@ -406,15 +407,15 @@ impl ScopedModelsSelector {
     }
 
     /// Up/Down/Page keys: whether the key moved the selection.
-    fn navigate(&mut self, key: &str, kb: &KeybindingsManager) -> bool {
+    fn navigate(&mut self, matches: impl Fn(&str) -> bool) -> bool {
         let page = isize::try_from(self.list_rows()).unwrap_or(isize::MAX);
-        let step: isize = if kb.matches(key, "tui.select.up") {
+        let step: isize = if matches("tui.select.up") {
             -1
-        } else if kb.matches(key, "tui.select.down") {
+        } else if matches("tui.select.down") {
             1
-        } else if kb.matches(key, "tui.select.pageUp") {
+        } else if matches("tui.select.pageUp") {
             -page
-        } else if kb.matches(key, "tui.select.pageDown") {
+        } else if matches("tui.select.pageDown") {
             page
         } else {
             return false;

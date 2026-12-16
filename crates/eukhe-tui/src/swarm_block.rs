@@ -132,6 +132,12 @@ pub(crate) fn family_members<'a>(
         .collect();
     let mut by_place: Vec<usize> = (0..found.len()).collect();
     by_place.sort_by_key(|index| sibling_rank(found[*index].0));
+    let mut children = vec![Vec::new(); found.len()];
+    for &child in &by_place {
+        if let Some(parent) = parents[child] {
+            children[parent].push(child);
+        }
+    }
     // Depth-first from the direct children; a member whose parent is not
     // in the family (or that sits on a parent cycle) hangs off the
     // session.
@@ -149,11 +155,11 @@ pub(crate) fn family_members<'a>(
             }
             ordered.push(index);
             stack.extend(
-                by_place
+                children[index]
                     .iter()
                     .rev()
                     .copied()
-                    .filter(|child| parents[*child] == Some(index) && !visited[*child]),
+                    .filter(|child| !visited[*child]),
             );
         }
     }
@@ -174,18 +180,17 @@ pub(crate) fn family_members<'a>(
 /// Where a member sorts among its siblings: a split's node by its tree
 /// path (the root, then left before right), then a help leaf, then a
 /// member outside the tree.
-fn sibling_rank(entry: &Value) -> (u8, String) {
+fn sibling_rank(entry: &Value) -> (u8, &str) {
     let summary = &entry["summary"];
     let role = summary
         .get("treeRole")
         .and_then(|role| TreeRole::deserialize(role).ok());
     match role {
-        Some(TreeRole::Root | TreeRole::Left | TreeRole::Right | TreeRole::Integrator) => (
-            0,
-            field(summary, "treePath").unwrap_or_default().to_string(),
-        ),
-        Some(TreeRole::Help) => (1, String::new()),
-        None => (2, String::new()),
+        Some(TreeRole::Root | TreeRole::Left | TreeRole::Right | TreeRole::Integrator) => {
+            (0, field(summary, "treePath").unwrap_or_default())
+        }
+        Some(TreeRole::Help) => (1, ""),
+        None => (2, ""),
     }
 }
 
@@ -211,14 +216,12 @@ pub(crate) fn live_trees<'a>(
 ) -> Vec<FamilyMember<'a>> {
     // Tree order puts every parent before its children.
     let mut top = Vec::with_capacity(members.len());
+    let mut kept_top = vec![false; members.len()];
     for (index, member) in members.iter().enumerate() {
         let own = member.parent.map_or(index, |parent| top[parent]);
         top.push(own);
-    }
-    let mut kept_top = vec![false; members.len()];
-    for (index, member) in members.iter().enumerate() {
         if live(member) {
-            kept_top[top[index]] = true;
+            kept_top[own] = true;
         }
     }
     let mut moved_to: Vec<usize> = vec![0; members.len()];

@@ -13,6 +13,21 @@ use crate::screen_mode::{ScreenMode, SurfaceTerminal};
 use std::borrow::Cow;
 
 impl AgentsViewMode {
+    fn selected_row(&self) -> Option<&AgentsViewRow> {
+        self.rows.get(self.selected)
+    }
+
+    fn is_selected(&self, row: &AgentsViewRow) -> bool {
+        Some(row.identity.as_str()) == self.selected_row().map(|row| row.identity.as_str())
+    }
+
+    fn agent_count(&self, section: Section) -> usize {
+        self.rows
+            .iter()
+            .filter(|row| is_section_agent(row, section))
+            .count()
+    }
+
     /// Compose one frame (splash, search prompt, sectioned list, hints):
     /// the live area, as tall as its content and never taller than
     /// `height`.
@@ -28,16 +43,10 @@ impl AgentsViewMode {
         // TS `getAgentCountsText` rides the splash as extra metadata. Like
         // TS `countRowsBySection`, it counts agent-kind rows only -- nested
         // subagent and summary rows never inflate the header.
-        let count_agents = |section: Section| {
-            self.rows
-                .iter()
-                .filter(|row| row.kind == RowKind::Agent && row.section == section)
-                .count()
-        };
         let (running, idle, inactive) = (
-            count_agents(Section::Running),
-            count_agents(Section::Idle),
-            count_agents(Section::Inactive),
+            self.agent_count(Section::Running),
+            self.agent_count(Section::Idle),
+            self.agent_count(Section::Inactive),
         );
         let mut extra_metadata = vec![(
             "agents".to_string(),
@@ -295,8 +304,9 @@ impl AgentsViewMode {
         if max_rows == 0 {
             return Vec::new();
         }
+        let query_empty = self.query.trim().is_empty();
         if self.rows.is_empty() {
-            let text = if self.query.trim().is_empty() {
+            let text = if query_empty {
                 "No sessions yet."
             } else {
                 "No sessions match your search."
@@ -312,13 +322,9 @@ impl AgentsViewMode {
         // relevance-ordered run of hits (per-row icons carry the status),
         // not status section blocks. Without a query the sectioned
         // layout stays TS-identical.
-        if self.query.trim().is_empty() {
+        if query_empty {
             for section in [Section::Running, Section::Idle, Section::Inactive] {
-                let count = self
-                    .rows
-                    .iter()
-                    .filter(|row| row.kind == RowKind::Agent && row.section == section)
-                    .count();
+                let count = self.agent_count(section);
                 if count == 0 {
                     continue;
                 }
@@ -331,7 +337,7 @@ impl AgentsViewMode {
                 let trees = self.rows.chunk_by(|_, next| next.depth != 0);
                 display.extend(
                     trees
-                        .filter(|tree| tree[0].kind == RowKind::Agent && tree[0].section == section)
+                        .filter(|tree| is_section_agent(&tree[0], section))
                         .flatten()
                         .map(DisplayItem::Row),
                 );
@@ -347,15 +353,9 @@ impl AgentsViewMode {
         // window back to the top of the list.
         let header_rows = max_rows.saturating_sub(1).min(2);
         let visible_rows = max_rows - header_rows;
-        let selected_identity = self
-            .rows
-            .get(self.selected)
-            .map(|row| row.identity.as_str());
         let selected_display_index = display
             .iter()
-            .position(
-                |item| matches!(item, DisplayItem::Row(row) if Some(row.identity.as_str()) == selected_identity),
-            )
+            .position(|item| matches!(item, DisplayItem::Row(row) if self.is_selected(row)))
             .map_or(-1, |index| index as isize);
         let anchor = selected_display_index - (visible_rows / 2) as isize;
         let upper = display.len() as isize - visible_rows as isize;
@@ -429,8 +429,7 @@ impl AgentsViewMode {
             );
             return theme.bg_paint(crate::theme::ThemeBg::ToolPanelBg, line);
         }
-        let selected = Some(row.identity.as_str())
-            == self.rows.get(self.selected).map(|r| r.identity.as_str());
+        let selected = self.is_selected(row);
         let details = || {
             let text = layout
                 .details
@@ -595,12 +594,14 @@ impl AgentsViewMode {
                 .first_key(id)
                 .map(|key| crate::keybindings::format_key_text(&key))
         };
+        let muted_hint =
+            |hint: String| truncate_line(&vec![theme.fg(ThemeColor::Muted, hint)], width);
         let confirmation = |binding: &str, action: &str| {
             let hint = first(binding).map_or_else(
                 || format!("Press again to {action}"),
                 |key| format!("Press {key} again to {action}"),
             );
-            truncate_line(&vec![theme.fg(ThemeColor::Muted, hint)], width)
+            muted_hint(hint)
         };
         let delete_action = |stop| if stop { "stop" } else { "delete" };
         if self.exit_armed {
@@ -671,8 +672,7 @@ impl AgentsViewMode {
                 "{} cancel",
                 self.keybindings.key_text("tui.select.cancel")
             ));
-            let hint = hints.join("   ");
-            return truncate_line(&vec![theme.fg(ThemeColor::Muted, hint)], width);
+            return muted_hint(hints.join("   "));
         }
         // The rename composer's hint (TS :2942-2944): save/cancel over
         // the confirm/cancel bindings' every key (`keyText` -- TS shows
@@ -683,14 +683,14 @@ impl AgentsViewMode {
                 self.keybindings.key_text("tui.select.confirm"),
                 self.keybindings.key_text("tui.select.cancel")
             );
-            return truncate_line(&vec![theme.fg(ThemeColor::Muted, hint)], width);
+            return muted_hint(hint);
         }
         // TS `renderHints`: every hint slot renders the effective binding
         // (`keyText`, arrows for up/down/left/right), so a user override
         // moves the hint with the handler. The summary row swaps the open
         // action for expand/collapse (TS `renderHints`'s `rightAction`);
         // the scoped view adds the parent-back hint.
-        let right_action = match self.rows.get(self.selected) {
+        let right_action = match self.selected_row() {
             Some(AgentsViewRow {
                 kind: RowKind::SubagentSummary,
                 expanded: true,
@@ -760,9 +760,14 @@ impl AgentsViewMode {
             }
         }
         add(first("app.agents.new"), "new");
-        let hints = segments.join("   ");
-        truncate_line(&vec![theme.fg(ThemeColor::Muted, hints)], width)
+        muted_hint(segments.join("   "))
     }
+}
+
+/// A top-level agent row in `section` (nested subagents and summary rows
+/// never count toward a section heading or own a tree root).
+fn is_section_agent(row: &AgentsViewRow, section: Section) -> bool {
+    row.kind == RowKind::Agent && row.section == section
 }
 
 /// One session row's selection finish: the selected row pads to the
@@ -783,8 +788,12 @@ pub(super) fn cell(value: &str, width: usize) -> String {
     )
 }
 
+fn line_text(line: &Line) -> String {
+    line.iter().map(|s| s.content.as_str()).collect()
+}
+
 pub(super) fn truncate_line(line: &Line, width: usize) -> Line {
-    let text = line.iter().map(|s| s.content.as_str()).collect::<String>();
+    let text = line_text(line);
     crate::width::wrap_text(&text, width.max(1))
         .into_iter()
         .next()
@@ -1023,9 +1032,5 @@ impl Renderer {
 
 /// The plain text of one frame, rows joined by newlines.
 pub(super) fn frame_text(lines: &[Line]) -> String {
-    lines
-        .iter()
-        .map(|line| line.iter().map(|s| s.content.as_str()).collect::<String>())
-        .collect::<Vec<_>>()
-        .join("\n")
+    lines.iter().map(line_text).collect::<Vec<_>>().join("\n")
 }

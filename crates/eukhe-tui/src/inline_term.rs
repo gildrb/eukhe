@@ -384,13 +384,18 @@ pub struct InlineTerminal {
     rejected_in_a_row: usize,
 }
 
+/// A terminal dimension at least one cell (the terminal's own minimum).
+fn dimension(value: u16) -> usize {
+    usize::from(value.max(1))
+}
+
 impl InlineTerminal {
     /// A writer for a `width` x `height` terminal whose live area starts
     /// at the current cursor line, which must be at column 0.
     #[must_use]
     pub fn new(width: u16, height: u16) -> Self {
-        let width = usize::from(width.max(1));
-        let height = usize::from(height.max(1));
+        let width = dimension(width);
+        let height = dimension(height);
         InlineTerminal {
             live: Vec::new(),
             cursor_row: 0,
@@ -417,12 +422,12 @@ impl InlineTerminal {
     /// the live area, at the new width, from where the reflow put its
     /// top. Rows come fitted to the width from the composer.
     pub fn set_width(&mut self, width: u16) {
-        self.resize(usize::from(width.max(1)), self.height);
+        self.resize(dimension(width), self.height);
     }
 
     /// The terminal height changed (no-op when it did not).
     pub fn set_height(&mut self, height: u16) {
-        self.resize(self.width, usize::from(height.max(1)));
+        self.resize(self.width, dimension(height));
     }
 
     /// Resize the shadow screen the way the terminal does and find the

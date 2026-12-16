@@ -19,11 +19,9 @@ pub type KeyId = String;
 
 #[must_use]
 pub fn key_event_to_id(key: &KeyEvent) -> Option<KeyId> {
-    if key.kind == ct::KeyEventKind::Release || key.kind == ct::KeyEventKind::Repeat {
+    if key.kind == ct::KeyEventKind::Release {
         // Release events are filtered (TS wantsKeyRelease opt-in); repeats behave as presses.
-        if key.kind == ct::KeyEventKind::Release {
-            return None;
-        }
+        return None;
     }
     // TS ids support super/hyper/meta combos (keys.ts
     // formatKeyNameWithModifiers) but no TS keybinding binds one, so a
@@ -64,10 +62,16 @@ pub fn key_event_to_id(key: &KeyEvent) -> Option<KeyId> {
                     c.to_ascii_lowercase()
                 ));
             }
+            if c == '\r' || c == '\n' {
+                return Some(if alt {
+                    "alt+enter".into()
+                } else if shift {
+                    "shift+enter".into()
+                } else {
+                    "enter".into()
+                });
+            }
             if alt {
-                if c == '\r' || c == '\n' {
-                    return Some("alt+enter".into());
-                }
                 if c == ' ' {
                     return Some("alt+space".into());
                 }
@@ -107,12 +111,6 @@ pub fn key_event_to_id(key: &KeyEvent) -> Option<KeyId> {
                     "alt+"
                 };
                 return Some(format!("{prefix}{}", c.to_ascii_lowercase()));
-            }
-            if c == '\r' || c == '\n' {
-                if shift {
-                    return Some("shift+enter".into());
-                }
-                return Some("enter".into());
             }
             if c == '\t' {
                 return Some(if shift {

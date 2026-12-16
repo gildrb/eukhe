@@ -8,16 +8,14 @@ use super::{
     session_model, session_title, AgentsViewRow, AgentsViewScope, Rollup, RowKind,
     SUMMARY_ROW_PREFIX,
 };
-use crate::agents_view_state::{
-    now_ms, relative_age, section_rank, summary_for_record, Section, UnifiedRecord,
-};
+use crate::agents_view_state::{now_ms, relative_age, Section, UnifiedRecord};
 use crate::glyphs::{TREE_LAST, TREE_MID, TREE_PIPE, TREE_SPACE};
 use crate::subagents::{summary_identity_keys, summary_parent_keys};
 
-struct BaseRow {
+struct BaseRow<'a> {
     section: Section,
-    identity: String,
-    summary: Value,
+    identity: &'a str,
+    summary: &'a Value,
     title: String,
     model: String,
     age: String,
@@ -51,9 +49,9 @@ pub(crate) fn build_rows<S: std::hash::BuildHasher + Default>(
     anchor: Option<&str>,
 ) -> Vec<AgentsViewRow> {
     let now = now_ms();
-    let mut base: Vec<BaseRow> = Vec::with_capacity(records.len());
+    let mut base: Vec<BaseRow<'_>> = Vec::with_capacity(records.len());
     for record in records {
-        let summary = summary_for_record(record);
+        let summary = &record.summary;
         let created = summary.get("created").and_then(Value::as_str);
         let modified = summary.get("modified").and_then(Value::as_str);
         let age = if summary.get("activeSessionId").is_some_and(Value::is_string) {
@@ -62,12 +60,12 @@ pub(crate) fn build_rows<S: std::hash::BuildHasher + Default>(
             modified.or(created)
         };
         let rollup = rollups.get(&record.identity).copied().unwrap_or_default();
-        let model = session_model(&summary);
+        let model = session_model(summary);
         base.push(BaseRow {
             section: record.section,
             search_score: record.search_score,
-            identity: record.identity.clone(),
-            title: session_title(&summary),
+            identity: record.identity.as_str(),
+            title: session_title(summary),
             model,
             age: relative_age(age, now),
             recursive_cost: rollup.cost,
@@ -101,7 +99,7 @@ pub(crate) fn build_rows<S: std::hash::BuildHasher + Default>(
         return visible
             .into_iter()
             .map(|index| {
-                let parent = hierarchy.parents[index].map(|parent| base[parent].identity.as_str());
+                let parent = hierarchy.parents[index].map(|parent| base[parent].identity);
                 agents_row(&base[index], 0, parent)
             })
             .collect();
@@ -128,14 +126,14 @@ pub(crate) fn build_rows<S: std::hash::BuildHasher + Default>(
 /// hasn't streamed in yet stay reachable as roots.
 fn row_hierarchy(
     records: &[UnifiedRecord],
-    base: &[BaseRow],
+    base: &[BaseRow<'_>],
     scope_root: Option<usize>,
 ) -> Hierarchy {
     let by_summary_key: HashMap<String, usize> = base
         .iter()
         .enumerate()
         .flat_map(|(index, row)| {
-            summary_identity_keys(&row.summary)
+            summary_identity_keys(row.summary)
                 .into_iter()
                 .map(move |key| (key, index))
         })
@@ -144,7 +142,7 @@ fn row_hierarchy(
         .iter()
         .enumerate()
         .map(|(index, row)| {
-            let keys = summary_parent_keys(&row.summary);
+            let keys = summary_parent_keys(row.summary);
             if scope_root
                 .is_some_and(|root| keys.iter().any(|key| records[root].aliases.contains(key)))
             {
@@ -163,7 +161,7 @@ fn row_hierarchy(
 /// Busy-descendant tally over the visible forest. Filtered children
 /// still bill through the unfiltered rollups when available.
 fn tally<S: std::hash::BuildHasher>(
-    base: &mut [BaseRow],
+    base: &mut [BaseRow<'_>],
     hierarchy: &Hierarchy,
     rollups: &HashMap<String, Rollup, S>,
 ) {
@@ -179,7 +177,7 @@ fn tally<S: std::hash::BuildHasher>(
         }
         let row = &mut base[index];
         row.running_subagent_count = running;
-        if !rollups.contains_key(&row.identity) {
+        if !rollups.contains_key(row.identity) {
             let own = row
                 .summary
                 .get("usage")
@@ -195,7 +193,7 @@ fn tally<S: std::hash::BuildHasher>(
 
 /// Whether a top-level row heads a live tree: it runs, or a descendant
 /// does (`running_subagent_count` folds the whole subtree).
-fn is_live(row: &BaseRow) -> bool {
+fn is_live(row: &BaseRow<'_>) -> bool {
     row.section == Section::Running || row.running_subagent_count > 0
 }
 
@@ -209,7 +207,7 @@ struct TreeGuide {
 
 /// The assembled forest one emit pass walks.
 struct RowForest<'a, S: std::hash::BuildHasher + Default> {
-    base: &'a [BaseRow],
+    base: &'a [BaseRow<'a>],
     children: &'a [Vec<usize>],
     expanded: &'a HashSet<String, S>,
     /// The parents whose spawn programs render inside their open list
@@ -287,7 +285,7 @@ impl<S: std::hash::BuildHasher + Default> RowForest<'_, S> {
     fn has_spawn_code(&self, children: &[usize]) -> bool {
         children
             .iter()
-            .any(|&child| spawn_code(&self.base[child].summary).is_some())
+            .any(|&child| spawn_code(self.base[child].summary).is_some())
     }
 
     /// Both folds belong to the same parent and expansion set. A live
@@ -295,7 +293,7 @@ impl<S: std::hash::BuildHasher + Default> RowForest<'_, S> {
     /// summary bills the full rollup, including deleted descendants.
     fn push_summary(
         &self,
-        parent: &BaseRow,
+        parent: &BaseRow<'_>,
         children: &[usize],
         depth: usize,
         guide: Option<String>,
@@ -316,12 +314,12 @@ impl<S: std::hash::BuildHasher + Default> RowForest<'_, S> {
                 running,
             )
         };
-        let expanded = self.expanded.contains(&parent.identity);
+        let expanded = self.expanded.contains(parent.identity);
         rows.push(AgentsViewRow {
             kind: RowKind::SubagentSummary,
             section: parent.section,
             identity: format!("{SUMMARY_ROW_PREFIX}{}", parent.identity),
-            parent_identity: Some(parent.identity.clone()),
+            parent_identity: Some(parent.identity.to_owned()),
             summary: parent.summary.clone(),
             title,
             model: String::new(),
@@ -345,7 +343,7 @@ impl<S: std::hash::BuildHasher + Default> RowForest<'_, S> {
     #[allow(clippy::too_many_arguments)] // one recursive pass's whole state
     fn emit_branches(
         &self,
-        parent: &BaseRow,
+        parent: &BaseRow<'_>,
         kids: Vec<usize>,
         depth: usize,
         trunk: Option<&str>,
@@ -356,7 +354,7 @@ impl<S: std::hash::BuildHasher + Default> RowForest<'_, S> {
         let total = kids.len();
         let mut emitted = 0;
         let mut next_group = first_group;
-        for (code, group) in self.spawn_groups(&parent.identity, kids) {
+        for (code, group) in self.spawn_groups(parent.identity, kids) {
             if let Some(code) = code {
                 let program_guide = trunk.map(|trunk| format!("{trunk}{TREE_PIPE}"));
                 rows.extend(spawn_code_rows(
@@ -383,7 +381,7 @@ impl<S: std::hash::BuildHasher + Default> RowForest<'_, S> {
                         trunk: format!("{trunk}{below}"),
                     }
                 });
-                self.emit(child, depth, Some(&parent.identity), tree, rows);
+                self.emit(child, depth, Some(parent.identity), tree, rows);
             }
         }
         next_group
@@ -402,7 +400,7 @@ impl<S: std::hash::BuildHasher + Default> RowForest<'_, S> {
         }
         let mut groups: Vec<(Option<&str>, Vec<usize>)> = Vec::new();
         for child in ordered {
-            let code = spawn_code(&self.base[child].summary);
+            let code = spawn_code(self.base[child].summary);
             match groups.iter_mut().find(|(group, _)| *group == code) {
                 Some((_, kids)) => kids.push(child),
                 None => groups.push((code, vec![child])),
@@ -422,7 +420,7 @@ enum BranchEnd {
 
 /// One session row's rendered fields (the display-side slice the layout
 /// and the open action read).
-fn agents_row(row: &BaseRow, depth: usize, parent_identity: Option<&str>) -> AgentsViewRow {
+fn agents_row(row: &BaseRow<'_>, depth: usize, parent_identity: Option<&str>) -> AgentsViewRow {
     AgentsViewRow {
         kind: if parent_identity.is_some() {
             RowKind::Subagent
@@ -430,7 +428,7 @@ fn agents_row(row: &BaseRow, depth: usize, parent_identity: Option<&str>) -> Age
             RowKind::Agent
         },
         section: row.section,
-        identity: row.identity.clone(),
+        identity: row.identity.to_owned(),
         parent_identity: parent_identity.map(str::to_string),
         summary: row.summary.clone(),
         title: row.title.clone(),
@@ -466,7 +464,7 @@ const MAX_SPAWN_CODE_LINES: usize = 10;
 /// searched, or deleted, so no separate code field exists). `guide` is
 /// the tree guide inside a live tree.
 fn spawn_code_rows(
-    parent: &BaseRow,
+    parent: &BaseRow<'_>,
     code: &str,
     depth: usize,
     group_index: usize,
@@ -476,7 +474,7 @@ fn spawn_code_rows(
         kind: RowKind::Code,
         section: parent.section,
         identity: format!("code:{}:{group_index}:{line_index}", parent.identity),
-        parent_identity: Some(parent.identity.clone()),
+        parent_identity: Some(parent.identity.to_owned()),
         summary: parent.summary.clone(),
         title: title.to_string(),
         model: String::new(),
@@ -518,10 +516,10 @@ fn spawn_code_rows(
 
 /// Siblings in spawn order: the earliest-created first (a row without a
 /// creation time after every dated one), then title, then session id.
-fn compare_spawn(a: &BaseRow, b: &BaseRow) -> std::cmp::Ordering {
-    let created = |row: &BaseRow| {
+fn compare_spawn(a: &BaseRow<'_>, b: &BaseRow<'_>) -> std::cmp::Ordering {
+    let created = |row: &BaseRow<'_>| {
         let time =
-            get_str(&row.summary, "created").and_then(crate::agents_view_state::iso_to_unix_ms);
+            get_str(row.summary, "created").and_then(crate::agents_view_state::iso_to_unix_ms);
         (time.is_none(), time)
     };
     created(a)
@@ -531,10 +529,10 @@ fn compare_spawn(a: &BaseRow, b: &BaseRow) -> std::cmp::Ordering {
 
 /// TS `compareAgentsViewRows`: section rank, then empty sessions sink,
 /// then recency, then title, then session id.
-fn compare_base(a: &BaseRow, b: &BaseRow, anchor: Option<&str>) -> std::cmp::Ordering {
+fn compare_base(a: &BaseRow<'_>, b: &BaseRow<'_>, anchor: Option<&str>) -> std::cmp::Ordering {
     let newest_first = |field| {
         let time =
-            |row: &BaseRow| crate::agents_view_state::timestamp_ms(get_str(&row.summary, field));
+            |row: &BaseRow<'_>| crate::agents_view_state::timestamp_ms(get_str(row.summary, field));
         time(b).cmp(&time(a))
     };
     // Scored hits outrank unscored ancestors. Only unscored rows use
@@ -546,16 +544,16 @@ fn compare_base(a: &BaseRow, b: &BaseRow, anchor: Option<&str>) -> std::cmp::Ord
         (Some(_), None) => return std::cmp::Ordering::Less,
         (None, Some(_)) => return std::cmp::Ordering::Greater,
         (None, None) => {
-            let empty = |row: &BaseRow| {
+            let empty = |row: &BaseRow<'_>| {
                 row.summary
                     .get("messageCount")
                     .and_then(Value::as_u64)
                     .unwrap_or(0)
                     == 0
-                    && get_str(&row.summary, "sessionId") != anchor
+                    && get_str(row.summary, "sessionId") != anchor
             };
-            section_rank(a.section)
-                .cmp(&section_rank(b.section))
+            a.section
+                .cmp(&b.section)
                 .then_with(|| empty(a).cmp(&empty(b)))
                 .then_with(|| {
                     if a.section == Section::Running {
@@ -573,8 +571,8 @@ fn compare_base(a: &BaseRow, b: &BaseRow, anchor: Option<&str>) -> std::cmp::Ord
 }
 
 /// The shared final tiebreaks: title, then session id.
-fn finalize_base(a: &BaseRow, b: &BaseRow) -> std::cmp::Ordering {
+fn finalize_base(a: &BaseRow<'_>, b: &BaseRow<'_>) -> std::cmp::Ordering {
     a.title
         .cmp(&b.title)
-        .then_with(|| get_str(&a.summary, "sessionId").cmp(&get_str(&b.summary, "sessionId")))
+        .then_with(|| get_str(a.summary, "sessionId").cmp(&get_str(b.summary, "sessionId")))
 }

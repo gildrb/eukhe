@@ -401,10 +401,14 @@ impl BashView {
     /// scroll the output region -- Enter opens or runs, back returns,
     /// cancel closes).
     pub fn handle_key(&mut self, key: &str, kb: &KeybindingsManager) -> BashViewAction {
-        if key == "ctrl+c" || kb.matches(key, "tui.select.cancel") {
+        if key == "ctrl+c" {
             return BashViewAction::Close;
         }
-        if kb.matches(key, "app.modal.back") {
+        let matches = kb.matcher(key);
+        if matches("tui.select.cancel") {
+            return BashViewAction::Close;
+        }
+        if matches("app.modal.back") {
             if self.mode == Mode::List {
                 return BashViewAction::Close;
             }
@@ -413,13 +417,13 @@ impl BashView {
             self.reset_detail_output();
             return BashViewAction::None;
         }
-        if kb.matches(key, "tui.select.up") {
+        if matches("tui.select.up") {
             return self.move_selection(-1);
         }
-        if kb.matches(key, "tui.select.down") {
+        if matches("tui.select.down") {
             return self.move_selection(1);
         }
-        if kb.matches(key, "tui.select.confirm") {
+        if matches("tui.select.confirm") {
             return self.confirm_selection();
         }
         BashViewAction::None

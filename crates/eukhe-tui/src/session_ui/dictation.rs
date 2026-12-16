@@ -33,10 +33,10 @@ impl SessionUi {
     /// dictation key (or Esc during a take) and nothing else may run it.
     #[tracing::instrument(skip(self, view))]
     pub(crate) async fn handle_dictation_key(&mut self, id: &str, view: &mut AgentView) -> bool {
-        let kb = view.editor.keybindings();
-        let hold = kb.matches(id, "app.stt.pushToTalk");
-        let toggle = kb.matches(id, "app.stt.toggle");
-        let cancel = kb.matches(id, "app.input.clear");
+        let matches = view.editor.keybindings().matcher(id);
+        let hold = matches("app.stt.pushToTalk");
+        let toggle = matches("app.stt.toggle");
+        let cancel = matches("app.input.clear");
         let trigger = if hold {
             Trigger::Hold
         } else if toggle {

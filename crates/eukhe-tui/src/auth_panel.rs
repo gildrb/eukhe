@@ -546,7 +546,8 @@ impl AuthPanel {
         // TS `cancel()` on a URL screen (no mounted input): the dialog's
         // abort signal ends the running login -- the actions row's cancel
         // hint is never a dead key.
-        if matches!(self.input, PanelInput::Working) && kb.matches(key, "tui.select.cancel") {
+        let matches = kb.matcher(key);
+        if matches!(self.input, PanelInput::Working) && matches("tui.select.cancel") {
             self.mark_flow_cancelled();
             return;
         }
@@ -555,7 +556,7 @@ impl AuthPanel {
         // visible -- that one types into the field, so only the binding's
         // non-text-entry keys (TS's `alt+c` default) copy then.
         if self.auth_url.is_some()
-            && kb.matches(key, "app.clipboard.copyLoginUrl")
+            && matches("app.clipboard.copyLoginUrl")
             && !(matches!(self.input, PanelInput::Paste { .. }) && is_printable_key(key))
         {
             self.copy_auth_url(sink);
@@ -571,7 +572,7 @@ impl AuthPanel {
                 reply,
                 ..
             } => {
-                if kb.matches(key, "tui.select.cancel") {
+                if matches("tui.select.cancel") {
                     if let Some(reply) = reply.take() {
                         let _ = reply.send(None);
                     }
@@ -582,18 +583,11 @@ impl AuthPanel {
                     // dialog (#2845 review).
                     self.mark_flow_cancelled();
                     answered = true;
-                } else if kb.matches(key, "tui.select.confirm") {
-                    let value = field.value().trim().to_string();
-                    if value.is_empty() {
-                        if *allow_empty {
-                            // TS `OAuthPrompt.allowEmpty`: a blank submit
-                            // is a valid answer (the Copilot domain
-                            // prompt's "blank for github.com").
-                            if let Some(reply) = reply.take() {
-                                let _ = reply.send(Some(value));
-                                answered = true;
-                            }
-                        } else if *style == PasteStyle::Masked {
+                } else if matches("tui.select.confirm") {
+                    let value = field.value().trim();
+                    // A blank reply is valid for prompts such as the default domain.
+                    if value.is_empty() && !*allow_empty {
+                        if *style == PasteStyle::Masked {
                             // TS the token paste panel's empty-submit
                             // notice; the login dialog waits silently (the
                             // arm loop re-reads the field), so only the
@@ -601,7 +595,7 @@ impl AuthPanel {
                             self.notice = Some(EMPTY_VALUE_NOTICE.to_string());
                         }
                     } else if let Some(reply) = reply.take() {
-                        let _ = reply.send(Some(value));
+                        let _ = reply.send(Some(value.to_owned()));
                         answered = true;
                     }
                 } else {

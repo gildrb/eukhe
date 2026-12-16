@@ -771,6 +771,33 @@ pub(crate) enum DockFold {
 }
 
 impl SessionUi {
+    async fn set_service_tier(
+        &mut self,
+        tier: eukhe_types::ai::ServiceTier,
+        view: &mut AgentView,
+    ) -> bool {
+        match self
+            .bounded_request(
+                Duration::from_millis(UI_REQUEST_TIMEOUT_MS),
+                DaemonCommand::SetServiceTier {
+                    id: None,
+                    active_session_id: self.active_session_id.clone(),
+                    service_tier: Some(tier),
+                    rest: Map::default(),
+                },
+            )
+            .await
+        {
+            Ok(_) => true,
+            Err(error) => {
+                self.error_row(&format!("{error:#}"), view);
+                false
+            }
+        }
+    }
+}
+
+impl SessionUi {
     /// Whether the daemon's hello advertises `capability`: the one read of
     /// `serverCapabilities`, shared by every lane gate (a lane's open, its
     /// refresh cadence, and its dock group all key on the same answer).
@@ -989,19 +1016,7 @@ impl SessionUi {
             self.error_row(&format!("Unknown service tier: {requested}"), view);
             return;
         };
-        let switched = self
-            .bounded_request(
-                Duration::from_millis(UI_REQUEST_TIMEOUT_MS),
-                DaemonCommand::SetServiceTier {
-                    id: None,
-                    active_session_id: self.active_session_id.clone(),
-                    service_tier: Some(tier),
-                    rest: Map::default(),
-                },
-            )
-            .await;
-        if let Err(error) = switched {
-            self.error_row(&format!("{error:#}"), view);
+        if !self.set_service_tier(tier, view).await {
             return;
         }
         // The status row reports what the session actually applied (TS

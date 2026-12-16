@@ -9,12 +9,39 @@ use std::collections::HashMap;
 use eukhe_types::daemon::agent_roster::AgentRosterStatus;
 use serde_json::Value;
 
-use crate::agents_view_forest::session_title;
+use crate::agents_view_forest::{session_title, NO_MESSAGES_PLACEHOLDER};
 use crate::agents_view_search::score_search;
 use crate::width::str_width;
+/// Apply roster deltas in place: changed entries upsert by `agentId`, then removals win.
+pub(crate) fn update_roster(
+    roster: &mut Vec<Value>,
+    changed: Vec<Value>,
+    removed: Vec<String>,
+    resync: bool,
+) {
+    if resync {
+        roster.clear();
+    }
+    for entry in changed {
+        let Some(agent_id) = entry.get("agentId").and_then(Value::as_str) else {
+            continue;
+        };
+        if let Some(existing) = roster
+            .iter_mut()
+            .find(|row| row.get("agentId").and_then(Value::as_str) == Some(agent_id))
+        {
+            *existing = entry;
+        } else {
+            roster.push(entry);
+        }
+    }
+    for agent_id in removed {
+        roster.retain(|row| row.get("agentId").and_then(Value::as_str) != Some(agent_id.as_str()));
+    }
+}
 
-/// One of the three sections every unified record sorts into.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// One of the three sections every unified record sorts into. Declaration order is display priority.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Section {
     Running,
     Idle,
@@ -28,14 +55,6 @@ pub fn section_title(section: Section) -> &'static str {
         Section::Running => "Running",
         Section::Idle => "Idle",
         Section::Inactive => "Inactive",
-    }
-}
-
-pub(crate) fn section_rank(section: Section) -> u8 {
-    match section {
-        Section::Running => 0,
-        Section::Idle => 1,
-        Section::Inactive => 2,
     }
 }
 
@@ -58,6 +77,10 @@ pub struct UnifiedRecord {
     pub saved: Option<Value>,
     /// The supervisor's classification of the roster entry.
     pub status: Option<AgentRosterStatus>,
+    /// The merged summary the row renders and acts on: derived once from
+    /// `daemon` and `saved` at reconcile, then reused by rendering, filtering
+    /// and action lookups instead of re-merging the JSON at every call.
+    pub summary: Value,
     /// The stable UI key (first alias).
     pub identity: String,
     /// Every key this record is reachable by (selection survival).
@@ -69,6 +92,34 @@ pub struct UnifiedRecord {
     /// The query-relevance score behind the ranked list (lower is better);
     /// `None` for retained ancestors and unqueried rosters.
     pub search_score: Option<f64>,
+}
+
+/// Aliases accumulate in catalog order. Only the last saved row enriches the summary.
+struct PendingUnifiedRecord<'a> {
+    daemon: Option<&'a Value>,
+    saved: Option<&'a Value>,
+    section: Section,
+    status: Option<AgentRosterStatus>,
+    identity: String,
+    aliases: Vec<String>,
+}
+
+impl PendingUnifiedRecord<'_> {
+    fn finish(self) -> UnifiedRecord {
+        let summary = merge_summary(self.daemon, self.saved);
+        let search = record_search_text(self.daemon, self.saved, &summary);
+        UnifiedRecord {
+            daemon: self.daemon.cloned(),
+            saved: self.saved.cloned(),
+            status: self.status,
+            summary,
+            identity: self.identity,
+            aliases: self.aliases,
+            section: self.section,
+            search,
+            search_score: None,
+        }
+    }
 }
 
 fn get_str<'a>(value: &'a Value, field: &str) -> Option<&'a str> {
@@ -143,31 +194,22 @@ fn session_search_name(summary: &Value) -> String {
 /// The picker targets of one unified record: the SESSION column's own
 /// title as the name target, plus the durable session id and the cwd.
 /// Daemon data wins for the id and cwd; a saved row fills the gaps.
-fn record_search_text(record: &UnifiedRecord) -> SessionSearchText {
-    let summary = summary_for_record(record);
-    let pick = |daemon: Option<&str>, saved: Option<&str>| {
+fn record_search_text(
+    daemon: Option<&Value>,
+    saved: Option<&Value>,
+    summary: &Value,
+) -> SessionSearchText {
+    let pick = |live_field: &str, saved_field: &str| {
         daemon
-            .filter(|value| !value.is_empty())
-            .or(saved)
+            .and_then(|row| get_str(row, live_field))
+            .or_else(|| saved.and_then(|row| get_str(row, saved_field)))
             .unwrap_or_default()
             .to_string()
     };
     SessionSearchText {
-        name: session_search_name(&summary),
-        id: pick(
-            record
-                .daemon
-                .as_ref()
-                .and_then(|daemon| get_str(daemon, "sessionId")),
-            record.saved.as_ref().and_then(|row| get_str(row, "id")),
-        ),
-        cwd: pick(
-            record
-                .daemon
-                .as_ref()
-                .and_then(|daemon| get_str(daemon, "cwd")),
-            record.saved.as_ref().and_then(|row| get_str(row, "cwd")),
-        ),
+        name: session_search_name(summary),
+        id: pick("sessionId", "id"),
+        cwd: pick("cwd", "cwd"),
     }
 }
 
@@ -175,132 +217,107 @@ fn record_search_text(record: &UnifiedRecord) -> SessionSearchText {
 /// records without inventing runtime ancestry: roster data wins, saved rows
 /// only join through a shared alias and enrich search text.
 pub fn reconcile_unified_sessions(roster: &[Value], saved: &[Value]) -> Vec<UnifiedRecord> {
-    let mut records: Vec<UnifiedRecord> = Vec::new();
+    let mut records = Vec::new();
     let mut by_alias: HashMap<String, usize> = HashMap::new();
 
     for entry in roster {
-        let summary = entry.get("summary").cloned().unwrap_or(Value::Null);
+        let summary = &entry["summary"];
         // TS `shouldShowAgentsViewSession`: only live rows render. A
         // message-less top-level draft (lifecycle "draft") never surfaces a
         // conversation-less roster row; subagent workers are live before
         // their first message and the ledger seeds carry live.
-        if get_str(&summary, "lifecycle") != Some("live") {
+        if get_str(summary, "lifecycle") != Some("live") {
             continue;
         }
-        let status = entry
-            .get("status")
-            .and_then(Value::as_str)
-            .and_then(parse_status);
-        let aliases = daemon_aliases(&summary);
+        let aliases = daemon_aliases(summary);
         let Some(identity) = aliases.first().cloned() else {
             continue;
         };
-        let section = status.map_or(Section::Idle, section_from_status);
+        let status = crate::subagents::explicit_status(entry);
         let index = records.len();
         for alias in &aliases {
             by_alias.insert(alias.clone(), index);
         }
-        let mut record = UnifiedRecord {
+        records.push(PendingUnifiedRecord {
             daemon: Some(summary),
+            section: status.map_or(Section::Idle, section_from_status),
             saved: None,
             status,
             identity,
             aliases,
-            section,
-            search: SessionSearchText::default(),
-            search_score: None,
-        };
-        let search = record_search_text(&record);
-        record.search = search;
-        records.push(record);
+        });
     }
 
     for row in saved {
         let aliases = saved_aliases(row);
-        let Some(identity) = aliases.first().cloned() else {
-            continue;
-        };
         let joined = aliases
             .iter()
             .find_map(|alias| by_alias.get(alias))
             .copied();
         if let Some(index) = joined {
-            // Saved data enriches the live record's durable fields.
             let record = &mut records[index];
-            record.saved = Some(row.clone());
+            record.saved = Some(row);
             for alias in &aliases {
                 if !record.aliases.contains(alias) {
                     record.aliases.push(alias.clone());
                 }
                 by_alias.insert(alias.clone(), index);
             }
-            let search = record_search_text(record);
-            record.search = search;
             continue;
         }
+        let Some(identity) = aliases.first().cloned() else {
+            continue;
+        };
         let index = records.len();
         for alias in &aliases {
             by_alias.insert(alias.clone(), index);
         }
-        let mut record = UnifiedRecord {
+        records.push(PendingUnifiedRecord {
             daemon: None,
-            saved: Some(row.clone()),
+            saved: Some(row),
+            section: Section::Inactive,
             status: None,
             identity,
             aliases,
-            section: Section::Inactive,
-            search: SessionSearchText::default(),
-            search_score: None,
-        };
-        let search = record_search_text(&record);
-        record.search = search;
-        records.push(record);
+        });
     }
     records
-}
-
-fn parse_status(status: &str) -> Option<AgentRosterStatus> {
-    match status {
-        "running" => Some(AgentRosterStatus::Running),
-        "idle" => Some(AgentRosterStatus::Idle),
-        "inactive" => Some(AgentRosterStatus::Inactive),
-        _ => None,
-    }
+        .into_iter()
+        .map(PendingUnifiedRecord::finish)
+        .collect()
 }
 
 /// The merged summary a row renders and acts on (TS `summaryForUnifiedRecord`):
 /// the live summary when one exists, with saved fields filling the gaps;
-/// saved-only records synthesize the archived shape.
+/// saved-only records synthesize the archived shape. Records cache the result
+/// of this merge at reconcile, so action lookups read the same summary the
+/// row rendered instead of re-merging the JSON.
+#[must_use]
 pub fn summary_for_record(record: &UnifiedRecord) -> Value {
-    let saved = record.saved.as_ref();
-    if let Some(daemon) = &record.daemon {
+    record.summary.clone()
+}
+
+fn merge_summary(daemon: Option<&Value>, saved: Option<&Value>) -> Value {
+    if let Some(daemon) = daemon {
         let mut merged = daemon.clone();
         if let Some(saved) = saved {
             // Saved fields only fill gaps in the live summary (TS
             // `summaryForUnifiedRecord`); live data stays authoritative.
-            let enrich = |merged: &mut Value, field: &str, saved: &Value| {
+            let enrich = |merged: &mut Value, field: &str, source: &str| {
                 if merged.get(field).is_none_or(Value::is_null) {
-                    if let Some(value) = saved.get(field).filter(|v| !v.is_null()) {
+                    if let Some(value) = saved.get(source).filter(|value| !value.is_null()) {
                         merged[field] = value.clone();
                     }
                 }
             };
-            enrich(
-                &mut merged,
-                "sessionName",
-                &serde_json::json!({ "sessionName": saved.get("name") }),
-            );
-            enrich(&mut merged, "firstMessage", saved);
-            enrich(&mut merged, "usage", saved);
-            enrich(&mut merged, "sessionFile", saved);
-            enrich(&mut merged, "parentSessionPath", saved);
-            enrich(&mut merged, "created", saved);
-            enrich(&mut merged, "modified", saved);
-            enrich(
-                &mut merged,
-                "lastActivityAt",
-                &serde_json::json!({ "lastActivityAt": saved.get("modified") }),
-            );
+            enrich(&mut merged, "sessionName", "name");
+            enrich(&mut merged, "firstMessage", "firstMessage");
+            enrich(&mut merged, "usage", "usage");
+            enrich(&mut merged, "sessionFile", "sessionFile");
+            enrich(&mut merged, "parentSessionPath", "parentSessionPath");
+            enrich(&mut merged, "created", "created");
+            enrich(&mut merged, "modified", "modified");
+            enrich(&mut merged, "lastActivityAt", "modified");
             if merged.get("model").is_none_or(Value::is_null) {
                 if let Some(model) = saved.get("model") {
                     merged["model"] = json_model(model);
@@ -310,14 +327,14 @@ pub fn summary_for_record(record: &UnifiedRecord) -> Value {
             // (the daemon's `thinkingLevel`): it fills the same gap the
             // model does, so a row the live summary lost its level for
             // keeps rendering "model:level".
-            enrich(&mut merged, "thinkingLevel", saved);
+            enrich(&mut merged, "thinkingLevel", "thinkingLevel");
         }
         merged
     } else {
-        let saved = saved.cloned().unwrap_or(Value::Null);
-        let id = get_str(&saved, "id").unwrap_or_default().to_string();
-        let modified = get_str(&saved, "modified").unwrap_or_default().to_string();
-        let created = get_str(&saved, "created").unwrap_or_default().to_string();
+        let saved = saved.unwrap_or(&Value::Null);
+        let id = get_str(saved, "id").unwrap_or_default();
+        let modified = get_str(saved, "modified").unwrap_or_default();
+        let created = get_str(saved, "created").unwrap_or_default();
         let mut summary = serde_json::json!({
             "id": id,
             "sessionId": id,
@@ -329,98 +346,103 @@ pub fn summary_for_record(record: &UnifiedRecord) -> Value {
             "runtimeKind": if saved.get("rlmDepth").and_then(Value::as_u64)
                 .unwrap_or_else(|| u64::from(saved.get("parentSessionPath").is_some()))
                 > 0 { "subagent" } else { "top-level" },
-            "cwd": saved.get("cwd").cloned().unwrap_or(Value::Null),
-            "sessionFile": saved.get("path").cloned().unwrap_or(Value::Null),
-            "parentSessionPath": saved.get("parentSessionPath").cloned().unwrap_or(Value::Null),
-            "rlmDepth": saved.get("rlmDepth").cloned().unwrap_or(Value::Null),
-            "sessionName": saved.get("name").cloned().unwrap_or(Value::Null),
+            "cwd": &saved["cwd"],
+            "sessionFile": &saved["path"],
+            "parentSessionPath": &saved["parentSessionPath"],
+            "rlmDepth": &saved["rlmDepth"],
+            "sessionName": &saved["name"],
             "isStreaming": false,
             "isCompacting": false,
             "attachedClients": 0,
-            "messageCount": saved.get("messageCount").cloned().unwrap_or(Value::Null),
+            "messageCount": &saved["messageCount"],
             "created": created,
             "modified": modified,
             "lastActivityAt": modified,
-            "firstMessage": saved.get("firstMessage").cloned().unwrap_or(Value::Null),
-            "model": json_model(saved.get("model").unwrap_or(&Value::Null)),
-            "thinkingLevel": saved.get("thinkingLevel").cloned().unwrap_or(Value::Null),
+            "firstMessage": &saved["firstMessage"],
+            "model": json_model(&saved["model"]),
         });
         // A saved row without a persisted level stays key-absent, like the
         // daemon's saved-session summary rows.
-        if summary.get("thinkingLevel").is_none_or(Value::is_null) {
-            if let Some(object) = summary.as_object_mut() {
-                object.remove("thinkingLevel");
-            }
+        if let Some(level) = saved.get("thinkingLevel").filter(|value| !value.is_null()) {
+            summary["thinkingLevel"] = level.clone();
         }
         summary
     }
 }
 
 fn json_model(model: &Value) -> Value {
-    let model_id = model.get("modelId").cloned().unwrap_or(Value::Null);
-    let provider = model.get("provider").cloned().unwrap_or(Value::Null);
-    serde_json::json!({ "id": model_id, "provider": provider })
+    serde_json::json!({ "id": &model["modelId"], "provider": &model["provider"] })
+}
+
+/// A tempfile-created test cwd (`/tmp/.tmpXXXX` or macOS
+/// `/var/folders/.../T/.tmpXXXX`) belongs to a throwaway test session, not a
+/// user conversation.
+fn is_temp_test_cwd(cwd: &str) -> bool {
+    let path = std::path::Path::new(cwd);
+    let Some(name) = path.file_name().and_then(std::ffi::OsStr::to_str) else {
+        return false;
+    };
+    name.starts_with(".tmp")
+        && path.parent().is_some_and(|parent| {
+            let parent = parent.to_string_lossy();
+            parent == "/tmp" || (parent.starts_with("/var/folders/") && parent.ends_with("/T"))
+        })
+}
+
+/// A saved-only row produced by test harnesses: a tempfile cwd or the faux
+/// verification provider. Live roster rows are never classified here.
+fn is_test_saved_row(saved: &Value) -> bool {
+    get_str(saved, "cwd").is_some_and(is_temp_test_cwd)
+        || saved
+            .get("model")
+            .and_then(|model| get_str(model, "provider"))
+            .is_some_and(|provider| provider == "faux")
 }
 
 /// Hide abandoned empty catalog rows (TS `filterEmptyAgentsViewSessions`):
 /// an inactive row with no messages, name, usage, or transcript stays out
-/// unless the session is the view's anchor.
+/// unless the session is the view's anchor. Inactive test artifacts (temp cwd
+/// or faux provider) stay out even when they recorded messages.
 pub fn filter_empty_sessions(records: &[UnifiedRecord], preserved: &[&str]) -> Vec<UnifiedRecord> {
     // Ancestors of every kept row stay visible (TS filterEmpty... retains the
     // parent chain): nesting must never orphan a child whose parent record
     // looks empty.
-    let by_alias: HashMap<&str, usize> = records
-        .iter()
-        .enumerate()
-        .flat_map(|(index, record)| {
-            record
-                .aliases
-                .iter()
-                .map(move |alias| (alias.as_str(), index))
-        })
-        .collect();
+    let by_alias = alias_indices(records);
     let mut retained = vec![false; records.len()];
-    let keep = |index: usize, retained: &mut Vec<bool>| {
-        let mut current = Some(index);
-        while let Some(position) = current {
-            if retained[position] {
-                break;
-            }
-            retained[position] = true;
-            current = parent_keys(&records[position])
-                .iter()
-                .find_map(|key| by_alias.get(key.as_str()))
-                .copied();
-        }
-    };
     for (index, record) in records.iter().enumerate() {
-        let summary = summary_for_record(record);
-        let keep_row = record.section != Section::Inactive
-            || get_str(&summary, "activeSessionId").is_some()
-            || summary.get("isSessionActive") == Some(&Value::Bool(true))
-            || summary
-                .get("attachedClients")
-                .and_then(Value::as_u64)
-                .unwrap_or(0)
-                > 0
-            || summary
-                .get("messageCount")
-                .and_then(Value::as_u64)
-                .unwrap_or(0)
-                > 0
-            || get_str(&summary, "sessionName").is_some()
-            || get_str(&summary, "firstMessage")
-                .is_some_and(|text| !text.trim().is_empty() && text.trim() != "(no messages)")
-            || summary
-                .get("usage")
-                .and_then(|usage| usage.get("cost"))
-                .and_then(Value::as_f64)
-                .unwrap_or(0.0)
-                > 0.0
-            || crate::subagents::is_subagent_summary(&summary)
-            || get_str(&summary, "sessionId").is_some_and(|id| preserved.contains(&id));
+        let summary = &record.summary;
+        let preserved_row = get_str(summary, "sessionId").is_some_and(|id| preserved.contains(&id));
+        let test_artifact =
+            record.daemon.is_none() && record.saved.as_ref().is_some_and(is_test_saved_row);
+        let keep_row = preserved_row
+            || (!test_artifact
+                && (record.section != Section::Inactive
+                    || get_str(summary, "activeSessionId").is_some()
+                    || summary.get("isSessionActive") == Some(&Value::Bool(true))
+                    || summary
+                        .get("attachedClients")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0)
+                        > 0
+                    || summary
+                        .get("messageCount")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0)
+                        > 0
+                    || get_str(summary, "sessionName").is_some()
+                    || get_str(summary, "firstMessage").is_some_and(|text| {
+                        let text = text.trim();
+                        !text.is_empty() && text != NO_MESSAGES_PLACEHOLDER
+                    })
+                    || summary
+                        .get("usage")
+                        .and_then(|usage| usage.get("cost"))
+                        .and_then(Value::as_f64)
+                        .unwrap_or(0.0)
+                        > 0.0
+                    || crate::subagents::is_subagent_summary(summary)));
         if keep_row {
-            keep(index, &mut retained);
+            retain_ancestors(records, &by_alias, &mut retained, index);
         }
     }
     records
@@ -434,23 +456,11 @@ pub fn filter_empty_sessions(records: &[UnifiedRecord], preserved: &[&str]) -> V
 pub use crate::agents_view_search::{parse_search_query, ParsedSearchQuery, SessionSearchText};
 
 /// The keys by which a record's parent is referenced (TS `getParentKeys`).
-fn parent_keys(record: &UnifiedRecord) -> Vec<String> {
-    let mut keys = Vec::new();
-    if let Some(daemon) = &record.daemon {
-        for field in ["parentActiveSessionId", "parentSessionId"] {
-            if let Some(id) = get_str(daemon, field) {
-                let prefix = if field == "parentActiveSessionId" {
-                    "active"
-                } else {
-                    "session"
-                };
-                keys.push(format!("{prefix}:{id}"));
-            }
-        }
-        if let Some(path) = get_str(daemon, "parentSessionPath") {
-            keys.push(file_identity(path));
-        }
-    }
+pub(crate) fn parent_keys(record: &UnifiedRecord) -> Vec<String> {
+    let mut keys = record
+        .daemon
+        .as_ref()
+        .map_or_else(Vec::new, crate::subagents::summary_parent_keys);
     if let Some(parent) = record
         .saved
         .as_ref()
@@ -460,6 +470,41 @@ fn parent_keys(record: &UnifiedRecord) -> Vec<String> {
     }
     keys
 }
+
+/// Map every alias of every record to its index in `records`.
+pub(crate) fn alias_indices(records: &[UnifiedRecord]) -> HashMap<&str, usize> {
+    records
+        .iter()
+        .enumerate()
+        .flat_map(|(index, record)| {
+            record
+                .aliases
+                .iter()
+                .map(move |alias| (alias.as_str(), index))
+        })
+        .collect()
+}
+
+/// Mark `index` and every ancestor reachable through parent aliases retained.
+fn retain_ancestors(
+    records: &[UnifiedRecord],
+    by_alias: &HashMap<&str, usize>,
+    retained: &mut [bool],
+    index: usize,
+) {
+    let mut current = Some(index);
+    while let Some(position) = current {
+        if retained[position] {
+            break;
+        }
+        retained[position] = true;
+        current = parent_keys(&records[position])
+            .iter()
+            .find_map(|key| by_alias.get(key.as_str()))
+            .copied();
+    }
+}
+
 /// TS `filterUnifiedSessions`: keep the matching records plus every
 /// ancestor, so the hierarchy leading to a match stays reachable (a child
 /// hit keeps its parent rows in the set). Catalog order decides nesting;
@@ -470,16 +515,7 @@ pub fn filter_unified_sessions(
     records: &[UnifiedRecord],
     query: &ParsedSearchQuery,
 ) -> Vec<UnifiedRecord> {
-    let by_alias: HashMap<&str, usize> = records
-        .iter()
-        .enumerate()
-        .flat_map(|(index, record)| {
-            record
-                .aliases
-                .iter()
-                .map(move |alias| (alias.as_str(), index))
-        })
-        .collect();
+    let by_alias = alias_indices(records);
     let mut retained = vec![false; records.len()];
     let mut scores = vec![None; records.len()];
     for index in 0..records.len() {
@@ -489,20 +525,7 @@ pub fn filter_unified_sessions(
             continue;
         };
         scores[index] = Some(score);
-        if retained[index] {
-            continue;
-        }
-        let mut current = Some(index);
-        while let Some(i) = current {
-            if retained[i] {
-                break;
-            }
-            retained[i] = true;
-            current = parent_keys(&records[i])
-                .iter()
-                .find_map(|key| by_alias.get(key.as_str()))
-                .copied();
-        }
+        retain_ancestors(records, &by_alias, &mut retained, index);
     }
     records
         .iter()
@@ -542,13 +565,7 @@ pub(crate) fn iso_to_unix_ms(iso: &str) -> Option<i64> {
             millis = (fraction * 1000.0) as i64;
         }
     }
-    // Days from civil (Howard Hinnant's algorithm, as in eukhe-daemon's util).
-    let years = if month <= 2 { year - 1 } else { year };
-    let era = years.div_euclid(400);
-    let year_of_era = years.rem_euclid(400);
-    let day_of_year = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + day - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    let days = era * 146_097 + day_of_era - 719_468;
+    let days = eukhe_types::calendar::days_from_civil(year, month, day);
     Some(((days * 86_400 + hour * 3_600 + minute * 60 + second) * 1000) + millis)
 }
 
@@ -839,6 +856,54 @@ mod tests {
         let records = reconcile_unified_sessions(&[], &empty);
         assert_eq!(filter_empty_sessions(&records, &[]).len(), 0);
         assert_eq!(filter_empty_sessions(&records, &["s3"]).len(), 1);
+    }
+
+    #[test]
+    fn inactive_test_artifacts_are_filtered_unless_preserved() {
+        let saved = vec![
+            json!({
+                "id": "temp",
+                "path": "/x/temp.jsonl",
+                "cwd": "/tmp/.tmpabc123",
+                "firstMessage": "run tests",
+                "messageCount": 2,
+            }),
+            json!({
+                "id": "mac-temp",
+                "path": "/x/mac-temp.jsonl",
+                "cwd": "/var/folders/ab/cd/T/.tmpXYZ",
+                "firstMessage": "run tests",
+                "messageCount": 2,
+            }),
+            json!({
+                "id": "faux",
+                "path": "/x/faux.jsonl",
+                "cwd": "/work/repo",
+                "model": { "provider": "faux", "modelId": "faux-1" },
+                "firstMessage": "test",
+                "messageCount": 2,
+            }),
+            json!({
+                "id": "real",
+                "path": "/x/real.jsonl",
+                "cwd": "/work/repo",
+                "model": { "provider": "anthropic", "modelId": "claude" },
+                "firstMessage": "real work",
+                "messageCount": 2,
+            }),
+        ];
+        let records = reconcile_unified_sessions(&[], &saved);
+        let filtered = filter_empty_sessions(&records, &[]);
+        let identities: Vec<&str> = filtered
+            .iter()
+            .map(|record| record.identity.as_str())
+            .collect();
+        assert_eq!(identities, vec!["file:/x/real.jsonl"]);
+        // The view's anchor stays visible even when it is a test artifact.
+        let anchored = filter_empty_sessions(&records, &["temp"]);
+        assert!(anchored
+            .iter()
+            .any(|record| record.identity == "file:/x/temp.jsonl"));
     }
 
     #[test]
@@ -1167,6 +1232,23 @@ mod tests {
                 "{query:?} carries a match score"
             );
         }
+    }
+
+    #[test]
+    fn placeholder_first_message_falls_through_the_title_ladder() {
+        let roster = vec![roster_entry(
+            "placeholder",
+            "idle",
+            &json!({
+                "sessionId": "placeholder-01", "lifecycle": "live",
+                "sessionFile": "/x/placeholder-01.jsonl",
+                "firstMessage": "(no messages)",
+                "cwd": "/work/fallback",
+            }),
+        )];
+        let records = reconcile_unified_sessions(&roster, &[]);
+        assert_eq!(records[0].search.name, "fallback");
+        assert_eq!(session_title(&summary_for_record(&records[0])), "fallback");
     }
 
     #[test]

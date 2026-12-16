@@ -271,7 +271,8 @@ impl ModelPicker {
         // TS model-selector `handleInput` checks the scope toggle first (:704). It
         // toggles only with scoped entries (else the key is a no-op), re-filters,
         // and re-selects the current model, else the top (TS `setScope`).
-        if kb.matches(key, "app.model.toggleScope")
+        let matches = kb.matcher(key);
+        if matches("app.model.toggleScope")
             || kb.matches_option_composed(key, "app.model.toggleScope")
         {
             if self.has_scoped_models() {
@@ -290,7 +291,7 @@ impl ModelPicker {
             for (binding, direction) in
                 [("tui.editor.cursorLeft", -1), ("tui.editor.cursorRight", 1)]
             {
-                if kb.matches(key, binding) && self.adjust_effort(direction) {
+                if matches(binding) && self.adjust_effort(direction) {
                     return ModelPickerAction::None;
                 }
             }
@@ -302,21 +303,21 @@ impl ModelPicker {
             }
             return ModelPickerAction::None;
         }
-        if kb.matches(key, "tui.select.pageUp") {
+        if matches("tui.select.pageUp") {
             self.navigated_into_list = true;
             self.selected = self.selected.saturating_sub(self.visible_items);
             return ModelPickerAction::None;
         }
-        if kb.matches(key, "tui.select.pageDown") {
+        if matches("tui.select.pageDown") {
             self.navigated_into_list = true;
             self.selected =
                 (self.selected + self.visible_items).min(self.filtered.len().saturating_sub(1));
             return ModelPickerAction::None;
         }
-        if kb.matches(key, "tui.select.confirm") {
+        if matches("tui.select.confirm") {
             return self.confirm();
         }
-        if kb.matches(key, "tui.select.cancel") || self.should_treat_as_back(kb, key) {
+        if matches("tui.select.cancel") || self.should_treat_as_back(kb, key) {
             return ModelPickerAction::Cancel;
         }
         // Everything else edits the search field.

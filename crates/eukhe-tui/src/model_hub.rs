@@ -188,16 +188,16 @@ impl List {
     }
 
     /// Up/Down/Page keys: whether the key moved the selection.
-    fn navigate(&mut self, key: &str, kb: &KeybindingsManager, page: usize) -> bool {
+    fn navigate(&mut self, matches: impl Fn(&str) -> bool, page: usize) -> bool {
         let count = self.filtered.len();
         let page = isize::try_from(page).unwrap_or(isize::MAX);
-        let step: isize = if kb.matches(key, "tui.select.up") {
+        let step: isize = if matches("tui.select.up") {
             -1
-        } else if kb.matches(key, "tui.select.down") {
+        } else if matches("tui.select.down") {
             1
-        } else if kb.matches(key, "tui.select.pageUp") {
+        } else if matches("tui.select.pageUp") {
             -page
-        } else if kb.matches(key, "tui.select.pageDown") {
+        } else if matches("tui.select.pageDown") {
             page
         } else {
             return false;
@@ -389,14 +389,15 @@ impl ModelHub {
                 },
             },
             Step::Choices { role, items, list } => {
-                if key == "ctrl+c" || kb.matches(key, "tui.select.cancel") {
+                let matches = kb.matcher(key);
+                if key == "ctrl+c" || matches("tui.select.cancel") {
                     self.step = Step::Roles;
                     return ModelHubAction::None;
                 }
-                if list.navigate(key, kb, page) {
+                if list.navigate(matches, page) {
                     return ModelHubAction::None;
                 }
-                if kb.matches(key, "tui.select.confirm") {
+                if matches("tui.select.confirm") {
                     return match list.current() {
                         Some(at) => ModelHubAction::Assign {
                             target: HubTarget::Role(*role),
@@ -425,23 +426,27 @@ impl ModelHub {
         kb: &KeybindingsManager,
         page: usize,
     ) -> ModelHubAction {
+        if key == "ctrl+c" {
+            return ModelHubAction::Close;
+        }
         let searching = !self.roles.search.value().is_empty();
-        if key == "ctrl+c" || kb.matches(key, "tui.select.cancel") {
-            if !searching || key == "ctrl+c" {
+        let matches = kb.matcher(key);
+        if matches("tui.select.cancel") {
+            if !searching {
                 return ModelHubAction::Close;
             }
             self.roles = List::new(self.rows.len());
             return ModelHubAction::None;
         }
-        if self.roles.navigate(key, kb, page) {
+        if self.roles.navigate(matches, page) {
             return ModelHubAction::None;
         }
-        if kb.matches(key, "tui.select.confirm") {
+        if matches("tui.select.confirm") {
             return self
                 .selected_target()
                 .map_or(ModelHubAction::None, ModelHubAction::Choose);
         }
-        if !searching && (key == "x" || kb.matches(key, "tui.editor.deleteCharBackward")) {
+        if !searching && (key == "x" || matches("tui.editor.deleteCharBackward")) {
             return self
                 .selected_target()
                 .map_or(ModelHubAction::None, ModelHubAction::Clear);

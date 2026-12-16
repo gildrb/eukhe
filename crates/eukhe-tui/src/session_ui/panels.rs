@@ -57,28 +57,7 @@ impl SessionUi {
         removed: Vec<String>,
         resync: bool,
     ) {
-        if resync {
-            self.roster.clear();
-        }
-        for entry in changed {
-            let Some(agent_id) = entry.get("agentId").and_then(Value::as_str) else {
-                continue;
-            };
-            if let Some(existing) = self
-                .roster
-                .iter_mut()
-                .find(|row| row.get("agentId").and_then(Value::as_str) == Some(agent_id))
-            {
-                *existing = entry;
-            } else {
-                self.roster.push(entry);
-            }
-        }
-        for agent_id in removed {
-            self.roster.retain(|row| {
-                row.get("agentId").and_then(Value::as_str) != Some(agent_id.as_str())
-            });
-        }
+        crate::agents_view_state::update_roster(&mut self.roster, changed, removed, resync);
     }
 
     /// This session's family identity: the keys its subagents' roster

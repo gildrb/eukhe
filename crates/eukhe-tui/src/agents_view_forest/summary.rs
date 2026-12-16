@@ -28,33 +28,52 @@ pub(crate) fn session_model(summary: &Value) -> String {
         return "-".to_string();
     };
     let bare = id.rsplit('/').next().unwrap_or(id);
-    match get_str(summary, "thinkingLevel") {
-        Some(level) if level != "off" => format!("{bare}:{level}"),
-        Some(_) | None => bare.to_string(),
+    if let Some(level) = get_str(summary, "thinkingLevel").filter(|level| *level != "off") {
+        format!("{bare}:{level}")
+    } else {
+        bare.to_string()
     }
 }
 
+/// The scan's placeholder for a session with no user or assistant message.
+/// A title ladder skips it instead of showing the placeholder as the name.
+pub(crate) const NO_MESSAGES_PLACEHOLDER: &str = "(no messages)";
+
+/// The session-title ladder over the merged summary fields: the explicit
+/// name, the first prompt, the cwd basename, then the durable ids. Both the
+/// rendered row and the search corpus call this one ladder.
 #[must_use]
-pub fn session_title(summary: &Value) -> String {
-    let cwd_basename = get_str(summary, "cwd")
+pub(crate) fn title_from_parts(
+    name: Option<&str>,
+    first_message: Option<&str>,
+    cwd: Option<&str>,
+    session_id: Option<&str>,
+    id: Option<&str>,
+) -> String {
+    let cwd_basename = cwd
         .and_then(|cwd| std::path::Path::new(cwd).file_name())
         .and_then(std::ffi::OsStr::to_str);
-    for candidate in [
-        get_str(summary, "sessionName"),
-        get_str(summary, "firstMessage"),
-        cwd_basename,
-        get_str(summary, "sessionId"),
-        get_str(summary, "id"),
-    ]
-    .into_iter()
-    .flatten()
+    for candidate in [name, first_message, cwd_basename, session_id, id]
+        .into_iter()
+        .flatten()
     {
         let normalized = candidate.split_whitespace().collect::<Vec<_>>().join(" ");
-        if !normalized.is_empty() {
+        if !normalized.is_empty() && normalized != NO_MESSAGES_PLACEHOLDER {
             return normalized;
         }
     }
     "Untitled agent".to_string()
+}
+
+#[must_use]
+pub fn session_title(summary: &Value) -> String {
+    title_from_parts(
+        get_str(summary, "sessionName"),
+        get_str(summary, "firstMessage"),
+        get_str(summary, "cwd"),
+        get_str(summary, "sessionId"),
+        get_str(summary, "id"),
+    )
 }
 
 /// The stable row identity of one summary (TS `getAgentsViewSummaryIdentity`):

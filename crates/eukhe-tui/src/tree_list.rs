@@ -24,26 +24,24 @@ pub enum FilterMode {
 }
 
 impl FilterMode {
-    #[must_use]
-    pub fn cycle_forward(self) -> Self {
+    const fn neighbors(self) -> (Self, Self) {
         match self {
-            Self::Default => Self::NoTools,
-            Self::NoTools => Self::UserOnly,
-            Self::UserOnly => Self::LabeledOnly,
-            Self::LabeledOnly => Self::All,
-            Self::All => Self::Default,
+            Self::Default => (Self::All, Self::NoTools),
+            Self::NoTools => (Self::Default, Self::UserOnly),
+            Self::UserOnly => (Self::NoTools, Self::LabeledOnly),
+            Self::LabeledOnly => (Self::UserOnly, Self::All),
+            Self::All => (Self::LabeledOnly, Self::Default),
         }
     }
 
     #[must_use]
+    pub fn cycle_forward(self) -> Self {
+        self.neighbors().1
+    }
+
+    #[must_use]
     pub fn cycle_backward(self) -> Self {
-        match self {
-            Self::Default => Self::All,
-            Self::All => Self::LabeledOnly,
-            Self::LabeledOnly => Self::UserOnly,
-            Self::UserOnly => Self::NoTools,
-            Self::NoTools => Self::Default,
-        }
+        self.neighbors().0
     }
 
     /// The settings' wire name (`treeFilterMode`).
@@ -168,10 +166,7 @@ impl TreeList {
             .map(str::to_string)
             .or_else(|| list.current_leaf_id.clone());
         list.selected = list.find_nearest_visible_index(target.as_deref());
-        list.last_selected_id = list
-            .filtered
-            .get(list.selected)
-            .and_then(|index| list.flat[*index].data.entry.id().map(str::to_string));
+        list.last_selected_id = list.selected_id();
         list
     }
 
@@ -207,6 +202,37 @@ impl TreeList {
             self.active_path.insert(id);
             current = self.flat[index].data.entry.parent_id().map(str::to_string);
         }
+    }
+
+    /// The indent and gutters a node's children inherit: a branch point
+    /// indents one level deeper and records the node's connector gutter
+    /// when its connector is displayed.
+    fn child_placement(
+        indent: usize,
+        just_branched: bool,
+        show_connector: bool,
+        multiple_children: bool,
+        multiple_roots: bool,
+        is_last: bool,
+        mut gutters: Vec<GutterInfo>,
+    ) -> (usize, Vec<GutterInfo>) {
+        let child_indent = if multiple_children || (just_branched && indent > 0) {
+            indent + 1
+        } else {
+            indent
+        };
+        if show_connector {
+            let current_display_indent = if multiple_roots {
+                indent.saturating_sub(1)
+            } else {
+                indent
+            };
+            gutters.push(GutterInfo {
+                position: current_display_indent.saturating_sub(1),
+                show: !is_last,
+            });
+        }
+        (child_indent, gutters)
     }
 
     /// Flatten the tree (TS `flattenTree`): roots and children carrying the
@@ -279,29 +305,15 @@ impl TreeList {
                 children.iter().partition(|child| has(child));
             let mut ordered_children = prioritized;
             ordered_children.extend(rest);
-            let child_indent = if multiple_children || (just_branched && indent > 0) {
-                indent + 1
-            } else {
-                indent
-            };
-            // Gutter position: the connector's display level.
-            let current_display_indent = if multiple_roots {
-                indent.saturating_sub(1)
-            } else {
-                indent
-            };
-            let connector_position = current_display_indent.saturating_sub(1);
-            let connector_displayed = show_connector && !is_virtual_root_child;
-            let child_gutters = if connector_displayed {
-                let mut gutters = gutters;
-                gutters.push(GutterInfo {
-                    position: connector_position,
-                    show: !is_last,
-                });
-                gutters
-            } else {
-                gutters
-            };
+            let (child_indent, child_gutters) = Self::child_placement(
+                indent,
+                just_branched,
+                show_connector && !is_virtual_root_child,
+                multiple_children,
+                multiple_roots,
+                is_last,
+                gutters,
+            );
             for (index, child) in ordered_children.iter().enumerate().rev() {
                 let child_is_last = index == ordered_children.len() - 1;
                 stack.push((
@@ -434,13 +446,7 @@ impl TreeList {
         } else if self.selected >= self.filtered.len() {
             self.selected = self.filtered.len().saturating_sub(1);
         }
-        if !self.filtered.is_empty() {
-            self.last_selected_id = self
-                .filtered
-                .get(self.selected)
-                .and_then(|index| self.flat[*index].data.entry.id().map(str::to_string))
-                .or_else(|| self.last_selected_id.clone());
-        }
+        self.remember_selection();
     }
 
     /// Recompute indent/connectors for the filtered view (TS
@@ -581,28 +587,15 @@ impl TreeList {
                 .cloned()
                 .unwrap_or_default();
             let multiple_children = children.len() > 1;
-            let child_indent = if multiple_children || (just_branched && indent > 0) {
-                indent + 1
-            } else {
-                indent
-            };
-            let current_display_indent = if self.multiple_roots {
-                indent.saturating_sub(1)
-            } else {
-                indent
-            };
-            let connector_position = current_display_indent.saturating_sub(1);
-            let connector_displayed = show_connector && !is_virtual_root_child;
-            let child_gutters = if connector_displayed {
-                let mut gutters = gutters.clone();
-                gutters.push(GutterInfo {
-                    position: connector_position,
-                    show: !is_last,
-                });
-                gutters
-            } else {
-                gutters.clone()
-            };
+            let (child_indent, child_gutters) = Self::child_placement(
+                indent,
+                just_branched,
+                show_connector && !is_virtual_root_child,
+                multiple_children,
+                self.multiple_roots,
+                is_last,
+                gutters,
+            );
             for (child_index, child) in children.iter().enumerate().rev() {
                 let child_is_last = child_index == children.len() - 1;
                 stack.push((
@@ -666,15 +659,20 @@ impl TreeList {
             .and_then(|index| self.flat[*index].data.entry.id().map(str::to_string))
     }
 
+    /// Remember the selected row's id, keeping the previous one when no
+    /// row is selected.
+    fn remember_selection(&mut self) {
+        if let Some(id) = self.selected_id() {
+            self.last_selected_id = Some(id);
+        }
+    }
+
     /// Move the cursor onto one entry (the nearest visible row when the
     /// entry is hidden).
     pub fn move_selection_to(&mut self, entry_id: Option<&str>) {
         self.selected = self.find_nearest_visible_index(entry_id);
         if !self.filtered.is_empty() {
-            self.last_selected_id = self
-                .filtered
-                .get(self.selected)
-                .and_then(|index| self.flat[*index].data.entry.id().map(str::to_string));
+            self.last_selected_id = self.selected_id();
         }
     }
 
@@ -783,108 +781,93 @@ impl TreeList {
         }
     }
 
+    fn refilter_unfolded(&mut self) {
+        self.folded.clear();
+        self.apply_filter();
+    }
+
     /// Handle one key id. Returns the action for the caller to run.
-    ///
-    /// # Panics
-    ///
-    /// Cannot panic: the `expect` runs only when the foldable check
-    /// already proved the selected id is `Some`.
     pub fn handle_key(&mut self, kb: &KeybindingsManager, id: &str) -> TreeListAction {
+        let matches = kb.matcher(id);
         let mut action = TreeListAction::None;
-        if kb.matches(id, "tui.select.up") {
+        if matches("tui.select.up") {
             if self.selected == 0 {
                 self.selected = self.filtered.len().saturating_sub(1);
             } else {
                 self.selected -= 1;
             }
-        } else if kb.matches(id, "tui.select.down") {
+        } else if matches("tui.select.down") {
             self.selected = (self.selected + 1) % self.filtered.len().max(1);
-        } else if kb.matches(id, "app.tree.foldOrUp") {
-            let current = self.selected_id();
-            let foldable = current
-                .as_deref()
-                .is_some_and(|id| self.is_foldable(id) && !self.folded.contains(id));
-            if foldable {
-                self.folded.insert(current.expect("foldable id"));
+        } else if matches("app.tree.foldOrUp") {
+            if self
+                .selected_id()
+                .is_some_and(|id| self.is_foldable(&id) && self.folded.insert(id))
+            {
                 self.apply_filter();
             } else {
                 self.selected = self.find_branch_segment_start(Direction::Up);
             }
-        } else if kb.matches(id, "app.tree.unfoldOrDown") {
-            let current = self.selected_id();
-            if let Some(id) = current.filter(|id| self.folded.contains(id)) {
-                self.folded.remove(&id);
+        } else if matches("app.tree.unfoldOrDown") {
+            if self.selected_id().is_some_and(|id| self.folded.remove(&id)) {
                 self.apply_filter();
             } else {
                 self.selected = self.find_branch_segment_start(Direction::Down);
             }
-        } else if kb.matches(id, "tui.select.pageUp") || kb.matches(id, "tui.editor.cursorLeft") {
+        } else if matches("tui.select.pageUp") || matches("tui.editor.cursorLeft") {
             self.selected = self.selected.saturating_sub(self.max_visible_lines);
-        } else if kb.matches(id, "tui.select.pageDown") || kb.matches(id, "tui.editor.cursorRight")
-        {
+        } else if matches("tui.select.pageDown") || matches("tui.editor.cursorRight") {
             if !self.filtered.is_empty() {
                 self.selected =
                     (self.selected + self.max_visible_lines).min(self.filtered.len() - 1);
             }
-        } else if kb.matches(id, "tui.select.confirm") {
+        } else if matches("tui.select.confirm") {
             if let Some(id) = self.selected_id() {
                 action = TreeListAction::Select(id);
             }
-        } else if kb.matches(id, "tui.select.cancel") {
+        } else if matches("tui.select.cancel") {
             if self.search_query.is_empty() {
                 action = TreeListAction::Cancel;
             } else {
                 self.search_query.clear();
-                self.folded.clear();
-                self.apply_filter();
+                self.refilter_unfolded();
             }
-        } else if kb.matches(id, "app.tree.filter.default") {
+        } else if matches("app.tree.filter.default") {
             self.filter_mode = FilterMode::Default;
-            self.folded.clear();
-            self.apply_filter();
-        } else if kb.matches(id, "app.tree.filter.noTools") {
+            self.refilter_unfolded();
+        } else if matches("app.tree.filter.noTools") {
             self.filter_mode = toggle(self.filter_mode, FilterMode::NoTools);
-            self.folded.clear();
-            self.apply_filter();
-        } else if kb.matches(id, "app.tree.filter.userOnly") {
+            self.refilter_unfolded();
+        } else if matches("app.tree.filter.userOnly") {
             self.filter_mode = toggle(self.filter_mode, FilterMode::UserOnly);
-            self.folded.clear();
-            self.apply_filter();
-        } else if kb.matches(id, "app.tree.filter.labeledOnly") {
+            self.refilter_unfolded();
+        } else if matches("app.tree.filter.labeledOnly") {
             self.filter_mode = toggle(self.filter_mode, FilterMode::LabeledOnly);
-            self.folded.clear();
-            self.apply_filter();
-        } else if kb.matches(id, "app.tree.filter.all") {
+            self.refilter_unfolded();
+        } else if matches("app.tree.filter.all") {
             self.filter_mode = toggle(self.filter_mode, FilterMode::All);
-            self.folded.clear();
-            self.apply_filter();
-        } else if kb.matches(id, "app.tree.filter.cycleForward") {
+            self.refilter_unfolded();
+        } else if matches("app.tree.filter.cycleForward") {
             self.filter_mode = self.filter_mode.cycle_forward();
-            self.folded.clear();
-            self.apply_filter();
-        } else if kb.matches(id, "app.tree.filter.cycleBackward") {
+            self.refilter_unfolded();
+        } else if matches("app.tree.filter.cycleBackward") {
             self.filter_mode = self.filter_mode.cycle_backward();
-            self.folded.clear();
-            self.apply_filter();
-        } else if kb.matches(id, "tui.editor.deleteCharBackward") {
-            if !self.search_query.is_empty() {
-                self.search_query.pop();
-                self.folded.clear();
-                self.apply_filter();
+            self.refilter_unfolded();
+        } else if matches("tui.editor.deleteCharBackward") {
+            if self.search_query.pop().is_some() {
+                self.refilter_unfolded();
             }
-        } else if kb.matches(id, "app.tree.editLabel") {
+        } else if matches("app.tree.editLabel") {
             if let Some(id) = self.selected_id() {
                 action = TreeListAction::EditLabel(id);
             }
-        } else if kb.matches(id, "app.tree.toggleLabelTimestamp") {
+        } else if matches("app.tree.toggleLabelTimestamp") {
             self.show_label_timestamps = !self.show_label_timestamps;
         } else if let Some(text) = crate::editor::decode_printable(id) {
             // Printable characters build the search query. TS's final arm
             // reads raw key data, where only printables join; the port gets
             // parsed ids, so the editor's printable decode gates the append.
             self.search_query.push_str(&text);
-            self.folded.clear();
-            self.apply_filter();
+            self.refilter_unfolded();
         }
         action
     }
@@ -898,8 +881,7 @@ impl TreeList {
             return;
         }
         self.search_query.push_str(&clean);
-        self.folded.clear();
-        self.apply_filter();
+        self.refilter_unfolded();
     }
 
     /// Update one node's label after a save (TS `updateNodeLabel`).

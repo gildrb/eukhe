@@ -172,23 +172,24 @@ impl InfoPanel {
     /// window), and every other key is consumed (a read-only view never
     /// leaks a key back to the editor or the chat).
     pub fn handle_key(&mut self, key: &str, kb: &KeybindingsManager) -> InfoPanelAction {
-        if key == "ctrl+c"
-            || kb.matches(key, "tui.select.cancel")
-            || kb.matches(key, "app.modal.back")
-            || kb.matches(key, "app.clear")
-        {
+        if key == "ctrl+c" {
             return InfoPanelAction::Close;
         }
-        if kb.matches(key, "tui.select.up") {
+        let matches = kb.matcher(key);
+        if matches("tui.select.cancel") || matches("app.modal.back") || matches("app.clear") {
+            return InfoPanelAction::Close;
+        }
+        if matches("tui.select.up") {
             self.scroll_by(-1);
             return InfoPanelAction::None;
         }
-        if kb.matches(key, "tui.select.down") {
+        if matches("tui.select.down") {
             self.scroll_by(1);
             return InfoPanelAction::None;
         }
-        if kb.matches(key, "tui.select.pageUp") || kb.matches(key, "tui.select.pageDown") {
-            let delta = if kb.matches(key, "tui.select.pageDown") {
+        let page_down = matches("tui.select.pageDown");
+        if page_down || matches("tui.select.pageUp") {
+            let delta = if page_down {
                 self.visible_rows.max(1) as isize
             } else {
                 -(self.visible_rows.max(1) as isize)
@@ -196,11 +197,11 @@ impl InfoPanel {
             self.scroll_by(delta);
             return InfoPanelAction::None;
         }
-        if kb.matches(key, "tui.select.top") {
+        if matches("tui.select.top") {
             self.scroll = 0;
             return InfoPanelAction::None;
         }
-        if kb.matches(key, "tui.select.bottom") {
+        if matches("tui.select.bottom") {
             self.scroll_by(isize::MAX);
             return InfoPanelAction::None;
         }

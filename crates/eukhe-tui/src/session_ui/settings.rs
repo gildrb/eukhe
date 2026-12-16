@@ -322,16 +322,14 @@ impl SessionUi {
                 .await;
             }
             "show-images" => {
-                if let Some(settings) = &self.client_settings {
-                    if let Err(error) = settings.set_show_images(value == "true") {
-                        self.error_row(&format!("{error:#}"), view);
-                        return;
-                    }
+                let enabled = value == "true";
+                if !self.persist_setting(view, |settings| settings.set_show_images(enabled)) {
+                    return;
                 }
                 // The live tool-card effect (TS re-flags every tool
                 // component; the flag the view renders reads).
-                self.show_images = value == "true";
-                view.show_images = value == "true";
+                self.show_images = enabled;
+                view.show_images = enabled;
             }
             "auto-resize-images" => {
                 self.persist_bool_setting(
@@ -381,21 +379,21 @@ impl SessionUi {
                 let _ = self.handle_reload_command(view);
             }
             "show-hardware-cursor" => {
+                let enabled = value == "true";
                 // The show-images shape: a failed persist surfaces the
                 // error and changes nothing -- the live flag flips only
                 // when the setting actually persisted, so the view and
                 // the on-disk state can never disagree.
-                if let Some(settings) = &self.client_settings {
-                    if let Err(error) = settings.set_show_hardware_cursor(value == "true") {
-                        self.error_row(&format!("{error:#}"), view);
-                        return;
-                    }
+                if !self
+                    .persist_setting(view, |settings| settings.set_show_hardware_cursor(enabled))
+                {
+                    return;
                 }
                 // The live TUI effect (TS persists through the settings
                 // manager, then calls `ui.setShowHardwareCursor(enabled)`
                 // in place): the very next frame shows or hides the
                 // hardware cursor at the focused caret.
-                view.show_hardware_cursor = value == "true";
+                view.show_hardware_cursor = enabled;
             }
             "editor-padding" => {
                 if let Some(settings) = &self.client_settings {
@@ -423,35 +421,27 @@ impl SessionUi {
                 );
             }
             "fullscreen" => {
+                let enabled = value == "true";
                 // A failed persist changes nothing; a persisted one
                 // switches the surface with the next frame (the renderer
                 // enters or leaves the alternate screen and repaints).
-                if let Some(settings) = &self.client_settings {
-                    if let Err(error) = settings.set_fullscreen(value == "true") {
-                        self.error_row(&format!("{error:#}"), view);
-                        return;
-                    }
+                if !self.persist_setting(view, |settings| settings.set_fullscreen(enabled)) {
+                    return;
                 }
-                view.screen_mode =
-                    crate::screen_mode::ScreenMode::from_fullscreen_setting(value == "true");
+                view.screen_mode = crate::screen_mode::ScreenMode::from_fullscreen_setting(enabled);
             }
             "terminal-progress" => {
                 let shown = value == "true";
-                if let Some(settings) = &self.client_settings {
-                    if let Err(error) = settings.set_show_terminal_progress(shown) {
-                        self.error_row(&format!("{error:#}"), view);
-                        return;
-                    }
+                if !self
+                    .persist_setting(view, |settings| settings.set_show_terminal_progress(shown))
+                {
+                    return;
                 }
                 self.terminal_progress =
                     crate::terminal_status::TerminalProgress::of_setting(shown);
             }
             "idle-eviction-minutes" => {
-                if let Some(settings) = &self.client_settings {
-                    if let Err(error) = settings.set_idle_eviction_minutes(value) {
-                        self.error_row(&format!("{error:#}"), view);
-                    }
-                }
+                self.persist_setting(view, |settings| settings.set_idle_eviction_minutes(value));
             }
             "steering-mode" => {
                 self.daemon_switch(
@@ -505,11 +495,9 @@ impl SessionUi {
                 // it to the running session through the same daemon tier
                 // switch `/tier` uses (the serialized change queue); the
                 // status row reports what the session actually applied.
-                if let Some(settings) = &self.client_settings {
-                    if let Err(error) = settings.set_default_service_tier(value) {
-                        self.error_row(&format!("{error:#}"), view);
-                        return;
-                    }
+                if !self.persist_setting(view, |settings| settings.set_default_service_tier(value))
+                {
+                    return;
                 }
                 let tier = match serde_json::from_value::<eukhe_types::ai::ServiceTier>(
                     Value::String(value.to_string()),
@@ -520,19 +508,7 @@ impl SessionUi {
                         return;
                     }
                 };
-                let switched = self
-                    .bounded_request(
-                        Duration::from_millis(UI_REQUEST_TIMEOUT_MS),
-                        DaemonCommand::SetServiceTier {
-                            id: None,
-                            active_session_id: self.active_session_id.clone(),
-                            service_tier: Some(tier),
-                            rest: Map::default(),
-                        },
-                    )
-                    .await;
-                if let Err(error) = switched {
-                    self.error_row(&format!("{error:#}"), view);
+                if !self.set_service_tier(tier, view).await {
                     return;
                 }
                 // The status row reports what the session actually applied
@@ -560,18 +536,10 @@ impl SessionUi {
             }
 
             "workflow-size" => {
-                if let Some(settings) = &self.client_settings {
-                    if let Err(error) = settings.set_workflow_size(value) {
-                        self.error_row(&format!("{error:#}"), view);
-                    }
-                }
+                self.persist_setting(view, |settings| settings.set_workflow_size(value));
             }
             "mermaid-rendering" => {
-                if let Some(settings) = &self.client_settings {
-                    if let Err(error) = settings.set_mermaid_rendering_mode(value) {
-                        self.error_row(&format!("{error:#}"), view);
-                    }
-                }
+                self.persist_setting(view, |settings| settings.set_mermaid_rendering_mode(value));
             }
             "chat-detail" => {
                 view.detail = crate::chat::Detail::from_wire_name(value);
@@ -585,11 +553,8 @@ impl SessionUi {
                 );
             }
             "tree-filter-mode" => {
-                if let Some(settings) = &self.client_settings {
-                    if let Err(error) = settings.set_tree_filter_mode(value) {
-                        self.error_row(&format!("{error:#}"), view);
-                        return;
-                    }
+                if !self.persist_setting(view, |settings| settings.set_tree_filter_mode(value)) {
+                    return;
                 }
                 // The `/tree` selector reads the live field.
                 self.tree_filter_mode = crate::tree_list::filter_mode_from_str(value);
@@ -605,11 +570,8 @@ impl SessionUi {
                 self.apply_thinking_level(value, view).await;
             }
             "theme" => {
-                if let Some(settings) = &self.client_settings {
-                    if let Err(error) = settings.set_theme(value) {
-                        self.error_row(&format!("{error:#}"), view);
-                        return;
-                    }
+                if !self.persist_setting(view, |settings| settings.set_theme(value)) {
+                    return;
                 }
                 let resolved = self.resolve_theme(value);
                 view.theme = resolved.theme;
@@ -621,6 +583,25 @@ impl SessionUi {
         }
     }
 
+    /// Persist one setting through the settings seam, surfacing save errors
+    /// once. Without a settings seam, allow the live setting to update.
+    fn persist_setting(
+        &mut self,
+        view: &mut AgentView,
+        save: impl FnOnce(&dyn crate::client_settings::ClientSettings) -> anyhow::Result<()>,
+    ) -> bool {
+        let Some(settings) = &self.client_settings else {
+            return true;
+        };
+        match save(settings.as_ref()) {
+            Ok(()) => true,
+            Err(error) => {
+                self.error_row(&format!("{error:#}"), view);
+                false
+            }
+        }
+    }
+
     /// Persist one boolean row through the settings seam, surfacing errors.
     fn persist_bool_setting(
         &mut self,
@@ -628,11 +609,7 @@ impl SessionUi {
         value: &str,
         view: &mut AgentView,
     ) {
-        if let Some(settings) = &self.client_settings {
-            if let Err(error) = set(settings.as_ref(), value == "true") {
-                self.error_row(&format!("{error:#}"), view);
-            }
-        }
+        self.persist_setting(view, |settings| set(settings, value == "true"));
     }
 
     /// A session-switch daemon command (TS fire-and-forget with a
@@ -669,29 +646,12 @@ impl SessionUi {
         // TS reads `connectionState.serviceTier` (priority = on) and flips
         // it; the refresh after the switch confirms the daemon's tier.
         let enabled = self.service_tier.as_deref() == Some("priority");
-        let target = if enabled { "default" } else { "priority" };
-        let tier = match serde_json::from_value::<eukhe_types::ai::ServiceTier>(
-            serde_json::Value::String(target.to_string()),
-        ) {
-            Ok(tier) => tier,
-            Err(error) => {
-                self.error_row(&format!("{error:#}"), view);
-                return;
-            }
+        let tier = if enabled {
+            eukhe_types::ai::ServiceTier::Default
+        } else {
+            eukhe_types::ai::ServiceTier::Priority
         };
-        let switched = self
-            .bounded_request(
-                Duration::from_millis(UI_REQUEST_TIMEOUT_MS),
-                DaemonCommand::SetServiceTier {
-                    id: None,
-                    active_session_id: self.active_session_id.clone(),
-                    service_tier: Some(tier),
-                    rest: Map::default(),
-                },
-            )
-            .await;
-        if let Err(error) = switched {
-            self.error_row(&format!("{error:#}"), view);
+        if !self.set_service_tier(tier, view).await {
             return;
         }
         // TS re-reads the state after the switch (`connection.getState()`)
