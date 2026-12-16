@@ -78,9 +78,8 @@ struct Client {
 }
 
 impl Client {
-    /// Connect and read the hello. The supervisor accepts only once its
-    /// boot passes (the predecessor reap, the stale-endpoint sweep) ran,
-    /// so a hello proves the boot sweep is done.
+    /// Connect and read the hello. The supervisor serves clients while
+    /// the boot sweep runs in the background.
     fn connect(socket: &Path) -> Client {
         let stream = eukhe_types::platform::transport::connect_std(socket).expect("connect");
         let writer = stream.try_clone().expect("clone");
@@ -145,6 +144,21 @@ fn entries(dir: &Path) -> Vec<PathBuf> {
     entries
 }
 
+/// The supervisor can greet clients before it has swept stale endpoints
+/// and released its cleanup locks.
+fn wait_for_boot_sweep(socket_dir: &Path, supervisor_only: &[PathBuf]) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut remaining = entries(socket_dir);
+    while remaining != supervisor_only && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+        remaining = entries(socket_dir);
+    }
+    assert_eq!(
+        remaining, supervisor_only,
+        "the boot sweep reaps the predecessor's dead worker endpoints"
+    );
+}
+
 /// Liveness that ignores zombies (a killed child nobody has reaped yet
 /// keeps its `/proc` entry until the status is collected).
 fn process_alive(pid: u64) -> bool {
@@ -185,7 +199,7 @@ fn worker_of(agent_dir: &Path, socket: &Path, session_id: &str) -> (PathBuf, u64
 /// beside the supervisor's socket while the session runs, the default
 /// socket dir never appears, a stopped session leaves no worker socket,
 /// and a dead predecessor's worker socket and orphaned lock dir are gone
-/// once the supervisor serves.
+/// before any client requests a worker.
 #[test]
 fn a_custom_socket_supervisor_keeps_and_cleans_its_endpoints_beside_its_socket() {
     let dir = tempfile::TempDir::new().expect("temp dir");
@@ -214,11 +228,8 @@ fn a_custom_socket_supervisor_keeps_and_cleans_its_endpoints_beside_its_socket()
 
     let daemon = spawn_supervisor(&socket, &agent_dir, &tmp_dir);
     let mut client = Client::connect(&socket);
-    assert_eq!(
-        entries(&socket_dir),
-        vec![record(&socket)],
-        "the boot sweep reaps the predecessor's dead worker endpoints"
-    );
+    let supervisor_only = [record(&socket)];
+    wait_for_boot_sweep(&socket_dir, &supervisor_only);
 
     let script = dir.path().join("faux.json");
     std::fs::write(
@@ -286,7 +297,7 @@ fn a_custom_socket_supervisor_keeps_and_cleans_its_endpoints_beside_its_socket()
     );
     assert_eq!(
         entries(&socket_dir),
-        vec![record(&socket)],
+        supervisor_only,
         "the stopped worker leaves no socket, record or lock dir behind"
     );
     assert_eq!(
