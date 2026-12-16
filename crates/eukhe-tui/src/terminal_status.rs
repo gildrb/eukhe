@@ -3,9 +3,9 @@
 //! for the session (the root record) and one child record per running
 //! subagent, and OSC 9;4 progress for terminals that know only that.
 //!
-//! [`report`] encodes one report; [`Reporter`] remembers what the terminal
-//! holds and returns the reports that move it to a new state, so a frame
-//! that changes nothing writes nothing.
+//! [`push_report`] appends one OSC record. [`Reporter`] remembers what the
+//! terminal holds and returns the reports that move it to a new state, so
+//! a frame that changes nothing writes nothing.
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -242,12 +242,38 @@ pub(crate) enum Status<'r> {
     ClearAll,
 }
 
-/// The OSC 7501 sequence of `status`.
-pub(crate) fn report(status: &Status<'_>) -> String {
-    let mut out = String::from("\x1b]7501;state=");
+#[cfg(test)]
+fn report(status: &Status<'_>) -> String {
+    let mut out = String::new();
+    push_report(&mut out, status);
+    out
+}
+
+fn push_report(out: &mut String, status: &Status<'_>) {
+    out.push_str("\x1b]7501;state=");
     match status {
-        Status::Root(state) => push_record(&mut out, state, None),
-        Status::Child(child) => push_record(&mut out, &State::Working { msg: None }, Some(child)),
+        Status::Root(state) => {
+            let (name, kind, message) = state.wire();
+            out.push_str(name);
+            if let Some(kind) = kind {
+                out.push_str(":kind=");
+                out.push_str(kind.wire());
+            }
+            out.push_str(":app=");
+            out.push_str(APP);
+            if let Some(message) = message {
+                out.push_str(":msg=");
+                base64::engine::general_purpose::STANDARD.encode_string(message.as_str(), out);
+            }
+        }
+        Status::Child(child) => {
+            out.push_str("working:id=");
+            out.push_str(&child.id.0);
+            out.push_str(":app=");
+            out.push_str(APP);
+            out.push_str(":title=");
+            base64::engine::general_purpose::STANDARD.encode_string(child.title.as_str(), out);
+        }
         Status::Clear(id) => {
             out.push_str("clear:id=");
             out.push_str(&id.0);
@@ -255,30 +281,6 @@ pub(crate) fn report(status: &Status<'_>) -> String {
         Status::ClearAll => out.push_str("clear"),
     }
     out.push_str("\x1b\\");
-    out
-}
-
-fn push_record(out: &mut String, state: &State<'_>, child: Option<&ChildRecord>) {
-    let (name, kind, message) = state.wire();
-    out.push_str(name);
-    if let Some(kind) = kind {
-        out.push_str(":kind=");
-        out.push_str(kind.wire());
-    }
-    if let Some(child) = child {
-        out.push_str(":id=");
-        out.push_str(&child.id.0);
-    }
-    out.push_str(":app=");
-    out.push_str(APP);
-    if let Some(child) = child {
-        out.push_str(":title=");
-        base64::engine::general_purpose::STANDARD.encode_string(child.title.as_str(), out);
-    }
-    if let Some(message) = message {
-        out.push_str(":msg=");
-        base64::engine::general_purpose::STANDARD.encode_string(message.as_str(), out);
-    }
 }
 
 /// The `terminal.showTerminalProgress` setting.
@@ -370,14 +372,14 @@ impl Reporter {
                     .map(|old| &old.id)
                     .collect();
                 for id in &cleared {
-                    out.push_str(&report(&Status::Clear(id)));
+                    push_report(&mut out, &Status::Clear(id));
                 }
                 for child in &children {
                     // A clear above a record removed it too.
                     let stale = cleared.iter().any(|id| child.id.is_within(id))
                         || !self.children.contains(child);
                     if stale {
-                        out.push_str(&report(&Status::Child(child)));
+                        push_report(&mut out, &Status::Child(child));
                     }
                 }
                 children
@@ -387,7 +389,7 @@ impl Reporter {
         let root = if self.root.as_ref() == Some(&root) {
             self.root
         } else {
-            out.push_str(&report(&Status::Root(&root)));
+            push_report(&mut out, &Status::Root(&root));
             Some(root.into_owned())
         };
         if progress != self.progress {
@@ -413,11 +415,11 @@ impl Reporter {
                 let settled = self.root.as_ref().is_none_or(State::lasts_past_exit);
                 if let Some(last) = last_run.map(RunEnd::state) {
                     if settled && self.root.as_ref() != Some(&last) {
-                        out.push_str(&report(&Status::Root(&last)));
+                        push_report(&mut out, &Status::Root(&last));
                     }
                 }
             }
-            Leave::Handoff => out.push_str(&report(&Status::ClearAll)),
+            Leave::Handoff => push_report(&mut out, &Status::ClearAll),
         }
         if self.progress == Progress::Busy {
             out.push_str(PROGRESS_CLEAR);
