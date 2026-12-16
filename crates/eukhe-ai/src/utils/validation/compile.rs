@@ -171,15 +171,7 @@ impl<'s> Builder<'_, 's> {
         if let Some(negated) = keywords::not(schema) {
             self.build_schema(negated)?;
         }
-        for operand in [
-            keywords::all_of(schema),
-            keywords::any_of(schema),
-            keywords::one_of(schema),
-        ]
-        .into_iter()
-        .flatten()
-        .flatten()
-        {
+        for operand in keywords::combinations(schema).flat_map(|(_, operands)| operands) {
             self.build_schema(operand)?;
         }
         for unevaluated in [

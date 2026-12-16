@@ -15,7 +15,6 @@ use super::engine::{
 use super::format;
 use super::js_value::{usize_to_f64, JsError, JsObject, JsValue, TRUE_SCHEMA};
 use super::keywords::{self, Items};
-use super::regexp::JsRegExp;
 use super::resolve::Resolved;
 use super::stack::RefScope;
 
@@ -43,18 +42,18 @@ impl<'s> Engine<'_, 's> {
         result
     }
 
-    /// `CheckSchemaPushStack`: `(Push() && CheckSchema(..)) && Pop()` — a
-    /// failing check leaves its frame on the context stack, as in `TypeBox`.
-    pub(crate) fn check_schema_push_stack(
+    fn check_property(
         &mut self,
         cx: &mut CheckContext,
+        key: &str,
         schema: &'s JsValue,
         value: &JsValue,
     ) -> CheckResult {
-        Ok(cx.push() && self.check_schema(cx, schema, value)? && cx.pop())
+        cx.push();
+        let result = self.check_schema(cx, schema, value);
+        cx.finish_child(result, |parent| parent.add_key(key))
     }
 
-    #[allow(clippy::too_many_lines)] // One branch per keyword, in TypeBox's order.
     fn check_keywords(
         &mut self,
         cx: &mut CheckContext,
@@ -110,23 +109,12 @@ impl<'s> Engine<'_, 's> {
         })? {
             return Ok(false);
         }
-        if keyword_failed(keywords::all_of(schema), |schemas| {
-            self.check_each(schemas, value)
-                .map(|passed| passed.len() == schemas.len() && cx.merge(&passed))
-        })? {
-            return Ok(false);
-        }
-        if keyword_failed(keywords::any_of(schema), |schemas| {
-            self.check_each(schemas, value)
-                .map(|passed| !passed.is_empty() && cx.merge(&passed))
-        })? {
-            return Ok(false);
-        }
-        if keyword_failed(keywords::one_of(schema), |schemas| {
-            self.check_each(schemas, value)
-                .map(|passed| passed.len() == 1 && cx.merge(&passed))
-        })? {
-            return Ok(false);
+        for (combination, schemas) in keywords::combinations(schema) {
+            let passed = self.check_each(schemas, value)?;
+            if !combination.accepts(passed.len(), schemas.len()) {
+                return Ok(false);
+            }
+            cx.merge(passed);
         }
         if let (Some(unevaluated), JsValue::Array(items)) =
             (keywords::unevaluated_items(schema), value)
@@ -160,13 +148,16 @@ impl<'s> Engine<'_, 's> {
     /// `CheckNot`; the compiled form never merges the inner context.
     pub(crate) fn check_not(
         &mut self,
-        cx: &CheckContext,
+        cx: &mut CheckContext,
         negated: &'s JsValue,
         value: &JsValue,
     ) -> CheckResult {
         let mut next = CheckContext::new();
         let is_not = !self.check_schema(&mut next, negated, value)?;
-        Ok(is_not && (self.mode == Mode::Compiled || cx.merge([&next])))
+        if is_not && self.mode == Mode::Interpreted {
+            cx.merge([next]);
+        }
+        Ok(is_not)
     }
 
     /// `CheckRef` / `CheckRecursiveRef` / `CheckDynamicRef`: what a resolved
@@ -187,7 +178,7 @@ impl<'s> Engine<'_, 's> {
                     let mut next = CheckContext::new();
                     let result = self.check_schema(&mut next, target, value)?;
                     if result {
-                        cx.merge([&next]);
+                        cx.merge([next]);
                     }
                     Ok(result)
                 }
@@ -238,8 +229,8 @@ impl<'s> Engine<'_, 's> {
         if let Some(pattern_properties) = keywords::pattern_properties(schema) {
             for (pattern, property_schema) in pattern_properties.entries() {
                 let regexp = self.regexps.unicode(&pattern)?;
-                for (key, property_value) in object.entries() {
-                    if !self.matching_property(cx, &regexp, key, property_schema, property_value)? {
+                for (key, property_value) in object.entries().filter(|(key, _)| regexp.test(key)) {
+                    if !self.check_property(cx, key, property_schema, property_value)? {
                         return Ok(false);
                     }
                 }
@@ -250,9 +241,7 @@ impl<'s> Engine<'_, 's> {
             // absent keys, which already pass, so it is omitted.
             for (key, property_schema) in properties.entries() {
                 if let Some(property_value) = object.property(&key) {
-                    if !(self.check_schema_push_stack(cx, property_schema, &property_value)?
-                        && cx.add_key(&key))
-                    {
+                    if !self.check_property(cx, &key, property_schema, &property_value)? {
                         return Ok(false);
                     }
                 }
@@ -276,25 +265,6 @@ impl<'s> Engine<'_, 's> {
         Ok(true)
     }
 
-    /// One `patternProperties` match: the property schema must pass and the
-    /// key must be added.
-    fn matching_property(
-        &mut self,
-        cx: &mut CheckContext,
-        regexp: &JsRegExp,
-        key: &str,
-        property_schema: &'s JsValue,
-        property_value: &JsValue,
-    ) -> CheckResult {
-        if regexp.test(key) {
-            return Ok(
-                self.check_schema_push_stack(cx, property_schema, property_value)?
-                    && cx.add_key(key),
-            );
-        }
-        Ok(true)
-    }
-
     fn check_additional_properties(
         &mut self,
         cx: &mut CheckContext,
@@ -309,10 +279,7 @@ impl<'s> Engine<'_, 's> {
         }
         let regexp = self.regexps.unicode(&properties_pattern(schema))?;
         for (key, property_value) in object.entries() {
-            if !(regexp.test(key)
-                || (self.check_schema_push_stack(cx, additional, property_value)?
-                    && cx.add_key(key)))
-            {
+            if !regexp.test(key) && !self.check_property(cx, key, additional, property_value)? {
                 return Ok(false);
             }
         }
@@ -403,7 +370,9 @@ impl<'s> Engine<'_, 's> {
         index: usize,
         item: &JsValue,
     ) -> CheckResult {
-        Ok(self.check_schema_push_stack(cx, item_schema, item)? && cx.add_index(index))
+        cx.push();
+        let result = self.check_schema(cx, item_schema, item);
+        cx.finish_child(result, |parent| parent.add_index(index))
     }
 
     /// Runs [`Engine::check_index`] over `(index, (schema, item))` triples; the
@@ -450,8 +419,11 @@ impl<'s> Engine<'_, 's> {
     ) -> Result<f64, JsError> {
         let mut count = 0.0;
         for (index, item) in items.iter().enumerate() {
-            if self.check_schema(cx, contains, item)? && (!add_index || cx.add_index(index)) {
+            if self.check_schema(cx, contains, item)? {
                 count += 1.0;
+                if add_index {
+                    cx.add_index(index);
+                }
             }
         }
         Ok(count)
@@ -483,14 +455,14 @@ impl<'s> Engine<'_, 's> {
         unevaluated: &'s JsValue,
         items: &[JsValue],
     ) -> CheckResult {
-        let indices = cx.top();
+        let depth = cx.depth();
         for (index, item) in items.iter().enumerate() {
-            let evaluated = indices
-                .as_ref()
-                .is_some_and(|frame| frame.borrow().indices.contains(&index));
-            if !((evaluated || self.check_schema(cx, unevaluated, item)?) && cx.add_index(index)) {
+            if !cx.evaluated_at(depth).indices.contains(&index)
+                && !self.check_schema(cx, unevaluated, item)?
+            {
                 return Ok(false);
             }
+            cx.add_index(index);
         }
         Ok(true)
     }
@@ -501,16 +473,15 @@ impl<'s> Engine<'_, 's> {
         unevaluated: &'s JsValue,
         value: &JsValue,
     ) -> CheckResult {
-        let keys = cx.top();
+        let depth = cx.depth();
         for (key, property_value) in instance_entries(value) {
-            let evaluated = keys
-                .as_ref()
-                .is_some_and(|frame| frame.borrow().keys.contains(key.as_ref()));
-            if !(evaluated
-                || (self.check_schema(cx, unevaluated, property_value)? && cx.add_key(&key)))
-            {
+            if cx.evaluated_at(depth).keys.contains(key.as_ref()) {
+                continue;
+            }
+            if !self.check_schema(cx, unevaluated, property_value)? {
                 return Ok(false);
             }
+            cx.add_key(&key);
         }
         Ok(true)
     }

@@ -338,16 +338,42 @@ pub(crate) fn not(schema: &JsValue) -> Option<&JsValue> {
     schema_value(schema, "not")
 }
 
-pub(crate) fn all_of(schema: &JsValue) -> Option<&[JsValue]> {
-    schema_array(schema, "allOf")
+/// Schema operands run in keyword order, with fresh contexts for every member.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Combination {
+    All,
+    Any,
+    One,
 }
 
-pub(crate) fn any_of(schema: &JsValue) -> Option<&[JsValue]> {
-    schema_array(schema, "anyOf")
+impl Combination {
+    pub(super) fn accepts(self, passed: usize, total: usize) -> bool {
+        match self {
+            Self::All => passed == total,
+            Self::Any => passed > 0,
+            Self::One => passed == 1,
+        }
+    }
+
+    pub(super) fn summary(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Self::All => None,
+            Self::Any => Some(("anyOf", "must match a schema in anyOf")),
+            Self::One => Some(("oneOf", "must match exactly one schema in oneOf")),
+        }
+    }
 }
 
-pub(crate) fn one_of(schema: &JsValue) -> Option<&[JsValue]> {
-    schema_array(schema, "oneOf")
+pub(super) fn combinations(schema: &JsValue) -> impl Iterator<Item = (Combination, &[JsValue])> {
+    [
+        (Combination::All, "allOf"),
+        (Combination::Any, "anyOf"),
+        (Combination::One, "oneOf"),
+    ]
+    .into_iter()
+    .filter_map(move |(combination, key)| {
+        schema_array(schema, key).map(|schemas| (combination, schemas))
+    })
 }
 
 pub(crate) fn unevaluated_items(schema: &JsValue) -> Option<&JsValue> {

@@ -6,7 +6,7 @@
 //! context; `allOf`/`anyOf`/`oneOf`/`$ref` operands collect into their own
 //! contexts first.
 
-use super::context::{ErrorContext, SchemaError};
+use super::context::{CheckContext, ErrorContext, SchemaError};
 use super::engine::{
     const_matches, hash, instance_entries, is_max_length, is_min_length, properties_pattern,
     ref_target, type_mismatch, Engine, RefTarget, TypeMismatch,
@@ -126,18 +126,6 @@ impl<'s> Engine<'_, 's> {
         result
     }
 
-    /// `ErrorSchemaPushStack`: the frame stays pushed when the schema fails.
-    fn error_schema_push_stack(
-        &mut self,
-        cx: &mut ErrorContext,
-        path: &str,
-        schema: &'s JsValue,
-        value: &JsValue,
-    ) -> ErrorResult {
-        Ok(cx.check.push() && self.error_schema(cx, path, schema, value)? && cx.check.pop())
-    }
-
-    #[allow(clippy::too_many_lines)] // One branch per keyword, in TypeBox's order.
     fn error_keywords(
         &mut self,
         cx: &mut ErrorContext,
@@ -196,45 +184,23 @@ impl<'s> Engine<'_, 's> {
             self.error_if(cx, path, schema, condition, value)
         })?;
         if let Some(negated) = keywords::not(schema) {
-            ok &= self.check_not(&cx.check, negated, value)?
+            ok &= self.check_not(&mut cx.check, negated, value)?
                 || cx.add_error(error("not", path, "must not be valid".to_owned()));
         }
-        if let Some(schemas) = keywords::all_of(schema) {
+        for (combination, schemas) in keywords::combinations(schema) {
             let (passed, failed) = self.error_each(path, schemas, value)?;
-            let is_all_of =
-                failed.is_empty() && cx.check.merge(passed.iter().map(|context| &context.check));
-            if !is_all_of {
+            if combination.accepts(passed.len(), schemas.len()) {
+                cx.check.merge(passed);
+                continue;
+            }
+            ok = false;
+            // A oneOf with several successes reports only the summary.
+            if combination == keywords::Combination::All || passed.is_empty() {
                 add_errors(cx, failed);
             }
-            ok &= is_all_of;
-        }
-        if let Some(schemas) = keywords::any_of(schema) {
-            let (passed, failed) = self.error_each(path, schemas, value)?;
-            let is_any_of =
-                !passed.is_empty() && cx.check.merge(passed.iter().map(|context| &context.check));
-            if !is_any_of {
-                add_errors(cx, failed);
+            if let Some((keyword, message)) = combination.summary() {
+                cx.add_error(error(keyword, path, message.to_owned()));
             }
-            ok &= is_any_of
-                || cx.add_error(error(
-                    "anyOf",
-                    path,
-                    "must match a schema in anyOf".to_owned(),
-                ));
-        }
-        if let Some(schemas) = keywords::one_of(schema) {
-            let (passed, failed) = self.error_each(path, schemas, value)?;
-            let is_one_of =
-                passed.len() == 1 && cx.check.merge(passed.iter().map(|context| &context.check));
-            if !is_one_of && passed.is_empty() {
-                add_errors(cx, failed);
-            }
-            ok &= is_one_of
-                || cx.add_error(error(
-                    "oneOf",
-                    path,
-                    "must match exactly one schema in oneOf".to_owned(),
-                ));
         }
         if let (Some(unevaluated), JsValue::Array(items)) =
             (keywords::unevaluated_items(schema), value)
@@ -255,13 +221,13 @@ impl<'s> Engine<'_, 's> {
         path: &str,
         schemas: &'s [JsValue],
         value: &JsValue,
-    ) -> Result<(Vec<ErrorContext>, Vec<ErrorContext>), JsError> {
+    ) -> Result<(Vec<CheckContext>, Vec<ErrorContext>), JsError> {
         let mut passed = Vec::new();
         let mut failed = Vec::new();
         for schema in schemas {
             let mut next = ErrorContext::new();
             if self.error_schema(&mut next, path, schema, value)? {
-                passed.push(next);
+                passed.push(next.check);
             } else {
                 failed.push(next);
             }
@@ -289,7 +255,7 @@ impl<'s> Engine<'_, 's> {
         let is_if = self.error_schema(context, path, branch, value)?
             || cx.add_error(error("if", path, message.to_owned()));
         if is_if {
-            cx.check.merge([&true_context.check]);
+            cx.check.merge([true_context.check]);
         }
         Ok(is_if)
     }
@@ -304,10 +270,10 @@ impl<'s> Engine<'_, 's> {
     ) -> ErrorResult {
         let mut next = ErrorContext::new();
         if !self.error_scoped_ref(&mut next, path, target, value)? {
-            add_errors(cx, vec![next]);
+            add_errors(cx, [next]);
             return Ok(false);
         }
-        cx.check.merge([&next.check]);
+        cx.check.merge([next.check]);
         Ok(true)
     }
 
@@ -335,15 +301,9 @@ impl<'s> Engine<'_, 's> {
         property_schema: &'s JsValue,
         property_value: &JsValue,
     ) -> ErrorResult {
-        if !self.error_schema_push_stack(
-            cx,
-            &child_path(path, key),
-            property_schema,
-            property_value,
-        )? {
-            return Ok(false);
-        }
-        Ok(cx.check.add_key(key))
+        cx.check.push();
+        let result = self.error_schema(cx, &child_path(path, key), property_schema, property_value);
+        cx.check.finish_child(result, |parent| parent.add_key(key))
     }
 
     /// One positional item: the item schema runs at `path/<index>` and its
@@ -356,10 +316,10 @@ impl<'s> Engine<'_, 's> {
         item_schema: &'s JsValue,
         item: &JsValue,
     ) -> ErrorResult {
-        if !self.error_schema_push_stack(cx, &child_path(path, index), item_schema, item)? {
-            return Ok(false);
-        }
-        Ok(cx.check.add_index(index))
+        cx.check.push();
+        let result = self.error_schema(cx, &child_path(path, index), item_schema, item);
+        cx.check
+            .finish_child(result, |parent| parent.add_index(index))
     }
 
     /// Positional item schemas against the items at their indices.
@@ -632,16 +592,16 @@ impl<'s> Engine<'_, 's> {
         unevaluated: &'s JsValue,
         items: &[JsValue],
     ) -> ErrorResult {
-        let indices = cx.check.top();
+        let depth = cx.check.depth();
         let mut all_evaluated = true;
         for (index, item) in items.iter().enumerate() {
-            let evaluated = indices
-                .as_ref()
-                .is_some_and(|frame| frame.borrow().indices.contains(&index));
-            let mut next = ErrorContext::new();
-            all_evaluated &= (evaluated
-                || self.error_schema(&mut next, path, unevaluated, item)?)
-                && cx.check.add_index(index);
+            if cx.check.evaluated_at(depth).indices.contains(&index)
+                || self.error_schema(&mut ErrorContext::new(), path, unevaluated, item)?
+            {
+                cx.check.add_index(index);
+            } else {
+                all_evaluated = false;
+            }
         }
         Ok(all_evaluated
             || cx.add_error(error(
@@ -658,16 +618,17 @@ impl<'s> Engine<'_, 's> {
         unevaluated: &'s JsValue,
         value: &JsValue,
     ) -> ErrorResult {
-        let keys = cx.check.top();
+        let depth = cx.check.depth();
         let mut all_evaluated = true;
         for (key, property_value) in instance_entries(value) {
-            let evaluated = keys
-                .as_ref()
-                .is_some_and(|frame| frame.borrow().keys.contains(key.as_ref()));
-            let mut next = ErrorContext::new();
-            all_evaluated &= evaluated
-                || (self.error_schema(&mut next, path, unevaluated, property_value)?
-                    && cx.check.add_key(&key));
+            if cx.check.evaluated_at(depth).keys.contains(key.as_ref()) {
+                continue;
+            }
+            if self.error_schema(&mut ErrorContext::new(), path, unevaluated, property_value)? {
+                cx.check.add_key(&key);
+            } else {
+                all_evaluated = false;
+            }
         }
         Ok(all_evaluated
             || cx.add_error(error(
@@ -679,7 +640,7 @@ impl<'s> Engine<'_, 's> {
 }
 
 /// Re-adds the errors of failed operand contexts (`failed.GetErrors().forEach(AddError)`).
-fn add_errors(cx: &mut ErrorContext, failed: Vec<ErrorContext>) {
+fn add_errors(cx: &mut ErrorContext, failed: impl IntoIterator<Item = ErrorContext>) {
     for schema_error in failed.into_iter().flat_map(ErrorContext::into_errors) {
         cx.add_error(schema_error);
     }

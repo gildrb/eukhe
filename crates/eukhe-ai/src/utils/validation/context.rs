@@ -2,13 +2,12 @@
 //! evaluated array indices and object keys `unevaluatedItems` /
 //! `unevaluatedProperties` consult, plus the collected errors.
 //!
-//! Frames are shared (`Rc<RefCell<..>>`) because `TypeBox` captures the live
-//! top frame (`context.GetKeys()`) and keeps reading it while nested checks
-//! push, pop, or leak frames.
+//! The root is permanent. A loop reading unevaluated members captures its
+//! frame by depth, even if a failed nested check leaves another frame on top.
 
-use std::cell::RefCell;
 use std::collections::HashSet;
-use std::rc::Rc;
+
+use super::js_value::JsError;
 
 #[derive(Default)]
 pub(crate) struct Evaluated {
@@ -16,65 +15,71 @@ pub(crate) struct Evaluated {
     pub(crate) keys: HashSet<String>,
 }
 
-pub(crate) type Frame = Rc<RefCell<Evaluated>>;
-
 /// `CheckContext`.
 pub(crate) struct CheckContext {
-    stack: Vec<Frame>,
+    root: Evaluated,
+    nested: Vec<Evaluated>,
 }
 
 impl CheckContext {
     pub(crate) fn new() -> Self {
         Self {
-            stack: vec![Frame::default()],
+            root: Evaluated::default(),
+            nested: Vec::new(),
         }
     }
 
-    pub(crate) fn push(&mut self) -> bool {
-        self.stack.push(Frame::default());
-        true
+    pub(crate) fn push(&mut self) {
+        self.nested.push(Evaluated::default());
     }
 
-    pub(crate) fn pop(&mut self) -> bool {
-        self.stack.pop();
-        true
+    /// While a traversal holds a depth, each pop has a matching push inside
+    /// that traversal. A failed child can leave a deeper top, never a shallower one.
+    pub(crate) fn depth(&self) -> usize {
+        self.nested.len()
     }
 
-    /// The live top frame (`GetIndices()` / `GetKeys()`).
-    pub(crate) fn top(&self) -> Option<Frame> {
-        self.stack.last().cloned()
+    /// Read the captured frame live: nested evaluations can still mark it.
+    pub(crate) fn evaluated_at(&self, depth: usize) -> &Evaluated {
+        depth
+            .checked_sub(1)
+            .map_or(&self.root, |index| &self.nested[index])
     }
 
-    pub(crate) fn add_index(&self, index: usize) -> bool {
-        if let Some(top) = self.stack.last() {
-            top.borrow_mut().indices.insert(index);
-        }
-        true
+    fn top(&mut self) -> &mut Evaluated {
+        self.nested.last_mut().unwrap_or(&mut self.root)
     }
 
-    pub(crate) fn add_key(&self, key: &str) -> bool {
-        if let Some(top) = self.stack.last() {
-            top.borrow_mut().keys.insert(key.to_owned());
-        }
-        true
+    pub(crate) fn add_index(&mut self, index: usize) {
+        self.top().indices.insert(index);
+    }
+
+    pub(crate) fn add_key(&mut self, key: &str) {
+        self.top().keys.insert(key.to_owned());
     }
 
     /// `Merge(results)`: each context's top frame into this top frame.
-    pub(crate) fn merge<'c>(&self, results: impl IntoIterator<Item = &'c Self>) -> bool {
-        let Some(top) = self.stack.last().cloned() else {
-            return true;
-        };
-        results
-            .into_iter()
-            .filter_map(|context| context.stack.last())
-            .filter(|other| !Rc::ptr_eq(&top, other))
-            .for_each(|other| {
-                let other = other.borrow();
-                let mut top = top.borrow_mut();
-                top.indices.extend(other.indices.iter().copied());
-                top.keys.extend(other.keys.iter().cloned());
-            });
-        true
+    pub(crate) fn merge(&mut self, results: impl IntoIterator<Item = Self>) {
+        let top = self.top();
+        for mut context in results {
+            let other = context.nested.pop().unwrap_or(context.root);
+            top.indices.extend(other.indices);
+            top.keys.extend(other.keys);
+        }
+    }
+
+    /// Only a successful child pops and records its key or index. A failure
+    /// leaves the frame in place, including when a descendant leaked one.
+    pub(crate) fn finish_child(
+        &mut self,
+        result: Result<bool, JsError>,
+        record: impl FnOnce(&mut Self),
+    ) -> Result<bool, JsError> {
+        if matches!(result, Ok(true)) {
+            self.nested.pop();
+            record(self);
+        }
+        result
     }
 }
 
