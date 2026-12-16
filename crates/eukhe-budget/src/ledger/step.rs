@@ -647,13 +647,6 @@ pub(super) fn new_limits<'a>(
     })
 }
 
-/// The limits newly added by a change of limits.
-fn newly_limited(before: &BudgetLimits, after: &BudgetLimits) -> BudgetLimits {
-    new_limits(before, after).fold(BudgetLimits::default(), |limits, (dimension, limit)| {
-        limits.with(dimension, Some(limit))
-    })
-}
-
 /// Funding extends a running clock through the core. A newly limited
 /// clock starts at its own deadline only after the core succeeds.
 fn funded(
@@ -696,15 +689,14 @@ fn step_fund(
     now_ms: u64,
 ) -> Result<(State, Outcome), LedgerError> {
     let limits = raise(state.limits, *amount)?;
-    let ms = if state.limits.time_ms.is_some() {
-        amount.time_ms
+    let (ms, deadline) = if state.limits.time_ms.is_some() {
+        (amount.time_ms, None)
     } else {
-        0
+        (0, deadline_ms(&limits, now_ms))
     };
     if state.account.until.saturating_add(ms) > BUDGET_AMOUNT_MAX {
         return Err(LedgerError::TooLarge);
     }
-    let deadline = deadline_ms(&newly_limited(&state.limits, &limits), now_ms);
     state.members = resume(state.members);
     if let Some(parent) = parent {
         state.parent = Some(parent.clone());
@@ -718,13 +710,15 @@ fn step_limit(
     limits: &BudgetLimits,
     now_ms: u64,
 ) -> Result<(State, Outcome), LedgerError> {
-    let new = newly_limited(&state.limits, limits);
-    let limits = BudgetDimension::ALL
-        .into_iter()
-        .fold(state.limits, |limits, dimension| match new.get(dimension) {
-            Some(value) => limits.with(dimension, Some(value)),
-            None => limits,
-        });
+    let (new, limits) = new_limits(&state.limits, limits).fold(
+        (BudgetLimits::default(), state.limits),
+        |(new, limits), (dimension, value)| {
+            (
+                new.with(dimension, Some(value)),
+                limits.with(dimension, Some(value)),
+            )
+        },
+    );
     let amounts = checked_amounts(&new, 0)?;
     let deadline = deadline_ms(&new, now_ms);
     funded(state, limits, amounts, 0, deadline)
