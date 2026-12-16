@@ -35,6 +35,7 @@
 //! lower-seq reports per source, which would stick a pane at working).
 
 use std::collections::BTreeMap;
+use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -60,7 +61,7 @@ const DEFAULT_IDLE_DEBOUNCE_MS: u64 = 250;
 const DEFAULT_RETRY_GRACE_MS: u64 = 2500;
 /// The send timeout: one line, then close after the first response byte,
 /// an error, or this window (the TS `finish` arm).
-const SEND_TIMEOUT_MS: u64 = 500;
+const SEND_TIMEOUT: Duration = Duration::from_millis(500);
 /// The resend interval: a state that did not reach the wire (Herdr down,
 /// a refused target, a fence check still running) is sent again this
 /// often until it lands or a newer state replaces it.
@@ -70,6 +71,13 @@ const RESEND_INTERVAL_MS: u64 = 1000;
 /// `herdr integration install pi` reports under the same pair).
 pub(crate) const HERDR_SOURCE: &str = "herdr:pi";
 pub(crate) const HERDR_AGENT: &str = "eukhe";
+
+/// A trimmed, non-empty env value (an empty identity is no identity).
+fn env_non_empty<'a>(env: &'a BTreeMap<String, String>, key: &str) -> Option<&'a str> {
+    env.get(key)
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+}
 
 /// Parse a non-negative millisecond duration env (invalid or negative
 /// values fall back to the default, exactly like the TS).
@@ -105,11 +113,8 @@ impl HerdrConfig {
         if env.get("HERDR_ENV").map(String::as_str) != Some("1") {
             return None;
         }
-        let socket_path = env.get("HERDR_SOCKET_PATH")?.trim();
-        let pane_id = env.get("HERDR_PANE_ID")?.trim();
-        if socket_path.is_empty() || pane_id.is_empty() {
-            return None;
-        }
+        let socket_path = env_non_empty(env, "HERDR_SOCKET_PATH")?;
+        let pane_id = env_non_empty(env, "HERDR_PANE_ID")?;
         Some(Self {
             socket_path: socket_path.to_string(),
             pane_id: pane_id.to_string(),
@@ -350,34 +355,44 @@ impl HerdrReporter {
     }
 }
 
-/// The reporter task: owns the state machine and the single-slot send
-/// queue; one write in flight at a time, the latest state wins.
 /// The quit release: the last write, the pending drop, then the ack.
 /// The write itself is time-bounded, so the awaiting caller's timeout is
 /// the exception path, not the norm.
-async fn release_pane(
+/// Handle the quit release: a superseded reporter only acks the caller,
+/// while the current one releases the pane.
+async fn release_pane_or_ack(
     state: &mut ReporterState,
     config: &HerdrConfig,
     fence: &mut Fence,
     done: tokio::sync::oneshot::Sender<()>,
+    superseded: bool,
 ) {
-    state.released = true;
-    state.pending = None;
-    state.idle_deadline = None;
-    state.retry_deadline = None;
-    state.resend_deadline = None;
-    // This task serializes every write and the drain below completed
-    // before the release was admitted, so the release is the last
-    // write on the wire — exactly the TS ordering contract. The same
-    // fence gates it: a target that never accepted reports (or a
-    // check still running) releases nothing, and the ack still fires.
-    let target = config.socket_path.as_str();
-    let reached = fence.check(target).await == FenceVerdict::Accepted
-        && send_request(target, release_request(&config.pane_id, next_report_seq())).await;
-    let _ = reached;
+    if !superseded {
+        state.released = true;
+        state.pending = None;
+        state.idle_deadline = None;
+        state.retry_deadline = None;
+        state.resend_deadline = None;
+        // This task serializes every write and the drain below completed
+        // before the release was admitted, so the release is the last
+        // write on the wire — exactly the TS ordering contract. The same
+        // fence gates it: a target that never accepted reports (or a
+        // check still running) releases nothing, and the ack still fires.
+        let target = config.socket_path.as_str();
+        if fence.check(target).await == FenceVerdict::Accepted {
+            send_request(target, release_request(&config.pane_id, next_report_seq())).await;
+        }
+    }
     let _ = done.send(());
 }
 
+/// Clear `deadline` when it is due now.
+fn take_expired(deadline: &mut Option<tokio::time::Instant>, now: tokio::time::Instant) -> bool {
+    deadline.take_if(|at| *at <= now).is_some()
+}
+
+/// The reporter task: owns the state machine and the single-slot send
+/// queue; one write in flight at a time, the latest state wins.
 async fn run_reporter(
     config: HerdrConfig,
     session_ref: HerdrSessionRef,
@@ -415,17 +430,14 @@ async fn run_reporter(
             signal = rx.recv() => {
                 match signal {
                     Some(Signal::Release { done }) => {
-                        if is_stale() {
-                            // A successor owns the pane now (the rebind
-                            // bumped the epoch and its `session_start`
-                            // force-published): this task must neither
-                            // release nor leak the caller — the ack still
-                            // fires so the quit close does not stall on
-                            // the timeout.
-                            let _ = done.send(());
-                            return;
-                        }
-                        release_pane(&mut state, &config, &mut fence, done).await;
+                        release_pane_or_ack(
+                            &mut state,
+                            &config,
+                            &mut fence,
+                            done,
+                            is_stale(),
+                        )
+                        .await;
                         return;
                     }
                     Some(signal) => {
@@ -450,27 +462,17 @@ async fn run_reporter(
                 }
             } => {
                 let now = tokio::time::Instant::now();
-                if let Some(at) = state.retry_deadline {
-                    if at <= now {
-                        state.retry_deadline = None;
-                        state.retry_hold_active = false;
-                        state.failure_blocked = true;
-                        publish(&mut state);
-                    }
+                if take_expired(&mut state.retry_deadline, now) {
+                    state.retry_hold_active = false;
+                    state.failure_blocked = true;
+                    publish(&mut state);
                 }
-                if let Some(at) = state.idle_deadline {
-                    if at <= now {
-                        state.idle_deadline = None;
-                        publish(&mut state);
-                    }
+                if take_expired(&mut state.idle_deadline, now) {
+                    publish(&mut state);
                 }
-                if let Some(at) = state.resend_deadline {
-                    if at <= now {
-                        // The unsent state is still queued: the drain
-                        // below sends it again.
-                        state.resend_deadline = None;
-                    }
-                }
+                // The unsent state is still queued: the drain below
+                // sends it again.
+                let _ = take_expired(&mut state.resend_deadline, now);
             }
         }
         // Drain the single-slot queue — the TS latest-wins slot: the
@@ -517,15 +519,8 @@ async fn run_reporter(
             while let Ok(signal) = rx.try_recv() {
                 match signal {
                     Signal::Release { done } => {
-                        // The same fence as the select arm: a stale
-                        // reporter never releases the successor's pane,
-                        // and the ack still fires so the quit close does
-                        // not stall on the timeout.
-                        if is_stale() {
-                            let _ = done.send(());
-                            return;
-                        }
-                        release_pane(&mut state, &config, &mut fence, done).await;
+                        release_pane_or_ack(&mut state, &config, &mut fence, done, is_stale())
+                            .await;
                         return;
                     }
                     signal => handle_signal(&mut state, signal, &config),
@@ -536,6 +531,20 @@ async fn run_reporter(
             }
         }
     }
+}
+
+/// Clear the failure hold that blocks the pane.
+fn clear_failure_hold(state: &mut ReporterState) {
+    state.retry_hold_active = false;
+    state.failure_blocked = false;
+    state.failure_message = None;
+}
+
+/// Clear the failure hold and both debounce timers.
+fn clear_holds(state: &mut ReporterState) {
+    state.idle_deadline = None;
+    state.retry_deadline = None;
+    clear_failure_hold(state);
 }
 
 /// Apply one boundary signal to the state machine (the TS extension's
@@ -553,22 +562,14 @@ fn handle_signal(state: &mut ReporterState, signal: Signal, config: &HerdrConfig
             // the old error as the new session's state).
             state.session_ref = session_ref;
             state.agent_active = active;
-            state.retry_hold_active = false;
-            state.failure_blocked = false;
-            state.failure_message = None;
-            state.idle_deadline = None;
-            state.retry_deadline = None;
+            clear_holds(state);
             publish_force(state);
         }
         // A run start and a retry both (re)claim the pane working and
         // clear every hold: identical handlers (the TS `agent_start` and
         // the auto-retry's hold-cancel).
         Signal::RunStarted | Signal::RetryStarted => {
-            state.idle_deadline = None;
-            state.retry_deadline = None;
-            state.retry_hold_active = false;
-            state.failure_blocked = false;
-            state.failure_message = None;
+            clear_holds(state);
             state.agent_active = true;
             publish(state);
         }
@@ -596,18 +597,13 @@ fn handle_signal(state: &mut ReporterState, signal: Signal, config: &HerdrConfig
                 // Queued follow-up/steer messages start another run right
                 // away: debounce the idle so the pane does not flicker
                 // done -> working.
-                state.retry_hold_active = false;
-                state.failure_blocked = false;
-                state.failure_message = None;
-                if state.idle_deadline.is_none() {
-                    state.idle_deadline = Some(tokio::time::Instant::now() + config.idle_debounce);
-                }
+                clear_failure_hold(state);
+                state
+                    .idle_deadline
+                    .get_or_insert_with(|| tokio::time::Instant::now() + config.idle_debounce);
                 return;
             }
-            state.idle_deadline = None;
-            state.retry_hold_active = false;
-            state.failure_blocked = false;
-            state.failure_message = None;
+            clear_holds(state);
             publish(state);
         }
         Signal::Release { .. } => unreachable!("the release arm handles it"),
@@ -672,6 +668,24 @@ fn queue_state(state: &mut ReporterState, next_state: PaneState, next_message: O
     });
 }
 
+/// The pane-report identity fields shared by both wire requests.
+fn pane_identity_params(pane_id: &str) -> Map<String, Value> {
+    let mut params = Map::new();
+    params.insert("pane_id".to_string(), json!(pane_id));
+    params.insert("source".to_string(), json!(HERDR_SOURCE));
+    params.insert("agent".to_string(), json!(HERDR_AGENT));
+    params
+}
+
+/// One request id: source, optional release marker, ms, random suffix.
+fn request_id(marker: &str) -> String {
+    format!(
+        "{HERDR_SOURCE}:{marker}{}:{}",
+        now_ms_x1000() / 1000,
+        rand_suffix()
+    )
+}
+
 /// The wire request for one pane state report (the TS `sendState` shape:
 /// `message` rides only blocked reports; the session reference is
 /// `agent_session_path` when the session has a file, `agent_session_id`
@@ -683,10 +697,7 @@ fn report_request(
     session_ref: &HerdrSessionRef,
     seq: u64,
 ) -> Value {
-    let mut params = Map::new();
-    params.insert("pane_id".to_string(), json!(pane_id));
-    params.insert("source".to_string(), json!(HERDR_SOURCE));
-    params.insert("agent".to_string(), json!(HERDR_AGENT));
+    let mut params = pane_identity_params(pane_id);
     params.insert("state".to_string(), json!(report_state.wire_name()));
     if let Some(message) = message {
         params.insert("message".to_string(), json!(message));
@@ -704,7 +715,7 @@ fn report_request(
         params.insert("resume_argv".to_string(), json!(resume));
     }
     json!({
-        "id": format!("{HERDR_SOURCE}:{}:{}", now_ms_x1000() / 1000, rand_suffix()),
+        "id": request_id(""),
         "method": "pane.report_agent",
         "params": Value::Object(params),
     })
@@ -712,15 +723,12 @@ fn report_request(
 
 /// The wire request releasing the pane (the quit close's last write).
 fn release_request(pane_id: &str, seq: u64) -> Value {
+    let mut params = pane_identity_params(pane_id);
+    params.insert("seq".to_string(), json!(seq));
     json!({
-        "id": format!("{HERDR_SOURCE}:release:{}:{}", now_ms_x1000() / 1000, rand_suffix()),
+        "id": request_id("release:"),
         "method": "pane.release_agent",
-        "params": {
-            "pane_id": pane_id,
-            "source": HERDR_SOURCE,
-            "agent": HERDR_AGENT,
-            "seq": seq,
-        },
+        "params": Value::Object(params),
     })
 }
 
@@ -809,16 +817,18 @@ impl Fence {
         // is never repeated while it runs (the pool thread cannot be
         // cancelled). A finished stalled check's verdict is stale: the
         // target may have changed since, so it is checked again.
-        if let Some(stalled) = &self.stalled {
-            if !stalled.is_finished() {
-                return FenceVerdict::Stalled;
-            }
-            self.stalled = None;
+        if self
+            .stalled
+            .as_ref()
+            .is_some_and(|stalled| !stalled.is_finished())
+        {
+            return FenceVerdict::Stalled;
         }
+        self.stalled = None;
         let target = socket_target.to_string();
         let mut check =
             tokio::task::spawn_blocking(move || pane_socket_acceptable_blocking(&target));
-        match tokio::time::timeout(Duration::from_millis(SEND_TIMEOUT_MS), &mut check).await {
+        match tokio::time::timeout(SEND_TIMEOUT, &mut check).await {
             Ok(Ok(true)) => FenceVerdict::Accepted,
             Ok(Ok(false) | Err(_)) => FenceVerdict::Rejected,
             Err(_) => {
@@ -858,6 +868,11 @@ fn pane_socket_acceptable_blocking(socket_target: &str) -> bool {
     acceptable
 }
 
+/// Run one send phase under the shared send timeout.
+async fn with_send_timeout<F: Future>(future: F) -> Option<F::Output> {
+    tokio::time::timeout(SEND_TIMEOUT, future).await.ok()
+}
+
 /// Send one request line: connect, write, and finish on the first
 /// response byte, an error, a close, or the 500 ms window (the TS
 /// `sendRequest`). Failures are silent — the pane state API is
@@ -867,34 +882,23 @@ async fn send_request(socket_target: &str, request: Value) -> bool {
     // write, and the response's first byte — so a wedged peer (a socket
     // that accepts but never reads) can never stall the reporter task
     // and starve later states or the release.
-    let connected = tokio::time::timeout(
-        Duration::from_millis(SEND_TIMEOUT_MS),
-        eukhe_types::platform::transport::connect_transport(
-            std::path::Path::new(socket_target),
-            eukhe_bend::rules::server_peer::PEER_RULES,
-        ),
-    )
+    let connected = with_send_timeout(eukhe_types::platform::transport::connect_transport(
+        std::path::Path::new(socket_target),
+        eukhe_bend::rules::server_peer::PEER_RULES,
+    ))
     .await;
-    let Ok(Ok(stream)) = connected else {
+    let Some(Ok(stream)) = connected else {
         return false;
     };
     let (mut reader, mut writer) = stream.split();
     let line = format!("{request}\n");
-    let written = tokio::time::timeout(
-        Duration::from_millis(SEND_TIMEOUT_MS),
-        writer.write_all(line.as_bytes()),
-    )
-    .await;
-    if !matches!(written, Ok(Ok(()))) {
+    let written = with_send_timeout(writer.write_all(line.as_bytes())).await;
+    if !matches!(written, Some(Ok(()))) {
         return false;
     }
     let _ = writer.shutdown().await;
     let mut byte = [0u8; 1];
-    let _ = tokio::time::timeout(
-        Duration::from_millis(SEND_TIMEOUT_MS),
-        reader.read_exact(&mut byte),
-    )
-    .await;
+    let _ = with_send_timeout(reader.read_exact(&mut byte)).await;
     // The request left the process (best-effort: whether the peer read
     // it is unknowable, but the write succeeded).
     true
