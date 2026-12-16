@@ -34,9 +34,6 @@ use eukhe_chord::context::{Context, BACKGROUND_CONTEXT};
 use eukhe_core::durable::{
     import_legacy_session, list_sessions, read_session_document, SessionLocation,
 };
-use eukhe_durable::harness::json::assign_json;
-use eukhe_durable::session::{Session, SessionError};
-use eukhe_durable::storage::jsonl::{open_native_jsonl_storage, JsonlStorageOptions};
 use serde_json::{json, Value};
 
 use eukhe_types::daemon::DaemonCommand;
@@ -45,7 +42,7 @@ use crate::lease::canonical_session_path;
 use crate::protocol::{local_reply, response_failure, response_success};
 use crate::session_store::{is_durable_storage, read_session_info};
 use crate::supervisor::Supervisor;
-use crate::worker::durable_host::meta::SESSION_META_DOC;
+use crate::worker::durable_host::meta::{commit_offline_meta, OfflineMetaChange, SESSION_META_DOC};
 use crate::worker::{CommandResult, Worker};
 
 /// Locally answered supervisor commands emit one line and keep the client
@@ -321,37 +318,7 @@ pub(crate) async fn rename_saved_session_storage(
             .ok_or_else(|| anyhow::anyhow!("Session not found: {}", path.display()))?;
         import_legacy_session(&file, &storage_dir, cx).await?;
     }
-    let directory = storage_dir.to_str().ok_or_else(|| {
-        anyhow::anyhow!(
-            "session storage path {} is not UTF-8",
-            storage_dir.display()
-        )
-    })?;
-    let storage = open_native_jsonl_storage(
-        directory,
-        cx,
-        JsonlStorageOptions {
-            fsync: true,
-            ..JsonlStorageOptions::default()
-        },
-    )
-    .await?;
-    let session = Session::new(Arc::new(storage));
-    let value = eukhe_chord::json::to_json(&name).map_err(SessionError::other)?;
-    let committed = session
-        .commit(
-            move |tx| async move {
-                let draft = tx.doc(&SESSION_META_DOC, ()).await?;
-                assign_json(&draft, "name", &value)?;
-                Ok(())
-            },
-            cx,
-        )
-        .await;
-    let closed = session.close(cx).await;
-    committed?;
-    closed?;
-    Ok(())
+    commit_offline_meta(&storage_dir, OfflineMetaChange::Rename(name), cx).await
 }
 
 /// The disposable sidecars a legacy `<id>.jsonl` grows beside it, by the

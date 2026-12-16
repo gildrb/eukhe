@@ -201,15 +201,22 @@ pub(crate) async fn clear_archived(harness: &Harness, cx: &Context) -> SessionRe
         .await
 }
 
-/// Record that a `kill` archived the session in the OFFLINE storage at
-/// `dir` (no worker hosts it; the caller holds its session lease): the
-/// supervisor's archived-state belt when the worker died before its own
-/// kill committed the marker.
+/// An offline writer holds the session lease through the commit and close.
+pub(crate) enum OfflineMetaChange<'a> {
+    Archive,
+    Rename(&'a str),
+}
+
+/// Apply one change to an offline session's metadata.
 ///
 /// # Errors
 ///
-/// The storage cannot open, or the commit fails.
-pub(crate) async fn mark_storage_archived(dir: &Path, cx: &Context) -> anyhow::Result<()> {
+/// The storage cannot open, the commit fails, or the session cannot close.
+pub(crate) async fn commit_offline_meta(
+    dir: &Path,
+    change: OfflineMetaChange<'_>,
+    cx: &Context,
+) -> anyhow::Result<()> {
     let directory = dir
         .to_str()
         .ok_or_else(|| anyhow::anyhow!("session storage path {} is not UTF-8", dir.display()))?;
@@ -223,11 +230,15 @@ pub(crate) async fn mark_storage_archived(dir: &Path, cx: &Context) -> anyhow::R
     )
     .await?;
     let session = Session::new(Arc::new(storage));
+    let (key, value) = match change {
+        OfflineMetaChange::Archive => ("archived", JsonValue::Bool(true)),
+        OfflineMetaChange::Rename(name) => ("name", to_json(&name).map_err(SessionError::other)?),
+    };
     let committed = session
         .commit(
             move |tx| async move {
                 let draft = tx.doc(&SESSION_META_DOC, ()).await?;
-                assign_json(&draft, "archived", &JsonValue::Bool(true))?;
+                assign_json(&draft, key, &value)?;
                 Ok(())
             },
             cx,
