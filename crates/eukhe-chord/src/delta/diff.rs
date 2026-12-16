@@ -2,6 +2,7 @@
 //! (`delta/diff.ts`). Container identity (shared `Arc`s) anchors array
 //! alignment, as object identity does in TS.
 
+use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -159,49 +160,48 @@ fn semantically_aligned(left: &JsonValue, right: &JsonValue) -> bool {
     }
 }
 
-fn identity_subsequence(
-    before: &[JsonValue],
-    (before_start, before_end): (usize, usize),
-    after: &[JsonValue],
-    (after_start, after_end): (usize, usize),
+fn identity_subsequence<'a>(
+    shorter: impl Iterator<Item = (usize, &'a JsonValue)>,
+    mut longer: impl Iterator<Item = (usize, &'a JsonValue)>,
+    orient: impl Fn(usize, usize) -> ArrayMatch,
 ) -> Option<Vec<ArrayMatch>> {
-    let before_count = before_end - before_start;
-    let after_count = after_end - after_start;
     let mut matches = Vec::new();
-    if after_count < before_count {
-        let mut before_index = before_start;
-        for (after_index, value) in after.iter().enumerate().take(after_end).skip(after_start) {
-            while before_index < before_end && !before[before_index].strict_equals(value) {
-                before_index += 1;
-            }
-            if before_index == before_end {
-                return None;
-            }
-            matches.push((before_index, after_index));
-            before_index += 1;
-        }
-        return Some(matches);
+    for (shorter_index, value) in shorter {
+        let (longer_index, _) = longer.find(|(_, candidate)| value.strict_equals(candidate))?;
+        matches.push(orient(shorter_index, longer_index));
     }
-    if before_count < after_count {
-        let mut after_index = after_start;
-        for (before_index, value) in before
-            .iter()
-            .enumerate()
-            .take(before_end)
-            .skip(before_start)
-        {
-            while after_index < after_end && !value.strict_equals(&after[after_index]) {
-                after_index += 1;
-            }
-            if after_index == after_end {
-                return None;
-            }
-            matches.push((before_index, after_index));
-            after_index += 1;
+    Some(matches)
+}
+
+/// Both trimmed ranges are nonempty. Equal lengths use positional equality;
+/// unequal lengths need an identity match for every item on the shorter side.
+fn direct_matches(
+    before: &[JsonValue],
+    after: &[JsonValue],
+    region: Region,
+) -> Option<Vec<ArrayMatch>> {
+    let before = before
+        .iter()
+        .enumerate()
+        .take(region.before_end)
+        .skip(region.before_start);
+    let after = after
+        .iter()
+        .enumerate()
+        .take(region.after_end)
+        .skip(region.after_start);
+    match before.len().cmp(&after.len()) {
+        Ordering::Less => identity_subsequence(before, after, |left, right| (left, right)),
+        Ordering::Greater => identity_subsequence(after, before, |right, left| (left, right)),
+        Ordering::Equal => {
+            let matches: Vec<_> = before
+                .zip(after)
+                .filter(|((_, left), (_, right))| left == right)
+                .map(|((left, _), (right, _))| (left, right))
+                .collect();
+            (!matches.is_empty()).then_some(matches)
         }
-        return Some(matches);
     }
-    None
 }
 
 fn greedy_identity_anchors(
@@ -417,26 +417,9 @@ fn diff_array_region(
         ));
         return;
     }
-    if before_count == after_count {
-        let positional: Vec<ArrayMatch> = (0..before_count)
-            .filter(|offset| before[before_start + offset] == after[after_start + offset])
-            .map(|offset| (before_start + offset, after_start + offset))
-            .collect();
-        if !positional.is_empty() {
-            process_array_matches(before, after, path, batch, trimmed, &positional);
-            return;
-        }
-    }
-    if let Some(subsequence) = identity_subsequence(
-        before,
-        (before_start, before_end),
-        after,
-        (after_start, after_end),
-    ) {
-        if !subsequence.is_empty() {
-            process_array_matches(before, after, path, batch, trimmed, &subsequence);
-            return;
-        }
+    if let Some(matches) = direct_matches(before, after, trimmed) {
+        process_array_matches(before, after, path, batch, trimmed, &matches);
+        return;
     }
     let anchors = identity_anchors(
         before,
