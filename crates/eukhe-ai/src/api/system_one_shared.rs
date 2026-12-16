@@ -7,22 +7,12 @@ use eukhe_types::pi_ai::{
 };
 
 use super::classifier_shared::{
-    as_record, empty_result, error, fail, parse_classifier_usage, post_classifier_request,
-    required_number,
+    self, as_record, empty_result, error, fail, parse_classifier_usage, post_classifier_request,
+    required_number, AnswerFormat,
 };
 use crate::types::ClassifierOptions;
 use crate::utils::diagnostics::Thrown;
 use crate::utils::js::{js_object_entries, js_order};
-use crate::utils::wire_type::parse_tag;
-
-/// An answer object's `type` (`noul`: the bool answer).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum AnswerType {
-    Choice,
-    Score,
-    Noul,
-}
 
 /// Differences between services that serve System One models.
 pub(crate) struct SystemOneTransport {
@@ -71,66 +61,13 @@ fn parse_answers(
     let Some(value) = value.and_then(as_record) else {
         return Err(error(format!("{label} returned an unexpected response")));
     };
-    let mut answers = IndexMap::new();
-    for (id, question) in js_order(&context.questions) {
-        let Some(answer) = value.get(id).and_then(as_record) else {
-            return Err(error(format!("{label} did not return an answer for {id}")));
-        };
-        let answer_type: Option<AnswerType> = answer
-            .get("type")
-            .and_then(JsonValue::as_str)
-            .and_then(parse_tag);
-        let parsed = match question {
-            ClassifierQuestion::Choice { .. } => {
-                let choice = answer.get("choice").and_then(JsonValue::as_str);
-                let (Some(AnswerType::Choice), Some(choice)) = (answer_type, choice) else {
-                    return Err(error(format!(
-                        "{label} did not return a choice answer for {id}"
-                    )));
-                };
-                ClassifierAnswer::Choice {
-                    choice: choice.to_owned(),
-                    probabilities: probabilities(label, answer.get("probabilities"), id)?,
-                    confidence: required_number(
-                        label,
-                        answer.get("confidence"),
-                        &format!("confidence for {id}"),
-                    )?,
-                }
-            }
-            ClassifierQuestion::Score { .. } => {
-                if answer_type != Some(AnswerType::Score) {
-                    return Err(error(format!(
-                        "{label} did not return a score answer for {id}"
-                    )));
-                }
-                ClassifierAnswer::Score {
-                    score: required_number(label, answer.get("score"), &format!("score for {id}"))?,
-                    confidence: required_number(
-                        label,
-                        answer.get("confidence"),
-                        &format!("confidence for {id}"),
-                    )?,
-                }
-            }
-            ClassifierQuestion::Bool { .. } => {
-                if answer_type != Some(AnswerType::Noul) {
-                    return Err(error(format!(
-                        "{label} did not return a bool answer for {id}"
-                    )));
-                }
-                ClassifierAnswer::Bool {
-                    probability: required_number(
-                        label,
-                        answer.get("noul"),
-                        &format!("probability for {id}"),
-                    )?,
-                }
-            }
-        };
-        answers.insert(id.clone(), parsed);
-    }
-    Ok(answers)
+    classifier_shared::parse_answers(
+        label,
+        AnswerFormat::SystemOne,
+        context,
+        |id| value.get(id).and_then(as_record),
+        |value, id| probabilities(label, value, id),
+    )
 }
 
 /// Maps public `bool` questions to `TypeSafe`'s wire-level `noul` type:

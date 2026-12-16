@@ -21,15 +21,15 @@ use eukhe_types::pi_ai::{
 use serde_json::json;
 
 use super::classifier_shared::{
-    aborted, as_record, empty_result, error, http_error_status, join_url, parse_classifier_usage,
-    post_classifier_request, required_number, trim_trailing_slashes,
+    self, aborted, as_record, empty_result, error, http_error_status, join_url,
+    parse_classifier_usage, post_classifier_request, required_number, trim_trailing_slashes,
+    AnswerFormat,
 };
 use super::ProviderClassifier;
 use crate::types::ClassifierOptions;
 use crate::utils::diagnostics::Thrown;
 use crate::utils::error_body::provider_error_display;
 use crate::utils::js::{js_order, json_stringify};
-use crate::utils::wire_type::parse_tag;
 
 const LABEL: &str = "OpenAI Decisions";
 
@@ -154,77 +154,6 @@ fn choice_probabilities(
     Ok(probabilities)
 }
 
-/// An answer object's `type`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum AnswerType {
-    Refusal,
-    Choice,
-    Score,
-    Predicate,
-}
-
-fn parse_answer(
-    id: &str,
-    question: &ClassifierQuestion,
-    answer: &JsonObject,
-) -> Result<ClassifierAnswer, Thrown> {
-    let answer_type: Option<AnswerType> = answer
-        .get("type")
-        .and_then(JsonValue::as_str)
-        .and_then(parse_tag);
-    if answer_type == Some(AnswerType::Refusal) {
-        return Err(error(format!("{LABEL} refused to answer {id}")));
-    }
-    let confidence = || {
-        required_number(
-            LABEL,
-            answer.get("confidence"),
-            &format!("confidence for {id}"),
-        )
-    };
-    match question {
-        ClassifierQuestion::Choice { .. } => {
-            let choice = answer.get("choice").and_then(JsonValue::as_str);
-            let (Some(AnswerType::Choice), Some(choice)) = (answer_type, choice) else {
-                return Err(error(format!(
-                    "{LABEL} did not return a choice answer for {id}"
-                )));
-            };
-            Ok(ClassifierAnswer::Choice {
-                choice: choice.to_owned(),
-                probabilities: choice_probabilities(answer.get("probabilities"), id)?,
-                confidence: confidence()?,
-            })
-        }
-        ClassifierQuestion::Score { .. } => {
-            if answer_type != Some(AnswerType::Score) {
-                return Err(error(format!(
-                    "{LABEL} did not return a score answer for {id}"
-                )));
-            }
-            Ok(ClassifierAnswer::Score {
-                score: required_number(LABEL, answer.get("score"), &format!("score for {id}"))?,
-                confidence: confidence()?,
-            })
-        }
-        ClassifierQuestion::Bool { .. } => {
-            if answer_type != Some(AnswerType::Predicate) {
-                return Err(error(format!(
-                    "{LABEL} did not return a predicate answer for {id}"
-                )));
-            }
-            Ok(ClassifierAnswer::Bool {
-                probability: required_number(
-                    LABEL,
-                    answer.get("probability"),
-                    &format!("probability for {id}"),
-                )?,
-            })
-        }
-    }
-}
-
 fn parse_answers(
     value: Option<&JsonValue>,
     context: &ClassifierContext,
@@ -242,14 +171,13 @@ fn parse_answers(
         };
         by_name.insert(name, record);
     }
-    let mut parsed = IndexMap::new();
-    for (id, question) in js_order(&context.questions) {
-        let Some(answer) = by_name.get(id.as_str()) else {
-            return Err(error(format!("{LABEL} did not return an answer for {id}")));
-        };
-        parsed.insert(id.clone(), parse_answer(id, question, answer)?);
-    }
-    Ok(parsed)
+    classifier_shared::parse_answers(
+        LABEL,
+        AnswerFormat::Decisions,
+        context,
+        |id| by_name.get(id).copied(),
+        choice_probabilities,
+    )
 }
 
 /// Cloudflare in front of api.openai.com answers 504 with an HTML page when

@@ -6,8 +6,8 @@ use std::sync::{Arc, LazyLock};
 
 use eukhe_chord::context::AbortSignal;
 use eukhe_types::pi_ai::{
-    ClassifierModel, ClassifierResult, ClassifierStopReason, IndexMap, JsonObject, JsonValue,
-    ProviderHeaders, Usage,
+    ClassifierAnswer, ClassifierContext, ClassifierModel, ClassifierQuestion, ClassifierResult,
+    ClassifierStopReason, IndexMap, JsonObject, JsonValue, ProviderHeaders, Usage,
 };
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 
@@ -16,9 +16,10 @@ use crate::types::{ClassifierOptions, FetchFunction};
 use crate::utils::diagnostics::{type_error, ErrorObject, SdkValue, Thrown};
 use crate::utils::error_body::provider_error_display;
 use crate::utils::headers::provider_headers_to_record;
-use crate::utils::js::{json_stringify, number_to_js_string};
+use crate::utils::js::{js_order, json_stringify, number_to_js_string};
 use crate::utils::provider_retry::{retry_provider_request, ProviderRetryOptions};
 use crate::utils::sleep::timer_duration;
+use crate::utils::wire_type::parse_tag;
 
 /// A plain JS `Error` with `message`.
 pub(crate) fn error(message: impl Into<String>) -> Thrown {
@@ -225,6 +226,98 @@ pub(crate) fn required_number(
         .and_then(JsonValue::as_f64)
         .filter(|number| number.is_finite())
         .ok_or_else(|| error(format!("{label} returned an invalid {field}")))
+}
+
+/// Wire-level answer tags shared by Decisions and System One.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum AnswerType {
+    Refusal,
+    Choice,
+    Score,
+    Predicate,
+    Noul,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) enum AnswerFormat {
+    SystemOne,
+    Decisions,
+}
+
+pub(super) fn parse_answers<'a>(
+    label: &str,
+    format: AnswerFormat,
+    context: &ClassifierContext,
+    lookup: impl Fn(&str) -> Option<&'a JsonObject>,
+    probabilities: impl Fn(Option<&JsonValue>, &str) -> Result<IndexMap<String, f64>, Thrown>,
+) -> Result<IndexMap<String, ClassifierAnswer>, Thrown> {
+    let mut answers = IndexMap::new();
+    for (id, question) in js_order(&context.questions) {
+        let Some(answer) = lookup(id) else {
+            return Err(error(format!("{label} did not return an answer for {id}")));
+        };
+        let answer_type: Option<AnswerType> = answer
+            .get("type")
+            .and_then(JsonValue::as_str)
+            .and_then(parse_tag);
+        if let (AnswerFormat::Decisions, Some(AnswerType::Refusal)) = (format, answer_type) {
+            return Err(error(format!("{label} refused to answer {id}")));
+        }
+        let confidence = || {
+            required_number(
+                label,
+                answer.get("confidence"),
+                &format!("confidence for {id}"),
+            )
+        };
+        let parsed = match question {
+            ClassifierQuestion::Choice { .. } => {
+                let choice = answer.get("choice").and_then(JsonValue::as_str);
+                let (Some(AnswerType::Choice), Some(choice)) = (answer_type, choice) else {
+                    return Err(error(format!(
+                        "{label} did not return a choice answer for {id}"
+                    )));
+                };
+                ClassifierAnswer::Choice {
+                    choice: choice.to_owned(),
+                    probabilities: probabilities(answer.get("probabilities"), id)?,
+                    confidence: confidence()?,
+                }
+            }
+            ClassifierQuestion::Score { .. } => {
+                if answer_type != Some(AnswerType::Score) {
+                    return Err(error(format!(
+                        "{label} did not return a score answer for {id}"
+                    )));
+                }
+                ClassifierAnswer::Score {
+                    score: required_number(label, answer.get("score"), &format!("score for {id}"))?,
+                    confidence: confidence()?,
+                }
+            }
+            ClassifierQuestion::Bool { .. } => {
+                let (expected, field, description) = match format {
+                    AnswerFormat::SystemOne => (AnswerType::Noul, "noul", "bool"),
+                    AnswerFormat::Decisions => (AnswerType::Predicate, "probability", "predicate"),
+                };
+                if answer_type != Some(expected) {
+                    return Err(error(format!(
+                        "{label} did not return a {description} answer for {id}"
+                    )));
+                }
+                ClassifierAnswer::Bool {
+                    probability: required_number(
+                        label,
+                        answer.get(field),
+                        &format!("probability for {id}"),
+                    )?,
+                }
+            }
+        };
+        answers.insert(id.clone(), parsed);
+    }
+    Ok(answers)
 }
 
 fn request_headers(
