@@ -3,7 +3,7 @@
 //! handshake, and per-request event parsing. Section of the port of
 //! `api/openai-codex-responses.ts`.
 
-use std::collections::VecDeque;
+use std::borrow::Cow;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_chord::context::AbortSignal;
@@ -13,13 +13,11 @@ use futures::StreamExt;
 use reqwest::header::HeaderMap;
 use tokio::sync::mpsc;
 
-use crate::api::openai_responses_shared::tags::EventType;
 use crate::utils::abort::abort_wait;
 use crate::utils::diagnostics::{format_thrown_value, ErrorObject, Thrown};
 use crate::utils::headers::headers_to_record;
 use crate::utils::js::number_to_js_string;
 use crate::utils::sleep::timer_duration;
-use crate::utils::wire_type::wire_type;
 
 use super::errors::{
     aborted_error, codex_protocol_error, extract_websocket_close_error, extract_websocket_error,
@@ -187,12 +185,7 @@ pub(crate) async fn connect_websocket(
     let connect_timeout_ms = connect_timeout_ms.unwrap_or(DEFAULT_WEBSOCKET_CONNECT_TIMEOUT_MS);
     let constructor = get_websocket_constructor();
 
-    let mut ws_headers = headers_to_record(headers);
-    // TS deletes the capitalized key from the lowercased record, which
-    // removes nothing: the `openai-beta` header stays on the handshake.
-    ws_headers.shift_remove("OpenAI-Beta");
-
-    let socket = constructor(url, ws_headers, env)?;
+    let socket = constructor(url, headers_to_record(headers), env)?;
     let mut listener = socket.listen();
     if signal.is_some_and(AbortSignal::aborted) {
         close_websocket_silently(socket.as_ref(), 1000, "aborted");
@@ -229,124 +222,59 @@ pub(crate) async fn connect_websocket(
     outcome.map(|()| socket)
 }
 
-/// TS `decodeWebSocketData`.
-fn decode_websocket_data(data: WebSocketData) -> String {
-    match data {
-        WebSocketData::Text(text) => text,
-        WebSocketData::Binary(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-    }
-}
-
-struct ParseState {
-    listener: WebSocketListener,
-    signal: Option<AbortSignal>,
-    queue: VecDeque<JsonValue>,
-    done: bool,
-    failed: Option<Thrown>,
-    saw_completion: bool,
-}
-
-impl ParseState {
-    fn on_event(&mut self, event: WebSocketEvent) {
-        match event {
-            WebSocketEvent::Message(data) => {
-                let text = decode_websocket_data(data);
-                if text.is_empty() {
-                    return;
-                }
-                match serde_json::from_str::<JsonValue>(&text) {
-                    Ok(parsed) => {
-                        if matches!(
-                            wire_type(&parsed),
-                            Some(EventType::Completed | EventType::Done | EventType::Incomplete)
-                        ) {
-                            self.saw_completion = true;
-                            self.done = true;
-                        }
-                        self.queue.push_back(parsed);
-                    }
-                    Err(cause) => {
-                        self.failed = Some(codex_protocol_error(format!(
-                            "Invalid Codex WebSocket JSON: {}",
-                            format_thrown_value(&crate::utils::diagnostics::thrown(cause))
-                        )));
-                        self.done = true;
-                    }
-                }
-            }
-            WebSocketEvent::Error { message } => {
-                self.failed = Some(extract_websocket_error(message.as_deref()));
-                self.done = true;
-            }
-            WebSocketEvent::Close { code, reason, .. } => {
-                // A close only records its error when nothing failed yet and
-                // the stream never completed; a clean close after completion
-                // just ends the stream.
-                if !self.saw_completion {
-                    self.failed.get_or_insert_with(|| {
-                        extract_websocket_close_error(code, reason.as_deref())
-                    });
-                }
-                self.done = true;
-            }
-            WebSocketEvent::Open => {}
-        }
-    }
-
-    async fn next(&mut self) -> Option<Result<JsonValue, Thrown>> {
-        loop {
-            if self.signal.as_ref().is_some_and(AbortSignal::aborted) {
-                return Some(Err(aborted_error()));
-            }
-            if let Some(event) = self.queue.pop_front() {
-                return Some(Ok(event));
-            }
-            if self.done {
-                if let Some(failed) = self.failed.take() {
-                    return Some(Err(failed));
-                }
-                if !self.saw_completion {
-                    return Some(Err(ErrorObject::new(
-                        "WebSocket stream closed before response.completed",
-                    )
-                    .thrown()));
-                }
+/// Only nonempty data and failures produce an item. Every close here is
+/// premature: `CodexStream::process` stops pulling at the terminal frame.
+fn websocket_item(event: WebSocketEvent) -> Option<Result<JsonValue, Thrown>> {
+    match event {
+        WebSocketEvent::Open => None,
+        WebSocketEvent::Message(data) => {
+            let text = match &data {
+                WebSocketData::Text(text) => Cow::Borrowed(text.as_str()),
+                WebSocketData::Binary(bytes) => String::from_utf8_lossy(bytes),
+            };
+            if text.is_empty() {
                 return None;
             }
-            tokio::select! {
-                biased;
-                () = abort_wait(self.signal.as_ref()) => {
-                    self.failed = Some(aborted_error());
-                    self.done = true;
-                }
-                event = self.listener.next() => self.on_event(event),
-            }
+            Some(serde_json::from_str(&text).map_err(|cause| {
+                codex_protocol_error(format!(
+                    "Invalid Codex WebSocket JSON: {}",
+                    format_thrown_value(&crate::utils::diagnostics::thrown(cause))
+                ))
+            }))
+        }
+        WebSocketEvent::Error { message } => Some(Err(extract_websocket_error(message.as_deref()))),
+        WebSocketEvent::Close { code, reason, .. } => {
+            Some(Err(extract_websocket_close_error(code, reason.as_deref())))
         }
     }
 }
 
-/// TS `parseWebSocket`: one request's events until the terminal event,
-/// an error, a close, or an abort. A silent socket is the stream-idle
-/// deadline's (`Models`) to end. The listeners attach when this is called
-/// (before the request is sent) and detach when the stream is dropped.
+/// Listen before sending. A silent socket is ended by the stream-idle
+/// deadline. Dropping the stream detaches the listener.
 pub(crate) fn parse_websocket(
     socket: &dyn WebSocketLike,
     signal: Option<AbortSignal>,
 ) -> EventSource {
     let listener = socket.listen();
-    let state = ParseState {
-        listener,
-        signal,
-        queue: VecDeque::new(),
-        done: false,
-        failed: None,
-        saw_completion: false,
-    };
-    futures::stream::unfold(Some(state), |state| async move {
-        let mut state = state?;
-        let item = state.next().await?;
-        let failed = item.is_err();
-        Some((item, (!failed).then_some(state)))
+    futures::stream::try_unfold((listener, signal), |(mut listener, signal)| async move {
+        loop {
+            if signal.as_ref().is_some_and(AbortSignal::aborted) {
+                return Err(aborted_error());
+            }
+            let event = tokio::select! {
+                biased;
+                () = abort_wait(signal.as_ref()) => return Err(aborted_error()),
+                event = listener.next() => event,
+            };
+            let Some(item) = websocket_item(event) else {
+                continue;
+            };
+            // Cancellation during decoding takes precedence even over a malformed frame.
+            if signal.as_ref().is_some_and(AbortSignal::aborted) {
+                return Err(aborted_error());
+            }
+            return item.map(|event| Some((event, (listener, signal))));
+        }
     })
     .boxed()
 }
