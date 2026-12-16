@@ -17,10 +17,7 @@ use serde_json::json;
 
 use super::client_config::get_configured_bedrock_region;
 use super::{BedrockOptions, BedrockThinkingDisplay, BedrockToolChoice};
-use crate::api::constrained_sampling::{
-    get_json_schema_tool_parameters, ConstrainedSamplingError, StrictPlan, StrictSupport,
-    StrictToolParameters,
-};
+use crate::api::constrained_sampling::{ConstrainedSamplingError, StrictPlan, StrictSupport};
 use crate::api::simple_options::thinking_budget_for_level;
 use crate::api::tool_result_content::sent_blocks;
 use crate::api::transform_messages::{normalize_tool_call_id, transform_messages};
@@ -474,24 +471,18 @@ pub(crate) fn convert_tool_config(
     let strict_plan = StrictPlan::new(tools, strict_support, None)?;
     let mut bedrock_tools = Vec::with_capacity(tools.len());
     for tool in tools {
-        // Only the plan's `Some(true)` marks a tool strict.
-        let strict = strict_plan.resolve(tool, None)? == Some(true);
-        let parameters = get_json_schema_tool_parameters(
-            tool,
-            if strict {
-                StrictToolParameters::Strict
-            } else {
-                StrictToolParameters::AsDeclared
-            },
-        )?;
-        let mut spec = JsonObject::new();
+        let (strict, parameters) = strict_plan.parameters(tool)?;
+        let mut spec = JsonObject::with_capacity(3 + usize::from(strict));
         spec.insert("name".to_owned(), tool.name.clone().into());
         spec.insert("description".to_owned(), tool.description.clone().into());
-        spec.insert("inputSchema".to_owned(), json!({ "json": parameters }));
+        spec.insert(
+            "inputSchema".to_owned(),
+            JsonValue::from_iter([("json", parameters)]),
+        );
         if strict {
             spec.insert("strict".to_owned(), true.into());
         }
-        bedrock_tools.push(json!({ "toolSpec": spec }));
+        bedrock_tools.push(JsonValue::from_iter([("toolSpec", spec)]));
     }
     let bedrock_tool_choice = match tool_choice {
         Some(BedrockToolChoice::Auto) => Some(json!({ "auto": {} })),

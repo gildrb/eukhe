@@ -4,14 +4,13 @@
 //! `api/mistral-conversations.ts`.
 
 use eukhe_types::pi_ai::{
-    AssistantContentBlock, AssistantMessage, JsonObject, JsonValue, Message, Modality, Model, Tool,
+    AssistantContentBlock, AssistantMessage, JsonObject, JsonValue, Message, Modality, Model,
     ToolResultMessage, UserContent, UserContentBlock,
 };
 use serde_json::json;
 
-use crate::api::constrained_sampling::{
-    get_json_schema_tool_parameters, StrictPlan, StrictSupport, StrictToolParameters,
-};
+use crate::api::constrained_sampling::{StrictPlan, StrictSupport};
+use crate::api::openai_completions::convert::function_tool;
 use crate::api::simple_options::{clamps_output_to_model_max, openai_output_cap};
 use crate::api::transform_messages::images;
 use crate::quirks::Quirks;
@@ -56,10 +55,13 @@ pub(super) fn build_chat_payload(
             None,
         )
         .map_err(thrown)?;
-        payload.insert(
-            "tools".into(),
-            JsonValue::Array(to_function_tools(&current_tools, &strict_plan)?),
-        );
+        // TS `toFunctionTools`: parameters are plain JSON. Mistral sends
+        // the strict field even when the provider takes only loose tools.
+        let tools = current_tools
+            .iter()
+            .map(|tool| function_tool(tool, &strict_plan, /*include_strict*/ true))
+            .collect::<Result<Vec<_>, _>>()?;
+        payload.insert("tools".into(), JsonValue::Array(tools));
     }
     if let Some(temperature) = options.stream.temperature {
         payload.insert("temperature".into(), js_number_value(temperature));
@@ -101,34 +103,6 @@ pub(super) fn build_chat_payload(
         );
     }
     Ok(payload)
-}
-
-/// TS `toFunctionTools`.
-fn to_function_tools(tools: &[Tool], strict_plan: &StrictPlan) -> Result<Vec<JsonValue>, Thrown> {
-    tools
-        .iter()
-        .map(|tool| {
-            let strict = strict_plan.resolve(tool, None).map_err(thrown)?;
-            // TS `stripSymbolKeys`: TypeBox `Kind` symbols do not exist on
-            // Rust JSON values, so the parameters are already plain JSON.
-            let parameters_mode = if strict == Some(true) {
-                StrictToolParameters::Strict
-            } else {
-                StrictToolParameters::AsDeclared
-            };
-            let parameters =
-                get_json_schema_tool_parameters(tool, parameters_mode).map_err(thrown)?;
-            Ok(json!({
-                "type": "function",
-                "function": {
-                    "name": tool.name,
-                    "description": tool.description,
-                    "parameters": parameters,
-                    "strict": strict.unwrap_or(false),
-                },
-            }))
-        })
-        .collect()
 }
 
 fn image_url(mime_type: &str, data: &str) -> String {

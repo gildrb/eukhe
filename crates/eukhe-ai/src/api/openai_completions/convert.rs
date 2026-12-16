@@ -10,8 +10,8 @@ use serde_json::json;
 use super::compat::ResolvedCompat;
 use super::tags::ReasoningDetailType;
 use crate::api::constrained_sampling::{
-    get_grammar_tool_input, get_json_schema_tool_parameters, resolve_grammar_constrained_sampling,
-    ConstrainedSamplingError, StrictPlan, StrictSupport, StrictToolParameters,
+    get_grammar_tool_input, resolve_grammar_constrained_sampling, ConstrainedSamplingError,
+    StrictPlan, StrictSupport,
 };
 use crate::api::transform_messages::{images, transform_messages};
 use crate::quirks::Quirks;
@@ -631,24 +631,28 @@ pub(crate) fn convert_tools(
                     },
                 }));
             }
-            let strict = strict_plan.resolve(tool, None)?;
-            let mut function = json!({
-                "name": tool.name,
-                "description": tool.description,
-                "parameters": get_json_schema_tool_parameters(
-                    tool,
-                    if strict == Some(true) {
-                        StrictToolParameters::Strict
-                    } else {
-                        StrictToolParameters::AsDeclared
-                    },
-                )?,
-            });
-            // Only include strict if provider supports it. Some reject unknown fields.
-            if compat.supports_strict_mode {
-                function["strict"] = json!(strict.unwrap_or(false));
-            }
-            Ok(json!({ "type": "function", "function": function }))
+            function_tool(tool, strict_plan, compat.supports_strict_mode)
         })
         .collect()
+}
+
+/// The function object shared by Chat Completions and Mistral.
+pub(in crate::api) fn function_tool(
+    tool: &Tool,
+    strict_plan: &StrictPlan,
+    include_strict: bool,
+) -> Result<JsonValue, Thrown> {
+    let (strict, parameters) = strict_plan.parameters(tool)?;
+    let mut function = JsonObject::with_capacity(3 + usize::from(include_strict));
+    function.insert("name".to_owned(), tool.name.clone().into());
+    function.insert("description".to_owned(), tool.description.clone().into());
+    function.insert("parameters".to_owned(), parameters);
+    // Some hosts reject the field even when false.
+    if include_strict {
+        function.insert("strict".to_owned(), strict.into());
+    }
+    Ok(JsonValue::from_iter([
+        ("type", JsonValue::from("function")),
+        ("function", JsonValue::Object(function)),
+    ]))
 }

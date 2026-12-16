@@ -27,9 +27,7 @@ use eukhe_types::pi_ai::{
 };
 use serde_json::json;
 
-use super::constrained_sampling::{
-    get_json_schema_tool_parameters, StrictPlan, StrictToolParameters,
-};
+use super::constrained_sampling::StrictPlan;
 use crate::models::{clamp_thinking_level, thinking_level_map};
 use crate::quirks::Quirks;
 use crate::utils::diagnostics::{ErrorObject, Thrown};
@@ -311,16 +309,8 @@ fn google_tools(
     let mut any_strict = false;
     let mut declarations = Vec::with_capacity(tools.len());
     for tool in tools {
-        let strict = strict_plan.resolve(tool, None)? == Some(true);
+        let (strict, parameters) = strict_plan.parameters(tool)?;
         any_strict |= strict;
-        let parameters = get_json_schema_tool_parameters(
-            tool,
-            if strict {
-                StrictToolParameters::Strict
-            } else {
-                StrictToolParameters::AsDeclared
-            },
-        )?;
         let mut declaration = JsonObject::new();
         declaration.insert("name".into(), tool.name.clone().into());
         declaration.insert("description".into(), tool.description.clone().into());

@@ -439,6 +439,36 @@ fn json_schema_config(tool: &Tool) -> Option<JsonSchemaStrictness> {
     }
 }
 
+fn strict_json_schema(
+    tool: &Tool,
+    supports_strict_mode: bool,
+    is_unsupported_keyword: Option<UnsupportedStrictSchemaKeywordCheck<'_>>,
+) -> Result<Option<JsonObject>, ConstrainedSamplingError> {
+    let Some(strictness) = json_schema_config(tool) else {
+        return Ok(None);
+    };
+    let by_strictness = |reason: &str| match strictness {
+        JsonSchemaStrictness::Prefer => Ok(None),
+        JsonSchemaStrictness::Require => Err(ConstrainedSamplingError::Invalid(format!(
+            "Tool \"{}\" requires JSON-schema constrained sampling, but {reason}.",
+            tool.name
+        ))),
+    };
+    if !supports_strict_mode {
+        return by_strictness("strict tools are unsupported");
+    }
+    match make_strict_json_schema(&tool.parameters, is_unsupported_keyword) {
+        Ok(schema) => Ok(Some(schema)),
+        Err(ConstrainedSamplingError::UnsupportedStrictJsonSchema(message)) => {
+            by_strictness(&message)
+        }
+        Err(
+            error @ (ConstrainedSamplingError::Invalid(_)
+            | ConstrainedSamplingError::GrammarInput { .. }),
+        ) => Err(error),
+    }
+}
+
 /// Decide whether a JSON-schema tool is sent in strict mode (`Some(true)`)
 /// or not (`None`). `is_unsupported_keyword` lets a provider reject extra
 /// keywords its strict mode does not accept, so "prefer" tools fall back to
@@ -452,29 +482,7 @@ pub fn resolve_json_schema_strict_sampling(
     supports_strict_mode: bool,
     is_unsupported_keyword: Option<UnsupportedStrictSchemaKeywordCheck<'_>>,
 ) -> Result<Option<bool>, ConstrainedSamplingError> {
-    let Some(strict) = json_schema_config(tool) else {
-        return Ok(None);
-    };
-    let by_strictness = |reason: &str| match strict {
-        JsonSchemaStrictness::Prefer => Ok(None),
-        JsonSchemaStrictness::Require => Err(ConstrainedSamplingError::Invalid(format!(
-            "Tool \"{}\" requires JSON-schema constrained sampling, but {reason}.",
-            tool.name
-        ))),
-    };
-    if supports_strict_mode {
-        return match make_strict_json_schema(&tool.parameters, is_unsupported_keyword) {
-            Ok(_) => Ok(Some(true)),
-            Err(ConstrainedSamplingError::UnsupportedStrictJsonSchema(message)) => {
-                by_strictness(&message)
-            }
-            Err(
-                error @ (ConstrainedSamplingError::Invalid(_)
-                | ConstrainedSamplingError::GrammarInput { .. }),
-            ) => Err(error),
-        };
-    }
-    by_strictness("strict tools are unsupported")
+    Ok(strict_json_schema(tool, supports_strict_mode, is_unsupported_keyword)?.map(|_| true))
 }
 
 /// What a request's provider takes: strict schemas at all (`supported`),
@@ -566,8 +574,7 @@ impl StrictPlan {
         let mut seen = HashSet::new();
         let mut strict: Vec<&Tool> = Vec::new();
         for tool in tools {
-            if resolve_json_schema_strict_sampling(tool, support.supported, is_unsupported_keyword)?
-                == Some(true)
+            if strict_json_schema(tool, support.supported, is_unsupported_keyword)?.is_some()
                 && seen.insert(tool.name.as_str())
             {
                 strict.push(tool);
@@ -613,9 +620,31 @@ impl StrictPlan {
         tool: &Tool,
         is_unsupported_keyword: Option<UnsupportedStrictSchemaKeywordCheck<'_>>,
     ) -> Result<Option<bool>, ConstrainedSamplingError> {
-        let strict =
-            resolve_json_schema_strict_sampling(tool, self.supported, is_unsupported_keyword)?;
-        Ok(strict.filter(|_| !self.loose.contains(&tool.name)))
+        Ok(self
+            .strict_schema(tool, is_unsupported_keyword)?
+            .map(|_| true))
+    }
+
+    /// Check the current definition before applying the name cap. Two
+    /// definitions of the same tool need not have the same schema.
+    pub(super) fn strict_schema(
+        &self,
+        tool: &Tool,
+        is_unsupported_keyword: Option<UnsupportedStrictSchemaKeywordCheck<'_>>,
+    ) -> Result<Option<JsonObject>, ConstrainedSamplingError> {
+        let schema = strict_json_schema(tool, self.supported, is_unsupported_keyword)?;
+        Ok(schema.filter(|_| !self.loose.contains(&tool.name)))
+    }
+
+    /// The wire flag and the parameters it describes, from one conversion.
+    pub(super) fn parameters(
+        &self,
+        tool: &Tool,
+    ) -> Result<(bool, JsonValue), ConstrainedSamplingError> {
+        Ok(match self.strict_schema(tool, None)? {
+            Some(schema) => (true, JsonValue::Object(schema)),
+            None => (false, tool.parameters.json().clone()),
+        })
     }
 }
 

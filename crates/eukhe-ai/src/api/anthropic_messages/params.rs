@@ -20,9 +20,7 @@ use super::{
 use crate::api::cache_breakpoints::{
     has_assistant_cache_breakpoint, has_cache_breakpoint, placed_marks,
 };
-use crate::api::constrained_sampling::{
-    get_json_schema_tool_parameters, StrictPlan, StrictSupport, StrictToolParameters,
-};
+use crate::api::constrained_sampling::{StrictPlan, StrictSupport};
 use crate::api::simple_options::thinking_budget_for_level;
 use crate::api::tool_result_content::sent_blocks;
 use crate::api::transform_messages::transform_messages;
@@ -700,10 +698,10 @@ fn is_anthropic_strict_unsupported_keyword(key: &str, value: &JsonValue) -> bool
 }
 
 /// A tool's schema field: absent or `null` reads as `empty`.
-fn schema_field(parameters: &JsonValue, key: &str, empty: JsonValue) -> JsonValue {
+fn schema_field<'a>(parameters: &'a JsonValue, key: &str, empty: &'a JsonValue) -> &'a JsonValue {
     match parameters.get(key) {
         None | Some(JsonValue::Null) => empty,
-        Some(value) => value.clone(),
+        Some(value) => value,
     }
 }
 
@@ -720,32 +718,8 @@ pub(crate) fn convert_tools(
         .iter()
         .enumerate()
         .map(|(index, tool)| {
-            // One answer per tool: whether its schema goes strict.
-            let strict = strict_plan
-                .resolve(tool, Some(&is_anthropic_strict_unsupported_keyword))?
-                == Some(true);
-            let parameters = get_json_schema_tool_parameters(
-                tool,
-                if strict {
-                    StrictToolParameters::Strict
-                } else {
-                    StrictToolParameters::AsDeclared
-                },
-            )?;
-            let properties = schema_field(&parameters, "properties", json!({}));
-            let required = schema_field(&parameters, "required", json!([]));
-            let input_schema = if strict {
-                let mut schema = match &parameters {
-                    JsonValue::Object(object) => object.clone(),
-                    _ => JsonObject::new(),
-                };
-                schema.insert("type".into(), "object".into());
-                schema.insert("properties".into(), properties);
-                schema.insert("required".into(), required);
-                JsonValue::Object(schema)
-            } else {
-                json!({ "type": "object", "properties": properties, "required": required })
-            };
+            let strict_schema =
+                strict_plan.strict_schema(tool, Some(&is_anthropic_strict_unsupported_keyword))?;
             let mut converted = JsonObject::new();
             converted.insert(
                 "name".into(),
@@ -755,9 +729,22 @@ pub(crate) fn convert_tools(
             if supports_eager_tool_input_streaming {
                 converted.insert("eager_input_streaming".into(), true.into());
             }
-            if strict {
+            let input_schema = if let Some(mut schema) = strict_schema {
                 converted.insert("strict".into(), true.into());
-            }
+                // Strict conversion sets type and required, but an empty
+                // object can still lack the properties field.
+                if !schema.contains_key("properties") {
+                    schema.insert("properties".into(), json!({}));
+                }
+                JsonValue::Object(schema)
+            } else {
+                let parameters = tool.parameters.json();
+                json!({
+                    "type": "object",
+                    "properties": schema_field(parameters, "properties", &json!({})),
+                    "required": schema_field(parameters, "required", &json!([])),
+                })
+            };
             converted.insert("input_schema".into(), input_schema);
             if let Some(cache_control) = cache_control.filter(|_| index == last) {
                 converted.insert("cache_control".into(), cache_control.clone());

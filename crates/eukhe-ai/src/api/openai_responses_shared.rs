@@ -538,46 +538,44 @@ pub fn convert_responses_tools(
     tools
         .iter()
         .map(|tool| {
-            if let Some(grammar) =
+            let (kind, (field, value), strict) = if let Some(grammar) =
                 resolve_grammar_constrained_sampling(tool, supports_openai_grammar_tools)?
             {
-                let mut item = JsonObject::new();
-                item.insert("type".to_owned(), json!("custom"));
-                item.insert("name".to_owned(), json!(tool.name));
-                item.insert("description".to_owned(), json!(tool.description));
-                item.insert(
-                    "format".to_owned(),
-                    json!({
-                        "type": "grammar",
-                        "syntax": grammar.format,
-                        "definition": grammar.definition,
-                    }),
-                );
-                if defer_loading {
-                    item.insert("defer_loading".to_owned(), json!(true));
-                }
-                return Ok(JsonValue::Object(item));
-            }
-
-            let constrained_strict = strict_plan.resolve(tool, None)?;
-            let strict = constrained_strict.map_or(default_strict, Some);
-            let mut item = JsonObject::new();
-            item.insert("type".to_owned(), json!("function"));
-            item.insert("name".to_owned(), json!(tool.name));
-            item.insert("description".to_owned(), json!(tool.description));
-            let parameters_mode = if strict == Some(true) {
-                StrictToolParameters::Strict
+                let format = json!({
+                    "type": "grammar",
+                    "syntax": grammar.format,
+                    "definition": grammar.definition,
+                });
+                ("custom", ("format", format), None)
             } else {
-                StrictToolParameters::AsDeclared
+                // The plan has checked every tool. A true default forces
+                // a strict schema even for tools beyond the cap.
+                let (strict, parameters) = if default_strict == Some(true) {
+                    (
+                        Some(true),
+                        get_json_schema_tool_parameters(tool, StrictToolParameters::Strict)?,
+                    )
+                } else {
+                    let (strict, parameters) = strict_plan.parameters(tool)?;
+                    (strict.then_some(true).or(default_strict), parameters)
+                };
+                (
+                    "function",
+                    ("parameters", parameters),
+                    supports_strict_mode.then_some(strict),
+                )
             };
-            item.insert(
-                "parameters".to_owned(),
-                get_json_schema_tool_parameters(tool, parameters_mode)?,
+            let mut item = JsonObject::with_capacity(
+                4 + usize::from(defer_loading) + usize::from(strict.is_some()),
             );
+            item.insert("type".to_owned(), kind.into());
+            item.insert("name".to_owned(), tool.name.clone().into());
+            item.insert("description".to_owned(), tool.description.clone().into());
+            item.insert(field.to_owned(), value);
             if defer_loading {
-                item.insert("defer_loading".to_owned(), json!(true));
+                item.insert("defer_loading".to_owned(), true.into());
             }
-            if supports_strict_mode {
+            if let Some(strict) = strict {
                 item.insert("strict".to_owned(), json!(strict));
             }
             Ok(JsonValue::Object(item))
