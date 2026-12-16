@@ -137,15 +137,15 @@ fn locale_names() -> Vec<String> {
     }
     let language = base.split('_').next().unwrap_or(base);
     let mut names = Vec::with_capacity(4);
-    if let Some(modifier) = modifier {
-        names.push(format!("{base}@{modifier}"));
-    }
-    names.push(base.to_owned());
-    if language != base {
+    let mut push = |language: &str| {
         if let Some(modifier) = modifier {
             names.push(format!("{language}@{modifier}"));
         }
         names.push(language.to_owned());
+    };
+    push(base);
+    if language != base {
+        push(language);
     }
     names
 }
@@ -440,10 +440,13 @@ impl Entry {
         resolve_executable(argv.first()?, self.working_directory.as_deref())
     }
 
+    fn running(&self, processes: &HashMap<PathBuf, Vec<Pid>>) -> Option<Pid> {
+        self.executable()
+            .and_then(|exe| processes.get(&exe).and_then(|pids| pids.first()).copied())
+    }
+
     fn application(&self, processes: &HashMap<PathBuf, Vec<Pid>>) -> Application {
-        let pid = self
-            .executable()
-            .and_then(|exe| processes.get(&exe).and_then(|pids| pids.first()).copied());
+        let pid = self.running(processes);
         Application {
             id: self.id.clone(),
             name: self.name.clone(),
@@ -535,11 +538,15 @@ fn background_startup_id() -> String {
     format!("eukhe-{}-{nonce}_TIME0", std::process::id())
 }
 
-/// The configured terminal helper running `argv`, never a guessed emulator.
-fn terminal_command(entry: &Entry, argv: &[String]) -> Result<Command, EntryError> {
-    let (program, arguments) = argv.split_first().ok_or(EntryError::NoExec)?;
+/// The configured terminal helper running `program` and `arguments`,
+/// never a guessed emulator.
+fn terminal_command(
+    entry: &Entry,
+    program: &str,
+    arguments: &[String],
+) -> Result<Command, EntryError> {
     let executable = executable_path(program, entry.working_directory.as_deref())
-        .ok_or_else(|| EntryError::Missing(program.clone()))?;
+        .ok_or_else(|| EntryError::Missing(program.to_owned()))?;
     if let Some(helper) = resolve_executable("xdg-terminal-exec", None) {
         let mut command = Command::new(helper);
         if let Some(directory) = &entry.working_directory {
@@ -561,16 +568,17 @@ fn terminal_command(entry: &Entry, argv: &[String]) -> Result<Command, EntryErro
 /// forward and reports it.
 pub(crate) fn open_application(app: &Application, activation: Activation) -> Result<Opened, Error> {
     let entry = read_entry(&app.path, app.id.clone())?;
-    let current = entry.application(&processes());
+    let running = entry.running(&processes());
     let executable = entry.executable();
-    let launched = match current.state {
-        AppState::Running { pid } => pid,
-        AppState::NotRunning => Some(launch(&entry, activation)?),
+    let launched = if let Some(pid) = running {
+        pid
+    } else {
+        launch(&entry, executable.as_deref(), activation)?
     };
     let window = match activation {
         Activation::Background => None,
         Activation::Activate => Some(super::x11::activate_process(
-            launched,
+            Some(launched),
             executable.as_deref(),
         )?),
     };
@@ -581,14 +589,18 @@ pub(crate) fn open_application(app: &Application, activation: Activation) -> Res
 }
 
 /// Spawns the entry's command detached, returning the spawned pid.
-fn launch(entry: &Entry, activation: Activation) -> Result<Pid, EntryError> {
+fn launch(
+    entry: &Entry,
+    executable: Option<&Path>,
+    activation: Activation,
+) -> Result<Pid, EntryError> {
     let argv = entry.argv()?;
+    let (program, arguments) = argv.split_first().ok_or(EntryError::NoExec)?;
     let mut command = match entry.launch {
-        Launch::Terminal => terminal_command(entry, &argv)?,
+        Launch::Terminal => terminal_command(entry, program, arguments)?,
         Launch::Direct => {
-            let (program, arguments) = argv.split_first().ok_or(EntryError::NoExec)?;
-            if entry.executable().is_none() {
-                return Err(EntryError::Missing(program.clone()));
+            if executable.is_none() {
+                return Err(EntryError::Missing(program.to_owned()));
             }
             let mut command = Command::new(program);
             command.args(arguments);

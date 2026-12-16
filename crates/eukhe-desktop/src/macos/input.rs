@@ -73,13 +73,10 @@ impl<'w> Target<'w> {
         let pid = window.pid.and_then(|pid| i32::try_from(pid.0).ok());
         match (pid, windows::server_id(window)) {
             (Some(pid), Some(wid)) => Ok(Self { pid, wid, window }),
-            (None, _) | (_, None) => Err(Error::Refused(Refusal::Platform {
-                detail: format!(
-                    "window {} has no owning process or window number",
-                    window.id
-                )
-                .into(),
-            })),
+            (None, _) | (_, None) => Err(refused(format!(
+                "window {} has no owning process or window number",
+                window.id
+            ))),
         }
     }
 
@@ -109,18 +106,34 @@ fn unavailable(detail: impl Into<Detail>) -> Error {
     })
 }
 
+fn refused(detail: impl Into<Detail>) -> Error {
+    Error::Refused(Refusal::Platform {
+        detail: detail.into(),
+    })
+}
+
 fn input_failed(detail: impl Into<Detail>) -> Error {
     Error::Unverified(Unverified::InputFailed {
         detail: detail.into(),
     })
 }
 
+/// The step's failure for `detail`: `before` when nothing went out, else
+/// `InputFailed`.
+fn sent_error(
+    sent: Sent,
+    detail: impl Into<Detail>,
+    before: impl FnOnce(Detail) -> Error,
+) -> Error {
+    let detail = detail.into();
+    match sent {
+        Sent::Nothing => before(detail),
+        Sent::Some => input_failed(detail),
+    }
+}
+
 fn tagged(event: Option<Event>) -> Result<Event, Error> {
-    let event = event.ok_or_else(|| {
-        Error::Refused(Refusal::Platform {
-            detail: "Quartz did not create an input event".into(),
-        })
-    })?;
+    let event = event.ok_or_else(|| refused("Quartz did not create an input event"))?;
     event.set_field(FIELD_USER_DATA, SYNTHETIC_TAG);
     Ok(event)
 }
@@ -221,20 +234,22 @@ fn post_presses(
     let mut held: Vec<u16> = Vec::new();
     let mut sent = Sent::Nothing;
     for press in presses {
-        if press.edge == Edge::Down {
+        let down = press.edge == Edge::Down;
+        if down {
             if let Err(error) = check(sent) {
                 release(source, &held, &post);
                 return Err(error);
             }
         }
-        let event = match tagged(Event::key(source, press.code, press.edge == Edge::Down)) {
+        let event = match tagged(Event::key(source, press.code, down)) {
             Ok(event) => event,
             Err(error) => {
                 release(source, &held, &post);
-                return Err(match sent {
-                    Sent::Nothing => error,
-                    Sent::Some => input_failed("Quartz stopped creating key events"),
-                });
+                return Err(sent_error(
+                    sent,
+                    "Quartz stopped creating key events",
+                    |_| error,
+                ));
             }
         };
         event.set_flags(press.flags);
@@ -244,9 +259,10 @@ fn post_presses(
         }
         post(&event);
         sent = Sent::Some;
-        match press.edge {
-            Edge::Down => held.push(press.code),
-            Edge::Up => held.retain(|code| *code != press.code),
+        if down {
+            held.push(press.code);
+        } else {
+            held.retain(|code| *code != press.code);
         }
         thread::sleep(KEY_GAP);
     }
@@ -308,10 +324,7 @@ fn keys_still_reach(spi: &Spi, target: &Target<'_>, sent: Sent) -> Result<(), Er
         "keyboard focus left window {} during background input",
         target.wid
     );
-    Err(match sent {
-        Sent::Nothing => unavailable(detail),
-        Sent::Some => input_failed(detail),
-    })
+    Err(sent_error(sent, detail, |detail| unavailable(detail)))
 }
 
 /// Gives `element` keyboard focus in its app, waiting until the app says
@@ -565,6 +578,34 @@ fn left_click(
     Ok(())
 }
 
+/// Posts `count` clicks of one button, checking before each and pausing
+/// between the down and up edges.
+fn clicks(
+    source: &Source,
+    (x, y): (f64, f64),
+    (number, down, up): (u32, u32, u32),
+    count: u8,
+    flags: u64,
+    mut check: impl FnMut(Sent) -> Result<(), Error>,
+    mut emit: impl FnMut(&Event, u8) -> Result<(), Error>,
+) -> Result<(), Error> {
+    for state in 1..=count {
+        check(Sent::Some)?;
+        for kind in [down, up] {
+            let event = tagged(Event::mouse(source, kind, x, y, number))?;
+            event.set_flags(flags);
+            emit(&event, state)?;
+            if kind == down {
+                thread::sleep(PRESS_GAP);
+            }
+        }
+        if state < count {
+            thread::sleep(MULTI_CLICK_GAP);
+        }
+    }
+    Ok(())
+}
+
 /// The CG button number and its down and up event types.
 const fn button_types(button: MouseButton) -> (u32, u32, u32) {
     match button {
@@ -592,29 +633,26 @@ fn button_click(
     check(Sent::Nothing)?;
     hover(spi, source, target, x, y)?;
     thread::sleep(Duration::from_millis(12));
-    for state in 1..=count.max(1) {
-        check(Sent::Some)?;
-        for kind in [down, up] {
-            let event = tagged(Event::mouse(source, kind, x, y, number))?;
-            event.set_flags(flags);
+    clicks(
+        source,
+        (x, y),
+        (number, down, up),
+        count.max(1),
+        flags,
+        check,
+        |event, state| {
             spi.set_fields(
-                &event,
+                event,
                 &[
                     (FIELD_CLICK_STATE, i64::from(state)),
                     (FIELD_BUTTON_NUMBER, i64::from(number)),
                 ],
             );
-            route(spi, target, &event, x, y);
-            spi.post_pointer(target.pid, &event);
-            if kind == down {
-                thread::sleep(PRESS_GAP);
-            }
-        }
-        if state < count {
-            thread::sleep(MULTI_CLICK_GAP);
-        }
-    }
-    Ok(())
+            route(spi, target, event, x, y);
+            spi.post_pointer(target.pid, event);
+            Ok(())
+        },
+    )
 }
 
 /// The user's front app and key window, put back after a takeover.
@@ -647,12 +685,7 @@ impl Foreground<'_> {
             "window {} left the front during the takeover",
             self.target.wid
         );
-        Err(match sent {
-            Sent::Nothing => Error::Refused(Refusal::Platform {
-                detail: detail.into(),
-            }),
-            Sent::Some => input_failed(detail),
-        })
+        Err(sent_error(sent, detail, |detail| refused(detail)))
     }
 }
 
@@ -665,9 +698,10 @@ pub(super) fn takeover<'a, T>(
     input: impl FnOnce(&Foreground<'a>) -> Result<T, Error>,
 ) -> Result<T, Error> {
     let psn = spi.psn_of(target.pid).ok_or_else(|| {
-        Error::Refused(Refusal::Platform {
-            detail: format!("{} has no process serial number", target.window.app).into(),
-        })
+        refused(format!(
+            "{} has no process serial number",
+            target.window.app
+        ))
     })?;
     let previous = spi.front_process();
     let handback = Handback {
@@ -686,13 +720,10 @@ pub(super) fn takeover<'a, T>(
     };
     if !guard::wait_for(ACTIVATION_TIMEOUT, POLL, || foreground.in_front()) {
         hand_back(spi, target, &handback);
-        return Err(Error::Refused(Refusal::Platform {
-            detail: format!(
-                "window {} of {} did not come in front for the takeover",
-                target.wid, target.window.app
-            )
-            .into(),
-        }));
+        return Err(refused(format!(
+            "window {} of {} did not come in front for the takeover",
+            target.wid, target.window.app
+        )));
     }
     let pointer = quartz::pointer();
     let result = input(&foreground);
@@ -751,22 +782,19 @@ pub(super) fn foreground_pointer(
             foreground.check(Sent::Nothing)?;
             tagged(Event::mouse(source, MOUSE_MOVED, at.x, at.y, number))?.post_hid();
             thread::sleep(Duration::from_millis(12));
-            for state in 1..=count.get() {
-                foreground.check(Sent::Some)?;
-                for kind in [down, up] {
-                    let event = tagged(Event::mouse(source, kind, at.x, at.y, number))?;
-                    event.set_flags(flags);
+            clicks(
+                source,
+                (at.x, at.y),
+                (number, down, up),
+                count.get(),
+                flags,
+                |sent| foreground.check(sent),
+                |event, state| {
                     event.set_field(FIELD_CLICK_STATE, i64::from(state));
                     event.post_hid();
-                    if kind == down {
-                        thread::sleep(PRESS_GAP);
-                    }
-                }
-                if state < count.get() {
-                    thread::sleep(MULTI_CLICK_GAP);
-                }
-            }
-            Ok(())
+                    Ok(())
+                },
+            )
         }
         PointerEvent::Scroll { at, delta } => {
             foreground.check(Sent::Nothing)?;

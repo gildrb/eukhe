@@ -22,7 +22,7 @@ use x11rb::rust_connection::RustConnection;
 use x11rb::CURRENT_TIME;
 
 use super::keymap::{self, Keycode, Keymap, Stroke};
-use super::{landed, refused, XError, XWindow, X11};
+use super::{connect_root, input_failed, landed, platform_refusal, XError, XWindow, X11};
 use crate::backend::{Delivery, MouseButton, PointerEvent, Typing};
 use crate::control::intervention::Held;
 use crate::control::{Sent, Token};
@@ -75,13 +75,7 @@ pub(in crate::linux) struct Mpx {
 
 impl Mpx {
     fn acquire() -> Result<Self, XError> {
-        let (conn, screen) = RustConnection::connect(None)?;
-        let root = conn
-            .setup()
-            .roots
-            .get(screen)
-            .map(|screen| screen.root)
-            .ok_or(XError::NoScreen)?;
+        let (conn, root) = connect_root()?;
         xi2(&conn)?;
         let pair = if let Some(pair) = find_pair(&conn)? {
             pair
@@ -140,6 +134,15 @@ fn find_pair(
         .map(|info| (info.deviceid, info.attachment)))
 }
 
+/// The XTEST event type of a button or key edge.
+fn edge_type(press: bool, down: u8, up: u8) -> u8 {
+    if press {
+        down
+    } else {
+        up
+    }
+}
+
 /// XTEST on one connection: the core devices, or the pair its client
 /// pointer names.
 #[derive(Clone, Copy)]
@@ -160,27 +163,39 @@ impl Xtest<'_> {
     }
 
     fn button(&self, press: bool, button: u8) -> Result<(), XError> {
-        let kind = if press {
-            xproto::BUTTON_PRESS_EVENT
-        } else {
-            xproto::BUTTON_RELEASE_EVENT
-        };
-        self.send(kind, button, (0, 0))
+        self.send(
+            edge_type(
+                press,
+                xproto::BUTTON_PRESS_EVENT,
+                xproto::BUTTON_RELEASE_EVENT,
+            ),
+            button,
+            (0, 0),
+        )
     }
 
     fn key(&self, press: bool, code: Keycode) -> Result<(), XError> {
-        let kind = if press {
-            xproto::KEY_PRESS_EVENT
-        } else {
-            xproto::KEY_RELEASE_EVENT
-        };
-        self.send(kind, code.0, (0, 0))
+        self.send(
+            edge_type(press, xproto::KEY_PRESS_EVENT, xproto::KEY_RELEASE_EVENT),
+            code.0,
+            (0, 0),
+        )
     }
 
     /// Waits until the server ran every request sent so far.
     fn sync(&self) -> Result<(), XError> {
         self.conn.get_input_focus()?.reply()?;
         Ok(())
+    }
+}
+
+/// A failure built here: `Refused` before input went out, else
+/// `InputFailed`.
+fn failure(sent: Sent, detail: impl Into<Detail>) -> Error {
+    let detail = detail.into();
+    match sent {
+        Sent::Nothing => platform_refusal(detail),
+        Sent::Some => input_failed(detail),
     }
 }
 
@@ -213,23 +228,7 @@ impl<'a> Gesture<'a> {
     }
 
     fn failed(&self, error: &XError) -> Error {
-        match self.sent {
-            Sent::Nothing => refused(error),
-            Sent::Some => landed(error),
-        }
-    }
-
-    /// A refusal built here: `Refused` before input went out, else
-    /// `InputFailed`.
-    fn refuse(&self, detail: String) -> Error {
-        match self.sent {
-            Sent::Nothing => Error::Refused(Refusal::Platform {
-                detail: detail.into(),
-            }),
-            Sent::Some => Error::Unverified(crate::error::Unverified::InputFailed {
-                detail: detail.into(),
-            }),
-        }
+        failure(self.sent, error.to_string())
     }
 
     fn pause(&self, duration: Duration) -> Result<(), Error> {
@@ -269,12 +268,25 @@ impl<'a> Gesture<'a> {
         result
     }
 
+    /// Presses, holds and releases one input, releasing even when the hold
+    /// fails.
+    fn press_release(
+        &mut self,
+        press: impl FnOnce(Xtest<'a>) -> Result<(), XError>,
+        release: impl FnOnce(Xtest<'a>) -> Result<(), XError>,
+    ) -> Result<(), Error> {
+        self.press(press)?;
+        let held = self.pause(PRESS_HOLD);
+        let released = self.release(release);
+        held.and(released)
+    }
+
     /// Taps `code`: press, hold, release.
     fn tap(&mut self, code: Keycode) -> Result<(), Error> {
-        self.press(|xtest| xtest.key(true, code))?;
-        let held = self.pause(PRESS_HOLD);
-        let released = self.release(|xtest| xtest.key(false, code));
-        held.and(released)
+        self.press_release(
+            |xtest| xtest.key(true, code),
+            |xtest| xtest.key(false, code),
+        )
     }
 
     fn click(&mut self, button: u8, count: u8) -> Result<(), Error> {
@@ -282,10 +294,10 @@ impl<'a> Gesture<'a> {
             if index > 0 {
                 self.pause(CLICK_GAP)?;
             }
-            self.press(|xtest| xtest.button(true, button))?;
-            let held = self.pause(PRESS_HOLD);
-            let released = self.release(|xtest| xtest.button(false, button));
-            held.and(released)?;
+            self.press_release(
+                |xtest| xtest.button(true, button),
+                |xtest| xtest.button(false, button),
+            )?;
         }
         Ok(())
     }
@@ -318,9 +330,9 @@ fn detents(dx: i32, dy: i32) -> [(u8, u32); 2] {
 fn root_point(point: GlobalPoint) -> Result<(i16, i16), Error> {
     match (coordinate(point.x), coordinate(point.y)) {
         (Some(x), Some(y)) => Ok((x, y)),
-        _ => Err(Error::Refused(Refusal::Platform {
-            detail: "the point lies outside the X coordinate range".into(),
-        })),
+        _ => Err(platform_refusal(
+            "the point lies outside the X coordinate range",
+        )),
     }
 }
 
@@ -390,11 +402,7 @@ impl X11 {
             Typing::Text(text) => keymap::plan_text(&keymap, text),
             Typing::Chord(chord) => keymap::plan_chord(&keymap, chord).map(|stroke| vec![stroke]),
         };
-        let strokes = planned.map_err(|error| {
-            Error::Refused(Refusal::Platform {
-                detail: error.to_string().into(),
-            })
-        })?;
+        let strokes = planned.map_err(|error| platform_refusal(error.to_string()))?;
         Ok((keymap, strokes))
     }
 
@@ -407,15 +415,13 @@ impl X11 {
     ) -> Result<(), Error> {
         let target = XWindow::of(&window.id)?;
         let (at, modifiers) = match event {
-            PointerEvent::Click { at, modifiers, .. } => (root_point(*at)?, *modifiers),
-            PointerEvent::Scroll { at, .. } => (root_point(*at)?, Modifiers::NONE),
+            PointerEvent::Click { at, modifiers, .. } => (*at, *modifiers),
+            PointerEvent::Scroll { at, .. } => (*at, Modifiers::NONE),
         };
+        let at = root_point(at)?;
         let keymap = self.keymap()?;
-        let held = keymap::modifier_codes(&keymap, modifiers).map_err(|error| {
-            Error::Refused(Refusal::Platform {
-                detail: error.to_string().into(),
-            })
-        })?;
+        let held = keymap::modifier_codes(&keymap, modifiers)
+            .map_err(|error| platform_refusal(error.to_string()))?;
         match delivery.mode {
             DeliveryMode::Background => {
                 match self.shown_at(at.0, at.1)? {
@@ -594,10 +600,13 @@ fn type_strokes(
             }
             Stroke::Borrowed { keysym } => {
                 let spare = keymap.spare().ok_or_else(|| {
-                    gesture.refuse(format!(
-                        "the keyboard layout lacks keysym {:#x} and has no free keycode to lend it",
-                        keysym.0
-                    ))
+                    failure(
+                        gesture.sent,
+                        format!(
+                            "the keyboard layout lacks keysym {:#x} and has no free keycode to lend it",
+                            keysym.0
+                        ),
+                    )
                 })?;
                 let width = keymap.per_code().max(1);
                 let row = vec![keysym.0; usize::from(width)];

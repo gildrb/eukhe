@@ -78,6 +78,16 @@ enum BusFailure {
     Other(Detail),
 }
 
+fn fdo_gone(error: &zbus::fdo::Error) -> bool {
+    matches!(
+        error,
+        zbus::fdo::Error::UnknownObject(_)
+            | zbus::fdo::Error::ServiceUnknown(_)
+            | zbus::fdo::Error::NameHasNoOwner(_)
+            | zbus::fdo::Error::UnknownMethod(_)
+    )
+}
+
 impl From<zbus::Error> for BusFailure {
     fn from(error: zbus::Error) -> Self {
         const GONE: [&str; 4] = [
@@ -88,13 +98,7 @@ impl From<zbus::Error> for BusFailure {
         ];
         match &error {
             zbus::Error::MethodError(name, ..) if GONE.contains(&name.as_str()) => Self::Gone,
-            zbus::Error::FDO(fdo) => match **fdo {
-                zbus::fdo::Error::UnknownObject(_)
-                | zbus::fdo::Error::ServiceUnknown(_)
-                | zbus::fdo::Error::NameHasNoOwner(_)
-                | zbus::fdo::Error::UnknownMethod(_) => Self::Gone,
-                _ => Self::Other(error.to_string().into()),
-            },
+            zbus::Error::FDO(fdo) if fdo_gone(fdo) => Self::Gone,
             zbus::Error::InputOutput(io) if io.kind() == std::io::ErrorKind::TimedOut => {
                 Self::Silent
             }
@@ -138,12 +142,10 @@ impl Bus {
     pub(super) fn connect(x_address: Option<&str>) -> Self {
         match A11y::connect(x_address) {
             Ok(a11y) => Self::Connected(a11y),
-            Err(failure) => Self::Missing(match failure {
-                BusFailure::Gone | BusFailure::Silent => {
-                    "the accessibility bus does not answer".into()
-                }
-                BusFailure::Other(detail) => detail,
-            }),
+            Err(BusFailure::Gone | BusFailure::Silent) => {
+                Self::Missing("the accessibility bus does not answer".into())
+            }
+            Err(BusFailure::Other(detail)) => Self::Missing(detail),
         }
     }
 
@@ -269,16 +271,16 @@ impl A11y {
             refused("the window names no process, so its accessibility tree is unknown")
         })?;
         let mut titled = Vec::new();
-        for app in self.applications()? {
-            if self.pid_of(&app.bus).ok() != Some(pid) {
-                continue;
-            }
-            for frame in self.frames(&app)? {
-                let name = self.accessible(&frame).and_then(|proxy| read(proxy.name()));
-                if name.is_ok_and(|name| name == window.title) {
-                    titled.push(frame);
-                }
-            }
+        for app in self
+            .applications()?
+            .into_iter()
+            .filter(|app| self.pid_of(&app.bus).ok() == Some(pid))
+        {
+            titled.extend(self.frames(&app)?.into_iter().filter(|frame| {
+                self.accessible(frame)
+                    .and_then(|proxy| read(proxy.name()))
+                    .is_ok_and(|name| name == window.title)
+            }));
         }
         if titled.len() > 1 {
             titled.retain(|frame| {
@@ -287,17 +289,19 @@ impl A11y {
             });
         }
         let mut frames = titled.into_iter();
-        match (frames.next(), frames.next()) {
-            (Some(frame), None) => Ok(frame),
-            (None, _) => Err(refused(format!(
+        let Some(frame) = frames.next() else {
+            return Err(refused(format!(
                 "the window's application exposes no accessibility frame titled {:?}; it may run without AT-SPI",
                 window.title
-            ))),
-            (Some(_), Some(_)) => Err(refused(format!(
+            )));
+        };
+        if frames.next().is_some() {
+            return Err(refused(format!(
                 "several accessibility frames match window {:?}; refusing an ambiguous tree",
                 window.title
-            ))),
+            )));
         }
+        Ok(frame)
     }
 
     fn extents(&self, handle: &AxHandle) -> Result<ElementBounds, Error> {
@@ -338,37 +342,36 @@ impl A11y {
         } else {
             None
         };
-        let value = match value {
-            None if interfaces.is_some_and(|set| set.contains(Interface::Value)) => {
-                self.number(handle).ok().map(|number| number.to_string())
-            }
-            text => text,
-        };
-        let bounds = match bounds {
-            WalkBounds::Read if has(Interface::Component) => self
-                .extents(handle)
+        let value = value.or_else(|| {
+            interfaces
+                .is_some_and(|set| set.contains(Interface::Value))
+                .then(|| self.number(handle).ok().map(|number| number.to_string()))
+                .flatten()
+        });
+        let bounds = if bounds == WalkBounds::Read && has(Interface::Component) {
+            self.extents(handle)
                 .ok()
-                .filter(|bounds| bounds.width > 0.0 && bounds.height > 0.0),
-            WalkBounds::Read | WalkBounds::Skip => None,
+                .filter(|bounds| bounds.width > 0.0 && bounds.height > 0.0)
+        } else {
+            None
         };
         let actions = if has(Interface::Action) {
             self.action_names(handle).unwrap_or_default()
         } else {
             Vec::new()
         };
-        let (child_handles, read_children) = match children {
-            Some(limit) => match children_of(&proxy, count, limit) {
-                Ok(read) => (read, Completeness::Whole),
-                Err(_) => (Vec::new(), Completeness::Partial),
-            },
-            None => (Vec::new(), Completeness::Whole),
-        };
-        let unread_children = match count {
-            Some(count) => Unread::Count(
+        let (child_handles, read_children) =
+            children.map_or((Vec::new(), Completeness::Whole), |limit| {
+                children_of(&proxy, count, limit)
+                    .map_or((Vec::new(), Completeness::Partial), |read| {
+                        (read, Completeness::Whole)
+                    })
+            });
+        let unread_children = count.map_or(Unread::Unknown, |count| {
+            Unread::Count(
                 count.saturating_sub(u32::try_from(child_handles.len()).unwrap_or(u32::MAX)),
-            ),
-            None => Unread::Unknown,
-        };
+            )
+        });
         let props = props(Read {
             native_role: native_role.ok(),
             title,
@@ -408,10 +411,14 @@ impl A11y {
         let state = self
             .accessible(handle)
             .and_then(|proxy| read(proxy.get_state()));
-        match state {
-            Ok(states) if states.contains(State::Defunct) => Liveness::Gone,
-            Err(Error::Refused(Refusal::Vanished)) => Liveness::Gone,
-            Ok(_) | Err(_) => Liveness::Alive,
+        let gone = state
+            .as_ref()
+            .is_ok_and(|states| states.contains(State::Defunct))
+            || matches!(state, Err(Error::Refused(Refusal::Vanished)));
+        if gone {
+            Liveness::Gone
+        } else {
+            Liveness::Alive
         }
     }
 
@@ -451,9 +458,10 @@ impl A11y {
         };
         match (proxy.get_interfaces(), proxy.get_state()) {
             (Ok(interfaces), Ok(states)) => {
-                if interfaces.contains(Interface::EditableText) && states.contains(State::Editable)
-                    || interfaces.contains(Interface::Value)
-                {
+                let editable = interfaces.contains(Interface::EditableText)
+                    && states.contains(State::Editable);
+                let settable = editable || interfaces.contains(Interface::Value);
+                if settable {
                     Settable::Yes
                 } else {
                     Settable::No
@@ -472,10 +480,10 @@ impl A11y {
         if states.contains(State::Defunct) {
             return Err(Error::Refused(Refusal::Vanished));
         }
-        if opens_menu(role, states)
-            && delivery.mode == DeliveryMode::Background
-            && delivery.menus == MenuPress::Refuse
-        {
+        if matches!(
+            (opens_menu(role, states), delivery.mode, delivery.menus),
+            (true, DeliveryMode::Background, MenuPress::Refuse)
+        ) {
             return Err(Error::Refused(Refusal::BackgroundUnavailable {
                 detail: "pressing it opens a menu, which takes the user's keyboard".into(),
             }));
@@ -511,9 +519,13 @@ impl A11y {
         let proxy = self.accessible(handle)?;
         let interfaces = read(proxy.get_interfaces())?;
         if interfaces.contains(Interface::EditableText) {
-            let field = match proxy.get_role() {
-                Ok(Role::PasswordText) | Err(_) => crate::ax::FieldKind::Secure,
-                Ok(_) => crate::ax::FieldKind::Plain,
+            let field = if proxy
+                .get_role()
+                .is_ok_and(|role| role != Role::PasswordText)
+            {
+                crate::ax::FieldKind::Plain
+            } else {
+                crate::ax::FieldKind::Secure
             };
             let editable: EditableTextProxyBlocking<'_> = read(self.proxy(handle))?;
             delivery.before_press(Sent::Nothing)?;
@@ -570,37 +582,45 @@ impl A11y {
             .map_err(|_| refused("the text is too long for one insert"))?;
         let editable: EditableTextProxyBlocking<'_> = read(self.proxy(handle))?;
         delivery.before_press(Sent::Nothing)?;
-        match editable.insert_text(at, text, length) {
-            Ok(true) => Ok(TextRoute::Inserted),
-            Ok(false) => Ok(TextRoute::Declined),
-            Err(error) => Err(ffi::after_request(ffi::failure(error))),
-        }
+        editable
+            .insert_text(at, text, length)
+            .map_err(|error| ffi::after_request(ffi::failure(error)))
+            .map(|inserted| {
+                if inserted {
+                    TextRoute::Inserted
+                } else {
+                    TextRoute::Declined
+                }
+            })
     }
 
     /// Moves keyboard focus to the element; may raise its window.
     pub(super) fn grab_focus(&self, handle: &AxHandle) -> Result<(), Error> {
         let component: ComponentProxyBlocking<'_> = read(self.proxy(handle))?;
-        match component.grab_focus() {
-            Ok(true) => Ok(()),
-            Ok(false) => Err(refused("the element refused keyboard focus")),
-            Err(error) => Err(ffi::after_request(ffi::failure(error))),
-        }
+        component
+            .grab_focus()
+            .map_err(|error| ffi::after_request(ffi::failure(error)))
+            .and_then(|focused| {
+                focused
+                    .then_some(())
+                    .ok_or_else(|| refused("the element refused keyboard focus"))
+            })
     }
 
     pub(super) fn key_focus(&self, handle: &AxHandle) -> Result<KeyFocus, Error> {
         let proxy = self.accessible(handle)?;
-        let states = read(proxy.get_state())?;
-        let app = read(proxy.get_application())?;
+        let (states, app) = (read(proxy.get_state())?, read(proxy.get_application())?);
         let app = AxHandle::of(&app).ok_or_else(|| refused("the element names no application"))?;
         let application: ApplicationProxyBlocking<'_> = read(self.proxy(&app))?;
         let toolkit = application.toolkit_name().unwrap_or_default();
         let version = application.version().unwrap_or_default();
         if toolkit.eq_ignore_ascii_case("gtk") && version.starts_with("3.") {
-            Ok(KeyFocus::Reported(if states.contains(State::Focused) {
+            let focus = if states.contains(State::Focused) {
                 Focus::Focused
             } else {
                 Focus::Unfocused
-            }))
+            };
+            Ok(KeyFocus::Reported(focus))
         } else {
             Ok(KeyFocus::Unreported(toolkit))
         }
@@ -612,24 +632,28 @@ impl A11y {
         let mut current = handle.clone();
         for _ in 0..SEARCH_DEPTH {
             let proxy = self.accessible(&current)?;
-            let role = read(proxy.get_role())?;
-            let parent = AxHandle::of(&read(proxy.parent())?);
-            let parent_role = match &parent {
-                Some(parent) => read(self.accessible(parent)?.get_role())?,
-                None => Role::Invalid,
+            let (role, parent) = (
+                read(proxy.get_role())?,
+                AxHandle::of(&read(proxy.parent())?),
+            );
+            let parent_role = parent.as_ref().map_or(Ok(Role::Invalid), |parent| {
+                read(self.accessible(parent)?.get_role())
+            })?;
+            let parent_kind = if parent_role == Role::Application {
+                Parent::Application
+            } else {
+                Parent::Other
             };
-            let at_top = top_level(role, Parent::Other)
-                || top_level(role, Parent::Application) && parent_role == Role::Application;
-            if at_top {
+            if top_level(role, parent_kind) {
                 return Ok(Frame {
                     pid: self.pid_of(&current.bus)?,
                     title: read(proxy.name())?,
                 });
             }
-            match parent {
-                Some(parent) if parent != current => current = parent,
-                Some(_) | None => break,
-            }
+            let Some(parent) = parent.filter(|parent| parent != &current) else {
+                break;
+            };
+            current = parent;
         }
         Err(refused("the element has no top-level window"))
     }
@@ -662,25 +686,26 @@ impl A11y {
         let value = self.text(handle).map_err(|_| {
             unconfirmed("the selection was set, but the text could not be read back")
         })?;
-        let (start, end) = match text.get_n_selections() {
-            Ok(count) if count > 0 => text
-                .get_selection(0)
-                .map_err(|_| unconfirmed("the selection was set, but could not be read back"))?,
-            Ok(_) | Err(_) => {
-                let caret = text
-                    .caret_offset()
-                    .map_err(|_| unconfirmed("the caret was set, but could not be read back"))?;
-                (caret, caret)
-            }
+        let selected = text.get_n_selections().is_ok_and(|count| count > 0);
+        let (start, end) = if selected {
+            text.get_selection(0)
+                .map_err(|_| unconfirmed("the selection was set, but could not be read back"))?
+        } else {
+            let caret = text
+                .caret_offset()
+                .map_err(|_| unconfirmed("the caret was set, but could not be read back"))?;
+            (caret, caret)
         };
         let range = text::utf16_span(&value, start, end)
             .ok_or_else(|| unconfirmed("the selection read back runs past the element's text"))?;
-        let focus = match self
+        let focus = if self
             .accessible(handle)
             .and_then(|proxy| read(proxy.get_state()))
+            .is_ok_and(|states| states.contains(State::Focused))
         {
-            Ok(states) if states.contains(State::Focused) => Focus::Focused,
-            Ok(_) | Err(_) => Focus::Unfocused,
+            Focus::Focused
+        } else {
+            Focus::Unfocused
         };
         Ok(SelectionReadback {
             range,
@@ -706,11 +731,12 @@ enum Parent {
 /// Frames, dialogs and windows anywhere; file choosers and alerts only as a
 /// child of the application.
 fn top_level(role: atspi::Role, parent: Parent) -> bool {
-    match role {
-        atspi::Role::Frame | atspi::Role::Dialog | atspi::Role::Window => true,
-        atspi::Role::FileChooser | atspi::Role::Alert => parent == Parent::Application,
-        _ => false,
-    }
+    let anywhere = matches!(
+        role,
+        atspi::Role::Frame | atspi::Role::Dialog | atspi::Role::Window
+    );
+    let child = matches!(role, atspi::Role::FileChooser | atspi::Role::Alert);
+    anywhere || child && parent == Parent::Application
 }
 
 /// A combo box, a GTK menu item holding a submenu, or a control that says
@@ -728,14 +754,16 @@ enum Toggle {
 }
 
 fn toggles(role: atspi::Role) -> Toggle {
-    match role {
+    matches!(
+        role,
         atspi::Role::CheckBox
-        | atspi::Role::CheckMenuItem
-        | atspi::Role::RadioButton
-        | atspi::Role::RadioMenuItem
-        | atspi::Role::ToggleButton => Toggle::Yes,
-        _ => Toggle::No,
-    }
+            | atspi::Role::CheckMenuItem
+            | atspi::Role::RadioButton
+            | atspi::Role::RadioMenuItem
+            | atspi::Role::ToggleButton
+    )
+    .then_some(Toggle::Yes)
+    .unwrap_or(Toggle::No)
 }
 
 /// Machine names that activate an element: GTK (`click`, `activate`), Qt
@@ -769,12 +797,15 @@ fn activation<S: AsRef<str>>(names: &[S], toggle: Toggle) -> Option<i32> {
             .iter()
             .position(|name| safe.iter().any(|safe| folds_to(name.as_ref(), safe)))
     };
-    let index = position(&ACTIVATIONS)
-        .or_else(|| position(&["select"]))
-        .or_else(|| match toggle {
-            Toggle::Yes => position(&["check", "uncheck"]),
-            Toggle::No => None,
-        })?;
+    let toggle_names = matches!(toggle, Toggle::Yes).then_some(&["check", "uncheck"][..]);
+    let index = [
+        Some(ACTIVATIONS.as_slice()),
+        Some(&["select"][..]),
+        toggle_names,
+    ]
+    .into_iter()
+    .flatten()
+    .find_map(position)?;
     i32::try_from(index).ok()
 }
 
@@ -785,17 +816,17 @@ fn children_of(
     limit: u32,
 ) -> Result<Vec<AxHandle>, Error> {
     let limit = limit.min(MAX_CHILDREN_READ);
-    match count {
-        Some(count) if count > limit => (0..limit)
+    if count.is_some_and(|count| count > limit) {
+        return (0..limit)
             .filter_map(|index| i32::try_from(index).ok())
             .map(|index| read(proxy.get_child_at_index(index)))
             .filter_map(|child| child.map(|child| AxHandle::of(&child)).transpose())
-            .collect(),
-        Some(_) | None => Ok(read(proxy.get_children())?
-            .iter()
-            .filter_map(AxHandle::of)
-            .collect()),
+            .collect();
     }
+    Ok(read(proxy.get_children())?
+        .iter()
+        .filter_map(AxHandle::of)
+        .collect())
 }
 
 /// What one read of an element answered; `None` where a request failed.
@@ -813,33 +844,37 @@ struct Read {
 }
 
 fn props(read: Read) -> AxProps {
-    let lines = match read.state {
-        Some(states) if states.contains(State::MultiLine) => TextLines::Multi,
-        Some(_) | None => TextLines::Single,
+    let lines = if read
+        .state
+        .is_some_and(|states| states.contains(State::MultiLine))
+    {
+        TextLines::Multi
+    } else {
+        TextLines::Single
     };
-    let label_read = match (&read.native_role, &read.title, &read.description) {
-        (Some(_), Some(_), Some(_)) => Completeness::Whole,
-        _ => Completeness::Partial,
-    };
-    let identity = match (
-        &read.native_role,
-        &read.title,
-        &read.description,
-        read.state,
-    ) {
-        (Some(role), Some(title), Some(description), Some(_)) => {
+    let label_read = matches!(
+        (&read.native_role, &read.title, &read.description),
+        (Some(_), Some(_), Some(_))
+    )
+    .then_some(Completeness::Whole)
+    .unwrap_or(Completeness::Partial);
+    let identity = read
+        .native_role
+        .as_ref()
+        .zip(read.title.as_ref())
+        .zip(read.description.as_ref())
+        .zip(read.state)
+        .map(|(((role, title), description), _)| {
             let mut hasher = DefaultHasher::new();
             (role, title, description, &read.value).hash(&mut hasher);
-            Some(Identity(hasher.finish()))
-        }
-        _ => None,
-    };
-    let fields = match (identity, read.children) {
-        (Some(_), Completeness::Whole) => Completeness::Whole,
-        _ => Completeness::Partial,
-    };
+            Identity(hasher.finish())
+        });
+    let fields = matches!((identity, read.children), (Some(_), Completeness::Whole))
+        .then_some(Completeness::Whole)
+        .unwrap_or(Completeness::Partial);
     let native_role = read.native_role.unwrap_or_else(|| "unknown".to_owned());
     let has = |state| read.state.is_some_and(|states| states.contains(state));
+    let has_any = |states: &[State]| states.iter().any(|state| has(*state));
     AxProps {
         role: AxRole::from_atspi(&native_role, lines),
         native_role,
@@ -849,7 +884,7 @@ fn props(read: Read) -> AxProps {
         role_name: None,
         // GTK4 marks an enabled control only `Sensitive`; toolkits drop both
         // from a greyed-out one.
-        availability: if has(State::Enabled) || has(State::Sensitive) {
+        availability: if has_any(&[State::Enabled, State::Sensitive]) {
             Availability::Enabled
         } else {
             Availability::Disabled

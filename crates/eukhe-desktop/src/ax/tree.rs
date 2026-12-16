@@ -151,6 +151,14 @@ enum Writable {
     ReadOnly,
 }
 
+impl Writable {
+    fn marker(self) -> Option<&'static str> {
+        matches!(self, Writable::Settable)
+            .then_some(" (settable)")
+            .or_else(|| matches!(self, Writable::ReadOnly).then_some(" (readonly)"))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Web {
     Outside,
@@ -211,13 +219,14 @@ impl<'t> Walk<'t> {
     /// The walk of `root`, when it read every element of the window still
     /// there, so it can vouch that an identity is unique there.
     pub(super) fn whole<H: Clone>(&self, root: &H) -> Option<WholeWalk<H>> {
-        (self.truncation == Truncation::Complete
-            && self.skipped == self.vanished
-            && self.fields == Completeness::Whole)
-            .then(|| WholeWalk {
-                root: root.clone(),
-                limits: self.limits,
-            })
+        matches!(
+            (self.truncation, self.fields, self.skipped == self.vanished),
+            (Truncation::Complete, Completeness::Whole, true)
+        )
+        .then(|| WholeWalk {
+            root: root.clone(),
+            limits: self.limits,
+        })
     }
 }
 
@@ -233,31 +242,31 @@ enum Failure {
 }
 
 fn failure(error: &Error) -> Failure {
-    match error {
-        Error::Refused(refusal) => match refusal {
-            Refusal::Vanished => Failure::Vanished,
-            Refusal::Cancelled | Refusal::Timeout | Refusal::Closed => Failure::Fatal,
-            Refusal::NotPermitted { .. }
-            | Refusal::BackgroundUnavailable { .. }
-            | Refusal::StaleRef(_)
-            | Refusal::UserIntervened(_)
-            | Refusal::InputBusy { .. }
-            | Refusal::Window(_)
-            | Refusal::Frame(_)
-            | Refusal::Key(_)
-            | Refusal::Menu(_)
-            | Refusal::Text(_)
-            | Refusal::Application(_)
-            | Refusal::Element(_)
-            | Refusal::Ax { .. }
-            | Refusal::ReadsAs { .. }
-            | Refusal::Capture { .. }
-            | Refusal::Unsupported { .. }
-            | Refusal::ScreenLocked
-            | Refusal::DisplayAsleep
-            | Refusal::Platform { .. } => Failure::Unreadable,
-        },
-        Error::Unverified(_) => Failure::Unreadable,
+    let Error::Refused(refusal) = error else {
+        return Failure::Unreadable;
+    };
+    match refusal {
+        Refusal::Vanished => Failure::Vanished,
+        Refusal::Cancelled | Refusal::Timeout | Refusal::Closed => Failure::Fatal,
+        Refusal::NotPermitted { .. }
+        | Refusal::BackgroundUnavailable { .. }
+        | Refusal::StaleRef(_)
+        | Refusal::UserIntervened(_)
+        | Refusal::InputBusy { .. }
+        | Refusal::Window(_)
+        | Refusal::Frame(_)
+        | Refusal::Key(_)
+        | Refusal::Menu(_)
+        | Refusal::Text(_)
+        | Refusal::Application(_)
+        | Refusal::Element(_)
+        | Refusal::Ax { .. }
+        | Refusal::ReadsAs { .. }
+        | Refusal::Capture { .. }
+        | Refusal::Unsupported { .. }
+        | Refusal::ScreenLocked
+        | Refusal::DisplayAsleep
+        | Refusal::Platform { .. } => Failure::Unreadable,
     }
 }
 
@@ -291,18 +300,17 @@ fn walk_at<'t, A: AxRead>(
     };
     let (props, handles) = match ax.walk_node(&handle, state.bounds, max_children) {
         Ok(node) => node,
-        Err(error) => match (depth, failure(&error)) {
-            (0, _) | (_, Failure::Fatal) => return Err(error),
-            (_, Failure::Vanished) => {
-                state.skipped = state.skipped.saturating_add(1);
+        Err(error) => {
+            let kind = failure(&error);
+            if depth == 0 || matches!(kind, Failure::Fatal) {
+                return Err(error);
+            }
+            state.skipped = state.skipped.saturating_add(1);
+            if matches!(kind, Failure::Vanished) {
                 state.vanished = state.vanished.saturating_add(1);
-                return Ok((None, state));
             }
-            (_, Failure::Unreadable) => {
-                state.skipped = state.skipped.saturating_add(1);
-                return Ok((None, state));
-            }
-        },
+            return Ok((None, state));
+        }
     };
     if props.fields == Completeness::Partial {
         state.fields = Completeness::Partial;
@@ -311,13 +319,16 @@ fn walk_at<'t, A: AxRead>(
         state.truncation = Truncation::Truncated;
         state.unread = state.unread.add(props.unread_children);
     }
-    let web = match (web, &props.role) {
-        (Web::Inside, _) | (Web::Outside, Role::WebArea) => Web::Inside,
-        (Web::Outside, _) => Web::Outside,
-    };
-    let writable = match state.marks {
-        Marks::Read => writable(ax, &handle, &props, web),
-        Marks::Skip => Writable::Unmarked,
+    let web = matches!(
+        (web, &props.role),
+        (Web::Inside, _) | (Web::Outside, Role::WebArea)
+    )
+    .then_some(Web::Inside)
+    .unwrap_or(Web::Outside);
+    let writable = if matches!(state.marks, Marks::Read) {
+        writable(ax, &handle, &props, web)
+    } else {
+        Writable::Unmarked
     };
     let mut children = Vec::with_capacity(handles.len());
     for child in handles {
@@ -343,22 +354,32 @@ fn walk_at<'t, A: AxRead>(
 /// web text field the page declares read-only. Elsewhere the answer proves
 /// nothing (a terminal's text area takes keys yet reports itself unsettable).
 fn writable<A: AxRead>(ax: &mut A, handle: &A::Handle, props: &AxProps, web: Web) -> Writable {
-    let date = web == Web::Outside
-        && matches!(
-            props.role,
+    let date = matches!(
+        (web, &props.role),
+        (
+            Web::Outside,
             Role::DateTimeArea | Role::DateField | Role::TimeField
-        );
-    let page_text = web == Web::Inside
-        && props.availability == Availability::Enabled
-        && matches!(props.role, Role::TextField | Role::TextArea);
+        )
+    );
+    let page_text = matches!(
+        (web, &props.availability, &props.role),
+        (
+            Web::Inside,
+            Availability::Enabled,
+            Role::TextField | Role::TextArea
+        )
+    );
     if !date && !page_text {
         return Writable::Unmarked;
     }
-    match ax.value_settable(handle) {
-        Settable::Yes if date => Writable::Settable,
-        Settable::No if page_text => Writable::ReadOnly,
-        Settable::Yes | Settable::No | Settable::Unknown => Writable::Unmarked,
+    let answer = ax.value_settable(handle);
+    if matches!((answer, date), (Settable::Yes, true)) {
+        return Writable::Settable;
     }
+    if matches!((answer, page_text), (Settable::No, true)) {
+        return Writable::ReadOnly;
+    }
+    Writable::Unmarked
 }
 
 /// Drops unnamed, inactionable elements that carry nothing, keeping every
@@ -370,20 +391,20 @@ fn filter_node<H>(mut node: WalkNode<H>, scope: TreeScope) -> Option<WalkNode<H>
         .into_iter()
         .filter_map(|child| filter_node(child, scope))
         .collect();
-    let kept = match scope {
-        TreeScope::All => true,
-        TreeScope::Interesting => {
-            !node.props.actions.is_empty() || node.props.role.interactable() || node.props.named()
-        }
-    };
+    let kept = scope == TreeScope::All
+        || !node.props.actions.is_empty()
+        || node.props.role.interactable()
+        || node.props.named();
     if kept {
         return Some(node);
     }
-    match node.children.len() {
-        0 => None,
-        1 if !node.props.role.structural() => node.children.pop(),
-        _ => Some(node),
+    if node.children.is_empty() {
+        return None;
     }
+    if node.children.len() == 1 && !node.props.role.structural() {
+        return node.children.pop();
+    }
+    Some(node)
 }
 
 /// What one walk says about whether each identity is unique in its window.
@@ -400,17 +421,18 @@ impl<H: Clone + Eq + std::hash::Hash> ReadIdentities<H> {
         let mut stack: Vec<_> = tree.into_iter().collect();
         while let Some(node) = stack.pop() {
             stack.extend(&node.children);
-            if let Some(identity) = node.props.identity {
-                if !seen.insert(identity) {
-                    shared.insert(identity);
-                }
-            }
+            shared.extend(
+                node.props
+                    .identity
+                    .filter(|identity| !seen.insert(*identity)),
+            );
         }
         let whole = state.whole(root);
-        let rows = match (tree, &whole) {
-            (Some(tree), Some(walk)) => super::stale::row_places(tree, walk),
-            (None, _) | (_, None) => HashMap::new(),
-        };
+        let rows = tree
+            .zip(whole.as_ref())
+            .map_or_else(HashMap::new, |(tree, walk)| {
+                super::stale::row_places(tree, walk)
+            });
         Self {
             shared,
             whole,
@@ -421,11 +443,15 @@ impl<H: Clone + Eq + std::hash::Hash> ReadIdentities<H> {
     /// A twin anywhere in the walk rules naming out; only a whole walk rules
     /// it in.
     fn of(&self, props: &AxProps) -> Uniqueness<'_, H> {
-        match (props.identity, &self.whole) {
-            (Some(identity), _) if self.shared.contains(&identity) => Uniqueness::Shared,
-            (Some(_), Some(walk)) => Uniqueness::Proven(walk),
-            (Some(_), None) | (None, _) => Uniqueness::Unknown,
+        let Some(identity) = props.identity else {
+            return Uniqueness::Unknown;
+        };
+        if self.shared.contains(&identity) {
+            return Uniqueness::Shared;
         }
+        self.whole
+            .as_ref()
+            .map_or(Uniqueness::Unknown, Uniqueness::Proven)
     }
 
     /// Registers the element, then records its row when the walk read the
@@ -473,9 +499,11 @@ impl<H: Clone + Eq> AppFocus<H> {
         if let Self::Unread = self {
             *self = Self::Read(ax.focused_within(handle));
         }
-        match self {
-            Self::Read(Some(focused)) if focused != handle => Focus::Unfocused,
-            Self::Read(_) | Self::Unread => Focus::Focused,
+        let elsewhere = matches!(self, Self::Read(Some(focused)) if focused != handle);
+        if elsewhere {
+            Focus::Unfocused
+        } else {
+            Focus::Focused
         }
     }
 }
@@ -483,20 +511,31 @@ impl<H: Clone + Eq> AppFocus<H> {
 /// Characters of a label or value a line shows before cutting it.
 const SHOWN_CHARS: usize = 200;
 
+/// Characters a quoted line escapes.
+const ESCAPES: &[(char, &str)] = &[
+    ('"', "\\\""),
+    ('\\', "\\\\"),
+    ('\n', "\\n"),
+    ('\r', "\\r"),
+    ('\t', "\\t"),
+];
+
 /// Writes `text` quoted and escaped, at most `shown` characters, so an app
 /// cannot add lines to the output.
 fn write_quoted_chars(out: &mut impl fmt::Write, text: &str, shown: usize) -> fmt::Result {
     out.write_char('"')?;
     for character in text.chars().take(shown) {
-        match character {
-            '"' => out.write_str("\\\"")?,
-            '\\' => out.write_str("\\\\")?,
-            '\n' => out.write_str("\\n")?,
-            '\r' => out.write_str("\\r")?,
-            '\t' => out.write_str("\\t")?,
-            control if control.is_control() => write!(out, "\\u{:04x}", u32::from(control))?,
-            plain => out.write_char(plain)?,
-        }
+        let escaped = ESCAPES
+            .iter()
+            .find_map(|(from, to)| (*from == character).then_some(*to));
+        let written = if let Some(escaped) = escaped {
+            out.write_str(escaped)
+        } else if character.is_control() {
+            write!(out, "\\u{:04x}", u32::from(character))
+        } else {
+            out.write_char(character)
+        };
+        written?;
     }
     out.write_char('"')
 }
@@ -504,18 +543,19 @@ fn write_quoted_chars(out: &mut impl fmt::Write, text: &str, shown: usize) -> fm
 /// An app-controlled label, quoted and cut at [`SHOWN_CHARS`].
 pub(crate) fn write_quoted_label(out: &mut impl fmt::Write, text: &str) -> fmt::Result {
     write_quoted_chars(out, text, SHOWN_CHARS)?;
-    if text.chars().nth(SHOWN_CHARS).is_some() {
-        out.write_char('…')?;
-    }
-    Ok(())
+    text.chars()
+        .nth(SHOWN_CHARS)
+        .map_or(Ok(()), |_| out.write_char('…'))
 }
 
 /// A label or value on a line, with how much was cut.
 fn write_quoted(out: &mut impl fmt::Write, text: &str) -> fmt::Result {
     write_quoted_chars(out, text, SHOWN_CHARS)?;
-    match text.chars().count().checked_sub(SHOWN_CHARS) {
-        Some(hidden) if hidden > 0 => write!(out, "… (+{} chars)", Grouped(hidden)),
-        Some(_) | None => Ok(()),
+    let hidden = text.chars().count().saturating_sub(SHOWN_CHARS);
+    if hidden > 0 {
+        write!(out, "… (+{} chars)", Grouped(hidden))
+    } else {
+        Ok(())
     }
 }
 
@@ -582,13 +622,12 @@ impl ActionName {
     /// which an app could otherwise use to write its own lines.
     fn parse(action: &str) -> Option<Self> {
         let name = action
-            .get(..2)?
-            .eq_ignore_ascii_case("AX")
-            .then(|| &action[2..])?;
-        if name.is_empty()
-            || name.len() > MAX_SHOWN_ACTION
-            || !name.bytes().all(|byte| byte.is_ascii_alphanumeric())
-        {
+            .get(..2)
+            .filter(|prefix| prefix.eq_ignore_ascii_case("AX"))
+            .map(|_| &action[2..])?;
+        let valid = (1..=MAX_SHOWN_ACTION).contains(&name.len())
+            && name.bytes().all(|byte| byte.is_ascii_alphanumeric());
+        if !valid {
             return None;
         }
         let implied = IMPLIED
@@ -602,32 +641,28 @@ impl ActionName {
     }
 
     fn implied_by(&self, role: &Role) -> bool {
-        match self.implied {
-            Implied::Never => false,
-            Implied::ByPress => role.pressable(),
-            Implied::ByTextInput => role.text_input(),
-            Implied::Always => true,
-        }
+        matches!(self.implied, Implied::Always)
+            || (matches!(self.implied, Implied::ByPress) && role.pressable())
+            || (matches!(self.implied, Implied::ByTextInput) && role.text_input())
     }
 }
 
 /// The actions an element offers beyond what its role implies, each once.
 /// A control without its own press lists them all.
 fn shown_actions(props: &AxProps, names: ActionNames) -> Vec<ActionName> {
-    match names {
-        ActionNames::Hidden => return Vec::new(),
-        ActionNames::Ax => {}
+    if names == ActionNames::Hidden {
+        return Vec::new();
     }
     let mut shown: Vec<ActionName> = Vec::new();
-    for action in props
+    props
         .actions
         .iter()
         .filter_map(|action| ActionName::parse(action))
-    {
-        if !shown.contains(&action) {
-            shown.push(action);
-        }
-    }
+        .for_each(|action| {
+            if !shown.contains(&action) {
+                shown.push(action);
+            }
+        });
     let role = &props.role;
     if !role.pressable()
         || shown
@@ -650,48 +685,46 @@ struct Line<'a> {
     actions: &'a [ActionName],
 }
 
+fn write_marker(out: &mut impl fmt::Write, marker: Option<&str>) -> fmt::Result {
+    marker.map_or(Ok(()), |marker| out.write_str(marker))
+}
+
 impl fmt::Display for Line<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "- {}", self.props.role)?;
-        if let Some(label) = self.props.label() {
+        self.props.label().map_or(Ok(()), |label| {
             f.write_char(' ')?;
-            write_quoted(f, label)?;
-        }
+            write_quoted(f, label)
+        })?;
         write!(f, " [ref={}]", self.reference)?;
-        if let Some(app) = self.app {
-            write!(f, " app={app}")?;
-        }
-        if let Some(value) = self
-            .props
+        self.app.map_or(Ok(()), |app| write!(f, " app={app}"))?;
+        self.props
             .value
             .as_deref()
             .filter(|value| !value.is_empty())
-        {
-            f.write_str(": ")?;
-            write_quoted(f, value)?;
-        }
-        match self.props.availability {
-            Availability::Enabled => {}
-            Availability::Disabled => f.write_str(" (disabled)")?,
-        }
-        match self.writable {
-            Writable::Unmarked => {}
-            Writable::Settable => f.write_str(" (settable)")?,
-            Writable::ReadOnly => f.write_str(" (readonly)")?,
-        }
-        match self.props.selection {
-            Selection::Unselected => {}
-            Selection::Selected => f.write_str(" (selected)")?,
-        }
-        match self.focus {
-            Focus::Unfocused => {}
-            Focus::Focused => f.write_str(" (focused)")?,
-        }
+            .map_or(Ok(()), |value| {
+                f.write_str(": ")?;
+                write_quoted(f, value)
+            })?;
+        write_marker(
+            f,
+            (self.props.availability == Availability::Disabled).then_some(" (disabled)"),
+        )?;
+        write_marker(f, self.writable.marker())?;
+        write_marker(
+            f,
+            (self.props.selection == Selection::Selected).then_some(" (selected)"),
+        )?;
+        write_marker(f, (self.focus == Focus::Focused).then_some(" (focused)"))?;
         let hidden = self.actions.len().saturating_sub(MAX_SHOWN_ACTIONS);
-        for (index, action) in self.actions.iter().take(MAX_SHOWN_ACTIONS).enumerate() {
-            f.write_str(if index == 0 { " actions=" } else { "," })?;
-            f.write_str(&action.name)?;
-        }
+        self.actions
+            .iter()
+            .take(MAX_SHOWN_ACTIONS)
+            .enumerate()
+            .try_for_each(|(index, action)| {
+                f.write_str(if index == 0 { " actions=" } else { "," })?;
+                f.write_str(&action.name)
+            })?;
         if hidden > 0 {
             write!(f, "… (+{hidden} more)")?;
         }
@@ -742,9 +775,7 @@ fn print_node<A: AxRead>(
     if !text.is_empty() {
         text.push('\n');
     }
-    for _ in 0..depth {
-        text.push_str("  ");
-    }
+    (0..depth).for_each(|_| text.push_str("  "));
     let actions = shown_actions(&props, printer.names);
     write!(
         text,
@@ -758,11 +789,9 @@ fn print_node<A: AxRead>(
             actions: &actions,
         }
     )?;
-    let mut lines = 1;
-    for child in children {
-        lines += print_node(child, depth + 1, printer, ax, registry, focus, text)?;
-    }
-    Ok(lines)
+    children.into_iter().try_fold(1u32, |lines, child| {
+        print_node(child, depth + 1, printer, ax, registry, focus, text).map(|count| lines + count)
+    })
 }
 
 /// Unreachable for `String`; kept as a typed failure, not a panic.
@@ -796,19 +825,22 @@ pub(crate) fn snapshot<A: AxRead>(
         identities: &identities,
     };
     let mut text = String::new();
-    let nodes = match tree.and_then(|node| filter_node(node, options.scope)) {
-        Some(node) => print_node(
-            node,
-            0,
-            &printer,
-            ax,
-            registry,
-            &mut AppFocus::Unread,
-            &mut text,
-        )
-        .map_err(format_failed)?,
-        None => 0,
-    };
+    let nodes = tree
+        .and_then(|node| filter_node(node, options.scope))
+        .map(|node| {
+            print_node(
+                node,
+                0,
+                &printer,
+                ax,
+                registry,
+                &mut AppFocus::Unread,
+                &mut text,
+            )
+        })
+        .transpose()
+        .map_err(format_failed)?
+        .unwrap_or(0);
     registry.end_snapshot(&window.id, generation);
     write_notes(&mut text, &state).map_err(format_failed)?;
     Ok(Tree {
@@ -818,11 +850,15 @@ pub(crate) fn snapshot<A: AxRead>(
     })
 }
 
+fn line_break(text: &mut String) {
+    if !text.is_empty() {
+        text.push('\n');
+    }
+}
+
 fn write_notes(text: &mut String, state: &Walk<'_>) -> fmt::Result {
     if state.truncation == Truncation::Truncated {
-        if !text.is_empty() {
-            text.push('\n');
-        }
+        line_break(text);
         write!(text, "… truncated ({} nodes)", state.visited)?;
         match state.unread {
             Unread::Unknown => text.push_str("; some children not read"),
@@ -831,9 +867,7 @@ fn write_notes(text: &mut String, state: &Walk<'_>) -> fmt::Result {
         }
     }
     if state.skipped > 0 {
-        if !text.is_empty() {
-            text.push('\n');
-        }
+        line_break(text);
         write!(text, "… skipped {} unreadable nodes", state.skipped)?;
     }
     Ok(())
@@ -846,18 +880,23 @@ const ROLE_ALIASES: &[(&str, Role)] = &[("radiobutton", Role::Radio)];
 /// native roles and aliases.
 fn matches_role(props: &AxProps, query: &str, compact: &str) -> bool {
     let printed = props.role.name();
-    printed.contains(query)
-        || (!compact.is_empty()
-            && ((compact.len() != query.len() && printed.contains(compact))
-                || props
-                    .native_role
-                    .chars()
-                    .filter(|c| !matches!(c, ' ' | '_' | '-'))
-                    .flat_map(char::to_lowercase)
-                    .eq(compact.chars())
-                || ROLE_ALIASES
-                    .iter()
-                    .any(|(alias, role)| compact == *alias && props.role == *role)))
+    if printed.contains(query) {
+        return true;
+    }
+    if compact.is_empty() {
+        return false;
+    }
+    let native = props
+        .native_role
+        .chars()
+        .filter(|c| !matches!(c, ' ' | '_' | '-'))
+        .flat_map(char::to_lowercase)
+        .eq(compact.chars());
+    let alias = ROLE_ALIASES
+        .iter()
+        .filter(|(alias, _)| compact == *alias)
+        .any(|(_, role)| props.role == *role);
+    (compact.len() != query.len() && printed.contains(compact)) || native || alias
 }
 
 fn contains_folded(actual: Option<&str>, needle: Option<&str>) -> bool {

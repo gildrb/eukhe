@@ -21,7 +21,7 @@ use x11rb::rust_connection::RustConnection;
 use x11rb::CURRENT_TIME;
 
 use crate::control::Token;
-use crate::error::{Error, Refusal, Unverified, WindowError};
+use crate::error::{Detail, Error, Refusal, Unverified, WindowError};
 use crate::geometry::GlobalRect;
 use crate::types::{Focus, Pid, Support, Window, WindowId};
 
@@ -100,27 +100,41 @@ pub(super) enum XError {
     NoPair,
 }
 
+/// A refusal the platform reports in its own words.
+pub(super) fn platform_refusal(detail: impl Into<Detail>) -> Error {
+    Error::Refused(Refusal::Platform {
+        detail: detail.into(),
+    })
+}
+
+/// A failure once input went out: some of it may have landed.
+pub(super) fn input_failed(detail: impl Into<Detail>) -> Error {
+    Error::Unverified(Unverified::InputFailed {
+        detail: detail.into(),
+    })
+}
+
+fn ax_refusal(detail: &'static str) -> Error {
+    Error::Refused(Refusal::Ax {
+        detail: detail.into(),
+    })
+}
+
 impl From<XError> for Error {
     /// A failed query sent nothing.
     fn from(error: XError) -> Self {
-        Self::Refused(Refusal::Platform {
-            detail: error.to_string().into(),
-        })
+        refused(&error)
     }
 }
 
 /// A failure once input went out: some of it may have landed.
 pub(super) fn landed(error: &XError) -> Error {
-    Error::Unverified(Unverified::InputFailed {
-        detail: error.to_string().into(),
-    })
+    input_failed(error.to_string())
 }
 
 /// A failure before input went out.
 pub(super) fn refused(error: &XError) -> Error {
-    Error::Refused(Refusal::Platform {
-        detail: error.to_string().into(),
-    })
+    platform_refusal(error.to_string())
 }
 
 /// The extensions this server offers that the backend uses.
@@ -178,26 +192,34 @@ pub(super) struct X11 {
     pair: Pair,
 }
 
+/// Connects to the display and finds the root window of its screen.
+pub(super) fn connect_root() -> Result<(RustConnection, xproto::Window), XError> {
+    let (conn, screen) = RustConnection::connect(None)?;
+    let root = conn
+        .setup()
+        .roots
+        .get(screen)
+        .map(|screen| screen.root)
+        .ok_or(XError::NoScreen)?;
+    Ok((conn, root))
+}
+
 impl X11 {
     pub(super) fn open() -> Result<Self, XError> {
-        let (conn, screen) = RustConnection::connect(None)?;
-        let root = conn
-            .setup()
-            .roots
-            .get(screen)
-            .map(|screen| screen.root)
-            .ok_or(XError::NoScreen)?;
+        let (conn, root) = connect_root()?;
         let atoms = Atoms::new(&conn)?.reply()?;
         let extensions = Extensions {
             xtest: present(&conn, x11rb::protocol::xtest::X11_EXTENSION_NAME)?,
-            xinput: match present(&conn, x11rb::protocol::xinput::X11_EXTENSION_NAME)? {
-                Support::Supported => input::xi2(&conn)?,
-                Support::Unsupported => Support::Unsupported,
-            },
-            composite: match present(&conn, x11rb::protocol::composite::X11_EXTENSION_NAME)? {
-                Support::Supported => capture::composite(&conn)?,
-                Support::Unsupported => Support::Unsupported,
-            },
+            xinput: present_with(
+                &conn,
+                x11rb::protocol::xinput::X11_EXTENSION_NAME,
+                input::xi2,
+            )?,
+            composite: present_with(
+                &conn,
+                x11rb::protocol::composite::X11_EXTENSION_NAME,
+                capture::composite,
+            )?,
         };
         Ok(Self {
             conn,
@@ -214,14 +236,12 @@ impl X11 {
 
     /// The accessibility bus address the X root publishes (`AT_SPI_BUS`).
     pub(super) fn atspi_address(&self) -> Option<String> {
-        let reply = self
-            .property(
-                self.root,
-                self.atoms.AT_SPI_BUS,
-                AtomEnum::STRING.into(),
-                1024,
-            )
-            .ok()??;
+        let reply = self.optional_property(
+            self.root,
+            self.atoms.AT_SPI_BUS,
+            AtomEnum::STRING.into(),
+            1024,
+        )?;
         String::from_utf8(reply.value)
             .ok()
             .filter(|address| !address.is_empty())
@@ -241,15 +261,25 @@ impl X11 {
         Ok((reply.type_ != x11rb::NONE).then_some(reply))
     }
 
+    /// A property read, treating a failed read as absent.
+    fn optional_property(
+        &self,
+        window: xproto::Window,
+        property: xproto::Atom,
+        type_: xproto::Atom,
+        longs: u32,
+    ) -> Option<xproto::GetPropertyReply> {
+        self.property(window, property, type_, longs)
+            .unwrap_or_default()
+    }
+
     fn cardinals(
         &self,
         window: xproto::Window,
         property: xproto::Atom,
         count: u32,
     ) -> Option<Vec<u32>> {
-        let reply = self
-            .property(window, property, AtomEnum::CARDINAL.into(), count)
-            .ok()??;
+        let reply = self.optional_property(window, property, AtomEnum::CARDINAL.into(), count)?;
         let values = reply.value32()?.collect();
         Some(values)
     }
@@ -263,9 +293,7 @@ impl X11 {
         window: xproto::Window,
         property: xproto::Atom,
     ) -> Option<xproto::Window> {
-        let reply = self
-            .property(window, property, AtomEnum::WINDOW.into(), 1)
-            .ok()??;
+        let reply = self.optional_property(window, property, AtomEnum::WINDOW.into(), 1)?;
         let first = reply.value32()?.next();
         first.filter(|id| *id != x11rb::NONE)
     }
@@ -286,15 +314,12 @@ impl X11 {
     }
 
     fn title(&self, window: XWindow) -> String {
-        let utf8 = self
-            .property(
-                window.0,
-                self.atoms._NET_WM_NAME,
-                self.atoms.UTF8_STRING,
-                1024,
-            )
-            .ok()
-            .flatten();
+        let utf8 = self.optional_property(
+            window.0,
+            self.atoms._NET_WM_NAME,
+            self.atoms.UTF8_STRING,
+            1024,
+        );
         if let Some(reply) = utf8 {
             return String::from_utf8_lossy(&reply.value).into_owned();
         }
@@ -316,14 +341,12 @@ impl X11 {
     /// The application name: the `WM_CLASS` class, else the process name.
     fn app(&self, window: XWindow, pid: Option<Pid>) -> String {
         let class = self
-            .property(
+            .optional_property(
                 window.0,
                 AtomEnum::WM_CLASS.into(),
                 AtomEnum::STRING.into(),
                 256,
             )
-            .ok()
-            .flatten()
             .and_then(|reply| wm_class(&reply.value).map(str::to_owned));
         class
             .or_else(|| {
@@ -334,16 +357,12 @@ impl X11 {
 
     fn kind(&self, window: XWindow) -> Kind {
         let atoms = &self.atoms;
-        let Some(types) = self
-            .property(
-                window.0,
-                atoms._NET_WM_WINDOW_TYPE,
-                AtomEnum::ATOM.into(),
-                16,
-            )
-            .ok()
-            .flatten()
-        else {
+        let Some(types) = self.optional_property(
+            window.0,
+            atoms._NET_WM_WINDOW_TYPE,
+            AtomEnum::ATOM.into(),
+            16,
+        ) else {
             return Kind::Normal;
         };
         let table = [
@@ -561,13 +580,10 @@ impl X11 {
             .filter(|window| window.pid == Some(pid) && window.title == title);
         match (matches.next(), matches.next()) {
             (Some(window), None) => Ok(window),
-            (None, _) => Err(Error::Refused(Refusal::Ax {
-                detail: "the element's frame has no matching X window".into(),
-            })),
-            (Some(_), Some(_)) => Err(Error::Refused(Refusal::Ax {
-                detail: "the element's frame matches several X windows; refusing ambiguous input"
-                    .into(),
-            })),
+            (None, _) => Err(ax_refusal("the element's frame has no matching X window")),
+            (Some(_), Some(_)) => Err(ax_refusal(
+                "the element's frame matches several X windows; refusing ambiguous input",
+            )),
         }
     }
 
@@ -599,39 +615,50 @@ impl X11 {
         Ok(None)
     }
 
+    /// Whether the core keyboard focus is on `window` or inside it.
+    fn focus_within(&self, window: XWindow) -> bool {
+        self.conn
+            .get_input_focus()
+            .ok()
+            .and_then(|cookie| cookie.reply().ok())
+            .is_some_and(|reply| self.is_within(reply.focus, window))
+    }
+
+    /// Asks the window manager to activate `window`, as a pager would.
+    fn request_activation(
+        &self,
+        window: xproto::Window,
+        current: xproto::Window,
+    ) -> Result<(), ConnectionError> {
+        // Source 2: a pager, which window managers honour without focus
+        // stealing prevention.
+        let event = ClientMessageEvent::new(
+            32,
+            window,
+            self.atoms._NET_ACTIVE_WINDOW,
+            [2, CURRENT_TIME, current, 0, 0],
+        );
+        self.conn
+            .send_event(
+                false,
+                self.root,
+                EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+                event,
+            )
+            .map(|_| ())
+    }
+
     /// Makes `window` the focused window, waiting until the window manager
     /// (or, without one, the server) confirms it. Nothing reaches the app.
     fn activate(&self, window: XWindow, token: &Token) -> Result<(), Error> {
-        let focused = |this: &Self| {
-            this.conn
-                .get_input_focus()
-                .ok()
-                .and_then(|cookie| cookie.reply().ok())
-                .is_some_and(|reply| this.is_within(reply.focus, window))
-        };
-        if focused(self) {
+        if self.focus_within(window) {
             return Ok(());
         }
         let request = if self.managed() {
             let active = self
                 .window_property(self.root, self.atoms._NET_ACTIVE_WINDOW)
                 .unwrap_or(x11rb::NONE);
-            // Source 2: a pager, which window managers honour without focus
-            // stealing prevention.
-            let event = ClientMessageEvent::new(
-                32,
-                window.0,
-                self.atoms._NET_ACTIVE_WINDOW,
-                [2, CURRENT_TIME, active, 0, 0],
-            );
-            self.conn
-                .send_event(
-                    false,
-                    self.root,
-                    EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
-                    event,
-                )
-                .map(|_| ())
+            self.request_activation(window.0, active)
         } else {
             self.conn
                 .configure_window(
@@ -649,20 +676,17 @@ impl X11 {
             .map_err(|error| Error::from(XError::from(error)))?;
         let deadline = Instant::now() + ACTIVATION_BUDGET;
         while Instant::now() < deadline {
-            if focused(self) {
+            if self.focus_within(window) {
                 return Ok(());
             }
             token.wait(FOCUS_POLL)?;
         }
-        Err(Error::Refused(Refusal::Platform {
-            detail: format!(
-                "window {} did not take the keyboard focus within {} ms (it may be minimized, on \
-                 another workspace or behind a modal dialog)",
-                window.0,
-                ACTIVATION_BUDGET.as_millis()
-            )
-            .into(),
-        }))
+        Err(platform_refusal(format!(
+            "window {} did not take the keyboard focus within {} ms (it may be minimized, on \
+             another workspace or behind a modal dialog)",
+            window.0,
+            ACTIVATION_BUDGET.as_millis()
+        )))
     }
 
     /// The focus and pointer a takeover hands back.
@@ -683,31 +707,12 @@ impl X11 {
     /// Gives focus back to the user's window while `target` still holds it,
     /// and the pointer back when the takeover left it where it moved it.
     fn hand_back(&self, user: &UserState, target: XWindow, moved_to: Option<(i16, i16)>) {
-        let still_ours = self
-            .conn
-            .get_input_focus()
-            .ok()
-            .and_then(|cookie| cookie.reply().ok())
-            .is_some_and(|reply| self.is_within(reply.focus, target));
-        if still_ours {
+        if self.focus_within(target) {
             match user.active.filter(|active| *active != target.0) {
                 Some(active) => {
-                    let event = ClientMessageEvent::new(
-                        32,
-                        active,
-                        self.atoms._NET_ACTIVE_WINDOW,
-                        [2, CURRENT_TIME, target.0, 0, 0],
-                    );
                     // Best effort: the input already landed, so a failed
                     // hand-back must not fail the step and invite a retry.
-                    self.conn
-                        .send_event(
-                            false,
-                            self.root,
-                            EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
-                            event,
-                        )
-                        .ok();
+                    self.request_activation(active, target.0).ok();
                 }
                 None if user.focus > 1 => {
                     self.conn
@@ -752,6 +757,18 @@ fn present(conn: &RustConnection, name: &'static str) -> Result<Support, XError>
     )
 }
 
+/// Probes an extension only when the server offers it.
+fn present_with(
+    conn: &RustConnection,
+    name: &'static str,
+    probe: impl FnOnce(&RustConnection) -> Result<Support, XError>,
+) -> Result<Support, XError> {
+    match present(conn, name)? {
+        Support::Supported => probe(conn),
+        Support::Unsupported => Ok(Support::Unsupported),
+    }
+}
+
 /// The class of a `WM_CLASS` value `instance\0class\0`.
 fn wm_class(value: &[u8]) -> Option<&str> {
     let mut parts = value.split(|byte| *byte == 0);
@@ -792,11 +809,10 @@ pub(in crate::linux) fn activate_process(
             return Ok(window);
         }
         if Instant::now() >= deadline {
-            return Err(Error::Refused(Refusal::Platform {
-                detail: "the application runs, but no window of its process appeared within 5 s; \
-                         wrappers and sandboxes may hide it"
-                    .into(),
-            }));
+            return Err(platform_refusal(
+                "the application runs, but no window of its process appeared within 5 s; \
+                 wrappers and sandboxes may hide it",
+            ));
         }
         token.wait(FOCUS_POLL)?;
     }

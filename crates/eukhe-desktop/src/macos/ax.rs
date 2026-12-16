@@ -76,6 +76,7 @@ const IDENTIFYING: [usize; 11] = [
 
 /// Which slice of [`NODE_ATTRIBUTES`] one read requests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(usize)]
 pub(super) enum NodeRead {
     Walk,
     WalkWithBounds,
@@ -83,6 +84,10 @@ pub(super) enum NodeRead {
 }
 
 impl NodeRead {
+    /// Every read, in discriminant order, so a [`Requests`] array indexes
+    /// directly by `read as usize`.
+    const ALL: [Self; 3] = [Self::Walk, Self::WalkWithBounds, Self::Props];
+
     const fn attributes(self) -> Range<usize> {
         match self {
             Self::Walk => CHILDREN..POSITION,
@@ -101,27 +106,18 @@ impl NodeRead {
 
 /// Each [`NodeRead`]'s names as the array it sends, built once per backend.
 pub(super) struct Requests {
-    walk: Names,
-    walk_bounds: Names,
-    props: Names,
+    names: [Names; NodeRead::ALL.len()],
 }
 
 impl Requests {
     pub(super) fn new() -> Self {
-        let names = |read: NodeRead| Names::new(&NODE_ATTRIBUTES[read.attributes()]);
         Self {
-            walk: names(NodeRead::Walk),
-            walk_bounds: names(NodeRead::WalkWithBounds),
-            props: names(NodeRead::Props),
+            names: NodeRead::ALL.map(|read| Names::new(&NODE_ATTRIBUTES[read.attributes()])),
         }
     }
 
     fn names(&self, read: NodeRead) -> &Names {
-        match read {
-            NodeRead::Walk => &self.walk,
-            NodeRead::WalkWithBounds => &self.walk_bounds,
-            NodeRead::Props => &self.props,
-        }
+        &self.names[read as usize]
     }
 }
 
@@ -140,12 +136,16 @@ impl NodeValues {
         }
     }
 
-    fn get(&self, index: usize) -> &Read {
-        const UNREAD: Read = Err(AxCode::Failure);
+    fn offset(&self, index: usize) -> Option<usize> {
         index
             .checked_sub(self.first)
-            .and_then(|offset| self.values.get(offset))
-            .unwrap_or(&UNREAD)
+            .filter(|&offset| offset < self.values.len())
+    }
+
+    fn get(&self, index: usize) -> &Read {
+        const UNREAD: Read = Err(AxCode::Failure);
+        self.offset(index)
+            .map_or(&UNREAD, |offset| &self.values[offset])
     }
 
     fn text(&self, index: usize) -> Option<&str> {
@@ -155,22 +155,20 @@ impl NodeValues {
         }
     }
 
-    fn flag(&self, index: usize) -> Option<bool> {
+    fn flag(&self, index: usize, default: bool) -> bool {
         match self.get(index) {
-            Ok(Some(Value::Bool(flag))) => Some(*flag),
-            Ok(Some(Value::Int(number))) => Some(*number != 0),
-            Ok(_) | Err(_) => None,
+            Ok(Some(Value::Bool(flag))) => *flag,
+            Ok(Some(Value::Int(number))) => *number != 0,
+            Ok(_) | Err(_) => default,
         }
     }
 
     /// The children a walk read, and whether the app answered for them.
     pub(super) fn take_children(&mut self) -> (Vec<AxHandle>, Answer) {
-        let Some(slot) = CHILDREN
-            .checked_sub(self.first)
-            .and_then(|offset| self.values.get_mut(offset))
-        else {
+        let Some(offset) = self.offset(CHILDREN) else {
             return (Vec::new(), Answer::Unanswered);
         };
+        let slot = &mut self.values[offset];
         let answer = answered(slot);
         match std::mem::replace(slot, Ok(None)) {
             Ok(Some(Value::Elements(children))) => (children, answer),
@@ -219,22 +217,15 @@ pub(super) fn refused(code: AxCode, what: &str) -> Error {
 /// An AX failure of a write or action: one the app did not answer in time
 /// may still apply.
 pub(super) fn after_send(code: AxCode, what: &str) -> Error {
-    match code {
-        AxCode::CannotComplete => Error::Unverified(Unverified::AxUnconfirmed {
+    if code == AxCode::CannotComplete {
+        Error::Unverified(Unverified::AxUnconfirmed {
             detail: format!(
                 "{what}: the app did not answer in time, so it may already have taken effect"
             )
             .into(),
-        }),
-        AxCode::InvalidElement
-        | AxCode::ApiDisabled
-        | AxCode::Failure
-        | AxCode::IllegalArgument
-        | AxCode::AttributeUnsupported
-        | AxCode::ActionUnsupported
-        | AxCode::NotImplemented
-        | AxCode::NoValue
-        | AxCode::Other(_) => refused(code, what),
+        })
+    } else {
+        refused(code, what)
     }
 }
 
@@ -247,47 +238,33 @@ pub(super) fn props(
     actions: Vec<String>,
     linked: impl FnOnce(&AxHandle) -> Result<Option<String>, AxCode>,
 ) -> Result<AxProps, Error> {
-    let native_role = match values.get(ROLE) {
-        Ok(Some(Value::Text(role))) => role.clone(),
-        Ok(_) => {
-            return Err(Error::Refused(Refusal::Ax {
-                detail: "the element has no role".into(),
-            }))
-        }
-        Err(code) => return Err(refused(*code, "reading the element's role")),
-    };
+    let native_role = role_from(values.get(ROLE))?;
     let own_title = nonempty(values.text(TITLE));
     let own_description = nonempty(values.text(DESCRIPTION));
     let has_own_label = own_title.is_some() || own_description.is_some();
-    let placeholder = if has_own_label {
-        None
+    let (placeholder, linked_label) = if has_own_label {
+        (None, Ok(None))
     } else {
-        nonempty(values.text(PLACEHOLDER))
-    };
-    let linked_label = if has_own_label {
-        Ok(None)
-    } else {
-        match values.get(TITLE_ELEMENT) {
-            Ok(Some(Value::Element(label))) => linked(label),
-            Ok(_) | Err(AxCode::Failure | AxCode::NoValue | AxCode::AttributeUnsupported) => {
-                Ok(None)
-            }
-            Err(code) => Err(*code),
-        }
+        (
+            nonempty(values.text(PLACEHOLDER)),
+            match values.get(TITLE_ELEMENT) {
+                Ok(Some(Value::Element(label))) => linked(label),
+                Ok(_) | Err(AxCode::Failure | AxCode::NoValue | AxCode::AttributeUnsupported) => {
+                    Ok(None)
+                }
+                Err(code) => Err(*code),
+            },
+        )
     };
     let value = values.get(VALUE).as_ref().ok().and_then(|value| {
         value
             .as_ref()
             .and_then(|value| nonempty_owned(stringify(value)))
     });
-    let (title, description, linked_read) = match linked_label {
-        Ok(Some(label)) => (Some(label), None, Answer::Answered),
-        Ok(None) => (own_title, own_description.or(placeholder), Answer::Answered),
-        Err(_) => (
-            own_title,
-            own_description.or(placeholder),
-            Answer::Unanswered,
-        ),
+    let linked_answered = linked_label.is_ok();
+    let (title, description) = match linked_label {
+        Ok(Some(label)) => (Some(label), None),
+        Ok(None) | Err(_) => (own_title, own_description.or(placeholder)),
     };
     let label_read = label_complete(values, &native_role, title.is_some(), has_own_label);
     let role_name = window_control_name(
@@ -295,9 +272,10 @@ pub(super) fn props(
         title.is_some() || description.is_some(),
         values.text(SUBROLE),
     );
-    let identity = match linked_read {
-        Answer::Answered => identity(values, &native_role, [&title, &value, &description]),
-        Answer::Unanswered => None,
+    let identity = if linked_answered {
+        identity(values, &native_role, [&title, &value, &description])
+    } else {
+        None
     };
     let fields = match identity {
         Some(_) => Completeness::Whole,
@@ -305,13 +283,15 @@ pub(super) fn props(
     };
     Ok(AxProps {
         role: Role::from_macos(&native_role),
-        availability: match values.flag(ENABLED) {
-            Some(false) => Availability::Disabled,
-            Some(true) | None => Availability::Enabled,
+        availability: if values.flag(ENABLED, true) {
+            Availability::Enabled
+        } else {
+            Availability::Disabled
         },
-        focus: match values.flag(FOCUSED) {
-            Some(true) => Focus::Focused,
-            Some(false) | None => Focus::Unfocused,
+        focus: if values.flag(FOCUSED, false) {
+            Focus::Focused
+        } else {
+            Focus::Unfocused
         },
         selection: selection(values, &native_role),
         bounds: match bounds {
@@ -332,12 +312,28 @@ pub(super) fn props(
     })
 }
 
+/// Reads a role out of an element's role attribute.
+fn role_from(read: &Read) -> Result<String, Error> {
+    match read {
+        Ok(Some(Value::Text(role))) => Ok(role.clone()),
+        Ok(_) => Err(Error::Refused(Refusal::Ax {
+            detail: "the element has no role".into(),
+        })),
+        Err(code) => Err(refused(*code, "reading the element's role")),
+    }
+}
+
 fn nonempty(text: Option<&str>) -> Option<String> {
     text.filter(|text| !text.is_empty()).map(str::to_owned)
 }
 
 fn nonempty_owned(text: Option<String>) -> Option<String> {
     text.filter(|text| !text.is_empty())
+}
+
+/// Whether the role is a button.
+fn is_button(native_role: &str) -> bool {
+    native_role == "AXButton"
 }
 
 /// Whether the role and every field the label is chosen from answered.
@@ -352,7 +348,7 @@ fn label_complete(
         && (titled
             || (answers(DESCRIPTION)
                 && (has_own_label || answers(PLACEHOLDER))
-                && (native_role != "AXButton" || answers(SUBROLE))));
+                && (!is_button(native_role) || answers(SUBROLE))));
     if complete {
         Completeness::Whole
     } else {
@@ -377,7 +373,7 @@ fn window_control_name(
     labelled: bool,
     subrole: Option<&str>,
 ) -> Option<&'static str> {
-    if labelled || native_role != "AXButton" {
+    if labelled || !is_button(native_role) {
         return None;
     }
     match subrole? {
@@ -393,7 +389,7 @@ fn window_control_name(
 /// list reports a section, not its icons, as selected.
 fn selection(values: &NodeValues, native_role: &str) -> Selection {
     let selectable = matches!(native_role, "AXRow" | "AXCell" | "AXButton" | "AXImage");
-    if selectable && values.flag(SELECTED) == Some(true) {
+    if selectable && values.flag(SELECTED, false) {
         Selection::Selected
     } else {
         Selection::Unselected
@@ -439,6 +435,14 @@ fn identity(
     Some(hasher.finish())
 }
 
+/// The non-empty text of a read, ignoring errors and other types.
+fn read_text(read: &Read) -> Option<&str> {
+    match read {
+        Ok(Some(Value::Text(text))) if !text.is_empty() => Some(text.as_str()),
+        Ok(_) | Err(_) => None,
+    }
+}
+
 /// A value as stable text: numbers as numbers, an element (a radio
 /// group's selected button) as its title; `None` for structured values.
 pub(super) fn stringify(value: &Value) -> Option<String> {
@@ -453,11 +457,9 @@ pub(super) fn stringify(value: &Value) -> Option<String> {
         Value::Float(number, Width::Single) => Some((*number as f32).to_string()),
         Value::Float(number, Width::Double) => Some(number.to_string()),
         Value::Element(element) => [element.read("AXTitle"), element.read("AXDescription")]
-            .into_iter()
-            .find_map(|read| match read {
-                Ok(Some(Value::Text(text))) if !text.is_empty() => Some(text),
-                Ok(_) | Err(_) => None,
-            }),
+            .iter()
+            .find_map(read_text)
+            .map(str::to_owned),
         Value::Elements(_)
         | Value::Point { .. }
         | Value::Size { .. }
@@ -542,22 +544,31 @@ pub(super) fn window_element(spi: &Spi, pid: i32, window: &Window) -> Result<AxH
 fn frames_match(element: &AxHandle, window: &Window) -> bool {
     let close = |a: f64, b: f64| (a - b).abs() <= 2.0;
     let bounds = element_bounds(&element.read("AXPosition"), &element.read("AXSize"));
-    let title = match element.read("AXTitle") {
-        Ok(Some(Value::Text(title))) => title,
-        Ok(_) | Err(_) => String::new(),
-    };
+    let title = read_text(&element.read("AXTitle"))
+        .unwrap_or_default()
+        .to_owned();
     bounds.is_some_and(|bounds| {
-        close(bounds.x, f64::from(window.bounds.x))
-            && close(bounds.y, f64::from(window.bounds.y))
-            && close(bounds.width, f64::from(window.bounds.width))
-            && close(bounds.height, f64::from(window.bounds.height))
+        [
+            (bounds.x, window.bounds.x),
+            (bounds.y, window.bounds.y),
+            (bounds.width, window.bounds.width),
+            (bounds.height, window.bounds.height),
+        ]
+        .into_iter()
+        .all(|(a, b)| close(a, f64::from(b)))
     }) && (window.title.is_empty() || title == window.title)
+}
+
+/// The window server id of the window `read` names, once the window id
+/// function is available.
+fn window_id_of(spi: &Spi, read: impl FnOnce() -> Read) -> Option<u32> {
+    let get = spi.window_id_fn()?;
+    element(read())?.window_id(get)
 }
 
 /// The window server id of the window `pid` reports focused.
 pub(super) fn focused_window_id(spi: &Spi, pid: i32) -> Option<u32> {
-    let get = spi.window_id_fn()?;
-    element(application(pid).read("AXFocusedWindow"))?.window_id(get)
+    window_id_of(spi, || application(pid).read("AXFocusedWindow"))
 }
 
 /// The element holding keyboard focus in `pid`.
@@ -567,19 +578,12 @@ pub(super) fn focused_element(pid: i32) -> Option<AxHandle> {
 
 /// The window server id of the window `element` sits in.
 pub(super) fn element_window_id(spi: &Spi, element: &AxHandle) -> Option<u32> {
-    let get = spi.window_id_fn()?;
-    self::element(element.read("AXWindow"))?.window_id(get)
+    window_id_of(spi, || element.read("AXWindow"))
 }
 
 /// The element's role as its app names it.
 pub(super) fn native_role(element: &AxHandle) -> Result<String, Error> {
-    match element.read("AXRole") {
-        Ok(Some(Value::Text(role))) => Ok(role),
-        Ok(_) => Err(Error::Refused(Refusal::Ax {
-            detail: "the element has no role".into(),
-        })),
-        Err(code) => Err(refused(code, "reading the element's role")),
-    }
+    role_from(&element.read("AXRole"))
 }
 
 /// Whether the app reports itself active.

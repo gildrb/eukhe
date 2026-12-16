@@ -121,6 +121,35 @@ fn chord_presses(chord: Chord) -> Result<Vec<keymap::Press>, Error> {
     })
 }
 
+/// Deliver `typing` through AX insertion in the background, else key
+/// presses through `dispatch`.
+fn dispatch_typing(
+    typing: Typing<'_>,
+    delivery: &Delivery<'_>,
+    insert: impl FnOnce(&str) -> Result<Insertion, Error>,
+    dispatch: impl FnOnce(&[keymap::Press]) -> Result<(), Error>,
+) -> Result<(), Error> {
+    match typing {
+        Typing::Text("") => Ok(()),
+        Typing::Text(text) => {
+            if delivery.mode == DeliveryMode::Background && insert(text)? == Insertion::Inserted {
+                return Ok(());
+            }
+            dispatch(&keymap::text_presses(text))
+        }
+        Typing::Chord(chord) => dispatch(&chord_presses(chord)?),
+    }
+}
+
+/// The window server's records, or the platform refusal when it lists none.
+fn window_records() -> Result<Vec<ffi::quartz::WindowRecord>, Error> {
+    quartz::window_list().ok_or_else(|| {
+        Error::Refused(Refusal::Platform {
+            detail: "the window server did not list its windows".into(),
+        })
+    })
+}
+
 /// The listed window `pid` shows in front, if any.
 fn front_window(pid: i32) -> Option<Window> {
     let records = quartz::window_list()?;
@@ -193,11 +222,7 @@ impl Backend {
     }
 
     pub(crate) fn windows(&mut self) -> Result<Vec<Window>, Error> {
-        let records = quartz::window_list().ok_or_else(|| {
-            Error::Refused(Refusal::Platform {
-                detail: "the window server did not list its windows".into(),
-            })
-        })?;
+        let records = window_records()?;
         let front = self.front_pid();
         let focused = front.and_then(|pid| ax::focused_window_id(&self.spi, pid));
         Ok(windows::windows(records, grant(), front, focused))
@@ -252,6 +277,23 @@ impl Backend {
         }
     }
 
+    /// Run `action` under the background guard when delivery is in the
+    /// background; takeover needs no guard.
+    fn guarded<T>(
+        &self,
+        pid: i32,
+        delivery: &Delivery<'_>,
+        action: impl FnOnce() -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        match delivery.mode {
+            DeliveryMode::Background => guard::watch(&self.spi, pid, |visit| {
+                guard::still_behind(&self.spi, pid, &app_name(pid), visit, Sent::Nothing)?;
+                action()
+            }),
+            DeliveryMode::Takeover => action(),
+        }
+    }
+
     pub(crate) fn press(
         &mut self,
         element: &AxHandle,
@@ -277,13 +319,7 @@ impl Backend {
                 .perform("AXPress")
                 .map_err(|code| ax::after_send(code, "pressing the element"))
         };
-        match delivery.mode {
-            DeliveryMode::Background => guard::watch(&self.spi, pid, |visit| {
-                guard::still_behind(&self.spi, pid, &app_name(pid), visit, Sent::Nothing)?;
-                perform()
-            }),
-            DeliveryMode::Takeover => perform(),
-        }
+        self.guarded(pid, delivery, perform)
     }
 
     pub(crate) fn set_value(
@@ -313,13 +349,7 @@ impl Backend {
                 .write_text("AXValue", value)
                 .map_err(|code| ax::after_send(code, "writing the value"))
         };
-        match delivery.mode {
-            DeliveryMode::Background => guard::watch(&self.spi, pid, |visit| {
-                guard::still_behind(&self.spi, pid, &app_name(pid), visit, Sent::Nothing)?;
-                write()
-            })?,
-            DeliveryMode::Takeover => write()?,
-        }
+        self.guarded(pid, delivery, write)?;
         let actual = match element.read("AXValue") {
             Ok(Some(value)) => ax::stringify(&value),
             Ok(None) => Some(String::new()),
@@ -354,33 +384,30 @@ impl Backend {
         require_accessibility()?;
         let window = self.element_window(element)?;
         let target = Target::of(&window)?;
-        let presses = match typing {
-            Typing::Text("") => return Ok(()),
-            Typing::Text(text) => {
-                if delivery.mode == DeliveryMode::Background
-                    && self.insert_into(element, &target, text, delivery)? == Insertion::Inserted
-                {
-                    return Ok(());
+        dispatch_typing(
+            typing,
+            delivery,
+            |text| self.insert_into(element, &target, text, delivery),
+            |presses| {
+                let source = self.source()?;
+                match delivery.mode {
+                    DeliveryMode::Background => input::background_keys(
+                        &self.spi,
+                        source,
+                        &target,
+                        Some(element),
+                        presses,
+                        delivery,
+                    ),
+                    DeliveryMode::Takeover => {
+                        input::takeover(&self.spi, &target, delivery, |foreground| {
+                            input::focus(element, target.pid)?;
+                            input::foreground_keys(source, presses, foreground)
+                        })
+                    }
                 }
-                keymap::text_presses(text)
-            }
-            Typing::Chord(chord) => chord_presses(chord)?,
-        };
-        let source = self.source()?;
-        match delivery.mode {
-            DeliveryMode::Background => input::background_keys(
-                &self.spi,
-                source,
-                &target,
-                Some(element),
-                &presses,
-                delivery,
-            ),
-            DeliveryMode::Takeover => input::takeover(&self.spi, &target, delivery, |foreground| {
-                input::focus(element, target.pid)?;
-                input::foreground_keys(source, &presses, foreground)
-            }),
-        }
+            },
+        )
     }
 
     /// AX insertion at the element's selection, focusing it first when an
@@ -442,13 +469,7 @@ impl Backend {
                 .write_range("AXSelectedTextRange", start, length)
                 .map_err(|code| ax::after_send(code, "selecting the text"))
         };
-        match delivery.mode {
-            DeliveryMode::Background => guard::watch(&self.spi, pid, |visit| {
-                guard::still_behind(&self.spi, pid, &app_name(pid), visit, Sent::Nothing)?;
-                write()
-            })?,
-            DeliveryMode::Takeover => write()?,
-        }
+        self.guarded(pid, delivery, write)?;
         let unread = || {
             Error::Unverified(Unverified::AxUnconfirmed {
                 detail: "the selection was written but could not be read back".into(),
@@ -483,27 +504,24 @@ impl Backend {
     ) -> Result<(), Error> {
         require_accessibility()?;
         let target = Target::of(window)?;
-        let presses = match typing {
-            Typing::Text("") => return Ok(()),
-            Typing::Text(text) => {
-                if delivery.mode == DeliveryMode::Background
-                    && self.insert_focused(&target, text, delivery)? == Insertion::Inserted
-                {
-                    return Ok(());
+        dispatch_typing(
+            typing,
+            delivery,
+            |text| self.insert_focused(&target, text, delivery),
+            |presses| {
+                let source = self.source()?;
+                match delivery.mode {
+                    DeliveryMode::Background => {
+                        input::background_keys(&self.spi, source, &target, None, presses, delivery)
+                    }
+                    DeliveryMode::Takeover => {
+                        input::takeover(&self.spi, &target, delivery, |foreground| {
+                            input::foreground_keys(source, presses, foreground)
+                        })
+                    }
                 }
-                keymap::text_presses(text)
-            }
-            Typing::Chord(chord) => chord_presses(chord)?,
-        };
-        let source = self.source()?;
-        match delivery.mode {
-            DeliveryMode::Background => {
-                input::background_keys(&self.spi, source, &target, None, &presses, delivery)
-            }
-            DeliveryMode::Takeover => input::takeover(&self.spi, &target, delivery, |foreground| {
-                input::foreground_keys(source, &presses, foreground)
-            }),
-        }
+            },
+        )
     }
 
     /// AX insertion into the element holding focus in the target window.
@@ -667,11 +685,7 @@ pub(crate) fn open_document(
 }
 
 pub(crate) fn window_roster() -> Result<Vec<RosterWindow>, Error> {
-    let records = quartz::window_list().ok_or_else(|| {
-        Error::Refused(Refusal::Platform {
-            detail: "the window server did not list its windows".into(),
-        })
-    })?;
+    let records = window_records()?;
     Ok(windows::roster(records, grant()))
 }
 
