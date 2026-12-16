@@ -714,22 +714,22 @@ impl<'a> Processor<'a> {
                 "OpenAI Responses stream ended before a terminal response event",
             ));
         }
-        // The agent runs every tool call in the final message. Refuse to hand over
-        // calls whose output_item.done never arrived: their arguments may be cut
-        // off or mixed up, e.g. when a non-compliant server omits output_index.
-        // Finished calls have their scratch buffers removed.
-        if self.output.stop_reason == StopReason::ToolUse {
-            for (index, block) in self.output.content.iter().enumerate() {
-                let AssistantContentBlock::ToolCall(tool_call) = block else {
-                    continue;
-                };
-                if self.scratch.contains_key(&index) {
-                    return Err(error(format!(
-                        "OpenAI Responses stream completed with an unfinished tool call: {} ({})",
-                        tool_call.name, tool_call.id
-                    )));
-                }
-            }
+        // The agent runs every tool call. An overwritten output index can
+        // leave its old call unfinished. Scratch tracks those calls by
+        // content index; report the first one in message order.
+        if self.output.stop_reason != StopReason::ToolUse {
+            return Ok(());
+        }
+        if let Some(AssistantContentBlock::ToolCall(tool_call)) = self
+            .scratch
+            .keys()
+            .min()
+            .map(|&index| &self.output.content[index])
+        {
+            return Err(error(format!(
+                "OpenAI Responses stream completed with an unfinished tool call: {} ({})",
+                tool_call.name, tool_call.id
+            )));
         }
         Ok(())
     }
