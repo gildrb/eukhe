@@ -16,17 +16,76 @@ pub use js_json::JsonSyntaxError;
 
 use crate::utils::js::js_trim;
 
-const VALID_JSON_ESCAPES: &[u8] = b"\"\\/bfnrtu";
+/// The single-character JSON escapes and the character each denotes.
+const SIMPLE_ESCAPES: [(u8, char); 8] = [
+    (b'"', '"'),
+    (b'\\', '\\'),
+    (b'/', '/'),
+    (b'b', '\u{0008}'),
+    (b'f', '\u{000C}'),
+    (b'n', '\n'),
+    (b'r', '\r'),
+    (b't', '\t'),
+];
+
+fn simple_escape(byte: u8) -> Option<char> {
+    // The parsers and the repair pass share the same single-byte lookup.
+    const DECODED: [Option<char>; 256] = {
+        let mut table = [None; 256];
+        let mut index = 0;
+        while index < SIMPLE_ESCAPES.len() {
+            let (escape, decoded) = SIMPLE_ESCAPES[index];
+            table[escape as usize] = Some(decoded);
+            index += 1;
+        }
+        table
+    };
+    DECODED[usize::from(byte)]
+}
+
+/// Decode the escape at its first hex digit. An error points to the first
+/// missing or invalid digit. Consume a following escape only for a valid pair.
+fn unicode_escape(bytes: &[u8], start: usize) -> Result<(char, usize), usize> {
+    fn hex4(bytes: &[u8], start: usize) -> Result<u16, usize> {
+        let mut unit = 0u16;
+        for index in start..start + 4 {
+            let digit = bytes
+                .get(index)
+                .and_then(|byte| char::from(*byte).to_digit(16))
+                .and_then(|digit| u16::try_from(digit).ok())
+                .ok_or(index)?;
+            unit = (unit << 4) | digit;
+        }
+        Ok(unit)
+    }
+
+    let unit = hex4(bytes, start)?;
+    let end = start + 4;
+    if (0xD800..0xDC00).contains(&unit) && bytes[end..].starts_with(b"\\u") {
+        if let Some(low) = hex4(bytes, end + 2)
+            .ok()
+            .filter(|low| (0xDC00..0xE000).contains(low))
+        {
+            let code = 0x10000 + ((u32::from(unit) - 0xD800) << 10) + (u32::from(low) - 0xDC00);
+            return Ok((
+                char::from_u32(code).unwrap_or(char::REPLACEMENT_CHARACTER),
+                end + 6,
+            ));
+        }
+    }
+    Ok((
+        char::from_u32(u32::from(unit)).unwrap_or(char::REPLACEMENT_CHARACTER),
+        end,
+    ))
+}
 
 /// Escape one raw control character (U+0000..U+001F) inside a string literal.
 fn push_escaped_control(byte: u8, repaired: &mut Vec<u8>) {
-    match byte {
-        0x08 => repaired.extend_from_slice(b"\\b"),
-        0x0C => repaired.extend_from_slice(b"\\f"),
-        b'\n' => repaired.extend_from_slice(b"\\n"),
-        b'\r' => repaired.extend_from_slice(b"\\r"),
-        b'\t' => repaired.extend_from_slice(b"\\t"),
-        _ => repaired.extend_from_slice(format!("\\u{byte:04x}").as_bytes()),
+    let character = char::from(byte);
+    if let Some((escape, _)) = SIMPLE_ESCAPES.iter().find(|(_, value)| *value == character) {
+        repaired.extend_from_slice(&[b'\\', *escape]);
+    } else {
+        repaired.extend_from_slice(format!("\\u{byte:04x}").as_bytes());
     }
 }
 
@@ -63,18 +122,11 @@ pub fn repair_json(json: &str) -> Cow<'_, str> {
             continue;
         }
         if byte == b'\\' {
-            let Some(&next) = bytes.get(index + 1) else {
-                splice(&mut repaired, bytes, &mut copied, index).extend_from_slice(b"\\\\");
-                index += 1;
-                continue;
-            };
-            let unicode_escape = next == b'u'
-                && bytes
-                    .get(index + 2..index + 6)
-                    .is_some_and(|digits| digits.iter().all(u8::is_ascii_hexdigit));
-            if unicode_escape {
-                index += 6;
-            } else if VALID_JSON_ESCAPES.contains(&next) {
+            // The four hex digits of a valid Unicode escape never need repair.
+            if bytes
+                .get(index + 1)
+                .is_some_and(|&next| next == b'u' || simple_escape(next).is_some())
+            {
                 index += 2;
             } else {
                 splice(&mut repaired, bytes, &mut copied, index).extend_from_slice(b"\\\\");

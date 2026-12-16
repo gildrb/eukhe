@@ -53,18 +53,6 @@ const MIN_ORIGINAL_SOURCE_LENGTH_FOR_CONTEXT: usize = 21;
 /// `JSON.parse` receives for common non-string arguments.
 const SPECIAL_SOURCES: [&str; 4] = ["undefined", "NaN", "Infinity", "[object Object]"];
 
-/// The single-character JSON escapes and the character each denotes.
-const SIMPLE_ESCAPES: [(u8, char); 8] = [
-    (b'"', '"'),
-    (b'\\', '\\'),
-    (b'/', '/'),
-    (b'b', '\u{0008}'),
-    (b'f', '\u{000C}'),
-    (b'n', '\n'),
-    (b'r', '\r'),
-    (b't', '\t'),
-];
-
 struct Parser<'a> {
     text: &'a str,
     bytes: &'a [u8],
@@ -257,11 +245,7 @@ impl Parser<'_> {
         let Some(&escape) = self.bytes.get(self.pos) else {
             return Err(self.unexpected());
         };
-        let simple = SIMPLE_ESCAPES
-            .iter()
-            .find(|(byte, _)| *byte == escape)
-            .map(|&(_, character)| character);
-        if let Some(c) = simple {
+        if let Some(c) = super::simple_escape(escape) {
             out.push(c);
             self.pos += 1;
             return Ok(());
@@ -270,100 +254,75 @@ impl Parser<'_> {
             return Err(self.error_at("Bad escaped character"));
         }
         self.pos += 1;
-        let unit = self.hex4()?;
-        if (0xD800..0xDC00).contains(&unit) && self.text[self.pos..].starts_with("\\u") {
-            let saved = self.pos;
-            self.pos += 2;
-            let low = self.hex4()?;
-            if (0xDC00..0xE000).contains(&low) {
-                let code = 0x10000 + ((u32::from(unit) - 0xD800) << 10) + (u32::from(low) - 0xDC00);
-                out.push(char::from_u32(code).unwrap_or('\u{FFFD}'));
-                return Ok(());
-            }
-            self.pos = saved;
-        }
-        out.push(char::from_u32(u32::from(unit)).unwrap_or('\u{FFFD}'));
+        let (character, end) = super::unicode_escape(self.bytes, self.pos).map_err(|index| {
+            self.pos = index;
+            self.error_at("Bad Unicode escape")
+        })?;
+        self.pos = end;
+        out.push(character);
         Ok(())
     }
 
-    /// Four hex digits; a missing or non-hex digit is reported at its position.
-    fn hex4(&mut self) -> Result<u16, JsonSyntaxError> {
-        let mut unit = 0u16;
-        for _ in 0..4 {
-            let digit = self
-                .bytes
-                .get(self.pos)
-                .and_then(|&byte| char::from_u32(u32::from(byte)))
-                .and_then(|character| character.to_digit(16))
-                .and_then(|digit| u16::try_from(digit).ok())
-                .ok_or_else(|| self.error_at("Bad Unicode escape"))?;
-            unit = (unit << 4) | digit;
-            self.pos += 1;
-        }
-        Ok(unit)
-    }
-
-    fn parse_array(&mut self) -> Result<JsonValue, JsonSyntaxError> {
+    fn parse_delimited(
+        &mut self,
+        close: u8,
+        separator_error: &str,
+        mut parse_item: impl FnMut(&mut Self) -> Result<(), JsonSyntaxError>,
+    ) -> Result<(), JsonSyntaxError> {
         self.pos += 1;
-        let mut items = Vec::new();
         self.skip_whitespace();
-        if self.bytes.get(self.pos) == Some(&b']') {
+        if self.bytes.get(self.pos) == Some(&close) {
             self.pos += 1;
-            return Ok(JsonValue::Array(items));
+            return Ok(());
         }
         loop {
-            self.skip_whitespace();
-            items.push(self.parse_value()?);
+            parse_item(self)?;
             self.skip_whitespace();
             match self.bytes.get(self.pos) {
-                Some(b',') => self.pos += 1,
-                Some(b']') => {
+                Some(b',') => {
                     self.pos += 1;
-                    return Ok(JsonValue::Array(items));
+                    self.skip_whitespace();
                 }
-                _ => return Err(self.error_at("Expected ',' or ']' after array element")),
+                Some(&byte) if byte == close => {
+                    self.pos += 1;
+                    return Ok(());
+                }
+                _ => return Err(self.error_at(separator_error)),
             }
         }
     }
 
+    fn parse_array(&mut self) -> Result<JsonValue, JsonSyntaxError> {
+        let mut items = Vec::new();
+        self.parse_delimited(b']', "Expected ',' or ']' after array element", |parser| {
+            items.push(parser.parse_value()?);
+            Ok(())
+        })?;
+        Ok(JsonValue::Array(items))
+    }
+
     fn parse_object(&mut self) -> Result<JsonValue, JsonSyntaxError> {
-        self.pos += 1;
         let mut map = JsonObject::new();
-        self.skip_whitespace();
-        if self.bytes.get(self.pos) == Some(&b'}') {
-            self.pos += 1;
-            return Ok(JsonValue::Object(map));
-        }
-        let mut first = true;
-        loop {
-            self.skip_whitespace();
-            if self.bytes.get(self.pos) != Some(&b'"') {
-                return Err(self.error_at(if first {
+        self.parse_delimited(b'}', "Expected ',' or '}' after property value", |parser| {
+            if parser.bytes.get(parser.pos) != Some(&b'"') {
+                return Err(parser.error_at(if map.is_empty() {
                     "Expected property name or '}'"
                 } else {
                     "Expected double-quoted property name"
                 }));
             }
-            first = false;
-            let key = self.parse_string()?;
-            self.skip_whitespace();
-            if self.bytes.get(self.pos) != Some(&b':') {
-                return Err(self.error_at("Expected ':' after property name"));
+            let key = parser.parse_string()?;
+            parser.skip_whitespace();
+            if parser.bytes.get(parser.pos) != Some(&b':') {
+                return Err(parser.error_at("Expected ':' after property name"));
             }
-            self.pos += 1;
-            self.skip_whitespace();
-            let value = self.parse_value()?;
+            parser.pos += 1;
+            parser.skip_whitespace();
+            let value = parser.parse_value()?;
             map.insert(key, value);
-            self.skip_whitespace();
-            match self.bytes.get(self.pos) {
-                Some(b',') => self.pos += 1,
-                Some(b'}') => {
-                    self.pos += 1;
-                    return Ok(JsonValue::Object(js_ordered_object(map)));
-                }
-                _ => return Err(self.error_at("Expected ',' or '}' after property value")),
-            }
-        }
+            Ok(())
+        })?;
+        Ok(JsonValue::Object(js_ordered_object(map)))
     }
 }
 

@@ -96,14 +96,6 @@ fn skip_insignificant(bytes: &[u8], mut index: usize) -> usize {
     }
 }
 
-/// Four hex digits at `index`, as a UTF-16 code unit.
-fn hex4(bytes: &[u8], index: usize) -> Option<u16> {
-    let digits = std::str::from_utf8(bytes.get(index..index + 4)?).ok()?;
-    u16::from_str_radix(digits, 16)
-        .ok()
-        .filter(|_| digits.bytes().all(|byte| byte.is_ascii_hexdigit()))
-}
-
 struct Parser<'a> {
     text: &'a str,
     bytes: &'a [u8],
@@ -154,41 +146,24 @@ impl Parser<'_> {
             let escape = *self.bytes.get(index + 1)?;
             index += 2;
             match escape {
-                b'"' => out.push('"'),
                 b'\'' => out.push('\''),
-                b'\\' => out.push('\\'),
-                b'/' => out.push('/'),
-                b'b' => out.push('\u{0008}'),
-                b'f' => out.push('\u{000C}'),
-                b'n' => out.push('\n'),
-                b'r' => out.push('\r'),
-                b't' => out.push('\t'),
-                b'u' => match hex4(self.bytes, index) {
-                    Some(unit) => {
-                        index += 4;
-                        let pairs = (0xD800..0xDC00).contains(&unit)
-                            && self.bytes[index..].starts_with(b"\\u");
-                        let low = hex4(self.bytes, index + 2)
-                            .filter(|low| pairs && (0xDC00..0xE000).contains(low));
-                        let code = match low {
-                            Some(low) => {
-                                index += 6;
-                                0x10000
-                                    + ((u32::from(unit) - 0xD800) << 10)
-                                    + (u32::from(low) - 0xDC00)
-                            }
-                            None => u32::from(unit),
-                        };
-                        out.push(char::from_u32(code).unwrap_or('\u{FFFD}'));
+                b'u' => match super::unicode_escape(self.bytes, index) {
+                    Ok((character, end)) => {
+                        index = end;
+                        out.push(character);
                     }
                     // An invalid `\u` stays literal.
-                    None => out.push_str("\\u"),
+                    Err(_) => out.push_str("\\u"),
                 },
-                // An invalid escape keeps its backslash; the escaped
-                // character, which may be multi-byte, starts the next run.
-                _ => {
-                    out.push('\\');
-                    index -= 1;
+                escape => {
+                    if let Some(character) = super::simple_escape(escape) {
+                        out.push(character);
+                    } else {
+                        // Keep the backslash; the escaped character (possibly
+                        // multi-byte) starts the next run.
+                        out.push('\\');
+                        index -= 1;
+                    }
                 }
             }
             run_start = index;
@@ -264,64 +239,59 @@ impl Parser<'_> {
         (self.pos > start).then(|| self.text[start..self.pos].to_owned())
     }
 
-    fn object(&mut self) -> Option<JsonValue> {
+    fn delimited(
+        &mut self,
+        close: u8,
+        mut parse_item: impl FnMut(&mut Self) -> Option<()>,
+    ) -> Option<()> {
         self.pos += 1;
-        let mut map = JsonObject::new();
         loop {
             self.skip_insignificant();
-            let key = match *self.bytes.get(self.pos)? {
-                b'}' => {
-                    self.pos += 1;
-                    return Some(JsonValue::Object(js_ordered_object(map)));
-                }
-                b',' => {
-                    self.pos += 1;
-                    continue;
-                }
-                quote @ (b'"' | b'\'') => self.string(quote)?,
-                _ => self.unquoted_key()?,
-            };
-            self.skip_insignificant();
-            if self.bytes.get(self.pos) != Some(&b':') {
+            // Leading, repeated and trailing commas all denote an absent item.
+            let next = *self.bytes.get(self.pos)?;
+            if next != close && next != b',' {
+                parse_item(self)?;
+                self.skip_insignificant();
+            }
+            let separator = *self.bytes.get(self.pos)?;
+            if separator == close {
+                self.pos += 1;
+                return Some(());
+            }
+            if separator != b',' {
                 return None;
             }
             self.pos += 1;
-            self.skip_insignificant();
-            let value = self.value(Barewords::Recovered)?;
-            map.insert(key, value);
-            self.skip_insignificant();
-            match self.bytes.get(self.pos) {
-                Some(b',') => self.pos += 1,
-                Some(b'}') => {}
-                Some(_) | None => return None,
-            }
         }
     }
 
+    fn object(&mut self) -> Option<JsonValue> {
+        let mut map = JsonObject::new();
+        self.delimited(b'}', |parser| {
+            let key = match *parser.bytes.get(parser.pos)? {
+                quote @ (b'"' | b'\'') => parser.string(quote)?,
+                _ => parser.unquoted_key()?,
+            };
+            parser.skip_insignificant();
+            if parser.bytes.get(parser.pos) != Some(&b':') {
+                return None;
+            }
+            parser.pos += 1;
+            parser.skip_insignificant();
+            let value = parser.value(Barewords::Recovered)?;
+            map.insert(key, value);
+            Some(())
+        })?;
+        Some(JsonValue::Object(js_ordered_object(map)))
+    }
+
     fn array(&mut self) -> Option<JsonValue> {
-        self.pos += 1;
         let mut items = Vec::new();
-        loop {
-            self.skip_insignificant();
-            match *self.bytes.get(self.pos)? {
-                b']' => {
-                    self.pos += 1;
-                    return Some(JsonValue::Array(items));
-                }
-                b',' => {
-                    self.pos += 1;
-                    continue;
-                }
-                _ => {}
-            }
-            items.push(self.value(Barewords::Recovered)?);
-            self.skip_insignificant();
-            match self.bytes.get(self.pos) {
-                Some(b',') => self.pos += 1,
-                Some(b']') => {}
-                Some(_) | None => return None,
-            }
-        }
+        self.delimited(b']', |parser| {
+            items.push(parser.value(Barewords::Recovered)?);
+            Some(())
+        })?;
+        Some(JsonValue::Array(items))
     }
 }
 
