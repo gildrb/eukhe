@@ -73,7 +73,7 @@ impl Supervisor {
                 // unchanged.
                 let mut persisted = false;
                 for attempt in 1..=STOP_TOMBSTONE_ATTEMPTS {
-                    match self.persist_stop_tombstone(&resident).await {
+                    match self.persist_stop_tombstone(&resident, crate::stop_cleanup::StopIntent::Archive).await {
                         Ok(()) => {
                             persisted = true;
                             break;

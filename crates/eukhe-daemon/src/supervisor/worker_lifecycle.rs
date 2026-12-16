@@ -836,7 +836,8 @@ impl Supervisor {
         // stop before the shutdown is forwarded, exactly like TS throws
         // for non-direct-child stops, so the worker's crash-recovery
         // contract stays intact.
-        self.persist_stop_tombstone_stop(resident).await?;
+        self.persist_stop_tombstone(resident, crate::stop_cleanup::StopIntent::PreserveArchive)
+            .await?;
         resident.intentional_stop.store(true, Ordering::SeqCst);
         // The stop is intentional: routes waiting out a replacement must
         // fail fast instead of parking on this worker.

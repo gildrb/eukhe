@@ -739,7 +739,10 @@ impl Supervisor {
             _ => false,
         };
         if plain_kill {
-            if let Err(error) = self.persist_stop_tombstone(&resident).await {
+            if let Err(error) = self
+                .persist_stop_tombstone(&resident, crate::stop_cleanup::StopIntent::Archive)
+                .await
+            {
                 return failure(&format!("Failed to persist the session stop: {error:#}"));
             }
         }

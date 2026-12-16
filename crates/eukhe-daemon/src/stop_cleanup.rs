@@ -334,6 +334,13 @@ pub(crate) fn append_deleted_child_usage_amendments(
     Some(captured)
 }
 
+pub(crate) enum StopIntent {
+    /// A kill must record the archive before forwarding the request.
+    Archive,
+    /// A routine stop stays resumable unless an earlier kill requested archival.
+    PreserveArchive,
+}
+
 impl Supervisor {
     /// The registry's live coverage set (TS `findWorkerBySessionFile`'s
     /// scan equivalent): every resident worker's session file,
@@ -360,88 +367,38 @@ impl Supervisor {
         live
     }
 
-    /// TS `persistWorkerStopTombstone(worker, true)`: the root-kill stop's
-    /// durable intent, persisted BEFORE the worker is told — a supervisor
-    /// that dies mid-stop adopts the tombstone (finishing the stop) instead
-    /// of relaunching the killed worker. A persist failure fails the stop
-    /// before the kill is forwarded, exactly like TS; the worker's
-    /// intentional-stop flag flips only once the tombstone is durable, so
-    /// a rejected kill leaves the worker's crash-recovery contract intact.
+    /// A supervisor restart must finish an accepted stop instead of relaunching
+    /// the worker. A rejected write leaves the descriptor and recovery flag intact.
     pub(crate) async fn persist_stop_tombstone(
         self: &Arc<Self>,
         resident: &Arc<ResidentWorker>,
+        intent: StopIntent,
     ) -> anyhow::Result<()> {
         let mut descriptor = resident.descriptor.lock().await;
-        let old_stop_requested_at = descriptor.stop_requested_at.clone();
+        let had_durable_timestamp = descriptor.stop_requested_at.is_some();
         let old_archive_on_stop = descriptor.archive_on_stop;
-        if descriptor.stop_requested_at.is_none() {
+        if !had_durable_timestamp {
             descriptor.stop_requested_at = Some(crate::util::now_iso());
         }
-        descriptor.archive_on_stop = Some(true);
+        // A routine stop can rely on an earlier durable kill. An explicit
+        // archive must persist its intent even when a timestamp exists.
+        let (archive, require_write) = match intent {
+            StopIntent::Archive => (true, true),
+            StopIntent::PreserveArchive => {
+                (old_archive_on_stop.unwrap_or(false), !had_durable_timestamp)
+            }
+        };
+        descriptor.archive_on_stop = Some(archive);
         if let Err(error) =
             crate::descriptor::persist_worker(&resident.descriptor_path, &descriptor)
         {
-            descriptor.stop_requested_at = old_stop_requested_at;
+            if !had_durable_timestamp {
+                descriptor.stop_requested_at = None;
+            }
             descriptor.archive_on_stop = old_archive_on_stop;
-            return Err(error);
-        }
-        drop(descriptor);
-        resident
-            .intentional_stop
-            .store(true, std::sync::atomic::Ordering::SeqCst);
-        Ok(())
-    }
-
-    /// TS `persistWorkerStopTombstone(worker, false)`: the per-session
-    /// stop's durable intent (TS `completeOwnedSession` ->
-    /// `stopWorker(worker, true)` with the archive default off — the
-    /// stopped session stays resumable). The stop variant is explicit on
-    /// the tombstone (`archive_on_stop = false`): boot adoption routes
-    /// the graceful shutdown + schedule-cancel half, never the kill's
-    /// cascade + archive belt. Idempotent on an existing tombstone: the
-    /// plain kill's earlier persist keeps its archive intent
-    /// (`stopRequestedAt ??=` / `archiveOnStop ||=` in TS), and a persist
-    /// failure fails the stop before the shutdown is forwarded (the
-    /// worker's intentional-stop flag flips only once the tombstone is
-    /// durable) — EXCEPT when the durable intent already exists: a plain
-    /// kill reaches here holding the route-side persist's tombstone, so
-    /// its re-write is a no-op whose failure must not abort the stop
-    /// (aborting leaves the killed worker running on its session lease
-    /// until the next boot — the exact symptom this lane exists to end).
-    pub(crate) async fn persist_stop_tombstone_stop(
-        self: &Arc<Self>,
-        resident: &Arc<ResidentWorker>,
-    ) -> anyhow::Result<()> {
-        let mut descriptor = resident.descriptor.lock().await;
-        let old_stop_requested_at = descriptor.stop_requested_at.clone();
-        let old_archive_on_stop = descriptor.archive_on_stop;
-        if descriptor.stop_requested_at.is_none() {
-            descriptor.stop_requested_at = Some(crate::util::now_iso());
-        }
-        if descriptor.archive_on_stop.is_none() {
-            descriptor.archive_on_stop = Some(false);
-        }
-        let durable_intent = old_stop_requested_at.is_some();
-        if let Err(error) =
-            crate::descriptor::persist_worker(&resident.descriptor_path, &descriptor)
-        {
-            // A failed persist always restores the in-memory fields so a
-            // later descriptor write cannot carry a tombstone or archive
-            // intent the disk never accepted.
-            descriptor.stop_requested_at = old_stop_requested_at;
-            descriptor.archive_on_stop = old_archive_on_stop;
-            if !durable_intent {
-                // No durable intent anywhere: a later descriptor write must
-                // not carry a tombstone the rejected stop never durably set
-                // (adoption would finish a stop nobody requested), so fail
-                // the stop.
+            if require_write {
                 return Err(error);
             }
-            // The durable intent already exists — the plain kill's
-            // route-side persist put it on disk before the forward — so
-            // this re-write's failure must not abort the stop: the stop
-            // proceeds to its escalation instead of leaving the killed
-            // worker running on its session lease until the next boot.
         }
         drop(descriptor);
         resident
