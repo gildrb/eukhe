@@ -145,13 +145,16 @@ impl Active {
     }
 
     fn partial(&self, outputs: &[Output]) -> HookResult<EntryDraft> {
+        let Some(first) = outputs.first() else {
+            return Ok(None);
+        };
         let matched = self.rules.iter().filter_map(|rule| {
             outputs
                 .iter()
                 .find(|output| rule.matches_regex(output))
                 .and_then(|output| {
                     rule.regex_hit(&output.content)
-                        .map(|pattern| (rule, outputs.first().expect("an output"), pattern))
+                        .map(|pattern| (rule, first, pattern))
                 })
         });
         self.feedback(Feedback::Interrupt, matched)
@@ -165,32 +168,26 @@ impl Active {
         kind: Feedback,
         matched: impl Iterator<Item = (&'a Rule, &'a Output, &'a str)>,
     ) -> HookResult<EntryDraft> {
-        let matched: Vec<_> = matched.collect();
-        if matched.is_empty() {
-            return Ok(None);
-        }
         let (tag, instruction) = match kind {
             Feedback::Interrupt => ("system-interrupt", "Output interrupted: violated a user-defined rule. Retry the response and comply with the rule below."),
             Feedback::Warning => ("system-reminder", "A rule judge flagged the preceding output. It was not interrupted. Check it against the rule below and fix any real violation now. If the flag was a false positive, continue."),
         };
-        let names: Vec<String> = matched
-            .iter()
-            .map(|(rule, _, _)| rule.name.clone())
-            .collect();
-        let content = matched
-            .iter()
-            .map(|(rule, output, pattern)| {
-                let origin = output.origin();
-                let mut block = String::new();
-                let _ = write!(
-                    block,
-                    "<{tag} reason=\"rule_violation\" rule=\"{}\" trigger=\"{pattern}\" where=\"{origin}\">\n{instruction}\n\n{body}\n</{tag}>",
-                    rule.name, body = rule.body
-                );
-                block
-            })
-            .collect::<Vec<_>>()
-            .join("\n\n");
+        let mut content = String::new();
+        let mut names = Vec::new();
+        let mut separator = "";
+        for (rule, output, pattern) in matched {
+            names.push(rule.name.as_str());
+            let origin = output.origin();
+            let _ = write!(
+                content,
+                "{separator}<{tag} reason=\"rule_violation\" rule=\"{}\" trigger=\"{pattern}\" where=\"{origin}\">\n{instruction}\n\n{body}\n</{tag}>",
+                rule.name, body = rule.body
+            );
+            separator = "\n\n";
+        }
+        if names.is_empty() {
+            return Ok(None);
+        }
         Ok(Some(custom_entry_draft(
             INJECTION,
             UserContent::Text(content),
