@@ -25,16 +25,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 use eukhe_bend::rules::work_left::{self, Facts, Progress, Reading, Step};
 use eukhe_bend::{expect_core, Entry};
 use eukhe_chord::context::Context;
-use eukhe_durable::entries::{UserData, USER_ENTRY};
 use eukhe_durable::harness::define::{define_extension, hook};
 use eukhe_durable::harness::types::{
     Extension, GenerationHooks, HookApi, HookRegistration, YieldContinuation,
 };
 use eukhe_durable::harness::{Conversation, ConversationEntryQuery, Harness, GENERATION_TASK};
 use eukhe_durable::session::{SessionError, SessionResult};
-use eukhe_durable::types::{
-    ConversationId, EntryData, EntryId, EntryRecord, ScanOrder, SubmissionId, TaskId,
-};
+use eukhe_durable::types::{ConversationId, EntryId, EntryRecord, ScanOrder, SubmissionId, TaskId};
 use eukhe_types::input_origin::InputOrigin;
 use eukhe_types::pi_ai::{AssistantMessage, Message, ToolResultMessage, UserContent};
 use futures::FutureExt;
@@ -53,7 +50,7 @@ use crate::durable::autonomous::{
 };
 use crate::durable::budget::BudgetGate;
 use crate::durable::children::WorkLedger;
-use crate::durable::entries::custom_entry_draft;
+use crate::durable::entries::{custom_entry_draft, input_origin, is_input_entry};
 use crate::durable::loop_mode::LOOP_MODE_DOC;
 use crate::durable::{HarnessCell, HostDeps};
 
@@ -396,7 +393,7 @@ pub(crate) async fn newest_input(
     cx: &Context,
 ) -> SessionResult<Option<EntryId>> {
     newest_match(conversation, cx, |entry| {
-        Ok((entry.kind == USER_ENTRY.kind()).then_some(entry.id))
+        Ok(is_input_entry(entry).then_some(entry.id))
     })
     .await
 }
@@ -538,13 +535,13 @@ pub(crate) async fn read_work(
 /// message (the newest user entry of the user's own words).
 async fn acted_since_user(conversation: &Conversation, cx: &Context) -> SessionResult<bool> {
     let acted = newest_match(conversation, cx, |entry| {
-        if entry.kind == USER_ENTRY.kind() {
-            let origin = UserData::decode(entry.data.as_ref())
+        // Signal stores the same origin on a custom input, not a pi.user row.
+        if is_input_entry(entry)
+            && input_origin(entry)
                 .map_err(|error| SessionError::error(format!("a user entry's origin: {error}")))?
-                .origin;
-            if origin == InputOrigin::User {
-                return Ok(Some(false));
-            }
+                == InputOrigin::User
+        {
+            return Ok(Some(false));
         }
         Ok(entry_acted(entry).then_some(true))
     })

@@ -225,6 +225,15 @@ pub fn input_entry(
     })
 }
 
+/// Who produced a placed input. Older custom inputs omit the user's origin.
+pub(crate) fn input_origin(entry: &EntryRecord) -> Result<InputOrigin, JsonError> {
+    if entry.kind == USER_ENTRY.kind() {
+        return Ok(UserData::decode(entry.data.as_ref())?.origin);
+    }
+    let data = CustomEntryData::decode(entry.data.as_ref())?;
+    Ok(data.origin.unwrap_or(InputOrigin::User))
+}
+
 /// Whether `entry` is a placed input: a `pi.user` entry, or a
 /// [`CUSTOM_ENTRY`] input entry carrying the input's user message.
 #[must_use]

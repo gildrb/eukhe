@@ -38,7 +38,7 @@ use crate::durable::acceptance::{Judge, JudgeQuestion, JudgeReply, JudgeRequest}
 use crate::durable::autonomous::tests::{
     answer, entries, setup_with, submit, user_origins, user_texts, Setup,
 };
-use crate::durable::entries::CUSTOM_ENTRY;
+use crate::durable::entries::{input_entry, CUSTOM_ENTRY};
 
 fn cx() -> &'static Context {
     &BACKGROUND_CONTEXT
@@ -429,6 +429,50 @@ async fn a_run_that_did_not_act_is_never_judged() {
         ),
         (vec![InputOrigin::User], Vec::<String>::new(), 1)
     );
+    harness.close(cx()).await.expect("close");
+}
+
+#[tokio::test]
+async fn a_signal_greeting_does_not_resume_work_from_an_earlier_turn() {
+    let WorkLeftSetup { setup, judge, .. } =
+        work_left_setup(vec![verdict("PASS"), verdict("FAIL\n- change the mapping")]);
+    let (harness, root) = setup.open(Arc::new(MemoryStorage::new())).await;
+    setup.faux.set_responses(vec![
+        write_call(),
+        answer("Saved the config."),
+        answer("Hello. I can also change the mapping."),
+        answer("Changed the mapping."),
+    ]);
+    submit(&root, "save the config").await;
+    harness.wait_for_idle(cx()).await.expect("idle");
+
+    let content = UserContent::Text("hey".to_owned());
+    let entry = input_entry(
+        "signal",
+        content.clone(),
+        /*display*/ true,
+        None,
+        InputOrigin::User,
+    )
+    .expect("Signal input");
+    root.submit(
+        InputSubmissionDraft {
+            request_id: None,
+            content,
+            when_busy: None,
+            origin: InputOrigin::User,
+            entry: Some(entry),
+        },
+        cx(),
+    )
+    .await
+    .expect("admitted")
+    .wait(cx())
+    .await
+    .expect("settled");
+    harness.wait_for_idle(cx()).await.expect("idle");
+    assert_eq!(judge.asked(), ["Saved the config."]);
+    assert_eq!(setup.faux.get_pending_response_count(), 1);
     harness.close(cx()).await.expect("close");
 }
 

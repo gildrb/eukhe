@@ -12,16 +12,16 @@
 //! message (its first piece), so `zoom(id, 1)` gives them back (§5).
 
 use eukhe_chord::json::JsonValue;
-use eukhe_durable::entries::{UserData, ASSISTANT_ENTRY, TOOL_RESULT_ENTRY, USER_ENTRY};
+use eukhe_durable::entries::{ASSISTANT_ENTRY, TOOL_RESULT_ENTRY};
 use eukhe_durable::session::{SessionError, SessionResult};
-use eukhe_durable::types::{EntryData, EntryRecord};
+use eukhe_durable::types::EntryRecord;
 use eukhe_types::input_origin::{InputOrigin, Report};
 use eukhe_types::pi_ai::{
     AssistantContentBlock, ImageContent, Message, UserContent, UserContentBlock,
 };
 
 use crate::durable::entries::{
-    is_input_entry, user_contents, CustomEntryData, BASH_ENTRY, CUSTOM_ENTRY,
+    input_origin, is_input_entry, user_contents, BASH_ENTRY, CUSTOM_ENTRY,
 };
 use crate::memory::{cap_text, labeled, text_pieces, Kind};
 
@@ -147,16 +147,6 @@ fn whole_lines(entry: &EntryRecord) -> SessionResult<Vec<WholeLine<'_>>> {
     // summaries, custom state: the harness's own rows and rewrites of
     // history already in the log.
     Ok(Vec::new())
-}
-
-/// Who produced a placed input: a `pi.user` entry's origin, or an input
-/// entry's `data.origin` (the user's when absent, as `pi.user` reads).
-fn input_origin(entry: &EntryRecord) -> SessionResult<InputOrigin> {
-    if entry.kind == USER_ENTRY.kind() {
-        return Ok(UserData::decode(entry.data.as_ref())?.origin);
-    }
-    let data = CustomEntryData::decode(entry.data.as_ref())?;
-    Ok(data.origin.unwrap_or(InputOrigin::User))
 }
 
 /// A user input by its origin: the user's words with their images, or a
