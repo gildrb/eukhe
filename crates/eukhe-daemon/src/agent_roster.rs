@@ -100,18 +100,22 @@ impl AgentRoster {
                 .get(worker_id)
                 .is_none_or(|slot| slot.instance == instance);
         }
+        self.admit_stamped_sequence(worker_id, instance, sequence, u64::gt)
+    }
+
+    fn admit_stamped_sequence(
+        &mut self,
+        worker_id: &str,
+        instance: &str,
+        sequence: u64,
+        accepts: impl FnOnce(&u64, &u64) -> bool,
+    ) -> bool {
         match self.delta_watermarks.get_mut(worker_id) {
-            Some(slot) if slot.instance == instance => {
-                if sequence <= slot.watermark {
-                    false
-                } else {
-                    slot.watermark = sequence;
-                    true
-                }
+            Some(slot) if slot.instance == instance && accepts(&sequence, &slot.watermark) => {
+                slot.watermark = sequence;
+                true
             }
-            // The slot names the current generation (only the
-            // registration path flips it), so any other generation is a
-            // predecessor's delayed frame.
+            // Stale sequence or a predecessor's delayed frame.
             Some(_) => false,
             None => {
                 self.delta_watermarks.insert(
@@ -160,29 +164,7 @@ impl AgentRoster {
         let Some(counter) = counter else {
             return true;
         };
-        match self.delta_watermarks.get_mut(worker_id) {
-            Some(slot) if slot.instance == instance => {
-                if counter < slot.watermark {
-                    false
-                } else {
-                    slot.watermark = counter;
-                    true
-                }
-            }
-            // The slot names the current generation; the pull answered
-            // for a predecessor.
-            Some(_) => false,
-            None => {
-                self.delta_watermarks.insert(
-                    worker_id.to_string(),
-                    DeltaWatermark {
-                        instance: instance.to_string(),
-                        watermark: counter,
-                    },
-                );
-                true
-            }
-        }
+        self.admit_stamped_sequence(worker_id, instance, counter, u64::ge)
     }
 
     /// Record the worker's current process generation (the registration
