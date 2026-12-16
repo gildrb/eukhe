@@ -712,28 +712,25 @@ fn state_records_lines(from: u64, to: u64, records: &[StateTreeRecord]) -> Vec<S
 /// `<kind> <key>`, indented two spaces per level under its parent.
 fn state_snapshot_lines(snapshot: &StateTreeSnapshot) -> Vec<String> {
     let mut lines = vec![format!("cursor {}", snapshot.cursor)];
-    // Parents come before their children in id order, so one pass knows
-    // the depth of every parent. A top node hangs under the root (`0`).
-    let mut depths: HashMap<u64, usize> = HashMap::new();
+    // Parents come before their children in id order. Depth belongs to the
+    // traversal, not the sibling group: top-level nodes are depth zero.
     let mut children: HashMap<u64, Vec<&StateTreeNode>> = HashMap::new();
-    snapshot.nodes.iter().for_each(|node| {
-        let depth = depths.get(&node.parent).map_or(0, |depth| depth + 1);
-        depths.insert(node.id, depth);
+    for node in &snapshot.nodes {
         children.entry(node.parent).or_default().push(node);
-    });
-    let mut stack: Vec<&StateTreeNode> = children
+    }
+    let mut stack: Vec<(&StateTreeNode, usize)> = children
         .get(&0)
-        .map_or_default(|top| top.iter().rev().copied().collect());
-    while let Some(node) = stack.pop() {
-        let depth = depths.get(&node.id).copied().unwrap_or_default();
+        .map_or_default(|top| top.iter().rev().map(|&node| (node, 0)).collect());
+    while let Some((node, depth)) = stack.pop() {
         lines.push(format!(
-            "{}{} {}",
-            "  ".repeat(depth),
+            "{:width$}{} {}",
+            "",
             node.kind.name(),
-            node.key
+            node.key,
+            width = depth * 2
         ));
         if let Some(below) = children.get(&node.id) {
-            stack.extend(below.iter().rev().copied());
+            stack.extend(below.iter().rev().map(|&child| (child, depth + 1)));
         }
     }
     lines
