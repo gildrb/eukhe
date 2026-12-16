@@ -11,7 +11,6 @@ use std::path::Path;
 
 use eukhe_ai::auth::AuthOperationOptions;
 use eukhe_ai::models::clamp_thinking_level;
-use eukhe_ai::utils::diagnostics::Thrown;
 use eukhe_chord::context::BACKGROUND_CONTEXT;
 use eukhe_core::durable::{carried_thinking_level, default_thinking_level, HostDeps};
 use eukhe_core::models::roles::{all_roles_reach, own_decl};
@@ -22,8 +21,8 @@ use eukhe_durable::session::SessionResult;
 use eukhe_types::pi_ai::{Model, ModelThinkingLevel};
 use serde_json::Value;
 
-use crate::protocol::{response_failure, response_success, DaemonResponse};
-use crate::worker::{lock_core, HostedSession, Worker};
+use crate::protocol::{CommandFailure, DaemonErrorInfo};
+use crate::worker::{lock_core, CommandResult, HostedSession, Worker};
 
 /// The setting a model switch saves the model in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,33 +55,15 @@ impl ModelSave {
 pub(crate) const THINKING_LEVELS: &[&str] =
     &["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
-/// Why a `(provider, modelId)` pair did not resolve to an available model.
-#[derive(Debug)]
-pub(crate) enum ModelResolutionError {
-    /// The TS refusal classes: the provider is not signed in, or no such
-    /// model is available.
-    Selection(SetModelSelectionError),
-    /// The credential store or a provider catalog could not be read.
-    Models(Thrown),
-}
-
-impl ModelResolutionError {
-    /// The command failure for this resolution error: the sign-in refusal
-    /// carries the typed `errorInfo` (the client offers the provider's
-    /// sign-in flow and retries), every other class is a plain failure.
-    pub(crate) fn response(&self, command: &str) -> DaemonResponse {
-        match self {
-            Self::Selection(refusal) => response_failure(
-                None,
-                command,
-                &refusal.to_string(),
-                refusal.unauthenticated_provider().map(|provider| {
-                    eukhe_types::daemon::DaemonErrorInfo::ModelProviderUnauthenticated {
-                        provider: provider.to_string(),
-                    }
-                }),
-            ),
-            Self::Models(error) => response_failure(None, command, &error.to_string(), None),
+impl From<SetModelSelectionError> for CommandFailure {
+    fn from(refusal: SetModelSelectionError) -> Self {
+        Self {
+            message: refusal.to_string(),
+            error_info: refusal.unauthenticated_provider().map(|provider| {
+                DaemonErrorInfo::ModelProviderUnauthenticated {
+                    provider: provider.to_owned(),
+                }
+            }),
         }
     }
 }
@@ -99,37 +80,25 @@ impl Worker {
     /// loses its own setting in the global scope, so every LLM role runs
     /// on it. Unknown models fail with the TS message; a model whose
     /// provider is not signed in fails with the typed sign-in refusal.
-    pub(crate) async fn handle_set_model(&self, payload: &Value) -> DaemonResponse {
-        const COMMAND: &str = "set_model";
-        let hosted = match self.hosted(COMMAND) {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
+    pub(crate) async fn handle_set_model(&self, payload: &Value) -> Result<Value, CommandFailure> {
+        let hosted = self.ready_session()?;
         // Worker commands dispatch concurrently: a model switch (the
         // configure commit and the tier re-clamp) runs under the
         // replacement gate so a session swap can never interleave with it.
         let _replacement_gate = self.replacement_gate.lock().await;
         let Some(provider) = payload.get("provider").and_then(Value::as_str) else {
-            return response_failure(None, COMMAND, "set_model requires a provider", None);
+            return Err(CommandFailure::plain("set_model requires a provider"));
         };
         let Some(model_id) = payload.get("modelId").and_then(Value::as_str) else {
-            return response_failure(None, COMMAND, "set_model requires a modelId", None);
+            return Err(CommandFailure::plain("set_model requires a modelId"));
         };
         let Some(save) = ModelSave::of(payload) else {
-            return response_failure(
-                None,
-                COMMAND,
+            return Err(CommandFailure::plain(
                 "set_model save must be chat, gateway or none",
-                None,
-            );
+            ));
         };
-        let model = match resolve_available_model(&hosted, provider, model_id).await {
-            Ok(model) => model,
-            Err(error) => return error.response(COMMAND),
-        };
-        if let Err(error) = self.apply_model(&hosted, &model, None, save).await {
-            return response_failure(None, COMMAND, &error.to_string(), None);
-        }
+        let model = resolve_available_model(&hosted, provider, model_id).await?;
+        self.apply_model(&hosted, &model, None, save).await?;
         if payload.get("allRoles").and_then(Value::as_bool) == Some(true) {
             // The switch landed; an all-roles model that is not saved is
             // a row of the session, like the default model. The roles it
@@ -151,11 +120,7 @@ impl Worker {
         // The switched model reaches the roster surfaces immediately (the
         // TS handler schedules a roster flush after the switch).
         self.push_roster_delta();
-        response_success(
-            None,
-            COMMAND,
-            Some(serde_json::to_value(&model).unwrap_or(Value::Null)),
-        )
+        Ok(serde_json::to_value(&model).unwrap_or(Value::Null))
     }
 
     /// `set_thinking_level { level }`: clamp the requested level to the
@@ -163,42 +128,29 @@ impl Worker {
     /// the effective level changed (TS `session.setThinkingLevel`). The
     /// settings default follows like the TS session's
     /// `setDefaultThinkingLevel`.
-    pub(crate) async fn handle_set_thinking_level(&self, payload: &Value) -> DaemonResponse {
-        const COMMAND: &str = "set_thinking_level";
-        let hosted = match self.hosted(COMMAND) {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
+    pub(crate) async fn handle_set_thinking_level(&self, payload: &Value) -> CommandResult {
+        let hosted = self.ready_session()?;
         let Some(level) = payload.get("level").and_then(Value::as_str) else {
-            return response_failure(
-                None,
-                COMMAND,
-                "Invalid thinking level: expected a string",
-                None,
-            );
+            anyhow::bail!("Invalid thinking level: expected a string");
         };
         let Some(requested) = ModelThinkingLevel::parse(level) else {
-            return response_failure(
-                None,
-                COMMAND,
-                &format!(
-                    "Invalid thinking level \"{level}\". Valid values: {}",
-                    THINKING_LEVELS.join(", ")
-                ),
-                None,
+            anyhow::bail!(
+                "Invalid thinking level \"{level}\". Valid values: {}",
+                THINKING_LEVELS.join(", ")
             );
         };
-        match apply_thinking_level(&hosted, requested).await {
-            Ok(changed) => {
-                // The changed level reaches the roster surfaces right
-                // away (the TS `thinking_level_changed` roster trigger).
-                if changed {
-                    self.push_roster_delta();
-                }
-                response_success(None, COMMAND, None)
-            }
-            Err(error) => response_failure(None, COMMAND, &error.to_string(), None),
+        self.set_thinking_level(&hosted, requested).await
+    }
+
+    pub(crate) async fn set_thinking_level(
+        &self,
+        hosted: &HostedSession,
+        requested: ModelThinkingLevel,
+    ) -> CommandResult {
+        if apply_thinking_level(hosted, requested).await? {
+            self.push_roster_delta();
         }
+        Ok(None)
     }
 }
 
@@ -207,11 +159,11 @@ impl Worker {
 /// `refreshAvailableModels` + `find`). A catalog model whose provider has
 /// no credential is the typed sign-in refusal; anything else absent from
 /// the available list keeps the TS "Model not found" refusal.
-pub(crate) async fn resolve_available_model(
+async fn resolve_available_model(
     hosted: &HostedSession,
     provider: &str,
     model_id: &str,
-) -> Result<Model, ModelResolutionError> {
+) -> Result<Model, CommandFailure> {
     let models = &hosted.deps().models;
     // A model another session's refresh added since this session opened
     // joins from the overlay file.
@@ -225,7 +177,7 @@ pub(crate) async fn resolve_available_model(
     let available = models
         .get_available(Some(provider), AuthOperationOptions::default())
         .await
-        .map_err(ModelResolutionError::Models)?;
+        .map_err(|error| CommandFailure::plain(error.to_string()))?;
     if let Some(model) = available
         .into_iter()
         .find(|model| model.id.as_ref() == model_id)
@@ -233,7 +185,7 @@ pub(crate) async fn resolve_available_model(
         return Ok(model);
     }
     let not_found = || {
-        ModelResolutionError::Selection(SetModelSelectionError::NotFound {
+        CommandFailure::from(SetModelSelectionError::NotFound {
             provider: provider.to_string(),
             model_id: model_id.to_string(),
         })
@@ -244,9 +196,9 @@ pub(crate) async fn resolve_available_model(
     let auth = models
         .check_auth(provider, AuthOperationOptions::default())
         .await
-        .map_err(ModelResolutionError::Models)?;
+        .map_err(|error| CommandFailure::plain(error.to_string()))?;
     match auth {
-        None => Err(ModelResolutionError::Selection(
+        None => Err(CommandFailure::from(
             SetModelSelectionError::ProviderUnauthenticated {
                 provider: provider.to_string(),
             },

@@ -493,31 +493,69 @@ impl std::fmt::Display for TypedCreateRejection {
 
 impl std::error::Error for TypedCreateRejection {}
 
+/// Refusals travel with their wire metadata. Dispatch supplies the
+/// command and request id.
+#[derive(Debug)]
+pub(crate) struct CommandFailure {
+    pub message: String,
+    pub error_info: Option<DaemonErrorInfo>,
+}
+
+impl CommandFailure {
+    pub(crate) fn plain(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            error_info: None,
+        }
+    }
+
+    fn response(self, id: Option<&str>, command: &str) -> DaemonResponse {
+        DaemonResponse {
+            id: id.map(str::to_owned),
+            command: command.to_owned(),
+            success: false,
+            data: None,
+            error: Some(self.message),
+            error_info: self.error_info,
+        }
+    }
+}
+
+impl From<anyhow::Error> for CommandFailure {
+    fn from(error: anyhow::Error) -> Self {
+        Self::plain(error.to_string())
+    }
+}
+
+impl From<eukhe_durable::session::SessionError> for CommandFailure {
+    fn from(error: eukhe_durable::session::SessionError) -> Self {
+        Self::plain(error.to_string())
+    }
+}
+
+#[must_use]
 pub fn response_failure(
     id: Option<&str>,
     command: &str,
     error: &str,
     error_info: Option<DaemonErrorInfo>,
 ) -> DaemonResponse {
-    DaemonResponse {
-        id: id.map(str::to_string),
-        command: command.to_string(),
-        success: false,
-        data: None,
-        error: Some(error.to_string()),
+    CommandFailure {
+        message: error.to_owned(),
         error_info,
     }
+    .response(id, command)
 }
 
-/// Plain supervisor commands carry only their data or their outer error.
+/// Render a command result once, preserving any structured refusal.
 pub(crate) fn result_response(
-    id: &str,
+    id: Option<&str>,
     command: &str,
-    result: anyhow::Result<Option<Value>>,
+    result: Result<Option<Value>, impl Into<CommandFailure>>,
 ) -> DaemonResponse {
     match result {
-        Ok(data) => response_success(Some(id), command, data),
-        Err(error) => response_failure(Some(id), command, &error.to_string(), None),
+        Ok(data) => response_success(id, command, data),
+        Err(error) => error.into().response(id, command),
     }
 }
 

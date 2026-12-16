@@ -162,7 +162,7 @@ mod tests {
             })
         });
         let session_model = worker
-            .hosted(COMMAND)
+            .ready_session()
             .expect("hosted")
             .deps()
             .models

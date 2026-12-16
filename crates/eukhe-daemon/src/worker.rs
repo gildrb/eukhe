@@ -52,7 +52,7 @@ pub(crate) use summary::{
 
 mod commands;
 /// Plain worker replies carry optional wire data. Dispatch adds the command
-/// name and renders failures; typed refusals keep their `DaemonResponse`.
+/// name and renders failures; typed refusals carry their own error info.
 pub(crate) type CommandResult = Result<Option<Value>>;
 pub(crate) use commands::resubmit_suspended;
 pub(crate) use commands::{drain_withdrawn, mutate_withdrawn, set_withdrawn, WithdrawnList};
@@ -383,15 +383,6 @@ impl Worker {
         }
     }
 
-    /// Render readiness failures for handlers that return a wire response.
-    // DaemonResponse is the wire response struct and is deliberately wide;
-    // the error channel carries the whole response.
-    #[allow(clippy::result_large_err)]
-    pub(crate) fn hosted(&self, command_type: &str) -> Result<Arc<HostedSession>, DaemonResponse> {
-        self.ready_session()
-            .map_err(|error| response_failure(None, command_type, &error.to_string(), None))
-    }
-
     /// The bridge sink of this worker: the core, the event pump, and the
     /// run-activity hook (journal busy verdict, roster push, pane reporter).
     pub(crate) fn bridge_sink(&self) -> durable_host::bridge::BridgeSink {
@@ -551,10 +542,9 @@ impl Worker {
             "eukhe-daemon worker {}: registration refused (the supervisor no longer owns this identity); retiring",
             std::process::id()
         );
-        let response = self.handle_shutdown().await;
-        if !response.success {
+        if let Err(error) = self.handle_shutdown().await {
             tracing::error!(
-                error = response.error.as_deref().unwrap_or("shutdown failed"),
+                error = %format_args!("{error:#}"),
                 "refused-registration shutdown failed; refusing to exit without durable evidence"
             );
             return;

@@ -2,6 +2,7 @@
 //! jobs binding, and the wait-for-idle arms.
 
 use super::session_core::RuntimeKind;
+use anyhow::Context as _;
 use eukhe_bend::rules::headless::{settle, Settle, SettleFacts};
 use eukhe_chord::context::BACKGROUND_CONTEXT;
 use eukhe_core::durable::children::unsettled_child_tasks;
@@ -12,7 +13,7 @@ use eukhe_durable::session::SessionError;
 use futures::FutureExt;
 use serde_json::Value;
 
-use super::{lock_core, response_failure, response_success, DaemonResponse, Worker};
+use super::{lock_core, CommandResult, Worker};
 
 /// Replace the installed session's forwarder, releasing the slot lock
 /// before aborting the previous task. Closing installs no successor.
@@ -51,7 +52,7 @@ impl Worker {
     /// flushes, the lease releases), and release the pane. The resume entry
     /// stays: a later create resumes the session where it stopped. The
     /// connection loop exits the process after replying.
-    pub(crate) async fn handle_shutdown(&self) -> DaemonResponse {
+    pub(crate) async fn handle_shutdown(&self) -> CommandResult {
         // The admission gate closes first: a racing command must see the
         // stop before the close starts.
         lock_core(&self.core).shutdown_requested = true;
@@ -65,22 +66,12 @@ impl Worker {
                 .await
             {
                 lock_core(&self.core).shutdown_requested = false;
-                return response_failure(
-                    None,
-                    "shutdown",
-                    &format!("close RLM children: {error:#}"),
-                    None,
-                );
+                return Err(error).context("close RLM children");
             }
         }
         if let Err(error) = self.record_recovery(false, "shutdown") {
             lock_core(&self.core).shutdown_requested = false;
-            return response_failure(
-                None,
-                "shutdown",
-                &format!("record shutdown recovery: {error:#}"),
-                None,
-            );
+            return Err(error).context("record shutdown recovery");
         }
         self.close_hosted_session().await;
         let reporter = self
@@ -89,7 +80,7 @@ impl Worker {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
         reporter.release().await;
-        response_success(None, "shutdown", None)
+        Ok(None)
     }
 
     /// `worker_handover`: a supervisor of another build takes the session
@@ -97,25 +88,16 @@ impl Worker {
     /// recorded resumable through the handover exit (no abort, no close:
     /// the next worker resumes the run from the storage). The connection
     /// loop exits the process after replying.
-    pub(crate) async fn handle_handover(&self) -> DaemonResponse {
+    pub(crate) async fn handle_handover(&self) -> CommandResult {
         lock_core(&self.core).shutdown_requested = true;
-        match crate::supervisor_lost::hand_over(
-            self,
-            crate::supervisor_lost::HandoverCause::Replaced,
-        )
-        .await
+        if let Err(error) =
+            crate::supervisor_lost::hand_over(self, crate::supervisor_lost::HandoverCause::Replaced)
+                .await
         {
-            Ok(()) => response_success(None, "worker_handover", None),
-            Err(error) => {
-                lock_core(&self.core).shutdown_requested = false;
-                response_failure(
-                    None,
-                    "worker_handover",
-                    &format!("record handover recovery: {error:#}"),
-                    None,
-                )
-            }
+            lock_core(&self.core).shutdown_requested = false;
+            return Err(error).context("record handover recovery");
         }
+        Ok(None)
     }
 
     /// Bind the live session's schedule catalog (TS `rebindCronJobsToState`):
@@ -235,11 +217,9 @@ impl Worker {
     }
 
     /// `wait_for_idle`: park until the session is idle.
-    pub(crate) async fn handle_wait_for_idle(&self, payload: &Value) -> DaemonResponse {
-        match self.wait_until_idle(payload).await {
-            Ok(()) => response_success(None, "wait_for_idle", None),
-            Err(error) => response_failure(None, "wait_for_idle", &error.to_string(), None),
-        }
+    pub(crate) async fn handle_wait_for_idle(&self, payload: &Value) -> CommandResult {
+        self.wait_until_idle(payload).await?;
+        Ok(None)
     }
 
     /// `wait_for_headless_completion`: settle the headless run first (the
@@ -248,28 +228,18 @@ impl Worker {
     pub(crate) async fn handle_wait_for_headless_completion(
         &self,
         payload: &Value,
-    ) -> DaemonResponse {
-        const COMMAND: &str = "wait_for_headless_completion";
-        let status = async {
-            let hosted = self.ready_session()?;
-            self.wait_until_idle(payload).await?;
-            let main = hosted.main()?;
-            let cx = &BACKGROUND_CONTEXT;
-            let state =
-                eukhe_core::durable::autonomous::autonomous_state(hosted.harness(), main.id(), cx)
-                    .await?;
-            let budget =
-                eukhe_core::durable::autonomous::budget_report(&hosted.deps().budget).await?;
-            Ok::<_, anyhow::Error>(state.status(budget))
-        };
-        match status.await {
-            Ok(status) => response_success(
-                None,
-                COMMAND,
-                Some(serde_json::to_value(status).unwrap_or(Value::Null)),
-            ),
-            Err(error) => response_failure(None, COMMAND, &error.to_string(), None),
-        }
+    ) -> CommandResult {
+        let hosted = self.ready_session()?;
+        self.wait_until_idle(payload).await?;
+        let main = hosted.main()?;
+        let cx = &BACKGROUND_CONTEXT;
+        let state =
+            eukhe_core::durable::autonomous::autonomous_state(hosted.harness(), main.id(), cx)
+                .await?;
+        let budget = eukhe_core::durable::autonomous::budget_report(&hosted.deps().budget).await?;
+        Ok(Some(
+            serde_json::to_value(state.status(budget)).unwrap_or(Value::Null),
+        ))
     }
 }
 

@@ -45,8 +45,8 @@ use eukhe_durable::session::{SessionError, SessionResult};
 use eukhe_durable::types::{ConversationId, EntryId, EntryRecord};
 use serde_json::{json, Value};
 
-use crate::protocol::{response_failure, DaemonResponse};
-use crate::session_navigation::{replacement_response, PreparedReplacement};
+use crate::protocol::CommandFailure;
+use crate::session_navigation::PreparedReplacement;
 use crate::worker::durable_host::bridge::{resubmit_queued, stop_turn, QueuedInput};
 use crate::worker::{lock_core, CommandResult, HostedSession, SessionSlot, Worker};
 use summary::{SummaryError, SummaryOutcome, SummaryRequest};
@@ -503,38 +503,31 @@ impl Worker {
     /// The fork stays complete on disk when its replacement fails. An
     /// in-memory session forks its main conversation in place (TS
     /// non-persisted branching); the fork's kernel starts cold there too.
-    pub(crate) async fn handle_fork(&self, payload: &Value) -> DaemonResponse {
-        replacement_response("fork", self.fork(payload).await)
-    }
-
-    async fn fork(&self, payload: &Value) -> Result<Value, Box<DaemonResponse>> {
-        const COMMAND: &str = "fork";
-        let fail = |error: SessionError| response_failure(None, COMMAND, &error.to_string(), None);
-        let hosted = self.hosted(COMMAND)?;
+    pub(crate) async fn handle_fork(&self, payload: &Value) -> Result<Value, CommandFailure> {
+        let hosted = self.ready_session()?;
         let _replacement_gate = self.replacement_gate.lock().await;
         let cx = &BACKGROUND_CONTEXT;
+        // An invalid target must not interrupt the turn.
         let (point, selected_text) = fork_point(&hosted, payload, cx)
             .await
-            .map_err(|error| response_failure(None, COMMAND, &error.to_string(), None))?;
-        let main = hosted.main().map_err(fail)?;
-        self.interrupt_main(&main, cx).await.map_err(fail)?;
+            .map_err(|error| CommandFailure::plain(error.to_string()))?;
+        let main = hosted.main()?;
+        self.interrupt_main(&main, cx).await?;
         let prepared = if let Some(storage_dir) = hosted.storage_dir() {
             Some(self.fork_into_session(storage_dir, point, cx).await?)
         } else {
             // An in-memory session's fork becomes the main conversation
             // and is shown; the replaced main conversation's kernel is disposed.
-            let forked = fork_main(&hosted, point, cx).await.map_err(fail)?;
+            let forked = fork_main(&hosted, point, cx).await?;
             release_settled_kernel(hosted.deps(), main.id()).await;
-            self.show_conversation(&hosted, &forked)
-                .await
-                .map_err(fail)?;
+            self.show_conversation(&hosted, &forked).await?;
             self.push_roster_delta();
             None
         };
         drop(main);
         let orphans = stop_orphan_jobs(&hosted, point).await;
         if let Some(prepared) = prepared {
-            self.replace_session_locked(COMMAND, prepared).await?;
+            self.replace_session_locked(prepared).await?;
         }
         let mut data = json!({ "cancelled": false });
         name_orphans(&mut data, orphans);
@@ -547,17 +540,14 @@ impl Worker {
     /// Fork `point` of the settled session at
     /// `storage_dir` into a new storage beside it: the replacement the
     /// fork's prepare phase hands over.
-    #[allow(clippy::result_large_err)] // the error is the wire response itself
     async fn fork_into_session(
         &self,
         storage_dir: &Path,
         point: MovePoint,
         cx: &Context,
-    ) -> Result<PreparedReplacement, DaemonResponse> {
-        const COMMAND: &str = "fork";
-        let fail = |error: String| response_failure(None, COMMAND, &error, None);
+    ) -> Result<PreparedReplacement, CommandFailure> {
         let sessions_dir = storage_dir.parent().ok_or_else(|| {
-            fail(format!(
+            CommandFailure::plain(format!(
                 "Session storage {} has no parent",
                 storage_dir.display()
             ))
@@ -572,7 +562,7 @@ impl Worker {
             cx,
         )
         .await
-        .map_err(|error| fail(format!("{error:#}")))?;
+        .map_err(|error| CommandFailure::plain(format!("{error:#}")))?;
         self.navigation
             .prepare_fork(forked_dir, &self.config.agent_dir)
     }

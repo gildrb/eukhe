@@ -29,7 +29,9 @@ use super::{
     lock_core, response_failure, response_success, CommandResult, HostedSession, RunAdmission,
     Worker,
 };
-use crate::protocol::{DaemonErrorInfo, DaemonResponse, DaemonSessionClosedReason};
+use crate::protocol::{
+    result_response, CommandFailure, DaemonErrorInfo, DaemonResponse, DaemonSessionClosedReason,
+};
 use crate::rlm_children::ChildCloseReason;
 use crate::setting_switches::{cvar_failure, enabled, queue_mode, transport, CvarReply};
 use crate::side_question::SideQuestionManager;
@@ -42,14 +44,18 @@ const INITIALIZING: &str = "Session is still initializing";
 
 impl Worker {
     pub(crate) async fn dispatch(&self, command_type: &str, payload: &Value) -> DaemonResponse {
-        let respond = |result: Result<_, String>| match result {
-            Ok(data) => response_success(None, command_type, data),
-            Err(error) => response_failure(None, command_type, &error, None),
+        let reply = |result: CommandResult| result_response(None, command_type, result);
+        let data = |result: Result<Value, CommandFailure>| {
+            result_response(None, command_type, result.map(Some))
         };
-        let reply = |result: CommandResult| respond(result.map_err(|error| error.to_string()));
         // These commands include the causes of the error on the wire.
-        let detailed =
-            |result: CommandResult| respond(result.map_err(|error| format!("{error:#}")));
+        let detailed = |result: CommandResult| {
+            result_response(
+                None,
+                command_type,
+                result.map_err(|error| CommandFailure::plain(format!("{error:#}"))),
+            )
+        };
         let cvar = |result: CvarReply| match result {
             Ok(data) => response_success(None, command_type, data),
             Err(error) => cvar_failure(command_type, error),
@@ -58,7 +64,7 @@ impl Worker {
             handle(&self.side_questions, payload)
         };
         match command_type {
-            "create" => self.handle_create(payload).await,
+            "create" => data(self.handle_create(payload).await),
             "attach" => self.handle_attach(payload, self.run_limit_error().await),
             "detach" => self.handle_detach(payload),
             "prompt" | "prompt_and_wait" => match self.handle_prompt(command_type, payload).await {
@@ -106,8 +112,8 @@ impl Worker {
             "abort_side_question" => side_question(SideQuestionManager::abort),
             "answer_editor_permission" => self.editor_permissions.answer(payload),
             "relay_editor_permission" => self.editor_permissions.relay(payload).await,
-            "compact" => self.handle_compaction(payload).await,
-            "abort_compaction" => self.handle_abort_compaction().await,
+            "compact" => reply(self.handle_compaction(payload).await),
+            "abort_compaction" => reply(self.compaction.abort().await),
             "set_auto_compaction" => cvar(
                 self.handle_switch(
                     command_type,
@@ -116,9 +122,9 @@ impl Worker {
                 )
                 .await,
             ),
-            "wait_for_idle" => self.handle_wait_for_idle(payload).await,
+            "wait_for_idle" => reply(self.handle_wait_for_idle(payload).await),
             "wait_for_headless_completion" => {
-                self.handle_wait_for_headless_completion(payload).await
+                reply(self.handle_wait_for_headless_completion(payload).await)
             }
             "get_state" => reply(self.handle_get_state().await),
             "get_messages" => reply(self.handle_get_messages()),
@@ -129,9 +135,8 @@ impl Worker {
             "set_budget_limits" => cvar(self.handle_set_budget_limits(payload).await),
             "add_budget" => reply(self.handle_add_budget(payload).await),
             "audit_budget" => reply(self.handle_audit_budget().await),
-            "undo_turn" | "get_turn_diff" => {
-                self.handle_workspace_snapshot(command_type, payload).await
-            }
+            "undo_turn" => data(self.handle_undo_turn().await),
+            "get_turn_diff" => data(self.handle_get_turn_diff(payload).await),
             "get_model_catalog" => reply(self.handle_get_model_catalog()),
             "refresh_models" => detailed(self.handle_refresh_models(payload).await),
             "get_queue" => reply(self.handle_get_queue()),
@@ -166,10 +171,10 @@ impl Worker {
             "get_available_models" => reply(self.handle_get_available_models().await),
             "worker_deliver_message" => reply(self.handle_worker_deliver_message(payload).await),
             "kill" => reply(self.handle_kill(payload).await),
-            "shutdown" => self.handle_shutdown().await,
+            "shutdown" => detailed(self.handle_shutdown().await),
             "worker_quiesce" => self.handle_quiesce().await,
             "worker_release" => self.handle_release(),
-            "worker_handover" => self.handle_handover().await,
+            "worker_handover" => detailed(self.handle_handover().await),
             "rename" | "set_session_name" => reply(self.handle_rename(payload).await),
             "mark_anthropic_warning_shown" => {
                 reply(self.handle_mark_anthropic_warning_shown().await)
@@ -178,12 +183,12 @@ impl Worker {
             "rename_saved_session" => reply(self.handle_rename_saved_session(payload).await),
             "delete_saved_session" => reply(self.handle_delete_saved_session(payload).await),
             "replace_acp_mcp_servers" => reply(self.handle_replace_acp_mcp_servers(payload)),
-            "set_model" => self.handle_set_model(payload).await,
-            "set_thinking_level" => self.handle_set_thinking_level(payload).await,
+            "set_model" => data(self.handle_set_model(payload).await),
+            "set_thinking_level" => reply(self.handle_set_thinking_level(payload).await),
             "cycle_model" => reply(self.handle_cycle_model(payload).await),
             "set_scoped_models" => reply(self.handle_set_scoped_models(payload)),
             "cycle_thinking_level" => self.handle_cycle_thinking_level(payload).await,
-            "set_service_tier" => self.handle_set_service_tier(payload).await,
+            "set_service_tier" => reply(self.handle_set_service_tier(payload).await),
             "set_transport" => cvar(
                 self.handle_switch(command_type, &table::TRANSPORT, transport(payload))
                     .await,
@@ -215,7 +220,7 @@ impl Worker {
                 reply(self.tree_navigation.set_session_entry_label(payload).await)
             }
             "navigate_tree" => reply(self.handle_navigate_tree(payload).await),
-            "fork" => self.handle_fork(payload).await,
+            "fork" => data(self.handle_fork(payload).await),
             "abort_branch_summary" => {
                 self.tree_navigation.abort();
                 reply(Ok(None))
@@ -259,9 +264,9 @@ impl Worker {
                 reply(self.handle_release_session_input_pause(payload).await)
             }
             "cancel_prompt_admission" => reply(self.handle_cancel_prompt_admission(payload).await),
-            "new_session" => self.handle_new_session(payload).await,
-            "switch_session" => self.handle_switch_session(payload).await,
-            "import_jsonl" => self.handle_import_jsonl(payload).await,
+            "new_session" => data(self.handle_new_session().await),
+            "switch_session" => data(self.handle_switch_session(payload).await),
+            "import_jsonl" => data(self.handle_import_jsonl(payload).await),
             "agent_messages_status" => reply(self.handle_agent_messages_status()),
             "agent_messages_pause" => detailed(self.handle_agent_messages_pause().await),
             "agent_messages_resume" => reply(self.handle_agent_messages_resume()),
@@ -274,7 +279,12 @@ impl Worker {
             "heartbeat_get" => reply(self.handle_heartbeat_get(payload)),
             "heartbeat_set" => reply(self.handle_heartbeat_set(payload).await),
             "heartbeat_update" => reply(self.handle_heartbeat_update(payload).await),
-            other => respond(Err(format!("Unknown worker command: {other}"))),
+            other => response_failure(
+                None,
+                command_type,
+                &format!("Unknown worker command: {other}"),
+                None,
+            ),
         }
     }
 

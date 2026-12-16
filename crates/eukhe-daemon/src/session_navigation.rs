@@ -39,7 +39,7 @@ use eukhe_durable::harness::types::{AgentChange, ConversationAbortOptions, Field
 use serde_json::{json, Value};
 
 use crate::lease::canonical_session_path;
-use crate::protocol::{response_failure, response_success, DaemonErrorInfo, DaemonResponse};
+use crate::protocol::{CommandFailure, DaemonErrorInfo};
 use crate::worker::{
     lock_core, CreateBudget, CreateParams, HostedSession, SessionCore, SessionSlot, Worker,
 };
@@ -84,15 +84,9 @@ impl SessionNavigation {
         SessionNavigation { session, core }
     }
 
-    #[allow(clippy::result_large_err)] // the error is the wire response itself
-    fn live(&self, command: &str) -> Result<LiveIdentity, DaemonResponse> {
+    fn live(&self) -> Result<LiveIdentity, CommandFailure> {
         let Some(hosted) = self.session.get() else {
-            return Err(response_failure(
-                None,
-                command,
-                "Session is still initializing",
-                None,
-            ));
+            return Err(CommandFailure::plain("Session is still initializing"));
         };
         let core = lock_core(&self.core);
         Ok(LiveIdentity {
@@ -115,15 +109,9 @@ impl SessionNavigation {
     /// session), in the live cwd, keeping the live RLM identity. The TS
     /// `parentSession` lineage pointer has no durable home (sessions carry
     /// no header) and is not recorded.
-    #[allow(clippy::result_large_err)] // the error is the wire response itself
-    pub(crate) fn prepare_new_session(
-        &self,
-        agent_dir: &Path,
-    ) -> Result<PreparedReplacement, DaemonResponse> {
-        const COMMAND: &str = "new_session";
-        let live = self.live(COMMAND)?;
-        let session_dir = sessions_dir_of(live.storage_dir.as_deref(), agent_dir)
-            .map_err(|error| response_failure(None, COMMAND, &error.to_string(), None))?;
+    fn prepare_new_session(&self, agent_dir: &Path) -> Result<PreparedReplacement, CommandFailure> {
+        let live = self.live()?;
+        let session_dir = sessions_dir_of(live.storage_dir.as_deref(), agent_dir)?;
         let no_session = live.storage_dir.is_none();
         Ok(PreparedReplacement {
             params: replacement_params(live, None, no_session, session_dir, None),
@@ -134,31 +122,26 @@ impl SessionNavigation {
     /// `switch_session`'s prepare phase (TS `SessionManager.open` +
     /// `assertSessionCwdExists`): the target must exist and its cwd (the
     /// override, else the stored one) must be a directory.
-    #[allow(clippy::result_large_err)] // the error is the wire response itself
-    pub(crate) async fn prepare_switch_session(
+    async fn prepare_switch_session(
         &self,
         payload: &Value,
         agent_dir: &Path,
         cx: &Context,
-    ) -> Result<PreparedReplacement, DaemonResponse> {
-        const COMMAND: &str = "switch_session";
-        let live = self.live(COMMAND)?;
+    ) -> Result<PreparedReplacement, CommandFailure> {
+        let live = self.live()?;
         let session_path = payload
             .get("sessionPath")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        let path = crate::paths::expand_tilde(session_path)
-            .map_err(|error| response_failure(None, COMMAND, &error.to_string(), None))?;
+        let path = crate::paths::expand_tilde(session_path)?;
         if session_path.is_empty() || !crate::worker::durable_host::session_exists(&path) {
-            return Err(response_failure(
-                None,
-                COMMAND,
-                &format!("Session file not found: {}", path.display()),
-                None,
-            ));
+            return Err(CommandFailure::plain(format!(
+                "Session file not found: {}",
+                path.display()
+            )));
         }
         let location = SessionLocation::from_path(path);
-        self.prepare_existing(COMMAND, live, &location, payload, agent_dir, cx)
+        self.prepare_existing(live, &location, payload, agent_dir, cx)
             .await
     }
 
@@ -167,16 +150,13 @@ impl SessionNavigation {
     /// fork already written at `forked` replaces the live session, in the
     /// live cwd, keeping the live RLM identity and drawing from the live
     /// session's budget (a shared member of its account).
-    #[allow(clippy::result_large_err)] // the error is the wire response itself
     pub(crate) fn prepare_fork(
         &self,
         forked: PathBuf,
         agent_dir: &Path,
-    ) -> Result<PreparedReplacement, DaemonResponse> {
-        const COMMAND: &str = "fork";
-        let live = self.live(COMMAND)?;
-        let session_dir = sessions_dir_of(Some(&forked), agent_dir)
-            .map_err(|error| response_failure(None, COMMAND, &error.to_string(), None))?;
+    ) -> Result<PreparedReplacement, CommandFailure> {
+        let live = self.live()?;
+        let session_dir = sessions_dir_of(Some(&forked), agent_dir)?;
         let source = live.session_id.clone();
         let mut params = replacement_params(live, Some(forked), false, session_dir, None);
         params.budget = CreateBudget::Share { source };
@@ -191,44 +171,39 @@ impl SessionNavigation {
     /// the open imports into `<stem>/`) and check its stored cwd. A missing
     /// input answers the TS import error; an input whose session storage
     /// already exists from another file is refused rather than shadowed.
-    #[allow(clippy::result_large_err)] // the error is the wire response itself
-    pub(crate) async fn prepare_import_jsonl(
+    async fn prepare_import_jsonl(
         &self,
         payload: &Value,
         agent_dir: &Path,
         cx: &Context,
-    ) -> Result<PreparedReplacement, DaemonResponse> {
-        const COMMAND: &str = "import_jsonl";
-        let fail = |error: String| response_failure(None, COMMAND, &error, None);
+    ) -> Result<PreparedReplacement, CommandFailure> {
         let input_path = payload
             .get("inputPath")
             .and_then(Value::as_str)
             .unwrap_or_default();
         let input = Path::new(input_path);
         if !input.is_file() {
-            return Err(response_failure(
-                None,
-                COMMAND,
-                &format!("File not found: {}", input.display()),
-                Some(DaemonErrorInfo::SessionImportFileNotFound {
-                    file_path: input.display().to_string(),
-                }),
-            ));
+            let file_path = input.display().to_string();
+            return Err(CommandFailure {
+                message: format!("File not found: {file_path}"),
+                error_info: Some(DaemonErrorInfo::SessionImportFileNotFound { file_path }),
+            });
         }
-        let live = self.live(COMMAND)?;
-        let sessions_dir = sessions_dir_of(live.storage_dir.as_deref(), agent_dir)
-            .map_err(|error| fail(error.to_string()))?;
+        let live = self.live()?;
+        let sessions_dir = sessions_dir_of(live.storage_dir.as_deref(), agent_dir)?;
         let stem = input
             .file_stem()
             .and_then(|stem| stem.to_str())
             .filter(|stem| !stem.is_empty())
-            .ok_or_else(|| fail(format!("Invalid session file name: {}", input.display())))?;
+            .ok_or_else(|| {
+                CommandFailure::plain(format!("Invalid session file name: {}", input.display()))
+            })?;
         let target = sessions_dir.join(format!("{stem}.jsonl"));
         let in_place = canonical_session_path(&target) == canonical_session_path(input);
         if !in_place {
             let storage_dir = sessions_dir.join(stem);
             if storage_dir.exists() {
-                return Err(fail(format!(
+                return Err(CommandFailure::plain(format!(
                     "Cannot import {}: session {stem} already exists at {}",
                     input.display(),
                     storage_dir.display()
@@ -237,25 +212,23 @@ impl SessionNavigation {
             std::fs::create_dir_all(&sessions_dir)
                 .map_err(anyhow::Error::from)
                 .and_then(|()| publish_import_copy(input, &target))
-                .map_err(|error| fail(format!("{error:#}")))?;
+                .map_err(|error| CommandFailure::plain(format!("{error:#}")))?;
         }
         let location = SessionLocation::Legacy(target);
-        self.prepare_existing(COMMAND, live, &location, payload, agent_dir, cx)
+        self.prepare_existing(live, &location, payload, agent_dir, cx)
             .await
     }
 
     /// The shared tail of `switch_session` / `import_jsonl`: resolve the
     /// replacement cwd and check it exists.
-    #[allow(clippy::result_large_err)] // the error is the wire response itself
     async fn prepare_existing(
         &self,
-        command: &str,
         live: LiveIdentity,
         location: &SessionLocation,
         payload: &Value,
         agent_dir: &Path,
         cx: &Context,
-    ) -> Result<PreparedReplacement, DaemonResponse> {
+    ) -> Result<PreparedReplacement, CommandFailure> {
         let cwd_override = payload
             .get("cwdOverride")
             .and_then(Value::as_str)
@@ -272,24 +245,21 @@ impl SessionNavigation {
             // The typed error info lets clients render the TS
             // missing-cwd prompt (the issue carries the fallback cwd
             // the confirm answers with).
-            return Err(response_failure(
-                    None,
-                    command,
-                    &format!(
+            return Err(CommandFailure {
+                    message: format!(
                         "Stored session working directory does not exist: {cwd}\nSession file: {path}\nCurrent working directory: {}",
                         live.cwd
                     ),
-                    Some(DaemonErrorInfo::MissingSessionCwd {
+                    error_info: Some(DaemonErrorInfo::MissingSessionCwd {
                         issue: json!({
                             "sessionFile": path,
                             "sessionCwd": cwd,
                             "fallbackCwd": live.cwd,
                         }),
                     }),
-                ));
+                });
         }
-        let session_dir = sessions_dir_of(Some(&location.storage_dir()), agent_dir)
-            .map_err(|error| response_failure(None, command, &error.to_string(), None))?;
+        let session_dir = sessions_dir_of(Some(&location.storage_dir()), agent_dir)?;
         Ok(PreparedReplacement {
             params: replacement_params(
                 live,
@@ -416,21 +386,6 @@ fn replacement_params(
     }
 }
 
-/// Keep typed refusals intact, re-tagging the shared open/install helpers'
-/// `create` answers as the navigation command.
-pub(crate) fn replacement_response(
-    command: &str,
-    result: Result<Value, Box<DaemonResponse>>,
-) -> DaemonResponse {
-    match result {
-        Ok(data) => response_success(None, command, Some(data)),
-        Err(mut response) => {
-            command.clone_into(&mut response.command);
-            *response
-        }
-    }
-}
-
 /// Whether `params` reopens the storage `live` holds.
 fn reopens_live(params: &CreateParams, live: &HostedSession) -> bool {
     let (Some(path), Some(dir)) = (params.session_path.as_deref(), live.storage_dir()) else {
@@ -445,17 +400,10 @@ impl Worker {
     /// live session, and install the replacement (see the module docs).
     async fn run_session_replacement(
         &self,
-        command: &'static str,
-        prepare: impl Future<Output = Result<PreparedReplacement, DaemonResponse>>,
-    ) -> DaemonResponse {
-        if let Err(response) = self.hosted(command) {
-            return response;
-        }
-        let mut prepared = match prepare.await {
-            Ok(prepared) => prepared,
-            // A prepare failure never touched the live session.
-            Err(response) => return response,
-        };
+        prepare: impl Future<Output = Result<PreparedReplacement, CommandFailure>>,
+    ) -> Result<Value, CommandFailure> {
+        self.ready_session()?;
+        let mut prepared = prepare.await?;
         prepared
             .params
             .fill_stored_lineage(&eukhe_chord::context::BACKGROUND_CONTEXT)
@@ -463,37 +411,29 @@ impl Worker {
         // One replacement at a time: open, retire, and install are one
         // serialized critical section.
         let _replacement_gate = self.replacement_gate.lock().await;
-        let result = self.replace_session_locked(command, prepared).await;
-        replacement_response(command, result.map(|()| json!({ "cancelled": false })))
+        self.replace_session_locked(prepared).await?;
+        Ok(json!({ "cancelled": false }))
     }
 
     /// The replacement flow's open, retire, and install phases; the caller
     /// holds the replacement gate.
     pub(crate) async fn replace_session_locked(
         &self,
-        command: &'static str,
         prepared: PreparedReplacement,
-    ) -> Result<(), Box<DaemonResponse>> {
+    ) -> Result<(), CommandFailure> {
         let cx = BACKGROUND_CONTEXT.clone();
         let live = self.session.get();
         let mut to_retire = live.as_deref();
         if let Some(reopening) = to_retire.filter(|live| reopens_live(&prepared.params, live)) {
             // One owner per storage: the live session closes before it
             // reopens as its own replacement.
-            self.retire_session(reopening, &cx).await.map_err(|error| {
-                Box::new(response_failure(
-                    None,
-                    command,
-                    &format!("retire live session: {error:#}"),
-                    None,
-                ))
-            })?;
+            self.retire_session(reopening, &cx).await?;
             to_retire = None;
             self.close_hosted_session().await;
         }
         let hosted = self.open_hosted(&prepared.params, &cx).await?;
-        if let Some(cwd) = prepared.agent_cwd {
-            let configured = async {
+        let configured_and_retired = async {
+            if let Some(cwd) = prepared.agent_cwd {
                 hosted
                     .main()?
                     .configure(
@@ -503,56 +443,31 @@ impl Worker {
                         },
                         &cx,
                     )
-                    .await
+                    .await?;
             }
-            .await;
-            if let Err(error) = configured {
-                if let Err(close) = hosted.close(&cx).await {
-                    eprintln!(
-                        "eukhe-daemon worker: closing the unused replacement failed: {close}"
-                    );
-                }
-                return Err(Box::new(response_failure(
-                    None,
-                    command,
-                    &error.to_string(),
-                    None,
-                )));
+            if let Some(live) = to_retire {
+                self.retire_session(live, &cx).await?;
             }
+            Ok::<_, CommandFailure>(())
         }
-        if let Some(live) = to_retire {
-            if let Err(error) = self.retire_session(live, &cx).await {
-                if let Err(close) = hosted.close(&cx).await {
-                    eprintln!(
-                        "eukhe-daemon worker: closing the unused replacement failed: {close}"
-                    );
-                }
-                return Err(Box::new(response_failure(
-                    None,
-                    command,
-                    &format!("retire live session: {error:#}"),
-                    None,
-                )));
+        .await;
+        if let Err(error) = configured_and_retired {
+            if let Err(close) = hosted.close(&cx).await {
+                eprintln!("eukhe-daemon worker: closing the unused replacement failed: {close}");
             }
+            return Err(error);
         }
         // The successor's withdrawn inputs come from its own durable
         // store: `install_hosted` seeds the caches from it.
         self.install_hosted(hosted, &prepared.params, &cx).await?;
         self.reseed_service_tier_for_replacement();
-        self.bind_scheduled_jobs()
-            .await
-            .map_err(|error| response_failure(None, command, &error.to_string(), None))?;
+        self.bind_scheduled_jobs().await?;
         let (busy, session_ref) = {
             let core = lock_core(&self.core);
             (core.is_busy(), Worker::herdr_session_ref(&core))
         };
         self.record_recovery(busy, "replace").map_err(|error| {
-            Box::new(response_failure(
-                None,
-                command,
-                &format!("record replacement recovery: {error:#}"),
-                None,
-            ))
+            CommandFailure::plain(format!("record replacement recovery: {error:#}"))
         })?;
         self.push_roster_delta();
         // The pane reporter re-reports for the successor session (same
@@ -569,10 +484,15 @@ impl Worker {
     /// children close with the `replaced` reason, and every run and
     /// background task of the main conversation is aborted (its queued
     /// inputs are disposed, like the TS queue).
-    async fn retire_session(&self, live: &HostedSession, cx: &Context) -> anyhow::Result<()> {
+    async fn retire_session(
+        &self,
+        live: &HostedSession,
+        cx: &Context,
+    ) -> Result<(), CommandFailure> {
         self.tree_navigation.abort();
         self.close_rlm_children(live, crate::rlm_children::ChildCloseReason::Replaced)
-            .await?;
+            .await
+            .map_err(|error| CommandFailure::plain(format!("retire live session: {error:#}")))?;
         match live.main() {
             Ok(main) => {
                 if let Err(error) = main
@@ -591,36 +511,36 @@ impl Worker {
     }
 
     /// `new_session`.
-    pub(crate) async fn handle_new_session(&self, _payload: &Value) -> DaemonResponse {
-        self.run_session_replacement("new_session", async {
+    pub(crate) async fn handle_new_session(&self) -> Result<Value, CommandFailure> {
+        self.run_session_replacement(async {
             self.navigation.prepare_new_session(&self.config.agent_dir)
         })
         .await
     }
 
     /// `switch_session`.
-    pub(crate) async fn handle_switch_session(&self, payload: &Value) -> DaemonResponse {
-        self.run_session_replacement(
-            "switch_session",
-            self.navigation.prepare_switch_session(
-                payload,
-                &self.config.agent_dir,
-                &BACKGROUND_CONTEXT,
-            ),
-        )
+    pub(crate) async fn handle_switch_session(
+        &self,
+        payload: &Value,
+    ) -> Result<Value, CommandFailure> {
+        self.run_session_replacement(self.navigation.prepare_switch_session(
+            payload,
+            &self.config.agent_dir,
+            &BACKGROUND_CONTEXT,
+        ))
         .await
     }
 
     /// `import_jsonl`.
-    pub(crate) async fn handle_import_jsonl(&self, payload: &Value) -> DaemonResponse {
-        self.run_session_replacement(
-            "import_jsonl",
-            self.navigation.prepare_import_jsonl(
-                payload,
-                &self.config.agent_dir,
-                &BACKGROUND_CONTEXT,
-            ),
-        )
+    pub(crate) async fn handle_import_jsonl(
+        &self,
+        payload: &Value,
+    ) -> Result<Value, CommandFailure> {
+        self.run_session_replacement(self.navigation.prepare_import_jsonl(
+            payload,
+            &self.config.agent_dir,
+            &BACKGROUND_CONTEXT,
+        ))
         .await
     }
 }

@@ -1150,7 +1150,7 @@ impl Worker {
     /// run stopped at (its newest placed input settled `run_limit`): no
     /// transcript message carries it, so the attach snapshot does.
     pub(crate) async fn run_limit_error(&self) -> Option<String> {
-        let hosted = self.hosted("attach").ok()?;
+        let hosted = self.ready_session().ok()?;
         let main = hosted.main().ok()?.id();
         let storage = Arc::clone(hosted.harness().storage());
         let detail = hosted
@@ -1220,8 +1220,12 @@ impl Worker {
     }
 
     fn attach_answer(&self, payload: &Value, run_limit_error: Option<String>) -> WorkerAnswer {
-        if let Err(response) = self.hosted("attach") {
-            return WorkerAnswer::Typed(response);
+        if let Err(error) = self.ready_session() {
+            return WorkerAnswer::Typed(crate::protocol::result_response(
+                None,
+                "attach",
+                Err(error),
+            ));
         }
         // Warm the context-tree cache at every (re)attach (the operators'
         // Esc agents-view round trip re-attaches): the background walk

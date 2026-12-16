@@ -28,8 +28,8 @@ use serde_json::{json, Value};
 
 use super::budget::{apply_create_budget, CreateBudget};
 use super::durable_host::{self, meta, HostRequest, HostedSession};
-use super::{emit_worker_event_with, lock_core, paths, response_failure, response_success, Worker};
-use crate::protocol::DaemonResponse;
+use super::{emit_worker_event_with, lock_core, paths, Worker};
+use crate::protocol::CommandFailure;
 
 /// Why a `create` payload was refused; the Display is the wire message.
 #[derive(Debug, thiserror::Error)]
@@ -392,7 +392,7 @@ async fn adopt_legacy_session_name(
 }
 
 impl Worker {
-    pub(super) async fn handle_create(&self, payload: &Value) -> DaemonResponse {
+    pub(super) async fn handle_create(&self, payload: &Value) -> Result<Value, CommandFailure> {
         // One create in flight at a time: a concurrent create joins this
         // open and answers with the created summary.
         let _create_gate = self.create_gate.lock().await;
@@ -412,39 +412,21 @@ impl Worker {
                 (Ok(_), None) => Ok(()),
                 (Err(error), _) => Err(error.to_string()),
             };
-            if let Err(error) = applied {
-                return response_failure(
-                    None,
-                    "create",
-                    &format!("the session's budget was not set: {error}"),
-                    None,
-                );
-            }
-            return response_success(
-                None,
-                "create",
-                Some(serde_json::to_value(&summary).unwrap_or(Value::Null)),
-            );
+            applied.map_err(|error| {
+                CommandFailure::plain(format!("the session's budget was not set: {error}"))
+            })?;
+            return Ok(serde_json::to_value(&summary).unwrap_or(Value::Null));
         }
-        let mut params = match CreateParams::parse(payload, &self.config.agent_dir) {
-            Ok(params) => params,
-            Err(error) => return response_failure(None, "create", &error.to_string(), None),
-        };
+        let mut params = CreateParams::parse(payload, &self.config.agent_dir)
+            .map_err(|error| CommandFailure::plain(error.to_string()))?;
         let cx = BACKGROUND_CONTEXT.clone();
         params.fill_stored_lineage(&cx).await;
-        let hosted = match self.open_hosted(&params, &cx).await {
-            Ok(hosted) => hosted,
-            Err(response) => return *response,
-        };
-        if let Err(response) = self.install_hosted(hosted, &params, &cx).await {
-            return *response;
-        }
+        let hosted = self.open_hosted(&params, &cx).await?;
+        self.install_hosted(hosted, &params, &cx).await?;
         self.rebind_herdr_reporter(payload);
         // A failed durable rebind fails the create: the session's stored
         // jobs would otherwise keep targeting stale live ids unannounced.
-        if let Err(error) = self.bind_scheduled_jobs().await {
-            return response_failure(None, "create", &error.to_string(), None);
-        }
+        self.bind_scheduled_jobs().await?;
         let summary = {
             let core = lock_core(&self.core);
             self.summary_locked(&core)
@@ -454,14 +436,8 @@ impl Worker {
         // settles, so a hard kill before that settle (supervisor and
         // worker both) revives it on the next boot; the run-end record
         // flips the journal to idle.
-        if let Err(error) = self.record_recovery(true, "create") {
-            return response_failure(
-                None,
-                "create",
-                &format!("record create recovery: {error:#}"),
-                None,
-            );
-        }
+        self.record_recovery(true, "create")
+            .map_err(|error| CommandFailure::plain(format!("record create recovery: {error:#}")))?;
         if let Some(registration) = &self.registration {
             registration.notify_session_created(summary.session_id.clone());
         }
@@ -501,7 +477,7 @@ impl Worker {
                 }
             }
         }
-        response_success(None, "create", Some(data))
+        Ok(data)
     }
 
     /// A supervisor-declared interrupted compaction: the user aborted it
@@ -820,20 +796,19 @@ impl Worker {
     ///
     /// # Errors
     ///
-    /// The create failure response (held lease, open failure).
+    /// A held lease or open failure.
     pub(crate) async fn open_hosted(
         &self,
         params: &CreateParams,
         cx: &Context,
-    ) -> Result<Arc<HostedSession>, Box<DaemonResponse>> {
-        let fail = |message: String| Box::new(response_failure(None, "create", &message, None));
+    ) -> Result<Arc<HostedSession>, CommandFailure> {
         let (session_id, storage) = params.storage();
         let existed = params.reopens();
         let imported_legacy = legacy_import_source(&session_id, &storage);
         let request = self
             .host_request(params, session_id, storage)
             .await
-            .map_err(|error| fail(format!("{error:#}")))?;
+            .map_err(|error| CommandFailure::plain(format!("{error:#}")))?;
         // A scripted open overrides an off-catalog selector. Reconfigure
         // only a model this same script can resolve.
         let model = params.model.as_ref().filter(|model| {
@@ -845,11 +820,9 @@ impl Worker {
         let hosted = match HostedSession::open(request, &self.config.agent_dir, cx).await {
             Ok(hosted) => Arc::new(hosted),
             Err(durable_host::HostError::Lease(error)) => {
-                return Err(Box::new(crate::hold_refusal::create_failure_response(
-                    &error,
-                )));
+                return Err(crate::hold_refusal::lease_failure(&error));
             }
-            Err(error) => return Err(fail(error.to_string())),
+            Err(error) => return Err(CommandFailure::plain(error.to_string())),
         };
         let configured = async {
             if let Some(legacy) = &imported_legacy {
@@ -877,7 +850,7 @@ impl Worker {
         .await;
         if let Err(error) = configured {
             let _ = hosted.close(cx).await;
-            return Err(fail(error.to_string()));
+            return Err(error.into());
         }
         Ok(hosted)
     }
@@ -887,15 +860,14 @@ impl Worker {
     ///
     /// # Errors
     ///
-    /// The create failure response (metadata or event stream unreadable);
+    /// The metadata or event stream is unreadable;
     /// the session is closed again.
     pub(crate) async fn install_hosted(
         &self,
         hosted: Arc<HostedSession>,
         params: &CreateParams,
         cx: &Context,
-    ) -> Result<(), Box<DaemonResponse>> {
-        let fail = |message: String| Box::new(response_failure(None, "create", &message, None));
+    ) -> Result<(), CommandFailure> {
         let installed = async {
             if let Some(name) = &params.name {
                 meta::set_session_name(hosted.harness(), Some(name.trim().to_string()), cx).await?;
@@ -971,7 +943,7 @@ impl Worker {
         .await;
         if let Err(error) = installed {
             let _ = hosted.close(cx).await;
-            return Err(fail(error.to_string()));
+            return Err(error.into());
         }
         // The installed session's chat memory (a root session's; none for
         // a subagent or a scripted session) reports its progress live.

@@ -8,33 +8,27 @@ use eukhe_types::undo::DiffScope;
 use serde_json::Value;
 
 use super::Worker;
-use crate::protocol::{response_failure, response_success, DaemonResponse};
+use crate::protocol::CommandFailure;
 
 impl Worker {
     /// `undo_turn` (Rust-native): restore the workspace to the start of
     /// the newest turn not undone.
+    pub(crate) async fn handle_undo_turn(&self) -> Result<Value, CommandFailure> {
+        let hosted = self.ready_session()?;
+        let session = hosted.session()?;
+        answer(undo_turn(&session, &BACKGROUND_CONTEXT).await)
+    }
+
     /// `get_turn_diff { scope }`: changes since the newest such turn or the first.
-    pub(crate) async fn handle_workspace_snapshot(
+    pub(crate) async fn handle_get_turn_diff(
         &self,
-        command: &str,
         payload: &Value,
-    ) -> DaemonResponse {
-        let hosted = match self.hosted(command) {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
-        let session = match hosted.session() {
-            Ok(session) => session,
-            Err(error) => return response_failure(None, command, &error.to_string(), None),
-        };
-        if command == "undo_turn" {
-            return answer(command, undo_turn(&session, &BACKGROUND_CONTEXT).await);
-        }
-        let scope = match diff_scope(payload) {
-            Ok(scope) => scope,
-            Err(error) => return response_failure(None, command, &format!("scope: {error}"), None),
-        };
-        answer(command, turn_diff(&session, scope).await)
+    ) -> Result<Value, CommandFailure> {
+        let hosted = self.ready_session()?;
+        let session = hosted.session()?;
+        let scope = diff_scope(payload)
+            .map_err(|error| CommandFailure::plain(format!("scope: {error}")))?;
+        answer(turn_diff(&session, scope).await)
     }
 }
 
@@ -50,25 +44,27 @@ pub(crate) fn diff_scope(payload: &Value) -> Result<DiffScope, serde_json::Error
     }
 }
 
-fn answer<T: serde::Serialize>(command: &str, result: Result<T, UndoError>) -> DaemonResponse {
-    let info = |error: &UndoError| match error {
-        UndoError::NothingToUndo => Some(DaemonErrorInfo::NothingToUndo),
-        UndoError::NothingToDiff => Some(DaemonErrorInfo::NothingToDiff),
-        UndoError::RunInProgress => Some(DaemonErrorInfo::RunInProgress),
-        UndoError::NoSnapshots
-        | UndoError::Workspace(_)
-        | UndoError::NoTurnSnapshot { .. }
-        | UndoError::Unread { .. }
-        | UndoError::TooLarge { .. }
-        | UndoError::Answer(..)
-        | UndoError::Git { .. }
-        | UndoError::Session(_)
-        | UndoError::Io(_)
-        | UndoError::Core(_) => None,
-    };
-    match result.map(serde_json::to_value) {
-        Ok(Ok(data)) => response_success(None, command, Some(data)),
-        Ok(Err(error)) => response_failure(None, command, &error.to_string(), None),
-        Err(error) => response_failure(None, command, &error.to_string(), info(&error)),
-    }
+fn answer<T: serde::Serialize>(result: Result<T, UndoError>) -> Result<Value, CommandFailure> {
+    let reply = result.map_err(|error| {
+        let error_info = match &error {
+            UndoError::NothingToUndo => Some(DaemonErrorInfo::NothingToUndo),
+            UndoError::NothingToDiff => Some(DaemonErrorInfo::NothingToDiff),
+            UndoError::RunInProgress => Some(DaemonErrorInfo::RunInProgress),
+            UndoError::NoSnapshots
+            | UndoError::Workspace(_)
+            | UndoError::NoTurnSnapshot { .. }
+            | UndoError::Unread { .. }
+            | UndoError::TooLarge { .. }
+            | UndoError::Answer(..)
+            | UndoError::Git { .. }
+            | UndoError::Session(_)
+            | UndoError::Io(_)
+            | UndoError::Core(_) => None,
+        };
+        CommandFailure {
+            message: error.to_string(),
+            error_info,
+        }
+    })?;
+    serde_json::to_value(reply).map_err(|error| CommandFailure::plain(error.to_string()))
 }

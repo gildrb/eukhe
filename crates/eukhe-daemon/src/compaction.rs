@@ -10,11 +10,11 @@ use eukhe_chord::context::{Context, BACKGROUND_CONTEXT};
 use eukhe_types::daemon::{CompactionReason, CompactionResult, ErrorSeverity, SessionEvent};
 use serde_json::Value;
 
-use crate::protocol::{response_failure, response_success, DaemonResponse};
 use crate::worker::durable_host::bridge::resubmit_queued;
 use crate::worker::durable_host::translator::ManualSettle;
 use crate::worker::{
-    emit_worker_event_with, EventPump, RunAdmission, SessionCore, SessionSlot, Worker,
+    emit_worker_event_with, CommandResult, EventPump, RunAdmission, SessionCore, SessionSlot,
+    Worker,
 };
 use durable::{
     abort_compactions, interrupt_turn, resumes_interrupted_turn, run_manual_compaction,
@@ -73,17 +73,11 @@ impl CompactionManager {
         &self,
         custom_instructions: Option<String>,
         admission: &RunAdmission,
-    ) -> DaemonResponse {
-        match self
+    ) -> CommandResult {
+        let result = self
             .compact(custom_instructions, RunningTurn::Interrupt, admission)
-            .await
-        {
-            Ok(result) => match serde_json::to_value(result) {
-                Ok(result) => response_success(None, "compact", Some(result)),
-                Err(error) => response_failure(None, "compact", &error.to_string(), None),
-            },
-            Err(error) => response_failure(None, "compact", &error.to_string(), None),
-        }
+            .await?;
+        Ok(Some(serde_json::to_value(result)?))
     }
 
     /// One manual compaction with its `compaction_start`/`compaction_end`
@@ -269,19 +263,12 @@ impl CompactionManager {
     /// compaction of the shown conversation (the manual run and the
     /// automatic threshold/overflow runs alike). Succeeds whether or not a
     /// run is in flight; the TS handler always replies success.
-    pub(crate) async fn abort(&self) -> DaemonResponse {
-        let Some(hosted) = self.session.get() else {
-            return response_success(None, "abort_compaction", None);
-        };
-        let aborted = async {
+    pub(crate) async fn abort(&self) -> CommandResult {
+        if let Some(hosted) = self.session.get() {
             let main = hosted.main()?;
-            abort_compactions(hosted.harness(), &main, cx()).await
+            abort_compactions(hosted.harness(), &main, cx()).await?;
         }
-        .await;
-        match aborted {
-            Ok(_) => response_success(None, "abort_compaction", None),
-            Err(error) => response_failure(None, "abort_compaction", &error.to_string(), None),
-        }
+        Ok(None)
     }
 }
 
@@ -308,10 +295,8 @@ async fn resume_loop(
 
 impl Worker {
     /// `compact { customInstructions? }`.
-    pub(crate) async fn handle_compaction(&self, payload: &Value) -> DaemonResponse {
-        if let Err(response) = self.hosted("compact") {
-            return response;
-        }
+    pub(crate) async fn handle_compaction(&self, payload: &Value) -> CommandResult {
+        self.ready_session()?;
         let custom_instructions = payload
             .get("customInstructions")
             .and_then(Value::as_str)
@@ -320,11 +305,6 @@ impl Worker {
         // until it ends.
         let admission = RunAdmission::enter(&self.core).await;
         self.compaction.run(custom_instructions, &admission).await
-    }
-
-    /// `abort_compaction`.
-    pub(crate) async fn handle_abort_compaction(&self) -> DaemonResponse {
-        self.compaction.abort().await
     }
 }
 
@@ -356,6 +336,7 @@ pub(crate) mod durable;
 mod tests {
     use super::*;
     use crate::durable_test_support::{answer, ask, hosted, kinds, Fixture};
+    use crate::protocol::result_response;
     use serde_json::json;
 
     fn manager(slot: &SessionSlot) -> (CompactionManager, Arc<EventPump>) {
@@ -390,7 +371,8 @@ mod tests {
         let mut receiver = pump.subscribe();
 
         let admission = RunAdmission::enter(&manager.core).await;
-        let response = manager.run(Some("focus".to_string()), &admission).await;
+        let result = manager.run(Some("focus".to_string()), &admission).await;
+        let response = result_response(None, "compact", result);
         assert!(!response.success);
         assert_eq!(
             response.error.as_deref(),
@@ -426,7 +408,7 @@ mod tests {
         let (manager, _pump) = manager(&slot);
 
         let admission = RunAdmission::enter(&manager.core).await;
-        let response = manager.run(None, &admission).await;
+        let response = result_response(None, "compact", manager.run(None, &admission).await);
         assert!(response.success, "{response:?}");
         let data = response.data.expect("result");
         assert_eq!(data["summary"], json!("SUMMARY"));
@@ -446,11 +428,11 @@ mod tests {
     async fn abort_without_a_live_compaction_succeeds() {
         let slot = SessionSlot::default();
         let (manager, _pump) = manager(&slot);
-        assert!(manager.abort().await.success);
+        assert!(result_response(None, "abort_compaction", manager.abort().await).success);
 
         let fixture = Fixture::new();
         slot.replace(hosted(&fixture).await);
-        assert!(manager.abort().await.success);
+        assert!(result_response(None, "abort_compaction", manager.abort().await).success);
         close(&slot).await;
     }
 

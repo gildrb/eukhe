@@ -1067,7 +1067,7 @@ fn unknown_effect(id: &str) -> eukhe_types::effects::UnknownEffect {
 
 /// Note `effect` on the main conversation's ledger, as a restart does.
 async fn note(worker: &Worker, effect: &eukhe_types::effects::UnknownEffect) {
-    let hosted = worker.hosted("note").expect("a hosted session");
+    let hosted = worker.ready_session().expect("a hosted session");
     let conversation_id = hosted.main().expect("main").id();
     let effect = effect.clone();
     hosted

@@ -658,7 +658,7 @@ impl Supervisor {
     ) -> (Vec<Value>, bool) {
         let reply = |result| {
             local_reply(&crate::protocol::result_response(
-                &command_id,
+                Some(&command_id),
                 &type_name,
                 result,
             ))

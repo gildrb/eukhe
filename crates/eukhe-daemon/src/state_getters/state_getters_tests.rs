@@ -210,7 +210,7 @@ fn connection_state(worker: &Worker) -> Value {
 /// The main conversation's context as the Harness derives it.
 async fn main_context(worker: &Worker) -> ContextView {
     worker
-        .hosted("get_context_tree")
+        .ready_session()
         .expect("hosted")
         .main()
         .expect("main conversation")

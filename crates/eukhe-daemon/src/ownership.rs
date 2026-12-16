@@ -367,7 +367,7 @@ mod tests {
         drop(cmd_rx);
 
         let result = supervisor.handle_retry_worker("w-a", "client").await;
-        let response = crate::protocol::result_response("retry-1", "retry_worker", result);
+        let response = crate::protocol::result_response(Some("retry-1"), "retry_worker", result);
         let (lines, stop) = crate::protocol::local_reply(&response);
         assert!(!stop);
         assert_eq!(

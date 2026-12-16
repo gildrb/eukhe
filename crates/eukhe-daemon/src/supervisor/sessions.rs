@@ -43,7 +43,7 @@ pub(super) fn list_response(
                 .collect(),
         ))
     });
-    crate::protocol::result_response(command_id, command, data)
+    crate::protocol::result_response(Some(command_id), command, data)
 }
 
 async fn run_scan<T: Send + 'static>(scan: impl FnOnce() -> T + Send + 'static) -> Result<T> {

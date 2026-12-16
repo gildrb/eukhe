@@ -15,7 +15,7 @@
 //! silent-looking failure still leaves a clear record.
 
 use crate::lease::SessionAlreadyActiveError;
-use crate::protocol::{response_failure, DaemonResponse};
+use crate::protocol::CommandFailure;
 use std::path::Path;
 
 /// The live holder of a refused session file, as the lease record names
@@ -332,22 +332,20 @@ runtime lease."
     lines.join("\n")
 }
 
-/// The create response for a create the runtime lease refused: the typed
+/// A runtime lease refusal: the typed
 /// rejection answers with the user-facing refusal and its wire info
 /// (`session_already_active`, the TS `serializeDaemonError` shape); any
 /// other create failure keeps its raw error text.
-pub(crate) fn create_failure_response(error: &anyhow::Error) -> DaemonResponse {
+pub(crate) fn lease_failure(error: &anyhow::Error) -> CommandFailure {
     match error.downcast_ref::<SessionAlreadyActiveError>() {
-        Some(active) => response_failure(
-            None,
-            "create",
-            &refusal_message(
+        Some(active) => CommandFailure {
+            message: refusal_message(
                 &HoldIdentity::from_error(active),
                 Some(Path::new(&active.session_path)),
             ),
-            Some(active.error_info()),
-        ),
-        None => response_failure(None, "create", &error.to_string(), None),
+            error_info: Some(active.error_info()),
+        },
+        None => CommandFailure::plain(error.to_string()),
     }
 }
 
@@ -592,7 +590,8 @@ Session: rs01ab";
             owner: "rs01ab".to_string(),
             holder_pid: Some(4242),
         };
-        let response = create_failure_response(&hold.into());
+        let response =
+            crate::protocol::result_response(None, "create", Err(lease_failure(&hold.into())));
         assert!(!response.success);
         assert_eq!(response.command, "create");
         assert_eq!(
@@ -609,7 +608,7 @@ Session: rs01ab";
         );
 
         let raw = anyhow::anyhow!("corrupt session file");
-        let response = create_failure_response(&raw);
+        let response = crate::protocol::result_response(None, "create", Err(lease_failure(&raw)));
         assert_eq!(response.error.as_deref(), Some("corrupt session file"));
         assert_eq!(response.error_info, None);
     }

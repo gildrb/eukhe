@@ -275,6 +275,25 @@ impl Worker {
         Ok(None)
     }
 
+    async fn next_thinking_level(
+        &self,
+        payload: &Value,
+    ) -> anyhow::Result<Option<ModelThinkingLevel>> {
+        let hosted = self.ready_session()?;
+        let direction = cycle_direction(payload);
+        let agent = main_agent(&hosted).await?;
+        Ok(agent
+            .model
+            .as_ref()
+            .and_then(|model| {
+                hosted
+                    .deps()
+                    .models
+                    .get_model(&model.provider, &model.model_id)
+            })
+            .and_then(|model| cycle_thinking_level(&model, agent.thinking_level, direction)))
+    }
+
     /// `cycle_thinking_level { direction? }` (TS
     /// `session.cycleThinkingLevel`): one step through the levels the
     /// model offers, forward unless `direction` is `backward`, wrapping at
@@ -284,35 +303,19 @@ impl Worker {
     /// step applies through the `set_thinking_level` flow.
     pub(crate) async fn handle_cycle_thinking_level(&self, payload: &Value) -> DaemonResponse {
         const COMMAND: &str = "cycle_thinking_level";
-        let hosted = match self.hosted(COMMAND) {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
+        let next = match self.next_thinking_level(payload).await {
+            Ok(Some(next)) => next,
+            Ok(None) => return response_success(None, COMMAND, Some(Value::Null)),
+            Err(error) => return response_failure(None, COMMAND, &error.to_string(), None),
         };
-        let direction = cycle_direction(payload);
-        let agent = match main_agent(&hosted).await {
-            Ok(agent) => agent,
-            Err(error) => {
-                return response_failure(None, COMMAND, &error.to_string(), None);
-            }
-        };
-        let Some(next) = agent
-            .model
-            .as_ref()
-            .and_then(|model| {
-                hosted
-                    .deps()
-                    .models
-                    .get_model(&model.provider, &model.model_id)
-            })
-            .and_then(|model| cycle_thinking_level(&model, agent.thinking_level, direction))
-        else {
-            return response_success(None, COMMAND, Some(Value::Null));
-        };
-        let applied = self
-            .handle_set_thinking_level(&json!({ "level": next.as_str() }))
-            .await;
-        if !applied.success {
-            return applied;
+        // Selection awaited the agent; the setter rechecks the live session.
+        let applied = async {
+            let hosted = self.ready_session()?;
+            self.set_thinking_level(&hosted, next).await
+        }
+        .await;
+        if let Err(error) = applied {
+            return response_failure(None, "set_thinking_level", &error.to_string(), None);
         }
         response_success(None, COMMAND, Some(json!({ "level": next.as_str() })))
     }
@@ -324,26 +327,17 @@ impl Worker {
     /// when the model supports the tier; and the `service_tier_changed`
     /// event follows an effective change. An unchanged request answers
     /// success without side effects.
-    pub(crate) async fn handle_set_service_tier(&self, payload: &Value) -> DaemonResponse {
-        const COMMAND: &str = "set_service_tier";
-        if let Err(response) = self.hosted(COMMAND) {
-            return response;
-        }
+    pub(crate) async fn handle_set_service_tier(&self, payload: &Value) -> CommandResult {
+        self.ready_session()?;
         // The tier mutation runs under the replacement gate so a session
         // swap's re-seed never interleaves with it.
         let _replacement_gate = self.replacement_gate.lock().await;
         let Some(tier) = payload
             .get("serviceTier")
-            .cloned()
             .filter(|value| !value.is_null())
-            .and_then(|value| serde_json::from_value::<ServiceTier>(value).ok())
+            .and_then(|value| ServiceTier::deserialize(value).ok())
         else {
-            return response_failure(
-                None,
-                COMMAND,
-                "set_service_tier requires a serviceTier",
-                None,
-            );
+            anyhow::bail!("set_service_tier requires a serviceTier");
         };
         let (preference_changed, effective_changed, supported, effective) = {
             let mut core = lock_core(&self.core);
@@ -377,7 +371,7 @@ impl Worker {
                 service_tier: effective,
             });
         }
-        response_success(None, COMMAND, None)
+        Ok(None)
     }
 
     /// Readiness errors take precedence over a malformed field. The commit
