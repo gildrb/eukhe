@@ -600,24 +600,24 @@ impl<'a> StreamState<'a> {
             let pieces = scanner.flush();
             self.append_scanned(pieces);
         }
-        for index in 0..self.output.content.len() {
+        // The re-projected leading block already emitted its TextEnd.
+        let first_block = usize::from(self.reprojected_leading_text);
+        for index in first_block..self.output.content.len() {
             match &self.output.content[index] {
-                // The re-projected leading text block already ended.
-                AssistantContentBlock::Text(_) if index == 0 && self.reprojected_leading_text => {}
                 AssistantContentBlock::Text(text) => {
-                    let content = text.text.clone();
+                    let content = text.text.to_string();
                     self.emit(|partial| AssistantMessageEvent::TextEnd {
                         content_index: index,
-                        content: content.to_string(),
+                        content,
                         partial,
                     });
                 }
                 AssistantContentBlock::Thinking(thinking) => {
-                    let content = thinking.thinking.clone();
+                    let content = thinking.thinking.to_string();
                     self.apply_streamed_reasoning_details();
                     self.emit(|partial| AssistantMessageEvent::ThinkingEnd {
                         content_index: index,
-                        content: content.to_string(),
+                        content,
                         partial,
                     });
                 }
