@@ -33,24 +33,17 @@ use crate::supervisor::Supervisor;
 /// immediately when neither handler could register: with no listener, the
 /// signals keep their default disposition.
 pub(crate) fn install(supervisor: Arc<Supervisor>) -> impl std::future::Future<Output = ()> + Send {
-    let mut terminate = match signal(SignalKind::terminate()) {
-        Ok(terminate) => Some(terminate),
+    let listen = |kind, name: &str| match signal(kind) {
+        Ok(listener) => Some(listener),
         Err(error) => {
             supervisor.log_line(&format!(
-                "signal drain could not install the SIGTERM handler ({error}); SIGTERM keeps the default disposition"
+                "signal drain could not install the {name} handler ({error}); {name} keeps the default disposition"
             ));
             None
         }
     };
-    let mut interrupt = match signal(SignalKind::interrupt()) {
-        Ok(interrupt) => Some(interrupt),
-        Err(error) => {
-            supervisor.log_line(&format!(
-                "signal drain could not install the SIGINT handler ({error}); SIGINT keeps the default disposition"
-            ));
-            None
-        }
-    };
+    let mut terminate = listen(SignalKind::terminate(), "SIGTERM");
+    let mut interrupt = listen(SignalKind::interrupt(), "SIGINT");
     async move {
         if terminate.is_none() && interrupt.is_none() {
             return;
