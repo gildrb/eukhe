@@ -8,27 +8,25 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_types::pi_ai::{
     AssistantContentBlock, AssistantMessage, AssistantMessageDiagnostic, AssistantMessageEvent,
-    DiagnosticKind, JsonObject, JsonValue, Model, StopReason, StreamFailureKind, TextContent,
-    ThinkingContent, Tool, ToolCall, Usage,
+    DiagnosticKind, JsonObject, JsonValue, Model, Partial, StopReason, StreamFailureKind,
+    TextContent, ThinkingContent, Tool, ToolCall, Usage,
 };
 use reqwest::header::HeaderMap;
 
 use super::client::{RequestFailure, RequestOptions, SdkClient};
 use super::params::from_claude_code_name;
-use super::sse::{AnthropicEvents, EventStreamError};
+use super::sse::AnthropicEvents;
 use super::tags::{BlockType, DeltaType, EventType};
 use super::{model_compat, AnthropicOptions, StreamFailure};
 use crate::models::calculate_cost;
 use crate::utils::diagnostics::{append_assistant_message_diagnostic, ErrorObject, Thrown};
 use crate::utils::event_stream::AssistantMessageEventStream;
-use crate::utils::json_parse::{
-    parse_json_with_repair, parse_streaming_json_object, parse_tool_call_arguments,
-};
+use crate::utils::js::js_to_string;
+use crate::utils::json_parse::{parse_streaming_json_object, parse_tool_call_arguments};
 use crate::utils::provider_retry::{retry_provider_request, ProviderRetryOptions};
 use crate::utils::stream_failure::{
-    classify_stream_failure, stream_failure_from_stop_reason, stream_failure_message,
-    truncate_raw_payload, ConnectionErrorKind, ConnectionErrorProfile, ProviderConnectionError,
-    ProviderError, StreamFailureError, StreamFailureInfo,
+    stream_failure_from_stop_reason, ConnectionErrorKind, ConnectionErrorProfile,
+    ProviderConnectionError, ProviderError, StreamFailureError, StreamFailureInfo,
 };
 use crate::utils::wire_type::wire_type;
 
@@ -110,73 +108,6 @@ pub(crate) async fn send_with_retries(
     })
 }
 
-/// An in-stream `error` event as a classified failure (eukhe addition).
-fn sse_error_diagnostic(data: &str, request_id: Option<&str>) -> ProviderError {
-    let mut error_type: Option<String> = None;
-    let mut detail: Option<String> = None;
-    let mut request_id = request_id.map(str::to_owned);
-    match parse_json_with_repair(data) {
-        Ok(parsed) => {
-            if let Some(error) = parsed.get("error") {
-                error_type = error
-                    .get("type")
-                    .and_then(JsonValue::as_str)
-                    .map(str::to_owned);
-                detail = error
-                    .get("message")
-                    .and_then(JsonValue::as_str)
-                    .map(str::to_owned);
-            }
-            if let Some(id) = parsed.get("request_id").and_then(JsonValue::as_str) {
-                request_id = Some(id.to_owned());
-            }
-        }
-        Err(_) => detail = Some(data.to_owned()),
-    }
-    let info = StreamFailureInfo {
-        kind: classify_stream_failure(error_type.as_deref(), None),
-        provider_error_type: error_type,
-        request_id,
-        raw: Some(truncate_raw_payload(data)),
-        ..StreamFailureInfo::unknown()
-    };
-    let message = stream_failure_message(&info, detail.as_deref());
-    ProviderError::StreamFailure(StreamFailureError { message, info })
-}
-
-fn event_failure(error: EventStreamError, request_id: Option<&str>) -> StreamFailure {
-    let (thrown, diagnostic) = match error {
-        EventStreamError::SseError(data) => {
-            let diagnostic = sse_error_diagnostic(&data, request_id);
-            (ErrorObject::new(data).thrown(), diagnostic)
-        }
-        EventStreamError::EndedBeforeStop => {
-            let message = error.message();
-            let diagnostic = ProviderError::StreamFailure(StreamFailureError {
-                message: message.clone(),
-                info: StreamFailureInfo {
-                    kind: StreamFailureKind::MalformedResponse,
-                    request_id: request_id.map(str::to_owned),
-                    ..StreamFailureInfo::unknown()
-                },
-            });
-            (ErrorObject::new(message).thrown(), diagnostic)
-        }
-        EventStreamError::Parse(message) => (
-            ErrorObject::new(message.as_str()).thrown(),
-            ProviderError::Message(message),
-        ),
-        EventStreamError::Thrown(thrown) => {
-            let diagnostic = ProviderError::Message(thrown.to_string());
-            (thrown, diagnostic)
-        }
-    };
-    StreamFailure {
-        thrown,
-        diagnostic: Box::new(diagnostic),
-    }
-}
-
 /// A stop reason [`map_stop_reason`] does not know.
 #[derive(Debug, thiserror::Error)]
 #[error("Unhandled stop reason: {reason}")]
@@ -219,15 +150,6 @@ fn js_strict_equal(left: Option<&JsonValue>, right: Option<&JsonValue>) -> bool 
         (Some(JsonValue::Number(a)), Some(JsonValue::Number(b))) => a.as_f64() == b.as_f64(),
         (Some(JsonValue::String(a)), Some(JsonValue::String(b))) => a == b,
         _ => false,
-    }
-}
-
-/// JS string concatenation of a property value (`undefined` → "undefined").
-fn js_concat(value: Option<&JsonValue>) -> String {
-    match value {
-        None => "undefined".to_owned(),
-        Some(JsonValue::String(text)) => text.clone(),
-        Some(other) => crate::utils::js::js_to_string(other),
     }
 }
 
@@ -345,21 +267,11 @@ fn billed_model<'a>(model: &'a Model, response_model: Option<&str>) -> Cow<'a, M
         .unwrap_or(Cow::Borrowed(model))
 }
 
-/// What a `content_block_start` opens.
-enum BlockStart {
-    Block(AssistantContentBlock),
-    /// The server's model-fallback marker, valid only before any output.
-    Fallback,
-    /// A block type the stream does not carry.
-    Unknown,
-}
-
-/// A partial event to emit, by content index; its kind follows the block
-/// at that index.
-enum Emission {
-    Start(usize),
-    Delta(usize, String),
-    End(usize),
+/// Any `message_stop` satisfies the stream, even before a repeated start.
+enum MessagePhase {
+    BeforeStart,
+    Started,
+    Stopped,
 }
 
 /// The assistant message being folded from the stream, and the state kept
@@ -373,19 +285,32 @@ struct EventFold<'a> {
     usage_model: Cow<'a, Model>,
     input_transformations: Option<Vec<JsonValue>>,
     scratch: BlockScratch,
+    stream: &'a AssistantMessageEventStream,
+    phase: MessagePhase,
 }
 
 impl EventFold<'_> {
-    /// Fold one wire event into the message; the partial event it emits.
-    fn apply(&mut self, event: &JsonValue) -> Result<Option<Emission>, StreamFailure> {
+    fn emit(&self, event: impl FnOnce(Partial) -> AssistantMessageEvent) {
+        self.stream.push_partial(self.output, event);
+    }
+
+    /// Fold the wire event and publish its block transition, if any.
+    fn apply(&mut self, event: &JsonValue) -> Result<(), StreamFailure> {
         match wire_type(event) {
-            Some(EventType::MessageStart) => self.message_start(event).map(|()| None),
-            Some(EventType::ContentBlockStart) => self.content_block_start(event),
-            Some(EventType::ContentBlockDelta) => Ok(self.content_block_delta(event)),
-            Some(EventType::ContentBlockStop) => Ok(self.content_block_stop(event)),
-            Some(EventType::MessageDelta) => self.message_delta(event).map(|()| None),
-            Some(EventType::MessageStop | EventType::Error) | None => Ok(None),
+            Some(EventType::MessageStart) => {
+                if let MessagePhase::BeforeStart = self.phase {
+                    self.phase = MessagePhase::Started;
+                }
+                return self.message_start(event);
+            }
+            Some(EventType::ContentBlockStart) => return self.content_block_start(event),
+            Some(EventType::ContentBlockDelta) => self.content_block_delta(event),
+            Some(EventType::ContentBlockStop) => self.content_block_stop(event),
+            Some(EventType::MessageDelta) => return self.message_delta(event),
+            Some(EventType::MessageStop) => self.phase = MessagePhase::Stopped,
+            Some(EventType::Error) | None => {}
         }
+        Ok(())
     }
 
     /// Keep the `input_transformations` array `holder` carries, if any.
@@ -416,116 +341,193 @@ impl EventFold<'_> {
         Ok(())
     }
 
-    fn block_start(&self, block: &JsonValue) -> BlockStart {
+    fn start_block(
+        &mut self,
+        event: &JsonValue,
+        block: AssistantContentBlock,
+        start: impl FnOnce(Partial) -> AssistantMessageEvent,
+    ) {
+        self.output.content.push(block);
+        self.scratch.index.push(event.get("index").cloned());
+        self.scratch.partial_json.push(String::new());
+        self.emit(start);
+    }
+
+    fn content_block_start(&mut self, event: &JsonValue) -> Result<(), StreamFailure> {
+        let Some(block) = event.get("content_block") else {
+            return Err(type_error("type"));
+        };
+        let content_index = self.output.content.len();
         let text = |key: &str| block.get(key).and_then(JsonValue::as_str);
+        let thinking_start = |partial| AssistantMessageEvent::ThinkingStart {
+            content_index,
+            partial,
+        };
         match wire_type(block) {
-            Some(BlockType::Fallback) => BlockStart::Fallback,
-            Some(BlockType::Text) => BlockStart::Block(AssistantContentBlock::Text(
-                TextContent::new(text("text").unwrap_or("")),
-            )),
-            Some(BlockType::Thinking) => {
-                BlockStart::Block(AssistantContentBlock::Thinking(ThinkingContent {
+            Some(BlockType::Text) => self.start_block(
+                event,
+                AssistantContentBlock::Text(TextContent::new(text("text").unwrap_or(""))),
+                |partial| AssistantMessageEvent::TextStart {
+                    content_index,
+                    partial,
+                },
+            ),
+            Some(BlockType::Thinking) => self.start_block(
+                event,
+                AssistantContentBlock::Thinking(ThinkingContent {
                     thinking: text("thinking").unwrap_or("").into(),
                     thinking_signature: Some(text("signature").unwrap_or("").to_owned()),
                     redacted: None,
-                }))
-            }
-            Some(BlockType::RedactedThinking) => {
-                BlockStart::Block(AssistantContentBlock::Thinking(ThinkingContent {
+                }),
+                thinking_start,
+            ),
+            Some(BlockType::RedactedThinking) => self.start_block(
+                event,
+                AssistantContentBlock::Thinking(ThinkingContent {
                     thinking: Arc::from("[Reasoning redacted]"),
                     thinking_signature: text("data").map(str::to_owned),
                     redacted: Some(true),
-                }))
-            }
+                }),
+                thinking_start,
+            ),
             Some(BlockType::ToolUse) => {
                 let name = text("name").unwrap_or("");
-                BlockStart::Block(AssistantContentBlock::ToolCall(ToolCall {
+                let call = ToolCall {
                     id: text("id").unwrap_or("").to_owned(),
                     name: if self.is_oauth {
                         from_claude_code_name(name, self.current_tools)
                     } else {
                         name.to_owned()
                     },
-                    arguments: match block.get("input") {
-                        Some(JsonValue::Object(input)) => input.clone(),
-                        _ => JsonObject::new(),
-                    },
+                    arguments: block
+                        .get("input")
+                        .and_then(JsonValue::as_object)
+                        .cloned()
+                        .unwrap_or_default(),
                     ..ToolCall::default()
-                }))
+                };
+                self.start_block(event, AssistantContentBlock::ToolCall(call), |partial| {
+                    AssistantMessageEvent::ToolCallStart {
+                        content_index,
+                        partial,
+                    }
+                });
+            }
+            Some(BlockType::Fallback) if !self.output.content.is_empty() => {
+                return Err(StreamFailure::message(
+                    "Anthropic performed an unsupported mid-output model fallback",
+                ));
             }
             Some(
-                BlockType::Image
+                BlockType::Fallback
+                | BlockType::Image
                 | BlockType::ToolResult
                 | BlockType::ToolAddition
                 | BlockType::ToolRemoval
                 | BlockType::WebSearchToolResult
                 | BlockType::WebSearchResult,
             )
-            | None => BlockStart::Unknown,
+            | None => {}
         }
+        Ok(())
     }
 
-    fn content_block_start(
-        &mut self,
-        event: &JsonValue,
-    ) -> Result<Option<Emission>, StreamFailure> {
-        let Some(block) = event.get("content_block") else {
-            return Err(type_error("type"));
-        };
-        match self.block_start(block) {
-            BlockStart::Fallback if !self.output.content.is_empty() => Err(StreamFailure::message(
-                "Anthropic performed an unsupported mid-output model fallback",
-            )),
-            BlockStart::Fallback | BlockStart::Unknown => Ok(None),
-            BlockStart::Block(block) => {
-                self.output.content.push(block);
-                self.scratch.index.push(event.get("index").cloned());
-                self.scratch.partial_json.push(String::new());
-                Ok(Some(Emission::Start(self.output.content.len() - 1)))
-            }
-        }
-    }
-
-    fn content_block_delta(&mut self, event: &JsonValue) -> Option<Emission> {
+    fn content_block_delta(&mut self, event: &JsonValue) {
         let delta = event.get("delta");
-        let position = self.scratch.find(event.get("index"))?;
-        let field = |key: &str| js_concat(delta.and_then(|delta| delta.get(key)));
-        let delta_type = delta.and_then(wire_type);
-        match (delta_type, &mut self.output.content[position]) {
-            (Some(DeltaType::Text), AssistantContentBlock::Text(block)) => {
+        let Some(content_index) = self.scratch.find(event.get("index")) else {
+            return;
+        };
+        // JS concatenation converts a missing field to "undefined".
+        let field = |key: &str| {
+            delta
+                .and_then(|delta| delta.get(key))
+                .map_or_else(|| "undefined".to_owned(), js_to_string)
+        };
+
+        let block = &mut self.output.content[content_index];
+        match delta.and_then(wire_type) {
+            Some(DeltaType::Text) => {
+                let AssistantContentBlock::Text(block) = block else {
+                    return;
+                };
                 let text = field("text");
                 block.text = format!("{}{text}", block.text).into();
-                Some(Emission::Delta(position, text))
+                self.emit(|partial| AssistantMessageEvent::TextDelta {
+                    content_index,
+                    delta: text,
+                    partial,
+                });
             }
-            (Some(DeltaType::Thinking), AssistantContentBlock::Thinking(block)) => {
+            Some(DeltaType::Thinking) => {
+                let AssistantContentBlock::Thinking(block) = block else {
+                    return;
+                };
                 let text = field("thinking");
                 block.thinking = format!("{}{text}", block.thinking).into();
-                Some(Emission::Delta(position, text))
+                self.emit(|partial| AssistantMessageEvent::ThinkingDelta {
+                    content_index,
+                    delta: text,
+                    partial,
+                });
             }
-            (Some(DeltaType::InputJson), AssistantContentBlock::ToolCall(block)) => {
+            Some(DeltaType::InputJson) => {
+                let AssistantContentBlock::ToolCall(block) = block else {
+                    return;
+                };
                 let text = field("partial_json");
-                let partial_json = &mut self.scratch.partial_json[position];
+                let partial_json = &mut self.scratch.partial_json[content_index];
                 partial_json.push_str(&text);
                 block.arguments = parse_streaming_json_object(Some(partial_json));
-                Some(Emission::Delta(position, text))
+                self.emit(|partial| AssistantMessageEvent::ToolCallDelta {
+                    content_index,
+                    delta: text,
+                    partial,
+                });
             }
-            (Some(DeltaType::Signature), AssistantContentBlock::Thinking(block)) => {
+            Some(DeltaType::Signature) => {
+                let AssistantContentBlock::Thinking(block) = block else {
+                    return;
+                };
                 let signature = block.thinking_signature.get_or_insert_with(String::new);
                 signature.push_str(&field("signature"));
-                None
             }
-            _ => None,
+            None => {}
         }
     }
 
-    fn content_block_stop(&mut self, event: &JsonValue) -> Option<Emission> {
-        let position = self.scratch.find(event.get("index"))?;
-        self.scratch.index[position] = None;
-        if let AssistantContentBlock::ToolCall(block) = &mut self.output.content[position] {
-            let partial_json = std::mem::take(&mut self.scratch.partial_json[position]);
-            block.arguments = parse_tool_call_arguments(Some(&partial_json));
+    fn content_block_stop(&mut self, event: &JsonValue) {
+        let Some(content_index) = self.scratch.find(event.get("index")) else {
+            return;
+        };
+        self.scratch.index[content_index] = None;
+        match &mut self.output.content[content_index] {
+            AssistantContentBlock::Text(block) => {
+                let content = block.text.to_string();
+                self.emit(|partial| AssistantMessageEvent::TextEnd {
+                    content_index,
+                    content,
+                    partial,
+                });
+            }
+            AssistantContentBlock::Thinking(block) => {
+                let content = block.thinking.to_string();
+                self.emit(|partial| AssistantMessageEvent::ThinkingEnd {
+                    content_index,
+                    content,
+                    partial,
+                });
+            }
+            AssistantContentBlock::ToolCall(block) => {
+                let input = std::mem::take(&mut self.scratch.partial_json[content_index]);
+                block.arguments = parse_tool_call_arguments(Some(&input));
+                let tool_call = block.clone();
+                self.emit(|partial| AssistantMessageEvent::ToolCallEnd {
+                    content_index,
+                    tool_call,
+                    partial,
+                });
+            }
         }
-        Some(Emission::End(position))
     }
 
     fn message_delta(&mut self, event: &JsonValue) -> Result<(), StreamFailure> {
@@ -551,60 +553,6 @@ impl EventFold<'_> {
         update_total_and_cost(self.output, &self.usage_model);
         Ok(())
     }
-}
-
-/// Push `emission` to the stream with a snapshot of `output`.
-fn emit(stream: &AssistantMessageEventStream, output: &AssistantMessage, emission: Emission) {
-    stream.push_partial(output, |partial| match emission {
-        Emission::Start(content_index) => match &output.content[content_index] {
-            AssistantContentBlock::Text(_) => AssistantMessageEvent::TextStart {
-                content_index,
-                partial,
-            },
-            AssistantContentBlock::Thinking(_) => AssistantMessageEvent::ThinkingStart {
-                content_index,
-                partial,
-            },
-            AssistantContentBlock::ToolCall(_) => AssistantMessageEvent::ToolCallStart {
-                content_index,
-                partial,
-            },
-        },
-        Emission::Delta(content_index, delta) => match &output.content[content_index] {
-            AssistantContentBlock::Text(_) => AssistantMessageEvent::TextDelta {
-                content_index,
-                delta,
-                partial,
-            },
-            AssistantContentBlock::Thinking(_) => AssistantMessageEvent::ThinkingDelta {
-                content_index,
-                delta,
-                partial,
-            },
-            AssistantContentBlock::ToolCall(_) => AssistantMessageEvent::ToolCallDelta {
-                content_index,
-                delta,
-                partial,
-            },
-        },
-        Emission::End(content_index) => match &output.content[content_index] {
-            AssistantContentBlock::Text(block) => AssistantMessageEvent::TextEnd {
-                content_index,
-                content: block.text.to_string(),
-                partial,
-            },
-            AssistantContentBlock::Thinking(block) => AssistantMessageEvent::ThinkingEnd {
-                content_index,
-                content: block.thinking.to_string(),
-                partial,
-            },
-            AssistantContentBlock::ToolCall(block) => AssistantMessageEvent::ToolCallEnd {
-                content_index,
-                tool_call: block.clone(),
-                partial,
-            },
-        },
-    });
 }
 
 /// The diagnostic recording the server's input transformations: the
@@ -645,12 +593,6 @@ pub(crate) async fn consume(
     stream: &AssistantMessageEventStream,
 ) -> Result<crate::api::DoneReason, StreamFailure> {
     let request = &options.stream.request;
-    let request_id = response
-        .headers()
-        .get("request-id")
-        .or_else(|| response.headers().get("x-request-id"))
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_owned);
     let mut fold = EventFold {
         model,
         is_oauth,
@@ -659,21 +601,31 @@ pub(crate) async fn consume(
         usage_model: Cow::Borrowed(model),
         input_transformations: None,
         scratch: BlockScratch::default(),
+        stream,
+        phase: MessagePhase::BeforeStart,
     };
     let mut events = AnthropicEvents::new(response, request.signal.clone());
-    while let Some(event) = events
-        .next()
-        .await
-        .map_err(|error| event_failure(error, request_id.as_deref()))?
-    {
+    while let Some(event) = events.next().await? {
         if let Some(observer) = &options.stream.on_provider_stream_event {
             observer(&event, model)
                 .await
                 .map_err(StreamFailure::plain)?;
         }
-        if let Some(emission) = fold.apply(&event)? {
-            emit(stream, fold.output, emission);
-        }
+        fold.apply(&event)?;
+    }
+    if let MessagePhase::Started = fold.phase {
+        let message = "Anthropic stream ended before message_stop";
+        return Err(StreamFailure {
+            thrown: ErrorObject::new(message).thrown(),
+            diagnostic: Box::new(ProviderError::StreamFailure(StreamFailureError {
+                message: message.to_owned(),
+                info: StreamFailureInfo {
+                    kind: StreamFailureKind::MalformedResponse,
+                    request_id: events.request_id().map(str::to_owned),
+                    ..StreamFailureInfo::unknown()
+                },
+            })),
+        });
     }
     let input_transformations = fold.input_transformations;
 
@@ -694,7 +646,7 @@ pub(crate) async fn consume(
                 diagnostic: Box::new(ProviderError::StreamFailure(
                     stream_failure_from_stop_reason(
                         output.raw_stop_reason.as_deref(),
-                        request_id.as_deref(),
+                        events.request_id(),
                     ),
                 )),
             },
