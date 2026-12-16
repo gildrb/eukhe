@@ -15,14 +15,15 @@ use eukhe_core::settings::cvar::table;
 use eukhe_core::settings::BudgetLimitsMode;
 use eukhe_types::budget::{BudgetAmounts, RunKind, RunLimits};
 use eukhe_types::daemon::{
-    BudgetAudit, BudgetAuditReply, BudgetLimitsReply, BudgetReply, DaemonErrorInfo, SessionEvent,
+    BudgetAudit, BudgetAuditReply, BudgetLimitsReply, BudgetReply, SessionEvent,
 };
 use serde_json::Value;
 
+use super::input::PromptError;
 use super::{
     emit_event_locked, lock_core, CommandResult, EventPump, HostedSession, SessionCore, Worker,
 };
-use crate::protocol::{response_failure, response_success, DaemonResponse};
+use crate::setting_switches::{CvarReply, SwitchError};
 
 /// What a create does to its session's budget before the first turn.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,42 +120,24 @@ impl Worker {
     ///
     /// # Errors
     ///
-    /// The response that names why the run did not start (a prefix that
-    /// does not read, a profile or preset that is no limit, the ledger's
-    /// failure), marked [`DaemonErrorInfo::PrefixRefused`]: nothing is
-    /// sent.
-    #[allow(clippy::result_large_err)] // the error is the wire response itself
-    pub(crate) async fn begin_message_run(
+    /// Only a rejection by the ledger carries the prefix refusal tag.
+    pub(super) async fn begin_message_run(
         &self,
         hosted: &HostedSession,
-        command: &str,
         text: &str,
-    ) -> Result<String, DaemonResponse> {
+    ) -> Result<String, PromptError> {
         let joins = self.run_live();
         let session = hosted
             .session()
-            .map_err(|error| response_failure(None, command, &error.to_string(), None))?;
+            .map_err(|error| PromptError::Message(error.to_string()))?;
         let gate = session.budget();
         let text = text.to_owned();
-        let begun = tokio::task::spawn_blocking(move || {
-            gate.begin_message(RunKind::Interactive, joins, &text)
-        })
-        .await;
-        match begun {
-            Ok(Ok(rest)) => Ok(rest),
-            Ok(Err(error)) => Err(response_failure(
-                None,
-                command,
-                &error.to_string(),
-                Some(DaemonErrorInfo::PrefixRefused),
-            )),
-            Err(error) => Err(response_failure(
-                None,
-                command,
-                &format!("the budget ledger call did not finish: {error}"),
-                None,
-            )),
-        }
+        tokio::task::spawn_blocking(move || gate.begin_message(RunKind::Interactive, joins, &text))
+            .await
+            .map_err(|error| {
+                PromptError::Message(format!("the budget ledger call did not finish: {error}"))
+            })?
+            .map_err(|error| PromptError::PrefixRefused(error.to_string()))
     }
 
     /// `get_budget` (Rust-native): the session's budget, `budget` null for
@@ -198,55 +181,38 @@ impl Worker {
     /// the global config.cfg and answer the line of the toggle: with
     /// limits on, the numbers the active profile enforces for this
     /// session's login.
-    pub(crate) async fn handle_set_budget_limits(&self, payload: &Value) -> DaemonResponse {
-        const COMMAND: &str = "set_budget_limits";
-        let on = match field(payload, "on") {
-            Ok(on) => on,
-            Err(error) => return response_failure(None, COMMAND, &error.to_string(), None),
-        };
-        self.answer_budget_limits(COMMAND, on).await
+    pub(super) async fn handle_set_budget_limits(&self, payload: &Value) -> CvarReply {
+        let on = field(payload, "on").map_err(|error| SwitchError::Message(error.to_string()))?;
+        self.answer_budget_limits(on).await
     }
 
-    pub(super) async fn answer_budget_limits(&self, command: &str, on: bool) -> DaemonResponse {
-        match self.set_budget_limits(command, on).await {
-            Ok(text) => response_success(
-                None,
-                command,
-                serde_json::to_value(BudgetLimitsReply { text }).ok(),
-            ),
-            Err(response) => response,
-        }
-    }
-
-    /// Turn the principal's limits on or off; the line that says so.
-    #[allow(clippy::result_large_err)] // the error is the wire response itself
-    pub(crate) async fn set_budget_limits(
-        &self,
-        command: &str,
-        on: bool,
-    ) -> Result<String, DaemonResponse> {
+    /// The prompt toggle and `set_budget_limits` return the same line.
+    pub(super) async fn answer_budget_limits(&self, on: bool) -> CvarReply {
         let mode = if on {
             BudgetLimitsMode::On
         } else {
             BudgetLimitsMode::Off
         };
         self.write_cvar(&table::BUDGET_LIMITS, mode.word(), CvarLineScope::Global)
-            .await
-            .map_err(|error| crate::setting_switches::cvar_failure(command, error))?;
-        if !on {
-            return Ok(crate::limits_text::LIMITS_OFF.to_owned());
-        }
-        let hosted = self.hosted(command)?;
-        let session = hosted
-            .session()
-            .map_err(|error| response_failure(None, command, &error.to_string(), None))?;
-        let auth = session.budget().auth();
-        let settings = hosted.deps().settings.manager();
-        Ok(crate::limits_text::on_line(
-            auth,
-            settings.get_budget_plan_reserve(),
-            &settings.get_budget_profile(),
-        ))
+            .await?;
+        let text = if on {
+            let hosted = self
+                .ready_session()
+                .map_err(|error| SwitchError::Message(error.to_string()))?;
+            let session = hosted
+                .session()
+                .map_err(|error| SwitchError::Message(error.to_string()))?;
+            let auth = session.budget().auth();
+            let settings = hosted.deps().settings.manager();
+            crate::limits_text::on_line(
+                auth,
+                settings.get_budget_plan_reserve(),
+                &settings.get_budget_profile(),
+            )
+        } else {
+            crate::limits_text::LIMITS_OFF.to_owned()
+        };
+        Ok(serde_json::to_value(BudgetLimitsReply { text }).ok())
     }
 
     /// `add_budget { amounts }` (Rust-native): `amounts` more budget for

@@ -24,11 +24,12 @@ use super::durable_host::bridge::{content_preview, QueuedMode};
 use super::durable_host::meta;
 use super::durable_host::suspended::{write_suspended, SuspendedState, WithdrawnInput};
 use super::durable_host::wire_messages::entry_wire_message;
+use super::input::PromptError;
 use super::{
     lock_core, response_failure, response_success, CommandResult, HostedSession, RunAdmission,
     Worker,
 };
-use crate::protocol::{DaemonResponse, DaemonSessionClosedReason};
+use crate::protocol::{DaemonErrorInfo, DaemonResponse, DaemonSessionClosedReason};
 use crate::rlm_children::ChildCloseReason;
 use crate::setting_switches::{cvar_failure, enabled, queue_mode, transport, CvarReply};
 use crate::side_question::SideQuestionManager;
@@ -60,7 +61,22 @@ impl Worker {
             "create" => self.handle_create(payload).await,
             "attach" => self.handle_attach(payload, self.run_limit_error().await),
             "detach" => self.handle_detach(payload),
-            "prompt" | "prompt_and_wait" => self.handle_prompt(command_type, payload).await,
+            "prompt" | "prompt_and_wait" => match self.handle_prompt(command_type, payload).await {
+                Ok(data) => response_success(None, command_type, data),
+                Err(PromptError::Empty) => {
+                    response_failure(None, "prompt", "Prompt cannot be empty", None)
+                }
+                Err(PromptError::Message(message)) => {
+                    response_failure(None, command_type, &message, None)
+                }
+                Err(PromptError::PrefixRefused(message)) => response_failure(
+                    None,
+                    command_type,
+                    &message,
+                    Some(DaemonErrorInfo::PrefixRefused),
+                ),
+                Err(PromptError::Limits(error)) => cvar_failure(command_type, error),
+            },
             "steer" => reply(self.handle_queue(payload, WhenBusy::Steer).await),
             "follow_up" => reply(self.handle_queue(payload, WhenBusy::FollowUp).await),
             "abort" => {
@@ -110,7 +126,7 @@ impl Worker {
             "get_session_stats" => reply(self.handle_get_session_stats()),
             "get_budget" => reply(self.handle_get_budget().await),
             "set_budget" => reply(self.handle_set_budget(payload).await),
-            "set_budget_limits" => self.handle_set_budget_limits(payload).await,
+            "set_budget_limits" => cvar(self.handle_set_budget_limits(payload).await),
             "add_budget" => reply(self.handle_add_budget(payload).await),
             "audit_budget" => reply(self.handle_audit_budget().await),
             "undo_turn" | "get_turn_diff" => {

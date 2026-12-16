@@ -26,7 +26,7 @@ use crate::compaction::durable::ManualCompactionError;
 use crate::compaction::{CompactionManager, RunningTurn};
 use crate::error_chain::ErrorChain;
 use crate::prompt_admission::{AdmissionCancelled, CommittedAdmission, PendingAdmission};
-use crate::protocol::{response_failure, response_success, DaemonResponse};
+use crate::setting_switches::SwitchError;
 
 /// Why an input's display row does not build its input entry.
 #[derive(Debug, thiserror::Error)]
@@ -275,6 +275,15 @@ fn start_command(committed: &mut Option<CommittedAdmission>) -> Result<(), Admis
         .map_or(Ok(()), CommittedAdmission::command)
 }
 
+/// Only an empty prompt changes the command name. Prefix and limit
+/// refusals carry different wire metadata from ordinary input failures.
+pub(super) enum PromptError {
+    Empty,
+    Message(String),
+    PrefixRefused(String),
+    Limits(SwitchError),
+}
+
 enum InputReply<'a> {
     Acknowledge,
     Queued,
@@ -357,23 +366,23 @@ impl Worker {
         Ok(reply.acknowledgement())
     }
 
-    pub(crate) async fn handle_prompt(&self, command: &str, payload: &Value) -> DaemonResponse {
-        let hosted = match self.hosted(command) {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
+    pub(super) async fn handle_prompt(
+        &self,
+        command: &str,
+        payload: &Value,
+    ) -> Result<Option<Value>, PromptError> {
+        let hosted = self
+            .ready_session()
+            .map_err(|error| PromptError::Message(error.to_string()))?;
         let message = payload
             .get("message")
             .and_then(Value::as_str)
             .unwrap_or_default();
         let images = parse_prompt_images(payload);
         if message.is_empty() && images.is_empty() {
-            return response_failure(None, "prompt", "Prompt cannot be empty", None);
+            return Err(PromptError::Empty);
         }
-        let custom_row = match intake_custom_message(payload) {
-            Ok(row) => row,
-            Err(error) => return response_failure(None, command, &error, None),
-        };
+        let custom_row = intake_custom_message(payload).map_err(PromptError::Message)?;
         let admission_id = payload
             .get("admissionId")
             .and_then(Value::as_str)
@@ -383,41 +392,41 @@ impl Worker {
         // lives until the prompt starts on what it becomes; a `cancelOwned`
         // cancel withdraws it before then, and waits for the outcome after.
         let pending = admission_id.map(|id| self.prompt_admissions.register(id));
-        let commit_admission = || pending.map(PendingAdmission::commit).transpose();
-        let cancelled =
-            |error: AdmissionCancelled| response_failure(None, command, &error.to_string(), None);
+        let cancelled = |error: AdmissionCancelled| PromptError::Message(error.to_string());
+        let commit_admission = || {
+            pending
+                .map(PendingAdmission::commit)
+                .transpose()
+                .map_err(cancelled)
+        };
         // `/budget on` and `/budget off` turn the principal's limits on or
         // off; the answer's `text` says what they enforce.
         if images.is_empty() && custom_row.is_none() {
             if let Some(on) = budget_toggle(message) {
-                let mut committed = match commit_admission() {
-                    Ok(committed) => committed,
-                    Err(error) => return cancelled(error),
-                };
-                if let Err(error) = start_command(&mut committed) {
-                    return cancelled(error);
-                }
-                return self.answer_budget_limits(command, on).await;
+                let mut committed = commit_admission()?;
+                start_command(&mut committed).map_err(cancelled)?;
+                return self
+                    .answer_budget_limits(on)
+                    .await
+                    .map_err(PromptError::Limits);
             }
             // Typed session commands (`/compact`, `/auto`, ...) run on the
             // session instead of becoming model input. The follow-up key
             // queues a `/compact` behind a running turn.
             if let Some(session_command) = eukhe_core::durable::classify_session_command(message) {
-                let committed = match commit_admission() {
-                    Ok(committed) => committed,
-                    Err(error) => return cancelled(error),
-                };
+                let committed = commit_admission()?;
                 let queue_behind_turn =
                     payload.get("streamingBehavior").and_then(Value::as_str) == Some("followUp");
                 return self
                     .run_session_command(
-                        &hosted,
+                        hosted,
                         command,
-                        &session_command,
+                        session_command,
                         queue_behind_turn,
                         committed,
                     )
-                    .await;
+                    .await
+                    .map_err(PromptError::Message);
             }
         }
         // A message sent while the session is idle starts a fresh run with
@@ -426,22 +435,13 @@ impl Worker {
         // row is no message of the principal's: it has no prefix. Nothing
         // is sent when the prefix does not read or the run's limits do not
         // fill.
-        let message = match self
-            .begin_message_run(
-                &hosted,
-                command,
-                if custom_row.is_none() { message } else { "" },
-            )
-            .await
-        {
-            Ok(rest) if custom_row.is_none() => rest,
-            Ok(_) => message.to_owned(),
-            Err(response) => return response,
+        let message = if custom_row.is_some() {
+            self.begin_message_run(&hosted, "").await?;
+            message.to_owned()
+        } else {
+            self.begin_message_run(&hosted, message).await?
         };
-        let committed = match commit_admission() {
-            Ok(committed) => committed,
-            Err(error) => return cancelled(error),
-        };
+        let committed = commit_admission()?;
         // The first prompt of an unnamed top-level session starts its
         // generated title in the background (never awaited here).
         if custom_row.is_none() {
@@ -467,22 +467,18 @@ impl Worker {
             .and_then(Value::as_str)
             .filter(|id| !id.is_empty())
         {
-            if let Err(error) = self.write_owed_reply(&hosted, reply_to).await {
-                return response_failure(None, command, &format!("{error:#}"), None);
-            }
+            self.write_owed_reply(&hosted, reply_to)
+                .await
+                .map_err(|error| PromptError::Message(format!("{error:#}")))?;
         }
         let reply = if command == "prompt_and_wait" {
             InputReply::Wait
         } else {
             InputReply::Acknowledge
         };
-        match self
-            .deliver_input(&hosted, &request, reply, committed)
+        self.deliver_input(&hosted, &request, reply, committed)
             .await
-        {
-            Ok(data) => response_success(None, command, data),
-            Err(error) => response_failure(None, command, &error.to_string(), None),
-        }
+            .map_err(|error| PromptError::Message(error.to_string()))
     }
 
     /// Prompts, queued inputs and agent messages take the same pause and
@@ -542,22 +538,19 @@ impl Worker {
     /// `cancelOwned` cancel before then stops it) and clears when it ends.
     async fn run_session_command(
         &self,
-        hosted: &Arc<HostedSession>,
+        hosted: Arc<HostedSession>,
         command: &str,
-        session_command: &eukhe_core::durable::SessionCommand,
+        session_command: eukhe_core::durable::SessionCommand,
         queue_behind_turn: bool,
         mut committed: Option<CommittedAdmission>,
-    ) -> DaemonResponse {
-        let session = match hosted.session() {
-            Ok(session) => session,
-            Err(error) => return response_failure(None, command, &error.to_string(), None),
-        };
+    ) -> Result<Option<Value>, String> {
+        let session = hosted.session().map_err(|error| error.to_string())?;
         let main = session.main();
         if session_command.name == eukhe_core::durable::SessionCommandName::Compact {
             return self
                 .run_compact_command(
                     hosted,
-                    &main,
+                    main,
                     command,
                     session_command,
                     queue_behind_turn,
@@ -565,13 +558,11 @@ impl Worker {
                 )
                 .await;
         }
-        if let Err(error) = start_command(&mut committed) {
-            return response_failure(None, command, &error.to_string(), None);
-        }
+        start_command(&mut committed).map_err(|error| error.to_string())?;
         let outcome = eukhe_core::durable::execute_session_command(
             &session,
             &main,
-            session_command,
+            &session_command,
             &BACKGROUND_CONTEXT,
         )
         .await;
@@ -585,12 +576,8 @@ impl Worker {
             });
         }
         match outcome.error {
-            Some(error) => response_failure(None, command, &error.to_string(), None),
-            None => response_success(
-                None,
-                command,
-                outcome.rule_result.map(|text| json!({ "text": text })),
-            ),
+            Some(error) => Err(error.to_string()),
+            None => Ok(outcome.rule_result.map(|text| json!({ "text": text }))),
         }
     }
 
@@ -604,39 +591,29 @@ impl Worker {
     /// running turn and resuming it after ([`RunningTurn::Interrupt`]).
     async fn run_compact_command(
         &self,
-        hosted: &Arc<HostedSession>,
-        main: &Conversation,
+        hosted: Arc<HostedSession>,
+        main: Conversation,
         command: &str,
-        session_command: &eukhe_core::durable::SessionCommand,
+        session_command: eukhe_core::durable::SessionCommand,
         queue_behind_turn: bool,
         committed: Option<CommittedAdmission>,
-    ) -> DaemonResponse {
+    ) -> Result<Option<Value>, String> {
         let busy = self.core.lock().unwrap().is_busy();
-        let respond = |result: Result<(), String>| match result {
-            Ok(()) => response_success(None, command, None),
-            Err(error) => response_failure(None, command, &error, None),
-        };
         if !(busy && queue_behind_turn) {
-            return respond(
-                compact_session_command(
-                    &self.compaction,
-                    hosted,
-                    main,
-                    session_command,
-                    RunningTurn::Interrupt,
-                    &self.core,
-                    committed,
-                )
-                .await,
-            );
+            return compact_session_command(
+                &self.compaction,
+                &hosted,
+                &main,
+                &session_command,
+                RunningTurn::Interrupt,
+                &self.core,
+                committed,
+            )
+            .await
+            .map(|()| None);
         }
-        let (compaction, core, hosted, main, session_command) = (
-            self.compaction.clone(),
-            Arc::clone(&self.core),
-            Arc::clone(hosted),
-            main.clone(),
-            session_command.clone(),
-        );
+        let compaction = self.compaction.clone();
+        let core = Arc::clone(&self.core);
         let queued = async move {
             main.wait_for_idle(&BACKGROUND_CONTEXT)
                 .await
@@ -653,14 +630,14 @@ impl Worker {
             .await
         };
         if command == "prompt_and_wait" {
-            return respond(queued.await);
+            return queued.await.map(|()| None);
         }
         tokio::spawn(async move {
             if let Err(error) = queued.await {
                 eprintln!("eukhe-daemon: the queued /compact failed: {error}");
             }
         });
-        response_success(None, command, Some(json!({ "compactionQueued": true })))
+        Ok(Some(json!({ "compactionQueued": true })))
     }
 
     pub(crate) async fn handle_queue(&self, payload: &Value, when_busy: WhenBusy) -> CommandResult {
