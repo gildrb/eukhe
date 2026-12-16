@@ -22,12 +22,11 @@ use eukhe_core::cron::store::{
 use eukhe_core::cron::{is_heartbeat_cron_job, AgentCronJob, JobStatus};
 use eukhe_types::daemon::DaemonCommand;
 
-use crate::backpressure::RouteAdmission;
 use crate::protocol::{local_reply, response_failure, response_success, DaemonResponse};
 use crate::registry::{canonical_session_file_string, ResidentWorker};
 use crate::scheduled_jobs::{job_is_live, job_wire, session_artifact_dir, wire_heartbeat_action};
 use crate::session_store::read_session_info;
-use crate::supervisor::{client_command_payload, Supervisor};
+use crate::supervisor::Supervisor;
 
 /// The catalog merge forwards (TS `forwardToWorker(worker, command, 5000)`).
 const CATALOG_FORWARD_TIMEOUT_MS: u64 = 5000;
@@ -473,21 +472,8 @@ impl Supervisor {
         command: &DaemonCommand,
         client_id: &str,
     ) -> DaemonResponse {
-        match client_command_payload(command, client_id) {
-            Ok((command_type, payload)) => self
-                .route_command_typed(
-                    resident,
-                    command_type,
-                    payload,
-                    CATALOG_FORWARD_TIMEOUT_MS,
-                    RouteAdmission::ClientRequest,
-                )
-                .await
-                .unwrap_or_else(|error| {
-                    response_failure(None, command_type, &error.to_string(), None)
-                }),
-            Err(error) => response_failure(None, command.wire_name(), &error.to_string(), None),
-        }
+        self.forward_client_command(resident, command, client_id, CATALOG_FORWARD_TIMEOUT_MS)
+            .await
     }
 
     /// Selector-less `cron_list` (TS supervisor arm): merge every live

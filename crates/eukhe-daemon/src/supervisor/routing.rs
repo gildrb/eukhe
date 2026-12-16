@@ -226,6 +226,32 @@ fn streamed_attach_lines(
 }
 
 impl Supervisor {
+    /// Forward one client command and convert preparation or routing failure
+    /// into the command's typed error response.
+    pub(crate) async fn forward_client_command(
+        &self,
+        resident: &Arc<ResidentWorker>,
+        command: &DaemonCommand,
+        client_id: &str,
+        timeout_ms: u64,
+    ) -> DaemonResponse {
+        let response = async {
+            let (command_type, payload) = client_command_payload(command, client_id)?;
+            self.route_command_typed(
+                resident,
+                command_type,
+                payload,
+                timeout_ms,
+                RouteAdmission::ClientRequest,
+            )
+            .await
+        }
+        .await;
+        response.unwrap_or_else(|error| {
+            response_failure(None, command.wire_name(), &error.to_string(), None)
+        })
+    }
+
     pub(crate) async fn route_command(
         &self,
         resident: &Arc<ResidentWorker>,
@@ -788,7 +814,7 @@ impl Supervisor {
         // `rename`/`set_session_name` forward in the name-reservation
         // ladder: name uniqueness is daemon-owned, so a session worker's
         // own rename can never mint a duplicate sibling name.
-        let mut response = match command {
+        let response = match command {
             DaemonCommand::Rename { name, .. } | DaemonCommand::SetSessionName { name, .. } => {
                 match self.live_session_name_scope(&resident.worker_id, name.trim().to_string()) {
                     Ok(scope) => self
@@ -844,7 +870,6 @@ impl Supervisor {
         let client_wants_chunked = attach
             .as_ref()
             .is_some_and(|attach| wants_chunked(&attach.client_capabilities));
-        let attach_family = attach.is_some();
         let echo = if rebound_reattach {
             SpliceEcho::Reattach
         } else {
@@ -869,45 +894,25 @@ impl Supervisor {
                         ..
                     }
             );
-        let spliced = match response.as_mut() {
-            Ok(reply) if raw_out.is_some() && !typed_needed => {
-                let hints_present = !attach_family
-                    || (reply.relayed_success().is_some()
-                        && reply.relayed_active_session_id().is_some());
-                // The payload moves into the client line (built in its own
-                // buffer): the supervisor holds the transcript of an attach
-                // once, not as the frame and a copy.
-                if hints_present && reply.relayed_payload().is_some_and(|p| echo.splices(p)) {
-                    reply
-                        .take_relayed_payload()
-                        .map(|payload| spliced_client_line(command_id, echo, payload))
-                        .map(|line| (&*reply, line))
-                } else {
-                    None
-                }
-            }
-            // No raw queue (a supervisor-internal caller) or a typed-only
-            // command: the typed path below.
-            _ => None,
-        };
-        if let Some((reply, line)) = spliced {
-            if reply.relayed_success() == Some(true) {
-                if let Some(attach) = &attach {
-                    let active_id = reply
-                        .relayed_active_session_id()
-                        .map_or_else(|| resident.worker_id.clone(), str::to_string);
-                    self.record_attach(&resident, &active_id, attach, attached)
+        match (response, raw_out) {
+            (Ok(WorkerReply::Relayed(relay)), Some(out))
+                if !typed_needed
+                    && (attach.is_none()
+                        || (relay.success.is_some() && relay.active_session_id.is_some()))
+                    && echo.splices(&relay.payload) =>
+            {
+                // Splice in the original buffer; the hints outlive the payload.
+                let line = spliced_client_line(command_id, echo, relay.payload);
+                if let (Some(attach), Some(true), Some(active_id)) =
+                    (&attach, relay.success, relay.active_session_id.as_deref())
+                {
+                    self.record_attach(&resident, active_id, attach, attached)
                         .await;
                 }
+                let _ = out.send((vec![Outbound::Raw(line)], false)).await;
+                (Vec::new(), false)
             }
-            if let Some(raw_out) = raw_out {
-                let _ = raw_out.send((vec![Outbound::Raw(line)], false)).await;
-            }
-            return (Vec::new(), false);
-        }
-
-        match response {
-            Ok(reply) => {
+            (Ok(reply), _) => {
                 let mut response = reply.typed().unwrap_or_else(|_| {
                     response_failure(Some(command_id), type_name, "invalid worker response", None)
                 });
@@ -1024,7 +1029,7 @@ impl Supervisor {
                 }
                 local_reply(&response)
             }
-            Err(error) => {
+            (Err(error), _) => {
                 // ADR 0011's kill boundary: a kill whose cooperative route
                 // missed the stop grace (a worker wedged in a run, or one
                 // that cannot be reached) escalates to the forced stop —

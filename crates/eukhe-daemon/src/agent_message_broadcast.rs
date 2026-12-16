@@ -18,12 +18,9 @@ use serde_json::{json, Value};
 
 use eukhe_types::daemon::DaemonWorkerLifecycle;
 
-use crate::backpressure::RouteAdmission;
-use crate::protocol::{
-    local_reply, response_failure, response_line, response_success, DaemonResponse,
-};
+use crate::protocol::{local_reply, response_line, response_success, DaemonResponse};
 use crate::registry::ResidentWorker;
-use crate::supervisor::{client_command_payload, Supervisor, ROUTE_TIMEOUT_MS};
+use crate::supervisor::{Supervisor, ROUTE_TIMEOUT_MS};
 
 impl Supervisor {
     /// A live, connected, non-stopping resident (TS `isLiveWorker(worker)
@@ -57,35 +54,6 @@ impl Supervisor {
         ordered.into_iter().map(|(_, resident)| resident).collect()
     }
 
-    /// Forward one client command to a specific resident (the generic
-    /// route path minus the selector resolution): the worker payload with
-    /// the client id stamped, TS timeout.
-    async fn forward_client_command(
-        &self,
-        resident: &Arc<ResidentWorker>,
-        command: &eukhe_types::daemon::DaemonCommand,
-        client_id: &str,
-    ) -> DaemonResponse {
-        match client_command_payload(command, client_id) {
-            Ok((command_type, payload)) => {
-                match self
-                    .route_command_typed(
-                        resident,
-                        command_type,
-                        payload,
-                        ROUTE_TIMEOUT_MS,
-                        RouteAdmission::ClientRequest,
-                    )
-                    .await
-                {
-                    Ok(response) => response,
-                    Err(error) => response_failure(None, command_type, &error.to_string(), None),
-                }
-            }
-            Err(error) => response_failure(None, command.wire_name(), &error.to_string(), None),
-        }
-    }
-
     /// Selector-less `agent_messages_status`: the first live worker's
     /// safety status, or the TS empty-status object when none is live.
     pub(crate) async fn handle_agent_messages_status_broadcast(
@@ -97,7 +65,9 @@ impl Supervisor {
     ) -> (Vec<Value>, bool) {
         let residents = self.live_workers_in_creation_order().await;
         if let Some(first) = residents.first() {
-            let mut response = self.forward_client_command(first, command, client_id).await;
+            let mut response = self
+                .forward_client_command(first, command, client_id, ROUTE_TIMEOUT_MS)
+                .await;
             response.id = Some(command_id.to_string());
             return local_reply(&response);
         }
@@ -126,7 +96,7 @@ impl Supervisor {
         let mut first_data: Option<Value> = None;
         for resident in &residents {
             let mut response = self
-                .forward_client_command(resident, command, client_id)
+                .forward_client_command(resident, command, client_id, ROUTE_TIMEOUT_MS)
                 .await;
             response.id = Some(command_id.to_string());
             if !response.success && first_failure.is_none() {

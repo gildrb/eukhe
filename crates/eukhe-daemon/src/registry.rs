@@ -64,41 +64,6 @@ impl WorkerReply {
                 .map_err(|error| anyhow!("invalid worker response: {error}")),
         }
     }
-
-    /// The relayed payload bytes when this reply carries them.
-    pub(crate) fn relayed_payload(&self) -> Option<&[u8]> {
-        match self {
-            WorkerReply::Relayed(relay) => Some(&relay.payload),
-            WorkerReply::Typed(_) => None,
-        }
-    }
-
-    /// The relayed payload bytes moved out (the reply keeps an empty
-    /// payload), when this reply carries them.
-    pub(crate) fn take_relayed_payload(&mut self) -> Option<Vec<u8>> {
-        match self {
-            WorkerReply::Relayed(relay) => Some(std::mem::take(&mut relay.payload)),
-            WorkerReply::Typed(_) => None,
-        }
-    }
-
-    /// The header hint for whether the worker's command succeeded, when the
-    /// relay frame carried it.
-    pub(crate) fn relayed_success(&self) -> Option<bool> {
-        match self {
-            WorkerReply::Relayed(relay) => relay.success,
-            WorkerReply::Typed(_) => None,
-        }
-    }
-
-    /// The header hint for the session the worker reports as active, when
-    /// the relay frame carried it.
-    pub(crate) fn relayed_active_session_id(&self) -> Option<&str> {
-        match self {
-            WorkerReply::Relayed(relay) => relay.active_session_id.as_deref(),
-            WorkerReply::Typed(_) => None,
-        }
-    }
 }
 
 /// Command-route liveness for one resident worker, watched by the

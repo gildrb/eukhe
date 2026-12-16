@@ -956,40 +956,38 @@ impl Supervisor {
                         .get("outboundType")
                         .and_then(Value::as_str)
                         .and_then(OutboundType::parse);
-                    let request_id = frame
-                        .header
-                        .get("requestId")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_string();
-                    if outbound == Some(OutboundType::Response) {
-                        // The response rides as bytes: the supervisor's
-                        // client-facing route splices the client's command
-                        // id in front of the worker's own line instead of
-                        // parsing, deep-cloning and re-serializing the
-                        // whole tree; the small scalars the route's
-                        // bookkeeping reads (success, the attach's active
-                        // session) travel in the frame's routing header.
-                        // Callers that read the response parse it back
-                        // through `WorkerReply::typed`.
-                        if let Some(reply) =
-                            reader_resident.pending.lock().await.remove(&request_id)
-                        {
-                            let relay = WorkerRelay {
-                                success: frame.header.get("ok").and_then(Value::as_bool),
-                                active_session_id: frame
-                                    .header
-                                    .get("activeSessionId")
-                                    .and_then(Value::as_str)
-                                    .map(str::to_string),
-                                payload: frame.payload,
-                            };
-                            let _ = reply.send(WorkerReply::Relayed(relay));
-                        }
-                        continue;
-                    }
                     match outbound {
-                        Some(OutboundType::Response) | None => {}
+                        Some(OutboundType::Response) => {
+                            // The response rides as bytes: the supervisor's
+                            // client-facing route splices the client's command
+                            // id in front of the worker's own line instead of
+                            // parsing, deep-cloning and re-serializing the
+                            // whole tree; the small scalars the route's
+                            // bookkeeping reads (success, the attach's active
+                            // session) travel in the frame's routing header.
+                            // Callers that read the response parse it back
+                            // through `WorkerReply::typed`.
+                            let request_id = frame
+                                .header
+                                .get("requestId")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default();
+                            if let Some(reply) =
+                                reader_resident.pending.lock().await.remove(request_id)
+                            {
+                                let relay = WorkerRelay {
+                                    success: frame.header.get("ok").and_then(Value::as_bool),
+                                    active_session_id: frame
+                                        .header
+                                        .get("activeSessionId")
+                                        .and_then(Value::as_str)
+                                        .map(str::to_string),
+                                    payload: frame.payload,
+                                };
+                                let _ = reply.send(WorkerReply::Relayed(relay));
+                            }
+                        }
+                        None => {}
                         Some(OutboundType::SessionEvent) => {
                             let Ok(SessionEventRouting {
                                 active_session_id,
