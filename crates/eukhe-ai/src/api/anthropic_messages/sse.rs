@@ -6,6 +6,7 @@ use eukhe_types::pi_ai::JsonValue;
 
 use super::tags::EventType;
 use super::StreamFailure;
+use crate::api::sse::{Decoder, Dialect, ServerSentEvent};
 use crate::utils::diagnostics::{type_error, ErrorObject};
 use crate::utils::json_parse::parse_json_with_repair;
 use crate::utils::stream_failure::{
@@ -14,109 +15,11 @@ use crate::utils::stream_failure::{
 };
 use crate::utils::wire_type::parse_tag;
 
-/// One decoded server-sent event (TS `ServerSentEvent`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ServerSentEvent {
-    pub(crate) event: Option<String>,
-    pub(crate) data: String,
-    pub(crate) raw: Vec<String>,
-}
-
-/// TS `SseDecoderState`.
-#[derive(Debug, Default)]
-struct SseDecoderState {
-    event: Option<String>,
-    data: Vec<String>,
-    raw: Vec<String>,
-}
-
-fn flush_sse_event(state: &mut SseDecoderState) -> Option<ServerSentEvent> {
-    // TS `!state.event`: an empty event name counts as absent.
-    if state.event.as_deref().is_none_or(str::is_empty) && state.data.is_empty() {
-        return None;
-    }
-    let event = ServerSentEvent {
-        event: state.event.take(),
-        data: state.data.join("\n"),
-        raw: std::mem::take(&mut state.raw),
-    };
-    state.data.clear();
-    Some(event)
-}
-
-/// Retain the raw line for diagnostics. A comment starts with `:`, so its
-/// field name is empty and it has no effect on the event or data.
-fn record_sse_line(bytes: &[u8], state: &mut SseDecoderState) {
-    let line = String::from_utf8_lossy(bytes).into_owned();
-    let (field_name, value) = line.split_once(':').unwrap_or((line.as_str(), ""));
-    let value = value.strip_prefix(' ').unwrap_or(value);
-    match field_name {
-        "event" => state.event = Some(value.to_owned()),
-        "data" => state.data.push(value.to_owned()),
-        _ => {}
-    }
-    state.raw.push(line);
-}
-
-/// TS `consumeLine` on a byte buffer: the line before the first CR, LF, or
-/// CRLF, and the number of bytes consumed. CR/LF never occur inside a UTF-8
-/// multi-byte sequence, so splitting bytes equals splitting decoded text.
-fn consume_line(buffer: &[u8]) -> Option<(&[u8], usize)> {
-    let index = buffer
-        .iter()
-        .position(|&byte| byte == b'\r' || byte == b'\n')?;
-    let mut next = index + 1;
-    if buffer[index] == b'\r' && buffer.get(next) == Some(&b'\n') {
-        next += 1;
-    }
-    Some((&buffer[..index], next))
-}
-
-/// Incremental SSE decoder over response body chunks (TS
-/// `iterateSseMessages`, with `TextDecoder` replacement of invalid UTF-8).
-#[derive(Debug, Default)]
-pub(crate) struct SseDecoder {
-    buffer: Vec<u8>,
-    state: SseDecoderState,
-}
-
-impl SseDecoder {
-    /// Feed one chunk; returns the events it completes.
-    pub(crate) fn push(&mut self, mut chunk: &[u8]) -> Vec<ServerSentEvent> {
-        let mut events = Vec::new();
-        while let Some((line, consumed)) = consume_line(chunk) {
-            chunk = &chunk[consumed..];
-            if !self.buffer.is_empty() {
-                self.buffer.extend_from_slice(line);
-                record_sse_line(&self.buffer, &mut self.state);
-                self.buffer.clear();
-            } else if line.is_empty() {
-                events.extend(flush_sse_event(&mut self.state));
-            } else {
-                record_sse_line(line, &mut self.state);
-            }
-        }
-        self.buffer.extend_from_slice(chunk);
-        events
-    }
-
-    /// End of body: the trailing partial line and any unterminated event.
-    pub(crate) fn finish(&mut self) -> Option<ServerSentEvent> {
-        if !self.buffer.is_empty() {
-            record_sse_line(&self.buffer, &mut self.state);
-            self.buffer.clear();
-        }
-        flush_sse_event(&mut self.state)
-    }
-}
-
 /// Iterates the parsed Anthropic message events of a streaming response
 /// (TS `iterateAnthropicEvents`).
 pub(crate) struct AnthropicEvents {
     response: reqwest::Response,
-    decoder: SseDecoder,
-    /// Events remaining in the current chunk, or `None` after EOF.
-    pending: Option<std::vec::IntoIter<ServerSentEvent>>,
+    decoder: Option<Decoder>,
     signal: Option<AbortSignal>,
 }
 
@@ -128,8 +31,7 @@ impl AnthropicEvents {
     pub(crate) fn new(response: reqwest::Response, signal: Option<AbortSignal>) -> Self {
         Self {
             response,
-            decoder: SseDecoder::default(),
-            pending: Some(std::vec::IntoIter::default()),
+            decoder: Some(Decoder::new(Dialect::Anthropic)),
             signal,
         }
     }
@@ -180,8 +82,9 @@ impl AnthropicEvents {
     }
 
     async fn next_sse(&mut self) -> Result<Option<ServerSentEvent>, StreamFailure> {
-        while let Some(pending) = &mut self.pending {
-            if let Some(event) = pending.next() {
+        while let Some(decoder) = &mut self.decoder {
+            // Buffered events precede cancellation of the next body read.
+            if let Some(event) = decoder.next() {
                 return Ok(Some(event));
             }
             if self.signal.as_ref().is_some_and(AbortSignal::aborted) {
@@ -199,16 +102,12 @@ impl AnthropicEvents {
                 }
                 None => self.response.chunk().await,
             };
-            match chunk {
-                Ok(Some(bytes)) => *pending = self.decoder.push(&bytes).into_iter(),
-                Err(error) => {
-                    return Err(StreamFailure::plain(type_error(error.to_string())));
-                }
-                Ok(None) => {
-                    self.pending = None;
-                    return Ok(self.decoder.finish());
-                }
-            }
+            let Some(bytes) =
+                chunk.map_err(|error| StreamFailure::plain(type_error(error.to_string())))?
+            else {
+                return Ok(self.decoder.take().and_then(Decoder::finish));
+            };
+            decoder.append(&bytes);
         }
         Ok(None)
     }
@@ -247,10 +146,11 @@ mod tests {
     use super::*;
 
     fn decode_all(chunks: &[&str]) -> Vec<ServerSentEvent> {
-        let mut decoder = SseDecoder::default();
+        let mut decoder = Decoder::new(Dialect::Anthropic);
         let mut events = Vec::new();
         for chunk in chunks {
-            events.extend(decoder.push(chunk.as_bytes()));
+            decoder.append(chunk.as_bytes());
+            events.extend(std::iter::from_fn(|| decoder.next()));
         }
         events.extend(decoder.finish());
         events

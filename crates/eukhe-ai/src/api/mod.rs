@@ -90,6 +90,7 @@ pub(crate) mod openai_sdk;
 pub mod openrouter_images;
 pub mod pi_messages;
 pub mod simple_options;
+mod sse;
 pub(crate) mod system_one_shared;
 pub(crate) mod tool_result_content;
 pub mod transform_messages;

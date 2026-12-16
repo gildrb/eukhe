@@ -3,8 +3,9 @@ use futures::StreamExt;
 use reqwest::header::HeaderMap;
 use serde_json::json;
 
-use super::sse::{sse_json_stream, LineDecoder, SseDecoder};
+use super::sse::sse_json_stream;
 use super::{api_error_message, status_error};
+use crate::api::sse::{Decoder, Dialect, ServerSentEvent};
 use crate::utils::diagnostics::{ErrorObject, SdkValue};
 
 fn body(chunks: &[&str]) -> futures::stream::BoxStream<'static, Result<Bytes, reqwest::Error>> {
@@ -17,24 +18,42 @@ fn body(chunks: &[&str]) -> futures::stream::BoxStream<'static, Result<Bytes, re
 
 #[test]
 fn line_decoder_splits_lf_cr_and_crlf_across_chunks() {
-    let mut decoder = LineDecoder::default();
-    assert_eq!(decoder.decode(b"a\r"), Vec::<String>::new());
-    assert_eq!(decoder.decode(b"\nb\rc\n"), vec!["a", "b", "c"]);
-    assert_eq!(decoder.decode(b"tail"), Vec::<String>::new());
-    assert_eq!(decoder.flush(), vec!["tail"]);
+    let mut decoder = Decoder::new(Dialect::OpenAi);
+    decoder.append(b"data: a\r");
+    assert_eq!(decoder.next(), None);
+    decoder.append(b"\ndata: b\rdata: c\n\ndata: tail");
+    assert_eq!(
+        decoder.next(),
+        Some(ServerSentEvent {
+            event: None,
+            data: "a\nb\nc".into(),
+            raw: Vec::new(),
+        })
+    );
+    assert_eq!(decoder.next(), None);
+    assert_eq!(
+        decoder.finish(),
+        Some(ServerSentEvent {
+            event: None,
+            data: "tail".into(),
+            raw: Vec::new(),
+        })
+    );
 }
 
 #[test]
 fn sse_decoder_joins_data_lines_and_skips_comments() {
-    let mut decoder = SseDecoder::default();
-    assert_eq!(decoder.decode(": comment"), None);
-    assert_eq!(decoder.decode("event: response.created"), None);
-    assert_eq!(decoder.decode("data: {\"a\":"), None);
-    assert_eq!(decoder.decode("data:1}"), None);
-    let sse = decoder.decode("").expect("event");
-    assert_eq!(sse.event.as_deref(), Some("response.created"));
-    assert_eq!(sse.data, "{\"a\":\n1}");
-    assert_eq!(decoder.decode(""), None);
+    let mut decoder = Decoder::new(Dialect::OpenAi);
+    decoder.append(b": comment\nevent: response.created\ndata: {\"a\":\ndata:1}\n\n");
+    assert_eq!(
+        decoder.next(),
+        Some(ServerSentEvent {
+            event: Some("response.created".to_owned()),
+            data: "{\"a\":\n1}".to_owned(),
+            raw: Vec::new(),
+        })
+    );
+    assert_eq!(decoder.next(), None);
 }
 
 #[tokio::test]
