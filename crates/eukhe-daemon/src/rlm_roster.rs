@@ -277,8 +277,8 @@ pub fn passive_child_summary(child: &PassiveRlmChild) -> Value {
 /// The passive child as a saved-session catalog row: the ordinary session
 /// info with the ledger edge as the topology authority (TS
 /// `withPassiveRlmDescendantInfos`).
-pub fn passive_child_info(child: &PassiveRlmChild) -> SessionInfo {
-    let mut info = child.info.clone();
+pub(crate) fn passive_child_info(child: PassiveRlmChild) -> SessionInfo {
+    let mut info = child.info;
     info.parent_session_path = Some(storage_session_path(&child.edge.parent));
     info.rlm_depth = child.edge.depth;
     info
@@ -522,7 +522,7 @@ mod tests {
                 name: "worker".into(),
             })
             .unwrap();
-        let walked = walk_passive_rlm_children(
+        let mut walked = walk_passive_rlm_children(
             &ledger,
             &[RosterWalkRoot {
                 session_file: parent.clone(),
@@ -543,7 +543,7 @@ mod tests {
         assert_eq!(row["lifecycle"], "live");
         assert_eq!(row["activity"], "idle");
         assert_eq!(row["messageCount"], 2);
-        let info = passive_child_info(&walked[0]);
+        let info = passive_child_info(walked.remove(0));
         assert_eq!(info.rlm_depth, 1);
         assert!(info.parent_session_path.is_some());
     }

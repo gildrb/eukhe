@@ -764,22 +764,37 @@ impl Supervisor {
                 session_dir,
                 ..
             } => {
-                let response = self
-                    .handle_list(
-                        command_id,
-                        type_name,
-                        *all,
-                        cwd.clone(),
-                        session_dir.clone(),
+                let rows = self
+                    .handle_list(*all, cwd.as_deref(), session_dir.as_deref())
+                    .await;
+                local_reply(&super::sessions::list_response(
+                    &command_id,
+                    &type_name,
+                    rows,
+                ))
+            }
+            DaemonCommand::ListSavedSessions {
+                cwd,
+                session_dir,
+                active_session_id,
+                scope,
+                ..
+            } => {
+                let rows = self
+                    .handle_saved_session_list(
+                        cwd.as_deref(),
+                        session_dir.as_deref(),
+                        active_session_id.as_deref(),
+                        scope,
+                        &command_id,
+                        stream,
                     )
                     .await;
-                local_reply(&response)
-            }
-            DaemonCommand::ListSavedSessions { .. } => {
-                let lines = self
-                    .handle_saved_session_list(command, &command_id, stream)
-                    .await;
-                (lines, false)
+                local_reply(&super::sessions::list_response(
+                    &command_id,
+                    &type_name,
+                    rows,
+                ))
             }
             DaemonCommand::RosterSubscribe { .. } => {
                 roster_subscribed.store(true, std::sync::atomic::Ordering::SeqCst);

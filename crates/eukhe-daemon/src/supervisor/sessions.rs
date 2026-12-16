@@ -4,10 +4,10 @@
 use futures::future::join_all;
 
 use super::{
-    anyhow, json, list_sessions, mpsc, paths, reservation_key, response_failure, response_line,
-    response_success, subscribers, Arc, DaemonCommand, DaemonResponse, DaemonSessionLifecycle,
-    NameScope, NameUnavailable, Outbound, Path, PathBuf, ResidentWorker, Result, RouteAdmission,
-    Supervisor, Value, ROUTE_TIMEOUT_MS, SUMMARY_TIMEOUT_MS,
+    anyhow, json, list_sessions, mpsc, paths, reservation_key, response_failure, response_success,
+    subscribers, Arc, DaemonCommand, DaemonResponse, DaemonSessionLifecycle, NameScope,
+    NameUnavailable, Outbound, Path, PathBuf, ResidentWorker, Result, RouteAdmission, Supervisor,
+    Value, ROUTE_TIMEOUT_MS, SUMMARY_TIMEOUT_MS,
 };
 
 /// One spawn-name reservation held across a fresh-launch create (TS
@@ -29,6 +29,28 @@ impl Drop for CreateNameReservation {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&self.key);
     }
+}
+
+pub(super) fn list_response(
+    command_id: &str,
+    command: &str,
+    rows: Result<Vec<Value>>,
+) -> DaemonResponse {
+    match rows {
+        Ok(rows) => {
+            let data = Value::Object(
+                [("sessions".to_owned(), Value::Array(rows))]
+                    .into_iter()
+                    .collect(),
+            );
+            response_success(Some(command_id), command, Some(data))
+        }
+        Err(error) => response_failure(Some(command_id), command, &error.to_string(), None),
+    }
+}
+
+fn scan_failure(error: tokio::task::JoinError) -> anyhow::Error {
+    anyhow!("the saved-session scan failed: {error}")
 }
 
 impl Supervisor {
@@ -152,83 +174,47 @@ impl Supervisor {
         Some(resident)
     }
 
-    /// `list_saved_sessions` (port of `handleSavedSessionList`): stream
-    /// `session_list_item`/`session_list_progress` events, then a final
-    /// response with the full saved-session rows.
+    fn list_directory(&self, session_dir: Option<&str>) -> Result<PathBuf> {
+        match session_dir {
+            Some(dir) => paths::expand_tilde(dir),
+            None => paths::sessions_dir(&self.options.agent_dir),
+        }
+    }
+
+    /// Stream `session_list_item`/`session_list_progress` before the authoritative rows.
     pub(super) async fn handle_saved_session_list(
         self: &Arc<Self>,
-        command: &DaemonCommand,
+        cwd: Option<&str>,
+        session_dir: Option<&str>,
+        active_session_id: Option<&str>,
+        scope: &Value,
         command_id: &str,
         stream: &tokio::sync::mpsc::Sender<(Vec<Outbound>, bool)>,
-    ) -> Vec<Value> {
-        let DaemonCommand::ListSavedSessions {
-            cwd,
-            session_dir,
-            active_session_id,
-            scope,
-            ..
-        } = command
-        else {
-            return Vec::new();
-        };
+    ) -> Result<Vec<Value>> {
         // Session-addressed form: use the live worker's cwd and session dir.
-        let (cwd, session_dir) = if let Some(active_session_id) = active_session_id {
-            let resident = self.registry.get(active_session_id).await;
-            match resident {
-                Some(resident) => {
-                    let descriptor = resident.descriptor.lock().await;
-                    let cwd = descriptor
-                        .create_command
-                        .rest
-                        .get("cwd")
-                        .and_then(Value::as_str)
-                        .unwrap_or("/")
-                        .to_string();
-                    let session_dir = descriptor
-                        .create_command
-                        .rest
-                        .get("sessionDir")
-                        .and_then(Value::as_str)
-                        .map(str::to_string);
-                    (cwd, session_dir)
-                }
-                None => {
-                    return vec![response_line(&response_failure(
-                        Some(command_id),
-                        "list_saved_sessions",
-                        &format!("Unknown active session: {active_session_id}"),
-                        None,
-                    ))];
-                }
-            }
+        let resident_dir;
+        let (cwd, session_dir) = if let Some(id) = active_session_id {
+            let resident = self
+                .registry
+                .get(id)
+                .await
+                .ok_or_else(|| anyhow!("Unknown active session: {id}"))?;
+            let descriptor = resident.descriptor.lock().await;
+            let fields = &descriptor.create_command.rest;
+            let cwd = fields.get("cwd").and_then(Value::as_str).unwrap_or("/");
+            resident_dir = fields
+                .get("sessionDir")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            (cwd.to_owned(), resident_dir.as_deref())
         } else {
-            let Some(cwd) = cwd else {
-                // The TS supervisor runs Node's path.resolve on the
-                // missing cwd; reproduce the observable error string.
-                return vec![response_line(&response_failure(
-                    Some(command_id),
-                    "list_saved_sessions",
-                    "The \"paths[0]\" property must be of type string, got undefined",
-                    None,
-                ))];
-            };
-            (cwd.clone(), session_dir.clone())
+            // Preserve the wire error for a cwd-addressed request without a cwd.
+            let cwd = cwd.ok_or_else(|| {
+                anyhow!("The \"paths[0]\" property must be of type string, got undefined")
+            })?;
+            (cwd.to_owned(), session_dir)
         };
-        let dir = match session_dir.as_deref() {
-            Some(dir) => crate::paths::expand_tilde(dir),
-            None => crate::paths::sessions_dir(&self.options.agent_dir),
-        };
-        let dir = match dir {
-            Ok(dir) => dir,
-            Err(error) => {
-                return vec![response_line(&response_failure(
-                    Some(command_id),
-                    "list_saved_sessions",
-                    &error.to_string(),
-                    None,
-                ))];
-            }
-        };
+        let dir = self.list_directory(session_dir)?;
         let scope_current = scope.as_str() == Some("current");
         // The catalog streams WHILE the scan runs (TS
         // `listSessionsFromDir`'s per-file `onSession`/`onProgress`: the
@@ -239,13 +225,12 @@ impl Supervisor {
         // store never head-of-lines a runtime worker (the #2723 class).
         let stream_rows = stream.clone();
         let scan_command_id = command_id.to_string();
-        let scan_active_session_id = active_session_id.clone();
-        let scan_cwd = cwd.clone();
+        let scan_active_session_id = active_session_id.map(str::to_owned);
         let scan = tokio::task::spawn_blocking(move || {
             let mut file_total = 0usize;
             let infos = crate::session_scan::list_sessions_with(&dir, |index, total, info| {
                 file_total = total;
-                if scope_current && info.cwd != scan_cwd {
+                if scope_current && info.cwd != cwd {
                     // The row is out of scope, but the scan itself goes on.
                     return true;
                 }
@@ -271,35 +256,22 @@ impl Supervisor {
                 // response carries the authoritative rows regardless,
                 // and the fold still has to visit every file for the data
                 // itself.
-                let mut bundle = (vec![Outbound::Line(item), Outbound::Line(progress)], false);
-                loop {
-                    match stream_rows.try_send(bundle) {
-                        Ok(()) => break true,
-                        Err(mpsc::error::TrySendError::Full((mut unsent, stopped))) => {
-                            if unsent.len() > 1 {
-                                unsent.pop();
-                                bundle = (unsent, stopped);
-                                continue;
-                            }
-                            break true;
-                        }
-                        Err(mpsc::error::TrySendError::Closed(_)) => break false,
+                let bundle = (vec![Outbound::Line(item), Outbound::Line(progress)], false);
+                match stream_rows.try_send(bundle) {
+                    Ok(()) => true,
+                    Err(mpsc::error::TrySendError::Closed(_)) => false,
+                    Err(mpsc::error::TrySendError::Full((mut unsent, stopped))) => {
+                        unsent.pop();
+                        !matches!(
+                            stream_rows.try_send((unsent, stopped)),
+                            Err(mpsc::error::TrySendError::Closed(_))
+                        )
                     }
                 }
             });
-            (infos, file_total)
+            (infos, file_total, cwd)
         });
-        let (mut infos, file_total) = match scan.await {
-            Ok(scanned) => scanned,
-            Err(error) => {
-                return vec![response_line(&response_failure(
-                    Some(command_id),
-                    "list_saved_sessions",
-                    &format!("the saved-session scan failed: {error}"),
-                    None,
-                ))];
-            }
-        };
+        let (mut infos, file_total, cwd) = scan.await.map_err(scan_failure)?;
         // The current-cwd scope keeps only the session's own rows in the
         // terminal array (the stream above already skipped the others'
         // frames): the response is the authoritative catalog.
@@ -327,17 +299,7 @@ impl Supervisor {
                 });
             }
         }
-        let ledger = match self.rlm_spawn_ledger_for(session_dir.as_deref()).await {
-            Ok(ledger) => ledger,
-            Err(error) => {
-                return vec![response_line(&response_failure(
-                    Some(command_id),
-                    "list_saved_sessions",
-                    &error.to_string(),
-                    None,
-                ))];
-            }
-        };
+        let ledger = self.rlm_spawn_ledger_for(session_dir).await?;
         let passive = match crate::rlm_roster::walk_passive_rlm_children(&ledger, &roots) {
             Ok(children) => children,
             Err(error) => {
@@ -350,20 +312,18 @@ impl Supervisor {
         // The passive ledger children stream too (TS
         // `withPassiveRlmDescendantInfos`'s `onSession`): items only, no
         // progress - the saved phase above owns the progress counts.
-        let mut merged: Vec<_> = passive
-            .iter()
-            .map(crate::rlm_roster::passive_child_info)
-            .filter(|info| !scope_current || info.cwd == cwd)
-            .collect();
-        for info in &merged {
-            let item = session_list_item(
-                command_id,
-                saved_session_row(info),
-                active_session_id.as_deref(),
-            );
+        // Resolve every parent path before the first send can suspend.
+        let saved_count = infos.len();
+        infos.extend(
+            passive
+                .into_iter()
+                .map(crate::rlm_roster::passive_child_info)
+                .filter(|info| !scope_current || info.cwd == cwd),
+        );
+        for info in &infos[saved_count..] {
+            let item = session_list_item(command_id, saved_session_row(info), active_session_id);
             let _ = stream.send((vec![Outbound::Line(item)], false)).await;
         }
-        infos.append(&mut merged);
         // Every row - scanned or passive-merged - carries its tombstoned
         // descendants' spend (TS `withPassiveRlmDescendantInfos`'s
         // deleted-usage half): one bucket read per list, attached by
@@ -374,10 +334,9 @@ impl Supervisor {
             Ok(bucket) => {
                 let bucket = crate::rlm_roster::bucket_by_family(bucket);
                 for info in &mut infos {
-                    let path = crate::rlm_roster::session_family_key(&info.path)
-                        .to_string_lossy()
-                        .to_string();
-                    info.deleted_descendant_usage = bucket.get(&path).cloned();
+                    let path = crate::rlm_roster::session_family_key(&info.path);
+                    info.deleted_descendant_usage =
+                        bucket.get(path.to_string_lossy().as_ref()).cloned();
                 }
             }
             Err(error) => {
@@ -394,164 +353,109 @@ impl Supervisor {
         // One final frame names the scan's end exactly; a consumer
         // waiting for `loaded == total` observes completion.
         if file_total > 0 {
-            let completion = session_list_progress(
-                command_id,
-                file_total,
-                file_total,
-                active_session_id.as_deref(),
-            );
+            let completion =
+                session_list_progress(command_id, file_total, file_total, active_session_id);
             let _ = stream.send((vec![Outbound::Line(completion)], false)).await;
         }
         // The streamed rows already reached the client through the scan
         // (and the passive merge above); the terminal response is the
         // authoritative array (the scan never re-orders after streaming).
-        let mut lines = Vec::new();
-        let sessions: Vec<Value> = infos.iter().map(saved_session_row).collect();
-        lines.push(response_line(&response_success(
-            Some(command_id),
-            "list_saved_sessions",
-            Some(json!({ "sessions": sessions })),
-        )));
-        lines
+        Ok(infos.iter().map(saved_session_row).collect())
     }
 
     pub(super) async fn handle_list(
         self: &Arc<Self>,
-        command_id: String,
-        type_name: String,
         all: Option<bool>,
-        cwd: Option<String>,
-        session_dir: Option<String>,
-    ) -> DaemonResponse {
-        let dir = match session_dir.as_deref() {
-            Some(dir) => paths::expand_tilde(dir),
-            None => paths::sessions_dir(&self.options.agent_dir),
-        };
-        let dir = match dir {
-            Ok(dir) => dir,
-            Err(error) => {
-                return response_failure(Some(&command_id), &type_name, &error.to_string(), None);
-            }
-        };
-        let summaries: Vec<Value> = if let Some(true) = all {
-            // TS `buildSessionList` order: saved rows (resident ones
-            // replaced in place by their live summary), then passive
-            // ledger children, then resident-only rows. The residents'
-            // summaries run concurrently (each bounded by
-            // `SUMMARY_TIMEOUT_MS`) and the filesystem walk runs in the
-            // blocking pool, so one wedged worker cannot stall the list.
-            let mut residents = Vec::new();
-            let mut resident_roots = Vec::new();
-            for resident in self.registry.list().await {
-                let descriptor = resident.descriptor.lock().await;
-                if let Some(session_file) = &descriptor.session_file {
-                    residents.push(Arc::clone(&resident));
-                    // Resident roots carry their active session id
-                    // so passive children of a resident parent
-                    // report parentActiveSessionId.
-                    resident_roots.push((
-                        session_file.clone(),
-                        descriptor.root_active_session_id.clone(),
-                    ));
-                }
-            }
-            let summaries_by_resident = self.worker_summaries(&residents).await;
-            let ledger = match self.rlm_spawn_ledger_for(session_dir.as_deref()).await {
-                Ok(ledger) => ledger,
-                Err(error) => {
-                    return response_failure(
-                        Some(&command_id),
-                        &type_name,
-                        &error.to_string(),
-                        None,
-                    );
-                }
-            };
-            let scan = tokio::task::spawn_blocking(move || -> Result<Vec<Value>> {
-                let mut infos = list_sessions(&dir);
-                if let Some(cwd) = &cwd {
-                    infos.retain(|info| info.cwd == *cwd);
-                }
-                let mut resident_by_file: Vec<ResidentRoot> = Vec::new();
-                for ((session_file, active_session_id), summary) in
-                    resident_roots.into_iter().zip(summaries_by_resident)
-                {
-                    resident_by_file.push(ResidentRoot {
-                        session_file: crate::lease::canonical_session_path(Path::new(
-                            &session_file,
-                        )),
-                        summary,
-                        active_session_id: Some(active_session_id),
-                    });
-                }
-                let mut summaries = Vec::new();
-                let mut roots: Vec<crate::rlm_roster::RosterWalkRoot> = Vec::new();
-                for info in &infos {
-                    roots.push(crate::rlm_roster::RosterWalkRoot {
-                        session_file: info.path.clone(),
-                        active_session_id: None,
-                    });
-                    let canonical = crate::lease::canonical_session_path(&info.path);
-                    let resident = resident_by_file
-                        .iter()
-                        .position(|root| root.session_file == canonical)
-                        .map(|at| resident_by_file.swap_remove(at));
-                    match resident {
-                        Some(root) => {
-                            roots.last_mut().expect("saved root").active_session_id =
-                                root.active_session_id;
-                            summaries.push(root.summary);
-                        }
-                        None => summaries.push(saved_session_summary(info)),
-                    }
-                }
-                let mut resident_only = Vec::new();
-                for root in resident_by_file {
-                    roots.push(crate::rlm_roster::RosterWalkRoot {
-                        session_file: root.session_file,
-                        active_session_id: root.active_session_id,
-                    });
-                    resident_only.push(root.summary);
-                }
-                match crate::rlm_roster::walk_passive_rlm_children(&ledger, &roots) {
-                    Ok(children) => {
-                        for child in &children {
-                            summaries.push(crate::rlm_roster::passive_child_summary(child));
-                        }
-                    }
-                    Err(error) => {
-                        return Err(anyhow!("Could not walk passive RLM children: {error:#}"));
-                    }
-                }
-                summaries.append(&mut resident_only);
-                Ok(summaries)
-            });
-            match scan.await {
-                Ok(Ok(summaries)) => summaries,
-                Ok(Err(message)) => {
-                    let message = message.to_string();
-                    self.log_line(&message);
-                    return response_failure(Some(&command_id), &type_name, &message, None);
-                }
-                Err(error) => {
-                    return response_failure(
-                        Some(&command_id),
-                        &type_name,
-                        &format!("the saved-session scan failed: {error}"),
-                        None,
-                    );
-                }
-            }
-        } else {
-            // Live residents of this supervisor.
+        cwd: Option<&str>,
+        session_dir: Option<&str>,
+    ) -> Result<Vec<Value>> {
+        let dir = self.list_directory(session_dir)?;
+        if all != Some(true) {
             let residents = self.registry.list().await;
-            self.worker_summaries(&residents).await
-        };
-        response_success(
-            Some(&command_id),
-            &type_name,
-            Some(json!({ "sessions": summaries })),
-        )
+            return Ok(self.worker_summaries(&residents).await);
+        }
+        let cwd = cwd.map(str::to_owned);
+        // TS `buildSessionList` order: saved rows (resident ones
+        // replaced in place by their live summary), then passive
+        // ledger children, then resident-only rows. The residents'
+        // summaries run concurrently (each bounded by
+        // `SUMMARY_TIMEOUT_MS`) and the filesystem walk runs in the
+        // blocking pool, so one wedged worker cannot stall the list.
+        let mut residents = Vec::new();
+        let mut resident_roots = Vec::new();
+        for resident in self.registry.list().await {
+            let descriptor = resident.descriptor.lock().await;
+            if let Some(session_file) = &descriptor.session_file {
+                let identity = (
+                    session_file.clone(),
+                    descriptor.root_active_session_id.clone(),
+                );
+                drop(descriptor);
+                residents.push(resident);
+                // Resident roots carry their active session id
+                // so passive children of a resident parent
+                // report parentActiveSessionId.
+                resident_roots.push(identity);
+            }
+        }
+        let summaries_by_resident = self.worker_summaries(&residents).await;
+        let ledger = self.rlm_spawn_ledger_for(session_dir).await?;
+        let scan = tokio::task::spawn_blocking(move || -> Result<Vec<Value>> {
+            let mut infos = list_sessions(&dir);
+            if let Some(cwd) = &cwd {
+                infos.retain(|info| info.cwd == *cwd);
+            }
+            let mut resident_by_file = Vec::with_capacity(resident_roots.len());
+            for ((session_file, active_session_id), summary) in
+                resident_roots.into_iter().zip(summaries_by_resident)
+            {
+                resident_by_file.push(ResidentRoot {
+                    session_file: crate::lease::canonical_session_path(Path::new(&session_file)),
+                    summary,
+                    active_session_id,
+                });
+            }
+            let mut summaries = Vec::with_capacity(infos.len());
+            let mut roots = Vec::with_capacity(infos.len() + resident_by_file.len());
+            for info in &infos {
+                let canonical = crate::lease::canonical_session_path(&info.path);
+                let (active_session_id, summary) = match resident_by_file
+                    .iter()
+                    .position(|root| root.session_file == canonical)
+                {
+                    Some(at) => {
+                        let root = resident_by_file.swap_remove(at);
+                        (Some(root.active_session_id), root.summary)
+                    }
+                    None => (None, saved_session_summary(info)),
+                };
+                roots.push(crate::rlm_roster::RosterWalkRoot {
+                    session_file: info.path.clone(),
+                    active_session_id,
+                });
+                summaries.push(summary);
+            }
+            let mut resident_only = Vec::with_capacity(resident_by_file.len());
+            for root in resident_by_file {
+                roots.push(crate::rlm_roster::RosterWalkRoot {
+                    session_file: root.session_file,
+                    active_session_id: Some(root.active_session_id),
+                });
+                resident_only.push(root.summary);
+            }
+            let children = crate::rlm_roster::walk_passive_rlm_children(&ledger, &roots)
+                .map_err(|error| anyhow!("Could not walk passive RLM children: {error:#}"))?;
+            summaries.extend(
+                children
+                    .iter()
+                    .map(crate::rlm_roster::passive_child_summary),
+            );
+            summaries.append(&mut resident_only);
+            Ok(summaries)
+        });
+        scan.await
+            .map_err(scan_failure)?
+            .inspect_err(|error| self.log_line(&error.to_string()))
     }
 
     /// One resident's live summary (`get_state`), with the recovering-row
@@ -810,7 +714,7 @@ impl Supervisor {
 struct ResidentRoot {
     session_file: PathBuf,
     summary: Value,
-    active_session_id: Option<String>,
+    active_session_id: String,
 }
 
 pub(super) fn saved_session_summary(info: &crate::session_store::SessionInfo) -> Value {
@@ -1084,9 +988,8 @@ mod tests {
         supervisor.registry.insert(Arc::clone(&healthy)).await;
 
         let start = tokio::time::Instant::now();
-        let response = supervisor
-            .handle_list("l1".to_string(), "list".to_string(), Some(true), None, None)
-            .await;
+        let rows = supervisor.handle_list(Some(true), None, None).await;
+        let response = list_response("l1", "list", rows);
         let elapsed = start.elapsed();
 
         assert!(response.success);
