@@ -1,8 +1,6 @@
 //! Codex event mapping and SSE parsing. Section of the port of
 //! `api/openai-codex-responses.ts`.
 
-use std::collections::VecDeque;
-
 use bytes::Bytes;
 use eukhe_chord::context::AbortSignal;
 use eukhe_types::pi_ai::{AssistantMessage, AssistantMessageEvent, JsonValue, Model};
@@ -16,7 +14,7 @@ use crate::utils::diagnostics::Thrown;
 use crate::utils::event_stream::AssistantMessageEventStream;
 use crate::utils::js::{js_trim, json_stringify};
 use crate::utils::text::join_with;
-use crate::utils::utf8_stream::Utf8StreamDecoder;
+use crate::utils::utf8_stream::FrameReader;
 use crate::utils::wire_type::parse_tag;
 
 use super::errors::{
@@ -186,118 +184,68 @@ impl CodexStream<'_> {
 // SSE parsing
 // ---------------------------------------------------------------------------
 
-struct SseState {
-    body: BoxStream<'static, Result<Bytes, Thrown>>,
-    signal: Option<AbortSignal>,
-    decoder: Utf8StreamDecoder,
-    buffer: String,
-    ready: VecDeque<Result<JsonValue, Thrown>>,
-    done: bool,
-}
-
 /// TS `parseSSE`: `data:` frames of the response body as JSON values.
 /// Dropping the stream cancels the body.
 pub(crate) fn parse_sse(
-    body: impl Stream<Item = Result<Bytes, Thrown>> + Send + 'static,
+    body: impl Stream<Item = Result<Bytes, Thrown>> + Unpin + Send + 'static,
     signal: Option<AbortSignal>,
 ) -> EventSource {
-    let state = SseState {
-        body: body.boxed(),
-        signal,
-        decoder: Utf8StreamDecoder::default(),
-        buffer: String::new(),
-        ready: VecDeque::new(),
-        done: false,
-    };
-    futures::stream::unfold(Some(state), |state| async move {
-        let mut state = state?;
-        loop {
-            if let Some(item) = state.ready.pop_front() {
-                let failed = item.is_err();
-                return Some((item, (!failed).then_some(state)));
+    let state = FrameReader::new(body, signal);
+    futures::stream::try_unfold(state, |mut state| async move {
+        while let Some(frame) = state.next(sse_boundary, read_sse_chunk).await? {
+            let mut data_lines = frame
+                .split('\n')
+                .filter_map(|line| line.strip_prefix("data:").map(js_trim));
+            let Some(first) = data_lines.next() else {
+                continue;
+            };
+            let joined;
+            let data = if let Some(second) = data_lines.next() {
+                joined = join_with("\n", [first, second].into_iter().chain(data_lines));
+                js_trim(&joined)
+            } else {
+                first
+            };
+            if data.is_empty() || data == "[DONE]" {
+                continue;
             }
-            if state.done {
-                return None;
-            }
-            if let Err(error) = read_sse_chunk(&mut state).await {
-                return Some((Err(error), None));
-            }
+            let event = serde_json::from_str::<JsonValue>(data).map_err(|cause| {
+                codex_protocol_error(format!("Invalid Codex SSE JSON: {cause}"))
+            })?;
+            return Ok(Some((event, state)));
         }
+        Ok(None)
     })
     .boxed()
 }
 
-fn is_aborted(signal: Option<&AbortSignal>) -> bool {
-    signal.is_some_and(AbortSignal::aborted)
+fn sse_boundary(buffer: &str, searched: usize) -> Option<std::ops::Range<usize>> {
+    // Only the last LF could begin a delimiter across chunks.
+    let search = searched.saturating_sub(1);
+    let start = search
+        + buffer.as_bytes()[search..]
+            .windows(2)
+            .position(|pair| pair == b"\n\n")?;
+    Some(start..start + 2)
 }
 
-async fn read_sse_chunk(state: &mut SseState) -> Result<(), Thrown> {
-    if is_aborted(state.signal.as_ref()) {
+async fn read_sse_chunk(
+    body: &mut (impl Stream<Item = Result<Bytes, Thrown>> + Unpin),
+    signal: Option<&AbortSignal>,
+) -> Result<Option<Bytes>, Thrown> {
+    let Some(signal) = signal else {
+        return body.next().await.transpose();
+    };
+    if signal.aborted() {
         return Err(aborted_error());
     }
-    let next = match &state.signal {
-        Some(signal) => {
-            let token = signal.cancellation_token();
-            tokio::select! {
-                () = token.cancelled() => return Err(aborted_error()),
-                next = state.body.next() => next,
-            }
-        }
-        None => state.body.next().await,
+    let token = signal.cancellation_token();
+    let next = tokio::select! {
+        () = token.cancelled() => return Err(aborted_error()),
+        next = body.next() => next,
     };
-    if is_aborted(state.signal.as_ref()) {
+    if signal.aborted() {
         return Err(aborted_error());
     }
-    let done = match next {
-        Some(Ok(chunk)) => {
-            let text = state.decoder.decode(&chunk);
-            state.buffer.push_str(&text);
-            false
-        }
-        Some(Err(error)) => return Err(error),
-        None => {
-            let text = state.decoder.finish();
-            state.buffer.push_str(&text);
-            // Treat EOF as terminating the residual SSE frame.
-            if !js_trim(&state.buffer).is_empty() {
-                state.buffer.push_str("\n\n");
-            }
-            true
-        }
-    };
-
-    let mut consumed = 0;
-    while let Some((frame, _)) = state.buffer[consumed..].split_once("\n\n") {
-        consumed += frame.len() + 2;
-
-        let mut data_lines = frame
-            .split('\n')
-            .filter_map(|line| line.strip_prefix("data:").map(js_trim));
-        let Some(first) = data_lines.next() else {
-            continue;
-        };
-        let joined;
-        let data = if let Some(second) = data_lines.next() {
-            joined = join_with("\n", [first, second].into_iter().chain(data_lines));
-            js_trim(&joined)
-        } else {
-            first
-        };
-        if data.is_empty() || data == "[DONE]" {
-            continue;
-        }
-        match serde_json::from_str::<JsonValue>(data) {
-            Ok(event) => state.ready.push_back(Ok(event)),
-            Err(cause) => {
-                state.ready.push_back(Err(codex_protocol_error(format!(
-                    "Invalid Codex SSE JSON: {cause}"
-                ))));
-                break;
-            }
-        }
-    }
-    state.buffer.drain(..consumed);
-
-    state.done = done;
-    Ok(())
+    next.transpose()
 }

@@ -17,7 +17,8 @@ use crate::utils::js::{is_js_whitespace, js_trim, json_stringify, number_to_js_s
 use crate::utils::json_parse::js_json_parse;
 use crate::utils::pi_user_agent::get_pi_user_agent;
 use crate::utils::sleep::timer_duration;
-use crate::utils::utf8_stream::Utf8StreamDecoder;
+use crate::utils::text::join_with;
+use crate::utils::utf8_stream::FrameReader;
 
 /// Default request timeout (TS `options?.timeoutMs ?? 60_000`).
 const DEFAULT_TIMEOUT_MS: f64 = 60_000.0;
@@ -120,7 +121,9 @@ pub(super) async fn request_mistral_stream(
         });
     }
 
-    Ok(MistralEventReader::new(response, signal))
+    Ok(MistralEventReader {
+        frames: FrameReader::new(response, signal),
+    })
 }
 
 /// `new URL("v1/chat/completions", baseUrl)` with the base path forced to
@@ -207,120 +210,69 @@ fn has_header_override(overrides: Option<&ProviderHeaders>, target: &str) -> boo
     overrides.is_some_and(|overrides| overrides.keys().any(|name| name.to_lowercase() == target))
 }
 
-/// What one raw SSE event holds (TS `parseMistralEvent` result).
-enum ParsedEvent {
-    Event(JsonValue),
-    Done,
-    Empty,
-}
-
-/// TS `parseMistralEvent` (its line split `/\r\n|\r|\n/u`: the compiled
-/// core's [`ai_text::lines`]).
-fn parse_mistral_event(raw: &str) -> Result<ParsedEvent, Thrown> {
-    let data = ai_text::lines(raw)
-        .iter()
-        .filter_map(|line| line.strip_prefix("data:"))
-        .map(|line| line.trim_start_matches(is_js_whitespace))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let data = js_trim(&data);
-    if data.is_empty() {
-        return Ok(ParsedEvent::Empty);
-    }
-    if data == "[DONE]" {
-        return Ok(ParsedEvent::Done);
-    }
-    let parsed = js_json_parse(data)
-        .map_err(|error| ErrorObject::named("SyntaxError", error.message).thrown())?;
-    if !parsed
-        .as_object()
-        .is_some_and(|object| object.get("choices").is_some_and(JsonValue::is_array))
-    {
-        return Err(js_error("Invalid Mistral streaming event"));
-    }
-    Ok(ParsedEvent::Event(parsed))
-}
-
-/// TS `readMistralEvents`: the SSE events of a streaming response. Reading
-/// fails with the signal's reason once the caller's signal aborts.
+/// TS `readMistralEvents`: complete frames precede any further read or abort check.
 pub(super) struct MistralEventReader {
-    response: reqwest::Response,
-    signal: Option<AbortSignal>,
-    decoder: Utf8StreamDecoder,
-    buffer: String,
-    body_done: bool,
-    finished: bool,
+    frames: FrameReader<reqwest::Response>,
 }
 
 impl MistralEventReader {
-    fn new(response: reqwest::Response, signal: Option<AbortSignal>) -> Self {
-        Self {
-            response,
-            signal,
-            decoder: Utf8StreamDecoder::default(),
-            buffer: String::new(),
-            body_done: false,
-            finished: false,
-        }
-    }
-
     /// The next parsed event, `None` at `[DONE]` or the end of the body.
     pub(super) async fn next_event(&mut self) -> Result<Option<JsonValue>, Thrown> {
-        if self.finished {
-            return Ok(None);
+        // The core bounds its input from the start of the frame, not the chunk.
+        while let Some(raw) = self
+            .frames
+            .next(|frame, _| ai_text::event_boundary(frame), read_chunk)
+            .await?
+        {
+            // TS `parseMistralEvent` uses the compiled core's CR, LF and CRLF lines.
+            let lines = ai_text::lines(raw);
+            let data = join_with(
+                "\n",
+                lines
+                    .iter()
+                    .filter_map(|line| line.strip_prefix("data:"))
+                    .map(|line| line.trim_start_matches(is_js_whitespace)),
+            );
+            let data = js_trim(&data);
+            if data.is_empty() {
+                continue;
+            }
+            if data == "[DONE]" {
+                return Ok(None);
+            }
+            let event = js_json_parse(data)
+                .map_err(|error| ErrorObject::named("SyntaxError", error.message).thrown())?;
+            if !event.get("choices").is_some_and(JsonValue::is_array) {
+                return Err(js_error("Invalid Mistral streaming event"));
+            }
+            return Ok(Some(event));
         }
-        loop {
-            // TS `findMistralEventBoundary`
-            // (`\r\n\r\n|\r\n\r|\r\n\n|\r\r\n|\n\r\n|\r\r|\n\r|\n\n`): the
-            // compiled core's `ai_text::event_boundary`.
-            while let Some(boundary) = ai_text::event_boundary(&self.buffer) {
-                let raw = self.buffer[..boundary.start].to_owned();
-                self.buffer.drain(..boundary.end);
-                match parse_mistral_event(&raw)? {
-                    ParsedEvent::Done => {
-                        self.finished = true;
-                        return Ok(None);
-                    }
-                    ParsedEvent::Event(event) => return Ok(Some(event)),
-                    ParsedEvent::Empty => {}
-                }
-            }
-            if self.body_done {
-                self.finished = true;
-                if js_trim(&self.buffer).is_empty() {
-                    return Ok(None);
-                }
-                let raw = std::mem::take(&mut self.buffer);
-                return match parse_mistral_event(&raw)? {
-                    ParsedEvent::Event(event) => Ok(Some(event)),
-                    ParsedEvent::Done | ParsedEvent::Empty => Ok(None),
-                };
-            }
-            if let Some(signal) = &self.signal {
-                signal.throw_if_aborted()?;
-            }
-            let aborted = abort_reason(self.signal.as_ref());
-            let chunk = tokio::select! {
-                reason = aborted => return Err(reason),
-                chunk = self.response.chunk() => chunk
-                    .map_err(|error| type_error(format!("terminated: {error}")))?,
-            };
-            if let Some(signal) = &self.signal {
-                signal.throw_if_aborted()?;
-            }
-            if let Some(bytes) = chunk {
-                self.decoder.decode_into(&bytes, &mut self.buffer);
-            } else {
-                self.decoder.finish_into(&mut self.buffer);
-                self.body_done = true;
-            }
-        }
+        Ok(None)
     }
+}
+
+async fn read_chunk(
+    response: &mut reqwest::Response,
+    signal: Option<&AbortSignal>,
+) -> Result<Option<bytes::Bytes>, Thrown> {
+    if let Some(signal) = signal {
+        signal.throw_if_aborted()?;
+    }
+    let chunk = tokio::select! {
+        reason = abort_reason(signal) => return Err(reason),
+        chunk = response.chunk() => chunk
+            .map_err(|error| type_error(format!("terminated: {error}")))?,
+    };
+    if let Some(signal) = signal {
+        signal.throw_if_aborted()?;
+    }
+    Ok(chunk)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::chat_completions_url;
+    use crate::utils::utf8_stream::Utf8StreamDecoder;
 
     #[test]
     fn decoder_joins_split_sequences() {
