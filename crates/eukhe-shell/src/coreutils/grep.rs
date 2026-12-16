@@ -2,6 +2,8 @@
 //! `-i -v -n -c -l -q -s -r -R -F -E -w -x -h -H` and `-e PATTERN`.
 //! Without `-E` or `-F` the pattern is a basic regular expression.
 
+use std::borrow::Cow;
+use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -41,16 +43,16 @@ fn basic(pattern: &str) -> String {
 }
 
 /// Every file under `path`, in name order.
-fn walk(path: &Path, files: &mut Vec<PathBuf>) {
-    let entries = path.is_dir().then(|| std::fs::read_dir(path));
+fn walk(path: PathBuf, visit: &mut impl FnMut(PathBuf)) {
+    let entries = path.is_dir().then(|| std::fs::read_dir(&path));
     if let Some(Ok(entries)) = entries {
         let mut children: Vec<PathBuf> = entries.filter_map(Result::ok).map(|e| e.path()).collect();
         children.sort();
         for child in children {
-            walk(&child, files);
+            walk(child, visit);
         }
     } else {
-        files.push(path.to_path_buf());
+        visit(path);
     }
 }
 
@@ -101,8 +103,9 @@ pub(super) fn grep(args: &[String], cwd: &Path, io: &mut Io) -> Option<i32> {
         .line_number(true)
         .invert_match(has('v'))
         .build();
-    // The inputs: `None` is stdin.
-    let mut inputs: Vec<(String, Option<PathBuf>)> = Vec::new();
+    // Discover inputs before searching: directory diagnostics precede even
+    // a quiet hit. Open files only as the search reaches them. `None` is stdin.
+    let mut inputs = Vec::new();
     let operands = operands_or(operands, if recursive { &["."] } else { &["-"] });
     let mut failed = false;
     let mut fail = |name: &str, error: &std::io::Error| {
@@ -113,44 +116,45 @@ pub(super) fn grep(args: &[String], cwd: &Path, io: &mut Io) -> Option<i32> {
     };
     for &operand in operands {
         if operand == "-" {
-            inputs.push(("(standard input)".to_string(), None));
+            inputs.push((Cow::Borrowed("(standard input)"), None));
             continue;
         }
         let path = cwd.join(operand);
         if !path.is_dir() {
-            inputs.push((operand.to_string(), Some(path)));
+            inputs.push((Cow::Borrowed(operand), Some(path)));
         } else if recursive {
-            let mut files = Vec::new();
-            walk(&path, &mut files);
-            for file in files {
+            let dotted = operand.starts_with("./") || operand == ".";
+            walk(path, &mut |file| {
                 let shown = file.strip_prefix(cwd).map_or_else(
                     |_| file.display().to_string(),
                     |relative| {
-                        let relative = relative.display().to_string();
-                        if operand.starts_with("./") || operand == "." {
+                        let relative = relative.to_string_lossy();
+                        if dotted {
                             format!("./{}", relative.trim_start_matches("./"))
                         } else {
-                            relative
+                            relative.into_owned()
                         }
                     },
                 );
-                inputs.push((shown, Some(file)));
-            }
+                inputs.push((Cow::Owned(shown), Some(file)));
+            });
         } else {
             fail(operand, &std::io::ErrorKind::IsADirectory.into());
         }
     }
-    let named = has('H') || (!has('h') && (operands.len() > 1 || recursive));
     let quiet = has('q');
-    let stop_at_first = has('l') || quiet;
-    let count_only = !stop_at_first && has('c');
+    // Quiet and list stop at the first match, even with -c.
+    let stop_at_first = quiet || has('l');
+    let counts = has('c');
+    let show_lines = !stop_at_first && !counts;
+    let named = !stop_at_first && (has('H') || (!has('h') && (operands.len() > 1 || recursive)));
     let numbers = has('n');
     let mut found = false;
     let mut text = String::new();
     for (name, path) in inputs {
         // The name prefix is the same on every line and on a count.
         text.clear();
-        if named && !stop_at_first {
+        if named {
             text.push_str(&name);
             text.push(':');
         }
@@ -160,11 +164,10 @@ pub(super) fn grep(args: &[String], cwd: &Path, io: &mut Io) -> Option<i32> {
         let mut unwritten: Option<std::io::Error> = None;
         let sink = Lossy(|number, line| {
             count += 1;
-            if !stop_at_first && !count_only {
+            if show_lines {
                 text.truncate(prefix);
                 if numbers {
-                    text.push_str(&number.to_string());
-                    text.push(':');
+                    let _ = write!(text, "{number}:");
                 }
                 text.push_str(line);
                 if !line.ends_with('\n') {
@@ -191,13 +194,16 @@ pub(super) fn grep(args: &[String], cwd: &Path, io: &mut Io) -> Option<i32> {
         }
         let has_match = count > 0;
         found |= has_match;
-        if quiet && has_match {
-            return Some(0);
-        }
-        if count_only {
-            text.push_str(&count.to_string());
-        } else if stop_at_first && has_match {
+        if stop_at_first {
+            if !has_match {
+                continue;
+            }
+            if quiet {
+                return Some(0);
+            }
             text.push_str(&name);
+        } else if counts {
+            let _ = write!(text, "{count}");
         } else {
             continue;
         }
