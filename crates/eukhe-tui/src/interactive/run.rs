@@ -44,6 +44,9 @@ const MIN_RENDER_INTERVAL: Duration = Duration::from_millis(16);
 /// The input-idle window the quiet tick waits out before materializing
 /// parked work.
 const QUIET_TICK_INTERVAL: Duration = Duration::from_millis(50);
+/// The background activity lanes' poll cadence (the bash-activity poll and
+/// the factory/workflow lane share it).
+const ACTIVITY_POLL_INTERVAL: Duration = Duration::from_secs(2);
 
 /// Both the opening echo and the attached surface coalesce dirty frames
 /// until the next permitted paint. An immediate draw also satisfies any
@@ -1188,6 +1191,7 @@ async fn run_interactive_surface(
         // and the next iteration re-arms while the state persists).
         // A frame the off-screen check rejected was not written (the
         // writer logged it): a toast shows it, with the next frame.
+        session.dirty |= view.drain_tty();
         session.dirty |= crate::app::show_rejection(&mut view) || view.is_pacing();
         if session.dirty && clock.deadline.is_none() {
             clock.deadline = Some(Instant::now());
@@ -1232,6 +1236,7 @@ async fn run_interactive_surface(
         } else {
             None
         };
+        let tty_wake = view.tty_pane.as_ref().map(crate::tty_pane::TtyPane::wake);
         tokio::select! {
                 // A closed channel's recv() resolves None instantly and
                 // forever; while the reconnect driver owns the run
@@ -1662,7 +1667,7 @@ async fn run_interactive_surface(
                 // kernel-bash registry (the same gate the spawn applies --
                 // without the capability every fire was a no-op, so the
                 // arm parks and an idle surface spends no wakeups on it).
-            () = wake_at(bash_refresh_wanted.then(|| last_bash_refresh + Duration::from_secs(2))) => {
+            () = wake_at(bash_refresh_wanted.then(|| last_bash_refresh + ACTIVITY_POLL_INTERVAL)) => {
                 last_bash_refresh = Instant::now();
                 session.spawn_bash_activity_refresh();
             }
@@ -1672,16 +1677,21 @@ async fn run_interactive_surface(
                 // is open (the dock's factory count stays live); an
                 // open page adds its selected run's watch ahead of the
                 // graph inside the same serialized cycle.
-            () = wake_at(factory_refresh_wanted.then(|| last_factory_refresh + Duration::from_secs(2))) => {
+            () = wake_at(factory_refresh_wanted.then(|| last_factory_refresh + ACTIVITY_POLL_INTERVAL)) => {
                 last_factory_refresh = Instant::now();
                 session.spawn_factory_refresh();
                 session.spawn_workflow_refresh();
+            }
+            () = when_armed(tty_wake.as_ref().map(|wake| wake.notified())) => {
+                session.dirty |= view.drain_tty();
             }
             () = wake_at(clock.deadline) => {
                 // The coalesced frame's deadline arrived: the render gate
                 // below paints the accumulated state now.
             }
         }
+
+        session.dirty |= view.drain_tty();
 
         // The dock follows the clock: the loop's duration limit counts
         // down on every refresh; the row only repaints when it changes.
@@ -1832,10 +1842,13 @@ async fn run_interactive_surface(
     // surface is another view, not a process exit), so the round-trip is
     // dead work on that path.
     // `/restart` starts this session again at once: no hint either.
-    let resume_hint = if handoff || session.restart_target.is_some() {
-        None
-    } else {
+    // Neither a handoff nor a `/restart` is a plain process exit: only a
+    // plain exit prints the resume hint and keeps the force-quit deadline.
+    let plain_exit = !handoff && session.restart_target.is_none();
+    let resume_hint = if plain_exit {
         session.exit_resume_hint(&view.theme).await
+    } else {
+        None
     };
     // Detach explicitly so the session's attached-client count stays honest;
     // the supervisor also detaches this connection when the socket closes.
@@ -1874,7 +1887,7 @@ async fn run_interactive_surface(
     // running, and `/restart` replaces it: retire the watchdog. Every
     // other completion is a process exit, where the deadline dies with the
     // process -- or fires when the exit wedged, which is the point.
-    if handoff || outcome.restart.is_some() {
+    if !plain_exit {
         exit_guard.cancel();
     }
     Ok(outcome)

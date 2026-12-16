@@ -88,7 +88,13 @@ fn newest_session() -> Result<std::path::PathBuf> {
 }
 
 fn main() -> Result<()> {
-    let args = Args::parse();
+    let raw_args: Vec<String> = std::env::args().collect();
+    if let Some(code) =
+        eukhe_tui::tty_pane::run_helper_if_requested(raw_args.get(1..).unwrap_or_default())
+    {
+        std::process::exit(code);
+    }
+    let args = Args::parse_from(raw_args);
     let path = match &args.session {
         Some(p) => std::path::PathBuf::from(p),
         None => newest_session()?,

@@ -256,6 +256,10 @@ pub const APP_KEYBINDINGS: &[(&str, KeybindingDefinition)] = &[
     // full view (Esc returns from the full view).
     ("app.worker.toggle", def!(&["alt+w"])),
     ("app.worker.full", def!(&["shift+alt+w"])),
+    // The in-app terminal pane (`crate::tty_pane`): focus/chat and its
+    // docked/full placement; F12 force-kills the child.
+    ("app.tty.toggle", def!(&["alt+t"])),
+    ("app.tty.full", def!(&["shift+alt+t"])),
     ("app.heartbeats.openSelected", def!(&["right"])),
     ("app.memory.expand", def!(&["right"])),
     ("app.editor.external", def!(&["ctrl+g"])),

@@ -10,6 +10,7 @@ use crate::chrome::ChromeState;
 use crate::editor::Editor;
 use crate::session::TranscriptItem;
 use crate::theme::Theme;
+use crate::Line;
 
 pub(crate) mod editor_surface;
 mod frame;
@@ -131,6 +132,10 @@ pub struct AgentView {
     /// worker beside, under, or over the transcript; `None` while this
     /// session has no worker.
     pub worker_pane: Option<crate::worker_pane::WorkerPane>,
+    /// The in-app interactive terminal (`crate::tty_pane`): a PTY child
+    /// docked around the transcript; while set it owns the pane placement
+    /// so the chat and thread stay visible around it.
+    pub tty_pane: Option<crate::tty_pane::TtyPane>,
     /// The `/settings` inline menu (TS `SettingsSelectorComponent`):
     /// mounted in the editor dock like the tree and fork selectors.
     pub settings_menu: Option<crate::settings_menu::SettingsMenu>,
@@ -311,6 +316,36 @@ impl AgentView {
             || self.auth_panel.is_some()
     }
 
+    /// The active transcript pane's placement mode: the TTY pane takes
+    /// precedence while mounted, otherwise the worker pane owns the slot.
+    /// One derivation feeds both inline and fullscreen composition.
+    pub(crate) fn pane_mode(&self) -> crate::worker_pane::PaneMode {
+        if let Some(pane) = self.tty_pane.as_ref() {
+            pane.mode
+        } else {
+            self.worker_pane
+                .as_ref()
+                .map_or(crate::worker_pane::PaneMode::Hidden, |pane| pane.mode)
+        }
+    }
+
+    /// The active transcript pane rendered at `width` x `rows`; the same
+    /// TTY-over-worker precedence as [`Self::pane_mode`].
+    pub(crate) fn pane_rows(&mut self, width: usize, rows: usize) -> Vec<Line> {
+        if self.tty_pane.is_some() {
+            crate::tty_pane::pane_rows(self, width, rows)
+        } else {
+            crate::worker_pane::pane_rows(self, width, rows)
+        }
+    }
+
+    /// Apply pending TTY events; returns whether the pane changed.
+    pub(crate) fn drain_tty(&mut self) -> bool {
+        self.tty_pane
+            .as_mut()
+            .is_some_and(crate::tty_pane::TtyPane::drain)
+    }
+
     #[must_use]
     pub fn new(theme: Theme) -> Self {
         Self {
@@ -354,6 +389,7 @@ impl AgentView {
             reload_box: None,
             side_pane: None,
             worker_pane: None,
+            tty_pane: None,
             settings_menu: None,
             info_panel: None,
             memory_tree: None,

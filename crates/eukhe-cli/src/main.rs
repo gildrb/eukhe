@@ -25,6 +25,13 @@ fn main() {
         }
         default_hook(info);
     }));
+    // The in-app terminal pane re-executes this binary as a PTY child
+    // helper; it must not start a daemon, session, or any normal CLI
+    // state before becoming the interactive command.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(code) = eukhe_tui::tty_pane::run_helper_if_requested(&args) {
+        std::process::exit(code);
+    }
     // A launcher that asked for a detached session (the daemon spawn)
     // gets it before anything else runs, while the process is still
     // single-threaded; the same holds for its startup stderr pipe.
@@ -39,7 +46,6 @@ fn main() {
     // The cvar table is checked here, before any session runs: a table that
     // declares an id twice or a default of the wrong type stops eukhe now.
     let _ = eukhe_core::settings::cvar::registry();
-    let args: Vec<String> = std::env::args().skip(1).collect();
     let code = eukhe_cli::main_with_runtime(&args, &eukhe_cli::PrintRuntime);
     std::process::exit(code);
 }

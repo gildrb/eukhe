@@ -182,11 +182,17 @@ fn serve(listener: &UnixListener) -> Vec<String> {
                     &json!([{ "role": "user", "content": "replayed prompt", "timestamp": 1 }]),
                 )
             }
+            ("attach", "s2") => attach_data(
+                "s2",
+                "sess-2",
+                &json!([{ "role": "user", "content": "new session hello", "timestamp": 1 }]),
+            ),
             ("attach", _) => attach_data(
                 "s1",
                 "sess-1",
                 &json!([{ "role": "user", "content": "hello main", "timestamp": 1 }]),
             ),
+            ("create", _) => json!({ "activeSessionId": "s2" }),
             ("roster_subscribe", _) => json!({ "roster": roster("running") }),
             ("pause_workers", _) => {
                 asked.push(format!("pause_workers:{target}"));
@@ -235,10 +241,9 @@ fn wait(needle: &str) -> HeadlessStep {
     }
 }
 
-#[test]
-fn the_worker_pane_shows_the_stream_and_esc_esc_pauses_the_worker() {
-    std::env::remove_var("TMUX");
-    let dir = tempfile::TempDir::new().expect("temp dir");
+/// Run one headless plan against a mock supervisor and assert every render
+/// condition held. Shared by the tests so timeout checking has one owner.
+fn run_headless(dir: &tempfile::TempDir, plan: HeadlessPlan) -> (Vec<String>, Vec<String>) {
     let socket = dir.path().join("tui.sock");
     let listener = UnixListener::bind(&socket).expect("bind mock socket");
     let handle = std::thread::spawn(move || serve(&listener));
@@ -246,6 +251,25 @@ fn the_worker_pane_shows_the_stream_and_esc_esc_pauses_the_worker() {
         .enable_all()
         .build()
         .expect("tokio runtime");
+    let frames = runtime
+        .block_on(run_interactive(options(socket), UiMode::Headless(plan)))
+        .expect("interactive run")
+        .frames;
+    let asked = handle.join().expect("mock supervisor finished");
+    assert!(
+        frames
+            .iter()
+            .all(|frame| !frame.contains("timed out waiting")),
+        "every render condition held:\n{}",
+        frames.join("\n---frame---\n")
+    );
+    (frames, asked)
+}
+
+#[test]
+fn the_worker_pane_shows_the_stream_and_esc_esc_pauses_the_worker() {
+    std::env::remove_var("TMUX");
+    let dir = tempfile::TempDir::new().expect("temp dir");
     let plan = HeadlessPlan {
         steps: vec![
             wait("hello main"),
@@ -279,18 +303,7 @@ fn the_worker_pane_shows_the_stream_and_esc_esc_pauses_the_worker() {
         width: 160,
         height: 40,
     };
-    let frames = runtime
-        .block_on(run_interactive(options(socket), UiMode::Headless(plan)))
-        .expect("interactive run")
-        .frames;
-    let asked = handle.join().expect("mock supervisor finished");
-    assert!(
-        frames
-            .iter()
-            .all(|frame| !frame.contains("timed out waiting")),
-        "every render condition held:\n{}",
-        frames.join("\n---frame---\n")
-    );
+    let (frames, asked) = run_headless(&dir, plan);
     assert_eq!(
         asked,
         vec![
@@ -306,5 +319,159 @@ fn the_worker_pane_shows_the_stream_and_esc_esc_pauses_the_worker() {
         shown.matches("replayed prompt").count(),
         1,
         "the replayed frame the snapshot holds shows once:\n{shown}"
+    );
+}
+
+/// `/tty` keeps the chat visible, routes keys only while focused, expands to
+/// the full transcript and back, and F12 force-kills the child's process
+/// group and removes the pane.
+#[test]
+fn the_tty_pane_keeps_chat_visible_routes_keys_and_f12_kills() {
+    std::env::remove_var("TMUX");
+    std::env::set_var("EUKHE_PTY_HELPER", env!("CARGO_BIN_EXE_eukhe-tui-replay"));
+    let dir = tempfile::TempDir::new().expect("temp dir");
+    let pid_path = dir.path().join("tty-child.pid");
+    let command = format!(
+        "/tty echo $$ > '{}'; printf 'tty-ready\\n'; while read line; do printf 'got:%s\\n' \"$line\"; done",
+        pid_path.display()
+    );
+    let plan = HeadlessPlan {
+        steps: vec![
+            wait("hello main"),
+            HeadlessStep::Submit(command),
+            wait("tty-ready"),
+            wait("hello main"),
+            HeadlessStep::Type("ping".to_string()),
+            key(KeyCode::Enter, KeyModifiers::NONE),
+            wait("got:ping"),
+            key(KeyCode::Char('t'), KeyModifiers::ALT),
+            HeadlessStep::Type("chat-draft".to_string()),
+            wait("chat-draft"),
+            key(KeyCode::Char('t'), KeyModifiers::ALT),
+            HeadlessStep::Type("pong".to_string()),
+            key(KeyCode::Enter, KeyModifiers::NONE),
+            wait("got:pong"),
+            key(KeyCode::Char('T'), KeyModifiers::SHIFT | KeyModifiers::ALT),
+            HeadlessStep::WaitGone {
+                needle: "hello main".to_string(),
+                timeout_ms: 10_000,
+            },
+            wait("got:pong"),
+            key(KeyCode::Char('T'), KeyModifiers::SHIFT | KeyModifiers::ALT),
+            wait("hello main"),
+            key(KeyCode::F(12), KeyModifiers::NONE),
+            HeadlessStep::WaitGone {
+                needle: "got:pong".to_string(),
+                timeout_ms: 10_000,
+            },
+            wait("hello main"),
+        ],
+        width: 160,
+        height: 40,
+    };
+    let _ = run_headless(&dir, plan);
+    let pid = std::fs::read_to_string(&pid_path)
+        .expect("pid file")
+        .trim()
+        .parse::<i32>()
+        .expect("pid");
+    assert!(
+        matches!(
+            nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None),
+            Err(nix::errno::Errno::ESRCH)
+        ),
+        "child {pid} survived F12"
+    );
+}
+
+/// `/tty close` and `/tty kill` both drop the pane and reap its process group.
+#[test]
+fn tty_close_and_kill_reap_the_child() {
+    std::env::remove_var("TMUX");
+    std::env::set_var("EUKHE_PTY_HELPER", env!("CARGO_BIN_EXE_eukhe-tui-replay"));
+    let dir = tempfile::TempDir::new().expect("temp dir");
+    let first_pid = dir.path().join("first.pid");
+    let second_pid = dir.path().join("second.pid");
+    let command = |pid: &std::path::Path, ready: &str| {
+        format!(
+            "/tty echo $$ > '{}'; printf 'ready-%s\\n' {ready}; while read line; do printf 'got:%s\\n' \"$line\"; done",
+            pid.display()
+        )
+    };
+    let plan = HeadlessPlan {
+        steps: vec![
+            wait("hello main"),
+            HeadlessStep::Submit(command(&first_pid, "one")),
+            wait("ready-one"),
+            key(KeyCode::Char('t'), KeyModifiers::ALT),
+            HeadlessStep::Submit("/tty close".to_string()),
+            wait("closed terminal pane"),
+            HeadlessStep::Submit(command(&second_pid, "two")),
+            wait("ready-two"),
+            key(KeyCode::Char('t'), KeyModifiers::ALT),
+            HeadlessStep::Submit("/tty kill".to_string()),
+            wait("closed terminal pane"),
+        ],
+        width: 160,
+        height: 40,
+    };
+    let _ = run_headless(&dir, plan);
+    for pid_path in [&first_pid, &second_pid] {
+        let pid = std::fs::read_to_string(pid_path)
+            .expect("pid file")
+            .trim()
+            .parse::<i32>()
+            .expect("pid");
+        assert!(
+            matches!(
+                nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None),
+                Err(nix::errno::Errno::ESRCH)
+            ),
+            "child {pid} survived {:?}",
+            pid_path.file_name()
+        );
+    }
+}
+
+/// A session rebind (`/new`) drops the previous session's TTY pane and
+/// reaps its child.
+#[test]
+fn rebind_clears_the_tty_pane_and_reaps_the_child() {
+    std::env::remove_var("TMUX");
+    std::env::set_var("EUKHE_PTY_HELPER", env!("CARGO_BIN_EXE_eukhe-tui-replay"));
+    let dir = tempfile::TempDir::new().expect("temp dir");
+    let pid_path = dir.path().join("rebind.pid");
+    let command = format!(
+        "/tty echo $$ > '{}'; printf 'ready-%s\\n' rebind; while read line; do printf 'got:%s\\n' \"$line\"; done",
+        pid_path.display()
+    );
+    let plan = HeadlessPlan {
+        steps: vec![
+            wait("hello main"),
+            HeadlessStep::Submit(command),
+            wait("ready-rebind"),
+            key(KeyCode::Char('t'), KeyModifiers::ALT),
+            HeadlessStep::Submit("/new".to_string()),
+            wait("new session hello"),
+            HeadlessStep::WaitGone {
+                needle: "ready-rebind".to_string(),
+                timeout_ms: 10_000,
+            },
+        ],
+        width: 160,
+        height: 40,
+    };
+    let _ = run_headless(&dir, plan);
+    let pid = std::fs::read_to_string(&pid_path)
+        .expect("pid file")
+        .trim()
+        .parse::<i32>()
+        .expect("pid");
+    assert!(
+        matches!(
+            nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None),
+            Err(nix::errno::Errno::ESRCH)
+        ),
+        "child {pid} survived session rebind"
     );
 }

@@ -16,7 +16,7 @@ use super::AgentView;
 use crate::inline_term::LiveCursor;
 use crate::screen_mode::WheelDirection;
 use crate::theme::ThemeColor;
-use crate::worker_pane::{PaneMode, Placement};
+use crate::worker_pane::Placement;
 use crate::Line;
 
 /// How far one scroll request moves the window.
@@ -331,40 +331,36 @@ impl AgentView {
     }
 
     /// The columns the transcript window renders at: the whole width, or
-    /// what the worker pane's right split leaves (`crate::worker_pane`).
+    /// what the active pane's right split leaves (`crate::worker_pane`).
     fn transcript_width(&self, width: usize) -> usize {
-        match self.worker_placement(width, 0) {
+        match self.pane_placement(width, 0) {
             Placement::Right { width: pane } => width - pane - 1,
             Placement::None | Placement::Bottom { .. } | Placement::Full => width,
         }
     }
 
-    /// Where the worker pane goes in a `width` x `window` transcript area.
-    fn worker_placement(&self, width: usize, window: usize) -> Placement {
-        let mode = self
-            .worker_pane
-            .as_ref()
-            .map_or(PaneMode::Hidden, |pane| pane.mode);
-        crate::worker_pane::placement(mode, width, window, /*split*/ true)
+    /// Where the active pane goes in a `width` x `window` transcript area.
+    fn pane_placement(&self, width: usize, window: usize) -> Placement {
+        crate::worker_pane::placement(self.pane_mode(), width, window, /*split*/ true)
     }
 
-    /// The transcript window with the worker pane laid in: beside it, under
+    /// The transcript window with the active pane laid in: beside it, under
     /// it, or in its place; exactly `window` rows of `width`.
     fn transcript_with_worker(&mut self, width: usize, window: usize) -> Vec<Line> {
-        match self.worker_placement(width, window) {
+        match self.pane_placement(width, window) {
             Placement::None => self.transcript_window(width, window),
             Placement::Right { width: pane_width } => {
                 let main_width = width - pane_width - 1;
                 let main = self.transcript_window(main_width, window);
-                let pane = crate::worker_pane::pane_rows(self, pane_width, window);
+                let pane = self.pane_rows(pane_width, window);
                 crate::worker_pane::beside(main, pane, main_width, &self.theme)
             }
             Placement::Bottom { rows } => {
                 let mut main = self.transcript_window(width, window - rows);
-                main.extend(crate::worker_pane::pane_rows(self, width, rows));
+                main.extend(self.pane_rows(width, rows));
                 main
             }
-            Placement::Full => crate::worker_pane::pane_rows(self, width, window),
+            Placement::Full => self.pane_rows(width, window),
         }
     }
 

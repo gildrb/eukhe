@@ -22,10 +22,11 @@ impl SessionUi {
             self.error_row("Settings are not available in this client", view);
             return;
         };
-        if let Err(error) = settings.set_workflow_size(size.as_str()) {
+        let Ok(()) = settings.set_workflow_size(size.as_str()).map_err(|error| {
             self.error_row(&format!("{error:#}"), view);
+        }) else {
             return;
-        }
+        };
         self.note(
             &format!(
                 "Workflow size: {} ({})",
@@ -55,8 +56,8 @@ impl SessionUi {
         view: &mut AgentView,
     ) -> Result<()> {
         let registry = SlashCommandRegistry::builtin();
-        let (name, args) = eukhe_types::slash_commands::parse_slash_command(text)
-            .unwrap_or_else(|| (String::new(), String::new()));
+        let (name, args) =
+            eukhe_types::slash_commands::parse_slash_command(text).unwrap_or_default();
 
         // A bare `/skill:<name>` submit never sends. The daemon's
         // admission seam replaces a sent skill command with its expanded
@@ -84,7 +85,7 @@ impl SessionUi {
             "help" => {
                 self.note(
                     &format!(
-                        "/help           this list\n/list           live sessions\n/switch <n|id>  switch to a session from /list\n/new            start a new session\n{}\n/exit           detach and exit",
+                        "/help           this list\n/list           live sessions\n/switch <n|id>  switch to a session from /list\n/new            start a new session\n/tty [command]  run an interactive command in a terminal pane\n{}\n/exit           detach and exit",
                         eukhe_types::slash_commands::RULES_HELP
                     ),
                     view,
@@ -92,6 +93,30 @@ impl SessionUi {
                 return Ok(());
             }
             "list" => return self.refresh_list(view).await,
+            "tty" => {
+                let trimmed = args.trim();
+                if matches!(trimmed, "close" | "kill") {
+                    view.tty_pane = None;
+                    self.note("closed terminal pane", view);
+                    return Ok(());
+                }
+                let cols =
+                    u16::try_from(terminal_columns().saturating_sub(2).max(20)).unwrap_or(u16::MAX);
+                match crate::tty_pane::TtyPane::spawn(trimmed, &self.cwd, cols, 12) {
+                    Ok(pane) => {
+                        view.tty_pane = Some(pane);
+                        self.note(
+                            &format!(
+                                "terminal pane: {}",
+                                if trimmed.is_empty() { "shell" } else { trimmed }
+                            ),
+                            view,
+                        );
+                    }
+                    Err(error) => self.error_row(&format!("terminal pane: {error}"), view),
+                }
+                return Ok(());
+            }
             "switch" => {
                 if args.is_empty() {
                     self.note("usage: /switch <n|id> (run /list first)", view);
@@ -115,18 +140,13 @@ impl SessionUi {
                 Resolution::Unknown { path, word } => {
                     let names: Vec<&str> = table.children(&path).map(PathRow::name).collect();
                     let at = path.join(" ");
-                    let message =
-                        match eukhe_bend::rules::slash::suggestion(&word.to_lowercase(), &names) {
-                            Some(suggestion) => {
-                                format!("Unknown: /{at} {word}. Did you mean /{at} {suggestion}?")
-                            }
-                            None => {
-                                format!(
-                                    "Unknown: /{at} {word}. Choose one of: {}",
-                                    names.join(", ")
-                                )
-                            }
-                        };
+                    let message = if let Some(suggestion) =
+                        eukhe_bend::rules::slash::suggestion(&word.to_lowercase(), &names)
+                    {
+                        format!("Unknown: /{at} {word}. Did you mean /{at} {suggestion}?")
+                    } else {
+                        format!("Unknown: /{at} {word}. Choose one of: {}", names.join(", "))
+                    };
                     view.editor.set_text(text);
                     self.error_row(&message, view);
                     return Ok(());
@@ -148,8 +168,8 @@ impl SessionUi {
 
         // The command the path starts with (the model matched the typed
         // name in any case, by name or alias).
-        let parsed = match &path {
-            Some((path, _)) => path.first().and_then(|command| {
+        let parsed = if let Some((path, _)) = &path {
+            path.first().and_then(|command| {
                 let typed = name.to_lowercase();
                 registry.parse(&format!("/{command}")).map(|parsed| {
                     eukhe_types::slash_commands::ResolvedSlashCommand {
@@ -158,8 +178,9 @@ impl SessionUi {
                         ..parsed
                     }
                 })
-            }),
-            None => registry.parse(text),
+            })
+        } else {
+            registry.parse(text)
         };
         let Some(mut resolved) = parsed else {
             // Oversized names are prompts (TS `_throwIfUnknownSlashCommand`
@@ -169,16 +190,14 @@ impl SessionUi {
                 return self.send_prompt(text, behavior, view).await;
             }
             let candidates = registry.suggestion_candidates();
-            return match eukhe_bend::rules::slash::suggestion(&name, &candidates) {
-                Some(suggestion) => {
-                    self.note(
-                        &format!("Unknown command: /{name}. Did you mean /{suggestion}?"),
-                        view,
-                    );
-                    Ok(())
-                }
-                None => self.send_prompt(text, behavior, view).await,
+            let Some(suggestion) = eukhe_bend::rules::slash::suggestion(&name, &candidates) else {
+                return self.send_prompt(text, behavior, view).await;
             };
+            self.note(
+                &format!("Unknown command: /{name}. Did you mean /{suggestion}?"),
+                view,
+            );
+            return Ok(());
         };
 
         let command = registry
@@ -284,15 +303,15 @@ impl SessionUi {
             // `handleClearCommand` awaits), the route the
             // `app.session.new` key takes.
             "new" => {
-                if let Some(request) = parse_new_args(&resolved.args) {
-                    self.new_session_request = Some(request);
-                } else {
+                let Some(request) = parse_new_args(&resolved.args) else {
                     let usage = SlashCommandRegistry::builtin()
                         .get("new")
                         .and_then(|command| command.argument_hint)
                         .unwrap_or_default();
                     self.usage_error(text, &format!("/new {usage}"), view);
-                }
+                    return Ok(());
+                };
+                self.new_session_request = Some(request);
             }
             // TS `/quit` shuts the client down; this build's exit detaches
             // and exits (the session keeps running in the daemon).
@@ -310,24 +329,21 @@ impl SessionUi {
             // path), both paths detach this session first; the CLI loop
             // then opens the agents view or the resolved selection.
             "resume" => {
-                if resolved.args.is_empty() && self.worker_paused() {
-                    self.control_workers(super::workers::WorkerAction::Resume, view);
-                } else if resolved.args.is_empty() {
-                    self.open_agents_view = true;
+                if resolved.args.is_empty() {
+                    if self.worker_paused() {
+                        self.control_workers(super::workers::WorkerAction::Resume, view);
+                    } else {
+                        self.open_agents_view = true;
+                        self.exit_requested = true;
+                    }
+                } else if let Some(selection) = self.resolve_resume_selector(&resolved.args) {
+                    self.pending_selection = Some(selection);
                     self.exit_requested = true;
                 } else {
-                    match self.resolve_resume_selector(&resolved.args) {
-                        Some(selection) => {
-                            self.pending_selection = Some(selection);
-                            self.exit_requested = true;
-                        }
-                        None => {
-                            self.note(
-                                &format!("could not resolve session \"{}\"", resolved.args),
-                                view,
-                            );
-                        }
-                    }
+                    self.note(
+                        &format!("could not resolve session \"{}\"", resolved.args),
+                        view,
+                    );
                 }
             }
             // `/model` opens the role hub; `/model <role>` opens it at that
@@ -340,47 +356,32 @@ impl SessionUi {
             // lists the one subcommand). One arm: a second hub await
             // would grow this function's debug stack frame.
             "model" | "models" => {
-                let models = resolved.name == "models";
-                if models && sub.first().map(String::as_str) == Some(MODELS_REFRESH_SUBCOMMAND) {
-                    self.start_models_refresh(view);
-                    return Ok(());
-                }
                 // `/models` takes no role and no text: the hub at its roles.
-                let selector = if models { "" } else { resolved.args.trim() };
-                let target = match sub.first().map(String::as_str) {
-                    _ if models => None,
-                    Some(MODEL_ALL_ROLES_SUBCOMMAND) => Some(HubTarget::AllRoles),
-                    Some(id) => ModelRole::from_id(id).map(HubTarget::Role),
-                    None => None,
+                let (selector, target) = if resolved.name == "models" {
+                    if sub.first().map(String::as_str) == Some(MODELS_REFRESH_SUBCOMMAND) {
+                        self.start_models_refresh(view);
+                        return Ok(());
+                    }
+                    ("", None)
+                } else {
+                    let selector = resolved.args.trim();
+                    let target = match sub.first().map(String::as_str) {
+                        Some(MODEL_ALL_ROLES_SUBCOMMAND) => Some(HubTarget::AllRoles),
+                        Some(id) => ModelRole::from_id(id).map(HubTarget::Role),
+                        None => None,
+                    };
+                    (selector, target)
                 };
                 // Only the all-roles path takes text: `provider/model`.
-                let all_roles = match target {
-                    Some(HubTarget::AllRoles) => {
-                        selector.split_once('/').filter(|(provider, model_id)| {
-                            !provider.is_empty() && !model_id.is_empty()
-                        })
-                    }
-                    Some(HubTarget::Role(_)) | None => None,
-                };
+                let all_roles = target
+                    .filter(|target| *target == HubTarget::AllRoles)
+                    .and_then(|_| selector.split_once('/'))
+                    .filter(|(provider, model_id)| !provider.is_empty() && !model_id.is_empty());
                 if selector.is_empty() {
                     self.open_model_hub(view, target).await?;
-                } else if let Some((provider, model_id)) = all_roles {
-                    match self
-                        .try_set_model(provider, model_id, SwitchScope::AllRoles, view)
-                        .await
-                    {
-                        SetModelOutcome::Switched | SetModelOutcome::Failed => {}
-                        SetModelOutcome::NeedsSignIn => {
-                            let applied = ModelSelectionApplied {
-                                provider: provider.to_owned(),
-                                model_id: model_id.to_owned(),
-                                effort: None,
-                            };
-                            self.begin_model_sign_in(&applied, SwitchScope::AllRoles, view)
-                                .await;
-                        }
-                    }
-                } else {
+                    return Ok(());
+                }
+                let Some((provider, model_id)) = all_roles else {
                     let roles: Vec<&str> = ModelRole::ALL.iter().map(|role| role.id()).collect();
                     self.usage_error(
                         text,
@@ -390,6 +391,22 @@ impl SessionUi {
                         ),
                         view,
                     );
+                    return Ok(());
+                };
+                match self
+                    .try_set_model(provider, model_id, SwitchScope::AllRoles, view)
+                    .await
+                {
+                    SetModelOutcome::Switched | SetModelOutcome::Failed => {}
+                    SetModelOutcome::NeedsSignIn => {
+                        let applied = ModelSelectionApplied {
+                            provider: provider.to_owned(),
+                            model_id: model_id.to_owned(),
+                            effort: None,
+                        };
+                        self.begin_model_sign_in(&applied, SwitchScope::AllRoles, view)
+                            .await;
+                    }
                 }
             }
             // `/scoped-models`: the models the model-cycle keys step
@@ -584,29 +601,27 @@ impl SessionUi {
                         // `/factory on` already sees the frozen hello the
                         // settled surfaces rule describes.
                         let lane_advertised = self.factory_activity_supported();
-                        match self.live_factory_runs().await {
-                            Some(live) if live > 0 => {
-                                let (runs, them) = if live == 1 {
-                                    ("run is", "it")
-                                } else {
-                                    ("runs are", "them")
-                                };
-                                self.error_row(
-                                    &format!(
-                                        "Cannot disable the factory while {live} {runs} still live -- stop {them} first (the factory page's stop action or rlm.factory.stop), then /factory off."
-                                    ),
-                                    view,
-                                );
-                                return Ok(());
-                            }
-                            None if lane_advertised => {
-                                self.error_row(
-                                    "Cannot disable the factory: the live-run count could not be read from the factory lane -- try /factory off again once it answers.",
-                                    view,
-                                );
-                                return Ok(());
-                            }
-                            Some(_) | None => {}
+                        let live = self.live_factory_runs().await;
+                        if let Some(live) = live.filter(|live| *live > 0) {
+                            let (runs, them) = if live == 1 {
+                                ("run is", "it")
+                            } else {
+                                ("runs are", "them")
+                            };
+                            self.error_row(
+                                &format!(
+                                    "Cannot disable the factory while {live} {runs} still live -- stop {them} first (the factory page's stop action or rlm.factory.stop), then /factory off."
+                                ),
+                                view,
+                            );
+                            return Ok(());
+                        }
+                        if live.is_none() && lane_advertised {
+                            self.error_row(
+                                "Cannot disable the factory: the live-run count could not be read from the factory lane -- try /factory off again once it answers.",
+                                view,
+                            );
+                            return Ok(());
                         }
                         Some((
                             false,
@@ -623,21 +638,20 @@ impl SessionUi {
                     self.note("/factory is not available in this client yet", view);
                     return Ok(());
                 };
-                if let Some((enabled, message)) = change {
-                    match settings.set_factory_enabled(enabled) {
-                        Ok(()) => self.note(message, view),
-                        Err(error) => self.error_row(&format!("{error:#}"), view),
-                    }
-                } else if settings.factory_enabled() {
-                    self.note(
-                        "The factory is enabled. Run /factory off to disable it.",
-                        view,
-                    );
+                let Some((enabled, message)) = change else {
+                    let status = if settings.factory_enabled() {
+                        "The factory is enabled. Run /factory off to disable it."
+                    } else {
+                        "The factory is disabled (off by default). Run /factory on to enable it (takes effect on the next client start)."
+                    };
+                    self.note(status, view);
+                    return Ok(());
+                };
+                let outcome = settings.set_factory_enabled(enabled);
+                if let Err(error) = outcome {
+                    self.error_row(&format!("{error:#}"), view);
                 } else {
-                    self.note(
-                                "The factory is disabled (off by default). Run /factory on to enable it (takes effect on the next client start).",
-                        view,
-                    );
+                    self.note(message, view);
                 }
             }
             // TS `handleMcpCommand`'s login/logout branches: the auth
@@ -715,13 +729,13 @@ impl SessionUi {
             // collapses to the highest-usage agents plus a summary row
             // and the expand hint, and `all` renders the whole tree.
             "context" => {
-                let scope = match resolved.args.as_str() {
-                    "" => info_commands::ContextTreeScope::Collapsed,
-                    "all" => info_commands::ContextTreeScope::EveryAgent,
-                    _ => {
-                        self.usage_error(text, "/context [all]", view);
-                        return Ok(());
-                    }
+                let scope = if resolved.args.is_empty() {
+                    info_commands::ContextTreeScope::Collapsed
+                } else if resolved.args == "all" {
+                    info_commands::ContextTreeScope::EveryAgent
+                } else {
+                    self.usage_error(text, "/context [all]", view);
+                    return Ok(());
                 };
                 self.request_info_panel(
                     DaemonCommand::GetContextTree {
@@ -838,9 +852,10 @@ impl SessionUi {
             "name" => {
                 let name = resolved.args.trim();
                 if name.is_empty() {
-                    match &self.session_name {
-                        Some(current) => self.note(&format!("Session name: {current}"), view),
-                        None => self.note_as("Usage: /name <name>", StatusKind::Warning, view),
+                    if let Some(current) = &self.session_name {
+                        self.note(&format!("Session name: {current}"), view);
+                    } else {
+                        self.note_as("Usage: /name <name>", StatusKind::Warning, view);
                     }
                     return Ok(());
                 }
@@ -879,8 +894,7 @@ impl SessionUi {
             "speed" => {
                 let arg = resolved.args.trim().to_lowercase();
                 let enable = match arg.as_str() {
-                    "on" => true,
-                    "off" => false,
+                    "on" | "off" => arg == "on",
                     "" => !self.speed_display_enabled,
                     _ => {
                         self.error_row("Usage: /speed [on|off]", view);
@@ -963,13 +977,15 @@ impl SessionUi {
         view: &mut AgentView,
         content: impl FnOnce(&Self, &Value) -> InfoContent,
     ) {
-        match self
+        let Some(data) = self
             .bounded_request(Duration::from_millis(UI_REQUEST_TIMEOUT_MS), request)
             .await
-        {
-            Ok(data) => self.open_info_panel(view, None, content(self, &data)),
-            Err(error) => self.error_row(&format!("{error:#}"), view),
-        }
+            .map_err(|error| self.error_row(&format!("{error:#}"), view))
+            .ok()
+        else {
+            return;
+        };
+        self.open_info_panel(view, None, content(self, &data));
     }
 
     /// Fetch the session's slash-command catalog in the background (TS
@@ -1006,13 +1022,15 @@ impl SessionUi {
                 client.request_ok(request),
             )
             .await;
-            let skill_commands = match fetched {
-                Ok(Ok(data)) => crate::autocomplete::skill_command_entries(&data),
-                // TS `refreshCommandCatalogForCurrentSession` clears the
-                // catalog on failure (`connectionCommands = []`); the
-                // attach-time fetch keeps nothing either.
-                Ok(Err(_)) | Err(_) => Vec::new(),
-            };
+            // TS `refreshCommandCatalogForCurrentSession` clears the
+            // catalog on failure (`connectionCommands = []`); the
+            // attach-time fetch keeps nothing either.
+            let skill_commands = fetched
+                .ok()
+                .and_then(Result::ok)
+                .map_or_else(Vec::new, |data| {
+                    crate::autocomplete::skill_command_entries(&data)
+                });
             let _ = updates.send(CommandCatalogUpdate {
                 epoch,
                 skill_commands,
@@ -1058,23 +1076,17 @@ impl SessionUi {
     /// roster summary instead. `None` surfaces the failure as a note;
     /// callers keep the transcript unchanged then.
     pub(super) async fn connection_state(&mut self, view: &mut AgentView) -> Option<Value> {
-        match self
-            .bounded_request(
-                Duration::from_millis(UI_REQUEST_TIMEOUT_MS),
-                DaemonCommand::GetConnectionState {
-                    id: None,
-                    active_session_id: self.active_session_id.clone(),
-                    rest: Map::default(),
-                },
-            )
-            .await
-        {
-            Ok(data) => Some(data),
-            Err(error) => {
-                self.note(&format!("{error:#}"), view);
-                None
-            }
-        }
+        self.bounded_request(
+            Duration::from_millis(UI_REQUEST_TIMEOUT_MS),
+            DaemonCommand::GetConnectionState {
+                id: None,
+                active_session_id: self.active_session_id.clone(),
+                rest: Map::default(),
+            },
+        )
+        .await
+        .map_err(|error| self.note(&format!("{error:#}"), view))
+        .ok()
     }
 
     /// A rejected submission: the typed text goes back into the editor and
@@ -1091,7 +1103,7 @@ impl SessionUi {
     /// rename travels to the daemon (`set_session_name` persists the
     /// `session_info` entry and broadcasts the change).
     async fn set_session_name(&mut self, name: &str, view: &mut AgentView) {
-        match self
+        let Ok(_) = self
             .bounded_request(
                 Duration::from_millis(UI_REQUEST_TIMEOUT_MS),
                 DaemonCommand::SetSessionName {
@@ -1103,14 +1115,13 @@ impl SessionUi {
                 },
             )
             .await
-        {
-            Ok(_) => {
-                self.session_name = Some(name.to_string());
-                view.chrome.session_name.clone_from(&self.session_name);
-                self.plain_row(&format!("Session name set: {name}"), view);
-            }
-            Err(error) => self.error_row(&format!("{error:#}"), view),
-        }
+            .map_err(|error| self.error_row(&format!("{error:#}"), view))
+        else {
+            return;
+        };
+        self.session_name = Some(name.to_string());
+        view.chrome.session_name.clone_from(&self.session_name);
+        self.plain_row(&format!("Session name set: {name}"), view);
     }
 }
 
@@ -1130,15 +1141,16 @@ pub(crate) struct NewSessionRequest {
 /// after the name without the `--`).
 pub(crate) fn parse_new_args(args: &str) -> Option<NewSessionRequest> {
     let args = args.trim();
-    let rest = match args.strip_prefix("--name") {
-        Some(rest) if rest.is_empty() || rest.starts_with(char::is_whitespace) => rest.trim_start(),
-        _ => {
-            return Some(NewSessionRequest {
-                name: None,
-                prompt: (!args.is_empty()).then(|| args.to_string()),
-            });
-        }
+    let Some(rest) = args
+        .strip_prefix("--name")
+        .filter(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+    else {
+        return Some(NewSessionRequest {
+            name: None,
+            prompt: (!args.is_empty()).then(|| args.to_string()),
+        });
     };
+    let rest = rest.trim_start();
     let (name, rest) = if let quote @ ('"' | '\'') = rest.chars().next()? {
         let body = &rest[1..];
         let end = body.find(quote)?;
@@ -1155,10 +1167,9 @@ pub(crate) fn parse_new_args(args: &str) -> Option<NewSessionRequest> {
     let prompt = if rest.is_empty() {
         None
     } else {
-        let after = rest.strip_prefix("--")?;
-        if !(after.is_empty() || after.starts_with(char::is_whitespace)) {
-            return None;
-        }
+        let after = rest
+            .strip_prefix("--")
+            .filter(|after| after.is_empty() || after.starts_with(char::is_whitespace))?;
         let prompt = after.trim();
         (!prompt.is_empty()).then(|| prompt.to_string())
     };

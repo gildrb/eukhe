@@ -23,6 +23,10 @@ eukhe-build-info = { path = "../eukhe-build-info" }
 # links no engine).
 eukhe-tokens.workspace = true
 crossterm = { version = "0.28", features = ["event-stream"] }
+# Safe PTY creation, process-group control, and terminal window sizing for
+# the in-app interactive terminal pane.
+nix = { version = "0.29", features = ["term", "signal", "fs", "process"] }
+rustix = { version = "1", features = ["process", "termios"] }
 unicode-width = "0.2"
 unicode-properties = "0.1"
 unicode-segmentation = "1"

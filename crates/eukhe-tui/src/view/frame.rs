@@ -203,17 +203,17 @@ impl AgentView {
         let mut children: Vec<Vec<Line>> = Vec::new();
         let mut filled: usize = 0;
         let toasts = self.toast_rows(width);
-        let pane_rows = match self.worker_pane.as_ref().map(|pane| {
-            crate::worker_pane::placement(pane.mode, width, budget, /*split*/ false)
-        }) {
-            Some(crate::worker_pane::Placement::Bottom { rows }) => rows,
-            Some(crate::worker_pane::Placement::Full) => budget.saturating_sub(toasts.len()),
-            Some(
-                crate::worker_pane::Placement::None | crate::worker_pane::Placement::Right { .. },
-            )
-            | None => 0,
+        let pane_rows = match crate::worker_pane::placement(
+            self.pane_mode(),
+            width,
+            budget,
+            /*split*/ false,
+        ) {
+            crate::worker_pane::Placement::Bottom { rows } => rows,
+            crate::worker_pane::Placement::Full => budget.saturating_sub(toasts.len()),
+            crate::worker_pane::Placement::None | crate::worker_pane::Placement::Right { .. } => 0,
         };
-        let pane = crate::worker_pane::pane_rows(self, width, pane_rows);
+        let pane = self.pane_rows(width, pane_rows);
         for mut child in [toasts, pane, self.render_transcript_tail(width)] {
             child.drain(..child.len().saturating_sub(budget - filled));
             filled += child.len();
