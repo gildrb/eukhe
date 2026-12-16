@@ -7,9 +7,11 @@
 //! results leave through [`JsValue::to_json`], which drops function-valued
 //! properties exactly as `JSON.stringify` does.
 
+use std::borrow::Cow;
+
 use eukhe_types::pi_ai::{JsonObject, JsonValue};
 
-use crate::utils::js::{array_index_key, js_number_value, js_trim, number_to_js_string};
+use crate::utils::js::{array_index_key, js_number_value, number_to_js_string, number_with_radix};
 
 /// A JS exception class the ported code can throw.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -142,7 +144,8 @@ pub(crate) static FALSE_SCHEMA: JsValue = JsValue::Bool(false);
 /// `true` as a schema (an absent `then`/`else`).
 pub(crate) static TRUE_SCHEMA: JsValue = JsValue::Bool(true);
 
-/// A plain JS object: own data properties in creation order.
+/// Own properties in JS enumeration order. Coercion can only append inherited
+/// methods (never index keys); removal and value replacement preserve the order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct JsObject {
     entries: Vec<(String, JsValue)>,
@@ -150,11 +153,11 @@ pub(crate) struct JsObject {
 
 /// JS enumeration order for schema entries and live property slots:
 /// array-index keys ascending, then the remaining keys in creation order.
-pub(super) fn ordered_entries<'a, V>(
-    entries: impl Iterator<Item = (&'a str, V)>,
-) -> Vec<(&'a str, V)> {
+pub(super) fn ordered_entries<K: AsRef<str>, V>(
+    entries: impl Iterator<Item = (K, V)>,
+) -> Vec<(K, V)> {
     let mut entries: Vec<_> = entries.collect();
-    entries.sort_by_key(|(key, _)| array_index_key(key).unwrap_or(u32::MAX));
+    entries.sort_by_key(|(key, _)| array_index_key(key.as_ref()).unwrap_or(u32::MAX));
     entries
 }
 
@@ -181,12 +184,15 @@ impl JsObject {
             .map(|(_, value)| value)
     }
 
-    /// `object[key] = value`: replaces in place or appends a new own property.
-    pub(crate) fn set(&mut self, key: &str, value: JsValue) {
-        match self.entries.iter_mut().find(|(name, _)| name == key) {
-            Some((_, slot)) => *slot = value,
-            None => self.entries.push((key.to_owned(), value)),
+    /// Schema assignment materializes inherited functions as own properties.
+    pub(super) fn coercion_slot(&mut self, key: &str) -> Option<&mut JsValue> {
+        if let Some(index) = self.entries.iter().position(|(name, _)| name == key) {
+            return Some(&mut self.entries[index].1);
         }
+        let function = NativeFunction::inherited(key)?;
+        self.entries
+            .push((key.to_owned(), JsValue::Function(function)));
+        self.entries.last_mut().map(|(_, value)| value)
     }
 
     /// `delete object[key]`.
@@ -195,68 +201,50 @@ impl JsObject {
         Some(self.entries.remove(position).1)
     }
 
-    /// Removes the own property `key`, returning its value (used to coerce a
-    /// property in place without cloning it).
-    pub(crate) fn take(&mut self, key: &str) -> Option<JsValue> {
-        let slot = self.entries.iter_mut().find(|(name, _)| name == key)?;
-        Some(std::mem::replace(&mut slot.1, JsValue::Null))
+    pub(crate) fn entries(&self) -> impl ExactSizeIterator<Item = (&str, &JsValue)> {
+        self.entries
+            .iter()
+            .map(|(key, value)| (key.as_str(), value))
     }
 
-    /// Own entries in JS enumeration order (`Object.entries`,
-    /// `Object.getOwnPropertyNames`): array-index keys ascending, then the
-    /// remaining keys in creation order.
-    pub(crate) fn entries(&self) -> Vec<(&str, &JsValue)> {
-        ordered_entries(
-            self.entries
-                .iter()
-                .map(|(key, value)| (key.as_str(), value)),
-        )
+    pub(super) fn entries_mut(&mut self) -> impl Iterator<Item = (&str, &mut JsValue)> {
+        self.entries
+            .iter_mut()
+            .map(|(key, value)| (key.as_str(), value))
     }
 
-    pub(super) fn entries_mut(&mut self) -> Vec<(&str, &mut JsValue)> {
-        ordered_entries(
-            self.entries
-                .iter_mut()
-                .map(|(key, value)| (key.as_str(), value)),
-        )
+    pub(super) fn clone_safe(&self, clone: impl Fn(&JsValue) -> JsValue) -> Self {
+        Self {
+            entries: self
+                .entries()
+                .filter(|(key, _)| !is_unsafe_property_key(key))
+                .map(|(key, value)| (key.to_owned(), clone(value)))
+                .collect(),
+        }
     }
 
     /// Own keys in JS enumeration order.
-    pub(crate) fn keys(&self) -> Vec<&str> {
-        self.entries().into_iter().map(|(key, _)| key).collect()
+    pub(crate) fn keys(&self) -> impl Iterator<Item = &str> {
+        self.entries().map(|(key, _)| key)
     }
 
     /// `object[key]`: the own value, else the inherited `Object.prototype`
     /// method, else `undefined`.
-    pub(crate) fn get(&self, key: &str) -> Option<JsValue> {
-        self.get_own(key)
-            .cloned()
-            .or_else(|| NativeFunction::inherited(key).map(JsValue::Function))
+    pub(crate) fn get(&self, key: &str) -> Option<Cow<'_, JsValue>> {
+        self.get_own(key).map(Cow::Borrowed).or_else(|| {
+            NativeFunction::inherited(key).map(|method| Cow::Owned(JsValue::Function(method)))
+        })
     }
 
-    /// `key in object` for a plain object (own or inherited from
-    /// `Object.prototype`; `__proto__` is inherited too).
-    pub(crate) fn has_in(&self, key: &str) -> bool {
-        self.has_own(key) || key == "__proto__" || NativeFunction::inherited(key).is_some()
+    /// Schema property access excludes inherited unsafe names.
+    pub(super) fn property(&self, key: &str) -> Option<Cow<'_, JsValue>> {
+        self.get(key)
+            .filter(|value| matches!(value, Cow::Borrowed(_)) || !is_unsafe_property_key(key))
     }
 
     /// `Guard.HasPropertyKey`: own-only for the unsafe keys, `in` otherwise.
     pub(crate) fn has_property_key(&self, key: &str) -> bool {
-        if is_unsafe_property_key(key) {
-            self.has_own(key)
-        } else {
-            self.has_in(key)
-        }
-    }
-}
-
-impl FromIterator<(String, JsValue)> for JsObject {
-    fn from_iter<T: IntoIterator<Item = (String, JsValue)>>(iter: T) -> Self {
-        let mut object = Self::default();
-        for (key, value) in iter {
-            object.set(&key, value);
-        }
-        object
+        self.property(key).is_some()
     }
 }
 
@@ -274,9 +262,12 @@ impl JsValue {
     }
 
     pub(crate) fn object_from_json(map: &JsonObject) -> JsObject {
-        map.iter()
-            .map(|(key, value)| (key.clone(), Self::from_json(value)))
-            .collect()
+        JsObject {
+            entries: ordered_entries(
+                map.iter()
+                    .map(|(key, value)| (key.clone(), Self::from_json(value))),
+            ),
+        }
     }
 
     /// `JSON.parse(JSON.stringify(value))`: functions vanish from objects and
@@ -291,7 +282,6 @@ impl JsValue {
             Self::Object(object) => JsonValue::Object(
                 object
                     .entries()
-                    .into_iter()
                     .filter(|(_, value)| !matches!(value, Self::Function(_)))
                     .map(|(key, value)| (key.to_owned(), value.to_json()))
                     .collect(),
@@ -313,14 +303,13 @@ impl JsValue {
                 .map(Self::Array),
             Self::Object(object) => object
                 .entries()
-                .into_iter()
                 .map(|(key, value)| {
                     value
                         .structured_clone()
                         .map(|value| (key.to_owned(), value))
                 })
-                .collect::<Result<JsObject, _>>()
-                .map(Self::Object),
+                .collect::<Result<_, _>>()
+                .map(|entries| Self::Object(JsObject { entries })),
             Self::Null | Self::Bool(_) | Self::Number(_) | Self::String(_) => Ok(self.clone()),
         }
     }
@@ -387,19 +376,7 @@ pub(crate) fn strict_equals(left: &JsValue, right: &JsValue) -> bool {
 
 /// `Number(text)`: ECMAScript `StringToNumber`.
 pub(crate) fn string_to_number(text: &str) -> f64 {
-    let trimmed = js_trim(text);
-    match trimmed.as_bytes() {
-        b"" => 0.0,
-        b"Infinity" | b"+Infinity" => f64::INFINITY,
-        b"-Infinity" => f64::NEG_INFINITY,
-        [b'0', b'x' | b'X', _, ..] => parse_radix_integer(&trimmed[2..], 16),
-        [b'0', b'o' | b'O', _, ..] => parse_radix_integer(&trimmed[2..], 8),
-        [b'0', b'b' | b'B', _, ..] => parse_radix_integer(&trimmed[2..], 2),
-        // Rust accepts case-insensitive inf, infinity and NaN in addition
-        // to the signed decimal grammar. JS only accepts Infinity as above.
-        _ if trimmed.contains(['i', 'I', 'n', 'N']) => f64::NAN,
-        _ => trimmed.parse().unwrap_or(f64::NAN),
-    }
+    number_with_radix(text, parse_radix_integer)
 }
 
 /// `0x`/`0o`/`0b` literal digits (no sign, no separators), rounded once to
@@ -512,11 +489,12 @@ mod tests {
 
     #[test]
     fn object_entries_list_array_index_keys_first() {
-        let object: JsObject = [("b", 1.0), ("2", 2.0), ("a", 3.0), ("1", 4.0)]
+        let map = [("b", 1), ("2", 2), ("a", 3), ("1", 4)]
             .into_iter()
-            .map(|(key, value)| (key.to_owned(), JsValue::Number(value)))
+            .map(|(key, n)| (key.to_owned(), JsonValue::from(n)))
             .collect();
-        assert_eq!(object.keys(), vec!["1", "2", "b", "a"]);
+        let object = JsValue::object_from_json(&map);
+        assert_eq!(object.keys().collect::<Vec<_>>(), vec!["1", "2", "b", "a"]);
     }
 
     #[test]
@@ -525,7 +503,7 @@ mod tests {
         assert!(object.has_property_key("toString"));
         assert!(!object.has_property_key("constructor"));
         assert!(!object.has_property_key("__proto__"));
-        assert!(object.has_in("constructor"));
+        assert!(object.get("constructor").is_some());
         assert!(!object.has_property_key("missing"));
     }
 
@@ -545,7 +523,7 @@ mod tests {
     #[test]
     fn structured_clone_rejects_functions() {
         let mut object = JsObject::default();
-        object.set("toString", JsValue::Function(NativeFunction::ToString));
+        assert!(object.coercion_slot("toString").is_some());
         let error = JsValue::Object(object)
             .structured_clone()
             .expect_err("functions are not cloneable");

@@ -9,14 +9,15 @@
 use super::context::CheckContext;
 use super::engine::{
     can_additional_properties_fast, check_type, const_matches, hash, instance_entries,
-    is_max_length, is_min_length, is_multiple_of, properties_pattern, property, ref_target, Engine,
-    Mode, RefTarget,
+    is_max_length, is_min_length, is_multiple_of, properties_pattern, ref_target, Engine, Mode,
+    RefTarget,
 };
 use super::format;
 use super::js_value::{usize_to_f64, JsError, JsObject, JsValue, TRUE_SCHEMA};
-use super::keywords::{self, Items, Members};
+use super::keywords::{self, Items};
 use super::regexp::JsRegExp;
 use super::resolve::Resolved;
+use super::stack::RefScope;
 
 type CheckResult = Result<bool, JsError>;
 
@@ -24,15 +25,6 @@ type CheckResult = Result<bool, JsError>;
 /// the keyword is present and its check fails.
 fn keyword_failed<T>(keyword: Option<T>, check: impl FnOnce(T) -> CheckResult) -> CheckResult {
     keyword.map_or(Ok(false), |keyword| check(keyword).map(|passed| !passed))
-}
-
-/// The context a `$ref`-family target runs in.
-#[derive(Clone, Copy)]
-enum RefScope {
-    /// `CheckRef`: a fresh context, merged on success.
-    Fresh,
-    /// `CheckRecursiveRef` / `CheckDynamicRef`: the context at hand.
-    Scoped,
 }
 
 impl<'s> Engine<'_, 's> {
@@ -87,23 +79,11 @@ impl<'s> Engine<'_, 's> {
         if !passed {
             return Ok(false);
         }
-        if keyword_failed(keywords::ref_(schema), |reference| {
-            let target = self.stack.resolve_ref(reference)?;
-            self.check_ref_target(cx, RefScope::Fresh, target, value)
-        })? {
-            return Ok(false);
-        }
-        if keyword_failed(keywords::recursive_ref(schema), |reference| {
-            let target = self.stack.resolve_recursive_ref(reference)?;
-            self.check_ref_target(cx, RefScope::Scoped, target, value)
-        })? {
-            return Ok(false);
-        }
-        if keyword_failed(keywords::dynamic_ref(schema), |reference| {
-            let target = self.stack.resolve_dynamic_ref(reference)?;
-            self.check_ref_target(cx, RefScope::Scoped, target, value)
-        })? {
-            return Ok(false);
+        for reference in keywords::references(schema) {
+            let (scope, target) = self.stack.resolve(reference)?;
+            if !self.check_ref_target(cx, scope, target, value)? {
+                return Ok(false);
+            }
         }
         if keywords::const_(schema).is_some_and(|constant| !const_matches(value, constant)) {
             return Ok(false);
@@ -236,20 +216,24 @@ impl<'s> Engine<'_, 's> {
         })? {
             return Ok(false);
         }
-        if keyword_failed(keywords::dependencies(schema), |dependencies| {
-            self.dependencies_hold(cx, object, value, dependencies)
-        })? {
-            return Ok(false);
-        }
-        if keyword_failed(keywords::dependent_required(schema), |dependencies| {
-            self.dependencies_hold(cx, object, value, dependencies)
-        })? {
-            return Ok(false);
-        }
-        if keyword_failed(keywords::dependent_schemas(schema), |dependencies| {
-            self.dependencies_hold(cx, object, value, dependencies)
-        })? {
-            return Ok(false);
+        // All three dependency keywords share one rule; the first failure wins.
+        for (_, dependency) in [
+            keywords::dependencies(schema),
+            keywords::dependent_required(schema),
+            keywords::dependent_schemas(schema),
+        ]
+        .into_iter()
+        .flat_map(|members| keywords::active_dependencies(members, object))
+        {
+            let holds = match dependency {
+                JsValue::Array(keys) => {
+                    keywords::strings(keys).all(|key| object.has_property_key(key))
+                }
+                _ => self.check_schema(cx, dependency, value)?,
+            };
+            if !holds {
+                return Ok(false);
+            }
         }
         if let Some(pattern_properties) = keywords::pattern_properties(schema) {
             for (pattern, property_schema) in pattern_properties.entries() {
@@ -265,8 +249,7 @@ impl<'s> Engine<'_, 's> {
             // `InexactOptionalCheck` (`value[key] === undefined`) only holds for
             // absent keys, which already pass, so it is omitted.
             for (key, property_schema) in properties.entries() {
-                if object.has_property_key(&key) {
-                    let property_value = property(object, &key);
+                if let Some(property_value) = object.property(&key) {
                     if !(self.check_schema_push_stack(cx, property_schema, &property_value)?
                         && cx.add_key(&key))
                     {
@@ -289,36 +272,6 @@ impl<'s> Engine<'_, 's> {
         if keywords::max_properties(schema).is_some_and(|limit| usize_to_f64(object.len()) > limit)
         {
             return Ok(false);
-        }
-        Ok(true)
-    }
-
-    /// `dependencies`, `dependentRequired` and `dependentSchemas`: `true` when
-    /// every present key's dependency holds. An absent key has no dependency,
-    /// and an empty object has no present key, so both hold.
-    fn dependencies_hold(
-        &mut self,
-        cx: &mut CheckContext,
-        object: &JsObject,
-        value: &JsValue,
-        dependencies: Members<'s>,
-    ) -> CheckResult {
-        for (key, dependency) in dependencies.entries() {
-            if !object.has_property_key(&key) {
-                continue;
-            }
-            // `dependentRequired` fixes the key-array shape of every value and
-            // `dependentSchemas` the schema shape, so one dispatch serves all
-            // three keywords.
-            let holds = match dependency {
-                JsValue::Array(keys) => {
-                    keywords::strings(keys).all(|key| object.has_property_key(key))
-                }
-                _ => self.check_schema(cx, dependency, value)?,
-            };
-            if !holds {
-                return Ok(false);
-            }
         }
         Ok(true)
     }
@@ -372,8 +325,9 @@ impl<'s> Engine<'_, 's> {
         schema: &'s JsValue,
         items: &[JsValue],
     ) -> CheckResult {
+        let item_schemas = keywords::items(schema);
         if let (Some(additional), Some(Items::Sized(tuple))) =
-            (keywords::additional_items(schema), keywords::items(schema))
+            (keywords::additional_items(schema), item_schemas)
         {
             if !self.check_indexed(
                 cx,
@@ -386,20 +340,26 @@ impl<'s> Engine<'_, 's> {
                 return Ok(false);
             }
         }
-        if let Some(contains) =
-            keywords::contains(schema).filter(|_| keywords::min_contains(schema) != Some(0.0))
-        {
+        let contains = keywords::contains(schema);
+        let min_contains = keywords::min_contains(schema);
+        if let Some(contains) = contains.filter(|_| min_contains != Some(0.0)) {
             if self.count_contains(cx, contains, items, /*add_index*/ true)? <= 0.0 {
                 return Ok(false);
             }
         }
-        if keyword_failed(keywords::items(schema), |item_schemas| {
-            self.check_items(cx, schema, item_schemas, items)
+        let prefix_items = keywords::prefix_items(schema);
+        if keyword_failed(item_schemas, |item_schemas| {
+            self.check_items(
+                cx,
+                prefix_items.map_or(0, <[JsValue]>::len),
+                item_schemas,
+                items,
+            )
         })? {
             return Ok(false);
         }
         if keyword_failed(
-            keywords::max_contains(schema).zip(keywords::contains(schema)),
+            keywords::max_contains(schema).zip(contains),
             |(limit, contains)| {
                 self.count_contains(cx, contains, items, /*add_index*/ false)
                     .map(|count| count <= limit)
@@ -410,19 +370,16 @@ impl<'s> Engine<'_, 's> {
         if keywords::max_items(schema).is_some_and(|limit| usize_to_f64(items.len()) > limit) {
             return Ok(false);
         }
-        if keyword_failed(
-            keywords::min_contains(schema).zip(keywords::contains(schema)),
-            |(limit, contains)| {
-                self.count_contains(cx, contains, items, /*add_index*/ true)
-                    .map(|count| count >= limit)
-            },
-        )? {
+        if keyword_failed(min_contains.zip(contains), |(limit, contains)| {
+            self.count_contains(cx, contains, items, /*add_index*/ true)
+                .map(|count| count >= limit)
+        })? {
             return Ok(false);
         }
         if keywords::min_items(schema).is_some_and(|limit| usize_to_f64(items.len()) < limit) {
             return Ok(false);
         }
-        if let Some(prefix) = keywords::prefix_items(schema) {
+        if let Some(prefix) = prefix_items {
             if !self.check_indexed(cx, prefix.iter().zip(items).enumerate())? {
                 return Ok(false);
             }
@@ -466,23 +423,20 @@ impl<'s> Engine<'_, 's> {
     fn check_items(
         &mut self,
         cx: &mut CheckContext,
-        schema: &'s JsValue,
+        offset: usize,
         item_schemas: Items<'s>,
         items: &[JsValue],
     ) -> CheckResult {
         match item_schemas {
             Items::Sized(tuple) => self.check_indexed(cx, tuple.iter().zip(items).enumerate()),
-            Items::Unsized(item_schema) => {
-                let offset = keywords::prefix_items(schema).map_or(0, <[JsValue]>::len);
-                self.check_indexed(
-                    cx,
-                    items
-                        .iter()
-                        .enumerate()
-                        .skip(offset)
-                        .map(|(index, item)| (index, (item_schema, item))),
-                )
-            }
+            Items::Unsized(item_schema) => self.check_indexed(
+                cx,
+                items
+                    .iter()
+                    .enumerate()
+                    .skip(offset)
+                    .map(|(index, item)| (index, (item_schema, item))),
+            ),
         }
     }
 

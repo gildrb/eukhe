@@ -31,10 +31,7 @@ pub(crate) fn get<'s>(schema: &'s JsValue, key: &str) -> Option<&'s JsValue> {
 }
 
 fn string<'s>(schema: &'s JsValue, key: &str) -> Option<&'s str> {
-    match get(schema, key) {
-        Some(JsValue::String(text)) => Some(text),
-        _ => None,
-    }
+    get(schema, key).and_then(super::js_string)
 }
 
 /// A finite number (`Guard.IsNumber`).
@@ -66,12 +63,9 @@ fn string_array(value: &JsValue) -> Option<&[JsValue]> {
     }
 }
 
-/// The strings of a [`string_array`].
-pub(crate) fn strings(items: &[JsValue]) -> impl Iterator<Item = &str> {
-    items.iter().filter_map(|item| match item {
-        JsValue::String(text) => Some(text.as_ref()),
-        _ => None,
-    })
+/// Type names and required keys ignore non-string elements during coercion.
+pub(crate) fn strings(items: &[JsValue]) -> impl Iterator<Item = &str> + Clone {
+    items.iter().filter_map(super::js_string)
 }
 
 /// A keyword whose value `Guard.IsObject` accepts: a plain object or an array
@@ -83,7 +77,7 @@ pub(crate) enum Members<'s> {
 }
 
 impl<'s> Members<'s> {
-    fn of(value: &'s JsValue) -> Option<Self> {
+    pub(super) fn of(value: &'s JsValue) -> Option<Self> {
         match value {
             JsValue::Object(object) => Some(Self::Object(object)),
             JsValue::Array(items) => Some(Self::Array(items)),
@@ -95,34 +89,54 @@ impl<'s> Members<'s> {
         }
     }
 
-    /// `Object.entries(value)`.
-    pub(crate) fn entries(self) -> Vec<(Cow<'s, str>, &'s JsValue)> {
+    fn parts(self) -> (Option<&'s JsObject>, &'s [JsValue]) {
         match self {
-            Self::Object(object) => object
-                .entries()
-                .into_iter()
-                .map(|(key, value)| (Cow::Borrowed(key), value))
-                .collect(),
-            Self::Array(items) => items
-                .iter()
-                .enumerate()
-                .map(|(index, value)| (Cow::Owned(index.to_string()), value))
-                .collect(),
+            Self::Object(object) => (Some(object), &[]),
+            Self::Array(items) => (None, items),
         }
+    }
+
+    /// `Object.entries(value)`. Only array entries need synthesized names.
+    pub(crate) fn entries(self) -> impl Iterator<Item = (Cow<'s, str>, &'s JsValue)> {
+        let (object, items) = self.parts();
+        object
+            .into_iter()
+            .flat_map(JsObject::entries)
+            .map(|(key, value)| (Cow::Borrowed(key), value))
+            .chain(
+                items
+                    .iter()
+                    .enumerate()
+                    .map(|(index, value)| (Cow::Owned(index.to_string()), value)),
+            )
     }
 
     /// `Object.getOwnPropertyNames(value)` (arrays add `length`).
-    pub(crate) fn keys(self) -> Vec<Cow<'s, str>> {
-        let mut keys: Vec<Cow<'s, str>> = self.entries().into_iter().map(|(key, _)| key).collect();
-        if matches!(self, Self::Array(_)) {
-            keys.push(Cow::Borrowed("length"));
-        }
-        keys
+    pub(crate) fn keys(self) -> impl Iterator<Item = Cow<'s, str>> {
+        let length = matches!(self, Self::Array(_)).then_some(Cow::Borrowed("length"));
+        self.entries().map(|(key, _)| key).chain(length)
     }
 
-    fn values(self) -> Vec<&'s JsValue> {
-        self.entries().into_iter().map(|(_, value)| value).collect()
+    pub(super) fn key_count(self) -> usize {
+        match self {
+            Self::Object(object) => object.len(),
+            Self::Array(items) => items.len() + 1,
+        }
     }
+
+    pub(super) fn values(self) -> impl Iterator<Item = &'s JsValue> {
+        let (object, items) = self.parts();
+        object
+            .into_iter()
+            .flat_map(JsObject::entries)
+            .map(|(_, value)| value)
+            .chain(items)
+    }
+}
+
+/// Child values in JS enumeration order, including data keywords.
+pub(super) fn children(value: &JsValue) -> impl Iterator<Item = &JsValue> {
+    Members::of(value).into_iter().flat_map(Members::values)
 }
 
 fn members<'s>(
@@ -131,7 +145,7 @@ fn members<'s>(
     valid: impl Fn(&JsValue) -> bool,
 ) -> Option<Members<'s>> {
     let members = Members::of(get(schema, key)?)?;
-    members.values().into_iter().all(valid).then_some(members)
+    members.values().all(valid).then_some(members)
 }
 
 /// `type`: a string or an array of strings.
@@ -164,6 +178,17 @@ pub(crate) fn dependent_required(schema: &JsValue) -> Option<Members<'_>> {
 
 pub(crate) fn dependent_schemas(schema: &JsValue) -> Option<Members<'_>> {
     members(schema, "dependentSchemas", is_schema)
+}
+
+/// Only present keys activate dependencies, including inherited properties.
+pub(super) fn active_dependencies<'s: 'a, 'a>(
+    members: Option<Members<'s>>,
+    object: &'a JsObject,
+) -> impl Iterator<Item = (Cow<'s, str>, &'s JsValue)> + 'a {
+    members
+        .into_iter()
+        .flat_map(Members::entries)
+        .filter(move |(key, _)| object.has_property_key(key))
 }
 
 pub(crate) fn pattern_properties(schema: &JsValue) -> Option<Members<'_>> {
@@ -273,16 +298,22 @@ pub(crate) fn multiple_of(schema: &JsValue) -> Option<f64> {
     number(schema, "multipleOf")
 }
 
-pub(crate) fn ref_(schema: &JsValue) -> Option<&str> {
-    string(schema, "$ref")
+#[derive(Clone, Copy)]
+pub(super) enum Reference<'s> {
+    Direct(&'s str),
+    Recursive(&'s str),
+    Dynamic(&'s str),
 }
 
-pub(crate) fn recursive_ref(schema: &JsValue) -> Option<&str> {
-    string(schema, "$recursiveRef")
-}
-
-pub(crate) fn dynamic_ref(schema: &JsValue) -> Option<&str> {
-    string(schema, "$dynamicRef")
+/// Resolution is stateful: each target runs before the next reference resolves.
+pub(super) fn references(schema: &JsValue) -> impl Iterator<Item = Reference<'_>> {
+    [
+        string(schema, "$ref").map(Reference::Direct),
+        string(schema, "$recursiveRef").map(Reference::Recursive),
+        string(schema, "$dynamicRef").map(Reference::Dynamic),
+    ]
+    .into_iter()
+    .flatten()
 }
 
 /// `const` (any value, `null` included).

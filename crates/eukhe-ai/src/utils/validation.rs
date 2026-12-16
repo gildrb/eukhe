@@ -41,8 +41,7 @@ mod differential_tests;
 #[cfg(test)]
 mod tests;
 
-use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use eukhe_types::pi_ai::{JsonValue, Tool, ToolCall, ToolSchema};
@@ -52,6 +51,7 @@ use self::context::SchemaError;
 use self::convert::Converter;
 pub use self::js_value::JsErrorKind;
 use self::js_value::{strict_equals, string_to_number, JsError, JsObject, JsValue};
+use self::keywords::Members;
 use crate::utils::js::{js_trim, json_stringify_pretty, number_to_js_string};
 use crate::utils::text::join_with;
 
@@ -164,13 +164,12 @@ fn validate_here(tool: &Tool, tool_call: &ToolCall) -> Result<JsonValue, Validat
     // `coerced` is always an object when `args` is, so the TS replaces the
     // contents of `args` with it.
     args = coerce_with_json_schema(args, &schema, &mut validators)?;
-    if validator.check(&args)? {
+    let Some(failures) = validator.failures(&args)? else {
         return Ok(args.to_json());
-    }
+    };
     let errors = join_with(
         "\n",
-        validator
-            .errors(&args)?
+        failures
             .iter()
             .map(|error| format!("  - {}: {}", format_validation_path(error), error.message)),
     );
@@ -221,34 +220,6 @@ impl<'s> Validators<'s> {
     }
 }
 
-/// `typeof value === "object"` values' `Object.entries` (plain objects,
-/// arrays, and strings, whose entries are their characters).
-fn entries_of(value: &JsValue) -> Vec<(Cow<'_, str>, Cow<'_, JsValue>)> {
-    match value {
-        JsValue::Object(object) => object
-            .entries()
-            .into_iter()
-            .map(|(key, value)| (Cow::Borrowed(key), Cow::Borrowed(value)))
-            .collect(),
-        JsValue::Array(items) => items
-            .iter()
-            .enumerate()
-            .map(|(index, value)| (Cow::Owned(index.to_string()), Cow::Borrowed(value)))
-            .collect(),
-        JsValue::String(text) => text
-            .chars()
-            .enumerate()
-            .map(|(index, c)| {
-                (
-                    Cow::Owned(index.to_string()),
-                    Cow::Owned(JsValue::String(c.to_string())),
-                )
-            })
-            .collect(),
-        JsValue::Null | JsValue::Bool(_) | JsValue::Number(_) | JsValue::Function(_) => Vec::new(),
-    }
-}
-
 /// The text when `value` is a JS string (`typeof value === "string"`).
 fn js_string(value: &JsValue) -> Option<&str> {
     match value {
@@ -263,20 +234,19 @@ fn js_string(value: &JsValue) -> Option<&str> {
 }
 
 /// `new Set(schema.required ?? [])` as the set of strings it can contain.
-fn required_set(schema: &JsValue) -> Result<Vec<String>, JsError> {
+fn required_set(schema: &JsValue) -> Result<HashSet<&str>, JsError> {
     let not_iterable = |description: String| {
         JsError::type_error(format!(
             "{description} is not iterable (cannot read property Symbol(Symbol.iterator))"
         ))
     };
     match schema.get_keyword("required")? {
-        None | Some(JsValue::Null) => Ok(Vec::new()),
-        Some(JsValue::Array(items)) => Ok(items
-            .iter()
-            .filter_map(js_string)
-            .map(str::to_owned)
+        None | Some(JsValue::Null) => Ok(HashSet::new()),
+        Some(JsValue::Array(items)) => Ok(keywords::strings(items).collect()),
+        Some(JsValue::String(text)) => Ok(text
+            .char_indices()
+            .map(|(start, ch)| &text[start..start + ch.len_utf8()])
             .collect()),
-        Some(JsValue::String(text)) => Ok(text.chars().map(String::from).collect()),
         Some(JsValue::Number(number)) => Err(not_iterable(format!(
             "number {}",
             number_to_js_string(*number)
@@ -336,20 +306,14 @@ fn normalize_optional_nulls<'s>(
         return Ok(());
     };
     let required = required_set(schema)?;
-    for (key, property_schema) in entries_of(properties) {
-        let Cow::Borrowed(property_schema) = property_schema else {
-            // A string's characters are not schemas: `propertySchema.$ref` is
-            // undefined and compiling them throws, so nothing is deleted, and
-            // recursing into a character schema is a no-op.
-            continue;
-        };
-        let Some(property_value) = object.get_own(&key) else {
+    for (key, property_schema) in engine::instance_entries(properties) {
+        let Some(property_value) = object.get_own_mut(&key) else {
             // Inherited members are functions, never `null`, and recursing
             // into a function is a no-op.
             continue;
         };
         let removable = matches!(property_value, JsValue::Null)
-            && !required.iter().any(|name| *name == key)
+            && !required.contains(key.as_ref())
             && !matches!(
                 property_schema.get_keyword("$ref")?,
                 Some(JsValue::String(_))
@@ -357,7 +321,7 @@ fn normalize_optional_nulls<'s>(
             && validators.check(property_schema, &JsValue::Null)? == Some(false);
         if removable {
             object.remove(&key);
-        } else if let Some(property_value) = object.get_own_mut(&key) {
+        } else {
             normalize_optional_nulls(property_value, property_schema, validators)?;
         }
     }
@@ -365,11 +329,11 @@ fn normalize_optional_nulls<'s>(
 }
 
 /// `getSchemaTypes(schema)`.
-fn schema_types(schema: &JsValue) -> Result<Vec<&str>, JsError> {
+fn schema_types(schema: &JsValue) -> Result<&[JsValue], JsError> {
     Ok(match schema.get_keyword("type")? {
-        Some(JsValue::String(name)) => vec![name.as_str()],
-        Some(JsValue::Array(names)) => names.iter().filter_map(js_string).collect(),
-        Some(_) | None => Vec::new(),
+        Some(JsValue::Array(names)) => names,
+        Some(name @ JsValue::String(_)) => std::slice::from_ref(name),
+        Some(_) | None => &[],
     })
 }
 
@@ -439,46 +403,34 @@ fn apply_schema_object_coercion<'s>(
     schema: &'s JsValue,
     validators: &mut Validators<'s>,
 ) -> Result<(), JsError> {
-    let properties = schema
-        .get_keyword("properties")?
-        .filter(|properties| properties.is_truthy());
-    let defined_keys: Vec<String> = properties
-        .map_or_default(entries_of)
-        .into_iter()
-        .map(|(key, _)| key.into_owned())
-        .collect();
-    if let Some(properties) = properties {
-        for (key, property_schema) in entries_of(properties) {
-            let Cow::Borrowed(property_schema) = property_schema else {
-                // Characters of a string `properties` (see `entries_of`).
-                continue;
-            };
-            // An inherited `__proto__` would be read and written through the
-            // prototype accessor; plain JSON arguments never rely on it.
-            let property_value = match object.take(&key) {
-                Some(own) => own,
-                None => match js_value::NativeFunction::inherited(&key) {
-                    Some(function) => JsValue::Function(function),
-                    None => continue,
-                },
-            };
-            let coerced = coerce_with_json_schema(property_value, property_schema, validators)?;
-            object.set(&key, coerced);
+    let properties = schema.get_keyword("properties")?;
+    let members = properties.and_then(Members::of);
+    for (key, property_schema) in members.into_iter().flat_map(Members::entries) {
+        if let Some(slot) = object.coercion_slot(&key) {
+            let value = std::mem::replace(slot, JsValue::Null);
+            *slot = coerce_with_json_schema(value, property_schema, validators)?;
         }
     }
     if let Some(additional) = schema
         .get_keyword("additionalProperties")?
         .filter(|additional| additional.is_object())
     {
-        let keys: Vec<String> = object.keys().into_iter().map(str::to_owned).collect();
-        for key in keys {
-            if defined_keys.contains(&key) {
+        // String characters declare indices but are not property schemas.
+        let indices = properties
+            .and_then(js_string)
+            .map_or(0, |text| text.chars().count());
+        let declared: std::collections::HashSet<_> = members
+            .into_iter()
+            .flat_map(Members::entries)
+            .map(|(key, _)| key)
+            .chain((0..indices).map(|index| std::borrow::Cow::Owned(index.to_string())))
+            .collect();
+        for (key, slot) in object.entries_mut() {
+            if declared.contains(key) {
                 continue;
             }
-            if let Some(property_value) = object.take(&key) {
-                let coerced = coerce_with_json_schema(property_value, additional, validators)?;
-                object.set(&key, coerced);
-            }
+            let value = std::mem::replace(slot, JsValue::Null);
+            *slot = coerce_with_json_schema(value, additional, validators)?;
         }
     }
     Ok(())
@@ -532,36 +484,30 @@ fn coerce_with_json_schema<'s>(
             next = coerce_with_json_schema(next, nested, validators)?;
         }
     }
-    if let Some(JsValue::Array(schemas)) = schema.get_keyword("anyOf")? {
-        next = coerce_with_union_schema(next, schemas, validators)?;
-    }
-    if let Some(JsValue::Array(schemas)) = schema.get_keyword("oneOf")? {
-        next = coerce_with_union_schema(next, schemas, validators)?;
-    }
-    let types = schema_types(schema)?;
-    let matches_union_member =
-        types.len() > 1 && types.iter().any(|type_| matches_json_type(&next, type_));
-    if !types.is_empty() && !matches_union_member {
-        if let Some(candidate) = types
-            .iter()
-            .find_map(|type_| coerce_primitive_by_type(&next, type_))
-        {
-            debug_assert!(
-                !strict_equals(&candidate, &next),
-                "coercion always changes the value's type"
-            );
-            next = candidate;
+    for keyword in ["anyOf", "oneOf"] {
+        if let Some(JsValue::Array(schemas)) = schema.get_keyword(keyword)? {
+            next = coerce_with_union_schema(next, schemas, validators)?;
         }
     }
-    if types.contains(&"object") {
-        if let JsValue::Object(object) = &mut next {
-            apply_schema_object_coercion(object, schema, validators)?;
+    let mut types = keywords::strings(schema_types(schema)?);
+    // An exact match wins over every conversion, even an earlier union arm.
+    // Only matching containers can have children to coerce.
+    if types.clone().any(|name| matches_json_type(&next, name)) {
+        match &mut next {
+            JsValue::Object(object) => apply_schema_object_coercion(object, schema, validators)?,
+            JsValue::Array(items) => apply_schema_array_coercion(items, schema, validators)?,
+            JsValue::Null
+            | JsValue::Bool(_)
+            | JsValue::Number(_)
+            | JsValue::String(_)
+            | JsValue::Function(_) => {}
         }
-    }
-    if types.contains(&"array") {
-        if let JsValue::Array(items) = &mut next {
-            apply_schema_array_coercion(items, schema, validators)?;
-        }
+    } else if let Some(candidate) = types.find_map(|name| coerce_primitive_by_type(&next, name)) {
+        debug_assert!(
+            !strict_equals(&candidate, &next),
+            "coercion always changes the value's type"
+        );
+        next = candidate;
     }
     Ok(next)
 }
@@ -619,16 +565,12 @@ pub fn check_value(
     let source = JsValue::from_json(schema_source(schema));
     let validator = Validator::compile(&source)?;
     let value = JsValue::from_json(value);
-    if validator.check(&value)? {
+    let Some(errors) = validator.failures(&value)? else {
         return Ok(None);
-    }
-    let first = validator
-        .errors(&value)?
-        .into_iter()
-        .next()
-        .map(|error| SchemaCheckError {
-            instance_path: error.instance_path,
-            message: error.message,
-        });
+    };
+    let first = errors.into_iter().next().map(|error| SchemaCheckError {
+        instance_path: error.instance_path,
+        message: error.message,
+    });
     Ok(Some(first))
 }

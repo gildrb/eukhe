@@ -3,8 +3,15 @@
 //! references resolve against. Schema identity is pointer identity.
 
 use super::js_value::{JsError, JsValue};
-use super::keywords;
-use super::resolve::{self, Resolved, StackFrame, DEFAULT_BASE};
+use super::keywords::{self, Reference};
+use super::resolve::{self, Resolved, RetrievedResource, StackFrame, DEFAULT_BASE};
+
+/// Direct references merge a fresh context on success. Anchors use the current one.
+#[derive(Clone, Copy)]
+pub(super) enum RefScope {
+    Fresh,
+    Scoped,
+}
 
 struct RetrievedFrame<'s> {
     schema: &'s JsValue,
@@ -13,19 +20,13 @@ struct RetrievedFrame<'s> {
     resource_depth: usize,
 }
 
-struct Retrieved<'s> {
-    target: &'s JsValue,
-    base: String,
-    root: &'s JsValue,
-}
-
 pub(crate) struct Stack<'s> {
     schema: &'s JsValue,
     ids: Vec<&'s JsValue>,
     resource_ids: Vec<&'s JsValue>,
     recursive_anchors: Vec<&'s JsValue>,
     dynamic_anchors: Vec<&'s JsValue>,
-    retrieved_resources: Vec<Retrieved<'s>>,
+    retrieved_resources: Vec<RetrievedResource<'s>>,
     retrieved_frames: Vec<RetrievedFrame<'s>>,
     resolved_resources: Vec<(&'s JsValue, &'s JsValue)>,
     pending_resource: bool,
@@ -46,7 +47,7 @@ impl<'s> Stack<'s> {
         }
     }
 
-    fn retrieved(&self, schema: &JsValue) -> Option<&Retrieved<'s>> {
+    fn retrieved(&self, schema: &JsValue) -> Option<&RetrievedResource<'s>> {
         self.retrieved_resources
             .iter()
             .find(|retrieved| std::ptr::eq(retrieved.target, schema))
@@ -54,7 +55,8 @@ impl<'s> Stack<'s> {
 
     /// `Stack.LexicalBaseURL()`.
     pub(crate) fn lexical_base_url(&self) -> Result<String, JsError> {
-        self.build_base(&self.ids)
+        let (base, _, ids) = self.lexical_scope();
+        resolve::apply_ids(base, ids)
     }
 
     /// `Stack.Push(schema)`. (`$anchor` scopes are tracked by `TypeBox` but never read.)
@@ -102,111 +104,70 @@ impl<'s> Stack<'s> {
         self.exit_resolved_resource(schema);
     }
 
-    /// `Stack.Ref(ref)`.
-    pub(crate) fn resolve_ref(&mut self, reference: &str) -> Result<Option<Resolved<'s>>, JsError> {
-        let result = resolve::resolve_ref(&self.stack_frame()?, reference)?;
-        if result.schema.is_some() {
-            self.pending_resource = true;
-        }
+    pub(super) fn resolve(
+        &mut self,
+        reference: Reference<'_>,
+    ) -> Result<(RefScope, Option<Resolved<'s>>), JsError> {
+        let frame = self.stack_frame()?;
+        let target = match reference {
+            Reference::Direct(name) => {
+                let result = resolve::resolve_ref(&frame, name)?;
+                return Ok((RefScope::Fresh, self.register_resolution(result)));
+            }
+            Reference::Recursive(name) => resolve::resolve_recursive_ref(&frame, name)?,
+            Reference::Dynamic(name) => resolve::resolve_dynamic_ref(&frame, name)?,
+        };
+        self.pending_resource |= target.is_some();
+        Ok((RefScope::Scoped, target))
+    }
+
+    fn register_resolution(&mut self, result: resolve::RefResult<'s>) -> Option<Resolved<'s>> {
+        self.pending_resource |= result.schema.is_some();
         if let Some((target, resource)) = result.resolved_resource {
             self.register_resource(resource);
             self.resolved_resources.push((target, resource));
         }
         if let Some(retrieved) = result.retrieved_resource {
-            let entry = Retrieved {
-                target: retrieved.target,
-                base: retrieved.base,
-                root: retrieved.root,
-            };
             match self
                 .retrieved_resources
                 .iter_mut()
                 .find(|existing| std::ptr::eq(existing.target, retrieved.target))
             {
-                Some(existing) => *existing = entry,
-                None => self.retrieved_resources.push(entry),
+                Some(existing) => *existing = retrieved,
+                None => self.retrieved_resources.push(retrieved),
             }
         }
-        Ok(result.schema)
-    }
-
-    /// `Stack.RecursiveRef(recursiveRef)`.
-    pub(crate) fn resolve_recursive_ref(
-        &mut self,
-        reference: &str,
-    ) -> Result<Option<Resolved<'s>>, JsError> {
-        let result = resolve::resolve_recursive_ref(&self.stack_frame()?, reference)?;
-        if result.is_some() {
-            self.pending_resource = true;
-        }
-        Ok(result)
-    }
-
-    /// `Stack.DynamicRef(dynamicRef)`.
-    pub(crate) fn resolve_dynamic_ref(
-        &mut self,
-        reference: &str,
-    ) -> Result<Option<Resolved<'s>>, JsError> {
-        let result = resolve::resolve_dynamic_ref(&self.stack_frame()?, reference)?;
-        if result.is_some() {
-            self.pending_resource = true;
-        }
-        Ok(result)
+        result.schema
     }
 
     fn stack_frame(&self) -> Result<StackFrame<'_, 's>, JsError> {
+        let (base, root, ids) = self.lexical_scope();
+        let lexical_base = resolve::apply_ids(base, ids)?;
+        let retrieved = self.retrieved_frames.last();
+        let depth = retrieved.map_or(0, |frame| frame.resource_depth);
+        let resources = self.resource_ids.get(depth..).unwrap_or_default();
+        let resource_base = resolve::apply_ids(base, resources)?;
         Ok(StackFrame {
             root: self.schema,
             ids: &self.ids,
-            lexical_schema: self.lexical_schema(),
-            lexical_base: self.lexical_base_url()?,
-            reference_base: self.reference_base_url()?,
-            resource_base: self.resource_base_url()?,
+            lexical_schema: ids.last().copied().unwrap_or(root),
+            lexical_base,
+            resource_base,
             recursive_anchors: &self.recursive_anchors,
             dynamic_anchors: &self.dynamic_anchors,
-            in_retrieved_frame: !self.retrieved_frames.is_empty(),
+            in_retrieved_frame: retrieved.is_some(),
         })
     }
 
-    fn build_base(&self, ids: &[&'s JsValue]) -> Result<String, JsError> {
-        self.retrieved_frames.last().map_or_else(
-            || resolve::apply_ids(DEFAULT_BASE, ids),
-            |frame| resolve::apply_ids(&frame.base, ids.get(frame.id_depth..).unwrap_or_default()),
-        )
-    }
-
-    fn resource_base_url(&self) -> Result<String, JsError> {
-        self.retrieved_frames.last().map_or_else(
-            || self.build_base(&self.resource_ids),
-            |frame| {
-                resolve::apply_ids(
-                    &frame.base,
-                    self.resource_ids
-                        .get(frame.resource_depth..)
-                        .unwrap_or_default(),
-                )
-            },
-        )
-    }
-
-    fn reference_base_url(&self) -> Result<String, JsError> {
-        if !self.retrieved_frames.is_empty() {
-            return self.resource_base_url();
-        }
-        self.ids
-            .last()
-            .and_then(|lexical| keywords::id(lexical))
-            .filter(|id| !has_scheme(id))
-            .map_or_else(|| self.resource_base_url(), |_| self.lexical_base_url())
-    }
-
-    fn lexical_schema(&self) -> &'s JsValue {
+    /// Only IDs pushed inside the current retrieval contribute to its lexical base.
+    fn lexical_scope(&self) -> (&str, &'s JsValue, &[&'s JsValue]) {
         match self.retrieved_frames.last() {
-            Some(frame) if self.ids.len() > frame.id_depth => {
-                self.ids.last().copied().unwrap_or(frame.schema)
-            }
-            Some(frame) => frame.schema,
-            None => self.ids.last().copied().unwrap_or(self.schema),
+            Some(frame) => (
+                &frame.base,
+                frame.schema,
+                self.ids.get(frame.id_depth..).unwrap_or_default(),
+            ),
+            None => (DEFAULT_BASE, self.schema, &self.ids),
         }
     }
 
@@ -217,7 +178,9 @@ impl<'s> Stack<'s> {
         if is_resource {
             self.resource_ids.push(schema);
         }
-        self.register_resource_anchors(schema, true);
+        Self::resource_anchors(schema, &mut |anchor| {
+            self.dynamic_anchors.push(anchor);
+        });
     }
 
     fn unregister_resource(&mut self, schema: &'s JsValue) {
@@ -229,59 +192,21 @@ impl<'s> Stack<'s> {
         {
             self.resource_ids.pop();
         }
-        self.unregister_resource_anchors(schema, true);
+        Self::resource_anchors(schema, &mut |_| {
+            self.dynamic_anchors.pop();
+        });
     }
 
-    /// Registers the `$dynamicAnchor`s of a resource, stopping at nested `$id`s.
-    fn register_resource_anchors(&mut self, schema: &'s JsValue, is_root: bool) {
-        match schema {
-            JsValue::Array(items) => {
-                for item in items {
-                    self.register_resource_anchors(item, false);
-                }
+    /// Visits the `$dynamicAnchor`s of a resource, stopping at nested `$id`s.
+    fn resource_anchors(schema: &'s JsValue, visit: &mut impl FnMut(&'s JsValue)) {
+        for child in keywords::children(schema) {
+            if keywords::id(child).is_some() {
+                continue;
             }
-            JsValue::Object(object) => {
-                if !is_root && keywords::id(schema).is_some() {
-                    return;
-                }
-                if !is_root && keywords::dynamic_anchor(schema).is_some() {
-                    self.dynamic_anchors.push(schema);
-                }
-                for (_, value) in object.entries() {
-                    self.register_resource_anchors(value, false);
-                }
+            if keywords::dynamic_anchor(child).is_some() {
+                visit(child);
             }
-            JsValue::Null
-            | JsValue::Bool(_)
-            | JsValue::Number(_)
-            | JsValue::String(_)
-            | JsValue::Function(_) => {}
-        }
-    }
-
-    fn unregister_resource_anchors(&mut self, schema: &'s JsValue, is_root: bool) {
-        match schema {
-            JsValue::Array(items) => {
-                for item in items {
-                    self.unregister_resource_anchors(item, false);
-                }
-            }
-            JsValue::Object(object) => {
-                if !is_root && keywords::id(schema).is_some() {
-                    return;
-                }
-                if !is_root && keywords::dynamic_anchor(schema).is_some() {
-                    self.dynamic_anchors.pop();
-                }
-                for (_, value) in object.entries() {
-                    self.unregister_resource_anchors(value, false);
-                }
-            }
-            JsValue::Null
-            | JsValue::Bool(_)
-            | JsValue::Number(_)
-            | JsValue::String(_)
-            | JsValue::Function(_) => {}
+            Self::resource_anchors(child, visit);
         }
     }
 
@@ -295,6 +220,23 @@ impl<'s> Stack<'s> {
         };
         let (_, resource) = self.resolved_resources.remove(position);
         self.unregister_resource(resource);
+    }
+}
+
+impl StackFrame<'_, '_> {
+    /// Only direct references need to choose between the two bases.
+    pub(super) fn reference_base(&self) -> &str {
+        if !self.in_retrieved_frame
+            && self
+                .ids
+                .last()
+                .and_then(|schema| keywords::id(schema))
+                .is_some_and(|id| !has_scheme(id))
+        {
+            &self.lexical_base
+        } else {
+            &self.resource_base
+        }
     }
 }
 

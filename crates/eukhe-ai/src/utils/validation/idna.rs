@@ -133,7 +133,7 @@ fn puny_label(body: &str) -> Option<Label> {
 }
 
 fn unicode_label(value: &str) -> Option<Label> {
-    if (!value.is_ascii() && encode(value).len() + 4 > 63)
+    if (!value.is_ascii() && punycode_len(value) + 4 > 63)
         || (value.contains('\u{30FB}') && !RE_SCRIPT_JAPANESE.test(value))
         || value.starts_with('-')
         || value.ends_with('-')
@@ -233,7 +233,6 @@ const PUNYCODE_SKEW: usize = 38;
 const PUNYCODE_DAMP: usize = 700;
 const PUNYCODE_INITIAL_BIAS: usize = 72;
 const PUNYCODE_INITIAL_N: usize = 128;
-const PUNYCODE_DIGITS: &[u8; PUNYCODE_BASE] = b"abcdefghijklmnopqrstuvwxyz0123456789";
 
 /// The Punycode threshold for digit position `position`.
 fn threshold(position: usize, bias: usize) -> usize {
@@ -296,13 +295,10 @@ fn decode(value: &str) -> Option<String> {
     Some(output.into_iter().collect())
 }
 
-/// `TypeBox`'s Punycode `Encode` (used only for the A-label length limit).
-fn encode(input: &str) -> String {
-    let mut result: String = input.chars().filter(char::is_ascii).collect();
-    let basic_length = result.len();
-    if basic_length > 0 {
-        result.push('-');
-    }
+/// Every emitted digit is one byte. Only the A-label length is observed.
+fn punycode_len(input: &str) -> usize {
+    let basic_length = input.chars().filter(char::is_ascii).count();
+    let mut encoded_length = basic_length + usize::from(basic_length > 0);
     let code_points = input.chars().map(|c| c as usize);
     let mut code = PUNYCODE_INITIAL_N;
     let mut delta = 0;
@@ -323,12 +319,11 @@ fn encode(input: &str) -> String {
                     if remainder < limit {
                         break;
                     }
-                    let digit = limit + (remainder - limit) % (PUNYCODE_BASE - limit);
-                    result.push(char::from(PUNYCODE_DIGITS[digit]));
                     remainder = (remainder - limit) / (PUNYCODE_BASE - limit);
+                    encoded_length += 1;
                     position += PUNYCODE_BASE;
                 }
-                result.push(char::from(PUNYCODE_DIGITS[remainder]));
+                encoded_length += 1;
                 bias = adapt(delta, handled + 1, handled == basic_length);
                 delta = 0;
                 handled += 1;
@@ -337,7 +332,7 @@ fn encode(input: &str) -> String {
         delta += 1;
         code += 1;
     }
-    result
+    encoded_length
 }
 
 #[cfg(test)]
@@ -345,8 +340,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn punycode_round_trips() {
-        assert_eq!(encode("münchen"), "mnchen-3ya");
+    fn punycode_encoded_length() {
+        assert_eq!(punycode_len("münchen"), "mnchen-3ya".len());
+        assert_eq!(punycode_len("ü"), "tda".len());
+        assert!(is_idn_hostname(&"ü".repeat(57)));
+        assert!(!is_idn_hostname(&"ü".repeat(58)));
         assert_eq!(decode("mnchen-3ya").as_deref(), Some("münchen"));
         assert_eq!(decode("mnchen-3y!"), None);
     }

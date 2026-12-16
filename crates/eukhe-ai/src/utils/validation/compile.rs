@@ -14,7 +14,6 @@ use super::engine::{
 use super::js_value::{JsError, JsValue, TRUE_SCHEMA};
 use super::keywords::{self, Items, Members};
 use super::regexp::RegExpCache;
-use super::resolve::Resolved;
 use super::stack::Stack;
 
 /// A compiled `TypeBox` validator for one schema.
@@ -47,38 +46,24 @@ impl<'s> Validator<'s> {
         engine.check_schema(&mut CheckContext::new(), self.schema, value)
     }
 
-    /// `Validator.Errors(value)`: empty for a passing value, else the
-    /// interpreted `Errors` output.
-    pub(crate) fn errors(&self, value: &JsValue) -> Result<Vec<SchemaError>, JsError> {
+    /// Only failed checks run the interpreter. It can report zero errors.
+    pub(crate) fn failures(&self, value: &JsValue) -> Result<Option<Vec<SchemaError>>, JsError> {
         if self.check(value)? {
-            return Ok(Vec::new());
+            return Ok(None);
         }
         let mut engine = Engine::new(self.schema, &self.regexps, Mode::Interpreted);
         let mut context = ErrorContext::new();
         engine.error_schema(&mut context, "", self.schema, value)?;
-        Ok(context.into_errors())
+        Ok(Some(context.into_errors()))
     }
 }
 
 /// `HasUnevaluated`: any `unevaluatedItems`/`unevaluatedProperties` keyword
 /// anywhere in the document.
 fn has_unevaluated(value: &JsValue) -> bool {
-    match value {
-        JsValue::Array(items) => items.iter().any(has_unevaluated),
-        JsValue::Object(object) => {
-            keywords::unevaluated_items(value).is_some()
-                || keywords::unevaluated_properties(value).is_some()
-                || object
-                    .entries()
-                    .into_iter()
-                    .any(|(_, value)| has_unevaluated(value))
-        }
-        JsValue::Null
-        | JsValue::Bool(_)
-        | JsValue::Number(_)
-        | JsValue::String(_)
-        | JsValue::Function(_) => false,
-    }
+    keywords::unevaluated_items(value).is_some()
+        || keywords::unevaluated_properties(value).is_some()
+        || keywords::children(value).any(has_unevaluated)
 }
 
 /// The `Build` traversal.
@@ -111,10 +96,6 @@ impl<'s> Builder<'_, 's> {
             RefTarget::Keywordless => Ok(()),
             RefTarget::Primitive(error) => Err(error),
         }
-    }
-
-    fn build_ref(&mut self, resolved: Option<Resolved<'s>>) -> Result<(), JsError> {
-        self.create_function(ref_target(resolved))
     }
 
     /// `BuildSchema(stack, context, schema, value)`.
@@ -150,14 +131,13 @@ impl<'s> Builder<'_, 's> {
                 self.build_schema(additional)?;
             }
         }
-        for (_, dependency) in keywords::dependencies(schema)
-            .into_iter()
-            .flat_map(Members::entries)
-            .chain(
-                keywords::dependent_schemas(schema)
-                    .into_iter()
-                    .flat_map(Members::entries),
-            )
+        for dependency in [
+            keywords::dependencies(schema),
+            keywords::dependent_schemas(schema),
+        ]
+        .into_iter()
+        .flatten()
+        .flat_map(Members::values)
         {
             self.build_schema(dependency)?;
         }
@@ -168,7 +148,7 @@ impl<'s> Builder<'_, 's> {
             }
         }
         if let Some(properties) = keywords::properties(schema) {
-            for (_, property_schema) in properties.entries() {
+            for property_schema in properties.values() {
                 self.build_schema(property_schema)?;
             }
         }
@@ -179,17 +159,9 @@ impl<'s> Builder<'_, 's> {
         if let Some(pattern) = keywords::pattern(schema) {
             self.regexps.unicode(pattern)?;
         }
-        if let Some(reference) = keywords::ref_(schema) {
-            let resolved = self.stack.resolve_ref(reference)?;
-            self.build_ref(resolved)?;
-        }
-        if let Some(reference) = keywords::recursive_ref(schema) {
-            let resolved = self.stack.resolve_recursive_ref(reference)?;
-            self.build_ref(resolved)?;
-        }
-        if let Some(reference) = keywords::dynamic_ref(schema) {
-            let resolved = self.stack.resolve_dynamic_ref(reference)?;
-            self.build_ref(resolved)?;
+        for reference in keywords::references(schema) {
+            let (_, target) = self.stack.resolve(reference)?;
+            self.create_function(ref_target(target))?;
         }
         if let Some(condition) = keywords::if_(schema) {
             self.build_schema(condition)?;

@@ -17,8 +17,7 @@ use eukhe_types::pi_ai::JsonValue;
 use super::context::CheckContext;
 use super::engine::{Engine, Mode};
 use super::js_value::{
-    is_unsafe_property_key, ordered_entries, strict_equals, string_to_number, JsError, JsErrorKind,
-    JsValue,
+    ordered_entries, strict_equals, string_to_number, JsError, JsErrorKind, JsValue,
 };
 use super::regexp::{JsRegExp, RegExpCache};
 use crate::typebox::algebra;
@@ -103,10 +102,9 @@ impl Converter {
             .into_iter()
             .map(|(key, property)| Ok((JsRegExp::new(&format!("^{key}$"), "")?, property)))
             .collect::<Result<Vec<_>, JsError>>()?;
-        let mut entries = object.entries_mut();
         patterns.iter().try_for_each(|(regexp, property)| {
-            entries
-                .iter_mut()
+            object
+                .entries_mut()
                 .filter(|(key, _)| regexp.test(key))
                 .try_for_each(|(_, member)| self.convert_member(property, member))
         })?;
@@ -116,8 +114,8 @@ impl Converter {
             type_.get("additionalProperties")
         {
             patterns.into_iter().try_for_each(|(regexp, _)| {
-                entries
-                    .iter_mut()
+                object
+                    .entries_mut()
                     .filter(|(key, _)| !regexp.test(key))
                     .try_for_each(|(_, member)| self.convert_member(additional, member))
             })?;
@@ -181,14 +179,7 @@ impl Converter {
 fn typebox_clone(value: &JsValue) -> JsValue {
     match value {
         JsValue::Array(items) => JsValue::Array(items.iter().map(typebox_clone).collect()),
-        JsValue::Object(object) => JsValue::Object(
-            object
-                .entries()
-                .into_iter()
-                .filter(|(key, _)| !is_unsafe_property_key(key))
-                .map(|(key, value)| (key.to_owned(), typebox_clone(value)))
-                .collect(),
-        ),
+        JsValue::Object(object) => JsValue::Object(object.clone_safe(typebox_clone)),
         JsValue::Null
         | JsValue::Bool(_)
         | JsValue::Number(_)
@@ -264,19 +255,16 @@ fn number_from_string(text: &str) -> Option<f64> {
         return Some(f64::from(flag));
     }
     // `+value` already parsed every finite decimal or integer string, so only
-    // the `<digits>n` form can land in the safe range.
+    // the `<digits>n` form can land in the safe range. Bound the magnitude
+    // before inspecting it, so malformed huge inputs cost constant work here.
     let digits = text.strip_suffix('n')?;
-    let (negative, magnitude) = match digits.strip_prefix('-') {
-        Some(rest) => (true, rest),
-        None => (false, digits),
-    };
-    let canonical = magnitude == "0"
-        || (magnitude.starts_with(|c: char| ('1'..='9').contains(&c))
-            && magnitude.bytes().all(|byte| byte.is_ascii_digit()));
-    if !canonical || magnitude.len() > 16 {
+    let (negative, magnitude) = digits
+        .strip_prefix('-')
+        .map_or((false, digits), |rest| (true, rest));
+    if magnitude.len() > 16 || !matches!(magnitude.as_bytes(), [b'0'] | [b'1'..=b'9', ..]) {
         return None;
     }
-    let parsed: i64 = magnitude.parse().ok()?;
+    let parsed: u64 = magnitude.parse().ok()?;
     if parsed > 9_007_199_254_740_991 {
         return None;
     }

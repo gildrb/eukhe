@@ -5,7 +5,7 @@
 use std::borrow::Cow;
 
 use super::js_value::{
-    compare_utf16, is_integer, js_min3, JsError, JsObject, JsValue, NativeFunction, FALSE_SCHEMA,
+    compare_utf16, is_integer, js_min3, JsError, JsObject, JsValue, FALSE_SCHEMA,
 };
 use super::keywords::{self, Members};
 use super::regexp::RegExpCache;
@@ -94,53 +94,40 @@ pub(crate) fn in_operator_error(value: &JsValue) -> JsError {
     ))
 }
 
-/// `value[key]` on a plain object whose key passed `HasPropertyKey`.
-pub(crate) fn property<'a>(object: &'a JsObject, key: &str) -> Cow<'a, JsValue> {
-    object.get_own(key).map_or_else(
-        || Cow::Owned(NativeFunction::inherited(key).map_or(JsValue::Null, JsValue::Function)),
-        Cow::Borrowed,
-    )
-}
-
 /// `Object.entries(value)` of an object or array instance.
-pub(crate) fn instance_entries(value: &JsValue) -> Vec<(Cow<'_, str>, &JsValue)> {
-    match value {
-        JsValue::Object(object) => Members::Object(object).entries(),
-        JsValue::Array(items) => Members::Array(items).entries(),
-        JsValue::Null
-        | JsValue::Bool(_)
-        | JsValue::Number(_)
-        | JsValue::String(_)
-        | JsValue::Function(_) => Vec::new(),
-    }
+pub(crate) fn instance_entries(value: &JsValue) -> impl Iterator<Item = (Cow<'_, str>, &JsValue)> {
+    Members::of(value).into_iter().flat_map(Members::entries)
 }
 
 /// `GetPropertiesPattern(schema)`: the pattern matching every key covered by
 /// `patternProperties` or `properties`.
 pub(crate) fn properties_pattern(schema: &JsValue) -> String {
-    let patterns: Vec<String> = keywords::pattern_properties(schema)
+    let mut pattern = String::from("(");
+    for key in keywords::pattern_properties(schema)
         .into_iter()
-        .flat_map(|properties| properties.keys().into_iter().map(Cow::into_owned))
-        .chain(
-            keywords::properties(schema)
-                .into_iter()
-                .flat_map(|properties| {
-                    properties
-                        .keys()
-                        .into_iter()
-                        .map(|key| format!("^{}$", escape_pattern(&key)))
-                }),
-        )
-        .collect();
-    if patterns.is_empty() {
-        "(?!)".to_owned()
-    } else {
-        format!("({})", patterns.join("|"))
+        .flat_map(Members::keys)
+    {
+        pattern.push_str(&key);
+        pattern.push('|');
     }
+    for key in keywords::properties(schema)
+        .into_iter()
+        .flat_map(Members::keys)
+    {
+        pattern.push('^');
+        pattern.extend(escape_pattern(&key));
+        pattern.push_str("$|");
+    }
+    if pattern.len() == 1 {
+        return "(?!)".to_owned();
+    }
+    pattern.pop();
+    pattern.push(')');
+    pattern
 }
 
 /// `key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')`.
-fn escape_pattern(key: &str) -> String {
+fn escape_pattern(key: &str) -> impl Iterator<Item = char> + '_ {
     key.chars()
         .flat_map(|c| {
             let escaped = matches!(
@@ -150,7 +137,6 @@ fn escape_pattern(key: &str) -> String {
             [escaped.then_some('\\'), Some(c)]
         })
         .flatten()
-        .collect()
 }
 
 /// `CanAdditionalPropertiesFast`: the compiled check counts own keys instead.
@@ -162,7 +148,7 @@ pub(crate) fn can_additional_properties_fast(schema: &JsValue) -> Option<usize> 
             keywords::additional_properties(schema),
             Some(JsValue::Bool(false))
         )
-        && properties.keys().len() == required.len();
+        && properties.key_count() == required.len();
     fast.then_some(required.len())
 }
 
@@ -211,9 +197,7 @@ fn deep_equal(left: &JsValue, right: &JsValue) -> bool {
                     .all(|(left, right)| deep_equal(left, right))
         }
         (JsValue::Object(left_object), JsValue::Object(right_object)) => {
-            deep_equal_object(left_object, right_object.len(), |key| {
-                right_object.get(key).map(Cow::Owned)
-            })
+            deep_equal_object(left_object, right_object.len(), |key| right_object.get(key))
         }
         // `Object.getOwnPropertyNames(array)` lists the indices and `length`.
         (JsValue::Object(left_object), JsValue::Array(right_items)) => {
@@ -247,13 +231,10 @@ fn deep_equal_object<'a>(
     right_count: usize,
     right_value: impl Fn(&str) -> Option<Cow<'a, JsValue>>,
 ) -> bool {
-    let keys = left.keys();
-    keys.len() == right_count
-        && keys.iter().all(|key| {
-            left.get_own(key)
-                .zip(right_value(key))
-                .is_some_and(|(left, right)| deep_equal(left, &right))
-        })
+    left.len() == right_count
+        && left
+            .entries()
+            .all(|(key, value)| right_value(key).is_some_and(|right| deep_equal(value, &right)))
 }
 
 /// `Guard.IsMultipleOf(dividend, divisor)` for a finite dividend.
@@ -273,90 +254,37 @@ pub(crate) fn is_multiple_of(dividend: f64, divisor: f64) -> bool {
 // Grapheme lengths (guard/string.mjs)
 // ------------------------------------------------------------------
 
-fn code_point_at(units: &[u16], index: usize) -> Option<u32> {
-    let first = *units.get(index)?;
-    if (0xD800..=0xDBFF).contains(&first) {
-        if let Some(second) = units
-            .get(index + 1)
-            .filter(|second| (0xDC00..=0xDFFF).contains(*second))
-        {
-            return Some(
-                0x10000 + ((u32::from(first) - 0xD800) << 10) + (u32::from(*second) - 0xDC00),
-            );
-        }
+fn is_modifier(point: char) -> bool {
+    matches!(point, '\u{0300}'..='\u{036F}' | '\u{1AB0}'..='\u{1AFF}'
+        | '\u{1DC0}'..='\u{1DFF}' | '\u{FE20}'..='\u{FE2F}' | '\u{FE00}'..='\u{FE0F}')
+}
+
+fn is_regional_indicator(point: char) -> bool {
+    ('\u{1F1E6}'..='\u{1F1FF}').contains(&point)
+}
+
+/// `TypeBox` groups modifiers, joined points, then one regional pair.
+/// Rust strings contain whole scalars, so no UTF-16 surrogate walk is needed.
+fn count_reaches(mut value: &str, reached: impl Fn(f64) -> bool) -> bool {
+    if value.is_ascii() {
+        return reached(super::js_value::usize_to_f64(value.len()));
     }
-    Some(u32::from(first))
-}
-
-fn code_point_length(point: u32) -> usize {
-    usize::from(point > 0xFFFF) + 1
-}
-
-fn is_combining_mark(point: u32) -> bool {
-    matches!(point, 0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0xFE20..=0xFE2F)
-}
-
-fn is_variation_selector(point: u32) -> bool {
-    (0xFE00..=0xFE0F).contains(&point)
-}
-
-fn is_regional_indicator(point: u32) -> bool {
-    (0x1F1E6..=0x1F1FF).contains(&point)
-}
-
-fn consume_modifiers(units: &[u16], mut index: usize) -> usize {
-    while let Some(point) = code_point_at(units, index) {
-        if is_combining_mark(point) || is_variation_selector(point) {
-            index += code_point_length(point);
-        } else {
-            break;
-        }
-    }
-    index
-}
-
-fn next_grapheme_cluster_index(units: &[u16], start: usize) -> usize {
-    let start_point = code_point_at(units, start).unwrap_or(0);
-    let mut end = consume_modifiers(units, start + code_point_length(start_point));
-    while end + 1 < units.len() && code_point_at(units, end) == Some(0x200D) {
-        let next = code_point_at(units, end + 1).unwrap_or(0);
-        end = consume_modifiers(units, end + 1 + code_point_length(next));
-    }
-    let regional = is_regional_indicator(start_point)
-        .then(|| code_point_at(units, end))
-        .flatten()
-        .filter(|point| is_regional_indicator(*point))
-        .map_or(0, code_point_length);
-    end + regional
-}
-
-/// `IsGraphemeCodePoint(value.charCodeAt(index))` (a code unit).
-fn is_grapheme_code_unit(units: &[u16], index: usize) -> bool {
-    units.get(index).is_some_and(|unit| {
-        let unit = u32::from(*unit);
-        unit >= 0x0300
-            && ((0xD800..=0xDBFF).contains(&unit)
-                || is_combining_mark(unit)
-                || is_variation_selector(unit)
-                || unit == 0x200D)
-    })
-}
-
-fn len_f64(units: &[u16]) -> f64 {
-    super::js_value::usize_to_f64(units.len())
-}
-
-/// Counts the grapheme clusters of `units` from the start, stopping as soon as
-/// `stop` accepts the running count: `true` when some count satisfied `stop`
-/// before the units ran out, `false` when the units ran out first.
-fn grapheme_count_reaches(units: &[u16], stop: impl Fn(f64) -> bool) -> bool {
-    let mut position = 0;
     let mut count = 0.0;
-    while position < units.len() {
-        position = next_grapheme_cluster_index(units, position);
+    while let Some(first) = value.chars().next() {
         count += 1.0;
-        if stop(count) {
+        if reached(count) {
             return true;
+        }
+        value = value[first.len_utf8()..].trim_start_matches(is_modifier);
+        // A trailing joiner has no following point and starts its own cluster.
+        while let Some(rest) = value.strip_prefix('\u{200D}') {
+            let Some(next) = rest.chars().next() else {
+                break;
+            };
+            value = rest[next.len_utf8()..].trim_start_matches(is_modifier);
+        }
+        if is_regional_indicator(first) {
+            value = value.strip_prefix(is_regional_indicator).unwrap_or(value);
         }
     }
     false
@@ -364,41 +292,12 @@ fn grapheme_count_reaches(units: &[u16], stop: impl Fn(f64) -> bool) -> bool {
 
 /// `Guard.IsMinLength(value, minLength)`: at least `minLength` graphemes.
 pub(crate) fn is_min_length(value: &str, min_length: f64) -> bool {
-    if min_length == 0.0 {
-        return true;
-    }
-    let units: Vec<u16> = value.encode_utf16().collect();
-    if len_f64(&units) < min_length {
-        return false;
-    }
-    let mut index = 0;
-    loop {
-        if is_grapheme_code_unit(&units, index) {
-            return grapheme_count_reaches(&units, |count| count >= min_length);
-        }
-        index += 1;
-        if super::js_value::usize_to_f64(index) >= min_length {
-            return true;
-        }
-    }
+    min_length <= 0.0 || count_reaches(value, |count| count >= min_length)
 }
 
 /// `Guard.IsMaxLength(value, maxLength)`: at most `maxLength` graphemes.
 pub(crate) fn is_max_length(value: &str, max_length: f64) -> bool {
-    let units: Vec<u16> = value.encode_utf16().collect();
-    if len_f64(&units) <= max_length {
-        return true;
-    }
-    let mut index = 0;
-    loop {
-        if is_grapheme_code_unit(&units, index) {
-            return !grapheme_count_reaches(&units, |count| count > max_length);
-        }
-        index += 1;
-        if super::js_value::usize_to_f64(index) > max_length {
-            return false;
-        }
-    }
+    !count_reaches(value, |count| count > max_length)
 }
 
 // ------------------------------------------------------------------
@@ -442,7 +341,6 @@ impl Fnv {
                 self.byte(8);
                 let mut entries: Vec<(&str, &JsValue)> = object
                     .entries()
-                    .into_iter()
                     .filter(|(key, _)| *key != "constructor")
                     .collect();
                 entries.sort_by(|(left, _), (right, _)| compare_utf16(left, right));
@@ -481,6 +379,9 @@ mod tests {
         // Astral characters count once.
         assert!(is_max_length("😀😀", 2.0));
         assert!(is_min_length("ab", -1.0));
+        assert!(is_max_length("a\u{200d}b\u{301}", 1.0));
+        assert!(is_min_length("a\u{200d}", 2.0));
+        assert!(is_max_length("\u{1f1e6}\u{1f1e7}\u{1f1e8}", 2.0));
     }
 
     #[test]

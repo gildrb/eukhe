@@ -9,12 +9,13 @@
 use super::context::{ErrorContext, SchemaError};
 use super::engine::{
     check_type, const_matches, hash, instance_entries, is_max_length, is_min_length,
-    properties_pattern, property, ref_target, Engine, RefTarget,
+    properties_pattern, ref_target, Engine, RefTarget,
 };
 use super::format;
 use super::js_value::{usize_to_f64, JsError, JsObject, JsValue, TRUE_SCHEMA};
 use super::keywords::{self, Items};
 use super::resolve::Resolved;
+use super::stack::RefScope;
 use crate::utils::js::number_to_js_string;
 
 type ErrorResult = Result<bool, JsError>;
@@ -96,8 +97,13 @@ fn error(keyword: &'static str, instance_path: &str, message: String) -> SchemaE
     }
 }
 
-fn join_strings(items: &[JsValue]) -> String {
-    keywords::strings(items).collect::<Vec<_>>().join(", ")
+/// The message for `dependencies` and `dependentRequired`: `keys` must be
+/// present when `key` is.
+fn required_when_present(key: &str, keys: &[JsValue]) -> String {
+    format!(
+        "must have properties {} when property {key} is present",
+        crate::utils::text::join_with(", ", keywords::strings(keys))
+    )
 }
 
 impl<'s> Engine<'_, 's> {
@@ -173,18 +179,13 @@ impl<'s> Engine<'_, 's> {
             }
             JsValue::Null | JsValue::Bool(_) | JsValue::Function(_) => {}
         }
-        ok &= keywords::ref_(schema).map_or(Ok(true), |reference| {
-            let target = self.stack.resolve_ref(reference)?;
-            self.error_ref(cx, path, target, value)
-        })?;
-        ok &= keywords::recursive_ref(schema).map_or(Ok(true), |reference| {
-            let target = self.stack.resolve_recursive_ref(reference)?;
-            self.error_scoped_ref(cx, path, target, value)
-        })?;
-        ok &= keywords::dynamic_ref(schema).map_or(Ok(true), |reference| {
-            let target = self.stack.resolve_dynamic_ref(reference)?;
-            self.error_scoped_ref(cx, path, target, value)
-        })?;
+        for reference in keywords::references(schema) {
+            let (scope, target) = self.stack.resolve(reference)?;
+            ok &= match scope {
+                RefScope::Fresh => self.error_ref(cx, path, target, value)?,
+                RefScope::Scoped => self.error_scoped_ref(cx, path, target, value)?,
+            };
+        }
         ok &= keywords::const_(schema).is_none_or(|constant| {
             const_matches(value, constant)
                 || cx.add_error(error("const", path, "must be equal to constant".to_owned()))
@@ -367,7 +368,71 @@ impl<'s> Engine<'_, 's> {
         Ok(cx.check.add_index(index))
     }
 
-    #[allow(clippy::too_many_lines)] // One branch per object keyword, in TypeBox's order.
+    /// Positional item schemas against the items at their indices.
+    fn error_items(
+        &mut self,
+        cx: &mut ErrorContext,
+        path: &str,
+        schemas: &'s [JsValue],
+        items: &[JsValue],
+    ) -> ErrorResult {
+        let mut ok = true;
+        for (index, (item_schema, item)) in schemas.iter().zip(items).enumerate() {
+            ok &= self.error_item(cx, path, index, item_schema, item)?;
+        }
+        Ok(ok)
+    }
+
+    /// `dependencies` stops at the first missing key per group;
+    /// `dependentRequired` reports each missing key up to the context limit.
+    fn error_dependencies(
+        &mut self,
+        cx: &mut ErrorContext,
+        path: &str,
+        schema: &'s JsValue,
+        value: &JsValue,
+        object: &JsObject,
+    ) -> ErrorResult {
+        let mut dependencies_ok = true;
+        for (key, dependency) in
+            keywords::active_dependencies(keywords::dependencies(schema), object)
+        {
+            dependencies_ok &= match dependency {
+                JsValue::Array(keys) => keywords::strings(keys).all(|dependency| {
+                    object.has_property_key(dependency)
+                        || cx.add_error(error(
+                            "dependencies",
+                            path,
+                            required_when_present(&key, keys),
+                        ))
+                }),
+                _ => self.error_schema(cx, path, dependency, value)?,
+            };
+        }
+        for (key, dependency) in
+            keywords::active_dependencies(keywords::dependent_required(schema), object)
+        {
+            if let JsValue::Array(keys) = dependency {
+                let mut message = None;
+                for _ in keywords::strings(keys).filter(|name| !object.has_property_key(name)) {
+                    dependencies_ok = false;
+                    if cx.at_capacity() {
+                        break;
+                    }
+                    let message = message.get_or_insert_with(|| required_when_present(&key, keys));
+                    cx.add_error(error("dependentRequired", path, message.clone()));
+                }
+            }
+        }
+        for (_, dependency) in
+            keywords::active_dependencies(keywords::dependent_schemas(schema), object)
+        {
+            dependencies_ok &= self.error_schema(cx, path, dependency, value)?;
+        }
+        // Inherited keys can emit errors even when the object has no own keys.
+        Ok(object.len() == 0 || dependencies_ok)
+    }
+
     fn error_object(
         &mut self,
         cx: &mut ErrorContext,
@@ -398,8 +463,7 @@ impl<'s> Engine<'_, 's> {
             let mut additional_keys = false;
             for (key, property_value) in object.entries() {
                 let is_additional_property = regexp.test(key)
-                    || (self.error_property(cx, path, key, additional, property_value)?
-                        && cx.check.add_key(key));
+                    || self.error_property(cx, path, key, additional, property_value)?;
                 additional_keys |= !is_additional_property;
             }
             if additional_keys {
@@ -410,81 +474,20 @@ impl<'s> Engine<'_, 's> {
                 ));
             }
         }
-        if let Some(dependencies) = keywords::dependencies(schema) {
-            let is_length = object.len() == 0;
-            let mut is_every = true;
-            for (key, dependency) in dependencies.entries() {
-                let satisfied = !object.has_property_key(&key)
-                    || match dependency {
-                        JsValue::Array(keys) => {
-                            let message = format!(
-                                "must have properties {} when property {key} is present",
-                                join_strings(keys)
-                            );
-                            keywords::strings(keys).all(|dependency| {
-                                object.has_property_key(dependency)
-                                    || cx.add_error(error("dependencies", path, message.clone()))
-                            })
-                        }
-                        _ => self.error_schema(cx, path, dependency, value)?,
-                    };
-                is_every &= satisfied;
-            }
-            ok &= is_length || is_every;
-        }
-        if let Some(dependent) = keywords::dependent_required(schema) {
-            let is_length = object.len() == 0;
-            let mut is_every = true;
-            for (key, keys) in dependent
-                .entries()
-                .into_iter()
-                .filter(|(key, _)| object.has_property_key(key))
-            {
-                if let JsValue::Array(keys) = keys {
-                    let message = format!(
-                        "must have properties {} when property {key} is present",
-                        join_strings(keys)
-                    );
-                    for dependency in keywords::strings(keys) {
-                        is_every &= object.has_property_key(dependency)
-                            || cx.add_error(error("dependentRequired", path, message.clone()));
-                    }
-                }
-            }
-            ok &= is_length || is_every;
-        }
-        if let Some(dependent) = keywords::dependent_schemas(schema) {
-            let is_length = object.len() == 0;
-            let mut is_every = true;
-            for (_, dependency) in dependent
-                .entries()
-                .into_iter()
-                .filter(|(key, _)| object.has_property_key(key))
-            {
-                is_every &= self.error_schema(cx, path, dependency, value)?;
-            }
-            ok &= is_length || is_every;
-        }
+        ok &= self.error_dependencies(cx, path, schema, value, object)?;
         if let Some(pattern_properties) = keywords::pattern_properties(schema) {
             for (pattern, property_schema) in pattern_properties.entries() {
                 let regexp = self.regexps.unicode(&pattern)?;
-                for (key, property_value) in object
-                    .entries()
-                    .into_iter()
-                    .filter(|(key, _)| regexp.test(key))
-                {
+                for (key, property_value) in object.entries().filter(|(key, _)| regexp.test(key)) {
                     ok &= self.error_property(cx, path, key, property_schema, property_value)?;
                 }
             }
         }
         if let Some(properties) = keywords::properties(schema) {
-            for (key, property_schema) in properties
-                .entries()
-                .into_iter()
-                .filter(|(key, _)| object.has_property_key(key))
-            {
-                let property_value = property(object, &key);
-                ok &= self.error_property(cx, path, &key, property_schema, &property_value)?;
+            for (key, property_schema) in properties.entries() {
+                if let Some(property_value) = object.property(&key) {
+                    ok &= self.error_property(cx, path, &key, property_schema, &property_value)?;
+                }
             }
         }
         if let Some(names) = keywords::property_names(schema) {
@@ -518,9 +521,14 @@ impl<'s> Engine<'_, 's> {
         items: &[JsValue],
     ) -> ErrorResult {
         let contains_message = || "must contain at least 1 valid item".to_owned();
+        let contains = keywords::contains(schema);
+        let min_contains = keywords::min_contains(schema);
+        let max_contains = keywords::max_contains(schema);
+        let item_schemas = keywords::items(schema);
+        let prefix_items = keywords::prefix_items(schema);
         let mut ok = true;
         if let (Some(additional), Some(Items::Sized(tuple))) =
-            (keywords::additional_items(schema), keywords::items(schema))
+            (keywords::additional_items(schema), item_schemas)
         {
             // `G.Every`: stops at the first failing additional item.
             for (index, item) in items.iter().enumerate().skip(tuple.len()) {
@@ -530,46 +538,36 @@ impl<'s> Engine<'_, 's> {
                 }
             }
         }
-        if let Some(contains) =
-            keywords::contains(schema).filter(|_| keywords::min_contains(schema) != Some(0.0))
-        {
+        if let Some(contains) = contains.filter(|_| min_contains != Some(0.0)) {
             let matched =
                 self.count_contains(&mut cx.check, contains, items, /*add_index*/ true)?;
             ok &= matched > 0.0 || cx.add_error(error("contains", path, contains_message()));
         }
-        if let Some(item_schemas) = keywords::items(schema) {
+        if let Some(item_schemas) = item_schemas {
             match item_schemas {
                 Items::Sized(tuple) => {
-                    for (index, (item_schema, item)) in tuple.iter().zip(items).enumerate() {
-                        ok &= self.error_item(cx, path, index, item_schema, item)?;
-                    }
+                    ok &= self.error_items(cx, path, tuple, items)?;
                 }
                 Items::Unsized(item_schema) => {
-                    let offset = keywords::prefix_items(schema).map_or(0, <[JsValue]>::len);
+                    let offset = prefix_items.map_or(0, <[JsValue]>::len);
                     for (index, item) in items.iter().enumerate().skip(offset) {
                         ok &= self.error_item(cx, path, index, item_schema, item)?;
                     }
                 }
             }
         }
-        if let (Some(limit), Some(contains)) =
-            (keywords::max_contains(schema), keywords::contains(schema))
-        {
+        if let (Some(limit), Some(contains)) = (max_contains, contains) {
             ok &= self.count_contains(&mut cx.check, contains, items, /*add_index*/ false)?
                 <= limit
                 || cx.add_error(error("contains", path, contains_message()));
         }
         ok &= error_count(cx, path, schema, items.len(), "items");
-        if let (Some(limit), Some(contains)) =
-            (keywords::min_contains(schema), keywords::contains(schema))
-        {
+        if let (Some(limit), Some(contains)) = (min_contains, contains) {
             ok &= self.count_contains(&mut cx.check, contains, items, /*add_index*/ true)? >= limit
                 || cx.add_error(error("contains", path, contains_message()));
         }
-        if let Some(prefix) = keywords::prefix_items(schema) {
-            for (index, (prefix_schema, item)) in prefix.iter().zip(items).enumerate() {
-                ok &= self.error_item(cx, path, index, prefix_schema, item)?;
-            }
+        if let Some(prefix) = prefix_items {
+            ok &= self.error_items(cx, path, prefix, items)?;
         }
         if keywords::unique_items(schema) == Some(true) {
             let mut seen = std::collections::HashSet::new();

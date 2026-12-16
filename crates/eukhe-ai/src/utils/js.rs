@@ -42,6 +42,23 @@ pub(crate) fn js_trim(text: &str) -> &str {
     text.trim_matches(is_js_whitespace)
 }
 
+/// Shared `Number(string)` grammar; callers retain their own radix rounding.
+pub(crate) fn number_with_radix(text: &str, parse_radix: impl FnOnce(&str, u32) -> f64) -> f64 {
+    let trimmed = js_trim(text);
+    match trimmed.as_bytes() {
+        b"" => 0.0,
+        b"Infinity" | b"+Infinity" => f64::INFINITY,
+        b"-Infinity" => f64::NEG_INFINITY,
+        [b'0', b'x' | b'X', _, ..] => parse_radix(&trimmed[2..], 16),
+        [b'0', b'o' | b'O', _, ..] => parse_radix(&trimmed[2..], 8),
+        [b'0', b'b' | b'B', _, ..] => parse_radix(&trimmed[2..], 2),
+        // Rust accepts case-insensitive inf, infinity and NaN in addition
+        // to the signed decimal grammar. JS only accepts Infinity as above.
+        _ if trimmed.contains(['i', 'I', 'n', 'N']) => f64::NAN,
+        _ => trimmed.parse().unwrap_or(f64::NAN),
+    }
+}
+
 /// JS `string.length`: UTF-16 code units.
 #[must_use]
 pub(crate) fn utf16_len(text: &str) -> usize {

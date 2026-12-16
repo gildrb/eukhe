@@ -5,6 +5,8 @@
 //! lookups never succeed; the only context hits are `Object.prototype` member
 //! names, which resolve to a function.
 
+use std::borrow::Cow;
+
 use url::Url;
 
 use super::js_value::{
@@ -43,15 +45,6 @@ impl<'s> Resolved<'s> {
             Self::Value(_) | Self::Function | Self::Number(_) => None,
         }
     }
-
-    /// JS truthiness (`!schema` in `ResolveRef`).
-    fn is_truthy(self) -> bool {
-        match self {
-            Self::Value(value) => value.is_truthy(),
-            Self::Function => true,
-            Self::Number(number) => number != 0.0 && !number.is_nan(),
-        }
-    }
 }
 
 /// `new URL(input, base)`.
@@ -61,11 +54,9 @@ pub(crate) fn new_url(input: &str, base: &str) -> Result<Url, JsError> {
         .map_err(|_| JsError::invalid_url())
 }
 
-/// `url.hash`: empty for no or an empty fragment, else `#fragment`.
-fn url_hash(url: &Url) -> String {
-    url.fragment()
-        .filter(|fragment| !fragment.is_empty())
-        .map_or_default(|fragment| format!("#{fragment}"))
+/// Both absent and empty fragments have an empty `url.hash`.
+fn fragment(url: &Url) -> Option<&str> {
+    url.fragment().filter(|fragment| !fragment.is_empty())
 }
 
 /// `new URL(base || '.', DefaultBase)`.
@@ -78,15 +69,18 @@ fn initial_base(base: &str) -> Result<Url, JsError> {
 // ------------------------------------------------------------------
 
 /// `Pointer.Indices(pointer)`.
-fn pointer_indices(pointer: &str) -> Vec<String> {
-    let mut indices: Vec<String> = pointer
+fn pointer_indices(pointer: &str) -> impl Iterator<Item = Cow<'_, str>> {
+    // Drop exactly the first empty segment, including the empty pointer.
+    pointer
         .split('/')
-        .map(|index| index.replace("~1", "/").replace("~0", "~"))
-        .collect();
-    if indices.first().is_some_and(String::is_empty) {
-        indices.remove(0);
-    }
-    indices
+        .skip(usize::from(pointer.is_empty() || pointer.starts_with('/')))
+        .map(|index| {
+            if index.contains('~') {
+                Cow::Owned(index.replace("~1", "/").replace("~0", "~"))
+            } else {
+                Cow::Borrowed(index)
+            }
+        })
 }
 
 /// `Array.prototype` members other than `length` and `constructor`.
@@ -160,11 +154,9 @@ fn pointer_index<'s>(index: &str, value: Resolved<'s>) -> Option<Resolved<'s>> {
 
 /// `Pointer.Get(value, pointer)`.
 fn pointer_get<'s>(value: &'s JsValue, pointer: &str) -> Option<Resolved<'s>> {
-    pointer_indices(pointer)
-        .iter()
-        .try_fold(Resolved::Value(value), |current, index| {
-            pointer_index(index, current)
-        })
+    pointer_indices(pointer).try_fold(Resolved::Value(value), |current, index| {
+        pointer_index(&index, current)
+    })
 }
 
 // ------------------------------------------------------------------
@@ -187,19 +179,13 @@ fn find_dynamic_anchor<'s>(schema: &'s JsValue, name: &str) -> Option<&'s JsValu
     if keywords::dynamic_anchor(schema) == Some(name) {
         return Some(schema);
     }
-    match schema {
-        JsValue::Object(object) => object
-            .entries()
-            .into_iter()
-            .find_map(|(_, value)| find_dynamic_anchor(value, name)),
-        JsValue::Array(items) => items
-            .iter()
-            .find_map(|item| find_dynamic_anchor(item, name)),
-        JsValue::Null
-        | JsValue::Bool(_)
-        | JsValue::Number(_)
-        | JsValue::String(_)
-        | JsValue::Function(_) => None,
+    keywords::children(schema).find_map(|value| find_dynamic_anchor(value, name))
+}
+
+fn schema_base<'a>(schema: &JsValue, base: &'a Url) -> Result<Cow<'a, Url>, JsError> {
+    match keywords::id(schema) {
+        Some(id) => new_url(id, base.as_str()).map(Cow::Owned),
+        None => Ok(Cow::Borrowed(base)),
     }
 }
 
@@ -207,26 +193,8 @@ fn find_base(schema: &JsValue, base: &Url, target: &JsValue) -> Result<Option<St
     if std::ptr::eq(schema, target) {
         return Ok(Some(base.as_str().to_owned()));
     }
-    let next_base = match keywords::id(schema) {
-        Some(id) => new_url(id, base.as_str())?,
-        None => base.clone(),
-    };
-    match schema {
-        JsValue::Array(items) => {
-            first_found(items.iter().map(|item| find_base(item, &next_base, target)))
-        }
-        JsValue::Object(object) => first_found(
-            object
-                .entries()
-                .into_iter()
-                .map(|(_, value)| find_base(value, &next_base, target)),
-        ),
-        JsValue::Null
-        | JsValue::Bool(_)
-        | JsValue::Number(_)
-        | JsValue::String(_)
-        | JsValue::Function(_) => Ok(None),
-    }
+    let next_base = schema_base(schema, base)?;
+    first_found(keywords::children(schema).map(|value| find_base(value, &next_base, target)))
 }
 
 fn match_id<'s>(
@@ -235,13 +203,13 @@ fn match_id<'s>(
     base: &Url,
     reference: &Url,
 ) -> Result<Option<Resolved<'s>>, JsError> {
-    let hash = url_hash(reference);
-    if id == hash {
+    let hash = fragment(reference);
+    if hash.map_or_else(|| id.is_empty(), |name| id.strip_prefix('#') == Some(name)) {
         return Ok(Some(Resolved::Value(schema)));
     }
     let absolute = new_url(reference.as_str(), base.as_str())?;
     if base.path() == absolute.path() {
-        return if hash.starts_with('#') {
+        return if hash.is_some() {
             match_hash(schema, reference)
         } else {
             Ok(Some(Resolved::Value(schema)))
@@ -268,8 +236,7 @@ fn match_hash<'s>(schema: &'s JsValue, reference: &Url) -> Result<Option<Resolve
     if reference.as_str().ends_with('#') {
         return Ok(Some(Resolved::Value(schema)));
     }
-    let hash = url_hash(reference);
-    let Some(fragment) = hash.strip_prefix('#') else {
+    let Some(fragment) = fragment(reference) else {
         return Ok(None);
     };
     let fragment = decode_uri_component(fragment)?;
@@ -284,20 +251,15 @@ fn match_schema<'s>(
     base: &Url,
     reference: &Url,
 ) -> Result<Option<Resolved<'s>>, JsError> {
-    for candidate in [
+    let candidates = [
         keywords::id(schema).map(|id| match_id(schema, id, base, reference)),
         keywords::anchor(schema).map(|anchor| match_anchor(schema, anchor, base, reference)),
         keywords::dynamic_anchor(schema)
             .map(|anchor| match_anchor(schema, anchor, base, reference)),
     ]
     .into_iter()
-    .flatten()
-    {
-        if let Some(found) = candidate? {
-            return Ok(Some(found));
-        }
-    }
-    match_hash(schema, reference)
+    .flatten();
+    first_found(candidates.chain(std::iter::once_with(|| match_hash(schema, reference))))
 }
 
 /// `FromValue`: every match is computed; the last one found wins.
@@ -306,33 +268,28 @@ fn from_value<'s>(
     base: &Url,
     reference: &Url,
 ) -> Result<Option<Resolved<'s>>, JsError> {
-    let next_base = match keywords::id(schema) {
-        Some(id) => new_url(id, base.as_str())?,
-        None => base.clone(),
-    };
-    if matches!(schema, JsValue::Object(_)) {
-        if let Some(found) = match_schema(schema, &next_base, reference)? {
-            return Ok(Some(found));
-        }
-    }
-    let found = match schema {
+    match schema {
         JsValue::Array(items) => items.iter().try_fold(None, |result, item| {
-            from_value(item, &next_base, reference).map(|found| found.or(result))
+            from_value(item, base, reference).map(|found| found.or(result))
         }),
-        JsValue::Object(object) => object
-            .entries()
-            .into_iter()
-            .filter(|(key, _)| *key != "const" && *key != "enum")
-            .try_fold(None, |result, (_, value)| {
-                from_value(value, &next_base, reference).map(|found| found.or(result))
-            }),
+        JsValue::Object(object) => {
+            let next_base = schema_base(schema, base)?;
+            if let Some(found) = match_schema(schema, &next_base, reference)? {
+                return Ok(Some(found));
+            }
+            object
+                .entries()
+                .filter(|(key, _)| *key != "const" && *key != "enum")
+                .try_fold(None, |result, (_, value)| {
+                    from_value(value, next_base.as_ref(), reference).map(|found| found.or(result))
+                })
+        }
         JsValue::Null
         | JsValue::Bool(_)
         | JsValue::Number(_)
         | JsValue::String(_)
         | JsValue::Function(_) => Ok(None),
-    }?;
-    Ok(found)
+    }
 }
 
 /// `Resolve.Base(schema, base, target)`.
@@ -347,18 +304,26 @@ fn resolve<'s>(
     base: &str,
     reference: &str,
 ) -> Result<Option<Resolved<'s>>, JsError> {
+    resolve_with_url(schema, base, reference).map(|(target, _)| target)
+}
+
+fn resolve_with_url<'s>(
+    schema: Option<&'s JsValue>,
+    base: &str,
+    reference: &str,
+) -> Result<(Option<Resolved<'s>>, Url), JsError> {
     let resolved_base = initial_base(base)?;
     let initial_reference = new_url(reference, resolved_base.as_str())?;
     // RefContext: `reference in {}` holds for inherited Object.prototype names.
     if NativeFunction::inherited(reference).is_some_and(|_| !is_unsafe_property_key(reference)) {
-        return Ok(Some(Resolved::Function));
+        return Ok((Some(Resolved::Function), initial_reference));
     }
     let local = schema
         .map(|schema| from_value(schema, &resolved_base, &initial_reference))
         .transpose()?
         .flatten();
     // RefRemote never finds anything in an empty context.
-    Ok(local.and_then(Resolved::non_nullish))
+    Ok((local.and_then(Resolved::non_nullish), initial_reference))
 }
 
 /// `Resolve.Resource`.
@@ -378,7 +343,6 @@ pub(crate) struct StackFrame<'a, 's> {
     pub(crate) ids: &'a [&'s JsValue],
     pub(crate) lexical_schema: &'s JsValue,
     pub(crate) lexical_base: String,
-    pub(crate) reference_base: String,
     pub(crate) resource_base: String,
     pub(crate) recursive_anchors: &'a [&'s JsValue],
     pub(crate) dynamic_anchors: &'a [&'s JsValue],
@@ -403,14 +367,15 @@ pub(crate) struct RefResult<'s> {
 fn legacy_retrieved_resource<'s>(
     frame: &StackFrame<'_, 's>,
     reference: &str,
+    reference_base: &str,
     schema: &'s JsValue,
 ) -> Result<Option<RetrievedResource<'s>>, JsError> {
     let has_schema = matches!(frame.root, JsValue::Object(root) if root.has_own("$schema"));
     Ok((reference.starts_with('#') && !has_schema)
-        .then(|| base_of(frame.lexical_schema, &frame.reference_base, schema))
+        .then(|| base_of(frame.lexical_schema, reference_base, schema))
         .transpose()?
         .flatten()
-        .filter(|target_base| *target_base != frame.reference_base)
+        .filter(|target_base| target_base != reference_base)
         .map(|target_base| RetrievedResource {
             target: schema,
             base: target_base,
@@ -423,33 +388,27 @@ pub(crate) fn resolve_ref<'s>(
     frame: &StackFrame<'_, 's>,
     reference: &str,
 ) -> Result<RefResult<'s>, JsError> {
-    let source = if frame.in_retrieved_frame {
+    let ref_root = if frame.in_retrieved_frame || reference.starts_with('#') {
         frame.lexical_schema
     } else {
         frame.root
     };
-    let ref_root = if reference.starts_with('#') {
-        frame.lexical_schema
-    } else {
-        source
-    };
-    let schema = resolve(Some(ref_root), &frame.reference_base, reference)?;
-    let Some(target) = schema
-        .filter(|found| found.is_truthy())
-        .and_then(Resolved::schema_object)
-    else {
+    let reference_base = frame.reference_base();
+    let schema = resolve(Some(ref_root), reference_base, reference)?;
+    let Some(target) = schema.and_then(Resolved::schema_object) else {
         return Ok(RefResult {
             schema,
             retrieved_resource: None,
             resolved_resource: None,
         });
     };
-    let canonical = canonical_href(&new_url(reference, &frame.reference_base)?);
+    let url = new_url(reference, reference_base)?;
+    let canonical = canonical_href(&url);
     let is_remote = canonical != frame.resource_base;
     // RemoteRetrievedResource needs a context entry; only the legacy lookup applies.
-    let retrieved_resource = legacy_retrieved_resource(frame, reference, target)?;
+    let retrieved_resource = legacy_retrieved_resource(frame, reference, reference_base, target)?;
     let resolved_resource = if is_remote && keywords::id(target).is_none() {
-        resource(frame.root, &frame.reference_base, &canonical)?
+        resource(frame.root, reference_base, canonical)?
             .filter(|found| !frame.ids.iter().any(|id| std::ptr::eq(*id, *found)))
             .map(|found| (target, found))
     } else {
@@ -463,12 +422,10 @@ pub(crate) fn resolve_ref<'s>(
 }
 
 /// `url.href.split('#')[0]`.
-fn canonical_href(url: &Url) -> String {
+fn canonical_href(url: &Url) -> &str {
     url.as_str()
-        .split('#')
-        .next()
-        .unwrap_or_default()
-        .to_owned()
+        .split_once('#')
+        .map_or(url.as_str(), |(href, _)| href)
 }
 
 /// `Resolve.ResolveRecursiveRef`.
@@ -489,13 +446,14 @@ pub(crate) fn resolve_dynamic_ref<'s>(
     frame: &StackFrame<'_, 's>,
     reference: &str,
 ) -> Result<Option<Resolved<'s>>, JsError> {
-    let initial = initial_base(&frame.lexical_base)?;
     let fragment_root = if reference.starts_with('#') {
         frame.lexical_schema
     } else {
         frame.root
     };
-    let fragment_target = resolve(Some(fragment_root), &frame.lexical_base, reference)?;
+    let (fragment_target, url) =
+        resolve_with_url(Some(fragment_root), &frame.lexical_base, reference)?;
+    let fragment = fragment(&url);
     let find_anchor = |name: &str| {
         frame
             .dynamic_anchors
@@ -504,11 +462,7 @@ pub(crate) fn resolve_dynamic_ref<'s>(
             .find(|anchor| keywords::dynamic_anchor(anchor) == Some(name))
     };
     let Some(fragment_target) = fragment_target else {
-        let fragment = url_hash(&new_url(reference, initial.as_str())?);
-        let Some(name) = fragment
-            .strip_prefix('#')
-            .filter(|name| !name.starts_with('/'))
-        else {
+        let Some(name) = fragment.filter(|name| !name.starts_with('/')) else {
             return Ok(None);
         };
         let name = decode_uri_component(name)?;
@@ -522,8 +476,7 @@ pub(crate) fn resolve_dynamic_ref<'s>(
     else {
         return Ok(Some(fragment_target));
     };
-    let fragment = url_hash(&new_url(reference, initial.as_str())?);
-    if fragment.starts_with("#/") {
+    if fragment.is_some_and(|name| name.starts_with('/')) {
         return Ok(Some(fragment_target));
     }
     Ok(Some(
