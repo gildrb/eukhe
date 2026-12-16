@@ -607,35 +607,6 @@ fn emit(stream: &AssistantMessageEventStream, output: &AssistantMessage, emissio
     });
 }
 
-/// The failure a finished stream's stop reason reports: none at all, or
-/// an error or aborted stop.
-fn check_stop_reason(
-    output: &AssistantMessage,
-    request_id: Option<&str>,
-) -> Result<(), StreamFailure> {
-    match output.stop_reason {
-        StopReason::Pending => Err(StreamFailure::message(
-            "Anthropic stream ended without a stop reason",
-        )),
-        StopReason::Aborted | StopReason::Error => {
-            let message = output
-                .error_message
-                .clone()
-                .filter(|message| !message.is_empty())
-                .unwrap_or_else(|| "An unknown error occurred".to_owned());
-            Err(StreamFailure {
-                thrown: ErrorObject::new(message).thrown(),
-                diagnostic: Box::new(ProviderError::StreamFailure(
-                    stream_failure_from_stop_reason(output.raw_stop_reason.as_deref(), request_id),
-                )),
-            })
-        }
-        StopReason::Stop | StopReason::Length | StopReason::ToolUse | StopReason::Deferred => {
-            Ok(())
-        }
-    }
-}
-
 /// The diagnostic recording the server's input transformations: the
 /// `type`, `path` and `reason` of each.
 fn input_transformations_diagnostic(transformations: &[JsonValue]) -> AssistantMessageDiagnostic {
@@ -672,7 +643,7 @@ pub(crate) async fn consume(
     current_tools: &[Tool],
     output: &mut AssistantMessage,
     stream: &AssistantMessageEventStream,
-) -> Result<(), StreamFailure> {
+) -> Result<crate::api::DoneReason, StreamFailure> {
     let request = &options.stream.request;
     let request_id = response
         .headers()
@@ -713,12 +684,26 @@ pub(crate) async fn consume(
     {
         return Err(StreamFailure::message("Request was aborted"));
     }
-    check_stop_reason(output, request_id.as_deref())?;
+    let reason =
+        crate::api::checked_reason(output.stop_reason).map_err(|unfinished| match unfinished {
+            crate::api::Unfinished::Pending => {
+                StreamFailure::message("Anthropic stream ended without a stop reason")
+            }
+            crate::api::Unfinished::Failed => StreamFailure {
+                thrown: crate::api::stop_error(output),
+                diagnostic: Box::new(ProviderError::StreamFailure(
+                    stream_failure_from_stop_reason(
+                        output.raw_stop_reason.as_deref(),
+                        request_id.as_deref(),
+                    ),
+                )),
+            },
+        })?;
     if let Some(transformations) = input_transformations.filter(|items| !items.is_empty()) {
         append_assistant_message_diagnostic(
             output,
             input_transformations_diagnostic(&transformations),
         );
     }
-    Ok(())
+    Ok(reason)
 }

@@ -182,7 +182,6 @@ pub(crate) fn run_google_stream(
             &events,
         )
         .await
-        .map(|()| crate::api::done_reason(output.stop_reason))
         .map_err(|error| {
             let aborted = signal.as_ref().is_some_and(AbortSignal::aborted);
             let (thrown, failure) = match &error {
@@ -243,7 +242,7 @@ async fn run(
     create_client: impl FnOnce(&Model, &GoogleRequestOptions) -> Result<GoogleGenAi, Thrown>,
     output: &mut AssistantMessage,
     stream: &AssistantMessageEventStream,
-) -> Result<(), StreamError> {
+) -> Result<crate::api::DoneReason, StreamError> {
     let options = options?;
     if options.stream.request.fetch.is_some() {
         return Err(ErrorObject::new(kind.custom_fetch_message).thrown().into());
@@ -275,24 +274,21 @@ async fn run(
     if signal.is_some_and(AbortSignal::aborted) {
         return Err(ErrorObject::new("Request was aborted").thrown().into());
     }
-    match output.stop_reason {
-        StopReason::Pending => Err(ErrorObject::new(kind.no_finish_reason_message)
+    crate::api::checked_reason(output.stop_reason).map_err(|unfinished| match unfinished {
+        crate::api::Unfinished::Pending => ErrorObject::new(kind.no_finish_reason_message)
             .thrown()
-            .into()),
-        StopReason::Aborted | StopReason::Error => {
+            .into(),
+        crate::api::Unfinished::Failed => {
             let message = output.raw_stop_reason.as_ref().map_or_else(
                 || "An unknown error occurred".to_owned(),
                 |raw| format!("Provider stopped with: {raw}"),
             );
-            Err(StreamError::FinishReason {
+            StreamError::FinishReason {
                 error: ErrorObject::new(message).thrown(),
                 raw: output.raw_stop_reason.clone(),
-            })
+            }
         }
-        StopReason::Stop | StopReason::Length | StopReason::ToolUse | StopReason::Deferred => {
-            Ok(())
-        }
-    }
+    })
 }
 
 /// The last text or thinking block stays open until a different block

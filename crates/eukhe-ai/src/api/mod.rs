@@ -299,15 +299,34 @@ impl AssistantMessageEventStream {
     }
 }
 
-pub(crate) fn done_reason(stop: StopReason) -> DoneReason {
+/// Provider-specific diagnostics distinguish a missing reason from a failure.
+enum Unfinished {
+    Pending,
+    Failed,
+}
+
+fn checked_reason(stop: StopReason) -> Result<DoneReason, Unfinished> {
     match stop {
-        StopReason::Length => DoneReason::Length,
-        StopReason::ToolUse => DoneReason::ToolUse,
-        StopReason::Deferred => DoneReason::Deferred,
-        StopReason::Stop | StopReason::Pending | StopReason::Error | StopReason::Aborted => {
-            DoneReason::Stop
-        }
+        StopReason::Stop => Ok(DoneReason::Stop),
+        StopReason::Length => Ok(DoneReason::Length),
+        StopReason::ToolUse => Ok(DoneReason::ToolUse),
+        StopReason::Deferred => Ok(DoneReason::Deferred),
+        StopReason::Pending => Err(Unfinished::Pending),
+        StopReason::Aborted | StopReason::Error => Err(Unfinished::Failed),
     }
+}
+
+pub(crate) fn done_reason(stop: StopReason) -> DoneReason {
+    checked_reason(stop).unwrap_or(DoneReason::Stop)
+}
+
+fn stop_error(output: &AssistantMessage) -> Thrown {
+    let message = output
+        .error_message
+        .as_deref()
+        .filter(|message| !message.is_empty())
+        .unwrap_or("An unknown error occurred");
+    ErrorObject::new(message).thrown()
 }
 
 /// Cancellation wins even if a terminal event arrived concurrently.
@@ -319,18 +338,10 @@ fn finish_checks(
     if aborted {
         return Err(ErrorObject::new("Request was aborted").thrown());
     }
-    let message = match output.stop_reason {
-        StopReason::Stop | StopReason::Length | StopReason::ToolUse | StopReason::Deferred => {
-            return Ok(done_reason(output.stop_reason));
-        }
-        StopReason::Pending => pending_message,
-        StopReason::Error | StopReason::Aborted => output
-            .error_message
-            .as_deref()
-            .filter(|message| !message.is_empty())
-            .unwrap_or("An unknown error occurred"),
-    };
-    Err(ErrorObject::new(message).thrown())
+    checked_reason(output.stop_reason).map_err(|unfinished| match unfinished {
+        Unfinished::Pending => ErrorObject::new(pending_message).thrown(),
+        Unfinished::Failed => stop_error(output),
+    })
 }
 
 /// Streams a chat request with full (API-specific) options: TS

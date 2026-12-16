@@ -542,15 +542,13 @@ pub fn stream_anthropic(
     tokio::spawn(async move {
         let mut output = crate::api::pending_message(&model, model.api.clone());
         let result = run(&model, &normalized, &options, &mut output, &target).await;
-        let result = result
-            .map(|()| super::done_reason(output.stop_reason))
-            .map_err(|failure| {
-                super::RequestFailure::new(
-                    options.stream.request.aborted(),
-                    failure.thrown.to_string(),
-                    |_| *failure.diagnostic,
-                )
-            });
+        let result = result.map_err(|failure| {
+            super::RequestFailure::new(
+                options.stream.request.aborted(),
+                failure.thrown.to_string(),
+                |_| *failure.diagnostic,
+            )
+        });
         target.settle(
             &model,
             model.api.as_str(),
@@ -572,7 +570,7 @@ async fn run(
     options: &AnthropicOptions,
     output: &mut AssistantMessage,
     stream: &AssistantMessageEventStream,
-) -> Result<(), StreamFailure> {
+) -> Result<super::DoneReason, StreamFailure> {
     let request = &options.stream.request;
     let mut version = options.client_version.current();
     let (response, is_oauth) = loop {
