@@ -28,7 +28,6 @@ const TAB: u16 = 48;
 const UNICODE_CARRIER: u16 = 0;
 
 /// Map each modifier to its virtual key code and `kCGEventFlagMask*` flag.
-
 const fn modifier_mapping(modifier: Modifier) -> (u16, u64) {
     match modifier {
         Modifier::Ctrl => (59, 0x0004_0000),
