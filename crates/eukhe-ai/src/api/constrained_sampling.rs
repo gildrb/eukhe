@@ -139,6 +139,13 @@ fn make_json_schema_node_strict(
     let Some(object) = schema.as_object_mut() else {
         return Err(unsupported("boolean schemas are unsupported"));
     };
+    make_json_schema_object_strict(object, is_unsupported_keyword)
+}
+
+fn make_json_schema_object_strict(
+    object: &mut JsonObject,
+    is_unsupported_keyword: Option<UnsupportedStrictSchemaKeywordCheck<'_>>,
+) -> Result<(), ConstrainedSamplingError> {
     if let Some(key) = UNSUPPORTED_STRICT_SCHEMA_KEYS
         .into_iter()
         .find(|key| object.contains_key(*key))
@@ -174,11 +181,10 @@ fn make_json_schema_node_strict(
         make_json_schema_node_strict(items, is_unsupported_keyword)?;
     }
 
-    let is_object_schema = is_schema_type(object, SchemaType::Object);
-    if object.contains_key("properties") && !is_object_schema {
-        return Err(unsupported("properties require type object"));
-    }
-    if !is_object_schema {
+    if !is_schema_type(object, SchemaType::Object) {
+        if object.contains_key("properties") {
+            return Err(unsupported("properties require type object"));
+        }
         return Ok(());
     }
     if object
@@ -189,47 +195,36 @@ fn make_json_schema_node_strict(
             "schema-valued or true additionalProperties is unsupported",
         ));
     }
-    if object
-        .get("properties")
-        .is_some_and(|properties| !properties.is_object())
-    {
-        return Err(unsupported("object properties must be a schema map"));
-    }
-    let required: HashSet<String> = match object.get("required") {
-        None => HashSet::new(),
-        Some(JsonValue::Array(keys)) => {
-            let mut set = HashSet::new();
-            for key in keys {
-                let JsonValue::String(key) = key else {
-                    return Err(unsupported("object required must be a string array"));
-                };
-                set.insert(key.clone());
-            }
-            set
-        }
-        Some(_) => return Err(unsupported("object required must be a string array")),
-    };
 
-    let mut property_names = Vec::new();
-    if let Some(JsonValue::Object(properties)) = object.get_mut("properties") {
-        property_names.extend(properties.keys().cloned());
-        if required.iter().any(|key| !properties.contains_key(key)) {
-            return Err(unsupported("required contains an unknown property"));
-        }
-        for (key, property) in properties.iter_mut() {
-            make_json_schema_node_strict(property, is_unsupported_keyword)?;
-            if !required.contains(key) && !schema_allows_null(property) {
-                let inner = property.take();
-                *property = serde_json::json!({ "anyOf": [inner, { "type": "null" }] });
-            }
-        }
-    } else if !required.is_empty() {
+    // Keep an existing required key in place. Validate the properties
+    // shape before decoding the array, and all its strings before lookup.
+    let required = object.get_mut("required").map(JsonValue::take);
+    // A missing map has no names to visit and stays absent on the wire.
+    let properties = match object.get_mut("properties") {
+        Some(value) => value
+            .as_object_mut()
+            .ok_or_else(|| unsupported("object properties must be a schema map"))?,
+        None => &mut JsonObject::new(),
+    };
+    let required: HashSet<String> = required
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|_| unsupported("object required must be a string array"))?
+        .unwrap_or_default();
+    if required.iter().any(|key| !properties.contains_key(key)) {
         return Err(unsupported("required contains an unknown property"));
     }
-    object.insert(
-        "required".to_owned(),
-        JsonValue::Array(property_names.into_iter().map(JsonValue::String).collect()),
-    );
+
+    let mut property_names = Vec::with_capacity(properties.len());
+    for (key, property) in properties {
+        make_json_schema_node_strict(property, is_unsupported_keyword)?;
+        if !required.contains(key) && !schema_allows_null(property) {
+            let variants = vec![property.take(), serde_json::json!({ "type": "null" })];
+            *property = JsonValue::from_iter([("anyOf", JsonValue::Array(variants))]);
+        }
+        property_names.push(JsonValue::String(key.clone()));
+    }
+    object.insert("required".to_owned(), JsonValue::Array(property_names));
     object.insert("additionalProperties".to_owned(), JsonValue::Bool(false));
     Ok(())
 }
@@ -245,14 +240,8 @@ pub fn make_strict_json_schema(
     is_unsupported_keyword: Option<UnsupportedStrictSchemaKeywordCheck<'_>>,
 ) -> Result<JsonObject, ConstrainedSamplingError> {
     let root_error = || unsupported("root schema must have type object");
-    let mut cloned = schema.clone();
-    if !cloned.is_object() {
-        return Err(root_error());
-    }
-    make_json_schema_node_strict(&mut cloned, is_unsupported_keyword)?;
-    let JsonValue::Object(object) = cloned else {
-        return Err(root_error());
-    };
+    let mut object = schema.as_object().cloned().ok_or_else(root_error)?;
+    make_json_schema_object_strict(&mut object, is_unsupported_keyword)?;
     if !is_schema_type(&object, SchemaType::Object) {
         return Err(root_error());
     }
