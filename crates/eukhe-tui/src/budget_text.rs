@@ -55,14 +55,31 @@ fn utc_time(epoch_ms: u64) -> String {
     )
 }
 
-/// `amount` of `dimension` without its unit word.
-fn amount_text(dimension: BudgetDimension, amount: u64) -> String {
-    match dimension {
-        BudgetDimension::Cost => dollars(amount),
-        BudgetDimension::Tokens => tokens(amount),
-        BudgetDimension::Time => duration(amount),
-        BudgetDimension::ToolCalls | BudgetDimension::Requests => count(amount),
-    }
+#[derive(Clone, Copy)]
+enum Units {
+    Bare,
+    Status,
+    Report,
+}
+
+/// A ratio names the unit on the limit alone. Money and time carry their own.
+fn amount_text(dimension: BudgetDimension, amount: u64, units: Units) -> String {
+    let (mut text, suffix) = match (dimension, units) {
+        (BudgetDimension::Cost, _) => return dollars(amount),
+        (BudgetDimension::Time, _) => return duration(amount),
+        (BudgetDimension::Tokens, Units::Bare) => return tokens(amount),
+        (BudgetDimension::Tokens, Units::Status | Units::Report) => (tokens(amount), " tok"),
+        (BudgetDimension::ToolCalls | BudgetDimension::Requests, Units::Bare) => {
+            return count(amount)
+        }
+        (BudgetDimension::ToolCalls, Units::Status) => (count(amount), " calls"),
+        (BudgetDimension::Requests, Units::Status) => (count(amount), " req"),
+        (BudgetDimension::ToolCalls | BudgetDimension::Requests, Units::Report) => {
+            return format!("{} {}", count(amount), dimension.label());
+        }
+    };
+    text.push_str(suffix);
+    text
 }
 
 /// A count with thousands separators: `3,200`.
@@ -81,14 +98,7 @@ fn count(value: u64) -> String {
 /// `amount` of `dimension` with its unit as the budget line writes it:
 /// `$0.42`, `31.0k tok`, `3,200 requests`.
 fn long_amount(dimension: BudgetDimension, amount: u64) -> String {
-    match dimension {
-        BudgetDimension::ToolCalls | BudgetDimension::Requests => {
-            format!("{} {}", count(amount), dimension.label())
-        }
-        BudgetDimension::Cost | BudgetDimension::Tokens | BudgetDimension::Time => {
-            short_amount(dimension, amount)
-        }
-    }
+    amount_text(dimension, amount, Units::Report)
 }
 
 /// What a dimension without a limit is named in `no <name> limit`.
@@ -121,15 +131,16 @@ const SPENT_ORDER: [BudgetDimension; 4] = [
 
 /// The source a report gives `dimension`'s limit. A ledger written before
 /// runs were recorded (no kind) has only the principal's limits.
-fn source_of(report: &BudgetReport, dimension: BudgetDimension) -> LimitSource {
-    match report.sources.get(dimension) {
-        LimitSource::UntilFinished
-            if report.kind.is_none() && report.limits.get(dimension).is_some() =>
-        {
-            LimitSource::Set
-        }
-        source => source.clone(),
-    }
+fn limit_and_source(
+    report: &BudgetReport,
+    dimension: BudgetDimension,
+) -> (Option<u64>, &LimitSource) {
+    let limit = report.limits.get(dimension);
+    let source = match report.sources.get(dimension) {
+        LimitSource::UntilFinished if limit.is_some() && report.kind.is_none() => &LimitSource::Set,
+        source => source,
+    };
+    (limit, source)
 }
 
 /// The short word of who decided a limit, as the budget and status lines
@@ -172,15 +183,12 @@ pub fn limits_json(report: &BudgetReport) -> serde_json::Value {
             BudgetDimension::ToolCalls => "toolCalls",
             BudgetDimension::Requests => "requests",
         };
-        let limit = report
-            .limits
-            .get(dimension)
-            .map_or(LimitValue::Unlimited, LimitValue::At);
+        let (limit, source) = limit_and_source(report, dimension);
         map.insert(
             key.to_owned(),
             serde_json::json!({
-                "limit": limit,
-                "source": source_name(&source_of(report, dimension)),
+                "limit": limit.map_or(LimitValue::Unlimited, LimitValue::At),
+                "source": source_name(source),
             }),
         );
     }
@@ -197,25 +205,28 @@ fn used(report: &BudgetReport, dimension: BudgetDimension) -> u64 {
         .saturating_add(report.lent.get(dimension))
 }
 
-/// A limited dimension as used against its limit (time: what is left).
-fn against(
+/// Limited dimensions, in display order. Time shows what is left.
+fn limited_items(
     report: &BudgetReport,
-    dimension: BudgetDimension,
-    limit: u64,
     now_ms: u64,
-    format_limit: fn(BudgetDimension, u64) -> String,
-) -> String {
-    match dimension {
-        BudgetDimension::Time => format!("{} left", duration(time_left(report, now_ms))),
-        BudgetDimension::Cost
-        | BudgetDimension::Tokens
-        | BudgetDimension::ToolCalls
-        | BudgetDimension::Requests => format!(
-            "{}/{}",
-            amount_text(dimension, used(report, dimension)),
-            format_limit(dimension, limit)
-        ),
-    }
+    units: Units,
+) -> impl Iterator<Item = (Option<String>, String)> + '_ {
+    LIMITED_ORDER.into_iter().filter_map(move |dimension| {
+        let (limit, source) = limit_and_source(report, dimension);
+        let limit = limit?;
+        let item = match dimension {
+            BudgetDimension::Time => format!("{} left", duration(time_left(report, now_ms))),
+            BudgetDimension::Cost
+            | BudgetDimension::Tokens
+            | BudgetDimension::ToolCalls
+            | BudgetDimension::Requests => format!(
+                "{}/{}",
+                amount_text(dimension, used(report, dimension), Units::Bare),
+                amount_text(dimension, limit, units)
+            ),
+        };
+        Some((source_word(source), item))
+    })
 }
 
 /// `item` added to the group of `source`, a new group in order of first
@@ -242,27 +253,14 @@ fn phase_parts(report: &BudgetReport, parts: &mut Vec<String>) {
     }
 }
 
-/// The unit word after an amount of `dimension`.
-fn unit(dimension: BudgetDimension) -> &'static str {
-    match dimension {
-        BudgetDimension::Cost | BudgetDimension::Time => "",
-        BudgetDimension::Tokens => " tok",
-        BudgetDimension::ToolCalls => " calls",
-        BudgetDimension::Requests => " req",
-    }
-}
-
-fn short_amount(dimension: BudgetDimension, amount: u64) -> String {
-    format!("{}{}", amount_text(dimension, amount), unit(dimension))
-}
-
 /// The non-zero dimensions of `amounts`, each with its unit:
 /// `$0.42, 31.0k tok, 12 calls, 3 req`; `nothing` when all are zero.
 fn amounts_text(amounts: &BudgetAmounts) -> String {
     let parts: Vec<String> = BudgetDimension::ALL
         .into_iter()
-        .filter(|dimension| amounts.get(*dimension) > 0)
-        .map(|dimension| short_amount(dimension, amounts.get(dimension)))
+        .map(|dimension| (dimension, amounts.get(dimension)))
+        .filter(|&(_, amount)| amount > 0)
+        .map(|(dimension, amount)| amount_text(dimension, amount, Units::Status))
         .collect();
     if parts.is_empty() {
         "nothing".to_string()
@@ -317,19 +315,12 @@ fn time_left(report: &BudgetReport, now_ms: u64) -> u64 {
 #[must_use]
 pub fn report_line(report: &BudgetReport, now_ms: u64) -> String {
     let mut groups: Vec<(Option<String>, Vec<String>)> = Vec::new();
-    for dimension in LIMITED_ORDER {
-        if let Some(limit) = report.limits.get(dimension) {
-            let word = source_word(&source_of(report, dimension));
-            push_grouped(
-                &mut groups,
-                word,
-                against(report, dimension, limit, now_ms, long_amount),
-            );
-        }
+    for (word, item) in limited_items(report, now_ms, Units::Report) {
+        push_grouped(&mut groups, word, item);
     }
     for dimension in LIMITED_ORDER {
-        let source = source_of(report, dimension);
-        if report.limits.get(dimension).is_some() || source == LimitSource::UntilFinished {
+        let source = report.sources.get(dimension);
+        if report.limits.get(dimension).is_some() || *source == LimitSource::UntilFinished {
             continue;
         }
         let item = match dimension {
@@ -343,15 +334,16 @@ pub fn report_line(report: &BudgetReport, now_ms: u64) -> String {
                 limit_name(dimension)
             ),
         };
-        push_grouped(&mut groups, source_word(&source), item);
+        push_grouped(&mut groups, source_word(source), item);
     }
     for dimension in SPENT_ORDER {
-        let spent = used(report, dimension);
         if report.limits.get(dimension).is_none()
-            && source_of(report, dimension) == LimitSource::UntilFinished
-            && spent > 0
+            && *report.sources.get(dimension) == LimitSource::UntilFinished
         {
-            push_grouped(&mut groups, None, long_amount(dimension, spent));
+            let spent = used(report, dimension);
+            if spent > 0 {
+                push_grouped(&mut groups, None, long_amount(dimension, spent));
+            }
         }
     }
     let limited = groups.iter().any(|(word, _)| word.is_some());
@@ -384,13 +376,8 @@ pub fn report_line(report: &BudgetReport, now_ms: u64) -> String {
 #[must_use]
 pub fn status_text(report: &BudgetReport, now_ms: u64) -> String {
     let mut groups: Vec<(String, Vec<String>)> = Vec::new();
-    for dimension in LIMITED_ORDER {
-        let Some(limit) = report.limits.get(dimension) else {
-            continue;
-        };
-        let item = against(report, dimension, limit, now_ms, short_amount);
-        let word = source_word(&source_of(report, dimension)).unwrap_or_else(|| "set".to_owned());
-        push_grouped(&mut groups, word, item);
+    for (word, item) in limited_items(report, now_ms, Units::Status) {
+        push_grouped(&mut groups, word.unwrap_or_else(|| "set".to_owned()), item);
     }
     let mut parts: Vec<String> = groups
         .iter()
