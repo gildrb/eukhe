@@ -186,47 +186,36 @@ impl Markup {
                     .ok_or(LeakParseError::ToolCallUnclosed)?;
                 let mut rest = body[..close].trim_start();
                 while let Some(function) = rest.strip_prefix(FUNCTION_OPEN) {
-                    let tag_end = function
-                        .find('>')
-                        .ok_or(LeakParseError::FunctionTagUnended)?;
-                    let name = function[..tag_end].trim();
-                    if name.is_empty() {
-                        return Err(LeakParseError::FunctionTagNoName);
-                    }
-                    let function = &function[tag_end + 1..];
-                    let function_end = function.find(FUNCTION_CLOSE).ok_or_else(|| {
-                        LeakParseError::FunctionUnclosed {
+                    let (name, mut parameters, function_after) = named_tag(
+                        function,
+                        FUNCTION_CLOSE,
+                        LeakParseError::FunctionTagUnended,
+                        LeakParseError::FunctionTagNoName,
+                        |name| LeakParseError::FunctionUnclosed {
                             name: name.to_owned(),
-                        }
-                    })?;
-                    let mut parameters = &function[..function_end];
+                        },
+                    )?;
                     let mut arguments = JsonObject::new();
-                    while let Some(start) = parameters.find(PARAMETER_OPEN) {
-                        let parameter = &parameters[start + PARAMETER_OPEN.len()..];
-                        let tag_end = parameter
-                            .find('>')
-                            .ok_or(LeakParseError::ParameterTagUnended)?;
-                        let key = parameter[..tag_end].trim();
-                        if key.is_empty() {
-                            return Err(LeakParseError::ParameterTagNoName);
-                        }
-                        let parameter = &parameter[tag_end + 1..];
-                        let value_end = parameter.find(PARAMETER_CLOSE).ok_or_else(|| {
-                            LeakParseError::ParameterUnclosed {
+                    while let Some((_, parameter)) = parameters.split_once(PARAMETER_OPEN) {
+                        let (key, parameter, after) = named_tag(
+                            parameter,
+                            PARAMETER_CLOSE,
+                            LeakParseError::ParameterTagUnended,
+                            LeakParseError::ParameterTagNoName,
+                            |key| LeakParseError::ParameterUnclosed {
                                 key: key.to_owned(),
-                            }
-                        })?;
-                        let raw = &parameter[..value_end];
-                        let raw = raw.strip_prefix('\n').unwrap_or(raw);
+                            },
+                        )?;
+                        let raw = parameter.strip_prefix('\n').unwrap_or(parameter);
                         let raw = raw.strip_suffix('\n').unwrap_or(raw);
                         arguments.insert(key.to_owned(), json_or_string(raw));
-                        parameters = &parameter[value_end + PARAMETER_CLOSE.len()..];
+                        parameters = after;
                     }
                     calls.push(LeakedCall {
                         name: name.to_owned(),
                         arguments,
                     });
-                    rest = function[function_end + FUNCTION_CLOSE.len()..].trim_start();
+                    rest = function_after.trim_start();
                 }
                 Ok(close + TOOL_CALL_CLOSE.len())
             }
@@ -542,6 +531,22 @@ pub(crate) fn scan(text: &str) -> Leak {
         calls,
         text: kept,
     }
+}
+
+fn named_tag<'a>(
+    text: &'a str,
+    close: &str,
+    unended: LeakParseError,
+    unnamed: LeakParseError,
+    unclosed: impl FnOnce(&str) -> LeakParseError,
+) -> Result<(&'a str, &'a str, &'a str), LeakParseError> {
+    let (name, rest) = text.split_once('>').ok_or(unended)?;
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(unnamed);
+    }
+    let (body, after) = rest.split_once(close).ok_or_else(|| unclosed(name))?;
+    Ok((name, body, after))
 }
 
 /// The text after a DSML tag start: `open` (`<` or `</`), a pipe, `DSML`, a
