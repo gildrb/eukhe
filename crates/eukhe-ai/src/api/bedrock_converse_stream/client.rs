@@ -13,7 +13,6 @@
 // so the `Result` size is not worth boxing.
 #![allow(clippy::result_large_err)]
 
-use std::collections::VecDeque;
 use std::future::Future;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -23,7 +22,7 @@ use eukhe_types::pi_ai::{IndexMap, JsonObject, JsonValue, Model, ProviderRespons
 
 use super::client_config::{AwsCredentials, BedrockClientConfig, BedrockRequestHandler};
 use super::credentials::{resolve_default_credentials, resolve_default_region};
-use super::event_stream_codec::{decode_message, EventMessage, HeaderValue, MessageChunker};
+use super::event_stream_codec::{EventMessage, HeaderValue, MessageChunker};
 use super::retry::{sanitize_error_code, Retry, MAXIMUM_RETRY_DELAY_MS};
 use super::shape_codec::{deserialize_struct, Shape};
 use super::sigv4::{escape_uri, set_header, sign_request, SignableRequest, SigningScope};
@@ -528,25 +527,32 @@ impl BodyReader {
     }
 }
 
-/// The event stream of a `ConverseStream` response.
-pub(crate) struct ConverseStream {
+/// `send` reads the first item under the retry policy. Only the tail is
+/// read by the consumer, and only after handling the current item.
+pub(super) struct ConverseStream {
+    pub(super) first: Option<StreamItem>,
+    pub(super) tail: StreamReader,
+    /// `response.$metadata.requestId`.
+    pub(super) request_id: Option<String>,
+}
+
+pub(super) struct StreamReader {
     body: BodyReader,
     chunker: MessageChunker,
-    pending: VecDeque<Result<Vec<u8>, SdkError>>,
-    finished: bool,
-    first: Option<StreamItem>,
-    /// `response.$metadata.requestId`.
-    pub(crate) request_id: Option<String>,
 }
 
 /// A header value that must be present (`message.headers[name].value`).
-fn required_header<'a>(message: &'a EventMessage, name: &str) -> Result<&'a HeaderValue, SdkError> {
-    message.headers.get(name).ok_or_else(|| {
-        SdkError::plain(
-            "TypeError",
-            "Cannot read properties of undefined (reading 'value')",
-        )
-    })
+fn required_header(message: &EventMessage<'_>, name: &str) -> Result<String, SdkError> {
+    message
+        .headers
+        .get(name)
+        .map(HeaderValue::to_js_string)
+        .ok_or_else(|| {
+            SdkError::plain(
+                "TypeError",
+                "Cannot read properties of undefined (reading 'value')",
+            )
+        })
 }
 
 /// Both frame kinds carry the same modeled members. Unknown members must
@@ -597,7 +603,7 @@ enum MessageType {
 
 /// `getMessageUnmarshaller` + `deserializeEventStream` for one message:
 /// `Ok(None)` for an unknown event (skipped).
-fn unmarshal_message(message: &EventMessage) -> Result<Option<StreamItem>, BedrockFailure> {
+fn unmarshal_message(message: &EventMessage<'_>) -> Result<Option<StreamItem>, BedrockFailure> {
     let Some(message_type) = message.headers.get(":message-type") else {
         return Err(BedrockFailure::Sdk(SdkError::plain(
             "TypeError",
@@ -607,18 +613,14 @@ fn unmarshal_message(message: &EventMessage) -> Result<Option<StreamItem>, Bedro
     let message_type = match message_type {
         HeaderValue::String(kind) => parse_tag(kind),
         HeaderValue::Bool(_)
-        | HeaderValue::Byte(_)
-        | HeaderValue::Short(_)
         | HeaderValue::Integer(_)
-        | HeaderValue::Long(_)
         | HeaderValue::Binary(_)
-        | HeaderValue::Timestamp(_)
         | HeaderValue::Uuid(_) => None,
     };
     match message_type {
         Some(MessageType::Error) => {
-            let error_message = required_header(message, ":error-message")?.to_js_string();
-            let code = required_header(message, ":error-code")?.to_js_string();
+            let error_message = required_header(message, ":error-message")?;
+            let code = required_header(message, ":error-code")?;
             let error_message = if error_message.is_empty() {
                 "UnknownError".to_owned()
             } else {
@@ -627,8 +629,8 @@ fn unmarshal_message(message: &EventMessage) -> Result<Option<StreamItem>, Bedro
             Err(BedrockFailure::Sdk(SdkError::plain(code, error_message)))
         }
         Some(MessageType::Exception) => {
-            let code = required_header(message, ":exception-type")?.to_js_string();
-            Err(match read_event_member(&code, &message.body)? {
+            let code = required_header(message, ":exception-type")?;
+            Err(match read_event_member(&code, message.body)? {
                 Some(StreamValue::Exception(error, _)) => BedrockFailure::Sdk(error),
                 // A non-error member thrown as a bare object.
                 Some(StreamValue::Data(value)) => BedrockFailure::Thrown(
@@ -636,16 +638,13 @@ fn unmarshal_message(message: &EventMessage) -> Result<Option<StreamItem>, Bedro
                 ),
                 None => BedrockFailure::Sdk(SdkError::plain(
                     code,
-                    String::from_utf8_lossy(&message.body).into_owned(),
+                    String::from_utf8_lossy(message.body).into_owned(),
                 )),
             })
         }
         Some(MessageType::Event) => {
-            let member = required_header(message, ":event-type")?.to_js_string();
-            Ok(
-                read_event_member(&member, &message.body)?
-                    .map(|value| StreamItem { member, value }),
-            )
+            let member = required_header(message, ":event-type")?;
+            Ok(read_event_member(&member, message.body)?.map(|value| StreamItem { member, value }))
         }
         None => {
             let event_type = message
@@ -692,70 +691,22 @@ fn stream_exception(name: &str, data: &JsonObject) -> SdkError {
     }
 }
 
-impl ConverseStream {
-    fn new(body: BodyReader, request_id: Option<String>) -> Self {
-        Self {
-            body,
-            chunker: MessageChunker::default(),
-            pending: VecDeque::new(),
-            finished: false,
-            first: None,
-            request_id,
-        }
-    }
-
-    /// The next raw message, `None` at the end of the body.
-    async fn next_message(&mut self) -> Result<Option<Vec<u8>>, SdkError> {
+impl StreamReader {
+    /// Drain buffered frames before polling the transport, even on abort.
+    pub(super) async fn read_item(&mut self) -> Result<Option<StreamItem>, BedrockFailure> {
         loop {
-            if let Some(message) = self.pending.pop_front() {
-                return message.map(Some);
+            while let Some(message) = self.chunker.next_message().map_err(plain_from_error)? {
+                if let Some(item) = unmarshal_message(&message)? {
+                    return Ok(Some(item));
+                }
             }
-            if self.finished {
-                return Ok(None);
-            }
-            if let Some(chunk) = self.body.chunk().await? {
-                self.pending.extend(
-                    self.chunker
-                        .push(&chunk)
-                        .into_iter()
-                        .map(|message| message.map_err(plain_from_error)),
-                );
-            } else {
-                self.finished = true;
+            let Some(chunk) = self.body.chunk().await? else {
                 self.chunker.finish().map_err(plain_from_error)?;
-            }
-        }
-    }
-
-    async fn read_item(&mut self) -> Result<Option<StreamItem>, BedrockFailure> {
-        loop {
-            let Some(bytes) = self.next_message().await.map_err(BedrockFailure::Sdk)? else {
                 return Ok(None);
             };
-            let message = decode_message(&bytes)
-                .map_err(|error| BedrockFailure::Sdk(plain_from_error(error)))?;
-            if let Some(item) = unmarshal_message(&message)? {
-                return Ok(Some(item));
-            }
+            self.chunker.append(&chunk);
         }
     }
-
-    /// The next stream item (TS `for await (const item of response.stream)`).
-    pub(crate) async fn next_item(&mut self) -> Result<Option<StreamItem>, BedrockFailure> {
-        if let Some(first) = self.first.take() {
-            return Ok(Some(first));
-        }
-        self.read_item().await
-    }
-}
-
-/// The outcome of one attempt.
-enum AttemptError {
-    /// An SDK error, subject to the retry strategy.
-    Sdk(SdkError),
-    /// A non-SDK failure (the `onResponse` callback, a bare thrown object):
-    /// not retried.
-    Fatal(BedrockFailure),
 }
 
 /// How a request authenticates. The client config builder fixes it once: the
@@ -769,13 +720,13 @@ enum Auth<'a> {
 /// TS `client.send(command, { abortSignal })`.
 // Mirrors the SDK middleware stack in order; splitting it would hide that.
 #[allow(clippy::too_many_lines)]
-pub(crate) async fn send(request: SendRequest<'_>) -> Result<ConverseStream, BedrockFailure> {
+pub(super) async fn send(request: SendRequest<'_>) -> Result<ConverseStream, BedrockFailure> {
     let config = request.config;
     let region = match &config.region {
         Some(region) => region.clone(),
         None => resolve_default_region(config.profile.as_deref(), request.signal).await?,
     };
-    let endpoint = resolve_endpoint(config, &region).map_err(BedrockFailure::Sdk)?;
+    let endpoint = resolve_endpoint(config, &region)?;
     let auth = match (&config.token, &config.credentials) {
         (Some(token), _) => Auth::Bearer(token.as_str()),
         (None, Some(credentials)) => Auth::SigV4(credentials.clone()),
@@ -789,14 +740,14 @@ pub(crate) async fn send(request: SendRequest<'_>) -> Result<ConverseStream, Bed
             .await?,
         ),
     };
-    let client = http_client(&config.request_handler).map_err(BedrockFailure::Sdk)?;
+    let client = http_client(&config.request_handler)?;
 
     let path = format!(
         "{}/model/{}/converse-stream",
         endpoint.path().trim_end_matches('/'),
         escape_uri(&request.model_id)
     );
-    let mut url = endpoint.clone();
+    let mut url = endpoint;
     url.set_path(&path);
     let host_str = url.host_str().unwrap_or_default();
     let host = url
@@ -844,10 +795,9 @@ pub(crate) async fn send(request: SendRequest<'_>) -> Result<ConverseStream, Bed
             format!("attempt={}; max={max_attempts}", attempts + 1),
         );
         let outcome = attempt(&request, &client, &url, &region, &auth, headers, &mut clock).await;
-        let error = match outcome {
-            Ok(stream) => return Ok(stream),
-            Err(AttemptError::Fatal(failure)) => return Err(failure),
-            Err(AttemptError::Sdk(error)) => error,
+        // Callbacks and bare thrown objects bypass SDK retries.
+        let Err(BedrockFailure::Sdk(error)) = outcome else {
+            return outcome;
         };
         let Some(retry) = retry_for(&error).filter(|_| attempts + 1 < max_attempts) else {
             return Err(BedrockFailure::Sdk(error));
@@ -868,16 +818,15 @@ async fn attempt(
     auth: &Auth<'_>,
     mut headers: Vec<(String, String)>,
     clock: &mut ClockSkew,
-) -> Result<ConverseStream, AttemptError> {
+) -> Result<ConverseStream, BedrockFailure> {
     if request.signal.is_some_and(AbortSignal::aborted) {
-        return Err(AttemptError::Sdk(request_aborted()));
+        return Err(request_aborted().into());
     }
-    let path = url.path().to_owned();
     match auth {
         Auth::SigV4(credentials) => sign_request(
             &mut SignableRequest {
                 method: "POST",
-                path: &path,
+                path: url.path(),
                 headers: &mut headers,
                 body: request.body.as_bytes(),
             },
@@ -897,9 +846,9 @@ async fn attempt(
     }
     let send = builder.body(request.body.clone()).send();
     let Some(response) = race_abort(send, request.signal).await else {
-        return Err(AttemptError::Sdk(request_aborted()));
+        return Err(request_aborted().into());
     };
-    let response = response.map_err(|error| AttemptError::Sdk(connection_error(&error, url)))?;
+    let response = response.map_err(|error| connection_error(&error, url))?;
 
     let status = response.status().as_u16();
     let headers = response_headers(&response);
@@ -912,8 +861,7 @@ async fn attempt(
             },
             request.model,
         )
-        .await
-        .map_err(|thrown| AttemptError::Fatal(BedrockFailure::Thrown(thrown)))?;
+        .await?;
     }
     let signed = matches!(auth, Auth::SigV4(_));
     let mut body = BodyReader {
@@ -928,23 +876,27 @@ async fn attempt(
                 metadata.clock_skew_corrected = true;
             }
         }
-        return Err(AttemptError::Sdk(error));
+        return Err(error.into());
     }
     if signed {
         clock.update(&headers);
     }
 
-    let mut stream = ConverseStream::new(body, metadata_request_id(&headers));
-    // `deserializeEventStream` reads the first event inside `send`.
-    match stream.read_item().await {
-        Ok(first) => {
-            stream.first = first;
-            Ok(stream)
+    let mut tail = StreamReader {
+        body,
+        chunker: MessageChunker::default(),
+    };
+    // Only the eager read gets deserialization metadata and can trigger a retry.
+    match tail.read_item().await {
+        Ok(first) => Ok(ConverseStream {
+            first,
+            tail,
+            request_id: metadata_request_id(&headers),
+        }),
+        Err(BedrockFailure::Sdk(error)) => {
+            Err(with_deserialization_context(error, status, &headers).into())
         }
-        Err(BedrockFailure::Sdk(error)) => Err(AttemptError::Sdk(with_deserialization_context(
-            error, status, &headers,
-        ))),
-        Err(failure @ BedrockFailure::Thrown(_)) => Err(AttemptError::Fatal(failure)),
+        Err(failure @ BedrockFailure::Thrown(_)) => Err(failure),
     }
 }
 

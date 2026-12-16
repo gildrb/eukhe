@@ -7,9 +7,13 @@
 // Decode failures are the thrown JS `Error`s (`ErrorObject`); cold path.
 #![allow(clippy::result_large_err)]
 
+use std::borrow::Cow;
+
 use eukhe_types::pi_ai::IndexMap;
+use uuid::Uuid;
 
 use crate::utils::diagnostics::ErrorObject;
+use crate::utils::text::join_with;
 
 const PRELUDE_MEMBER_LENGTH: usize = 4;
 const PRELUDE_LENGTH: usize = PRELUDE_MEMBER_LENGTH * 2;
@@ -21,34 +25,23 @@ const OUT_OF_BOUNDS: &str = "Offset is outside the bounds of the DataView";
 
 /// One event-stream header value.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum HeaderValue {
+pub(crate) enum HeaderValue<'a> {
     Bool(bool),
-    Byte(i8),
-    Short(i16),
-    Integer(i32),
-    Long(i64),
-    Binary(Vec<u8>),
-    String(String),
-    /// Milliseconds since the epoch.
-    Timestamp(i64),
-    Uuid(String),
+    Integer(i64),
+    Binary(&'a [u8]),
+    String(Cow<'a, str>),
+    Uuid(Uuid),
 }
 
-impl HeaderValue {
+impl HeaderValue<'_> {
     /// JS `String(header.value)` (timestamps as their epoch milliseconds).
     pub(crate) fn to_js_string(&self) -> String {
         match self {
             Self::Bool(value) => value.to_string(),
-            Self::Byte(value) => value.to_string(),
-            Self::Short(value) => value.to_string(),
             Self::Integer(value) => value.to_string(),
-            Self::Long(value) | Self::Timestamp(value) => value.to_string(),
-            Self::Binary(bytes) => bytes
-                .iter()
-                .map(u8::to_string)
-                .collect::<Vec<_>>()
-                .join(","),
-            Self::String(value) | Self::Uuid(value) => value.clone(),
+            Self::Binary(bytes) => join_with(",", bytes.iter().map(u8::to_string)),
+            Self::String(value) => value.to_string(),
+            Self::Uuid(value) => value.to_string(),
         }
     }
 }
@@ -56,9 +49,9 @@ impl HeaderValue {
 /// A decoded message: headers (a later duplicate replaces an earlier one, as
 /// in the SDK's header object) and the body bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct EventMessage {
-    pub(crate) headers: IndexMap<String, HeaderValue>,
-    pub(crate) body: Vec<u8>,
+pub(crate) struct EventMessage<'a> {
+    pub(crate) headers: IndexMap<Cow<'a, str>, HeaderValue<'a>>,
+    pub(crate) body: &'a [u8],
 }
 
 fn range_error() -> ErrorObject {
@@ -69,56 +62,39 @@ fn range_error() -> ErrorObject {
 /// by their length prelude.
 #[derive(Default)]
 pub(crate) struct MessageChunker {
-    prefix: [u8; PRELUDE_MEMBER_LENGTH],
-    prefix_len: usize,
-    message: Vec<u8>,
-    total_length: usize,
+    buffer: Vec<u8>,
+    consumed: usize,
 }
 
 impl MessageChunker {
-    /// Feed one body chunk: the messages it completes, in order; a framing
-    /// failure ends the list (and the stream).
-    pub(crate) fn push(&mut self, chunk: &[u8]) -> Vec<Result<Vec<u8>, ErrorObject>> {
-        let mut out = Vec::new();
-        let mut offset = 0;
-        while offset < chunk.len() {
-            if self.message.is_empty() {
-                let wanted = PRELUDE_MEMBER_LENGTH - self.prefix_len;
-                let take = wanted.min(chunk.len() - offset);
-                self.prefix[self.prefix_len..self.prefix_len + take]
-                    .copy_from_slice(&chunk[offset..offset + take]);
-                self.prefix_len += take;
-                offset += take;
-                if self.prefix_len < PRELUDE_MEMBER_LENGTH {
-                    break;
-                }
-                self.prefix_len = 0;
-                let size = u32::from_be_bytes(self.prefix) as usize;
-                if size < PRELUDE_MEMBER_LENGTH {
-                    // `new DataView(new Uint8Array(size).buffer).setUint32(0, …)`.
-                    out.push(Err(range_error()));
-                    return out;
-                }
-                self.message = Vec::with_capacity(size);
-                self.message.extend_from_slice(&self.prefix);
-                self.total_length = size;
-            }
-            let take = (self.total_length - self.message.len()).min(chunk.len() - offset);
-            self.message
-                .extend_from_slice(&chunk[offset..offset + take]);
-            offset += take;
-            if self.message.len() == self.total_length {
-                out.push(Ok(std::mem::take(&mut self.message)));
-            }
-        }
-        out
+    /// Compact only when another chunk is needed, never between frames.
+    pub(crate) fn append(&mut self, chunk: &[u8]) {
+        self.buffer.drain(..self.consumed);
+        self.consumed = 0;
+        self.buffer.extend_from_slice(chunk);
     }
 
-    /// The end of the body: an incomplete message is a truncation.
+    /// The length prelude bounds the frame before any checksum or header read.
+    pub(crate) fn next_message(&mut self) -> Result<Option<EventMessage<'_>>, ErrorObject> {
+        let remaining = &self.buffer[self.consumed..];
+        if remaining.len() < PRELUDE_MEMBER_LENGTH {
+            return Ok(None);
+        }
+        let size = read_u32(remaining, 0) as usize;
+        if size < PRELUDE_MEMBER_LENGTH {
+            return Err(range_error());
+        }
+        let Some(frame) = remaining.get(..size) else {
+            return Ok(None);
+        };
+        self.consumed += size;
+        decode_message(frame).map(Some)
+    }
+
+    /// After draining all complete messages, the SDK ignores a partial
+    /// length prefix but rejects a truncated frame with a known length.
     pub(crate) fn finish(&self) -> Result<(), ErrorObject> {
-        // The SDK ignores a partial prefix. Once the length is known a
-        // complete message has already been emitted by `push`.
-        if !self.message.is_empty() {
+        if self.buffer.len() - self.consumed >= PRELUDE_MEMBER_LENGTH {
             return Err(ErrorObject::new("Truncated event message received."));
         }
         Ok(())
@@ -129,18 +105,12 @@ fn read_u32(bytes: &[u8], at: usize) -> u32 {
     u32::from_be_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
 }
 
-/// `EventStreamCodec.decode`.
-pub(crate) fn decode_message(message: &[u8]) -> Result<EventMessage, ErrorObject> {
+/// `EventStreamCodec.decode` of exactly one length-delimited frame.
+fn decode_message(message: &[u8]) -> Result<EventMessage<'_>, ErrorObject> {
     let byte_length = message.len();
     if byte_length < MINIMUM_MESSAGE_LENGTH {
         return Err(ErrorObject::new(
             "Provided message too short to accommodate event stream message overhead",
-        ));
-    }
-    let message_length = read_u32(message, 0) as usize;
-    if byte_length != message_length {
-        return Err(ErrorObject::new(
-            "Reported message length does not match received message length",
         ));
     }
     let header_length = read_u32(message, PRELUDE_MEMBER_LENGTH) as usize;
@@ -167,64 +137,52 @@ pub(crate) fn decode_message(message: &[u8]) -> Result<EventMessage, ErrorObject
         .ok_or_else(|| ErrorObject::named("RangeError", "Invalid typed array length"))?;
     Ok(EventMessage {
         headers: parse_headers(headers)?,
-        body: body.to_vec(),
+        body,
     })
 }
 
 /// A bounds-checked reader over the header section.
 struct HeaderReader<'a>(&'a [u8]);
 
-impl HeaderReader<'_> {
+impl<'a> HeaderReader<'a> {
     fn read<const N: usize>(&mut self) -> Result<[u8; N], ErrorObject> {
         let (bytes, rest) = self.0.split_first_chunk().ok_or_else(range_error)?;
         self.0 = rest;
         Ok(*bytes)
     }
 
-    fn take(&mut self, length: usize) -> Result<&[u8], ErrorObject> {
+    fn take(&mut self, length: usize) -> Result<&'a [u8], ErrorObject> {
         let (bytes, rest) = self.0.split_at_checked(length).ok_or_else(range_error)?;
         self.0 = rest;
         Ok(bytes)
     }
 
-    fn length_prefixed(&mut self) -> Result<&[u8], ErrorObject> {
+    fn length_prefixed(&mut self) -> Result<&'a [u8], ErrorObject> {
         let length = usize::from(u16::from_be_bytes(self.read()?));
         self.take(length)
     }
 }
 
 /// `HeaderMarshaller.parse`.
-fn parse_headers(bytes: &[u8]) -> Result<IndexMap<String, HeaderValue>, ErrorObject> {
+fn parse_headers(bytes: &[u8]) -> Result<IndexMap<Cow<'_, str>, HeaderValue<'_>>, ErrorObject> {
     let mut out = IndexMap::new();
     let mut reader = HeaderReader(bytes);
     while !reader.0.is_empty() {
         let [name_length] = reader.read()?;
-        let name = String::from_utf8_lossy(reader.take(usize::from(name_length))?).into_owned();
+        let name = String::from_utf8_lossy(reader.take(usize::from(name_length))?);
         let [tag] = reader.read()?;
         let value = match tag {
             0 => HeaderValue::Bool(true),
             1 => HeaderValue::Bool(false),
-            2 => HeaderValue::Byte(i8::from_be_bytes(reader.read()?)),
-            3 => HeaderValue::Short(i16::from_be_bytes(reader.read()?)),
-            4 => HeaderValue::Integer(i32::from_be_bytes(reader.read()?)),
-            5 => HeaderValue::Long(i64::from_be_bytes(reader.read()?)),
-            6 => HeaderValue::Binary(reader.length_prefixed()?.to_vec()),
-            7 => {
-                HeaderValue::String(String::from_utf8_lossy(reader.length_prefixed()?).into_owned())
-            }
-            8 => HeaderValue::Timestamp(i64::from_be_bytes(reader.read()?)),
-            9 => {
-                let uuid = hex::encode(reader.take(16)?);
-                HeaderValue::Uuid(format!(
-                    "{}-{}-{}-{}-{}",
-                    &uuid[..8],
-                    &uuid[8..12],
-                    &uuid[12..16],
-                    &uuid[16..20],
-                    &uuid[20..]
-                ))
-            }
-            _ => return Err(ErrorObject::new("Unrecognized header type tag")),
+            2 => HeaderValue::Integer(i64::from(i8::from_be_bytes(reader.read()?))),
+            3 => HeaderValue::Integer(i64::from(i16::from_be_bytes(reader.read()?))),
+            4 => HeaderValue::Integer(i64::from(i32::from_be_bytes(reader.read()?))),
+            // Timestamps (epoch milliseconds) and longs both render as signed integers.
+            5 | 8 => HeaderValue::Integer(i64::from_be_bytes(reader.read()?)),
+            6 => HeaderValue::Binary(reader.length_prefixed()?),
+            7 => HeaderValue::String(String::from_utf8_lossy(reader.length_prefixed()?)),
+            9 => HeaderValue::Uuid(Uuid::from_bytes(reader.read()?)),
+            10..=u8::MAX => return Err(ErrorObject::new("Unrecognized header type tag")),
         };
         out.insert(name, value);
     }
@@ -276,28 +234,38 @@ mod tests {
     fn reassembles_messages_split_across_chunks() {
         let first = event(r#"{"role":"assistant"}"#);
         let second = event("{}");
-        let mut bytes = first.clone();
+        let mut bytes = first;
         bytes.extend_from_slice(&second);
         let mut chunker = MessageChunker::default();
         let mut messages = Vec::new();
         for chunk in bytes.chunks(3) {
-            messages.extend(chunker.push(chunk));
+            chunker.append(chunk);
+            while let Some(message) = chunker.next_message().expect("valid frame") {
+                messages.push((
+                    message.headers[":event-type"].to_js_string(),
+                    message.body.to_vec(),
+                ));
+            }
         }
-        assert_eq!(messages, vec![Ok(first.clone()), Ok(second)]);
-        assert_eq!(chunker.finish(), Ok(()));
-        let decoded = decode_message(&first).expect("decodes");
         assert_eq!(
-            decoded.headers.get(":event-type"),
-            Some(&HeaderValue::String("messageStart".into()))
+            messages,
+            vec![
+                (
+                    "messageStart".to_owned(),
+                    br#"{"role":"assistant"}"#.to_vec()
+                ),
+                ("messageStart".to_owned(), b"{}".to_vec()),
+            ]
         );
-        assert_eq!(decoded.body, br#"{"role":"assistant"}"#);
+        assert_eq!(chunker.finish(), Ok(()));
     }
 
     #[test]
     fn reports_truncation_at_the_end_of_the_body() {
         let message = event("{}");
         let mut chunker = MessageChunker::default();
-        assert_eq!(chunker.push(&message[..message.len() - 3]).len(), 0);
+        chunker.append(&message[..message.len() - 3]);
+        assert_eq!(chunker.next_message(), Ok(None));
         assert_eq!(
             chunker.finish(),
             Err(ErrorObject::new("Truncated event message received."))
@@ -311,8 +279,10 @@ mod tests {
         message[last] ^= 0xff;
         let expected = read_u32(&message, message.len() - 4);
         let actual = crc32fast::hash(&message[..message.len() - 4]);
+        let mut chunker = MessageChunker::default();
+        chunker.append(&message);
         assert_eq!(
-            decode_message(&message),
+            chunker.next_message(),
             Err(ErrorObject::new(format!(
                 "The message checksum ({actual}) did not match the expected value of {expected}"
             )))

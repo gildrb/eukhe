@@ -43,7 +43,7 @@ pub use client_config::{AwsCredentials, BedrockClientConfig, BedrockRequestHandl
 pub use convert::{map_thinking_level_to_effort, supports_prompt_caching};
 pub(crate) use credentials::js_date_parse;
 
-use self::client::{BedrockFailure, SendRequest, StreamValue};
+use self::client::{BedrockFailure, SendRequest, StreamItem, StreamValue};
 use self::events::{handle_metadata, StreamBlocks};
 use super::cache_breakpoints::{excess_breakpoints_error, placed_marks};
 use super::lazy::lazy_stream;
@@ -519,60 +519,13 @@ impl StreamRun<'_> {
         .await?;
         self.response_request_id = normalize_diagnostic_value(response.request_id.as_deref());
 
-        while let Some(item) = response.next_item().await? {
+        let mut next = response.first;
+        while let Some(item) = next {
             if let Some(on_event) = &self.options.stream.on_provider_stream_event {
                 on_event(&item.to_json(), self.model).await?;
             }
-            let data = match item.value {
-                // Modeled exceptions carried as events reach the hook before failing.
-                StreamValue::Exception(error, _) => return Err(BedrockFailure::Sdk(error)),
-                StreamValue::Data(data) => data,
-            };
-            if !js_truthy(&data) {
-                continue;
-            }
-            let empty = JsonObject::new();
-            let event = data.as_object().unwrap_or(&empty);
-            match parse_tag(&item.member) {
-                Some(StreamMember::MessageStart) => {
-                    if wire_tag(&data, "role") != Some(Role::Assistant) {
-                        return Err(error(
-                            "Unexpected assistant message start but got user message start instead",
-                        ));
-                    }
-                    self.target.push_partial(&self.output, |partial| {
-                        AssistantMessageEvent::Start { partial }
-                    });
-                }
-                Some(StreamMember::ContentBlockStart) => {
-                    self.blocks
-                        .handle_content_block_start(event, &mut self.output, self.target);
-                }
-                Some(StreamMember::ContentBlockDelta) => {
-                    self.blocks
-                        .handle_content_block_delta(event, &mut self.output, self.target);
-                }
-                Some(StreamMember::ContentBlockStop) => {
-                    self.blocks
-                        .handle_content_block_stop(event, &mut self.output, self.target);
-                }
-                Some(StreamMember::MessageStop) => {
-                    let raw = event
-                        .get("stopReason")
-                        .filter(|reason| !reason.is_null())
-                        .map(js_to_string);
-                    let (stop_reason, error_message) = convert::map_stop_reason(raw.as_deref());
-                    self.output.raw_stop_reason = raw;
-                    self.output.stop_reason = stop_reason;
-                    if let Some(message) = error_message {
-                        self.output.error_message = Some(message);
-                    }
-                }
-                Some(StreamMember::Metadata) => {
-                    handle_metadata(event, self.model, &mut self.output);
-                }
-                None => {}
-            }
+            self.apply_event(item)?;
+            next = response.tail.read_item().await?;
         }
 
         super::finish_checks(
@@ -581,6 +534,61 @@ impl StreamRun<'_> {
             "Bedrock stream ended without a stop reason",
         )
         .map_err(BedrockFailure::Thrown)
+    }
+
+    fn apply_event(&mut self, item: StreamItem) -> Result<(), BedrockFailure> {
+        let data = match item.value {
+            // Modeled exceptions carried as events reach the hook before failing.
+            StreamValue::Exception(error, _) => return Err(BedrockFailure::Sdk(error)),
+            StreamValue::Data(data) => data,
+        };
+        if !js_truthy(&data) {
+            return Ok(());
+        }
+        let empty = JsonObject::new();
+        let event = data.as_object().unwrap_or(&empty);
+        match parse_tag(&item.member) {
+            Some(StreamMember::MessageStart) => {
+                if wire_tag(&data, "role") != Some(Role::Assistant) {
+                    return Err(error(
+                        "Unexpected assistant message start but got user message start instead",
+                    ));
+                }
+                self.target
+                    .push_partial(&self.output, |partial| AssistantMessageEvent::Start {
+                        partial,
+                    });
+            }
+            Some(StreamMember::ContentBlockStart) => {
+                self.blocks
+                    .handle_content_block_start(event, &mut self.output, self.target);
+            }
+            Some(StreamMember::ContentBlockDelta) => {
+                self.blocks
+                    .handle_content_block_delta(event, &mut self.output, self.target);
+            }
+            Some(StreamMember::ContentBlockStop) => {
+                self.blocks
+                    .handle_content_block_stop(event, &mut self.output, self.target);
+            }
+            Some(StreamMember::MessageStop) => {
+                let raw = event
+                    .get("stopReason")
+                    .filter(|reason| !reason.is_null())
+                    .map(js_to_string);
+                let (stop_reason, error_message) = convert::map_stop_reason(raw.as_deref());
+                self.output.raw_stop_reason = raw;
+                self.output.stop_reason = stop_reason;
+                if let Some(message) = error_message {
+                    self.output.error_message = Some(message);
+                }
+            }
+            Some(StreamMember::Metadata) => {
+                handle_metadata(event, self.model, &mut self.output);
+            }
+            None => {}
+        }
+        Ok(())
     }
 }
 
