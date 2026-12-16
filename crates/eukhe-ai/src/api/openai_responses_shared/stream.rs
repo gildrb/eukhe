@@ -146,10 +146,21 @@ impl CustomInput {
     }
 }
 
+/// Whether the call holds a final parse of its buffered text. A
+/// streaming preview may have auto-closed truncated JSON.
+#[derive(PartialEq, Eq)]
+enum ArgumentParse {
+    Pending,
+    Final,
+}
+
 /// One buffer per unfinished tool call, even when a later item reuses
 /// its output index. Only the matching kind of event can update it.
 enum ToolScratch {
-    Function(String),
+    Function {
+        partial: String,
+        parse: ArgumentParse,
+    },
     Custom(CustomInput),
 }
 
@@ -278,7 +289,10 @@ impl<'a> Processor<'a> {
                         .get("arguments")
                         .filter(|value| js_truthy(value))
                         .map_or_default(js_to_string);
-                    ToolScratch::Function(partial)
+                    ToolScratch::Function {
+                        partial,
+                        parse: ArgumentParse::Pending,
+                    }
                 };
                 self.scratch.insert(content_index, scratch);
                 let block = ToolCall {
@@ -511,7 +525,7 @@ impl<'a> Processor<'a> {
                 });
             }
             Some(EventType::FunctionCallArgumentsDelta | EventType::FunctionCallArgumentsDone) => {
-                let Some((index, block, ToolScratch::Function(partial))) =
+                let Some((index, block, ToolScratch::Function { partial, parse })) =
                     self.tool_input(&slot_key(event))
                 else {
                     return Ok(());
@@ -520,10 +534,12 @@ impl<'a> Processor<'a> {
                     let delta = template(event.get("delta"));
                     partial.push_str(&delta);
                     block.arguments = parse_streaming_json_object(Some(partial));
+                    *parse = ArgumentParse::Pending;
                     self.push_tool_call_delta(index, Some(delta));
                 } else {
                     let arguments = template(event.get("arguments"));
                     block.arguments = parse_tool_call_arguments(Some(&arguments));
+                    *parse = ArgumentParse::Final;
                     let previous = std::mem::replace(partial, arguments);
                     match partial.strip_prefix(&previous) {
                         Some("") => {}
@@ -646,19 +662,18 @@ impl<'a> Processor<'a> {
                 AssistantContentBlock::ToolCall(block),
             ) => {
                 match (kind, self.scratch.get_mut(&content_index)) {
-                    (ItemType::FunctionCall, Some(ToolScratch::Function(partial))) => {
-                        let source = item
-                            .get("arguments")
-                            .filter(|value| js_truthy(value))
-                            .map(js_to_string);
-                        let arguments = source.as_deref().unwrap_or_else(|| {
-                            if partial.is_empty() {
-                                "{}"
-                            } else {
-                                partial
-                            }
-                        });
-                        block.arguments = parse_tool_call_arguments(Some(arguments));
+                    (ItemType::FunctionCall, Some(ToolScratch::Function { partial, parse })) => {
+                        let source = item.get("arguments").filter(|value| js_truthy(value));
+                        // A final parse already represents the same text. A delta,
+                        // even an empty one, leaves a streaming preview instead.
+                        if *parse == ArgumentParse::Pending
+                            || source.is_some_and(|value| value.as_str() != Some(partial.as_str()))
+                        {
+                            let source = source.map(js_to_string);
+                            block.arguments = parse_tool_call_arguments(Some(
+                                source.as_deref().unwrap_or(partial),
+                            ));
+                        }
                     }
                     (ItemType::CustomToolCall, Some(ToolScratch::Custom(custom))) => {
                         let input = item
