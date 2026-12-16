@@ -39,22 +39,18 @@ fn flush_sse_event(state: &mut SseDecoderState) -> Option<ServerSentEvent> {
     Some(event)
 }
 
-fn decode_sse_line(line: &str, state: &mut SseDecoderState) -> Option<ServerSentEvent> {
-    if line.is_empty() {
-        return flush_sse_event(state);
-    }
-    state.raw.push(line.to_owned());
-    if line.starts_with(':') {
-        return None;
-    }
-    let (field_name, value) = line.split_once(':').unwrap_or((line, ""));
+/// Retain the raw line for diagnostics. A comment starts with `:`, so its
+/// field name is empty and it has no effect on the event or data.
+fn record_sse_line(bytes: &[u8], state: &mut SseDecoderState) {
+    let line = String::from_utf8_lossy(bytes).into_owned();
+    let (field_name, value) = line.split_once(':').unwrap_or((line.as_str(), ""));
     let value = value.strip_prefix(' ').unwrap_or(value);
     match field_name {
         "event" => state.event = Some(value.to_owned()),
         "data" => state.data.push(value.to_owned()),
         _ => {}
     }
-    None
+    state.raw.push(line);
 }
 
 /// TS `consumeLine` on a byte buffer: the line before the first CR, LF, or
@@ -81,29 +77,31 @@ pub(crate) struct SseDecoder {
 
 impl SseDecoder {
     /// Feed one chunk; returns the events it completes.
-    pub(crate) fn push(&mut self, chunk: &[u8]) -> Vec<ServerSentEvent> {
-        self.buffer.extend_from_slice(chunk);
+    pub(crate) fn push(&mut self, mut chunk: &[u8]) -> Vec<ServerSentEvent> {
         let mut events = Vec::new();
-        let mut start = 0;
-        while let Some((line, consumed)) = consume_line(&self.buffer[start..]) {
-            let line = String::from_utf8_lossy(line).into_owned();
-            start += consumed;
-            events.extend(decode_sse_line(&line, &mut self.state));
+        while let Some((line, consumed)) = consume_line(chunk) {
+            chunk = &chunk[consumed..];
+            if !self.buffer.is_empty() {
+                self.buffer.extend_from_slice(line);
+                record_sse_line(&self.buffer, &mut self.state);
+                self.buffer.clear();
+            } else if line.is_empty() {
+                events.extend(flush_sse_event(&mut self.state));
+            } else {
+                record_sse_line(line, &mut self.state);
+            }
         }
-        self.buffer.drain(..start);
+        self.buffer.extend_from_slice(chunk);
         events
     }
 
     /// End of body: the trailing partial line and any unterminated event.
-    pub(crate) fn finish(&mut self) -> Vec<ServerSentEvent> {
-        let mut events = Vec::new();
+    pub(crate) fn finish(&mut self) -> Option<ServerSentEvent> {
         if !self.buffer.is_empty() {
-            let line = String::from_utf8_lossy(&self.buffer).into_owned();
+            record_sse_line(&self.buffer, &mut self.state);
             self.buffer.clear();
-            events.extend(decode_sse_line(&line, &mut self.state));
         }
-        events.extend(flush_sse_event(&mut self.state));
-        events
+        flush_sse_event(&mut self.state)
     }
 }
 
@@ -137,8 +135,8 @@ impl EventStreamError {
 pub(crate) struct AnthropicEvents {
     response: reqwest::Response,
     decoder: SseDecoder,
-    pending: std::collections::VecDeque<ServerSentEvent>,
-    finished: bool,
+    /// Events remaining in the current chunk, or `None` after EOF.
+    pending: Option<std::vec::IntoIter<ServerSentEvent>>,
     saw_message_start: bool,
     saw_message_end: bool,
     signal: Option<AbortSignal>,
@@ -153,8 +151,7 @@ impl AnthropicEvents {
         Self {
             response,
             decoder: SseDecoder::default(),
-            pending: std::collections::VecDeque::new(),
-            finished: false,
+            pending: Some(std::vec::IntoIter::default()),
             saw_message_start: false,
             saw_message_end: false,
             signal,
@@ -162,12 +159,9 @@ impl AnthropicEvents {
     }
 
     async fn next_sse(&mut self) -> Result<Option<ServerSentEvent>, EventStreamError> {
-        loop {
-            if let Some(event) = self.pending.pop_front() {
+        while let Some(pending) = &mut self.pending {
+            if let Some(event) = pending.next() {
                 return Ok(Some(event));
-            }
-            if self.finished {
-                return Ok(None);
             }
             if self.signal.as_ref().is_some_and(AbortSignal::aborted) {
                 return Err(EventStreamError::Thrown(aborted_error()));
@@ -185,16 +179,17 @@ impl AnthropicEvents {
                 None => self.response.chunk().await,
             };
             match chunk {
-                Ok(Some(bytes)) => self.pending.extend(self.decoder.push(&bytes)),
+                Ok(Some(bytes)) => *pending = self.decoder.push(&bytes).into_iter(),
                 Err(error) => {
                     return Err(EventStreamError::Thrown(type_error(error.to_string())));
                 }
                 Ok(None) => {
-                    self.finished = true;
-                    self.pending.extend(self.decoder.finish());
+                    self.pending = None;
+                    return Ok(self.decoder.finish());
                 }
             }
         }
+        Ok(None)
     }
 
     /// The next parsed message event; `None` at the end of the body.
