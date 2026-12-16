@@ -29,6 +29,15 @@ async fn deliver(
     message: &str,
     mode: Option<&str>,
 ) -> crate::protocol::DaemonResponse {
+    deliver_with_audience(worker, message, mode, None).await
+}
+
+async fn deliver_with_audience(
+    worker: &Worker,
+    message: &str,
+    mode: Option<&str>,
+    audience: Option<&str>,
+) -> crate::protocol::DaemonResponse {
     let mut payload = json!({
         "targetActiveSessionId": SESSION,
         "message": message,
@@ -36,6 +45,9 @@ async fn deliver(
     });
     if let Some(mode) = mode {
         payload["deliveryMode"] = json!(mode);
+    }
+    if let Some(audience) = audience {
+        payload["audience"] = json!(audience);
     }
     worker.dispatch("worker_deliver_message", &payload).await
 }
@@ -130,6 +142,26 @@ async fn clear_reports_the_follow_up_lane() {
         Some(json!({
             "steering": [],
             "followUp": ["[agent-message from parent:peer-1]\n\nqueued for later"],
+        }))
+    );
+    assert_eq!(worker_inbox(&worker).await, Vec::<(String, String)>::new());
+    finish(&worker).await;
+}
+
+/// A delivery marked with the peer audience labels its sender as a peer,
+/// not as a family parent or child.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn peer_delivery_labels_sender_as_peer() {
+    let (_dir, worker) = busy_worker().await;
+    let delivered =
+        deliver_with_audience(&worker, "from a peer", Some("follow_up"), Some("peer")).await;
+    assert!(delivered.success, "delivery failed: {delivered:?}");
+    let cleared = worker.dispatch("agent_messages_clear", &json!({})).await;
+    assert_eq!(
+        cleared.data,
+        Some(json!({
+            "steering": [],
+            "followUp": ["[agent-message from peer:peer-1]\n\nfrom a peer"],
         }))
     );
     assert_eq!(worker_inbox(&worker).await, Vec::<(String, String)>::new());

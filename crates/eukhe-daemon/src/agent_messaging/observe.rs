@@ -5,7 +5,7 @@ use super::family::family_of;
 use super::{
     json, row_routing_id, row_str, AgentFamilyRelationship, AgentFamilyStatus,
     AgentObserveActivity, AgentObserveController, AgentObserveMessagePreview, AgentObserveSummary,
-    Arc, FamilyIdentity, FamilyRoster, SupervisorLink, Value,
+    AgentPeerSummary, Arc, FamilyIdentity, FamilyRoster, SupervisorLink, Value,
 };
 
 /// `agent_observe.*` controller for daemon workers: message previews and
@@ -19,6 +19,9 @@ pub(crate) struct LinkAgentObserveController {
     link: Arc<SupervisorLink>,
     /// This worker's live active session id (the family-scope anchor).
     active_session_id: String,
+    /// The worker's supervisor token; `None` for a headless session, which
+    /// has no authenticated worker identity and therefore no peer list.
+    worker_token: Option<String>,
     /// This worker's own session summary, pushed at create and rename
     /// (the durable identity the edge classification reads).
     own_summary: Arc<std::sync::Mutex<Option<Value>>>,
@@ -31,12 +34,14 @@ impl LinkAgentObserveController {
     pub(crate) fn new(
         link: Arc<SupervisorLink>,
         active_session_id: String,
+        worker_token: Option<String>,
         own_summary: Arc<std::sync::Mutex<Option<Value>>>,
         children: Option<Arc<crate::rlm_children::SupervisorChildSessions>>,
     ) -> Self {
         LinkAgentObserveController {
             link,
             active_session_id,
+            worker_token,
             own_summary,
             children,
         }
@@ -59,6 +64,32 @@ impl AgentObserveController for LinkAgentObserveController {
         )
         .await?;
         Ok(summaries_from_roster(&sessions, &identity, &children))
+    }
+
+    async fn list_peers(&self) -> anyhow::Result<Vec<AgentPeerSummary>> {
+        // Peer discovery is authenticated by the worker token. A headless
+        // session has no worker identity, so it has no peers to list.
+        let Some(token) = self.worker_token.as_deref() else {
+            return Ok(Vec::new());
+        };
+        let data = self
+            .link
+            .request_success(
+                json!({
+                    "type": "list_agent_peers",
+                    "workerToken": token,
+                }),
+                std::time::Duration::from_secs(30),
+            )
+            .await?;
+        let rows = data
+            .get("peers")
+            .and_then(Value::as_array)
+            .map_or_default(Vec::as_slice);
+        Ok(rows
+            .iter()
+            .filter_map(|row| peer_summary_from_row(row, &self.active_session_id))
+            .collect())
     }
 
     async fn get_agent(&self, target: &str) -> anyhow::Result<Option<AgentObserveSummary>> {
@@ -247,6 +278,42 @@ pub(super) fn summaries_from_roster(
             })
         })
         .collect()
+}
+
+/// One peer row from the live roster, excluding the caller itself and rows
+/// without a live session address.
+fn peer_summary_from_row(row: &Value, own_active_session_id: &str) -> Option<AgentPeerSummary> {
+    let active_session_id = row_str(row, "activeSessionId")?;
+    if active_session_id == own_active_session_id {
+        return None;
+    }
+    Some(AgentPeerSummary {
+        active_session_id: active_session_id.to_string(),
+        session_id: row_str(row, "sessionId")
+            .unwrap_or(active_session_id)
+            .to_string(),
+        session_name: row_str(row, "sessionName").map(str::to_owned),
+        first_message: row_str(row, "firstMessage").map(str::to_owned),
+        cwd: row_str(row, "cwd").unwrap_or_default().to_string(),
+        runtime_kind: row_str(row, "runtimeKind")
+            .unwrap_or("top-level")
+            .to_string(),
+        status: row_str(row, "status")
+            .and_then(AgentFamilyStatus::parse)
+            .unwrap_or(AgentFamilyStatus::Idle),
+        is_streaming: row
+            .get("isStreaming")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        unfinished_action_count: row
+            .get("unfinishedActionCount")
+            .and_then(Value::as_u64)
+            .unwrap_or_default() as usize,
+        model: row_str(row, "model").map(str::to_owned),
+        thinking_level: row_str(row, "thinkingLevel").map(str::to_owned),
+        modified: row.get("modified").and_then(Value::as_u64),
+        message_count: row.get("messageCount").and_then(Value::as_u64),
+    })
 }
 
 /// Concatenate a stored message's content into preview text.

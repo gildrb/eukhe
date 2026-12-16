@@ -72,6 +72,24 @@ async def send(
     return receipt
 
 
+async def send_peer(message: str, *, target: str) -> dict[str, Any]:
+    """Send one message to another live session by active session id, name, or suffix.
+
+    Peer sends bypass the parent/child family tree and reach only another live
+    session on the same daemon. The sender is authenticated by the daemon.
+    """
+    if not isinstance(message, str):
+        raise TypeError(f"message must be str, got {type(message).__name__}")
+    if not isinstance(target, str) or not target.strip():
+        raise ValueError("target is required: a live session active id, name, or suffix")
+    receipt = await host_request(
+        "agent_message.send_peer", {"target": target, "message": message}
+    )
+    if isinstance(receipt, dict):
+        _emit_sent_message(receipt)
+    return receipt
+
+
 def _emit_sent_message(receipt: dict[str, Any]) -> None:
     try:
         from rlm import emit

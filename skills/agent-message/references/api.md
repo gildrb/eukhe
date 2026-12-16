@@ -8,6 +8,10 @@
   - Receipt: `deliveryStatus` (`"delivered"`: reached an idle target's context; `"queued"`: accepted, delivers when the target's current work allows), `deliveredAt` or `queuedAt`, the message id, and `receiverRole` (`parent` or `child`).
   - Broadcast: `send("all", message)` sends to your own children and returns `{receipts: [...]}` in roster order; a failed entry holds the target id and a short `error`. One failure does not undo the others.
   - Incoming messages are headed `[agent-message from parent:<name>]` or `[agent-message from child:<name>]`.
+- `agent_message.send_peer(message: str, *, target: str) -> dict`: sends one direct text message to another live session on the same daemon, outside the parent/child family tree.
+  - `target` is the peer's active session id, session name, or unambiguous suffix (find peers with `agent_observe.list_peers()`).
+  - The daemon authenticates the sender worker; a headless session or an unknown/stopped target is refused.
+  - Incoming peer messages are headed `[agent-message from peer:<name>]`.
 
 ## Reach
 

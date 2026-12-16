@@ -5,6 +5,7 @@
 
 use std::future::Future;
 
+use eukhe_types::daemon::AgentMessageAudience;
 use eukhe_types::input_origin::{Kin, Report};
 use serde_json::{json, Value};
 
@@ -92,6 +93,33 @@ pub struct AgentMessageSendInput {
     pub target: String,
     pub message: String,
     pub receiver_role: Option<AgentFamilyRelationship>,
+    pub audience: AgentMessageAudience,
+}
+
+impl AgentMessageSendInput {
+    #[must_use]
+    pub fn family(
+        target: String,
+        message: String,
+        receiver_role: Option<AgentFamilyRelationship>,
+    ) -> Self {
+        Self {
+            target,
+            message,
+            receiver_role,
+            audience: AgentMessageAudience::Family,
+        }
+    }
+
+    #[must_use]
+    pub fn peer(target: String, message: String) -> Self {
+        Self {
+            target,
+            message,
+            receiver_role: None,
+            audience: AgentMessageAudience::Peer,
+        }
+    }
 }
 
 /// The receipt returned after sending an agent message.
@@ -338,6 +366,9 @@ pub fn create_agent_session_message_row(payload: &AgentSessionMessageRowPayload<
         Kin::Child => {
             details.insert("fromRelationship".to_string(), json!("child"));
         }
+        Kin::Peer => {
+            details.insert("fromRelationship".to_string(), json!("peer"));
+        }
         Kin::User => {}
     }
     if let Some(target) = payload.target {
@@ -505,20 +536,16 @@ pub fn register_agent_message_host_handlers<C: AgentMessageController + 'static>
             })
         }),
     );
+    let send_controller = std::sync::Arc::clone(&controller);
     handlers.register(
         "agent_message.send",
         host_handler(move |payload| {
-            let controller = std::sync::Arc::clone(&controller);
+            let controller = std::sync::Arc::clone(&send_controller);
             Box::pin(async move {
                 let data = payload.data;
-                let Some(message) = data.get("message").and_then(Value::as_str) else {
-                    return Err(anyhow::anyhow!(
-                        "agent_message.send message must be a string"
-                    ));
-                };
                 // TS normalizes inside every send (broadcast included), so
                 // normalizing up front is behaviorally identical.
-                let message = normalize_agent_session_message(message)?;
+                let message = normalized_message_field(&data, "agent_message.send")?;
                 // Broadcast form (`target: "all"`): one send per own
                 // child, all-settled into a receipts array.
                 if let Some(target) = data.get("target").and_then(Value::as_str) {
@@ -541,11 +568,11 @@ pub fn register_agent_message_host_handlers<C: AgentMessageController + 'static>
                     let mut receipts = Vec::with_capacity(children.len());
                     for member in children {
                         let result = controller
-                            .send_agent_message(AgentMessageSendInput {
-                                target: member.id.clone(),
-                                message: message.clone(),
-                                receiver_role: Some(member.relationship),
-                            })
+                            .send_agent_message(AgentMessageSendInput::family(
+                                member.id.clone(),
+                                message.clone(),
+                                Some(member.relationship),
+                            ))
                             .await;
                         receipts.push(match result {
                             Ok(receipt) => receipt_value(&receipt),
@@ -563,16 +590,45 @@ pub fn register_agent_message_host_handlers<C: AgentMessageController + 'static>
                 let family = controller.family().await?;
                 let member = resolve_receiver(family, &receiver)?;
                 let receipt = controller
-                    .send_agent_message(AgentMessageSendInput {
-                        target: member.id,
+                    .send_agent_message(AgentMessageSendInput::family(
+                        member.id,
                         message,
-                        receiver_role: Some(member.relationship),
-                    })
+                        Some(member.relationship),
+                    ))
                     .await?;
                 Ok(receipt_value(&receipt))
             })
         }),
     );
+    let peer_controller = controller;
+    handlers.register(
+        "agent_message.send_peer",
+        host_handler(move |payload| {
+            let controller = std::sync::Arc::clone(&peer_controller);
+            Box::pin(async move {
+                let data = payload.data;
+                let target = data
+                    .get("target")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let target = assert_direct_agent_message_target(target)?;
+                let message = normalized_message_field(&data, "agent_message.send_peer")?;
+                let receipt = controller
+                    .send_agent_message(AgentMessageSendInput::peer(target, message))
+                    .await?;
+                Ok(receipt_value(&receipt))
+            })
+        }),
+    );
+}
+
+/// Extract and normalize the outgoing message body of an agent-message
+/// send payload.
+fn normalized_message_field(data: &Value, command: &str) -> anyhow::Result<String> {
+    let Some(message) = data.get("message").and_then(Value::as_str) else {
+        return Err(anyhow::anyhow!("{command} message must be a string"));
+    };
+    normalize_agent_session_message(message)
 }
 
 // ---------------------------------------------------------------------------
@@ -588,7 +644,7 @@ mod observe;
 pub use observe::{
     create_agent_observe_message_preview, normalize_observe_limit, normalize_observe_max_chars,
     register_agent_observe_host_handlers, AgentFamilyStatus, AgentObserveActivity,
-    AgentObserveController, AgentObserveMessagePreview, AgentObserveSummary,
+    AgentObserveController, AgentObserveMessagePreview, AgentObserveSummary, AgentPeerSummary,
 };
 
 // The unit battery lives in the child module (agent_messaging::tests);

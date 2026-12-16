@@ -17,6 +17,7 @@ use eukhe_core::agent_messaging::{
 };
 use eukhe_durable::harness::types::WhenBusy;
 use eukhe_durable::harness::{Conversation, Harness};
+use eukhe_types::daemon::AgentMessageAudience;
 use eukhe_types::input_origin::{InputOrigin, Kin};
 use serde_json::{json, Value};
 
@@ -117,8 +118,16 @@ impl AgentMessageDelivery {
         // The supervisor admits an agent's message only along a parent
         // edge (`eukhe_bend::rules::kin`): an agent sender whose recorded
         // parent is this recipient is its child, any other agent sender
-        // is its parent, and a sender without a session is a user.
-        let from = if sender_parent_edge_is(&sender, recipient) {
+        // is its parent, and a sender without a session is a user. An
+        // explicit peer audience marks a session outside the family tree.
+        let audience = payload
+            .get("audience")
+            .and_then(Value::as_str)
+            .and_then(AgentMessageAudience::parse)
+            .unwrap_or(AgentMessageAudience::Family);
+        let from = if audience == AgentMessageAudience::Peer {
+            Kin::Peer
+        } else if sender_parent_edge_is(&sender, recipient) {
             Kin::Child
         } else if sender
             .get("activeSessionId")

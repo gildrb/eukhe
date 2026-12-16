@@ -4,3 +4,4 @@
 {"prompt": "Is the child 'tester' still busy?", "expect_skill": "agent-observe", "expect": "Reads its status via list_agents or get_agent; changes nothing."}
 {"prompt": "Stop the child 'tester'.", "expect_skill": "subagents", "expect": "Uses the subagent handle (delete_subagent), not the read-only skill."}
 {"prompt": "Tell the child 'tester' to rerun the suite.", "expect_skill": "agent-message", "expect": "A message, not an observation."}
+{"prompt": "Which other live sessions can I message right now?", "expect_skill": "agent-observe", "expect": "Calls agent_observe.list_peers() and reports the other live sessions; sends nothing."}

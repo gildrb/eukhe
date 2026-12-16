@@ -14,7 +14,7 @@
 use std::sync::Arc;
 
 use anyhow::{anyhow, Result};
-use eukhe_types::daemon::{DaemonCommand, DaemonWorkerCommand};
+use eukhe_types::daemon::{AgentMessageAudience, DaemonCommand, DaemonWorkerCommand};
 use serde_json::{json, Map, Value};
 
 use crate::backpressure::RouteAdmission;
@@ -55,11 +55,14 @@ impl Supervisor {
             message,
             from_active_session_id,
             delivery_mode,
+            audience,
+            worker_token,
             ..
         } = command
         else {
             return response_failure(Some(command_id), "send_message", "invalid command", None);
         };
+        let audience = audience.unwrap_or(AgentMessageAudience::Family);
         let fail = |error: String| response_failure(Some(command_id), "send_message", &error, None);
         // Source first, like the TS supervisor: an unknown source answers
         // with the same unknown-session error as an unknown target. A
@@ -75,33 +78,67 @@ impl Supervisor {
             },
             None => (None, None),
         };
-        // The kin view of an agent sender: every target it reaches is its
-        // parent or one of its children (a CLI-origin send is a user's).
-        let kin = match (&source, &headless_source) {
-            (Some(source), _) => match self.kin_view(source).await {
-                Ok(view) => Some(view),
-                Err(error) => return fail(format!("{error:#}")),
-            },
-            (None, Some(parent)) => match self
-                .kin_view_of(parent.session_file.as_deref(), &parent.session_id)
-                .await
-            {
-                Ok(view) => Some(view),
-                Err(error) => return fail(format!("{error:#}")),
-            },
-            (None, None) => None,
+        // Peer delivery bypasses the kin gate, so it authenticates the
+        // sender's worker token against the resolved source resident. A
+        // headless source has no worker token and cannot use peer delivery.
+        if audience == AgentMessageAudience::Peer {
+            let Some(source_resident) = &source else {
+                return fail("Worker authentication failed".to_string());
+            };
+            let Some(token) = worker_token.as_deref() else {
+                return fail("Worker authentication failed".to_string());
+            };
+            let Some(requester) = self.registry.find_by_token(token).await else {
+                return fail("Worker authentication failed".to_string());
+            };
+            if !Arc::ptr_eq(source_resident, &requester) {
+                return fail("Worker authentication failed".to_string());
+            }
+        }
+        // The kin view of an agent sender: family targets are its parent or
+        // one of its children (a CLI-origin send is a user's). Peer sends
+        // bypass family admission.
+        let kin = if audience == AgentMessageAudience::Family {
+            match (&source, &headless_source) {
+                (Some(source), _) => match self.kin_view(source).await {
+                    Ok(view) => Some(view),
+                    Err(error) => return fail(format!("{error:#}")),
+                },
+                (None, Some(parent)) => match self
+                    .kin_view_of(parent.session_file.as_deref(), &parent.session_id)
+                    .await
+                {
+                    Ok(view) => Some(view),
+                    Err(error) => return fail(format!("{error:#}")),
+                },
+                (None, None) => None,
+            }
+        } else {
+            None
         };
         // The source summary, once read (the wake reads it for its scope;
         // the sender endpoint reuses it).
         let mut source_summary: Option<Value> = None;
         // A registered headless parent first: it runs in its client, and
-        // a wake must never launch a worker over its leased storage.
+        // a wake must never launch a worker over its leased storage. Peer
+        // delivery is worker-to-worker, so a headless target is not
+        // addressable as a peer.
         let target = if let Some(parent) = self.headless_parents.target(target_active_session_id) {
+            if audience == AgentMessageAudience::Peer {
+                return fail(format!(
+                    "Unknown active session: {target_active_session_id}"
+                ));
+            }
             Route::Headless(parent)
         } else {
             match self.registry.resolve(target_active_session_id).await {
                 Ok(resident) => Route::Worker(resident),
                 Err(error) => {
+                    if audience == AgentMessageAudience::Peer {
+                        return fail(format!(
+                            "Unknown active session: {target_active_session_id}"
+                        ));
+                    }
                     // The wake scope needs the source summary (its cwd
                     // filters the catalog's local pass, TS
                     // `source?.summary.cwd`); a wake is the only path that
@@ -150,6 +187,13 @@ impl Supervisor {
         if let (Some(parent), Route::Headless(target)) = (&headless_source, &target) {
             if parent.session_id == target.session_id {
                 return fail("Agent messaging cannot target the sending session".to_string());
+            }
+        }
+        if audience == AgentMessageAudience::Peer {
+            if let Route::Worker(resident) = &target {
+                if let Err(error) = self.require_available_worker_client(resident).await {
+                    return fail(error.to_string());
+                }
             }
         }
         if let Some(kin) = &kin {
@@ -201,6 +245,7 @@ impl Supervisor {
             message: message.clone(),
             sender,
             delivery_mode: delivery_mode.clone(),
+            audience: crate::peer_client::audience_field(audience),
             rest: Map::default(),
         };
         let payload = match serde_json::to_value(&delivery) {
@@ -693,6 +738,10 @@ mod tests {
     }
 
     fn resident(worker_id: &str) -> Arc<ResidentWorker> {
+        resident_with_token(worker_id, "t")
+    }
+
+    fn resident_with_token(worker_id: &str, token: &str) -> Arc<ResidentWorker> {
         ResidentWorker::new(
             worker_id.to_string(),
             DaemonWorkerDescriptor {
@@ -704,7 +753,7 @@ mod tests {
                 recovery_journal_path: "/w.jsonl".to_string(),
                 orphan_process_journal_path: None,
                 supervisor_socket_path: "/s.sock".to_string(),
-                authentication_token: "t".to_string(),
+                authentication_token: token.to_string(),
                 worker_instance_id: None,
                 root_active_session_id: worker_id.to_string(),
                 owner_client_id: None,
@@ -742,6 +791,15 @@ mod tests {
     }
 
     fn send_command(target: &str, from: Option<&str>) -> DaemonCommand {
+        send_command_with(target, from, None, None)
+    }
+
+    fn send_command_with(
+        target: &str,
+        from: Option<&str>,
+        audience: Option<AgentMessageAudience>,
+        worker_token: Option<&str>,
+    ) -> DaemonCommand {
         DaemonCommand::SendMessage {
             id: Some("m1".to_string()),
             target_active_session_id: target.to_string(),
@@ -749,8 +807,121 @@ mod tests {
             from_active_session_id: from.map(str::to_string),
             agent_origin: None,
             delivery_mode: None,
+            audience,
+            worker_token: worker_token.map(str::to_string),
             rest: Map::default(),
         }
+    }
+
+    async fn register_headless(supervisor: &Supervisor, session_id: &str) {
+        let (outbound, _rx) = tokio::sync::mpsc::channel(1);
+        let command = DaemonCommand::RegisterHeadlessParent {
+            id: Some("h1".to_string()),
+            session_id: session_id.to_string(),
+            session_name: None,
+            session_file: None,
+            cwd: "/tmp".to_string(),
+            rest: Map::default(),
+        };
+        let response = supervisor
+            .handle_register_headless_parent(
+                &command,
+                "conn-h",
+                &outbound,
+                "h1",
+                "register_headless_parent",
+            )
+            .await;
+        assert!(response.success, "{response:?}");
+    }
+
+    /// A peer send authenticates the sender's worker token against the
+    /// resolved source resident; a missing, unknown, or mismatched token is
+    /// refused before any target lookup.
+    #[tokio::test]
+    async fn peer_send_authenticates_the_source_worker_token() {
+        let supervisor = supervisor();
+        supervisor
+            .registry
+            .insert(resident_with_token("src-1", "tok-src"))
+            .await;
+        supervisor
+            .registry
+            .insert(resident_with_token("dst-1", "tok-dst"))
+            .await;
+        for token in [None, Some("nope"), Some("tok-dst")] {
+            let response = supervisor
+                .handle_send_message(
+                    "m1",
+                    "cli-1",
+                    &send_command_with(
+                        "dst-1",
+                        Some("src-1"),
+                        Some(AgentMessageAudience::Peer),
+                        token,
+                    ),
+                )
+                .await;
+            assert!(!response.success, "{response:?}");
+            assert_eq!(
+                response.error.as_deref(),
+                Some("Worker authentication failed")
+            );
+        }
+    }
+
+    /// A peer target that is a registered headless parent is not
+    /// worker-addressable; the peer send reports it as unknown after the
+    /// sender authenticates.
+    #[tokio::test]
+    async fn peer_send_rejects_a_headless_target() {
+        let supervisor = supervisor();
+        supervisor
+            .registry
+            .insert(resident_with_token("src-1", "tok-src"))
+            .await;
+        register_headless(&supervisor, "headless-1").await;
+        let response = supervisor
+            .handle_send_message(
+                "m1",
+                "cli-1",
+                &send_command_with(
+                    "headless-1",
+                    Some("src-1"),
+                    Some(AgentMessageAudience::Peer),
+                    Some("tok-src"),
+                ),
+            )
+            .await;
+        assert!(!response.success, "{response:?}");
+        assert_eq!(
+            response.error.as_deref(),
+            Some("Unknown active session: headless-1")
+        );
+    }
+
+    /// A headless source has no worker token and cannot use peer delivery.
+    #[tokio::test]
+    async fn peer_send_rejects_a_headless_source() {
+        let supervisor = supervisor();
+        register_headless(&supervisor, "headless-1").await;
+        let response = supervisor
+            .handle_send_message(
+                "m1",
+                "cli-1",
+                &send_command_with(
+                    "dst-1",
+                    Some("headless-1"),
+                    Some(AgentMessageAudience::Peer),
+                    Some("tok-src"),
+                ),
+            )
+            .await;
+        assert!(!response.success, "{response:?}");
+        assert_eq!(
+            response.error.as_deref(),
+            Some("Worker authentication failed")
+        );
     }
 
     /// An unknown target answers with the TS unknown-session error, with

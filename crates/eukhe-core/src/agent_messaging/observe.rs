@@ -21,6 +21,16 @@ impl AgentFamilyStatus {
             AgentFamilyStatus::Inactive => "inactive",
         }
     }
+
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "running" => Some(Self::Running),
+            "idle" => Some(Self::Idle),
+            "inactive" => Some(Self::Inactive),
+            _ => None,
+        }
+    }
 }
 
 /// What a resident session is doing right now (TS #2493
@@ -102,6 +112,57 @@ impl AgentObserveSummary {
     }
 }
 
+/// One other live session returned by peer discovery.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentPeerSummary {
+    pub active_session_id: String,
+    pub session_id: String,
+    pub session_name: Option<String>,
+    pub first_message: Option<String>,
+    pub cwd: String,
+    pub runtime_kind: String,
+    pub status: AgentFamilyStatus,
+    pub is_streaming: bool,
+    pub unfinished_action_count: usize,
+    pub model: Option<String>,
+    pub thinking_level: Option<String>,
+    pub modified: Option<u64>,
+    pub message_count: Option<u64>,
+}
+
+impl AgentPeerSummary {
+    pub(super) fn to_value(&self) -> Value {
+        let mut row = json!({
+            "activeSessionId": self.active_session_id,
+            "sessionId": self.session_id,
+            "cwd": self.cwd,
+            "runtimeKind": self.runtime_kind,
+            "status": self.status.as_str(),
+            "isStreaming": self.is_streaming,
+            "unfinishedActionCount": self.unfinished_action_count,
+        });
+        if let Some(name) = &self.session_name {
+            row["sessionName"] = json!(name);
+        }
+        if let Some(first_message) = &self.first_message {
+            row["firstMessage"] = json!(first_message);
+        }
+        if let Some(model) = &self.model {
+            row["model"] = json!(model);
+        }
+        if let Some(thinking_level) = &self.thinking_level {
+            row["thinkingLevel"] = json!(thinking_level);
+        }
+        if let Some(modified) = self.modified {
+            row["modified"] = json!(modified);
+        }
+        if let Some(message_count) = self.message_count {
+            row["messageCount"] = json!(message_count);
+        }
+        row
+    }
+}
+
 /// One bounded message preview.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct AgentObserveMessagePreview {
@@ -117,6 +178,8 @@ pub struct AgentObserveMessagePreview {
 /// The controller the daemon supplies for `agent_observe.*` requests.
 pub trait AgentObserveController: Send + Sync {
     fn list_agents(&self) -> impl Future<Output = anyhow::Result<Vec<AgentObserveSummary>>> + Send;
+    /// Other live running sessions addressable as peers (never this session).
+    fn list_peers(&self) -> impl Future<Output = anyhow::Result<Vec<AgentPeerSummary>>> + Send;
     fn get_agent(
         &self,
         target: &str,
@@ -176,57 +239,72 @@ pub fn create_agent_observe_message_preview(
     index: usize,
     max_chars: usize,
 ) -> AgentObserveMessagePreview {
+    use eukhe_types::ai::AssistantContentBlock;
     use eukhe_types::session::AgentMessage;
-    let text = observe_message_text(message);
-    let (text, truncated) = if text.chars().count() <= max_chars {
-        (text, false)
-    } else {
-        (text.chars().take(max_chars).collect(), true)
+
+    let mut text = String::new();
+    let mut remaining = max_chars;
+    let mut truncated = false;
+    let mut tool_calls = Vec::new();
+    let mut append = |part: &str| {
+        for ch in part.chars() {
+            if remaining == 0 {
+                truncated = true;
+                break;
+            }
+            text.push(ch);
+            remaining -= 1;
+        }
     };
-    let (role, timestamp, custom_type, tool_calls) = match message {
-        AgentMessage::User(message) => ("user", Some(message.timestamp), None, Vec::new()),
-        AgentMessage::Assistant(message) => (
-            "assistant",
-            Some(message.timestamp),
-            None,
-            message
-                .content
-                .iter()
-                .filter_map(|block| match block {
-                    eukhe_types::ai::AssistantContentBlock::ToolCall(call) => {
-                        Some(call.name.clone())
-                    }
-                    eukhe_types::ai::AssistantContentBlock::Text(_)
-                    | eukhe_types::ai::AssistantContentBlock::Thinking(_) => None,
-                })
-                .collect(),
-        ),
+    let (role, timestamp, custom_type) = match message {
+        AgentMessage::User(message) => {
+            user_content_text(&message.content, append);
+            ("user", message.timestamp, None)
+        }
+        AgentMessage::Assistant(message) => {
+            // Tool names still belong to the preview after its text fills.
+            for block in &message.content {
+                match block {
+                    AssistantContentBlock::Text(block) => append(&block.text),
+                    AssistantContentBlock::Thinking(block) => append(&block.thinking),
+                    AssistantContentBlock::ToolCall(call) => tool_calls.push(call.name.clone()),
+                }
+            }
+            ("assistant", message.timestamp, None)
+        }
         AgentMessage::ToolResult(message) => {
-            ("toolResult", Some(message.timestamp), None, Vec::new())
+            blocks_text(&message.content).for_each(append);
+            ("toolResult", message.timestamp, None)
         }
         AgentMessage::BashExecution(message) => {
-            ("bashExecution", Some(message.timestamp), None, Vec::new())
+            append(&message.command);
+            if !message.command.is_empty() && !message.output.is_empty() {
+                append("\n");
+            }
+            append(&message.output);
+            ("bashExecution", message.timestamp, None)
         }
-        AgentMessage::Custom(message) => (
-            "custom",
-            Some(message.timestamp),
-            Some(message.custom_type.clone()),
-            Vec::new(),
-        ),
+        AgentMessage::Custom(message) => {
+            user_content_text(&message.content, append);
+            (
+                "custom",
+                message.timestamp,
+                Some(message.custom_type.clone()),
+            )
+        }
         AgentMessage::BranchSummary(message) => {
-            ("branchSummary", Some(message.timestamp), None, Vec::new())
+            append(&message.summary);
+            ("branchSummary", message.timestamp, None)
         }
-        AgentMessage::CompactionSummary(message) => (
-            "compactionSummary",
-            Some(message.timestamp),
-            None,
-            Vec::new(),
-        ),
+        AgentMessage::CompactionSummary(message) => {
+            append(&message.summary);
+            ("compactionSummary", message.timestamp, None)
+        }
     };
     AgentObserveMessagePreview {
         index,
         role: role.to_string(),
-        timestamp,
+        timestamp: Some(timestamp),
         text,
         truncated,
         tool_calls,
@@ -234,50 +312,20 @@ pub fn create_agent_observe_message_preview(
     }
 }
 
-fn user_content_text(content: &eukhe_types::ai::UserContent) -> String {
+fn user_content_text(content: &eukhe_types::ai::UserContent, mut append: impl FnMut(&str)) {
     match content {
-        eukhe_types::ai::UserContent::Text(text) => text.clone(),
-        eukhe_types::ai::UserContent::Blocks(blocks) => blocks_text(blocks),
+        eukhe_types::ai::UserContent::Text(text) => append(text),
+        eukhe_types::ai::UserContent::Blocks(blocks) => blocks_text(blocks).for_each(append),
     }
 }
 
-/// The text blocks of `blocks`, concatenated.
-fn blocks_text(blocks: &[eukhe_types::ai::UserContentBlock]) -> String {
-    blocks
-        .iter()
-        .filter_map(|block| match block {
-            eukhe_types::ai::UserContentBlock::Text(text) => Some(&*text.text),
-            eukhe_types::ai::UserContentBlock::Image(_)
-            | eukhe_types::ai::UserContentBlock::Raw(_) => None,
-        })
-        .collect()
-}
-
-fn observe_message_text(message: &eukhe_types::session::AgentMessage) -> String {
-    use eukhe_types::session::AgentMessage;
-    match message {
-        AgentMessage::User(message) => user_content_text(&message.content),
-        AgentMessage::Assistant(message) => message
-            .content
-            .iter()
-            .filter_map(|block| match block {
-                eukhe_types::ai::AssistantContentBlock::Text(text) => Some(&*text.text),
-                eukhe_types::ai::AssistantContentBlock::Thinking(thinking) => {
-                    Some(&*thinking.thinking)
-                }
-                eukhe_types::ai::AssistantContentBlock::ToolCall(_) => None,
-            })
-            .collect::<String>(),
-        AgentMessage::ToolResult(message) => blocks_text(&message.content),
-        AgentMessage::BashExecution(message) => [&*message.command, &*message.output]
-            .into_iter()
-            .filter(|text| !text.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n"),
-        AgentMessage::Custom(message) => user_content_text(&message.content),
-        AgentMessage::BranchSummary(message) => message.summary.clone(),
-        AgentMessage::CompactionSummary(message) => message.summary.clone(),
-    }
+fn blocks_text(blocks: &[eukhe_types::ai::UserContentBlock]) -> impl Iterator<Item = &str> {
+    blocks.iter().filter_map(|block| match block {
+        eukhe_types::ai::UserContentBlock::Text(text) => Some(&*text.text),
+        eukhe_types::ai::UserContentBlock::Image(_) | eukhe_types::ai::UserContentBlock::Raw(_) => {
+            None
+        }
+    })
 }
 
 fn preview_value(preview: &AgentObserveMessagePreview) -> Value {
@@ -307,6 +355,21 @@ pub fn register_agent_observe_host_handlers<C: AgentObserveController + 'static>
                     let agents = controller.list_agents().await?;
                     Ok(json!({
                         "agents": agents.iter().map(AgentObserveSummary::to_value).collect::<Vec<_>>(),
+                    }))
+                })
+            }
+        }),
+    );
+    handlers.register(
+        "agent_observe.list_peers",
+        host_handler({
+            let controller = std::sync::Arc::clone(&controller);
+            move |_payload| {
+                let controller = std::sync::Arc::clone(&controller);
+                Box::pin(async move {
+                    let peers = controller.list_peers().await?;
+                    Ok(json!({
+                        "peers": peers.iter().map(AgentPeerSummary::to_value).collect::<Vec<_>>(),
                     }))
                 })
             }

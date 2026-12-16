@@ -8,7 +8,7 @@
 //! short-lived by design: one delivery round trip, then close.
 
 use anyhow::{anyhow, Context, Result};
-use eukhe_types::daemon::DaemonPeerTransportTicket;
+use eukhe_types::daemon::{AgentMessageAudience, DaemonPeerTransportTicket};
 use eukhe_types::platform::transport::connect_transport;
 use serde_json::{json, Value};
 use tokio::io::AsyncWriteExt;
@@ -41,13 +41,18 @@ pub(crate) enum PeerDeliveryOutcome {
 /// Burn the ticket's grant on the target worker's socket and deliver one
 /// agent message directly, addressed to the session the ticket's grant is
 /// bound to (the supervisor's resolution of the selector).
+pub(crate) fn audience_field(audience: AgentMessageAudience) -> Option<AgentMessageAudience> {
+    (audience == AgentMessageAudience::Peer).then_some(audience)
+}
+
 pub(crate) async fn deliver_message_over_peer_transport(
     ticket: &DaemonPeerTransportTicket,
     message: &str,
     sender: &Value,
     delivery_mode: Option<&str>,
+    audience: AgentMessageAudience,
 ) -> PeerDeliveryOutcome {
-    let future = deliver_once(ticket, message, sender, delivery_mode);
+    let future = deliver_once(ticket, message, sender, delivery_mode, audience);
     match tokio::time::timeout(
         std::time::Duration::from_millis(DELIVERY_TIMEOUT_MS),
         future,
@@ -64,6 +69,7 @@ async fn deliver_once(
     message: &str,
     sender: &Value,
     delivery_mode: Option<&str>,
+    audience: AgentMessageAudience,
 ) -> PeerDeliveryOutcome {
     // Link establishment: connect, hello, and the grant burn. Any failure
     // here means nothing was delivered.
@@ -110,6 +116,9 @@ async fn deliver_once(
     });
     if let Some(mode) = delivery_mode {
         payload["deliveryMode"] = json!(mode);
+    }
+    if let Some(audience) = audience_field(audience) {
+        payload["audience"] = json!(audience);
     }
     match request(&mut writer, &mut reader, "worker_deliver_message", &payload).await {
         Ok(response) => PeerDeliveryOutcome::Answered(Box::new(response)),

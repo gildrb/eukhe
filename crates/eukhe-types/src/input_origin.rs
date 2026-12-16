@@ -160,7 +160,7 @@ impl std::fmt::Display for ChildFailure {
 
 /// Who sent an agent message, seen from the recipient: one of its tree
 /// neighbours (agents message only their parent and their own children),
-/// or a person outside the tree (`eukhe send`, a client).
+/// a peer session, or a person outside the tree (`eukhe send`, a client).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Kin {
@@ -168,18 +168,21 @@ pub enum Kin {
     Parent,
     /// One of the recipient's children.
     Child,
+    /// Another running session, outside the recipient's family tree.
+    Peer,
     /// A person (or a client acting for one).
     User,
 }
 
 impl Kin {
     /// How a sender called `name` is labeled in report headers and chat
-    /// lines: `parent:name`, `child:name`, or a user's bare name.
+    /// lines: `parent:name`, `child:name`, `peer:name`, or a user's bare name.
     #[must_use]
     pub fn sender_label(self, name: &str) -> String {
         match self {
             Self::Parent => format!("parent:{name}"),
             Self::Child => format!("child:{name}"),
+            Self::Peer => format!("peer:{name}"),
             Self::User => name.to_owned(),
         }
     }
@@ -412,6 +415,7 @@ fn deserialize_sender<'de, D: serde::Deserializer<'de>>(
     Ok(match label.split_once(':') {
         Some(("child", child)) => (Kin::Child, child.to_owned()),
         Some(("parent", parent)) => (Kin::Parent, parent.to_owned()),
+        Some(("peer", peer)) => (Kin::Peer, peer.to_owned()),
         _ => (Kin::User, label),
     })
 }

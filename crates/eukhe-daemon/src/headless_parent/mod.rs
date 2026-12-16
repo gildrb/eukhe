@@ -174,6 +174,7 @@ pub fn register_agent_messaging(
     let observer = Arc::new(crate::agent_messaging::LinkAgentObserveController::new(
         Arc::clone(link),
         identity.session_id.clone(),
+        None,
         own_summary,
         Some(Arc::clone(children)),
     ));

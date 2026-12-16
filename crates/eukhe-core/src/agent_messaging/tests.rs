@@ -1,5 +1,7 @@
 //! The agent-messaging unit battery: the message validation and prompt
 //! shapes, the host-handler round trips, and the observe rows.
+use std::future::Future;
+
 use super::*;
 
 /// TS #2493: an observation row carries the typed family status and
@@ -429,6 +431,68 @@ async fn message_host_handler_round_trip() {
     assert!(removed.to_string().starts_with(
         "agent_message.list_agents was removed; the family roster now lives in agent_observe.list_agents()"
     ));
+}
+
+#[test]
+fn peer_send_host_handler_uses_the_peer_audience() {
+    struct PeerOnlyController;
+    impl AgentMessageController for PeerOnlyController {
+        fn family(&self) -> impl Future<Output = anyhow::Result<Vec<AgentFamilyMember>>> {
+            std::future::ready(Err(anyhow::anyhow!(
+                "peer sends must not read the family roster"
+            )))
+        }
+        fn send_agent_message(
+            &self,
+            input: AgentMessageSendInput,
+        ) -> impl Future<Output = anyhow::Result<AgentMessageReceipt>> {
+            if input.audience != AgentMessageAudience::Peer || input.receiver_role.is_some() {
+                return std::future::ready(Err(anyhow::anyhow!(
+                    "expected a peer send without a family role"
+                )));
+            }
+            std::future::ready(Ok(AgentMessageReceipt {
+                id: create_agent_session_message_id(),
+                target_session_id: Some(format!("{}-session", input.target)),
+                target: input.target,
+                target_session_name: None,
+                target_runtime_kind: Some("top-level".to_string()),
+                message: input.message,
+                delivery_status: AgentMessageDeliveryStatus::Delivered,
+                delivery_mode: Some("steer"),
+                receiver_role: None,
+                delivered_at: Some("2024-01-01T00:00:00.000Z".to_string()),
+                queued_at: None,
+            }))
+        }
+    }
+    let mut handlers = HostRequestHandlers::default();
+    register_agent_message_host_handlers(std::sync::Arc::new(PeerOnlyController), &mut handlers);
+    let send_peer = handlers.get("agent_message.send_peer").unwrap().clone();
+    let receipt = send_request(
+        &send_peer,
+        json!({ "target": " peer-1 ", "message": "  hello  " }),
+    )
+    .unwrap();
+    assert_eq!(receipt["target"]["activeSessionId"], "peer-1");
+    assert_eq!(receipt["target"]["sessionId"], "peer-1-session");
+    assert_eq!(receipt["message"], "hello");
+    assert_eq!(receipt["deliveryStatus"], "delivered");
+    assert!(receipt["receiverRole"].is_null());
+
+    let empty = send_request(&send_peer, json!({ "target": "  ", "message": "hi" })).unwrap_err();
+    assert_eq!(empty.to_string(), "Agent message target cannot be empty");
+    let broadcast =
+        send_request(&send_peer, json!({ "target": "all", "message": "hi" })).unwrap_err();
+    assert_eq!(
+        broadcast.to_string(),
+        "Broadcast agent messaging is not supported"
+    );
+    let missing_message = send_request(&send_peer, json!({ "target": "peer-1" })).unwrap_err();
+    assert_eq!(
+        missing_message.to_string(),
+        "agent_message.send_peer message must be a string"
+    );
 }
 
 #[tokio::test]

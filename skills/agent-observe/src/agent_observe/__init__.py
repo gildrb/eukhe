@@ -17,6 +17,11 @@ async def list_agents() -> dict[str, Any]:
     return await host_request("agent_observe.list")
 
 
+async def list_peers() -> dict[str, Any]:
+    """List other live sessions you can message as peers."""
+    return await host_request("agent_observe.list_peers")
+
+
 async def get_agent(target: str) -> dict[str, Any]:
     """Read one live session summary by active id, session id/name, or suffix."""
     if not isinstance(target, str):

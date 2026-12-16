@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use eukhe_core::agent_messaging::{
     AgentFamilyMember, AgentFamilyRelationship, AgentFamilyStatus, AgentMessageController,
     AgentMessageDeliveryStatus, AgentMessageReceipt, AgentMessageSendInput, AgentObserveActivity,
-    AgentObserveController, AgentObserveMessagePreview, AgentObserveSummary,
+    AgentObserveController, AgentObserveMessagePreview, AgentObserveSummary, AgentPeerSummary,
 };
 
 use crate::supervisor_link::SupervisorLink;
@@ -252,6 +252,7 @@ impl crate::worker::Worker {
         let observer = Arc::new(LinkAgentObserveController::new(
             link,
             self.config.active_session_id.clone(),
+            Some(self.config.token.clone()),
             Arc::clone(&self.own_summary),
             children,
         ));

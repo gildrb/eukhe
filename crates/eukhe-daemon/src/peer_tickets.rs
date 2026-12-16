@@ -17,7 +17,8 @@ use std::sync::Arc;
 
 use anyhow::{anyhow, Result};
 use eukhe_types::daemon::{
-    DaemonPeerTransportTicket, DaemonWorkerCommand, DaemonWorkerLifecycle, DaemonWorkerPeerGrant,
+    AgentMessageAudience, DaemonPeerTransportTicket, DaemonWorkerCommand, DaemonWorkerLifecycle,
+    DaemonWorkerPeerGrant,
 };
 
 use crate::backpressure::RouteAdmission;
@@ -60,14 +61,11 @@ impl Supervisor {
         type_name: &str,
         selector: &str,
     ) -> DaemonResponse {
-        match self.issue_direct_transport(selector).await {
-            Ok(ticket) => response_success(
-                Some(command_id),
-                type_name,
-                serde_json::to_value(&ticket).ok(),
-            ),
-            Err(error) => response_failure(Some(command_id), type_name, &error.to_string(), None),
-        }
+        ticket_response(
+            command_id,
+            type_name,
+            self.issue_direct_transport(selector).await,
+        )
     }
 
     /// `get_worker_peer_transport` (a worker's supervisor-link request):
@@ -78,18 +76,18 @@ impl Supervisor {
         type_name: &str,
         worker_token: &str,
         target_active_session_id: &str,
+        audience: Option<AgentMessageAudience>,
     ) -> DaemonResponse {
-        match self
-            .issue_worker_peer_transport(worker_token, target_active_session_id)
-            .await
-        {
-            Ok(ticket) => response_success(
-                Some(command_id),
-                type_name,
-                serde_json::to_value(&ticket).ok(),
-            ),
-            Err(error) => response_failure(Some(command_id), type_name, &error.to_string(), None),
-        }
+        ticket_response(
+            command_id,
+            type_name,
+            self.issue_worker_peer_transport(
+                worker_token,
+                target_active_session_id,
+                audience.unwrap_or(AgentMessageAudience::Family),
+            )
+            .await,
+        )
     }
 
     /// Port of `issuePeerTransport`. Errors carry the TS worker-state
@@ -108,12 +106,14 @@ impl Supervisor {
     /// socket, so agent-message delivery bypasses the supervisor's route
     /// plane. The requester authenticates with its worker token (the TS
     /// `list_agent_peers` lookup), the target resolves through the roster
-    /// with the same errors as the `send_message` arm, and the kin check
-    /// ([`crate::kin_gate`]) admits only the requester's parent or child.
+    /// with the same errors as the `send_message` arm. Family messages pass
+    /// the kin check ([`crate::kin_gate`]); peer messages address any other
+    /// live session.
     async fn issue_worker_peer_transport(
         self: &std::sync::Arc<Self>,
         worker_token: &str,
         target_active_session_id: &str,
+        audience: AgentMessageAudience,
     ) -> Result<DaemonPeerTransportTicket> {
         let requester = self
             .registry
@@ -124,9 +124,11 @@ impl Supervisor {
         if Arc::ptr_eq(&requester, &target) {
             return Err(anyhow!("Agent messaging cannot target the sending session"));
         }
-        self.admit_kin_resident(&requester, &target, target_active_session_id)
-            .await
-            .map_err(|refusal| anyhow!(refusal))?;
+        if audience == AgentMessageAudience::Family {
+            self.admit_kin_resident(&requester, &target, target_active_session_id)
+                .await
+                .map_err(|refusal| anyhow!(refusal))?;
+        }
         self.mint_peer_transport_ticket(&target, PeerGrantPurpose::Worker)
             .await
     }
@@ -219,7 +221,7 @@ impl Supervisor {
     /// command, and a peer grant burns on first use, so the ticket waits
     /// for the boundary like the supervisor's routed commands do (the
     /// refusal sends the caller down that routed path).
-    async fn require_available_worker_client(
+    pub(crate) async fn require_available_worker_client(
         &self,
         resident: &std::sync::Arc<ResidentWorker>,
     ) -> Result<()> {
@@ -237,6 +239,21 @@ impl Supervisor {
             return Err(anyhow!("Session worker is starting"));
         }
         Ok(())
+    }
+}
+
+fn ticket_response(
+    command_id: &str,
+    type_name: &str,
+    result: Result<DaemonPeerTransportTicket>,
+) -> DaemonResponse {
+    match result {
+        Ok(ticket) => response_success(
+            Some(command_id),
+            type_name,
+            serde_json::to_value(&ticket).ok(),
+        ),
+        Err(error) => response_failure(Some(command_id), type_name, &error.to_string(), None),
     }
 }
 
@@ -404,7 +421,13 @@ mod tests {
         };
         // An unknown token answers with the TS auth error.
         let rejected = supervisor
-            .handle_get_worker_peer_transport("t1", "get_worker_peer_transport", "nope", "aaa111")
+            .handle_get_worker_peer_transport(
+                "t1",
+                "get_worker_peer_transport",
+                "nope",
+                "aaa111",
+                None,
+            )
             .await;
         assert!(!rejected.success, "{rejected:?}");
         assert_eq!(
@@ -418,7 +441,13 @@ mod tests {
             .insert(tokenized("aaa111", "tok-a"))
             .await;
         let self_target = supervisor
-            .handle_get_worker_peer_transport("t2", "get_worker_peer_transport", "tok-a", "aaa111")
+            .handle_get_worker_peer_transport(
+                "t2",
+                "get_worker_peer_transport",
+                "tok-a",
+                "aaa111",
+                None,
+            )
             .await;
         assert!(!self_target.success, "{self_target:?}");
         assert_eq!(
@@ -433,6 +462,7 @@ mod tests {
                 "get_worker_peer_transport",
                 "tok-a",
                 "no-such-session",
+                None,
             )
             .await;
         assert!(!unknown.success, "{unknown:?}");
@@ -448,7 +478,13 @@ mod tests {
             .store(true, std::sync::atomic::Ordering::SeqCst);
         supervisor.registry.insert(target).await;
         let reachable = supervisor
-            .handle_get_worker_peer_transport("t4", "get_worker_peer_transport", "tok-a", "bbb222")
+            .handle_get_worker_peer_transport(
+                "t4",
+                "get_worker_peer_transport",
+                "tok-a",
+                "bbb222",
+                None,
+            )
             .await;
         assert!(!reachable.success, "{reachable:?}");
         assert_eq!(
@@ -466,7 +502,13 @@ mod tests {
         *starting.cmd_tx.lock().await = Some(cmd_tx);
         supervisor.registry.insert(starting).await;
         let starting = supervisor
-            .handle_get_worker_peer_transport("t5", "get_worker_peer_transport", "tok-a", "ccc333")
+            .handle_get_worker_peer_transport(
+                "t5",
+                "get_worker_peer_transport",
+                "tok-a",
+                "ccc333",
+                None,
+            )
             .await;
         assert!(!starting.success, "{starting:?}");
         assert_eq!(
@@ -479,12 +521,34 @@ mod tests {
             .insert(tokenized("ddd444", "tok-d"))
             .await;
         let stranger = supervisor
-            .handle_get_worker_peer_transport("t6", "get_worker_peer_transport", "tok-a", "ddd444")
+            .handle_get_worker_peer_transport(
+                "t6",
+                "get_worker_peer_transport",
+                "tok-a",
+                "ddd444",
+                None,
+            )
             .await;
         assert!(!stranger.success, "{stranger:?}");
         assert_eq!(
             stranger.error.as_deref(),
             Some("Cannot message ddd444: agents message only their parent and their own children")
+        );
+        // The same non-kin target under the peer audience skips the kin
+        // gate and reaches the transport capability check.
+        let peer = supervisor
+            .handle_get_worker_peer_transport(
+                "t7",
+                "get_worker_peer_transport",
+                "tok-a",
+                "ddd444",
+                Some(AgentMessageAudience::Peer),
+            )
+            .await;
+        assert!(!peer.success, "{peer:?}");
+        assert_eq!(
+            peer.error.as_deref(),
+            Some("Session worker does not support direct peer transport")
         );
     }
 

@@ -906,6 +906,8 @@ fn run_send(client: &mut Daemon, args: &[String], json: bool) -> Result<()> {
         from_active_session_id: parsed.from_active_session_id,
         agent_origin: None,
         delivery_mode: parsed.delivery_mode.map(serde_json::Value::from),
+        audience: None,
+        worker_token: None,
         rest: serde_json::Map::new(),
     };
     client.render(command, json, |data| {

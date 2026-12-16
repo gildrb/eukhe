@@ -23,10 +23,12 @@ async fn spawn_fake_supervisor(
     socket: std::path::PathBuf,
     roster: Value,
     ticket_response: Option<Value>,
-) {
+) -> Arc<std::sync::Mutex<Vec<Value>>> {
+    let recorded = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
     let listener = bind_transport(&socket, eukhe_bend::rules::fsmode::peer_verdict)
         .await
         .unwrap();
+    let request_log = Arc::clone(&recorded);
     tokio::spawn(async move {
         loop {
             let Ok(stream) = listener.accept().await else {
@@ -34,6 +36,7 @@ async fn spawn_fake_supervisor(
             };
             let roster = roster.clone();
             let ticket_response = ticket_response.clone();
+            let recorded = Arc::clone(&request_log);
             tokio::spawn(async move {
                 let (reader, mut writer) = stream.split();
                 let mut reader = BufReader::new(reader);
@@ -49,6 +52,7 @@ async fn spawn_fake_supervisor(
                         return;
                     }
                     let value: Value = serde_json::from_str(line.trim()).unwrap();
+                    recorded.lock().unwrap().push(value.clone());
                     let id = value["id"].as_str().unwrap_or_default().to_string();
                     let command = value["command"].clone();
                     let command_type = command["type"].as_str().unwrap_or_default().to_string();
@@ -97,6 +101,7 @@ async fn spawn_fake_supervisor(
             });
         }
     });
+    recorded
 }
 
 fn controller(
@@ -110,6 +115,97 @@ fn controller(
         own_summary: Arc::new(std::sync::Mutex::new(own_summary)),
         children: None,
     }
+}
+
+/// A scripted target worker socket for direct peer delivery: records every
+/// command payload and answers `peer_auth` and `worker_deliver_message`.
+async fn spawn_fake_worker(
+    worker_socket: &std::path::Path,
+) -> Arc<std::sync::Mutex<Vec<(String, Value)>>> {
+    let listener = bind_transport(worker_socket, eukhe_bend::rules::fsmode::peer_verdict)
+        .await
+        .unwrap();
+    let received = Arc::new(std::sync::Mutex::new(Vec::<(String, Value)>::new()));
+    let recorded = Arc::clone(&received);
+    tokio::spawn(async move {
+        let stream = listener.accept().await.unwrap();
+        let (reader, mut writer) = stream.split();
+        let mut reader = crate::framing::PrivateFrameReader::new(
+            reader,
+            crate::framing::DEFAULT_PRIVATE_FRAME_LIMITS,
+        );
+        let hello = crate::framing::encode_private_frame(
+            &json!({ "kind": "outbound", "outboundType": "daemon_hello" }),
+            b"{}".as_slice(),
+            crate::framing::DEFAULT_PRIVATE_FRAME_LIMITS,
+        )
+        .unwrap();
+        writer.write_all(&hello).await.unwrap();
+        loop {
+            let Some(frame) = reader.read_frame().await.unwrap() else {
+                return;
+            };
+            let command_type = frame
+                .header
+                .get("commandType")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let request_id = frame
+                .header
+                .get("requestId")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let payload: Value = serde_json::from_slice(&frame.payload).unwrap();
+            recorded
+                .lock()
+                .unwrap()
+                .push((command_type.clone(), payload.clone()));
+            let response = match command_type.as_str() {
+                "peer_auth" => response_success(
+                    Some(&request_id),
+                    "peer_auth",
+                    Some(json!({
+                        "workerInstanceId": "inst-b",
+                        "activeSessionId": "bbb222",
+                        "purpose": "worker",
+                    })),
+                ),
+                "worker_deliver_message" => response_success(
+                    Some(&request_id),
+                    "worker_deliver_message",
+                    Some(json!({
+                        "id": "agentmsg_peer",
+                        "source": "agent_message",
+                        "target": {
+                            "activeSessionId": "bbb222",
+                            "sessionId": "sess-b",
+                            "sessionName": "beta",
+                            "runtimeKind": "top-level",
+                        },
+                        "message": payload["message"].clone(),
+                        "deliveryStatus": "queued",
+                        "queuedAt": "2026-01-01T00:00:00.000Z",
+                        "deliveryMode": "steer",
+                    })),
+                ),
+                other => response_failure(Some(&request_id), other, "unexpected", None),
+            };
+            let frame = crate::framing::encode_private_frame(
+                &json!({
+                    "kind": "outbound",
+                    "requestId": request_id,
+                    "outboundType": "response",
+                }),
+                &serde_json::to_vec(&response).unwrap(),
+                crate::framing::DEFAULT_PRIVATE_FRAME_LIMITS,
+            )
+            .unwrap();
+            writer.write_all(&frame).await.unwrap();
+        }
+    });
+    received
 }
 
 /// A controller whose children host reads one durable child (`sub-kid1`,
@@ -164,11 +260,11 @@ fn labeled(
 }
 
 fn input() -> AgentMessageSendInput {
-    AgentMessageSendInput {
-        target: "bbb222".to_string(),
-        message: "hello there".to_string(),
-        receiver_role: Some(AgentFamilyRelationship::Child),
-    }
+    AgentMessageSendInput::family(
+        "bbb222".to_string(),
+        "hello there".to_string(),
+        Some(AgentFamilyRelationship::Child),
+    )
 }
 
 /// Rows without a parent edge to or from this session never enter its
@@ -343,11 +439,11 @@ async fn refused_ticket_falls_back_to_the_supervisor_route() {
 async fn self_target_is_refused() {
     let controller = controller(std::path::PathBuf::from("/nonexistent.sock"), None);
     let error = controller
-        .send_agent_message(AgentMessageSendInput {
-            target: "aaa111".to_string(),
-            message: "note to self".to_string(),
-            receiver_role: None,
-        })
+        .send_agent_message(AgentMessageSendInput::family(
+            "aaa111".to_string(),
+            "note to self".to_string(),
+            None,
+        ))
         .await
         .unwrap_err();
     assert_eq!(
@@ -364,89 +460,7 @@ async fn self_target_is_refused() {
 async fn direct_ticket_delivers_to_the_target_worker_socket() {
     let dir = tempfile::TempDir::new().unwrap();
     let worker_socket = dir.path().join("worker.sock");
-    let listener = bind_transport(&worker_socket, eukhe_bend::rules::fsmode::peer_verdict)
-        .await
-        .unwrap();
-    let received = Arc::new(std::sync::Mutex::new(Vec::<(String, Value)>::new()));
-    let recorded = Arc::clone(&received);
-    tokio::spawn(async move {
-        let stream = listener.accept().await.unwrap();
-        let (reader, mut writer) = stream.split();
-        let mut reader = crate::framing::PrivateFrameReader::new(
-            reader,
-            crate::framing::DEFAULT_PRIVATE_FRAME_LIMITS,
-        );
-        let hello = crate::framing::encode_private_frame(
-            &json!({ "kind": "outbound", "outboundType": "daemon_hello" }),
-            b"{}".as_slice(),
-            crate::framing::DEFAULT_PRIVATE_FRAME_LIMITS,
-        )
-        .unwrap();
-        writer.write_all(&hello).await.unwrap();
-        loop {
-            let Some(frame) = reader.read_frame().await.unwrap() else {
-                return;
-            };
-            let command_type = frame
-                .header
-                .get("commandType")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            let request_id = frame
-                .header
-                .get("requestId")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            let payload: Value = serde_json::from_slice(&frame.payload).unwrap();
-            recorded
-                .lock()
-                .unwrap()
-                .push((command_type.clone(), payload.clone()));
-            let response = match command_type.as_str() {
-                "peer_auth" => response_success(
-                    Some(&request_id),
-                    "peer_auth",
-                    Some(json!({
-                        "workerInstanceId": "inst-b",
-                        "activeSessionId": "bbb222",
-                        "purpose": "worker",
-                    })),
-                ),
-                "worker_deliver_message" => response_success(
-                    Some(&request_id),
-                    "worker_deliver_message",
-                    Some(json!({
-                        "id": "agentmsg_peer",
-                        "source": "agent_message",
-                        "target": {
-                            "activeSessionId": "bbb222",
-                            "sessionId": "sess-b",
-                            "sessionName": "beta",
-                            "runtimeKind": "top-level",
-                        },
-                        "message": payload["message"].clone(),
-                        "deliveryStatus": "queued",
-                        "queuedAt": "2026-01-01T00:00:00.000Z",
-                        "deliveryMode": "steer",
-                    })),
-                ),
-                other => response_failure(Some(&request_id), other, "unexpected", None),
-            };
-            let frame = crate::framing::encode_private_frame(
-                &json!({
-                    "kind": "outbound",
-                    "requestId": request_id,
-                    "outboundType": "response",
-                }),
-                &serde_json::to_vec(&response).unwrap(),
-                crate::framing::DEFAULT_PRIVATE_FRAME_LIMITS,
-            )
-            .unwrap();
-            writer.write_all(&frame).await.unwrap();
-        }
-    });
+    let received = spawn_fake_worker(&worker_socket).await;
 
     let ticket = json!({
         "purpose": "worker",
@@ -490,6 +504,78 @@ async fn direct_ticket_delivers_to_the_target_worker_socket() {
     assert_eq!(delivery["sender"]["sessionName"], "alpha");
     assert_eq!(delivery["sender"]["runtimeKind"], "top-level");
     assert_eq!(delivery["sender"]["clientId"], "agent");
+    assert!(delivery.get("audience").is_none());
+}
+
+/// A peer direct delivery marks the ticket request and the delivered
+/// payload with `audience: "peer"`.
+#[tokio::test]
+async fn peer_direct_ticket_marks_audience_on_request_and_delivery() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let worker_socket = dir.path().join("worker.sock");
+    let received = spawn_fake_worker(&worker_socket).await;
+    let ticket = json!({
+        "purpose": "worker",
+        "socketPath": worker_socket.to_string_lossy(),
+        "socketIdentity": { "dev": 1, "ino": 1 },
+        "workerInstanceId": "inst-b",
+        "activeSessionId": "bbb222",
+        "grantId": "g1",
+        "token": "secret",
+        "expiresAt": "2026-01-01T00:00:30.000Z",
+    });
+    let socket = dir.path().join("sup.sock");
+    let commands =
+        spawn_fake_supervisor(socket.clone(), json!({ "sessions": [] }), Some(ticket)).await;
+    let controller = controller(socket, own_summary());
+    let receipt = controller
+        .send_agent_message(AgentMessageSendInput::peer(
+            "bbb222".to_string(),
+            "hello peer".to_string(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(receipt.id, "agentmsg_peer");
+    assert_eq!(receipt.message, "hello peer");
+
+    let commands = commands.lock().unwrap().clone();
+    let ticket_request = commands
+        .iter()
+        .find(|envelope| envelope["command"]["type"] == "get_worker_peer_transport")
+        .expect("ticket request recorded");
+    assert_eq!(ticket_request["command"]["audience"], "peer");
+
+    let received = received.lock().unwrap().clone();
+    assert_eq!(received.len(), 2, "{received:?}");
+    let delivery = &received[1].1;
+    assert_eq!(delivery["audience"], "peer");
+    assert_eq!(delivery["message"], "hello peer");
+}
+
+/// A peer supervisor fallback carries `audience: "peer"` and the sending
+/// worker's token; the family fallback carries neither.
+#[tokio::test]
+async fn peer_fallback_carries_audience_and_worker_token() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let socket = dir.path().join("sup.sock");
+    let commands = spawn_fake_supervisor(socket.clone(), json!({ "sessions": [] }), None).await;
+    let controller = controller(socket, own_summary());
+    let receipt = controller
+        .send_agent_message(AgentMessageSendInput::peer(
+            "bbb222".to_string(),
+            "hello peer".to_string(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(receipt.id, "agentmsg_direct");
+    assert_eq!(receipt.message, "hello peer");
+    let commands = commands.lock().unwrap().clone();
+    let send = commands
+        .iter()
+        .find(|envelope| envelope["command"]["type"] == "send_message")
+        .expect("send_message recorded");
+    assert_eq!(send["command"]["audience"], "peer");
+    assert_eq!(send["command"]["workerToken"], "tok-a");
 }
 
 /// A session file recorded under a migrated storage root still names
@@ -1063,4 +1149,94 @@ fn summaries_reach_parent_and_children_with_their_notes() {
             ),
         ]
     );
+}
+
+/// Peer discovery lists live peer rows, drops the caller's own row, drops
+/// rows with no live active session id, and preserves the roster fields.
+#[tokio::test]
+async fn list_peers_maps_live_rows_and_excludes_self() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let socket = dir.path().join("sup.sock");
+    let roster = json!({
+        "sessions": [
+            {
+                "activeSessionId": "aaa111",
+                "sessionId": "sess-a",
+                "sessionName": "alpha",
+            },
+            {
+                "activeSessionId": "bbb222",
+                "sessionId": "sess-b",
+                "sessionName": "beta",
+                "firstMessage": "map the parser",
+                "cwd": "/repo",
+                "runtimeKind": "subagent",
+                "status": "running",
+                "isStreaming": true,
+                "unfinishedActionCount": 2,
+                "model": "model-b",
+                "thinkingLevel": "high",
+                "modified": 1_700_000_000,
+                "messageCount": 4,
+            },
+            {
+                "id": "ccc333",
+                "sessionId": "sess-c",
+            },
+        ]
+    });
+    let commands = spawn_fake_supervisor(socket.clone(), roster, None).await;
+    let observer = LinkAgentObserveController::new(
+        Arc::new(SupervisorLink::new(socket)),
+        "aaa111".to_string(),
+        Some("tok-a".to_string()),
+        Arc::new(std::sync::Mutex::new(None)),
+        None,
+    );
+    let peers = observer.list_peers().await.unwrap();
+    assert_eq!(
+        peers,
+        vec![AgentPeerSummary {
+            active_session_id: "bbb222".to_string(),
+            session_id: "sess-b".to_string(),
+            session_name: Some("beta".to_string()),
+            first_message: Some("map the parser".to_string()),
+            cwd: "/repo".to_string(),
+            runtime_kind: "subagent".to_string(),
+            status: AgentFamilyStatus::Running,
+            is_streaming: true,
+            unfinished_action_count: 2,
+            model: Some("model-b".to_string()),
+            thinking_level: Some("high".to_string()),
+            modified: Some(1_700_000_000),
+            message_count: Some(4),
+        }]
+    );
+    let commands = commands.lock().unwrap().clone();
+    let list = commands
+        .iter()
+        .find(|envelope| envelope["command"]["type"] == "list_agent_peers")
+        .expect("list_agent_peers recorded");
+    assert_eq!(list["command"]["workerToken"], "tok-a");
+}
+
+/// A headless observer has no authenticated worker identity and lists no
+/// peers without contacting the supervisor.
+#[tokio::test]
+async fn list_peers_is_empty_for_headless_without_a_request() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let socket = dir.path().join("sup.sock");
+    let commands = spawn_fake_supervisor(socket.clone(), json!({ "sessions": [] }), None).await;
+    let observer = LinkAgentObserveController::new(
+        Arc::new(SupervisorLink::new(socket)),
+        "headless-1".to_string(),
+        None,
+        Arc::new(std::sync::Mutex::new(None)),
+        None,
+    );
+    assert_eq!(
+        observer.list_peers().await.unwrap(),
+        [] as [eukhe_core::agent_messaging::AgentPeerSummary; 0]
+    );
+    assert!(commands.lock().unwrap().is_empty());
 }

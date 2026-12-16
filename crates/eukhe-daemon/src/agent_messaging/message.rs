@@ -10,6 +10,7 @@ use super::{
 };
 use crate::peer_client::PeerDeliveryOutcome;
 use crate::rlm_children::RlmChildIdentity;
+use eukhe_types::daemon::AgentMessageAudience;
 
 /// `agent_message.send` controller for daemon workers. The family roster
 /// and message delivery both go through the supervisor; a send first tries
@@ -246,16 +247,21 @@ impl LinkAgentMessageController {
     async fn peer_ticket(
         &self,
         target: &str,
+        audience: AgentMessageAudience,
     ) -> Option<eukhe_types::daemon::DaemonPeerTransportTicket> {
         let worker_token = self.worker_token.as_ref()?;
+        let mut command = json!({
+            "type": "get_worker_peer_transport",
+            "workerToken": worker_token,
+            "targetActiveSessionId": target,
+        });
+        if let Some(audience) = crate::peer_client::audience_field(audience) {
+            command["audience"] = json!(audience);
+        }
         let data = self
             .link
             .request_success(
-                json!({
-                    "type": "get_worker_peer_transport",
-                    "workerToken": worker_token,
-                    "targetActiveSessionId": target,
-                }),
+                command,
                 std::time::Duration::from_millis(PEER_TICKET_TIMEOUT_MS),
             )
             .await
@@ -264,7 +270,7 @@ impl LinkAgentMessageController {
     }
 
     async fn deliver_direct(&self, input: &AgentMessageSendInput) -> PeerDeliveryOutcome {
-        let Some(ticket) = self.peer_ticket(&input.target).await else {
+        let Some(ticket) = self.peer_ticket(&input.target, input.audience).await else {
             return PeerDeliveryOutcome::NotEstablished;
         };
         crate::peer_client::deliver_message_over_peer_transport(
@@ -272,6 +278,7 @@ impl LinkAgentMessageController {
             &input.message,
             &self.sender_block(),
             None,
+            input.audience,
         )
         .await
     }
@@ -281,18 +288,25 @@ impl LinkAgentMessageController {
         &self,
         input: AgentMessageSendInput,
     ) -> anyhow::Result<AgentMessageReceipt> {
+        let mut command = json!({
+            "type": "send_message",
+            "targetActiveSessionId": input.target,
+            "message": input.message,
+            "fromActiveSessionId": self.active_session_id,
+            "agentOrigin": true,
+        });
+        if let Some(audience) = crate::peer_client::audience_field(input.audience) {
+            command["audience"] = json!(audience);
+        }
+        if input.audience == AgentMessageAudience::Peer {
+            let token = self.worker_token.as_deref().ok_or_else(|| {
+                anyhow::anyhow!("Peer messaging requires an authenticated worker session")
+            })?;
+            command["workerToken"] = json!(token);
+        }
         let data = self
             .link
-            .request_success(
-                json!({
-                    "type": "send_message",
-                    "targetActiveSessionId": input.target,
-                    "message": input.message,
-                    "fromActiveSessionId": self.active_session_id,
-                    "agentOrigin": true,
-                }),
-                std::time::Duration::from_secs(30),
-            )
+            .request_success(command, std::time::Duration::from_secs(30))
             .await?;
         receipt_from_wire(&data, input)
             .ok_or_else(|| anyhow::anyhow!("Supervisor returned an invalid agent-message receipt"))

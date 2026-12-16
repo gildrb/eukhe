@@ -970,6 +970,7 @@ impl Supervisor {
             DaemonCommand::GetWorkerPeerTransport {
                 worker_token,
                 target_active_session_id,
+                audience,
                 ..
             } => {
                 // Worker-to-worker peer ticket: a single-use `worker`
@@ -981,6 +982,7 @@ impl Supervisor {
                         &type_name,
                         worker_token,
                         target_active_session_id,
+                        *audience,
                     )
                     .await;
                 local_reply(&response)

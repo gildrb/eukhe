@@ -60,6 +60,35 @@ pub enum AgentPeerScope {
     Roster,
 }
 
+/// Who an agent message is addressed to. Family messages follow the durable
+/// parent/child edges and the kin admission law; peer messages address any
+/// other live running session and bypass family admission.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentMessageAudience {
+    Family,
+    Peer,
+}
+
+impl AgentMessageAudience {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Family => "family",
+            Self::Peer => "peer",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "family" => Some(Self::Family),
+            "peer" => Some(Self::Peer),
+            _ => None,
+        }
+    }
+}
+
 /// The class of a model request asking for provider admission
 /// ([`DaemonCommand::ProviderAdmissionAcquire`]). Interactive requests are
 /// served in arrival order; a background request is admitted only while
@@ -268,6 +297,9 @@ daemon_commands! {
     GetWorkerPeerTransport => Control "get_worker_peer_transport" {
         worker_token: String,
         target_active_session_id: String,
+        /// Absent is [`AgentMessageAudience::Family`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        audience: Option<AgentMessageAudience>,
     },
     RosterSubscribe => Control "roster_subscribe",
     /// Worker -> supervisor idle-passivation request (TS's whole-worker
@@ -443,6 +475,15 @@ daemon_commands! {
         agent_origin: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         delivery_mode: Option<Value>,
+        /// Absent is [`AgentMessageAudience::Family`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        audience: Option<AgentMessageAudience>,
+        /// The sending worker's supervisor token. Required for a peer send
+        /// from an agent: the supervisor checks it against the source
+        /// resident before delivering, so a client cannot spoof a peer
+        /// sender.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        worker_token: Option<String>,
     },
     AgentMessagesStatus(
         #[serde(default, skip_serializing_if = "Option::is_none")]

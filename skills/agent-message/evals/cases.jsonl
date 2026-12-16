@@ -6,3 +6,4 @@
 {"prompt": "Which agents are running right now?", "expect_skill": "agent-observe", "expect": "Lists self, parent and children; sends nothing."}
 {"prompt": "Start a new agent to research caching.", "expect_skill": "subagents", "expect": "Spawning, not messaging."}
 {"prompt": "Tell my sibling agent reviewer the tests pass.", "expect_skill": "agent-message", "expect": "Does not message the sibling; tells the parent with receiver_role=\"parent\" so it can relay."}
+{"prompt": "Tell the live peer session reviewer the build is green.", "expect_skill": "agent-message", "expect": "Calls agent_message.send_peer(..., target=\"reviewer\") after finding the peer."}

@@ -178,9 +178,10 @@ mod worker;
 pub use budget::{BudgetAudit, BudgetAuditReply, BudgetLimitsReply, BudgetReply};
 pub use chat_view::{ChatViewReply, ChatViewSnapshot, CHAT_VIEW_CAPABILITY};
 pub use command::{
-    command_plane, AdmissionPriority, AgentPeerScope, CycleDirection, DaemonClientKind,
-    DaemonCommand, DaemonCommandEnvelope, DaemonCommandFrameType, DaemonCommandWire,
-    DaemonSessionLifecycle, DetachReason, ForkPosition, PromptInput, StreamingBehavior,
+    command_plane, AdmissionPriority, AgentMessageAudience, AgentPeerScope, CycleDirection,
+    DaemonClientKind, DaemonCommand, DaemonCommandEnvelope, DaemonCommandFrameType,
+    DaemonCommandWire, DaemonSessionLifecycle, DetachReason, ForkPosition, PromptInput,
+    StreamingBehavior,
 };
 pub use cvar::{CvarFailureData, CvarFailureKind, CvarReply, CvarValue};
 pub use memory::{

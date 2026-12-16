@@ -1,20 +1,22 @@
-//! Worker-to-worker peer messaging e2e (thin-supervisor stage 3).
+//! Peer messaging e2e (thin-supervisor stage 3).
 //!
-//! Three verifiers over real spawned worker processes and real supervisor
-//! processes. Agents message only their parent and their own children
-//! (the kin check, `kin_gate.rs`), so the pair is a root session B and its
-//! RLM child A, spawned through a `SupervisorChildSessions` registry bound
-//! to B (the spawn ledger records the edge the kin check reads):
+//! Four verifiers over real spawned worker processes and real supervisor
+//! processes. Family sends follow parent/child edges; an explicit peer send
+//! targets another live session. The worker-to-worker pair is a root session B
+//! and its RLM child A, spawned through a `SupervisorChildSessions`
+//! registry bound to B (the spawn ledger records the edge the kin check reads):
 //!
 //! 1. A kernel `agent_message.send` in worker A to its parent passes the
 //!    kin check, mints a single-use `worker` ticket, burns it on worker
 //!    B's own socket, and delivers the message with the TS sender identity
 //!    block; B runs the rendered prompt exactly once.
-//! 2. The previously-hanging client-to-client shape (two attached clients,
+//! 2. An explicit peer send exercises the `peer` audience through the ticket
+//!    and delivery path; the recipient renders the peer-labeled sender identity.
+//! 3. The previously-hanging client-to-client shape (two attached clients,
 //!    a message from A's kernel into session B) completes: the receipt is
 //!    observed, the prompt renders once in B, and the supervisor's route
 //!    plane never starves (both clients stay served afterwards).
-//! 3. A supervisor `kill -9` mid-conversation does not stop messaging: the
+//! 4. A supervisor `kill -9` mid-conversation does not stop messaging: the
 //!    workers re-register with the restarted supervisor and the next kernel
 //!    send still delivers.
 //!
@@ -56,16 +58,34 @@ fn write_faux_script(dir: &Path, name: &str, responses: &Value) -> PathBuf {
     path
 }
 
+/// The kernel cell that calls one host request and records its receipt (or
+/// the failure) on disk for the test to read. Every send cell shares this
+/// recording contract, so a failure is never mistaken for a missing receipt.
+fn host_request_cell(command: &str, payload: &Value, receipt_path: &Path) -> String {
+    let payload = payload.to_string();
+    format!(
+        "from rlm import host_request\nimport json, traceback\ntry:\n    receipt = await host_request({command:?}, {payload})\n    open({receipt_path:?}, \"w\").write(json.dumps(receipt))\nexcept Exception:\n    open({error_path:?}, \"w\").write(traceback.format_exc())",
+        receipt_path = receipt_path.display().to_string(),
+        error_path = receipt_path.with_extension("error").display().to_string(),
+    )
+}
+
 /// The kernel cell that sends one agent message to the sender's parent and
 /// records the receipt (or the failure) on disk for the test to read. The
 /// kernel's `rlm` name is the namespace object; `host_request` imports
 /// from the runtime module.
 fn send_cell(message: &str, receipt_path: &Path) -> String {
-    format!(
-        "from rlm import host_request\nimport json, traceback\ntry:\n    receipt = await host_request(\"agent_message.send\", {{\"message\": {message:?}, \"receiver_role\": \"parent\"}})\n    open({receipt_path:?}, \"w\").write(json.dumps(receipt))\nexcept Exception:\n    open({error_path:?}, \"w\").write(traceback.format_exc())",
-        receipt_path = receipt_path.display().to_string(),
-        error_path = receipt_path.with_extension("error").display().to_string(),
+    host_request_cell(
+        "agent_message.send",
+        &json!({ "message": message, "receiver_role": "parent" }),
+        receipt_path,
     )
+}
+
+fn python_tool_call(code: &str) -> Value {
+    json!({ "content": [
+        { "type": "toolCall", "name": "python", "arguments": { "code": code } },
+    ] })
 }
 
 struct Session {
@@ -273,11 +293,7 @@ fn read_receipt(messaging: &Messaging, index: usize) -> Value {
 /// `receipts/0.json`.
 fn alpha_responses(receipts_dir: &Path) -> Value {
     let receipt_path = receipts_dir.join("0.json");
-    let send = json!({ "content": [
-        { "type": "toolCall", "name": "python", "arguments": {
-            "code": send_cell("hello from alpha", &receipt_path),
-        } },
-    ] });
+    let send = python_tool_call(&send_cell("hello from alpha", &receipt_path));
     json!([
         { "text": "alpha spawned" },
         send,
@@ -287,7 +303,28 @@ fn alpha_responses(receipts_dir: &Path) -> Value {
     ])
 }
 
-fn setup_messaging() -> Messaging {
+/// The alpha script for a peer send to the live `target` session.
+fn peer_responses(receipts_dir: &Path, target: &str) -> Value {
+    let receipt_path = receipts_dir.join("0.json");
+    let send = python_tool_call(&host_request_cell(
+        "agent_message.send_peer",
+        &json!({ "target": target, "message": "hello from peer" }),
+        &receipt_path,
+    ));
+    json!([
+        { "text": "alpha spawned" },
+        send,
+        { "text": "alpha peer turn done" },
+    ])
+}
+
+/// Spawn the supervisor, the root session B, and its child A. The alpha
+/// script is built after B exists because a peer send targets B's live
+/// session id.
+fn setup_messaging_with(
+    alpha_responses: impl FnOnce(&Path, &Session) -> Value,
+    beta_responses: &Value,
+) -> Messaging {
     let dir = tempfile::TempDir::new().expect("temp dir");
     let socket = dir.path().join("daemon.sock");
     let agent_dir = dir.path().join("agent");
@@ -296,19 +333,15 @@ fn setup_messaging() -> Messaging {
 
     let receipts_dir = dir.path().join("receipts");
     std::fs::create_dir_all(&receipts_dir).expect("receipts dir");
-    let alpha_path = write_faux_script(dir.path(), "alpha", &alpha_responses(&receipts_dir));
     // One reply per delivered prompt (two turns arrive over the session).
-    let beta_path = write_faux_script(
-        dir.path(),
-        "beta",
-        &json!([ { "text": "beta reply" }, { "text": "beta reply" } ]),
-    );
+    let beta_path = write_faux_script(dir.path(), "beta", beta_responses);
 
     let receipts = receipts_dir;
     let daemon = spawn_supervisor(&socket, &agent_dir);
     let (mut client, _hello) = Client::connect(&socket);
     let (beta, beta_session_file) =
         create_root_session(&mut client, "beta", &beta_path, dir.path(), &sessions_dir);
+    let alpha_path = write_faux_script(dir.path(), "alpha", &alpha_responses(&receipts, &beta));
     let alpha = tokio::runtime::Runtime::new()
         .expect("tokio runtime")
         .block_on(spawn_child(
@@ -328,6 +361,13 @@ fn setup_messaging() -> Messaging {
         alpha,
         beta,
     }
+}
+
+fn setup_messaging() -> Messaging {
+    setup_messaging_with(
+        |receipts, _| alpha_responses(receipts),
+        &json!([ { "text": "beta reply" }, { "text": "beta reply" } ]),
+    )
 }
 
 /// Verifier 1: a kernel send in child A to its parent delivers straight
@@ -419,6 +459,65 @@ fn worker_to_worker_kernel_send_delivers_over_the_peer_transport() {
         alpha_messages.contains("alpha turn done"),
         "A's turn finished: {alpha_messages}"
     );
+}
+
+/// Verifier 1b: an explicit peer send carries the peer audience through the
+/// ticket and delivery path, and the recipient renders the peer-labeled
+/// sender identity.
+#[test]
+fn peer_audience_delivers_with_peer_label() {
+    let messaging = setup_messaging_with(
+        |receipts, beta| peer_responses(receipts, &beta.active_session_id),
+        &json!([ { "text": "beta reply" } ]),
+    );
+    let Messaging {
+        ref alpha,
+        ref beta,
+        ..
+    } = &messaging;
+    let (mut client, _hello) = Client::connect(&messaging.socket);
+
+    prompt(
+        &mut client,
+        "p1",
+        &alpha.active_session_id,
+        "message a peer",
+    );
+    wait_idle(&mut client, "w1", &alpha.active_session_id);
+    wait_idle(&mut client, "w2", &beta.active_session_id);
+
+    let receipt = read_receipt(&messaging, 0);
+    assert_eq!(
+        receipt["target"]["activeSessionId"], beta.active_session_id,
+        "the receipt targets B: {receipt}"
+    );
+    assert_eq!(receipt["deliveryStatus"], "delivered", "{receipt}");
+
+    let beta_messages = messages(&mut client, "gm1", &beta.active_session_id);
+    let prompt = "[agent-message from peer:alpha]\\n\\nhello from peer";
+    assert_eq!(
+        beta_messages.matches(prompt).count(),
+        1,
+        "B must render the peer-labeled prompt once: {beta_messages}"
+    );
+    assert!(
+        beta_messages.contains("beta reply"),
+        "B answered the delivered peer prompt: {beta_messages}"
+    );
+    let beta_rows: Value =
+        serde_json::from_str(&beta_messages).expect("the messages payload parses");
+    let delivered = beta_rows["messages"]
+        .as_array()
+        .expect("messages array")
+        .iter()
+        .find(|row| row.get("customType").and_then(Value::as_str) == Some("agent_message"))
+        .expect("the delivered peer prompt renders as the agent_message custom row");
+    assert_eq!(
+        delivered["content"],
+        "[agent-message from peer:alpha]\n\nhello from peer"
+    );
+    assert_eq!(delivered["details"]["message"], "hello from peer");
+    assert_eq!(delivered["details"]["fromRelationship"], "peer");
 }
 
 /// Verifier 2: the previously-hanging client-to-client shape. Both clients
