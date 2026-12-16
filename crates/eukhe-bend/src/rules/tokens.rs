@@ -21,16 +21,12 @@ pub struct Block {
 #[must_use]
 pub fn blocks() -> Vec<Block> {
     Entry::Tokens.evaluate(Writer::new().tag(0), |reader| {
-        let mut blocks = Vec::new();
-        for _ in 0..reader.count()? {
-            let name = reader.str()?.to_owned();
-            let mut lines = Vec::new();
-            for _ in 0..reader.count()? {
-                lines.push(reader.str()?.to_owned());
-            }
-            blocks.push(Block { name, lines });
-        }
-        Ok(blocks)
+        reader.list(|reader| {
+            Ok(Block {
+                name: crate::wire::read_string(reader)?,
+                lines: reader.list(crate::wire::read_string)?,
+            })
+        })
     })
 }
 

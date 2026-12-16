@@ -213,9 +213,7 @@ pub fn resolve(name: &str, sources: &[Source<'_>]) -> Resolution {
 /// 2 light) paints.
 #[must_use]
 pub fn shipped(index: u32) -> Vec<[u8; 3]> {
-    Entry::Theme.evaluate(Writer::new().tag(2).tag(index), |r| {
-        (0..r.count()?).map(|_| get_rgb(r)).collect()
-    })
+    Entry::Theme.evaluate(Writer::new().tag(2).tag(index), |r| r.list(get_rgb))
 }
 
 fn get_resolution(r: &mut Reader<'_>) -> Result<Option<Resolution>, WireError> {
@@ -227,21 +225,15 @@ fn get_resolution(r: &mut Reader<'_>) -> Result<Option<Resolution>, WireError> {
             _ => Cause::NotFound,
         })
     })?;
-    let clashes = (0..r.count()?)
-        .map(|_| Ok((r.count()?, r.count()?)))
-        .collect::<Result<Vec<_>, WireError>>()?;
-    let broken = (0..r.count()?)
-        .map(|_| r.count())
-        .collect::<Result<Vec<_>, _>>()?;
-    let outcomes = (0..r.count()?)
-        .map(|_| {
-            Ok(match r.tag_of(3, "an outcome")? {
-                0 => Outcome::Loaded,
-                1 => Outcome::Invalid(get_fault(r)?),
-                _ => Outcome::NoTheme,
-            })
+    let clashes = r.list(|r| Ok((r.count()?, r.count()?)))?;
+    let broken = r.list(Reader::count)?;
+    let outcomes = r.list(|r| {
+        Ok(match r.tag_of(3, "an outcome")? {
+            0 => Outcome::Loaded,
+            1 => Outcome::Invalid(get_fault(r)?),
+            _ => Outcome::NoTheme,
         })
-        .collect::<Result<Vec<_>, WireError>>()?;
+    })?;
     let picked = r.optional(get_parsed)?;
     let theme = match (theme.checked_sub(3), picked) {
         (None, None) => Pick::Builtin(usize::try_from(theme).unwrap_or(0)),

@@ -48,9 +48,7 @@ pub fn holds(sets: &[&[NameRule]], groups: &[&[String]]) -> Vec<bool> {
     request.list(groups, |w, group| {
         put_strs(w, group);
     });
-    Entry::ModelName.evaluate(&mut request, |reader| {
-        (0..reader.count()?).map(|_| reader.bool()).collect()
-    })
+    Entry::ModelName.evaluate(&mut request, |reader| reader.list(crate::wire::read_bool))
 }
 
 fn put_rule(request: &mut Writer, rule: &NameRule) {
@@ -101,11 +99,7 @@ pub fn dash(texts: &[&str]) -> Vec<String> {
     for text in texts {
         request.prefix(text);
     }
-    Entry::ModelName.evaluate(&mut request, |reader| {
-        (0..reader.count()?)
-            .map(|_| reader.str().map(str::to_owned))
-            .collect()
-    })
+    Entry::ModelName.evaluate(&mut request, |reader| reader.list(crate::wire::read_string))
 }
 
 #[cfg(test)]

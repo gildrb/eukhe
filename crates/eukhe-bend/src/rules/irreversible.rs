@@ -80,9 +80,7 @@ pub fn this_run(ledger: &[Entry], run: u64) -> Result<Vec<u64>, Error> {
     request.tag(2);
     entries(&mut request, &mut keys, ledger);
     request.nat(run);
-    CoreEntry::Irreversible.query(&mut request, |reader| {
-        (0..reader.count()?).map(|_| reader.nat()).collect()
-    })
+    CoreEntry::Irreversible.query(&mut request, |reader| reader.list(crate::wire::read_nat))
 }
 
 /// Interns keys: each distinct key is one number.

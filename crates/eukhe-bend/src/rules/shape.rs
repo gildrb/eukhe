@@ -53,9 +53,7 @@ pub fn first(ids: &[u32], text: &str) -> Option<(usize, Fit)> {
 pub fn all(id: u32, text: &str) -> Vec<Fit> {
     let mut request = Writer::new();
     request.tag(1).u32(id).prefix(text);
-    Entry::Shape.evaluate(&mut request, |reader| {
-        (0..reader.count()?).map(|_| read_fit(reader)).collect()
-    })
+    Entry::Shape.evaluate(&mut request, |reader| reader.list(read_fit))
 }
 
 /// The incident shapes, asked of the compiled core.

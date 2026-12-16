@@ -91,12 +91,9 @@ fn landed(reader: &mut Reader<'_>, head: usize, edits: usize) -> Result<Vec<Line
     while left > 0 {
         let start = reader.count()?;
         let end = reader.count()?;
-        let count = reader.count()?;
-        let lines = (0..count)
-            .map(|_| reader.nat())
-            .collect::<Result<Vec<_>, _>>()?;
+        let lines = reader.list(Reader::nat)?;
         left = left
-            .checked_sub(3 + count)
+            .checked_sub(3 + lines.len())
             .ok_or_else(|| malformed.clone())?;
         if start < floor || end < start || end > head {
             return Err(malformed);

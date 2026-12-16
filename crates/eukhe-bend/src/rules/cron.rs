@@ -377,11 +377,6 @@ fn put_slots(request: &mut Writer, slots: &[Slot]) {
     });
 }
 
-fn get_keeps(reader: &mut Reader<'_>) -> Result<Vec<bool>, WireError> {
-    let n = reader.count()?;
-    (0..n).map(|_| reader.bool()).collect()
-}
-
 /// A claim pass over a file at `now`, its jobs due by `due`: what each
 /// job record becomes. The store adds one claim record of this process
 /// for each job claimed.
@@ -394,10 +389,7 @@ pub fn take_all(slots: &[Slot], claims: &[Option<u64>], due: u64, now: u64) -> V
         w.optional(*key, Writer::nat);
     });
     request.nat(time(due)).nat(time(now));
-    Entry::CronFile.evaluate(&mut request, |reader| {
-        let n = reader.count()?;
-        (0..n).map(|_| get_took(reader)).collect()
-    })
+    Entry::CronFile.evaluate(&mut request, |reader| reader.list(get_took))
 }
 
 /// A recovery of a file: which claim records stay, and what each job
@@ -421,21 +413,18 @@ pub fn recover_all(slots: &[Slot], claims: &[Hold]) -> Swept {
         }
     });
     Entry::CronFile.evaluate(&mut request, |reader| {
-        let keep = get_keeps(reader)?;
-        let n = reader.count()?;
-        let jobs = (0..n)
-            .map(|_| {
-                Ok(match reader.tag_of(3, "a recovery")? {
-                    0 => Back::Kept,
-                    1 => Back::Interrupted {
-                        status: get_status(reader)?,
-                        next: reader.optional(Reader::nat)?,
-                    },
-                    // `tag_of` answers a tag below 3: this is 2.
-                    _ => Back::Refire,
-                })
+        let keep = reader.list(Reader::bool)?;
+        let jobs = reader.list(|reader| {
+            Ok(match reader.tag_of(3, "a recovery")? {
+                0 => Back::Kept,
+                1 => Back::Interrupted {
+                    status: get_status(reader)?,
+                    next: reader.optional(Reader::nat)?,
+                },
+                // `tag_of` answers a tag below 3: this is 2.
+                _ => Back::Refire,
             })
-            .collect::<Result<_, WireError>>()?;
+        })?;
         Ok(Swept { keep, jobs })
     })
 }
@@ -460,18 +449,15 @@ pub fn finish_all(slots: &[Slot], claims: &[Pin], ran: bool, failed: bool, now: 
     });
     request.bool(ran).bool(failed).nat(time(now));
     Entry::CronFile.evaluate(&mut request, |reader| {
-        let keep = get_keeps(reader)?;
-        let n = reader.count()?;
-        let jobs = (0..n)
-            .map(|_| {
-                Ok(match reader.tag_of(3, "a finish step")? {
-                    0 => Finished::Untouched,
-                    1 => Finished::Ran(get_become(reader)?),
-                    // `tag_of` answers a tag below 3: this is 2.
-                    _ => Finished::Skipped(get_become(reader)?),
-                })
+        let keep = reader.list(Reader::bool)?;
+        let jobs = reader.list(|reader| {
+            Ok(match reader.tag_of(3, "a finish step")? {
+                0 => Finished::Untouched,
+                1 => Finished::Ran(get_become(reader)?),
+                // `tag_of` answers a tag below 3: this is 2.
+                _ => Finished::Skipped(get_become(reader)?),
             })
-            .collect::<Result<_, WireError>>()?;
+        })?;
         Ok(Closed { keep, jobs })
     })
 }
