@@ -57,20 +57,17 @@ fn the_budget_refuses_the_agent_past_max_agents() {
     let mut record = run(2, None);
     assert_eq!(
         admit(&mut record, None, row(1, "a")),
-        Admission::Run(row(1, "a"))
+        Ok((Admission::Run, &row(1, "a")))
     );
     assert_eq!(
         admit(&mut record, None, row(2, "b")),
-        Admission::Run(row(2, "b"))
+        Ok((Admission::Run, &row(2, "b")))
     );
-    assert_eq!(
-        admit(&mut record, None, row(3, "c")),
-        Admission::Exhausted(2)
-    );
+    assert_eq!(admit(&mut record, None, row(3, "c")), Err(2));
     // A rerun of an admitted call reattaches to its row.
     assert_eq!(
         admit(&mut record, None, row(2, "b")),
-        Admission::Run(row(2, "b"))
+        Ok((Admission::Run, &row(2, "b")))
     );
 }
 
@@ -95,11 +92,11 @@ fn a_resume_takes_finished_agents_from_the_earlier_run_without_counting_them() {
     };
     assert_eq!(
         admit(&mut record, Some(&earlier), row(1, "a")),
-        Admission::Cached(cached)
+        Ok((Admission::Answer, &cached))
     );
     assert_eq!(
         admit(&mut record, Some(&earlier), row(2, "b")),
-        Admission::Run(row(2, "b"))
+        Ok((Admission::Run, &row(2, "b")))
     );
     assert_eq!(record.spawned(), 1);
 }

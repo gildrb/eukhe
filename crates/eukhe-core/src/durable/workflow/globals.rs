@@ -8,7 +8,7 @@
 //! replay never calls one twice; a global cut off by a restart runs again
 //! and finds its batch, its agent row and its child by name.
 
-use std::collections::HashMap;
+use std::collections::{btree_map, HashMap};
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
@@ -243,32 +243,13 @@ pub(super) fn resume_key(prompt: &str, options: &Value, occurrence: u32) -> Stri
     format!("{:032x}:{occurrence}", u128::from_be_bytes(head))
 }
 
-/// What the admission of one `agent()` call decided.
-#[derive(Debug, Clone, PartialEq)]
+/// What a successful admission asks the caller to do with the run's row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Admission {
-    /// Run (or reattach to) the agent of this row.
-    Run(AgentRow),
-    /// The agent ended before (a replayed call cut off by a restart).
-    Ended(AgentRow),
-    /// An earlier run's answer serves it.
-    Cached(AgentRow),
-    /// The run spawned `max_agents` agents already.
-    Exhausted(u32),
-}
-
-/// What the admission rule decided for one `agent()` call
-/// (`bend/workflow.bend` `Admit`).
-enum Decision<'a> {
-    /// The call's ordinal has an ended row: replay its answer.
-    Ended(&'a AgentRow),
-    /// The call's ordinal has a queued or running row: reattach.
-    Reattach(&'a AgentRow),
-    /// The earlier run's first row that serves this call.
-    Reuse(&'a AgentRow),
-    /// Spawn an agent: the budget has one left.
-    Spawn,
-    /// The budget is spent.
-    Refused,
+    /// Spawn the agent or reattach to it.
+    Run,
+    /// Replay its result or serve a cached answer from the earlier run.
+    Answer,
 }
 
 /// A row status's wire tag (`bend/ffi_workflow.bend`).
@@ -284,21 +265,30 @@ fn status_tag(status: WorkflowAgentStatus) -> u32 {
 }
 
 /// The admission rule of one `agent()` call: the Bend model's `admit`
-/// (`bend/workflow.bend`), run by the compiled core.
-fn decide<'a>(
-    run: &'a RunRecord,
-    resumed: Option<&'a RunRecord>,
-    fresh: &AgentRow,
-) -> Decision<'a> {
-    let prior = run.agents.get(&fresh.ordinal);
+/// (`bend/workflow.bend`), run by the compiled core. Only a new ordinal
+/// installs a row; a group needs the decision but not a copy of the row.
+///
+/// # Errors
+///
+/// The run's agent limit when the budget is spent.
+pub(super) fn admit<'a>(
+    run: &'a mut RunRecord,
+    resumed: Option<&RunRecord>,
+    fresh: AgentRow,
+) -> Result<(Admission, &'a AgentRow), u32> {
+    let spawned = run.spawned();
+    let slot = run.agents.entry(fresh.ordinal);
+    let prior = match &slot {
+        btree_map::Entry::Vacant(_) => None,
+        btree_map::Entry::Occupied(entry) => Some(status_tag(entry.get().status)),
+    };
     let earlier: Vec<_> = resumed
         .into_iter()
         .flat_map(|run| run.agents.values())
         .collect();
-    let spawned = run.spawned();
     let mut request = Writer::new();
     request.tag(0);
-    request.optional(prior.map(|row| status_tag(row.status)), Writer::tag);
+    request.optional(prior, Writer::tag);
     // Key zero names this call. Number distinct earlier keys in ordinal order.
     request.count(0).count(earlier.len());
     if !earlier.is_empty() {
@@ -313,63 +303,41 @@ fn decide<'a>(
     request
         .u32(spawned)
         .u32(run.max_agents.saturating_sub(spawned));
-    Entry::Workflow.evaluate(&mut request, |reader| {
-        let prior_row = || {
-            prior.ok_or(WireError::Malformed {
+    let (action, row) = Entry::Workflow.evaluate(&mut request, |reader| {
+        let existing = |action| {
+            prior.map(|_| action).ok_or(WireError::Malformed {
                 at: 0,
                 expected: "a row of the current run",
             })
         };
         let decision = match reader.tag_of(5, "an admission")? {
-            0 => Decision::Ended(prior_row()?),
-            1 => Decision::Reattach(prior_row()?),
+            0 => Ok((existing(Admission::Answer)?, fresh)),
+            1 => Ok((existing(Admission::Run)?, fresh)),
             2 => {
                 let at = reader.count()?;
-                Decision::Reuse(earlier.get(at).ok_or(WireError::Malformed {
+                let hit = earlier.get(at).ok_or(WireError::Malformed {
                     at: 0,
                     expected: "a row of the earlier run",
-                })?)
+                })?;
+                let cached = AgentRow {
+                    status: WorkflowAgentStatus::Cached,
+                    child_name: None,
+                    child_session_id: hit.child_session_id.clone(),
+                    result: hit.result.clone(),
+                    note: hit.note.clone(),
+                    counted: false,
+                    ..fresh
+                };
+                Ok((Admission::Answer, cached))
             }
-            3 => Decision::Spawn,
-            4.. => Decision::Refused,
+            3 => Ok((Admission::Run, fresh)),
+            4.. => Err(run.max_agents),
         };
         reader.nat()?;
         reader.nat()?;
         Ok(decision)
-    })
-}
-
-/// Decide one `agent()` call against the run `run`, which may take the
-/// cache of the run it resumes (`resumed`), and record it: the rule the
-/// `wf.agent` global commits.
-pub(super) fn admit(
-    run: &mut RunRecord,
-    resumed: Option<&RunRecord>,
-    fresh: AgentRow,
-) -> Admission {
-    let ordinal = fresh.ordinal;
-    match decide(run, resumed, &fresh) {
-        Decision::Ended(row) => Admission::Ended(row.clone()),
-        Decision::Reattach(row) => Admission::Run(row.clone()),
-        Decision::Reuse(hit) => {
-            let row = AgentRow {
-                status: WorkflowAgentStatus::Cached,
-                child_name: None,
-                child_session_id: hit.child_session_id.clone(),
-                result: hit.result.clone(),
-                note: hit.note.clone(),
-                counted: false,
-                ..fresh
-            };
-            run.agents.insert(ordinal, row.clone());
-            Admission::Cached(row)
-        }
-        Decision::Spawn => {
-            run.agents.insert(ordinal, fresh.clone());
-            Admission::Run(fresh)
-        }
-        Decision::Refused => Admission::Exhausted(run.max_agents),
-    }
+    })?;
+    Ok((action, slot.or_insert(row)))
 }
 
 fn note_of(text: &str) -> String {
@@ -483,11 +451,10 @@ fn reserved(row: &AgentRow) -> bool {
 }
 
 /// `run` without the rows of `ordinals` reserved for a later wave.
-fn released(run: &RunRecord, ordinals: &[u32]) -> RunRecord {
-    let mut kept = run.clone();
-    kept.agents
+fn released(mut run: RunRecord, ordinals: &[u32]) -> RunRecord {
+    run.agents
         .retain(|ordinal, row| !ordinals.contains(ordinal) || !reserved(row));
-    kept
+    run
 }
 
 /// The agents of `ordinals` that wait for a later wave.
@@ -510,15 +477,20 @@ pub(super) fn start_group(
     writers: Vec<(AgentRow, Vec<String>)>,
 ) -> (RunRecord, GroupStart) {
     let ordinals: Vec<u32> = writers.iter().map(|(row, _)| row.ordinal).collect();
-    let refused = |reason: String| (released(run, &ordinals), GroupStart::Refused(reason));
+    let refused = |reason: String| {
+        (
+            released(run.clone(), &ordinals),
+            GroupStart::Refused(reason),
+        )
+    };
     let mut trial = run.clone();
     let mut agents = Vec::new();
     for (row, scope) in writers {
         let ordinal = row.ordinal;
         match admit(&mut trial, site.cache, row) {
-            Admission::Exhausted(max_agents) => return refused(exhausted(max_agents)),
-            Admission::Run(_) => agents.push((ordinal, scope)),
-            Admission::Cached(_) | Admission::Ended(_) => {}
+            Err(max_agents) => return refused(exhausted(max_agents)),
+            Ok((Admission::Run, _)) => agents.push((ordinal, scope)),
+            Ok((Admission::Answer, _)) => {}
         }
     }
     let running: Vec<u32> = agents.iter().map(|(ordinal, _)| *ordinal).collect();
@@ -671,7 +643,7 @@ async fn batch(
                 move |tx| async move {
                     tx_remove_batch(&tx, conversation_id, &lent).await?;
                     let run = required_run(&tx, conversation_id, &run_id).await?;
-                    let mut run = released(&run, &ordinals);
+                    let mut run = released(run, &ordinals);
                     run.agents.retain(|_, row| row.batch != Some(key));
                     tx_put_run(&tx, conversation_id, &run_id, &mut run).await
                 },
@@ -719,9 +691,10 @@ async fn agent(
                     Some(from) => tx_run(&tx, conversation_id, from).await?,
                     None => None,
                 };
-                let admission = admit(&mut run, resumed.as_ref(), fresh);
+                let admission = admit(&mut run, resumed.as_ref(), fresh)
+                    .map(|(action, row)| (action, row.clone()));
                 tx_put_run(&tx, conversation_id, &run_id, &mut run).await?;
-                let key = run.agents.get(&ordinal).and_then(|row| row.batch);
+                let key = admission.as_ref().ok().and_then(|(_, row)| row.batch);
                 let batch = match key {
                     Some(first) => {
                         let key = tree::lend_key(&run_id, first);
@@ -740,11 +713,9 @@ async fn agent(
         .await?
     };
     let row = match admission {
-        Admission::Exhausted(max_agents) => return Err(SessionError::error(exhausted(max_agents))),
-        Admission::Cached(row) | Admission::Ended(row) => {
-            return answer_value(row.result.as_ref(), row.status);
-        }
-        Admission::Run(row) => row,
+        Err(max_agents) => return Err(SessionError::error(exhausted(max_agents))),
+        Ok((Admission::Answer, row)) => return answer_value(row.result.as_ref(), row.status),
+        Ok((Admission::Run, row)) => row,
     };
     let spawn = match (&call.options.access, batch) {
         (Access::ReadOnly, None) => Spawn::Help,
