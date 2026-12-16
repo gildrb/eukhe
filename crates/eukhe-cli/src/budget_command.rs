@@ -47,7 +47,7 @@ struct BudgetCommand {
 
 /// Why the `budget` arguments do not parse.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
-enum BudgetUsageError {
+enum BudgetUsageError<'a> {
     #[error(transparent)]
     Command(#[from] ArgumentError),
     #[error("unexpected argument: {0}")]
@@ -55,27 +55,24 @@ enum BudgetUsageError {
     #[error("{0} is given twice")]
     Repeated(String),
     #[error("budget {0} takes no amounts")]
-    AmountsNotTaken(&'static str),
+    AmountsNotTaken(&'a str),
     #[error("budget {0} needs at least one of --cost, --tokens, --time, --tool-calls, --requests")]
-    NoAmount(&'static str),
+    NoAmount(&'a str),
     #[error(transparent)]
     Amount(#[from] BudgetTextError),
 }
 
 /// The shared dimension name after -- or the run's --budget- prefix.
 pub(crate) fn amount_dimension(option: &str) -> Option<BudgetDimension> {
-    match option {
-        "cost" => Some(BudgetDimension::Cost),
-        "tokens" => Some(BudgetDimension::Tokens),
-        "time" => Some(BudgetDimension::Time),
-        "tool-calls" | "calls" => Some(BudgetDimension::ToolCalls),
-        "requests" => Some(BudgetDimension::Requests),
-        _ => None,
+    if option == "tool-calls" {
+        Some(BudgetDimension::ToolCalls)
+    } else {
+        budget_input::key_dimension(option)
     }
 }
 
 /// Parse the subcommand and its options.
-fn parse_budget_command(args: &[String]) -> Result<BudgetCommand, BudgetUsageError> {
+fn parse_budget_command(args: &[String]) -> Result<BudgetCommand, BudgetUsageError<'_>> {
     let subcommand = args.first().ok_or(ArgumentError::Missing("budget"))?;
     let verb = match subcommand.as_str() {
         "show" => Verb::Show,
@@ -130,9 +127,9 @@ fn parse_budget_command(args: &[String]) -> Result<BudgetCommand, BudgetUsageErr
     let writes_amounts = matches!(verb, Verb::Set | Verb::Add);
     if writes_amounts == amounts.is_unlimited() {
         return Err(if writes_amounts {
-            BudgetUsageError::NoAmount(verb_name(verb))
+            BudgetUsageError::NoAmount(subcommand)
         } else {
-            BudgetUsageError::AmountsNotTaken(verb_name(verb))
+            BudgetUsageError::AmountsNotTaken(subcommand)
         });
     }
     Ok(BudgetCommand {
@@ -142,16 +139,6 @@ fn parse_budget_command(args: &[String]) -> Result<BudgetCommand, BudgetUsageErr
         output,
         daemon_socket,
     })
-}
-
-/// The subcommand's word.
-fn verb_name(verb: Verb) -> &'static str {
-    match verb {
-        Verb::Show => "show",
-        Verb::Set => "set",
-        Verb::Add => "add",
-        Verb::Audit => "audit",
-    }
 }
 
 /// The amounts `add` adds: each named dimension's, the rest zero.
