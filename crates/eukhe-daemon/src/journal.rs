@@ -112,10 +112,10 @@ pub enum WorkerFailure {
     HarnessFailed { error: String },
 }
 
-fn parse_worker_records(path: &Path) -> Result<HashMap<String, WorkerRecoveryRecord>> {
+fn parse_worker_records(path: &Path) -> HashMap<String, WorkerRecoveryRecord> {
     let mut latest = HashMap::new();
     let Ok(content) = fs::read_to_string(path) else {
-        return Ok(latest);
+        return latest;
     };
     for line in content.lines() {
         if line.is_empty() {
@@ -126,7 +126,7 @@ fn parse_worker_records(path: &Path) -> Result<HashMap<String, WorkerRecoveryRec
         };
         latest.insert(record.active_session_id.clone(), record);
     }
-    Ok(latest)
+    latest
 }
 
 /// Port of `WorkerRecoveryJournal`: latest busy/operation per active session
@@ -137,21 +137,19 @@ pub struct WorkerRecoveryJournal {
 }
 
 impl WorkerRecoveryJournal {
-    /// Open the worker journal at `path` (creating the parent directory as
-    /// needed) and load the latest busy records and queue snapshots.
+    /// Open the worker journal at `path`, creating its parent directory
+    /// when needed.
     ///
     /// # Errors
     ///
-    /// Returns an error when the parent directory cannot be created, or
-    /// when the journal exists but the queue-snapshot pass cannot read it
-    /// (a missing journal loads as empty).
+    /// Returns an error when the parent directory cannot be created.
     pub fn open(path: &Path) -> Result<Self> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
         Ok(WorkerRecoveryJournal {
             path: path.to_path_buf(),
-            latest: parse_worker_records(path)?,
+            latest: parse_worker_records(path),
         })
     }
 
@@ -163,7 +161,7 @@ impl WorkerRecoveryJournal {
     /// Never errors: a missing or unreadable journal reads as an empty
     /// set (the `Result` wrapper keeps the reading seam uniform).
     pub fn read_latest(path: &Path) -> Result<Vec<WorkerRecoveryRecord>> {
-        Ok(parse_worker_records(path)?.into_values().collect())
+        Ok(parse_worker_records(path).into_values().collect())
     }
 
     /// Does the journal prove live work at the worker's last exit? A plain
@@ -174,7 +172,9 @@ impl WorkerRecoveryJournal {
     /// uncertainty must not revive a session.
     #[must_use]
     pub fn read_interrupted(path: &Path) -> bool {
-        Self::read_latest(path).is_ok_and(|records| records.iter().any(|record| record.busy))
+        parse_worker_records(path)
+            .values()
+            .any(|record| record.busy)
     }
 
     /// The newest `busy` record's `recorded_at`, when the journal proves
@@ -184,12 +184,19 @@ impl WorkerRecoveryJournal {
     /// no busy record answers `None`.
     #[must_use]
     pub fn latest_busy_recorded_at(path: &Path) -> Option<String> {
-        Self::read_latest(path)
-            .ok()?
-            .iter()
+        parse_worker_records(path)
+            .into_values()
             .filter(|record| record.busy)
-            .map(|record| record.recorded_at.clone())
+            .map(|record| record.recorded_at)
             .max()
+    }
+
+    fn busy_records(&self) -> Vec<WorkerRecoveryRecord> {
+        self.latest
+            .values()
+            .filter(|record| record.busy)
+            .cloned()
+            .collect()
     }
 
     /// Settle every busy session to idle with `operation` (the give-up
@@ -204,12 +211,7 @@ impl WorkerRecoveryJournal {
     /// record cannot be appended.
     pub fn settle_busy_records(path: &Path, operation: &str) -> Result<()> {
         let mut journal = Self::open(path)?;
-        let busy: Vec<WorkerRecoveryRecord> = journal
-            .get_latest()
-            .into_iter()
-            .filter(|record| record.busy)
-            .collect();
-        for record in busy {
+        for record in journal.busy_records() {
             journal.record(
                 &record.active_session_id,
                 &record.session_id,
@@ -282,13 +284,7 @@ impl WorkerRecoveryJournal {
     ///
     /// Returns an error when a record cannot be serialized or appended.
     pub fn refresh_busy(&mut self) -> Result<()> {
-        let busy: Vec<WorkerRecoveryRecord> = self
-            .latest
-            .values()
-            .filter(|record| record.busy)
-            .cloned()
-            .collect();
-        for previous in busy {
+        for previous in self.busy_records() {
             let record = WorkerRecoveryRecord {
                 recorded_at: crate::util::now_iso(),
                 ..previous
@@ -322,24 +318,21 @@ impl WorkerRecoveryJournal {
         {
             return Ok(());
         }
-        self.land(WorkerRecoveryRecord {
-            active_session_id: active_session_id.to_string(),
-            session_id: session_id.to_string(),
-            session_file: session_file.map(str::to_string),
-            busy: true,
-            operation: "refresh".to_string(),
-            recorded_at: crate::util::now_iso(),
-            failure: None,
-        })
+        self.record(
+            active_session_id,
+            session_id,
+            session_file,
+            /*busy*/ true,
+            "refresh",
+        )
     }
 
     /// The worker failure a session's latest record carries, if any: why
     /// the worker that wrote the journal last gave its session up.
     #[must_use]
     pub fn read_failure(path: &Path) -> Option<WorkerFailure> {
-        Self::read_latest(path)
-            .ok()?
-            .into_iter()
+        parse_worker_records(path)
+            .into_values()
             .find_map(|record| record.failure)
     }
 
