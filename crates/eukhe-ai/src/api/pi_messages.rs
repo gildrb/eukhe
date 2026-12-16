@@ -240,29 +240,6 @@ fn append_rewrite_diagnostic(message: &mut AssistantMessage, rewrite: Option<Jso
     );
 }
 
-fn create_empty_message(model: &Model, stop_reason: StopReason) -> AssistantMessage {
-    AssistantMessage {
-        content: Vec::new(),
-        api: model.api.clone(),
-        provider: model.provider.clone(),
-        model: Arc::clone(&model.id),
-        response_model: None,
-        response_id: None,
-        provider_thinking_level: None,
-        thinking_level: None,
-        diagnostics: None,
-        usage: Usage::default(),
-        stop_reason,
-        deferred: None,
-        error_message: None,
-        raw_stop_reason: None,
-        end_turn: None,
-        timestamp: now_ms(),
-        duration_ms: None,
-        timing: None,
-    }
-}
-
 /// TS `createEventConverter`: folds wire events into the partial message.
 struct EventConverter {
     partial: AssistantMessage,
@@ -271,11 +248,16 @@ struct EventConverter {
     tool_json: HashMap<usize, String>,
 }
 
-/// TS `Cannot read properties of undefined` for a missing content block.
-fn missing_block(property: &str) -> Thrown {
-    type_error(format!(
-        "Cannot read properties of undefined (reading '{property}')"
-    ))
+fn block_mut<'a>(
+    content: &'a mut [AssistantContentBlock],
+    index: usize,
+    property: &str,
+) -> Result<&'a mut AssistantContentBlock, Thrown> {
+    content.get_mut(index).ok_or_else(|| {
+        type_error(format!(
+            "Cannot read properties of undefined (reading '{property}')"
+        ))
+    })
 }
 
 fn wrong_block(index: usize, expected: &str) -> Thrown {
@@ -284,12 +266,40 @@ fn wrong_block(index: usize, expected: &str) -> Thrown {
 
 impl EventConverter {
     fn new(model: &Model) -> Self {
-        let partial = create_empty_message(model, StopReason::Pending);
+        let partial = super::pending_message(model, model.api.clone());
         Self {
             live: Partial::new(partial.clone()),
             partial,
             tool_json: HashMap::new(),
         }
+    }
+
+    fn text_block(&mut self, index: usize) -> Result<&mut TextContent, Thrown> {
+        let AssistantContentBlock::Text(block) =
+            block_mut(&mut self.partial.content, index, "text")?
+        else {
+            return Err(wrong_block(index, "text"));
+        };
+        Ok(block)
+    }
+
+    fn thinking_block(&mut self, index: usize) -> Result<&mut ThinkingContent, Thrown> {
+        let AssistantContentBlock::Thinking(block) =
+            block_mut(&mut self.partial.content, index, "thinking")?
+        else {
+            return Err(wrong_block(index, "thinking"));
+        };
+        Ok(block)
+    }
+
+    fn tool_call_block(
+        content: &mut [AssistantContentBlock],
+        index: usize,
+    ) -> Result<&mut ToolCall, Thrown> {
+        let AssistantContentBlock::ToolCall(block) = block_mut(content, index, "arguments")? else {
+            return Err(wrong_block(index, "tool call"));
+        };
+        Ok(block)
     }
 
     /// TS `partial.content[index] = block`. JS arrays may grow sparse; a
@@ -306,39 +316,6 @@ impl EventConverter {
             }
         }
         Ok(())
-    }
-
-    fn text_block(&mut self, index: usize) -> Result<&mut TextContent, Thrown> {
-        match self.partial.content.get_mut(index) {
-            Some(AssistantContentBlock::Text(text)) => Ok(text),
-            Some(AssistantContentBlock::Thinking(_) | AssistantContentBlock::ToolCall(_)) => {
-                Err(wrong_block(index, "text"))
-            }
-            None => Err(missing_block("text")),
-        }
-    }
-
-    fn thinking_block(&mut self, index: usize) -> Result<&mut ThinkingContent, Thrown> {
-        match self.partial.content.get_mut(index) {
-            Some(AssistantContentBlock::Thinking(thinking)) => Ok(thinking),
-            Some(AssistantContentBlock::Text(_) | AssistantContentBlock::ToolCall(_)) => {
-                Err(wrong_block(index, "thinking"))
-            }
-            None => Err(missing_block("thinking")),
-        }
-    }
-
-    fn tool_call_block(
-        content: &mut [AssistantContentBlock],
-        index: usize,
-    ) -> Result<&mut ToolCall, Thrown> {
-        match content.get_mut(index) {
-            Some(AssistantContentBlock::ToolCall(call)) => Ok(call),
-            Some(AssistantContentBlock::Text(_) | AssistantContentBlock::Thinking(_)) => {
-                Err(wrong_block(index, "tool call"))
-            }
-            None => Err(missing_block("arguments")),
-        }
     }
 
     /// The shared update of a terminal event: the stop reason, usage and
@@ -859,7 +836,13 @@ fn create_error_event(
     } else {
         ErrorReason::Error
     };
-    let mut message = create_empty_message(model, reason.into());
+    let mut message = super::empty_message(
+        model.api.clone(),
+        model.provider.clone(),
+        Arc::clone(&model.id),
+        reason.into(),
+        now_ms(),
+    );
     let error = match failure {
         PiMessagesFailure::Response { error, .. } | PiMessagesFailure::Thrown(error) => error,
     };
