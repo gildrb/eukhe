@@ -30,12 +30,12 @@ use crate::supervisor::Supervisor;
 /// for the 24 h turn budget of `routing::WORKER_REQUEST_TIMEOUT_MS`.
 const MESSAGE_ROUTE_TIMEOUT_MS: u64 = 30_000;
 
-/// Where one `send_message` delivers.
-enum Route {
+/// An agent endpoint. A headless sender carries its roster row; a target
+/// carries its outbound connection.
+enum Route<Parent> {
     /// A session worker (resident, or woken from its saved session).
     Worker(Arc<ResidentWorker>),
-    /// A registered headless parent, over its client connection.
-    Headless(HeadlessTarget),
+    Headless(Parent),
 }
 
 impl Supervisor {
@@ -50,6 +50,17 @@ impl Supervisor {
         client_id: &str,
         command: &DaemonCommand,
     ) -> DaemonResponse {
+        match self.route_message(client_id, command).await {
+            Ok(data) => response_success(Some(command_id), "send_message", data),
+            Err(error) => response_failure(Some(command_id), "send_message", &error, None),
+        }
+    }
+
+    async fn route_message(
+        self: &Arc<Self>,
+        client_id: &str,
+        command: &DaemonCommand,
+    ) -> Result<Option<Value>, String> {
         let DaemonCommand::SendMessage {
             target_active_session_id,
             message,
@@ -60,61 +71,56 @@ impl Supervisor {
             ..
         } = command
         else {
-            return response_failure(Some(command_id), "send_message", "invalid command", None);
+            return Err("invalid command".to_owned());
         };
         let audience = audience.unwrap_or(AgentMessageAudience::Family);
-        let fail = |error: String| response_failure(Some(command_id), "send_message", &error, None);
+        let detailed = |error: anyhow::Error| format!("{error:#}");
+        let unknown = || format!("Unknown active session: {target_active_session_id}");
+        let self_target = "Agent messaging cannot target the sending session";
         // Source first, like the TS supervisor: an unknown source answers
         // with the same unknown-session error as an unknown target. A
         // registered headless parent sends as itself (its children reach
         // it the same way).
-        let (source, headless_source) = match from_active_session_id {
-            Some(source) => match self.registry.resolve(source).await {
-                Ok(resident) => (Some(resident), None),
-                Err(_) => match self.headless_parents.sender(source) {
-                    Some(parent) => (None, Some(parent)),
-                    None => return fail(format!("Unknown active session: {source}")),
-                },
-            },
-            None => (None, None),
+        let source = match from_active_session_id {
+            Some(id) => Some(match self.registry.resolve(id).await {
+                Ok(resident) => Route::Worker(resident),
+                Err(_) => Route::Headless(
+                    self.headless_parents
+                        .sender(id)
+                        .ok_or_else(|| format!("Unknown active session: {id}"))?,
+                ),
+            }),
+            None => None,
         };
         // Peer delivery bypasses the kin gate, so it authenticates the
         // sender's worker token against the resolved source resident. A
         // headless source has no worker token and cannot use peer delivery.
-        if audience == AgentMessageAudience::Peer {
-            let Some(source_resident) = &source else {
-                return fail("Worker authentication failed".to_string());
-            };
-            let Some(token) = worker_token.as_deref() else {
-                return fail("Worker authentication failed".to_string());
-            };
-            let Some(requester) = self.registry.find_by_token(token).await else {
-                return fail("Worker authentication failed".to_string());
-            };
-            if !Arc::ptr_eq(source_resident, &requester) {
-                return fail("Worker authentication failed".to_string());
+        let kin = match audience {
+            AgentMessageAudience::Peer => {
+                let denied = "Worker authentication failed";
+                let (Some(Route::Worker(resident)), Some(token)) =
+                    (&source, worker_token.as_deref())
+                else {
+                    return Err(denied.to_owned());
+                };
+                let requester = self.registry.find_by_token(token).await.ok_or(denied)?;
+                if !Arc::ptr_eq(resident, &requester) {
+                    return Err(denied.to_owned());
+                }
+                None
             }
-        }
-        // The kin view of an agent sender: family targets are its parent or
-        // one of its children (a CLI-origin send is a user's). Peer sends
-        // bypass family admission.
-        let kin = if audience == AgentMessageAudience::Family {
-            match (&source, &headless_source) {
-                (Some(source), _) => match self.kin_view(source).await {
-                    Ok(view) => Some(view),
-                    Err(error) => return fail(format!("{error:#}")),
-                },
-                (None, Some(parent)) => match self
-                    .kin_view_of(parent.session_file.as_deref(), &parent.session_id)
-                    .await
-                {
-                    Ok(view) => Some(view),
-                    Err(error) => return fail(format!("{error:#}")),
-                },
-                (None, None) => None,
-            }
-        } else {
-            None
+            // A CLI-origin send is a user's. Agents reach only parent or children.
+            AgentMessageAudience::Family => match &source {
+                Some(Route::Worker(resident)) => {
+                    Some(self.kin_view(resident).await.map_err(detailed)?)
+                }
+                Some(Route::Headless(parent)) => Some(
+                    self.kin_view_of(parent.session_file.as_deref(), &parent.session_id)
+                        .await
+                        .map_err(detailed)?,
+                ),
+                None => None,
+            },
         };
         // The source summary, once read (the wake reads it for its scope;
         // the sender endpoint reuses it).
@@ -123,172 +129,132 @@ impl Supervisor {
         // a wake must never launch a worker over its leased storage. Peer
         // delivery is worker-to-worker, so a headless target is not
         // addressable as a peer.
-        let target = if let Some(parent) = self.headless_parents.target(target_active_session_id) {
+        let target: Route<HeadlessTarget> = if let Some(parent) =
+            self.headless_parents.target(target_active_session_id)
+        {
             if audience == AgentMessageAudience::Peer {
-                return fail(format!(
-                    "Unknown active session: {target_active_session_id}"
-                ));
+                return Err(unknown());
+            }
+            if matches!(&source, Some(Route::Headless(sender)) if sender.session_id == parent.session_id)
+            {
+                return Err(self_target.to_owned());
+            }
+            if let Some(kin) = &kin {
+                kin.admit(
+                    parent.session_file.as_deref(),
+                    &parent.session_id,
+                    target_active_session_id,
+                )?;
             }
             Route::Headless(parent)
         } else {
-            match self.registry.resolve(target_active_session_id).await {
-                Ok(resident) => Route::Worker(resident),
+            let resident = match self.registry.resolve(target_active_session_id).await {
+                Ok(resident) => resident,
+                Err(_) if audience == AgentMessageAudience::Peer => return Err(unknown()),
                 Err(error) => {
-                    if audience == AgentMessageAudience::Peer {
-                        return fail(format!(
-                            "Unknown active session: {target_active_session_id}"
-                        ));
-                    }
-                    // The wake scope needs the source summary (its cwd
-                    // filters the catalog's local pass, TS
-                    // `source?.summary.cwd`); a wake is the only path that
-                    // reads it before the self-target guard, and a woken
-                    // target is never the source, so the guard's error
-                    // precedence is unchanged.
-                    let wake_source = match &source {
-                        Some(source) => match self.source_worker_summary(source).await {
-                            Ok(summary) => Some((Arc::clone(source), summary)),
-                            Err(error) => return fail(format!("{error:#}")),
-                        },
-                        None => None,
+                    // Only a wake needs the sender's cwd before the self-target
+                    // guard. Borrow the same summary for the later endpoint.
+                    let wake_source = if let Some(Route::Worker(sender)) = &source {
+                        let summary = self.source_worker_summary(sender).await.map_err(detailed)?;
+                        let summary: &Value = source_summary.insert(summary);
+                        Some((sender, summary))
+                    } else {
+                        None
                     };
-                    let woken_summary = wake_source.as_ref().map(|(_, summary)| summary.clone());
                     match self
                         .wake_saved_target(
                             &error,
                             target_active_session_id,
-                            wake_source
-                                .as_ref()
-                                .map(|(resident, summary)| (resident, summary)),
+                            wake_source,
                             kin.as_ref(),
                             /*script*/ None,
                         )
                         .await
                     {
-                        WakeOutcome::Woken(resident) => {
-                            source_summary = woken_summary;
-                            Route::Worker(resident)
-                        }
-                        WakeOutcome::Unknown => {
-                            return fail(format!(
-                                "Unknown active session: {target_active_session_id}"
-                            ))
-                        }
-                        WakeOutcome::Failed(error) => return fail(error),
+                        WakeOutcome::Woken(resident) => resident,
+                        WakeOutcome::Unknown => return Err(unknown()),
+                        WakeOutcome::Failed(error) => return Err(error),
                     }
                 }
-            }
-        };
-        if let (Some(source), Route::Worker(target)) = (&source, &target) {
-            if Arc::ptr_eq(source, target) {
-                return fail("Agent messaging cannot target the sending session".to_string());
-            }
-        }
-        if let (Some(parent), Route::Headless(target)) = (&headless_source, &target) {
-            if parent.session_id == target.session_id {
-                return fail("Agent messaging cannot target the sending session".to_string());
-            }
-        }
-        if audience == AgentMessageAudience::Peer {
-            if let Route::Worker(resident) = &target {
-                if let Err(error) = self.require_available_worker_client(resident).await {
-                    return fail(error.to_string());
-                }
-            }
-        }
-        if let Some(kin) = &kin {
-            let admitted = match &target {
-                Route::Worker(resident) => {
-                    let file = resident.descriptor.lock().await.session_file.clone();
-                    kin.admit(
-                        file.as_deref().map(std::path::Path::new),
-                        &resident.worker_id,
-                        target_active_session_id,
-                    )
-                }
-                Route::Headless(parent) => kin.admit(
-                    parent.session_file.as_deref(),
-                    &parent.session_id,
-                    target_active_session_id,
-                ),
             };
-            if let Err(refusal) = admitted {
-                return fail(refusal);
+            if matches!(&source, Some(Route::Worker(sender)) if Arc::ptr_eq(sender, &resident)) {
+                return Err(self_target.to_owned());
             }
-        }
-        let sender = match (&source, &headless_source) {
-            (Some(source), _) => {
+            if audience == AgentMessageAudience::Peer {
+                self.require_available_worker_client(&resident)
+                    .await
+                    .map_err(|error| error.to_string())?;
+            }
+            if let Some(kin) = &kin {
+                let file = resident.descriptor.lock().await.session_file.clone();
+                kin.admit(
+                    file.as_deref().map(std::path::Path::new),
+                    &resident.worker_id,
+                    target_active_session_id,
+                )?;
+            }
+            Route::Worker(resident)
+        };
+        let sender = match &source {
+            Some(Route::Worker(source)) => {
                 // The wake already read the summary for its scope; every
                 // other path reads it here (the TS sender endpoint comes
                 // from the roster summary).
-                let summary = match source_summary.take() {
+                let summary = match source_summary {
                     Some(summary) => summary,
-                    None => match self.source_worker_summary(source).await {
-                        Ok(summary) => summary,
-                        Err(error) => return fail(format!("{error:#}")),
-                    },
+                    None => self.source_worker_summary(source).await.map_err(detailed)?,
                 };
                 sender_endpoint_from_summary(&summary, client_id)
             }
             // A headless parent's endpoint is its registered roster row.
-            (None, Some(parent)) => sender_endpoint_from_summary(&parent.summary, client_id),
+            Some(Route::Headless(parent)) => {
+                sender_endpoint_from_summary(&parent.summary, client_id)
+            }
             // CLI origin: the TS worker attributes client-sent messages to
             // the client id (`createAgentSessionMessageSender`).
-            (None, None) => json!({ "clientId": client_id }),
+            None => json!({ "clientId": client_id }),
         };
-        let delivery = DaemonWorkerCommand::WorkerDeliverMessage {
-            id: None,
-            target_active_session_id: match &target {
-                Route::Worker(resident) => resident.worker_id.clone(),
-                Route::Headless(parent) => parent.session_id.clone(),
-            },
-            message: message.clone(),
-            sender,
-            delivery_mode: delivery_mode.clone(),
-            audience: crate::peer_client::audience_field(audience),
-            rest: Map::default(),
+        let payload = |target_active_session_id| {
+            serde_json::to_value(DaemonWorkerCommand::WorkerDeliverMessage {
+                id: None,
+                target_active_session_id,
+                message: message.clone(),
+                sender,
+                delivery_mode: delivery_mode.clone(),
+                audience: crate::peer_client::audience_field(audience),
+                rest: Map::default(),
+            })
+            .map_err(|error| format!("invalid delivery command: {error}"))
         };
-        let payload = match serde_json::to_value(&delivery) {
-            Ok(payload) => payload,
-            Err(error) => return fail(format!("invalid delivery command: {error}")),
-        };
-        let target = match target {
-            Route::Worker(target) => target,
-            Route::Headless(parent) => {
-                return match self
-                    .deliver_to_headless_parent(
-                        &parent,
-                        payload,
-                        std::time::Duration::from_millis(MESSAGE_ROUTE_TIMEOUT_MS),
+        match target {
+            Route::Headless(parent) => self
+                .deliver_to_headless_parent(
+                    &parent,
+                    payload(parent.session_id.clone())?,
+                    std::time::Duration::from_millis(MESSAGE_ROUTE_TIMEOUT_MS),
+                )
+                .await
+                .map(Some)
+                .map_err(|error| error.to_string()),
+            Route::Worker(resident) => {
+                let response = self
+                    .route_command_typed(
+                        &resident,
+                        "worker_deliver_message",
+                        payload(resident.worker_id.clone())?,
+                        MESSAGE_ROUTE_TIMEOUT_MS,
+                        RouteAdmission::SupervisorInternal,
                     )
                     .await
-                {
-                    Ok(receipt) => {
-                        response_success(Some(command_id), "send_message", Some(receipt))
-                    }
-                    Err(error) => fail(error.to_string()),
-                };
+                    .map_err(detailed)?;
+                if response.success {
+                    Ok(response.data)
+                } else {
+                    Err(response
+                        .error
+                        .unwrap_or_else(|| "delivery failed".to_owned()))
+                }
             }
-        };
-        let response = self
-            .route_command_typed(
-                &target,
-                "worker_deliver_message",
-                payload,
-                MESSAGE_ROUTE_TIMEOUT_MS,
-                RouteAdmission::SupervisorInternal,
-            )
-            .await;
-        match response {
-            Ok(response) if response.success => {
-                response_success(Some(command_id), "send_message", response.data)
-            }
-            Ok(response) => fail(
-                response
-                    .error
-                    .unwrap_or_else(|| "delivery failed".to_string()),
-            ),
-            Err(error) => fail(format!("{error:#}")),
         }
     }
 
@@ -358,20 +324,16 @@ impl Supervisor {
                 let descriptor = resident.descriptor.lock().await;
                 descriptor
                     .session_dir
-                    .clone()
-                    .map(|dir| crate::paths::expand_tilde(&dir))
+                    .as_deref()
+                    .map(crate::paths::expand_tilde)
             }
             None => None,
         };
-        let sessions_dir = match sessions_dir {
-            Some(result) => match result {
-                Ok(dir) => dir,
-                Err(error) => return WakeOutcome::Failed(error.to_string()),
-            },
-            None => match crate::paths::sessions_dir(&self.options.agent_dir) {
-                Ok(dir) => dir,
-                Err(error) => return WakeOutcome::Failed(error.to_string()),
-            },
+        let sessions_dir = match sessions_dir
+            .unwrap_or_else(|| crate::paths::sessions_dir(&self.options.agent_dir))
+        {
+            Ok(dir) => dir,
+            Err(error) => return WakeOutcome::Failed(error.to_string()),
         };
         let archive_dir = crate::session_archive::archive_dir(&self.options.agent_dir);
         let info = match crate::session_catalog::resolve_saved_session(
