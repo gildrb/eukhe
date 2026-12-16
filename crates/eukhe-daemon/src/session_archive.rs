@@ -321,19 +321,14 @@ const SWEEP_SLEEP_CHUNK: Duration = Duration::from_secs(5);
 /// log and retry on the next pass (the sweep is best-effort housekeeping;
 /// it must never take the daemon down).
 pub(crate) async fn archive_sweep_loop(supervisor: &std::sync::Arc<crate::supervisor::Supervisor>) {
+    let report = |name: &str, result: Result<()>| {
+        if let Err(error) = result {
+            supervisor.log_line(&format!("session {name} sweep failed: {error:#}"));
+        }
+    };
     loop {
-        match run_archive_sweep(supervisor).await {
-            Ok(()) => {}
-            Err(error) => {
-                supervisor.log_line(&format!("session archive sweep failed: {error:#}"));
-            }
-        }
-        match run_staging_sweep(supervisor).await {
-            Ok(()) => {}
-            Err(error) => {
-                supervisor.log_line(&format!("session staging sweep failed: {error:#}"));
-            }
-        }
+        report("archive", run_archive_sweep(supervisor).await);
+        report("staging", run_staging_sweep(supervisor).await);
         let mut remaining = SWEEP_INTERVAL;
         while remaining > Duration::ZERO {
             if supervisor.is_shutting_down() {
