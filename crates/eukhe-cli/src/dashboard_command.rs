@@ -102,21 +102,23 @@ pub fn run_dashboard_command(args: &[String]) -> i32 {
         Ok(args) => args,
         Err(error) => return crate::public_command::usage_failure_line(error, usage()),
     };
-    let config = match dashboard_config(args.daemon_socket, args.allowed_hosts) {
-        Ok(config) => config,
-        Err(error) => return crate::public_command::fail(error),
-    };
-    let Some(runtime) = crate::public_command::foreground_runtime("dashboard") else {
+    let Some(config) =
+        crate::public_command::reported(dashboard_config(args.daemon_socket, args.allowed_hosts))
+    else {
         return 1;
     };
-    let launcher =
-        match crate::interactive_mode::own_launcher(&config.socket_path, &config.new_session_cwd) {
-            Ok(launcher) => launcher,
-            Err(error) => return crate::public_command::fail(error),
-        };
-    let token = match eukhe_dashboard::pairing_token(&config.token_path, args.rotation) {
-        Ok(token) => token,
-        Err(error) => return crate::public_command::fail(error),
+    let Some((runtime, launcher)) = crate::public_command::foreground_service(
+        "dashboard",
+        &config.socket_path,
+        &config.new_session_cwd,
+    ) else {
+        return 1;
+    };
+    let Some(token) = crate::public_command::reported(eukhe_dashboard::pairing_token(
+        &config.token_path,
+        args.rotation,
+    )) else {
+        return 1;
     };
     let served = runtime.block_on(async move {
         let listener = eukhe_dashboard::bind(args.port).await?;
@@ -165,15 +167,7 @@ fn dashboard_config(
         );
     }
     let session_dir = eukhe_core::settings::resolve_session_dir(None, &settings, &agent_dir)?.path;
-    let mut create_config = serde_json::Map::new();
-    // Verification seam: sessions run this scripted faux model. The
-    // product never sets it.
-    if let Some(script) = std::env::var_os("EUKHE_FAUX_SCRIPT") {
-        create_config.insert(
-            "script".to_string(),
-            serde_json::Value::String(script.to_string_lossy().to_string()),
-        );
-    }
+    let create_config = crate::public_command::service_create_config();
     Ok(eukhe_dashboard::DashboardConfig {
         socket_path: eukhe_client::paths::resolve_daemon_socket_path(
             daemon_socket.map(std::path::Path::new),

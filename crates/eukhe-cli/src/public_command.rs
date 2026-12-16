@@ -206,42 +206,59 @@ pub(crate) fn multi_thread_runtime() -> std::io::Result<tokio::runtime::Runtime>
         .build()
 }
 
-/// Report a runtime startup failure once and yield no runtime for it.
-fn runtime_or_report(
-    runtime: std::io::Result<tokio::runtime::Runtime>,
-    context: impl std::fmt::Display,
-) -> Option<tokio::runtime::Runtime> {
-    match runtime {
-        Ok(runtime) => Some(runtime),
+/// Report a startup failure before dropping any services already started.
+pub(crate) fn reported<T>(result: Result<T, impl std::fmt::Display>) -> Option<T> {
+    match result {
+        Ok(value) => Some(value),
         Err(error) => {
-            eprintln!("Error: {context}: {error}");
+            fail(error);
             None
         }
     }
 }
 
-/// Both foreground services send the log to stderr before starting their runtime.
-pub(crate) fn foreground_runtime(name: &str) -> Option<tokio::runtime::Runtime> {
-    if let Err(error) = tracing_subscriber::fmt()
-        .with_writer(std::io::stderr)
-        .with_max_level(tracing::Level::INFO)
-        .with_target(false)
-        .try_init()
-    {
-        eprintln!("Error: could not start the {name} log: {error}");
-        return None;
+/// Both services start logging before the runtime, then resolve the launcher.
+pub(crate) fn foreground_service(
+    name: &str,
+    socket: &std::path::Path,
+    cwd: &std::path::Path,
+) -> Option<(
+    tokio::runtime::Runtime,
+    eukhe_client::launcher::ProcessLauncher,
+)> {
+    reported(
+        tracing_subscriber::fmt()
+            .with_writer(std::io::stderr)
+            .with_max_level(tracing::Level::INFO)
+            .with_target(false)
+            .try_init()
+            .map_err(|error| format!("could not start the {name} log: {error}")),
+    )?;
+    let runtime = reported(
+        multi_thread_runtime()
+            .map_err(|error| format!("could not start the {name} runtime: {error}")),
+    )?;
+    let launcher = reported(crate::interactive_mode::own_launcher(socket, cwd))?;
+    Some((runtime, launcher))
+}
+
+/// Verification seam: a scripted model for sessions created by a service.
+pub(crate) fn service_create_config() -> serde_json::Map<String, serde_json::Value> {
+    let mut config = serde_json::Map::new();
+    if let Some(script) = std::env::var_os("EUKHE_FAUX_SCRIPT") {
+        config.insert(
+            "script".to_owned(),
+            serde_json::Value::String(script.to_string_lossy().into_owned()),
+        );
     }
-    runtime_or_report(
-        multi_thread_runtime(),
-        format_args!("could not start the {name} runtime"),
-    )
+    config
 }
 
 /// The current-thread runtime for kernel and tiny-model downloads.
 pub(crate) fn async_runtime() -> Option<tokio::runtime::Runtime> {
-    runtime_or_report(
-        current_thread_runtime(),
-        format_args!("cannot start the async runtime"),
+    reported(
+        current_thread_runtime()
+            .map_err(|error| format!("cannot start the async runtime: {error}")),
     )
 }
 

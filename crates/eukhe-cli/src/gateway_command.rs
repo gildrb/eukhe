@@ -42,9 +42,9 @@ pub fn run_gateway_command(args: &[String]) -> i32 {
     } else {
         Caller::Service
     };
-    let config = match gateway_config(daemon_socket, caller) {
-        Ok(config) => config,
-        Err(error) => return crate::public_command::fail(error),
+    let Some(config) = crate::public_command::reported(gateway_config(daemon_socket, caller))
+    else {
+        return 1;
     };
     // `/model` and the Signal model read the settings the gateway's
     // sessions run with; a gateway model that names no provider stops the
@@ -67,14 +67,13 @@ pub fn run_gateway_command(args: &[String]) -> i32 {
             println!("Log: journalctl --user -u eukhe-gateway -f");
         }));
     }
-    let Some(runtime) = crate::public_command::foreground_runtime("gateway") else {
+    let Some((runtime, launcher)) = crate::public_command::foreground_service(
+        "gateway",
+        &config.socket_path,
+        &config.new_session_cwd,
+    ) else {
         return 1;
     };
-    let launcher =
-        match crate::interactive_mode::own_launcher(&config.socket_path, &config.new_session_cwd) {
-            Ok(launcher) => launcher,
-            Err(error) => return crate::public_command::fail(error),
-        };
     // `/restart`, and the launch's update check behind it (on its own
     // thread); after the log starts, so its warnings reach it.
     let restarter = crate::update_command::launch_restarter(
@@ -144,15 +143,7 @@ fn gateway_config(
         .as_deref()
         .map_or_else(|| home.clone(), crate::config::expand_tilde_path);
     let session_dir = eukhe_core::settings::resolve_session_dir(None, &settings, &agent_dir)?.path;
-    let mut create_config = serde_json::Map::new();
-    // Verification seam: sessions run this scripted faux model. The
-    // product never sets it.
-    if let Some(script) = std::env::var_os("EUKHE_FAUX_SCRIPT") {
-        create_config.insert(
-            "script".to_string(),
-            serde_json::Value::String(script.to_string_lossy().to_string()),
-        );
-    }
+    let create_config = crate::public_command::service_create_config();
     Ok(eukhe_gateway::GatewayConfig {
         socket_path: eukhe_client::paths::resolve_daemon_socket_path(
             daemon_socket.map(std::path::Path::new),
