@@ -31,28 +31,23 @@ use futures::FutureExt;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
-use super::docs::{decode, write, LoggedState, CALL_DOC, LOGGED_DOC};
+use super::docs::{write, LoggedState, CALL_DOC, LOGGED_DOC};
 use super::lines::entry_lines;
-use super::request::{call_state, live_run, run_key, run_start};
+use super::request::{live_run, run_key, run_start};
 use super::tools::memory_error;
-use super::OptChat;
+use super::{pinned_call, OptChat};
+use crate::durable::autonomous::read_doc;
 use crate::memory::{AppendKey, CLOSE_TIMEOUT, RETRY};
 
 const SCAN_PAGE_SIZE: usize = 256;
-
-/// What the logger is asked.
-pub(super) enum LoggerRequest {
-    /// Log everything the root conversations' runs do not hold back;
-    /// answered once done.
-    Flush,
-}
 
 enum Command {
     /// Look at the committed state again.
     Wake,
     /// A root conversation was created.
     Follow(ConversationId),
-    Request(LoggerRequest, oneshot::Sender<SessionResult<()>>),
+    /// Reply once every root conversation's eligible entries are logged.
+    Flush(oneshot::Sender<SessionResult<()>>),
     /// Log what is held under a lease this session already has, give the
     /// lease back, and stop.
     Stop(oneshot::Sender<()>),
@@ -70,10 +65,10 @@ impl LoggerLink {
         let _ = self.commands.send(Command::Wake);
     }
 
-    pub(super) async fn request(&self, request: LoggerRequest) -> SessionResult<()> {
+    pub(super) async fn flush(&self) -> SessionResult<()> {
         let (reply, answer) = oneshot::channel();
         self.commands
-            .send(Command::Request(request, reply))
+            .send(Command::Flush(reply))
             .map_err(|_| stopped())?;
         answer.await.map_err(|_| stopped())?
     }
@@ -231,7 +226,7 @@ impl Logger {
                     Command::Follow(conversation) => {
                         self.followed.insert(conversation);
                     }
-                    Command::Request(LoggerRequest::Flush, reply) => waiters.push(reply),
+                    Command::Flush(reply) => waiters.push(reply),
                     Command::Stop(done) => stop = Some(done),
                 }
                 next = receiver.try_recv().ok();
@@ -281,18 +276,15 @@ impl Logger {
     /// Log every followed conversation up to what its run holds back; then,
     /// when every root conversation is idle and logged, persist.
     async fn pass(&mut self, mode: PassMode) -> SessionResult<()> {
-        let chat = Arc::clone(&self.chat);
+        let followed: Vec<ConversationId> = self.followed.iter().copied().collect();
         loop {
-            let followed: Vec<ConversationId> = self.followed.iter().copied().collect();
-            for conversation in followed {
-                if !self.log_conversation(conversation, &chat).await? {
-                    return Ok(());
-                }
+            for &conversation in &followed {
+                self.log_conversation(conversation).await?;
             }
             if mode == PassMode::Closing {
                 return Ok(());
             }
-            for &conversation in &self.followed {
+            for &conversation in &followed {
                 if live_run(&self.harness, conversation, &self.cx)
                     .await?
                     .is_some()
@@ -305,7 +297,8 @@ impl Logger {
                 continue;
             }
             if self.dirty {
-                chat.memory
+                self.chat
+                    .memory
                     .persist()
                     .await
                     .map_err(|error| memory_error(&error))?;
@@ -319,23 +312,19 @@ impl Logger {
     /// run's start while the run has not pinned its view. The entries
     /// are read before the run state: an entry committed with a run's start
     /// is then always seen with that run.
-    async fn log_conversation(
-        &mut self,
-        conversation: ConversationId,
-        chat: &OptChat,
-    ) -> SessionResult<bool> {
+    async fn log_conversation(&mut self, conversation: ConversationId) -> SessionResult<()> {
         let cursor = self.cursor(conversation).await?;
         let min = cursor
             .through
             .map(|through| EntryId::from_number(through.get() + 1));
         let mut entries = self.entries(conversation, min).await?;
         if entries.is_empty() {
-            return Ok(true);
+            return Ok(());
         }
         let gate = match live_run(&self.harness, conversation, &self.cx).await? {
             Some(run) => {
                 let key = run_key(&run);
-                match call_state(&self.harness, conversation, &self.cx).await? {
+                match pinned_call(&self.harness, conversation, &self.cx).await? {
                     Some(call) if call.run_key.as_deref() == Some(key.as_str()) => None,
                     Some(_) | None => run_start(&self.harness, &run, &self.cx).await?,
                 }
@@ -346,22 +335,21 @@ impl Logger {
             entries.retain(|entry| entry.id < gate);
         }
         let Some(last) = entries.last() else {
-            return Ok(true);
+            return Ok(());
         };
         let through = last.id;
-        let mut lines = Vec::new();
-        for entry in &entries {
-            lines.extend(entry_lines(entry)?);
-        }
+        let lines = entry_lines(&entries)?;
+        let line_count = lines.len();
         if !lines.is_empty() {
-            let scope = format!("{}/{conversation}", chat.session_id);
-            for (seq, line) in (cursor.lines..).zip(&lines) {
+            let scope = format!("{}/{conversation}", self.chat.session_id);
+            for (seq, line) in (cursor.lines..).zip(lines) {
                 let key = AppendKey {
                     scope: scope.clone(),
                     seq,
                 };
-                chat.memory
-                    .append_keyed(line.kind, &line.text, line.images.clone(), key)
+                self.chat
+                    .memory
+                    .append_keyed(line.kind, &line.text, line.images, key)
                     .await
                     .map_err(|error| memory_error(&error))?;
             }
@@ -369,10 +357,9 @@ impl Logger {
         }
         let next = LoggedState {
             through: Some(through),
-            lines: cursor.lines + lines.len() as u64,
+            lines: cursor.lines + line_count as u64,
         };
-        commit_cursor(&self.harness, conversation, next, &self.cx).await?;
-        Ok(true)
+        commit_cursor(&self.harness, conversation, next, &self.cx).await
     }
 
     /// Whether any followed conversation has an entry after its cursor.
@@ -399,16 +386,10 @@ impl Logger {
     }
 
     async fn cursor(&self, conversation: ConversationId) -> SessionResult<LoggedState> {
-        match self
-            .harness
-            .snapshot(&LOGGED_DOC, conversation, &self.cx)
+        // A root created after the logger started has no cursor: all of it is new.
+        Ok(read_doc(&self.harness, &LOGGED_DOC, conversation, &self.cx)
             .await?
-        {
-            Some(value) => decode(&value),
-            // A root conversation created after the logger started: all of
-            // it is new.
-            None => Ok(LoggedState::default()),
-        }
+            .unwrap_or_default())
     }
 
     /// Entries of `conversation` from `min` on, oldest first, as of the

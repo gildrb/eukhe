@@ -3,12 +3,11 @@
 
 use crate::durable::{v1_doc, Checkpoint};
 use eukhe_chord::delta::Draft;
-use eukhe_chord::json::{from_json, to_json, JsonObject, JsonValue};
+use eukhe_chord::json::{to_json, JsonValue};
 use eukhe_durable::documents::ConversationDoc;
 use eukhe_durable::session::SessionResult;
 use eukhe_durable::types::{EntryId, LatestFork};
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
 
 /// The view a call starts from (§3.3, §6), rendered once and pinned: every
 /// request sends it byte-identical (the cache prefix), across a crash too.
@@ -60,11 +59,6 @@ pub static LOGGED_DOC: ConversationDoc<LoggedState> = v1_doc(
     LatestFork::Current,
     Checkpoint::Default,
 );
-
-/// A committed document value as its type.
-pub(crate) fn decode<T: serde::de::DeserializeOwned>(value: &Arc<JsonObject>) -> SessionResult<T> {
-    Ok(from_json(&JsonValue::Object(Arc::clone(value)))?)
-}
 
 /// Write `value` over the document draft: every field set, absent
 /// optional fields removed.

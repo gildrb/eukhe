@@ -38,9 +38,10 @@ pub use docs::{CallState, LoggedState, CALL_DOC, LOGGED_DOC};
 pub(crate) use lines::{user_images, user_text};
 pub(crate) use tools::agent_chat;
 
+use super::autonomous::read_doc;
 use super::{EukheSettings, HarnessCell, HostDeps};
 use crate::memory::{Memory, MemoryRole};
-use logger::{LoggerLink, LoggerRequest};
+use logger::LoggerLink;
 
 /// The call pinned for `conversation` (`eukhe.optchat.call`): the view
 /// its requests lead the transcript with. `None` before the session
@@ -55,7 +56,7 @@ pub async fn pinned_call(
     conversation: eukhe_durable::types::ConversationId,
     cx: &eukhe_chord::context::Context,
 ) -> SessionResult<Option<CallState>> {
-    request::call_state(harness, conversation, cx).await
+    read_doc(harness, &CALL_DOC, conversation, cx).await
 }
 
 /// The extension name.
@@ -162,7 +163,7 @@ impl OptChat {
         let Some(link) = self.link() else {
             return Err(SessionError::error("the chat logger is not running"));
         };
-        link.request(LoggerRequest::Flush).await
+        link.flush().await
     }
 
     /// Have the logger look at the committed state again.

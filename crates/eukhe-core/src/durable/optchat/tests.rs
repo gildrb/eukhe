@@ -29,11 +29,12 @@ use eukhe_types::pi_ai::{
 };
 use tokio::sync::Notify;
 
-use super::docs::{decode, write, CallState, LoggedState, LOGGED_DOC};
+use super::docs::{write, CallState, LoggedState, LOGGED_DOC};
 use super::lines::LogLine;
 use super::logger::LoggerHandle;
 use super::request::{request_messages, root_request};
 use super::{pinned_call, OptChat};
+use crate::durable::autonomous::read_doc;
 use crate::durable::HarnessCell;
 use crate::memory::{
     AppendKey, Kind, Memory, MemoryRole, Summarizer, SummarizerFuture, CAP, DATE_TOOL_DESCRIPTION,
@@ -381,15 +382,10 @@ impl Session {
     }
 
     async fn cursor(&self) -> LoggedState {
-        decode(
-            &self
-                .harness
-                .snapshot(&LOGGED_DOC, ROOT_CONVERSATION_ID, cx())
-                .await
-                .unwrap()
-                .unwrap(),
-        )
-        .unwrap()
+        read_doc(&self.harness, &LOGGED_DOC, ROOT_CONVERSATION_ID, cx())
+            .await
+            .unwrap()
+            .unwrap()
     }
 }
 
@@ -1194,10 +1190,7 @@ fn reports_delivered_as_input_are_logged_as_their_id_line() {
         ),
         user_entry("plain words", InputOrigin::User),
     ];
-    let lines: Vec<_> = entries
-        .iter()
-        .flat_map(|entry| super::lines::entry_lines(entry).unwrap())
-        .collect();
+    let lines = super::lines::entry_lines(&entries).unwrap();
     assert_eq!(
         lines,
         vec![
@@ -1255,10 +1248,7 @@ fn input_entries_are_logged_by_their_origin() {
         ),
         input("plain words", InputOrigin::User),
     ];
-    let lines: Vec<_> = entries
-        .iter()
-        .flat_map(|entry| super::lines::entry_lines(entry).unwrap())
-        .collect();
+    let lines = super::lines::entry_lines(&entries).unwrap();
     assert_eq!(
         lines,
         vec![
@@ -1280,10 +1270,8 @@ fn user_words_shaped_like_a_harness_header_are_logged_as_typed() {
         "[autonomous-continuation]\n\nmore",
         "[child-failed child:scout]\n\nboom",
     ];
-    let lines: Vec<_> = texts
-        .iter()
-        .flat_map(|text| super::lines::entry_lines(&user_entry(text, InputOrigin::User)).unwrap())
-        .collect();
+    let entries = texts.map(|text| user_entry(text, InputOrigin::User));
+    let lines = super::lines::entry_lines(&entries).unwrap();
     assert_eq!(
         lines,
         texts
@@ -1319,8 +1307,8 @@ fn agent_replies_are_logged_as_work_and_owed_rows_are_not() {
     .unwrap();
     assert_eq!(
         [
-            super::lines::entry_lines(&placed(reply)).unwrap(),
-            super::lines::entry_lines(&placed(owed)).unwrap(),
+            super::lines::entry_lines(&[placed(reply)]).unwrap(),
+            super::lines::entry_lines(&[placed(owed)]).unwrap(),
         ],
         [vec![logged(Kind::Work, "[alpha] I reported 42.")], vec![]]
     );
@@ -1346,7 +1334,7 @@ fn long_user_texts_are_logged_as_several_messages() {
     let text = format!("{}{}", "a".repeat(CAP), "b".repeat(7));
     let entry = entry("pi.user", user(&text, 1));
     assert_eq!(
-        super::lines::entry_lines(&entry).unwrap(),
+        super::lines::entry_lines(&[entry]).unwrap(),
         vec![
             logged(Kind::User, &"a".repeat(CAP)),
             logged(Kind::User, &"b".repeat(7))
@@ -1391,8 +1379,8 @@ fn thoughts_are_never_logged_and_tool_output_is_clipped() {
     );
     assert_eq!(
         [
-            super::lines::entry_lines(&said).unwrap(),
-            super::lines::entry_lines(&read).unwrap(),
+            super::lines::entry_lines(&[said]).unwrap(),
+            super::lines::entry_lines(&[read]).unwrap(),
         ],
         [
             vec![
@@ -1442,8 +1430,8 @@ fn images_ride_with_their_logged_message() {
     );
     assert_eq!(
         [
-            super::lines::entry_lines(&said).unwrap(),
-            super::lines::entry_lines(&read).unwrap(),
+            super::lines::entry_lines(&[said]).unwrap(),
+            super::lines::entry_lines(&[read]).unwrap(),
         ],
         [
             vec![LogLine {

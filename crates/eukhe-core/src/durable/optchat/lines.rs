@@ -59,7 +59,7 @@ pub(crate) fn lead_of(entry: &EntryRecord) -> Lead {
     Lead::State
 }
 
-/// The chat log lines of one committed entry, in order: a long text is
+/// The chat log lines of committed entries, in order: a long text is
 /// split over several lines of the same kind, the first carrying the
 /// entry's images.
 ///
@@ -67,15 +67,17 @@ pub(crate) fn lead_of(entry: &EntryRecord) -> Lead {
 ///
 /// A `pi.user` entry whose origin does not decode, or a report whose text
 /// does not start with its header.
-pub(crate) fn entry_lines(entry: &EntryRecord) -> SessionResult<Vec<LogLine>> {
+pub(crate) fn entry_lines(entries: &[EntryRecord]) -> SessionResult<Vec<LogLine>> {
     let mut lines = Vec::new();
-    for (kind, text, blocks) in whole_lines(entry)? {
-        let mut images = blocks_images(blocks);
-        lines.extend(text_pieces(&text).map(|piece| LogLine {
-            kind,
-            text: piece.to_owned(),
-            images: std::mem::take(&mut images),
-        }));
+    for entry in entries {
+        for (kind, text, blocks) in whole_lines(entry)? {
+            let mut images = blocks_images(blocks);
+            lines.extend(text_pieces(&text).map(|piece| LogLine {
+                kind,
+                text: piece.to_owned(),
+                images: std::mem::take(&mut images),
+            }));
+        }
     }
     Ok(lines)
 }

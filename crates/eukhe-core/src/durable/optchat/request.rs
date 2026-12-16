@@ -16,7 +16,6 @@ use std::sync::Arc;
 
 use eukhe_ai::utils::transcript::get_current_system_message;
 use eukhe_chord::context::Context;
-use eukhe_durable::documents::ConversationDoc;
 use eukhe_durable::harness::types::{HookApi, HookResult, RequestMessages};
 use eukhe_durable::harness::{Harness, LiveRun, LIVE_DOC};
 use eukhe_durable::session::SessionResult;
@@ -25,10 +24,11 @@ use eukhe_types::pi_ai::{
     CacheBreakpoint, Message, TextContent, UserContent, UserContentBlock, UserMessage,
 };
 
-use super::docs::{decode, write, CallState, CALL_DOC, LOGGED_DOC};
+use super::docs::{write, CallState, CALL_DOC, LOGGED_DOC};
 use super::lines::{entry_line_count, lead_of, Lead};
 use super::tools::memory_error;
-use super::OptChat;
+use super::{pinned_call, OptChat};
+use crate::durable::autonomous::read_doc;
 use crate::memory::MemoryRole;
 
 /// The `before_request` transform of one request.
@@ -122,7 +122,7 @@ async fn shape(
         .context(cx, eukhe_durable::harness::types::ContextOptions::default())
         .await?;
     // Older builds could pin an oversized view while summaries lagged.
-    let pinned = call_state(&harness, conversation, cx)
+    let pinned = pinned_call(&harness, conversation, cx)
         .await?
         .filter(|call| {
             call.pieces.iter().map(String::len).sum::<usize>() as u64
@@ -167,7 +167,9 @@ async fn shape(
             // renders; the view keeps only what the transcript no longer
             // holds verbatim.
             chat.flush().await?;
-            let logged = logged_through(&harness, conversation, cx).await?;
+            let logged = read_doc(&harness, &LOGGED_DOC, conversation, cx)
+                .await?
+                .and_then(|state| state.through);
             let verbatim = verbatim_lines(&view.entries, logged)?;
             let pinned = Pinned::Root {
                 run_key: key,
@@ -197,31 +199,6 @@ fn verbatim_lines(entries: &[Arc<EntryRecord>], logged: Option<EntryId>) -> Sess
         .sum()
 }
 
-async fn snapshot<T: serde::Serialize + serde::de::DeserializeOwned + 'static>(
-    harness: &Harness,
-    token: &ConversationDoc<T>,
-    conversation: ConversationId,
-    cx: &Context,
-) -> SessionResult<Option<T>> {
-    harness
-        .snapshot(token, conversation, cx)
-        .await?
-        .as_ref()
-        .map(decode)
-        .transpose()
-}
-
-/// The last entry of `conversation` the chat log holds, if any.
-async fn logged_through(
-    harness: &Harness,
-    conversation: ConversationId,
-    cx: &Context,
-) -> SessionResult<Option<EntryId>> {
-    Ok(snapshot(harness, &LOGGED_DOC, conversation, cx)
-        .await?
-        .and_then(|state| state.through))
-}
-
 /// Whether `conversation` is a root conversation of the session (no task
 /// owns it): only those start from the view and are logged.
 pub(crate) async fn is_root_conversation(
@@ -243,18 +220,9 @@ pub(super) async fn live_run(
     conversation: ConversationId,
     cx: &Context,
 ) -> SessionResult<Option<LiveRun>> {
-    Ok(snapshot(harness, &LIVE_DOC, conversation, cx)
+    Ok(read_doc(harness, &LIVE_DOC, conversation, cx)
         .await?
         .and_then(|state| state.run))
-}
-
-/// The pinned call of `conversation`, if any.
-pub(super) async fn call_state(
-    harness: &Harness,
-    conversation: ConversationId,
-    cx: &Context,
-) -> SessionResult<Option<CallState>> {
-    snapshot(harness, &CALL_DOC, conversation, cx).await
 }
 
 /// A run's key: its first input (`pi.live.run.inputs[0]`), or its task for
