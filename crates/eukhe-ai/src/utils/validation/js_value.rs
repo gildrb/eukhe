@@ -11,7 +11,9 @@ use std::borrow::Cow;
 
 use eukhe_types::pi_ai::{JsonObject, JsonValue};
 
-use crate::utils::js::{array_index_key, js_number_value, number_to_js_string, number_with_radix};
+use crate::utils::js::{
+    js_number_value, js_object_entries, number_to_js_string, number_with_radix,
+};
 
 /// A JS exception class the ported code can throw.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -151,16 +153,6 @@ pub(crate) struct JsObject {
     entries: Vec<(String, JsValue)>,
 }
 
-/// JS enumeration order for schema entries and live property slots:
-/// array-index keys ascending, then the remaining keys in creation order.
-pub(super) fn ordered_entries<K: AsRef<str>, V>(
-    entries: impl Iterator<Item = (K, V)>,
-) -> Vec<(K, V)> {
-    let mut entries: Vec<_> = entries.collect();
-    entries.sort_by_key(|(key, _)| array_index_key(key.as_ref()).unwrap_or(u32::MAX));
-    entries
-}
-
 impl JsObject {
     pub(crate) fn len(&self) -> usize {
         self.entries.len()
@@ -263,10 +255,9 @@ impl JsValue {
 
     pub(crate) fn object_from_json(map: &JsonObject) -> JsObject {
         JsObject {
-            entries: ordered_entries(
-                map.iter()
-                    .map(|(key, value)| (key.clone(), Self::from_json(value))),
-            ),
+            entries: js_object_entries(map)
+                .map(|(key, value)| (key.clone(), Self::from_json(value)))
+                .collect(),
         }
     }
 

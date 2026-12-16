@@ -68,10 +68,11 @@ fn array_field<'a>(value: &'a JsonValue, key: &str) -> &'a [JsonValue] {
 }
 
 /// `Guard.Keys(object)` entries of a properties-like map, in JS order.
-fn entries(value: Option<&JsonValue>) -> Vec<(&String, &JsonValue)> {
+fn entries(value: Option<&JsonValue>) -> impl Iterator<Item = (&String, &JsonValue)> {
     value
         .and_then(JsonValue::as_object)
-        .map_or_else(Vec::new, js_object_entries)
+        .into_iter()
+        .flat_map(js_object_entries)
 }
 
 // ------------------------------------------------------------------
@@ -284,9 +285,7 @@ pub(crate) fn record(pattern: &str, value: JsonValue) -> JsonValue {
 /// `RecordPattern(type)` and `RecordValue(type)`: the first
 /// `patternProperties` entry.
 fn record_entry(value: &JsonValue) -> Option<(&String, &JsonValue)> {
-    entries(field(value, "patternProperties"))
-        .into_iter()
-        .next()
+    entries(field(value, "patternProperties")).next()
 }
 
 // ------------------------------------------------------------------
@@ -311,7 +310,6 @@ pub(crate) fn instantiate(value: &JsonValue) -> JsonValue {
         ),
         Some("Object") => object(
             entries(field(value, "properties"))
-                .into_iter()
                 .map(|(key, property)| (key.clone(), instantiate(property)))
                 .collect(),
             &options_of(value, &["~kind", "type", "properties", "required"]),

@@ -41,7 +41,6 @@ fn probabilities(
         )));
     };
     js_object_entries(record)
-        .into_iter()
         .map(|(key, probability)| {
             let number = required_number(
                 label,

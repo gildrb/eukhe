@@ -209,33 +209,29 @@ pub(crate) fn js_to_string(value: &JsonValue) -> String {
 /// 2^32 - 1. JS objects enumerate such keys first, in ascending order.
 #[must_use]
 pub(crate) fn array_index_key(key: &str) -> Option<u32> {
-    if key.is_empty()
-        || (key.len() > 1 && key.starts_with('0'))
-        || !key.bytes().all(|byte| byte.is_ascii_digit())
-    {
+    if !matches!(key.as_bytes(), [b'0'] | [b'1'..=b'9', ..]) {
         return None;
     }
     key.parse::<u32>().ok().filter(|index| *index != u32::MAX)
+}
+
+// No array index has the sentinel rank, so stable sorting leaves all named
+// properties in their original order.
+fn key_rank(key: &str) -> u32 {
+    array_index_key(key).unwrap_or(u32::MAX)
+}
+
+fn in_js_order(map: &JsonObject) -> bool {
+    map.keys().is_sorted_by_key(|key| key_rank(key))
 }
 
 /// `entries` in JS own-key order: array-index keys first (ascending), then
 /// the rest in insertion order.
 #[must_use]
 pub(crate) fn js_order<K: AsRef<str>, V>(entries: impl IntoIterator<Item = (K, V)>) -> Vec<(K, V)> {
-    let mut indexed: Vec<(u32, K, V)> = Vec::new();
-    let mut named: Vec<(K, V)> = Vec::new();
-    for (key, value) in entries {
-        match array_index_key(key.as_ref()) {
-            Some(index) => indexed.push((index, key, value)),
-            None => named.push((key, value)),
-        }
-    }
-    indexed.sort_by_key(|(index, _, _)| *index);
-    indexed
-        .into_iter()
-        .map(|(_, key, value)| (key, value))
-        .chain(named)
-        .collect()
+    let mut entries: Vec<_> = entries.into_iter().collect();
+    entries.sort_by_cached_key(|(key, _)| key_rank(key.as_ref()));
+    entries
 }
 
 /// Keys in JS own-key order.
@@ -247,20 +243,25 @@ pub(crate) fn js_key_order<K: AsRef<str>>(keys: impl IntoIterator<Item = K>) -> 
         .collect()
 }
 
-/// An object in JS own-key order; the object itself when it has no
-/// array-index key, which is already that order.
+/// Reuse the map when it already enumerates in JS order.
 #[must_use]
 pub(crate) fn js_ordered_object(map: JsonObject) -> JsonObject {
-    if !map.keys().any(|key| array_index_key(key).is_some()) {
-        return map;
+    if in_js_order(&map) {
+        map
+    } else {
+        js_order(map).into_iter().collect()
     }
-    js_order(map).into_iter().collect()
 }
 
-/// An object's entries in JS enumeration order.
-#[must_use]
-pub(crate) fn js_object_entries(map: &JsonObject) -> Vec<(&String, &JsonValue)> {
-    js_order(map)
+/// Borrow the original iterator unless the keys need sorting.
+pub(crate) fn js_object_entries(map: &JsonObject) -> impl Iterator<Item = (&String, &JsonValue)> {
+    let mut entries = map.iter();
+    let sorted = if in_js_order(map) {
+        Vec::new()
+    } else {
+        js_order(entries.by_ref())
+    };
+    entries.chain(sorted)
 }
 
 /// JS `JSON.stringify(value)`.
@@ -274,9 +275,7 @@ pub(crate) fn json_stringify(value: &JsonValue) -> String {
 /// JS `JSON.stringify(value, null, 2)`.
 #[must_use]
 pub(crate) fn json_stringify_pretty(value: &JsonValue) -> String {
-    let mut out = String::new();
-    write_json(value, Some("  "), 0, &mut out);
-    out
+    json_stringify_indent(value, "  ")
 }
 
 /// JS `JSON.stringify(value, null, indent)` with a string indent.
@@ -294,43 +293,48 @@ fn write_json(value: &JsonValue, indent: Option<&str>, depth: usize, out: &mut S
         JsonValue::Number(number) => out.push_str(&json_number_text(number, "null")),
         JsonValue::String(_) => out.push_str(&value.to_string()),
         JsonValue::Array(items) => {
-            if items.is_empty() {
-                out.push_str("[]");
-                return;
-            }
-            out.push('[');
-            for (index, item) in items.iter().enumerate() {
-                if index > 0 {
-                    out.push(',');
-                }
-                newline_indent(indent, depth + 1, out);
+            write_members(out, ['[', ']'], indent, depth, items.iter(), |item, out| {
                 write_json(item, indent, depth + 1, out);
-            }
-            newline_indent(indent, depth, out);
-            out.push(']');
+            });
         }
-        JsonValue::Object(map) => {
-            if map.is_empty() {
-                out.push_str("{}");
-                return;
-            }
-            out.push('{');
-            for (index, (key, item)) in js_object_entries(map).into_iter().enumerate() {
-                if index > 0 {
-                    out.push(',');
-                }
-                newline_indent(indent, depth + 1, out);
+        JsonValue::Object(map) => write_members(
+            out,
+            ['{', '}'],
+            indent,
+            depth,
+            js_object_entries(map),
+            |(key, item), out| {
                 out.push_str(&JsonValue::String(key.clone()).to_string());
                 out.push(':');
                 if indent.is_some() {
                     out.push(' ');
                 }
                 write_json(item, indent, depth + 1, out);
-            }
-            newline_indent(indent, depth, out);
-            out.push('}');
-        }
+            },
+        ),
     }
+}
+
+fn write_members<T>(
+    out: &mut String,
+    [open, close]: [char; 2],
+    indent: Option<&str>,
+    depth: usize,
+    mut entries: impl Iterator<Item = T>,
+    mut write: impl FnMut(T, &mut String),
+) {
+    out.push(open);
+    if let Some(first) = entries.next() {
+        newline_indent(indent, depth + 1, out);
+        write(first, out);
+        for entry in entries {
+            out.push(',');
+            newline_indent(indent, depth + 1, out);
+            write(entry, out);
+        }
+        newline_indent(indent, depth, out);
+    }
+    out.push(close);
 }
 
 fn newline_indent(indent: Option<&str>, depth: usize, out: &mut String) {

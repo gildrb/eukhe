@@ -16,12 +16,10 @@ use eukhe_types::pi_ai::JsonValue;
 
 use super::context::CheckContext;
 use super::engine::{Engine, Mode};
-use super::js_value::{
-    ordered_entries, strict_equals, string_to_number, JsError, JsErrorKind, JsValue,
-};
+use super::js_value::{strict_equals, string_to_number, JsError, JsErrorKind, JsValue};
 use super::regexp::{JsRegExp, RegExpCache};
 use crate::typebox::algebra;
-use crate::utils::js::number_to_js_string;
+use crate::utils::js::{js_object_entries, number_to_js_string};
 
 /// `Value.Convert` state: the regexps compiled by `Value.Check` calls.
 #[derive(Default)]
@@ -98,8 +96,7 @@ impl Converter {
             return Ok(None);
         };
         // `Guard.EntriesRegExp` compiles every key before converting any values.
-        let patterns = ordered_entries(map.iter().map(|(key, value)| (key.as_str(), value)))
-            .into_iter()
+        let patterns = js_object_entries(map)
             .map(|(key, property)| Ok((JsRegExp::new(&format!("^{key}$"), "")?, property)))
             .collect::<Result<Vec<_>, JsError>>()?;
         patterns.iter().try_for_each(|(regexp, property)| {
