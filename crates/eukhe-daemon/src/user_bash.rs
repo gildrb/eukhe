@@ -22,6 +22,7 @@ use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
+use anyhow::Context;
 use eukhe_chord::context::BACKGROUND_CONTEXT;
 use eukhe_core::durable::jobs::{self, Job, JobEvent, JobKind, JobSpec, JobTable, Wait};
 use eukhe_core::durable::rlm::{kernel_bash_activity, BashActivityAction, BashActivityRequest};
@@ -37,8 +38,7 @@ use tokio_util::sync::CancellationToken;
 use eukhe_core::durable::bounded_output::BoundedOutput;
 use eukhe_types::output::OmittedOutput;
 
-use crate::protocol::{response_failure, response_success, DaemonResponse};
-use crate::worker::{emit_worker_event_with, HostedSession, Worker};
+use crate::worker::{emit_worker_event_with, CommandResult, HostedSession, Worker};
 
 /// The user-bash slot: one command runs at a time (TS `_userBashRunning`
 /// plus the per-invocation abort controllers), with a kill switch the
@@ -156,66 +156,44 @@ impl Worker {
     /// one), not the user-bash slot or a client-supplied PID.
     pub(crate) async fn handle_kernel_bash_activity(
         &self,
-        command_type: &str,
+        action: BashActivityAction,
         payload: &Value,
-    ) -> DaemonResponse {
-        let hosted = match self.hosted(command_type) {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
-        let action = match command_type {
-            "list_kernel_bash" => BashActivityAction::List,
-            "tail_kernel_bash" => BashActivityAction::Tail,
-            "kill_kernel_bash" => BashActivityAction::Kill,
-            _ => return response_failure(None, command_type, "Unknown kernel bash command", None),
-        };
+    ) -> CommandResult {
+        let hosted = self.ready_session()?;
         let activity_id = payload.get("activityId").and_then(Value::as_str);
         if action != BashActivityAction::List && activity_id.is_none_or(str::is_empty) {
-            return response_failure(None, command_type, "activityId is required", None);
+            anyhow::bail!("activityId is required");
         }
         let lines = if action == BashActivityAction::Tail {
             match payload.get("lines") {
                 None => 50,
-                Some(value) => match value.as_u64().and_then(|lines| usize::try_from(lines).ok()) {
-                    Some(lines) if (1..=200).contains(&lines) => lines,
-                    _ => {
-                        return response_failure(
-                            None,
-                            command_type,
-                            "lines must be between 1 and 200",
-                            None,
-                        )
-                    }
-                },
+                Some(value) => value
+                    .as_u64()
+                    .and_then(|lines| usize::try_from(lines).ok())
+                    .filter(|lines| (1..=200).contains(lines))
+                    .context("lines must be between 1 and 200")?,
             }
         } else {
             50
         };
-        let main = match hosted.main() {
-            Ok(main) => main,
-            Err(error) => return response_failure(None, command_type, &error.to_string(), None),
-        };
+        let main = hosted.main()?;
         let request = BashActivityRequest {
             action,
             activity_id: activity_id.map(str::to_string),
             lines,
         };
-        match kernel_bash_activity(hosted.deps(), main.id(), request).await {
-            Ok(mut fields) => {
-                if let Some(object) = fields.as_object_mut() {
-                    object.remove("event");
-                    object.remove("status");
-                    object.remove("reason");
-                    object.remove("id"); // kernel request id, not activity id
-                    object.remove("activityId");
-                    if let Some(activity_id) = activity_id {
-                        object.insert("id".to_string(), json!(activity_id));
-                    }
-                }
-                response_success(None, command_type, Some(fields))
+        let mut fields = kernel_bash_activity(hosted.deps(), main.id(), request).await?;
+        if let Some(object) = fields.as_object_mut() {
+            object.remove("event");
+            object.remove("status");
+            object.remove("reason");
+            object.remove("id"); // kernel request id, not activity id
+            object.remove("activityId");
+            if let Some(activity_id) = activity_id {
+                object.insert("id".to_string(), json!(activity_id));
             }
-            Err(error) => response_failure(None, command_type, &error.to_string(), None),
         }
+        Ok(Some(fields))
     }
 
     /// `execute_bash { command, excludeFromContext?, transient?, runId? }`
@@ -227,37 +205,20 @@ impl Worker {
     /// never records the run twice; the Harness inbox places it at the next
     /// boundary while a run is busy. The job's start is durable before the
     /// response, so a rewind that follows it sees the job.
-    pub(crate) async fn handle_execute_bash(&self, payload: &Value) -> DaemonResponse {
-        let hosted = match self.hosted("execute_bash") {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
-        let Some(command) = payload.get("command").and_then(Value::as_str) else {
-            return response_failure(
-                None,
-                "execute_bash",
-                "execute_bash requires a command",
-                None,
-            );
-        };
+    pub(crate) async fn handle_execute_bash(&self, payload: &Value) -> CommandResult {
+        let hosted = self.ready_session()?;
+        let command = payload
+            .get("command")
+            .and_then(Value::as_str)
+            .context("execute_bash requires a command")?;
         // A user bash is work a stop interrupts: it passes the run gate (a
         // quiesced gate refuses it) and holds the admission until the
         // claim makes the run visible to a quiesce.
-        let admission = match crate::worker::RunAdmission::try_enter(&self.core) {
-            Ok(admission) => admission,
-            Err(quiesced) => {
-                return response_failure(None, "execute_bash", &quiesced.to_string(), None)
-            }
-        };
+        let admission = crate::worker::RunAdmission::try_enter(&self.core)?;
         // Claim the slot synchronously (TS claims before the async dispatch
         // could slip a second command through).
         if !self.user_bash.claim() {
-            return response_failure(
-                None,
-                "execute_bash",
-                "A bash command is already running",
-                None,
-            );
+            anyhow::bail!("A bash command is already running");
         }
         drop(admission);
         let exclude_from_context = payload
@@ -290,7 +251,7 @@ impl Worker {
         // The job's start is durable before the command launches.
         let started = user_bash.start_run(&hosted.deps().jobs, &command).await;
         tokio::spawn(async move {
-            let end = match started {
+            let outcome = match started {
                 Ok((job, cancel)) => {
                     let stream = OutputStream::shared(
                         hosted.storage_dir(),
@@ -315,19 +276,16 @@ impl Worker {
                     })
                     .await
                 }
-                Err(error) => BashEnd::unspawned(error),
+                Err(error) => Err(error),
+            };
+            // Even a failed launch publishes an empty end and, unless transient, a row.
+            let (result, error) = match outcome {
+                Ok(result) => (result, None),
+                Err(error) => (BashResult::default(), Some(error)),
             };
             // Persist the durable row (transient runs live only in their
             // pane; reloads and rebuilds cannot resurface them).
             if !transient {
-                let result = BashResult {
-                    output: end.output.clone(),
-                    exit_code: end.exit_code,
-                    cancelled: end.cancelled,
-                    omitted: end.omitted,
-                    artifact: end.artifact.clone(),
-                    detached: None,
-                };
                 if let Some(hosted) = session.get() {
                     let row = BashRow {
                         command: &command,
@@ -345,17 +303,17 @@ impl Worker {
                 &core,
                 &events,
                 SessionEvent::BashEnd {
-                    exit_code: end.exit_code,
-                    cancelled: end.cancelled,
-                    output: end.output,
-                    omitted: end.omitted,
-                    artifact: end.artifact,
-                    error_message: end.error.as_ref().map(ToString::to_string),
+                    exit_code: result.exit_code,
+                    cancelled: result.cancelled,
+                    output: result.output,
+                    omitted: result.omitted,
+                    artifact: result.artifact,
+                    error_message: error.as_ref().map(ToString::to_string),
                     run,
                 },
             );
         });
-        response_success(None, "execute_bash", None)
+        Ok(None)
     }
 
     /// `execute_bash_and_wait { command }` (TS `executeBash` over the
@@ -363,19 +321,12 @@ impl Worker {
     /// shape. The call blocks at most the session's blocking budget: past
     /// it the answer is detached (`detached: {job, budgetMs}`, the output
     /// so far), and the run's end records its row in the background.
-    pub(crate) async fn handle_execute_bash_and_wait(&self, payload: &Value) -> DaemonResponse {
-        let hosted = match self.hosted("execute_bash_and_wait") {
-            Ok(hosted) => hosted,
-            Err(response) => return response,
-        };
-        let Some(command) = payload.get("command").and_then(Value::as_str) else {
-            return response_failure(
-                None,
-                "execute_bash_and_wait",
-                "execute_bash_and_wait requires a command",
-                None,
-            );
-        };
+    pub(crate) async fn handle_execute_bash_and_wait(&self, payload: &Value) -> CommandResult {
+        let hosted = self.ready_session()?;
+        let command = payload
+            .get("command")
+            .and_then(Value::as_str)
+            .context("execute_bash_and_wait requires a command")?;
         // A user bash is work a stop interrupts: it holds the run gate
         // until it settles or detaches (a detached run counts as running).
         let _admission = crate::worker::RunAdmission::enter(&self.core).await;
@@ -397,17 +348,10 @@ impl Worker {
         };
         let request_id = bash_request_id(payload.get("runId").and_then(Value::as_str));
         // The job's start is durable before the command launches.
-        let (job, cancel) = match self.user_bash.start_run(&hosted.deps().jobs, command).await {
-            Ok(started) => started,
-            Err(error) => {
-                return response_failure(
-                    None,
-                    "execute_bash_and_wait",
-                    &AwaitedBashError::Spawn(error).to_string(),
-                    None,
-                )
-            }
-        };
+        let (job, cancel) = self
+            .user_bash
+            .start_run(&hosted.deps().jobs, command)
+            .await?;
         // The awaited path emits nothing (TS passes no `onChunk`).
         let stream = OutputStream::shared(hosted.storage_dir(), None, job.clone());
         let job_id = job.id().clone();
@@ -437,8 +381,11 @@ impl Worker {
             })
         };
         let budget = hosted.deps().blocking_budget();
-        let joined = match jobs::wait_until(tokio::time::Instant::now() + budget, &mut run).await {
-            Wait::Settled(joined) => joined,
+        let result = match jobs::wait_until(tokio::time::Instant::now() + budget, &mut run).await {
+            Wait::Settled(joined) => {
+                settle_awaited_run(&hosted, &self.roster_pushes, command, request_id, joined)
+                    .await?
+            }
             Wait::Detached => {
                 let (output, bounded) = lock(&stream).output.projection();
                 let (omitted, artifact) = bounded.map_or((None, None), |diagnostic| {
@@ -447,19 +394,14 @@ impl Worker {
                 let roster_pushes = self.roster_pushes.clone();
                 let command = command.to_owned();
                 tokio::spawn(async move {
-                    let settled = match run.await {
-                        Ok(end) => {
-                            settle_awaited_run(&hosted, &roster_pushes, &command, request_id, end)
-                                .await
-                                .map(drop)
-                        }
-                        Err(error) => Err(AwaitedBashError::Join(error)),
-                    };
-                    if let Err(error) = settled {
+                    if let Err(error) =
+                        settle_awaited_run(&hosted, &roster_pushes, &command, request_id, run.await)
+                            .await
+                    {
                         eprintln!("eukhe-daemon worker: a detached bash run: {error}");
                     }
                 });
-                let result = BashResult {
+                BashResult {
                     output,
                     exit_code: None,
                     cancelled: false,
@@ -469,43 +411,18 @@ impl Worker {
                         job: job_id,
                         budget_ms: u64::try_from(budget.as_millis()).unwrap_or(u64::MAX),
                     }),
-                };
-                return response_success(
-                    None,
-                    "execute_bash_and_wait",
-                    Some(serde_json::to_value(&result).unwrap_or(Value::Null)),
-                );
+                }
             }
         };
-        let end = match joined {
-            Ok(end) => end,
-            Err(error) => {
-                return response_failure(
-                    None,
-                    "execute_bash_and_wait",
-                    &AwaitedBashError::Join(error).to_string(),
-                    None,
-                )
-            }
-        };
-        match settle_awaited_run(&hosted, &self.roster_pushes, command, request_id, end).await {
-            Ok(result) => response_success(
-                None,
-                "execute_bash_and_wait",
-                Some(serde_json::to_value(&result).unwrap_or(Value::Null)),
-            ),
-            Err(error) => response_failure(None, "execute_bash_and_wait", &error.to_string(), None),
-        }
+        Ok(Some(serde_json::to_value(&result).unwrap_or(Value::Null)))
     }
 
     /// `abort_bash` (TS `abortBash`): kill the in-flight command; the
     /// settled run reports cancelled. Always a success.
-    pub(crate) fn handle_abort_bash(&self) -> DaemonResponse {
-        if let Err(response) = self.hosted("abort_bash") {
-            return response;
-        }
+    pub(crate) fn handle_abort_bash(&self) -> CommandResult {
+        self.ready_session()?;
         self.user_bash.abort();
-        response_success(None, "abort_bash", None)
+        Ok(None)
     }
 }
 
@@ -540,7 +457,7 @@ impl Drop for AwaitedRun<'_> {
 }
 
 /// The `BashResult` wire shape.
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Default, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct BashResult {
     output: String,
@@ -597,30 +514,7 @@ enum AwaitedBashError {
     Record(anyhow::Error),
 }
 
-/// The settled user-bash run (TS `UserBashEndDetails` plus the output it
-/// carries for the durable row).
-struct BashEnd {
-    output: String,
-    exit_code: Option<i64>,
-    cancelled: bool,
-    omitted: Option<OmittedOutput>,
-    artifact: Option<String>,
-    error: Option<BashSpawnError>,
-}
-
-impl BashEnd {
-    /// A run that launched nothing: `error` says why.
-    fn unspawned(error: BashSpawnError) -> Self {
-        Self {
-            output: String::new(),
-            exit_code: None,
-            cancelled: false,
-            omitted: None,
-            artifact: None,
-            error: Some(error),
-        }
-    }
-}
+type BashEnd = Result<BashResult, BashSpawnError>;
 
 /// One process run (TS `executeBashWithOperations` over the local bash
 /// operations), its output bounded once.
@@ -692,6 +586,20 @@ fn kill_process_group(group: Option<i32>) {
     }
 }
 
+/// Each piped stream contributes chunks in read order to the same accumulator.
+async fn pump(reader: Option<impl AsyncRead + Unpin>, stream: &std::sync::Mutex<OutputStream>) {
+    let Some(mut reader) = reader else {
+        return;
+    };
+    let mut buffer = [0u8; 8192];
+    loop {
+        match reader.read(&mut buffer).await {
+            Ok(0) | Err(_) => break,
+            Ok(read) => lock(stream).push(&buffer[..read]),
+        }
+    }
+}
+
 /// Run one command to its end, then end its job: a run that could not
 /// spawn exits 127 (the shell's code for a command it cannot run), a
 /// cancelled run or a signal death is killed, else it exits with its
@@ -707,36 +615,34 @@ async fn run_bash(run: RunBash<'_>) -> BashEnd {
         cancel,
         stream,
     } = run;
-    let spawn_failure = BashEnd::unspawned;
-    let end = 'run: {
+    let end: BashEnd = async {
+        let prefixed;
         let resolved = match prefix.filter(|prefix| !prefix.is_empty()) {
-            Some(prefix) => format!("{prefix}\n{command}"),
-            None => command.to_string(),
+            Some(prefix) => {
+                prefixed = format!("{prefix}\n{command}");
+                prefixed.as_str()
+            }
+            None => command,
         };
         if !Path::new(cwd).exists() {
             // TS local operations reject before spawning.
-            break 'run spawn_failure(BashSpawnError::MissingCwd {
+            return Err(BashSpawnError::MissingCwd {
                 cwd: cwd.to_owned(),
             });
         }
-        let shell = match eukhe_core::platform::shell::get_shell_config(shell_path) {
-            Ok(shell) => shell,
-            Err(source) => break 'run spawn_failure(BashSpawnError::Shell { source }),
-        };
+        let shell = eukhe_core::platform::shell::get_shell_config(shell_path)
+            .map_err(|source| BashSpawnError::Shell { source })?;
         let mut process = tokio::process::Command::new(&shell.shell);
         process
             .args(&shell.args)
-            .arg(&resolved)
+            .arg(resolved)
             .current_dir(cwd)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         // Its own process group, so a kill reaches every process it starts.
         eukhe_core::platform::process::set_new_process_group(process.as_std_mut());
-        let mut child = match process.spawn() {
-            Ok(child) => child,
-            Err(error) => break 'run spawn_failure(error.into()),
-        };
+        let mut child = process.spawn()?;
         let group = child.id().and_then(|pid| i32::try_from(pid).ok());
         // The group is on the worker's journal while it runs, so the
         // supervisor kills it when this worker dies without its teardown.
@@ -755,32 +661,10 @@ async fn run_bash(run: RunBash<'_>) -> BashEnd {
         // the same `onData`); order between them is arrival order. The
         // shared accumulator keeps the merged order the interleaved reads
         // produce.
-        let pump = |mut reader: Box<dyn AsyncRead + Unpin + Send>| {
-            let stream = Arc::clone(&stream);
-            async move {
-                let mut buffer = [0u8; 8192];
-                loop {
-                    match reader.read(&mut buffer).await {
-                        Ok(0) | Err(_) => break,
-                        Ok(read) => lock(&stream).push(&buffer[..read]),
-                    }
-                }
-            }
-        };
-        let stdout_pump = stdout.map(|pipe| pump(Box::new(pipe)));
-        let stderr_pump = stderr.map(|pipe| pump(Box::new(pipe)));
-        let pumps = async move {
-            match (stdout_pump, stderr_pump) {
-                (Some(stdout_pump), Some(stderr_pump)) => {
-                    futures::future::join(stdout_pump, stderr_pump).await;
-                }
-                (Some(pump), None) | (None, Some(pump)) => pump.await,
-                (None, None) => {}
-            }
-        };
+        let pumps = futures::future::join(pump(stdout, &stream), pump(stderr, &stream));
         tokio::pin!(pumps);
         tokio::select! {
-            () = &mut pumps => {}
+            ((), ()) = &mut pumps => {}
             () = cancel.cancelled() => {
                 kill_process_group(group);
                 pumps.await;
@@ -809,19 +693,22 @@ async fn run_bash(run: RunBash<'_>) -> BashEnd {
             }
             None => (None, None),
         };
-        BashEnd {
+        Ok(BashResult {
             output,
             exit_code: if cancelled { None } else { exit_code },
             cancelled,
             omitted,
             artifact,
-            error: None,
-        }
-    };
-    job.record(match (&end.error, end.exit_code) {
-        (Some(_), _) => JobEvent::Exited(127),
-        (None, Some(code)) => JobEvent::Exited(code),
-        (None, None) => JobEvent::Killed,
+            detached: None,
+        })
+    }
+    .await;
+    job.record(match &end {
+        Err(_) => JobEvent::Exited(127),
+        Ok(result) => match result.exit_code {
+            Some(code) => JobEvent::Exited(code),
+            None => JobEvent::Killed,
+        },
     });
     lock(&user_bash.runs).retain(|run| run.id() != job.id());
     end
@@ -876,20 +763,11 @@ async fn settle_awaited_run(
     roster_pushes: &crate::roster_activity::RosterPushQueue,
     command: &str,
     request_id: String,
-    end: BashEnd,
+    joined: Result<BashEnd, tokio::task::JoinError>,
 ) -> Result<BashResult, AwaitedBashError> {
+    let end = joined.map_err(AwaitedBashError::Join)?;
     roster_pushes.push();
-    if let Some(error) = end.error {
-        return Err(error.into());
-    }
-    let result = BashResult {
-        output: end.output,
-        exit_code: end.exit_code,
-        cancelled: end.cancelled,
-        omitted: end.omitted,
-        artifact: end.artifact,
-        detached: None,
-    };
+    let result = end?;
     let row = BashRow {
         command,
         result: &result,

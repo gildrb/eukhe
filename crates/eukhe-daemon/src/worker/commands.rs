@@ -11,6 +11,7 @@ use eukhe_chord::context::BACKGROUND_CONTEXT;
 use eukhe_core::agent_messaging::AgentFamilyRelationship;
 use eukhe_core::durable::children::PauseAction;
 use eukhe_core::durable::messages::SESSION_RENAMED_CUSTOM_TYPE;
+use eukhe_core::durable::rlm::BashActivityAction;
 use eukhe_core::settings::cvar::table;
 use eukhe_durable::entries::ASSISTANT_ENTRY;
 use eukhe_durable::harness::types::{ConversationAbortOptions, InputSubmissionDraft, WhenBusy};
@@ -210,13 +211,21 @@ impl Worker {
             "factory_activity" => reply(self.handle_factory_activity(payload).await),
             "workflow_activity" => reply(self.handle_workflow_activity().await),
             "workflow_cancel" => reply(self.handle_workflow_cancel(payload).await),
-            "execute_bash" => self.handle_execute_bash(payload).await,
-            "execute_bash_and_wait" => self.handle_execute_bash_and_wait(payload).await,
-            "abort_bash" => self.handle_abort_bash(),
-            "list_kernel_bash" | "tail_kernel_bash" | "kill_kernel_bash" => {
-                self.handle_kernel_bash_activity(command_type, payload)
-                    .await
-            }
+            "execute_bash" => reply(self.handle_execute_bash(payload).await),
+            "execute_bash_and_wait" => reply(self.handle_execute_bash_and_wait(payload).await),
+            "abort_bash" => reply(self.handle_abort_bash()),
+            "list_kernel_bash" => reply(
+                self.handle_kernel_bash_activity(BashActivityAction::List, payload)
+                    .await,
+            ),
+            "tail_kernel_bash" => reply(
+                self.handle_kernel_bash_activity(BashActivityAction::Tail, payload)
+                    .await,
+            ),
+            "kill_kernel_bash" => reply(
+                self.handle_kernel_bash_activity(BashActivityAction::Kill, payload)
+                    .await,
+            ),
             "append_custom_message" => detailed(self.handle_append_custom_message(payload).await),
             "restore_next_turn" => detailed(self.handle_restore_next_turn(payload).await),
             "restore_actions" => reply(self.handle_restore_actions(payload).await),
