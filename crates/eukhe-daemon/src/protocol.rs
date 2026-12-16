@@ -509,6 +509,18 @@ pub fn response_failure(
     }
 }
 
+/// Plain supervisor commands carry only their data or their outer error.
+pub(crate) fn result_response(
+    id: &str,
+    command: &str,
+    result: anyhow::Result<Option<Value>>,
+) -> DaemonResponse {
+    match result {
+        Ok(data) => response_success(Some(id), command, data),
+        Err(error) => response_failure(Some(id), command, &error.to_string(), None),
+    }
+}
+
 /// A supervisor arm's local answer: one response line, and the client
 /// connection stays open (the dispatch tuple's `false`).
 #[must_use]

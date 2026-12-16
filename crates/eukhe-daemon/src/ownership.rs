@@ -21,7 +21,6 @@ use eukhe_types::daemon::DaemonWorkerLifecycle;
 
 use crate::backpressure::RouteAdmission;
 use crate::descriptor::persist_worker;
-use crate::protocol::{local_reply, response_failure, response_success};
 use crate::registry::ResidentWorker;
 use crate::supervisor::{Supervisor, ROUTE_TIMEOUT_MS};
 
@@ -78,23 +77,14 @@ impl Supervisor {
         self: &Arc<Self>,
         active_session_id: &str,
         effective_client_id: &str,
-        command_id: &str,
-        type_name: &str,
-    ) -> (Vec<Value>, bool) {
-        let resident = match self.resolve_retry_target(active_session_id).await {
-            Ok(resident) => resident,
-            Err(error) => return Self::owned_failure(command_id, type_name, &error.to_string()),
-        };
+    ) -> anyhow::Result<Option<Value>> {
+        let resident = self.resolve_retry_target(active_session_id).await?;
         let matches_owner = {
             let descriptor = resident.descriptor.lock().await;
             descriptor.owner_client_id.as_deref() == Some(effective_client_id)
         };
         if !matches_owner {
-            return Self::owned_failure(
-                command_id,
-                type_name,
-                "Session is not owned by this client",
-            );
+            anyhow::bail!("Session is not owned by this client");
         }
         // TS `stopWorker`: the owned stop tears the worker down; the
         // ephemeral schedule cancel (`cancelEphemeralWorkerScheduledJobs`)
@@ -102,14 +92,10 @@ impl Supervisor {
         // stop's durable intent persists before the worker is told, and a
         // persist failure fails the owned stop (TS throws) instead of
         // stopping an untombstoned worker.
-        if let Err(error) = self.stop_worker(&resident).await {
-            return Self::owned_failure(
-                command_id,
-                type_name,
-                &format!("Failed to persist the session stop: {error:#}"),
-            );
-        }
-        local_reply(&response_success(Some(command_id), type_name, None))
+        self.stop_worker(&resident)
+            .await
+            .map_err(|error| anyhow::anyhow!("Failed to persist the session stop: {error:#}"))?;
+        Ok(None)
     }
 
     /// `promote_owned_session`: the owner clears the ownership so the
@@ -119,22 +105,12 @@ impl Supervisor {
         self: &Arc<Self>,
         active_session_id: &str,
         effective_client_id: &str,
-        command_id: &str,
-        type_name: &str,
-    ) -> (Vec<Value>, bool) {
-        let resident = match self.resolve_retry_target(active_session_id).await {
-            Ok(resident) => resident,
-            Err(error) => return Self::owned_failure(command_id, type_name, &error.to_string()),
-        };
-        if let Err(error) = self
-            .promote_owned_worker(&resident, effective_client_id)
-            .await
-        {
-            return Self::owned_failure(command_id, type_name, &error.to_string());
-        }
+    ) -> anyhow::Result<Option<Value>> {
+        let resident = self.resolve_retry_target(active_session_id).await?;
+        self.promote_owned_worker(&resident, effective_client_id)
+            .await?;
         // The fresh public summary (TS `publicSummary`).
-        let summary = self.retry_summary(&resident).await;
-        local_reply(&response_success(Some(command_id), type_name, summary))
+        Ok(self.retry_summary(&resident).await)
     }
 
     /// `retry_worker`: the supervisor's manual recovery trigger (TS
@@ -145,33 +121,25 @@ impl Supervisor {
         self: &Arc<Self>,
         active_session_id: &str,
         effective_client_id: &str,
-        command_id: &str,
-        type_name: &str,
-    ) -> (Vec<Value>, bool) {
-        let resident = match self.resolve_retry_target(active_session_id).await {
-            Ok(resident) => resident,
-            Err(error) => return Self::owned_failure(command_id, type_name, &error.to_string()),
-        };
+    ) -> anyhow::Result<Option<Value>> {
+        let resident = self.resolve_retry_target(active_session_id).await?;
         // The client access gate (TS `assertWorkerAccessibleToClient`): a
         // worker another client owns is invisible through this selector.
         {
             let descriptor = resident.descriptor.lock().await;
-            if let Some(owner) = descriptor.owner_client_id.as_deref() {
-                if owner != effective_client_id {
-                    return Self::owned_failure(
-                        command_id,
-                        type_name,
-                        &format!("Unknown active session: {active_session_id}"),
-                    );
+            if descriptor
+                .owner_client_id
+                .as_deref()
+                .is_some_and(|owner| owner != effective_client_id)
+            {
+                return Err(UnknownActiveSession {
+                    selector: active_session_id.to_owned(),
                 }
+                .into());
             }
         }
         if self.is_stopping(&resident) {
-            return Self::owned_failure(
-                command_id,
-                type_name,
-                "Session worker is stopping; retry after it finishes",
-            );
+            anyhow::bail!("Session worker is stopping; retry after it finishes");
         }
         // The recovery reset (TS `retryWorkerRecovery`): the persisted stop
         // flags go first, and the intentional-stop marker and restart budget
@@ -192,12 +160,9 @@ impl Supervisor {
                 descriptor.archive_on_stop = old_archive_on_stop;
                 descriptor.consecutive_failures = old_consecutive_failures;
                 descriptor.lifecycle = old_lifecycle;
-                return Self::owned_failure(
-                    command_id,
-                    type_name,
-                    &format!("Failed to persist worker recovery: {error:#}"),
-                );
+                anyhow::bail!("Failed to persist worker recovery: {error:#}");
             }
+            // Relaunch may replace the diagnostic that led to this retry.
             descriptor.last_error.clone()
         };
         resident
@@ -216,11 +181,7 @@ impl Supervisor {
             if let Err(error) = persist_worker(&resident.descriptor_path, &descriptor) {
                 descriptor.lifecycle = DaemonWorkerLifecycle::Recovering;
                 drop(descriptor);
-                return Self::owned_failure(
-                    command_id,
-                    type_name,
-                    &format!("Failed to persist worker readiness: {error:#}"),
-                );
+                anyhow::bail!("Failed to persist worker readiness: {error:#}");
             }
         } else {
             match self.relaunch_worker(&resident).await {
@@ -228,24 +189,17 @@ impl Supervisor {
                     self.spawn_monitor(Arc::clone(&resident), Some(child), /*adopted_pid*/ 0);
                 }
                 Err(error) => {
-                    return Self::owned_failure(
-                        command_id,
-                        type_name,
-                        &last_error.unwrap_or_else(|| error.to_string()),
-                    );
+                    return Err(last_error.map_or(error, anyhow::Error::msg));
                 }
             }
         }
         let lifecycle = resident.descriptor.lock().await.lifecycle;
         if lifecycle != DaemonWorkerLifecycle::Ready {
-            return Self::owned_failure(
-                command_id,
-                type_name,
-                &last_error.unwrap_or_else(|| "Session worker recovery failed".to_string()),
-            );
+            return Err(anyhow::Error::msg(
+                last_error.unwrap_or_else(|| "Session worker recovery failed".to_owned()),
+            ));
         }
-        let summary = self.retry_summary(&resident).await;
-        local_reply(&response_success(Some(command_id), type_name, summary))
+        Ok(self.retry_summary(&resident).await)
     }
 
     /// The worker's current summary via `get_state` (`None` when the
@@ -264,10 +218,6 @@ impl Supervisor {
             Ok(response) if response.success => response.data,
             _ => None,
         }
-    }
-
-    fn owned_failure(command_id: &str, type_name: &str, error: &str) -> (Vec<Value>, bool) {
-        local_reply(&response_failure(Some(command_id), type_name, error, None))
     }
 }
 
@@ -416,9 +366,9 @@ mod tests {
         resident.note_connection_lost(epoch);
         drop(cmd_rx);
 
-        let (lines, stop) = supervisor
-            .handle_retry_worker("w-a", "client", "retry-1", "retry_worker")
-            .await;
+        let result = supervisor.handle_retry_worker("w-a", "client").await;
+        let response = crate::protocol::result_response("retry-1", "retry_worker", result);
+        let (lines, stop) = crate::protocol::local_reply(&response);
         assert!(!stop);
         assert_eq!(
             lines[0].get("success"),

@@ -4,10 +4,10 @@
 use futures::future::join_all;
 
 use super::{
-    anyhow, json, list_sessions, mpsc, paths, reservation_key, response_failure, response_success,
-    subscribers, Arc, DaemonCommand, DaemonResponse, DaemonSessionLifecycle, NameScope,
-    NameUnavailable, Outbound, Path, PathBuf, ResidentWorker, Result, RouteAdmission, Supervisor,
-    Value, ROUTE_TIMEOUT_MS, SUMMARY_TIMEOUT_MS,
+    anyhow, json, list_sessions, mpsc, paths, reservation_key, subscribers, Arc, DaemonCommand,
+    DaemonResponse, DaemonSessionLifecycle, NameScope, NameUnavailable, Outbound, Path, PathBuf,
+    ResidentWorker, Result, RouteAdmission, Supervisor, Value, ROUTE_TIMEOUT_MS,
+    SUMMARY_TIMEOUT_MS,
 };
 
 /// One spawn-name reservation held across a fresh-launch create (TS
@@ -36,17 +36,14 @@ pub(super) fn list_response(
     command: &str,
     rows: Result<Vec<Value>>,
 ) -> DaemonResponse {
-    match rows {
-        Ok(rows) => {
-            let data = Value::Object(
-                [("sessions".to_owned(), Value::Array(rows))]
-                    .into_iter()
-                    .collect(),
-            );
-            response_success(Some(command_id), command, Some(data))
-        }
-        Err(error) => response_failure(Some(command_id), command, &error.to_string(), None),
-    }
+    let data = rows.map(|rows| {
+        Some(Value::Object(
+            [("sessions".to_owned(), Value::Array(rows))]
+                .into_iter()
+                .collect(),
+        ))
+    });
+    crate::protocol::result_response(command_id, command, data)
 }
 
 fn scan_failure(error: tokio::task::JoinError) -> anyhow::Error {
@@ -906,6 +903,7 @@ pub(super) fn saved_session_row(info: &crate::session_store::SessionInfo) -> Val
 mod tests {
     use super::*;
     use crate::backpressure::WORKER_INFLIGHT_CAPACITY;
+    use crate::protocol::response_success;
     use crate::registry::{WorkerReply, WorkerRequest};
     use crate::supervisor::SupervisorOptions;
     use eukhe_types::daemon::DaemonWorkerDescriptor;

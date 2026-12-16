@@ -656,6 +656,13 @@ impl Supervisor {
         type_name: String,
         stream: &tokio::sync::mpsc::Sender<(Vec<Outbound>, bool)>,
     ) -> (Vec<Value>, bool) {
+        let reply = |result| {
+            local_reply(&crate::protocol::result_response(
+                &command_id,
+                &type_name,
+                result,
+            ))
+        };
         match command {
             DaemonCommand::AckResult { .. } => (Vec::new(), false),
             DaemonCommand::RegisterHeadlessParent { .. } => {
@@ -1011,13 +1018,10 @@ impl Supervisor {
                 // Wave b9: the owner stops its session worker (TS
                 // supervisor arm).
                 let client_id = effective_client_id.lock().unwrap().clone();
-                self.handle_complete_owned_session(
-                    active_session_id,
-                    &client_id,
-                    &command_id,
-                    &type_name,
-                )
-                .await
+                let result = self
+                    .handle_complete_owned_session(active_session_id, &client_id)
+                    .await;
+                reply(result)
             }
             DaemonCommand::PromoteOwnedSession {
                 active_session_id, ..
@@ -1025,13 +1029,10 @@ impl Supervisor {
                 // Wave b9: the owner clears the ownership (TS
                 // `promoteOwnedWorker`).
                 let client_id = effective_client_id.lock().unwrap().clone();
-                self.handle_promote_owned_session(
-                    active_session_id,
-                    &client_id,
-                    &command_id,
-                    &type_name,
-                )
-                .await
+                let result = self
+                    .handle_promote_owned_session(active_session_id, &client_id)
+                    .await;
+                reply(result)
             }
             DaemonCommand::RetryWorker {
                 active_session_id, ..
@@ -1039,8 +1040,10 @@ impl Supervisor {
                 // Wave b9 (the audit's retry_worker fix): the recovery is
                 // a supervisor arm - the worker never sees the command.
                 let client_id = effective_client_id.lock().unwrap().clone();
-                self.handle_retry_worker(active_session_id, &client_id, &command_id, &type_name)
-                    .await
+                let result = self
+                    .handle_retry_worker(active_session_id, &client_id)
+                    .await;
+                reply(result)
             }
             DaemonCommand::AbortCompaction { .. } => {
                 // The abort supervision: the supervisor answers the abort
