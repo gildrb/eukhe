@@ -16,8 +16,7 @@ use eukhe_chord::context::BACKGROUND_CONTEXT;
 use eukhe_durable::harness::define::define_extension;
 use eukhe_durable::harness::types::{
     BackgroundMargin, ConversationStreamOptions, Extension, HarnessSettings, HarnessSettingsSource,
-    PartialCompactionPolicy, PartialRetryPolicy, QueueMode, SubmissionDraft, ThresholdTokens,
-    WriteSubmissionDraft,
+    PartialCompactionPolicy, PartialRetryPolicy, QueueMode, ThresholdTokens,
 };
 use eukhe_durable::harness::Conversation;
 use eukhe_durable::session::SessionResult;
@@ -481,21 +480,7 @@ async fn show_retired(main: &Conversation, retired: &[RetiredSetting]) -> bool {
 /// row that cannot be submitted is logged: it has no other place to go.
 async fn submit_row(main: &Conversation, text: String) -> bool {
     let notice = CustomNotice::new(SETTINGS_ERROR_CUSTOM_TYPE, text, true, None);
-    let submitted = match notice.draft() {
-        Ok(entry) => main
-            .submit(
-                SubmissionDraft::Write(WriteSubmissionDraft {
-                    request_id: None,
-                    entry,
-                }),
-                &BACKGROUND_CONTEXT,
-            )
-            .await
-            .map(drop)
-            .map_err(anyhow::Error::from),
-        Err(error) => Err(anyhow::Error::from(error)),
-    };
-    match submitted {
+    match notice.submit(main, &BACKGROUND_CONTEXT).await {
         Ok(()) => true,
         Err(error) => {
             tracing::warn!(%error, "settings row not delivered");

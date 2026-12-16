@@ -29,9 +29,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_ai::models::Models;
 use eukhe_durable::harness::define::{define_extension, section, shared_section};
-use eukhe_durable::harness::types::{
-    Extension, PromptInput, SubmissionDraft, WriteSubmissionDraft,
-};
+use eukhe_durable::harness::types::{Extension, PromptInput};
 use eukhe_types::daemon::agent_tree::TreePlace;
 use eukhe_types::pi_ai::Modality;
 use futures::FutureExt;
@@ -302,22 +300,7 @@ fn report_model_prompt_errors(deps: &Arc<HostDeps>) {
         async move {
             tokio::spawn(async move {
                 let cx = eukhe_chord::context::BACKGROUND_CONTEXT.clone();
-                let submitted = match notice.draft() {
-                    Ok(entry) => opened
-                        .root
-                        .submit(
-                            SubmissionDraft::Write(WriteSubmissionDraft {
-                                request_id: None,
-                                entry,
-                            }),
-                            &cx,
-                        )
-                        .await
-                        .map(drop)
-                        .map_err(anyhow::Error::from),
-                    Err(error) => Err(anyhow::Error::from(error)),
-                };
-                if let Err(error) = submitted {
+                if let Err(error) = notice.submit(&opened.root, &cx).await {
                     tracing::warn!(%error, "model prompt error notice not delivered");
                 }
             });

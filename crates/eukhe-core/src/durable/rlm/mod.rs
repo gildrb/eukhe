@@ -53,7 +53,9 @@ use std::sync::Arc;
 use eukhe_chord::context::Context;
 use eukhe_chord::json::JsonError;
 use eukhe_durable::harness::define::define_extension;
-use eukhe_durable::harness::types::{Agent, Extension, ModelRef, ToolExecutionApi};
+use eukhe_durable::harness::types::{
+    Agent, Extension, ModelRef, SubmissionDraft, ToolExecutionApi, WriteSubmissionDraft,
+};
 use eukhe_durable::harness::{Conversation, Harness};
 use eukhe_durable::types::{ConversationId, EntryDraft};
 use eukhe_types::pi_ai::{AssistantMessage, StopReason, UserContent};
@@ -107,6 +109,25 @@ impl CustomNotice {
 
     pub(crate) fn draft(&self) -> Result<EntryDraft, JsonError> {
         self.clone().into_draft()
+    }
+
+    #[tracing::instrument(skip_all)]
+    pub(super) async fn submit(
+        self,
+        conversation: &Conversation,
+        cx: &Context,
+    ) -> anyhow::Result<()> {
+        let entry = self.into_draft()?;
+        conversation
+            .submit(
+                SubmissionDraft::Write(WriteSubmissionDraft {
+                    request_id: None,
+                    entry,
+                }),
+                cx,
+            )
+            .await?;
+        Ok(())
     }
 
     fn into_draft(self) -> Result<EntryDraft, JsonError> {

@@ -22,7 +22,6 @@ use eukhe_ai::models::Models;
 use eukhe_bend::wire::{Reader, Writer, NAT_MAX};
 use eukhe_bend::{Entry, WireError};
 use eukhe_chord::context::Context;
-use eukhe_durable::harness::types::{SubmissionDraft, WriteSubmissionDraft};
 use eukhe_durable::harness::Conversation;
 use eukhe_types::model_roles::ModelRole;
 use eukhe_types::pi_ai::Model;
@@ -343,21 +342,7 @@ pub(crate) async fn show_notice_row(
     cx: &Context,
 ) {
     let notice = crate::durable::rlm::CustomNotice::new(custom_type, text, true, None);
-    let submitted = match notice.draft() {
-        Ok(entry) => conversation
-            .submit(
-                SubmissionDraft::Write(WriteSubmissionDraft {
-                    request_id: None,
-                    entry,
-                }),
-                cx,
-            )
-            .await
-            .map(drop)
-            .map_err(anyhow::Error::from),
-        Err(error) => Err(anyhow::Error::from(error)),
-    };
-    if let Err(error) = submitted {
+    if let Err(error) = notice.submit(conversation, cx).await {
         tracing::warn!(%error, custom_type, "notice row not delivered");
     }
 }
