@@ -130,71 +130,69 @@ pub(crate) fn js_number_value(number: f64) -> JsonValue {
     serde_json::Number::from_f64(number).map_or(JsonValue::Null, JsonValue::Number)
 }
 
-/// ECMAScript `Number::toString(x)` (radix 10): the shortest round-trip
-/// digits, in fixed notation for 1e-7 ≤ |x| < 1e21 and exponent notation
-/// (`1e+21`, `1.5e-7`) otherwise.
-#[must_use]
-pub(crate) fn number_to_js_string(number: f64) -> String {
-    if number.is_nan() {
-        return "NaN".to_owned();
-    }
-    if number == 0.0 {
-        return "0".to_owned();
-    }
-    if number.is_infinite() {
-        return if number > 0.0 {
-            "Infinity"
-        } else {
-            "-Infinity"
+/// ECMAScript `Number::toString(x)` (radix 10): fixed notation for
+/// 1e-6 ≤ |x| < 1e21 and exponent notation otherwise.
+pub(crate) struct JsNumber(pub(crate) f64);
+
+impl std::fmt::Display for JsNumber {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let number = self.0;
+        if number.is_nan() {
+            return formatter.write_str("NaN");
         }
-        .to_owned();
-    }
-    if number < 0.0 {
-        return format!("-{}", number_to_js_string(-number));
-    }
-    // `{:e}` prints the shortest round-trip digits: `d[.ddd]e<exp>`.
-    let scientific = format!("{number:e}");
-    let (mantissa, exponent) = scientific
-        .split_once('e')
-        .unwrap_or((scientific.as_str(), "0"));
-    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
-    let exponent: i32 = exponent.parse().unwrap_or(0);
-    let k = i32::try_from(digits.len()).unwrap_or(i32::MAX);
-    let n = exponent + 1;
-    // `n` counts the digits before the decimal point: fixed notation places a
-    // point from the first digit through 21 digits, and covers small magnitudes.
-    if (1..=21).contains(&n) {
-        if k <= n {
-            let zeros = usize::try_from(n - k).unwrap_or(0);
-            return format!("{digits}{}", "0".repeat(zeros));
+        if number == 0.0 {
+            return formatter.write_str("0");
         }
-        let split = usize::try_from(n).unwrap_or(0);
-        return format!("{}.{}", &digits[..split], &digits[split..]);
-    }
-    if (-5..=0).contains(&n) {
-        let zeros = usize::try_from(-n).unwrap_or(0);
-        return format!("0.{}{digits}", "0".repeat(zeros));
-    }
-    let sign = if n - 1 < 0 { '-' } else { '+' };
-    let magnitude = (n - 1).abs();
-    if digits.len() == 1 {
-        format!("{digits}e{sign}{magnitude}")
-    } else {
-        format!("{}.{}e{sign}{magnitude}", &digits[..1], &digits[1..])
+        if number.is_infinite() {
+            return formatter.write_str(if number > 0.0 {
+                "Infinity"
+            } else {
+                "-Infinity"
+            });
+        }
+
+        let magnitude = number.abs();
+        if (1e-6..1e21).contains(&magnitude) {
+            return write!(formatter, "{number}");
+        }
+        if magnitude < 1e-6 {
+            return write!(formatter, "{number:e}");
+        }
+
+        // LowerExp omits the plus sign on positive exponents.
+        let mut scientific = format!("{number:e}");
+        if let Some(position) = scientific.find('e') {
+            scientific.insert(position + 1, '+');
+        }
+        formatter.write_str(&scientific)
     }
 }
 
+/// ECMAScript `Number::toString(x)` (radix 10).
+#[must_use]
+pub(crate) fn number_to_js_string(number: f64) -> String {
+    JsNumber(number).to_string()
+}
+
+// Preserve exact integer text outside the range of lossless f64 conversion.
+fn json_number_text(number: &serde_json::Number, missing: &str) -> String {
+    if let Some(integer) = number.as_i64() {
+        integer.to_string()
+    } else if let Some(integer) = number.as_u64() {
+        integer.to_string()
+    } else {
+        number
+            .as_f64()
+            .map_or_else(|| missing.to_owned(), number_to_js_string)
+    }
+}
 /// JS `String(value)` for a JSON value.
 #[must_use]
 pub(crate) fn js_to_string(value: &JsonValue) -> String {
     match value {
         JsonValue::Null => "null".to_owned(),
         JsonValue::Bool(flag) => flag.to_string(),
-        JsonValue::Number(number) => number
-            .as_i64()
-            .map(|integer| integer.to_string())
-            .or_else(|| number.as_u64().map(|integer| integer.to_string()))
-            .unwrap_or_else(|| number_to_js_string(number.as_f64().unwrap_or(f64::NAN))),
+        JsonValue::Number(number) => json_number_text(number, "NaN"),
         JsonValue::String(text) => text.clone(),
         JsonValue::Array(items) => join_with(
             ",",
@@ -293,21 +291,8 @@ fn write_json(value: &JsonValue, indent: Option<&str>, depth: usize, out: &mut S
     match value {
         JsonValue::Null => out.push_str("null"),
         JsonValue::Bool(flag) => out.push_str(if *flag { "true" } else { "false" }),
-        JsonValue::Number(number) => {
-            if let Some(integer) = number.as_i64() {
-                out.push_str(&integer.to_string());
-            } else if let Some(integer) = number.as_u64() {
-                out.push_str(&integer.to_string());
-            } else {
-                let float = number.as_f64().unwrap_or(f64::NAN);
-                if float.is_finite() {
-                    out.push_str(&number_to_js_string(float));
-                } else {
-                    out.push_str("null");
-                }
-            }
-        }
-        JsonValue::String(text) => out.push_str(&JsonValue::String(text.clone()).to_string()),
+        JsonValue::Number(number) => out.push_str(&json_number_text(number, "null")),
+        JsonValue::String(_) => out.push_str(&value.to_string()),
         JsonValue::Array(items) => {
             if items.is_empty() {
                 out.push_str("[]");
