@@ -42,19 +42,27 @@ impl Field {
 }
 
 impl Scope<'_> {
-    fn value<'a>(&'a self, part: &'a Part) -> Cow<'a, str> {
+    /// Only a bare variable can supply field separators or disappear when empty.
+    /// Every other part contributes one fragment with the returned quoting.
+    fn resolve<'a>(&'a self, part: &'a Part) -> (Cow<'a, str>, Option<Quoting>) {
         match part {
-            Part::Lit { text, .. } => Cow::Borrowed(text),
-            Part::Var { name, .. } => Cow::Borrowed(self.vars.get(name).map_or("", String::as_str)),
-            Part::Status { .. } => Cow::Owned(self.status.to_string()),
-            Part::Tilde => Cow::Borrowed(self.vars.get("HOME").map_or("~", String::as_str)),
+            Part::Lit { text, quoting } => (Cow::Borrowed(text), Some(*quoting)),
+            Part::Var { name, quoting } => (
+                Cow::Borrowed(self.vars.get(name).map_or("", String::as_str)),
+                (*quoting == Quoting::Quoted).then_some(*quoting),
+            ),
+            Part::Status { quoting } => (Cow::Owned(self.status.to_string()), Some(*quoting)),
+            Part::Tilde => (
+                Cow::Borrowed(self.vars.get("HOME").map_or("~", String::as_str)),
+                Some(Quoting::Quoted),
+            ),
         }
     }
 
     /// The word as one string: no splitting, no pathname expansion
     /// (assignment values, redirection targets).
     pub(crate) fn text(&self, word: &Word) -> String {
-        word.parts.iter().map(|part| self.value(part)).collect()
+        word.parts.iter().map(|part| self.resolve(part).0).collect()
     }
 
     /// The word's fields after splitting and pathname expansion.
@@ -62,40 +70,22 @@ impl Scope<'_> {
         let mut done = Vec::new();
         let mut field: Option<Field> = None;
         for part in &word.parts {
-            let value = self.value(part);
-            let quoting = match part {
-                Part::Lit { quoting, .. } => *quoting,
-                Part::Var {
-                    quoting: Quoting::Bare,
-                    ..
+            let (value, quoting) = self.resolve(part);
+            if let Some(quoting) = quoting {
+                let current = field.get_or_insert_with(Field::default);
+                for c in value.chars() {
+                    current.push(c, quoting);
                 }
-                | Part::Status {
-                    quoting: Quoting::Bare,
-                } => {
-                    for (at, piece) in value.split([' ', '\t', '\n']).enumerate() {
-                        if at > 0 {
-                            done.extend(field.take());
-                        }
-                        for c in piece.chars() {
-                            field
-                                .get_or_insert_with(Field::default)
-                                .push(c, Quoting::Bare);
-                        }
+            } else {
+                for c in value.chars() {
+                    if matches!(c, ' ' | '\t' | '\n') {
+                        done.extend(field.take());
+                    } else {
+                        field
+                            .get_or_insert_with(Field::default)
+                            .push(c, Quoting::Bare);
                     }
-                    continue;
                 }
-                Part::Var {
-                    quoting: Quoting::Quoted,
-                    ..
-                }
-                | Part::Status {
-                    quoting: Quoting::Quoted,
-                }
-                | Part::Tilde => Quoting::Quoted,
-            };
-            let current = field.get_or_insert_with(Field::default);
-            for c in value.chars() {
-                current.push(c, quoting);
             }
         }
         done.extend(field);
