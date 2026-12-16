@@ -27,22 +27,14 @@ const TAB: u16 = 48;
 /// The key whose code carries Unicode text it does not itself type.
 const UNICODE_CARRIER: u16 = 0;
 
-const fn modifier_code(modifier: Modifier) -> u16 {
-    match modifier {
-        Modifier::Ctrl => 59,
-        Modifier::Alt => 58,
-        Modifier::Shift => 56,
-        Modifier::Meta => 55,
-    }
-}
+/// Map each modifier to its virtual key code and `kCGEventFlagMask*` flag.
 
-/// `kCGEventFlagMask*` of a modifier.
-const fn modifier_flag(modifier: Modifier) -> u64 {
+const fn modifier_mapping(modifier: Modifier) -> (u16, u64) {
     match modifier {
-        Modifier::Ctrl => 0x0004_0000,
-        Modifier::Alt => 0x0008_0000,
-        Modifier::Shift => 0x0002_0000,
-        Modifier::Meta => 0x0010_0000,
+        Modifier::Ctrl => (59, 0x0004_0000),
+        Modifier::Alt => (58, 0x0008_0000),
+        Modifier::Shift => (56, 0x0002_0000),
+        Modifier::Meta => (55, 0x0010_0000),
     }
 }
 
@@ -152,13 +144,14 @@ pub(super) fn chord_presses(chord: Chord) -> Result<Vec<Press>, NoKey> {
         .map(key_code)
         .map(|code| code.ok_or(NoKey))
         .transpose()?;
-    let modifiers: Vec<Modifier> = chord.modifiers.iter().collect();
-    let mut presses = Vec::with_capacity(modifiers.len() * 2 + 2);
+    let modifier_count = chord.modifiers.iter().count();
+    let mut presses = Vec::with_capacity(modifier_count * 2 + 2);
     let mut flags = 0;
-    for modifier in &modifiers {
-        flags |= modifier_flag(*modifier);
+    for modifier in chord.modifiers.iter() {
+        let (code, modifier_flag) = modifier_mapping(modifier);
+        flags |= modifier_flag;
         presses.push(Press {
-            code: modifier_code(*modifier),
+            code,
             edge: Edge::Down,
             flags,
             text: None,
@@ -174,10 +167,15 @@ pub(super) fn chord_presses(chord: Chord) -> Result<Vec<Press>, NoKey> {
             });
         }
     }
-    for modifier in modifiers.iter().rev() {
-        flags &= !modifier_flag(*modifier);
+    for index in (0..modifier_count).rev() {
+        let code = presses[index].code;
+        // Before modifier `index` was pressed, its flags were those of the previous press (or zero),
+        // and no other keys appear in that prefix.
+        let flags = index
+            .checked_sub(1)
+            .map_or(0, |previous| presses[previous].flags);
         presses.push(Press {
-            code: modifier_code(*modifier),
+            code,
             edge: Edge::Up,
             flags,
             text: None,
@@ -193,20 +191,14 @@ pub(super) fn text_presses(text: &str) -> Vec<Press> {
     let mut presses = Vec::with_capacity(text.len() * 2);
     let mut characters = text.chars().peekable();
     while let Some(character) = characters.next() {
-        let code = match character {
+        let (code, typed) = match character {
             '\r' => {
-                if characters.peek() == Some(&'\n') {
-                    characters.next();
-                }
-                RETURN
+                characters.next_if_eq(&'\n');
+                (RETURN, None)
             }
-            '\n' => RETURN,
-            '\t' => TAB,
-            _ => UNICODE_CARRIER,
-        };
-        let typed = match code {
-            UNICODE_CARRIER => Some(character),
-            _ => None,
+            '\n' => (RETURN, None),
+            '\t' => (TAB, None),
+            _ => (UNICODE_CARRIER, Some(character)),
         };
         for edge in [Edge::Down, Edge::Up] {
             presses.push(Press {
