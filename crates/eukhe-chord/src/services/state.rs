@@ -18,7 +18,7 @@ use std::thread::{self, ThreadId};
 
 use crate::callback::{Disposer, Outcome};
 use crate::context::{Context, BACKGROUND_CONTEXT};
-use crate::delta::{apply_immutable, is_base, track, Draft, Op, Tracker};
+use crate::delta::{apply_immutable, is_base, track, Draft, Op, Prepared, Tracker};
 use crate::error::{
     collected, uncaught_reporter, AggregateError, BoxError, ChordError, ErrorReporter,
 };
@@ -401,6 +401,32 @@ impl MutableReplicatedState {
             }),
         })
     }
+    fn commit(
+        &self,
+        context: &Context,
+        prepare: impl FnOnce() -> Result<Prepared, ChordError>,
+    ) -> Result<(), ChordError> {
+        let deliver = {
+            let _commit = lock(&self.inner.commit);
+            let prepared = prepare()?;
+            self.inner.tracker.adopt(&prepared)?;
+            if prepared.ops().is_empty() {
+                return Ok(());
+            }
+            self.inner.publisher.enqueue(
+                prepared.value().clone(),
+                prepared.shared_ops(),
+                context.clone(),
+            )
+        };
+        if !deliver {
+            return Ok(());
+        }
+        collected(
+            self.inner.publisher.deliver(),
+            "Replicated state listeners failed",
+        )
+    }
 
     /// The latest committed immutable value.
     #[must_use]
@@ -428,42 +454,23 @@ impl MutableReplicatedState {
                 "Replicated state cannot be changed reentrantly from a change callback",
             ));
         }
-        let deliver = {
-            let _commit = lock(&self.inner.commit);
-            let prepared = {
-                *lock(&self.inner.changing) = Some(current);
-                let _changing = ChangingGuard(&self.inner.changing);
-                let change = self.inner.tracker.begin_change();
-                let attempt = change
-                    .state()
-                    .map_err(ChordError::from)
-                    .and_then(|draft| mutate(draft).map_err(|error| ChordError::from(error.into())))
-                    .and_then(|()| change.prepare().map_err(ChordError::from));
-                match attempt {
-                    Ok(prepared) => prepared,
-                    Err(error) => {
-                        change.abort();
-                        return Err(error);
-                    }
+        self.commit(context, || {
+            *lock(&self.inner.changing) = Some(current);
+            let _changing = ChangingGuard(&self.inner.changing);
+            let change = self.inner.tracker.begin_change();
+            let attempt = change
+                .state()
+                .map_err(ChordError::from)
+                .and_then(|draft| mutate(draft).map_err(|error| ChordError::from(error.into())))
+                .and_then(|()| change.prepare().map_err(ChordError::from));
+            match attempt {
+                Ok(prepared) => Ok(prepared),
+                Err(error) => {
+                    change.abort();
+                    Err(error)
                 }
-            };
-            self.inner.tracker.adopt(&prepared)?;
-            if prepared.ops().is_empty() {
-                return Ok(());
             }
-            self.inner.publisher.enqueue(
-                prepared.value().clone(),
-                prepared.shared_ops(),
-                context.clone(),
-            )
-        };
-        if !deliver {
-            return Ok(());
-        }
-        collected(
-            self.inner.publisher.deliver(),
-            "Replicated state listeners failed",
-        )
+        })
     }
 
     /// Atomically take immutable ownership of a replacement root. A deeply
@@ -479,26 +486,12 @@ impl MutableReplicatedState {
                 "Replicated state cannot be replaced from a change callback",
             ));
         }
-        let deliver = {
-            let _commit = lock(&self.inner.commit);
-            let prepared = self.inner.tracker.prepare_replace(value)?;
-            self.inner.tracker.adopt(&prepared)?;
-            if prepared.ops().is_empty() {
-                return Ok(());
-            }
-            self.inner.publisher.enqueue(
-                prepared.value().clone(),
-                prepared.shared_ops(),
-                context.clone(),
-            )
-        };
-        if !deliver {
-            return Ok(());
-        }
-        collected(
-            self.inner.publisher.deliver(),
-            "Replicated state listeners failed",
-        )
+        self.commit(context, || {
+            self.inner
+                .tracker
+                .prepare_replace(value)
+                .map_err(ChordError::from)
+        })
     }
 
     /// Subscribe with a closure (see [`ReplicatedState::subscribe`]).

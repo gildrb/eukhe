@@ -9,10 +9,10 @@ use std::sync::Arc;
 use super::ordered::OrderedMap;
 use super::overlay::{ContextState, NodeId, Slot};
 use super::pieces::{build_plan, PieceKind};
+use crate::delta::diff::emit_string;
 use crate::delta::ops::{child_path, is_reserved_segment, Op, Path, Seg};
-use crate::delta::overlap::overlap;
-use crate::delta::{MAX_DELTA_OPERATIONS, OVERLAP_SCAN};
-use crate::json::{utf16_len, utf16_skip, JsonValue};
+use crate::delta::MAX_DELTA_OPERATIONS;
+use crate::json::JsonValue;
 
 const MAX_SIMPLE_OBJECT_NODES: usize = 128;
 
@@ -95,6 +95,18 @@ fn region_containing(regions: &[(usize, usize)], index: usize) -> bool {
         .any(|(start, length)| index >= *start && index < start + length)
 }
 
+fn add_dense_candidates(
+    dense_indices: &mut OrderedMap<NodeId, DenseCandidates>,
+    node: NodeId,
+    length: usize,
+    indices: impl IntoIterator<Item = usize>,
+) {
+    let candidates = dense_indices.get_or_insert_with(node, || DenseCandidates::new(length));
+    for index in indices {
+        candidates.add(index);
+    }
+}
+
 fn has_reserved_segment(path: &[Seg]) -> bool {
     reserved_position(path).is_some()
 }
@@ -104,46 +116,28 @@ fn reserved_position(path: &[Seg]) -> Option<usize> {
         .position(|segment| matches!(segment, Seg::Key(key) if is_reserved_segment(key)))
 }
 
-fn emit_set(operations: &mut Vec<Op>, path: Path, value: JsonValue) {
-    if path.is_empty() {
-        operations.push(Op::Replace(value));
-    } else {
-        operations.push(Op::Set(path, value));
+fn emit_base_delete(base: &JsonValue, path: &[Seg], operations: &mut Vec<Op>, key: Arc<str>) {
+    if base.get(&key).is_some() {
+        operations.push(Op::Delete(child_path(path, Seg::Key(key))));
     }
 }
 
-/// Emit the narrowest op for a changed leaf; `false` when nothing changed
-/// (`emitChangedValue`).
+/// Equal container writes require materializing the candidate from the emitted ops.
 fn emit_changed_value(
     operations: &mut Vec<Op>,
     path: Path,
     before: Option<&JsonValue>,
     after: JsonValue,
 ) -> bool {
-    if !after.is_container() && before.is_some_and(|before| before.strict_equals(&after)) {
+    if before == Some(&after) {
+        return after.is_container();
+    }
+    if let (Some(JsonValue::String(old)), JsonValue::String(new)) = (before, &after) {
+        emit_string(old, new, path, |op| operations.push(op));
         return false;
     }
-    if let Some(before) = before {
-        if before.is_container() && after.is_container() && *before == after {
-            return false;
-        }
-        if let (Some(old), Some(new)) = (before.as_str(), after.as_str()) {
-            if new.len() > old.len() && new.starts_with(old) {
-                operations.push(Op::Append(path, new[old.len()..].to_owned()));
-                return true;
-            }
-            let shared = overlap(old, new, OVERLAP_SCAN);
-            if shared > 0 {
-                operations.push(Op::Truncate(path.clone(), utf16_len(old) - shared));
-                if utf16_len(new) > shared {
-                    operations.push(Op::Append(path, utf16_skip(new, shared).to_owned()));
-                }
-                return true;
-            }
-        }
-    }
     operations.push(Op::Set(path, after));
-    true
+    false
 }
 
 impl ContextState {
@@ -161,26 +155,18 @@ impl ContextState {
         for &node in &dirty {
             if let Some((array, index)) = self.locate_dense_array_position(node) {
                 let length = self.base_length(array);
-                if !dense_indices.contains_key(&array) {
-                    dense_indices.insert(array, DenseCandidates::new(length));
-                }
-                if let Some(candidates) = dense_indices.get_mut(&array) {
-                    candidates.add(index);
-                }
+                add_dense_candidates(&mut dense_indices, array, length, [index]);
             }
             if self.is_array(node) {
                 let length = self.base_length(node);
                 let overlay = self.array(node);
                 if !overlay.structural && !overlay.base_overrides.is_empty() {
-                    let indices: Vec<usize> = overlay.base_overrides.keys().copied().collect();
-                    if !dense_indices.contains_key(&node) {
-                        dense_indices.insert(node, DenseCandidates::new(length));
-                    }
-                    if let Some(candidates) = dense_indices.get_mut(&node) {
-                        for index in indices {
-                            candidates.add(index);
-                        }
-                    }
+                    add_dense_candidates(
+                        &mut dense_indices,
+                        node,
+                        length,
+                        overlay.base_overrides.keys().copied(),
+                    );
                 }
             }
         }
@@ -221,8 +207,7 @@ impl ContextState {
         for (node, path) in forced_folds.iter() {
             emission_paths.insert(*node, path.clone());
         }
-        let dense_nodes: Vec<NodeId> = dense_regions.keys().copied().collect();
-        for node in dense_nodes {
+        for &node in dense_regions.keys() {
             if let Some(path) = self.resolve_path(node) {
                 if !self.has_covering_dense_region(node, &path, &dense_regions) {
                     emission_paths.insert(node, path);
@@ -234,30 +219,29 @@ impl ContextState {
             .map(|(_, path)| path.len())
             .max()
             .unwrap_or(0);
-        let mut buckets: Vec<Vec<NodeId>> = vec![Vec::new(); max_depth + 1];
+        let mut buckets = vec![Vec::new(); max_depth + 1];
         for (node, path) in emission_paths.iter() {
-            buckets[path.len()].push(*node);
+            buckets[path.len()].push((*node, path));
         }
         let mut folded: HashSet<NodeId> = HashSet::new();
         for bucket in buckets {
-            for node in bucket {
-                let Some(path) = emission_paths.get(&node).cloned() else {
-                    continue;
-                };
-                if self.has_placement_ancestor(node) || self.has_folded_ancestor(node, &folded) {
+            for (node, path) in bucket {
+                if self.parent_edges(node).any(|(child, parent)| {
+                    self.nodes[child].parent_placement || folded.contains(&parent)
+                }) {
                     continue;
                 }
                 if forced_folds.contains_key(&node) {
                     let value = self.clone_node(node);
-                    emit_set(&mut operations, path, value);
+                    operations.push(Op::set_at(path.clone(), value));
                     folded.insert(node);
                     continue;
                 }
                 if self.is_array(node) {
-                    let regions = dense_regions.get(&node).cloned();
-                    self.emit_array_operations(node, &path, &mut operations, regions.as_deref());
+                    let regions = dense_regions.get(&node).map(Vec::as_slice);
+                    self.emit_array_operations(node, path, &mut operations, regions);
                 } else {
-                    self.emit_object_operations(node, &path, &mut operations);
+                    self.emit_object_operations(node, path, &mut operations);
                 }
                 if operations.len() > MAX_DELTA_OPERATIONS {
                     return vec![Op::Replace(self.clone_root())];
@@ -289,7 +273,9 @@ impl ContextState {
         for node in dirty {
             if self.is_array(node)
                 || self.has_reserved_mutation(node)
-                || self.has_placement_ancestor(node)
+                || self
+                    .parent_edges(node)
+                    .any(|(child, _)| self.nodes[child].parent_placement)
             {
                 return None;
             }
@@ -390,29 +376,14 @@ impl ContextState {
             || entry.deletes.keys().any(|key| is_reserved_segment(key))
     }
 
-    fn has_folded_ancestor(&self, node: NodeId, folded: &HashSet<NodeId>) -> bool {
-        let mut parent = self.parent(node);
-        while let Some(current) = parent {
-            if folded.contains(&current) {
-                return true;
-            }
-            parent = self.parent(current);
-        }
-        false
-    }
-
-    /// Whether the node lies inside a value placed during this change, whose
-    /// payload already carries its edits.
-    fn has_placement_ancestor(&self, node: NodeId) -> bool {
-        let mut current = Some(node);
-        while let Some(id) = current {
-            let parent = self.parent(id);
-            if parent.is_some() && self.nodes[id].parent_placement {
-                return true;
-            }
-            current = parent;
-        }
-        false
+    /// A placement covers its child's edits; a folded parent covers its descendants.
+    fn parent_edges(&self, mut node: NodeId) -> impl Iterator<Item = (NodeId, NodeId)> + '_ {
+        std::iter::from_fn(move || {
+            let parent = self.parent(node)?;
+            let edge = (node, parent);
+            node = parent;
+            Some(edge)
+        })
     }
 
     fn emit_object_write(
@@ -428,16 +399,13 @@ impl ContextState {
         } else {
             self.nodes[node].base.get(key).cloned()
         };
-        let value = self.object_value(node, key).unwrap_or_default();
+        let value = self.object_value(node, key).cloned().unwrap_or_default();
         let after = self.clone_slot(
             Slot::Key(node, Arc::clone(key)),
             value,
             /*placement*/ false,
         );
-        let both_containers =
-            before.as_ref().is_some_and(JsonValue::is_container) && after.is_container();
-        let emitted = emit_changed_value(operations, next_path, before.as_ref(), after);
-        both_containers && !emitted
+        emit_changed_value(operations, next_path, before.as_ref(), after)
     }
 
     /// `emitObjectOperations`; returns whether a container write normalized
@@ -451,9 +419,7 @@ impl ContextState {
         // Delete-and-readd is explicit so replicas reproduce the key order.
         let readded: Vec<Arc<str>> = self.nodes[node].readded.keys().cloned().collect();
         for key in readded {
-            if self.nodes[node].base.get(&key).is_some() {
-                operations.push(Op::Delete(child_path(path, Seg::Key(key))));
-            }
+            emit_base_delete(&self.nodes[node].base, path, operations, key);
         }
         let mut normalized_container_write = false;
         let writes: Vec<Arc<str>> = self.nodes[node].writes.keys().cloned().collect();
@@ -470,9 +436,7 @@ impl ContextState {
             if operations.len() > MAX_DELTA_OPERATIONS {
                 return normalized_container_write;
             }
-            if self.nodes[node].base.get(&key).is_some() {
-                operations.push(Op::Delete(child_path(path, Seg::Key(key))));
-            }
+            emit_base_delete(&self.nodes[node].base, path, operations, key);
         }
         normalized_container_write
     }
@@ -587,9 +551,6 @@ impl ContextState {
             Slot::Root => Vec::new(),
             Slot::Key(parent, key) => {
                 let parent_path = self.resolve_path(parent)?;
-                if !self.object_has(parent, &key) {
-                    return None;
-                }
                 let current = self.object_value(parent, &key)?;
                 if !current.strict_equals(&self.nodes[node].base) {
                     return None;

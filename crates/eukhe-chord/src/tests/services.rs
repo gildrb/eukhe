@@ -29,8 +29,8 @@ use crate::{
     RemoteServiceBindingOptions, RemoteServiceProvider, RemoteServiceTransport,
     ReplicatedStateSource, ReplicatedStateSourceAttachment, ReplicatedStateSourceFrame,
     ReplicatedStateSourceOptions, ReplicatedStateSourceSnapshot, Service, ServiceCall,
-    ServiceHandle, ServiceMemberSnapshot, ServiceMode, ServiceObject, ServiceObserver,
-    ServiceProviderDefinition, ServiceProviderUpdate, ServiceSubscription,
+    ServiceHandle, ServiceMemberHandle, ServiceMemberSnapshot, ServiceMode, ServiceObject,
+    ServiceObserver, ServiceProviderDefinition, ServiceProviderUpdate, ServiceSubscription,
     ServiceSubscriptionSnapshot, ServiceUpdateListener, SourceFrameListener, StateListener,
 };
 
@@ -79,15 +79,34 @@ fn rev(value: i64) -> JsonValue {
 
 fn set_revision(state: &MutableReplicatedState, value: i64) {
     state
-        .change(&bg(), |draft| {
-            draft.set("revision", json(j!(value))).map(drop)
-        })
+        .change(&bg(), |draft| draft.set("revision", rev(value)).map(drop))
         .unwrap();
 }
 
 /// Revision values as JSON.
 fn list(values: &[i64]) -> Vec<JsonValue> {
-    values.iter().map(|value| json(j!(value))).collect()
+    values.iter().map(|value| rev(*value)).collect()
+}
+
+/// Appends an entry with `id` to the state's `entries` list.
+fn push_entry(state: &MutableReplicatedState, id: &str) -> Result<(), ChordError> {
+    state.change(&bg(), |draft| {
+        draft
+            .child("entries")?
+            .push([json(j!({ "id": id }))])
+            .map(drop)
+    })
+}
+
+/// Subscribes to a service's `state` member, recording each delivered value's
+/// `revision`.
+fn subscribe_revisions(
+    handle: &ServiceHandle,
+    revisions: Recorder<JsonValue>,
+) -> Result<crate::Disposer, ChordError> {
+    handle.member("state")?.subscribe(StateListener::new(
+        move |value: JsonValue, _cx, _delivery| revisions.push(value["revision"].clone()),
+    ))
 }
 
 fn errors_recorder() -> (Recorder<ChordError>, ErrorReporter) {
@@ -160,6 +179,14 @@ fn assert_message<T>(result: Result<T, ChordError>, expected: &str) {
             "{error} does not contain {expected:?}"
         ),
     }
+}
+
+fn assert_observation_closed(service: &ServiceHandle, submit: &ServiceMemberHandle) {
+    assert_message(service.state_value("request"), "observation is closed");
+    assert_message(
+        submit.call(vec![json(j!("late"))], &bg()),
+        "observation is closed",
+    );
 }
 
 fn record_updates(updates: &Recorder<ServiceProviderUpdate>) -> ServiceUpdateListener {
@@ -262,12 +289,7 @@ fn hydrates_a_new_subscriber_from_the_latest_atomic_revision() -> Result<(), Box
     let first: Recorder<JsonValue> = Recorder::default();
     let record = first.clone();
     state.subscribe(move |value, _cx, _delivery| record.push(value));
-    state.change(&bg(), |draft| {
-        draft
-            .child("entries")?
-            .push([json(j!({ "id": "two" }))])
-            .map(drop)
-    })?;
+    push_entry(&state, "two")?;
 
     let second: Recorder<JsonValue> = Recorder::default();
     let record = second.clone();
@@ -302,12 +324,7 @@ async fn does_not_defensively_clone_method_arguments_or_results() -> Result<(), 
             async move { Ok::<_, BoxError>(Some(reply)) }
         }),
     )?;
-    let namespace = create_remote_service_binding(binding(
-        &[&echo],
-        create_loopback_service_transport(provider.clone()),
-    ))?;
-    let handle = namespace.use_service(&echo)?;
-    namespace.ready(&bg()).await?;
+    let (namespace, handle) = ready_handle(&echo, provider.clone()).await?;
     let request = json(j!({ "value": "request" }));
 
     let result = handle
@@ -432,12 +449,7 @@ async fn publishes_compact_tracked_operations_through_the_remote_provider() -> R
     let previous = handle.state_value("state")?;
     let next =
         json(j!({ "entries": [{ "id": "one" }, { "id": "two" }], "retained": { "value": 1 } }));
-    source.change(&bg(), |draft| {
-        draft
-            .child("entries")?
-            .push([json(j!({ "id": "two" }))])
-            .map(drop)
-    })?;
+    push_entry(&source, "two")?;
 
     assert!(recorded_updates(&updates).contains(&json(j!({
         "type": "state", "member": "state", "sequence": 1, "ops": [["p", ["entries"], 1, 0, [{ "id": "two" }]]],
@@ -450,12 +462,7 @@ async fn publishes_compact_tracked_operations_through_the_remote_provider() -> R
     );
     assert_eq!(handle.state_value("state")?, Some(next));
 
-    source.change(&bg(), |draft| {
-        draft
-            .child("entries")?
-            .push([json(j!({ "id": "three" }))])
-            .map(drop)
-    })?;
+    push_entry(&source, "three")?;
     let late = provider.subscribe(
         timeline.id(),
         ServiceMode::Singleton,
@@ -598,13 +605,7 @@ async fn keeps_singleton_facades_stable_when_their_provider_is_replaced() -> Res
     let (namespace, handle) = ready_handle(&models, provider.clone()).await?;
     let state = handle.member("state")?;
     let select = handle.member("select")?;
-    let state_revision = || {
-        state
-            .value()
-            .unwrap()
-            .map(|value| value["revision"].clone())
-    };
-    assert_eq!(state_revision(), Some(rev(1)));
+    assert_eq!(revision(&handle), Some(rev(1)));
 
     provider.withdraw(&models)?;
     assert_eq!(state.value()?, None);
@@ -958,10 +959,7 @@ async fn buffers_state_updates_that_race_subscription_hydration() -> Result<(), 
     let namespace = create_remote_service_binding(binding(&[&models], Arc::new(transport)))?;
     let handle = namespace.use_service(&models)?;
     let revisions: Recorder<JsonValue> = Recorder::default();
-    let record = revisions.clone();
-    handle.member("state")?.subscribe(StateListener::new(
-        move |value: JsonValue, _cx, _delivery| record.push(value["revision"].clone()),
-    ))?;
+    subscribe_revisions(&handle, revisions.clone())?;
 
     wait_for(|| revisions.get() == vec![json(j!(0)), json(j!(1))]).await;
     assert_eq!(revision(&handle), Some(rev(1)));
@@ -1069,10 +1067,7 @@ async fn hydrates_cold_replicated_state_replicas_and_replaces_them_across_rebind
     let namespace = create_remote_service_binding(options)?;
     let handle = namespace.use_service(&models)?;
     let revisions: Recorder<JsonValue> = Recorder::default();
-    let record = revisions.clone();
-    handle.member("state")?.subscribe(StateListener::new(
-        move |value: JsonValue, _cx, _delivery| record.push(value["revision"].clone()),
-    ))?;
+    subscribe_revisions(&handle, revisions.clone())?;
     assert_eq!(handle.state_value("state")?, None);
     assert_eq!(revisions.get(), list(&[]));
 
@@ -1168,14 +1163,7 @@ async fn hydrates_keyed_state_before_observe_handlers_and_fences_reused_keys(
     let retained_first_submit = first_service.member("submit")?;
     close_first.close()?;
     assert!(observed.get()[0].context.aborted());
-    assert_message(
-        first_service.state_value("request"),
-        "observation is closed",
-    );
-    assert_message(
-        retained_first_submit.call(vec![json(j!("late"))], &bg()),
-        "observation is closed",
-    );
+    assert_observation_closed(&first_service, &retained_first_submit);
 
     let second_request = replicated_state(json(j!({ "question": "Again?" })))?;
     let close_second = provider.spawn(
@@ -1195,14 +1183,7 @@ async fn hydrates_keyed_state_before_observe_handlers_and_fences_reused_keys(
     let retained_second_submit = second_service.member("submit")?;
     stop.dispose();
     assert!(observed.get()[1].context.aborted());
-    assert_message(
-        second_service.state_value("request"),
-        "observation is closed",
-    );
-    assert_message(
-        retained_second_submit.call(vec![json(j!("late"))], &bg()),
-        "observation is closed",
-    );
+    assert_observation_closed(&second_service, &retained_second_submit);
     close_second.close()?;
     namespace.dispose(&bg()).await?;
     provider.dispose()?;

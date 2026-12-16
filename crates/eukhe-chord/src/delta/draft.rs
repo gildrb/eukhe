@@ -2,7 +2,6 @@
 //! `delta/draft.ts` and the proxy traps of `tracker.ts`).
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
@@ -173,32 +172,33 @@ impl Draft {
         Arc::ptr_eq(&self.context, &other.context)
     }
 
-    /// Resolve placements; drafts of other changes are copied now, after
-    /// `precheck` has run this handle's own checks (TS check order).
-    fn supplied(
+    /// Resolve one placement. Foreign drafts are copied only after the
+    /// destination handle's checks have passed.
+    fn supplied_one(
         &self,
-        placements: Vec<Placement>,
-        precheck: impl FnOnce(&mut ContextState) -> Result<(), TrackerError>,
-    ) -> Result<Vec<Supplied>, TrackerError> {
-        let foreign = placements.iter().any(
-            |placement| matches!(placement, Placement::Draft(draft) if !self.same_context(draft)),
-        );
-        if foreign {
-            precheck(&mut self.context.lock())?;
+        placement: Placement,
+        precheck: &mut Option<impl FnOnce(&mut ContextState) -> Result<(), TrackerError>>,
+    ) -> Result<Supplied, TrackerError> {
+        match placement {
+            Placement::Value(value) => Ok(Supplied::Value(value)),
+            Placement::Draft(draft) if self.same_context(&draft) => Ok(Supplied::Node(draft.node)),
+            Placement::Draft(draft) => {
+                if let Some(precheck) = precheck.take() {
+                    precheck(&mut self.context.lock())?;
+                }
+                let mut state = draft.context.lock();
+                state.assert_node(draft.node)?;
+                Ok(Supplied::Copied(state.clone_placement_node(draft.node)))
+            }
         }
+    }
+
+    // Caller-provided conversions must finish before the first foreign draft is copied.
+    fn supplied_items(&self, placements: Vec<Placement>) -> Result<Vec<Supplied>, TrackerError> {
+        let mut precheck = Some(|state: &mut ContextState| state.mutator_node(self.node));
         placements
             .into_iter()
-            .map(|placement| match placement {
-                Placement::Value(value) => Ok(Supplied::Value(value)),
-                Placement::Draft(draft) if self.same_context(&draft) => {
-                    Ok(Supplied::Node(draft.node))
-                }
-                Placement::Draft(draft) => {
-                    let mut state = draft.context.lock();
-                    state.assert_node(draft.node)?;
-                    Ok(Supplied::Copied(state.clone_placement_node(draft.node)))
-                }
-            })
+            .map(|placement| self.supplied_one(placement, &mut precheck))
             .collect()
     }
 
@@ -259,14 +259,10 @@ impl Draft {
         value: impl Into<Placement>,
     ) -> Result<(), TrackerError> {
         let key = key.into();
-        let check_key = key.clone();
-        let node = self.node;
-        let mut supplied = self.supplied(vec![value.into()], |state| {
-            state.check_set_property(node, &check_key)
-        })?;
-        let Some(supplied) = supplied.pop() else {
-            return Ok(());
-        };
+        let supplied = self.supplied_one(
+            value.into(),
+            &mut Some(|state: &mut ContextState| state.set_target(self.node, &key).map(drop)),
+        )?;
         self.context.lock().set_property(self.node, &key, supplied)
     }
 
@@ -346,10 +342,7 @@ impl Draft {
         I: IntoIterator,
         I::Item: Into<Placement>,
     {
-        let node = self.node;
-        let supplied = self.supplied(items.into_iter().map(Into::into).collect(), |state| {
-            state.mutator_node(node)
-        })?;
+        let supplied = self.supplied_items(items.into_iter().map(Into::into).collect())?;
         self.context.lock().push(self.node, supplied)
     }
 
@@ -385,10 +378,7 @@ impl Draft {
         I: IntoIterator,
         I::Item: Into<Placement>,
     {
-        let node = self.node;
-        let supplied = self.supplied(items.into_iter().map(Into::into).collect(), |state| {
-            state.mutator_node(node)
-        })?;
+        let supplied = self.supplied_items(items.into_iter().map(Into::into).collect())?;
         self.context.lock().unshift(self.node, supplied)
     }
 
@@ -410,10 +400,7 @@ impl Draft {
         I: IntoIterator,
         I::Item: Into<Placement>,
     {
-        let node = self.node;
-        let supplied = self.supplied(items.into_iter().map(Into::into).collect(), |state| {
-            state.mutator_node(node)
-        })?;
+        let supplied = self.supplied_items(items.into_iter().map(Into::into).collect())?;
         let mut state = self.context.lock();
         let removed = state.splice(self.node, start, delete_count, supplied)?;
         Ok(removed
@@ -440,25 +427,13 @@ impl Draft {
     /// [`TrackerError::SettledOverlay`] once the change settled, [`TrackerError::PreparedReadOnly`] for writes during preparation, and the operation's own TS errors.
     pub fn sort(&self) -> Result<Draft, TrackerError> {
         let mut state = self.context.lock();
-        let mut plan = state.sort_prepare(self.node)?;
-        let mut strings: HashMap<i64, String> = HashMap::with_capacity(plan.order.len());
-        for &token in &plan.order {
-            if let Some(item) = plan.value(token) {
-                let item = match item {
-                    Item::Value(value) => Item::Value(value.clone()),
-                    Item::Node(node) => Item::Node(*node),
-                };
-                strings.insert(token, state.item_string(&item));
-            }
-        }
-        let empty = String::new();
-        let mut order = std::mem::take(&mut plan.order);
-        merge_sort(&mut order, &mut |left: i64, right: i64| {
-            let left = strings.get(&left).unwrap_or(&empty);
-            let right = strings.get(&right).unwrap_or(&empty);
-            left.encode_utf16().cmp(right.encode_utf16())
+        let (mut plan, strings) =
+            state.sort_prepare(self.node, |state, item| state.item_string(&item))?;
+        merge_sort(&mut plan.order, &mut |left, right| {
+            strings[left]
+                .encode_utf16()
+                .cmp(strings[right].encode_utf16())
         });
-        plan.order = order;
         state.sort_finish(self.node, &plan)?;
         Ok(self.clone())
     }
@@ -475,32 +450,11 @@ impl Draft {
     {
         let (mut plan, items) = {
             let mut state = self.context.lock();
-            let plan = state.sort_prepare(self.node)?;
-            let mut items: HashMap<i64, DraftItem> = HashMap::with_capacity(plan.order.len());
-            for &token in &plan.order {
-                if let Some(item) = plan.value(token) {
-                    let item = match item {
-                        Item::Value(value) => DraftItem::Value(value.clone()),
-                        Item::Node(node) => DraftItem::Draft(Self::new(
-                            Arc::clone(&self.context),
-                            *node,
-                            state.is_array(*node),
-                        )),
-                    };
-                    items.insert(token, item);
-                }
-            }
-            (plan, items)
+            state.sort_prepare(self.node, |state, item| self.wrap(state, item))?
         };
-        let null = DraftItem::Value(JsonValue::Null);
-        let mut order = std::mem::take(&mut plan.order);
-        merge_sort(&mut order, &mut |left: i64, right: i64| {
-            compare(
-                items.get(&left).unwrap_or(&null),
-                items.get(&right).unwrap_or(&null),
-            )
+        merge_sort(&mut plan.order, &mut |left, right| {
+            compare(&items[left], &items[right])
         });
-        plan.order = order;
         self.context.lock().sort_finish(self.node, &plan)?;
         Ok(self.clone())
     }
@@ -517,11 +471,10 @@ impl Draft {
         start: i64,
         end: i64,
     ) -> Result<Draft, TrackerError> {
-        let node = self.node;
-        let mut supplied = self.supplied(vec![value.into()], |state| state.mutator_node(node))?;
-        let Some(supplied) = supplied.pop() else {
-            return Ok(self.clone());
-        };
+        let supplied = self.supplied_one(
+            value.into(),
+            &mut Some(|state: &mut ContextState| state.mutator_node(self.node)),
+        )?;
         self.context.lock().fill(self.node, &supplied, start, end)?;
         Ok(self.clone())
     }
@@ -550,10 +503,16 @@ impl Draft {
 /// runs use insertion sort comparing `(later, earlier)` like V8's binary
 /// insertion.
 fn merge_sort<T: Copy, F: FnMut(T, T) -> Ordering>(items: &mut [T], compare: &mut F) {
+    let mut scratch = Vec::new();
+    sort_runs(items, compare, &mut scratch);
+}
+
+fn sort_runs<T: Copy, F: FnMut(T, T) -> Ordering>(
+    items: &mut [T],
+    compare: &mut F,
+    scratch: &mut Vec<T>,
+) {
     let length = items.len();
-    if length <= 1 {
-        return;
-    }
     if length <= 16 {
         for index in 1..length {
             let mut at = index;
@@ -565,21 +524,21 @@ fn merge_sort<T: Copy, F: FnMut(T, T) -> Ordering>(items: &mut [T], compare: &mu
         return;
     }
     let middle = length / 2;
-    merge_sort(&mut items[..middle], compare);
-    merge_sort(&mut items[middle..], compare);
-    let left = items[..middle].to_vec();
-    let right = items[middle..].to_vec();
-    let (mut left_at, mut right_at) = (0, 0);
-    for slot in items.iter_mut() {
-        let take_right = left_at == left.len()
-            || (right_at < right.len()
-                && compare(right[right_at], left[left_at]) == Ordering::Less);
-        if take_right {
-            *slot = right[right_at];
-            right_at += 1;
+    sort_runs(&mut items[..middle], compare, scratch);
+    sort_runs(&mut items[middle..], compare, scratch);
+    // The unread right run cannot be overwritten while the left run has items.
+    scratch.clear();
+    scratch.extend_from_slice(&items[..middle]);
+    let (mut left, mut right) = (0, middle);
+    while left < middle && right < length {
+        let output = left + right - middle;
+        if compare(items[right], scratch[left]) == Ordering::Less {
+            items[output] = items[right];
+            right += 1;
         } else {
-            *slot = left[left_at];
-            left_at += 1;
+            items[output] = scratch[left];
+            left += 1;
         }
     }
+    items[left + right - middle..right].copy_from_slice(&scratch[left..]);
 }

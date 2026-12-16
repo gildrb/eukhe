@@ -36,12 +36,11 @@ pub fn overlap_with(a: &str, b: &str, scan: usize, probe: usize, max_candidates:
     if a.is_empty() || b.is_empty() || scan == 0 {
         return 0;
     }
-    let a_units = utf16_units(a);
-    let tail = if a_units.len() > scan {
-        &a_units[a_units.len() - scan..]
-    } else {
-        &a_units[..]
-    };
+    // At most three UTF-8 bytes per UTF-16 unit. Trim by units after decoding:
+    // the scan boundary can fall between the two halves of a surrogate pair.
+    let start = a.floor_char_boundary(a.len().saturating_sub(scan.saturating_mul(3)));
+    let units = utf16_units(&a[start..]);
+    let tail = &units[units.len().saturating_sub(scan)..];
     // An overlap never exceeds the tail and the head never exceeds the probe,
     // so only that much of `b` matters; `b.length` is exact when shorter.
     let needed = tail.len().max(probe);
@@ -50,34 +49,17 @@ pub fn overlap_with(a: &str, b: &str, scan: usize, probe: usize, max_candidates:
     // unit, which finds any overlap at the cost of more candidates.
     for head_length in [probe.min(b_units.len()), 1] {
         let head = &b_units[..head_length];
-        let mut tried = 0;
-        let mut from = 0;
-        while let Some(k) = index_of(tail, head, from) {
-            tried += 1;
-            if tried > max_candidates {
-                break;
-            }
-            let n = tail.len() - k;
-            if n <= b_units.len() && tail[k..] == b_units[..n] {
-                return n;
-            }
-            from = k + 1;
+        // A zero-length probe includes the empty suffix as its final candidate.
+        let mut candidates = (0..=tail.len())
+            .map(|start| &tail[start..])
+            .filter(|suffix| suffix.starts_with(head))
+            .take(max_candidates);
+        if let Some(shared) = candidates.find(|suffix| b_units.starts_with(suffix)) {
+            return shared.len();
         }
         if head_length == 1 {
             break;
         }
     }
     0
-}
-
-/// `haystack.indexOf(needle, from)` over code units.
-fn index_of(haystack: &[u16], needle: &[u16], from: usize) -> Option<usize> {
-    if needle.is_empty() {
-        return (from <= haystack.len()).then_some(from);
-    }
-    if needle.len() > haystack.len() {
-        return None;
-    }
-    (from..=haystack.len() - needle.len())
-        .find(|&start| haystack[start..start + needle.len()] == *needle)
 }

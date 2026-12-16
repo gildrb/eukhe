@@ -39,6 +39,20 @@ impl<K: Clone + Eq + Hash, V> OrderedMap<K, V> {
         self.slots[position].as_mut().map(|(_, value)| value)
     }
 
+    pub(crate) fn get_or_insert_with(&mut self, key: K, create: impl FnOnce() -> V) -> &mut V
+    where
+        K: Copy,
+    {
+        let position = *self.positions.entry(key).or_insert_with(|| {
+            let position = self.slots.len();
+            self.slots.push(None);
+            position
+        });
+        &mut self.slots[position]
+            .get_or_insert_with(|| (key, create()))
+            .1
+    }
+
     /// `Map.set`: an existing key keeps its position.
     pub(crate) fn insert(&mut self, key: K, value: V) {
         if let Some(&position) = self.positions.get(&key) {
@@ -63,9 +77,9 @@ impl<K: Clone + Eq + Hash, V> OrderedMap<K, V> {
 
     fn compact(&mut self) {
         self.slots.retain(Option::is_some);
-        for (position, slot) in self.slots.iter().enumerate() {
-            if let Some((key, _)) = slot {
-                self.positions.insert(key.clone(), position);
+        for (position, (key, _)) in self.slots.iter().flatten().enumerate() {
+            if let Some(slot) = self.positions.get_mut(key) {
+                *slot = position;
             }
         }
     }

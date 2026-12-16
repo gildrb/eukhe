@@ -57,6 +57,28 @@ impl Piece {
     pub(crate) fn end_position(&self) -> isize {
         self.start as isize + self.step * self.length as isize
     }
+
+    fn merged(self, right: Self) -> Option<Self> {
+        if self.kind != right.kind {
+            return None;
+        }
+        let step = if self.length == 1 && right.length == 1 {
+            if self.start.abs_diff(right.start) != 1 {
+                return None;
+            }
+            right.start as isize - self.start as isize
+        } else {
+            if self.step != right.step || self.end_position() != right.start as isize {
+                return None;
+            }
+            self.step
+        };
+        Some(Self {
+            length: self.length + right.length,
+            step,
+            ..self
+        })
+    }
 }
 
 #[derive(Debug)]
@@ -89,6 +111,13 @@ pub(crate) struct ArrayPlan {
     pub(crate) insert_runs: Vec<(usize, usize, usize)>,
 }
 
+/// Both source indexes share one cache lifetime.
+#[derive(Debug)]
+struct CachedLocations {
+    base: Vec<PieceLocation>,
+    inserted: HashMap<SourceId, Vec<PieceLocation>>,
+}
+
 #[derive(Debug)]
 pub(crate) struct ArrayOverlay {
     pub(crate) root: Tree,
@@ -99,8 +128,7 @@ pub(crate) struct ArrayOverlay {
     pub(crate) generation: u64,
     pub(crate) plan: Option<ArrayPlan>,
     seed: u32,
-    base_locations: Option<Vec<PieceLocation>>,
-    insert_locations: Option<HashMap<SourceId, Vec<PieceLocation>>>,
+    locations: Option<CachedLocations>,
 }
 
 impl ArrayOverlay {
@@ -114,13 +142,34 @@ impl ArrayOverlay {
             generation: 0,
             plan: None,
             seed: 0x9e37_79b9,
-            base_locations: None,
-            insert_locations: None,
+            locations: None,
         };
         if base_length > 0 {
             overlay.root = Some(overlay.create_node(Piece::base(0, base_length)));
         }
         overlay
+    }
+
+    pub(crate) fn set_override(&mut self, kind: PieceKind, index: usize, value: Option<JsonValue>) {
+        match (kind, value) {
+            (PieceKind::Base, Some(value)) => self.base_overrides.insert(index, value),
+            (PieceKind::Base, None) => {
+                self.base_overrides.remove(&index);
+            }
+            (PieceKind::Insert(source), Some(value)) => {
+                self.insert_overrides
+                    .get_or_insert_with(source, OrderedMap::default)
+                    .insert(index, value);
+            }
+            (PieceKind::Insert(source), None) => {
+                if let Some(overrides) = self.insert_overrides.get_mut(&source) {
+                    overrides.remove(&index);
+                    if overrides.is_empty() {
+                        self.insert_overrides.remove(&source);
+                    }
+                }
+            }
+        }
     }
 
     /// xorshift32 with shifts 13, 17, 5 from seed `0x9e3779b9`.
@@ -202,24 +251,12 @@ impl ArrayOverlay {
         };
         let left_piece = rightmost(&left_tree).piece;
         let right_piece = leftmost(&right_tree).piece;
-        if !mergeable(&left_piece, &right_piece) {
+        let Some(combined) = left_piece.merged(right_piece) else {
             return merge(Some(left_tree), Some(right_tree));
-        }
+        };
         let left_total = left_tree.elements;
         let (left_rest, _) = self.split(Some(left_tree), left_total - left_piece.length);
         let (_, right_rest) = self.split(Some(right_tree), right_piece.length);
-        #[allow(clippy::cast_possible_wrap)] // indices stay far below isize::MAX
-        let step = if left_piece.length == 1 {
-            right_piece.start as isize - left_piece.start as isize
-        } else {
-            left_piece.step
-        };
-        let combined = Piece {
-            kind: left_piece.kind,
-            start: left_piece.start,
-            length: left_piece.length + right_piece.length,
-            step,
-        };
         let middle = Some(self.create_node(combined));
         let joined = self.join_normalized(left_rest, middle);
         self.join_normalized(joined, right_rest)
@@ -247,16 +284,15 @@ impl ArrayOverlay {
 
     pub(crate) fn replace_all_pieces(&mut self, pieces: Vec<Piece>) {
         self.root = self.tree_from_pieces(pieces);
-        self.pieces = None;
-        self.base_locations = None;
-        self.insert_locations = None;
+        self.structure_changed();
     }
 
-    pub(crate) fn invalidate_caches(&mut self) {
+    pub(crate) fn structure_changed(&mut self) {
         self.pieces = None;
-        self.base_locations = None;
-        self.insert_locations = None;
+        self.locations = None;
         self.plan = None;
+        self.structural = true;
+        self.generation += 1;
     }
 
     /// The piece holding logical `index` and the offset into it.
@@ -288,13 +324,13 @@ impl ArrayOverlay {
     }
 
     fn ensure_locations(&mut self) {
-        if self.base_locations.is_some() {
+        if self.locations.is_some() {
             return;
         }
         let mut base = Vec::new();
         let mut inserted: HashMap<SourceId, Vec<PieceLocation>> = HashMap::new();
         let mut logical_start = 0;
-        for piece in self.pieces().to_vec() {
+        for &piece in self.pieces() {
             let last = piece.at(piece.length - 1);
             let location = PieceLocation {
                 piece,
@@ -312,8 +348,7 @@ impl ArrayOverlay {
         for locations in inserted.values_mut() {
             locations.sort_by_key(|location| location.minimum);
         }
-        self.base_locations = Some(base);
-        self.insert_locations = Some(inserted);
+        self.locations = Some(CachedLocations { base, inserted });
     }
 
     /// The logical index of a source entry, if it is still in the array.
@@ -326,9 +361,10 @@ impl ArrayOverlay {
             return Some(source_index);
         }
         self.ensure_locations();
+        let cache = self.locations.as_ref()?;
         let locations = match kind {
-            PieceKind::Base => self.base_locations.as_ref()?,
-            PieceKind::Insert(source) => self.insert_locations.as_ref()?.get(&source)?,
+            PieceKind::Base => &cache.base,
+            PieceKind::Insert(source) => cache.inserted.get(&source)?,
         };
         let low = locations.partition_point(|location| location.minimum <= source_index);
         let location = locations.get(low.checked_sub(1)?)?;
@@ -400,63 +436,26 @@ fn flatten(tree: &Tree, output: &mut Vec<Piece>) {
     }
 }
 
-#[allow(clippy::cast_possible_wrap)] // indices stay far below isize::MAX
-pub(crate) fn mergeable(left: &Piece, right: &Piece) -> bool {
-    if left.kind != right.kind {
+fn merge_into(previous: &mut Piece, piece: Piece) -> bool {
+    let Some(combined) = previous.merged(piece) else {
         return false;
-    }
-    if left.length == 1 && right.length == 1 {
-        return (right.start as isize - left.start as isize).abs() == 1;
-    }
-    left.step == right.step && left.end_position() == right.start as isize
+    };
+    *previous = combined;
+    true
 }
 
-#[allow(clippy::cast_possible_wrap)] // indices stay far below isize::MAX
-pub(crate) fn merge_pieces(pieces: &mut Vec<Piece>) {
-    let mut index = 1;
-    while index < pieces.len() {
-        let left = pieces[index - 1];
-        let right = pieces[index];
-        let same_source = left.kind == right.kind;
-        let distance = right.start as isize - left.start as isize;
-        if same_source && left.length == 1 && right.length == 1 && distance.abs() == 1 {
-            pieces[index - 1].step = distance;
-            pieces[index - 1].length = 2;
-            pieces.remove(index);
-        } else if same_source
-            && left.step == right.step
-            && left.end_position() == right.start as isize
-        {
-            pieces[index - 1].length += right.length;
-            pieces.remove(index);
-        } else {
-            index += 1;
-        }
-    }
+fn merge_pieces(pieces: &mut Vec<Piece>) {
+    pieces.dedup_by(|later, earlier| merge_into(earlier, *later));
 }
 
 /// `appendMergedPiece`.
-#[allow(clippy::cast_possible_wrap)] // indices stay far below isize::MAX
 pub(crate) fn append_merged(pieces: &mut Vec<Piece>, piece: Piece) {
-    if let Some(previous) = pieces.last_mut() {
-        let same_source = previous.kind == piece.kind;
-        if same_source && previous.length == 1 && piece.length == 1 {
-            let step = piece.start as isize - previous.start as isize;
-            if step == 1 || step == -1 {
-                previous.step = step;
-                previous.length = 2;
-                return;
-            }
-        }
-        if same_source
-            && previous.step == piece.step
-            && previous.end_position() == piece.start as isize
-        {
-            previous.length += piece.length;
-            return;
-        }
+    if !pieces
+        .last_mut()
+        .is_some_and(|last| merge_into(last, piece))
+    {
+        pieces.push(piece);
     }
-    pieces.push(piece);
 }
 
 /// Build the plan: removed base runs, the permutation of retained base

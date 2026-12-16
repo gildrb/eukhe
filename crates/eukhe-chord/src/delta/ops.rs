@@ -131,6 +131,14 @@ pub enum Op {
 }
 
 impl Op {
+    pub(super) fn set_at(path: Path, value: JsonValue) -> Self {
+        if path.is_empty() {
+            Self::Replace(value)
+        } else {
+            Self::Set(path, value)
+        }
+    }
+
     /// The verb letter.
     #[must_use]
     pub fn verb(&self) -> &'static str {
@@ -228,6 +236,11 @@ fn count(value: &JsonValue) -> usize {
     value
         .as_number()
         .map_or(0, |number| number.as_usize().unwrap_or(usize::MAX))
+}
+
+/// A validated path id as `u64`, saturating beyond the range.
+fn path_id(value: &JsonValue) -> u64 {
+    value.as_u64().unwrap_or(u64::MAX)
 }
 
 fn segments(path: &JsonValue) -> Path {
@@ -351,7 +364,7 @@ impl WireOp {
         let items = op.as_array().unwrap_or_default();
         let verb = items[0].as_str().unwrap_or_default();
         let wire_path = |value: &JsonValue| match value {
-            JsonValue::Number(number) => WirePath::Id(number.as_u64().unwrap_or(u64::MAX)),
+            JsonValue::Number(_) => WirePath::Id(path_id(value)),
             path => WirePath::Inline(segments(path)),
         };
         // Arity tells whether a ref is present: the short forms omit it.
@@ -365,7 +378,7 @@ impl WireOp {
         };
         Ok(match verb {
             "r" => Self::Replace(items[1].clone()),
-            "#" => Self::Define(items[1].as_u64().unwrap_or(u64::MAX), segments(&items[2])),
+            "#" => Self::Define(path_id(&items[1]), segments(&items[2])),
             "s" => Self::Set(path, rest[0].clone()),
             "d" => Self::Delete(path),
             "a" => Self::Append(path, rest[0].as_str().unwrap_or_default().to_owned()),
@@ -488,23 +501,16 @@ fn is_non_negative_integer(value: &JsonValue) -> bool {
 ///
 /// The TS `TypeError` message for a malformed tuple, or [`UnsafePathError`] for an unsafe segment.
 pub fn assert_safe_json_path(path: &[JsonValue]) -> Result<(), UnsafePathError> {
-    for segment in path {
-        match segment {
-            JsonValue::String(key) if is_reserved_segment(key) => {
-                return Err(UnsafePathError {
-                    segment: segment.clone(),
-                })
-            }
-            JsonValue::String(_) => {}
-            other if is_non_negative_integer(other) => {}
-            other => {
-                return Err(UnsafePathError {
-                    segment: other.clone(),
-                })
-            }
-        }
-    }
-    Ok(())
+    let Some(segment) = path.iter().find(|segment| match segment {
+        JsonValue::String(key) => is_reserved_segment(key),
+        JsonValue::Number(number) => !number.is_non_negative_integer(),
+        JsonValue::Null | JsonValue::Bool(_) | JsonValue::Object(_) | JsonValue::Array(_) => true,
+    }) else {
+        return Ok(());
+    };
+    Err(UnsafePathError {
+        segment: segment.clone(),
+    })
 }
 
 /// Reject reserved keys in a typed path (`assertSafePath`).
@@ -513,14 +519,13 @@ pub fn assert_safe_json_path(path: &[JsonValue]) -> Result<(), UnsafePathError> 
 ///
 /// The TS `TypeError` message for a malformed tuple, or [`UnsafePathError`] for an unsafe segment.
 pub fn assert_safe_path(path: &[Seg]) -> Result<(), UnsafePathError> {
-    for segment in path {
-        if let Seg::Key(key) = segment {
-            if is_reserved_segment(key) {
-                return Err(UnsafePathError::seg(segment));
-            }
-        }
-    }
-    Ok(())
+    let Some(segment) = path
+        .iter()
+        .find(|segment| matches!(segment, Seg::Key(key) if is_reserved_segment(key)))
+    else {
+        return Ok(());
+    };
+    Err(UnsafePathError::seg(segment))
 }
 
 fn assert_path_arg(path: &JsonValue, non_empty: bool) -> Result<(), DeltaError> {
@@ -534,27 +539,63 @@ fn assert_path_arg(path: &JsonValue, non_empty: bool) -> Result<(), DeltaError> 
     Ok(())
 }
 
+/// Check that `index_at(0..len)` yields every index in `0..len` exactly once.
+fn assert_bijection(
+    len: usize,
+    index_at: impl Fn(usize) -> Option<usize>,
+) -> Result<(), DeltaError> {
+    let mut seen = vec![false; len];
+    for position in 0..len {
+        let Some(index) = index_at(position).filter(|index| *index < len && !seen[*index]) else {
+            return Err(DeltaError::Type("m permutation is not a bijection"));
+        };
+        seen[index] = true;
+    }
+    Ok(())
+}
+pub(super) fn assert_move(permutation: &[usize]) -> Result<(), DeltaError> {
+    assert_bijection(permutation.len(), |position| {
+        permutation.get(position).copied()
+    })
+}
+
 fn assert_permutation(value: &JsonValue) -> Result<(), DeltaError> {
     let Some(items) = value.as_array() else {
         return Err(DeltaError::Type("m permutation is not an array"));
     };
-    let mut seen = vec![false; items.len()];
-    for item in items {
-        let slot = item
-            .as_number()
-            .filter(|number| JsonNumber::is_non_negative_integer(*number))
-            .and_then(JsonNumber::as_usize)
-            .filter(|index| *index < items.len());
-        match slot {
-            Some(index) if !seen[index] => seen[index] = true,
-            _ => return Err(DeltaError::Type("m permutation is not a bijection")),
-        }
+    assert_bijection(items.len(), |position| {
+        items[position].as_number().and_then(JsonNumber::as_usize)
+    })
+}
+
+fn unknown_verb(value: &JsonValue) -> DeltaError {
+    DeltaError::UnknownVerb(js_string(value))
+}
+
+/// Validate the payload shared by typed and wire splice tuples: index, remove
+/// count, and item array.
+fn assert_splice_payload(
+    index: &JsonValue,
+    remove: &JsonValue,
+    items: &JsonValue,
+) -> Result<(), DeltaError> {
+    if !is_non_negative_integer(index) {
+        return Err(DeltaError::Type("p index"));
+    }
+    if !is_non_negative_integer(remove) {
+        return Err(DeltaError::Type("p remove"));
+    }
+    if !items.is_array() {
+        return Err(DeltaError::Type("p items"));
     }
     Ok(())
 }
 
-fn verb_text(value: &JsonValue) -> String {
-    js_string(value)
+/// The non-empty tuple every op starts with.
+fn op_tuple(op: &JsonValue) -> Result<&[JsonValue], DeltaError> {
+    op.as_array()
+        .filter(|items| !items.is_empty())
+        .ok_or(DeltaError::Type("op is not a tuple"))
 }
 
 /// Verb, arity, and payload shape of a decoded op (`assertValidOp`): paths
@@ -564,10 +605,7 @@ fn verb_text(value: &JsonValue) -> String {
 ///
 /// The TS `TypeError` message for a malformed tuple, or [`UnsafePathError`] for an unsafe segment.
 pub fn assert_valid_op(op: &JsonValue) -> Result<(), DeltaError> {
-    let items = match op.as_array() {
-        Some(items) if !items.is_empty() => items,
-        _ => return Err(DeltaError::Type("op is not a tuple")),
-    };
+    let items = op_tuple(op)?;
     match items[0].as_str() {
         Some("r") => {
             if items.len() != 2 {
@@ -603,15 +641,7 @@ pub fn assert_valid_op(op: &JsonValue) -> Result<(), DeltaError> {
                 return Err(DeltaError::Type("p arity"));
             }
             assert_path_arg(&items[1], false)?;
-            if !is_non_negative_integer(&items[2]) {
-                return Err(DeltaError::Type("p index"));
-            }
-            if !is_non_negative_integer(&items[3]) {
-                return Err(DeltaError::Type("p remove"));
-            }
-            if !items[4].is_array() {
-                return Err(DeltaError::Type("p items"));
-            }
+            assert_splice_payload(&items[2], &items[3], &items[4])?;
         }
         Some("m") => {
             if items.len() != 3 {
@@ -621,7 +651,7 @@ pub fn assert_valid_op(op: &JsonValue) -> Result<(), DeltaError> {
             assert_permutation(&items[2])?;
         }
         // Silently skipping an unknown verb is how a newer producer's op vanishes.
-        _ => return Err(DeltaError::UnknownVerb(verb_text(&items[0]))),
+        _ => return Err(unknown_verb(&items[0])),
     }
     Ok(())
 }
@@ -632,12 +662,8 @@ pub fn assert_valid_op(op: &JsonValue) -> Result<(), DeltaError> {
 /// # Errors
 ///
 /// The TS `TypeError` message for a malformed tuple, or [`UnsafePathError`] for an unsafe segment.
-#[allow(clippy::too_many_lines)] // one arm per verb, mirroring assertValidWireOp
 pub fn assert_valid_wire_op(op: &JsonValue) -> Result<(), DeltaError> {
-    let items = match op.as_array() {
-        Some(items) if !items.is_empty() => items,
-        _ => return Err(DeltaError::Type("op is not a tuple")),
-    };
+    let items = op_tuple(op)?;
     let ok_ref = |reference: &JsonValue| -> Result<(), DeltaError> {
         if reference.is_number() {
             if !is_non_negative_integer(reference) {
@@ -653,6 +679,16 @@ pub fn assert_valid_wire_op(op: &JsonValue) -> Result<(), DeltaError> {
         Ok(())
     };
     let length = items.len();
+    let wire_payload = |payload_count: usize, arity_error| -> Result<&[JsonValue], DeltaError> {
+        if length == payload_count + 2 {
+            ok_ref(&items[1])?;
+            Ok(&items[2..])
+        } else if length == payload_count + 1 {
+            Ok(&items[1..])
+        } else {
+            Err(DeltaError::Type(arity_error))
+        }
+    };
     match items[0].as_str() {
         Some("r") => {
             if length != 2 {
@@ -660,82 +696,41 @@ pub fn assert_valid_wire_op(op: &JsonValue) -> Result<(), DeltaError> {
             }
         }
         Some("s") => {
-            if length == 3 {
-                ok_ref(&items[1])?;
-            } else if length != 2 {
-                return Err(DeltaError::Type("s arity"));
-            }
+            wire_payload(1, "s arity")?;
         }
         Some("d") => {
-            if length == 2 {
-                ok_ref(&items[1])?;
-            } else if length != 1 {
-                return Err(DeltaError::Type("d arity"));
-            }
+            wire_payload(0, "d arity")?;
         }
         Some("a") => {
-            if length == 3 {
-                ok_ref(&items[1])?;
-                if !items[2].is_string() {
-                    return Err(DeltaError::Type("a value"));
-                }
-            } else if length == 2 {
-                if !items[1].is_string() {
-                    return Err(DeltaError::Type("a value"));
-                }
-            } else {
-                return Err(DeltaError::Type("a arity"));
+            let payload = wire_payload(1, "a arity")?;
+            if !payload[0].is_string() {
+                return Err(DeltaError::Type("a value"));
             }
         }
         Some("t") => {
-            if length == 3 {
-                ok_ref(&items[1])?;
-                if !is_non_negative_integer(&items[2]) {
-                    return Err(DeltaError::Type("t count"));
-                }
-            } else if length == 2 {
-                if !is_non_negative_integer(&items[1]) {
-                    return Err(DeltaError::Type("t count"));
-                }
-            } else {
-                return Err(DeltaError::Type("t arity"));
+            let payload = wire_payload(1, "t arity")?;
+            if !is_non_negative_integer(&payload[0]) {
+                return Err(DeltaError::Type("t count"));
             }
         }
         Some("p") => {
-            let (index, remove, payload) = match length {
-                5 => (&items[2], &items[3], &items[4]),
-                4 => (&items[1], &items[2], &items[3]),
-                _ => return Err(DeltaError::Type("p arity")),
-            };
-            if length == 5 {
-                ok_ref(&items[1])?;
-            }
-            if !is_non_negative_integer(index) {
-                return Err(DeltaError::Type("p index"));
-            }
-            if !is_non_negative_integer(remove) {
-                return Err(DeltaError::Type("p remove"));
-            }
-            if !payload.is_array() {
-                return Err(DeltaError::Type("p items"));
-            }
+            let payload = wire_payload(3, "p arity")?;
+            assert_splice_payload(&payload[0], &payload[1], &payload[2])?;
         }
         Some("m") => {
-            if length == 3 {
-                ok_ref(&items[1])?;
-            } else if length != 2 {
-                return Err(DeltaError::Type("m arity"));
-            }
-            assert_permutation(&items[length - 1])?;
+            let payload = wire_payload(1, "m arity")?;
+            assert_permutation(&payload[0])?;
         }
         Some("#") => {
-            let valid = length == 3 && is_non_negative_integer(&items[1]) && items[2].is_array();
-            if !valid {
+            if length != 3 || !is_non_negative_integer(&items[1]) {
                 return Err(DeltaError::Type("# shape"));
             }
-            assert_safe_json_path(items[2].as_array().unwrap_or_default())?;
+            let Some(path) = items[2].as_array() else {
+                return Err(DeltaError::Type("# shape"));
+            };
+            assert_safe_json_path(path)?;
         }
-        _ => return Err(DeltaError::UnknownVerb(verb_text(&items[0]))),
+        _ => return Err(unknown_verb(&items[0])),
     }
     Ok(())
 }
@@ -755,14 +750,7 @@ pub(crate) fn validate_op(op: &Op) -> Result<(), DeltaError> {
         Op::Splice(path, ..) => Ok(assert_safe_path(path)?),
         Op::Move(path, permutation) => {
             assert_safe_path(path)?;
-            let mut seen = vec![false; permutation.len()];
-            for &index in permutation {
-                if index >= permutation.len() || seen[index] {
-                    return Err(DeltaError::Type("m permutation is not a bijection"));
-                }
-                seen[index] = true;
-            }
-            Ok(())
+            assert_move(permutation)
         }
     }
 }

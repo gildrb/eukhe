@@ -45,6 +45,12 @@ use super::wire::{catalogue_json, decode_service_control_call, ServiceControlCal
 /// The most updates that wait for one subscriber before a reset.
 const BUFFER_LIMIT: usize = 100;
 
+fn collect_delivery(errors: &mut Vec<ChordError>, pending: PendingDelivery) {
+    if let Err(error) = pending.deliver() {
+        errors.push(error);
+    }
+}
+
 /// Member kinds, for singleton replacement shape checks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ServiceMemberKind {
@@ -176,12 +182,19 @@ impl ProviderState {
         })
     }
 
-    fn singleton(
+    fn allowed_remote(
         &mut self,
         service: &ServiceToken,
     ) -> Result<&mut ServiceRegistration, ChordError> {
         assert_remotable(service)?;
-        let registration = self.allowed(service.id())?;
+        self.allowed(service.id())
+    }
+
+    fn singleton(
+        &mut self,
+        service: &ServiceToken,
+    ) -> Result<&mut ServiceRegistration, ChordError> {
+        let registration = self.allowed_remote(service)?;
         registration.assert_mode(ServiceMode::Singleton)?;
         Ok(registration)
     }
@@ -421,8 +434,7 @@ impl RemoteServiceProvider {
     ) -> Result<Arc<dyn RemoteServiceObject>, ChordError> {
         let service = service.as_ref();
         let mut state = self.lock_active()?;
-        assert_remotable(service)?;
-        let registration = state.allowed(service.id())?;
+        let registration = state.allowed_remote(service)?;
         let singleton = registration.singleton.as_ref().ok_or_else(|| {
             RemoteServiceError::new(
                 RemoteServiceErrorCode::ServiceNotFound,
@@ -449,8 +461,7 @@ impl RemoteServiceProvider {
         let implementation = implementation.into();
         let (pending, instance, address) = {
             let mut state = self.lock_active()?;
-            assert_remotable(service)?;
-            let registration = state.allowed(service.id())?;
+            let registration = state.allowed_remote(service)?;
             if key.is_empty() {
                 return Err(ChordError::type_error(
                     "Remote service instance key must not be empty",
@@ -629,11 +640,10 @@ impl RemoteServiceProvider {
         for (_, mut registration) in registrations {
             if let Some(singleton) = registration.singleton.take() {
                 singleton.deactivate();
-                if let Err(error) =
-                    enqueue(&registration, &ServiceProviderUpdate::Unavailable, None).deliver()
-                {
-                    errors.push(error);
-                }
+                collect_delivery(
+                    &mut errors,
+                    enqueue(&registration, &ServiceProviderUpdate::Unavailable, None),
+                );
             }
             let instances: Vec<(String, Arc<ProviderInstance>)> =
                 registration.instances.drain(..).collect();
@@ -643,9 +653,7 @@ impl RemoteServiceProvider {
                     continue;
                 };
                 let update = ServiceProviderUpdate::Closed { instance: address };
-                if let Err(error) = enqueue(&registration, &update, None).deliver() {
-                    errors.push(error);
-                }
+                collect_delivery(&mut errors, enqueue(&registration, &update, None));
             }
             for subscriber in registration.subscribers.drain(..) {
                 let mut state = lock(&subscriber.state);

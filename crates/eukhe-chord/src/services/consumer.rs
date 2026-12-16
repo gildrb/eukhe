@@ -281,14 +281,19 @@ impl ServiceFacade {
                 "Remote service snapshot has the wrong address",
             ));
         }
-        let members = validate_members(&snapshot.members)?;
+        let members = snapshot.members.as_slice();
+        validate_members(members)?;
+        let descriptions: HashMap<_, _> = members
+            .iter()
+            .map(|member| (member.name().to_owned(), ServiceMemberKind::of(member)))
+            .collect();
         let mut plan = Vec::with_capacity(members.len());
         {
             let mut slots = lock(&self.inner.slots);
             if let Some(unknown) = slots
                 .slots
                 .keys()
-                .find(|name| !members.iter().any(|member| member.name() == name.as_str()))
+                .find(|name| !descriptions.contains_key(name.as_str()))
             {
                 return Err(RemoteServiceError::new(
                     RemoteServiceErrorCode::ServiceMemberNotFound,
@@ -299,10 +304,7 @@ impl ServiceFacade {
                 )
                 .into());
             }
-            slots.descriptions = members
-                .iter()
-                .map(|member| (member.name().to_owned(), ServiceMemberKind::of(member)))
-                .collect();
+            slots.descriptions = descriptions;
             for member in members {
                 let slot = match member {
                     ServiceMemberSnapshot::State { name, .. } => {
@@ -368,6 +370,13 @@ struct SingletonState {
     starting: Option<Task>,
     active: bool,
     revision: u64,
+}
+
+impl SingletonState {
+    /// Whether this start's revision is active and current.
+    fn is_current(&self, revision: u64) -> bool {
+        self.active && self.revision == revision
+    }
 }
 
 struct KeyedInstance {
@@ -484,7 +493,20 @@ struct KeyedState {
     revision: u64,
 }
 
+impl KeyedState {
+    /// Whether this binding is open, at `revision`, and bound as `bound`.
+    fn is_current(&self, revision: u64, bound: bool) -> bool {
+        !self.closed && self.revision == revision && self.bound == bound
+    }
+}
+
 impl KeyedBinding {
+    fn instance_at(&self, address: &ServiceInstanceAddress) -> Option<Arc<KeyedInstance>> {
+        self.instances
+            .get(&address.key)
+            .filter(|instance| instance.generation == address.generation)
+    }
+
     fn observe(self: &Arc<Self>, handler: ServiceObserver) -> Result<Disposer, ChordError> {
         if lock(&self.state).closed {
             return Err(ChordError::error("Remote keyed service binding is closed"));
@@ -516,7 +538,7 @@ impl KeyedBinding {
                     if let Some(binding) = binding.upgrade() {
                         let current = {
                             let state = lock(&binding.state);
-                            !state.closed && state.revision == revision && state.bound
+                            state.is_current(revision, true)
                         };
                         if current {
                             (binding.report)(error);
@@ -575,7 +597,7 @@ impl KeyedBinding {
         self.reset(&context, WaitForStarting::No).await?;
         {
             let state = lock(&self.state);
-            if state.closed || state.revision != revision || state.bound != bound {
+            if !state.is_current(revision, bound) {
                 return Ok(());
             }
         }
@@ -653,14 +675,14 @@ impl KeyedBinding {
         microtask().await;
         let stale = {
             let state = lock(&self.state);
-            state.closed || !state.bound || state.revision != revision
+            !state.is_current(revision, true)
         };
         if stale {
             return subscription.close(&BACKGROUND_CONTEXT).await;
         }
         lock(&self.state).subscription = Some(Arc::clone(&subscription));
         let snapshot = subscription.snapshot();
-        if snapshot.mode != ServiceMode::Keyed || snapshot.service_id != self.service.id() {
+        if !snapshot_matches(snapshot, self.service.id(), ServiceMode::Keyed) {
             return Err(ChordError::error(format!(
                 "Remote service {} returned the wrong keyed snapshot",
                 self.service.id()
@@ -689,17 +711,10 @@ impl KeyedBinding {
     ) -> Result<(), ChordError> {
         match update {
             ServiceProviderUpdate::Reset { snapshot } => {
-                validate_reset_snapshot(&snapshot, self.service.id(), ServiceMode::Keyed)?;
-                let generation_of = |key: &str| {
-                    snapshot
-                        .instances
-                        .iter()
-                        .filter_map(|instance| instance.instance.as_ref())
-                        .find(|address| address.key == key)
-                        .map(|address| address.generation)
-                };
+                let generations =
+                    validate_reset_snapshot(&snapshot, self.service.id(), ServiceMode::Keyed)?;
                 for instance in self.instances.values() {
-                    if generation_of(&instance.key) != Some(instance.generation) {
+                    if generations.get(instance.key.as_str()) != Some(&instance.generation) {
                         self.instances.remove(&instance);
                     }
                 }
@@ -719,10 +734,8 @@ impl KeyedBinding {
             ),
             ServiceProviderUpdate::Spawned { instance } => self.spawn(&instance, context),
             ServiceProviderUpdate::Closed { instance: address } => {
-                if let Some(instance) = self.instances.get(&address.key) {
-                    if instance.generation == address.generation {
-                        self.instances.remove(&instance);
-                    }
+                if let Some(instance) = self.instance_at(&address) {
+                    self.instances.remove(&instance);
                 }
                 Ok(())
             }
@@ -737,11 +750,9 @@ impl KeyedBinding {
                         "Keyed state update has no instance address",
                     ));
                 };
-                match self.instances.get(&address.key) {
-                    Some(instance) if instance.generation == address.generation => {
-                        instance.facade.update(&member, sequence, &ops, context)
-                    }
-                    Some(_) | None => Ok(()),
+                match self.instance_at(&address) {
+                    Some(instance) => instance.facade.update(&member, sequence, &ops, context),
+                    None => Ok(()),
                 }
             }
         }
@@ -883,6 +894,11 @@ impl BindingState {
         }
         Ok(())
     }
+
+    /// Whether the owner is live and currently bound.
+    fn is_serving(&self) -> bool {
+        !self.disposed && self.bound
+    }
 }
 
 /// Create a binding (TS `createRemoteServiceBinding`).
@@ -998,7 +1014,7 @@ impl RemoteServiceBinding {
                             active
                                 && binding_inner.upgrade().is_some_and(|inner| {
                                     let state = lock(&inner.state);
-                                    !state.disposed && state.bound
+                                    state.is_serving()
                                 })
                         }),
                         inner.handle_access(),
@@ -1038,11 +1054,11 @@ impl RemoteServiceBinding {
                     };
                     let current = {
                         let binding_state = lock(&binding.state);
-                        binding_state.active && binding_state.revision == revision
+                        binding_state.is_current(revision)
                     };
                     let live = {
                         let state = lock(&inner.state);
-                        !state.disposed && state.bound
+                        state.is_serving()
                     };
                     if current && live {
                         (inner.report)(error);
@@ -1196,16 +1212,7 @@ impl RemoteServiceBinding {
                 transitions.push(spawn_eager(binding.rebind(bound, context.clone())));
             }
             let completion = spawn_eager(async move {
-                let errors: Vec<ChordError> = join_all(transitions)
-                    .await
-                    .into_iter()
-                    .filter_map(Result::err)
-                    .collect();
-                if errors.is_empty() {
-                    Ok(())
-                } else {
-                    Err(AggregateError::new(errors, "Failed to rebind services").into())
-                }
+                aggregate_failures(join_all(transitions).await, "Failed to rebind services")
             });
             lock(&inner.state).binding_transition = completion.clone();
             Ok(completion)
@@ -1262,16 +1269,7 @@ impl RemoteServiceBinding {
             let Some(closes) = closes else {
                 return Ok(());
             };
-            let errors: Vec<ChordError> = join_all(closes)
-                .await
-                .into_iter()
-                .filter_map(Result::err)
-                .collect();
-            if errors.is_empty() {
-                Ok(())
-            } else {
-                Err(AggregateError::new(errors, "Failed to dispose services").into())
-            }
+            aggregate_failures(join_all(closes).await, "Failed to dispose services")
         }
     }
 }
@@ -1319,7 +1317,7 @@ async fn start_singleton(
                     };
                     {
                         let state = lock(&binding.state);
-                        if !state.active || state.revision != revision {
+                        if !state.is_current(revision) {
                             return Ok(());
                         }
                     }
@@ -1339,18 +1337,17 @@ async fn start_singleton(
     // the owner is live and bound.
     let stale = {
         let state = lock(&binding.state);
-        !state.active || state.revision != revision
+        !state.is_current(revision)
     } || {
         let state = lock(&inner.state);
-        state.disposed || !state.bound
+        !state.is_serving()
     };
     if stale {
         return subscription.close(&BACKGROUND_CONTEXT).await;
     }
     lock(&binding.state).subscription = Some(Arc::clone(&subscription));
     let snapshot = subscription.snapshot();
-    if snapshot.mode != ServiceMode::Singleton
-        || snapshot.service_id != service_id
+    if !snapshot_matches(snapshot, &service_id, ServiceMode::Singleton)
         || snapshot.instances.len() != 1
     {
         return Err(ChordError::error(format!(
@@ -1406,34 +1403,43 @@ fn apply_singleton_update(
     }
 }
 
-fn validate_reset_snapshot(
+fn snapshot_matches(
     snapshot: &ServiceSubscriptionSnapshot,
     service_id: &str,
     mode: ServiceMode,
-) -> Result<(), ChordError> {
-    if snapshot.service_id != service_id
-        || snapshot.mode != mode
+) -> bool {
+    snapshot.service_id == service_id && snapshot.mode == mode
+}
+
+fn validate_reset_snapshot<'a>(
+    snapshot: &'a ServiceSubscriptionSnapshot,
+    service_id: &str,
+    mode: ServiceMode,
+) -> Result<HashMap<&'a str, u64>, ChordError> {
+    if !snapshot_matches(snapshot, service_id, mode)
         || (mode == ServiceMode::Singleton && snapshot.instances.len() > 1)
     {
         return Err(ChordError::error(
             "Remote service reset has the wrong service or mode",
         ));
     }
-    let mut keys = HashSet::new();
+    let mut generations = HashMap::new();
     for instance in &snapshot.instances {
-        let invalid = match mode {
-            ServiceMode::Singleton => instance.instance.is_some(),
-            ServiceMode::Keyed => instance.instance.is_none(),
-        };
-        if invalid {
-            return Err(ChordError::error(
-                "Remote service reset has an invalid instance address",
-            ));
-        }
-        if let Some(address) = &instance.instance {
-            if !keys.insert(address.key.as_str()) {
+        match (mode, &instance.instance) {
+            (ServiceMode::Keyed, Some(address)) => {
+                if generations
+                    .insert(address.key.as_str(), address.generation)
+                    .is_some()
+                {
+                    return Err(ChordError::error(
+                        "Remote service reset repeats an instance key",
+                    ));
+                }
+            }
+            (ServiceMode::Singleton, None) => {}
+            (ServiceMode::Keyed, None) | (ServiceMode::Singleton, Some(_)) => {
                 return Err(ChordError::error(
-                    "Remote service reset repeats an instance key",
+                    "Remote service reset has an invalid instance address",
                 ));
             }
         }
@@ -1447,12 +1453,22 @@ fn validate_reset_snapshot(
             }
         }
     }
-    Ok(())
+    Ok(generations)
 }
 
-fn validate_members(
-    members: &[ServiceMemberSnapshot],
-) -> Result<&[ServiceMemberSnapshot], ChordError> {
+fn aggregate_failures(
+    results: Vec<Result<(), ChordError>>,
+    message: &str,
+) -> Result<(), ChordError> {
+    let errors: Vec<ChordError> = results.into_iter().filter_map(Result::err).collect();
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(AggregateError::new(errors, message).into())
+    }
+}
+
+fn validate_members(members: &[ServiceMemberSnapshot]) -> Result<(), ChordError> {
     let mut names = HashSet::new();
     for member in members {
         if member.name().is_empty() || !names.insert(member.name()) {
@@ -1461,5 +1477,5 @@ fn validate_members(
             ));
         }
     }
-    Ok(members)
+    Ok(())
 }

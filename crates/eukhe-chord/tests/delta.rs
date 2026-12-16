@@ -447,6 +447,30 @@ fn makes_batches_after_a_base_self_contained() {
 }
 
 #[test]
+fn previous_keeps_the_decoded_path_across_id_rebinding_until_replace() {
+    let batch = wire(r##"[["#",0,["a"]],["s",0,1],["#",0,["b"]],["s",2],["s",0,3]]"##);
+    assert_eq!(
+        decoder().decode(&batch),
+        Ok(ops(r#"[["s",["a"],1],["s",["a"],2],["s",["b"],3]]"#))
+    );
+    let reset = wire(r##"[["s",["a"],1],["r",{}],["#",0,["b"]],["s",2]]"##);
+    assert!(matches!(decoder().decode(&reset), Err(DeltaError::Path(_))));
+}
+
+#[test]
+fn move_checks_inline_safety_before_permutation_and_permutation_before_lookup() {
+    let unsafe_path = WirePath::Inline(vec![key("__proto__")]);
+    assert!(matches!(
+        decoder().decode(&[WireOp::Move(unsafe_path, vec![0, 0])]),
+        Err(DeltaError::UnsafePath(_))
+    ));
+    assert_eq!(
+        decoder().decode(&[WireOp::Move(WirePath::Id(7), vec![0, 0])]),
+        Err(DeltaError::Type("m permutation is not a bijection"))
+    );
+}
+
+#[test]
 fn round_trips_deterministic_mixed_operation_streams() {
     let batches: Vec<Vec<Op>> = (0..100)
         .map(|index| {

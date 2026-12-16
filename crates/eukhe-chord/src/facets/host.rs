@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex, Weak};
 use futures::future::{join_all, try_join_all, BoxFuture};
 
 use futures::FutureExt;
+use indexmap::map::Entry;
 use indexmap::IndexMap;
 
 use crate::callback::{settle, AsyncCallback, Closer, Disposer, Outcome};
@@ -461,17 +462,18 @@ impl<T: Send + Sync + 'static> ServiceSpawner<T> {
         inner.validate(key, &implementation)?;
         let instance = {
             let mut instances = lock(&inner.instances);
-            if instances.contains_key(key) {
+            let instance_key = key.to_owned();
+            let Entry::Vacant(slot) = instances.entry(instance_key.clone()) else {
                 return Err(ChordError::error(format!(
                     "Facet service already has a live instance with key {key}"
                 )));
-            }
+            };
             let instance = Arc::new(StagedServiceInstance {
-                key: key.to_owned(),
+                key: instance_key,
                 implementation,
                 release: Mutex::new(None),
             });
-            instances.insert(key.to_owned(), Arc::clone(&instance));
+            slot.insert(Arc::clone(&instance));
             instance
         };
         let installer = lock(&inner.installer).clone();

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use super::ops::{child_path, is_reserved_segment, Op, Path, Seg};
 use super::overlap::overlap;
 use super::{MAX_DELTA_OPERATIONS, OVERLAP_SCAN};
-use crate::json::{utf16_len, utf16_skip, write_js_number, JsonValue};
+use crate::json::{utf16_len, utf16_skip, write_js_number, JsonObject, JsonValue};
 
 const MAX_IDENTITY_CANDIDATES: usize = 200_000;
 const MAX_SEMANTIC_CELLS: usize = 65_536;
@@ -50,56 +50,46 @@ impl Batch {
         }
         self.operations.push(operation);
     }
-
-    fn emit_set(&mut self, path: Path, value: JsonValue) {
-        if path.is_empty() {
-            self.emit(Op::Replace(value));
-        } else {
-            self.emit(Op::Set(path, value));
-        }
-    }
-}
-
-fn same_value(left: &JsonValue, right: &JsonValue) -> bool {
-    left.strict_equals(right) || left == right
 }
 
 fn permutation(before: &[JsonValue], after: &[JsonValue]) -> Option<Vec<usize>> {
     if before.len() != after.len() {
         return None;
     }
-    let mut positions: HashMap<Identity, (Vec<usize>, usize)> = HashMap::new();
-    for (index, value) in before.iter().enumerate() {
-        positions.entry(identity(value)).or_default().0.push(index);
+    // Each identity heads a chain in original order, sharing one allocation.
+    let mut positions = HashMap::new();
+    let mut next = vec![None; before.len()];
+    for (index, value) in before.iter().enumerate().rev() {
+        next[index] = positions.insert(identity(value), Some(index)).flatten();
     }
     let mut result = Vec::with_capacity(after.len());
     for value in after {
-        let (indices, used) = positions.get_mut(&identity(value))?;
-        if *used == indices.len() {
-            return None;
-        }
-        result.push(indices[*used]);
-        *used += 1;
+        let head = positions.get_mut(&identity(value))?;
+        let index = (*head)?;
+        *head = next[index];
+        result.push(index);
     }
     Some(result)
 }
 
-fn emit_string(before: &str, after: &str, path: Path, batch: &mut Batch) {
-    if before == after {
-        return;
-    }
-    if after.len() > before.len() && after.starts_with(before) {
-        batch.emit(Op::Append(path, after[before.len()..].to_owned()));
+/// Both producers have ruled out equal strings and root replacements.
+pub(super) fn emit_string(before: &str, after: &Arc<str>, path: Path, mut emit: impl FnMut(Op)) {
+    if let Some(suffix) = after.strip_prefix(before) {
+        emit(Op::Append(path, suffix.to_owned()));
         return;
     }
     let shared = overlap(before, after, OVERLAP_SCAN);
     if shared == 0 {
-        batch.emit(Op::Set(path, JsonValue::from(after)));
+        emit(Op::Set(path, JsonValue::String(Arc::clone(after))));
         return;
     }
-    batch.emit(Op::Truncate(path.clone(), utf16_len(before) - shared));
-    if utf16_len(after) > shared {
-        batch.emit(Op::Append(path, utf16_skip(after, shared).to_owned()));
+    let remove = utf16_len(before) - shared;
+    let suffix = utf16_skip(after, shared);
+    if suffix.is_empty() {
+        emit(Op::Truncate(path, remove));
+    } else {
+        emit(Op::Truncate(path.clone(), remove));
+        emit(Op::Append(path, suffix.to_owned()));
     }
 }
 
@@ -148,7 +138,7 @@ fn lcs_matches(
 }
 
 fn semantically_aligned(left: &JsonValue, right: &JsonValue) -> bool {
-    if same_value(left, right) {
+    if left == right {
         return true;
     }
     match (left, right) {
@@ -344,7 +334,7 @@ fn process_array_matches(
             },
         );
         output_at += after_match - after_at;
-        if !same_value(&before[before_match], &after[after_match]) {
+        if before[before_match] != after[after_match] {
             diff_value(
                 &before[before_match],
                 &after[after_match],
@@ -393,7 +383,7 @@ fn diff_array_region(
     } = region;
     while before_start < before_end
         && after_start < after_end
-        && same_value(&before[before_start], &after[after_start])
+        && before[before_start] == after[after_start]
     {
         before_start += 1;
         after_start += 1;
@@ -401,7 +391,7 @@ fn diff_array_region(
     }
     while before_start < before_end
         && after_start < after_end
-        && same_value(&before[before_end - 1], &after[after_end - 1])
+        && before[before_end - 1] == after[after_end - 1]
     {
         before_end -= 1;
         after_end -= 1;
@@ -429,9 +419,7 @@ fn diff_array_region(
     }
     if before_count == after_count {
         let positional: Vec<ArrayMatch> = (0..before_count)
-            .filter(|offset| {
-                same_value(&before[before_start + offset], &after[after_start + offset])
-            })
+            .filter(|offset| before[before_start + offset] == after[after_start + offset])
             .map(|offset| (before_start + offset, after_start + offset))
             .collect();
         if !positional.is_empty() {
@@ -494,18 +482,20 @@ fn diff_array_region(
     ));
 }
 
-fn diff_array(before: &JsonValue, after: &JsonValue, path: &[Seg], batch: &mut Batch) {
-    if before.strict_equals(after) || before == after {
+fn diff_array(
+    before_items: &[JsonValue],
+    after_items: &[JsonValue],
+    path: &[Seg],
+    batch: &mut Batch,
+) {
+    if before_items == after_items {
         return;
     }
-    let (Some(before_items), Some(after_items)) = (before.as_array(), after.as_array()) else {
-        return;
-    };
     let length = before_items.len();
     if length == after_items.len()
         && length > 1
-        && !same_value(&before_items[0], &after_items[0])
-        && !same_value(&before_items[length - 1], &after_items[length - 1])
+        && before_items[0] != after_items[0]
+        && before_items[length - 1] != after_items[length - 1]
     {
         if let Some(order) = permutation(before_items, after_items) {
             batch.emit(Op::Move(path.to_vec(), order));
@@ -527,17 +517,22 @@ fn diff_array(before: &JsonValue, after: &JsonValue, path: &[Seg], batch: &mut B
     );
 }
 
-fn diff_object(before: &JsonValue, after: &JsonValue, path: &[Seg], batch: &mut Batch) {
-    let (Some(before_object), Some(after_object)) = (before.as_object(), after.as_object()) else {
-        return;
-    };
+fn diff_object(
+    before_object: &JsonObject,
+    after_object: &Arc<JsonObject>,
+    path: &[Seg],
+    batch: &mut Batch,
+) {
     if before_object
         .keys()
         .chain(after_object.keys())
         .any(is_reserved_segment)
     {
-        if before != after {
-            batch.emit_set(path.to_vec(), after.clone());
+        if before_object != after_object.as_ref() {
+            batch.emit(Op::set_at(
+                path.to_vec(),
+                JsonValue::Object(Arc::clone(after_object)),
+            ));
         }
         return;
     }
@@ -548,7 +543,7 @@ fn diff_object(before: &JsonValue, after: &JsonValue, path: &[Seg], batch: &mut 
         let next = child_path(path, Seg::Key(Arc::clone(key)));
         match before_object.get(key) {
             Some(before_value) => diff_value(before_value, after_value, &next, batch),
-            None => batch.emit_set(next, after_value.clone()),
+            None => batch.emit(Op::Set(next, after_value.clone())),
         }
     }
     for (key, _) in before_object.shared_iter() {
@@ -567,11 +562,11 @@ fn diff_value(before: &JsonValue, after: &JsonValue, path: &[Seg], batch: &mut B
     }
     match (before, after) {
         (JsonValue::String(old), JsonValue::String(new)) if !path.is_empty() => {
-            emit_string(old, new, path.to_vec(), batch);
+            emit_string(old, new, path.to_vec(), |op| batch.emit(op));
         }
-        (JsonValue::Array(_), JsonValue::Array(_)) => diff_array(before, after, path, batch),
-        (JsonValue::Object(_), JsonValue::Object(_)) => diff_object(before, after, path, batch),
-        _ => batch.emit_set(path.to_vec(), after.clone()),
+        (JsonValue::Array(old), JsonValue::Array(new)) => diff_array(old, new, path, batch),
+        (JsonValue::Object(old), JsonValue::Object(new)) => diff_object(old, new, path, batch),
+        _ => batch.emit(Op::set_at(path.to_vec(), after.clone())),
     }
 }
 
@@ -620,6 +615,14 @@ fn path_cost(path: &[Seg]) -> usize {
     cost
 }
 
+fn list_cost<T>(items: &[T], mut item_cost: impl FnMut(&T) -> usize) -> usize {
+    let mut cost = 2;
+    for (at, item) in items.iter().enumerate() {
+        cost += item_cost(item) + usize::from(at != 0);
+    }
+    cost
+}
+
 fn operation_cost(operation: &Op) -> usize {
     match operation {
         Op::Replace(value) => 6 + json_cost(value),
@@ -628,17 +631,11 @@ fn operation_cost(operation: &Op) -> usize {
         Op::Append(path, text) => 7 + path_cost(path) + utf16_len(text) + 2,
         Op::Truncate(path, count) => 7 + path_cost(path) + usize_length(*count),
         Op::Splice(path, index, remove, items) => {
-            let mut items_cost = 2;
-            for (at, item) in items.iter().enumerate() {
-                items_cost += json_cost(item) + usize::from(at != 0);
-            }
+            let items_cost = list_cost(items, json_cost);
             10 + path_cost(path) + usize_length(*index) + usize_length(*remove) + items_cost
         }
         Op::Move(path, permutation) => {
-            let mut cost = 2;
-            for (at, index) in permutation.iter().enumerate() {
-                cost += usize_length(*index) + usize::from(at != 0);
-            }
+            let cost = list_cost(permutation, |index| usize_length(*index));
             7 + path_cost(path) + cost
         }
     }

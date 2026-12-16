@@ -59,8 +59,17 @@ pub fn utf16_skip(text: &str, units: usize) -> &str {
 /// longest suffix of at most `units` code units.
 #[must_use]
 pub fn utf16_suffix(text: &str, units: usize) -> &str {
-    let length = utf16_len(text);
-    utf16_skip(text, length.saturating_sub(units))
+    let mut remaining = units;
+
+    for (index, character) in text.char_indices().rev() {
+        let character_units = character.len_utf16();
+        if character_units > remaining {
+            return &text[index + character.len_utf8()..];
+        }
+        remaining -= character_units;
+    }
+
+    text
 }
 
 /// JS `text.slice(start, end)` for `start <= end` without splitting a

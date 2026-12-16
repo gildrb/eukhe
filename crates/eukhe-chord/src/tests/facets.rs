@@ -27,7 +27,7 @@ use crate::services::loopback::create_loopback_service_transport;
 use crate::types::{ServiceCatalogueEntry, ServiceMode, ServiceToken, StateListener};
 use crate::{
     create_facet_host, create_remote_service_binding, define_facet, define_local_service,
-    define_service, FacetOptions, MutableReplicatedState, Outcome, RemoteServiceBinding,
+    define_service, FacetHost, FacetOptions, MutableReplicatedState, Outcome, RemoteServiceBinding,
     RemoteServiceBindingOptions, RemoteServiceProvider, RemoteServiceSource,
     RemoteServiceSourceOpenOptions, RemoteServices, Service, ServiceHandle, ServiceImplementation,
     ServiceObject, ServiceObserver, ServiceProviderDefinition, ServiceProviderUpdate,
@@ -62,6 +62,13 @@ impl LocalKeyedValue {
 /// The `metadata["value"]` of a resolved local keyed value.
 fn metadata_value(value: &LocalKeyedValue) -> Option<&str> {
     value.metadata.get("value").map(String::as_str)
+}
+
+fn assert_local_keyed_value(handle: &ServiceHandle, expected: &str) -> Result<(), ChordError> {
+    let value = handle.get::<LocalKeyedValue>()?;
+    assert_eq!(value.read(), expected);
+    assert_eq!(metadata_value(&value), Some(expected));
+    Ok(())
 }
 
 fn source_service() -> Service<()> {
@@ -117,6 +124,33 @@ fn sync_error<T>(result: Result<T, ChordError>) -> String {
     }
 }
 
+fn assert_contains(error: &str, expected: &str) {
+    assert!(error.contains(expected), "{error}");
+}
+
+fn assert_facet_handle_unusable<T>(result: Result<T, ChordError>, facet: &str, phase: &str) {
+    assert_eq!(
+        sync_error(result),
+        format!("Facet {facet} service handles cannot be used while {phase}")
+    );
+}
+
+async fn facet_host(facets: Vec<Arc<dyn crate::Facet>>) -> Result<FacetHost, ChordError> {
+    facet_host_with_sources(facets, Vec::new()).await
+}
+
+async fn facet_host_with_sources(
+    facets: Vec<Arc<dyn crate::Facet>>,
+    service_sources: Vec<Arc<dyn RemoteServiceSource>>,
+) -> Result<FacetHost, ChordError> {
+    create_facet_host(FacetOptions {
+        facets,
+        service_sources,
+        ..Default::default()
+    })
+    .await
+}
+
 /// A facet observing `service` and recording each observation's
 /// `(handle, context)` pair.
 fn observer_facet<T: 'static>(
@@ -145,9 +179,10 @@ async fn discovers_setup_dependencies_before_connecting_stable_service_handles()
             trace.push("setup projection".to_owned());
             let handle = env.use_service(&source_service())?;
             source_handle.push(handle.clone());
-            assert_eq!(
-                sync_error(handle.call("read", vec![], &bg())),
-                "Facet projection service handles cannot be used while setting_up"
+            assert_facet_handle_unusable(
+                handle.call("read", vec![], &bg()),
+                "projection",
+                "setting_up",
             );
             env.provide(
                 &projection_service(),
@@ -175,11 +210,7 @@ async fn discovers_setup_dependencies_before_connecting_stable_service_handles()
             Ok(())
         })
     };
-    let host = create_facet_host(FacetOptions {
-        facets: vec![projection, source],
-        ..Default::default()
-    })
-    .await?;
+    let host = facet_host(vec![projection, source]).await?;
 
     assert_eq!(
         trace.get(),
@@ -241,11 +272,7 @@ async fn connects_keyed_observations_only_when_the_observing_facet_activates() -
             Ok(())
         })
     };
-    let host = create_facet_host(FacetOptions {
-        facets: vec![observer, provider],
-        ..Default::default()
-    })
-    .await?;
+    let host = facet_host(vec![observer, provider]).await?;
     wait_for(|| trace.get().iter().any(|entry| entry == "observe one")).await;
 
     assert_eq!(
@@ -291,11 +318,7 @@ fn keyed_provider(id: &str, value: &'static str) -> Arc<dyn crate::Facet> {
 async fn routes_remotely_exposable_keyed_services_through_the_host_provider() -> Step {
     let observed: Recorder<(ServiceHandle, Context)> = Recorder::default();
     let consumer = observer_facet("remote-keyed-consumer", keyed_value(), observed.clone());
-    let host = create_facet_host(FacetOptions {
-        facets: vec![consumer, keyed_provider("remote-keyed-provider", "A")],
-        ..Default::default()
-    })
-    .await?;
+    let host = facet_host(vec![consumer, keyed_provider("remote-keyed-provider", "A")]).await?;
     wait_for(|| observed.len() == 1).await;
     let (first_service, first_context) = observed.get()[0].clone();
     assert_eq!(read(&first_service, &first_context).await?, "A");
@@ -304,8 +327,10 @@ async fn routes_remotely_exposable_keyed_services_through_the_host_provider() ->
         .await?;
     wait_for(|| observed.len() == 2).await;
     assert!(first_context.aborted());
-    let error = sync_error(first_service.call("read", vec![], &first_context));
-    assert!(error.contains("observation is closed"), "{error}");
+    assert_contains(
+        &sync_error(first_service.call("read", vec![], &first_context)),
+        "observation is closed",
+    );
     let (second_service, second_context) = observed.get()[1].clone();
     assert_eq!(read(&second_service, &second_context).await?, "B");
 
@@ -328,41 +353,39 @@ fn failing_keyed_publication(
     )
 }
 
-#[tokio::test]
-async fn terminates_the_host_when_keyed_replacement_publication_fails() -> Step {
-    let host = create_facet_host(FacetOptions {
-        facets: vec![keyed_provider("failing-keyed-provider", "A")],
-        ..Default::default()
-    })
-    .await?;
+async fn terminates_host_after_keyed_publication_failure(
+    provider_id: &str,
+    kind: &'static str,
+    message: &'static str,
+) -> Result<FacetHost, BoxError> {
+    let host = facet_host(vec![keyed_provider(provider_id, "A")]).await?;
     let subscription = host.services().subscribe(
         keyed_value().id(),
         ServiceMode::Keyed,
-        failing_keyed_publication("spawned", "spawn publication failed"),
+        failing_keyed_publication(kind, message),
     )?;
     subscription.activate()?;
-
     let error = host
-        .reload(vec![keyed_provider("failing-keyed-provider", "B")])
+        .reload(vec![keyed_provider(provider_id, "B")])
         .await
         .unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains("Facet reload failed after cutover"),
-        "{error}"
-    );
+    assert_contains(&error.to_string(), "Facet reload failed after cutover");
     let error = host.reload(vec![]).await.unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains("Facet host cannot reload while dead"),
-        "{error}"
-    );
-    let error = sync_error(host.services().use_service(&keyed_value()));
-    assert!(
-        error.contains("Remote service provider is disposed"),
-        "{error}"
+    assert_contains(&error.to_string(), "Facet host cannot reload while dead");
+    Ok(host)
+}
+
+#[tokio::test]
+async fn terminates_the_host_when_keyed_replacement_publication_fails() -> Step {
+    let host = terminates_host_after_keyed_publication_failure(
+        "failing-keyed-provider",
+        "spawned",
+        "spawn publication failed",
+    )
+    .await?;
+    assert_contains(
+        &sync_error(host.services().use_service(&keyed_value())),
+        "Remote service provider is disposed",
     );
     host.dispose().await?;
     Ok(())
@@ -370,38 +393,12 @@ async fn terminates_the_host_when_keyed_replacement_publication_fails() -> Step 
 
 #[tokio::test]
 async fn terminates_the_host_when_keyed_retirement_publication_fails() -> Step {
-    let host = create_facet_host(FacetOptions {
-        facets: vec![keyed_provider("failing-keyed-retirement-provider", "A")],
-        ..Default::default()
-    })
+    let host = terminates_host_after_keyed_publication_failure(
+        "failing-keyed-retirement-provider",
+        "closed",
+        "close publication failed",
+    )
     .await?;
-    let subscription = host.services().subscribe(
-        keyed_value().id(),
-        ServiceMode::Keyed,
-        failing_keyed_publication("closed", "close publication failed"),
-    )?;
-    subscription.activate()?;
-
-    let error = host
-        .reload(vec![keyed_provider(
-            "failing-keyed-retirement-provider",
-            "B",
-        )])
-        .await
-        .unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains("Facet reload failed after cutover"),
-        "{error}"
-    );
-    let error = host.reload(vec![]).await.unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains("Facet host cannot reload while dead"),
-        "{error}"
-    );
     host.dispose().await?;
     Ok(())
 }
@@ -430,44 +427,33 @@ async fn keeps_unrestricted_local_keyed_services_process_local_across_provider_r
             Ok(())
         })
     };
-    let host = create_facet_host(FacetOptions {
-        facets: vec![consumer, provider("A")],
-        ..Default::default()
-    })
-    .await?;
+    let host = facet_host(vec![consumer, provider("A")]).await?;
     wait_for(|| observed.len() == 1).await;
     let (first_service, first_context) = observed.get()[0].clone();
-    assert_eq!(first_service.get::<LocalKeyedValue>()?.read(), "A");
-    assert_eq!(
-        metadata_value(&first_service.get::<LocalKeyedValue>()?),
-        Some("A")
-    );
+    assert_local_keyed_value(&first_service, "A")?;
     assert!(!host
         .services()
         .catalogue()
         .iter()
         .any(|entry| entry.service_id == local_keyed_value().id()
             && entry.mode == ServiceMode::Keyed));
-    let error = sync_error(host.services().use_service(&local_keyed_value()));
-    assert!(error.contains("process-local"), "{error}");
+    assert_contains(
+        &sync_error(host.services().use_service(&local_keyed_value())),
+        "process-local",
+    );
 
     host.reload(vec![provider("B")]).await?;
     wait_for(|| observed.len() == 2).await;
     assert!(first_context.aborted());
-    let error = sync_error(first_service.get::<LocalKeyedValue>());
-    assert!(
-        error.contains(&format!(
+    assert_contains(
+        &sync_error(first_service.get::<LocalKeyedValue>()),
+        &format!(
             "Keyed service {} observation is closed",
             local_keyed_value().id()
-        )),
-        "{error}"
+        ),
     );
     let (second_service, second_context) = observed.get()[1].clone();
-    assert_eq!(second_service.get::<LocalKeyedValue>()?.read(), "B");
-    assert_eq!(
-        metadata_value(&second_service.get::<LocalKeyedValue>()?),
-        Some("B")
-    );
+    assert_local_keyed_value(&second_service, "B")?;
 
     host.dispose().await?;
     assert!(second_context.aborted());
@@ -519,11 +505,7 @@ async fn keeps_remotely_exposable_local_state_replicas_stable_across_provider_re
             Ok(())
         })
     };
-    let host = create_facet_host(FacetOptions {
-        facets: vec![consumer, provider(1)],
-        ..Default::default()
-    })
-    .await?;
+    let host = facet_host(vec![consumer, provider(1)]).await?;
     let handle = watched.get()[0].clone();
     let retained_state = handle.member("state")?;
     assert_eq!(retained_state.value()?, Some(json(j!({ "value": 1 }))));
@@ -538,10 +520,7 @@ async fn keeps_remotely_exposable_local_state_replicas_stable_across_provider_re
     assert_eq!(revisions.get(), [1, 2]);
 
     host.dispose().await?;
-    assert_eq!(
-        sync_error(retained_state.value()),
-        "Facet state-consumer service handles cannot be used while dead"
-    );
+    assert_facet_handle_unusable(retained_state.value(), "state-consumer", "dead");
     Ok(())
 }
 
@@ -557,9 +536,10 @@ async fn scopes_singleton_service_views_to_each_facet_lifecycle() -> Step {
             let source = env.use_service(&source_service())?;
             assert!(env.use_service(&source_service())?.same(&source));
             consumer_handles.push(source.clone());
-            assert_eq!(
-                sync_error(source.call("read", vec![], &bg())),
-                "Facet scoped-consumer service handles cannot be used while setting_up"
+            assert_facet_handle_unusable(
+                source.call("read", vec![], &bg()),
+                "scoped-consumer",
+                "setting_up",
             );
             let cleanup_values = cleanup_values.clone();
             env.on_deactivate(move || {
@@ -583,11 +563,7 @@ async fn scopes_singleton_service_views_to_each_facet_lifecycle() -> Step {
         env.provide(&source_service(), reader("value"))?;
         Ok(())
     });
-    let host = create_facet_host(FacetOptions {
-        facets: vec![consumer("A"), peer, provider],
-        ..Default::default()
-    })
-    .await?;
+    let host = facet_host(vec![consumer("A"), peer, provider]).await?;
     let peer_handle = peer_handle.get()[0].clone();
     assert!(!consumer_handles.get()[0].same(&peer_handle));
     let retained_old_read = consumer_handles.get()[0].member("read")?;
@@ -596,26 +572,30 @@ async fn scopes_singleton_service_views_to_each_facet_lifecycle() -> Step {
     assert_eq!(cleanup_values.get(), ["A:value"]);
     let handles = consumer_handles.get();
     assert!(!handles[1].same(&handles[0]));
-    assert_eq!(
-        sync_error(handles[0].call("read", vec![], &bg())),
-        "Facet scoped-consumer service handles cannot be used while dead"
+    assert_facet_handle_unusable(
+        handles[0].call("read", vec![], &bg()),
+        "scoped-consumer",
+        "dead",
     );
-    assert_eq!(
-        sync_error(retained_old_read.call(vec![], &bg())),
-        "Facet scoped-consumer service handles cannot be used while dead"
+    assert_facet_handle_unusable(
+        retained_old_read.call(vec![], &bg()),
+        "scoped-consumer",
+        "dead",
     );
     assert_eq!(read(&handles[1], &bg()).await?, "value");
     assert_eq!(read(&peer_handle, &bg()).await?, "value");
 
     host.dispose().await?;
     assert_eq!(cleanup_values.get(), ["A:value", "B:value"]);
-    assert_eq!(
-        sync_error(handles[1].call("read", vec![], &bg())),
-        "Facet scoped-consumer service handles cannot be used while dead"
+    assert_facet_handle_unusable(
+        handles[1].call("read", vec![], &bg()),
+        "scoped-consumer",
+        "dead",
     );
-    assert_eq!(
-        sync_error(peer_handle.call("read", vec![], &bg())),
-        "Facet peer-consumer service handles cannot be used while dead"
+    assert_facet_handle_unusable(
+        peer_handle.call("read", vec![], &bg()),
+        "peer-consumer",
+        "dead",
     );
     Ok(())
 }
@@ -653,11 +633,7 @@ async fn owns_resources_registered_during_activation() -> Step {
             Ok(())
         })
     };
-    let host = create_facet_host(FacetOptions {
-        facets: vec![consumer, provider],
-        ..Default::default()
-    })
-    .await?;
+    let host = facet_host(vec![consumer, provider]).await?;
     let state = state.get()[0].clone();
     assert_eq!(deliveries.load(Ordering::SeqCst), 1);
     state.change(&bg(), |draft| draft.set("value", 1))?;
@@ -680,9 +656,10 @@ async fn provides_arbitrary_host_services_through_the_facet_graph() -> Step {
         let activated = Arc::clone(&activated);
         define_facet("host-service-consumer", move |env| -> Step {
             let handle = env.use_service(&host_values())?;
-            assert_eq!(
-                sync_error(handle.get::<HostValues>()),
-                "Facet host-service-consumer service handles cannot be used while setting_up"
+            assert_facet_handle_unusable(
+                handle.get::<HostValues>(),
+                "host-service-consumer",
+                "setting_up",
             );
             let activated = Arc::clone(&activated);
             env.on_activate(move || -> Result<(), ChordError> {
@@ -699,11 +676,7 @@ async fn provides_arbitrary_host_services_through_the_facet_graph() -> Step {
         env.provide(&host_values(), ServiceImplementation::Local(values.clone()))?;
         Ok(())
     });
-    let host = create_facet_host(FacetOptions {
-        facets: vec![consumer, provider],
-        ..Default::default()
-    })
-    .await?;
+    let host = facet_host(vec![consumer, provider]).await?;
     assert_eq!(activated.load(Ordering::SeqCst), 1);
     assert_eq!(
         sync_error(host.services().use_service(&host_values())),
@@ -831,12 +804,7 @@ async fn combines_connected_services_and_facet_provided_services_in_one_host() -
         Ok(())
     });
 
-    let host = create_facet_host(FacetOptions {
-        facets: vec![facet],
-        service_sources,
-        ..Default::default()
-    })
-    .await?;
+    let host = facet_host_with_sources(vec![facet], service_sources).await?;
     let combined = host.services().use_service(&combined_value())?;
     assert_eq!(
         text(combined.invoke("read", vec![], &bg()).await?),
@@ -888,18 +856,14 @@ async fn rejects_a_service_offered_by_multiple_sources() {
         env.use_service(&left_value())?;
         Ok(())
     });
-    let error = create_facet_host(FacetOptions {
-        facets: vec![consumer],
-        service_sources: vec![Arc::clone(&duplicate), duplicate],
-        ..Default::default()
-    })
-    .await
-    .unwrap_err();
+    let error = facet_host_with_sources(vec![consumer], vec![Arc::clone(&duplicate), duplicate])
+        .await
+        .unwrap_err();
     let expected = format!(
         "Facet host service {} is offered by more than one source",
         left_value().id()
     );
-    assert!(error.to_string().contains(&expected), "{error}");
+    assert_contains(&error.to_string(), &expected);
 }
 
 /// A source opening a fresh binding over the current provider.
@@ -979,20 +943,18 @@ async fn reopens_source_bindings_from_changed_catalogues_for_a_replacement_gener
             Ok(())
         })
     };
-    let first = create_facet_host(FacetOptions {
-        facets: vec![consumer("left-consumer", left_value())],
-        service_sources: vec![Arc::clone(&source)],
-        ..Default::default()
-    })
+    let first = facet_host_with_sources(
+        vec![consumer("left-consumer", left_value())],
+        vec![Arc::clone(&source)],
+    )
     .await?;
     first.dispose().await?;
 
     *current.lock().unwrap_or_else(PoisonError::into_inner) = right_provider.clone();
-    let second = create_facet_host(FacetOptions {
-        facets: vec![consumer("right-consumer", right_value())],
-        service_sources: vec![source],
-        ..Default::default()
-    })
+    let second = facet_host_with_sources(
+        vec![consumer("right-consumer", right_value())],
+        vec![source],
+    )
     .await?;
     second.dispose().await?;
 
@@ -1018,17 +980,10 @@ async fn rejects_missing_dependencies_cycles_and_asynchronous_setup() {
             Ok(())
         })
     };
-    let error = create_facet_host(FacetOptions {
-        facets: vec![missing],
-        ..Default::default()
-    })
-    .await
-    .unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains("Facet missing requires local/test.experimental.source/singleton, but no facet provides it"),
-        "{error}"
+    let error = facet_host(vec![missing]).await.unwrap_err();
+    assert_contains(
+        &error.to_string(),
+        "Facet missing requires local/test.experimental.source/singleton, but no facet provides it",
     );
     assert_eq!(activated.load(Ordering::SeqCst), 0);
 
@@ -1042,16 +997,6 @@ async fn rejects_missing_dependencies_cycles_and_asynchronous_setup() {
         env.provide(&projection_service(), reader("second"))?;
         Ok(())
     });
-    let error = create_facet_host(FacetOptions {
-        facets: vec![first, second],
-        ..Default::default()
-    })
-    .await
-    .unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains("Facet dependency cycle: first, second"),
-        "{error}"
-    );
+    let error = facet_host(vec![first, second]).await.unwrap_err();
+    assert_contains(&error.to_string(), "Facet dependency cycle: first, second");
 }

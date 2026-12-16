@@ -15,21 +15,129 @@ use crate::types::{
     ServiceSubscriptionSnapshot,
 };
 
-use super::wire::{
-    WireServiceInstanceSnapshot, WireServiceProviderUpdate, WireServiceSubscriptionSnapshot,
-};
+use super::wire::{WireServiceProviderUpdate, WireServiceSubscriptionSnapshot};
 
-/// TS `stateKey`: `[instance?.key ?? null, instance?.generation ?? null, member]`.
-type StateKey = (Option<String>, Option<u64>, String);
+/// Converts operation batches between a codec's input and output types.
+trait BatchCodec {
+    type Input;
+    type Output;
 
-struct CodecEntry<C> {
-    instance: Option<ServiceInstanceAddress>,
-    codec: C,
+    fn transform(&mut self, ops: &[Self::Input]) -> Result<Vec<Self::Output>, ChordError>;
 }
+
+impl BatchCodec for Encoder {
+    type Input = Op;
+    type Output = WireOp;
+
+    fn transform(&mut self, ops: &[Op]) -> Result<Vec<WireOp>, ChordError> {
+        Ok(self.encode(ops))
+    }
+}
+
+impl BatchCodec for Decoder {
+    type Input = WireOp;
+    type Output = Op;
+
+    fn transform(&mut self, ops: &[WireOp]) -> Result<Vec<Op>, ChordError> {
+        Ok(self.decode(ops)?)
+    }
+}
+
+impl<C: BatchCodec> StateCodecRegistry<C> {
+    fn subscription(
+        &mut self,
+        snapshot: &ServiceSubscriptionSnapshot<C::Input>,
+    ) -> Result<ServiceSubscriptionSnapshot<C::Output>, ChordError> {
+        self.reset();
+        Ok(ServiceSubscriptionSnapshot {
+            service_id: snapshot.service_id.clone(),
+            mode: snapshot.mode,
+            instances: snapshot
+                .instances
+                .iter()
+                .map(|instance| self.instance(instance))
+                .collect::<Result<_, _>>()?,
+        })
+    }
+
+    fn update(
+        &mut self,
+        update: &ServiceProviderUpdate<C::Input>,
+    ) -> Result<ServiceProviderUpdate<C::Output>, ChordError> {
+        Ok(match update {
+            ServiceProviderUpdate::Reset { snapshot } => ServiceProviderUpdate::Reset {
+                snapshot: self.subscription(snapshot)?,
+            },
+            ServiceProviderUpdate::State {
+                instance,
+                member,
+                sequence,
+                ops,
+            } => ServiceProviderUpdate::State {
+                instance: instance.clone(),
+                member: member.clone(),
+                sequence: *sequence,
+                ops: Arc::from(self.get(instance.as_ref(), member)?.transform(ops)?),
+            },
+            ServiceProviderUpdate::Replaced { snapshot } => {
+                self.reset();
+                ServiceProviderUpdate::Replaced {
+                    snapshot: self.instance(snapshot)?,
+                }
+            }
+            ServiceProviderUpdate::Spawned { instance } => ServiceProviderUpdate::Spawned {
+                instance: self.instance(instance)?,
+            },
+            ServiceProviderUpdate::Unavailable => {
+                self.reset();
+                ServiceProviderUpdate::Unavailable
+            }
+            ServiceProviderUpdate::Closed { instance } => {
+                self.remove_instance(instance);
+                ServiceProviderUpdate::Closed {
+                    instance: instance.clone(),
+                }
+            }
+        })
+    }
+
+    fn instance(
+        &mut self,
+        instance: &ServiceInstanceSnapshot<C::Input>,
+    ) -> Result<ServiceInstanceSnapshot<C::Output>, ChordError> {
+        let mut members = Vec::with_capacity(instance.members.len());
+        for member in &instance.members {
+            members.push(match member {
+                ServiceMemberSnapshot::Method { name } => {
+                    ServiceMemberSnapshot::Method { name: name.clone() }
+                }
+                ServiceMemberSnapshot::State {
+                    name,
+                    sequence,
+                    ops,
+                } => {
+                    let ops = self.add(instance.instance.as_ref(), name)?.transform(ops)?;
+                    ServiceMemberSnapshot::State {
+                        name: name.clone(),
+                        sequence: *sequence,
+                        ops: Arc::from(ops),
+                    }
+                }
+            });
+        }
+        Ok(ServiceInstanceSnapshot {
+            instance: instance.instance.clone(),
+            members,
+        })
+    }
+}
+
+/// A generation owns a separate dictionary for each state member.
+type StateKey = (Option<ServiceInstanceAddress>, String);
 
 struct StateCodecRegistry<C> {
     create: fn() -> C,
-    entries: HashMap<StateKey, CodecEntry<C>>,
+    entries: HashMap<StateKey, C>,
 }
 
 impl<C> StateCodecRegistry<C> {
@@ -49,18 +157,15 @@ impl<C> StateCodecRegistry<C> {
         instance: Option<&ServiceInstanceAddress>,
         member: &str,
     ) -> Result<&mut C, ChordError> {
-        let key = state_key(instance, member);
-        if self.entries.contains_key(&key) {
+        let std::collections::hash_map::Entry::Vacant(slot) =
+            self.entries.entry(state_key(instance, member))
+        else {
             return Err(ChordError::error(format!(
                 "Duplicate service state {}",
                 describe_state(instance, member)
             )));
-        }
-        let entry = self.entries.entry(key).or_insert(CodecEntry {
-            instance: instance.cloned(),
-            codec: (self.create)(),
-        });
-        Ok(&mut entry.codec)
+        };
+        Ok(slot.insert((self.create)()))
     }
 
     fn get(
@@ -69,7 +174,7 @@ impl<C> StateCodecRegistry<C> {
         member: &str,
     ) -> Result<&mut C, ChordError> {
         match self.entries.get_mut(&state_key(instance, member)) {
-            Some(entry) => Ok(&mut entry.codec),
+            Some(codec) => Ok(codec),
             None => Err(ChordError::error(format!(
                 "Unknown service state {}",
                 describe_state(instance, member)
@@ -79,7 +184,7 @@ impl<C> StateCodecRegistry<C> {
 
     fn remove_instance(&mut self, instance: &ServiceInstanceAddress) {
         self.entries
-            .retain(|_, entry| entry.instance.as_ref() != Some(instance));
+            .retain(|(address, _), _| address.as_ref() != Some(instance));
     }
 }
 
@@ -133,8 +238,7 @@ impl ServiceStateEncoder {
         &mut self,
         snapshot: &ServiceSubscriptionSnapshot,
     ) -> Result<WireServiceSubscriptionSnapshot, ChordError> {
-        self.codecs.reset();
-        encode_subscription(snapshot, &mut self.codecs)
+        self.codecs.subscription(snapshot)
     }
 
     /// Encode one update.
@@ -146,44 +250,7 @@ impl ServiceStateEncoder {
         &mut self,
         update: &ServiceProviderUpdate,
     ) -> Result<WireServiceProviderUpdate, ChordError> {
-        Ok(match update {
-            ServiceProviderUpdate::Reset { snapshot } => {
-                self.codecs.reset();
-                ServiceProviderUpdate::Reset {
-                    snapshot: encode_subscription(snapshot, &mut self.codecs)?,
-                }
-            }
-            ServiceProviderUpdate::State {
-                instance,
-                member,
-                sequence,
-                ops,
-            } => ServiceProviderUpdate::State {
-                instance: instance.clone(),
-                member: member.clone(),
-                sequence: *sequence,
-                ops: Arc::from(self.codecs.get(instance.as_ref(), member)?.encode(ops)),
-            },
-            ServiceProviderUpdate::Replaced { snapshot } => {
-                self.codecs.reset();
-                ServiceProviderUpdate::Replaced {
-                    snapshot: encode_instance(snapshot, &mut self.codecs)?,
-                }
-            }
-            ServiceProviderUpdate::Spawned { instance } => ServiceProviderUpdate::Spawned {
-                instance: encode_instance(instance, &mut self.codecs)?,
-            },
-            ServiceProviderUpdate::Unavailable => {
-                self.codecs.reset();
-                ServiceProviderUpdate::Unavailable
-            }
-            ServiceProviderUpdate::Closed { instance } => {
-                self.codecs.remove_instance(instance);
-                ServiceProviderUpdate::Closed {
-                    instance: instance.clone(),
-                }
-            }
-        })
+        self.codecs.update(update)
     }
 }
 
@@ -197,8 +264,7 @@ impl ServiceStateDecoder {
         &mut self,
         snapshot: &WireServiceSubscriptionSnapshot,
     ) -> Result<ServiceSubscriptionSnapshot, ChordError> {
-        self.codecs.reset();
-        decode_subscription(snapshot, &mut self.codecs)
+        self.codecs.subscription(snapshot)
     }
 
     /// Decode one update.
@@ -210,144 +276,12 @@ impl ServiceStateDecoder {
         &mut self,
         update: &WireServiceProviderUpdate,
     ) -> Result<ServiceProviderUpdate, ChordError> {
-        Ok(match update {
-            ServiceProviderUpdate::Reset { snapshot } => {
-                self.codecs.reset();
-                ServiceProviderUpdate::Reset {
-                    snapshot: decode_subscription(snapshot, &mut self.codecs)?,
-                }
-            }
-            ServiceProviderUpdate::State {
-                instance,
-                member,
-                sequence,
-                ops,
-            } => ServiceProviderUpdate::State {
-                instance: instance.clone(),
-                member: member.clone(),
-                sequence: *sequence,
-                ops: Arc::from(self.codecs.get(instance.as_ref(), member)?.decode(ops)?),
-            },
-            ServiceProviderUpdate::Replaced { snapshot } => {
-                self.codecs.reset();
-                ServiceProviderUpdate::Replaced {
-                    snapshot: decode_instance(snapshot, &mut self.codecs)?,
-                }
-            }
-            ServiceProviderUpdate::Spawned { instance } => ServiceProviderUpdate::Spawned {
-                instance: decode_instance(instance, &mut self.codecs)?,
-            },
-            ServiceProviderUpdate::Unavailable => {
-                self.codecs.reset();
-                ServiceProviderUpdate::Unavailable
-            }
-            ServiceProviderUpdate::Closed { instance } => {
-                self.codecs.remove_instance(instance);
-                ServiceProviderUpdate::Closed {
-                    instance: instance.clone(),
-                }
-            }
-        })
+        self.codecs.update(update)
     }
-}
-
-fn encode_subscription(
-    snapshot: &ServiceSubscriptionSnapshot,
-    codecs: &mut StateCodecRegistry<Encoder>,
-) -> Result<WireServiceSubscriptionSnapshot, ChordError> {
-    Ok(ServiceSubscriptionSnapshot {
-        service_id: snapshot.service_id.clone(),
-        mode: snapshot.mode,
-        instances: snapshot
-            .instances
-            .iter()
-            .map(|instance| encode_instance(instance, codecs))
-            .collect::<Result<_, _>>()?,
-    })
-}
-
-fn decode_subscription(
-    snapshot: &WireServiceSubscriptionSnapshot,
-    codecs: &mut StateCodecRegistry<Decoder>,
-) -> Result<ServiceSubscriptionSnapshot, ChordError> {
-    Ok(ServiceSubscriptionSnapshot {
-        service_id: snapshot.service_id.clone(),
-        mode: snapshot.mode,
-        instances: snapshot
-            .instances
-            .iter()
-            .map(|instance| decode_instance(instance, codecs))
-            .collect::<Result<_, _>>()?,
-    })
-}
-
-fn encode_instance(
-    instance: &ServiceInstanceSnapshot,
-    codecs: &mut StateCodecRegistry<Encoder>,
-) -> Result<WireServiceInstanceSnapshot, ChordError> {
-    let mut members = Vec::with_capacity(instance.members.len());
-    for member in &instance.members {
-        members.push(match member {
-            ServiceMemberSnapshot::Method { name } => {
-                ServiceMemberSnapshot::Method { name: name.clone() }
-            }
-            ServiceMemberSnapshot::State {
-                name,
-                sequence,
-                ops,
-            } => {
-                let encoded: Vec<WireOp> =
-                    codecs.add(instance.instance.as_ref(), name)?.encode(ops);
-                ServiceMemberSnapshot::State {
-                    name: name.clone(),
-                    sequence: *sequence,
-                    ops: Arc::from(encoded),
-                }
-            }
-        });
-    }
-    Ok(ServiceInstanceSnapshot {
-        instance: instance.instance.clone(),
-        members,
-    })
-}
-
-fn decode_instance(
-    instance: &WireServiceInstanceSnapshot,
-    codecs: &mut StateCodecRegistry<Decoder>,
-) -> Result<ServiceInstanceSnapshot, ChordError> {
-    let mut members = Vec::with_capacity(instance.members.len());
-    for member in &instance.members {
-        members.push(match member {
-            ServiceMemberSnapshot::Method { name } => {
-                ServiceMemberSnapshot::Method { name: name.clone() }
-            }
-            ServiceMemberSnapshot::State {
-                name,
-                sequence,
-                ops,
-            } => {
-                let decoded: Vec<Op> = codecs.add(instance.instance.as_ref(), name)?.decode(ops)?;
-                ServiceMemberSnapshot::State {
-                    name: name.clone(),
-                    sequence: *sequence,
-                    ops: Arc::from(decoded),
-                }
-            }
-        });
-    }
-    Ok(ServiceInstanceSnapshot {
-        instance: instance.instance.clone(),
-        members,
-    })
 }
 
 fn state_key(instance: Option<&ServiceInstanceAddress>, member: &str) -> StateKey {
-    (
-        instance.map(|instance| instance.key.clone()),
-        instance.map(|instance| instance.generation),
-        member.to_owned(),
-    )
+    (instance.cloned(), member.to_owned())
 }
 
 fn describe_state(instance: Option<&ServiceInstanceAddress>, member: &str) -> String {

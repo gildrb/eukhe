@@ -104,16 +104,20 @@ where
         let batch = batch.map_err(BatchError::Source)?;
         for op in batch.as_ref() {
             validate_op(op).map_err(BatchError::Delta)?;
-            if let Op::Replace(value) = op {
-                root = value.clone();
-                continue;
+            match op {
+                Op::Replace(_) => {}
+                Op::Splice(path, ..) | Op::Move(path, _) => {
+                    check_copy_containers(&root, path).map_err(BatchError::Delta)?;
+                }
+                Op::Set(path, _)
+                | Op::Delete(path)
+                | Op::Append(path, _)
+                | Op::Truncate(path, _) => {
+                    // Validation established a non-empty path.
+                    check_copy_containers(&root, &path[..path.len() - 1])
+                        .map_err(BatchError::Delta)?;
+                }
             }
-            let path = op.path();
-            let containers = match op {
-                Op::Splice(..) | Op::Move(..) => path,
-                _ => &path[..path.len() - 1],
-            };
-            check_copy_containers(&root, containers).map_err(BatchError::Delta)?;
             apply_op(&mut root, op).map_err(BatchError::Delta)?;
         }
     }
@@ -123,43 +127,35 @@ where
 /// The checks `copyContainers` makes before copying the containers along
 /// `path`, in its order.
 fn check_copy_containers(root: &JsonValue, path: &[Seg]) -> Result<(), DeltaError> {
-    if !root.is_container() {
-        return Err(PathError::path(path).into());
-    }
+    // Reject invalid paths before copying any shared ancestors.
     let mut destination = root;
     for segment in path {
-        if !has_own(destination, segment) {
-            return Err(PathError::path(path).into());
+        destination = match (destination, segment) {
+            (JsonValue::Array(items), Seg::Key(key)) => {
+                // Arrays own length and present canonical indices, but only
+                // numeric segments are safe for access.
+                if &**key == "length"
+                    || canonical_array_index(key).is_some_and(|index| {
+                        usize::try_from(index).is_ok_and(|at| at < items.len())
+                    })
+                {
+                    return Err(UnsafePathError::seg(segment).into());
+                }
+                return Err(PathError::path(path).into());
+            }
+            (JsonValue::Array(items), Seg::Index(index)) => items.get(*index),
+            (JsonValue::Object(object), segment) => object.get(&segment.object_key()),
+            (
+                JsonValue::Null | JsonValue::Number(_) | JsonValue::Bool(_) | JsonValue::String(_),
+                _,
+            ) => None,
         }
-        let child = match (destination, segment) {
-            (JsonValue::Array(_), Seg::Key(_)) => return Err(UnsafePathError::seg(segment).into()),
-            (JsonValue::Array(items), Seg::Index(index)) => &items[*index],
-            (JsonValue::Object(object), segment) => object
-                .get(&segment.object_key())
-                .unwrap_or(&crate::json::NULL),
-            _ => return Err(PathError::path(path).into()),
-        };
-        if !child.is_container() {
-            return Err(PathError::path(path).into());
-        }
-        destination = child;
+        .ok_or_else(|| PathError::path(path))?;
+    }
+    if !destination.is_container() {
+        return Err(PathError::path(path).into());
     }
     Ok(())
-}
-
-/// `Object.hasOwn(container, segment)`; arrays own `length` and their
-/// in-range canonical indices.
-fn has_own(container: &JsonValue, segment: &Seg) -> bool {
-    match (container, segment) {
-        (JsonValue::Array(items), Seg::Index(index)) => *index < items.len(),
-        (JsonValue::Array(items), Seg::Key(key)) => {
-            &**key == "length"
-                || canonical_array_index(key)
-                    .is_some_and(|index| usize::try_from(index).is_ok_and(|at| at < items.len()))
-        }
-        (JsonValue::Object(object), segment) => object.contains_key(&segment.object_key()),
-        _ => false,
-    }
 }
 
 /// `resolveValue` + `resolve`: walk to the container at `path`, copying shared
@@ -179,17 +175,16 @@ fn resolve_mut<'a>(root: &'a mut JsonValue, path: &[Seg]) -> Result<&'a mut Json
             JsonValue::Object(object) => Arc::make_mut(object)
                 .get_mut(&segment.object_key())
                 .ok_or_else(|| PathError::path(path))?,
-            _ => return Err(PathError::path(path).into()),
+            JsonValue::Null | JsonValue::Number(_) | JsonValue::Bool(_) | JsonValue::String(_) => {
+                return Err(PathError::path(path).into());
+            }
         };
-    }
-    if !node.is_container() {
-        return Err(PathError::path(path).into());
     }
     Ok(node)
 }
 
-/// Apply one validated non-`r`-or-`r` op in place (`applyOps` body).
-pub(crate) fn apply_op(root: &mut JsonValue, op: &Op) -> Result<(), DeltaError> {
+/// Apply one validated op in place.
+fn apply_op(root: &mut JsonValue, op: &Op) -> Result<(), DeltaError> {
     match op {
         Op::Replace(value) => {
             // Adopted, not copied.
@@ -197,12 +192,7 @@ pub(crate) fn apply_op(root: &mut JsonValue, op: &Op) -> Result<(), DeltaError> 
             Ok(())
         }
         Op::Splice(path, index, remove, items) => {
-            let target = if path.is_empty() {
-                root
-            } else {
-                resolve_mut(root, path)?
-            };
-            let Some(array) = target.as_array_mut() else {
+            let Some(array) = resolve_mut(root, path)?.as_array_mut() else {
                 return Err(PathError::path(path).into());
             };
             let start = (*index).min(array.len());
@@ -211,109 +201,91 @@ pub(crate) fn apply_op(root: &mut JsonValue, op: &Op) -> Result<(), DeltaError> 
             Ok(())
         }
         Op::Move(path, permutation) => {
-            let target = if path.is_empty() {
-                root
-            } else {
-                resolve_mut(root, path)?
-            };
-            let JsonValue::Array(items) = target else {
+            let JsonValue::Array(items) = resolve_mut(root, path)? else {
                 return Err(PathError::path(path).into());
             };
             if items.len() != permutation.len() {
                 return Err(PathError::path(path).into());
             }
-            let previous = items.as_slice().to_vec();
-            let array = Arc::make_mut(items);
-            for (index, &from) in permutation.iter().enumerate() {
-                array[index] = previous[from].clone();
-            }
+            *items = Arc::new(
+                permutation
+                    .iter()
+                    .map(|&from| items[from].clone())
+                    .collect(),
+            );
             Ok(())
         }
-        Op::Set(path, _) | Op::Delete(path) | Op::Append(path, _) | Op::Truncate(path, _) => {
-            let (key, parent_path) = path.split_last().ok_or(DeltaError::Type("path is empty"))?;
-            let parent = resolve_mut(root, parent_path)?;
-            if let JsonValue::Array(items) = parent {
-                let Seg::Index(index) = key else {
+        Op::Set(path, value) => LeafEdit::Set(value).apply(root, path),
+        Op::Delete(path) => LeafEdit::Delete.apply(root, path),
+        Op::Append(path, text) => LeafEdit::Append(text).apply(root, path),
+        Op::Truncate(path, count) => LeafEdit::Truncate(*count).apply(root, path),
+    }
+}
+
+enum LeafEdit<'a> {
+    Set(&'a JsonValue),
+    Delete,
+    Append(&'a str),
+    Truncate(usize),
+}
+
+impl LeafEdit<'_> {
+    fn apply(self, root: &mut JsonValue, path: &[Seg]) -> Result<(), DeltaError> {
+        let (key, parent) = path.split_last().ok_or(DeltaError::Type("path is empty"))?;
+        match resolve_mut(root, parent)? {
+            JsonValue::Array(items) => {
+                let Seg::Index(index) = *key else {
                     return Err(UnsafePathError::seg(key).into());
                 };
-                // An index may address an element or append exactly one past
-                // the end: anything further would make the array sparse.
-                if *index > items.len() {
+                // Only a set can extend the array, and only by one element.
+                if index > items.len() {
                     return Err(UnsafePathError::seg(key).into());
                 }
-            }
-            apply_leaf(parent, key, path, op)
-        }
-    }
-}
-
-fn apply_leaf(parent: &mut JsonValue, key: &Seg, path: &[Seg], op: &Op) -> Result<(), DeltaError> {
-    match op {
-        Op::Set(_, value) => {
-            write(parent, key, value.clone());
-            Ok(())
-        }
-        Op::Delete(_) => {
-            match parent {
-                JsonValue::Array(items) => {
-                    let Seg::Index(index) = key else {
-                        return Err(PathError::path(path).into());
-                    };
-                    if *index >= items.len() {
-                        return Err(PathError::path(path).into());
+                let next = self.replacement(|| items.get(index), path)?;
+                match (index == items.len(), next) {
+                    (true, Some(value)) => Arc::make_mut(items).push(value),
+                    (false, Some(value)) => Arc::make_mut(items)[index] = value,
+                    (true, None) => return Err(PathError::path(path).into()),
+                    (false, None) => {
+                        Arc::make_mut(items).remove(index);
                     }
-                    Arc::make_mut(items).remove(*index);
                 }
-                JsonValue::Object(object) => {
-                    Arc::make_mut(object).remove(&key.object_key());
-                }
-                _ => return Err(PathError::path(path).into()),
             }
-            Ok(())
-        }
-        Op::Append(_, text) => {
-            let Some(current) = read(parent, key).and_then(JsonValue::as_str) else {
-                return Err(PathError::path(path).into());
-            };
-            let next = format!("{current}{text}");
-            write(parent, key, JsonValue::from(next));
-            Ok(())
-        }
-        Op::Truncate(_, count) => {
-            let Some(current) = read(parent, key).and_then(JsonValue::as_shared_str) else {
-                return Err(PathError::path(path).into());
-            };
-            let next = JsonValue::from(utf16_skip(current, *count));
-            write(parent, key, next);
-            Ok(())
-        }
-        Op::Replace(_) | Op::Splice(..) | Op::Move(..) => Ok(()),
-    }
-}
-
-fn read<'a>(parent: &'a JsonValue, key: &Seg) -> Option<&'a JsonValue> {
-    match (parent, key) {
-        (JsonValue::Array(items), Seg::Index(index)) => items.get(*index),
-        (JsonValue::Object(object), key) => object.get(&key.object_key()),
-        _ => None,
-    }
-}
-
-/// Define `key` as an own data property.
-fn write(parent: &mut JsonValue, key: &Seg, value: JsonValue) {
-    match (parent, key) {
-        (JsonValue::Array(items), Seg::Index(index)) => {
-            let array = Arc::make_mut(items);
-            if *index == array.len() {
-                array.push(value);
-            } else {
-                array[*index] = value;
+            JsonValue::Object(object) => {
+                let key = key.object_key();
+                match self.replacement(|| object.get(&key), path)? {
+                    Some(value) => {
+                        Arc::make_mut(object).insert(key, value);
+                    }
+                    None => {
+                        Arc::make_mut(object).remove(&key);
+                    }
+                }
+            }
+            JsonValue::Null | JsonValue::Number(_) | JsonValue::Bool(_) | JsonValue::String(_) => {
+                return Err(PathError::path(parent).into());
             }
         }
-        (JsonValue::Object(object), key) => {
-            Arc::make_mut(object).insert(key.object_key(), value);
+        Ok(())
+    }
+
+    // Read only for string edits; a failed edit never copies the leaf container.
+    fn replacement<'a>(
+        self,
+        current: impl FnOnce() -> Option<&'a JsonValue>,
+        path: &[Seg],
+    ) -> Result<Option<JsonValue>, DeltaError> {
+        let text = || {
+            current()
+                .and_then(JsonValue::as_str)
+                .ok_or_else(|| PathError::path(path))
+        };
+        match self {
+            Self::Set(value) => Ok(Some(value.clone())),
+            Self::Delete => Ok(None),
+            Self::Append(suffix) => Ok(Some(format!("{}{suffix}", text()?).into())),
+            Self::Truncate(count) => Ok(Some(utf16_skip(text()?, count).into())),
         }
-        _ => {}
     }
 }
 

@@ -2,7 +2,6 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::ordered::OrderedMap;
 use super::overlay::{ContextState, Item, NodeId, Slot, Supplied};
 use super::pieces::{append_merged, Piece, PieceKind, SourceId};
 use super::TrackerError;
@@ -20,47 +19,14 @@ pub(crate) fn clamp_index(value: i64, length: usize) -> usize {
     usize::try_from(clamped).unwrap_or(0)
 }
 
-/// A sort token: a base source index, or `-(k + 1)` for the k-th inserted
-/// entry.
-pub(crate) type SortToken = i64;
-
 /// The sort state captured before the comparator runs.
 pub(crate) struct SortPlan {
-    pub(crate) order: Vec<SortToken>,
-    inserted_sources: Vec<SourceId>,
-    inserted_indices: Vec<usize>,
-    pub(crate) base_values: HashMap<usize, Item>,
-    pub(crate) inserted_values: Vec<Item>,
+    /// Permutation of dense positions in both `entries` and the projected values.
+    pub(crate) order: Vec<usize>,
+    entries: Vec<(PieceKind, usize)>,
     base_snapshot: HashMap<usize, JsonValue>,
     insert_snapshots: HashMap<SourceId, HashMap<usize, JsonValue>>,
     generation: u64,
-}
-
-impl SortPlan {
-    /// The value a token compares as.
-    pub(crate) fn value(&self, token: SortToken) -> Option<&Item> {
-        if let Ok(index) = usize::try_from(token) {
-            self.base_values.get(&index)
-        } else {
-            self.inserted_values.get(token_slot(token))
-        }
-    }
-
-    fn token_entry(&self, token: SortToken) -> (PieceKind, usize) {
-        if let Ok(index) = usize::try_from(token) {
-            (PieceKind::Base, index)
-        } else {
-            let slot = token_slot(token);
-            (
-                PieceKind::Insert(self.inserted_sources[slot]),
-                self.inserted_indices[slot],
-            )
-        }
-    }
-}
-
-fn token_slot(token: SortToken) -> usize {
-    usize::try_from(-token - 1).unwrap_or(0)
 }
 
 impl ContextState {
@@ -73,18 +39,21 @@ impl ContextState {
         self.assert_writable()
     }
 
-    /// Copy placements into a new inserted source; nothing changes on error
-    /// (`insertPlacementPiece`).
-    fn insert_placement_piece(&mut self, items: Vec<Supplied>) -> Result<Vec<Piece>, TrackerError> {
-        let mut stored = Vec::with_capacity(items.len());
-        for item in items {
-            stored.push(self.clone_placement(item)?);
-        }
-        Ok(self.insert_piece(stored))
+    /// Finish every fallible copy before changing the array.
+    fn placements(&mut self, items: Vec<Supplied>) -> Result<Vec<JsonValue>, TrackerError> {
+        items
+            .into_iter()
+            .map(|item| self.clone_placement(item))
+            .collect()
     }
 
     /// The item a held entry reads as (`publicSortValue` / `getArrayIndex`).
-    fn entry_item(&mut self, node: NodeId, kind: PieceKind, source_index: usize) -> Item {
+    pub(super) fn entry_item(
+        &mut self,
+        node: NodeId,
+        kind: PieceKind,
+        source_index: usize,
+    ) -> Item {
         let value = self.entry_value_at(node, kind, source_index);
         if !value.is_container() {
             return Item::Value(value);
@@ -102,8 +71,8 @@ impl ContextState {
         self.mutator_node(node)?;
         let length = self.array_length(node);
         let count = items.len();
-        let pieces = self.insert_placement_piece(items)?;
-        self.replace_piece_range(node, length, 0, pieces);
+        let stored = self.placements(items)?;
+        self.replace_values(node, length, 0, stored);
         Ok(length + count)
     }
 
@@ -134,8 +103,8 @@ impl ContextState {
         items: Vec<Supplied>,
     ) -> Result<usize, TrackerError> {
         self.mutator_node(node)?;
-        let pieces = self.insert_placement_piece(items)?;
-        self.replace_piece_range(node, 0, 0, pieces);
+        let stored = self.placements(items)?;
+        self.replace_values(node, 0, 0, stored);
         Ok(self.array_length(node))
     }
 
@@ -158,10 +127,8 @@ impl ContextState {
                 removed.push(item);
             }
         }
-        let count = items.len();
-        let pieces = self.insert_placement_piece(items)?;
-        self.replace_piece_range(node, start, remove, pieces);
-        self.set_array_length(node, length - remove + count);
+        let stored = self.placements(items)?;
+        self.replace_values(node, start, remove, stored);
         Ok(removed)
     }
 
@@ -178,9 +145,6 @@ impl ContextState {
             piece.step = -piece.step;
         }
         overlay.replace_all_pieces(pieces);
-        overlay.structural = true;
-        overlay.generation += 1;
-        overlay.plan = None;
         self.mark_dirty(node);
         Ok(())
     }
@@ -208,8 +172,7 @@ impl ContextState {
             };
             items.push(self.clone_placement(item)?);
         }
-        let pieces = self.insert_piece(items);
-        self.replace_piece_range(node, start, end - start, pieces);
+        self.replace_values(node, start, end - start, items);
         Ok(())
     }
 
@@ -235,59 +198,55 @@ impl ContextState {
             };
             values.push(self.clone_placement(supplied)?);
         }
-        let pieces = self.insert_piece(values);
-        self.replace_piece_range(node, target, count, pieces);
+        self.replace_values(node, target, count, values);
         Ok(())
     }
 
     /// Capture the order and values `sort` compares.
-    pub(crate) fn sort_prepare(&mut self, node: NodeId) -> Result<SortPlan, TrackerError> {
+    pub(crate) fn sort_prepare<T>(
+        &mut self,
+        node: NodeId,
+        mut project: impl FnMut(&mut Self, Item) -> T,
+    ) -> Result<(SortPlan, Vec<T>), TrackerError> {
         self.mutator_node(node)?;
-        let pieces = self.array(node).pieces().to_vec();
-        let mut plan = SortPlan {
-            order: Vec::new(),
-            inserted_sources: Vec::new(),
-            inserted_indices: Vec::new(),
-            base_values: HashMap::new(),
-            inserted_values: Vec::new(),
-            base_snapshot: HashMap::new(),
-            insert_snapshots: HashMap::new(),
-            generation: 0,
-        };
+        let overlay = self.array(node);
+        let length = overlay.length();
+        let pieces = overlay.pieces().to_vec();
+        let mut entries = Vec::with_capacity(length);
+        let mut projected = Vec::with_capacity(length);
         for piece in pieces {
             for offset in 0..piece.length {
                 let source_index = piece.at(offset);
-                match piece.kind {
-                    PieceKind::Base => {
-                        plan.order
-                            .push(i64::try_from(source_index).unwrap_or(i64::MAX));
-                        let item = self.entry_item(node, piece.kind, source_index);
-                        plan.base_values.insert(source_index, item);
-                    }
-                    PieceKind::Insert(source) => {
-                        plan.inserted_sources.push(source);
-                        plan.inserted_indices.push(source_index);
-                        plan.order
-                            .push(-i64::try_from(plan.inserted_sources.len()).unwrap_or(i64::MAX));
-                        let item = self.entry_item(node, piece.kind, source_index);
-                        plan.inserted_values.push(item);
-                    }
-                }
+                entries.push((piece.kind, source_index));
+                let item = self.entry_item(node, piece.kind, source_index);
+                projected.push(project(self, item));
             }
         }
         let overlay = self.array(node);
-        for (index, value) in overlay.base_overrides.iter() {
-            plan.base_snapshot.insert(*index, value.clone());
-        }
-        for (source, overrides) in overlay.insert_overrides.iter() {
-            let snapshot = overrides
-                .iter()
-                .map(|(index, value)| (*index, value.clone()))
-                .collect();
-            plan.insert_snapshots.insert(*source, snapshot);
-        }
-        plan.generation = overlay.generation;
-        Ok(plan)
+        let base_snapshot = overlay
+            .base_overrides
+            .iter()
+            .map(|(index, value)| (*index, value.clone()))
+            .collect();
+        let insert_snapshots = overlay
+            .insert_overrides
+            .iter()
+            .map(|(source, overrides)| {
+                let snapshot = overrides
+                    .iter()
+                    .map(|(index, value)| (*index, value.clone()))
+                    .collect();
+                (*source, snapshot)
+            })
+            .collect();
+        let plan = SortPlan {
+            order: (0..length).collect(),
+            entries,
+            base_snapshot,
+            insert_snapshots,
+            generation: overlay.generation,
+        };
+        Ok((plan, projected))
     }
 
     /// Apply a sorted token order captured by [`Self::sort_prepare`].
@@ -309,17 +268,17 @@ impl ContextState {
         }
         let comparator_was_structural = self.array(node).generation != plan.generation;
         let current_length = self.array_length(node);
-        let mut same_prefix = current_length >= plan.order.len();
-        if same_prefix {
-            for (index, &token) in plan.order.iter().enumerate() {
-                let (piece, offset) = self.locate(node, index)?;
-                let (kind, source_index) = plan.token_entry(token);
-                if piece.at(offset) != source_index || piece.kind != kind {
-                    same_prefix = false;
-                    break;
-                }
-            }
-        }
+        // Only a structural comparator write can change the original source positions.
+        let same_prefix = if comparator_was_structural {
+            self.array(node)
+                .pieces()
+                .iter()
+                .flat_map(|piece| (0..piece.length).map(|offset| (piece.kind, piece.at(offset))))
+                .take(plan.order.len())
+                .eq(plan.order.iter().map(|&index| plan.entries[index]))
+        } else {
+            plan.order.iter().copied().eq(0..plan.order.len())
+        };
         if !same_prefix {
             let pieces = pieces_from_sort_order(plan);
             self.replace_piece_range(node, 0, plan.order.len().min(current_length), pieces);
@@ -330,45 +289,17 @@ impl ContextState {
         Ok(())
     }
 
-    fn restore_sort_override(&mut self, node: NodeId, plan: &SortPlan, token: SortToken) {
-        let (kind, source_index) = plan.token_entry(token);
-        let overlay = self.array(node);
-        match kind {
-            PieceKind::Base => match plan.base_snapshot.get(&source_index) {
-                Some(snapshot) => overlay
-                    .base_overrides
-                    .insert(source_index, snapshot.clone()),
-                None => {
-                    overlay.base_overrides.remove(&source_index);
-                }
-            },
-            PieceKind::Insert(source) => {
-                match plan
-                    .insert_snapshots
-                    .get(&source)
-                    .and_then(|snapshot| snapshot.get(&source_index))
-                {
-                    Some(snapshot) => {
-                        if !overlay.insert_overrides.contains_key(&source) {
-                            overlay
-                                .insert_overrides
-                                .insert(source, OrderedMap::default());
-                        }
-                        if let Some(overrides) = overlay.insert_overrides.get_mut(&source) {
-                            overrides.insert(source_index, snapshot.clone());
-                        }
-                    }
-                    None => {
-                        if let Some(overrides) = overlay.insert_overrides.get_mut(&source) {
-                            overrides.remove(&source_index);
-                            if overrides.is_empty() {
-                                overlay.insert_overrides.remove(&source);
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    fn restore_sort_override(&mut self, node: NodeId, plan: &SortPlan, token: usize) {
+        let (kind, source_index) = plan.entries[token];
+        let snapshot = match kind {
+            PieceKind::Base => plan.base_snapshot.get(&source_index),
+            PieceKind::Insert(source) => plan
+                .insert_snapshots
+                .get(&source)
+                .and_then(|entries| entries.get(&source_index)),
+        };
+        self.array(node)
+            .set_override(kind, source_index, snapshot.cloned());
     }
 
     /// Replace entries a reentrant comparator duplicated with copies
@@ -400,9 +331,7 @@ impl ContextState {
                         /*placement*/ true,
                     );
                     let inserted = self.insert_piece(vec![copy]);
-                    if let Some(piece) = inserted.into_iter().next() {
-                        append_merged(&mut next, piece);
-                    }
+                    append_merged(&mut next, inserted);
                 }
             }
         }
@@ -411,9 +340,6 @@ impl ContextState {
         }
         let overlay = self.array(node);
         overlay.replace_all_pieces(next);
-        overlay.structural = true;
-        overlay.generation += 1;
-        overlay.plan = None;
         self.mark_dirty(node);
     }
 }
@@ -422,7 +348,7 @@ impl ContextState {
 fn pieces_from_sort_order(plan: &SortPlan) -> Vec<Piece> {
     let mut pieces: Vec<Piece> = Vec::new();
     for &token in &plan.order {
-        let (kind, source_index) = plan.token_entry(token);
+        let (kind, source_index) = plan.entries[token];
         if let Some(previous) = pieces.last_mut() {
             if previous.kind == kind {
                 if previous.length == 1 {

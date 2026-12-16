@@ -128,6 +128,12 @@ const ARRAY_PROTOTYPE_KEYS: [&str; 49] = [
     "with",
 ];
 
+pub(crate) enum SetTarget {
+    Object,
+    Index(usize),
+    Length,
+}
+
 #[derive(Debug)]
 #[allow(clippy::struct_excessive_bools)] // the independent flags of the TS overlay context
 pub(crate) struct ContextState {
@@ -155,6 +161,10 @@ pub(crate) fn array_index(segment: &Seg) -> Option<usize> {
         Seg::Index(index) => (*index < 4_294_967_295).then_some(*index),
         Seg::Key(key) => canonical_array_index(key).and_then(|index| usize::try_from(index).ok()),
     }
+}
+
+fn is_array_length(property: &Seg) -> bool {
+    matches!(property, Seg::Key(key) if &**key == "length")
 }
 
 impl ContextState {
@@ -283,40 +293,23 @@ impl ContextState {
     }
 
     fn base_has(&self, node: NodeId, key: &str) -> bool {
-        self.nodes[node]
-            .base
-            .as_object()
-            .is_some_and(|object| object.contains_key(key))
+        self.nodes[node].base.get(key).is_some()
     }
 
-    fn base_get(&self, node: NodeId, key: &str) -> Option<&JsonValue> {
-        self.nodes[node]
-            .base
-            .as_object()
-            .and_then(|object| object.get(key))
-    }
-
-    pub(crate) fn has_object_write(&self, node: NodeId, key: &Arc<str>) -> bool {
-        self.nodes[node].writes.contains_key(key)
-    }
-
-    pub(crate) fn is_object_deleted(&self, node: NodeId, key: &Arc<str>) -> bool {
-        self.nodes[node].deletes.contains_key(key)
-    }
-
-    pub(crate) fn object_has(&self, node: NodeId, key: &Arc<str>) -> bool {
-        if self.is_object_deleted(node, key) {
-            return false;
+    /// A tombstone masks the base value until a write restores the key.
+    fn object_entry(&self, node: NodeId, key: &Arc<str>) -> Option<(&JsonValue, bool)> {
+        let entry = &self.nodes[node];
+        if let Some(value) = entry.writes.get(key) {
+            return Some((value, true));
         }
-        self.has_object_write(node, key) || self.base_has(node, key)
+        if entry.deletes.contains_key(key) {
+            return None;
+        }
+        entry.base.get(key).map(|value| (value, false))
     }
 
-    /// The written or base value of `key` (`undefined` → `None`).
-    pub(crate) fn object_value(&self, node: NodeId, key: &Arc<str>) -> Option<JsonValue> {
-        if let Some(value) = self.nodes[node].writes.get(key) {
-            return Some(value.clone());
-        }
-        self.base_get(node, key).cloned()
+    pub(crate) fn object_value(&self, node: NodeId, key: &Arc<str>) -> Option<&JsonValue> {
+        self.object_entry(node, key).map(|(value, _)| value)
     }
 
     pub(crate) fn mark_dirty(&mut self, node: NodeId) {
@@ -401,7 +394,7 @@ impl ContextState {
     ) -> Result<Option<Item>, TrackerError> {
         self.assert_node(node)?;
         if self.is_array(node) {
-            if matches!(property, Seg::Key(key) if &**key == "length") {
+            if is_array_length(property) {
                 return Ok(Some(Item::Value(length_json(self.array_length(node)))));
             }
             return match array_index(property) {
@@ -411,16 +404,13 @@ impl ContextState {
             };
         }
         let key = property.object_key();
-        if !self.object_has(node, &key) {
-            return Ok(None);
-        }
-        let Some(value) = self.object_value(node, &key) else {
+        let Some((value, placement)) = self.object_entry(node, &key) else {
             return Ok(None);
         };
+        let value = value.clone();
         if !value.is_container() {
             return Ok(Some(Item::Value(value)));
         }
-        let placement = self.has_object_write(node, &key);
         Ok(Some(Item::Node(self.create_node(
             value,
             Slot::Key(node, key),
@@ -438,38 +428,31 @@ impl ContextState {
             return Ok(None);
         }
         let (piece, offset) = self.locate(node, index)?;
-        let source_index = piece.at(offset);
-        let value = self.entry_value_at(node, piece.kind, source_index);
-        if !value.is_container() {
-            return Ok(Some(Item::Value(value)));
-        }
-        let placement = piece.kind != PieceKind::Base
-            || self.has_entry_override_at(node, piece.kind, source_index);
-        Ok(Some(Item::Node(self.create_node(
-            value,
-            Slot::Entry(node, piece.kind, source_index),
-            placement,
-        ))))
+        Ok(Some(self.entry_item(node, piece.kind, piece.at(offset))))
     }
 
     /// The pre-placement checks of `setProperty`, in order, for callers that
     /// must copy a draft of another context before placing it.
-    pub(crate) fn check_set_property(
+    pub(crate) fn set_target(
         &mut self,
         node: NodeId,
         property: &Seg,
-    ) -> Result<(), TrackerError> {
+    ) -> Result<SetTarget, TrackerError> {
         self.assert_node(node)?;
         self.assert_writable()?;
-        if self.is_array(node) && !matches!(property, Seg::Key(key) if &**key == "length") {
-            let Some(index) = array_index(property) else {
-                return Err(TrackerError::OnlyIndicesAndLength);
-            };
-            if index > self.array_length(node) {
-                return Err(TrackerError::ArrayHoles);
-            }
+        if !self.is_array(node) {
+            return Ok(SetTarget::Object);
         }
-        Ok(())
+        if is_array_length(property) {
+            return Ok(SetTarget::Length);
+        }
+        let Some(index) = array_index(property) else {
+            return Err(TrackerError::OnlyIndicesAndLength);
+        };
+        if index > self.array_length(node) {
+            return Err(TrackerError::ArrayHoles);
+        }
+        Ok(SetTarget::Index(index))
     }
 
     /// `setProperty`.
@@ -479,44 +462,35 @@ impl ContextState {
         property: &Seg,
         supplied: Supplied,
     ) -> Result<(), TrackerError> {
-        self.assert_node(node)?;
-        self.assert_writable()?;
-        if self.is_array(node) {
-            if matches!(property, Seg::Key(key) if &**key == "length") {
+        match self.set_target(node, property)? {
+            SetTarget::Length => {
                 let number = self.supplied_number(&supplied)?;
                 let length = to_array_length(number)?;
                 self.set_array_length(node, length);
-                return Ok(());
+                Ok(())
             }
-            let Some(index) = array_index(property) else {
-                return Err(TrackerError::OnlyIndicesAndLength);
-            };
-            if index > self.array_length(node) {
-                return Err(TrackerError::ArrayHoles);
+            SetTarget::Index(index) => {
+                let stored = self.clone_placement(supplied)?;
+                self.set_array_index(node, index, stored)
             }
-            let stored = self.clone_placement(supplied)?;
-            self.set_array_index(node, index, stored)?;
-            return Ok(());
+            SetTarget::Object => {
+                let stored = self.clone_placement(supplied)?;
+                let key = property.object_key();
+                if !stored.is_container()
+                    && self
+                        .object_value(node, &key)
+                        .is_some_and(|current| current.strict_equals(&stored))
+                {
+                    return Ok(());
+                }
+                if self.nodes[node].deletes.remove(&key).is_some() && self.base_has(node, &key) {
+                    self.nodes[node].readded.insert(Arc::clone(&key), ());
+                }
+                self.nodes[node].writes.insert(key, stored);
+                self.mark_dirty(node);
+                Ok(())
+            }
         }
-        let key = property.object_key();
-        let stored = self.clone_placement(supplied)?;
-        let current = self.object_value(node, &key);
-        let was_deleted = self.is_object_deleted(node, &key);
-        if !was_deleted
-            && !stored.is_container()
-            && current
-                .as_ref()
-                .is_some_and(|current| current.strict_equals(&stored))
-        {
-            return Ok(());
-        }
-        self.nodes[node].writes.insert(Arc::clone(&key), stored);
-        if was_deleted && self.base_has(node, &key) {
-            self.nodes[node].readded.insert(Arc::clone(&key), ());
-        }
-        self.nodes[node].deletes.remove(&key);
-        self.mark_dirty(node);
-        Ok(())
     }
 
     /// `deleteProperty`.
@@ -531,7 +505,7 @@ impl ContextState {
             return Err(TrackerError::ArrayHoles);
         }
         let key = property.object_key();
-        if !self.object_has(node, &key) {
+        if self.object_value(node, &key).is_none() {
             return Ok(());
         }
         self.nodes[node].writes.remove(&key);
@@ -549,7 +523,7 @@ impl ContextState {
     ) -> Result<bool, TrackerError> {
         self.assert_node(node)?;
         if self.is_array(node) {
-            if matches!(property, Seg::Key(key) if &**key == "length") {
+            if is_array_length(property) {
                 return Ok(true);
             }
             if let Some(index) = array_index(property) {
@@ -560,7 +534,7 @@ impl ContextState {
                 Seg::Index(_) => false,
             });
         }
-        Ok(self.object_has(node, &property.object_key()))
+        Ok(self.object_value(node, &property.object_key()).is_some())
     }
 
     /// `Object.keys(proxy)`: array indices, or object keys in JS order.
@@ -581,26 +555,24 @@ impl ContextState {
         let base = entry.base.as_object();
         let base_keys = || {
             base.into_iter()
-                .flat_map(|object| object.shared_iter().map(|(key, _)| Arc::clone(key)))
+                .flat_map(|object| object.shared_iter().map(|(key, _)| key))
         };
         let existing_keys_only = entry.deletes.is_empty()
             && entry.readded.is_empty()
             && entry.writes.keys().all(|key| self.base_has(node, key));
         if existing_keys_only {
-            return base_keys().collect();
+            return base_keys().cloned().collect();
         }
-        let mut keys: Vec<Arc<str>> = base_keys()
-            .filter(|key| !entry.deletes.contains_key(key) && !entry.readded.contains_key(key))
-            .collect();
-        let mut seen: std::collections::HashSet<Arc<str>> = keys.iter().cloned().collect();
-        for key in entry.writes.keys() {
-            if seen.insert(Arc::clone(key)) {
-                keys.push(Arc::clone(key));
-            }
-        }
+        let retained = base_keys()
+            .filter(|&key| !entry.deletes.contains_key(key) && !entry.readded.contains_key(key));
+        // Writes are unique and never tombstoned. Only new and re-added keys move.
+        let appended = entry
+            .writes
+            .keys()
+            .filter(|&key| entry.readded.contains_key(key) || !self.base_has(node, key));
         let mut indices: Vec<(u32, Arc<str>)> = Vec::new();
         let mut strings = Vec::new();
-        for key in keys {
+        for key in retained.chain(appended).cloned() {
             match canonical_array_index(&key) {
                 Some(index) => indices.push((index, key)),
                 None => strings.push(key),
@@ -670,7 +642,7 @@ impl ContextState {
         let keys = self.own_keys(node);
         let mut result = JsonObject::with_capacity(keys.len());
         for key in keys {
-            let value = self.object_value(node, &key).unwrap_or_default();
+            let value = self.object_value(node, &key).cloned().unwrap_or_default();
             let cloned = self.clone_slot(Slot::Key(node, Arc::clone(&key)), value, placement);
             result.insert(key, cloned);
         }
@@ -698,15 +670,53 @@ impl ContextState {
         }
     }
 
-    /// Store `items` as a new inserted source (`insertPiece`).
-    pub(crate) fn insert_piece(&mut self, items: Vec<JsonValue>) -> Vec<Piece> {
-        if items.is_empty() {
-            return Vec::new();
-        }
+    /// Callers supply a non-empty source.
+    pub(super) fn insert_piece(&mut self, items: Vec<JsonValue>) -> Piece {
         let length = items.len();
         let source: SourceId = self.sources.len();
         self.sources.push(items);
-        vec![Piece::insert(source, 0, length)]
+        Piece::insert(source, 0, length)
+    }
+
+    /// Fresh values can extend the last inserted source. Sorts instead move
+    /// existing pieces and must keep their source identities.
+    pub(super) fn replace_values(
+        &mut self,
+        node: NodeId,
+        index: usize,
+        remove: usize,
+        items: Vec<JsonValue>,
+    ) {
+        if items.is_empty() {
+            self.replace_piece_range(node, index, remove, Vec::new());
+            return;
+        }
+        if remove == 0 && index == self.array_length(node) {
+            if let Some(source) = self.extendable_source(node) {
+                let count = items.len();
+                self.sources[source].extend(items);
+                let overlay = self.array(node);
+                overlay.extend_rightmost(count);
+                overlay.structure_changed();
+                self.mark_dirty(node);
+                return;
+            }
+        }
+        let piece = self.insert_piece(items);
+        self.replace_piece_range(node, index, remove, vec![piece]);
+    }
+
+    fn extendable_source(&mut self, node: NodeId) -> Option<SourceId> {
+        let Piece {
+            kind: PieceKind::Insert(source),
+            step: 1,
+            start,
+            length,
+        } = self.array(node).tail_piece()?
+        else {
+            return None;
+        };
+        (start + length == self.sources[source].len()).then_some(source)
     }
 
     /// `replacePieceRange`.
@@ -720,32 +730,6 @@ impl ContextState {
         if remove == 0 && inserted.is_empty() {
             return;
         }
-        let length = self.array_length(node);
-        if remove == 0 && index == length && inserted.len() == 1 {
-            if let (Some(tail), PieceKind::Insert(addition_source)) =
-                (self.array(node).tail_piece(), inserted[0].kind)
-            {
-                if let PieceKind::Insert(tail_source) = tail.kind {
-                    if tail.step == 1 && tail.start + tail.length == self.sources[tail_source].len()
-                    {
-                        let addition = inserted[0];
-                        let moved: Vec<JsonValue> = (0..addition.length)
-                            .map(|offset| {
-                                self.sources[addition_source][addition.start + offset].clone()
-                            })
-                            .collect();
-                        self.sources[tail_source].extend(moved);
-                        let overlay = self.array(node);
-                        overlay.extend_rightmost(addition.length);
-                        overlay.invalidate_caches();
-                        overlay.structural = true;
-                        overlay.generation += 1;
-                        self.mark_dirty(node);
-                        return;
-                    }
-                }
-            }
-        }
         let overlay = self.array(node);
         let root = overlay.root.take();
         let (left, rest) = overlay.split(root, index);
@@ -753,9 +737,7 @@ impl ContextState {
         let middle = overlay.tree_from_pieces(inserted);
         let joined = overlay.join_normalized(left, middle);
         overlay.root = overlay.join_normalized(joined, right);
-        overlay.invalidate_caches();
-        overlay.structural = true;
-        overlay.generation += 1;
+        overlay.structure_changed();
         self.mark_dirty(node);
     }
 
@@ -768,55 +750,26 @@ impl ContextState {
     ) -> Result<(), TrackerError> {
         let length = self.array_length(node);
         if index == length {
-            let pieces = self.insert_piece(vec![stored]);
-            self.replace_piece_range(node, length, 0, pieces);
+            self.replace_values(node, length, 0, vec![stored]);
             return Ok(());
         }
         let (piece, offset) = self.locate(node, index)?;
         let source_index = piece.at(offset);
-        let current = self.entry_value_at(node, piece.kind, source_index);
-        if !stored.is_container() && current.strict_equals(&stored) {
-            return Ok(());
-        }
-        match piece.kind {
-            PieceKind::Base => {
-                let original = self.nodes[node]
-                    .base
-                    .get_index(source_index)
-                    .cloned()
-                    .unwrap_or_default();
-                let overlay = self.array(node);
-                if !stored.is_container() && stored.strict_equals(&original) {
-                    overlay.base_overrides.remove(&source_index);
-                } else {
-                    overlay.base_overrides.insert(source_index, stored);
-                }
+        let value = if stored.is_container() {
+            Some(stored)
+        } else {
+            if stored.strict_equals(&self.entry_value_at(node, piece.kind, source_index)) {
+                return Ok(());
             }
-            PieceKind::Insert(source) => {
-                let original = self.sources[source]
-                    .get(source_index)
-                    .cloned()
-                    .unwrap_or_default();
-                let overlay = self.array(node);
-                if !stored.is_container() && stored.strict_equals(&original) {
-                    if let Some(overrides) = overlay.insert_overrides.get_mut(&source) {
-                        overrides.remove(&source_index);
-                        if overrides.is_empty() {
-                            overlay.insert_overrides.remove(&source);
-                        }
-                    }
-                } else {
-                    if !overlay.insert_overrides.contains_key(&source) {
-                        overlay
-                            .insert_overrides
-                            .insert(source, OrderedMap::default());
-                    }
-                    if let Some(overrides) = overlay.insert_overrides.get_mut(&source) {
-                        overrides.insert(source_index, stored);
-                    }
-                }
+            let original = match piece.kind {
+                PieceKind::Base => self.nodes[node].base.get_index(source_index),
+                PieceKind::Insert(source) => self.sources[source].get(source_index),
             }
-        }
+            .unwrap_or(&crate::json::NULL);
+            (!stored.strict_equals(original)).then_some(stored)
+        };
+        self.array(node)
+            .set_override(piece.kind, source_index, value);
         self.mark_dirty(node);
         Ok(())
     }
@@ -830,8 +783,7 @@ impl ContextState {
         if next < current {
             self.replace_piece_range(node, next, current - next, Vec::new());
         } else {
-            let pieces = self.insert_piece(vec![JsonValue::Null; next - current]);
-            self.replace_piece_range(node, current, 0, pieces);
+            self.replace_values(node, current, 0, vec![JsonValue::Null; next - current]);
         }
     }
 
