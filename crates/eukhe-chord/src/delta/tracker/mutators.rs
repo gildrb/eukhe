@@ -69,32 +69,35 @@ impl ContextState {
         items: Vec<Supplied>,
     ) -> Result<usize, TrackerError> {
         self.mutator_node(node)?;
-        let length = self.array_length(node);
         let count = items.len();
+        let length = self.array_length(node);
         let stored = self.placements(items)?;
         self.replace_values(node, length, 0, stored);
         Ok(length + count)
     }
 
-    pub(crate) fn pop(&mut self, node: NodeId) -> Result<Option<Item>, TrackerError> {
+    fn remove_end(
+        &mut self,
+        node: NodeId,
+        select: impl FnOnce(usize) -> usize,
+    ) -> Result<Option<Item>, TrackerError> {
         self.mutator_node(node)?;
         let length = self.array_length(node);
         if length == 0 {
             return Ok(None);
         }
-        let value = self.get_array_index(node, length - 1)?;
-        self.replace_piece_range(node, length - 1, 1, Vec::new());
+        let index = select(length);
+        let value = self.get_array_index(node, index)?;
+        self.replace_piece_range(node, index, 1, Vec::new());
         Ok(value)
     }
 
+    pub(crate) fn pop(&mut self, node: NodeId) -> Result<Option<Item>, TrackerError> {
+        self.remove_end(node, |length| length - 1)
+    }
+
     pub(crate) fn shift(&mut self, node: NodeId) -> Result<Option<Item>, TrackerError> {
-        self.mutator_node(node)?;
-        if self.array_length(node) == 0 {
-            return Ok(None);
-        }
-        let value = self.get_array_index(node, 0)?;
-        self.replace_piece_range(node, 0, 1, Vec::new());
-        Ok(value)
+        self.remove_end(node, |_| 0)
     }
 
     pub(crate) fn unshift(

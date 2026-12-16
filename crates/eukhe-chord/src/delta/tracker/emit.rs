@@ -116,9 +116,9 @@ fn reserved_position(path: &[Seg]) -> Option<usize> {
         .position(|segment| matches!(segment, Seg::Key(key) if is_reserved_segment(key)))
 }
 
-fn emit_base_delete(base: &JsonValue, path: &[Seg], operations: &mut Vec<Op>, key: Arc<str>) {
-    if base.get(&key).is_some() {
-        operations.push(Op::Delete(child_path(path, Seg::Key(key))));
+fn emit_base_delete(base: &JsonValue, path: &[Seg], operations: &mut Vec<Op>, key: &Arc<str>) {
+    if base.get(key).is_some() {
+        operations.push(Op::Delete(child_path(path, Seg::Key(Arc::clone(key)))));
     }
 }
 
@@ -417,8 +417,7 @@ impl ContextState {
         operations: &mut Vec<Op>,
     ) -> bool {
         // Delete-and-readd is explicit so replicas reproduce the key order.
-        let readded: Vec<Arc<str>> = self.nodes[node].readded.keys().cloned().collect();
-        for key in readded {
+        for key in self.nodes[node].readded.keys() {
             emit_base_delete(&self.nodes[node].base, path, operations, key);
         }
         let mut normalized_container_write = false;
@@ -431,8 +430,7 @@ impl ContextState {
                 normalized_container_write = true;
             }
         }
-        let deletes: Vec<Arc<str>> = self.nodes[node].deletes.keys().cloned().collect();
-        for key in deletes {
+        for key in self.nodes[node].deletes.keys() {
             if operations.len() > MAX_DELTA_OPERATIONS {
                 return normalized_container_write;
             }
@@ -476,13 +474,14 @@ impl ContextState {
             if let Some(permutation) = plan.permutation {
                 operations.push(Op::Move(path.to_vec(), permutation));
             }
-            let pieces = self.array(node).pieces().to_vec();
             for &(logical_index, first, end) in &plan.insert_runs {
                 if operations.len() > MAX_DELTA_OPERATIONS {
                     return;
                 }
                 let mut items = Vec::new();
-                for piece in &pieces[first..end] {
+                for index in first..end {
+                    // Materializing slots borrows the context but leaves the piece table intact.
+                    let piece = self.array(node).pieces()[index];
                     for offset in 0..piece.length {
                         let source_index = piece.at(offset);
                         let value = self.entry_value_at(node, piece.kind, source_index);
