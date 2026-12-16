@@ -41,7 +41,15 @@ pub fn key_event_to_id(key: &KeyEvent) -> Option<KeyId> {
     let alt = key.modifiers.contains(KeyModifiers::ALT);
     let shift = key.modifiers.contains(KeyModifiers::SHIFT);
     let super_key = key.modifiers.contains(KeyModifiers::SUPER);
-    let base = match key.code {
+    let with_alt_precedence = |other: KeyModifiers| {
+        // On Enter and Backspace, Alt alone takes precedence unless Super keeps the chord distinct.
+        if alt && !super_key {
+            KeyModifiers::ALT
+        } else {
+            key.modifiers & (other | KeyModifiers::ALT | KeyModifiers::SUPER)
+        }
+    };
+    let (name, modifiers) = match key.code {
         KeyCode::Char(c) => {
             if ctrl {
                 return Some(ctrl_char_id(c, alt, shift, super_key));
@@ -130,94 +138,30 @@ pub fn key_event_to_id(key: &KeyEvent) -> Option<KeyId> {
             }
             return Some(c.to_string());
         }
-        KeyCode::Enter => {
-            // The super prefix keeps Cmd-modified keys their own identity
-            // (unbound combos match nothing instead of falling through to
-            // the bare action and submitting).
-            if super_key {
-                let mut s = String::new();
-                if shift {
-                    s.push_str("shift+");
-                }
-                if alt {
-                    s.push_str("alt+");
-                }
-                s.push_str("super+enter");
-                return Some(s);
-            }
-            if alt {
-                "alt+enter"
-            } else if shift {
-                "shift+enter"
-            } else {
-                "enter"
-            }
-        }
-        KeyCode::Tab => {
-            if super_key {
-                return Some(if shift {
-                    "shift+super+tab".into()
-                } else {
-                    "super+tab".into()
-                });
-            }
-            if shift {
-                "shift+tab"
-            } else {
-                "tab"
-            }
-        }
-        KeyCode::Backspace => {
-            if super_key {
-                return Some(match (ctrl, alt) {
-                    (true, true) => "ctrl+alt+super+backspace".into(),
-                    (true, false) => "ctrl+super+backspace".into(),
-                    (false, true) => "alt+super+backspace".into(),
-                    (false, false) => "super+backspace".into(),
-                });
-            }
-            if alt {
-                "alt+backspace"
-            } else if ctrl {
-                // ctrl+backspace: TS maps a raw 0x08 to plain backspace.
-                return Some("ctrl+backspace".into());
-            } else {
-                "backspace"
-            }
-        }
-        KeyCode::Esc => {
-            if super_key {
-                return Some("super+escape".into());
-            }
-            "escape"
-        }
-        KeyCode::Left => return Some(modified_name("left", ctrl, alt, shift, super_key)),
-        KeyCode::Right => return Some(modified_name("right", ctrl, alt, shift, super_key)),
-        KeyCode::Up => return Some(modified_name("up", ctrl, alt, shift, super_key)),
-        KeyCode::Down => return Some(modified_name("down", ctrl, alt, shift, super_key)),
-        KeyCode::Home => return Some(modified_name("home", ctrl, alt, shift, super_key)),
-        KeyCode::End => return Some(modified_name("end", ctrl, alt, shift, super_key)),
-        KeyCode::PageUp => return Some(modified_name("pageUp", ctrl, alt, shift, super_key)),
-        KeyCode::PageDown => return Some(modified_name("pageDown", ctrl, alt, shift, super_key)),
-        KeyCode::Delete => return Some(modified_name("delete", ctrl, alt, shift, super_key)),
-        KeyCode::Insert => return Some(modified_name("insert", ctrl, alt, shift, super_key)),
-        KeyCode::F(n) => return Some(modified_name(&format!("f{n}"), ctrl, alt, shift, super_key)),
-        KeyCode::BackTab => {
-            if super_key {
-                return Some(if alt {
-                    "shift+alt+super+tab".into()
-                } else {
-                    "shift+super+tab".into()
-                });
-            }
-            if alt {
-                // The merged meta-wrapped `ESC ESC [ Z` (Option+Shift+Tab with
-                // option-as-meta): TS's double-ESC branch strips alt and
-                // matches the rest, so the wrapped identity keeps the ALT.
-                return Some("shift+alt+tab".into());
-            }
-            return Some("shift+tab".into());
-        }
+        KeyCode::Enter => ("enter", with_alt_precedence(KeyModifiers::SHIFT)),
+        // A decoded Ctrl+Backspace is distinct from a raw 0x08 (plain Backspace).
+        KeyCode::Backspace => ("backspace", with_alt_precedence(KeyModifiers::CONTROL)),
+        KeyCode::Tab => (
+            "tab",
+            key.modifiers & (KeyModifiers::SHIFT | KeyModifiers::SUPER),
+        ),
+        // Unlike Tab, the meta-wrapped ESC ESC [ Z keeps Alt and forces Shift.
+        KeyCode::BackTab => (
+            "tab",
+            (key.modifiers & (KeyModifiers::ALT | KeyModifiers::SUPER)) | KeyModifiers::SHIFT,
+        ),
+        KeyCode::Esc => ("escape", key.modifiers & KeyModifiers::SUPER),
+        KeyCode::Left => ("left", key.modifiers),
+        KeyCode::Right => ("right", key.modifiers),
+        KeyCode::Up => ("up", key.modifiers),
+        KeyCode::Down => ("down", key.modifiers),
+        KeyCode::Home => ("home", key.modifiers),
+        KeyCode::End => ("end", key.modifiers),
+        KeyCode::PageUp => ("pageUp", key.modifiers),
+        KeyCode::PageDown => ("pageDown", key.modifiers),
+        KeyCode::Delete => ("delete", key.modifiers),
+        KeyCode::Insert => ("insert", key.modifiers),
+        KeyCode::F(n) => return Some(modified_name(&format!("f{n}"), key.modifiers)),
         KeyCode::Null
         | KeyCode::CapsLock
         | KeyCode::ScrollLock
@@ -227,11 +171,33 @@ pub fn key_event_to_id(key: &KeyEvent) -> Option<KeyId> {
         | KeyCode::Menu
         | KeyCode::KeypadBegin
         | KeyCode::Modifier(_)
-        | KeyCode::Media(_) => {
-            return None;
-        }
+        | KeyCode::Media(_) => return None,
     };
-    Some(base.to_string())
+    Some(modified_name(name, modifiers))
+}
+
+fn modified_name(name: &str, modifiers: KeyModifiers) -> String {
+    let shift = if modifiers.contains(KeyModifiers::SHIFT) {
+        "shift+"
+    } else {
+        ""
+    };
+    let control = if modifiers.contains(KeyModifiers::CONTROL) {
+        "ctrl+"
+    } else {
+        ""
+    };
+    let alt = if modifiers.contains(KeyModifiers::ALT) {
+        "alt+"
+    } else {
+        ""
+    };
+    let super_key = if modifiers.contains(KeyModifiers::SUPER) {
+        "super+"
+    } else {
+        ""
+    };
+    [shift, control, alt, super_key, name].concat()
 }
 
 /// The ctrl-modified character identities (TS parseKey/formatParsedKey):
@@ -288,24 +254,6 @@ fn ctrl_char_id(c: char, alt: bool, shift: bool, super_key: bool) -> String {
         }
     }
     format!("ctrl+{super_prefix}{lower}")
-}
-
-fn modified_name(name: &str, ctrl: bool, alt: bool, shift: bool, super_key: bool) -> String {
-    let mut s = String::new();
-    if shift {
-        s.push_str("shift+");
-    }
-    if ctrl {
-        s.push_str("ctrl+");
-    }
-    if alt {
-        s.push_str("alt+");
-    }
-    if super_key {
-        s.push_str("super+");
-    }
-    s.push_str(name);
-    s
 }
 
 #[cfg(test)]
