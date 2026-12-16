@@ -40,6 +40,18 @@ use crate::registry::ResidentWorker;
 
 use super::Supervisor;
 
+/// A path-backed replay must reopen the new file and cannot also be `noSession`.
+fn set_session_identity(
+    descriptor: &mut DaemonWorkerDescriptor,
+    session_id: &str,
+    session_file: &str,
+) {
+    descriptor.root_session_id = Some(session_id.to_owned());
+    descriptor.session_file = Some(session_file.to_owned());
+    descriptor.create_command.session_path = Some(session_file.to_owned());
+    descriptor.create_command.no_session = None;
+}
+
 /// The reconciliation retry's backoff cadence: 250ms base doubling to a
 /// 5s cap, the registration loop's own shape (a slow-but-alive worker's
 /// boot pull times out; the retry converges on its answer).
@@ -84,10 +96,7 @@ impl Supervisor {
         if descriptor.root_session_id.as_deref() != Some(session_id.as_str())
             || descriptor.session_file.as_deref() != Some(session_file.as_str())
         {
-            descriptor.root_session_id = Some(session_id.clone());
-            descriptor.session_file = Some(session_file.clone());
-            descriptor.create_command.session_path = Some(session_file.clone());
-            descriptor.create_command.no_session = None;
+            set_session_identity(&mut descriptor, &session_id, &session_file);
         }
         match crate::descriptor::persist_worker(&resident.descriptor_path, &descriptor) {
             Ok(()) => {
@@ -178,51 +187,33 @@ impl Supervisor {
         resident: &Arc<ResidentWorker>,
         descriptor: &mut MutexGuard<'_, DaemonWorkerDescriptor>,
     ) -> bool {
-        let summary = {
+        let (session_id, session_file) = {
             let roster = self.roster.lock().unwrap();
-            roster
-                .by_active_session_id(&resident.worker_id)
-                .map(|entry| entry.summary.clone())
-        };
-        let Some(summary) = summary else {
-            // The roster holds no root row for this worker's address: the
-            // registration/adoption seeding has not landed it yet, and
-            // the next write triggers the follow.
-            return false;
-        };
-        let (session_id, session_file) = match (
-            summary.get("sessionId").and_then(Value::as_str),
-            summary.get("sessionFile").and_then(Value::as_str),
-        ) {
-            (Some(session_id), Some(session_file))
-                if !session_id.is_empty() && !session_file.is_empty() =>
-            {
-                (session_id.to_string(), session_file.to_string())
+            let Some(entry) = roster.by_active_session_id(&resident.worker_id) else {
+                // Registration/adoption seeding has not landed the root row yet.
+                return false;
+            };
+            let (Some(session_id), Some(session_file)) = (
+                entry.summary.get("sessionId").and_then(Value::as_str),
+                entry.summary.get("sessionFile").and_then(Value::as_str),
+            ) else {
+                // A root without durable identity still lifts the quarantine.
+                return true;
+            };
+            if session_id.is_empty() || session_file.is_empty() {
+                return true;
             }
-            // A row without a durable identity (an in-memory `no_session`
-            // session) names no file to follow: its worker never had one —
-            // but the row IS the root's own live word, so the quarantine
-            // lifts with it (the follow has nothing durable to move).
-            _ => return true,
+            if descriptor.root_session_id.as_deref() == Some(session_id)
+                && descriptor.session_file.as_deref() == Some(session_file)
+                && !resident.identity_persist_pending()
+            {
+                return true;
+            }
+            (session_id.to_owned(), session_file.to_owned())
         };
-        if descriptor.root_session_id.as_deref() == Some(session_id.as_str())
-            && descriptor.session_file.as_deref() == Some(session_file.as_str())
-            && !resident.identity_persist_pending()
-        {
-            return true;
-        }
-        descriptor.root_session_id = Some(session_id.clone());
-        descriptor.session_file = Some(session_file.clone());
-        // The durable create command must reopen the moved-to session on
-        // relaunch, or a respawned worker would replay the superseded
-        // session instead of the one it serves. A path-backed follow is a
-        // persisted replay by construction: the worker's create refuses
-        // the `noSession`+`sessionPath` combination, so a worker that
-        // started `noSession` and then switched onto a real file must
-        // drop the in-memory flag with the path (TS leaves it, but its
-        // relaunch never replays that contradiction).
-        descriptor.create_command.session_path = Some(session_file.clone());
-        descriptor.create_command.no_session = None;
+        // The owned snapshot survives releasing the roster lock. The resident
+        // descriptor guard remains held across persistence and binding.
+        set_session_identity(descriptor, &session_id, &session_file);
         // The durable record is the restart edge: a failed persist leaves
         // the LIVE routing correct (the descriptor above already moved)
         // while the persisted identity lags — retry once here, then keep
@@ -235,13 +226,9 @@ impl Supervisor {
         // One in-transition retry: a transient write failure (a scan, an
         // fs flush) heals without waiting for the next roster write.
         let persisted = crate::descriptor::persist_worker(&resident.descriptor_path, descriptor)
-            .or_else(|error| {
-                let retry =
-                    crate::descriptor::persist_worker(&resident.descriptor_path, descriptor);
-                match retry {
-                    Ok(()) => Ok(()),
-                    Err(_retry_failed) => Err(error),
-                }
+            .or_else(|first| {
+                crate::descriptor::persist_worker(&resident.descriptor_path, descriptor)
+                    .map_err(|_| first)
             });
         match persisted {
             Ok(()) => {
