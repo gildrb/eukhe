@@ -14,9 +14,8 @@ use super::docs::LoopDoc;
 /// The usage line every malformed-arguments message ends with.
 const LOOP_USAGE: &str = "Usage: /loop [count|duration] [--while|--until '<command>'|<condition in words>] [prompt]. A count N repeats the prompt at most N times after the first turn: N+1 turns at most. Examples: /loop 10, /loop 10m, /loop 20 --until 'bun test' fix the failing tests, /loop 5 --until the README explains every flag.";
 
-/// The largest integer a limit may be (2^53 - 1, exact in any client's
-/// double-precision number).
-const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+// Every wire limit fits a client's double-precision integer range (2^53 - 1).
+const _: () = assert!(NAT_MAX <= 9_007_199_254_740_991);
 
 /// How long one run of the condition command may take.
 pub(crate) const CONDITION_TIMEOUT_MS: u64 = 30_000;
@@ -116,31 +115,30 @@ fn unit_ms(unit: &str) -> Option<u64> {
     }
 }
 
-/// A positive amount JavaScript holds exactly and the wire can carry.
+/// A positive amount. The wire bounds the resulting count or total milliseconds.
 fn amount(digits: &str) -> Option<u64> {
-    digits
-        .parse::<u64>()
-        .ok()
-        .filter(|n| *n > 0 && *n <= MAX_SAFE_INTEGER && *n <= NAT_MAX)
+    digits.parse::<u64>().ok().filter(|n| *n > 0)
 }
 
 fn iterations(digits: &str) -> Result<LoopLimit, String> {
     amount(digits)
+        .filter(|iterations| *iterations <= NAT_MAX)
         .map(|iterations| LoopLimit::Iterations { iterations })
         .ok_or_else(|| "Loop count must be a positive integer.".to_owned())
 }
 
-fn duration(digits: &str, unit: u64) -> Result<u64, String> {
+fn add_duration(total: u64, digits: &str, unit: u64) -> Result<u64, &'static str> {
     amount(digits)
         .and_then(|n| n.checked_mul(unit))
-        .filter(|ms| *ms <= NAT_MAX)
-        .ok_or_else(|| "Loop duration must be positive.".to_owned())
+        .and_then(|ms| total.checked_add(ms))
+        .filter(|sum| *sum <= NAT_MAX)
+        .ok_or("Loop duration must be positive.")
 }
 
-/// A compact duration (`10m`, `1h30m`). Validate the entire shape before
-/// the amounts: `10x10` gets usage, not an unknown-unit error.
+/// A compact duration (`10m`, `1h30m`). Keep the first amount error, but
+/// check the whole shape: `10x10` gets usage, not an unknown-unit error.
 fn compound_duration(token: &str) -> Result<LoopLimit, String> {
-    let mut segments = Vec::new();
+    let mut total = Ok(0);
     let mut rest = token;
     while !rest.is_empty() {
         let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
@@ -152,42 +150,38 @@ fn compound_duration(token: &str) -> Result<LoopLimit, String> {
         if digits == 0 || letters == 0 {
             return Err(LOOP_USAGE.to_owned());
         }
-        segments.push((&rest[..digits], &after[..letters]));
+        total = total.and_then(|sum| {
+            let unit = unit_ms(&after[..letters])
+                .ok_or("Loop duration unit must be seconds, minutes, or hours.")?;
+            add_duration(sum, &rest[..digits], unit)
+        });
         rest = &after[letters..];
     }
-    let mut total: u64 = 0;
-    for (digits, unit) in segments {
-        let unit = unit_ms(unit)
-            .ok_or_else(|| "Loop duration unit must be seconds, minutes, or hours.".to_owned())?;
-        total = total
-            .checked_add(duration(digits, unit)?)
-            .filter(|sum| *sum <= NAT_MAX)
-            .ok_or_else(|| "Loop duration must be positive.".to_owned())?;
-    }
-    Ok(LoopLimit::Duration { duration_ms: total })
+    total
+        .map(|duration_ms| LoopLimit::Duration { duration_ms })
+        .map_err(str::to_owned)
 }
 
 /// Split an optional leading limit token off `input`.
 fn take_limit(input: &str) -> Result<(Option<LoopLimit>, &str), String> {
-    let (first, rest) = input.split_once(char::is_whitespace).unwrap_or((input, ""));
-    let rest = rest.trim();
-    let token = first.to_lowercase();
-    let unsigned = token.strip_prefix(['+', '-']).unwrap_or(&token);
+    let unsigned = input.strip_prefix(['+', '-']).unwrap_or(input);
     if !unsigned.starts_with(|c: char| c.is_ascii_digit()) {
         return Ok((None, input));
     }
-    if token.chars().all(|c| c.is_ascii_digit()) {
-        let unit_token = rest.split(char::is_whitespace).next().unwrap_or("");
-        if let Some(unit) = unit_ms(&unit_token.to_lowercase()) {
-            let duration_ms = duration(&token, unit)?;
-            return Ok((
-                Some(LoopLimit::Duration { duration_ms }),
-                rest[unit_token.len()..].trim(),
-            ));
-        }
-        return Ok((Some(iterations(&token)?), rest));
+    let (first, rest) = input.split_once(char::is_whitespace).unwrap_or((input, ""));
+    let rest = rest.trim();
+    if !first.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Ok((Some(compound_duration(&first.to_lowercase())?), rest));
     }
-    Ok((Some(compound_duration(&token)?), rest))
+    let unit_token = rest.split(char::is_whitespace).next().unwrap_or("");
+    let Some(unit) = unit_ms(&unit_token.to_lowercase()) else {
+        return Ok((Some(iterations(first)?), rest));
+    };
+    let duration_ms = add_duration(0, first, unit).map_err(str::to_owned)?;
+    Ok((
+        Some(LoopLimit::Duration { duration_ms }),
+        rest[unit_token.len()..].trim(),
+    ))
 }
 
 fn is_shell_space(c: char) -> bool {
