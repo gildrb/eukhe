@@ -11,7 +11,6 @@ use std::{
     io::{self, Read},
     iter,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError},
     time::Instant,
 };
 
@@ -21,8 +20,11 @@ use grep_searcher::{
     BinaryDetection, Searcher, SearcherBuilder, Sink, SinkContext, SinkContextKind, SinkMatch,
 };
 
-use super::{shown_path, ContextLine, GrepError, GrepMatch};
-use crate::{notice::Tally, scope::is_eukhe_temp};
+use super::{ContextLine, GrepError, GrepMatch};
+use crate::{
+    notice::Tally,
+    scope::{shown_path, SearchWalk},
+};
 
 /// Regex options of one search.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -246,36 +248,14 @@ pub(super) fn walk_files(
     let mentions_node_modules = globs
         .iter()
         .any(|(source, _)| source.contains("node_modules"));
-    let excluded = Arc::new(Mutex::new(Tally::default()));
-    let excluded_sink = Arc::clone(&excluded);
-    let filter_root = shown_root.to_owned();
-    let mut builder = ignore::WalkBuilder::new(root);
-    builder
-        .hidden(false)
-        .ignore(gitignore)
-        .git_ignore(gitignore)
-        .git_global(gitignore)
-        .git_exclude(gitignore)
-        .parents(gitignore)
-        .require_git(false)
-        .follow_links(false)
-        .sort_by_file_name(Ord::cmp)
-        .filter_entry(move |entry| {
-            let name = entry.file_name();
-            if is_eukhe_temp(name) {
-                return false;
-            }
-            let keep = name != ".git" && (mentions_node_modules || name != "node_modules");
-            if !keep {
-                excluded_sink
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .add(|| shown_path(&filter_root, entry.path()));
-            }
-            keep
-        });
+    let mut search = SearchWalk::new(root, shown_root, gitignore, mentions_node_modules);
     let mut walk = Walk::default();
-    for entry in builder.build() {
+    for entry in search
+        .builder
+        .hidden(false)
+        .sort_by_file_name(Ord::cmp)
+        .build()
+    {
         if Instant::now() >= deadline {
             return Err(GrepError::TimedOut);
         }
@@ -305,7 +285,7 @@ pub(super) fn walk_files(
             walk.files.push(entry.into_path());
         }
     }
-    walk.excluded = std::mem::take(&mut *excluded.lock().unwrap_or_else(PoisonError::into_inner));
+    walk.excluded = search.into_excluded();
     Ok(walk)
 }
 

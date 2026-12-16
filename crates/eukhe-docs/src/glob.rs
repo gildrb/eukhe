@@ -13,7 +13,6 @@ use std::{
     fs,
     num::NonZeroUsize,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant, UNIX_EPOCH},
 };
 
@@ -25,8 +24,8 @@ use crate::{
     notice::{Notice, NoticeKind, Tally},
     path_tree::format_grouped_paths,
     scope::{
-        glob_start, is_eukhe_temp, normalize_path_input, search_target, split_top_level_semicolons,
-        workspace_relative,
+        glob_start, normalize_path_input, search_target, split_top_level_semicolons,
+        workspace_relative, SearchWalk,
     },
 };
 
@@ -429,40 +428,20 @@ fn walk_target(
                 .max(1),
         )
     };
-    let excluded = Arc::new(Mutex::new(Tally::default()));
-    let excluded_sink = Arc::clone(&excluded);
-    let filter_root = root.to_owned();
-    let mut builder = ignore::WalkBuilder::new(&target.canonical);
-    builder
-        .hidden(!request.hidden)
-        .ignore(request.gitignore)
-        .git_ignore(request.gitignore)
-        .git_global(request.gitignore)
-        .git_exclude(request.gitignore)
-        .parents(request.gitignore)
-        .require_git(false)
-        .follow_links(false)
-        .max_depth(max_depth)
-        .filter_entry(move |entry| {
-            let name = entry.file_name();
-            if is_eukhe_temp(name) {
-                return false;
-            }
-            let kept = name != ".git" && (mentions_node_modules || name != "node_modules");
-            if !kept {
-                excluded_sink
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .add(|| {
-                        workspace_relative(&filter_root, entry.path())
-                            .unwrap_or_else(|_| entry.path().display().to_string())
-                    });
-            }
-            kept
-        });
+    let mut walk = SearchWalk::new(
+        &target.canonical,
+        root,
+        request.gitignore,
+        mentions_node_modules,
+    );
     let mut timed_out = false;
     let mut unreadable = Tally::default();
-    for entry in builder.build() {
+    for entry in walk
+        .builder
+        .hidden(!request.hidden)
+        .max_depth(max_depth)
+        .build()
+    {
         if Instant::now() >= deadline {
             timed_out = true;
             break;
@@ -501,7 +480,7 @@ fn walk_target(
         })?;
     }
     timed_out |= Instant::now() >= deadline;
-    let excluded = std::mem::take(&mut *excluded.lock().unwrap_or_else(PoisonError::into_inner));
+    let excluded = walk.into_excluded();
     Ok(WalkOutcome {
         timed_out,
         excluded,

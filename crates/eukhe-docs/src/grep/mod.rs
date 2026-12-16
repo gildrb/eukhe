@@ -38,7 +38,7 @@ use crate::{
         selector::{line_in_ranges, parse_selector, split_path_and_selector, LineRange, Selector},
         Row,
     },
-    scope::{glob_start, normalize_path_input, search_target, workspace_relative},
+    scope::{glob_start, normalize_path_input, search_target, shown_path, workspace_relative},
     store::{EditStore, MAX_SNAPSHOT_FILE_BYTES},
     text::{format_bytes, lf_text},
 };
@@ -1014,9 +1014,4 @@ fn render_file_matches(
         output.pop();
     }
     rows
-}
-
-/// `path` as a notice names it: relative to `root` when inside it.
-fn shown_path(root: &Path, path: &Path) -> String {
-    workspace_relative(root, path).unwrap_or_else(|_| path.display().to_string())
 }

@@ -7,7 +7,10 @@
 use std::{
     fs, io,
     path::{Component, Path, PathBuf},
+    sync::{Arc, Mutex, PoisonError},
 };
+
+use crate::notice::Tally;
 
 /// Trims whitespace and one pair of surrounding double quotes.
 pub(crate) fn normalize_path_input(input: &str) -> &str {
@@ -82,10 +85,57 @@ pub(crate) fn search_target(
 /// walks test it on every entry, too often to ask the core each time.
 const TEMP_PREFIX: &str = ".eukhe-tmp-";
 
-/// Whether `name` is a temporary file of a document write: grep and glob
-/// hide these names.
-pub(crate) fn is_eukhe_temp(name: &std::ffi::OsStr) -> bool {
-    name.as_encoded_bytes().starts_with(TEMP_PREFIX.as_bytes())
+/// The ignore and exclusion policy shared by grep and glob. The caller
+/// chooses hidden-file visibility, depth and traversal order.
+pub(crate) struct SearchWalk {
+    pub(crate) builder: ignore::WalkBuilder,
+    excluded: Arc<Mutex<Tally>>,
+}
+
+impl SearchWalk {
+    pub(crate) fn new(
+        root: &Path,
+        shown_root: &Path,
+        gitignore: bool,
+        mentions_node_modules: bool,
+    ) -> Self {
+        let excluded = Arc::new(Mutex::new(Tally::default()));
+        let excluded_sink = Arc::clone(&excluded);
+        let filter_root = shown_root.to_owned();
+        let mut builder = ignore::WalkBuilder::new(root);
+        builder
+            .ignore(gitignore)
+            .git_ignore(gitignore)
+            .git_global(gitignore)
+            .git_exclude(gitignore)
+            .parents(gitignore)
+            .require_git(false)
+            .follow_links(false)
+            .filter_entry(move |entry| {
+                let name = entry.file_name();
+                if name.as_encoded_bytes().starts_with(TEMP_PREFIX.as_bytes()) {
+                    return false;
+                }
+                let kept = name != ".git" && (mentions_node_modules || name != "node_modules");
+                if !kept {
+                    excluded_sink
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .add(|| shown_path(&filter_root, entry.path()));
+                }
+                kept
+            });
+        Self { builder, excluded }
+    }
+
+    pub(crate) fn into_excluded(self) -> Tally {
+        std::mem::take(&mut *self.excluded.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+/// `path` as a notice names it: relative to `root` when inside it.
+pub(crate) fn shown_path(root: &Path, path: &Path) -> String {
+    workspace_relative(root, path).unwrap_or_else(|_| path.display().to_string())
 }
 
 /// `path` relative to `root` with `/` separators; a path outside `root` stays
