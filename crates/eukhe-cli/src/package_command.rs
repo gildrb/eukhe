@@ -39,71 +39,7 @@ enum PackageCommand {
     List,
 }
 
-impl PackageCommand {
-    /// Install and remove manage one named package source; update and list
-    /// cover every installed package.
-    fn takes_source(self) -> bool {
-        matches!(self, Self::Install | Self::Remove)
-    }
-
-    fn usage(self) -> String {
-        match self {
-            PackageCommand::Install => format!("{APP_NAME} package install <source> [--local]"),
-            PackageCommand::Remove => format!("{APP_NAME} package remove <source> [--local]"),
-            PackageCommand::Update => format!("{APP_NAME} package update [source]"),
-            PackageCommand::List => format!("{APP_NAME} package list"),
-        }
-    }
-}
-
-#[derive(Debug, Default)]
-struct PackageCommandOptions {
-    local: bool,
-    help: bool,
-    invalid_option: Option<String>,
-    invalid_argument: Option<String>,
-    source: Option<String>,
-}
-
-fn parse_package_command(args: &[String]) -> Option<(PackageCommand, PackageCommandOptions)> {
-    let command = match args.first().map(String::as_str) {
-        Some("uninstall" | "remove") => Some(PackageCommand::Remove),
-        Some("install") => Some(PackageCommand::Install),
-        Some("update") => Some(PackageCommand::Update),
-        Some("list") => Some(PackageCommand::List),
-        _ => None,
-    }?;
-    let mut options = PackageCommandOptions::default();
-    for arg in &args[1..] {
-        let arg = arg.as_str();
-        match arg {
-            "-h" | "--help" => {
-                options.help = true;
-            }
-            "--local" if command.takes_source() => {
-                options.local = true;
-            }
-            _ if arg.starts_with('-') => {
-                options
-                    .invalid_option
-                    .get_or_insert_with(|| arg.to_string());
-            }
-            _ => {
-                if options.source.is_none() {
-                    options.source = Some(arg.to_string());
-                } else {
-                    options
-                        .invalid_argument
-                        .get_or_insert_with(|| arg.to_string());
-                }
-            }
-        }
-    }
-    Some((command, options))
-}
-
-fn print_package_command_help(command: PackageCommand) {
-    let usage = command.usage();
+fn print_package_command_help(command: PackageCommand, usage: std::fmt::Arguments<'_>) {
     match command {
         PackageCommand::Install => println!(
             "Usage:\n  {usage}\n\nInstall a package and add it to settings.\n\nOptions:\n  --local    Install project-locally ({CONFIG_DIR_NAME}/settings.json)\n\nExamples:\n  {APP_NAME} package install npm:@foo/bar\n  {APP_NAME} package install git:github.com/user/repo\n  {APP_NAME} package install git:git@github.com:user/repo\n  {APP_NAME} package install https://github.com/user/repo\n  {APP_NAME} package install ssh://git@github.com/user/repo\n  {APP_NAME} package install ./local/path\n"
@@ -123,74 +59,59 @@ fn print_package_command_help(command: PackageCommand) {
 /// Run a package command, mirroring `handlePackageCommand`: validation and
 /// help here, the package manager subsystem below.
 pub fn handle_package_command(args: &[String]) -> PackageCommandOutcome {
-    let Some((command, options)) = parse_package_command(args) else {
-        return PackageCommandOutcome { exit_code: None };
+    let (command, command_name, operands) = match args.first().map(String::as_str) {
+        Some("install") => (PackageCommand::Install, "install", " <source> [--local]"),
+        Some("remove" | "uninstall") => (PackageCommand::Remove, "remove", " <source> [--local]"),
+        Some("update") => (PackageCommand::Update, "update", " [source]"),
+        Some("list") => (PackageCommand::List, "list", ""),
+        _ => return HANDLED_OK,
     };
-    let command_name = match command {
-        PackageCommand::Install => "install",
-        PackageCommand::Remove => "remove",
-        PackageCommand::Update => "update",
-        PackageCommand::List => "list",
-    };
-
-    if options.help {
-        print_package_command_help(command);
-        return HANDLED_OK;
+    let usage = format_args!("{APP_NAME} package {command_name}{operands}");
+    let accepts_local = matches!(command, PackageCommand::Install | PackageCommand::Remove);
+    let mut scope = UserOrProject::User;
+    let mut source = None;
+    let mut invalid_option = None;
+    let mut invalid_argument = None;
+    for arg in &args[1..] {
+        match arg.as_str() {
+            "-h" | "--help" => {
+                print_package_command_help(command, usage);
+                return HANDLED_OK;
+            }
+            "--local" if accepts_local => scope = UserOrProject::Project,
+            option if option.starts_with('-') => {
+                invalid_option.get_or_insert(option);
+            }
+            value if source.is_none() => source = Some(value),
+            extra => {
+                invalid_argument.get_or_insert(extra);
+            }
+        }
     }
 
-    if let Some(invalid_option) = &options.invalid_option {
-        if invalid_option == "-l" && command.takes_source() {
+    if let Some(invalid_option) = invalid_option {
+        if invalid_option == "-l" && accepts_local {
             return fail_usage("Option -l was removed. Use \"--local\".", None);
         }
         return fail_usage(
             &format!("Unknown option {invalid_option} for \"{command_name}\"."),
-            Some(&format!(
-                "Use \"{APP_NAME} --help\" or \"{}\".",
-                command.usage()
-            )),
+            Some(&format!("Use \"{APP_NAME} --help\" or \"{usage}\".")),
         );
     }
-    if let Some(invalid_argument) = &options.invalid_argument {
+    if let Some(invalid_argument) = invalid_argument {
         return fail_usage(
             &format!("Unexpected argument {invalid_argument}."),
-            Some(&format!("Usage: {}", command.usage())),
+            Some(&format!("Usage: {usage}")),
         );
     }
-    if command.takes_source() && options.source.is_none() {
-        return fail_usage(
+
+    match (command, source) {
+        (PackageCommand::Install | PackageCommand::Remove, None) => fail_usage(
             &format!("Missing {command_name} source."),
-            Some(&format!("Usage: {}", command.usage())),
-        );
-    }
-
-    // Everything past this point runs the package manager subsystem.
-    let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-    let agent_dir = get_agent_dir();
-    let mut settings = eukhe_core::settings::SettingsManager::create(&cwd, &agent_dir);
-    report_settings_errors(&mut settings, "package command");
-
-    let mut manager = PackageManager::new(cwd, agent_dir, settings);
-    manager.set_progress_callback(Box::new(|event: &ProgressEvent| {
-        if event.kind == ProgressEventKind::Start {
-            // Progress belongs on stderr; stdout is the result's stream.
-            if let Some(message) = &event.message {
-                eprintln!("{message}");
-            }
-        }
-    }));
-
-    let scope = if options.local {
-        UserOrProject::Project
-    } else {
-        UserOrProject::User
-    };
-
-    // The TS `handlePackageCommand` shape: one outcome per case, the exit
-    // code the case itself decides.
-    match command {
-        PackageCommand::Install => {
-            let source = options.source.as_deref().expect("checked above");
-            match manager.install_and_persist(source, scope) {
+            Some(&format!("Usage: {usage}")),
+        ),
+        (PackageCommand::Install, Some(source)) => {
+            match package_manager().install_and_persist(source, scope) {
                 Ok(()) => {
                     println!("Installed {source}");
                     HANDLED_OK
@@ -198,9 +119,8 @@ pub fn handle_package_command(args: &[String]) -> PackageCommandOutcome {
                 Err(error) => fail(&error.to_string(), None),
             }
         }
-        PackageCommand::Remove => {
-            let source = options.source.as_deref().expect("checked above");
-            match manager.remove_and_persist(source, scope) {
+        (PackageCommand::Remove, Some(source)) => {
+            match package_manager().remove_and_persist(source, scope) {
                 Ok(true) => {
                     println!("Removed {source}");
                     HANDLED_OK
@@ -217,22 +137,36 @@ pub fn handle_package_command(args: &[String]) -> PackageCommandOutcome {
                 Err(error) => fail(&error.to_string(), None),
             }
         }
-        PackageCommand::List => {
-            print_package_list(&manager.list_configured_packages());
+        (PackageCommand::List, _) => {
+            print_package_list(&package_manager().list_configured_packages());
             HANDLED_OK
         }
-        PackageCommand::Update => {
-            let source = options.source.as_deref();
-            if let Err(error) = manager.update(source) {
-                return fail(&error.to_string(), None);
+        (PackageCommand::Update, source) => match package_manager().update(source) {
+            Ok(()) => {
+                println!("Updated {}", source.unwrap_or("packages"));
+                HANDLED_OK
             }
-            match source {
-                Some(source) => println!("Updated {source}"),
-                None => println!("Updated packages"),
-            }
-            HANDLED_OK
-        }
+            Err(error) => fail(&error.to_string(), None),
+        },
     }
+}
+
+fn package_manager() -> PackageManager {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    let agent_dir = get_agent_dir();
+    let mut settings = eukhe_core::settings::SettingsManager::create(&cwd, &agent_dir);
+    report_settings_errors(&mut settings, "package command");
+
+    let mut manager = PackageManager::new(cwd, agent_dir, settings);
+    manager.set_progress_callback(Box::new(|event: &ProgressEvent| {
+        if event.kind == ProgressEventKind::Start {
+            // Progress belongs on stderr; stdout is the result's stream.
+            if let Some(message) = &event.message {
+                eprintln!("{message}");
+            }
+        }
+    }));
+    manager
 }
 
 /// Print the configured package list (user section, then project section).
@@ -247,11 +181,11 @@ fn print_package_list(packages: &[eukhe_core::packages::ConfiguredPackage]) {
         ("User packages:", UserOrProject::User),
         ("Project packages:", UserOrProject::Project),
     ] {
-        let section: Vec<_> = packages
+        let mut section = packages
             .iter()
             .filter(|package| package.scope == scope)
-            .collect();
-        if section.is_empty() {
+            .peekable();
+        if section.peek().is_none() {
             continue;
         }
         if printed {
@@ -259,19 +193,15 @@ fn print_package_list(packages: &[eukhe_core::packages::ConfiguredPackage]) {
         }
         printed = true;
         println!("{heading}");
-        for package in &section {
+        for package in section {
             print_configured_package(package);
         }
     }
 }
 
 fn print_configured_package(package: &eukhe_core::packages::ConfiguredPackage) {
-    let display = if package.filtered {
-        format!("{} (filtered)", package.source)
-    } else {
-        package.source.clone()
-    };
-    println!("  {display}");
+    let suffix = if package.filtered { " (filtered)" } else { "" };
+    println!("  {}{suffix}", package.source);
     if let Some(installed_path) = &package.installed_path {
         println!("    {}", installed_path.display());
     }
