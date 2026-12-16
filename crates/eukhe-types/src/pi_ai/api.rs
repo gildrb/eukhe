@@ -45,7 +45,11 @@ impl Api {
     /// [`Self::Other`](enum@Self::Other).
     #[must_use]
     pub fn parse(value: &str) -> Self {
-        KnownApi::parse(value).map_or_else(|| Self::Other(value.to_owned()), Self::Known)
+        Self::from_word(value)
+    }
+
+    fn from_word(value: impl AsRef<str> + Into<String>) -> Self {
+        KnownApi::parse(value.as_ref()).map_or_else(|| Self::Other(value.into()), Self::Known)
     }
 }
 
@@ -75,7 +79,7 @@ impl serde::Serialize for Api {
 
 impl<'de> serde::Deserialize<'de> for Api {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Ok(Self::parse(&String::deserialize(deserializer)?))
+        String::deserialize(deserializer).map(Self::from_word)
     }
 }
 
@@ -174,7 +178,11 @@ impl ProviderId {
     /// [`Self::Other`](enum@Self::Other).
     #[must_use]
     pub fn parse(value: &str) -> Self {
-        KnownProvider::parse(value).map_or_else(|| Self::Other(value.to_owned()), Self::Known)
+        Self::from_word(value)
+    }
+
+    fn from_word(value: impl AsRef<str> + Into<String>) -> Self {
+        KnownProvider::parse(value.as_ref()).map_or_else(|| Self::Other(value.into()), Self::Known)
     }
 }
 
@@ -204,7 +212,7 @@ impl serde::Serialize for ProviderId {
 
 impl<'de> serde::Deserialize<'de> for ProviderId {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Ok(Self::parse(&String::deserialize(deserializer)?))
+        String::deserialize(deserializer).map(Self::from_word)
     }
 }
 

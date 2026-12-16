@@ -88,9 +88,13 @@ macro_rules! open_string_enum {
             /// [`Self::Other`](enum@Self::Other).
             #[must_use]
             pub fn parse(value: &str) -> Self {
-                match value {
+                Self::from_word(value)
+            }
+
+            fn from_word(value: impl AsRef<str> + Into<String>) -> Self {
+                match value.as_ref() {
                     $($value => Self::$variant,)+
-                    other => Self::Other(other.to_owned()),
+                    _ => Self::Other(value.into()),
                 }
             }
         }
@@ -109,7 +113,7 @@ macro_rules! open_string_enum {
 
         impl<'de> serde::Deserialize<'de> for $name {
             fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-                Ok(Self::parse(&String::deserialize(deserializer)?))
+                String::deserialize(deserializer).map(Self::from_word)
             }
         }
     };
