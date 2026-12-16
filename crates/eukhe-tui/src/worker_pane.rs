@@ -290,6 +290,7 @@ impl WorkerPane {
         stream_event: Option<&StreamUpdate>,
     ) {
         let (blocks, tool_calls) = crate::snapshot::assistant_message_parts(message);
+        let has_tool_calls = !tool_calls.is_empty();
         // An entry still streaming at a message_start never got its
         // message_end: the starting message takes its place (see
         // `SessionUi::apply_assistant_message`); the reply the attach
@@ -314,20 +315,20 @@ impl WorkerPane {
         } else {
             crate::snapshot::assistant_error_row(message, &tool_calls)
         };
-        let has_tool_calls = !tool_calls.is_empty();
-        let open = self
-            .streaming_index
-            .filter(|index| matches!(self.view.chat.get(*index), Some(ChatEntry::Assistant(_))));
+        let open = self.streaming_index.and_then(|index| {
+            let ChatEntry::Assistant(entry) = self.view.chat.get_mut(index)? else {
+                return None;
+            };
+            Some((index, entry))
+        });
         match open {
-            Some(index) => {
-                if let Some(ChatEntry::Assistant(entry)) = self.view.chat.get_mut(index) {
-                    entry.blocks = blocks;
-                    entry.has_tool_calls = has_tool_calls;
-                    entry.streaming = streaming;
-                    if let Some(error) = &error {
-                        entry.error = Some(error.text.clone());
-                        entry.aborted = error.aborted;
-                    }
+            Some((index, entry)) => {
+                entry.blocks = blocks;
+                entry.has_tool_calls = has_tool_calls;
+                entry.streaming = streaming;
+                if let Some(error) = error {
+                    entry.error = Some(error.text);
+                    entry.aborted = error.aborted;
                 }
                 self.view.mark_entry_stale(index);
             }
@@ -337,8 +338,8 @@ impl WorkerPane {
                         blocks,
                         has_tool_calls,
                         streaming,
-                        error: error.as_ref().map(|error| error.text.clone()),
                         aborted: error.as_ref().is_some_and(|error| error.aborted),
+                        error: error.map(|error| error.text),
                     },
                 )));
                 self.streaming_index = Some(self.view.chat.len() - 1);
@@ -363,17 +364,25 @@ impl WorkerPane {
         is_error: bool,
         partial: bool,
     ) {
-        let Some(index) = self.view.chat.iter().rposition(
-            |entry| matches!(entry, ChatEntry::Tool(card) if card.id == tool_call_id && !card.aborted),
-        ) else {
+        let Some((index, card)) =
+            self.view
+                .chat
+                .iter_mut()
+                .enumerate()
+                .rev()
+                .find_map(|(index, entry)| {
+                    let ChatEntry::Tool(card) = entry else {
+                        return None;
+                    };
+                    (card.id == tool_call_id && !card.aborted).then_some((index, card))
+                })
+        else {
             return;
         };
-        if let Some(ChatEntry::Tool(card)) = self.view.chat.get_mut(index) {
-            card.result = Some(ToolResultView::new(card.name.as_str(), result, is_error));
-            card.result_partial = partial;
-            if !partial {
-                card.ended_at = Some(std::time::Instant::now());
-            }
+        card.result = Some(ToolResultView::new(card.name.as_str(), result, is_error));
+        card.result_partial = partial;
+        if !partial {
+            card.ended_at = Some(std::time::Instant::now());
         }
         self.view.mark_entry_stale(index);
     }

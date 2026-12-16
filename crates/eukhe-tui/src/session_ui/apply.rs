@@ -705,16 +705,21 @@ impl SessionUi {
                 // its text; the outcome row carries its failure.
                 while pop_superseded_attempt_row(view).is_some() {}
                 self.retry_popped_attempt = None;
-                if let Some(index) = view
-                    .chat
-                    .iter()
-                    .rposition(|shown| matches!(shown, ChatEntry::Assistant(_)))
+                if let Some((index, reply)) =
+                    view.chat
+                        .iter_mut()
+                        .enumerate()
+                        .rev()
+                        .find_map(|(index, shown)| {
+                            let ChatEntry::Assistant(reply) = shown else {
+                                return None;
+                            };
+                            Some((index, reply))
+                        })
                 {
-                    if let Some(ChatEntry::Assistant(reply)) = view.chat.get_mut(index) {
-                        if reply.error.is_some() && !reply.aborted && !reply.blocks.is_empty() {
-                            reply.error = None;
-                            view.mark_entry_stale(index);
-                        }
+                    if reply.error.is_some() && !reply.aborted && !reply.blocks.is_empty() {
+                        reply.error = None;
+                        view.mark_entry_stale(index);
                     }
                 }
                 self.push_turn_row(entry, view);
@@ -756,7 +761,7 @@ impl SessionUi {
                     // TS `tool_execution_start` re-registers the call in the
                     // pending map (a card may predate a pending-state reset or
                     // arrive without its own streamed frame).
-                    self.pending_tools.insert(tool_call_id.clone());
+                    self.pending_tools.insert(tool_call_id);
                     Self::set_working_phase(TurnPhase::RunningTool, view);
                 }
             }
