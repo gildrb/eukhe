@@ -51,19 +51,6 @@ pub enum PathClass {
     Secret,
 }
 
-impl PathClass {
-    /// The class's wire name.
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Inside => "inside",
-            Self::Outside => "outside",
-            Self::Protected => "protected",
-            Self::Secret => "secret",
-        }
-    }
-}
-
 /// One rule of the protected set.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PathRule {
