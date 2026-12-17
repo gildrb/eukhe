@@ -483,15 +483,12 @@ fn retry_after_seconds(value: &str) -> Option<f64> {
 
 /// `parseRfc7231DateTime` for the IMF-fixdate form (`Sun, 06 Nov 1994 08:49:37 GMT`).
 fn js_date_parse_http(value: &str) -> Option<f64> {
-    const MONTHS: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
     let mut parts = value.split(' ').skip(1);
     let day = parts.next()?;
     let month = parts.next()?;
     let year = parts.next()?;
     let time = parts.next()?;
-    let month_index = MONTHS.iter().position(|name| *name == month)? + 1;
+    let month_index = crate::utils::provider_retry::month_ordinal(month)?;
     let parsed = js_date_parse(&format!("{year}-{month_index:02}-{day:0>2}T{time}Z"));
     (!parsed.is_nan()).then_some(parsed)
 }

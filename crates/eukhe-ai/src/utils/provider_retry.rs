@@ -142,23 +142,23 @@ fn server_delay_ms(headers: &HeaderMap) -> Option<f64> {
     delay.is_finite().then_some(delay)
 }
 
+/// The twelve English month spellings, in calendar order; a month's ordinal
+/// is its index plus one. Exact case: both header parsers accept only these
+/// spellings.
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
 /// Month spelling and clock acceptance differ across provider headers.
 fn month_number(name: &[u8]) -> Option<u8> {
-    match name {
-        b"Jan" => Some(1),
-        b"Feb" => Some(2),
-        b"Mar" => Some(3),
-        b"Apr" => Some(4),
-        b"May" => Some(5),
-        b"Jun" => Some(6),
-        b"Jul" => Some(7),
-        b"Aug" => Some(8),
-        b"Sep" => Some(9),
-        b"Oct" => Some(10),
-        b"Nov" => Some(11),
-        b"Dec" => Some(12),
-        _ => None,
-    }
+    let name = std::str::from_utf8(name).ok()?;
+    month_ordinal(name)
+}
+
+/// The calendar ordinal of an exact spelling from [`MONTHS`].
+pub(crate) fn month_ordinal(name: &str) -> Option<u8> {
+    let position = MONTHS.iter().position(|month| *month == name)?;
+    u8::try_from(position + 1).ok()
 }
 
 fn folded_month(name: &str) -> Option<u8> {
