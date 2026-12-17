@@ -42,8 +42,9 @@ use eukhe_durable::types::{
     TaskId, TaskOptions, TaskOutcome, TaskOwnership,
 };
 use eukhe_types::pi_ai::{
-    AssistantContentBlock, AssistantMessage, IndexMap, JsonObject as PiJsonObject,
-    JsonValue as PiJsonValue, Message, StopReason, TextContent, UserContent, UserContentBlock,
+    AssistantContentBlock, AssistantMessage, ContentBlockText, IndexMap,
+    JsonObject as PiJsonObject, JsonValue as PiJsonValue, Message, StopReason, TextContent,
+    UserContent, UserContentBlock,
 };
 use futures::FutureExt;
 use serde::{Deserialize, Serialize};
@@ -367,10 +368,7 @@ fn text_of(message: &AssistantMessage) -> String {
     message
         .content
         .iter()
-        .filter_map(|content| match content {
-            AssistantContentBlock::Text(text) => Some(text.text.as_ref()),
-            AssistantContentBlock::Thinking(_) | AssistantContentBlock::ToolCall(_) => None,
-        })
+        .filter_map(AssistantContentBlock::text_block)
         .collect()
 }
 
