@@ -12,14 +12,11 @@ use crate::write::WriteRefusal;
 /// Failure raised while parsing, locating, staging, or writing an edit.
 #[derive(Debug, thiserror::Error)]
 pub enum EditError {
-    /// The wire payload could not be parsed. `line` is the 1-indexed payload
-    /// line when the parser knows it.
+    /// The wire payload could not be parsed.
     #[error("{message}")]
     Parse {
         /// Message.
         message: String,
-        /// Line.
-        line: Option<u32>,
     },
     /// A section body did not parse.
     #[error(transparent)]
@@ -56,19 +53,10 @@ pub enum EditError {
 }
 
 impl EditError {
-    /// Parse failure without a line number.
+    /// Parse failure.
     pub fn parse(message: impl Into<String>) -> Self {
         Self::Parse {
             message: message.into(),
-            line: None,
-        }
-    }
-
-    /// Parse failure at a known payload line.
-    pub fn parse_at(message: impl Into<String>, line: u32) -> Self {
-        Self::Parse {
-            message: message.into(),
-            line: Some(line),
         }
     }
 
@@ -80,12 +68,6 @@ impl EditError {
     /// Match failure carrying a preformatted message.
     pub fn matched(message: impl Into<String>) -> Self {
         Self::Match(message.into())
-    }
-
-    /// Whether this is `File not found` (ENOENT) for the given path.
-    #[must_use]
-    pub fn is_not_found(&self) -> bool {
-        matches!(self, Self::Io { source, .. } if source.kind() == std::io::ErrorKind::NotFound)
     }
 }
 
