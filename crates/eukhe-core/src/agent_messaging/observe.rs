@@ -320,12 +320,9 @@ fn user_content_text(content: &eukhe_types::ai::UserContent, mut append: impl Fn
 }
 
 fn blocks_text(blocks: &[eukhe_types::ai::UserContentBlock]) -> impl Iterator<Item = &str> {
-    blocks.iter().filter_map(|block| match block {
-        eukhe_types::ai::UserContentBlock::Text(text) => Some(&*text.text),
-        eukhe_types::ai::UserContentBlock::Image(_) | eukhe_types::ai::UserContentBlock::Raw(_) => {
-            None
-        }
-    })
+    blocks
+        .iter()
+        .filter_map(eukhe_types::ai::UserContentBlock::tagged_text)
 }
 
 fn preview_value(preview: &AgentObserveMessagePreview) -> Value {

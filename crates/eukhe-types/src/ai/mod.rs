@@ -184,6 +184,16 @@ impl<'de> Deserialize<'de> for UserContentBlock {
 }
 
 impl UserContentBlock {
+    /// Text of a modeled text block; an image or an un-modeled raw block
+    /// is not text here, even when the raw block carries a `text` field.
+    #[must_use]
+    pub fn tagged_text(&self) -> Option<&str> {
+        match self {
+            Self::Text(content) => Some(&content.text),
+            Self::Image(_) | Self::Raw(_) => None,
+        }
+    }
+
     /// Text carried by this block for provider payload conversion: the modeled
     /// text, or the `text` string of an un-modeled block (live session files
     /// carry bare `{"text": ...}` blocks with no `type` tag, and a provider
@@ -242,6 +252,20 @@ impl UserContent {
         }
     }
 
+    /// Concatenated text of the modeled text blocks, joined with
+    /// `separator`; a string is returned as-is.
+    #[must_use]
+    pub fn tagged_text_joined(&self, separator: &str) -> String {
+        match self {
+            Self::Text(text) => text.clone(),
+            Self::Blocks(blocks) => blocks
+                .iter()
+                .filter_map(UserContentBlock::tagged_text)
+                .collect::<Vec<_>>()
+                .join(separator),
+        }
+    }
+
     /// Concatenated text of all text blocks (string content is returned as-is).
     ///
     /// Tag-strict like the TS text extraction (`block.type === "text"`):
@@ -249,17 +273,7 @@ impl UserContent {
     /// even when they carry a bare `text` field.
     #[must_use]
     pub fn text(&self) -> String {
-        match self {
-            UserContent::Text(text) => text.clone(),
-            UserContent::Blocks(blocks) => blocks
-                .iter()
-                .filter_map(|b| match b {
-                    UserContentBlock::Text(t) => Some(t.text.clone()),
-                    UserContentBlock::Image(_) | UserContentBlock::Raw(_) => None,
-                })
-                .collect::<Vec<_>>()
-                .join(" "),
-        }
+        self.tagged_text_joined(" ")
     }
 }
 

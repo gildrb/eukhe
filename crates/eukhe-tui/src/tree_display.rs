@@ -53,16 +53,7 @@ fn normalize(s: &str) -> String {
 }
 
 fn user_content_text(content: &eukhe_types::ai::UserContent) -> String {
-    match content {
-        eukhe_types::ai::UserContent::Text(text) => text.clone(),
-        eukhe_types::ai::UserContent::Blocks(blocks) => blocks
-            .iter()
-            .filter_map(|block| match block {
-                eukhe_types::ai::UserContentBlock::Text(text) => Some(text.text.as_ref()),
-                _ => None,
-            })
-            .collect(),
-    }
+    content.tagged_text_joined("")
 }
 
 /// Text content of a message, capped (TS `extractContent`, 200 chars).

@@ -185,10 +185,7 @@ fn truncate_for_summary(text: &str, max_chars: usize) -> String {
 fn block_text(blocks: &[UserContentBlock]) -> String {
     blocks
         .iter()
-        .filter_map(|block| match block {
-            UserContentBlock::Text(text) => Some(text.text.as_ref()),
-            UserContentBlock::Image(_) | UserContentBlock::Raw(_) => None,
-        })
+        .filter_map(UserContentBlock::tagged_text)
         .collect()
 }
 
