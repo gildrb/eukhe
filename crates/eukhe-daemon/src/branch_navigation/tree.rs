@@ -18,6 +18,7 @@ use crate::types::text_blocks;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use eukhe_ai::utils::text::MessageContent;
 use eukhe_chord::context::Context;
 use eukhe_core::durable::{hidden_input, BranchSummaryData, BRANCH_SUMMARY_ENTRY, CUSTOM_ENTRY};
 use eukhe_durable::entries::{COMPACTION_ENTRY, USER_ENTRY};
@@ -27,7 +28,7 @@ use eukhe_durable::types::{
     ConversationId, ConversationParent, ConversationQuery, ConversationRecord, Cursor, EntryId,
     EntryQuery, EntryRecord, Storage,
 };
-use eukhe_types::pi_ai::{ContentBlockText, Message, UserContent, UserContentBlock};
+use eukhe_types::pi_ai::Message;
 use serde_json::{json, Value};
 
 use crate::worker::durable_host::wire_messages::{
@@ -243,13 +244,7 @@ pub(crate) fn user_entry_text(record: &EntryRecord) -> Option<String> {
     let Some(Message::User(message)) = record.model.as_deref().and_then(<[Message]>::first) else {
         return None;
     };
-    let text = match &message.content {
-        UserContent::Text(text) => text.clone(),
-        UserContent::Blocks(blocks) => blocks
-            .iter()
-            .filter_map(UserContentBlock::text_block)
-            .collect::<String>(),
-    };
+    let text = message.content.content_text("").into_owned();
     (!text.is_empty()).then_some(text)
 }
 
