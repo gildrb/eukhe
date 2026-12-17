@@ -95,7 +95,15 @@ pub struct AuthApiKeyResult {
 /// testable without network flows.
 pub trait OAuthIntegration: Send + Sync {
     /// The resolved API key for stored OAuth credentials (bearer/token form).
-    fn api_key_for(&self, provider_id: &str, credential: &AuthCredential) -> Option<String>;
+    ///
+    /// An OAuth credential's access token is its key; stored API keys and
+    /// static MCP tokens resolve to none.
+    fn api_key_for(&self, _provider_id: &str, credential: &AuthCredential) -> Option<String> {
+        match credential {
+            AuthCredential::Oauth { access, .. } => Some(access.clone()),
+            AuthCredential::ApiKey { .. } | AuthCredential::McpStaticToken { .. } => None,
+        }
+    }
     /// Refresh an expired credential.
     ///
     /// # Errors

@@ -193,13 +193,6 @@ impl ProviderOAuth {
 }
 
 impl crate::auth::OAuthIntegration for ProviderOAuth {
-    fn api_key_for(&self, _provider: &str, credential: &AuthCredential) -> Option<String> {
-        match credential {
-            AuthCredential::Oauth { access, .. } => Some(access.clone()),
-            AuthCredential::ApiKey { .. } | AuthCredential::McpStaticToken { .. } => None,
-        }
-    }
-
     fn refresh(
         &self,
         provider_id: &str,
