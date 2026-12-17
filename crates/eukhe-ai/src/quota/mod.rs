@@ -131,22 +131,6 @@ impl QuotaBoard {
         BOARD.updates.subscribe()
     }
 
-    /// The board's reading for `credential`, else one read from the
-    /// provider's plan usage endpoint ([`fetch_plan_quota`]).
-    ///
-    /// # Errors
-    ///
-    /// The endpoint read failed.
-    pub async fn latest_or_fetch(
-        provider: &str,
-        credential: &PlanCredential<'_>,
-    ) -> Result<Option<PlanQuota>, QuotaError> {
-        match Self::latest_for(provider, &CredentialId::of(credential.access)) {
-            Some(reading) => Ok(Some(reading)),
-            None => fetch_plan_quota(provider, credential).await,
-        }
-    }
-
     fn readings() -> std::sync::MutexGuard<'static, HashMap<(String, CredentialId), PlanQuota>> {
         BOARD
             .readings

@@ -149,12 +149,6 @@ pub const fn to_google_thinking_level(
     }
 }
 
-/// TS `toGoogleSdkThinkingLevel`: the SDK enum shares the wire values.
-#[must_use]
-pub const fn to_google_sdk_thinking_level(level: GoogleApiThinkingLevel) -> &'static str {
-    level.as_str()
-}
-
 /// TS `getDisabledGoogleThinkingConfig`: the `ThinkingConfig` that turns
 /// thinking off (or as low as the model allows). A zero budget sends no
 /// thought summaries (`includeThoughts: false`).
