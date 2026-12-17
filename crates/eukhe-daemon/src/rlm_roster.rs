@@ -169,7 +169,7 @@ pub(crate) fn bucket_by_family(
 /// Lifecycle for an off-daemon session (TS `inactiveLifecycleForSession`):
 /// explicit archived/crash markers stay archived, everything else is live
 /// once a message exists, draft otherwise.
-fn inactive_lifecycle(info: &SessionInfo) -> &'static str {
+pub(crate) fn inactive_lifecycle(info: &SessionInfo) -> &'static str {
     match info.state.as_deref() {
         Some("archived" | "crash") => "archived",
         _ if info.message_count > 0 => "live",
