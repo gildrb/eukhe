@@ -12,7 +12,6 @@ use anyhow::Context;
 use eukhe_client::daemon_client::{DaemonClient, DaemonClientEvent};
 use eukhe_client::restart::{plan, SharedRestarter, Target};
 use eukhe_tui::client_settings::{all_roles_note, ClientSettings};
-use eukhe_types::ai::{UserContent, UserContentBlock};
 use eukhe_types::daemon::{
     DaemonCommand, MemoryReply, MemorySnapshot, PromptInput, SessionEvent, StreamingBehavior,
     WaitingOn,
@@ -1188,7 +1187,7 @@ impl<L: DaemonLauncher> Gateway<L> {
             ..
         } = event
         {
-            let text = user_text(user.content);
+            let text = user.content.tagged_text_joined("\n\n");
             if let Some(index) = self.sent_prompts.iter().position(|sent| *sent == text) {
                 self.sent_prompts.remove(index);
             } else if self.leave_floor().is_some() {
@@ -1467,21 +1466,6 @@ fn root_heartbeat(active_session_id: &str, schedule: &str) -> DaemonCommand {
         delivery_mode: None,
         promote_owned_session: None,
         rest: Map::default(),
-    }
-}
-
-/// The text of a user message: its text blocks, blank-line separated.
-fn user_text(content: UserContent) -> String {
-    match content {
-        UserContent::Text(text) => text,
-        UserContent::Blocks(blocks) => blocks
-            .iter()
-            .filter_map(|block| match block {
-                UserContentBlock::Text(text) => Some(text.text.as_ref()),
-                UserContentBlock::Image(_) | UserContentBlock::Raw(_) => None,
-            })
-            .collect::<Vec<_>>()
-            .join("\n\n"),
     }
 }
 
