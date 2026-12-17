@@ -196,7 +196,10 @@ pub fn parse_limit(
 /// The `key=value` words of `/budget set`, `/budget add` and `/b`:
 /// `cost`, `tokens`, `time`, `calls` and `requests`, any subset, each at
 /// most once; `unlimited` only where `unlimited` is a limit (`set`).
-fn assignments(text: &str, unlimited: bool) -> Result<RunLimits, BudgetTextError> {
+fn assignments(
+    text: &str,
+    read: impl Fn(BudgetDimension, &str, &str) -> Result<LimitValue, BudgetTextError>,
+) -> Result<RunLimits, BudgetTextError> {
     let mut limits = RunLimits::default();
     for word in text.split_whitespace() {
         let unknown = || BudgetTextError::UnknownWord {
@@ -209,12 +212,7 @@ fn assignments(text: &str, unlimited: bool) -> Result<RunLimits, BudgetTextError
                 name: key.to_string(),
             });
         }
-        let limit = if unlimited {
-            parse_limit(dimension, key, value)?
-        } else {
-            LimitValue::At(parse_amount(dimension, key, value)?)
-        };
-        limits = limits.with(dimension, Some(limit));
+        limits = limits.with(dimension, Some(read(dimension, key, value)?));
     }
     if limits.is_unset() {
         return Err(BudgetTextError::NoAmount);
@@ -242,7 +240,10 @@ pub fn key_dimension(key: &str) -> Option<BudgetDimension> {
 /// A word that is not `key=value` with one of the five keys, a key given
 /// twice, no word at all, or a value [`parse_amount`] refuses.
 pub fn parse_assignments(text: &str) -> Result<BudgetLimits, BudgetTextError> {
-    assignments(text, false).map(|limits| limits.counted())
+    assignments(text, |dimension, key, value| {
+        parse_amount(dimension, key, value).map(LimitValue::At)
+    })
+    .map(|limits| limits.counted())
 }
 
 /// The `key=value` words of `/budget set`: each an amount or
@@ -252,7 +253,7 @@ pub fn parse_assignments(text: &str) -> Result<BudgetLimits, BudgetTextError> {
 ///
 /// As [`parse_assignments`]; `unlimited` is a value here.
 pub fn parse_limits(text: &str) -> Result<RunLimits, BudgetTextError> {
-    assignments(text, true)
+    assignments(text, parse_limit)
 }
 
 #[cfg(test)]
