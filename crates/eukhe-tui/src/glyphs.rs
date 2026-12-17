@@ -83,8 +83,6 @@ pub const WARN: &str = "!";
 pub const MARK_USER: &str = ">";
 pub const MARK_THINKING: &str = COLLAPSED;
 pub const MARK_THINKING_EXPANDED: &str = EXPANDED;
-pub const MARK_TOOL_OK: &str = OK;
-pub const MARK_TOOL_FAIL: &str = "x ";
 pub const MARK_FOOTER: &str = DASH;
 /// The bar a quoted body (expanded thinking, tool output) hangs behind.
 pub const QUOTE_BAR: &str = "| ";

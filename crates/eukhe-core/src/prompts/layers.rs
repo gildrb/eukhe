@@ -116,17 +116,6 @@ pub fn constant_layers(memory: HarnessMemory) -> [(&'static str, String); 3] {
     rendered_prefix(memory).map(|(layer, text)| (layer.name, text))
 }
 
-/// Source file of one layer (breakdown provenance).
-#[must_use]
-pub fn layer_source(name: &str) -> Option<&'static str> {
-    PREFIX
-        .into_iter()
-        .map(|(layer, _)| layer)
-        .chain([CRITICAL, MODEL_PROMPTS])
-        .find(|layer| layer.name == name)
-        .map(|layer| layer.source)
-}
-
 /// The cache-stable layered prefix for `memory` without per-model
 /// additions: the three constant layers rendered for `memory`, joined with
 /// blank lines. A chat-memory session's prompt puts its memory layer in

@@ -8,17 +8,12 @@ use std::path::{Path, PathBuf};
 pub use eukhe_types::refinement::{RefinementAction, RefinementKind};
 use serde::{Deserialize, Serialize};
 
-/// Refinement entry kinds (the continual harness component set).
-pub const REFINEMENT_KINDS: [&str; 5] = ["prompt", "memory", "skill", "subagent", "factory"];
-
 /// Directory name under the agent dir (or session artifact dir).
 pub const HARNESS_STATE_DIR_NAME: &str = "harness";
 /// Cross-session refinement history file name.
 pub const REFINEMENT_HISTORY_FILE_NAME: &str = "refinement_history.jsonl";
 
-/// Default overview limits (TS `DEFAULT_OVERVIEW_*` constants).
-pub const DEFAULT_OVERVIEW_ENTRY_LIMIT: usize = 3;
-pub const DEFAULT_OVERVIEW_REFINEMENT_LIMIT: usize = 10;
+/// Default overview content limit (TS `DEFAULT_OVERVIEW_*` constants).
 pub const DEFAULT_OVERVIEW_CONTENT_LIMIT: usize = 140;
 
 const KINDS: [RefinementKind; 5] = [

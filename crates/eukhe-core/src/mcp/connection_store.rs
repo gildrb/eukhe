@@ -59,16 +59,6 @@ pub enum McpConnectionStatus {
     Error,
 }
 
-impl McpConnectionStatus {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            McpConnectionStatus::Connected => "connected",
-            McpConnectionStatus::Pending => "pending",
-            McpConnectionStatus::Error => "error",
-        }
-    }
-}
-
 /// The connections file: `{ "version": 1, "connections": { id: record } }`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]

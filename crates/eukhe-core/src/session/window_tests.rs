@@ -232,10 +232,9 @@ async fn historical_refinement_is_read_only_on_trigger_not_in_hot_cache() {
     assert!(warm.read_stats().cache_hit);
     let sidecar = std::fs::read(path.with_extension("window-cache.json")).unwrap();
     assert!(!String::from_utf8_lossy(&sidecar).contains(&marker));
-    let manager =
-        super::super::manager::SessionManager::open_windowed(dir.path(), dir.path(), &path)
-            .await
-            .unwrap();
+    let manager = super::super::manager::SessionManager::open_windowed(dir.path(), &path)
+        .await
+        .unwrap();
     let historical = manager.history_snapshot().await.unwrap();
     assert!(historical.iter().any(|entry| matches!(entry, FileEntry::Custom { payload, .. } if payload.custom_type == "eukhe.refinement" && payload.data.as_ref().is_some_and(|data| data["summary"] == marker))));
     assert_eq!(cold.context().messages, warm.context().messages);
@@ -667,10 +666,9 @@ async fn adopted_manager_live_attribution_reaches_the_served_context() {
     let body: String = rows.into_iter().map(|row| row.to_string() + "\n").collect();
     std::fs::write(&path, &body).unwrap();
 
-    let mut manager =
-        super::super::manager::SessionManager::open_windowed(dir.path(), dir.path(), &path)
-            .await
-            .unwrap();
+    let mut manager = super::super::manager::SessionManager::open_windowed(dir.path(), &path)
+        .await
+        .unwrap();
     manager.append_model_change("live", "m2");
     manager.append_message(eukhe_types::session::AgentMessage::User(
         eukhe_types::ai::UserMessage {
@@ -760,10 +758,9 @@ async fn full_history_snapshot_serves_retained_rows_without_the_file() {
     );
     drop(warm);
     let expected = super::super::parse_session_entries(&body);
-    let mut manager =
-        super::super::manager::SessionManager::open_windowed(dir.path(), dir.path(), &path)
-            .await
-            .unwrap();
+    let mut manager = super::super::manager::SessionManager::open_windowed(dir.path(), &path)
+        .await
+        .unwrap();
     manager.set_append_ownership(AppendOwnership::SessionLeaseHeld);
     // The served-path assertion: a hidden fallback to the historical
     // read would fail on the missing file.
@@ -785,10 +782,9 @@ async fn full_history_snapshot_without_lease_keeps_the_historical_read() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("unleased-full.jsonl");
     std::fs::write(&path, full_history_fixture()).unwrap();
-    let manager =
-        super::super::manager::SessionManager::open_windowed(dir.path(), dir.path(), &path)
-            .await
-            .unwrap();
+    let manager = super::super::manager::SessionManager::open_windowed(dir.path(), &path)
+        .await
+        .unwrap();
     // An out-of-band append (the unleased world's other writer).
     let mut file = std::fs::OpenOptions::new()
         .append(true)
@@ -827,10 +823,9 @@ async fn boundary_window_snapshot_keeps_the_historical_read() {
         "the partial flag must round-trip through the snapshot cache"
     );
     drop(warm);
-    let mut manager =
-        super::super::manager::SessionManager::open_windowed(dir.path(), dir.path(), &path)
-            .await
-            .unwrap();
+    let mut manager = super::super::manager::SessionManager::open_windowed(dir.path(), &path)
+        .await
+        .unwrap();
     manager.set_append_ownership(AppendOwnership::SessionLeaseHeld);
     let snapshot = manager.history_snapshot().await.unwrap();
     assert!(

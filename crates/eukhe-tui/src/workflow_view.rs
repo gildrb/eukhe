@@ -20,9 +20,6 @@ mod render;
 #[cfg(test)]
 mod tests;
 
-/// The poll cadence of the page and the dock count (ms).
-pub const WORKFLOW_REFRESH_MS: u64 = 2_000;
-
 /// Parse the `workflow_activity` reply `{runs: [...]}`; `None` when the
 /// reply has no runs list.
 #[must_use]

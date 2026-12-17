@@ -97,7 +97,6 @@ pub struct NewSessionOptions {
 pub struct SessionManager {
     session_id: String,
     session_file: Option<PathBuf>,
-    session_dir: PathBuf,
     cwd: PathBuf,
     append_ownership: super::window::AppendOwnership,
     file_entries: Vec<FileEntry>,

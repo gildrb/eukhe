@@ -790,16 +790,6 @@ impl SettingsManager {
         )
     }
 
-    /// TS `setRetryEnabled`: the auto-retry toggle the provider retry
-    /// policy reads (`retry.enabled`).
-    ///
-    /// # Errors
-    ///
-    /// The global settings file cannot be read, parsed or written.
-    pub fn set_retry_enabled(&mut self, enabled: bool) -> Result<Persisted> {
-        self.set_global_cvar(&table::RETRY_ENABLED, &Value::Bool(enabled))
-    }
-
     /// TS `setCompactionEnabled`: the auto-compaction toggle
     /// (`compaction.enabled` in the global settings file). The connection
     /// state's `autoCompactionEnabled` is this value in TS, so a daemon

@@ -165,11 +165,6 @@ impl SessionManager {
     }
 
     #[must_use]
-    pub fn get_session_dir(&self) -> &Path {
-        &self.session_dir
-    }
-
-    #[must_use]
     pub fn get_session_id(&self) -> &str {
         &self.session_id
     }

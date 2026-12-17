@@ -16,9 +16,6 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 /// The prompt text that stops a session's loop and never starts one.
 pub const LOOP_STOP_COMMAND: &str = "/loop --stop";
 
-/// The prompt text that shows a session's loop.
-pub const LOOP_STATUS_COMMAND: &str = "/loop --status";
-
 /// The condition of a loop. A command (`stated` false): a shell command
 /// whose exit status decides. A stated condition (`stated`): the condition
 /// the user wrote in words, in `command`, decided by a model judge; no word

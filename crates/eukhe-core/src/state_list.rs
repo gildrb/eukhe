@@ -135,22 +135,5 @@ fn auto_start_dirs(install: &Install<'_>) -> Vec<PathBuf> {
     config.map_or_default(|config| vec![config.join("systemd/user"), config.join("autostart")])
 }
 
-/// [`state_list`] of the running install with agent dir `agent_dir`: the
-/// home directory, executable, working directory and environment of this
-/// process.
-#[must_use]
-pub fn current_state_list(agent_dir: &Path) -> Vec<StatePart> {
-    let home = eukhe_types::platform::home_dir();
-    let executable = std::env::current_exe().ok();
-    let cwd = std::env::current_dir().unwrap_or_default();
-    state_list(&Install {
-        agent_dir,
-        home: home.as_deref(),
-        executable: executable.as_deref(),
-        cwd: &cwd,
-        env: &|name| std::env::var_os(name),
-    })
-}
-
 #[cfg(test)]
 mod tests;

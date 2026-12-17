@@ -207,15 +207,6 @@ impl JsonValue {
         }
     }
 
-    /// The shared string.
-    #[must_use]
-    pub fn as_shared_str(&self) -> Option<&Arc<str>> {
-        match self {
-            Self::String(text) => Some(text),
-            _ => None,
-        }
-    }
-
     /// The array items.
     #[must_use]
     pub fn as_array(&self) -> Option<&[JsonValue]> {

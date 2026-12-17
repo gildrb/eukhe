@@ -9,11 +9,10 @@ use super::{
 };
 
 impl SessionManager {
-    fn new_with(cwd: PathBuf, session_dir: PathBuf) -> Self {
+    fn new_with(cwd: PathBuf) -> Self {
         let mut manager = Self {
             session_id: String::new(),
             session_file: None,
-            session_dir,
             cwd,
             append_ownership: super::window::AppendOwnership::Unleased,
             file_entries: Vec::new(),
@@ -29,16 +28,7 @@ impl SessionManager {
     /// Create an in-memory manager rooted at `cwd`.
     #[must_use]
     pub fn in_memory(cwd: &Path) -> Self {
-        Self::new_with(cwd.to_path_buf(), cwd.to_path_buf())
-    }
-
-    /// Create an in-memory manager pinned to a session's own directory:
-    /// the daemon worker owns the durable session and mirrors the entries,
-    /// but the session's identity (its directory, the local harness
-    /// state's home) stays the session's own.
-    #[must_use]
-    pub fn in_memory_in_session_dir(cwd: &Path, session_dir: &Path) -> Self {
-        Self::new_with(cwd.to_path_buf(), session_dir.to_path_buf())
+        Self::new_with(cwd.to_path_buf())
     }
 
     /// Open only the compacted active window off the async executor. Use
@@ -49,16 +39,11 @@ impl SessionManager {
     ///
     /// Returns an error when the windowed session store cannot be opened.
     #[cfg(test)]
-    pub async fn open_windowed(
-        cwd: &Path,
-        session_dir: &Path,
-        session_file: &Path,
-    ) -> anyhow::Result<Self> {
+    pub async fn open_windowed(cwd: &Path, session_file: &Path) -> anyhow::Result<Self> {
         let cwd = cwd.to_owned();
-        let session_dir = session_dir.to_owned();
         let path = session_file.to_owned();
         tokio::task::spawn_blocking(move || {
-            let mut manager = Self::in_memory_in_session_dir(&cwd, &session_dir);
+            let mut manager = Self::new_with(cwd);
             let Some(window) = super::window::WindowedSessionStore::open(&path)? else {
                 manager.set_session_file(path, None);
                 return Ok(manager);

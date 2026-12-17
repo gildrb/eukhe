@@ -115,23 +115,6 @@ fn flag(summary: &Value, key: &str) -> bool {
     summary.get(key).and_then(Value::as_bool) == Some(true)
 }
 
-/// Classify one session summary (TS `classifySessionRosterStatus`): a
-/// resident session is busy when its activity is `working` or the session
-/// reports an active turn.
-#[must_use]
-pub fn classify_session_roster_status(
-    resident: bool,
-    activity: &str,
-    session_active: bool,
-    queued_child: bool,
-) -> AgentRosterStatus {
-    classify_agent_status(AgentStatusInput {
-        resident,
-        queued_child,
-        busy: Activity::parse(activity) == Activity::Working || session_active,
-    })
-}
-
 /// Classify a summary in its wire (JSON) form: `Value` in, status out.
 #[must_use]
 pub fn classify_summary_value(summary: &Value, queued_child: bool) -> AgentRosterStatus {
