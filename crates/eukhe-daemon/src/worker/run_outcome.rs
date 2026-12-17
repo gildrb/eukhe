@@ -34,7 +34,7 @@ use eukhe_core::durable::rlm::{kernel_background_jobs, kernel_job_progress};
 use eukhe_core::durable::workflow::unsettled_runs;
 use eukhe_types::input_origin::ChildFailure;
 use eukhe_types::pi_ai::{
-    AssistantContentBlock, AssistantMessage, DiagnosticKind, StopReason, StreamFailureKind,
+    AssistantMessage, ContentBlockText, DiagnosticKind, StopReason, StreamFailureKind,
 };
 
 use super::session_core::SessionCore;
@@ -145,12 +145,7 @@ fn run_outcome(busy: bool, pending_jobs: u32, last: Option<&AssistantMessage>) -
                     message
                         .content
                         .iter()
-                        .filter_map(|block| {
-                            let AssistantContentBlock::Text(text) = block else {
-                                return None;
-                            };
-                            Some(text.text.as_ref())
-                        })
+                        .filter_map(ContentBlockText::text_block)
                         .collect::<Vec<_>>()
                         .join(" ")
                 })

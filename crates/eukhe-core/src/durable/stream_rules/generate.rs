@@ -9,7 +9,7 @@ use anyhow::{bail, ensure, Context as _, Result};
 use eukhe_chord::context::Context;
 use eukhe_durable::harness::{Continuation, Conversation};
 use eukhe_types::pi_ai::{
-    AssistantContentBlock, AssistantMessage, Message, Model, StopReason, UserContent, UserMessage,
+    AssistantMessage, ContentBlockText, Message, Model, StopReason, UserContent, UserMessage,
 };
 
 use super::candidate::sanitize_name;
@@ -257,10 +257,7 @@ fn reply_text(reply: &AssistantMessage) -> Result<String> {
         StopReason::Stop | StopReason::Length | StopReason::ToolUse => Ok(reply
             .content
             .iter()
-            .filter_map(|block| match block {
-                AssistantContentBlock::Text(text) => Some(text.text.as_ref()),
-                AssistantContentBlock::Thinking(_) | AssistantContentBlock::ToolCall(_) => None,
-            })
+            .filter_map(ContentBlockText::text_block)
             .collect()),
     }
 }

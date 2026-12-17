@@ -365,7 +365,7 @@ mod tests {
 
     use eukhe_ai::api::simple_options::MIN_ANSWER_TOKENS;
     use eukhe_types::pi_ai::{
-        AssistantContentBlock, AssistantMessage, Message, UserContent, UserMessage,
+        AssistantMessage, ContentBlockText, Message, UserContent, UserMessage,
     };
     use futures::future::BoxFuture;
     use futures::FutureExt as _;
@@ -469,10 +469,7 @@ mod tests {
         reply
             .content
             .iter()
-            .filter_map(|block| match block {
-                AssistantContentBlock::Text(text) => Some(text.text.as_ref()),
-                AssistantContentBlock::Thinking(_) | AssistantContentBlock::ToolCall(_) => None,
-            })
+            .filter_map(ContentBlockText::text_block)
             .collect()
     }
 
