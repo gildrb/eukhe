@@ -276,13 +276,31 @@ fn activity_label<'a>(summary: &'a Value, options: &'a SessionActivityOptions) -
     }
 }
 
-/// The work in flight a session summary (wire form) reports, if any: a
-/// compaction, a user shell command, a turn waiting out a usage limit, a
-/// turn retrying its provider, a turn, running subagents, or the
-/// background work its turn left (`waitingOn`: jobs, kernel commands,
-/// children, workflow runs). A field the summary lacks reports no work.
+/// Classify wire-summary work using the shared priority chain: compaction,
+/// shell command, quota wait, provider retry, turn, running subagents, then
+/// background work (`waitingOn`). A missing field reports no work.
+///
+/// The caller supplies its activity dialect; evaluating it stays lazy until
+/// the original turn branch.
 #[must_use]
 pub fn summary_work(summary: &Value) -> Option<&'static str> {
+    work_using(summary, || {
+        field(summary, "activity") == Some(Activity::Working)
+    })
+}
+
+/// Classify work in an older daemon's plain-string session list.
+#[must_use]
+pub fn listed_session_work(summary: &Value) -> Option<&'static str> {
+    work_using(summary, || {
+        summary
+            .get("activity")
+            .and_then(Value::as_str)
+            .is_some_and(|activity| Activity::parse(activity) == Activity::Working)
+    })
+}
+
+fn work_using(summary: &Value, working: impl FnOnce() -> bool) -> Option<&'static str> {
     let flag = |key: &str| flag(summary, key);
     let present = |key: &str| summary.get(key).is_some_and(|value| !value.is_null());
     if flag("isCompacting") {
@@ -293,10 +311,7 @@ pub fn summary_work(summary: &Value) -> Option<&'static str> {
         Some("a turn waiting out a usage limit")
     } else if present("retry") {
         Some("a turn retrying its provider")
-    } else if flag("isStreaming")
-        || flag("isRunningTools")
-        || field(summary, "activity") == Some(Activity::Working)
-    {
+    } else if flag("isStreaming") || flag("isRunningTools") || working() {
         Some("a turn")
     } else if flag("hasRunningSubagents") {
         Some("running subagents")

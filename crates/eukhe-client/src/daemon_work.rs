@@ -8,6 +8,7 @@
 //! field a row lacks shows no work.
 
 use anyhow::{anyhow, Result};
+use eukhe_types::daemon::agent_roster::listed_session_work;
 use eukhe_types::daemon::DaemonCommand;
 use serde_json::Value;
 
@@ -64,38 +65,9 @@ pub fn work_in(sessions: &[Value]) -> Vec<String> {
     sessions
         .iter()
         .filter_map(|session| {
-            work_of(session).map(|work| format!("{work} in \"{}\"", label_of(session)))
+            listed_session_work(session).map(|work| format!("{work} in \"{}\"", label_of(session)))
         })
         .collect()
-}
-
-/// The work one session summary shows, if any: a run (streaming, running
-/// tools, retrying a provider, parked on a usage limit), a compaction, a
-/// user shell command, running subagents, or the background work its turn
-/// left (jobs, kernel commands, children, workflow runs).
-fn work_of(session: &Value) -> Option<&'static str> {
-    let flag = |key: &str| session.get(key).and_then(Value::as_bool) == Some(true);
-    let present = |key: &str| session.get(key).is_some_and(|value| !value.is_null());
-    if flag("isCompacting") {
-        Some("a compaction")
-    } else if flag("isBashRunning") {
-        Some("a shell command")
-    } else if flag("isQuotaParked") {
-        Some("a turn waiting out a usage limit")
-    } else if present("retry") {
-        Some("a turn retrying its provider")
-    } else if flag("isStreaming")
-        || flag("isRunningTools")
-        || session.get("activity").and_then(Value::as_str) == Some("working")
-    {
-        Some("a turn")
-    } else if flag("hasRunningSubagents") {
-        Some("running subagents")
-    } else if present("waitingOn") {
-        Some("background work")
-    } else {
-        None
-    }
 }
 
 /// What a line calls a session: its name, else its first message, else its
