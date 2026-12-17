@@ -3,11 +3,13 @@
 //! submit, wait for the submission, wait for the conversation to go idle),
 //! the RPC mode's session factory, and the ACP daemon create.
 
+use std::borrow::Cow;
 use std::future::Future;
 use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use eukhe_ai::utils::text::MessageContent;
 use eukhe_bend::rules::headless::{
     Exit, ExitCause, ExitFacts, Primary, Report, RunEnd, Task, TaskExit, Unanswered, Wait,
     UNJUDGED_CODE,
@@ -39,9 +41,7 @@ use crate::headless_autonomous::autonomous_runtime_config;
 use crate::headless_session::{
     open_headless_session, sessions_dir, HeadlessSession, HeadlessSessionError, Selection,
 };
-use crate::headless_terminal::{
-    select_terminal_result, HeadlessPrimary, HeadlessTerminalResult, RunFailure,
-};
+use crate::headless_terminal::{select_terminal_result, HeadlessPrimary, HeadlessTerminalResult};
 use crate::headless_wait::{
     still_running, wait_quiescent, HeadlessWaitError, Limit, RunWatch, Settled,
 };
@@ -617,17 +617,33 @@ async fn run_exit(
         result = select_terminal_result(conversation, cx).await?;
         if let Some(primary) = &result.primary {
             facts.primary = primary.kind();
-            match primary.failure() {
-                Some(RunFailure::Message(stderr)) => {
+            // Only text mode needs the model's text. Strip terminal controls
+            // from both kinds of stdout before printing.
+            let print = |text: &str| println!("{}", crate::sanitize::text(text));
+            match (primary, json_mode) {
+                (
+                    HeadlessPrimary::BudgetRefused(stderr)
+                    | HeadlessPrimary::ProviderError(stderr)
+                    | HeadlessPrimary::Aborted(stderr),
+                    _,
+                ) => {
                     eprintln!("{stderr}");
-                    primary_message = Some(stderr);
+                    primary_message = Some(stderr.as_str());
                 }
-                Some(RunFailure::Silent) => {}
-                None if json_mode => {}
-                // The answer is the model's text: remote data, never
-                // terminal instructions, so the escapes and controls come
-                // out before it reaches stdout (JSON keeps the raw bytes).
-                None => println!("{}", crate::sanitize::text(&primary.stdout_text())),
+                (HeadlessPrimary::SlashOk(text), false) => print(text),
+                (
+                    HeadlessPrimary::Answer(content) | HeadlessPrimary::Unfinished(content),
+                    false,
+                ) => {
+                    print(&content.content_text(""));
+                }
+                (HeadlessPrimary::SlashFailed(_), _)
+                | (
+                    HeadlessPrimary::SlashOk(_)
+                    | HeadlessPrimary::Answer(_)
+                    | HeadlessPrimary::Unfinished(_),
+                    true,
+                ) => {}
             }
         }
         // A run that failed on the budget's refusal of its request ends on
@@ -708,7 +724,7 @@ async fn run_exit(
         // The run's failure text, unless the failed primary already
         // printed it; a park says so either way.
         ExitCause::RunFailed(_) => {
-            let detail = if run_detail.is_some() && run_detail == primary_message {
+            let detail = if run_detail.is_some() && run_detail.as_deref() == primary_message {
                 None
             } else {
                 Some(run_detail.as_deref().unwrap_or("no reason recorded"))
@@ -808,13 +824,12 @@ async fn task_exit(
 }
 
 /// The text of the run's final answer from its selected terminal entry.
-fn final_answer(result: &HeadlessTerminalResult) -> Option<String> {
-    result
-        .primary
-        .as_ref()
-        .filter(|primary| primary.kind() == Primary::Answer)
-        .map(HeadlessPrimary::stdout_text)
-        .filter(|text| !text.trim().is_empty())
+fn final_answer(result: &HeadlessTerminalResult) -> Option<Cow<'_, str>> {
+    let HeadlessPrimary::Answer(content) = result.primary.as_ref()? else {
+        return None;
+    };
+    let text = content.content_text("");
+    (!text.trim().is_empty()).then_some(text)
 }
 
 /// The judge of the final answer: one request to the session's model. A

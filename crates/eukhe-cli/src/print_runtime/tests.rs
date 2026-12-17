@@ -143,9 +143,7 @@ async fn every_prompt_answers_in_order_and_the_last_answer_is_the_result() {
     )
     .await;
     assert_eq!(failure, None);
-    let primary = result.primary.expect("a primary answer");
-    assert_eq!(primary.failure(), None);
-    assert_eq!(primary.stdout_text(), "second answer");
+    assert_eq!(final_answer(&result).as_deref(), Some("second answer"));
 }
 
 /// A print run sends nothing after its final answer, even when its turn
@@ -188,8 +186,7 @@ async fn a_print_run_sends_no_request_after_its_final_answer() {
     };
     let (failure, result, provider) = run_in(dir.path(), storage, &script, &[&seed, &probe]).await;
     assert_eq!(failure, None);
-    let primary = result.primary.expect("the recovered answer");
-    assert_eq!(primary.stdout_text(), "recovered reply");
+    assert_eq!(final_answer(&result).as_deref(), Some("recovered reply"));
     // The session is closed: a request it started after the answer would
     // have been counted by now.
     assert_eq!(provider.call_count(), 4);
@@ -211,21 +208,19 @@ async fn a_truncated_answer_is_the_result_and_its_warning_trails_it() {
     });
     let (failure, result, provider) =
         run_in(dir.path(), SessionStorage::Memory, &script, &["go"]).await;
-    let primary = result.primary.expect("the truncated answer");
+    let primary = result.primary.as_ref().expect("the truncated answer");
     assert_eq!(
         (
             failure,
-            primary.stdout_text(),
+            final_answer(&result).map(Cow::into_owned),
             primary.kind(),
-            primary.failure(),
             result.warnings,
             provider.call_count()
         ),
         (
             None,
-            "Here is the whole plan: first".to_owned(),
+            Some("Here is the whole plan: first".to_owned()),
             eukhe_bend::rules::headless::Primary::Answer,
-            None,
             vec![
                 "Response hit the faux/faux-1 output limit (7 tokens) and was truncated."
                     .to_owned()
@@ -474,12 +469,8 @@ async fn an_unscripted_request_fails_the_run_with_its_error() {
     let (failure, result) = run(&serde_json::json!({ "responses": [] }), &["hi"]).await;
     assert_eq!(failure, None);
     let primary = result.primary.expect("the failed assistant turn");
-    assert!(
-        matches!(primary, HeadlessPrimary::Assistant(_)),
-        "{primary:?}"
-    );
-    let Some(RunFailure::Message(stderr)) = primary.failure() else {
-        panic!("exit 1 with stderr text");
+    let HeadlessPrimary::ProviderError(stderr) = primary else {
+        panic!("exit 1 with provider error text: {primary:?}");
     };
     assert_ne!(stderr, "");
 }
@@ -592,15 +583,11 @@ async fn a_failed_session_command_stops_the_prompt_loop() {
     let error = failure.expect("the command failed");
     assert_ne!(error, "");
     // The later prompt never ran: the failure row is the terminal entry.
-    match result.primary.expect("the failure row") {
-        HeadlessPrimary::SlashCommandResult {
-            content, success, ..
-        } => {
-            assert!(!success);
-            assert_eq!(content, format!("Command failed: {error}"));
-        }
-        HeadlessPrimary::Assistant(message) => panic!("no model turn expected: {message:?}"),
-    }
+    let primary = result.primary.expect("the failure row");
+    assert_eq!(
+        primary,
+        HeadlessPrimary::SlashFailed(format!("Command failed: {error}"))
+    );
 }
 
 /// An incomplete task prints why, then what remains: the items the judge

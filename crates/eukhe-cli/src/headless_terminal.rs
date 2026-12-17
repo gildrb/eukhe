@@ -23,7 +23,7 @@ use eukhe_durable::entries::ASSISTANT_ENTRY;
 use eukhe_durable::harness::{Conversation, ConversationEntryQuery};
 use eukhe_durable::types::{ContextEditAction, EntryId, EntryRecord};
 use eukhe_types::custom_type::OUTPUT_LIMIT_NOTICE_CUSTOM_TYPE;
-use eukhe_types::pi_ai::{AssistantMessage, Message, StopReason};
+use eukhe_types::pi_ai::{AssistantContentBlock, AssistantMessage, Message, StopReason};
 
 /// Entries read per page while walking the transcript backwards.
 const PAGE: usize = 64;
@@ -31,100 +31,47 @@ const PAGE: usize = 64;
 /// The primary terminal result of a headless run.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum HeadlessPrimary {
-    /// The final assistant message.
-    Assistant(Box<AssistantMessage>),
-    /// A session slash-command result row.
-    SlashCommandResult {
-        content: String,
-        success: bool,
-        severity: SlashSeverity,
-    },
+    Answer(Vec<AssistantContentBlock>),
+    Unfinished(Vec<AssistantContentBlock>),
+    BudgetRefused(String),
+    ProviderError(String),
+    Aborted(String),
+    SlashOk(String),
+    SlashFailed(String),
 }
 
-/// A slash-command result row's `severity` detail.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SlashSeverity {
-    Error,
-    /// Any other word, or none.
-    Other,
+impl From<AssistantMessage> for HeadlessPrimary {
+    fn from(message: AssistantMessage) -> Self {
+        let failure = match message.stop_reason {
+            StopReason::Stop | StopReason::Length => return Self::Answer(message.content),
+            StopReason::ToolUse | StopReason::Pending | StopReason::Deferred => {
+                return Self::Unfinished(message.content);
+            }
+            StopReason::Error if is_budget_refusal(&message) => Self::BudgetRefused,
+            StopReason::Error => Self::ProviderError,
+            StopReason::Aborted => Self::Aborted,
+        };
+        failure(
+            message
+                .error_message
+                .filter(|text| !text.is_empty())
+                .unwrap_or_else(|| format!("Request {}", message.stop_reason)),
+        )
+    }
 }
 
 impl HeadlessPrimary {
-    /// Stdout content.
-    pub(crate) fn stdout_text(&self) -> String {
-        match self {
-            Self::Assistant(message) => message.content.content_text("").into_owned(),
-            Self::SlashCommandResult { content, .. } => content.clone(),
-        }
-    }
-
-    /// Whether the run exits non-zero, and what it prints to stderr.
-    pub(crate) fn failure(&self) -> Option<RunFailure> {
-        match self {
-            Self::Assistant(message) => match message.stop_reason {
-                StopReason::Error | StopReason::Aborted => Some(RunFailure::Message(
-                    message
-                        .error_message
-                        .clone()
-                        .filter(|text| !text.is_empty())
-                        .unwrap_or_else(|| {
-                            format!("Request {}", stop_reason_name(message.stop_reason))
-                        }),
-                )),
-                StopReason::Stop
-                | StopReason::Length
-                | StopReason::ToolUse
-                | StopReason::Pending
-                | StopReason::Deferred => None,
-            },
-            Self::SlashCommandResult {
-                success, severity, ..
-            } => (!success || *severity == SlashSeverity::Error).then_some(RunFailure::Silent),
-        }
-    }
-
     /// The primary as the exit rule's fact (`headless_exit`).
     pub(crate) fn kind(&self) -> Primary {
         match self {
-            Self::Assistant(message) => match message.stop_reason {
-                StopReason::Stop | StopReason::Length => Primary::Answer,
-                StopReason::ToolUse | StopReason::Pending | StopReason::Deferred => {
-                    Primary::Unfinished
-                }
-                StopReason::Error if is_budget_refusal(message) => Primary::BudgetRefused,
-                StopReason::Error => Primary::ProviderError,
-                StopReason::Aborted => Primary::Aborted,
-            },
-            Self::SlashCommandResult {
-                success, severity, ..
-            } => {
-                if *success && *severity != SlashSeverity::Error {
-                    Primary::SlashOk
-                } else {
-                    Primary::SlashFailed
-                }
-            }
+            Self::Answer(_) => Primary::Answer,
+            Self::Unfinished(_) => Primary::Unfinished,
+            Self::BudgetRefused(_) => Primary::BudgetRefused,
+            Self::ProviderError(_) => Primary::ProviderError,
+            Self::Aborted(_) => Primary::Aborted,
+            Self::SlashOk(_) => Primary::SlashOk,
+            Self::SlashFailed(_) => Primary::SlashFailed,
         }
-    }
-}
-
-/// A failed run's stderr: the failed or aborted request's text, or nothing
-/// (a failed slash command already showed its result).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum RunFailure {
-    Message(String),
-    Silent,
-}
-
-fn stop_reason_name(reason: StopReason) -> &'static str {
-    match reason {
-        StopReason::Stop => "stop",
-        StopReason::Length => "length",
-        StopReason::ToolUse => "tool_use",
-        StopReason::Error => "error",
-        StopReason::Aborted => "aborted",
-        StopReason::Pending => "pending",
-        StopReason::Deferred => "deferred",
     }
 }
 
@@ -227,9 +174,7 @@ fn step(entry: EntryRecord, omitted: &HashSet<EntryId>) -> Step {
         }
         return Step::Stop(
             match entry.model.and_then(|messages| messages.into_iter().next()) {
-                Some(Message::Assistant(message)) => {
-                    Some(HeadlessPrimary::Assistant(Box::new(message)))
-                }
+                Some(Message::Assistant(message)) => Some(message.into()),
                 Some(Message::System(_) | Message::User(_) | Message::ToolResult(_)) | None => None,
             },
         );
@@ -274,23 +219,22 @@ fn step(entry: EntryRecord, omitted: &HashSet<EntryId>) -> Step {
         // prints the last assistant message). A failed episode's row
         // still ends the walk on the run's failure.
         PROVIDER_RETRY_OUTCOME_CUSTOM_TYPE if succeeded() => Step::Skip,
-        SESSION_SLASH_COMMAND_RESULT_CUSTOM_TYPE => {
-            Step::Stop(Some(HeadlessPrimary::SlashCommandResult {
-                content: content(),
-                success: succeeded(),
-                severity: match detail("severity").and_then(serde_json::Value::as_str) {
-                    Some("error") => SlashSeverity::Error,
-                    Some(_) | None => SlashSeverity::Other,
-                },
-            }))
-        }
+        SESSION_SLASH_COMMAND_RESULT_CUSTOM_TYPE => Step::Stop(Some(
+            if succeeded()
+                && detail("severity").and_then(serde_json::Value::as_str) != Some("error")
+            {
+                HeadlessPrimary::SlashOk(content())
+            } else {
+                HeadlessPrimary::SlashFailed(content())
+            },
+        )),
         _ => Step::Stop(None),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{step, HashSet, Primary, Step, Walk};
+    use super::{step, HashSet, HeadlessPrimary, MessageContent, Primary, Step, Walk};
     use eukhe_durable::types::EntryRecord;
 
     /// The `provider_retry_outcome` row of an episode (the durable shape
@@ -356,9 +300,12 @@ mod tests {
         let ended: Vec<bool> = entries.into_iter().map(|entry| walk.take(entry)).collect();
         assert_eq!(ended, vec![false, false, true]);
         let primary = walk.result.primary.expect("the answer");
+        let HeadlessPrimary::Answer(content) = &primary else {
+            panic!("expected an answer, got {primary:?}");
+        };
         assert_eq!(
-            (primary.kind(), primary.stdout_text()),
-            (Primary::Answer, "ok".to_owned())
+            (primary.kind(), content.content_text("").as_ref()),
+            (Primary::Answer, "ok")
         );
     }
 
