@@ -54,11 +54,6 @@ impl CancelSource {
         self.0.cancel();
     }
 
-    /// How many times the user's physical Escape stopped this session.
-    pub(crate) fn escapes(&self) -> u32 {
-        self.0.escapes.load(Ordering::Acquire)
-    }
-
     /// The handle an Escape monitor stops this session through.
     pub(crate) fn emergency_stop(&self) -> EmergencyStop {
         EmergencyStop(Arc::downgrade(&self.0))

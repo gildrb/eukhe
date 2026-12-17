@@ -269,12 +269,6 @@ impl Desktop {
         self.cancel.0.cancel();
     }
 
-    /// How many times the user's physical Escape stopped this session.
-    #[must_use]
-    pub fn escape_stops(&self) -> u32 {
-        self.cancel.0.escapes()
-    }
-
     /// Stops the worker and waits for it to release the backend.
     ///
     /// # Errors
