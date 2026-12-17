@@ -187,29 +187,27 @@ impl SessionUi {
             return;
         }
         let main = self.active_session_id.clone();
-        let command = match action {
-            WorkerAction::Pause => DaemonCommand::PauseWorkers {
-                id: None,
-                active_session_id: main.clone(),
-                own_run: None,
-                rest: Map::default(),
-            },
-            WorkerAction::Resume => DaemonCommand::ResumeWorkers {
-                id: None,
-                active_session_id: main.clone(),
-                own_run: None,
-                rest: Map::default(),
-            },
+        let (command, note) = match action {
+            WorkerAction::Pause => (
+                DaemonCommand::PauseWorkers {
+                    id: None,
+                    active_session_id: main.clone(),
+                    own_run: None,
+                    rest: Map::default(),
+                },
+                "Pausing the worker: the running model request and tool calls finish, nothing new starts.",
+            ),
+            WorkerAction::Resume => (
+                DaemonCommand::ResumeWorkers {
+                    id: None,
+                    active_session_id: main.clone(),
+                    own_run: None,
+                    rest: Map::default(),
+                },
+                "Resuming the worker where it paused.",
+            ),
         };
-        self.note(
-            match action {
-                WorkerAction::Pause => {
-                    "Pausing the worker: the running model request and tool calls finish, nothing new starts."
-                }
-                WorkerAction::Resume => "Resuming the worker where it paused.",
-            },
-            view,
-        );
+        self.note(note, view);
         let client = self.client.clone();
         let updates = self.agents_updates.clone();
         tokio::spawn(async move {
