@@ -465,8 +465,7 @@ fn distribute_operation(left: &JsonValue, right: &JsonValue) -> Result<JsonValue
 fn narrow(left: JsonValue, right: JsonValue) -> Result<JsonValue, JsError> {
     Ok(match (kind(&left), kind(&right)) {
         (Some("Never" | "Any"), _) => left,
-        (Some("Unknown"), _) => right,
-        (_, Some("Never" | "Any")) => right,
+        (Some("Unknown"), _) | (_, Some("Never" | "Any")) => right,
         (_, Some("Unknown")) => left,
         (Some("Object" | "Tuple"), Some("Object" | "Tuple")) => composite(left, right)?,
         (Some("Object" | "Tuple"), _) => left,
