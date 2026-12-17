@@ -12,6 +12,16 @@ pub(crate) fn js_error(message: impl Into<String>) -> Thrown {
     named_error("Error", message)
 }
 
+/// The error reported when a request fails: a cancellation once the signal
+/// aborted, the request's own error otherwise.
+pub(crate) fn error_or_cancelled(error: Thrown, signal: &AbortSignal) -> Thrown {
+    if signal.aborted() {
+        js_error("Login cancelled")
+    } else {
+        error
+    }
+}
+
 /// An `Error` with a custom `name`.
 pub(crate) fn named_error(name: &str, message: impl Into<String>) -> Thrown {
     ErrorObject::named(name, message).thrown()

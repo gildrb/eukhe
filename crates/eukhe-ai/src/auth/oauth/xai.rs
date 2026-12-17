@@ -11,7 +11,7 @@ use super::device_code::{
 };
 use super::http::{fetch, FetchRequest};
 use super::shared;
-use crate::auth::errors::{date_now, js_error};
+use crate::auth::errors::{date_now, error_or_cancelled, js_error};
 use crate::auth::types::{
     AuthEvent, LoginOptions, OAuthAuth, OAuthCredential, ProviderAuthInteraction,
 };
@@ -39,16 +39,6 @@ fn xai_auth_url(path: &str) -> String {
         .filter(|url| !url.is_empty())
         .unwrap_or_else(|| XAI_AUTH_URL.to_owned());
     format!("{origin}{path}")
-}
-
-/// The error reported when a request fails: a cancellation once the signal
-/// aborted, the request's own error otherwise.
-fn error_or_cancelled(error: Thrown, signal: &AbortSignal) -> Thrown {
-    if signal.aborted() {
-        js_error("Login cancelled")
-    } else {
-        error
-    }
 }
 
 struct OAuthHttpResponse {

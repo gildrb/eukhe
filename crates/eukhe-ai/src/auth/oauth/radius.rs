@@ -18,7 +18,7 @@ use super::device_code::{
 use super::http::{fetch, form_urlencode, FetchRequest, FetchResponse};
 use super::pkce::generate_pkce;
 use super::string_field;
-use crate::auth::errors::{date_now, js_error, named_error};
+use crate::auth::errors::{date_now, error_or_cancelled, js_error, named_error};
 use crate::auth::types::{
     AuthEvent, AuthPrompt, AuthPromptKind, AuthSelectOption, LoginOptions, OAuthAuth,
     OAuthCredential, ProviderAuthInteraction,
@@ -51,16 +51,6 @@ fn gateway_url(gateway: &str, path: &str) -> Result<String, Thrown> {
         .and_then(|base| base.join(path))
         .map(|url| url.to_string())
         .map_err(|_| named_error("TypeError", "Invalid URL"))
-}
-
-/// The error reported when a request fails: a cancellation once the signal
-/// aborted, the request's own error otherwise.
-fn error_or_cancelled(error: Thrown, signal: &AbortSignal) -> Thrown {
-    if signal.aborted() {
-        js_error("Login cancelled")
-    } else {
-        error
-    }
 }
 
 async fn load_radius_oauth_discovery(
