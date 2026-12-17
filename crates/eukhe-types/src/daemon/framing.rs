@@ -51,27 +51,44 @@ fn assert_frame_length(name: &str, value: usize, maximum: usize) -> Result<()> {
 ///
 /// Returns an error if serializing `header` fails, if the encoded header is
 /// empty, or if the header or payload length exceeds `limits`.
-pub fn encode_private_frame(
+fn encode_frame_header(
     header: &serde_json::Value,
-    payload: &[u8],
+    payload_len: usize,
     limits: PrivateFrameLimits,
+    /*reserve_after_header*/ reserve_after_header: usize,
 ) -> Result<Vec<u8>> {
     let header_bytes = serde_json::to_vec(header).context("serialize private frame header")?;
     if header_bytes.is_empty() {
         return Err(anyhow!("Private frame header cannot be empty"));
     }
     assert_frame_length("header length", header_bytes.len(), limits.max_header_bytes)?;
-    assert_frame_length("payload length", payload.len(), limits.max_payload_bytes)?;
-    let mut frame = Vec::with_capacity(FRAME_PREFIX_BYTES + header_bytes.len() + payload.len());
+    assert_frame_length("payload length", payload_len, limits.max_payload_bytes)?;
+    let mut frame =
+        Vec::with_capacity(FRAME_PREFIX_BYTES + header_bytes.len() + reserve_after_header);
     // Wire widths: the prefix packs lengths as u32 BE, which the decoder
     // reads back; limits were asserted just above.
     #[allow(clippy::cast_possible_truncation)]
     let header_len = header_bytes.len() as u32;
     #[allow(clippy::cast_possible_truncation)]
-    let payload_len = payload.len() as u32;
+    let payload_len = payload_len as u32;
     frame.extend_from_slice(&header_len.to_be_bytes());
     frame.extend_from_slice(&payload_len.to_be_bytes());
     frame.extend_from_slice(&header_bytes);
+    Ok(frame)
+}
+
+/// Encode one length-prefixed private frame.
+///
+/// # Errors
+///
+/// Returns an error if serializing `header` fails, if the encoded header is
+/// empty, or if the header or payload length exceeds `limits`.
+pub fn encode_private_frame(
+    header: &serde_json::Value,
+    payload: &[u8],
+    limits: PrivateFrameLimits,
+) -> Result<Vec<u8>> {
+    let mut frame = encode_frame_header(header, payload.len(), limits, payload.len())?;
     frame.extend_from_slice(payload);
     Ok(frame)
 }
@@ -228,22 +245,7 @@ pub async fn write_frame_segments<W: AsyncWrite + Unpin>(
     payload: &[u8],
     limits: PrivateFrameLimits,
 ) -> Result<()> {
-    let header_bytes = serde_json::to_vec(header).context("serialize private frame header")?;
-    if header_bytes.is_empty() {
-        return Err(anyhow!("Private frame header cannot be empty"));
-    }
-    assert_frame_length("header length", header_bytes.len(), limits.max_header_bytes)?;
-    assert_frame_length("payload length", payload.len(), limits.max_payload_bytes)?;
-    let mut prefix = Vec::with_capacity(FRAME_PREFIX_BYTES + header_bytes.len());
-    // Wire widths: the prefix packs lengths as u32 BE, which the decoder
-    // reads back; limits were asserted just above.
-    #[allow(clippy::cast_possible_truncation)]
-    let header_len = header_bytes.len() as u32;
-    #[allow(clippy::cast_possible_truncation)]
-    let payload_len = payload.len() as u32;
-    prefix.extend_from_slice(&header_len.to_be_bytes());
-    prefix.extend_from_slice(&payload_len.to_be_bytes());
-    prefix.extend_from_slice(&header_bytes);
+    let prefix = encode_frame_header(header, payload.len(), limits, 0)?;
     writer.write_all(&prefix).await?;
     writer.write_all(payload).await?;
     writer.flush().await?;
