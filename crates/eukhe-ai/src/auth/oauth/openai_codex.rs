@@ -7,8 +7,8 @@ use futures::future::BoxFuture;
 use serde_json::Value;
 
 use super::callback_server::{
-    start_oauth_callback_server, wait_for_callback_or_manual_input, CallbackOrManual,
-    OAuthCallbackServerOptions,
+    callback_host, start_oauth_callback_server, wait_for_callback_or_manual_input,
+    CallbackOrManual, OAuthCallbackServerOptions,
 };
 use super::device_code::{
     poll_oauth_device_code_flow, OAuthDeviceCodePollOptions, OAuthDeviceCodePollResult,
@@ -24,7 +24,6 @@ use crate::auth::types::{
     OAuthCredential, ProviderAuthInteraction,
 };
 use crate::utils::diagnostics::Thrown;
-use crate::utils::provider_env::get_provider_env_value;
 
 const CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
 const AUTHORIZE_URL: &str = "https://auth.openai.com/oauth/authorize";
@@ -59,10 +58,6 @@ impl TokenOperation {
             Self::Refresh => "refresh",
         }
     }
-}
-
-fn get_callback_host() -> String {
-    get_provider_env_value("PI_OAUTH_CALLBACK_HOST", None).unwrap_or_else(|| "127.0.0.1".to_owned())
 }
 
 struct DeviceAuthInfo {
@@ -404,7 +399,7 @@ async fn login_openai_codex(
     // Port 1455 is shared with the Codex CLI; when it is taken, fall back to the pasted redirect URL.
     let callback = start_oauth_callback_server(OAuthCallbackServerOptions {
         provider_name: "OpenAI".to_owned(),
-        host: get_callback_host(),
+        host: callback_host(),
         port: 1455,
         path: "/auth/callback".to_owned(),
         redirect_host: None,

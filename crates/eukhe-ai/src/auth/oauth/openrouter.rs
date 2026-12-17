@@ -13,8 +13,8 @@ use futures::future::BoxFuture;
 use serde_json::Value;
 
 use super::callback_server::{
-    start_oauth_callback_server, wait_for_callback_or_manual_input, CallbackOrManual,
-    OAuthCallbackServerOptions,
+    callback_host, start_oauth_callback_server, wait_for_callback_or_manual_input,
+    CallbackOrManual, OAuthCallbackServerOptions,
 };
 use super::http::{fetch, form_urlencode, FetchRequest};
 use super::pkce::generate_pkce;
@@ -24,7 +24,6 @@ use crate::auth::types::{
     AuthEvent, LoginOptions, OAuthAuth, OAuthCredential, ProviderAuthInteraction,
 };
 use crate::utils::diagnostics::Thrown;
-use crate::utils::provider_env::get_provider_env_value;
 
 const AUTHORIZE_URL: &str = "https://openrouter.ai/auth";
 const TOKEN_URL: &str = "https://openrouter.ai/api/v1/auth/keys";
@@ -32,10 +31,6 @@ const LOGIN_TIMEOUT_MS: u64 = 5 * 60 * 1000;
 const TOKEN_EXCHANGE_TIMEOUT_MS: u64 = 30_000;
 /// `Number.MAX_SAFE_INTEGER`: the key never expires.
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
-
-fn get_callback_host() -> String {
-    get_provider_env_value("PI_OAUTH_CALLBACK_HOST", None).unwrap_or_else(|| "127.0.0.1".to_owned())
-}
 
 fn parse_authorization_input(input: &str) -> Option<String> {
     let value = input.trim();
@@ -138,7 +133,7 @@ async fn login_open_router(
     // OpenRouter sends no `state`; the random path keeps stray requests from completing the sign-in.
     let callback = start_oauth_callback_server(OAuthCallbackServerOptions {
         provider_name: "OpenRouter".to_owned(),
-        host: get_callback_host(),
+        host: callback_host(),
         port: 0,
         path: format!("/oauth/callback/{}", uuid::Uuid::new_v4()),
         redirect_host: None,

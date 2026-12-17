@@ -4,7 +4,7 @@
 //! This public-client flow uses no client secret and sends the resulting user
 //! access token directly to api.openai.com.
 
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use eukhe_chord::context::{AbortController, AbortSignal};
 use futures::future::BoxFuture;
@@ -13,7 +13,9 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
-use super::callback_server::{query_param, read_request_head, send_html, ClosableListener};
+use super::callback_server::{
+    callback_host, query_param, read_request_head, send_html, ClosableListener,
+};
 use super::http::{fetch, form_urlencode, FetchRequest};
 use super::pkce::{base64url_encode, generate_pkce, random_bytes};
 use super::shared;
@@ -24,7 +26,6 @@ use crate::auth::types::{
 };
 use crate::utils::diagnostics::Thrown;
 use crate::utils::oauth_page::{oauth_error_html, oauth_success_html};
-use crate::utils::provider_env::get_provider_env_value;
 
 /// Every login registers a new client with this ID; `OpenAI` returns the issued
 /// client ID in the callback.
@@ -33,9 +34,6 @@ const AGENT_NAME_HINT: &str = "Pi";
 const AUTHORIZE_URL: &str = "https://auth.openai.com/api/accounts/authorize";
 const TOKEN_URL: &str = "https://auth.openai.com/api/accounts/oauth/token";
 const RESOURCE: &str = "https://api.openai.com/v1";
-static CALLBACK_HOST: LazyLock<String> = LazyLock::new(|| {
-    get_provider_env_value("PI_OAUTH_CALLBACK_HOST", None).unwrap_or_else(|| "127.0.0.1".to_owned())
-});
 const CALLBACK_PORT: u16 = 1455;
 const CALLBACK_PATH: &str = "/auth/callback";
 const REDIRECT_URI: &str = "http://127.0.0.1:1455/auth/callback";
@@ -203,7 +201,8 @@ async fn handle_connection(
 }
 
 async fn start_callback_server(expected_state: &str) -> Result<CallbackServer, Thrown> {
-    let listener = TcpListener::bind((CALLBACK_HOST.as_str(), CALLBACK_PORT))
+    let host = callback_host();
+    let listener = TcpListener::bind((host.as_str(), CALLBACK_PORT))
         .await
         .map_err(|error| -> Thrown { Arc::new(error) })?;
     let listener = Arc::new(ClosableListener::new(listener));

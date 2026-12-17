@@ -8,8 +8,8 @@ use futures::future::BoxFuture;
 use serde::Deserialize;
 
 use super::callback_server::{
-    start_oauth_callback_server, wait_for_callback_or_manual_input, CallbackOrManual,
-    OAuthCallbackServerOptions,
+    callback_host, start_oauth_callback_server, wait_for_callback_or_manual_input,
+    CallbackOrManual, OAuthCallbackServerOptions,
 };
 use super::http::{fetch, FetchRequest};
 use super::pkce::{base64url_encode, generate_pkce, random_bytes};
@@ -43,9 +43,6 @@ fn token_url() -> String {
         .filter(|url| !url.is_empty())
         .unwrap_or_else(|| TOKEN_URL.to_owned())
 }
-static CALLBACK_HOST: LazyLock<String> = LazyLock::new(|| {
-    get_provider_env_value("PI_OAUTH_CALLBACK_HOST", None).unwrap_or_else(|| "127.0.0.1".to_owned())
-});
 // Preferred so the port can be forwarded into containers or over SSH. Anthropic accepts any loopback port,
 // so login falls back to a free port when this one cannot be bound (#10571).
 const CALLBACK_PORT: u16 = 53692;
@@ -217,7 +214,7 @@ async fn login_anthropic(interaction: &ProviderAuthInteraction) -> Result<OAuthC
     let start_callback_server = |port: u16| {
         start_oauth_callback_server(OAuthCallbackServerOptions {
             provider_name: "Anthropic".to_owned(),
-            host: CALLBACK_HOST.clone(),
+            host: callback_host(),
             port,
             path: CALLBACK_PATH.to_owned(),
             redirect_host: Some("localhost".to_owned()),

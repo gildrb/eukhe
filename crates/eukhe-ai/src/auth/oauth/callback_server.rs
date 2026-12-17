@@ -17,6 +17,14 @@ use crate::auth::errors::js_error;
 use crate::auth::types::{AuthPrompt, AuthPromptKind, ProviderAuthInteraction};
 use crate::utils::diagnostics::Thrown;
 use crate::utils::oauth_page::{oauth_error_html, oauth_success_html};
+use crate::utils::provider_env::get_provider_env_value;
+
+/// The loopback host a browser sign-in binds and puts in `redirect_uri`:
+/// `PI_OAUTH_CALLBACK_HOST` when set, `127.0.0.1` otherwise. Read per
+/// sign-in, so a process that sets the variable observes it.
+pub(super) fn callback_host() -> String {
+    get_provider_env_value("PI_OAUTH_CALLBACK_HOST", None).unwrap_or_else(|| "127.0.0.1".to_owned())
+}
 
 /// Finishes the sign-in with the received code.
 pub type CompleteFn<T> = Arc<dyn Fn(String) -> BoxFuture<'static, Result<T, Thrown>> + Send + Sync>;
