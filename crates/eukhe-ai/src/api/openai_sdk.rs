@@ -130,36 +130,12 @@ pub(crate) fn api_error(
     message: Option<&str>,
     headers: Option<HeaderMap>,
 ) -> ErrorObject {
-    let text = api_error_message(status, error.as_ref(), message);
+    let text = crate::api::sdk_error::sdk_error_message(status, error.as_ref(), message);
     let mut object = ErrorObject::new(text);
     object.status = Some(status.map(JsonValue::from));
     object.headers = Some(headers);
     object.error = error.map(SdkValue::Json);
     object
-}
-
-/// TS `APIError.makeMessage`.
-fn api_error_message(
-    status: Option<u16>,
-    error: Option<&JsonValue>,
-    message: Option<&str>,
-) -> String {
-    let msg: Option<String> = error
-        .and_then(|error| error.get("message"))
-        .filter(|value| js_truthy(value))
-        .map(|value| match value {
-            JsonValue::String(text) => text.clone(),
-            other => json_stringify(other),
-        })
-        .or_else(|| error.filter(|error| js_truthy(error)).map(json_stringify))
-        .or_else(|| message.map(str::to_owned));
-    let msg = msg.filter(|msg| !msg.is_empty());
-    match (status.filter(|status| *status != 0), msg) {
-        (Some(status), Some(msg)) => format!("{status} {msg}"),
-        (Some(status), None) => format!("{status} status code (no body)"),
-        (None, Some(msg)) => msg,
-        (None, None) => "(no status code or body)".to_owned(),
-    }
 }
 
 /// `APIUserAbortError`: "Request was aborted.".

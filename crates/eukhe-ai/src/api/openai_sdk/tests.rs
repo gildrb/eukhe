@@ -4,7 +4,8 @@ use reqwest::header::HeaderMap;
 use serde_json::json;
 
 use super::sse::sse_json_stream;
-use super::{api_error_message, status_error};
+use super::status_error;
+use crate::api::sdk_error::sdk_error_message;
 use crate::api::sse::{Decoder, Dialect, ServerSentEvent};
 use crate::utils::diagnostics::{ErrorObject, SdkValue};
 
@@ -158,19 +159,19 @@ async fn malformed_json_is_a_syntax_error() {
 #[test]
 fn api_error_messages_follow_make_message() {
     assert_eq!(
-        api_error_message(Some(400), Some(&json!({ "message": "bad" })), None),
+        sdk_error_message(Some(400), Some(&json!({ "message": "bad" })), None),
         "400 bad"
     );
     assert_eq!(
-        api_error_message(Some(500), None, Some("")),
+        sdk_error_message(Some(500), None, Some("")),
         "500 status code (no body)"
     );
     assert_eq!(
-        api_error_message(Some(429), Some(&json!({ "code": 1 })), None),
+        sdk_error_message(Some(429), Some(&json!({ "code": 1 })), None),
         "429 {\"code\":1}"
     );
     assert_eq!(
-        api_error_message(None, None, None),
+        sdk_error_message(None, None, None),
         "(no status code or body)"
     );
 }

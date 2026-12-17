@@ -95,31 +95,12 @@ fn auth_error_message() -> &'static str {
     "Could not resolve authentication method. Expected one of apiKey, authToken, credentials, config, or profile to be set. Or for one of the \"X-Api-Key\" or \"Authorization\" headers to be explicitly omitted"
 }
 
-/// TS `APIError.makeMessage`.
-fn make_message(status: Option<u16>, error: Option<&JsonValue>, message: Option<&str>) -> String {
-    let msg = error
-        .and_then(|error| match error.get("message") {
-            Some(JsonValue::String(text)) if !text.is_empty() => Some(text.clone()),
-            Some(value) if js_truthy(value) => Some(json_stringify(value)),
-            _ if js_truthy(error) => Some(json_stringify(error)),
-            _ => None,
-        })
-        .or_else(|| message.map(str::to_owned));
-    let msg = msg.filter(|msg| !msg.is_empty());
-    match (status, msg) {
-        (Some(status), Some(msg)) => format!("{status} {msg}"),
-        (Some(status), None) => format!("{status} status code (no body)"),
-        (None, Some(msg)) => msg,
-        (None, None) => "(no status code or body)".to_owned(),
-    }
-}
-
 /// An HTTP status error (TS `APIError.generate` for a status response).
 pub(crate) fn status_error(status: u16, body: &str, headers: HeaderMap) -> Thrown {
     // TS `safeJSON(errText)`: parsed JSON, or the text as `message`.
     let parsed: Option<JsonValue> = serde_json::from_str(body).ok();
     let message = parsed.is_none().then_some(body);
-    let text = make_message(Some(status), parsed.as_ref(), message);
+    let text = crate::api::sdk_error::sdk_error_message(Some(status), parsed.as_ref(), message);
     ErrorObject {
         status: Some(Some(JsonValue::from(status))),
         headers: Some(Some(headers)),
@@ -425,7 +406,7 @@ mod tests {
     #[test]
     fn make_message_matches_sdk() {
         assert_eq!(
-            make_message(
+            crate::api::sdk_error::sdk_error_message(
                 Some(400),
                 Some(&json!({"type": "error", "error": {"message": "bad"}})),
                 None
@@ -433,15 +414,25 @@ mod tests {
             "400 {\"type\":\"error\",\"error\":{\"message\":\"bad\"}}"
         );
         assert_eq!(
-            make_message(Some(400), Some(&json!({"message": "top"})), None),
+            crate::api::sdk_error::sdk_error_message(
+                Some(400),
+                Some(&json!({"message": "top"})),
+                None
+            ),
             "400 top"
         );
-        assert_eq!(make_message(Some(500), None, Some("oops")), "500 oops");
         assert_eq!(
-            make_message(Some(429), None, Some("")),
+            crate::api::sdk_error::sdk_error_message(Some(500), None, Some("oops")),
+            "500 oops"
+        );
+        assert_eq!(
+            crate::api::sdk_error::sdk_error_message(Some(429), None, Some("")),
             "429 status code (no body)"
         );
-        assert_eq!(make_message(None, None, None), "(no status code or body)");
+        assert_eq!(
+            crate::api::sdk_error::sdk_error_message(None, None, None),
+            "(no status code or body)"
+        );
     }
 
     #[test]

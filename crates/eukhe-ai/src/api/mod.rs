@@ -89,6 +89,7 @@ pub mod openai_responses_shared;
 pub(crate) mod openai_sdk;
 pub mod openrouter_images;
 pub mod pi_messages;
+pub(crate) mod sdk_error;
 pub mod simple_options;
 mod sse;
 pub(crate) mod system_one_shared;
