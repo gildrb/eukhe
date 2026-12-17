@@ -246,11 +246,11 @@ pub enum OauthKind {
 
 /// A bounded echo of an entry id in errors: never reprint untrusted long
 /// (possibly secret-ish) input.
-fn safe_entry_id(entry_id: &str) -> String {
+fn safe_entry_id(entry_id: &str) -> std::borrow::Cow<'_, str> {
     if entry_id.len() > 64 {
-        format!("{}...", &entry_id[..entry_id.floor_char_boundary(64)])
+        format!("{}...", &entry_id[..entry_id.floor_char_boundary(64)]).into()
     } else {
-        entry_id.to_string()
+        entry_id.into()
     }
 }
 
@@ -313,7 +313,7 @@ pub enum CatalogEntryFault {
 impl CatalogEntryError {
     fn new(entry_id: &str, fault: CatalogEntryFault) -> Self {
         CatalogEntryError {
-            entry: safe_entry_id(entry_id),
+            entry: safe_entry_id(entry_id).into_owned(),
             fault,
         }
     }
@@ -323,17 +323,17 @@ fn require_string(
     entry_id: &str,
     field: &'static str,
     value: &str,
-) -> Result<String, CatalogEntryError> {
+) -> Result<(), CatalogEntryError> {
     (!value.is_empty())
-        .then(|| value.to_string())
+        .then_some(())
         .ok_or_else(|| CatalogEntryError::new(entry_id, CatalogEntryFault::Empty { field }))
 }
 
-fn require_https_url(
+fn require_https_url<'a>(
     entry_id: &str,
     field: &'static str,
-    url: &str,
-) -> Result<String, CatalogEntryError> {
+    url: &'a str,
+) -> Result<&'a str, CatalogEntryError> {
     require_string(entry_id, field, url)?;
     let fail = |fault| CatalogEntryError::new(entry_id, fault);
     let parsed = url::Url::parse(url)
@@ -349,7 +349,7 @@ fn require_https_url(
     if refused {
         return Err(fail(CatalogEntryFault::PrivateHost { field }));
     }
-    Ok(url.to_string())
+    Ok(url)
 }
 
 impl McpServiceEntry {
@@ -388,7 +388,6 @@ impl McpServiceEntry {
                         "transport.variables[].description",
                         &variable.description,
                     )
-                    .map(drop)
                 })?;
                 if !self.url.is_empty() {
                     return fail(CatalogEntryFault::TemplateUrl);
@@ -400,7 +399,7 @@ impl McpServiceEntry {
                 }
                 servers.iter().try_for_each(|server| {
                     require_string(&at, "transport.servers[].name", &server.name)?;
-                    require_string(&at, "transport.servers[].command", &server.command).map(drop)
+                    require_string(&at, "transport.servers[].command", &server.command)
                 })?;
                 if !self.url.is_empty() {
                     return fail(CatalogEntryFault::StdioUrl);
@@ -411,7 +410,7 @@ impl McpServiceEntry {
             .reviewed_scopes
             .iter()
             .flatten()
-            .try_for_each(|scope| require_string(&at, "auth.reviewedScopes[]", scope).map(drop))?;
+            .try_for_each(|scope| require_string(&at, "auth.reviewedScopes[]", scope))?;
         if self.setup.status == SetupStatus::RequiresSetup
             && self.setup.reason.as_deref().is_none_or(str::is_empty)
         {
@@ -452,18 +451,11 @@ impl McpServiceEntry {
 
 /// Stable service id pattern (also the kernel dispatch id grammar).
 pub(crate) fn server_id_valid(server: &str) -> bool {
-    let mut chars = server.chars();
-    if !chars
-        .next()
-        .is_some_and(|first| first.is_ascii_lowercase() || first.is_ascii_digit())
-    {
-        return false;
-    }
-    let rest = chars.as_str();
-    rest.chars().count() <= 63
-        && rest
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    (1..=64).contains(&server.len())
+        && !server.starts_with('-')
+        && server
+            .bytes()
+            .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-'))
 }
 
 /// The compiled built-in services: the integrations whose ids stay reserved
@@ -529,8 +521,11 @@ mod tests {
     /// a public host passes.
     #[test]
     fn mapped_loopback_endpoints_are_refused() {
-        let check =
-            |url: &str| require_https_url("svc", "url", url).map_err(|error| error.to_string());
+        let check = |url: &str| {
+            require_https_url("svc", "url", url)
+                .map(str::to_owned)
+                .map_err(|error| error.to_string())
+        };
         let refused = "catalog entry svc: url must not be a literal loopback, private, link-local or unspecified endpoint".to_string();
         assert_eq!(
             [
