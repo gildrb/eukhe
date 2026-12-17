@@ -146,15 +146,16 @@ pub fn parse_amount(
             .ok()
             .filter(|amount| *amount <= BUDGET_AMOUNT_MAX)
     });
-    let (name, value) = match stored {
-        Some(Some(amount)) if amount > 0 => return Ok(amount),
-        Some(Some(_) | None) | None => (name.to_string(), text.to_string()),
-    };
-    Err(match stored {
-        Some(Some(_)) => BudgetTextError::Zero { name, value },
-        Some(None) => BudgetTextError::TooLarge {
-            name,
-            value,
+    let value = || text.to_string();
+    match stored {
+        Some(Some(amount)) if amount > 0 => Ok(amount),
+        Some(Some(_)) => Err(BudgetTextError::Zero {
+            name: name.to_string(),
+            value: value(),
+        }),
+        Some(None) => Err(BudgetTextError::TooLarge {
+            name: name.to_string(),
+            value: value(),
             max: match dimension {
                 BudgetDimension::Cost => format!(
                     "${}.{:06}",
@@ -166,13 +167,13 @@ pub fn parse_amount(
                 BudgetDimension::ToolCalls => format!("{BUDGET_AMOUNT_MAX} tool calls"),
                 BudgetDimension::Requests => format!("{BUDGET_AMOUNT_MAX} requests"),
             },
-        },
-        None => BudgetTextError::Malformed {
-            name,
-            value,
+        }),
+        None => Err(BudgetTextError::Malformed {
+            name: name.to_string(),
+            value: value(),
             expected,
-        },
-    })
+        }),
+    }
 }
 
 /// A limit the principal sets for `dimension`: an amount
