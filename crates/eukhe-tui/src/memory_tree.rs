@@ -716,10 +716,7 @@ pub(crate) fn summary_line(summary: &str) -> String {
 /// The key hint: move, open, back, close -- each only while bound; the
 /// close names Ctrl+C when the cancel binding is gone (always handled).
 fn hint_text(kb: &KeybindingsManager) -> String {
-    let close = kb.first_key("tui.select.cancel").map_or_else(
-        || "Ctrl+C".to_string(),
-        |key| crate::keybindings::format_key_text(&key),
-    );
+    let close = kb.key_label_or("tui.select.cancel", "Ctrl+C");
     [
         key_hint(kb, &["tui.select.up", "tui.select.down"], "move"),
         key_hint(kb, &["app.memory.expand", "tui.select.confirm"], "open"),

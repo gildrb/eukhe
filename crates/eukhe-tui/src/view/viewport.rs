@@ -435,12 +435,8 @@ impl AgentView {
     fn more_below_row(&self, below: usize, width: usize) -> Line {
         use std::fmt::Write as _;
         let mut text = format!("v {below} more below");
-        if let Some(key) = self.editor.keybindings().first_key("tui.viewport.bottom") {
-            let _ = write!(
-                text,
-                " - {} to follow",
-                crate::keybindings::format_key_text(&key)
-            );
+        if let Some(key) = self.editor.keybindings().first_label("tui.viewport.bottom") {
+            let _ = write!(text, " - {key} to follow");
         }
         vec![self.theme.fg(
             ThemeColor::Dim,

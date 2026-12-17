@@ -9,7 +9,7 @@ use eukhe_types::JsNumber;
 use std::fmt::Write;
 
 use super::{detail_is_wide, EffortLayout, ModelPicker};
-use crate::keybindings::{format_key_text, KeybindingsManager};
+use crate::keybindings::KeybindingsManager;
 use crate::menu_panel::{
     hint_row, menu_row, no_match_row, scroll_row, search_field_lines, MenuSegment,
 };
@@ -58,11 +58,7 @@ pub(super) fn render(
             scoped,
             muted(crate::glyphs::SEP),
         ];
-        if let Some(key) = kb
-            .first_key("app.model.toggleScope")
-            .as_deref()
-            .map(crate::keybindings::format_key_text)
-        {
+        if let Some(key) = kb.first_label("app.model.toggleScope") {
             line.push(theme.fg_span(ThemeColor::Dim, key));
             line.push(muted(" scope (all/scoped)"));
         }
@@ -417,34 +413,18 @@ fn detail_lines(theme: &Theme, width: usize, model: &Model) -> Vec<Line> {
 /// model/effort navigation hint on wide panes, the select/close core below
 /// 70 columns.
 fn hint_line(theme: &Theme, width: usize, kb: &KeybindingsManager) -> Line {
-    let select_key = kb
-        .first_key("tui.select.confirm")
-        .map_or_else(|| "Enter".to_string(), |key| format_key_text(&key));
-    let close_key = kb
-        .first_key("tui.select.cancel")
-        .map_or_else(|| "Esc".to_string(), |key| format_key_text(&key));
+    let select_key = kb.key_label_or("tui.select.confirm", "Enter");
+    let close_key = kb.key_label_or("tui.select.cancel", "Esc");
     let hint = if width >= 70 {
         let navigate = format!(
             "{}/{}",
-            kb.first_key("tui.select.up").map_or_else(
-                || crate::glyphs::KEY_UP.to_string(),
-                |key| format_key_text(&key)
-            ),
-            kb.first_key("tui.select.down").map_or_else(
-                || crate::glyphs::KEY_DOWN.to_string(),
-                |key| format_key_text(&key)
-            )
+            kb.key_label_or("tui.select.up", crate::glyphs::KEY_UP),
+            kb.key_label_or("tui.select.down", crate::glyphs::KEY_DOWN)
         );
         let effort = format!(
             "{}/{}",
-            kb.first_key("tui.editor.cursorLeft").map_or_else(
-                || crate::glyphs::KEY_LEFT.to_string(),
-                |key| format_key_text(&key)
-            ),
-            kb.first_key("tui.editor.cursorRight").map_or_else(
-                || crate::glyphs::KEY_RIGHT.to_string(),
-                |key| format_key_text(&key)
-            )
+            kb.key_label_or("tui.editor.cursorLeft", crate::glyphs::KEY_LEFT),
+            kb.key_label_or("tui.editor.cursorRight", crate::glyphs::KEY_RIGHT)
         );
         format!("{navigate} model - {effort} effort - {select_key} select - {close_key} close")
     } else {

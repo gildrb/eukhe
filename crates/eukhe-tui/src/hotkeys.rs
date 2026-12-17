@@ -3,87 +3,80 @@
 //! reference rendered from the EFFECTIVE bindings, so user
 //! `binds.cfg` binds show their keys in the guide.
 
-use crate::keybindings::{format_key_text, KeybindingsManager};
+use crate::keybindings::KeybindingsManager;
 use std::fmt::Write;
-
-/// TS `getAppKeyDisplay` / `getEditorKeyDisplay`: every effective key of
-/// the binding joined with `/`, each part formatted for display
-/// (`ctrl+o` -> `Ctrl+O`, arrows -> glyphs, `escape` -> `Esc`).
-fn key_display(kb: &KeybindingsManager, id: &str) -> String {
-    format_key_text(&kb.get_keys(id).join("/"))
-}
 
 /// The `/hotkeys` reference. Keys render from the effective binding set;
 /// a disabled binding (an empty user override) omits its conditional row,
 /// like TS (`${interrupt ? ...}`).
 #[must_use]
 pub fn hotkeys_guide(kb: &KeybindingsManager) -> String {
-    let cursor_up = key_display(kb, "tui.editor.cursorUp");
-    let cursor_down = key_display(kb, "tui.editor.cursorDown");
-    let cursor_left = key_display(kb, "tui.editor.cursorLeft");
-    let cursor_right = key_display(kb, "tui.editor.cursorRight");
-    let cursor_word_left = key_display(kb, "tui.editor.cursorWordLeft");
-    let cursor_word_right = key_display(kb, "tui.editor.cursorWordRight");
-    let cursor_line_start = key_display(kb, "tui.editor.cursorLineStart");
-    let cursor_line_end = key_display(kb, "tui.editor.cursorLineEnd");
-    let jump_forward = key_display(kb, "tui.editor.jumpForward");
-    let jump_backward = key_display(kb, "tui.editor.jumpBackward");
-    let page_up = key_display(kb, "tui.editor.pageUp");
-    let page_down = key_display(kb, "tui.editor.pageDown");
-    let submit = key_display(kb, "tui.input.submit");
-    let new_line = key_display(kb, "tui.input.newLine");
-    let delete_word_backward = key_display(kb, "tui.editor.deleteWordBackward");
-    let delete_word_forward = key_display(kb, "tui.editor.deleteWordForward");
-    let delete_to_line_start = key_display(kb, "tui.editor.deleteToLineStart");
-    let delete_to_line_end = key_display(kb, "tui.editor.deleteToLineEnd");
-    let yank = key_display(kb, "tui.editor.yank");
-    let yank_pop = key_display(kb, "tui.editor.yankPop");
-    let undo = key_display(kb, "tui.editor.undo");
-    let redo = key_display(kb, "tui.editor.redo");
-    let cursor_doc_start = key_display(kb, "tui.editor.cursorDocStart");
-    let cursor_doc_end = key_display(kb, "tui.editor.cursorDocEnd");
-    let cursor_paragraph_up = key_display(kb, "tui.editor.cursorParagraphUp");
-    let cursor_paragraph_down = key_display(kb, "tui.editor.cursorParagraphDown");
-    let select_all = key_display(kb, "tui.editor.selectAll");
-    let select_word_left = key_display(kb, "tui.editor.selectWordLeft");
-    let select_word_right = key_display(kb, "tui.editor.selectWordRight");
-    let select_line_start = key_display(kb, "tui.editor.selectLineStart");
-    let select_line_end = key_display(kb, "tui.editor.selectLineEnd");
-    let cut_selection = key_display(kb, "tui.editor.cutSelection");
-    let copy_selection = key_display(kb, "tui.editor.copySelection");
-    let transpose_chars = key_display(kb, "tui.editor.transposeChars");
-    let tab = key_display(kb, "tui.input.tab");
-    let clear = key_display(kb, "app.clear");
-    let clear_input = key_display(kb, "app.input.clear");
-    let interrupt = key_display(kb, "app.interrupt");
-    let exit = key_display(kb, "app.exit");
-    let select_model = key_display(kb, "app.model.select");
-    let cycle_model = key_display(kb, "app.model.cycleForward");
-    let cycle_model_back = key_display(kb, "app.model.cycleBackward");
-    let cycle_thinking = key_display(kb, "app.thinking.cycleForward");
-    let cycle_thinking_back = key_display(kb, "app.thinking.cycleBackward");
-    let expand_tools = key_display(kb, "app.tools.expand");
-    let focus_subagents = key_display(kb, "app.subagents.focus");
-    let external_editor = key_display(kb, "app.editor.external");
-    let prompt_stash = key_display(kb, "app.prompt.stash");
-    let follow_up = key_display(kb, "app.message.followUp");
-    let browse_queue = key_display(kb, "app.message.navigateOlder");
+    let cursor_up = kb.key_text("tui.editor.cursorUp");
+    let cursor_down = kb.key_text("tui.editor.cursorDown");
+    let cursor_left = kb.key_text("tui.editor.cursorLeft");
+    let cursor_right = kb.key_text("tui.editor.cursorRight");
+    let cursor_word_left = kb.key_text("tui.editor.cursorWordLeft");
+    let cursor_word_right = kb.key_text("tui.editor.cursorWordRight");
+    let cursor_line_start = kb.key_text("tui.editor.cursorLineStart");
+    let cursor_line_end = kb.key_text("tui.editor.cursorLineEnd");
+    let jump_forward = kb.key_text("tui.editor.jumpForward");
+    let jump_backward = kb.key_text("tui.editor.jumpBackward");
+    let page_up = kb.key_text("tui.editor.pageUp");
+    let page_down = kb.key_text("tui.editor.pageDown");
+    let submit = kb.key_text("tui.input.submit");
+    let new_line = kb.key_text("tui.input.newLine");
+    let delete_word_backward = kb.key_text("tui.editor.deleteWordBackward");
+    let delete_word_forward = kb.key_text("tui.editor.deleteWordForward");
+    let delete_to_line_start = kb.key_text("tui.editor.deleteToLineStart");
+    let delete_to_line_end = kb.key_text("tui.editor.deleteToLineEnd");
+    let yank = kb.key_text("tui.editor.yank");
+    let yank_pop = kb.key_text("tui.editor.yankPop");
+    let undo = kb.key_text("tui.editor.undo");
+    let redo = kb.key_text("tui.editor.redo");
+    let cursor_doc_start = kb.key_text("tui.editor.cursorDocStart");
+    let cursor_doc_end = kb.key_text("tui.editor.cursorDocEnd");
+    let cursor_paragraph_up = kb.key_text("tui.editor.cursorParagraphUp");
+    let cursor_paragraph_down = kb.key_text("tui.editor.cursorParagraphDown");
+    let select_all = kb.key_text("tui.editor.selectAll");
+    let select_word_left = kb.key_text("tui.editor.selectWordLeft");
+    let select_word_right = kb.key_text("tui.editor.selectWordRight");
+    let select_line_start = kb.key_text("tui.editor.selectLineStart");
+    let select_line_end = kb.key_text("tui.editor.selectLineEnd");
+    let cut_selection = kb.key_text("tui.editor.cutSelection");
+    let copy_selection = kb.key_text("tui.editor.copySelection");
+    let transpose_chars = kb.key_text("tui.editor.transposeChars");
+    let tab = kb.key_text("tui.input.tab");
+    let clear = kb.key_text("app.clear");
+    let clear_input = kb.key_text("app.input.clear");
+    let interrupt = kb.key_text("app.interrupt");
+    let exit = kb.key_text("app.exit");
+    let select_model = kb.key_text("app.model.select");
+    let cycle_model = kb.key_text("app.model.cycleForward");
+    let cycle_model_back = kb.key_text("app.model.cycleBackward");
+    let cycle_thinking = kb.key_text("app.thinking.cycleForward");
+    let cycle_thinking_back = kb.key_text("app.thinking.cycleBackward");
+    let expand_tools = kb.key_text("app.tools.expand");
+    let focus_subagents = kb.key_text("app.subagents.focus");
+    let external_editor = kb.key_text("app.editor.external");
+    let prompt_stash = kb.key_text("app.prompt.stash");
+    let follow_up = kb.key_text("app.message.followUp");
+    let browse_queue = kb.key_text("app.message.navigateOlder");
     let reorder_queue = format!(
         "{} / {}",
-        key_display(kb, "app.message.moveEarlier"),
-        key_display(kb, "app.message.moveLater")
+        kb.key_text("app.message.moveEarlier"),
+        kb.key_text("app.message.moveLater")
     );
-    let paste_image = key_display(kb, "app.clipboard.pasteImage");
-    let suspend = key_display(kb, "app.suspend");
-    let select_paragraph_up = key_display(kb, "tui.editor.selectParagraphUp");
-    let select_paragraph_down = key_display(kb, "tui.editor.selectParagraphDown");
-    let select_doc_start = key_display(kb, "tui.editor.selectDocStart");
-    let select_doc_end = key_display(kb, "tui.editor.selectDocEnd");
-    let browse_queue_newer = key_display(kb, "app.message.navigateNewer");
-    let viewport_page_up = key_display(kb, "tui.viewport.pageUp");
-    let viewport_page_down = key_display(kb, "tui.viewport.pageDown");
-    let viewport_top = key_display(kb, "tui.viewport.top");
-    let viewport_bottom = key_display(kb, "tui.viewport.bottom");
+    let paste_image = kb.key_text("app.clipboard.pasteImage");
+    let suspend = kb.key_text("app.suspend");
+    let select_paragraph_up = kb.key_text("tui.editor.selectParagraphUp");
+    let select_paragraph_down = kb.key_text("tui.editor.selectParagraphDown");
+    let select_doc_start = kb.key_text("tui.editor.selectDocStart");
+    let select_doc_end = kb.key_text("tui.editor.selectDocEnd");
+    let browse_queue_newer = kb.key_text("app.message.navigateNewer");
+    let viewport_page_up = kb.key_text("tui.viewport.pageUp");
+    let viewport_page_down = kb.key_text("tui.viewport.pageDown");
+    let viewport_top = kb.key_text("tui.viewport.top");
+    let viewport_bottom = kb.key_text("tui.viewport.bottom");
 
     let mut hotkeys = format!(
         r"

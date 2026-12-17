@@ -260,10 +260,7 @@ impl InfoPanel {
 /// close key that always works: Ctrl+C (hardwired in `handle_key`).
 fn hint_text(kb: &KeybindingsManager) -> String {
     let scroll = crate::menu_panel::key_hint(kb, &["tui.select.up", "tui.select.down"], "scroll");
-    let close = kb.first_key("tui.select.cancel").map_or_else(
-        || "Ctrl+C".to_string(),
-        |key| crate::keybindings::format_key_text(&key),
-    );
+    let close = kb.key_label_or("tui.select.cancel", "Ctrl+C");
     match scroll {
         Some(scroll) => format!("{scroll} - {close} close"),
         None => format!("{close} close"),

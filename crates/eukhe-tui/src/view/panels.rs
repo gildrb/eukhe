@@ -20,7 +20,7 @@ impl AgentView {
         // `queuedMessagesContainer` above the editor).
         let browse_key = {
             let kb = self.editor.keybindings();
-            crate::keybindings::format_key_text(&kb.get_keys("app.message.navigateOlder").join("/"))
+            kb.key_text("app.message.navigateOlder")
         };
         lines.extend(crate::queued::render_queue(
             &self.theme,
@@ -141,8 +141,7 @@ impl AgentView {
         let header = self.queue_selected.as_ref().map(|selected| {
             let keys = {
                 let kb = self.editor.keybindings();
-                let display =
-                    |id: &str| crate::keybindings::format_key_text(&kb.get_keys(id).join("/"));
+                let display = |id: &str| kb.key_text(id);
                 crate::queued::QueueBrowseKeys {
                     navigate_older: display("app.message.navigateOlder"),
                     navigate_newer: display("app.message.navigateNewer"),

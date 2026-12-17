@@ -12,6 +12,7 @@
 
 use eukhe_bend::rules::cvar::Presses;
 use eukhe_types::cvar::{parse_script, Aliases, Binds, Command, ExpandError};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -435,15 +436,13 @@ fn canonical_key(id: &str) -> Option<String> {
 /// press.
 #[derive(Debug, Clone)]
 pub struct KeybindingsManager {
-    binds: Binds,
-    /// How many of `binds` are the user's (they come first).
-    user_binds: usize,
+    /// Each user-bound key in bind order: its canonical form and the
+    /// spelling its first bind uses (hint labels; a default key is
+    /// labeled as its definition spells it).
+    user_keys: Vec<(String, String)>,
     /// The presses of `binds` with the `binds.cfg` aliases, as the
     /// compiled core runs them (`bend/cvar.bend` `press`).
     presses: Presses,
-    /// The key as its first user bind spells it (hint labels; a default
-    /// key is labeled as its definition spells it).
-    labels: BTreeMap<String, String>,
     /// The actions a press of each bound key runs (none when its
     /// expansion fails).
     actions: BTreeMap<String, Vec<String>>,
@@ -552,17 +551,15 @@ impl KeybindingsManager {
     fn with_binds(script: &[Command], agent_dir: Option<PathBuf>) -> Self {
         let mut binds = Binds::default();
         let mut aliases = Aliases::default();
-        let mut labels = BTreeMap::new();
-        let mut user_binds = 0;
+        let mut user_keys: Vec<(String, String)> = Vec::new();
         for command in script {
             match command {
                 Command::Bind { key, body } => {
                     if let Some(canonical) = canonical_key(key) {
-                        labels
-                            .entry(canonical.clone())
-                            .or_insert_with(|| key.clone());
+                        if !user_keys.iter().any(|(known, _)| *known == canonical) {
+                            user_keys.push((canonical.clone(), key.clone()));
+                        }
                         binds.push(canonical, body.clone());
-                        user_binds += 1;
                     }
                 }
                 Command::Alias { name, body } => aliases.define(name.clone(), body.clone()),
@@ -610,10 +607,8 @@ impl KeybindingsManager {
             actions.insert(key.to_string(), ids);
         }
         Self {
-            binds,
-            user_binds,
+            user_keys,
             presses,
-            labels,
             actions,
             agent_dir,
             warnings: Vec::new(),
@@ -647,32 +642,38 @@ impl KeybindingsManager {
         move |binding| actions.is_some_and(|ids| ids.iter().any(|id| id == binding))
     }
 
+    /// Keys that run `keybinding`: the definition's default keys in its
+    /// order (as it spells them), then the user bind keys in bind order
+    /// (as the user spells them). Spelled out for [`get_keys`].
+    fn bound_keys<'a>(
+        &'a self,
+        keybinding: &'a str,
+    ) -> impl Iterator<Item = (Cow<'a, str>, &'a str)> + 'a {
+        let default_keys = definitions()
+            .find(|(id, _)| *id == keybinding)
+            .map_or(&[][..], |(_, definition)| definition.default_keys);
+        let defaults = default_keys
+            .iter()
+            .filter_map(|written| canonical_key(written).map(|key| (Cow::Owned(key), *written)));
+        let user = self
+            .user_keys
+            .iter()
+            .map(|(key, label)| (Cow::Borrowed(key.as_str()), label.as_str()));
+        defaults.chain(user).filter(move |(key, _)| {
+            self.actions
+                .get(&**key)
+                .is_some_and(|actions| actions.iter().any(|id| id == keybinding))
+        })
+    }
+
     /// The keys whose press runs the action `keybinding`: the definition's
     /// default keys in its order (as it spells them), then the user binds'
     /// keys in bind order (as the user spells them).
     #[must_use]
     pub fn get_keys(&self, keybinding: &str) -> Vec<String> {
-        let default_keys = definitions()
-            .find(|(id, _)| *id == keybinding)
-            .map_or(&[][..], |(_, definition)| definition.default_keys);
-        let user_keys = self
-            .binds
-            .iter()
-            .take(self.user_binds)
-            .filter_map(|(key, _)| Some((key.to_string(), self.labels.get(key)?.clone())));
-        let default_keys = default_keys
-            .iter()
-            .filter_map(|written| Some((canonical_key(written)?, (*written).to_string())));
         let mut seen = BTreeSet::new();
-        default_keys
-            .chain(user_keys)
-            .filter(|(key, _)| {
-                self.actions
-                    .get(key)
-                    .is_some_and(|actions| actions.iter().any(|id| id == keybinding))
-            })
-            .filter(|(key, _)| seen.insert(key.clone()))
-            .map(|(_, label)| label)
+        self.bound_keys(keybinding)
+            .filter_map(|(key, label)| seen.insert(key.into_owned()).then(|| label.to_owned()))
             .collect()
     }
 
@@ -683,7 +684,7 @@ impl KeybindingsManager {
     /// binding composes).
     #[must_use]
     pub fn matches_option_composed(&self, data: &str, keybinding: &str) -> bool {
-        self.get_keys(keybinding).iter().any(|key| {
+        self.bound_keys(keybinding).any(|(_, key)| {
             let composed = parse_key_id(key).and_then(|parsed| {
                 (parsed.alt
                     && !parsed.ctrl
@@ -696,9 +697,23 @@ impl KeybindingsManager {
         })
     }
 
+    /// The first key of the binding, as it is written.
     #[must_use]
     pub fn first_key(&self, keybinding: &str) -> Option<String> {
-        self.get_keys(keybinding).into_iter().next()
+        self.bound_keys(keybinding)
+            .next()
+            .map(|(_, label)| label.to_owned())
+    }
+
+    /// The first key of the binding, formatted for display.
+    pub(crate) fn first_label(&self, keybinding: &str) -> Option<String> {
+        self.first_key(keybinding).map(|key| format_key_text(&key))
+    }
+
+    /// The first key of the binding, formatted, or the fallback.
+    pub(crate) fn key_label_or(&self, keybinding: &str, fallback: &str) -> String {
+        self.first_label(keybinding)
+            .unwrap_or_else(|| fallback.to_owned())
     }
 
     /// TS `keyText(keybinding)`: every key of the binding formatted and

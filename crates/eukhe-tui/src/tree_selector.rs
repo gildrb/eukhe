@@ -274,10 +274,7 @@ impl TreeSelector {
         // and a part whose every binding is empty drops its whole
         // segment -- the hint never shows a blank slot or an unlabelled
         // action.
-        let first = |id: &str| {
-            kb.first_key(id)
-                .map(|key| crate::keybindings::format_key_text(&key))
-        };
+        let first = |id: &str| kb.first_label(id);
         let bound = |ids: &[&str]| {
             let keys: Vec<String> = ids.iter().filter_map(|id| first(id)).collect();
             (!keys.is_empty()).then(|| keys.join("/"))

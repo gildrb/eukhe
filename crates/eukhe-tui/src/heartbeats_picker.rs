@@ -15,7 +15,7 @@
 use serde_json::Value;
 
 use crate::config_selector::{list_window, selection_step};
-use crate::keybindings::{format_key_text, KeybindingsManager};
+use crate::keybindings::KeybindingsManager;
 use crate::menu_panel::{
     action_row, fill_row, menu_list_layout, pane_footer, pane_header_lines, plain_cell, status_dot,
 };
@@ -489,40 +489,31 @@ impl HeartbeatsPicker {
     /// key (the hint never advertises a key the handler does not take;
     /// the confirm/cancel fallbacks are the pane's core keys).
     fn list_hint(kb: &KeybindingsManager) -> String {
-        let key = |binding: &str, fallback: &str| {
-            kb.first_key(binding)
-                .map_or_else(|| fallback.to_string(), |key| format_key_text(&key))
-        };
-        let bound = |binding: &str| kb.first_key(binding).map(|key| format_key_text(&key));
-        let mut open = key("tui.select.confirm", "Enter");
-        if let Some(detail) = bound("app.heartbeats.openSelected") {
+        let mut open = kb.key_label_or("tui.select.confirm", "Enter");
+        if let Some(detail) = kb.first_label("app.heartbeats.openSelected") {
             open.push('/');
             open.push_str(&detail);
         }
-        let mut close = key("tui.select.cancel", "Esc");
-        if let Some(back) = bound("app.modal.back") {
+        let mut close = kb.key_label_or("tui.select.cancel", "Esc");
+        if let Some(back) = kb.first_label("app.modal.back") {
             close = format!("{back}/{close}");
         }
         format!(
             "{}/{} move - {open} open - {close} close",
-            key("tui.select.up", crate::glyphs::KEY_UP),
-            key("tui.select.down", crate::glyphs::KEY_DOWN),
+            kb.key_label_or("tui.select.up", crate::glyphs::KEY_UP),
+            kb.key_label_or("tui.select.down", crate::glyphs::KEY_DOWN),
         )
     }
 
     /// The detail pane's bottom hint line.
     fn detail_hint(kb: &KeybindingsManager) -> String {
-        let key = |binding: &str, fallback: &str| {
-            kb.first_key(binding)
-                .map_or_else(|| fallback.to_string(), |key| format_key_text(&key))
-        };
         format!(
             "{}/{} move - {} run - {} back - {} close",
-            key("tui.select.up", crate::glyphs::KEY_UP),
-            key("tui.select.down", crate::glyphs::KEY_DOWN),
-            key("tui.select.confirm", "Enter"),
-            key("app.modal.back", crate::glyphs::KEY_LEFT),
-            key("tui.select.cancel", "Esc"),
+            kb.key_label_or("tui.select.up", crate::glyphs::KEY_UP),
+            kb.key_label_or("tui.select.down", crate::glyphs::KEY_DOWN),
+            kb.key_label_or("tui.select.confirm", "Enter"),
+            kb.key_label_or("app.modal.back", crate::glyphs::KEY_LEFT),
+            kb.key_label_or("tui.select.cancel", "Esc"),
         )
     }
 

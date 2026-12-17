@@ -807,8 +807,8 @@ fn hint(kb: &KeybindingsManager, tabs: usize) -> String {
         segments.push(format!("{}/1-{tabs} tabs", format_key_text("tab")));
     }
     let arrows = format!("{}/{}", format_key_text("left"), format_key_text("right"));
-    segments.push(match kb.first_key("tui.select.confirm") {
-        Some(key) => format!("{arrows}/{}/Space change", format_key_text(&key)),
+    segments.push(match kb.first_label("tui.select.confirm") {
+        Some(key) => format!("{arrows}/{key}/Space change"),
         None => format!("{arrows}/Space change"),
     });
     if let Some(close) = crate::menu_panel::key_hint(kb, &["tui.select.cancel"], "close") {

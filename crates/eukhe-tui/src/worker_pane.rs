@@ -479,13 +479,7 @@ pub(crate) fn pane_rows(view: &mut AgentView, width: usize, rows: usize) -> Vec<
     };
     let kb = view.editor.keybindings();
     let hint = match pane.mode {
-        PaneMode::Full => format!(
-            "{}: back",
-            kb.first_key("app.input.clear").map_or_else(
-                || "Esc".to_string(),
-                |key| crate::keybindings::format_key_text(&key)
-            )
-        ),
+        PaneMode::Full => format!("{}: back", kb.key_label_or("app.input.clear", "Esc")),
         PaneMode::Docked | PaneMode::Hidden => format!(
             "{}: hide - {}: full",
             kb.key_text("app.worker.toggle"),

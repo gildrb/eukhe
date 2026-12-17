@@ -558,8 +558,7 @@ pub(crate) fn key_hint(
 ) -> Option<String> {
     let labels: Vec<String> = bindings
         .iter()
-        .filter_map(|binding| kb.first_key(binding))
-        .map(|key| crate::keybindings::format_key_text(&key))
+        .filter_map(|binding| kb.first_label(binding))
         .collect();
     if labels.is_empty() {
         return None;

@@ -7,7 +7,7 @@ use eukhe_types::workflow::{
 };
 
 use super::{agent_glyph, Cursor, WorkflowView};
-use crate::keybindings::{format_key_text, KeybindingsManager};
+use crate::keybindings::KeybindingsManager;
 use crate::menu_panel::scrub_controls;
 use crate::theme::{Theme, ThemeColor};
 use crate::width::truncate_line;
@@ -153,16 +153,12 @@ fn run_panel(
 }
 
 fn hint(kb: &KeybindingsManager) -> String {
-    let key = |binding: &str, fallback: &str| {
-        kb.first_key(binding)
-            .map_or_else(|| fallback.to_string(), |key| format_key_text(&key))
-    };
     format!(
         "{}/{} move - {} agents view - c cancel run - {} close",
-        key("tui.select.up", "up"),
-        key("tui.select.down", "down"),
-        key("tui.select.confirm", "enter"),
-        key("tui.select.cancel", "esc"),
+        kb.key_label_or("tui.select.up", "up"),
+        kb.key_label_or("tui.select.down", "down"),
+        kb.key_label_or("tui.select.confirm", "enter"),
+        kb.key_label_or("tui.select.cancel", "esc"),
     )
 }
 

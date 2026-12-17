@@ -589,11 +589,7 @@ impl AgentsViewMode {
         let theme = &self.theme;
         // Every slot's effective binding label (TS `keyText`), hoisted so
         // the mode branches and the bar slots share one definition.
-        let first = |id: &str| {
-            self.keybindings
-                .first_key(id)
-                .map(|key| crate::keybindings::format_key_text(&key))
-        };
+        let first = |id: &str| self.keybindings.first_label(id);
         let muted_hint =
             |hint: String| truncate_line(&vec![theme.fg(ThemeColor::Muted, hint)], width);
         let confirmation = |binding: &str, action: &str| {

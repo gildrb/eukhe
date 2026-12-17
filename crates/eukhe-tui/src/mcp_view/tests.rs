@@ -553,11 +553,14 @@ fn narrow_rows_shorten_the_trailing_status() {
     let theme = theme();
     // Width 24: the trailing budget is 17, so the 19-wide status
     // SHORTENS with the ellipsis instead of dropping off the row.
-    let row = trailing_menu_row(
+    let row = crate::menu_panel::menu_row(
         &theme,
         24,
         vec![Span::raw("CockroachDB")],
-        &[(ThemeColor::Success, "Connected - 12 tools")],
+        &[crate::menu_panel::MenuSegment::themed(
+            ThemeColor::Success,
+            "Connected - 12 tools",
+        )],
         true,
     );
     let text = row

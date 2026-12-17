@@ -20,7 +20,7 @@
 
 use serde_json::Value;
 
-use crate::keybindings::{format_key_text, KeybindingsManager};
+use crate::keybindings::KeybindingsManager;
 use crate::menu_panel::{
     action_row, fill_row, menu_list_layout, pane_footer, pane_header_lines, plain_cell,
     scrub_controls, status_dot,
@@ -641,7 +641,7 @@ impl BashView {
                 "Terminate the running process",
                 true,
             );
-            let confirm = key_label(kb, "tui.select.confirm", "Enter");
+            let confirm = kb.key_label_or("tui.select.confirm", "Enter");
             (Some([Vec::new(), cancel]), format!(" - {confirm} run"))
         } else {
             (None, String::new())
@@ -763,14 +763,14 @@ impl BashView {
     /// the handler does not take; the cancel fallback is the pane's
     /// core key).
     fn list_hint(kb: &KeybindingsManager) -> String {
-        let cancel = key_label(kb, "tui.select.cancel", "Esc");
+        let cancel = kb.key_label_or("tui.select.cancel", "Esc");
         let back = kb
-            .first_key("app.modal.back")
-            .map_or_default(|back| format!("{}/", format_key_text(&back)));
+            .first_label("app.modal.back")
+            .map_or_default(|back| format!("{back}/"));
         format!(
             "{} move - {} open - {back}{cancel} close",
             movement_keys(kb),
-            key_label(kb, "tui.select.confirm", "Enter"),
+            kb.key_label_or("tui.select.confirm", "Enter"),
         )
     }
 
@@ -781,22 +781,17 @@ impl BashView {
         format!(
             "{} scroll{run_hint} - {} back - {} close",
             movement_keys(kb),
-            key_label(kb, "app.modal.back", crate::glyphs::KEY_LEFT),
-            key_label(kb, "tui.select.cancel", "Esc"),
+            kb.key_label_or("app.modal.back", crate::glyphs::KEY_LEFT),
+            kb.key_label_or("tui.select.cancel", "Esc"),
         )
     }
-}
-
-fn key_label(kb: &KeybindingsManager, binding: &str, fallback: &str) -> String {
-    kb.first_key(binding)
-        .map_or_else(|| fallback.to_string(), |key| format_key_text(&key))
 }
 
 fn movement_keys(kb: &KeybindingsManager) -> String {
     format!(
         "{}/{}",
-        key_label(kb, "tui.select.up", crate::glyphs::KEY_UP),
-        key_label(kb, "tui.select.down", crate::glyphs::KEY_DOWN),
+        kb.key_label_or("tui.select.up", crate::glyphs::KEY_UP),
+        kb.key_label_or("tui.select.down", crate::glyphs::KEY_DOWN),
     )
 }
 

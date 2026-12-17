@@ -169,11 +169,7 @@ impl AgentView {
                     let cancel_hint = self
                         .editor
                         .keybindings()
-                        .first_key("app.clear")
-                        .map_or_else(
-                            || "Ctrl+C".to_string(),
-                            |key| crate::keybindings::format_key_text(&key),
-                        );
+                        .key_label_or("app.clear", "Ctrl+C");
                     tail.extend(crate::compaction_row::render_compaction_loader(
                         compaction,
                         elapsed,

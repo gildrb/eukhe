@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use eukhe_types::ai::Model;
 
-use crate::keybindings::{format_key_text, KeybindingsManager};
+use crate::keybindings::KeybindingsManager;
 use crate::menu_panel::{
     hint_row, key_hint, menu_list_layout, menu_row, no_match_row, scroll_row, search_field_lines,
     MenuSegment,
@@ -597,12 +597,8 @@ const REFRESH_HINT: &str = "/models refresh adds new models";
 /// The reorder keys as one hint: `Alt+up/down reorder` when both keys
 /// share their modifiers, else each key spelled out.
 fn reorder_hint(kb: &KeybindingsManager) -> Option<String> {
-    let up = kb
-        .first_key("app.models.reorderUp")
-        .map(|key| format_key_text(&key));
-    let down = kb
-        .first_key("app.models.reorderDown")
-        .map(|key| format_key_text(&key));
+    let up = kb.first_label("app.models.reorderUp");
+    let down = kb.first_label("app.models.reorderDown");
     let keys = match (up, down) {
         (Some(up), Some(down)) => match (up.rsplit_once('+'), down.rsplit_once('+')) {
             (Some((up_mods, up_key)), Some((down_mods, down_key))) if up_mods == down_mods => {

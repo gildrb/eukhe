@@ -10,7 +10,7 @@
 //! overflow the terminal (the detail line drops when the viewport is too
 //! short, never the search field).
 
-use crate::keybindings::{format_key_text, KeybindingsManager};
+use crate::keybindings::KeybindingsManager;
 use crate::menu_panel::{menu_list_layout, search_field_lines};
 use crate::search_input::SearchInput;
 use crate::theme::{Theme, ThemeColor};
@@ -407,9 +407,12 @@ impl McpView {
             // Rows carry their status flush right (TS inline `MenuRow`
             // trailing meta): the honest state vocabulary.
             let (color, status) = row.status_text();
-            let trailing = vec![(color, status.as_ref())];
-            lines.push(trailing_menu_row(
-                theme, width, primary, &trailing, selected,
+            lines.push(crate::menu_panel::menu_row(
+                theme,
+                width,
+                primary,
+                &[crate::menu_panel::MenuSegment::themed(color, &status)],
+                selected,
             ));
         }
 
@@ -554,122 +557,19 @@ impl McpView {
     }
 }
 
-/// One inline menu row with a THEMED trailing cell (the `menu_row` layout
-/// with the TS `statusText` colors: success/warning/error/muted).
-fn trailing_menu_row(
-    theme: &Theme,
-    width: usize,
-    primary: Line,
-    trailing: &[(ThemeColor, &str)],
-    selected: bool,
-) -> Line {
-    let inner_width = width.saturating_sub(2).max(1);
-    // TS `getInlineTrailing`: the trailing cluster lives on a budget of
-    // the inner width minus five -- segments reduce from the front until
-    // the cluster fits, then the joined text truncates with the
-    // ellipsis, so a narrow row keeps a SHORTENED status instead of
-    // losing it to the row's right-edge truncation.
-    let budget = inner_width.saturating_sub(5).max(1);
-    let mut reduced: Vec<&(ThemeColor, &str)> = trailing
-        .iter()
-        .filter(|(_, text)| !text.is_empty())
-        .collect();
-    let cluster = |segments: &[&(ThemeColor, &str)]| -> String {
-        segments
-            .iter()
-            .map(|(_, text)| *text)
-            .collect::<Vec<_>>()
-            .join(crate::glyphs::SEP)
-    };
-    while reduced.len() > 1 && crate::width::str_width(&cluster(&reduced)) > budget {
-        reduced.remove(0);
-    }
-    let mut trailing_spans: Line = if reduced.is_empty() {
-        Vec::new()
-    } else {
-        let mut spans: Vec<Span> = Vec::with_capacity(reduced.len() * 2);
-        for (index, (color, text)) in reduced.iter().enumerate() {
-            if index > 0 {
-                spans.push(Span::raw(crate::glyphs::SEP));
-            }
-            spans.push(theme.fg_span(*color, *text));
-        }
-        spans
-    };
-    if !trailing_spans.is_empty() {
-        trailing_spans =
-            crate::width::truncate_line(&trailing_spans, budget, crate::glyphs::ELLIPSIS);
-    }
-    let trailing_width = crate::width::line_width(&trailing_spans);
-    let gap = if trailing_width > 0 { 2 } else { 0 };
-    let primary_width = inner_width.saturating_sub(trailing_width + gap).max(1);
-    let mut primary = primary;
-    if selected {
-        primary = primary
-            .into_iter()
-            .map(|mut span| {
-                span.style = span.style.add_modifier(crate::style::Modifier::BOLD);
-                span
-            })
-            .collect();
-    }
-    let primary = crate::width::truncate_line(&primary, primary_width, crate::glyphs::ELLIPSIS);
-    let filler_width = inner_width
-        .saturating_sub(crate::width::line_width(&primary))
-        .saturating_sub(trailing_width);
-    let mut row: Line = Vec::with_capacity(primary.len() + trailing_spans.len() + 4);
-    row.push(Span::raw(if selected {
-        crate::glyphs::POINTER
-    } else {
-        " "
-    }));
-    row.push(Span::raw(" "));
-    row.extend(primary);
-    if filler_width > 0 {
-        row.push(Span::raw(" ".repeat(filler_width)));
-    }
-    row.extend(trailing_spans);
-    let mut row = crate::width::truncate_line(&row, width, "");
-    let used = crate::width::line_width(&row);
-    if used < width {
-        row.push(Span::raw(" ".repeat(width - used)));
-    }
-    if selected {
-        let style = theme.soft_selection_style();
-        row = row
-            .into_iter()
-            .map(|mut span| {
-                span.style = span.style.patch(style);
-                span
-            })
-            .collect();
-    }
-    row
-}
-
 /// The trailing key hint (TS `ServiceCatalogPickerComponent.render`, the
 /// shortcuts row): navigate * Enter <action> * close -- the action
 /// segment appears only when a row is selected (TS renders no `Enter
 /// select` filler).
 fn hint_line(theme: &Theme, width: usize, kb: &KeybindingsManager, action: Option<&str>) -> Line {
-    let select_key = kb
-        .first_key("tui.select.confirm")
-        .map_or_else(|| "Enter".to_string(), |key| format_key_text(&key));
-    let close_key = kb
-        .first_key("tui.select.cancel")
-        .map_or_else(|| "Esc".to_string(), |key| format_key_text(&key));
+    let select_key = kb.key_label_or("tui.select.confirm", "Enter");
+    let close_key = kb.key_label_or("tui.select.cancel", "Esc");
     let action_segment = action.map_or_default(|action| format!("{select_key} {action} - "));
     let hint = if width >= 70 {
         let navigation = format!(
             "{}/{} navigate - ",
-            kb.first_key("tui.select.up").map_or_else(
-                || crate::glyphs::KEY_UP.to_string(),
-                |key| format_key_text(&key)
-            ),
-            kb.first_key("tui.select.down").map_or_else(
-                || crate::glyphs::KEY_DOWN.to_string(),
-                |key| format_key_text(&key)
-            )
+            kb.key_label_or("tui.select.up", crate::glyphs::KEY_UP),
+            kb.key_label_or("tui.select.down", crate::glyphs::KEY_DOWN)
         );
         format!("{navigation}{action_segment}{close_key} close")
     } else {

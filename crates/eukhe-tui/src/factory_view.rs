@@ -25,7 +25,7 @@
 
 use serde_json::Value;
 
-use crate::keybindings::{format_key_text, KeybindingsManager};
+use crate::keybindings::KeybindingsManager;
 use crate::theme::{Theme, ThemeColor};
 use crate::width::truncate_line;
 use crate::{Line, Span};
@@ -647,16 +647,12 @@ impl FactoryView {
 
     /// Both modes use the same remappable keys; only the verbs change.
     fn hint(kb: &KeybindingsManager, (arrows, enter, esc): (&str, &str, &str)) -> String {
-        let key = |binding: &str, fallback: &str| {
-            kb.first_key(binding)
-                .map_or_else(|| fallback.to_string(), |key| format_key_text(&key))
-        };
         format!(
             "{}/{} {arrows} - {} {enter} - {} {esc}",
-            key("tui.select.up", crate::glyphs::KEY_UP),
-            key("tui.select.down", crate::glyphs::KEY_DOWN),
-            key("tui.select.confirm", "Enter"),
-            key("tui.select.cancel", "Esc"),
+            kb.key_label_or("tui.select.up", crate::glyphs::KEY_UP),
+            kb.key_label_or("tui.select.down", crate::glyphs::KEY_DOWN),
+            kb.key_label_or("tui.select.confirm", "Enter"),
+            kb.key_label_or("tui.select.cancel", "Esc"),
         )
     }
 

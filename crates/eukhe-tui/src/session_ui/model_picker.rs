@@ -271,10 +271,7 @@ impl SessionUi {
     /// tray while one is mounted.
     pub(crate) fn tray_override(&self, view: &AgentView) -> Option<String> {
         if self.ctrl_c_hint_visible() {
-            let key = self.keybindings.first_key("app.clear").map_or_else(
-                || "Ctrl+C".to_string(),
-                |key| crate::keybindings::format_key_text(&key),
-            );
+            let key = self.keybindings.key_label_or("app.clear", "Ctrl+C");
             return Some(format!("Press {key} again to exit"));
         }
         streaming_tray_hint(
