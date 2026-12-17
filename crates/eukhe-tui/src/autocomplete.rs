@@ -106,22 +106,19 @@ pub fn get_slash_command_context(
     if cursor_line == 0 && trimmed_start.starts_with('/') {
         let trimmed: Vec<char> = trimmed_start.chars().collect();
         let separator_index = trimmed.iter().position(|c| *c == ' ' || *c == '\t');
-        let command_token = match separator_index {
-            Some(index) => &trimmed[..index],
-            None => &trimmed[..],
-        };
-        if command_token[1..].contains(&'/') {
+        let command_end = separator_index.unwrap_or(trimmed.len());
+        if trimmed[1..command_end].contains(&'/') {
             return None;
         }
         return match separator_index {
             None => Some(SlashContext {
                 kind: SlashKind::Name,
-                prefix: command_token.iter().collect(),
+                prefix: trimmed_start,
                 command_name: None,
                 at_prompt_start: true,
             }),
             Some(index) => {
-                let command_name: String = command_token[1..].iter().collect();
+                let command_name: String = trimmed[1..index].iter().collect();
                 if command_name.is_empty() {
                     return None;
                 }
