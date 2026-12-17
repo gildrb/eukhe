@@ -67,10 +67,7 @@ pub fn assistant_text(message: &eukhe_types::ai::AssistantMessage) -> String {
     message
         .content
         .iter()
-        .filter_map(|block| match block {
-            eukhe_types::ai::AssistantContentBlock::Text(text) => Some(text.text.as_ref()),
-            _ => None,
-        })
+        .filter_map(eukhe_types::ai::AssistantContentBlock::text)
         .collect::<String>()
 }
 

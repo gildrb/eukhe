@@ -233,6 +233,17 @@ pub enum AssistantContentBlock {
     ToolCall(ToolCall),
 }
 
+impl AssistantContentBlock {
+    /// Text of a text block; thinking and tool calls carry none.
+    #[must_use]
+    pub fn text(&self) -> Option<&str> {
+        match self {
+            Self::Text(content) => Some(&content.text),
+            Self::Thinking(_) | Self::ToolCall(_) => None,
+        }
+    }
+}
+
 /// User/tool-result content: a plain string or a list of text/image blocks.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]

@@ -74,12 +74,7 @@ pub(crate) fn answer(event: &SessionEvent) -> Option<Answer> {
                 let texts: Vec<&str> = message
                     .content
                     .iter()
-                    .filter_map(|block| match block {
-                        AssistantContentBlock::Text(text) => Some(text.text.as_ref()),
-                        AssistantContentBlock::Thinking(_) | AssistantContentBlock::ToolCall(_) => {
-                            None
-                        }
-                    })
+                    .filter_map(AssistantContentBlock::text)
                     .collect();
                 writer.tag(1).tag(stop).count(texts.len());
                 for text in texts {
