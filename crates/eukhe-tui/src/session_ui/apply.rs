@@ -717,8 +717,7 @@ impl SessionUi {
                             Some((index, reply))
                         })
                 {
-                    if reply.error.is_some() && !reply.aborted && !reply.blocks.is_empty() {
-                        reply.error = None;
+                    if reply.drop_error_after_streaming() {
                         view.mark_entry_stale(index);
                     }
                 }

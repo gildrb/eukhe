@@ -423,9 +423,7 @@ fn collapse_retry_episode(
         return;
     };
     if let Some(ChatEntry::Assistant(reply)) = chat.get_mut(ending) {
-        if reply.error.is_some() && !reply.aborted && !reply.blocks.is_empty() {
-            reply.error = None;
-        }
+        reply.drop_error_after_streaming();
     }
     let mut at = ending;
     while let Some(previous) = at.checked_sub(1) {

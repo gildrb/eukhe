@@ -174,6 +174,16 @@ pub struct AssistantMessage {
 }
 
 impl AssistantMessage {
+    /// A retry that failed after streaming replaces the error, not the
+    /// reply's blocks: drop the error and say whether it changed.
+    pub(crate) fn drop_error_after_streaming(&mut self) -> bool {
+        if self.error.is_some() && !self.aborted && !self.blocks.is_empty() {
+            self.error = None;
+            return true;
+        }
+        false
+    }
+
     /// The message contributes rows: a non-blank block (thinking renders
     /// at every detail level) or an error row.
     #[must_use]
