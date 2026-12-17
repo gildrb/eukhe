@@ -452,8 +452,8 @@ async fn paste_flow_installs_a_bearer_token_service_end_to_end() {
         .find(|view| view.service_id == "paste-service")
         .expect("discovery row");
     assert_eq!(
-        before.connection_status.as_str(),
-        crate::mcp::catalog_status_views::McpConnectionStatus::SetupRequired.as_str()
+        before.connection_status,
+        crate::mcp::catalog_status_views::McpConnectionStatus::SetupRequired
     );
     assert_eq!(before.paste_token, Some(true));
     assert!(before
@@ -506,7 +506,10 @@ async fn paste_flow_installs_a_bearer_token_service_end_to_end() {
         .iter()
         .find(|view| view.service_id == "paste-service")
         .expect("row after install");
-    assert_eq!(after.connection_status.as_str(), "connected");
+    assert_eq!(
+        after.connection_status,
+        crate::mcp::catalog_status_views::McpConnectionStatus::Connected
+    );
     assert_eq!(after.connection_ids, vec!["paste-service".to_string()]);
     assert_eq!(after.tool_count, Some(3));
     // The roster shows the connection connected and generic.

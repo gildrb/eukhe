@@ -29,19 +29,6 @@ pub enum McpConnectionStatus {
     Error,
 }
 
-impl McpConnectionStatus {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            McpConnectionStatus::Connected => "connected",
-            McpConnectionStatus::Pending => "pending",
-            McpConnectionStatus::NotConnected => "not_connected",
-            McpConnectionStatus::SetupRequired => "setup_required",
-            McpConnectionStatus::Disabled => "disabled",
-            McpConnectionStatus::Error => "error",
-        }
-    }
-}
-
 /// The computed state of one connection at one endpoint.
 #[derive(Debug, Clone)]
 pub(crate) struct HttpStatusResult {
