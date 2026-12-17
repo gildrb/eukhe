@@ -598,14 +598,17 @@ impl SessionUi {
         // fetch stays fire-and-forget only because its summary line
         // renders no heartbeat rows.
         match dock_fold {
-            DockFold::FirstFrame | DockFold::Fresh => self.heartbeat_catalog.clear(),
+            DockFold::FirstFrame => {
+                self.heartbeat_catalog.clear();
+                self.fetch_heartbeat_catalog().await;
+            }
+            DockFold::Fresh => {
+                self.heartbeat_catalog.clear();
+                self.spawn_heartbeat_refresh();
+            }
             // The held dock keeps its data: an already-up surface's dock
             // must not flicker away while the background refresh runs.
             DockFold::Held => {}
-        }
-        match dock_fold {
-            DockFold::FirstFrame => self.fetch_heartbeat_catalog().await,
-            DockFold::Fresh | DockFold::Held => self.spawn_heartbeat_refresh(),
         }
         // The slash-command catalog is session-scoped too (TS
         // `refreshConnectionCatalog` fetches `get_commands` on every
