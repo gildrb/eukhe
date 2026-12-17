@@ -232,6 +232,16 @@ pub enum UserContent {
 }
 
 impl UserContent {
+    /// Concatenated text of all text blocks, including un-modeled blocks
+    /// that carry a `text` field, run together with no separator.
+    #[must_use]
+    pub fn loose_text(&self) -> String {
+        match self {
+            Self::Text(text) => text.clone(),
+            Self::Blocks(blocks) => blocks.iter().filter_map(UserContentBlock::text).collect(),
+        }
+    }
+
     /// Concatenated text of all text blocks (string content is returned as-is).
     ///
     /// Tag-strict like the TS text extraction (`block.type === "text"`):

@@ -42,7 +42,7 @@ use eukhe_durable::types::{
     EntryId, EntryRecord, SubmissionId, SubmissionRecord, SubmissionState, TaskId, WriteSubmission,
 };
 use eukhe_tokens::{ModelRef, Part, Tokenizer};
-use eukhe_types::ai::{TextContent, UserContent, UserContentBlock};
+use eukhe_types::ai::{TextContent, UserContentBlock};
 use eukhe_types::daemon::{
     CompactionResult, ErrorSeverity, Failover, FailoverReason, SessionEvent, StreamUpdate,
     ToolOutput, TurnAnswer,
@@ -1381,7 +1381,7 @@ impl EventTranslator {
                 .position(|(_, held)| *held == reason)?;
             self.held_ends.remove(index);
         }
-        let error_message = (!aborted).then(|| content_text(&row.content));
+        let error_message = (!aborted).then(|| row.content.loose_text());
         Some(crate::compaction::compaction_end_unsuccessful(
             reason,
             aborted,
@@ -1562,15 +1562,6 @@ fn outcome_details(row: &CustomMessage) -> Option<OutcomeDetails> {
         return None;
     }
     OutcomeDetails::deserialize(row.details.as_ref()?).ok()
-}
-
-/// The text of a custom message's content: the string, or every block's
-/// text run together.
-fn content_text(content: &UserContent) -> String {
-    match content {
-        UserContent::Text(text) => text.clone(),
-        UserContent::Blocks(blocks) => blocks.iter().filter_map(UserContentBlock::text).collect(),
-    }
 }
 
 /// `refine_complete` of a committed refinement audit row: every applied

@@ -522,10 +522,7 @@ pub fn user_display_text(content: &UserContent) -> Option<String> {
 /// message rendering.
 #[must_use]
 pub fn content_text(content: &UserContent) -> String {
-    match content {
-        UserContent::Text(text) => text.clone(),
-        UserContent::Blocks(blocks) => blocks.iter().filter_map(UserContentBlock::text).collect(),
-    }
+    content.loose_text()
 }
 
 /// Fold one message into chat entries. Assistant messages expand into a
