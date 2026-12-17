@@ -210,21 +210,6 @@ fn the_budget_line_groups_dimensions_by_source() {
     );
 }
 
-/// `--json` names each dimension's limit and its source in full.
-#[test]
-fn the_json_limits_name_each_source_in_full() {
-    assert_eq!(
-        limits_json(&limits_on()),
-        serde_json::json!({
-            "costMicros": { "limit": "unlimited", "source": "set by the principal" },
-            "tokens": { "limit": "unlimited", "source": "until finished (default)" },
-            "timeMs": { "limit": 14_400_000, "source": "limits profile" },
-            "toolCalls": { "limit": 4_000, "source": "limits profile" },
-            "requests": { "limit": 3_200, "source": "limits profile" },
-        })
-    );
-}
-
 /// The full answer adds the deadline, and the account's owner for an
 /// agent that draws from another session's budget.
 #[test]

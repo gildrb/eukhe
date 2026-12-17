@@ -155,46 +155,6 @@ fn source_word(source: &LimitSource) -> Option<String> {
     }
 }
 
-/// The long name of who decided a limit, as `eukhe budget show --json`
-/// and the session record write it.
-#[must_use]
-pub fn source_name(source: &LimitSource) -> String {
-    match source {
-        LimitSource::UntilFinished => "until finished (default)".to_owned(),
-        LimitSource::Set => "set by the principal".to_owned(),
-        LimitSource::LimitsProfile => "limits profile".to_owned(),
-        LimitSource::Profile => "profile".to_owned(),
-        LimitSource::Preset(name) => format!("/b {name}"),
-    }
-}
-
-/// Each dimension's limit and the long name of its source, keyed by the
-/// dimension's wire name: `{"requests": {"limit": 3200, "source":
-/// "limits profile"}, "costMicros": {"limit": "unlimited", "source":
-/// "until finished (default)"}}`.
-#[must_use]
-pub fn limits_json(report: &BudgetReport) -> serde_json::Value {
-    let mut map = serde_json::Map::new();
-    for dimension in BudgetDimension::ALL {
-        let key = match dimension {
-            BudgetDimension::Cost => "costMicros",
-            BudgetDimension::Tokens => "tokens",
-            BudgetDimension::Time => "timeMs",
-            BudgetDimension::ToolCalls => "toolCalls",
-            BudgetDimension::Requests => "requests",
-        };
-        let (limit, source) = limit_and_source(report, dimension);
-        map.insert(
-            key.to_owned(),
-            serde_json::json!({
-                "limit": limit.map_or(LimitValue::Unlimited, LimitValue::At),
-                "source": source_name(source),
-            }),
-        );
-    }
-    serde_json::Value::Object(map)
-}
-
 /// What is used of `dimension`: spent, held by requests in flight and
 /// lent to children.
 fn used(report: &BudgetReport, dimension: BudgetDimension) -> u64 {
