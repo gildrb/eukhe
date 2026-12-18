@@ -6,6 +6,7 @@ use eukhe_ai::utils::event_stream::AssistantMessageEventStream;
 use eukhe_ai::utils::retry::{is_retryable_assistant_error, server_retry_after_ms};
 use eukhe_bend::rules::fallback::Why;
 use eukhe_bend::rules::retry::{Switch, Tried};
+use eukhe_chord::context::AbortSignal;
 use eukhe_types::model_roles::ModelRole;
 use eukhe_types::pi_ai::{
     AssistantMessageEvent, DoneReason, ErrorReason, Modality, Model, StopReason, TranscriptContext,
@@ -16,11 +17,35 @@ use super::{
     account_turn, context_has_images, failover_chain, failover_note, failover_policy, fallback,
     final_error_of, finish_error, finish_failure, image_route, login_failed_message,
     login_failed_stream, mark_dead_login, model_move, model_reference, next_switch,
-    original_dispatch, poisoned, provider_dead_login, record_switch, refuted_message,
-    resume_if_parked, retry_limit, sticky_backup, take_login_failure, timing, waited_out,
-    AccountSwitch, AccountTurn, CarriedOptions, DeadLogin, ImageRoute, Inner, Move, MoveRequest,
-    OriginalDispatch, ProviderWireEvent,
+    original_dispatch, poisoned, provider_dead_login, record_switch, resume_if_parked, retry_limit,
+    sticky_backup, take_login_failure, terminal_message, timing, waited_out, AccountSwitch,
+    AccountTurn, CarriedOptions, DeadLogin, ImageRoute, Inner, Move, MoveRequest, OriginalDispatch,
+    ProviderWireEvent,
 };
+
+/// Pull the provider's next event, unless the run is aborted meanwhile.
+/// Racing the two is what lets an interrupt land while the model is
+/// thinking or between tool calls, instead of on the provider's next frame
+/// seconds later.
+///
+/// `None` is the abort; `Some(None)` is the provider's stream ending.
+async fn pulled<S>(
+    events: &mut S,
+    cancelled: Option<&tokio_util::sync::CancellationToken>,
+) -> Option<Option<AssistantMessageEvent>>
+where
+    S: futures::Stream<Item = AssistantMessageEvent> + Unpin,
+{
+    let Some(cancelled) = cancelled else {
+        return Some(events.next().await);
+    };
+    let next = events.next();
+    tokio::pin!(next);
+    tokio::select! {
+        next = &mut next => Some(next),
+        () = cancelled.cancelled() => None,
+    }
+}
 
 /// The wrapped request's driver.
 pub(super) async fn run_request(
@@ -50,7 +75,11 @@ pub(super) async fn run_request(
         ImageRoute::None => model,
         ImageRoute::Route(routed) => routed,
         ImageRoute::Refuse(text) => {
-            finish_error(&out, ErrorReason::Error, refuted_message(&model, &text));
+            finish_error(
+                &out,
+                ErrorReason::Error,
+                terminal_message(&model, StopReason::Error, Some(text)),
+            );
             return;
         }
     };
@@ -123,11 +152,23 @@ pub(super) async fn run_request(
             None => dispatch(serving, &context),
         }
         .events();
+        let cancelled = carried.signal.as_ref().map(AbortSignal::cancellation_token);
         let mut message = loop {
-            let Some(event) = events.next().await else {
-                // The provider ended without a terminal event.
-                out.end(None);
-                return;
+            let event = match pulled(&mut events, cancelled.as_ref()).await {
+                None => {
+                    finish_error(
+                        &out,
+                        ErrorReason::Aborted,
+                        terminal_message(serving, StopReason::Aborted, None),
+                    );
+                    return;
+                }
+                Some(Some(event)) => event,
+                Some(None) => {
+                    // The provider ended without a terminal event.
+                    out.end(None);
+                    return;
+                }
             };
             if let Some(clock) = timing_clock.as_mut() {
                 clock.event(&event);
@@ -387,5 +428,51 @@ pub(super) async fn run_request(
         }
         finish_failure(inner, out, timing_clock, message, backups, &settings).await;
         return;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pulled;
+    use eukhe_chord::context::AbortController;
+    use eukhe_types::pi_ai::AssistantMessageEvent;
+    use std::time::Duration;
+
+    /// Regression: an interrupt must not wait for the provider to speak.
+    /// The request loop used to await the provider's next frame before it
+    /// looked at the run's abort, so Escape on a thinking model appeared
+    /// to do nothing for seconds.
+    #[tokio::test]
+    async fn an_abort_ends_a_silent_stream_at_once() {
+        let controller = AbortController::new();
+        let token = controller.signal().cancellation_token();
+        // `pending` never yields: the pull can only end through the abort.
+        let mut events = futures::stream::pending::<AssistantMessageEvent>();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            controller.abort(None);
+        });
+        let pulled =
+            tokio::time::timeout(Duration::from_secs(5), pulled(&mut events, Some(&token)))
+                .await
+                .expect("an abort must not wait for the provider's next frame");
+        assert!(pulled.is_none(), "a silent stream must end on the abort");
+    }
+
+    /// An abort signal that never fires leaves the pull to the stream, and
+    /// a stream that ends is not an abort.
+    #[tokio::test]
+    async fn a_live_signal_still_reports_the_streams_end() {
+        let controller = AbortController::new();
+        let token = controller.signal().cancellation_token();
+        let mut events = futures::stream::iter(Vec::<AssistantMessageEvent>::new());
+        assert_eq!(pulled(&mut events, Some(&token)).await, Some(None));
+    }
+
+    /// A request without an abort signal pulls the stream directly.
+    #[tokio::test]
+    async fn a_request_without_a_signal_just_pulls() {
+        let mut events = futures::stream::iter(Vec::<AssistantMessageEvent>::new());
+        assert_eq!(pulled(&mut events, None).await, Some(None));
     }
 }

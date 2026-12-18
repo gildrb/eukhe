@@ -631,7 +631,7 @@ fn login_failed_stream(model: &Model, error: &str) -> AssistantMessageEventStrea
 /// The failure of a request on `model` whose provider's login expired:
 /// the refresh's `error` and the login diagnostic.
 fn login_failed_message(model: &Model, error: &str) -> AssistantMessage {
-    let mut message = refuted_message(model, error);
+    let mut message = terminal_message(model, StopReason::Error, Some(error.to_owned()));
     message.diagnostics = Some(vec![AssistantMessageDiagnostic {
         kind: DiagnosticKind::parse(LOGIN_EXPIRED_DIAGNOSTIC),
         error: None,
@@ -909,9 +909,14 @@ fn user_content_has_images(content: &UserContent) -> bool {
     }
 }
 
-/// A refused request's terminal message: the actionable refusal is the
-/// user-visible error of a failed turn.
-fn refuted_message(model: &Model, text: &str) -> AssistantMessage {
+/// A terminal message the request itself writes when no provider reply
+/// carries the outcome: the `stop_reason` and the `error_message` are the
+/// two facts that differ, so they are the parameters.
+fn terminal_message(
+    model: &Model,
+    stop_reason: StopReason,
+    error_message: Option<String>,
+) -> AssistantMessage {
     AssistantMessage {
         content: Vec::new(),
         api: model.api.clone(),
@@ -923,9 +928,9 @@ fn refuted_message(model: &Model, text: &str) -> AssistantMessage {
         thinking_level: None,
         diagnostics: None,
         usage: Usage::default(),
-        stop_reason: StopReason::Error,
+        stop_reason,
         deferred: None,
-        error_message: Some(text.to_owned()),
+        error_message,
         raw_stop_reason: None,
         end_turn: None,
         timestamp: now_millis(),
