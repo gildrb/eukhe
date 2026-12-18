@@ -5,7 +5,7 @@
 //! sessions. Every scope edit is a pure function over [`Scope`]; the
 //! session applies and saves what [`ScopedModelsAction`] names.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use eukhe_types::ai::Model;
 
@@ -31,18 +31,26 @@ pub enum Scope {
     Only(Vec<String>),
 }
 
-impl Scope {
-    fn contains(&self, key: &str) -> bool {
-        match self {
-            Scope::All => true,
-            Scope::Only(keys) => keys.iter().any(|enabled| enabled == key),
-        }
+/// The keys of `keys` as a set. Every membership question below is asked
+/// once per key of a list, so a scan would make one bulk edit quadratic in
+/// the catalog; the set is derived from the same slice, never decided anew.
+fn key_set(keys: &[String]) -> HashSet<&str> {
+    keys.iter().map(String::as_str).collect()
+}
+
+/// The enabled keys of an explicit scope; `None` means every key, so a
+/// caller never binds a set it would only have to hold every key in.
+fn enabled_set(scope: &Scope) -> Option<HashSet<&str>> {
+    match scope {
+        Scope::All => None,
+        Scope::Only(keys) => Some(key_set(keys)),
     }
 }
 
 /// An explicit list that names every available model is no scope.
 fn normalized(keys: Vec<String>, all: &[String]) -> Scope {
-    if keys.len() == all.len() && keys.iter().all(|key| all.contains(key)) {
+    let known = key_set(all);
+    if keys.len() == all.len() && keys.iter().all(|key| known.contains(key.as_str())) {
         Scope::All
     } else {
         Scope::Only(keys)
@@ -72,9 +80,10 @@ fn with_enabled(scope: &Scope, all: &[String], targets: &[String]) -> Scope {
     match scope {
         Scope::All => Scope::All,
         Scope::Only(keys) => {
+            let mut seen: HashSet<String> = keys.iter().cloned().collect();
             let mut keys = keys.clone();
             for target in targets {
-                if !keys.contains(target) {
+                if seen.insert(target.clone()) {
                     keys.push(target.clone());
                 }
             }
@@ -85,7 +94,8 @@ fn with_enabled(scope: &Scope, all: &[String], targets: &[String]) -> Scope {
 
 /// `targets` switched off.
 fn with_disabled(scope: &Scope, all: &[String], targets: &[String]) -> Scope {
-    let keep = |key: &String| !targets.contains(key);
+    let dropped = key_set(targets);
+    let keep = |key: &String| !dropped.contains(key.as_str());
     match scope {
         Scope::All => Scope::Only(all.iter().filter(|key| keep(key)).cloned().collect()),
         Scope::Only(keys) => Scope::Only(keys.iter().filter(|key| keep(key)).cloned().collect()),
@@ -117,11 +127,17 @@ fn moved(scope: &Scope, key: &str, step: Step) -> Scope {
 fn listed_keys(scope: &Scope, all: &[String]) -> Vec<String> {
     match scope {
         Scope::All => all.to_vec(),
-        Scope::Only(keys) => keys
-            .iter()
-            .cloned()
-            .chain(all.iter().filter(|key| !keys.contains(key)).cloned())
-            .collect(),
+        Scope::Only(keys) => {
+            let listed = key_set(keys);
+            keys.iter()
+                .cloned()
+                .chain(
+                    all.iter()
+                        .filter(|key| !listed.contains(key.as_str()))
+                        .cloned(),
+                )
+                .collect()
+        }
     }
 }
 
@@ -159,6 +175,10 @@ pub struct ScopedModelsSelector {
     models: Vec<Model>,
     /// `provider/id` of each model, indexed alike.
     keys: Vec<String>,
+    /// Each key's position in `keys`, rebuilt with it: a search row asks
+    /// for its model once per frame, so a scan would make rendering
+    /// quadratic in the catalog.
+    positions: HashMap<String, usize>,
     /// The row label of each model, indexed alike.
     labels: Vec<String>,
     scope: Scope,
@@ -184,11 +204,17 @@ impl ScopedModelsSelector {
         pinned_levels: HashMap<String, String>,
         viewport_rows: usize,
     ) -> Self {
-        let keys = models.iter().map(model_key).collect();
+        let keys: Vec<String> = models.iter().map(model_key).collect();
         let labels = crate::model_labels::row_labels(&models);
+        let positions = keys
+            .iter()
+            .enumerate()
+            .map(|(index, key)| (key.clone(), index))
+            .collect();
         let mut selector = ScopedModelsSelector {
             models,
             keys,
+            positions,
             labels,
             scope,
             search: SearchInput::new(),
@@ -230,6 +256,12 @@ impl ScopedModelsSelector {
     pub fn update_models(&mut self, models: Vec<Model>) {
         let selected = self.selected_key().map(str::to_string);
         self.keys = models.iter().map(model_key).collect();
+        self.positions = self
+            .keys
+            .iter()
+            .enumerate()
+            .map(|(index, key)| (key.clone(), index))
+            .collect();
         self.labels = crate::model_labels::row_labels(&models);
         self.models = models;
         self.refilter();
@@ -249,9 +281,10 @@ impl ScopedModelsSelector {
         let Scope::Only(keys) = scope else {
             return Vec::new();
         };
+        let available_keys = key_set(&self.keys);
         let available: Vec<String> = keys
             .iter()
-            .filter(|key| self.keys.contains(key))
+            .filter(|key| available_keys.contains(key.as_str()))
             .cloned()
             .collect();
         if available.len() == self.keys.len() {
@@ -261,7 +294,7 @@ impl ScopedModelsSelector {
     }
 
     fn index_of(&self, key: &str) -> Option<usize> {
-        self.keys.iter().position(|known| known == key)
+        self.positions.get(key).copied()
     }
 
     fn selected_key(&self) -> Option<&str> {
@@ -377,7 +410,12 @@ impl ScopedModelsSelector {
                 .filter(|(model, _)| model.provider == provider)
                 .map(|(_, key)| key.clone())
                 .collect();
-            let next = if targets.iter().all(|target| self.scope.contains(target)) {
+            let covered = enabled_set(&self.scope).is_none_or(|scoped| {
+                targets
+                    .iter()
+                    .all(|target| scoped.contains(target.as_str()))
+            });
+            let next = if covered {
                 with_disabled(&self.scope, &self.keys, &targets)
             } else {
                 with_enabled(&self.scope, &self.keys, &targets)
@@ -453,7 +491,11 @@ impl ScopedModelsSelector {
         let count = match &self.scope {
             Scope::All => "all enabled".to_string(),
             Scope::Only(keys) => {
-                let available = keys.iter().filter(|key| self.keys.contains(key)).count();
+                let known = key_set(&self.keys);
+                let available = keys
+                    .iter()
+                    .filter(|key| known.contains(key.as_str()))
+                    .count();
                 let missing = keys.len() - available;
                 let total = self.keys.len();
                 if missing > 0 {
@@ -506,6 +548,7 @@ impl ScopedModelsSelector {
             })
             .collect();
         let shared = crate::model_labels::shared_prefixes(&window_labels);
+        let enabled = enabled_set(&self.scope);
         for (offset, (key, (label, shared))) in window
             .iter()
             .zip(window_labels.iter().zip(shared))
@@ -513,7 +556,11 @@ impl ScopedModelsSelector {
         {
             let selected = start + offset == self.selected;
             let available = self.index_of(key);
-            let mark = if available.is_some() && self.scope.contains(key) {
+            let mark = if available.is_some()
+                && enabled
+                    .as_ref()
+                    .is_none_or(|enabled| enabled.contains(key.as_str()))
+            {
                 "[x] "
             } else {
                 "[ ] "
