@@ -252,9 +252,6 @@ impl ControllerState {
         (Some(live::Status::Queued) | None, live::Status::Granted) => {
           effects.wake.extend(self.wakers.remove(&ticket.number));
         }
-        (Some(live::Status::Granted), live::Status::Queued) => {
-          self.tokens.remove(&ticket.number);
-        }
         (Some(live::Status::Held), live::Status::Preempted) => {
           effects.cancel.extend(self.tokens.remove(&ticket.number));
         }
