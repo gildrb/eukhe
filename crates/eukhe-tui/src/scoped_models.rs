@@ -344,8 +344,7 @@ impl ScopedModelsSelector {
         self.scope = scope;
         self.saved = Saved::No;
         self.refilter();
-        if let Some(position) = follow.and_then(|key| self.filtered_positions.get(&key).copied())
-        {
+        if let Some(position) = follow.and_then(|key| self.filtered_positions.get(&key).copied()) {
             self.selected = position;
         }
         ScopedModelsAction::Changed(self.scope.clone())
