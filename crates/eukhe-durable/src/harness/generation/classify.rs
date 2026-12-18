@@ -13,7 +13,8 @@ use eukhe_chord::context::Context;
 use eukhe_chord::json::to_json;
 use eukhe_tokens::Tokenizer;
 use eukhe_types::pi_ai::{
-  AssistantContentBlock, AssistantMessage, Model, ModelThinkingLevel, StopReason, ToolCall,
+  AssistantContentBlock, AssistantMessage, ContentBlockText, Model, ModelThinkingLevel, StopReason,
+  ToolCall,
 };
 
 use super::decide::{
@@ -328,9 +329,10 @@ pub(super) async fn classify(
             });
           }
         }
-        message.content.retain(|content| match content {
-          AssistantContentBlock::Text(text) => !text.text.trim().is_empty(),
-          AssistantContentBlock::Thinking(_) | AssistantContentBlock::ToolCall(_) => true,
+        message.content.retain(|content| {
+          content
+            .text_block()
+            .is_none_or(|text| !text.trim().is_empty())
         });
         message
           .content
@@ -344,9 +346,10 @@ pub(super) async fn classify(
         }
       }
     }
-    let text = message.content.iter().any(|content| match content {
-      AssistantContentBlock::Text(text) => !text.text.trim().is_empty(),
-      AssistantContentBlock::Thinking(_) | AssistantContentBlock::ToolCall(_) => false,
+    let text = message.content.iter().any(|content| {
+      content
+        .text_block()
+        .is_some_and(|text| !text.trim().is_empty())
     });
     let reply = Ended {
       text,
