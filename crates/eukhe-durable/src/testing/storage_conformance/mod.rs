@@ -23,6 +23,7 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::json;
 
+use super::panic_message;
 use super::types::{StorageConformanceCase, StorageConformanceOptions, StorageTest};
 use crate::errors::StorageError;
 use crate::types::{Storage, StorageWrite};
@@ -322,16 +323,5 @@ async fn watch(
                 seen = now;
             }
         }
-    }
-}
-
-fn panic_message(error: tokio::task::JoinError) -> String {
-    match error.try_into_panic() {
-        Ok(panic) => panic
-            .downcast_ref::<String>()
-            .cloned()
-            .or_else(|| panic.downcast_ref::<&str>().map(|text| (*text).to_owned()))
-            .unwrap_or_else(|| "panicked".to_owned()),
-        Err(error) => error.to_string(),
     }
 }

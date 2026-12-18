@@ -9,6 +9,7 @@ use eukhe_chord::context::{with_abort_signal, AbortController, Context, BACKGROU
 use futures::future::BoxFuture;
 use tokio::time::Instant;
 
+use super::panic_message;
 use super::types::{EnvConformanceCase, EnvConformanceOptions, EnvTest};
 use crate::env::{
     CreateDirOptions, DirPage, ExecCommand, ExecutionEnv, ExecutionError, FileError, FileInfo,
@@ -1152,15 +1153,4 @@ pub async fn run_env_conformance(suite: &str, options: EnvConformanceOptions) {
         failures.len(),
         failures.join("\n")
     );
-}
-
-fn panic_message(error: tokio::task::JoinError) -> String {
-    match error.try_into_panic() {
-        Ok(panic) => panic
-            .downcast_ref::<String>()
-            .cloned()
-            .or_else(|| panic.downcast_ref::<&str>().map(|text| (*text).to_owned()))
-            .unwrap_or_else(|| "panicked".to_owned()),
-        Err(error) => error.to_string(),
-    }
 }
