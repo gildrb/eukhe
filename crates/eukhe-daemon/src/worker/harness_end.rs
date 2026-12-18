@@ -23,93 +23,93 @@ const FAILURE_RECORD_ATTEMPTS: usize = 3;
 pub(crate) const HARNESS_FAILED_EXIT_CODE: i32 = 75;
 
 impl Worker {
-    /// Watch `hosted`'s Harness end: a failure of the session this worker
-    /// still hosts arms [`Worker::retire_failed_harness`]. A session the
-    /// worker closed (shutdown, kill) or replaced ended on purpose.
-    pub(crate) fn watch_harness_end(&self, hosted: &Arc<HostedSession>) {
-        let ended = hosted.harness().closed();
-        let slot = self.session.clone();
-        let failure = self.harness_failure.clone();
-        let watched = Arc::clone(hosted);
-        tokio::spawn(async move {
-            match ended.await {
-                SessionEnd::Closed => {}
-                SessionEnd::Failed { error } => {
-                    let hosted_still = slot
-                        .get()
-                        .is_some_and(|current| Arc::ptr_eq(&current, &watched));
-                    if hosted_still && watched.session().is_ok() {
-                        failure.send_replace(Some(WorkerFailure::HarnessFailed {
-                            error: error.to_string(),
-                        }));
-                    }
-                }
-            }
-        });
-    }
+  /// Watch `hosted`'s Harness end: a failure of the session this worker
+  /// still hosts arms [`Worker::retire_failed_harness`]. A session the
+  /// worker closed (shutdown, kill) or replaced ended on purpose.
+  pub(crate) fn watch_harness_end(&self, hosted: &Arc<HostedSession>) {
+    let ended = hosted.harness().closed();
+    let slot = self.session.clone();
+    let failure = self.harness_failure.clone();
+    let watched = Arc::clone(hosted);
+    tokio::spawn(async move {
+      match ended.await {
+        SessionEnd::Closed => {}
+        SessionEnd::Failed { error } => {
+          let hosted_still = slot
+            .get()
+            .is_some_and(|current| Arc::ptr_eq(&current, &watched));
+          if hosted_still && watched.session().is_ok() {
+            failure.send_replace(Some(WorkerFailure::HarnessFailed {
+              error: error.to_string(),
+            }));
+          }
+        }
+      }
+    });
+  }
 
-    /// Retire the failed Harness only after the failure evidence is durable.
-    ///
-    /// # Errors
-    ///
-    /// The recovery journal could not persist the typed failure; the
-    /// session and listener stay open so the caller refuses the exit.
-    pub(crate) async fn try_retire_failed_harness(&self) -> anyhow::Result<WorkerFailure> {
-        let mut failed = self.harness_failure.subscribe();
-        let failure = loop {
-            if let Some(failure) = failed.borrow_and_update().clone() {
-                break failure;
-            }
-            // The sender lives as long as the worker.
-            if failed.changed().await.is_err() {
-                std::future::pending::<()>().await;
-            }
-        };
-        let mut last_error = None;
-        for _ in 0..FAILURE_RECORD_ATTEMPTS {
-            match self.record_worker_failure(&failure) {
-                Ok(()) => {
-                    last_error = None;
-                    break;
-                }
-                Err(error) => last_error = Some(error),
-            }
+  /// Retire the failed Harness only after the failure evidence is durable.
+  ///
+  /// # Errors
+  ///
+  /// The recovery journal could not persist the typed failure; the
+  /// session and listener stay open so the caller refuses the exit.
+  pub(crate) async fn try_retire_failed_harness(&self) -> anyhow::Result<WorkerFailure> {
+    let mut failed = self.harness_failure.subscribe();
+    let failure = loop {
+      if let Some(failure) = failed.borrow_and_update().clone() {
+        break failure;
+      }
+      // The sender lives as long as the worker.
+      if failed.changed().await.is_err() {
+        std::future::pending::<()>().await;
+      }
+    };
+    let mut last_error = None;
+    for _ in 0..FAILURE_RECORD_ATTEMPTS {
+      match self.record_worker_failure(&failure) {
+        Ok(()) => {
+          last_error = None;
+          break;
         }
-        if let Some(error) = last_error {
-            return Err(error);
-        }
-        if let Some(hosted) = self.session.take() {
-            if let Err(error) = hosted.close(&BACKGROUND_CONTEXT).await {
-                eprintln!("eukhe-daemon worker: closing the failed session: {error}");
-            }
-        }
-        Ok(failure)
+        Err(error) => last_error = Some(error),
+      }
     }
+    if let Some(error) = last_error {
+      return Err(error);
+    }
+    if let Some(hosted) = self.session.take() {
+      if let Err(error) = hosted.close(&BACKGROUND_CONTEXT).await {
+        eprintln!("eukhe-daemon worker: closing the failed session: {error}");
+      }
+    }
+    Ok(failure)
+  }
 
-    fn record_worker_failure(&self, failure: &WorkerFailure) -> anyhow::Result<()> {
-        let (active_session_id, session_id, session_file) = {
-            let core = lock_core(&self.core);
-            (
-                core.active_session_id.clone(),
-                core.session_id.clone(),
-                core.session_file(),
-            )
-        };
-        if let Some(journal) = self
-            .recovery
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_mut()
-        {
-            journal
-                .record_failure(
-                    &active_session_id,
-                    &session_id,
-                    session_file.as_deref(),
-                    failure.clone(),
-                )
-                .context("record harness failure evidence")?;
-        }
-        Ok(())
+  fn record_worker_failure(&self, failure: &WorkerFailure) -> anyhow::Result<()> {
+    let (active_session_id, session_id, session_file) = {
+      let core = lock_core(&self.core);
+      (
+        core.active_session_id.clone(),
+        core.session_id.clone(),
+        core.session_file(),
+      )
+    };
+    if let Some(journal) = self
+      .recovery
+      .lock()
+      .unwrap_or_else(std::sync::PoisonError::into_inner)
+      .as_mut()
+    {
+      journal
+        .record_failure(
+          &active_session_id,
+          &session_id,
+          session_file.as_deref(),
+          failure.clone(),
+        )
+        .context("record harness failure evidence")?;
     }
+    Ok(())
+  }
 }

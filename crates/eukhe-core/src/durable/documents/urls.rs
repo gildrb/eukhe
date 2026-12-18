@@ -23,7 +23,7 @@ use tokio::task::JoinError;
 
 use super::contract::Function;
 use super::requests::{
-    read_rejection, read_reply, url_rejection, Done, Performed, ReadReply, Rejection,
+  read_rejection, read_reply, url_rejection, Done, Performed, ReadReply, Rejection,
 };
 use super::ssh::{SshError, SshRead};
 use super::DocumentsHost;
@@ -40,86 +40,86 @@ const MCP_TIMEOUT_MS: u64 = 30_000;
 /// `mcp_resource` reply).
 #[derive(Deserialize)]
 struct ListedResource {
-    uri: String,
-    #[serde(default)]
-    name: String,
-    #[serde(rename = "mimeType")]
-    mime_type: Option<String>,
-    #[serde(default)]
-    description: String,
+  uri: String,
+  #[serde(default)]
+  name: String,
+  #[serde(rename = "mimeType")]
+  mime_type: Option<String>,
+  #[serde(default)]
+  description: String,
 }
 
 /// One part of a read MCP resource: its text, or the size of its bytes.
 #[derive(Deserialize)]
 struct ResourcePart {
-    uri: String,
-    #[serde(rename = "mimeType")]
-    mime_type: Option<String>,
-    text: Option<String>,
-    size: Option<u64>,
+  uri: String,
+  #[serde(rename = "mimeType")]
+  mime_type: Option<String>,
+  text: Option<String>,
+  size: Option<u64>,
 }
 
 /// The file-backed roots.
 #[derive(Clone, Copy)]
 enum Root {
-    /// `repo://`: the workspace root.
-    Workspace,
-    /// `skill://<name>`: the directory of the skill `name`.
-    Skills,
+  /// `repo://`: the workspace root.
+  Workspace,
+  /// `skill://<name>`: the directory of the skill `name`.
+  Skills,
 }
 
 impl Root {
-    /// The file or directory `names` (root first) reach and the root its
-    /// real path must stay under; `None` when no skill has the first name.
-    fn locate(self, host: &DocumentsHost, names: &[&str]) -> Option<Located> {
-        match self {
-            Root::Workspace => Some(Located {
-                root: host.workspace.clone(),
-                path: joined(&host.workspace, names),
-            }),
-            Root::Skills => {
-                let (name, rest) = names.split_first()?;
-                let skill = host
-                    .resources
-                    .skills
-                    .iter()
-                    .find(|skill| skill.name == *name)?;
-                Some(Located {
-                    root: skill.base_dir.clone(),
-                    path: if rest.is_empty() {
-                        skill.file_path.clone()
-                    } else {
-                        joined(&skill.base_dir, rest)
-                    },
-                })
-            }
-        }
+  /// The file or directory `names` (root first) reach and the root its
+  /// real path must stay under; `None` when no skill has the first name.
+  fn locate(self, host: &DocumentsHost, names: &[&str]) -> Option<Located> {
+    match self {
+      Root::Workspace => Some(Located {
+        root: host.workspace.clone(),
+        path: joined(&host.workspace, names),
+      }),
+      Root::Skills => {
+        let (name, rest) = names.split_first()?;
+        let skill = host
+          .resources
+          .skills
+          .iter()
+          .find(|skill| skill.name == *name)?;
+        Some(Located {
+          root: skill.base_dir.clone(),
+          path: if rest.is_empty() {
+            skill.file_path.clone()
+          } else {
+            joined(&skill.base_dir, rest)
+          },
+        })
+      }
     }
+  }
 }
 
 fn joined(root: &Path, names: &[&str]) -> PathBuf {
-    names
-        .iter()
-        .fold(root.to_path_buf(), |path, name| path.join(name))
+  names
+    .iter()
+    .fold(root.to_path_buf(), |path, name| path.join(name))
 }
 
 fn rejection(reason: &'static str, message: &impl ToString) -> Rejection {
-    Rejection::new(Function::Read, reason, message)
+  Rejection::new(Function::Read, reason, message)
 }
 
 /// A URL the scheme's root does not serve: unknown scheme or escape.
 pub(super) fn url_error(error: &UrlError) -> Rejection {
-    rejection(url_rejection(error), error)
+  rejection(url_rejection(error), error)
 }
 
 /// A count in a `memory://` path.
 fn count(segment: &str) -> Result<u64, Rejection> {
-    segment.parse().map_err(|_| {
-        rejection(
-            "arguments",
-            &format!("memory://: `{segment}` is not a message id or line count"),
-        )
-    })
+  segment.parse().map_err(|_| {
+    rejection(
+      "arguments",
+      &format!("memory://: `{segment}` is not a message id or line count"),
+    )
+  })
 }
 
 /// Read `url`. `cwd` shortens display paths; `api` is the tool call the
@@ -128,14 +128,14 @@ fn count(segment: &str) -> Result<u64, Rejection> {
 /// error is a failed file worker.
 #[tracing::instrument(name = "documents.read_url", skip_all, fields(scheme = url.scheme.name()))]
 pub(super) async fn read(
-    host: &Arc<DocumentsHost>,
-    api: Option<Arc<dyn ToolExecutionApi>>,
-    cwd: PathBuf,
-    url: Url<'_>,
-    gate: DocumentsGate,
-    cx: &Context,
+  host: &Arc<DocumentsHost>,
+  api: Option<Arc<dyn ToolExecutionApi>>,
+  cwd: PathBuf,
+  url: Url<'_>,
+  gate: DocumentsGate,
+  cx: &Context,
 ) -> Result<Result<Performed, Rejection>, JoinError> {
-    let zoomed = match url.scheme {
+  let zoomed = match url.scheme {
         Scheme::Repo => return file(host, cwd, url, Root::Workspace, gate).await,
         Scheme::Skill => return file(host, cwd, url, Root::Skills, gate).await,
         Scheme::Agent => async {
@@ -302,39 +302,40 @@ pub(super) async fn read(
             .await
         }
     };
-    let authored = format!("{}://{}", url.scheme.name(), url.path);
-    Ok(zoomed.map(|zoomed| Performed {
-        done: Done::Read(ReadReply::text(authored, zoomed.text)),
-        images: zoomed.images,
-        ran: Vec::new(),
-    }))
+  let authored = format!("{}://{}", url.scheme.name(), url.path);
+  Ok(zoomed.map(|zoomed| Performed {
+    done: Done::Read(ReadReply::text(authored, zoomed.text)),
+    images: zoomed.images,
+    ran: Vec::new(),
+  }))
 }
 
 /// A file-backed URL under `root`, read on a blocking thread through
 /// `gate`.
 #[tracing::instrument(name = "documents.read_file_url", skip_all)]
 async fn file(
-    host: &Arc<DocumentsHost>,
-    cwd: PathBuf,
-    url: Url<'_>,
-    root: Root,
-    gate: DocumentsGate,
+  host: &Arc<DocumentsHost>,
+  cwd: PathBuf,
+  url: Url<'_>,
+  root: Root,
+  gate: DocumentsGate,
 ) -> Result<Result<Performed, Rejection>, JoinError> {
-    let host = Arc::clone(host);
-    let (scheme, path) = (url.scheme, url.path.to_owned());
-    tokio::task::spawn_blocking(move || {
-        let url = Url {
-            scheme,
-            path: &path,
-        };
-        host.documents
-            .read_under(&cwd, url, |names| root.locate(&host, names), &gate)
-            .map(|view| Performed {
-                done: Done::Read(read_reply(view)),
-                images: Vec::new(),
-                ran: Vec::new(),
-            })
-            .map_err(|error| rejection(read_rejection(&error), &error))
-    })
-    .await
+  let host = Arc::clone(host);
+  let (scheme, path) = (url.scheme, url.path.to_owned());
+  tokio::task::spawn_blocking(move || {
+    let url = Url {
+      scheme,
+      path: &path,
+    };
+    host
+      .documents
+      .read_under(&cwd, url, |names| root.locate(&host, names), &gate)
+      .map(|view| Performed {
+        done: Done::Read(read_reply(view)),
+        images: Vec::new(),
+        ran: Vec::new(),
+      })
+      .map_err(|error| rejection(read_rejection(&error), &error))
+  })
+  .await
 }

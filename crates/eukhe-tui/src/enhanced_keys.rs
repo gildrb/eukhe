@@ -147,9 +147,9 @@ static MODE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 static EXIT_RELEASE: AtomicBool = AtomicBool::new(false);
 
 fn lock_modes() -> std::sync::MutexGuard<'static, ()> {
-    MODE_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+  MODE_LOCK
+    .lock()
+    .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Whether the kitty probe's answer window is open. The input reader
@@ -160,7 +160,7 @@ fn lock_modes() -> std::sync::MutexGuard<'static, ()> {
 /// once per process, so the cadence there is the startup cost it
 /// already was).
 pub(crate) fn query_in_flight() -> bool {
-    QUERY_IN_FLIGHT.load(Ordering::SeqCst)
+  QUERY_IN_FLIGHT.load(Ordering::SeqCst)
 }
 
 /// Mark the terminal released for process exit (the force-quit restore
@@ -168,7 +168,7 @@ pub(crate) fn query_in_flight() -> bool {
 /// answer paths check it before enabling, so no push can land after the
 /// final pop.
 pub(crate) fn release_for_exit() {
-    EXIT_RELEASE.store(true, Ordering::SeqCst);
+  EXIT_RELEASE.store(true, Ordering::SeqCst);
 }
 
 /// What one `enable` does about the kitty protocol, decided from the
@@ -176,105 +176,105 @@ pub(crate) fn release_for_exit() {
 /// transition without a terminal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum KittyAction {
-    /// First terminal surface of the process: run the query.
-    Probe,
-    /// The terminal answered kitty once (the capability survived a
-    /// suspend's flag pop): push the flags back.
-    PushFlags,
-    /// Settled no-kitty, already active, or a probe still in flight (its
-    /// answer upgrades late): nothing to do.
-    None,
+  /// First terminal surface of the process: run the query.
+  Probe,
+  /// The terminal answered kitty once (the capability survived a
+  /// suspend's flag pop): push the flags back.
+  PushFlags,
+  /// Settled no-kitty, already active, or a probe still in flight (its
+  /// answer upgrades late): nothing to do.
+  None,
 }
 
 fn kitty_action(
-    kitty_supported: bool,
-    kitty_probed: bool,
-    kitty_active: bool,
-    query_in_flight: bool,
+  kitty_supported: bool,
+  kitty_probed: bool,
+  kitty_active: bool,
+  query_in_flight: bool,
 ) -> KittyAction {
-    if kitty_active || query_in_flight {
-        return KittyAction::None;
-    }
-    if kitty_supported {
-        return KittyAction::PushFlags;
-    }
-    if kitty_probed {
-        return KittyAction::None;
-    }
-    KittyAction::Probe
+  if kitty_active || query_in_flight {
+    return KittyAction::None;
+  }
+  if kitty_supported {
+    return KittyAction::PushFlags;
+  }
+  if kitty_probed {
+    return KittyAction::None;
+  }
+  KittyAction::Probe
 }
 
 /// Direct-terminal hints are useful only without a transport that can
 /// forward environment variables while changing or filtering escape replies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum KeyboardCapability {
-    Supported,
-    Unsupported,
-    Unknown,
+  Supported,
+  Unsupported,
+  Unknown,
 }
 
 #[derive(Default)]
 struct TerminalEnvironment<'a> {
-    term: Option<&'a str>,
-    term_program: Option<&'a str>,
-    kitty_window_id: Option<&'a str>,
-    ghostty_resources_dir: Option<&'a str>,
-    wezterm_pane: Option<&'a str>,
-    tmux: Option<&'a str>,
-    sty: Option<&'a str>,
-    zellij: Option<&'a str>,
-    ssh_connection: Option<&'a str>,
-    ssh_tty: Option<&'a str>,
+  term: Option<&'a str>,
+  term_program: Option<&'a str>,
+  kitty_window_id: Option<&'a str>,
+  ghostty_resources_dir: Option<&'a str>,
+  wezterm_pane: Option<&'a str>,
+  tmux: Option<&'a str>,
+  sty: Option<&'a str>,
+  zellij: Option<&'a str>,
+  ssh_connection: Option<&'a str>,
+  ssh_tty: Option<&'a str>,
 }
 
 fn keyboard_capability(env: &TerminalEnvironment<'_>) -> KeyboardCapability {
-    let term = env.term.unwrap_or_default();
-    if env.tmux.is_some()
-        || env.sty.is_some()
-        || env.zellij.is_some()
-        || env.ssh_connection.is_some()
-        || env.ssh_tty.is_some()
-        || term.starts_with("tmux")
-        || term.starts_with("screen")
-    {
-        return KeyboardCapability::Unknown;
-    }
-    if matches!(term, "dumb" | "linux") {
-        return KeyboardCapability::Unsupported;
-    }
-    if env.kitty_window_id.is_some()
-        || env.ghostty_resources_dir.is_some()
-        || env.wezterm_pane.is_some()
-        || matches!(env.term_program, Some("kitty" | "ghostty" | "WezTerm"))
-    {
-        return KeyboardCapability::Supported;
-    }
-    KeyboardCapability::Unknown
+  let term = env.term.unwrap_or_default();
+  if env.tmux.is_some()
+    || env.sty.is_some()
+    || env.zellij.is_some()
+    || env.ssh_connection.is_some()
+    || env.ssh_tty.is_some()
+    || term.starts_with("tmux")
+    || term.starts_with("screen")
+  {
+    return KeyboardCapability::Unknown;
+  }
+  if matches!(term, "dumb" | "linux") {
+    return KeyboardCapability::Unsupported;
+  }
+  if env.kitty_window_id.is_some()
+    || env.ghostty_resources_dir.is_some()
+    || env.wezterm_pane.is_some()
+    || matches!(env.term_program, Some("kitty" | "ghostty" | "WezTerm"))
+  {
+    return KeyboardCapability::Supported;
+  }
+  KeyboardCapability::Unknown
 }
 
 fn local_keyboard_capability() -> KeyboardCapability {
-    let term = std::env::var("TERM").ok();
-    let term_program = std::env::var("TERM_PROGRAM").ok();
-    let kitty_window_id = std::env::var("KITTY_WINDOW_ID").ok();
-    let ghostty_resources_dir = std::env::var("GHOSTTY_RESOURCES_DIR").ok();
-    let wezterm_pane = std::env::var("WEZTERM_PANE").ok();
-    let tmux = std::env::var("TMUX").ok();
-    let sty = std::env::var("STY").ok();
-    let zellij = std::env::var("ZELLIJ").ok();
-    let ssh_connection = std::env::var("SSH_CONNECTION").ok();
-    let ssh_tty = std::env::var("SSH_TTY").ok();
-    keyboard_capability(&TerminalEnvironment {
-        term: term.as_deref(),
-        term_program: term_program.as_deref(),
-        kitty_window_id: kitty_window_id.as_deref(),
-        ghostty_resources_dir: ghostty_resources_dir.as_deref(),
-        wezterm_pane: wezterm_pane.as_deref(),
-        tmux: tmux.as_deref(),
-        sty: sty.as_deref(),
-        zellij: zellij.as_deref(),
-        ssh_connection: ssh_connection.as_deref(),
-        ssh_tty: ssh_tty.as_deref(),
-    })
+  let term = std::env::var("TERM").ok();
+  let term_program = std::env::var("TERM_PROGRAM").ok();
+  let kitty_window_id = std::env::var("KITTY_WINDOW_ID").ok();
+  let ghostty_resources_dir = std::env::var("GHOSTTY_RESOURCES_DIR").ok();
+  let wezterm_pane = std::env::var("WEZTERM_PANE").ok();
+  let tmux = std::env::var("TMUX").ok();
+  let sty = std::env::var("STY").ok();
+  let zellij = std::env::var("ZELLIJ").ok();
+  let ssh_connection = std::env::var("SSH_CONNECTION").ok();
+  let ssh_tty = std::env::var("SSH_TTY").ok();
+  keyboard_capability(&TerminalEnvironment {
+    term: term.as_deref(),
+    term_program: term_program.as_deref(),
+    kitty_window_id: kitty_window_id.as_deref(),
+    ghostty_resources_dir: ghostty_resources_dir.as_deref(),
+    wezterm_pane: wezterm_pane.as_deref(),
+    tmux: tmux.as_deref(),
+    sty: sty.as_deref(),
+    zellij: zellij.as_deref(),
+    ssh_connection: ssh_connection.as_deref(),
+    ssh_tty: ssh_tty.as_deref(),
+  })
 }
 
 /// Record the terminal's kitty capability (a probe answered). The
@@ -282,7 +282,7 @@ fn local_keyboard_capability() -> KeyboardCapability {
 /// the flags back from the memory instead of re-querying (the
 /// once-per-process contract).
 fn record_kitty_supported() {
-    KITTY_SUPPORTED.store(true, Ordering::SeqCst);
+  KITTY_SUPPORTED.store(true, Ordering::SeqCst);
 }
 
 /// Enable the enhanced-key modes for a surface start (TS
@@ -292,79 +292,79 @@ fn record_kitty_supported() {
 /// clears a mode another pane or process left armed). A non-terminal
 /// stdout (the headless harness) records no state and probes nothing.
 pub(crate) fn enable(out: &mut Stdout) -> Result<()> {
-    if !out.is_terminal() {
-        return Ok(());
-    }
-    let _modes = lock_modes();
-    // A new surface mount re-arms probing: the exit standdown covers only
-    // the dying surface's window -- a surface that returns control without
-    // ending the process (the replay run_app is a library call) must not
-    // poison every later surface's keyboard protocol.
-    EXIT_RELEASE.store(false, Ordering::SeqCst);
-    if !BRACKETED_PASTE_ACTIVE.swap(true, Ordering::SeqCst) {
-        write_all(out, ENABLE_BRACKETED_PASTE)?;
-    }
-    write_all(out, MODIFY_OTHER_KEYS_RESET)?;
-    match kitty_action(
-        KITTY_SUPPORTED.load(Ordering::SeqCst),
-        KITTY_PROBED.load(Ordering::SeqCst),
-        KITTY_ACTIVE.load(Ordering::SeqCst),
-        QUERY_IN_FLIGHT.load(Ordering::SeqCst),
-    ) {
-        KittyAction::Probe => {
-            // Known direct terminals need no query. Ambiguous terminals use
-            // the bounded crossterm reader so typeahead stays in its queue.
-            match local_keyboard_capability() {
-                KeyboardCapability::Supported => {
-                    KITTY_PROBED.store(true, Ordering::SeqCst);
-                    record_kitty_supported();
-                    push_kitty_flags(out)?;
-                }
-                KeyboardCapability::Unsupported => {
-                    KITTY_PROBED.store(true, Ordering::SeqCst);
-                }
-                KeyboardCapability::Unknown => {
-                    if !QUERY_IN_FLIGHT.swap(true, Ordering::SeqCst) {
-                        KITTY_PROBED.store(true, Ordering::SeqCst);
-                        spawn_kitty_probe();
-                    }
-                }
-            }
+  if !out.is_terminal() {
+    return Ok(());
+  }
+  let _modes = lock_modes();
+  // A new surface mount re-arms probing: the exit standdown covers only
+  // the dying surface's window -- a surface that returns control without
+  // ending the process (the replay run_app is a library call) must not
+  // poison every later surface's keyboard protocol.
+  EXIT_RELEASE.store(false, Ordering::SeqCst);
+  if !BRACKETED_PASTE_ACTIVE.swap(true, Ordering::SeqCst) {
+    write_all(out, ENABLE_BRACKETED_PASTE)?;
+  }
+  write_all(out, MODIFY_OTHER_KEYS_RESET)?;
+  match kitty_action(
+    KITTY_SUPPORTED.load(Ordering::SeqCst),
+    KITTY_PROBED.load(Ordering::SeqCst),
+    KITTY_ACTIVE.load(Ordering::SeqCst),
+    QUERY_IN_FLIGHT.load(Ordering::SeqCst),
+  ) {
+    KittyAction::Probe => {
+      // Known direct terminals need no query. Ambiguous terminals use
+      // the bounded crossterm reader so typeahead stays in its queue.
+      match local_keyboard_capability() {
+        KeyboardCapability::Supported => {
+          KITTY_PROBED.store(true, Ordering::SeqCst);
+          record_kitty_supported();
+          push_kitty_flags(out)?;
         }
-        KittyAction::PushFlags => push_kitty_flags(out)?,
-        KittyAction::None => {}
+        KeyboardCapability::Unsupported => {
+          KITTY_PROBED.store(true, Ordering::SeqCst);
+        }
+        KeyboardCapability::Unknown => {
+          if !QUERY_IN_FLIGHT.swap(true, Ordering::SeqCst) {
+            KITTY_PROBED.store(true, Ordering::SeqCst);
+            spawn_kitty_probe();
+          }
+        }
+      }
     }
-    Ok(())
+    KittyAction::PushFlags => push_kitty_flags(out)?,
+    KittyAction::None => {}
+  }
+  Ok(())
 }
 
 /// Push kitty flags once, clearing stale stack levels before the push.
 /// The caller holds `MODE_LOCK` so the state change and terminal writes stay paired.
 fn push_kitty_flags(out: &mut Stdout) -> Result<()> {
-    if !KITTY_ACTIVE.swap(true, Ordering::SeqCst) {
-        for _ in 0..STALE_LEVEL_DRAIN {
-            write_all(out, POP_KITTY_FLAGS)?;
-        }
-        write_all(out, ENABLE_KITTY_FLAGS)?;
+  if !KITTY_ACTIVE.swap(true, Ordering::SeqCst) {
+    for _ in 0..STALE_LEVEL_DRAIN {
+      write_all(out, POP_KITTY_FLAGS)?;
     }
-    Ok(())
+    write_all(out, ENABLE_KITTY_FLAGS)?;
+  }
+  Ok(())
 }
 
 /// Disable the enhanced-key modes for a surface teardown or suspend (TS
 /// `ProcessTerminal.stop`): bracketed paste off, then the kitty pop, then
 /// the modifyOtherKeys reset -- the TS write order.
 pub(crate) fn disable(out: &mut Stdout) -> Result<()> {
-    if !out.is_terminal() {
-        return Ok(());
-    }
-    let _modes = lock_modes();
-    if BRACKETED_PASTE_ACTIVE.swap(false, Ordering::SeqCst) {
-        write_all(out, DISABLE_BRACKETED_PASTE)?;
-    }
-    if KITTY_ACTIVE.swap(false, Ordering::SeqCst) {
-        write_all(out, POP_KITTY_FLAGS)?;
-    }
-    write_all(out, MODIFY_OTHER_KEYS_RESET)?;
-    Ok(())
+  if !out.is_terminal() {
+    return Ok(());
+  }
+  let _modes = lock_modes();
+  if BRACKETED_PASTE_ACTIVE.swap(false, Ordering::SeqCst) {
+    write_all(out, DISABLE_BRACKETED_PASTE)?;
+  }
+  if KITTY_ACTIVE.swap(false, Ordering::SeqCst) {
+    write_all(out, POP_KITTY_FLAGS)?;
+  }
+  write_all(out, MODIFY_OTHER_KEYS_RESET)?;
+  Ok(())
 }
 
 /// Drain in-flight input before the teardown restores the terminal (TS
@@ -374,14 +374,14 @@ pub(crate) fn disable(out: &mut Stdout) -> Result<()> {
 /// stops generating new release sequences while the drain runs; input is
 /// then consumed until the idle window closes or the hard cap.
 pub(crate) fn drain(out: &mut Stdout) {
-    drain_bounded(out, DRAIN_MAX);
+  drain_bounded(out, DRAIN_MAX);
 }
 
 /// The force-quit variant: the exit is observed inside the 2s contract
 /// window (the watchdog fires 500ms inside it), so the drain cap shrinks
 /// to what that budget allows; the idle window is unchanged.
 pub(crate) fn drain_for_exit(out: &mut Stdout) {
-    drain_bounded(out, EXIT_DRAIN_MAX);
+  drain_bounded(out, EXIT_DRAIN_MAX);
 }
 
 /// The in-process handoff variant (an exit that hands the pane to another
@@ -399,52 +399,52 @@ pub(crate) fn drain_for_exit(out: &mut Stdout) {
 /// handoff is coalesced exactly like the exit drain's idle window
 /// ([`DRAIN_IDLE`] silence, [`DRAIN_MAX`] cap).
 pub(crate) fn drain_for_handoff(out: &mut Stdout) {
-    disable_keyboard_modes(out);
-    if !enhanced_keys_active() {
-        return;
+  disable_keyboard_modes(out);
+  if !enhanced_keys_active() {
+    return;
+  }
+  let start = std::time::Instant::now();
+  let mut observed_input = false;
+  while start.elapsed() < DRAIN_MAX {
+    match crossterm::event::poll(Duration::ZERO) {
+      Ok(true) => {
+        let _ = crossterm::event::read();
+        observed_input = true;
+      }
+      Ok(false) | Err(_) => break,
     }
-    let start = std::time::Instant::now();
-    let mut observed_input = false;
-    while start.elapsed() < DRAIN_MAX {
-        match crossterm::event::poll(Duration::ZERO) {
-            Ok(true) => {
-                let _ = crossterm::event::read();
-                observed_input = true;
-            }
-            Ok(false) | Err(_) => break,
-        }
-    }
-    if observed_input {
-        // The hard cap spans the whole handoff drain: the zero-timeout loop
-        // may have consumed most of DRAIN_MAX under continuous input, so
-        // the bounded phase runs on what remains, never a fresh budget.
-        drain_until_idle(DRAIN_MAX.saturating_sub(start.elapsed()));
-    }
+  }
+  if observed_input {
+    // The hard cap spans the whole handoff drain: the zero-timeout loop
+    // may have consumed most of DRAIN_MAX under continuous input, so
+    // the bounded phase runs on what remains, never a fresh budget.
+    drain_until_idle(DRAIN_MAX.saturating_sub(start.elapsed()));
+  }
 }
 
 fn drain_bounded(out: &mut Stdout, max: Duration) {
-    disable_keyboard_modes(out);
-    if !enhanced_keys_active() {
-        return;
-    }
-    drain_until_idle(max);
+  disable_keyboard_modes(out);
+  if !enhanced_keys_active() {
+    return;
+  }
+  drain_until_idle(max);
 }
 
 /// The consume loop both bounded drains share: eat input until the idle
 /// window (`DRAIN_IDLE` of silence after the last event) closes or the
 /// hard cap lapses.
 fn drain_until_idle(max: Duration) {
-    let start = std::time::Instant::now();
-    let mut last_input = start;
-    while start.elapsed() < max && last_input.elapsed() < DRAIN_IDLE {
-        match crossterm::event::poll(DRAIN_IDLE.min(max.saturating_sub(start.elapsed()))) {
-            Ok(true) => {
-                let _ = crossterm::event::read();
-                last_input = std::time::Instant::now();
-            }
-            Ok(false) | Err(_) => break,
-        }
+  let start = std::time::Instant::now();
+  let mut last_input = start;
+  while start.elapsed() < max && last_input.elapsed() < DRAIN_IDLE {
+    match crossterm::event::poll(DRAIN_IDLE.min(max.saturating_sub(start.elapsed()))) {
+      Ok(true) => {
+        let _ = crossterm::event::read();
+        last_input = std::time::Instant::now();
+      }
+      Ok(false) | Err(_) => break,
     }
+  }
 }
 
 /// TS `drainInput` defaults.
@@ -460,7 +460,7 @@ const EXIT_DRAIN_MAX: Duration = Duration::from_millis(400);
 /// enter in legacy mode) and the macOS-Terminal legacy-meta repair only
 /// apply in the mode whose events can actually arrive.
 pub(crate) fn kitty_active() -> bool {
-    KITTY_ACTIVE.load(Ordering::SeqCst)
+  KITTY_ACTIVE.load(Ordering::SeqCst)
 }
 
 /// Flip the kitty flag for unit tests of other modules (the id layer's
@@ -469,7 +469,7 @@ pub(crate) fn kitty_active() -> bool {
 /// this module's state tests do.
 #[cfg(test)]
 pub(crate) fn set_kitty_active_for_tests(active: bool) {
-    KITTY_ACTIVE.store(active, Ordering::SeqCst);
+  KITTY_ACTIVE.store(active, Ordering::SeqCst);
 }
 
 /// The lock every test that flips the process-global enhanced-keys state
@@ -479,24 +479,24 @@ pub(crate) fn set_kitty_active_for_tests(active: bool) {
 pub(crate) static TEST_STATE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn enhanced_keys_active() -> bool {
-    BRACKETED_PASTE_ACTIVE.load(Ordering::SeqCst) || KITTY_ACTIVE.load(Ordering::SeqCst)
+  BRACKETED_PASTE_ACTIVE.load(Ordering::SeqCst) || KITTY_ACTIVE.load(Ordering::SeqCst)
 }
 
 /// Disable the keyboard-protocol modes (both `drain` variants disable
 /// them first); bracketed paste stays on -- TS `drainInput` leaves it to
 /// `stop`.
 fn disable_keyboard_modes(out: &mut Stdout) {
-    let _modes = lock_modes();
-    if KITTY_ACTIVE.swap(false, Ordering::SeqCst) {
-        let _ = write_all(out, POP_KITTY_FLAGS);
-    }
-    let _ = write_all(out, MODIFY_OTHER_KEYS_RESET);
+  let _modes = lock_modes();
+  if KITTY_ACTIVE.swap(false, Ordering::SeqCst) {
+    let _ = write_all(out, POP_KITTY_FLAGS);
+  }
+  let _ = write_all(out, MODIFY_OTHER_KEYS_RESET);
 }
 
 fn write_all(out: &mut Stdout, sequence: &[u8]) -> Result<()> {
-    out.write_all(sequence)?;
-    out.flush()?;
-    Ok(())
+  out.write_all(sequence)?;
+  out.flush()?;
+  Ok(())
 }
 
 /// Enable the kitty protocol (TS writes `\x1b[>7u` when the query answer
@@ -504,25 +504,25 @@ fn write_all(out: &mut Stdout, sequence: &[u8]) -> Result<()> {
 /// gone -- a stray enable would leave the flags pushed over the next
 /// surface's own setup.
 fn enable_kitty(out: &mut Stdout) {
-    // The capability is the durable truth: a later start re-applies the
-    // flags from it even when this push stands down for the exit.
-    record_kitty_supported();
-    let _modes = lock_modes();
-    // The exit release ran: the flags are popped (or never pushed), and a
-    // probe answer arriving around the exit must not push them back on --
-    // the process is about to terminate with the terminal in its final
-    // state.
-    if EXIT_RELEASE.load(Ordering::SeqCst) {
-        return;
+  // The capability is the durable truth: a later start re-applies the
+  // flags from it even when this push stands down for the exit.
+  record_kitty_supported();
+  let _modes = lock_modes();
+  // The exit release ran: the flags are popped (or never pushed), and a
+  // probe answer arriving around the exit must not push them back on --
+  // the process is about to terminate with the terminal in its final
+  // state.
+  if EXIT_RELEASE.load(Ordering::SeqCst) {
+    return;
+  }
+  if !KITTY_ACTIVE.swap(true, Ordering::SeqCst) {
+    // The stale-level drain (see STALE_LEVEL_DRAIN): the probe
+    // answer's push drains the stale levels too.
+    for _ in 0..STALE_LEVEL_DRAIN {
+      let _ = write_all(out, POP_KITTY_FLAGS);
     }
-    if !KITTY_ACTIVE.swap(true, Ordering::SeqCst) {
-        // The stale-level drain (see STALE_LEVEL_DRAIN): the probe
-        // answer's push drains the stale levels too.
-        for _ in 0..STALE_LEVEL_DRAIN {
-            let _ = write_all(out, POP_KITTY_FLAGS);
-        }
-        let _ = write_all(out, ENABLE_KITTY_FLAGS);
-    }
+    let _ = write_all(out, ENABLE_KITTY_FLAGS);
+  }
 }
 
 /// The exit tail's stale-level drain: [`STALE_LEVEL_DRAIN`] bare pops,
@@ -532,13 +532,13 @@ fn enable_kitty(out: &mut Stdout) {
 /// leftover level as dead Ctrl+C/Ctrl+D keys; the bare pops are clamped
 /// no-ops at spec depth zero, so a clean terminal sees nothing change.
 pub(crate) fn pop_stale_levels(out: &mut Stdout) {
-    if !out.is_terminal() {
-        return;
-    }
-    let _modes = lock_modes();
-    for _ in 0..STALE_LEVEL_DRAIN {
-        let _ = write_all(out, POP_KITTY_FLAGS);
-    }
+  if !out.is_terminal() {
+    return;
+  }
+  let _modes = lock_modes();
+  for _ in 0..STALE_LEVEL_DRAIN {
+    let _ = write_all(out, POP_KITTY_FLAGS);
+  }
 }
 
 /// The probe thread: hold the query open for the TS fallback window,
@@ -546,280 +546,278 @@ pub(crate) fn pop_stale_levels(out: &mut Stdout) {
 /// enables kitty; no answer settles with no enhanced modes (this port
 /// never arms the modifyOtherKeys fallback -- see the module docs).
 fn spawn_kitty_probe() {
-    let probe = std::thread::Builder::new()
-        .name("tui-kitty-probe".to_string())
-        .spawn(|| {
-            let (answer_tx, answer_rx) = mpsc::channel();
-            // crossterm's support check sends the query and waits on the
-            // answer for 250ms (the crossterm fork's patch), then looks once
-            // more: past the window it waits out the app reader's bounded
-            // poll for the reader lock (the input reader polls bounded while
-            // `QUERY_IN_FLIGHT` holds, which lasts until this check
-            // returns). It reads the tty through the shared internal reader,
-            // so the skipped user keys stay queued for the app reader.
-            let reader = std::thread::Builder::new()
-                .name("tui-kitty-probe-read".to_string())
-                .spawn(move || {
-                    // A dying process must not start the support check: with
-                    // the app's raw-mode bracket already off (the exit
-                    // restore's window) crossterm brackets raw mode itself --
-                    // re-arming raw on a handed-back terminal and stealing
-                    // the raw-mode save slot. The exit paths set the
-                    // standdown before they restore, so settle with no
-                    // answer instead of running the check.
-                    //
-                    // The same standdown holds for the SUSPEND window: the
-                    // check's bracket only runs when the app's raw mode is
-                    // off, and a suspend cycle that raced the probe's
-                    // thread start (early typing is delivered inside the
-                    // probe window) leaves exactly that state -- the check
-                    // would re-arm raw on the terminal the shell now owns
-                    // while the process group stops (the probe-bracket
-                    // race the module docs warn about). Settle no-kitty
-                    // instead; the capability stays unresolved for this
-                    // run, never poisoned.
-                    //
-                    // The check is bracket-free by construction: the
-                    // probe takes `supports_keyboard_enhancement_checked_raw`
-                    // (the patched facade's raw-read path), so NOTHING in
-                    // this thread can re-arm raw mode, whatever races the
-                    // guard's read. The mode lock serializes the guard
-                    // with the suspend's mode releases (the same
-                    // serialization every mode transition takes); the
-                    // once-per-process cost is a suspend racing the first
-                    // mount's probe window stalling behind the check's
-                    // 250ms bound before its teardown starts.
-                    let modes = lock_modes();
-                    let raw_bracket_on =
-                        crossterm::terminal::is_raw_mode_enabled().unwrap_or(false);
-                    if EXIT_RELEASE.load(Ordering::SeqCst) || !raw_bracket_on {
-                        let _ = answer_tx.send(Ok(false));
-                        return;
-                    }
-                    let _ = answer_tx
-                        .send(crossterm::terminal::supports_keyboard_enhancement_checked_raw());
-                    // The guard releases at this scope's end; the answer
-                    // path's `enable_kitty` takes the lock after it.
-                    drop(modes);
-                });
-            match answer_rx.recv_timeout(KITTY_QUERY_FALLBACK) {
-                Ok(Ok(true)) => {
-                    enable_kitty(&mut std::io::stdout());
-                    QUERY_IN_FLIGHT.store(false, Ordering::SeqCst);
-                }
-                Ok(_) => {
-                    // No kitty: settle with no enhanced modes (TS would arm
-                    // modifyOtherKeys mode 2 here; crossterm cannot parse
-                    // its sequences -- see the module docs).
-                    QUERY_IN_FLIGHT.store(false, Ordering::SeqCst);
-                }
-                Err(_) => {
-                    // Keep waiting for the answer past the window: the
-                    // detached reader settles the upgrade when it lands.
-                    std::thread::Builder::new()
-                        .name("tui-kitty-probe-late".to_string())
-                        .spawn(move || {
-                            let answer = answer_rx.recv().unwrap_or_else(|_| {
-                                Err(std::io::Error::other("the kitty probe reader exited"))
-                            });
-                            if let Ok(true) = answer {
-                                // The capability outlives the surface the
-                                // answer arrived on: record it even when the
-                                // push stands down (a suspended surface has
-                                // paste off -- its resume re-applies the
-                                // flags from the memory).
-                                record_kitty_supported();
-                                if BRACKETED_PASTE_ACTIVE.load(Ordering::SeqCst) {
-                                    enable_kitty(&mut std::io::stdout());
-                                }
-                            }
-                            QUERY_IN_FLIGHT.store(false, Ordering::SeqCst);
-                        })
-                        .ok();
-                }
-            }
-            if let Ok(handle) = reader {
-                let _ = handle.join();
-            }
+  let probe = std::thread::Builder::new()
+    .name("tui-kitty-probe".to_string())
+    .spawn(|| {
+      let (answer_tx, answer_rx) = mpsc::channel();
+      // crossterm's support check sends the query and waits on the
+      // answer for 250ms (the crossterm fork's patch), then looks once
+      // more: past the window it waits out the app reader's bounded
+      // poll for the reader lock (the input reader polls bounded while
+      // `QUERY_IN_FLIGHT` holds, which lasts until this check
+      // returns). It reads the tty through the shared internal reader,
+      // so the skipped user keys stay queued for the app reader.
+      let reader = std::thread::Builder::new()
+        .name("tui-kitty-probe-read".to_string())
+        .spawn(move || {
+          // A dying process must not start the support check: with
+          // the app's raw-mode bracket already off (the exit
+          // restore's window) crossterm brackets raw mode itself --
+          // re-arming raw on a handed-back terminal and stealing
+          // the raw-mode save slot. The exit paths set the
+          // standdown before they restore, so settle with no
+          // answer instead of running the check.
+          //
+          // The same standdown holds for the SUSPEND window: the
+          // check's bracket only runs when the app's raw mode is
+          // off, and a suspend cycle that raced the probe's
+          // thread start (early typing is delivered inside the
+          // probe window) leaves exactly that state -- the check
+          // would re-arm raw on the terminal the shell now owns
+          // while the process group stops (the probe-bracket
+          // race the module docs warn about). Settle no-kitty
+          // instead; the capability stays unresolved for this
+          // run, never poisoned.
+          //
+          // The check is bracket-free by construction: the
+          // probe takes `supports_keyboard_enhancement_checked_raw`
+          // (the patched facade's raw-read path), so NOTHING in
+          // this thread can re-arm raw mode, whatever races the
+          // guard's read. The mode lock serializes the guard
+          // with the suspend's mode releases (the same
+          // serialization every mode transition takes); the
+          // once-per-process cost is a suspend racing the first
+          // mount's probe window stalling behind the check's
+          // 250ms bound before its teardown starts.
+          let modes = lock_modes();
+          let raw_bracket_on = crossterm::terminal::is_raw_mode_enabled().unwrap_or(false);
+          if EXIT_RELEASE.load(Ordering::SeqCst) || !raw_bracket_on {
+            let _ = answer_tx.send(Ok(false));
+            return;
+          }
+          let _ = answer_tx.send(crossterm::terminal::supports_keyboard_enhancement_checked_raw());
+          // The guard releases at this scope's end; the answer
+          // path's `enable_kitty` takes the lock after it.
+          drop(modes);
         });
-    if probe.is_err() {
-        // Out of thread resources: no probe, no modes -- plain key input.
-        QUERY_IN_FLIGHT.store(false, Ordering::SeqCst);
-    }
+      match answer_rx.recv_timeout(KITTY_QUERY_FALLBACK) {
+        Ok(Ok(true)) => {
+          enable_kitty(&mut std::io::stdout());
+          QUERY_IN_FLIGHT.store(false, Ordering::SeqCst);
+        }
+        Ok(_) => {
+          // No kitty: settle with no enhanced modes (TS would arm
+          // modifyOtherKeys mode 2 here; crossterm cannot parse
+          // its sequences -- see the module docs).
+          QUERY_IN_FLIGHT.store(false, Ordering::SeqCst);
+        }
+        Err(_) => {
+          // Keep waiting for the answer past the window: the
+          // detached reader settles the upgrade when it lands.
+          std::thread::Builder::new()
+            .name("tui-kitty-probe-late".to_string())
+            .spawn(move || {
+              let answer = answer_rx
+                .recv()
+                .unwrap_or_else(|_| Err(std::io::Error::other("the kitty probe reader exited")));
+              if let Ok(true) = answer {
+                // The capability outlives the surface the
+                // answer arrived on: record it even when the
+                // push stands down (a suspended surface has
+                // paste off -- its resume re-applies the
+                // flags from the memory).
+                record_kitty_supported();
+                if BRACKETED_PASTE_ACTIVE.load(Ordering::SeqCst) {
+                  enable_kitty(&mut std::io::stdout());
+                }
+              }
+              QUERY_IN_FLIGHT.store(false, Ordering::SeqCst);
+            })
+            .ok();
+        }
+      }
+      if let Ok(handle) = reader {
+        let _ = handle.join();
+      }
+    });
+  if probe.is_err() {
+    // Out of thread resources: no probe, no modes -- plain key input.
+    QUERY_IN_FLIGHT.store(false, Ordering::SeqCst);
+  }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+  use super::*;
 
-    /// The state flags are process-global, so every test serializes
-    /// through one lock.
-    fn lock_state() -> std::sync::MutexGuard<'static, ()> {
-        TEST_STATE_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
+  /// The state flags are process-global, so every test serializes
+  /// through one lock.
+  fn lock_state() -> std::sync::MutexGuard<'static, ()> {
+    TEST_STATE_LOCK
+      .lock()
+      .unwrap_or_else(std::sync::PoisonError::into_inner)
+  }
 
-    fn reset_state() {
-        BRACKETED_PASTE_ACTIVE.store(false, Ordering::SeqCst);
-        KITTY_ACTIVE.store(false, Ordering::SeqCst);
-        QUERY_IN_FLIGHT.store(false, Ordering::SeqCst);
-        KITTY_SUPPORTED.store(false, Ordering::SeqCst);
-        KITTY_PROBED.store(false, Ordering::SeqCst);
-        EXIT_RELEASE.store(false, Ordering::SeqCst);
-    }
+  fn reset_state() {
+    BRACKETED_PASTE_ACTIVE.store(false, Ordering::SeqCst);
+    KITTY_ACTIVE.store(false, Ordering::SeqCst);
+    QUERY_IN_FLIGHT.store(false, Ordering::SeqCst);
+    KITTY_SUPPORTED.store(false, Ordering::SeqCst);
+    KITTY_PROBED.store(false, Ordering::SeqCst);
+    EXIT_RELEASE.store(false, Ordering::SeqCst);
+  }
 
-    /// The first terminal mount queries kitty; a settled-no answer never
-    /// re-queries on a later start. This locks the once-per-process
-    /// contract: pre-fix, every start (including every SIGCONT resume)
-    /// re-armed the probe, whose 2s crossterm support check starved the
-    /// app reader for its whole budget on terminals that never answer
-    /// the query.
-    #[test]
-    fn the_query_runs_once_and_a_settled_no_never_re_queries() {
-        let _lock = lock_state();
-        reset_state();
-        // First mount: probe.
-        assert_eq!(kitty_action(false, false, false, false), KittyAction::Probe);
-        // In flight: nothing (the late answer upgrades on its own).
-        assert_eq!(kitty_action(false, true, false, true), KittyAction::None);
-        // Settled no-kitty: nothing, forever -- the second start and every
-        // later resume must not run the query again.
-        assert_eq!(kitty_action(false, true, false, false), KittyAction::None);
-    }
+  /// The first terminal mount queries kitty; a settled-no answer never
+  /// re-queries on a later start. This locks the once-per-process
+  /// contract: pre-fix, every start (including every SIGCONT resume)
+  /// re-armed the probe, whose 2s crossterm support check starved the
+  /// app reader for its whole budget on terminals that never answer
+  /// the query.
+  #[test]
+  fn the_query_runs_once_and_a_settled_no_never_re_queries() {
+    let _lock = lock_state();
+    reset_state();
+    // First mount: probe.
+    assert_eq!(kitty_action(false, false, false, false), KittyAction::Probe);
+    // In flight: nothing (the late answer upgrades on its own).
+    assert_eq!(kitty_action(false, true, false, true), KittyAction::None);
+    // Settled no-kitty: nothing, forever -- the second start and every
+    // later resume must not run the query again.
+    assert_eq!(kitty_action(false, true, false, false), KittyAction::None);
+  }
 
-    #[test]
-    fn only_direct_terminal_markers_skip_the_probe() {
-        for env in [
-            TerminalEnvironment {
-                kitty_window_id: Some("42"),
-                ..Default::default()
-            },
-            TerminalEnvironment {
-                ghostty_resources_dir: Some("/ghostty"),
-                ..Default::default()
-            },
-            TerminalEnvironment {
-                wezterm_pane: Some("3"),
-                ..Default::default()
-            },
-            TerminalEnvironment {
-                term_program: Some("ghostty"),
-                ..Default::default()
-            },
-        ] {
-            assert_eq!(keyboard_capability(&env), KeyboardCapability::Supported);
-        }
-        for env in [
-            TerminalEnvironment {
-                term: Some("dumb"),
-                ..Default::default()
-            },
-            TerminalEnvironment {
-                term: Some("linux"),
-                ..Default::default()
-            },
-        ] {
-            assert_eq!(keyboard_capability(&env), KeyboardCapability::Unsupported);
-        }
-        for env in [
-            TerminalEnvironment::default(),
-            TerminalEnvironment {
-                term: Some("xterm-ghostty"),
-                ..Default::default()
-            },
-            TerminalEnvironment {
-                term_program: Some("vscode"),
-                ..Default::default()
-            },
-            TerminalEnvironment {
-                term: Some("tmux-256color"),
-                ghostty_resources_dir: Some("/ghostty"),
-                ..Default::default()
-            },
-            TerminalEnvironment {
-                tmux: Some("/tmp/tmux"),
-                kitty_window_id: Some("42"),
-                ..Default::default()
-            },
-            TerminalEnvironment {
-                ssh_connection: Some("remote"),
-                wezterm_pane: Some("3"),
-                ..Default::default()
-            },
-            TerminalEnvironment {
-                zellij: Some("0"),
-                ghostty_resources_dir: Some("/ghostty"),
-                ..Default::default()
-            },
-        ] {
-            assert_eq!(keyboard_capability(&env), KeyboardCapability::Unknown);
-        }
+  #[test]
+  fn only_direct_terminal_markers_skip_the_probe() {
+    for env in [
+      TerminalEnvironment {
+        kitty_window_id: Some("42"),
+        ..Default::default()
+      },
+      TerminalEnvironment {
+        ghostty_resources_dir: Some("/ghostty"),
+        ..Default::default()
+      },
+      TerminalEnvironment {
+        wezterm_pane: Some("3"),
+        ..Default::default()
+      },
+      TerminalEnvironment {
+        term_program: Some("ghostty"),
+        ..Default::default()
+      },
+    ] {
+      assert_eq!(keyboard_capability(&env), KeyboardCapability::Supported);
     }
+    for env in [
+      TerminalEnvironment {
+        term: Some("dumb"),
+        ..Default::default()
+      },
+      TerminalEnvironment {
+        term: Some("linux"),
+        ..Default::default()
+      },
+    ] {
+      assert_eq!(keyboard_capability(&env), KeyboardCapability::Unsupported);
+    }
+    for env in [
+      TerminalEnvironment::default(),
+      TerminalEnvironment {
+        term: Some("xterm-ghostty"),
+        ..Default::default()
+      },
+      TerminalEnvironment {
+        term_program: Some("vscode"),
+        ..Default::default()
+      },
+      TerminalEnvironment {
+        term: Some("tmux-256color"),
+        ghostty_resources_dir: Some("/ghostty"),
+        ..Default::default()
+      },
+      TerminalEnvironment {
+        tmux: Some("/tmp/tmux"),
+        kitty_window_id: Some("42"),
+        ..Default::default()
+      },
+      TerminalEnvironment {
+        ssh_connection: Some("remote"),
+        wezterm_pane: Some("3"),
+        ..Default::default()
+      },
+      TerminalEnvironment {
+        zellij: Some("0"),
+        ghostty_resources_dir: Some("/ghostty"),
+        ..Default::default()
+      },
+    ] {
+      assert_eq!(keyboard_capability(&env), KeyboardCapability::Unknown);
+    }
+  }
 
-    /// A suspend/resume cycle on a kitty-capable terminal re-applies the
-    /// flags from the recorded capability instead of re-querying: the
-    /// disable popped them, the resume pushes them back.
-    #[test]
-    fn a_resume_re_applies_the_flags_from_the_recorded_capability() {
-        let _lock = lock_state();
-        reset_state();
-        record_kitty_supported();
-        // The probe's answer arm through enable_kitty (the flags push):
-        // active now, so a second enable without a disable does nothing.
-        assert_eq!(kitty_action(true, true, true, false), KittyAction::None);
-        // The suspend pops the flags; the resume pushes them back.
-        assert_eq!(
-            kitty_action(true, true, false, false),
-            KittyAction::PushFlags
-        );
-    }
+  /// A suspend/resume cycle on a kitty-capable terminal re-applies the
+  /// flags from the recorded capability instead of re-querying: the
+  /// disable popped them, the resume pushes them back.
+  #[test]
+  fn a_resume_re_applies_the_flags_from_the_recorded_capability() {
+    let _lock = lock_state();
+    reset_state();
+    record_kitty_supported();
+    // The probe's answer arm through enable_kitty (the flags push):
+    // active now, so a second enable without a disable does nothing.
+    assert_eq!(kitty_action(true, true, true, false), KittyAction::None);
+    // The suspend pops the flags; the resume pushes them back.
+    assert_eq!(
+      kitty_action(true, true, false, false),
+      KittyAction::PushFlags
+    );
+  }
 
-    /// The flag-level suspend/resume cycle with a settled-no probe: the
-    /// resume's enable must not probe again -- the exact transition the
-    /// e2e's no-query-after-SIGCONT assertion locks from the outside.
-    #[test]
-    fn a_suspend_resume_cycle_after_a_settled_no_probe_does_not_probe() {
-        let _lock = lock_state();
-        reset_state();
-        // First mount probed and settled no.
-        KITTY_PROBED.store(true, Ordering::SeqCst);
-        // The suspend cycle: disable pops (nothing active), resume must
-        // stay on the settled answer.
-        assert_eq!(kitty_action(false, true, false, false), KittyAction::None);
-        // And the in-flight window before the first settle: the suspend
-        // could only be driven by input the reader cannot deliver while
-        // the probe holds the event-reader lock, so this state is the
-        // only other one a resume can observe.
-        assert_eq!(kitty_action(false, true, false, true), KittyAction::None);
-    }
+  /// The flag-level suspend/resume cycle with a settled-no probe: the
+  /// resume's enable must not probe again -- the exact transition the
+  /// e2e's no-query-after-SIGCONT assertion locks from the outside.
+  #[test]
+  fn a_suspend_resume_cycle_after_a_settled_no_probe_does_not_probe() {
+    let _lock = lock_state();
+    reset_state();
+    // First mount probed and settled no.
+    KITTY_PROBED.store(true, Ordering::SeqCst);
+    // The suspend cycle: disable pops (nothing active), resume must
+    // stay on the settled answer.
+    assert_eq!(kitty_action(false, true, false, false), KittyAction::None);
+    // And the in-flight window before the first settle: the suspend
+    // could only be driven by input the reader cannot deliver while
+    // the probe holds the event-reader lock, so this state is the
+    // only other one a resume can observe.
+    assert_eq!(kitty_action(false, true, false, true), KittyAction::None);
+  }
 
-    #[test]
-    fn enable_disable_roundtrip_on_pipes_touches_no_state() {
-        let _lock = lock_state();
-        reset_state();
-        // stdout under `cargo test` is not a terminal: the harness keeps
-        // plain pipes, so enable/disable record no state and probe nothing.
-        let mut out = std::io::stdout();
-        let plain = out.is_terminal();
-        enable(&mut out).expect("enable");
-        if !plain {
-            assert!(!enhanced_keys_active());
-        }
-        disable(&mut out).expect("disable");
-        assert!(!enhanced_keys_active());
+  #[test]
+  fn enable_disable_roundtrip_on_pipes_touches_no_state() {
+    let _lock = lock_state();
+    reset_state();
+    // stdout under `cargo test` is not a terminal: the harness keeps
+    // plain pipes, so enable/disable record no state and probe nothing.
+    let mut out = std::io::stdout();
+    let plain = out.is_terminal();
+    enable(&mut out).expect("enable");
+    if !plain {
+      assert!(!enhanced_keys_active());
     }
+    disable(&mut out).expect("disable");
+    assert!(!enhanced_keys_active());
+  }
 
-    #[test]
-    fn release_for_exit_stands_a_late_probe_answer_down() {
-        let _lock = lock_state();
-        reset_state();
-        // The force-quit restore ran (release_for_exit) and a kitty probe
-        // answer arrives afterwards: the push must not happen -- the exit
-        // already popped the flags, and the terminal must keep the
-        // post-restore state for the parent shell.
-        release_for_exit();
-        enable_kitty(&mut std::io::stdout());
-        assert!(!KITTY_ACTIVE.load(Ordering::SeqCst));
-    }
+  #[test]
+  fn release_for_exit_stands_a_late_probe_answer_down() {
+    let _lock = lock_state();
+    reset_state();
+    // The force-quit restore ran (release_for_exit) and a kitty probe
+    // answer arrives afterwards: the push must not happen -- the exit
+    // already popped the flags, and the terminal must keep the
+    // post-restore state for the parent shell.
+    release_for_exit();
+    enable_kitty(&mut std::io::stdout());
+    assert!(!KITTY_ACTIVE.load(Ordering::SeqCst));
+  }
 }

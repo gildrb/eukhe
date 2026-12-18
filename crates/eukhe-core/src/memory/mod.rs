@@ -49,8 +49,8 @@ pub use browse::{read_view, write_browse_page, BrowseSummary, ReadView};
 pub use compactor::{ResponseStarted, Summarizer, SummarizerFuture};
 pub use import::{import_sessions, ImportReport};
 pub use prompts::{
-    main_system_layer, memory_system_layer, subagent_system_layer, worker_system_layer, AGENT_NAME,
-    DATE_TOOL_DESCRIPTION, ZOOM_TOOL_DESCRIPTION,
+  main_system_layer, memory_system_layer, subagent_system_layer, worker_system_layer, AGENT_NAME,
+  DATE_TOOL_DESCRIPTION, ZOOM_TOOL_DESCRIPTION,
 };
 pub use service::{KeyedAppend, Memory, MemoryStatus, MemoryUpdates, RenderedView, Zoomed};
 pub use summarizer::{configured_memory_model, SettingsSummarizer};
@@ -117,8 +117,8 @@ pub const PLACEHOLDER: &str = "(not summarized yet: zoom it)";
 /// (§6: its own steps stay in its own log).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MemoryRole {
-    Root,
-    Subagent,
+  Root,
+  Subagent,
 }
 
 /// The shared chat directory under an agent directory: the chat of
@@ -126,7 +126,7 @@ pub enum MemoryRole {
 /// [`session_chat_dir`].
 #[must_use]
 pub fn chat_dir(agent_dir: &std::path::Path) -> std::path::PathBuf {
-    agent_dir.join("chat")
+  agent_dir.join("chat")
 }
 
 /// The chat of one session (its own thread): every message it logs and
@@ -134,35 +134,35 @@ pub fn chat_dir(agent_dir: &std::path::Path) -> std::path::PathBuf {
 /// in the id becomes `_`, so the id names one directory.
 #[must_use]
 pub fn session_chat_dir(agent_dir: &std::path::Path, session_id: &str) -> std::path::PathBuf {
-    let name: String = session_id
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let name = if name.is_empty() || name.chars().all(|c| c == '.') {
-        format!("_{name}")
-    } else {
-        name
-    };
-    chat_dir(agent_dir).join("sessions").join(name)
+  let name: String = session_id
+    .chars()
+    .map(|c| {
+      if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+        c
+      } else {
+        '_'
+      }
+    })
+    .collect();
+  let name = if name.is_empty() || name.chars().all(|c| c == '.') {
+    format!("_{name}")
+  } else {
+    name
+  };
+  chat_dir(agent_dir).join("sessions").join(name)
 }
 
 /// Whether `path` is the owner socket of a chat (shared or a session's):
 /// a chat's `lock`, never a daemon.
 #[must_use]
 pub fn is_chat_lock(agent_dir: &std::path::Path, path: &std::path::Path) -> bool {
-    let chat = chat_dir(agent_dir);
-    path == chat.join("lock")
-        || (path.file_name() == Some(std::ffi::OsStr::new("lock"))
-            && path
-                .parent()
-                .and_then(std::path::Path::parent)
-                .is_some_and(|sessions| sessions == chat.join("sessions")))
+  let chat = chat_dir(agent_dir);
+  path == chat.join("lock")
+    || (path.file_name() == Some(std::ffi::OsStr::new("lock"))
+      && path
+        .parent()
+        .and_then(std::path::Path::parent)
+        .is_some_and(|sessions| sessions == chat.join("sessions")))
 }
 
 /// The idempotency key of a keyed append ([`Memory::append_keyed`]): the
@@ -172,61 +172,61 @@ pub fn is_chat_lock(agent_dir: &std::path::Path, path: &std::path::Path) -> bool
 /// after a restart.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct AppendKey {
-    pub scope: String,
-    pub seq: u64,
+  pub scope: String,
+  pub seq: u64,
 }
 
 /// What a logged message is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
-    /// The user's words.
-    User,
-    /// The agent's replies (the gist's `unii`, renamed to the agent).
-    /// Logs written before the rename call them `talk`.
-    #[serde(alias = "talk")]
-    Eukhe,
-    /// The agent's tool calls, as text: name and JSON input.
-    Tool,
-    /// Tool results.
-    Echo,
-    /// A subagent's or background task's report, starting `[Name]`.
-    Work,
-    /// A memory imported from before the chat (§1).
-    Note,
+  /// The user's words.
+  User,
+  /// The agent's replies (the gist's `unii`, renamed to the agent).
+  /// Logs written before the rename call them `talk`.
+  #[serde(alias = "talk")]
+  Eukhe,
+  /// The agent's tool calls, as text: name and JSON input.
+  Tool,
+  /// Tool results.
+  Echo,
+  /// A subagent's or background task's report, starting `[Name]`.
+  Work,
+  /// A memory imported from before the chat (§1).
+  Note,
 }
 
 impl Kind {
-    /// The wire and display name.
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Kind::User => "user",
-            Kind::Eukhe => "eukhe",
-            Kind::Tool => "tool",
-            Kind::Echo => "echo",
-            Kind::Work => "work",
-            Kind::Note => "note",
-        }
+  /// The wire and display name.
+  #[must_use]
+  pub fn as_str(self) -> &'static str {
+    match self {
+      Kind::User => "user",
+      Kind::Eukhe => "eukhe",
+      Kind::Tool => "tool",
+      Kind::Echo => "echo",
+      Kind::Work => "work",
+      Kind::Note => "note",
     }
+  }
 }
 
 impl std::fmt::Display for Kind {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(self.as_str())
-    }
+  fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    formatter.write_str(self.as_str())
+  }
 }
 
 /// `kind + ": " + text`: a message as the tree and `zoom` show it.
 #[must_use]
 pub fn labeled(kind: Kind, text: &str) -> String {
-    format!("{kind}: {text}")
+  format!("{kind}: {text}")
 }
 
 /// The longest start of `text` within [`NODE`] bytes, never inside a
 /// UTF-8 character.
 pub(crate) fn cut(text: &str) -> &str {
-    &text[..text.floor_char_boundary(NODE)]
+  &text[..text.floor_char_boundary(NODE)]
 }
 
 /// Cap a text at [`CAP`] characters in all (§1), keeping its head and tail
@@ -234,35 +234,35 @@ pub(crate) fn cut(text: &str) -> &str {
 /// within the cap pass through unchanged.
 #[must_use]
 pub fn cap_text(text: &str) -> String {
-    let total = text.chars().count();
-    if total <= CAP {
-        return text.to_string();
+  let total = text.chars().count();
+  if total <= CAP {
+    return text.to_string();
+  }
+  let marker = |cut: usize| format!("\n[... {cut} characters cut ...]\n");
+  // The marker's length depends on the count it names: settle both.
+  let mut cut = total - CAP;
+  let keep = loop {
+    let keep = CAP - marker(cut).chars().count();
+    if total - keep == cut {
+      break keep;
     }
-    let marker = |cut: usize| format!("\n[... {cut} characters cut ...]\n");
-    // The marker's length depends on the count it names: settle both.
-    let mut cut = total - CAP;
-    let keep = loop {
-        let keep = CAP - marker(cut).chars().count();
-        if total - keep == cut {
-            break keep;
-        }
-        cut = total - keep;
-    };
-    let head = keep / 2;
-    let head_end = text
-        .char_indices()
-        .nth(head)
-        .map_or(text.len(), |(at, _)| at);
-    let tail_start = text
-        .char_indices()
-        .nth(head + cut)
-        .map_or(text.len(), |(at, _)| at);
-    format!(
-        "{}{}{}",
-        &text[..head_end],
-        marker(cut),
-        &text[tail_start..]
-    )
+    cut = total - keep;
+  };
+  let head = keep / 2;
+  let head_end = text
+    .char_indices()
+    .nth(head)
+    .map_or(text.len(), |(at, _)| at);
+  let tail_start = text
+    .char_indices()
+    .nth(head + cut)
+    .map_or(text.len(), |(at, _)| at);
+  format!(
+    "{}{}{}",
+    &text[..head_end],
+    marker(cut),
+    &text[tail_start..]
+  )
 }
 
 /// Split a text longer than [`CAP`] characters into pieces of at most
@@ -272,95 +272,95 @@ pub fn cap_text(text: &str) -> String {
 /// the cap is one piece.
 #[must_use]
 pub fn split_text(text: &str) -> Vec<String> {
-    text_pieces(text).map(str::to_owned).collect()
+  text_pieces(text).map(str::to_owned).collect()
 }
 
 pub(crate) fn text_pieces(text: &str) -> impl Iterator<Item = &str> {
-    let mut remaining = Some(text);
-    std::iter::from_fn(move || {
-        let rest = remaining.take()?;
-        let Some((limit, _)) = rest.char_indices().nth(CAP) else {
-            return Some(rest);
-        };
-        let window = &rest[..limit];
-        let half = window
-            .char_indices()
-            .nth(CAP / 2)
-            .map_or(limit, |(at, _)| at);
-        let end = window
-            .rfind('\n')
-            .filter(|at| *at >= half)
-            .map_or(limit, |at| at + 1);
-        remaining = Some(&rest[end..]);
-        Some(&rest[..end])
-    })
+  let mut remaining = Some(text);
+  std::iter::from_fn(move || {
+    let rest = remaining.take()?;
+    let Some((limit, _)) = rest.char_indices().nth(CAP) else {
+      return Some(rest);
+    };
+    let window = &rest[..limit];
+    let half = window
+      .char_indices()
+      .nth(CAP / 2)
+      .map_or(limit, |(at, _)| at);
+    let end = window
+      .rfind('\n')
+      .filter(|at| *at >= half)
+      .map_or(limit, |at| at + 1);
+    remaining = Some(&rest[end..]);
+    Some(&rest[..end])
+  })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+  use super::*;
 
-    /// The clipped text is [`CAP`] characters in all, marker included: so
-    /// a clipped tool result is never split again.
-    #[test]
-    fn cap_keeps_head_and_tail_within_the_cap() {
-        let text = format!("{}{}{}", "a".repeat(CAP), "b".repeat(10), "c".repeat(CAP));
-        let capped = cap_text(&text);
-        assert_eq!(
-            (capped.chars().count(), capped, cap_text("short")),
-            (
-                CAP,
-                format!(
-                    "{}\n[... 30042 characters cut ...]\n{}",
-                    "a".repeat(14_984),
-                    "c".repeat(14_984)
-                ),
-                "short".to_string()
-            )
-        );
-    }
+  /// The clipped text is [`CAP`] characters in all, marker included: so
+  /// a clipped tool result is never split again.
+  #[test]
+  fn cap_keeps_head_and_tail_within_the_cap() {
+    let text = format!("{}{}{}", "a".repeat(CAP), "b".repeat(10), "c".repeat(CAP));
+    let capped = cap_text(&text);
+    assert_eq!(
+      (capped.chars().count(), capped, cap_text("short")),
+      (
+        CAP,
+        format!(
+          "{}\n[... 30042 characters cut ...]\n{}",
+          "a".repeat(14_984),
+          "c".repeat(14_984)
+        ),
+        "short".to_string()
+      )
+    );
+  }
 
-    #[test]
-    fn cap_counts_characters_not_bytes() {
-        let within = "é".repeat(CAP);
-        let over = "é".repeat(CAP + 2);
-        assert_eq!(
-            (cap_text(&within), cap_text(&over)),
-            (
-                within,
-                format!(
-                    "{}\n[... 31 characters cut ...]\n{}",
-                    "é".repeat(14_985),
-                    "é".repeat(14_986)
-                )
-            )
-        );
-    }
+  #[test]
+  fn cap_counts_characters_not_bytes() {
+    let within = "é".repeat(CAP);
+    let over = "é".repeat(CAP + 2);
+    assert_eq!(
+      (cap_text(&within), cap_text(&over)),
+      (
+        within,
+        format!(
+          "{}\n[... 31 characters cut ...]\n{}",
+          "é".repeat(14_985),
+          "é".repeat(14_986)
+        )
+      )
+    );
+  }
 
-    /// A long text is split, never cut: at a line break in a piece's second
-    /// half, else at the cap; the pieces join back to the text.
-    #[test]
-    fn long_texts_split_into_messages_without_losing_anything() {
-        let first = format!("{}\n", "a".repeat(CAP - 10));
-        let second = "é".repeat(CAP + 5);
-        let text = format!("{first}{second}");
-        assert_eq!(
-            (split_text(&text), split_text("short")),
-            (
-                vec![first, "é".repeat(CAP), "é".repeat(5)],
-                vec!["short".to_string()]
-            )
-        );
-    }
+  /// A long text is split, never cut: at a line break in a piece's second
+  /// half, else at the cap; the pieces join back to the text.
+  #[test]
+  fn long_texts_split_into_messages_without_losing_anything() {
+    let first = format!("{}\n", "a".repeat(CAP - 10));
+    let second = "é".repeat(CAP + 5);
+    let text = format!("{first}{second}");
+    assert_eq!(
+      (split_text(&text), split_text("short")),
+      (
+        vec![first, "é".repeat(CAP), "é".repeat(5)],
+        vec!["short".to_string()]
+      )
+    );
+  }
 
-    /// Logs written before the agent-reply kind took the agent's name say
-    /// `talk`: they keep loading, as `eukhe`, and new lines say `eukhe`.
-    #[test]
-    fn old_talk_lines_read_as_eukhe() {
-        let old: Kind = serde_json::from_str("\"talk\"").unwrap();
-        assert_eq!(
-            (old, serde_json::to_string(&old).unwrap()),
-            (Kind::Eukhe, "\"eukhe\"".to_string())
-        );
-    }
+  /// Logs written before the agent-reply kind took the agent's name say
+  /// `talk`: they keep loading, as `eukhe`, and new lines say `eukhe`.
+  #[test]
+  fn old_talk_lines_read_as_eukhe() {
+    let old: Kind = serde_json::from_str("\"talk\"").unwrap();
+    assert_eq!(
+      (old, serde_json::to_string(&old).unwrap()),
+      (Kind::Eukhe, "\"eukhe\"".to_string())
+    );
+  }
 }

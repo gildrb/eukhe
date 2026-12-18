@@ -25,26 +25,27 @@ use crate::types::{TaskId, TaskOptions, TaskOwnership};
 /// TS `createIn(harness, task)`: create `task` with `null` input in the root
 /// conversation.
 async fn create_in(harness: &Harness, task: &AnyTask) -> TaskId {
-    let root = harness
-        .root(RootOptions::default(), context())
+  let root = harness
+    .root(RootOptions::default(), context())
+    .await
+    .expect("root conversation");
+  let definition = task.as_definition_ref();
+  root
+    .commit(
+      move |tx| async move {
+        tx.create_task(
+          definition,
+          JsonValue::Null,
+          TaskOptions {
+            ownership: TaskOwnership::Conversation,
+            conversation_id: None,
+            background: None,
+            abandon_on_restart: None,
+          },
+        )
         .await
-        .expect("root conversation");
-    let definition = task.as_definition_ref();
-    root.commit(
-        move |tx| async move {
-            tx.create_task(
-                definition,
-                JsonValue::Null,
-                TaskOptions {
-                    ownership: TaskOwnership::Conversation,
-                    conversation_id: None,
-                    background: None,
-                    abandon_on_restart: None,
-                },
-            )
-            .await
-        },
-        context(),
+      },
+      context(),
     )
     .await
     .expect("create the task")
@@ -53,7 +54,7 @@ async fn create_in(harness: &Harness, task: &AnyTask) -> TaskId {
 /// Flush pending work until `check` holds (TS `eventually` over a
 /// synchronous condition).
 async fn until(mut check: impl FnMut() -> bool) {
-    eventually(|| std::future::ready(check())).await;
+  eventually(|| std::future::ready(check())).await;
 }
 
 /// TS `string[]` log shared with task handlers.
@@ -61,78 +62,81 @@ async fn until(mut check: impl FnMut() -> bool) {
 struct Log(Arc<Mutex<Vec<String>>>);
 
 impl Log {
-    fn push(&self, line: impl Into<String>) {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(line.into());
-    }
+  fn push(&self, line: impl Into<String>) {
+    self
+      .0
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .push(line.into());
+  }
 
-    fn all(&self) -> Vec<String> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
+  fn all(&self) -> Vec<String> {
+    self
+      .0
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .clone()
+  }
 
-    fn len(&self) -> usize {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).len()
-    }
+  fn len(&self) -> usize {
+    self.0.lock().unwrap_or_else(PoisonError::into_inner).len()
+  }
 
-    fn contains(&self, line: &str) -> bool {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .iter()
-            .any(|entry| entry == line)
-    }
+  fn contains(&self, line: &str) -> bool {
+    self
+      .0
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .iter()
+      .any(|entry| entry == line)
+  }
 }
 
 /// TS `{ phase: "run" }`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "phase", rename_all = "lowercase")]
 enum Step {
-    Run,
+  Run,
 }
 
 /// TS `versioned` migrate callback.
 type VersionedMigrate =
-    Box<dyn Fn(&JsonValue, &JsonValue, u64) -> SessionResult<Migrated<(), Step>> + Send + Sync>;
+  Box<dyn Fn(&JsonValue, &JsonValue, u64) -> SessionResult<Migrated<(), Step>> + Send + Sync>;
 
 /// A versioned one-phase task that completes with `result`, optionally
 /// migrating older records.
 fn versioned(version: u64, result: &str, migrate: Option<VersionedMigrate>) -> AnyTask {
-    let run_result = result.to_owned();
-    let abort_result = result.to_owned();
-    let mut definition = TaskDefinition::<(), Step, String, ()>::new(
-        "test.versioned",
-        version,
-        |()| Ok(Step::Run),
-        move |_task, runtime, cx| {
-            let reason = abort_result.clone();
-            async move {
-                runtime
-                    .commit(
-                        move |_tx, _current| async move { Ok(Some(aborted_with(&reason))) },
-                        &cx,
-                    )
-                    .await
-            }
-        },
-    )
-    .phase("run", move |_task, runtime, cx| {
-        let result = run_result.clone();
-        async move {
-            runtime
-                .commit(
-                    move |_tx, _current| async move { Ok(Some(completed(result))) },
-                    &cx,
-                )
-                .await
-        }
-    });
-    if let Some(migrate) = migrate {
-        definition = definition.migrate(migrate);
+  let run_result = result.to_owned();
+  let abort_result = result.to_owned();
+  let mut definition = TaskDefinition::<(), Step, String, ()>::new(
+    "test.versioned",
+    version,
+    |()| Ok(Step::Run),
+    move |_task, runtime, cx| {
+      let reason = abort_result.clone();
+      async move {
+        runtime
+          .commit(
+            move |_tx, _current| async move { Ok(Some(aborted_with(&reason))) },
+            &cx,
+          )
+          .await
+      }
+    },
+  )
+  .phase("run", move |_task, runtime, cx| {
+    let result = run_result.clone();
+    async move {
+      runtime
+        .commit(
+          move |_tx, _current| async move { Ok(Some(completed(result))) },
+          &cx,
+        )
+        .await
     }
-    define_task(definition).erase()
+  });
+  if let Some(migrate) = migrate {
+    definition = definition.migrate(migrate);
+  }
+  define_task(definition).erase()
 }

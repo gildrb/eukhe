@@ -5,13 +5,13 @@
 use std::collections::BTreeMap;
 
 use super::planner::{
-    apply_refinement_proposal, parse_proposal, refinement_request, rollback_proposal, ApplyOptions,
-    RefinementProposal, AUTO_REFINE_REVIEW_SYSTEM_PROMPT, REFINEMENT_MAX_OUTPUT_TOKENS,
-    REFINEMENT_SYSTEM_PROMPT,
+  apply_refinement_proposal, parse_proposal, refinement_request, rollback_proposal, ApplyOptions,
+  RefinementProposal, AUTO_REFINE_REVIEW_SYSTEM_PROMPT, REFINEMENT_MAX_OUTPUT_TOKENS,
+  REFINEMENT_SYSTEM_PROMPT,
 };
 use super::{
-    action_name, infer_refinement_result_scope, kind_name, scope_name, HarnessMemory, HarnessScope,
-    HarnessState, RefinementKind, RefinementResult, KINDS,
+  action_name, infer_refinement_result_scope, kind_name, scope_name, HarnessMemory, HarnessScope,
+  HarnessState, RefinementKind, RefinementResult, KINDS,
 };
 use eukhe_types::ai::AssistantMessage;
 use eukhe_types::session::AgentMessage;
@@ -19,119 +19,119 @@ use eukhe_types::session::AgentMessage;
 /// `/refine` request options.
 #[derive(Debug, Default, Clone)]
 pub struct RefineOptions {
-    pub global: bool,
-    pub instructions: Option<String>,
-    pub rollback_id: Option<String>,
-    /// Where the session's memory lives: a chat-memory session's
-    /// refinement authors skills, subagent specs, and factories only.
-    pub memory: HarnessMemory,
+  pub global: bool,
+  pub instructions: Option<String>,
+  pub rollback_id: Option<String>,
+  /// Where the session's memory lives: a chat-memory session's
+  /// refinement authors skills, subagent specs, and factories only.
+  pub memory: HarnessMemory,
 }
 
 impl RefineOptions {
-    fn requested_scope(&self) -> HarnessScope {
-        if self.global {
-            HarnessScope::Global
-        } else {
-            HarnessScope::Local
-        }
+  fn requested_scope(&self) -> HarnessScope {
+    if self.global {
+      HarnessScope::Global
+    } else {
+      HarnessScope::Local
     }
+  }
 }
 
 /// A planned refinement awaiting application.
 pub struct RefinementPlan {
-    pub proposal: RefinementProposal,
-    pub id: String,
-    pub rollback_of: Option<String>,
-    pub rollback_scope: Option<HarnessScope>,
+  pub proposal: RefinementProposal,
+  pub id: String,
+  pub rollback_of: Option<String>,
+  pub rollback_scope: Option<HarnessScope>,
 }
 
 /// Mint a refinement id in the canonical `refine_<timestamp>` format.
 pub fn generate_refinement_id() -> String {
-    let iso = crate::session::manager::format_iso_now();
-    let digits: String = iso.chars().filter(char::is_ascii_digit).collect();
-    format!("refine_{}", &digits[..digits.len().min(17)])
+  let iso = crate::session::manager::format_iso_now();
+  let digits: String = iso.chars().filter(char::is_ascii_digit).collect();
+  format!("refine_{}", &digits[..digits.len().min(17)])
 }
 
 /// Harness overview section for the refine prompt (per-kind, 40-entry cap,
 /// 240-char content/ref/args snippets), over the kinds `memory` holds.
 #[must_use]
 pub fn overview_for_prompt(state: &HarnessState, memory: HarnessMemory) -> String {
-    let mut lines: Vec<String> = Vec::new();
-    for key in KINDS {
-        if !memory.holds(key) {
-            continue;
-        }
-        let kind = kind_name(key);
-        let entries = state.entries.get(&key);
-        let count = entries.map_or(0, BTreeMap::len);
-        lines.push(format!("{kind}: {count}"));
-        for entry in entries.into_iter().flat_map(BTreeMap::values).take(40) {
-            let content: String = entry
-                .content
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ");
-            let content: String = content.chars().take(240).collect();
-            let skill_field = |name: &str, field: &serde_json::Map<String, serde_json::Value>| {
-                if entry.kind != RefinementKind::Skill || field.is_empty() {
-                    return String::new();
-                }
-                let serialized = serde_json::to_string(field).unwrap_or_default();
-                format!(" {name}={}", &serialized[..serialized.len().min(240)])
-            };
-            let arguments = skill_field("args", &entry.arguments);
-            let reference = skill_field("ref", &entry.reference);
-            let scope = scope_name(entry.scope.unwrap_or(HarnessScope::Global));
-            lines.push(format!(
-                "- [{scope}:{}] {} ({}, v{}){reference}{arguments}: {content}",
-                entry.id, entry.title, entry.path, entry.version
-            ));
-        }
-        let overflow = count.saturating_sub(40);
-        if overflow > 0 {
-            lines.push(format!("- +{overflow} more {kind} entries"));
-        }
+  let mut lines: Vec<String> = Vec::new();
+  for key in KINDS {
+    if !memory.holds(key) {
+      continue;
     }
-    lines.join("\n")
+    let kind = kind_name(key);
+    let entries = state.entries.get(&key);
+    let count = entries.map_or(0, BTreeMap::len);
+    lines.push(format!("{kind}: {count}"));
+    for entry in entries.into_iter().flat_map(BTreeMap::values).take(40) {
+      let content: String = entry
+        .content
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+      let content: String = content.chars().take(240).collect();
+      let skill_field = |name: &str, field: &serde_json::Map<String, serde_json::Value>| {
+        if entry.kind != RefinementKind::Skill || field.is_empty() {
+          return String::new();
+        }
+        let serialized = serde_json::to_string(field).unwrap_or_default();
+        format!(" {name}={}", &serialized[..serialized.len().min(240)])
+      };
+      let arguments = skill_field("args", &entry.arguments);
+      let reference = skill_field("ref", &entry.reference);
+      let scope = scope_name(entry.scope.unwrap_or(HarnessScope::Global));
+      lines.push(format!(
+        "- [{scope}:{}] {} ({}, v{}){reference}{arguments}: {content}",
+        entry.id, entry.title, entry.path, entry.version
+      ));
+    }
+    let overflow = count.saturating_sub(40);
+    if overflow > 0 {
+      lines.push(format!("- +{overflow} more {kind} entries"));
+    }
+  }
+  lines.join("\n")
 }
 
 /// Prior-refinement-history section for the refine prompt.
 #[must_use]
 pub fn history_for_prompt(history: &[RefinementResult]) -> String {
-    if history.is_empty() {
-        return "No prior refinement history.".to_string();
-    }
-    history
+  if history.is_empty() {
+    return "No prior refinement history.".to_string();
+  }
+  history
+    .iter()
+    .rev()
+    .take(20)
+    .rev()
+    .map(|item| {
+      let edits = item
+        .applied_edits
         .iter()
-        .rev()
-        .take(20)
-        .rev()
-        .map(|item| {
-            let edits = item
-                .applied_edits
-                .iter()
-                .map(|edit| {
-                    format!(
-                        "{} {} {}:{}",
-                        if edit.applied { "applied" } else { "failed" },
-                        action_name(edit.action),
-                        kind_name(edit.kind),
-                        edit.id
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
-            let rollback = item
-                .rollback_of
-                .as_ref()
-                .map_or_default(|id| format!(" rollbackOf={id}"));
-            format!(
-                "[{}]{} {}\n{edits}\nExpected outcome: {}",
-                item.id, rollback, item.summary, item.expected_outcome
-            )
+        .map(|edit| {
+          format!(
+            "{} {} {}:{}",
+            if edit.applied { "applied" } else { "failed" },
+            action_name(edit.action),
+            kind_name(edit.kind),
+            edit.id
+          )
         })
         .collect::<Vec<_>>()
-        .join("\n\n")
+        .join(", ");
+      let rollback = item
+        .rollback_of
+        .as_ref()
+        .map_or_default(|id| format!(" rollbackOf={id}"));
+      format!(
+        "[{}]{} {}\n{edits}\nExpected outcome: {}",
+        item.id, rollback, item.summary, item.expected_outcome
+      )
+    })
+    .collect::<Vec<_>>()
+    .join("\n\n")
 }
 
 /// Model-call seam (test seam over eukhe-ai completion): takes the request
@@ -140,24 +140,24 @@ pub fn history_for_prompt(history: &[RefinementResult]) -> String {
 /// subsystem prompt for the plan), and the user prompt, returns the
 /// reply text.
 pub type RefinerFn = Box<
-    dyn FnOnce(
-            eukhe_types::ai::Model,
-            &'static str,
-            String,
-        ) -> std::pin::Pin<
-            Box<dyn std::future::Future<Output = anyhow::Result<AssistantMessage>> + Send>,
-        > + Send,
+  dyn FnOnce(
+      eukhe_types::ai::Model,
+      &'static str,
+      String,
+    ) -> std::pin::Pin<
+      Box<dyn std::future::Future<Output = anyhow::Result<AssistantMessage>> + Send>,
+    > + Send,
 >;
 
 /// Serialize the conversation for the refine prompt, tail-capped.
 fn conversation_text(messages: &[AgentMessage], cap: usize) -> String {
-    let serialized = crate::durable::compaction::utils::serialize_conversation(messages);
-    let chars: Vec<char> = serialized.chars().collect();
-    if chars.len() <= cap {
-        serialized
-    } else {
-        chars[chars.len() - cap..].iter().collect()
-    }
+  let serialized = crate::durable::compaction::utils::serialize_conversation(messages);
+  let chars: Vec<char> = serialized.chars().collect();
+  if chars.len() <= cap {
+    serialized
+  } else {
+    chars[chars.len() - cap..].iter().collect()
+  }
 }
 
 /// Produce a refinement proposal (rollback, or the LLM pass) without mutating
@@ -172,89 +172,89 @@ fn conversation_text(messages: &[AgentMessage], cap: usize) -> String {
 /// refinement call itself fails, or when its reply cannot be parsed into
 /// a proposal.
 pub async fn plan_refinement(
-    messages: &[AgentMessage],
-    state: &HarnessState,
-    history: &[RefinementResult],
-    model: &eukhe_types::ai::Model,
-    options: &RefineOptions,
-    refine_call: RefinerFn,
+  messages: &[AgentMessage],
+  state: &HarnessState,
+  history: &[RefinementResult],
+  model: &eukhe_types::ai::Model,
+  options: &RefineOptions,
+  refine_call: RefinerFn,
 ) -> anyhow::Result<RefinementPlan> {
-    let id = generate_refinement_id();
-    if let Some(rollback_id) = &options.rollback_id {
-        let Some(target) = history.iter().find(|item| &item.id == rollback_id) else {
-            anyhow::bail!("Refinement {rollback_id} not found");
-        };
-        let fallback_scope = options.requested_scope();
-        return Ok(RefinementPlan {
-            proposal: rollback_proposal(target),
-            id,
-            rollback_of: Some(target.id.clone()),
-            rollback_scope: Some(infer_refinement_result_scope(target).unwrap_or(fallback_scope)),
-        });
-    }
-
-    let conversation_text = conversation_text(messages, 80_000);
-    let scope_instruction = if options.global {
-        "Requested refinement scope: global. Only propose stable cross-session continual harness edits, durable user preferences, reusable skills/subagents, or explicitly project-qualified facts that should affect future Eukhe sessions. Do not persist session-only progress, temporary blockers, or current-run coordination globally."
-    } else {
-        "Requested refinement scope: local. Prefer local continual harness edits for current task progress, temporary blockers, current-run coordination, and project facts that are not clearly reusable across Eukhe sessions. Global entries in the overview are read-only context: do not propose update or delete edits for them; create a local entry instead if an override is needed."
+  let id = generate_refinement_id();
+  if let Some(rollback_id) = &options.rollback_id {
+    let Some(target) = history.iter().find(|item| &item.id == rollback_id) else {
+      anyhow::bail!("Refinement {rollback_id} not found");
     };
-    let overview = overview_for_prompt(state, options.memory);
-    let history = history_for_prompt(history);
-    let mut sections = vec![format!(
-        "<scope_policy>\n{scope_instruction}\n</scope_policy>"
-    )];
-    match options.memory {
+    let fallback_scope = options.requested_scope();
+    return Ok(RefinementPlan {
+      proposal: rollback_proposal(target),
+      id,
+      rollback_of: Some(target.id.clone()),
+      rollback_scope: Some(infer_refinement_result_scope(target).unwrap_or(fallback_scope)),
+    });
+  }
+
+  let conversation_text = conversation_text(messages, 80_000);
+  let scope_instruction = if options.global {
+    "Requested refinement scope: global. Only propose stable cross-session continual harness edits, durable user preferences, reusable skills/subagents, or explicitly project-qualified facts that should affect future Eukhe sessions. Do not persist session-only progress, temporary blockers, or current-run coordination globally."
+  } else {
+    "Requested refinement scope: local. Prefer local continual harness edits for current task progress, temporary blockers, current-run coordination, and project facts that are not clearly reusable across Eukhe sessions. Global entries in the overview are read-only context: do not propose update or delete edits for them; create a local entry instead if an override is needed."
+  };
+  let overview = overview_for_prompt(state, options.memory);
+  let history = history_for_prompt(history);
+  let mut sections = vec![format!(
+    "<scope_policy>\n{scope_instruction}\n</scope_policy>"
+  )];
+  match options.memory {
             HarnessMemory::Harness => {}
             HarnessMemory::Chat => sections.push(
                 "<memory_policy>\nThis session's memory is the chat itself. Propose only skill, subagent, or factory edits; never memory or prompt edits: facts, preferences, and decisions stay in the chat.\n</memory_policy>"
                     .to_string(),
             ),
         }
-    if let Some(instructions) = &options.instructions {
-        sections.push(format!(
-            "<user_refine_instructions>\n{instructions}\n</user_refine_instructions>"
-        ));
-    }
-    sections.push(
+  if let Some(instructions) = &options.instructions {
+    sections.push(format!(
+      "<user_refine_instructions>\n{instructions}\n</user_refine_instructions>"
+    ));
+  }
+  sections.push(
             "Return only JSON edits. If no useful edit is justified, return an empty edits array with a rationale."
                 .to_string(),
         );
-    let policy = sections.join("\n\n");
-    let build_prompt = |conversation: &str| {
-        format!(
-            "<current_harness_state>\n{overview}\n</current_harness_state>\n\n\
+  let policy = sections.join("\n\n");
+  let build_prompt = |conversation: &str| {
+    format!(
+      "<current_harness_state>\n{overview}\n</current_harness_state>\n\n\
              <refinement_history>\n{history}\n</refinement_history>\n\n\
              <conversation>\n{conversation}\n</conversation>\n\n{policy}"
-        )
-    };
-    let (request_max_tokens, user_prompt) = refinement_request(
-        model,
-        super::planner::REFINEMENT_SYSTEM_PROMPT,
-        &conversation_text,
-        &build_prompt,
-        REFINEMENT_MAX_OUTPUT_TOKENS,
-    )?;
-    let mut request_model = model.clone();
-    request_model.max_tokens = request_max_tokens.min(REFINEMENT_MAX_OUTPUT_TOKENS);
+    )
+  };
+  let (request_max_tokens, user_prompt) = refinement_request(
+    model,
+    super::planner::REFINEMENT_SYSTEM_PROMPT,
+    &conversation_text,
+    &build_prompt,
+    REFINEMENT_MAX_OUTPUT_TOKENS,
+  )?;
+  let mut request_model = model.clone();
+  request_model.max_tokens = request_max_tokens.min(REFINEMENT_MAX_OUTPUT_TOKENS);
 
-    let reply = refine_call(request_model, REFINEMENT_SYSTEM_PROMPT, user_prompt).await?;
-    let text = assistant_text(&reply);
-    Ok(RefinementPlan {
-        proposal: parse_proposal(&text)?,
-        id,
-        rollback_of: None,
-        rollback_scope: None,
-    })
+  let reply = refine_call(request_model, REFINEMENT_SYSTEM_PROMPT, user_prompt).await?;
+  let text = assistant_text(&reply);
+  Ok(RefinementPlan {
+    proposal: parse_proposal(&text)?,
+    id,
+    rollback_of: None,
+    rollback_scope: None,
+  })
 }
 
 fn assistant_text(reply: &AssistantMessage) -> String {
-    reply
-        .content
-        .iter()
-        .filter_map(eukhe_types::ai::AssistantContentBlock::text)
-        .collect::<Vec<_>>()
-        .join("\n")
+  reply
+    .content
+    .iter()
+    .filter_map(eukhe_types::ai::AssistantContentBlock::text)
+    .collect::<Vec<_>>()
+    .join("\n")
 }
 
 /// Apply a plan to the (re-read) harness state. `factory_enabled` is the
@@ -265,68 +265,68 @@ fn assistant_text(reply: &AssistantMessage) -> String {
 /// refuse with the one disabled message, the same gate the kernel-side
 /// factory writers raise.
 pub fn apply_refinement_plan(
-    state: &mut HarnessState,
-    plan: RefinementPlan,
-    options: &RefineOptions,
-    baseline_state: Option<HarnessState>,
-    factory_enabled: bool,
+  state: &mut HarnessState,
+  plan: RefinementPlan,
+  options: &RefineOptions,
+  baseline_state: Option<HarnessState>,
+  factory_enabled: bool,
 ) -> RefinementResult {
-    let scope = plan
-        .rollback_scope
-        .unwrap_or_else(|| options.requested_scope());
-    apply_refinement_proposal(
-        state,
-        &plan.proposal,
-        ApplyOptions {
-            id: plan.id,
-            rollback_of: plan.rollback_of,
-            scope: Some(scope),
-            baseline_state,
-            factory_enabled,
-            memory: options.memory,
-        },
-    )
+  let scope = plan
+    .rollback_scope
+    .unwrap_or_else(|| options.requested_scope());
+  apply_refinement_proposal(
+    state,
+    &plan.proposal,
+    ApplyOptions {
+      id: plan.id,
+      rollback_of: plan.rollback_of,
+      scope: Some(scope),
+      baseline_state,
+      factory_enabled,
+      memory: options.memory,
+    },
+  )
 }
 
 /// The auto-refine review verdict.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct AutoRefineReview {
-    pub should_refine: bool,
-    pub rationale: String,
-    pub instructions: Option<String>,
+  pub should_refine: bool,
+  pub rationale: String,
+  pub instructions: Option<String>,
 }
 
 /// Context for an auto-refine review checkpoint.
 pub struct AutoRefineReviewContext {
-    pub reason: String,
-    pub turns_since_last_review: u32,
+  pub reason: String,
+  pub turns_since_last_review: u32,
 }
 
 fn parse_auto_refine_review(text: &str) -> anyhow::Result<AutoRefineReview> {
-    let record = super::planner::extract_json_object(text)?;
-    Ok(AutoRefineReview {
-        should_refine: record.get("shouldRefine") == Some(&serde_json::Value::Bool(true)),
-        rationale: record
-            .get("rationale")
-            .and_then(|value| value.as_str())
-            .unwrap_or("No rationale provided.")
-            .to_string(),
-        instructions: record
-            .get("instructions")
-            .and_then(|value| value.as_str())
-            .map(std::string::ToString::to_string),
-    })
+  let record = super::planner::extract_json_object(text)?;
+  Ok(AutoRefineReview {
+    should_refine: record.get("shouldRefine") == Some(&serde_json::Value::Bool(true)),
+    rationale: record
+      .get("rationale")
+      .and_then(|value| value.as_str())
+      .unwrap_or("No rationale provided.")
+      .to_string(),
+    instructions: record
+      .get("instructions")
+      .and_then(|value| value.as_str())
+      .map(std::string::ToString::to_string),
+  })
 }
 
 /// Model-call seam of the auto-refine review (test seam over the session's
 /// models): sends the review prompt as the last user message of a request
 /// that continues the reviewed conversation, and returns the reply's text.
 pub type ReviewFn = Box<
-    dyn FnOnce(
-            String,
-        ) -> std::pin::Pin<
-            Box<dyn std::future::Future<Output = anyhow::Result<String>> + Send>,
-        > + Send,
+  dyn FnOnce(
+      String,
+    )
+      -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<String>> + Send>>
+    + Send,
 >;
 
 /// The automatic /refine review gate. The reviewed trajectory is the
@@ -339,12 +339,12 @@ pub type ReviewFn = Box<
 /// Returns an error when the review call fails or its reply cannot be
 /// parsed into a review.
 pub async fn review_auto_refine(
-    state: &HarnessState,
-    history: &[RefinementResult],
-    context: &AutoRefineReviewContext,
-    review_call: ReviewFn,
+  state: &HarnessState,
+  history: &[RefinementResult],
+  context: &AutoRefineReviewContext,
+  review_call: ReviewFn,
 ) -> anyhow::Result<AutoRefineReview> {
-    let prompt = [
+  let prompt = [
         AUTO_REFINE_REVIEW_SYSTEM_PROMPT.to_string(),
         "The conversation above is the trajectory under review. Answer only this review, with the JSON object; call no tools.".to_string(),
         format!(
@@ -362,280 +362,281 @@ pub async fn review_auto_refine(
         "Return shouldRefine=true when the trajectory contains evidence useful to this session's future turns. Prefer local harness edits for current task progress, temporary blockers, and current-run coordination. Ask for global refinement only for durable cross-session lessons or explicitly project-qualified lessons likely to be reused in future sessions.".to_string(),
     ]
     .join("\n\n");
-    parse_auto_refine_review(&review_call(prompt).await?)
+  parse_auto_refine_review(&review_call(prompt).await?)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use eukhe_types::ai::{AssistantContentBlock, TextContent};
+  use super::*;
+  use eukhe_types::ai::{AssistantContentBlock, TextContent};
 
-    fn text_message(text: &str) -> AssistantMessage {
-        AssistantMessage {
-            content: vec![AssistantContentBlock::Text(TextContent {
-                text: text.into(),
-                text_signature: None,
-                rest: serde_json::Map::default(),
-                cache_breakpoint: None,
-            })],
-            api: Api::parse("openai-completions"),
-            provider: "test".to_string(),
-            model: "m".into(),
-            response_model: None,
-            response_id: None,
-            diagnostics: None,
-            usage: eukhe_types::ai::Usage::default(),
-            stop_reason: eukhe_types::ai::StopReason::Stop,
-            stop_reason_raw: None,
-            error_message: None,
-            timestamp: 0,
-            timing: None,
-            rest: serde_json::Map::default(),
-        }
+  fn text_message(text: &str) -> AssistantMessage {
+    AssistantMessage {
+      content: vec![AssistantContentBlock::Text(TextContent {
+        text: text.into(),
+        text_signature: None,
+        rest: serde_json::Map::default(),
+        cache_breakpoint: None,
+      })],
+      api: Api::parse("openai-completions"),
+      provider: "test".to_string(),
+      model: "m".into(),
+      response_model: None,
+      response_id: None,
+      diagnostics: None,
+      usage: eukhe_types::ai::Usage::default(),
+      stop_reason: eukhe_types::ai::StopReason::Stop,
+      stop_reason_raw: None,
+      error_message: None,
+      timestamp: 0,
+      timing: None,
+      rest: serde_json::Map::default(),
     }
+  }
 
-    fn seam(text: &str) -> RefinerFn {
-        let text = text.to_string();
-        Box::new(move |_model, _system, _prompt| {
-            let text = text;
-            Box::pin(async move { Ok(text_message(&text)) })
-        })
+  fn seam(text: &str) -> RefinerFn {
+    let text = text.to_string();
+    Box::new(move |_model, _system, _prompt| {
+      let text = text;
+      Box::pin(async move { Ok(text_message(&text)) })
+    })
+  }
+
+  fn review_seam(text: &str) -> ReviewFn {
+    let text = text.to_string();
+    Box::new(move |_prompt| Box::pin(async move { Ok(text) }))
+  }
+
+  /// The review prompt opens with the review gate's instructions (TS
+  /// sends them as the review's system prompt; here the review continues
+  /// the conversation, so they lead its last user message); the plan
+  /// carries the `/refine` subsystem prompt as its system prompt.
+  #[tokio::test]
+  async fn review_and_plan_carry_their_own_system_prompts() {
+    let model = test_model();
+    // The review seam records its prompt in a shared cell.
+    let review_prompts: std::sync::Arc<std::sync::Mutex<Vec<String>>> =
+      std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let review_recorder = std::sync::Arc::clone(&review_prompts);
+    let review_call: ReviewFn = Box::new(move |prompt| {
+      review_recorder.lock().unwrap().push(prompt);
+      Box::pin(async move { Ok(r#"{"shouldRefine": false, "rationale": "no"}"#.to_string()) })
+    });
+    let review = review_auto_refine(
+      &super::super::empty_harness_state(),
+      &[],
+      &AutoRefineReviewContext {
+        reason: "compact".to_string(),
+        turns_since_last_review: 0,
+      },
+      review_call,
+    )
+    .await
+    .unwrap();
+    assert!(!review.should_refine);
+    let prompts = review_prompts.lock().unwrap().clone();
+    assert_eq!(prompts.len(), 1);
+    assert!(prompts[0].starts_with(AUTO_REFINE_REVIEW_SYSTEM_PROMPT));
+    assert!(prompts[0]
+      .contains("<trigger>\ncompact; 0 assistant turns since last auto-refine review\n</trigger>"));
+    // The plan seam likewise.
+    let plan_systems: std::sync::Arc<std::sync::Mutex<Vec<&'static str>>> =
+      std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let plan_recorder = std::sync::Arc::clone(&plan_systems);
+    let reply = r#"{"summary":"s","edits":[]}"#.to_string();
+    let plan_call: RefinerFn = Box::new(move |_model, system, _prompt| {
+      plan_recorder.lock().unwrap().push(system);
+      let reply = reply;
+      Box::pin(async move { Ok(text_message(&reply)) })
+    });
+    let state = super::super::empty_harness_state();
+    plan_refinement(
+      &[],
+      &state,
+      &[],
+      &model,
+      &RefineOptions::default(),
+      plan_call,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+      *plan_systems.lock().unwrap(),
+      vec![REFINEMENT_SYSTEM_PROMPT]
+    );
+  }
+
+  #[test]
+  fn refinement_ids_are_canonical() {
+    let id = generate_refinement_id();
+    assert!(id.starts_with("refine_"));
+    assert!(id["refine_".len()..]
+      .chars()
+      .all(|char| char.is_ascii_digit()));
+  }
+
+  #[test]
+  fn overview_and_history_sections() {
+    let mut state = super::super::empty_harness_state();
+    state
+      .entries
+      .get_mut(&RefinementKind::Memory)
+      .unwrap()
+      .insert(
+        "m1".to_string(),
+        super::super::HarnessEntry {
+          id: "m1".to_string(),
+          kind: RefinementKind::Memory,
+          title: "Fact".to_string(),
+          content: "builds are   green".to_string(),
+          path: "/m/m1".to_string(),
+          scope: Some(HarnessScope::Local),
+          reference: serde_json::Map::default(),
+          arguments: serde_json::Map::default(),
+          metadata: serde_json::Map::default(),
+          source: "test".to_string(),
+          created_at: String::new(),
+          updated_at: String::new(),
+          version: 0,
+        },
+      );
+    let overview = overview_for_prompt(&state, HarnessMemory::Harness);
+    assert!(overview.contains("memory: 1"));
+    assert!(overview.contains("- [local:m1] Fact (/m/m1, v0): builds are green"));
+    // A chat-memory session's refiner never sees memories or prompt
+    // notes: they are not part of its harness.
+    let chat_overview = overview_for_prompt(&state, HarnessMemory::Chat);
+    assert!(!chat_overview.contains("builds are green"));
+    assert!(!chat_overview.contains("memory: "));
+    assert!(chat_overview.contains("skill: 0"));
+    assert_eq!(history_for_prompt(&[]), "No prior refinement history.");
+  }
+
+  #[tokio::test]
+  async fn plan_parses_proposal_and_rolls_back() {
+    let state = super::super::empty_harness_state();
+    let reply = r#"{"summary":"note it","rationale":"seen twice","expectedOutcome":"recall","edits":[{"action":"create","kind":"memory","id":"m2","title":"Note","content":"value"}]}"#;
+    let plan = plan_refinement(
+      &[],
+      &state,
+      &[],
+      &test_model(),
+      &RefineOptions::default(),
+      seam(reply),
+    )
+    .await
+    .unwrap();
+    assert_eq!(plan.proposal.summary, "note it");
+    assert_eq!(plan.proposal.edits.len(), 1);
+    // Rollback path finds the target and builds the inverse proposal.
+    let mut history_state = state.clone();
+    let result = apply_refinement_proposal(
+      &mut history_state,
+      &RefinementProposal {
+        summary: "add".to_string(),
+        ..Default::default()
+      },
+      ApplyOptions {
+        id: "refine_target".to_string(),
+        rollback_of: None,
+        scope: Some(HarnessScope::Local),
+        baseline_state: None,
+        factory_enabled: false,
+        memory: HarnessMemory::Harness,
+      },
+    );
+    let rollback = plan_refinement(
+      &[],
+      &state,
+      &[result],
+      &test_model(),
+      &RefineOptions {
+        rollback_id: Some("refine_target".to_string()),
+        ..Default::default()
+      },
+      seam("{}"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(rollback.rollback_of.as_deref(), Some("refine_target"));
+    assert_eq!(rollback.proposal.edits.len(), 0); // the seeded result applied no edits, so nothing inverts
+                                                  // Unknown rollback target errors.
+    let missing = plan_refinement(
+      &[],
+      &state,
+      &[],
+      &test_model(),
+      &RefineOptions {
+        rollback_id: Some("nope".to_string()),
+        ..Default::default()
+      },
+      seam("{}"),
+    )
+    .await;
+    assert!(missing.is_err());
+  }
+
+  #[tokio::test]
+  async fn auto_refine_review_parses_verdict() {
+    let state = super::super::empty_harness_state();
+    let review = review_auto_refine(
+      &state,
+      &[],
+      &AutoRefineReviewContext {
+        reason: "checkpoint".to_string(),
+        turns_since_last_review: 4,
+      },
+      review_seam(
+        r#"{"shouldRefine":true,"rationale":"pattern seen","instructions":"note the tactic"}"#,
+      ),
+    )
+    .await
+    .unwrap();
+    assert!(review.should_refine);
+    assert_eq!(review.rationale, "pattern seen");
+    assert_eq!(review.instructions.as_deref(), Some("note the tactic"));
+    let rejected = review_auto_refine(
+      &state,
+      &[],
+      &AutoRefineReviewContext {
+        reason: "checkpoint".to_string(),
+        turns_since_last_review: 1,
+      },
+      review_seam(r#"{"shouldRefine":false}"#),
+    )
+    .await
+    .unwrap();
+    assert!(!rejected.should_refine);
+    assert_eq!(rejected.rationale, "No rationale provided.");
+    assert_eq!(rejected.instructions, None);
+  }
+
+  use eukhe_types::pi_ai::Api;
+
+  fn test_model() -> eukhe_types::ai::Model {
+    eukhe_types::ai::Model {
+      id: "test".into(),
+      name: "test".into(),
+      api: Api::parse("openai-completions"),
+      provider: "test".to_string(),
+      base_url: "https://example.invalid".to_string(),
+      reasoning: false,
+      thinking_level_map: None,
+      input: vec![],
+      cost: eukhe_types::ai::ModelCost {
+        input: 0.0.into(),
+        output: 0.0.into(),
+        cache_read: 0.0.into(),
+        cache_write: 0.0.into(),
+      },
+      context_window: 100_000,
+      max_tokens: 8_000,
+      max_tokens_explicit: false,
+      featured: None,
+      headers: None,
+      compat: None,
+      int: None,
+      tps: None,
     }
-
-    fn review_seam(text: &str) -> ReviewFn {
-        let text = text.to_string();
-        Box::new(move |_prompt| Box::pin(async move { Ok(text) }))
-    }
-
-    /// The review prompt opens with the review gate's instructions (TS
-    /// sends them as the review's system prompt; here the review continues
-    /// the conversation, so they lead its last user message); the plan
-    /// carries the `/refine` subsystem prompt as its system prompt.
-    #[tokio::test]
-    async fn review_and_plan_carry_their_own_system_prompts() {
-        let model = test_model();
-        // The review seam records its prompt in a shared cell.
-        let review_prompts: std::sync::Arc<std::sync::Mutex<Vec<String>>> =
-            std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let review_recorder = std::sync::Arc::clone(&review_prompts);
-        let review_call: ReviewFn = Box::new(move |prompt| {
-            review_recorder.lock().unwrap().push(prompt);
-            Box::pin(async move { Ok(r#"{"shouldRefine": false, "rationale": "no"}"#.to_string()) })
-        });
-        let review = review_auto_refine(
-            &super::super::empty_harness_state(),
-            &[],
-            &AutoRefineReviewContext {
-                reason: "compact".to_string(),
-                turns_since_last_review: 0,
-            },
-            review_call,
-        )
-        .await
-        .unwrap();
-        assert!(!review.should_refine);
-        let prompts = review_prompts.lock().unwrap().clone();
-        assert_eq!(prompts.len(), 1);
-        assert!(prompts[0].starts_with(AUTO_REFINE_REVIEW_SYSTEM_PROMPT));
-        assert!(prompts[0].contains(
-            "<trigger>\ncompact; 0 assistant turns since last auto-refine review\n</trigger>"
-        ));
-        // The plan seam likewise.
-        let plan_systems: std::sync::Arc<std::sync::Mutex<Vec<&'static str>>> =
-            std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let plan_recorder = std::sync::Arc::clone(&plan_systems);
-        let reply = r#"{"summary":"s","edits":[]}"#.to_string();
-        let plan_call: RefinerFn = Box::new(move |_model, system, _prompt| {
-            plan_recorder.lock().unwrap().push(system);
-            let reply = reply;
-            Box::pin(async move { Ok(text_message(&reply)) })
-        });
-        let state = super::super::empty_harness_state();
-        plan_refinement(
-            &[],
-            &state,
-            &[],
-            &model,
-            &RefineOptions::default(),
-            plan_call,
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            *plan_systems.lock().unwrap(),
-            vec![REFINEMENT_SYSTEM_PROMPT]
-        );
-    }
-
-    #[test]
-    fn refinement_ids_are_canonical() {
-        let id = generate_refinement_id();
-        assert!(id.starts_with("refine_"));
-        assert!(id["refine_".len()..]
-            .chars()
-            .all(|char| char.is_ascii_digit()));
-    }
-
-    #[test]
-    fn overview_and_history_sections() {
-        let mut state = super::super::empty_harness_state();
-        state
-            .entries
-            .get_mut(&RefinementKind::Memory)
-            .unwrap()
-            .insert(
-                "m1".to_string(),
-                super::super::HarnessEntry {
-                    id: "m1".to_string(),
-                    kind: RefinementKind::Memory,
-                    title: "Fact".to_string(),
-                    content: "builds are   green".to_string(),
-                    path: "/m/m1".to_string(),
-                    scope: Some(HarnessScope::Local),
-                    reference: serde_json::Map::default(),
-                    arguments: serde_json::Map::default(),
-                    metadata: serde_json::Map::default(),
-                    source: "test".to_string(),
-                    created_at: String::new(),
-                    updated_at: String::new(),
-                    version: 0,
-                },
-            );
-        let overview = overview_for_prompt(&state, HarnessMemory::Harness);
-        assert!(overview.contains("memory: 1"));
-        assert!(overview.contains("- [local:m1] Fact (/m/m1, v0): builds are green"));
-        // A chat-memory session's refiner never sees memories or prompt
-        // notes: they are not part of its harness.
-        let chat_overview = overview_for_prompt(&state, HarnessMemory::Chat);
-        assert!(!chat_overview.contains("builds are green"));
-        assert!(!chat_overview.contains("memory: "));
-        assert!(chat_overview.contains("skill: 0"));
-        assert_eq!(history_for_prompt(&[]), "No prior refinement history.");
-    }
-
-    #[tokio::test]
-    async fn plan_parses_proposal_and_rolls_back() {
-        let state = super::super::empty_harness_state();
-        let reply = r#"{"summary":"note it","rationale":"seen twice","expectedOutcome":"recall","edits":[{"action":"create","kind":"memory","id":"m2","title":"Note","content":"value"}]}"#;
-        let plan = plan_refinement(
-            &[],
-            &state,
-            &[],
-            &test_model(),
-            &RefineOptions::default(),
-            seam(reply),
-        )
-        .await
-        .unwrap();
-        assert_eq!(plan.proposal.summary, "note it");
-        assert_eq!(plan.proposal.edits.len(), 1);
-        // Rollback path finds the target and builds the inverse proposal.
-        let mut history_state = state.clone();
-        let result = apply_refinement_proposal(
-            &mut history_state,
-            &RefinementProposal {
-                summary: "add".to_string(),
-                ..Default::default()
-            },
-            ApplyOptions {
-                id: "refine_target".to_string(),
-                rollback_of: None,
-                scope: Some(HarnessScope::Local),
-                baseline_state: None,
-                factory_enabled: false,
-                memory: HarnessMemory::Harness,
-            },
-        );
-        let rollback = plan_refinement(
-            &[],
-            &state,
-            &[result],
-            &test_model(),
-            &RefineOptions {
-                rollback_id: Some("refine_target".to_string()),
-                ..Default::default()
-            },
-            seam("{}"),
-        )
-        .await
-        .unwrap();
-        assert_eq!(rollback.rollback_of.as_deref(), Some("refine_target"));
-        assert_eq!(rollback.proposal.edits.len(), 0); // the seeded result applied no edits, so nothing inverts
-                                                      // Unknown rollback target errors.
-        let missing = plan_refinement(
-            &[],
-            &state,
-            &[],
-            &test_model(),
-            &RefineOptions {
-                rollback_id: Some("nope".to_string()),
-                ..Default::default()
-            },
-            seam("{}"),
-        )
-        .await;
-        assert!(missing.is_err());
-    }
-
-    #[tokio::test]
-    async fn auto_refine_review_parses_verdict() {
-        let state = super::super::empty_harness_state();
-        let review = review_auto_refine(
-            &state,
-            &[],
-            &AutoRefineReviewContext {
-                reason: "checkpoint".to_string(),
-                turns_since_last_review: 4,
-            },
-            review_seam(r#"{"shouldRefine":true,"rationale":"pattern seen","instructions":"note the tactic"}"#),
-        )
-        .await
-        .unwrap();
-        assert!(review.should_refine);
-        assert_eq!(review.rationale, "pattern seen");
-        assert_eq!(review.instructions.as_deref(), Some("note the tactic"));
-        let rejected = review_auto_refine(
-            &state,
-            &[],
-            &AutoRefineReviewContext {
-                reason: "checkpoint".to_string(),
-                turns_since_last_review: 1,
-            },
-            review_seam(r#"{"shouldRefine":false}"#),
-        )
-        .await
-        .unwrap();
-        assert!(!rejected.should_refine);
-        assert_eq!(rejected.rationale, "No rationale provided.");
-        assert_eq!(rejected.instructions, None);
-    }
-
-    use eukhe_types::pi_ai::Api;
-
-    fn test_model() -> eukhe_types::ai::Model {
-        eukhe_types::ai::Model {
-            id: "test".into(),
-            name: "test".into(),
-            api: Api::parse("openai-completions"),
-            provider: "test".to_string(),
-            base_url: "https://example.invalid".to_string(),
-            reasoning: false,
-            thinking_level_map: None,
-            input: vec![],
-            cost: eukhe_types::ai::ModelCost {
-                input: 0.0.into(),
-                output: 0.0.into(),
-                cache_read: 0.0.into(),
-                cache_write: 0.0.into(),
-            },
-            context_window: 100_000,
-            max_tokens: 8_000,
-            max_tokens_explicit: false,
-            featured: None,
-            headers: None,
-            compat: None,
-            int: None,
-            tps: None,
-        }
-    }
+  }
 }

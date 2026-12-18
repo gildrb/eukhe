@@ -20,7 +20,7 @@ const THREADS: usize = 4;
 const BEFORE_END: usize = 200;
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+  mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Each thread reports one byte at a time until the call refuses it; the
@@ -30,70 +30,70 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// (`stream_settle_carries_all`, `tool_call_reply_by_history`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reports_racing_the_end_from_threads_settle_exactly_what_the_call_took() {
-    let setup = chat_setup(RegisterFauxProviderOptions::default());
-    let taken = Arc::new(AtomicUsize::new(0));
-    let threads: Arc<Mutex<Vec<JoinHandle<String>>>> = Arc::default();
-    let (counted, spawned) = (Arc::clone(&taken), Arc::clone(&threads));
-    add_tool(
-        &setup.registry,
-        tool_with(
-            "racer",
-            move |_, api, _| {
-                let (taken, threads) = (Arc::clone(&counted), Arc::clone(&spawned));
-                async move {
-                    let enough = Arc::new(Notify::new());
-                    // The progress publications a report schedules run on the runtime.
-                    let runtime = tokio::runtime::Handle::current();
-                    for _ in 0..THREADS {
-                        let (api, taken, enough, runtime) = (
-                            Arc::clone(&api),
-                            Arc::clone(&taken),
-                            Arc::clone(&enough),
-                            runtime.clone(),
-                        );
-                        lock(&threads).push(std::thread::spawn(move || {
-                            let _runtime = runtime.enter();
-                            loop {
-                                match api.output(ToolOutputChunk::Text("x"), None) {
-                                    Ok(()) => {
-                                        if taken.fetch_add(1, Ordering::SeqCst) + 1 == BEFORE_END {
-                                            enough.notify_one();
-                                        }
-                                    }
-                                    Err(refused) => return refused.to_string(),
-                                }
-                            }
-                        }));
+  let setup = chat_setup(RegisterFauxProviderOptions::default());
+  let taken = Arc::new(AtomicUsize::new(0));
+  let threads: Arc<Mutex<Vec<JoinHandle<String>>>> = Arc::default();
+  let (counted, spawned) = (Arc::clone(&taken), Arc::clone(&threads));
+  add_tool(
+    &setup.registry,
+    tool_with(
+      "racer",
+      move |_, api, _| {
+        let (taken, threads) = (Arc::clone(&counted), Arc::clone(&spawned));
+        async move {
+          let enough = Arc::new(Notify::new());
+          // The progress publications a report schedules run on the runtime.
+          let runtime = tokio::runtime::Handle::current();
+          for _ in 0..THREADS {
+            let (api, taken, enough, runtime) = (
+              Arc::clone(&api),
+              Arc::clone(&taken),
+              Arc::clone(&enough),
+              runtime.clone(),
+            );
+            lock(&threads).push(std::thread::spawn(move || {
+              let _runtime = runtime.enter();
+              loop {
+                match api.output(ToolOutputChunk::Text("x"), None) {
+                  Ok(()) => {
+                    if taken.fetch_add(1, Ordering::SeqCst) + 1 == BEFORE_END {
+                      enough.notify_one();
                     }
-                    enough.notified().await;
-                    Ok(ToolExecutionResult::default())
+                  }
+                  Err(refused) => return refused.to_string(),
                 }
-            },
-            |registration| registration.truncation = Truncation::Off,
-        ),
-        None,
+              }
+            }));
+          }
+          enough.notified().await;
+          Ok(ToolExecutionResult::default())
+        }
+      },
+      |registration| registration.truncation = Truncation::Off,
+    ),
+    None,
+  )
+  .unwrap();
+  let ran = run(
+    &setup,
+    vec![
+      calls(&[("racer", serde_json::json!({}), "c1")]).into(),
+      done().into(),
+    ],
+  )
+  .await;
+  let refusals: Vec<String> = std::mem::take(&mut *lock(&threads))
+    .into_iter()
+    .map(|thread| thread.join().unwrap())
+    .collect();
+  let taken = taken.load(Ordering::SeqCst);
+  assert!(taken >= BEFORE_END, "{taken}");
+  assert_eq!(
+    (result_text(&results(&ran.entries)[0]), refusals),
+    (
+      "x".repeat(taken),
+      vec!["Tool call c1 has settled".to_owned(); THREADS]
     )
-    .unwrap();
-    let ran = run(
-        &setup,
-        vec![
-            calls(&[("racer", serde_json::json!({}), "c1")]).into(),
-            done().into(),
-        ],
-    )
-    .await;
-    let refusals: Vec<String> = std::mem::take(&mut *lock(&threads))
-        .into_iter()
-        .map(|thread| thread.join().unwrap())
-        .collect();
-    let taken = taken.load(Ordering::SeqCst);
-    assert!(taken >= BEFORE_END, "{taken}");
-    assert_eq!(
-        (result_text(&results(&ran.entries)[0]), refusals),
-        (
-            "x".repeat(taken),
-            vec!["Tool call c1 has settled".to_owned(); THREADS]
-        )
-    );
-    ran.harness.close(context()).await.unwrap();
+  );
+  ran.harness.close(context()).await.unwrap();
 }

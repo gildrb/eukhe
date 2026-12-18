@@ -13,30 +13,30 @@ use crate::answer::{read_answer, write_answer, Answer};
 /// Whether work a run started still runs when the run ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Work {
-    /// A job, a subagent or a workflow run still runs: its end wakes the
-    /// session again.
-    Running,
-    /// Nothing the run started still runs.
-    Settled,
+  /// A job, a subagent or a workflow run still runs: its end wakes the
+  /// session again.
+  Running,
+  /// Nothing the run started still runs.
+  Settled,
 }
 
 /// Whether a session event ends the run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum End {
-    /// The event ends no run.
-    No,
-    /// The run ended: whether work it started still runs, and what the
-    /// run last found left of its task.
-    Run { work: Work, left: Option<String> },
+  /// The event ends no run.
+  No,
+  /// The run ended: whether work it started still runs, and what the
+  /// run last found left of its task.
+  Run { work: Work, left: Option<String> },
 }
 
 /// What the gateway holds after an event, and what it sends now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Step {
-    /// The run's last answer, for the report at its end.
-    pub(crate) held: Option<Answer>,
-    /// The message the phone gets now.
-    pub(crate) send: Option<Answer>,
+  /// The run's last answer, for the report at its end.
+  pub(crate) held: Option<Answer>,
+  /// The message the phone gets now.
+  pub(crate) send: Option<Answer>,
 }
 
 /// The step of one event of the bound session: the gateway held `held`,
@@ -44,28 +44,28 @@ pub(crate) struct Step {
 /// or not. Every text is one the daemon sent (a model's output, what the
 /// run last found left), far below the wire's `STR_MAX`.
 pub(crate) fn step(held: Option<&Answer>, answer: Option<&Answer>, end: &End) -> Step {
-    decide(
-        Entry::GatewayReport,
-        |writer| {
-            write_answer(writer, held);
-            write_answer(writer, answer);
-            match end {
-                End::No => {
-                    writer.tag(0);
-                }
-                End::Run { work, left } => {
-                    writer.tag(1).bool(*work == Work::Running);
-                    writer.optional(left.as_deref(), Writer::str);
-                }
-            }
-        },
-        |reader| {
-            Ok(Step {
-                held: read_answer(reader)?,
-                send: read_answer(reader)?,
-            })
-        },
-    )
+  decide(
+    Entry::GatewayReport,
+    |writer| {
+      write_answer(writer, held);
+      write_answer(writer, answer);
+      match end {
+        End::No => {
+          writer.tag(0);
+        }
+        End::Run { work, left } => {
+          writer.tag(1).bool(*work == Work::Running);
+          writer.optional(left.as_deref(), Writer::str);
+        }
+      }
+    },
+    |reader| {
+      Ok(Step {
+        held: read_answer(reader)?,
+        send: read_answer(reader)?,
+      })
+    },
+  )
 }
 
 #[cfg(test)]

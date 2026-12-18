@@ -31,21 +31,21 @@ use process::Daemon;
 // The timeout panic path cannot wait on the child; the test process exits
 // immediately afterwards, reaping it.
 fn spawn_daemon(socket: &Path, agent_dir: &Path) -> Daemon {
-    // Ready means serving, not bound: the supervisor binds its socket
-    // before the boot reap, which SIGTERMs every same-socket worker no
-    // descriptor backs, and greets a connection only from the accept loop
-    // that runs after it. A worker spawned on a bare connect races the
-    // reap.
-    let daemon = Daemon::spawn_listening(
-        supervisor_command(socket, agent_dir).env(
-            eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
-            "15000",
-        ),
-        socket,
-        Duration::from_secs(10),
-    );
-    drop(Client::connect_checked(socket));
-    daemon
+  // Ready means serving, not bound: the supervisor binds its socket
+  // before the boot reap, which SIGTERMs every same-socket worker no
+  // descriptor backs, and greets a connection only from the accept loop
+  // that runs after it. A worker spawned on a bare connect races the
+  // reap.
+  let daemon = Daemon::spawn_listening(
+    supervisor_command(socket, agent_dir).env(
+      eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
+      "15000",
+    ),
+    socket,
+    Duration::from_secs(10),
+  );
+  drop(Client::connect_checked(socket));
+  daemon
 }
 
 #[path = "support/command_client.rs"]
@@ -53,130 +53,129 @@ mod command_client;
 type Client = command_client::Client<70, 70, 5>;
 
 fn write_script(dir: &Path, responses: &[&str]) -> PathBuf {
-    let script_path = dir.join(format!("script-{}.json", std::process::id()));
-    let scripted: Vec<Value> = responses
-        .iter()
-        .map(|text| json!({ "text": text }))
-        .collect();
-    std::fs::write(&script_path, json!({ "responses": scripted }).to_string())
-        .expect("write script");
-    script_path
+  let script_path = dir.join(format!("script-{}.json", std::process::id()));
+  let scripted: Vec<Value> = responses
+    .iter()
+    .map(|text| json!({ "text": text }))
+    .collect();
+  std::fs::write(&script_path, json!({ "responses": scripted }).to_string()).expect("write script");
+  script_path
 }
 
 /// Liveness that ignores zombies (a re-parented child nobody reaps keeps
 /// its /proc entry until the status is collected).
 fn process_alive(pid: u32) -> bool {
-    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
-        return false;
-    };
-    let Some((_, rest)) = stat.rsplit_once(')') else {
-        return false;
-    };
-    let state = rest.split_whitespace().next().unwrap_or_default();
-    !state.starts_with('Z') && !state.starts_with('X')
+  let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+    return false;
+  };
+  let Some((_, rest)) = stat.rsplit_once(')') else {
+    return false;
+  };
+  let state = rest.split_whitespace().next().unwrap_or_default();
+  !state.starts_with('Z') && !state.starts_with('X')
 }
 
 /// Pids whose parent is `ppid` (the supervisor's worker children).
 fn child_pids_of(ppid: u32) -> Vec<u32> {
-    let mut pids = Vec::new();
-    let entries = std::fs::read_dir("/proc").expect("read /proc");
-    for entry in entries.flatten() {
-        let Ok(entry_pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
-            continue;
-        };
-        let Ok(stat) = std::fs::read_to_string(format!("/proc/{entry_pid}/stat")) else {
-            continue;
-        };
-        let Some((_, rest)) = stat.rsplit_once(')') else {
-            continue;
-        };
-        let mut fields = rest.split_whitespace();
-        fields.next();
-        let Ok(parent) = fields.next().unwrap_or_default().parse::<u32>() else {
-            continue;
-        };
-        if parent == ppid {
-            pids.push(entry_pid);
-        }
+  let mut pids = Vec::new();
+  let entries = std::fs::read_dir("/proc").expect("read /proc");
+  for entry in entries.flatten() {
+    let Ok(entry_pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
+      continue;
+    };
+    let Ok(stat) = std::fs::read_to_string(format!("/proc/{entry_pid}/stat")) else {
+      continue;
+    };
+    let Some((_, rest)) = stat.rsplit_once(')') else {
+      continue;
+    };
+    let mut fields = rest.split_whitespace();
+    fields.next();
+    let Ok(parent) = fields.next().unwrap_or_default().parse::<u32>() else {
+      continue;
+    };
+    if parent == ppid {
+      pids.push(entry_pid);
     }
-    pids
+  }
+  pids
 }
 
 /// Wait until the pid is gone or the deadline passes.
 fn wait_gone(pid: u32, deadline: Instant) -> bool {
-    while process_alive(pid) {
-        if Instant::now() >= deadline {
-            return false;
-        }
-        std::thread::sleep(Duration::from_millis(50));
+  while process_alive(pid) {
+    if Instant::now() >= deadline {
+      return false;
     }
-    true
+    std::thread::sleep(Duration::from_millis(50));
+  }
+  true
 }
 
 /// End a possibly-stopped worker by force (SIGKILL reaches a stopped
 /// process; SIGTERM does not deliver while it is stopped).
 fn force_kill(pid: u32) {
-    let _ = Command::new("kill").arg("-9").arg(pid.to_string()).status();
+  let _ = Command::new("kill").arg("-9").arg(pid.to_string()).status();
 }
 
 /// The one worker child of `daemon_pid`, awaited within a bounded window.
 fn the_one_worker_of(daemon_pid: u32) -> u32 {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        let children = child_pids_of(daemon_pid);
-        if children.len() == 1 {
-            return children[0];
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the session worker never spawned (children: {children:?})"
-        );
-        std::thread::sleep(Duration::from_millis(50));
+  let deadline = Instant::now() + Duration::from_secs(10);
+  loop {
+    let children = child_pids_of(daemon_pid);
+    if children.len() == 1 {
+      return children[0];
     }
+    assert!(
+      Instant::now() < deadline,
+      "the session worker never spawned (children: {children:?})"
+    );
+    std::thread::sleep(Duration::from_millis(50));
+  }
 }
 
 /// The active id a create response answered (the summary's `id`, the same
 /// field a pane attaches by).
 fn create_session(client: &mut Client, request_id: &str, config: &Value) -> (String, Value) {
-    client.send_command(request_id, &json!({ "type": "create", "config": config }));
-    let created = client.read_response(request_id);
-    assert_eq!(created["success"], true, "create failed: {created}");
-    let id = created["data"]["id"]
-        .as_str()
-        .or_else(|| created["data"]["sessionId"].as_str())
-        .expect("session id in create response")
-        .to_string();
-    (id, created)
+  client.send_command(request_id, &json!({ "type": "create", "config": config }));
+  let created = client.read_response(request_id);
+  assert_eq!(created["success"], true, "create failed: {created}");
+  let id = created["data"]["id"]
+    .as_str()
+    .or_else(|| created["data"]["sessionId"].as_str())
+    .expect("session id in create response")
+    .to_string();
+  (id, created)
 }
 
 /// The session's durable file (TS `get_session_stats` -> sessionFile).
 fn session_file_of(client: &mut Client, id: &str, request_id: &str) -> String {
-    client.send_command(
-        request_id,
-        &json!({ "type": "get_session_stats", "activeSessionId": id }),
-    );
-    let stats = client.read_response(request_id);
-    assert_eq!(stats["success"], true, "stats failed: {stats}");
-    stats["data"]["sessionFile"]
-        .as_str()
-        .expect("session file in stats")
-        .to_string()
+  client.send_command(
+    request_id,
+    &json!({ "type": "get_session_stats", "activeSessionId": id }),
+  );
+  let stats = client.read_response(request_id);
+  assert_eq!(stats["success"], true, "stats failed: {stats}");
+  stats["data"]["sessionFile"]
+    .as_str()
+    .expect("session file in stats")
+    .to_string()
 }
 
 /// Run one scripted turn to completion so the worker sits idle holding its
 /// session lease (the create reply alone is enough for the lease, but the
 /// completed turn makes the file a real transcript).
 fn run_one_turn(client: &mut Client, id: &str, request_id: &str) {
-    client.send_command(
-        request_id,
-        &json!({
-            "type": "prompt_and_wait",
-            "activeSessionId": id,
-            "message": "go",
-        }),
-    );
-    let done = client.read_response(request_id);
-    assert_eq!(done["success"], true, "scripted turn failed: {done}");
+  client.send_command(
+    request_id,
+    &json!({
+        "type": "prompt_and_wait",
+        "activeSessionId": id,
+        "message": "go",
+    }),
+  );
+  let done = client.read_response(request_id);
+  assert_eq!(done["success"], true, "scripted turn failed: {done}");
 }
 
 /// A refused registration retires the worker: a supervisor that holds no
@@ -188,92 +187,93 @@ fn run_one_turn(client: &mut Client, id: &str, request_id: &str) {
 /// emits its `daemon event`.
 #[test]
 fn a_refused_registration_retires_the_worker() {
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let socket = dir.path().join("daemon.sock");
-    let agent_dir = dir.path().join("agent");
-    std::fs::create_dir_all(agent_dir.join("sessions")).expect("sessions dir");
-    let _daemon = spawn_daemon(&socket, &agent_dir);
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let socket = dir.path().join("daemon.sock");
+  let agent_dir = dir.path().join("agent");
+  std::fs::create_dir_all(agent_dir.join("sessions")).expect("sessions dir");
+  let _daemon = spawn_daemon(&socket, &agent_dir);
 
-    // A bare worker with an identity no descriptor backs: the supervisor
-    // can only refuse it. The scripted engine keeps the worker's runtime
-    // self-contained (no model resolution, no kernel) so the retire path
-    // under test is the registration close alone.
-    let script_path = write_script(dir.path(), &["unused"]);
-    let mut worker = daemon_command()
-        .arg("worker")
-        .env(eukhe_daemon::worker::WORKER_ROLE_ENV, "1")
-        .env(
-            eukhe_daemon::worker::WORKER_TOKEN_ENV,
-            "token-no-descriptor",
-        )
-        .env(
-            eukhe_daemon::worker::WORKER_INSTANCE_ID_ENV,
-            "instance-orphan",
-        )
-        .env(
-            eukhe_daemon::worker::WORKER_ACTIVE_SESSION_ID_ENV,
-            "orphan000001",
-        )
-        .env(
-            eukhe_daemon::worker::WORKER_SUPERVISOR_SOCKET_ENV,
-            socket.to_string_lossy().to_string(),
-        )
-        .env(
-            eukhe_daemon::worker::WORKER_SOCKET_ENV,
-            dir.path().join("orphan.sock").to_string_lossy().to_string(),
-        )
-        .env(
-            eukhe_daemon::worker::WORKER_RECOVERY_JOURNAL_ENV,
-            dir.path()
-                .join("orphan.recovery.jsonl")
-                .to_string_lossy()
-                .to_string(),
-        )
-        .env(
-            eukhe_daemon::worker::WORKER_SCRIPT_ENV,
-            script_path.to_string_lossy().to_string(),
-        )
-        .env(
-            eukhe_daemon::paths::AGENT_DIR_ENV,
-            agent_dir.to_string_lossy().to_string(),
-        )
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn worker");
-    let worker_pid = worker.id();
+  // A bare worker with an identity no descriptor backs: the supervisor
+  // can only refuse it. The scripted engine keeps the worker's runtime
+  // self-contained (no model resolution, no kernel) so the retire path
+  // under test is the registration close alone.
+  let script_path = write_script(dir.path(), &["unused"]);
+  let mut worker = daemon_command()
+    .arg("worker")
+    .env(eukhe_daemon::worker::WORKER_ROLE_ENV, "1")
+    .env(
+      eukhe_daemon::worker::WORKER_TOKEN_ENV,
+      "token-no-descriptor",
+    )
+    .env(
+      eukhe_daemon::worker::WORKER_INSTANCE_ID_ENV,
+      "instance-orphan",
+    )
+    .env(
+      eukhe_daemon::worker::WORKER_ACTIVE_SESSION_ID_ENV,
+      "orphan000001",
+    )
+    .env(
+      eukhe_daemon::worker::WORKER_SUPERVISOR_SOCKET_ENV,
+      socket.to_string_lossy().to_string(),
+    )
+    .env(
+      eukhe_daemon::worker::WORKER_SOCKET_ENV,
+      dir.path().join("orphan.sock").to_string_lossy().to_string(),
+    )
+    .env(
+      eukhe_daemon::worker::WORKER_RECOVERY_JOURNAL_ENV,
+      dir
+        .path()
+        .join("orphan.recovery.jsonl")
+        .to_string_lossy()
+        .to_string(),
+    )
+    .env(
+      eukhe_daemon::worker::WORKER_SCRIPT_ENV,
+      script_path.to_string_lossy().to_string(),
+    )
+    .env(
+      eukhe_daemon::paths::AGENT_DIR_ENV,
+      agent_dir.to_string_lossy().to_string(),
+    )
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::null())
+    .spawn()
+    .expect("spawn worker");
+  let worker_pid = worker.id();
 
-    // The refusal lands in the daemon's rotating log (the operator-facing
-    // trace the incident lacked) — and the worker exits instead of
-    // retrying forever.
-    let log_path = eukhe_daemon::paths::daemon_log_path(&socket, &agent_dir);
-    let deadline = Instant::now() + Duration::from_secs(15);
-    loop {
-        let log = std::fs::read_to_string(&log_path).unwrap_or_default();
-        if log.contains("orphan000001 registration refused") {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the refused registration never reached the log: {log}"
-        );
-        std::thread::sleep(Duration::from_millis(50));
+  // The refusal lands in the daemon's rotating log (the operator-facing
+  // trace the incident lacked) — and the worker exits instead of
+  // retrying forever.
+  let log_path = eukhe_daemon::paths::daemon_log_path(&socket, &agent_dir);
+  let deadline = Instant::now() + Duration::from_secs(15);
+  loop {
+    let log = std::fs::read_to_string(&log_path).unwrap_or_default();
+    if log.contains("orphan000001 registration refused") {
+      break;
     }
-    if !wait_gone(worker_pid, Instant::now() + Duration::from_secs(15)) {
-        force_kill(worker_pid);
-        let _ = worker.wait();
-        panic!("the refused worker never retired (it must run its graceful close and exit)");
-    }
-    let _ = worker.wait();
-
-    // The refusal leaves the worker's own socket behind it: a graceful
-    // exit owns its endpoint file.
     assert!(
-        !eukhe_types::platform::endpoints::endpoint_exists(&dir.path().join("orphan.sock")),
-        "the retired worker cleaned up its own socket"
+      Instant::now() < deadline,
+      "the refused registration never reached the log: {log}"
     );
-    let _ = std::fs::remove_file(dir.path().join("orphan.sock"));
+    std::thread::sleep(Duration::from_millis(50));
+  }
+  if !wait_gone(worker_pid, Instant::now() + Duration::from_secs(15)) {
+    force_kill(worker_pid);
+    let _ = worker.wait();
+    panic!("the refused worker never retired (it must run its graceful close and exit)");
+  }
+  let _ = worker.wait();
+
+  // The refusal leaves the worker's own socket behind it: a graceful
+  // exit owns its endpoint file.
+  assert!(
+    !eukhe_types::platform::endpoints::endpoint_exists(&dir.path().join("orphan.sock")),
+    "the retired worker cleaned up its own socket"
+  );
+  let _ = std::fs::remove_file(dir.path().join("orphan.sock"));
 }
 
 /// The box incident, end to end: a supervisor dies over a live worker,
@@ -286,88 +286,88 @@ fn a_refused_registration_retires_the_worker() {
 /// the "session is currently open in another instance of Eukhe" refusal.
 #[test]
 fn a_descriptorless_leftover_dies_and_its_session_resumes() {
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let socket = dir.path().join("daemon.sock");
-    let agent_dir = dir.path().join("agent");
-    let sessions_dir = agent_dir.join("sessions");
-    std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let socket = dir.path().join("daemon.sock");
+  let agent_dir = dir.path().join("agent");
+  let sessions_dir = agent_dir.join("sessions");
+  std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
 
-    let mut daemon = spawn_daemon(&socket, &agent_dir);
-    let daemon_pid = daemon.child.id();
-    let mut client = Client::connect_checked(&socket);
-    let script_path = write_script(dir.path(), &["first scripted", "resumed turn"]);
-    let create_config = json!({
-        "cwd": dir.path().to_string_lossy(),
-        "sessionDir": sessions_dir.to_string_lossy(),
-        "script": script_path.to_string_lossy(),
-    });
-    let (worker_id, _created) = create_session(&mut client, "c1", &create_config);
-    run_one_turn(&mut client, &worker_id, "p1");
-    let session_file = session_file_of(&mut client, &worker_id, "s1");
-    let worker_process_id = the_one_worker_of(daemon_pid);
+  let mut daemon = spawn_daemon(&socket, &agent_dir);
+  let daemon_pid = daemon.child.id();
+  let mut client = Client::connect_checked(&socket);
+  let script_path = write_script(dir.path(), &["first scripted", "resumed turn"]);
+  let create_config = json!({
+      "cwd": dir.path().to_string_lossy(),
+      "sessionDir": sessions_dir.to_string_lossy(),
+      "script": script_path.to_string_lossy(),
+  });
+  let (worker_id, _created) = create_session(&mut client, "c1", &create_config);
+  run_one_turn(&mut client, &worker_id, "p1");
+  let session_file = session_file_of(&mut client, &worker_id, "s1");
+  let worker_process_id = the_one_worker_of(daemon_pid);
 
-    // The supervisor dies hard; the detached worker survives it, holding
-    // its session lease. Its descriptor is then destroyed — the stranded
-    // state the incident left on disk (and the state a raced terminal
-    // stop produced before the confirm-then-delete contract).
-    drop(client);
-    daemon.kill_supervisor();
-    assert!(
-        process_alive(worker_process_id),
-        "the worker survived its supervisor's hard death"
-    );
-    let descriptor_dir = eukhe_daemon::descriptor::descriptor_dir(&agent_dir, &socket);
-    let descriptor = std::fs::read_dir(&descriptor_dir)
-        .expect("descriptor dir")
-        .flatten()
-        .map(|entry| entry.path())
-        .find(|path| {
-            let name = path
-                .file_name()
-                .map(|name| name.to_string_lossy().to_string());
-            matches!(&name, Some(name) if std::path::Path::new(name)
+  // The supervisor dies hard; the detached worker survives it, holding
+  // its session lease. Its descriptor is then destroyed — the stranded
+  // state the incident left on disk (and the state a raced terminal
+  // stop produced before the confirm-then-delete contract).
+  drop(client);
+  daemon.kill_supervisor();
+  assert!(
+    process_alive(worker_process_id),
+    "the worker survived its supervisor's hard death"
+  );
+  let descriptor_dir = eukhe_daemon::descriptor::descriptor_dir(&agent_dir, &socket);
+  let descriptor = std::fs::read_dir(&descriptor_dir)
+    .expect("descriptor dir")
+    .flatten()
+    .map(|entry| entry.path())
+    .find(|path| {
+      let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string());
+      matches!(&name, Some(name) if std::path::Path::new(name)
                 .extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
                 && !name.ends_with(".recovery.jsonl"))
-        })
-        .expect("the worker's descriptor is on disk");
-    std::fs::remove_file(&descriptor).expect("destroy the descriptor");
+    })
+    .expect("the worker's descriptor is on disk");
+  std::fs::remove_file(&descriptor).expect("destroy the descriptor");
 
-    // The next daemon cycle: the leftover worker's re-registration is
-    // refused (no descriptor), so it retires (or, where the boot reap can
-    // enumerate processes, the reap clears it — the end state is the
-    // same); the lease releases and the session file resumes through a
-    // fresh registered worker.
-    let daemon2 = spawn_daemon(&socket, &agent_dir);
-    if !wait_gone(worker_process_id, Instant::now() + Duration::from_secs(20)) {
-        force_kill(worker_process_id);
-        panic!("the descriptorless leftover worker survived the next daemon cycle (the registration heal or the boot reap must clear it)");
-    }
+  // The next daemon cycle: the leftover worker's re-registration is
+  // refused (no descriptor), so it retires (or, where the boot reap can
+  // enumerate processes, the reap clears it — the end state is the
+  // same); the lease releases and the session file resumes through a
+  // fresh registered worker.
+  let daemon2 = spawn_daemon(&socket, &agent_dir);
+  if !wait_gone(worker_process_id, Instant::now() + Duration::from_secs(20)) {
+    force_kill(worker_process_id);
+    panic!("the descriptorless leftover worker survived the next daemon cycle (the registration heal or the boot reap must clear it)");
+  }
 
-    let mut client = Client::connect_checked(&socket);
-    client.send_command(
-        "r1",
-        &json!({
-            "type": "create",
-            "sessionPath": session_file,
-            "config": create_config,
-        }),
-    );
-    let resumed = client.read_response("r1");
-    assert_eq!(
-        resumed["success"], true,
-        "the resumed create must succeed (no hold refusal): {resumed}"
-    );
-    let resumed_id = resumed["data"]["id"]
-        .as_str()
-        .or_else(|| resumed["data"]["sessionId"].as_str())
-        .expect("resumed session id")
-        .to_string();
-    run_one_turn(&mut client, &resumed_id, "p2");
+  let mut client = Client::connect_checked(&socket);
+  client.send_command(
+    "r1",
+    &json!({
+        "type": "create",
+        "sessionPath": session_file,
+        "config": create_config,
+    }),
+  );
+  let resumed = client.read_response("r1");
+  assert_eq!(
+    resumed["success"], true,
+    "the resumed create must succeed (no hold refusal): {resumed}"
+  );
+  let resumed_id = resumed["data"]["id"]
+    .as_str()
+    .or_else(|| resumed["data"]["sessionId"].as_str())
+    .expect("resumed session id")
+    .to_string();
+  run_one_turn(&mut client, &resumed_id, "p2");
 
-    // Teardown: the resumed worker dies with the daemon's guard.
-    let _ = client.reader.get_ref().shutdown(std::net::Shutdown::Both);
-    drop(daemon2);
+  // Teardown: the resumed worker dies with the daemon's guard.
+  let _ = client.reader.get_ref().shutdown(std::net::Shutdown::Both);
+  drop(daemon2);
 }
 
 /// A stop whose worker misses the routed `shutdown` must not strand it:
@@ -380,137 +380,138 @@ fn a_descriptorless_leftover_dies_and_its_session_resumes() {
 // only scatter the steps the assertions depend on.
 #[allow(clippy::too_many_lines)]
 fn an_owned_stop_kills_a_worker_that_missed_the_shutdown() {
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let socket = dir.path().join("daemon.sock");
-    let agent_dir = dir.path().join("agent");
-    let sessions_dir = agent_dir.join("sessions");
-    std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let socket = dir.path().join("daemon.sock");
+  let agent_dir = dir.path().join("agent");
+  let sessions_dir = agent_dir.join("sessions");
+  std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
 
-    let daemon = spawn_daemon(&socket, &agent_dir);
-    let daemon_pid = daemon.child.id();
-    let mut client = Client::connect_checked(&socket);
-    let script_path = write_script(dir.path(), &["first scripted", "resumed turn"]);
-    let create_config = json!({
-        "cwd": dir.path().to_string_lossy(),
-        "sessionDir": sessions_dir.to_string_lossy(),
-        "script": script_path.to_string_lossy(),
-    });
-    // A client-owned session: its owner's stop is the per-session stop
-    // that must escalate past a wedged worker.
-    client.send_command(
-        "c1",
-        &json!({
-            "type": "create",
-            "lifecycle": "client_owned",
-            "config": create_config,
-        }),
+  let daemon = spawn_daemon(&socket, &agent_dir);
+  let daemon_pid = daemon.child.id();
+  let mut client = Client::connect_checked(&socket);
+  let script_path = write_script(dir.path(), &["first scripted", "resumed turn"]);
+  let create_config = json!({
+      "cwd": dir.path().to_string_lossy(),
+      "sessionDir": sessions_dir.to_string_lossy(),
+      "script": script_path.to_string_lossy(),
+  });
+  // A client-owned session: its owner's stop is the per-session stop
+  // that must escalate past a wedged worker.
+  client.send_command(
+    "c1",
+    &json!({
+        "type": "create",
+        "lifecycle": "client_owned",
+        "config": create_config,
+    }),
+  );
+  let created = client.read_response("c1");
+  assert_eq!(created["success"], true, "create failed: {created}");
+  let worker_id = created["data"]["id"]
+    .as_str()
+    .or_else(|| created["data"]["sessionId"].as_str())
+    .expect("session id in create response")
+    .to_string();
+  run_one_turn(&mut client, &worker_id, "p1");
+  let session_file = session_file_of(&mut client, &worker_id, "s1");
+  let worker_process_id = the_one_worker_of(daemon_pid);
+
+  // The worker freezes mid-flight: it cannot process the routed
+  // shutdown (the route times out), it survives SIGTERM (the signal
+  // stays pending while it is stopped), and only SIGKILL ends it.
+  let stop = Command::new("kill")
+    .arg("-STOP")
+    .arg(worker_process_id.to_string())
+    .status()
+    .expect("SIGSTOP the worker");
+  assert!(stop.success(), "SIGSTOP the session worker");
+  // `kill` returns once SIGSTOP is queued, not once it took hold: the
+  // kernel stops a multi-threaded process when the thread it picked for
+  // the signal next runs, and until then the other threads keep serving
+  // the worker's socket (the routed shutdown could still be answered).
+  let deadline = Instant::now() + Duration::from_secs(30);
+  while !std::fs::read_dir(format!("/proc/{worker_process_id}/task"))
+    .expect("the worker's threads")
+    .flatten()
+    .all(|task| {
+      std::fs::read_to_string(task.path().join("stat")).is_ok_and(|stat| {
+        stat
+          .rsplit_once(')')
+          .is_some_and(|(_, rest)| rest.trim_start().starts_with('T'))
+      })
+    })
+  {
+    assert!(
+      Instant::now() < deadline,
+      "the worker never stopped after SIGSTOP"
     );
-    let created = client.read_response("c1");
-    assert_eq!(created["success"], true, "create failed: {created}");
-    let worker_id = created["data"]["id"]
-        .as_str()
-        .or_else(|| created["data"]["sessionId"].as_str())
-        .expect("session id in create response")
-        .to_string();
-    run_one_turn(&mut client, &worker_id, "p1");
-    let session_file = session_file_of(&mut client, &worker_id, "s1");
-    let worker_process_id = the_one_worker_of(daemon_pid);
+    std::thread::sleep(Duration::from_millis(5));
+  }
 
-    // The worker freezes mid-flight: it cannot process the routed
-    // shutdown (the route times out), it survives SIGTERM (the signal
-    // stays pending while it is stopped), and only SIGKILL ends it.
-    let stop = Command::new("kill")
-        .arg("-STOP")
-        .arg(worker_process_id.to_string())
-        .status()
-        .expect("SIGSTOP the worker");
-    assert!(stop.success(), "SIGSTOP the session worker");
-    // `kill` returns once SIGSTOP is queued, not once it took hold: the
-    // kernel stops a multi-threaded process when the thread it picked for
-    // the signal next runs, and until then the other threads keep serving
-    // the worker's socket (the routed shutdown could still be answered).
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !std::fs::read_dir(format!("/proc/{worker_process_id}/task"))
-        .expect("the worker's threads")
-        .flatten()
-        .all(|task| {
-            std::fs::read_to_string(task.path().join("stat")).is_ok_and(|stat| {
-                stat.rsplit_once(')')
-                    .is_some_and(|(_, rest)| rest.trim_start().starts_with('T'))
-            })
-        })
-    {
-        assert!(
-            Instant::now() < deadline,
-            "the worker never stopped after SIGSTOP"
-        );
-        std::thread::sleep(Duration::from_millis(5));
+  // The owner stops its session: the stop must confirm the worker's
+  // process death (escalating to SIGKILL) before retiring its
+  // descriptor. The response waits out the whole stop.
+  client.send_command(
+    "k1",
+    &json!({ "type": "complete_owned_session", "activeSessionId": worker_id }),
+  );
+  // The stop's durable intent is observable on disk BEFORE the worker
+  // is told: the routed shutdown waits out its route budget against the
+  // frozen worker, and in that window the descriptor must already carry
+  // its stop tombstone — a supervisor that died mid-stop would adopt
+  // the tombstone (finishing the stop) instead of the worker (a later
+  // boot must never re-adopt a stopped worker as healthy).
+  let descriptor_path =
+    eukhe_daemon::descriptor::descriptor_dir(&agent_dir, &socket).join(format!("{worker_id}.json"));
+  let deadline = Instant::now() + Duration::from_secs(10);
+  loop {
+    let descriptor: Value =
+      serde_json::from_str(&std::fs::read_to_string(&descriptor_path).unwrap_or_default())
+        .unwrap_or(Value::Null);
+    let marker = descriptor
+      .get("stopRequestedAt")
+      .and_then(Value::as_str)
+      .is_some_and(|requested| !requested.is_empty())
+      && descriptor.get("archiveOnStop") == Some(&Value::Bool(false));
+    if marker {
+      break;
     }
-
-    // The owner stops its session: the stop must confirm the worker's
-    // process death (escalating to SIGKILL) before retiring its
-    // descriptor. The response waits out the whole stop.
-    client.send_command(
-        "k1",
-        &json!({ "type": "complete_owned_session", "activeSessionId": worker_id }),
-    );
-    // The stop's durable intent is observable on disk BEFORE the worker
-    // is told: the routed shutdown waits out its route budget against the
-    // frozen worker, and in that window the descriptor must already carry
-    // its stop tombstone — a supervisor that died mid-stop would adopt
-    // the tombstone (finishing the stop) instead of the worker (a later
-    // boot must never re-adopt a stopped worker as healthy).
-    let descriptor_path = eukhe_daemon::descriptor::descriptor_dir(&agent_dir, &socket)
-        .join(format!("{worker_id}.json"));
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        let descriptor: Value =
-            serde_json::from_str(&std::fs::read_to_string(&descriptor_path).unwrap_or_default())
-                .unwrap_or(Value::Null);
-        let marker = descriptor
-            .get("stopRequestedAt")
-            .and_then(Value::as_str)
-            .is_some_and(|requested| !requested.is_empty())
-            && descriptor.get("archiveOnStop") == Some(&Value::Bool(false));
-        if marker {
-            break;
-        }
-        assert!(
+    assert!(
             Instant::now() < deadline,
             "the owned stop never persisted its tombstone (the stop must be durable before the shutdown routes): {descriptor}"
         );
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    let stopped = client.read_response("k1");
-    assert_eq!(stopped["success"], true, "owned stop failed: {stopped}");
-    if !wait_gone(worker_process_id, Instant::now() + Duration::from_secs(5)) {
-        force_kill(worker_process_id);
-        panic!("the stopped worker outlived its stop — the per-session stop must escalate (SIGKILL) instead of stranding a live lease holder");
-    }
+    std::thread::sleep(Duration::from_millis(50));
+  }
+  let stopped = client.read_response("k1");
+  assert_eq!(stopped["success"], true, "owned stop failed: {stopped}");
+  if !wait_gone(worker_process_id, Instant::now() + Duration::from_secs(5)) {
+    force_kill(worker_process_id);
+    panic!("the stopped worker outlived its stop — the per-session stop must escalate (SIGKILL) instead of stranding a live lease holder");
+  }
 
-    // The frozen worker's lease released with its death: the session file
-    // opens again instead of answering the hold refusal.
-    client.send_command(
-        "r1",
-        &json!({
-            "type": "create",
-            "sessionPath": session_file,
-            "config": create_config,
-        }),
-    );
-    let resumed = client.read_response("r1");
-    assert_eq!(
-        resumed["success"], true,
-        "the stopped-then-killed session must resume: {resumed}"
-    );
-    let resumed_id = resumed["data"]["id"]
-        .as_str()
-        .or_else(|| resumed["data"]["sessionId"].as_str())
-        .expect("resumed session id")
-        .to_string();
-    run_one_turn(&mut client, &resumed_id, "p2");
+  // The frozen worker's lease released with its death: the session file
+  // opens again instead of answering the hold refusal.
+  client.send_command(
+    "r1",
+    &json!({
+        "type": "create",
+        "sessionPath": session_file,
+        "config": create_config,
+    }),
+  );
+  let resumed = client.read_response("r1");
+  assert_eq!(
+    resumed["success"], true,
+    "the stopped-then-killed session must resume: {resumed}"
+  );
+  let resumed_id = resumed["data"]["id"]
+    .as_str()
+    .or_else(|| resumed["data"]["sessionId"].as_str())
+    .expect("resumed session id")
+    .to_string();
+  run_one_turn(&mut client, &resumed_id, "p2");
 
-    // Teardown: the resumed worker dies with the daemon's guard.
-    let _ = client.reader.get_ref().shutdown(std::net::Shutdown::Both);
-    drop(daemon);
+  // Teardown: the resumed worker dies with the daemon's guard.
+  let _ = client.reader.get_ref().shutdown(std::net::Shutdown::Both);
+  drop(daemon);
 }

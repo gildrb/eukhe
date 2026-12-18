@@ -31,96 +31,95 @@ use process::Daemon;
 /// A mock OpenAI-completions provider: the first `failures` requests get a
 /// 500 with an OpenAI-style error body; the rest get one fixed SSE answer.
 struct FailingMock {
-    requests: Arc<Mutex<usize>>,
-    port: u16,
+  requests: Arc<Mutex<usize>>,
+  port: u16,
 }
 
 impl FailingMock {
-    fn start(failures: usize, answer: &'static str) -> FailingMock {
-        let requests = Arc::new(Mutex::new(0usize));
-        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock");
-        let port = listener.local_addr().expect("mock addr").port();
-        let requests_for_thread = Arc::clone(&requests);
+  fn start(failures: usize, answer: &'static str) -> FailingMock {
+    let requests = Arc::new(Mutex::new(0usize));
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock");
+    let port = listener.local_addr().expect("mock addr").port();
+    let requests_for_thread = Arc::clone(&requests);
+    std::thread::spawn(move || {
+      for stream in listener.incoming() {
+        let Ok(stream) = stream else { continue };
+        let requests = Arc::clone(&requests_for_thread);
         std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let Ok(stream) = stream else { continue };
-                let requests = Arc::clone(&requests_for_thread);
-                std::thread::spawn(move || {
-                    let _ = serve(stream, failures, answer, &requests);
-                });
-            }
+          let _ = serve(stream, failures, answer, &requests);
         });
-        FailingMock { requests, port }
-    }
+      }
+    });
+    FailingMock { requests, port }
+  }
 
-    fn url(&self) -> String {
-        format!("http://127.0.0.1:{}/v1", self.port)
-    }
+  fn url(&self) -> String {
+    format!("http://127.0.0.1:{}/v1", self.port)
+  }
 
-    fn count(&self) -> usize {
-        *self.requests.lock().expect("mock lock")
-    }
+  fn count(&self) -> usize {
+    *self.requests.lock().expect("mock lock")
+  }
 }
 
 fn chunk(delta: &Value, finish_reason: Option<&str>) -> String {
-    json!({
-        "id": "chatcmpl-test",
-        "object": "chat.completion.chunk",
-        "created": 1_750_000_000,
-        "model": "mock-1",
-        "choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}],
-    })
-    .to_string()
+  json!({
+      "id": "chatcmpl-test",
+      "object": "chat.completion.chunk",
+      "created": 1_750_000_000,
+      "model": "mock-1",
+      "choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}],
+  })
+  .to_string()
 }
 
 fn serve(
-    mut stream: TcpStream,
-    failures: usize,
-    answer: &str,
-    requests: &Arc<Mutex<usize>>,
+  mut stream: TcpStream,
+  failures: usize,
+  answer: &str,
+  requests: &Arc<Mutex<usize>>,
 ) -> std::io::Result<()> {
-    let mut reader = BufReader::new(stream.try_clone()?);
-    let mut head = String::new();
-    loop {
-        let mut line = String::new();
-        if reader.read_line(&mut line)? == 0 {
-            return Ok(());
-        }
-        head.push_str(&line);
-        if line == "\r\n" {
-            break;
-        }
+  let mut reader = BufReader::new(stream.try_clone()?);
+  let mut head = String::new();
+  loop {
+    let mut line = String::new();
+    if reader.read_line(&mut line)? == 0 {
+      return Ok(());
     }
-    // Only the completion calls (POST) are the daemon's: anything else on
-    // the port (a localhost port scanner's `GET /v1/models`) is answered
-    // 404 and never counted.
-    if !head.starts_with("POST ") {
-        return stream.write_all(
-            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-        );
+    head.push_str(&line);
+    if line == "\r\n" {
+      break;
     }
-    let mut content_length = 0usize;
-    for line in head.lines() {
-        let lower = line.to_ascii_lowercase();
-        if let Some(value) = lower.strip_prefix("content-length:") {
-            content_length = value.trim().parse().unwrap_or_default();
-        }
+  }
+  // Only the completion calls (POST) are the daemon's: anything else on
+  // the port (a localhost port scanner's `GET /v1/models`) is answered
+  // 404 and never counted.
+  if !head.starts_with("POST ") {
+    return stream
+      .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+  }
+  let mut content_length = 0usize;
+  for line in head.lines() {
+    let lower = line.to_ascii_lowercase();
+    if let Some(value) = lower.strip_prefix("content-length:") {
+      content_length = value.trim().parse().unwrap_or_default();
     }
-    let mut body_bytes = vec![0u8; content_length];
-    if content_length > 0 {
-        reader.read_exact(&mut body_bytes)?;
-    }
-    let index = {
-        let mut requests = requests.lock().expect("mock lock");
-        *requests += 1;
-        *requests
-    };
-    if index <= failures {
-        let body = json!({
-            "error": { "message": "mock provider overloaded", "type": "server_error", "code": 500 }
-        })
-        .to_string();
-        return stream.write_all(
+  }
+  let mut body_bytes = vec![0u8; content_length];
+  if content_length > 0 {
+    reader.read_exact(&mut body_bytes)?;
+  }
+  let index = {
+    let mut requests = requests.lock().expect("mock lock");
+    *requests += 1;
+    *requests
+  };
+  if index <= failures {
+    let body = json!({
+        "error": { "message": "mock provider overloaded", "type": "server_error", "code": 500 }
+    })
+    .to_string();
+    return stream.write_all(
             format!(
                 "HTTP/1.1 500 Internal Server Error\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                 body.len(),
@@ -128,36 +127,36 @@ fn serve(
             )
             .as_bytes(),
         );
-    }
-    let mut payload = String::new();
-    for data in [
-        chunk(&json!({"role": "assistant", "content": answer}), None),
-        chunk(&json!({}), Some("stop")),
-    ] {
-        write!(payload, "data: {data}\n\n").expect("write to String");
-    }
-    payload.push_str("data: [DONE]\n\n");
-    stream.write_all(
-        format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n{payload}"
-        )
-        .as_bytes(),
+  }
+  let mut payload = String::new();
+  for data in [
+    chunk(&json!({"role": "assistant", "content": answer}), None),
+    chunk(&json!({}), Some("stop")),
+  ] {
+    write!(payload, "data: {data}\n\n").expect("write to String");
+  }
+  payload.push_str("data: [DONE]\n\n");
+  stream.write_all(
+    format!(
+      "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n{payload}"
     )
+    .as_bytes(),
+  )
 }
 
 fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
-    std::fs::create_dir_all(agent_dir).expect("agent dir");
-    Daemon::spawn_bound(
-        supervisor_command(socket, agent_dir)
-            .stderr(if std::env::var_os("EUKHE_FAILOVER_E2E_DEBUG").is_some() {
-                Stdio::inherit()
-            } else {
-                Stdio::null()
-            })
-            .env_remove("EUKHE_CODING_AGENT_DIR"),
-        socket,
-        Duration::from_secs(10),
-    )
+  std::fs::create_dir_all(agent_dir).expect("agent dir");
+  Daemon::spawn_bound(
+    supervisor_command(socket, agent_dir)
+      .stderr(if std::env::var_os("EUKHE_FAILOVER_E2E_DEBUG").is_some() {
+        Stdio::inherit()
+      } else {
+        Stdio::null()
+      })
+      .env_remove("EUKHE_CODING_AGENT_DIR"),
+    socket,
+    Duration::from_secs(10),
+  )
 }
 
 #[path = "support/event_client.rs"]
@@ -168,284 +167,284 @@ type Client = event_client::Client<60, 180>;
 /// `mock-1`, the catalog order the failover chain walks) + fast retry and
 /// failover settings + a created, attached session.
 fn setup(
-    name: &str,
-    primary: &FailingMock,
-    backup: &FailingMock,
+  name: &str,
+  primary: &FailingMock,
+  backup: &FailingMock,
 ) -> (tempfile::TempDir, Daemon, Client, String) {
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let agent_dir = dir.path().join("agent");
-    let session_dir = agent_dir.join("sessions");
-    std::fs::create_dir_all(&session_dir).expect("session dir");
-    std::fs::write(
-        agent_dir.join("models.json"),
-        json!({
-            "providers": {
-                "local-inference": {
-                    "api": "openai-completions",
-                    "baseUrl": primary.url(),
-                    "apiKey": "sk-primary",
-                    "models": [
-                        {
-                            "id": "mock-1",
-                            "name": "Mock 1",
-                            "api": "openai-completions",
-                            "contextWindow": 128_000,
-                            "maxTokens": 4096
-                        }
-                    ]
-                },
-                "local-backup": {
-                    "api": "openai-completions",
-                    "baseUrl": backup.url(),
-                    "apiKey": "sk-backup",
-                    "models": [
-                        {
-                            "id": "mock-1",
-                            "name": "Mock 1 (backup)",
-                            "api": "openai-completions",
-                            "contextWindow": 128_000,
-                            "maxTokens": 4096
-                        }
-                    ]
-                }
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let agent_dir = dir.path().join("agent");
+  let session_dir = agent_dir.join("sessions");
+  std::fs::create_dir_all(&session_dir).expect("session dir");
+  std::fs::write(
+    agent_dir.join("models.json"),
+    json!({
+        "providers": {
+            "local-inference": {
+                "api": "openai-completions",
+                "baseUrl": primary.url(),
+                "apiKey": "sk-primary",
+                "models": [
+                    {
+                        "id": "mock-1",
+                        "name": "Mock 1",
+                        "api": "openai-completions",
+                        "contextWindow": 128_000,
+                        "maxTokens": 4096
+                    }
+                ]
+            },
+            "local-backup": {
+                "api": "openai-completions",
+                "baseUrl": backup.url(),
+                "apiKey": "sk-backup",
+                "models": [
+                    {
+                        "id": "mock-1",
+                        "name": "Mock 1 (backup)",
+                        "api": "openai-completions",
+                        "contextWindow": 128_000,
+                        "maxTokens": 4096
+                    }
+                ]
             }
-        })
-        .to_string(),
-    )
-    .expect("write models.json");
-    // A fast quick-retry policy (one pi-durable retry of the request) and a
-    // failover switch budget of one (`retry.failover.maxRetries`; its
-    // per-provider retry budget is pi-durable's `retry.maxRetries` on the
-    // durable path) so the test asserts the chain, not the delays.
-    // No session title: its background request would add to the request
-    // counts of the chain the test asserts.
-    std::fs::write(
-        agent_dir.join("settings.json"),
-        json!({
-            "retry": {
-                "enabled": true,
-                "maxRetries": 1,
-                "baseDelayMs": 50,
-                "failover": { "enabled": true, "maxRetries": 1, "baseDelayMs": 50 }
-            },
-            "titles": { "generate": false }
-        })
-        .to_string(),
-    )
-    .expect("write settings.json");
-    let socket = dir.path().join(format!("{name}.sock"));
-    let supervisor = spawn_supervisor(&socket, &agent_dir);
-    let mut client = Client::connect(&socket);
-    client.wire.send_command(
-        "c1",
-        &json!({
-            "type": "create",
-            "config": {
-                "cwd": dir.path().to_string_lossy(),
-                "sessionDir": session_dir.to_string_lossy(),
-                "provider": "local-inference",
-                "model": "mock-1",
-            },
-        }),
-    );
-    let created = client.request("c1");
-    assert_eq!(created["success"], true, "create failed: {created}");
-    let session_id = created["data"]["id"]
-        .as_str()
-        .or_else(|| created["data"]["sessionId"].as_str())
-        .expect("session id")
-        .to_string();
-    client.wire.send_command(
-        "a1",
-        &json!({ "type": "attach", "activeSessionId": session_id }),
-    );
-    let attached = client.request("a1");
-    assert_eq!(attached["success"], true, "attach failed: {attached}");
-    (dir, supervisor, client, session_id)
+        }
+    })
+    .to_string(),
+  )
+  .expect("write models.json");
+  // A fast quick-retry policy (one pi-durable retry of the request) and a
+  // failover switch budget of one (`retry.failover.maxRetries`; its
+  // per-provider retry budget is pi-durable's `retry.maxRetries` on the
+  // durable path) so the test asserts the chain, not the delays.
+  // No session title: its background request would add to the request
+  // counts of the chain the test asserts.
+  std::fs::write(
+    agent_dir.join("settings.json"),
+    json!({
+        "retry": {
+            "enabled": true,
+            "maxRetries": 1,
+            "baseDelayMs": 50,
+            "failover": { "enabled": true, "maxRetries": 1, "baseDelayMs": 50 }
+        },
+        "titles": { "generate": false }
+    })
+    .to_string(),
+  )
+  .expect("write settings.json");
+  let socket = dir.path().join(format!("{name}.sock"));
+  let supervisor = spawn_supervisor(&socket, &agent_dir);
+  let mut client = Client::connect(&socket);
+  client.wire.send_command(
+    "c1",
+    &json!({
+        "type": "create",
+        "config": {
+            "cwd": dir.path().to_string_lossy(),
+            "sessionDir": session_dir.to_string_lossy(),
+            "provider": "local-inference",
+            "model": "mock-1",
+        },
+    }),
+  );
+  let created = client.request("c1");
+  assert_eq!(created["success"], true, "create failed: {created}");
+  let session_id = created["data"]["id"]
+    .as_str()
+    .or_else(|| created["data"]["sessionId"].as_str())
+    .expect("session id")
+    .to_string();
+  client.wire.send_command(
+    "a1",
+    &json!({ "type": "attach", "activeSessionId": session_id }),
+  );
+  let attached = client.request("a1");
+  assert_eq!(attached["success"], true, "attach failed: {attached}");
+  (dir, supervisor, client, session_id)
 }
 
 fn retry_starts(events: &[Value]) -> Vec<&Value> {
-    events
-        .iter()
-        .filter(|event| event.get("type").and_then(Value::as_str) == Some("auto_retry_start"))
-        .collect()
+  events
+    .iter()
+    .filter(|event| event.get("type").and_then(Value::as_str) == Some("auto_retry_start"))
+    .collect()
 }
 
 fn retry_end(events: &[Value]) -> &Value {
-    events
-        .iter()
-        .rev()
-        .find(|event| event.get("type").and_then(Value::as_str) == Some("auto_retry_end"))
-        .expect("auto_retry_end")
+  events
+    .iter()
+    .rev()
+    .find(|event| event.get("type").and_then(Value::as_str) == Some("auto_retry_end"))
+    .expect("auto_retry_end")
 }
 
 #[test]
 fn provider_failure_fails_over_to_the_next_provider_and_recovers() {
-    // The primary always fails; the backup answers on its first request.
-    let primary = FailingMock::start(usize::MAX, "never reached");
-    let backup = FailingMock::start(0, "recovered on the backup provider");
-    let (_dir, _supervisor, mut client, session_id) = setup("failover", &primary, &backup);
-    client.wire.send_command(
-        "p1",
-        &json!({ "type": "prompt_and_wait", "activeSessionId": session_id, "message": "hi" }),
-    );
-    let done = client.request("p1");
-    assert_eq!(done["success"], true, "prompt must succeed: {done}");
-    client.drain_until_quiet(Duration::from_secs(1), Duration::from_secs(30));
+  // The primary always fails; the backup answers on its first request.
+  let primary = FailingMock::start(usize::MAX, "never reached");
+  let backup = FailingMock::start(0, "recovered on the backup provider");
+  let (_dir, _supervisor, mut client, session_id) = setup("failover", &primary, &backup);
+  client.wire.send_command(
+    "p1",
+    &json!({ "type": "prompt_and_wait", "activeSessionId": session_id, "message": "hi" }),
+  );
+  let done = client.request("p1");
+  assert_eq!(done["success"], true, "prompt must succeed: {done}");
+  client.drain_until_quiet(Duration::from_secs(1), Duration::from_secs(30));
 
-    // Durable composition (see the module doc): the runtime switches inside
-    // the primary's failed request, so the backup answers that same
-    // request and pi-durable never retries — one primary request, no quick
-    // retry before the switch.
-    assert_eq!(primary.count(), 1, "primary requests: the failed initial");
-    assert_eq!(backup.count(), 1, "backup served the switched turn");
+  // Durable composition (see the module doc): the runtime switches inside
+  // the primary's failed request, so the backup answers that same
+  // request and pi-durable never retries — one primary request, no quick
+  // retry before the switch.
+  assert_eq!(primary.count(), 1, "primary requests: the failed initial");
+  assert_eq!(backup.count(), 1, "backup served the switched turn");
 
-    // The retry progression: the provider switch (reason "backup", the
-    // backup reference, no delay) within the switch budget of 1.
-    let starts = retry_starts(&client.events);
-    assert_eq!(starts.len(), 1, "events: {:?}", client.events);
-    assert_eq!(starts[0]["attempt"], 1);
-    assert_eq!(starts[0]["maxAttempts"], 1);
-    assert_eq!(starts[0]["reason"], "backup");
-    assert_eq!(starts[0]["backupModel"], "local-backup/mock-1");
-    assert_eq!(starts[0]["delayMs"], 0);
-    assert!(starts[0]["errorMessage"]
-        .as_str()
-        .expect("error message")
-        .contains("mock provider overloaded"));
+  // The retry progression: the provider switch (reason "backup", the
+  // backup reference, no delay) within the switch budget of 1.
+  let starts = retry_starts(&client.events);
+  assert_eq!(starts.len(), 1, "events: {:?}", client.events);
+  assert_eq!(starts[0]["attempt"], 1);
+  assert_eq!(starts[0]["maxAttempts"], 1);
+  assert_eq!(starts[0]["reason"], "backup");
+  assert_eq!(starts[0]["backupModel"], "local-backup/mock-1");
+  assert_eq!(starts[0]["delayMs"], 0);
+  assert!(starts[0]["errorMessage"]
+    .as_str()
+    .expect("error message")
+    .contains("mock provider overloaded"));
 
-    // The loop settles with the primary restored.
-    let end = retry_end(&client.events);
-    assert_eq!(end["success"], true);
-    assert_eq!(end["attempt"], 1);
-    assert_eq!(end["restoredModel"], "local-inference/mock-1");
+  // The loop settles with the primary restored.
+  let end = retry_end(&client.events);
+  assert_eq!(end["success"], true);
+  assert_eq!(end["attempt"], 1);
+  assert_eq!(end["restoredModel"], "local-inference/mock-1");
 
-    // The switched turn's assistant message reached the transcript.
-    let answer = client
-        .events
-        .iter()
-        .filter(|event| event.get("type").and_then(Value::as_str) == Some("message_end"))
-        .find(|event| {
-            event["message"]["role"] == "assistant"
-                && event["message"]["stopReason"] != "error"
-                && event["message"]["content"]
-                    .as_array()
-                    .is_some_and(|content| {
-                        content.iter().any(|block| {
-                            block["text"].as_str() == Some("recovered on the backup provider")
-                        })
-                    })
-        })
-        .expect("backup assistant message_end");
-    assert_eq!(answer["message"]["provider"], "local-backup");
+  // The switched turn's assistant message reached the transcript.
+  let answer = client
+    .events
+    .iter()
+    .filter(|event| event.get("type").and_then(Value::as_str) == Some("message_end"))
+    .find(|event| {
+      event["message"]["role"] == "assistant"
+        && event["message"]["stopReason"] != "error"
+        && event["message"]["content"]
+          .as_array()
+          .is_some_and(|content| {
+            content
+              .iter()
+              .any(|block| block["text"].as_str() == Some("recovered on the backup provider"))
+          })
+    })
+    .expect("backup assistant message_end");
+  assert_eq!(answer["message"]["provider"], "local-backup");
 
-    // The turn ends clean with the TS `turn_end` payload: the terminal
-    // assistant message (the backup provider's answer) and the turn's
-    // empty tool-result list, no error anywhere.
-    let turn_end = client
-        .events
-        .iter()
-        .rev()
-        .find(|event| event.get("type").and_then(Value::as_str) == Some("turn_end"))
-        .expect("turn_end");
-    assert_eq!(turn_end.get("error"), None, "turn_end: {turn_end}");
-    assert_eq!(turn_end["message"]["role"], "assistant");
-    assert_eq!(turn_end["message"]["stopReason"], "stop");
-    assert_eq!(turn_end["message"]["provider"], "local-backup");
-    assert!(
-        turn_end["message"]["content"]
-            .as_array()
-            .is_some_and(|content| {
-                content
-                    .iter()
-                    .any(|block| block["text"].as_str() == Some("recovered on the backup provider"))
-            }),
-        "turn_end carries the terminal assistant message: {turn_end}"
-    );
-    assert_eq!(
-        turn_end["toolResults"].as_array().map(Vec::len),
-        Some(0),
-        "the recovered turn ran no tools"
-    );
+  // The turn ends clean with the TS `turn_end` payload: the terminal
+  // assistant message (the backup provider's answer) and the turn's
+  // empty tool-result list, no error anywhere.
+  let turn_end = client
+    .events
+    .iter()
+    .rev()
+    .find(|event| event.get("type").and_then(Value::as_str) == Some("turn_end"))
+    .expect("turn_end");
+  assert_eq!(turn_end.get("error"), None, "turn_end: {turn_end}");
+  assert_eq!(turn_end["message"]["role"], "assistant");
+  assert_eq!(turn_end["message"]["stopReason"], "stop");
+  assert_eq!(turn_end["message"]["provider"], "local-backup");
+  assert!(
+    turn_end["message"]["content"]
+      .as_array()
+      .is_some_and(|content| {
+        content
+          .iter()
+          .any(|block| block["text"].as_str() == Some("recovered on the backup provider"))
+      }),
+    "turn_end carries the terminal assistant message: {turn_end}"
+  );
+  assert_eq!(
+    turn_end["toolResults"].as_array().map(Vec::len),
+    Some(0),
+    "the recovered turn ran no tools"
+  );
 }
 
 #[test]
 fn every_provider_failing_surfaces_the_final_error() {
-    let primary = FailingMock::start(usize::MAX, "never reached");
-    let backup = FailingMock::start(usize::MAX, "never reached");
-    let (_dir, _supervisor, mut client, session_id) = setup("exhausted", &primary, &backup);
-    client.wire.send_command(
-        "p1",
-        &json!({ "type": "prompt_and_wait", "activeSessionId": session_id, "message": "hi" }),
-    );
-    let done = client.request("p1");
-    assert_eq!(done["success"], false, "prompt must fail: {done}");
-    client.drain_until_quiet(Duration::from_secs(1), Duration::from_secs(30));
+  let primary = FailingMock::start(usize::MAX, "never reached");
+  let backup = FailingMock::start(usize::MAX, "never reached");
+  let (_dir, _supervisor, mut client, session_id) = setup("exhausted", &primary, &backup);
+  client.wire.send_command(
+    "p1",
+    &json!({ "type": "prompt_and_wait", "activeSessionId": session_id, "message": "hi" }),
+  );
+  let done = client.request("p1");
+  assert_eq!(done["success"], false, "prompt must fail: {done}");
+  client.drain_until_quiet(Duration::from_secs(1), Duration::from_secs(30));
 
-    // Both providers got their budget: pi-durable's initial request and its
-    // one retry, each switching from the primary to the backup.
-    assert_eq!(primary.count(), 2);
-    assert_eq!(backup.count(), 2);
+  // Both providers got their budget: pi-durable's initial request and its
+  // one retry, each switching from the primary to the backup.
+  assert_eq!(primary.count(), 2);
+  assert_eq!(backup.count(), 2);
 
-    // Durable composition (module doc): the switch comes first inside each
-    // request, the pi-durable quick retry between the two requests.
-    let starts = retry_starts(&client.events);
-    assert_eq!(starts.len(), 3, "events: {:?}", client.events);
-    assert_eq!(starts[0]["reason"], "backup");
-    assert_eq!(starts[0]["backupModel"], "local-backup/mock-1");
-    assert_eq!(
-        starts[1].get("reason"),
-        None,
-        "the quick retry has no reason"
-    );
-    assert_eq!(starts[1]["attempt"], 1);
-    assert_eq!(starts[1]["maxAttempts"], 1);
-    // pi-durable draws the wait with full jitter under the policy's ladder
-    // step (50 ms: [0, 50]); the upper band leaves rounding headroom.
-    let delay = starts[1]["delayMs"].as_u64().expect("delayMs");
-    assert!(delay <= 70, "quick retry delay {delay} above 70");
-    assert_eq!(
-        starts[2]["reason"], "backup",
-        "the retried request switches too"
-    );
+  // Durable composition (module doc): the switch comes first inside each
+  // request, the pi-durable quick retry between the two requests.
+  let starts = retry_starts(&client.events);
+  assert_eq!(starts.len(), 3, "events: {:?}", client.events);
+  assert_eq!(starts[0]["reason"], "backup");
+  assert_eq!(starts[0]["backupModel"], "local-backup/mock-1");
+  assert_eq!(
+    starts[1].get("reason"),
+    None,
+    "the quick retry has no reason"
+  );
+  assert_eq!(starts[1]["attempt"], 1);
+  assert_eq!(starts[1]["maxAttempts"], 1);
+  // pi-durable draws the wait with full jitter under the policy's ladder
+  // step (50 ms: [0, 50]); the upper band leaves rounding headroom.
+  let delay = starts[1]["delayMs"].as_u64().expect("delayMs");
+  assert!(delay <= 70, "quick retry delay {delay} above 70");
+  assert_eq!(
+    starts[2]["reason"], "backup",
+    "the retried request switches too"
+  );
 
-    // The episode closes once, failed: its attempt is the episode's retry
-    // count (two switches plus the quick retry).
-    let end = retry_end(&client.events);
-    assert_eq!(end["success"], false);
-    assert_eq!(end["attempt"], 3);
-    assert!(end["finalError"]
-        .as_str()
-        .expect("final error")
-        .contains("mock provider overloaded"));
-    assert_eq!(end.get("restoredModel"), None);
+  // The episode closes once, failed: its attempt is the episode's retry
+  // count (two switches plus the quick retry).
+  let end = retry_end(&client.events);
+  assert_eq!(end["success"], false);
+  assert_eq!(end["attempt"], 3);
+  assert!(end["finalError"]
+    .as_str()
+    .expect("final error")
+    .contains("mock provider overloaded"));
+  assert_eq!(end.get("restoredModel"), None);
 
-    // The final failed assistant message reached the transcript and the
-    // turn ends with the error for headless callers.
-    let failure = client
-        .events
-        .iter()
-        .filter(|event| event.get("type").and_then(Value::as_str) == Some("message_end"))
-        .find(|event| {
-            event["message"]["role"] == "assistant" && event["message"]["stopReason"] == "error"
-        })
-        .expect("failed assistant message_end");
-    assert!(failure["message"]["errorMessage"]
-        .as_str()
-        .expect("error message")
-        .contains("mock provider overloaded"));
-    let turn_end = client
-        .events
-        .iter()
-        .rev()
-        .find(|event| event.get("type").and_then(Value::as_str) == Some("turn_end"))
-        .expect("turn_end");
-    // The TS `turn_end` shape: the terminal frame carries the failed
-    // assistant message as its payload (no separate error field).
-    assert_eq!(turn_end["message"]["stopReason"], "error");
-    assert!(turn_end["message"]["errorMessage"]
-        .as_str()
-        .expect("turn error")
-        .contains("mock provider overloaded"));
-    assert_eq!(turn_end.get("error"), None, "turn_end: {turn_end}");
+  // The final failed assistant message reached the transcript and the
+  // turn ends with the error for headless callers.
+  let failure = client
+    .events
+    .iter()
+    .filter(|event| event.get("type").and_then(Value::as_str) == Some("message_end"))
+    .find(|event| {
+      event["message"]["role"] == "assistant" && event["message"]["stopReason"] == "error"
+    })
+    .expect("failed assistant message_end");
+  assert!(failure["message"]["errorMessage"]
+    .as_str()
+    .expect("error message")
+    .contains("mock provider overloaded"));
+  let turn_end = client
+    .events
+    .iter()
+    .rev()
+    .find(|event| event.get("type").and_then(Value::as_str) == Some("turn_end"))
+    .expect("turn_end");
+  // The TS `turn_end` shape: the terminal frame carries the failed
+  // assistant message as its payload (no separate error field).
+  assert_eq!(turn_end["message"]["stopReason"], "error");
+  assert!(turn_end["message"]["errorMessage"]
+    .as_str()
+    .expect("turn error")
+    .contains("mock provider overloaded"));
+  assert_eq!(turn_end.get("error"), None, "turn_end: {turn_end}");
 }

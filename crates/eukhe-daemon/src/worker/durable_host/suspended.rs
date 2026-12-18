@@ -33,28 +33,28 @@ use super::bridge::{content_preview, QueuedInput, QueuedMode};
 /// delivered once (spec O7). Inputs a build before it stored carry none.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct WithdrawnInput {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) id: Option<eukhe_durable::types::SubmissionId>,
-    pub(crate) mode: QueuedMode,
-    pub(crate) content: UserContent,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) entry: Option<InputEntry>,
-    pub(crate) origin: InputOrigin,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) request: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub(crate) id: Option<eukhe_durable::types::SubmissionId>,
+  pub(crate) mode: QueuedMode,
+  pub(crate) content: UserContent,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub(crate) entry: Option<InputEntry>,
+  pub(crate) origin: InputOrigin,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub(crate) request: Option<String>,
 }
 
 impl From<&QueuedInput> for WithdrawnInput {
-    fn from(input: &QueuedInput) -> Self {
-        Self {
-            id: Some(input.id),
-            mode: input.mode,
-            content: input.content.clone(),
-            entry: input.entry.clone(),
-            origin: input.origin.clone(),
-            request: input.request.clone(),
-        }
+  fn from(input: &QueuedInput) -> Self {
+    Self {
+      id: Some(input.id),
+      mode: input.mode,
+      content: input.content.clone(),
+      entry: input.entry.clone(),
+      origin: input.origin.clone(),
+      request: input.request.clone(),
     }
+  }
 }
 
 /// The request id of the resubmission of the withdrawn submission `id`:
@@ -62,100 +62,101 @@ impl From<&QueuedInput> for WithdrawnInput {
 /// submission with its own id.
 #[must_use]
 pub(crate) fn resubmit_request(id: eukhe_durable::types::SubmissionId) -> String {
-    format!("resubmit:{id}")
+  format!("resubmit:{id}")
 }
 
 impl WithdrawnInput {
-    /// The queue-strip projection of this input (the id is not live: the
-    /// projection only ever compares identity within one worker life).
-    #[must_use]
-    pub(crate) fn queued(&self) -> QueuedInput {
-        QueuedInput {
-            id: self
-                .id
-                .unwrap_or_else(|| eukhe_durable::types::SubmissionId::from_number(0)),
-            mode: self.mode,
-            text: content_preview(&self.content),
-            content: self.content.clone(),
-            entry: self.entry.clone(),
-            origin: self.origin.clone(),
-            request: self
-                .request
-                .clone()
-                .or_else(|| self.id.map(resubmit_request)),
-        }
+  /// The queue-strip projection of this input (the id is not live: the
+  /// projection only ever compares identity within one worker life).
+  #[must_use]
+  pub(crate) fn queued(&self) -> QueuedInput {
+    QueuedInput {
+      id: self
+        .id
+        .unwrap_or_else(|| eukhe_durable::types::SubmissionId::from_number(0)),
+      mode: self.mode,
+      text: content_preview(&self.content),
+      content: self.content.clone(),
+      entry: self.entry.clone(),
+      origin: self.origin.clone(),
+      request: self
+        .request
+        .clone()
+        .or_else(|| self.id.map(resubmit_request)),
     }
+  }
 }
 
 /// The `eukhe.daemon.suspended` document value.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct SuspendedState {
-    #[serde(default)]
-    pub(crate) suspended: Vec<WithdrawnInput>,
-    #[serde(default)]
-    pub(crate) held: Vec<WithdrawnInput>,
+  #[serde(default)]
+  pub(crate) suspended: Vec<WithdrawnInput>,
+  #[serde(default)]
+  pub(crate) held: Vec<WithdrawnInput>,
 }
 
 impl SuspendedState {
-    /// The queue-strip rows: abort-suspended inputs first, then the
-    /// pause-held ones (both lanes interleave by mode in the projection).
-    #[must_use]
-    pub(crate) fn queued(&self) -> Vec<QueuedInput> {
-        self.suspended
-            .iter()
-            .chain(&self.held)
-            .map(WithdrawnInput::queued)
-            .collect()
-    }
+  /// The queue-strip rows: abort-suspended inputs first, then the
+  /// pause-held ones (both lanes interleave by mode in the projection).
+  #[must_use]
+  pub(crate) fn queued(&self) -> Vec<QueuedInput> {
+    self
+      .suspended
+      .iter()
+      .chain(&self.held)
+      .map(WithdrawnInput::queued)
+      .collect()
+  }
 }
 
 /// The document checkpoints when both lists empty, so a cleared queue
 /// collapses its history like the inbox does.
 fn suspended_checkpoint_when(
-    value: &JsonObject,
-    _ops: &[eukhe_chord::delta::Op],
-    _info: CheckpointInfo,
+  value: &JsonObject,
+  _ops: &[eukhe_chord::delta::Op],
+  _info: CheckpointInfo,
 ) -> bool {
-    let empty = |key: &str| {
-        value
-            .get(key)
-            .and_then(JsonValue::as_array)
-            .is_some_and(<[JsonValue]>::is_empty)
-    };
-    empty("suspended") && empty("held")
+  let empty = |key: &str| {
+    value
+      .get(key)
+      .and_then(JsonValue::as_array)
+      .is_some_and(<[JsonValue]>::is_empty)
+  };
+  empty("suspended") && empty("held")
 }
 
 /// Version 1 inputs carry no origin: they read as the user's input.
 fn migrate_suspended(value: &JsonObject, _from: u64) -> Result<SuspendedState, CallbackError> {
-    let origin = to_json(&InputOrigin::User)?;
-    let mut value = value.clone();
-    for list in ["suspended", "held"] {
-        let Some(inputs) = value.get_mut(list).and_then(JsonValue::as_array_mut) else {
-            continue;
-        };
-        for input in inputs {
-            input
-                .as_object_mut()
-                .ok_or("eukhe.daemon.suspended input is not an object")?
-                .insert("origin", origin.clone());
-        }
+  let origin = to_json(&InputOrigin::User)?;
+  let mut value = value.clone();
+  for list in ["suspended", "held"] {
+    let Some(inputs) = value.get_mut(list).and_then(JsonValue::as_array_mut) else {
+      continue;
+    };
+    for input in inputs {
+      input
+        .as_object_mut()
+        .ok_or("eukhe.daemon.suspended input is not an object")?
+        .insert("origin", origin.clone());
     }
-    Ok(from_json(&JsonValue::Object(Arc::new(value)))?)
+  }
+  Ok(from_json(&JsonValue::Object(Arc::new(value)))?)
 }
 
 /// The conversation-scope `eukhe.daemon.suspended` document (version 2).
 static SUSPENDED_DOC: ConversationDoc<SuspendedState> = match ConversationDoc::define(
-    DocDefinition {
-        kind: "eukhe.daemon.suspended",
-        version: 2,
-        initial: SuspendedState::default,
-        migrate: Some(migrate_suspended),
-        checkpoint_when: Some(suspended_checkpoint_when),
-    },
-    LatestFork::Current,
+  DocDefinition {
+    kind: "eukhe.daemon.suspended",
+    version: 2,
+    initial: SuspendedState::default,
+    migrate: Some(migrate_suspended),
+    checkpoint_when: Some(suspended_checkpoint_when),
+  },
+  LatestFork::Current,
 ) {
-    Ok(token) => token,
-    Err(_) => panic!("eukhe.daemon.suspended has a valid version"),
+  Ok(token) => token,
+  Err(_) => panic!("eukhe.daemon.suspended has a valid version"),
 };
 
 /// Read the withdrawn inputs of `conversation_id` (defaults when never
@@ -165,17 +166,17 @@ static SUSPENDED_DOC: ConversationDoc<SuspendedState> = match ConversationDoc::d
 ///
 /// The document cannot be read or decoded.
 pub(crate) async fn read_suspended(
-    harness: &Harness,
-    conversation_id: ConversationId,
-    cx: &Context,
+  harness: &Harness,
+  conversation_id: ConversationId,
+  cx: &Context,
 ) -> SessionResult<SuspendedState> {
-    match harness
-        .snapshot(&SUSPENDED_DOC, conversation_id, cx)
-        .await?
-    {
-        Some(value) => from_json(&JsonValue::Object(value)).map_err(SessionError::other),
-        None => Ok(SuspendedState::default()),
-    }
+  match harness
+    .snapshot(&SUSPENDED_DOC, conversation_id, cx)
+    .await?
+  {
+    Some(value) => from_json(&JsonValue::Object(value)).map_err(SessionError::other),
+    None => Ok(SuspendedState::default()),
+  }
 }
 
 /// Replace the withdrawn inputs of `conversation_id` in one commit.
@@ -184,22 +185,22 @@ pub(crate) async fn read_suspended(
 ///
 /// The commit fails, or a value does not encode.
 pub(crate) async fn write_suspended(
-    harness: &Harness,
-    conversation_id: ConversationId,
-    state: &SuspendedState,
-    cx: &Context,
+  harness: &Harness,
+  conversation_id: ConversationId,
+  state: &SuspendedState,
+  cx: &Context,
 ) -> SessionResult<()> {
-    let suspended = to_json(&state.suspended).map_err(SessionError::other)?;
-    let held = to_json(&state.held).map_err(SessionError::other)?;
-    harness
-        .commit(
-            move |tx| async move {
-                let draft = tx.doc(&SUSPENDED_DOC, conversation_id).await?;
-                assign_json(&draft, "suspended", &suspended)?;
-                assign_json(&draft, "held", &held)?;
-                Ok(())
-            },
-            cx,
-        )
-        .await
+  let suspended = to_json(&state.suspended).map_err(SessionError::other)?;
+  let held = to_json(&state.held).map_err(SessionError::other)?;
+  harness
+    .commit(
+      move |tx| async move {
+        let draft = tx.doc(&SUSPENDED_DOC, conversation_id).await?;
+        assign_json(&draft, "suspended", &suspended)?;
+        assign_json(&draft, "held", &held)?;
+        Ok(())
+      },
+      cx,
+    )
+    .await
 }

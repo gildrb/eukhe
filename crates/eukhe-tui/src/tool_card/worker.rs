@@ -16,113 +16,114 @@ use crate::Line;
 /// The card's rows (one body at every detail: what went is never folded).
 #[must_use]
 pub fn render(card: &ToolCallCard, frame: usize, theme: &Theme, width: usize) -> Vec<Line> {
-    let forward = card
-        .result
-        .as_ref()
-        .and_then(|result| Forward::from_details(&result.details));
-    let kind = forward.as_ref().map_or_else(
-        || {
-            string_arg(&card.args, "kind")
-                .unwrap_or(if card.name == crate::tool_card::ToolName::WorkerAssign {
-                    "task"
-                } else {
-                    ""
-                })
-                .to_string()
-        },
-        |forward| forward.kind.label().to_lowercase(),
-    );
-    let worker = forward
-        .as_ref()
-        .and_then(|forward| forward.worker.as_deref())
-        .or_else(|| string_arg(&card.args, "worker"))
-        .unwrap_or("worker");
-    let error = card
-        .final_result()
-        .filter(|result| result.is_error)
-        .map(|result| summarize_error_details(result.text_output(false).trim()));
-    let argument = if kind.is_empty() {
-        format!("{} {worker}", crate::glyphs::ARROW)
-    } else {
-        format!("{kind} {} {worker}", crate::glyphs::ARROW)
-    };
-    let mut rows = vec![SummaryRow {
-        status: panel_status(card),
-        name: card.name.as_str(),
-        argument,
-        results: Vec::new(),
-        duration: duration(card),
-        error,
+  let forward = card
+    .result
+    .as_ref()
+    .and_then(|result| Forward::from_details(&result.details));
+  let kind = forward.as_ref().map_or_else(
+    || {
+      string_arg(&card.args, "kind")
+        .unwrap_or(if card.name == crate::tool_card::ToolName::WorkerAssign {
+          "task"
+        } else {
+          ""
+        })
+        .to_string()
+    },
+    |forward| forward.kind.label().to_lowercase(),
+  );
+  let worker = forward
+    .as_ref()
+    .and_then(|forward| forward.worker.as_deref())
+    .or_else(|| string_arg(&card.args, "worker"))
+    .unwrap_or("worker");
+  let error = card
+    .final_result()
+    .filter(|result| result.is_error)
+    .map(|result| summarize_error_details(result.text_output(false).trim()));
+  let argument = if kind.is_empty() {
+    format!("{} {worker}", crate::glyphs::ARROW)
+  } else {
+    format!("{kind} {} {worker}", crate::glyphs::ARROW)
+  };
+  let mut rows = vec![SummaryRow {
+    status: panel_status(card),
+    name: card.name.as_str(),
+    argument,
+    results: Vec::new(),
+    duration: duration(card),
+    error,
+  }
+  .element(width)];
+  let body = match &forward {
+    Some(forward) => forward.body(),
+    None => {
+      string_arg(&card.args, "note").map_or_default(|note| format!("[note from main] {note}"))
     }
-    .element(width)];
-    let body = match &forward {
-        Some(forward) => forward.body(),
-        None => {
-            string_arg(&card.args, "note").map_or_default(|note| format!("[note from main] {note}"))
-        }
-    };
-    if !body.is_empty() {
-        for line in body.split('\n') {
-            rows.push(body_row(vec![body_text(
-                line,
-                ThemeColor::CustomMessageText,
-            )]));
-        }
+  };
+  if !body.is_empty() {
+    for line in body.split('\n') {
+      rows.push(body_row(vec![body_text(
+        line,
+        ThemeColor::CustomMessageText,
+      )]));
     }
-    element::render(&Element::Column(rows), theme, width, Tick(frame))
+  }
+  element::render(&Element::Column(rows), theme, width, Tick(frame))
 }
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+  use serde_json::json;
 
-    use super::render;
-    use crate::theme::{ColorMode, Theme};
-    use crate::tool_card::{ToolCallCard, ToolResultView};
+  use super::render;
+  use crate::theme::{ColorMode, Theme};
+  use crate::tool_card::{ToolCallCard, ToolResultView};
 
-    fn text(card: &ToolCallCard) -> Vec<String> {
-        let theme = Theme::builtin("forge", ColorMode::TrueColor);
-        render(card, 0, &theme, 70)
-            .iter()
-            .map(|row| {
-                row.iter()
-                    .map(|span| span.content.as_str())
-                    .collect::<String>()
-                    .trim_end()
-                    .to_string()
-            })
-            .collect()
-    }
+  fn text(card: &ToolCallCard) -> Vec<String> {
+    let theme = Theme::builtin("forge", ColorMode::TrueColor);
+    render(card, 0, &theme, 70)
+      .iter()
+      .map(|row| {
+        row
+          .iter()
+          .map(|span| span.content.as_str())
+          .collect::<String>()
+          .trim_end()
+          .to_string()
+      })
+      .collect()
+  }
 
-    #[test]
-    fn a_forward_card_shows_the_users_words_and_the_note_at_every_detail() {
-        let card = ToolCallCard {
-            id: "c1".to_string(),
-            name: crate::tool_card::ToolName::WorkerForward,
-            args: json!({"kind": "redirect", "note": "stop the refactor"}),
-            started: true,
-            result: Some(ToolResultView {
-                content: vec![json!({"type": "text", "text": "forwarded"})],
-                details: json!({
-                    "deliveryKind": "redirect",
-                    "userMessages": ["actually, keep the old API"],
-                    "note": "stop the refactor",
-                    "worker": "worker",
-                }),
-                is_error: false,
-            }),
-            ..Default::default()
-        };
-        let rows = text(&card);
-        assert_eq!(rows.len(), 4, "{rows:?}");
-        assert!(
-            rows[0].contains("worker_forward  redirect -> worker"),
-            "{rows:?}"
-        );
-        assert!(rows[1].ends_with("actually, keep the old API"), "{rows:?}");
-        assert!(
-            rows[3].ends_with("[note from main] stop the refactor"),
-            "{rows:?}"
-        );
-    }
+  #[test]
+  fn a_forward_card_shows_the_users_words_and_the_note_at_every_detail() {
+    let card = ToolCallCard {
+      id: "c1".to_string(),
+      name: crate::tool_card::ToolName::WorkerForward,
+      args: json!({"kind": "redirect", "note": "stop the refactor"}),
+      started: true,
+      result: Some(ToolResultView {
+        content: vec![json!({"type": "text", "text": "forwarded"})],
+        details: json!({
+            "deliveryKind": "redirect",
+            "userMessages": ["actually, keep the old API"],
+            "note": "stop the refactor",
+            "worker": "worker",
+        }),
+        is_error: false,
+      }),
+      ..Default::default()
+    };
+    let rows = text(&card);
+    assert_eq!(rows.len(), 4, "{rows:?}");
+    assert!(
+      rows[0].contains("worker_forward  redirect -> worker"),
+      "{rows:?}"
+    );
+    assert!(rows[1].ends_with("actually, keep the old API"), "{rows:?}");
+    assert!(
+      rows[3].ends_with("[note from main] stop the refactor"),
+      "{rows:?}"
+    );
+  }
 }

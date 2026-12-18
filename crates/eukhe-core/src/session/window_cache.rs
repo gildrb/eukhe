@@ -9,30 +9,30 @@ use std::sync::{Mutex, OnceLock};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Generation {
-    len: u64,
-    dev: u64,
-    ino: u64,
-    mtime: i64,
-    mtime_ns: i64,
-    ctime: i64,
-    ctime_ns: i64,
+  len: u64,
+  dev: u64,
+  ino: u64,
+  mtime: i64,
+  mtime_ns: i64,
+  ctime: i64,
+  ctime_ns: i64,
 }
 impl Generation {
-    pub(super) fn of(meta: &Metadata) -> Self {
-        use std::os::unix::fs::MetadataExt;
-        Self {
-            len: meta.len(),
-            dev: meta.dev(),
-            ino: meta.ino(),
-            mtime: meta.mtime(),
-            mtime_ns: meta.mtime_nsec(),
-            ctime: meta.ctime(),
-            ctime_ns: meta.ctime_nsec(),
-        }
+  pub(super) fn of(meta: &Metadata) -> Self {
+    use std::os::unix::fs::MetadataExt;
+    Self {
+      len: meta.len(),
+      dev: meta.dev(),
+      ino: meta.ino(),
+      mtime: meta.mtime(),
+      mtime_ns: meta.mtime_nsec(),
+      ctime: meta.ctime(),
+      ctime_ns: meta.ctime_nsec(),
     }
-    pub(super) fn valid(&self, file: &File, path: &Path) -> io::Result<bool> {
-        Ok(*self == Self::of(&file.metadata()?) && *self == Self::of(&std::fs::metadata(path)?))
-    }
+  }
+  pub(super) fn valid(&self, file: &File, path: &Path) -> io::Result<bool> {
+    Ok(*self == Self::of(&file.metadata()?) && *self == Self::of(&std::fs::metadata(path)?))
+  }
 }
 /// The snapshot format version: a sidecar serves only at exactly this
 /// version (any other version is rebuilt by the full walk). A served
@@ -53,96 +53,96 @@ pub(super) const SNAPSHOT_VERSION: u32 = 7;
 // product's own surface, not a refactor target).
 #[allow(clippy::struct_excessive_bools)]
 pub(super) struct Snapshot {
-    pub version: u32,
-    pub generation: Generation,
-    pub header: String,
-    pub start: u64,
-    pub leaf: String,
-    pub thinking: String,
-    pub thinking_present: bool,
-    pub tier: Option<eukhe_types::ai::ServiceTier>,
-    pub tier_present: bool,
-    pub model: Option<(String, String)>,
-    pub boundary_model: Option<(String, String)>,
-    pub metadata: Vec<String>,
-    pub message_count: usize,
-    pub compaction_count: usize,
-    pub stats: WindowStats,
-    pub first_user: Option<serde_json::Value>,
-    /// Whether the active branch already carries an
-    /// [`crate::session::ANTHROPIC_WARNING_SHOWN_CUSTOM_TYPE`] row: the
-    /// subscription warning's once-per-session-lifecycle gate, hydrated
-    /// from the walk. Older sidecars deserialize this as
-    /// `false` (the conservative default: the warning shows again rather
-    /// than being suppressed by a cache that predates the flag).
-    #[serde(default)]
-    pub anthropic_warning_shown: bool,
-    pub non_bootstrap: bool,
-    /// The open's walk retained every file row (no compaction boundary
-    /// was found): the retained window covers the whole session file, so
-    /// the owning manager's entries hold every persisted row. Older
-    /// sidecars deserialize this as `false` (the conservative default).
-    #[serde(default)]
-    pub retained_whole_file: bool,
+  pub version: u32,
+  pub generation: Generation,
+  pub header: String,
+  pub start: u64,
+  pub leaf: String,
+  pub thinking: String,
+  pub thinking_present: bool,
+  pub tier: Option<eukhe_types::ai::ServiceTier>,
+  pub tier_present: bool,
+  pub model: Option<(String, String)>,
+  pub boundary_model: Option<(String, String)>,
+  pub metadata: Vec<String>,
+  pub message_count: usize,
+  pub compaction_count: usize,
+  pub stats: WindowStats,
+  pub first_user: Option<serde_json::Value>,
+  /// Whether the active branch already carries an
+  /// [`crate::session::ANTHROPIC_WARNING_SHOWN_CUSTOM_TYPE`] row: the
+  /// subscription warning's once-per-session-lifecycle gate, hydrated
+  /// from the walk. Older sidecars deserialize this as
+  /// `false` (the conservative default: the warning shows again rather
+  /// than being suppressed by a cache that predates the flag).
+  #[serde(default)]
+  pub anthropic_warning_shown: bool,
+  pub non_bootstrap: bool,
+  /// The open's walk retained every file row (no compaction boundary
+  /// was found): the retained window covers the whole session file, so
+  /// the owning manager's entries hold every persisted row. Older
+  /// sidecars deserialize this as `false` (the conservative default).
+  #[serde(default)]
+  pub retained_whole_file: bool,
 }
 fn cache_path(path: &Path) -> PathBuf {
-    path.with_extension("window-cache.json")
+  path.with_extension("window-cache.json")
 }
 
 fn live_snapshots() -> &'static Mutex<HashMap<PathBuf, Snapshot>> {
-    static SNAPSHOTS: OnceLock<Mutex<HashMap<PathBuf, Snapshot>>> = OnceLock::new();
-    SNAPSHOTS.get_or_init(|| Mutex::new(HashMap::new()))
+  static SNAPSHOTS: OnceLock<Mutex<HashMap<PathBuf, Snapshot>>> = OnceLock::new();
+  SNAPSHOTS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 pub(super) fn load(path: &Path, file: &File, stats: &mut WindowReadStats) -> Option<Snapshot> {
-    // Clone out of the guard before the staleness check: the `if let`
-    // scrutinee guard would live through the block and self-deadlock on
-    // the eviction re-lock.
-    let live = live_snapshots().lock().ok()?.get(path).cloned();
-    if let Some(snapshot) = live {
-        if snapshot.version == SNAPSHOT_VERSION && snapshot.generation.valid(file, path).ok()? {
-            stats.cache_bytes += serde_json::to_vec(&snapshot).ok()?.len() as u64;
-            return Some(snapshot);
-        }
-        live_snapshots().lock().ok()?.remove(path);
+  // Clone out of the guard before the staleness check: the `if let`
+  // scrutinee guard would live through the block and self-deadlock on
+  // the eviction re-lock.
+  let live = live_snapshots().lock().ok()?.get(path).cloned();
+  if let Some(snapshot) = live {
+    if snapshot.version == SNAPSHOT_VERSION && snapshot.generation.valid(file, path).ok()? {
+      stats.cache_bytes += serde_json::to_vec(&snapshot).ok()?.len() as u64;
+      return Some(snapshot);
     }
-    let data = std::fs::read(cache_path(path)).ok()?;
-    stats.cache_bytes += data.len() as u64;
-    let snapshot: Snapshot = serde_json::from_slice(&data).ok()?;
-    if snapshot.version != SNAPSHOT_VERSION || !snapshot.generation.valid(file, path).ok()? {
-        return None;
-    }
-    live_snapshots()
-        .lock()
-        .ok()?
-        .insert(path.to_owned(), snapshot.clone());
-    Some(snapshot)
+    live_snapshots().lock().ok()?.remove(path);
+  }
+  let data = std::fs::read(cache_path(path)).ok()?;
+  stats.cache_bytes += data.len() as u64;
+  let snapshot: Snapshot = serde_json::from_slice(&data).ok()?;
+  if snapshot.version != SNAPSHOT_VERSION || !snapshot.generation.valid(file, path).ok()? {
+    return None;
+  }
+  live_snapshots()
+    .lock()
+    .ok()?
+    .insert(path.to_owned(), snapshot.clone());
+  Some(snapshot)
 }
 /// Drop the in-process snapshot so a test exercises the on-disk sidecar.
 #[cfg(test)]
 pub(super) fn evict_live_snapshot(path: &Path) {
-    if let Ok(mut snapshots) = live_snapshots().lock() {
-        snapshots.remove(path);
-    }
+  if let Ok(mut snapshots) = live_snapshots().lock() {
+    snapshots.remove(path);
+  }
 }
 
 pub(super) fn save(path: &Path, snapshot: &Snapshot) -> io::Result<()> {
-    let temp = path.with_extension(format!("window-cache-{}.tmp", uuid::Uuid::new_v4()));
-    let result = (|| {
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp)?;
-        serde_json::to_writer(&mut file, snapshot)?;
-        file.flush()?;
-        std::fs::rename(&temp, cache_path(path))
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(temp);
-    } else if let Ok(mut snapshots) = live_snapshots().lock() {
-        snapshots.insert(path.to_owned(), snapshot.clone());
-    }
-    result
+  let temp = path.with_extension(format!("window-cache-{}.tmp", uuid::Uuid::new_v4()));
+  let result = (|| {
+    let mut file = std::fs::OpenOptions::new()
+      .write(true)
+      .create_new(true)
+      .open(&temp)?;
+    serde_json::to_writer(&mut file, snapshot)?;
+    file.flush()?;
+    std::fs::rename(&temp, cache_path(path))
+  })();
+  if result.is_err() {
+    let _ = std::fs::remove_file(temp);
+  } else if let Ok(mut snapshots) = live_snapshots().lock() {
+    snapshots.insert(path.to_owned(), snapshot.clone());
+  }
+  result
 }
 
 /// Persist the live certified snapshot for `path` to the sidecar cache.
@@ -153,37 +153,37 @@ pub(super) fn save(path: &Path, snapshot: &Snapshot) -> io::Result<()> {
 /// it fails; a path without a live snapshot succeeds without touching the
 /// disk.
 pub fn flush(path: &Path) -> io::Result<()> {
-    let snapshot = live_snapshots()
-        .lock()
-        .ok()
-        .and_then(|snapshots| snapshots.get(path).cloned());
-    match snapshot {
-        Some(snapshot) => save(path, &snapshot),
-        None => Ok(()),
-    }
+  let snapshot = live_snapshots()
+    .lock()
+    .ok()
+    .and_then(|snapshots| snapshots.get(path).cloned());
+  match snapshot {
+    Some(snapshot) => save(path, &snapshot),
+    None => Ok(()),
+  }
 }
 /// Whether the caller holds the session's exclusive runtime lease: only a
 /// lease holder may serve its retained rows as the historical snapshot
 /// (no other writer can extend the file under it).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AppendOwnership {
-    /// Caller retains the canonical session's exclusive runtime lease.
-    SessionLeaseHeld,
-    /// No runtime lease: another writer may extend the file.
-    Unleased,
+  /// Caller retains the canonical session's exclusive runtime lease.
+  SessionLeaseHeld,
+  /// No runtime lease: another writer may extend the file.
+  Unleased,
 }
 
 // JSON decimal parsing need not round-trip every IEEE value. The subtotal must
 // retain its bits so continuing chronological additions matches the full reader.
 pub(super) mod float_bits {
-    use serde::{Deserialize, Deserializer, Serializer};
-    // serde's `serialize_with` contract pins `&T` - the lint's by-value
-    // form would not be callable as a serde attribute helper.
-    #[allow(clippy::trivially_copy_pass_by_ref)]
-    pub fn serialize<S: Serializer>(value: &f64, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_u64(value.to_bits())
-    }
-    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f64, D::Error> {
-        u64::deserialize(deserializer).map(f64::from_bits)
-    }
+  use serde::{Deserialize, Deserializer, Serializer};
+  // serde's `serialize_with` contract pins `&T` - the lint's by-value
+  // form would not be callable as a serde attribute helper.
+  #[allow(clippy::trivially_copy_pass_by_ref)]
+  pub fn serialize<S: Serializer>(value: &f64, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_u64(value.to_bits())
+  }
+  pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f64, D::Error> {
+    u64::deserialize(deserializer).map(f64::from_bits)
+  }
 }

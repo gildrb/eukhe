@@ -27,9 +27,9 @@ use eukhe_types::daemon::agent_tree::TreeRole;
 
 use super::deps::{HostDeps, SessionShape};
 use super::{
-    acceptance, autonomous, budget, children, codemode, compaction, computer, directors, documents,
-    optchat, prompt, retry_outcome, rlm, settings, shell, skill_expand, tool_contract,
-    tool_surface, workflow,
+  acceptance, autonomous, budget, children, codemode, compaction, computer, directors, documents,
+  optchat, prompt, retry_outcome, rlm, settings, shell, skill_expand, tool_contract, tool_surface,
+  workflow,
 };
 
 /// A registry with every eukhe extension of the session installed and its
@@ -39,102 +39,102 @@ use super::{
 ///
 /// An extension fails to install (duplicate names).
 pub fn create_eukhe_registry(deps: &Arc<HostDeps>) -> SessionResult<Registry> {
-    let registry = create_registry();
-    // Main and a help leaf offer only the tools of main's roster (a help
-    // leaf installs no worker tool, so it keeps the read-only ones); any
-    // other session offers every tool its extensions bring.
-    let help_leaf = deps
-        .role
-        .tree
-        .as_ref()
-        .is_some_and(|place| place.role == TreeRole::Help);
-    let offered: Option<Vec<String>> = match (deps.shape, help_leaf) {
-        (SessionShape::Single, false) => None,
-        (SessionShape::Single, true) => Some(
-            runners::main_roster(ChatMemory::Off)
-                .into_iter()
-                .map(|tool| tool.name)
-                .collect(),
-        ),
-        (SessionShape::Main, _) => {
-            // `eukhe.optchat` installs in every session; main's roster
-            // takes its tools when main has chat memory.
-            let chat = if deps.memory.is_some() {
-                ChatMemory::On
-            } else {
-                ChatMemory::Off
-            };
-            Some(
-                runners::main_roster(chat)
-                    .into_iter()
-                    .map(|tool| tool.name)
-                    .collect(),
-            )
-        }
-    };
-    let install = |extension: Arc<Extension>| {
-        let tools = extension
-            .tools
-            .iter()
-            .filter(|tool| {
-                offered
-                    .as_ref()
-                    .is_none_or(|names| names.contains(&tool.name))
-            })
-            .map(|tool| {
-                Arc::new(ToolRegistration {
-                    parameters: tool_contract::build(&tool.parameters),
-                    // Every tool call passes the session's budget.
-                    execute: deps.budget.wrap_tool(&tool.name, Arc::clone(&tool.execute)),
-                    ..(**tool).clone()
-                })
-            })
-            .collect();
-        registry.install(Arc::new(Extension {
-            tools,
-            ..(*extension).clone()
-        }))
-    };
-    let [prompt_extension, closing_extension] = prompt::extensions(deps);
-    install(prompt_extension)?;
-    install(settings::extension(deps))?;
-    // First of the `before_request` hooks: the `/skill:` tokens of the
-    // user messages expand before the run-shaping hooks read the request.
-    install(skill_expand::extension(deps))?;
-    install(super::stream_rules::extension(deps))?;
-    // A top-level session's turn snapshots start at the first request
-    // preparation and hold its tools until taken.
-    if let Some(snapshots) = &deps.turn_snapshots {
-        install(crate::undo::extension(deps, snapshots))?;
+  let registry = create_registry();
+  // Main and a help leaf offer only the tools of main's roster (a help
+  // leaf installs no worker tool, so it keeps the read-only ones); any
+  // other session offers every tool its extensions bring.
+  let help_leaf = deps
+    .role
+    .tree
+    .as_ref()
+    .is_some_and(|place| place.role == TreeRole::Help);
+  let offered: Option<Vec<String>> = match (deps.shape, help_leaf) {
+    (SessionShape::Single, false) => None,
+    (SessionShape::Single, true) => Some(
+      runners::main_roster(ChatMemory::Off)
+        .into_iter()
+        .map(|tool| tool.name)
+        .collect(),
+    ),
+    (SessionShape::Main, _) => {
+      // `eukhe.optchat` installs in every session; main's roster
+      // takes its tools when main has chat memory.
+      let chat = if deps.memory.is_some() {
+        ChatMemory::On
+      } else {
+        ChatMemory::Off
+      };
+      Some(
+        runners::main_roster(chat)
+          .into_iter()
+          .map(|tool| tool.name)
+          .collect(),
+      )
     }
-    install(rlm::extension(deps))?;
-    install(compaction::extension(deps))?;
-    install(retry_outcome::extension(deps))?;
-    install(optchat::extension(deps))?;
-    // The loop decides a final answer before the acceptance verifier and
-    // the autonomous run do: while a loop runs, its next iteration owns the
-    // boundary.
-    install(super::loop_mode::extension(deps))?;
-    install(acceptance::extension(deps))?;
-    install(autonomous::extension(deps))?;
-    // After the Director stack's step: the work-left Director decides only
-    // a final answer the stack did not continue.
-    install(directors::work_left_extension(deps))?;
-    install(children::extension(deps))?;
-    // After a paused child run's wait: the notices due are written just
-    // before the request reads its context.
-    install(budget::extension(deps))?;
-    install(workflow::extension(deps))?;
-    install(documents::extension(deps))?;
-    install(shell::extension(deps))?;
-    install(computer::extension(deps))?;
-    install(tool_surface::extension(deps))?;
-    install(codemode::extension(deps))?;
-    install(closing_extension)?;
-    // A root numbers its runs and reports each run's end; every session
-    // records the MCP calls its kernel makes.
-    super::ran_effects::install(deps);
-    super::ran_effects::register_host_requests(deps);
-    registry.fix_roster();
-    Ok(registry)
+  };
+  let install = |extension: Arc<Extension>| {
+    let tools = extension
+      .tools
+      .iter()
+      .filter(|tool| {
+        offered
+          .as_ref()
+          .is_none_or(|names| names.contains(&tool.name))
+      })
+      .map(|tool| {
+        Arc::new(ToolRegistration {
+          parameters: tool_contract::build(&tool.parameters),
+          // Every tool call passes the session's budget.
+          execute: deps.budget.wrap_tool(&tool.name, Arc::clone(&tool.execute)),
+          ..(**tool).clone()
+        })
+      })
+      .collect();
+    registry.install(Arc::new(Extension {
+      tools,
+      ..(*extension).clone()
+    }))
+  };
+  let [prompt_extension, closing_extension] = prompt::extensions(deps);
+  install(prompt_extension)?;
+  install(settings::extension(deps))?;
+  // First of the `before_request` hooks: the `/skill:` tokens of the
+  // user messages expand before the run-shaping hooks read the request.
+  install(skill_expand::extension(deps))?;
+  install(super::stream_rules::extension(deps))?;
+  // A top-level session's turn snapshots start at the first request
+  // preparation and hold its tools until taken.
+  if let Some(snapshots) = &deps.turn_snapshots {
+    install(crate::undo::extension(deps, snapshots))?;
+  }
+  install(rlm::extension(deps))?;
+  install(compaction::extension(deps))?;
+  install(retry_outcome::extension(deps))?;
+  install(optchat::extension(deps))?;
+  // The loop decides a final answer before the acceptance verifier and
+  // the autonomous run do: while a loop runs, its next iteration owns the
+  // boundary.
+  install(super::loop_mode::extension(deps))?;
+  install(acceptance::extension(deps))?;
+  install(autonomous::extension(deps))?;
+  // After the Director stack's step: the work-left Director decides only
+  // a final answer the stack did not continue.
+  install(directors::work_left_extension(deps))?;
+  install(children::extension(deps))?;
+  // After a paused child run's wait: the notices due are written just
+  // before the request reads its context.
+  install(budget::extension(deps))?;
+  install(workflow::extension(deps))?;
+  install(documents::extension(deps))?;
+  install(shell::extension(deps))?;
+  install(computer::extension(deps))?;
+  install(tool_surface::extension(deps))?;
+  install(codemode::extension(deps))?;
+  install(closing_extension)?;
+  // A root numbers its runs and reports each run's end; every session
+  // records the MCP calls its kernel makes.
+  super::ran_effects::install(deps);
+  super::ran_effects::register_host_requests(deps);
+  registry.fix_roster();
+  Ok(registry)
 }

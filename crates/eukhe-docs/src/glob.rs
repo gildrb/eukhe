@@ -10,23 +10,23 @@
 mod ranking;
 
 use std::{
-    fs,
-    num::NonZeroUsize,
-    path::{Path, PathBuf},
-    time::{Duration, Instant, UNIX_EPOCH},
+  fs,
+  num::NonZeroUsize,
+  path::{Path, PathBuf},
+  time::{Duration, Instant, UNIX_EPOCH},
 };
 
 use globset::GlobBuilder;
 
 use self::ranking::{Page, Ranking};
 use crate::{
-    gate::{Access, AccessGate, AccessRefusal},
-    notice::{Notice, NoticeKind, Tally},
-    path_tree::format_grouped_paths,
-    scope::{
-        glob_start, normalize_path_input, search_target, split_top_level_semicolons,
-        workspace_relative, SearchWalk,
-    },
+  gate::{Access, AccessGate, AccessRefusal},
+  notice::{Notice, NoticeKind, Tally},
+  path_tree::format_grouped_paths,
+  scope::{
+    glob_start, normalize_path_input, search_target, split_top_level_semicolons,
+    workspace_relative, SearchWalk,
+  },
 };
 
 /// Maximum time allotted to the traversal.
@@ -35,113 +35,113 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
 /// One `glob` call.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GlobRequest {
-    /// Globs, files, or directories relative to the working directory,
-    /// separated by `;` (`src/**/*.ts; test/**/*.ts`). A bare glob such as
-    /// `*.rs` matches at any depth; a directory lists everything under it.
-    pub path: String,
-    /// Include dot-prefixed files and directories.
-    pub hidden: bool,
-    /// Respect `.gitignore`, `.ignore`, git excludes, and the global gitignore.
-    pub gitignore: bool,
-    /// Paths returned, at most 200 (the default; `bend/doc_glob.bend`
-    /// `most`).
-    pub limit: Option<NonZeroUsize>,
-    /// Ranked paths to skip before the returned ones; pages a long result.
-    pub skip: u64,
+  /// Globs, files, or directories relative to the working directory,
+  /// separated by `;` (`src/**/*.ts; test/**/*.ts`). A bare glob such as
+  /// `*.rs` matches at any depth; a directory lists everything under it.
+  pub path: String,
+  /// Include dot-prefixed files and directories.
+  pub hidden: bool,
+  /// Respect `.gitignore`, `.ignore`, git excludes, and the global gitignore.
+  pub gitignore: bool,
+  /// Paths returned, at most 200 (the default; `bend/doc_glob.bend`
+  /// `most`).
+  pub limit: Option<NonZeroUsize>,
+  /// Ranked paths to skip before the returned ones; pages a long result.
+  pub skip: u64,
 }
 
 /// A failed `glob`. `Display` is the model-facing message.
 #[derive(Debug, thiserror::Error)]
 pub enum GlobError {
-    /// The input contained no usable path target.
-    #[error("`path` must contain non-empty globs or paths")]
-    EmptyPath,
-    /// A traversal would start at the filesystem root.
-    #[error("Searching from root directory '/' is not allowed")]
-    RootSearch,
-    /// Every target, or the sole target, was missing.
-    #[error("Path not found: {}", .paths.join(", "))]
-    PathNotFound {
-        /// Missing targets in request order.
-        paths: Vec<String>,
-    },
-    /// A glob's base is a file, not a directory.
-    #[error("Path is not a directory: {path}")]
-    PathNotDirectory {
-        /// The rejected target.
-        path: String,
-    },
-    /// A `scheme://` target, which has no local filesystem walk.
-    #[error("{scheme}:// targets are not supported yet")]
-    UnsupportedScheme {
-        /// Lowercase scheme without punctuation.
-        scheme: String,
-    },
-    /// A glob did not compile.
-    #[error("invalid glob pattern {pattern}: {source}")]
-    InvalidPattern {
-        /// The rejected pattern.
-        pattern: String,
-        /// The parser's explanation.
-        #[source]
-        source: globset::Error,
-    },
-    /// The host's gate refused a target.
-    #[error("Did not list {path}: {reason}")]
-    Refused {
-        /// The target as the model wrote it.
-        path: String,
-        /// Why the host's gate refused it.
-        #[source]
-        reason: AccessRefusal,
-    },
-    /// The filesystem failed.
-    #[error(transparent)]
-    Workspace(#[from] std::io::Error),
-    /// A walk result lay outside the canonical traversal root.
-    #[error("glob result escaped the canonical traversal root")]
-    EscapedRoot,
+  /// The input contained no usable path target.
+  #[error("`path` must contain non-empty globs or paths")]
+  EmptyPath,
+  /// A traversal would start at the filesystem root.
+  #[error("Searching from root directory '/' is not allowed")]
+  RootSearch,
+  /// Every target, or the sole target, was missing.
+  #[error("Path not found: {}", .paths.join(", "))]
+  PathNotFound {
+    /// Missing targets in request order.
+    paths: Vec<String>,
+  },
+  /// A glob's base is a file, not a directory.
+  #[error("Path is not a directory: {path}")]
+  PathNotDirectory {
+    /// The rejected target.
+    path: String,
+  },
+  /// A `scheme://` target, which has no local filesystem walk.
+  #[error("{scheme}:// targets are not supported yet")]
+  UnsupportedScheme {
+    /// Lowercase scheme without punctuation.
+    scheme: String,
+  },
+  /// A glob did not compile.
+  #[error("invalid glob pattern {pattern}: {source}")]
+  InvalidPattern {
+    /// The rejected pattern.
+    pattern: String,
+    /// The parser's explanation.
+    #[source]
+    source: globset::Error,
+  },
+  /// The host's gate refused a target.
+  #[error("Did not list {path}: {reason}")]
+  Refused {
+    /// The target as the model wrote it.
+    path: String,
+    /// Why the host's gate refused it.
+    #[source]
+    reason: AccessRefusal,
+  },
+  /// The filesystem failed.
+  #[error(transparent)]
+  Workspace(#[from] std::io::Error),
+  /// A walk result lay outside the canonical traversal root.
+  #[error("glob result escaped the canonical traversal root")]
+  EscapedRoot,
 }
 
 /// One matching path.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GlobMatch {
-    /// Path relative to the working directory (absolute outside it), `/`
-    /// separated; directories end in `/`.
-    pub path: String,
-    /// Modification time in milliseconds since the Unix epoch; 0 when unknown.
-    pub modified_ms: u64,
-    /// Whether the path names a directory.
-    pub is_dir: bool,
+  /// Path relative to the working directory (absolute outside it), `/`
+  /// separated; directories end in `/`.
+  pub path: String,
+  /// Modification time in milliseconds since the Unix epoch; 0 when unknown.
+  pub modified_ms: u64,
+  /// Whether the path names a directory.
+  pub is_dir: bool,
 }
 
 /// A `glob` result: typed matches, notices, and the model-facing text.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GlobOutput {
-    /// Newest first, then by path.
-    pub matches: Vec<GlobMatch>,
-    /// Targets skipped because they were missing.
-    pub missing_paths: Vec<String>,
-    /// Whether the deadline ended the walk.
-    pub timed_out: bool,
-    /// Whether matches were left out (deadline or limit).
-    pub truncated: bool,
-    /// Ranked paths skipped before `matches`.
-    pub skip: u64,
-    /// The `skip` that returns the next paths, when more follow.
-    pub next_skip: Option<u64>,
-    /// Timeout, paging, skipped-entry, and missing-path notices.
-    pub notices: Vec<Notice>,
-    /// Model-facing listing: `# dir/` headings and bare file names.
-    pub text: String,
+  /// Newest first, then by path.
+  pub matches: Vec<GlobMatch>,
+  /// Targets skipped because they were missing.
+  pub missing_paths: Vec<String>,
+  /// Whether the deadline ended the walk.
+  pub timed_out: bool,
+  /// Whether matches were left out (deadline or limit).
+  pub truncated: bool,
+  /// Ranked paths skipped before `matches`.
+  pub skip: u64,
+  /// The `skip` that returns the next paths, when more follow.
+  pub next_skip: Option<u64>,
+  /// Timeout, paging, skipped-entry, and missing-path notices.
+  pub notices: Vec<Notice>,
+  /// Model-facing listing: `# dir/` headings and bare file names.
+  pub text: String,
 }
 
 impl GlobOutput {
-    /// The text followed by one `<diag>` line per notice.
-    #[must_use]
-    pub fn render(&self) -> String {
-        crate::notice::with_notices(self.text.clone(), &self.notices)
-    }
+  /// The text followed by one `<diag>` line per notice.
+  #[must_use]
+  pub fn render(&self) -> String {
+    crate::notice::with_notices(self.text.clone(), &self.notices)
+  }
 }
 
 /// Lists paths matching `request.path` under `cwd`, each target after
@@ -152,368 +152,371 @@ impl GlobOutput {
 /// missing, a file used as a glob base, a bad glob, a target the gate
 /// refused, or a filesystem failure.
 pub(crate) fn glob(
-    cwd: &Path,
-    request: &GlobRequest,
-    gate: &dyn AccessGate,
+  cwd: &Path,
+  request: &GlobRequest,
+  gate: &dyn AccessGate,
 ) -> Result<GlobOutput, GlobError> {
-    glob_until(cwd, request, gate, DEFAULT_TIMEOUT)
+  glob_until(cwd, request, gate, DEFAULT_TIMEOUT)
 }
 
 struct Target {
-    pattern: Option<String>,
-    is_dir: bool,
-    canonical: PathBuf,
-    visible_root: Option<PathBuf>,
+  pattern: Option<String>,
+  is_dir: bool,
+  canonical: PathBuf,
+  visible_root: Option<PathBuf>,
 }
 
 #[allow(
-    clippy::too_many_lines,
-    reason = "one listing in order: resolve each target, gate it, walk, page, render"
+  clippy::too_many_lines,
+  reason = "one listing in order: resolve each target, gate it, walk, page, render"
 )]
 fn glob_until(
-    cwd: &Path,
-    request: &GlobRequest,
-    gate: &dyn AccessGate,
-    timeout: Duration,
+  cwd: &Path,
+  request: &GlobRequest,
+  gate: &dyn AccessGate,
+  timeout: Duration,
 ) -> Result<GlobOutput, GlobError> {
-    let raw = normalize_path_input(&request.path);
-    if raw.is_empty() {
-        return Err(GlobError::EmptyPath);
-    }
-    let root = fs::canonicalize(cwd)?;
-    let inputs = split_inputs(&root, raw)?;
-    if inputs
-        .iter()
-        .any(|input| input.bytes().all(|byte| byte == b'/'))
-    {
-        return Err(GlobError::RootSearch);
-    }
-    if let Some(scheme) = inputs.iter().find_map(|input| crate::url::scheme_of(input)) {
-        return Err(GlobError::UnsupportedScheme { scheme });
-    }
+  let raw = normalize_path_input(&request.path);
+  if raw.is_empty() {
+    return Err(GlobError::EmptyPath);
+  }
+  let root = fs::canonicalize(cwd)?;
+  let inputs = split_inputs(&root, raw)?;
+  if inputs
+    .iter()
+    .any(|input| input.bytes().all(|byte| byte == b'/'))
+  {
+    return Err(GlobError::RootSearch);
+  }
+  if let Some(scheme) = inputs.iter().find_map(|input| crate::url::scheme_of(input)) {
+    return Err(GlobError::UnsupportedScheme { scheme });
+  }
 
-    let multi_target = inputs.len() > 1;
-    let mut missing_paths = Vec::new();
-    let mut targets = Vec::new();
-    let mut found_paths = 0_usize;
-    for input in inputs {
-        let (base, pattern, target_path, metadata) =
-            if let Some((literal, metadata)) = search_target(&root, &input)? {
-                (input.clone(), None, literal, metadata)
-            } else {
-                let (base, pattern) = parse_find_pattern(&input);
-                if base.bytes().all(|byte| byte == b'/') {
-                    return Err(GlobError::RootSearch);
-                }
-                let Some((target_path, metadata)) = search_target(&root, &base)? else {
-                    missing_paths.push(input);
-                    continue;
-                };
-                (base, pattern, target_path, metadata)
-            };
-        let canonical = fs::canonicalize(&target_path)?;
-        let resolved = eukhe_types::path_policy::resolve(&canonical);
-        gate.check(Access::List, &resolved, &input)
-            .map_err(|reason| GlobError::Refused {
-                path: input.clone(),
-                reason,
-            })?;
-        // Walk the canonical root, but keep an external absolute root's spelling
-        // for display, normalizing only lexical `.` and `..`.
-        let visible_root = (Path::new(&base).is_absolute() && !canonical.starts_with(&root))
-            .then(|| crate::path::lexical_normalize(&target_path));
-        found_paths += 1;
-        if (!metadata.is_file() && !metadata.is_dir()) || (pattern.is_some() && !metadata.is_dir())
-        {
-            if multi_target {
-                continue;
-            }
-            return Err(GlobError::PathNotDirectory { path: input });
+  let multi_target = inputs.len() > 1;
+  let mut missing_paths = Vec::new();
+  let mut targets = Vec::new();
+  let mut found_paths = 0_usize;
+  for input in inputs {
+    let (base, pattern, target_path, metadata) =
+      if let Some((literal, metadata)) = search_target(&root, &input)? {
+        (input.clone(), None, literal, metadata)
+      } else {
+        let (base, pattern) = parse_find_pattern(&input);
+        if base.bytes().all(|byte| byte == b'/') {
+          return Err(GlobError::RootSearch);
         }
-        targets.push(Target {
-            pattern,
-            is_dir: metadata.is_dir(),
-            canonical,
-            visible_root,
-        });
-    }
-    if found_paths == 0 {
-        return Err(GlobError::PathNotFound {
-            paths: missing_paths,
-        });
-    }
-
-    let deadline = Instant::now() + timeout;
-    let mut ranking = Ranking::open(request.skip, request.limit);
-    let mut timed_out = false;
-    let mut excluded = Tally::default();
-    let mut unreadable = Tally::default();
-    for target in targets {
-        if Instant::now() >= deadline {
-            timed_out = true;
-            break;
-        }
-        if !target.is_dir {
-            let metadata = fs::metadata(&target.canonical)?;
-            let modified_ms = modified_ms(&metadata);
-            ranking.meet(modified_ms, || {
-                display_path(
-                    &root,
-                    &target.canonical,
-                    target.visible_root.as_deref(),
-                    &target.canonical,
-                )
-            })?;
-            continue;
-        }
-        let pattern = target.pattern.as_deref().unwrap_or("**/*");
-        let outcome = walk_target(&root, &target, pattern, request, &mut ranking, deadline)?;
-        excluded.absorb(outcome.excluded);
-        unreadable.absorb(outcome.unreadable);
-        if outcome.timed_out {
-            timed_out = true;
-            break;
-        }
-    }
-    let Page {
-        matches,
-        next_skip,
-        past_end,
-    } = ranking.page();
-
-    let mut notices = Vec::new();
-    if timed_out {
-        let millis = timeout.as_millis();
-        let elapsed = if millis.is_multiple_of(1_000) {
-            format!("{}s", millis / 1_000)
-        } else {
-            format!("{:.1}s", timeout.as_secs_f64())
+        let Some((target_path, metadata)) = search_target(&root, &base)? else {
+          missing_paths.push(input);
+          continue;
         };
-        notices.push(Notice::warn(
-            NoticeKind::Timeout,
-            format!(
-                "Glob reached its {elapsed} timeout after finding {} partial matches",
-                matches.len()
-            ),
-        ));
+        (base, pattern, target_path, metadata)
+      };
+    let canonical = fs::canonicalize(&target_path)?;
+    let resolved = eukhe_types::path_policy::resolve(&canonical);
+    gate
+      .check(Access::List, &resolved, &input)
+      .map_err(|reason| GlobError::Refused {
+        path: input.clone(),
+        reason,
+      })?;
+    // Walk the canonical root, but keep an external absolute root's spelling
+    // for display, normalizing only lexical `.` and `..`.
+    let visible_root = (Path::new(&base).is_absolute() && !canonical.starts_with(&root))
+      .then(|| crate::path::lexical_normalize(&target_path));
+    found_paths += 1;
+    if (!metadata.is_file() && !metadata.is_dir()) || (pattern.is_some() && !metadata.is_dir()) {
+      if multi_target {
+        continue;
+      }
+      return Err(GlobError::PathNotDirectory { path: input });
     }
-    if let Some(ranked) = past_end {
-        notices.push(Notice::warn(
-            NoticeKind::RangeOutOfBounds,
-            format!("skip={} is past the end of {ranked} paths", request.skip),
-        ));
+    targets.push(Target {
+      pattern,
+      is_dir: metadata.is_dir(),
+      canonical,
+      visible_root,
+    });
+  }
+  if found_paths == 0 {
+    return Err(GlobError::PathNotFound {
+      paths: missing_paths,
+    });
+  }
+
+  let deadline = Instant::now() + timeout;
+  let mut ranking = Ranking::open(request.skip, request.limit);
+  let mut timed_out = false;
+  let mut excluded = Tally::default();
+  let mut unreadable = Tally::default();
+  for target in targets {
+    if Instant::now() >= deadline {
+      timed_out = true;
+      break;
     }
-    if let Some(next_skip) = next_skip {
-        notices.push(Notice {
-            continuation: Some(format!("skip={next_skip}")),
-            ..Notice::info(
-                NoticeKind::Pagination,
-                format!(
-                    "paths {}-{next_skip} shown; more follow (newest first)",
-                    request.skip.saturating_add(1)
-                ),
-            )
-        });
+    if !target.is_dir {
+      let metadata = fs::metadata(&target.canonical)?;
+      let modified_ms = modified_ms(&metadata);
+      ranking.meet(modified_ms, || {
+        display_path(
+          &root,
+          &target.canonical,
+          target.visible_root.as_deref(),
+          &target.canonical,
+        )
+      })?;
+      continue;
     }
-    notices.extend(excluded.warning(NoticeKind::Skipped,
-        "excluded directories not listed (`.git` always; `node_modules` unless the pattern names it)",
-    ));
-    notices.extend(unreadable.warning(
-        NoticeKind::Skipped,
-        "entries skipped (the walk could not read them)",
-    ));
-    notices.extend(Notice::missing_paths(&missing_paths));
-    let text = if matches.is_empty() {
-        if timed_out {
-            String::new()
-        } else {
-            "No files found matching pattern".to_owned()
-        }
+    let pattern = target.pattern.as_deref().unwrap_or("**/*");
+    let outcome = walk_target(&root, &target, pattern, request, &mut ranking, deadline)?;
+    excluded.absorb(outcome.excluded);
+    unreadable.absorb(outcome.unreadable);
+    if outcome.timed_out {
+      timed_out = true;
+      break;
+    }
+  }
+  let Page {
+    matches,
+    next_skip,
+    past_end,
+  } = ranking.page();
+
+  let mut notices = Vec::new();
+  if timed_out {
+    let millis = timeout.as_millis();
+    let elapsed = if millis.is_multiple_of(1_000) {
+      format!("{}s", millis / 1_000)
     } else {
-        let paths: Vec<&str> = matches.iter().map(|entry| entry.path.as_str()).collect();
-        format_grouped_paths(&paths)
+      format!("{:.1}s", timeout.as_secs_f64())
     };
-    Ok(GlobOutput {
-        matches,
-        missing_paths,
-        timed_out,
-        truncated: next_skip.is_some() || timed_out,
-        skip: request.skip,
-        next_skip,
-        notices,
-        text,
-    })
+    notices.push(Notice::warn(
+      NoticeKind::Timeout,
+      format!(
+        "Glob reached its {elapsed} timeout after finding {} partial matches",
+        matches.len()
+      ),
+    ));
+  }
+  if let Some(ranked) = past_end {
+    notices.push(Notice::warn(
+      NoticeKind::RangeOutOfBounds,
+      format!("skip={} is past the end of {ranked} paths", request.skip),
+    ));
+  }
+  if let Some(next_skip) = next_skip {
+    notices.push(Notice {
+      continuation: Some(format!("skip={next_skip}")),
+      ..Notice::info(
+        NoticeKind::Pagination,
+        format!(
+          "paths {}-{next_skip} shown; more follow (newest first)",
+          request.skip.saturating_add(1)
+        ),
+      )
+    });
+  }
+  notices.extend(excluded.warning(
+    NoticeKind::Skipped,
+    "excluded directories not listed (`.git` always; `node_modules` unless the pattern names it)",
+  ));
+  notices.extend(unreadable.warning(
+    NoticeKind::Skipped,
+    "entries skipped (the walk could not read them)",
+  ));
+  notices.extend(Notice::missing_paths(&missing_paths));
+  let text = if matches.is_empty() {
+    if timed_out {
+      String::new()
+    } else {
+      "No files found matching pattern".to_owned()
+    }
+  } else {
+    let paths: Vec<&str> = matches.iter().map(|entry| entry.path.as_str()).collect();
+    format_grouped_paths(&paths)
+  };
+  Ok(GlobOutput {
+    matches,
+    missing_paths,
+    timed_out,
+    truncated: next_skip.is_some() || timed_out,
+    skip: request.skip,
+    next_skip,
+    notices,
+    text,
+  })
 }
 
 /// The `;`-separated inputs; one input when the whole spelling exists or has
 /// no top-level `;`.
 fn split_inputs(root: &Path, raw: &str) -> Result<Vec<String>, GlobError> {
-    if fs::metadata(root.join(raw)).is_ok() {
-        return Ok(vec![raw.to_owned()]);
-    }
-    let parts = split_top_level_semicolons(raw);
-    if parts.len() == 1 {
-        return Ok(vec![raw.to_owned()]);
-    }
-    let inputs: Vec<String> = parts
-        .into_iter()
-        .map(normalize_path_input)
-        .filter(|entry| !entry.is_empty())
-        .map(str::to_owned)
-        .collect();
-    if inputs.is_empty() {
-        Err(GlobError::EmptyPath)
-    } else {
-        Ok(inputs)
-    }
+  if fs::metadata(root.join(raw)).is_ok() {
+    return Ok(vec![raw.to_owned()]);
+  }
+  let parts = split_top_level_semicolons(raw);
+  if parts.len() == 1 {
+    return Ok(vec![raw.to_owned()]);
+  }
+  let inputs: Vec<String> = parts
+    .into_iter()
+    .map(normalize_path_input)
+    .filter(|entry| !entry.is_empty())
+    .map(str::to_owned)
+    .collect();
+  if inputs.is_empty() {
+    Err(GlobError::EmptyPath)
+  } else {
+    Ok(inputs)
+  }
 }
 
 /// Splits an input at its first glob segment into a base directory and a
 /// pattern; a glob in the first segment matches at any depth under `.`.
 /// Without a glob, the input is the base and the pattern is `None`.
 fn parse_find_pattern(input: &str) -> (String, Option<String>) {
-    let normalized = input.replace('\\', "/");
-    let Some(start) = glob_start(&normalized) else {
-        return (normalized, None);
+  let normalized = input.replace('\\', "/");
+  let Some(start) = glob_start(&normalized) else {
+    return (normalized, None);
+  };
+  if start == 0 {
+    let pattern = if normalized.starts_with("**/") {
+      normalized
+    } else {
+      format!("**/{normalized}")
     };
-    if start == 0 {
-        let pattern = if normalized.starts_with("**/") {
-            normalized
-        } else {
-            format!("**/{normalized}")
-        };
-        return (".".to_owned(), Some(pattern));
-    }
-    let (base, pattern) = normalized.split_at(start);
-    (base[..start - 1].to_owned(), Some(pattern.to_owned()))
+    return (".".to_owned(), Some(pattern));
+  }
+  let (base, pattern) = normalized.split_at(start);
+  (base[..start - 1].to_owned(), Some(pattern.to_owned()))
 }
 
 struct WalkOutcome {
-    timed_out: bool,
-    /// `.git` and `node_modules` entries the walk did not enter.
-    excluded: Tally,
-    /// Entries the walk could not read.
-    unreadable: Tally,
+  timed_out: bool,
+  /// `.git` and `node_modules` entries the walk did not enter.
+  excluded: Tally,
+  /// Entries the walk could not read.
+  unreadable: Tally,
 }
 
 #[allow(
-    clippy::too_many_lines,
-    reason = "one walk: build, filter, feed the ranking, and count the skipped entries"
+  clippy::too_many_lines,
+  reason = "one walk: build, filter, feed the ranking, and count the skipped entries"
 )]
 fn walk_target(
-    root: &Path,
-    target: &Target,
-    pattern: &str,
-    request: &GlobRequest,
-    ranking: &mut Ranking,
-    deadline: Instant,
+  root: &Path,
+  target: &Target,
+  pattern: &str,
+  request: &GlobRequest,
+  ranking: &mut Ranking,
+  deadline: Instant,
 ) -> Result<WalkOutcome, GlobError> {
-    let pattern_matcher = GlobBuilder::new(pattern)
-        .literal_separator(true)
-        .build()
-        .map_err(|source| GlobError::InvalidPattern {
-            pattern: pattern.to_owned(),
-            source,
-        })?
-        .compile_matcher();
-    let mentions_node_modules = pattern.contains("node_modules");
-    let max_depth = if pattern.split('/').any(|segment| segment == "**") {
-        None
-    } else {
-        Some(
-            pattern
-                .split('/')
-                .filter(|segment| !segment.is_empty())
-                .count()
-                .max(1),
-        )
-    };
-    let mut walk = SearchWalk::new(
-        &target.canonical,
-        root,
-        request.gitignore,
-        mentions_node_modules,
-    );
-    let mut timed_out = false;
-    let mut unreadable = Tally::default();
-    for entry in walk
-        .builder
-        .hidden(!request.hidden)
-        .max_depth(max_depth)
-        .build()
-    {
-        if Instant::now() >= deadline {
-            timed_out = true;
-            break;
-        }
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(error) => {
-                unreadable.add(|| error.to_string());
-                continue;
-            }
-        };
-        if entry.depth() == 0 {
-            continue;
-        }
-        let Ok(relative) = entry.path().strip_prefix(&target.canonical) else {
-            continue;
-        };
-        if !pattern_matcher.is_match(relative.to_string_lossy().replace('\\', "/")) {
-            continue;
-        }
-        let is_dir = entry.file_type().is_some_and(|kind| kind.is_dir());
-        let modified_ms = entry
-            .metadata()
-            .map_or(0, |metadata| modified_ms(&metadata));
-        ranking.meet(modified_ms, || {
-            let mut path = display_path(
-                root,
-                &target.canonical,
-                target.visible_root.as_deref(),
-                entry.path(),
-            )?;
-            if is_dir {
-                path.push('/');
-            }
-            Ok(path)
-        })?;
+  let pattern_matcher = GlobBuilder::new(pattern)
+    .literal_separator(true)
+    .build()
+    .map_err(|source| GlobError::InvalidPattern {
+      pattern: pattern.to_owned(),
+      source,
+    })?
+    .compile_matcher();
+  let mentions_node_modules = pattern.contains("node_modules");
+  let max_depth = if pattern.split('/').any(|segment| segment == "**") {
+    None
+  } else {
+    Some(
+      pattern
+        .split('/')
+        .filter(|segment| !segment.is_empty())
+        .count()
+        .max(1),
+    )
+  };
+  let mut walk = SearchWalk::new(
+    &target.canonical,
+    root,
+    request.gitignore,
+    mentions_node_modules,
+  );
+  let mut timed_out = false;
+  let mut unreadable = Tally::default();
+  for entry in walk
+    .builder
+    .hidden(!request.hidden)
+    .max_depth(max_depth)
+    .build()
+  {
+    if Instant::now() >= deadline {
+      timed_out = true;
+      break;
     }
-    timed_out |= Instant::now() >= deadline;
-    let excluded = walk.into_excluded();
-    Ok(WalkOutcome {
-        timed_out,
-        excluded,
-        unreadable,
-    })
+    let entry = match entry {
+      Ok(entry) => entry,
+      Err(error) => {
+        unreadable.add(|| error.to_string());
+        continue;
+      }
+    };
+    if entry.depth() == 0 {
+      continue;
+    }
+    let Ok(relative) = entry.path().strip_prefix(&target.canonical) else {
+      continue;
+    };
+    if !pattern_matcher.is_match(relative.to_string_lossy().replace('\\', "/")) {
+      continue;
+    }
+    let is_dir = entry.file_type().is_some_and(|kind| kind.is_dir());
+    let modified_ms = entry
+      .metadata()
+      .map_or(0, |metadata| modified_ms(&metadata));
+    ranking.meet(modified_ms, || {
+      let mut path = display_path(
+        root,
+        &target.canonical,
+        target.visible_root.as_deref(),
+        entry.path(),
+      )?;
+      if is_dir {
+        path.push('/');
+      }
+      Ok(path)
+    })?;
+  }
+  timed_out |= Instant::now() >= deadline;
+  let excluded = walk.into_excluded();
+  Ok(WalkOutcome {
+    timed_out,
+    excluded,
+    unreadable,
+  })
 }
 
 fn display_path(
-    root: &Path,
-    canonical_root: &Path,
-    visible_root: Option<&Path>,
-    path: &Path,
+  root: &Path,
+  canonical_root: &Path,
+  visible_root: Option<&Path>,
+  path: &Path,
 ) -> Result<String, GlobError> {
-    if let (false, Some(visible_root)) = (path.starts_with(root), visible_root) {
-        let relative = path
-            .strip_prefix(canonical_root)
-            .map_err(|_| GlobError::EscapedRoot)?;
-        return Ok(visible_root
-            .join(relative)
-            .to_string_lossy()
-            .replace('\\', "/"));
-    }
-    Ok(workspace_relative(root, path)?)
+  if let (false, Some(visible_root)) = (path.starts_with(root), visible_root) {
+    let relative = path
+      .strip_prefix(canonical_root)
+      .map_err(|_| GlobError::EscapedRoot)?;
+    return Ok(
+      visible_root
+        .join(relative)
+        .to_string_lossy()
+        .replace('\\', "/"),
+    );
+  }
+  Ok(workspace_relative(root, path)?)
 }
 
 fn modified_ms(metadata: &fs::Metadata) -> u64 {
-    metadata
-        .modified()
-        .ok()
-        .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
-        .map_or(0, |duration| {
-            u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
-        })
+  metadata
+    .modified()
+    .ok()
+    .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
+    .map_or(0, |duration| {
+      u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+    })
 }
 
 #[cfg(test)]

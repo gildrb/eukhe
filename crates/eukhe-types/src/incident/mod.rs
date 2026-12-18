@@ -29,15 +29,15 @@ mod parse;
 mod rules;
 
 pub use anomaly::{
-    compute_incident_anomalies, format_incident_duration, latest_incident_stall_timeout_by_subject,
+  compute_incident_anomalies, format_incident_duration, latest_incident_stall_timeout_by_subject,
 };
 pub use classify::{
-    classify_incident_entry, collect_incident_events, collect_worker_pid_map,
-    worker_id_from_socket_path, WorkerPidMap, WorkerPidSighting,
+  classify_incident_entry, collect_incident_events, collect_worker_pid_map,
+  worker_id_from_socket_path, WorkerPidMap, WorkerPidSighting,
 };
 pub use parse::{
-    parse_incident_daemon_log_line, parse_incident_log_line, time_bound_ms, timestamp_to_ms,
-    utc_parts,
+  parse_incident_daemon_log_line, parse_incident_log_line, time_bound_ms, timestamp_to_ms,
+  utc_parts,
 };
 pub use rules::{IncidentRules, IncidentShape, ShapeFit};
 
@@ -45,65 +45,65 @@ pub use rules::{IncidentRules, IncidentShape, ShapeFit};
 /// `IncidentSeverity`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IncidentSeverity {
-    Critical,
-    Error,
-    Warn,
-    Info,
+  Critical,
+  Error,
+  Warn,
+  Info,
 }
 
 impl IncidentSeverity {
-    /// The lowercase wire word the TS type unions over.
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            IncidentSeverity::Critical => "critical",
-            IncidentSeverity::Error => "error",
-            IncidentSeverity::Warn => "warn",
-            IncidentSeverity::Info => "info",
-        }
+  /// The lowercase wire word the TS type unions over.
+  #[must_use]
+  pub fn as_str(self) -> &'static str {
+    match self {
+      IncidentSeverity::Critical => "critical",
+      IncidentSeverity::Error => "error",
+      IncidentSeverity::Warn => "warn",
+      IncidentSeverity::Info => "info",
     }
+  }
 }
 
 impl IncidentSeverity {
-    /// The severity ordering (TS `SEVERITY_RANK`: critical 3 > error 2 >
-    /// warn 1 > info 0).
-    #[must_use]
-    pub fn rank(self) -> u8 {
-        match self {
-            IncidentSeverity::Critical => 3,
-            IncidentSeverity::Error => 2,
-            IncidentSeverity::Warn => 1,
-            IncidentSeverity::Info => 0,
-        }
+  /// The severity ordering (TS `SEVERITY_RANK`: critical 3 > error 2 >
+  /// warn 1 > info 0).
+  #[must_use]
+  pub fn rank(self) -> u8 {
+    match self {
+      IncidentSeverity::Critical => 3,
+      IncidentSeverity::Error => 2,
+      IncidentSeverity::Warn => 1,
+      IncidentSeverity::Info => 0,
     }
+  }
 }
 
 impl std::fmt::Display for IncidentSeverity {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // `f.pad` (not `write_str`): the report pads the severity label to
-        // 8 columns via `{:8}`, which a `write_str` impl ignores.
-        f.pad(self.as_str())
-    }
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    // `f.pad` (not `write_str`): the report pads the severity label to
+    // 8 columns via `{:8}`, which a `write_str` impl ignores.
+    f.pad(self.as_str())
+  }
 }
 
 /// One section of the incident timeline (TS `IncidentCategory`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IncidentCategory {
-    Supervisor,
-    Anomaly,
-    Recovery,
+  Supervisor,
+  Anomaly,
+  Recovery,
 }
 
 impl IncidentCategory {
-    /// The lowercase wire word the TS type unions over.
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            IncidentCategory::Supervisor => "supervisor",
-            IncidentCategory::Anomaly => "anomaly",
-            IncidentCategory::Recovery => "recovery",
-        }
+  /// The lowercase wire word the TS type unions over.
+  #[must_use]
+  pub fn as_str(self) -> &'static str {
+    match self {
+      IncidentCategory::Supervisor => "supervisor",
+      IncidentCategory::Anomaly => "anomaly",
+      IncidentCategory::Recovery => "recovery",
     }
+  }
 }
 
 crate::pi_ai::open_string_enum! {
@@ -143,26 +143,26 @@ crate::pi_ai::open_string_enum! {
 /// One parsed `agent.jsonl` record (TS `IncidentLogEntry`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct IncidentLogEntry {
-    pub time_ms: i64,
-    pub level: LogLevel,
-    pub component: String,
-    pub msg: String,
-    pub socket_path: Option<String>,
-    pub pid: Option<i64>,
-    /// The raw log record, used for provider failure details (kind/status).
-    pub fields: crate::JsonMap,
+  pub time_ms: i64,
+  pub level: LogLevel,
+  pub component: String,
+  pub msg: String,
+  pub socket_path: Option<String>,
+  pub pid: Option<i64>,
+  /// The raw log record, used for provider failure details (kind/status).
+  pub fields: crate::JsonMap,
 }
 
 /// One classified incident event (TS `IncidentEvent`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct IncidentEvent {
-    pub time_ms: i64,
-    pub severity: IncidentSeverity,
-    pub category: IncidentCategory,
-    pub event_class: EventClass,
-    pub subject: String,
-    pub summary: String,
-    pub tokens: Vec<String>,
+  pub time_ms: i64,
+  pub severity: IncidentSeverity,
+  pub category: IncidentCategory,
+  pub event_class: EventClass,
+  pub subject: String,
+  pub summary: String,
+  pub tokens: Vec<String>,
 }
 
 /// A command-timeout stall is repeated command timeouts close together,
@@ -195,100 +195,100 @@ pub(crate) const RECOVERY_BREAKDOWN_LIMIT: usize = 4;
 
 /// Event classes whose repeats form an error burst (TS `BURST_CLASSES`).
 pub(crate) fn burst_classes() -> &'static [EventClass] {
-    &[
-        EventClass::CommandFailure,
-        EventClass::Auth,
-        EventClass::Diagnostic,
-    ]
+  &[
+    EventClass::CommandFailure,
+    EventClass::Auth,
+    EventClass::Diagnostic,
+  ]
 }
 
 /// Event classes the classifier dedupes across the structured log and the
 /// worker stderr forward (TS `LIFECYCLE_CLASSES`).
 pub(crate) fn lifecycle_classes() -> &'static [EventClass] {
-    &[
-        EventClass::WorkerStart,
-        EventClass::WorkerStop,
-        EventClass::WorkerCrash,
-        EventClass::WorkerPassivation,
-    ]
+  &[
+    EventClass::WorkerStart,
+    EventClass::WorkerStop,
+    EventClass::WorkerCrash,
+    EventClass::WorkerPassivation,
+  ]
 }
 
 /// The first line of a message, trimmed (TS `firstLine`).
 pub(crate) fn first_line(text: &str) -> &str {
-    text.split('\n').next().unwrap_or("").trim()
+  text.split('\n').next().unwrap_or("").trim()
 }
 
 /// Truncate to `max` visible characters with an ellipsis (TS
 /// `truncateText`).
 pub(crate) fn truncate_text(text: &str, max: usize) -> String {
-    let trimmed = text.trim();
-    if trimmed.chars().count() <= max {
-        return trimmed.to_string();
-    }
-    let cut: String = trimmed.chars().take(max).collect();
-    format!("{cut}...")
+  let trimmed = text.trim();
+  if trimmed.chars().count() <= max {
+    return trimmed.to_string();
+  }
+  let cut: String = trimmed.chars().take(max).collect();
+  format!("{cut}...")
 }
 
 /// Strip a leading `Error:` prefix and its whitespace (TS `errorMessage`
 /// replaces `/^Error:\s*/`).
 pub(crate) fn error_message(message: &str) -> &str {
-    if let Some(rest) = message.strip_prefix("Error:") {
-        rest.trim_start()
-    } else {
-        message
-    }
+  if let Some(rest) = message.strip_prefix("Error:") {
+    rest.trim_start()
+  } else {
+    message
+  }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+  use super::*;
 
-    #[test]
-    fn first_line_trims_the_tail() {
-        assert_eq!(first_line("line one\nline two\n"), "line one");
-        assert_eq!(first_line("  padded  "), "padded");
-    }
+  #[test]
+  fn first_line_trims_the_tail() {
+    assert_eq!(first_line("line one\nline two\n"), "line one");
+    assert_eq!(first_line("  padded  "), "padded");
+  }
 
-    #[test]
-    fn truncate_marks_the_cut() {
-        assert_eq!(truncate_text("short", 10), "short");
-        assert_eq!(truncate_text("  a long summary  ", 7), "a long ...");
-    }
+  #[test]
+  fn truncate_marks_the_cut() {
+    assert_eq!(truncate_text("short", 10), "short");
+    assert_eq!(truncate_text("  a long summary  ", 7), "a long ...");
+  }
 
-    #[test]
-    fn error_prefix_strips_only_the_prefix() {
-        assert_eq!(error_message("Error: boom"), "boom");
-        assert_eq!(error_message("boom"), "boom");
-    }
+  #[test]
+  fn error_prefix_strips_only_the_prefix() {
+    assert_eq!(error_message("Error: boom"), "boom");
+    assert_eq!(error_message("boom"), "boom");
+  }
 }
 
 #[cfg(test)]
 mod open_enum_tests {
-    use super::{EventClass, LogLevel};
+  use super::{EventClass, LogLevel};
 
-    #[test]
-    fn event_class_round_trips_kebab_words() {
-        let known = EventClass::parse("command-failure");
-        assert_eq!(known, EventClass::CommandFailure);
-        assert_eq!(
-            serde_json::to_string(&known).expect("serialize"),
-            "\"command-failure\""
-        );
-        let unknown = EventClass::parse("worker-freeze");
-        assert_eq!(unknown, EventClass::Other("worker-freeze".to_owned()));
-        assert_eq!(
-            serde_json::to_string(&unknown).expect("serialize"),
-            "\"worker-freeze\""
-        );
-    }
+  #[test]
+  fn event_class_round_trips_kebab_words() {
+    let known = EventClass::parse("command-failure");
+    assert_eq!(known, EventClass::CommandFailure);
+    assert_eq!(
+      serde_json::to_string(&known).expect("serialize"),
+      "\"command-failure\""
+    );
+    let unknown = EventClass::parse("worker-freeze");
+    assert_eq!(unknown, EventClass::Other("worker-freeze".to_owned()));
+    assert_eq!(
+      serde_json::to_string(&unknown).expect("serialize"),
+      "\"worker-freeze\""
+    );
+  }
 
-    #[test]
-    fn log_level_round_trips_known_and_unknown_words() {
-        let known = LogLevel::parse("error");
-        assert_eq!(known, LogLevel::Error);
-        assert_eq!(known.as_str(), "error");
-        let unknown = LogLevel::parse("trace");
-        assert_eq!(unknown, LogLevel::Other("trace".to_owned()));
-        assert_eq!(unknown.as_str(), "trace");
-    }
+  #[test]
+  fn log_level_round_trips_known_and_unknown_words() {
+    let known = LogLevel::parse("error");
+    assert_eq!(known, LogLevel::Error);
+    assert_eq!(known.as_str(), "error");
+    let unknown = LogLevel::parse("trace");
+    assert_eq!(unknown, LogLevel::Other("trace".to_owned()));
+    assert_eq!(unknown.as_str(), "trace");
+  }
 }

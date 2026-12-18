@@ -14,10 +14,10 @@
 //   values (screen coordinates, byte counts, timestamps); guarded
 //   conversions would add panic paths the bounds guarantee away.
 #![allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss
+  clippy::cast_possible_truncation,
+  clippy::cast_possible_wrap,
+  clippy::cast_sign_loss,
+  clippy::cast_precision_loss
 )]
 // - the render routes are flat tables (one arm per route); splitting them
 //   would add indirection without changing the flow.
@@ -50,87 +50,87 @@ use headless::options;
 use serde_json::{json, Value};
 
 impl MockSupervisor {
-    /// Serve one connection: attach an empty session, then stream one
-    /// scripted assistant turn per prompt.
-    fn serve(self) {
-        let (stream, mut writer) = self.accept(&[]);
+  /// Serve one connection: attach an empty session, then stream one
+  /// scripted assistant turn per prompt.
+  fn serve(self) {
+    let (stream, mut writer) = self.accept(&[]);
 
-        for request in commands::read(stream) {
-            let (id, command_type, _) = request.parts();
-            match command_type {
-                "create" => {
-                    write_json(
-                        &mut writer,
-                        &json!({
-                            "type": "response",
-                            "id": id,
-                            "command": "create",
-                            "success": true,
-                            "data": {
-                                "activeSessionId": "s1",
-                                "id": "s1",
-                                "sessionId": "sess-1",
-                                "sessionFile": "/tmp/sess-1.jsonl",
-                            },
-                        }),
-                    );
-                }
-                "attach" => {
-                    write_json(&mut writer, &attach_data(id, "speed session"));
-                }
-                "get_session_stats" => {
-                    write_json(
-                        &mut writer,
-                        &json!({
-                            "type": "response",
-                            "id": id,
-                            "command": "get_session_stats",
-                            "success": true,
-                            "data": {
-                                "contextUsage": { "tokens": 1200, "contextWindow": 200_000 },
-                                "cost": 0.01,
-                            },
-                        }),
-                    );
-                }
-                "prompt" => {
-                    write_json(
-                        &mut writer,
-                        &json!({
-                            "type": "response",
-                            "id": id,
-                            "command": "prompt",
-                            "success": true,
-                        }),
-                    );
-                    stream_turn(&mut writer);
-                }
-                "detach" => {
-                    write_json(
-                        &mut writer,
-                        &json!({
-                            "type": "response",
-                            "id": id,
-                            "command": "detach",
-                            "success": true,
-                        }),
-                    );
-                }
-                _ => {
-                    write_json(
-                        &mut writer,
-                        &json!({
-                            "type": "response",
-                            "id": id,
-                            "command": command_type,
-                            "success": true,
-                            "data": {},
-                        }),
-                    );
-                }
-            }
+    for request in commands::read(stream) {
+      let (id, command_type, _) = request.parts();
+      match command_type {
+        "create" => {
+          write_json(
+            &mut writer,
+            &json!({
+                "type": "response",
+                "id": id,
+                "command": "create",
+                "success": true,
+                "data": {
+                    "activeSessionId": "s1",
+                    "id": "s1",
+                    "sessionId": "sess-1",
+                    "sessionFile": "/tmp/sess-1.jsonl",
+                },
+            }),
+          );
         }
+        "attach" => {
+          write_json(&mut writer, &attach_data(id, "speed session"));
+        }
+        "get_session_stats" => {
+          write_json(
+            &mut writer,
+            &json!({
+                "type": "response",
+                "id": id,
+                "command": "get_session_stats",
+                "success": true,
+                "data": {
+                    "contextUsage": { "tokens": 1200, "contextWindow": 200_000 },
+                    "cost": 0.01,
+                },
+            }),
+          );
+        }
+        "prompt" => {
+          write_json(
+            &mut writer,
+            &json!({
+                "type": "response",
+                "id": id,
+                "command": "prompt",
+                "success": true,
+            }),
+          );
+          stream_turn(&mut writer);
+        }
+        "detach" => {
+          write_json(
+            &mut writer,
+            &json!({
+                "type": "response",
+                "id": id,
+                "command": "detach",
+                "success": true,
+            }),
+          );
+        }
+        _ => {
+          write_json(
+            &mut writer,
+            &json!({
+                "type": "response",
+                "id": id,
+                "command": command_type,
+                "success": true,
+                "data": {},
+            }),
+          );
+        }
+      }
     }
+  }
 }
 
 /// One scripted assistant turn: a streamed start, one delta, and a
@@ -138,73 +138,74 @@ impl MockSupervisor {
 /// `message_end` timestamp is set at provider stream start, so the completed
 /// message spans a real wall-clock window).
 fn stream_turn(writer: &mut UnixStream) {
-    let event = |payload: Value| json!({ "type": "session_event", "activeSessionId": "s1", "event": payload });
-    let stream_start_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as i64)
-        - 1500;
-    write_json(writer, &event(json!({ "type": "turn_start" })));
-    write_json(
-        writer,
-        &event(json!({
-            "type": "message_start",
-            "message": streamed_message("", stream_start_ms),
-            "assistantMessageEvent": { "type": "start" },
-        })),
-    );
-    write_json(
-        writer,
-        &event(json!({
-            "type": "message_update",
-            "message": streamed_message("thinking through it", stream_start_ms),
-            "assistantMessageEvent": { "type": "text_delta", "delta": "thinking through it" },
-        })),
-    );
-    write_json(
-        writer,
-        &event(json!({
-            "type": "message_end",
-            "message": {
-                "role": "assistant",
-                "content": [{ "type": "text", "text": "all done" }],
-                "api": "scripted",
-                "provider": "scripted",
-                "model": "faux-1",
-                "usage": {
-                    "input": 100,
-                    "output": 300,
-                    "cacheRead": 0,
-                    "cacheWrite": 0,
-                    "totalTokens": 400,
-                    "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0 },
-                },
-                "stopReason": "stop",
-                "timestamp": stream_start_ms,
+  let event =
+    |payload: Value| json!({ "type": "session_event", "activeSessionId": "s1", "event": payload });
+  let stream_start_ms = std::time::SystemTime::now()
+    .duration_since(std::time::UNIX_EPOCH)
+    .map_or(0, |d| d.as_millis() as i64)
+    - 1500;
+  write_json(writer, &event(json!({ "type": "turn_start" })));
+  write_json(
+    writer,
+    &event(json!({
+        "type": "message_start",
+        "message": streamed_message("", stream_start_ms),
+        "assistantMessageEvent": { "type": "start" },
+    })),
+  );
+  write_json(
+    writer,
+    &event(json!({
+        "type": "message_update",
+        "message": streamed_message("thinking through it", stream_start_ms),
+        "assistantMessageEvent": { "type": "text_delta", "delta": "thinking through it" },
+    })),
+  );
+  write_json(
+    writer,
+    &event(json!({
+        "type": "message_end",
+        "message": {
+            "role": "assistant",
+            "content": [{ "type": "text", "text": "all done" }],
+            "api": "scripted",
+            "provider": "scripted",
+            "model": "faux-1",
+            "usage": {
+                "input": 100,
+                "output": 300,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "totalTokens": 400,
+                "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0 },
             },
-        })),
-    );
-    write_json(writer, &event(json!({ "type": "turn_end" })));
-    write_json(
-        writer,
-        &event(json!({ "type": "agent_end", "messages": [] })),
-    );
+            "stopReason": "stop",
+            "timestamp": stream_start_ms,
+        },
+    })),
+  );
+  write_json(writer, &event(json!({ "type": "turn_end" })));
+  write_json(
+    writer,
+    &event(json!({ "type": "agent_end", "messages": [] })),
+  );
 }
 
 /// A streaming assistant message whose one text block is `text`.
 fn streamed_message(text: &str, timestamp: i64) -> Value {
-    json!({
-        "role": "assistant",
-        "content": [{ "type": "text", "text": text }],
-        "api": "scripted",
-        "provider": "scripted",
-        "model": "faux-1",
-        "usage": {
-            "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 0,
-            "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0 },
-        },
-        "stopReason": "stop",
-        "timestamp": timestamp,
-    })
+  json!({
+      "role": "assistant",
+      "content": [{ "type": "text", "text": text }],
+      "api": "scripted",
+      "provider": "scripted",
+      "model": "faux-1",
+      "usage": {
+          "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 0,
+          "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0 },
+      },
+      "stopReason": "stop",
+      "timestamp": timestamp,
+  })
 }
 
 /// Run the headless plan against a fresh mock supervisor and return the
@@ -217,65 +218,65 @@ use plan::run_plan;
 /// stats and the row so later frames render no readout.
 #[test]
 fn speed_command_toggles_the_footer_readout() {
-    let steps = vec![
-        HeadlessStep::Submit("/speed".to_string()),
-        HeadlessStep::WaitMs(100),
-        HeadlessStep::Submit("hello".to_string()),
-        HeadlessStep::WaitIdle { timeout_ms: 10_000 },
-        HeadlessStep::WaitMs(200),
-        HeadlessStep::Submit("/speed off".to_string()),
-        HeadlessStep::WaitMs(300),
-        HeadlessStep::Submit("hello again".to_string()),
-        HeadlessStep::WaitIdle { timeout_ms: 10_000 },
-        HeadlessStep::WaitMs(300),
-    ];
-    let frames = run_plan(steps);
-    assert!(!frames.is_empty(), "frames were captured");
-    let all = frames.join("\n");
-    assert!(
-        all.contains("Speed display on")
-            && all.contains("footer shows output tok/s per model response and a session average"),
-        "the enable note rendered:\n{all}"
-    );
-    assert!(
-        all.contains("Speed display off"),
-        "the disable note rendered:\n{all}"
-    );
-    // The readout row: a dock line that starts with the rate (the dim
-    // footer renders exactly the speed text) — distinct from the status
-    // notes, which carry "tok/s" mid-sentence.
-    let readout_row = |frame: &str| {
-        frame.lines().any(|line| {
-            line.trim_start().starts_with(|c: char| c.is_ascii_digit()) && line.contains("tok/s")
-        })
-    };
-    assert!(
-        frames.iter().any(|frame| readout_row(frame)),
-        "the footer readout rendered after the completed response:\n{all}"
-    );
-    let tail = frames
-        .iter()
-        .rev()
-        .find(|frame| frame.contains("all done"))
-        .expect("the second turn's completed message rendered");
-    assert!(
-        !readout_row(tail),
-        "the readout is gone after /speed off:\n{tail}"
-    );
+  let steps = vec![
+    HeadlessStep::Submit("/speed".to_string()),
+    HeadlessStep::WaitMs(100),
+    HeadlessStep::Submit("hello".to_string()),
+    HeadlessStep::WaitIdle { timeout_ms: 10_000 },
+    HeadlessStep::WaitMs(200),
+    HeadlessStep::Submit("/speed off".to_string()),
+    HeadlessStep::WaitMs(300),
+    HeadlessStep::Submit("hello again".to_string()),
+    HeadlessStep::WaitIdle { timeout_ms: 10_000 },
+    HeadlessStep::WaitMs(300),
+  ];
+  let frames = run_plan(steps);
+  assert!(!frames.is_empty(), "frames were captured");
+  let all = frames.join("\n");
+  assert!(
+    all.contains("Speed display on")
+      && all.contains("footer shows output tok/s per model response and a session average"),
+    "the enable note rendered:\n{all}"
+  );
+  assert!(
+    all.contains("Speed display off"),
+    "the disable note rendered:\n{all}"
+  );
+  // The readout row: a dock line that starts with the rate (the dim
+  // footer renders exactly the speed text) — distinct from the status
+  // notes, which carry "tok/s" mid-sentence.
+  let readout_row = |frame: &str| {
+    frame.lines().any(|line| {
+      line.trim_start().starts_with(|c: char| c.is_ascii_digit()) && line.contains("tok/s")
+    })
+  };
+  assert!(
+    frames.iter().any(|frame| readout_row(frame)),
+    "the footer readout rendered after the completed response:\n{all}"
+  );
+  let tail = frames
+    .iter()
+    .rev()
+    .find(|frame| frame.contains("all done"))
+    .expect("the second turn's completed message rendered");
+  assert!(
+    !readout_row(tail),
+    "the readout is gone after /speed off:\n{tail}"
+  );
 }
 
 /// The usage error keeps the TS wording and the editor's submit path stays
 /// usable afterwards.
 #[test]
 fn speed_command_rejects_bad_args() {
-    let steps = vec![
-        HeadlessStep::Submit("/speed maybe".to_string()),
-        HeadlessStep::WaitMs(200),
-    ];
-    let frames = run_plan(steps);
-    let all = frames.join("\n");
-    assert!(
-        all.contains("Usage: /speed [on|off]"),
-        "the usage error rendered:\n{all}"
-    );
+  let steps = vec![
+    HeadlessStep::Submit("/speed maybe".to_string()),
+    HeadlessStep::WaitMs(200),
+  ];
+  let frames = run_plan(steps);
+  let all = frames.join("\n");
+  assert!(
+    all.contains("Usage: /speed [on|off]"),
+    "the usage error rendered:\n{all}"
+  );
 }

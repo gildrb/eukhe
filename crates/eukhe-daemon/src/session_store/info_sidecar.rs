@@ -25,12 +25,12 @@ const INFO_SIDECAR_VERSION: u32 = 1;
 /// The on-disk envelope: the version gate plus the scan state.
 #[derive(Serialize, Deserialize)]
 struct InfoSidecar {
-    version: u32,
-    state: SessionScanState,
+  version: u32,
+  state: SessionScanState,
 }
 
 fn sidecar_path(path: &Path) -> PathBuf {
-    path.with_extension("info-cache.json")
+  path.with_extension("info-cache.json")
 }
 
 /// Load the persisted scan state for `path`: `None` on any failure - a
@@ -38,9 +38,9 @@ fn sidecar_path(path: &Path) -> PathBuf {
 /// serve - so the caller scans cold, exactly as it does without one.
 #[must_use]
 pub(super) fn load(path: &Path) -> Option<SessionScanState> {
-    let data = std::fs::read(sidecar_path(path)).ok()?;
-    let sidecar: InfoSidecar = serde_json::from_slice(&data).ok()?;
-    (sidecar.version == INFO_SIDECAR_VERSION).then_some(sidecar.state)
+  let data = std::fs::read(sidecar_path(path)).ok()?;
+  let sidecar: InfoSidecar = serde_json::from_slice(&data).ok()?;
+  (sidecar.version == INFO_SIDECAR_VERSION).then_some(sidecar.state)
 }
 
 /// The lease-release write: persist the cached scan state for `path` (the
@@ -53,38 +53,38 @@ pub(super) fn load(path: &Path) -> Option<SessionScanState> {
 /// write costs the next open its warm resume, nothing more - the same
 /// error policy as the window sidecar's flush.
 pub(crate) fn persist_info_sidecar(path: &Path) {
-    let Some(state) = session_info_cache().lock().ok().and_then(|cache| {
-        cache
-            .states
-            .get(path)
-            .map(SessionScanState::clone_for_resume)
-    }) else {
-        return;
-    };
-    let temp = path.with_extension(format!("info-cache-{}.tmp", uuid::Uuid::new_v4()));
-    let result = (|| {
-        // Buffered: the serialized state is megabytes of small map
-        // entries, and an unbuffered file writer would turn every
-        // serialized fragment into its own write syscall.
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        // The sidecar carries message text (the search corpus, the first
-        // message): the temp is owner-only like the session files
-        // (`persist.rs`'s writer), and the rename carries the mode onto
-        // the sidecar.
-        eukhe_core::platform::perms::set_private_mode(&mut options);
-        let mut file = io::BufWriter::new(options.open(&temp)?);
-        serde_json::to_writer(
-            &mut file,
-            &InfoSidecar {
-                version: INFO_SIDECAR_VERSION,
-                state,
-            },
-        )?;
-        file.flush()?;
-        std::fs::rename(&temp, sidecar_path(path))
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&temp);
-    }
+  let Some(state) = session_info_cache().lock().ok().and_then(|cache| {
+    cache
+      .states
+      .get(path)
+      .map(SessionScanState::clone_for_resume)
+  }) else {
+    return;
+  };
+  let temp = path.with_extension(format!("info-cache-{}.tmp", uuid::Uuid::new_v4()));
+  let result = (|| {
+    // Buffered: the serialized state is megabytes of small map
+    // entries, and an unbuffered file writer would turn every
+    // serialized fragment into its own write syscall.
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    // The sidecar carries message text (the search corpus, the first
+    // message): the temp is owner-only like the session files
+    // (`persist.rs`'s writer), and the rename carries the mode onto
+    // the sidecar.
+    eukhe_core::platform::perms::set_private_mode(&mut options);
+    let mut file = io::BufWriter::new(options.open(&temp)?);
+    serde_json::to_writer(
+      &mut file,
+      &InfoSidecar {
+        version: INFO_SIDECAR_VERSION,
+        state,
+      },
+    )?;
+    file.flush()?;
+    std::fs::rename(&temp, sidecar_path(path))
+  })();
+  if result.is_err() {
+    let _ = std::fs::remove_file(&temp);
+  }
 }

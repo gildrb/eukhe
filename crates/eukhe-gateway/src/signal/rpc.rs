@@ -31,279 +31,279 @@ const WRITE_QUEUE: usize = 64;
 /// A JSON-RPC notification of `signal-cli` (`receive`).
 #[derive(Debug, Deserialize)]
 pub(super) struct Notification {
-    pub(super) method: String,
-    pub(super) params: Value,
+  pub(super) method: String,
+  pub(super) params: Value,
 }
 
 /// A handle to the supervised `signal-cli` child. Cheap to clone.
 #[derive(Clone)]
 pub(super) struct Rpc {
-    shared: Arc<Shared>,
+  shared: Arc<Shared>,
 }
 
 struct Shared {
-    next_id: AtomicU64,
-    link: Mutex<Link>,
+  next_id: AtomicU64,
+  link: Mutex<Link>,
 }
 
 /// The current child, or why there is none.
 enum Link {
-    Up {
-        writer: mpsc::Sender<String>,
-        pending: HashMap<u64, oneshot::Sender<Result<Value>>>,
-    },
-    Down {
-        reason: String,
-    },
+  Up {
+    writer: mpsc::Sender<String>,
+    pending: HashMap<u64, oneshot::Sender<Result<Value>>>,
+  },
+  Down {
+    reason: String,
+  },
 }
 
 /// One running child and the tasks that serve it.
 struct Running {
-    child: Child,
-    stdout: Lines<BufReader<ChildStdout>>,
-    writer: JoinHandle<Result<()>>,
+  child: Child,
+  stdout: Lines<BufReader<ChildStdout>>,
+  writer: JoinHandle<Result<()>>,
 }
 
 #[derive(Serialize)]
 struct Request<'a, P> {
-    jsonrpc: &'static str,
-    id: u64,
-    method: &'static str,
-    params: &'a P,
+  jsonrpc: &'static str,
+  id: u64,
+  method: &'static str,
+  params: &'a P,
 }
 
 /// One stdout line of `signal-cli`.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Frame {
-    Notification(Notification),
-    Response(Response),
+  Notification(Notification),
+  Response(Response),
 }
 
 #[derive(Deserialize)]
 struct Response {
-    /// Null when `signal-cli` could not read the request's id.
-    id: Option<u64>,
-    #[serde(flatten)]
-    outcome: Outcome,
+  /// Null when `signal-cli` could not read the request's id.
+  id: Option<u64>,
+  #[serde(flatten)]
+  outcome: Outcome,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Outcome {
-    Result(Value),
-    Error(RpcError),
+  Result(Value),
+  Error(RpcError),
 }
 
 #[derive(Deserialize)]
 struct RpcError {
-    code: i64,
-    message: String,
+  code: i64,
+  message: String,
 }
 
 impl Shared {
-    /// Whichever arrives first, a reply or the timeout, retires the request.
-    async fn take_waiter(&self, id: u64) -> Option<oneshot::Sender<Result<Value>>> {
-        match &mut *self.link.lock().await {
-            Link::Up { pending, .. } => pending.remove(&id),
-            Link::Down { .. } => None,
-        }
+  /// Whichever arrives first, a reply or the timeout, retires the request.
+  async fn take_waiter(&self, id: u64) -> Option<oneshot::Sender<Result<Value>>> {
+    match &mut *self.link.lock().await {
+      Link::Up { pending, .. } => pending.remove(&id),
+      Link::Down { .. } => None,
     }
+  }
 
-    /// Marks the link down and fails every request still waiting on it.
-    async fn go_down(&self, reason: &str) {
-        let previous = std::mem::replace(
-            &mut *self.link.lock().await,
-            Link::Down {
-                reason: reason.to_owned(),
-            },
-        );
-        if let Link::Up { pending, .. } = previous {
-            for waiter in pending.into_values() {
-                // A closed receiver is a request that already gave up.
-                let _ = waiter.send(Err(anyhow!(
-                    "signal-cli stopped before it answered: {reason}"
-                )));
-            }
-        }
+  /// Marks the link down and fails every request still waiting on it.
+  async fn go_down(&self, reason: &str) {
+    let previous = std::mem::replace(
+      &mut *self.link.lock().await,
+      Link::Down {
+        reason: reason.to_owned(),
+      },
+    );
+    if let Link::Up { pending, .. } = previous {
+      for waiter in pending.into_values() {
+        // A closed receiver is a request that already gave up.
+        let _ = waiter.send(Err(anyhow!(
+          "signal-cli stopped before it answered: {reason}"
+        )));
+      }
     }
+  }
 }
 
 impl Rpc {
-    /// Starts `<cli_path> -a <account> jsonRpc` and its supervisor.
-    /// Notifications go to `notifications`; the supervisor stops when that
-    /// channel closes.
-    #[tracing::instrument(skip_all, fields(cli_path = %cli_path.display()))]
-    pub(super) async fn start(
-        cli_path: PathBuf,
-        account: String,
-        notifications: mpsc::UnboundedSender<Notification>,
-    ) -> Result<Rpc> {
-        let shared = Arc::new(Shared {
-            next_id: AtomicU64::new(1),
-            link: Mutex::new(Link::Down {
-                reason: "signal-cli is starting".to_owned(),
-            }),
-        });
-        let running = launch(&shared, &cli_path, &account).await?;
-        tokio::spawn(supervise(
-            Arc::clone(&shared),
-            cli_path,
-            account,
-            running,
-            notifications,
-        ));
-        Ok(Rpc { shared })
-    }
+  /// Starts `<cli_path> -a <account> jsonRpc` and its supervisor.
+  /// Notifications go to `notifications`; the supervisor stops when that
+  /// channel closes.
+  #[tracing::instrument(skip_all, fields(cli_path = %cli_path.display()))]
+  pub(super) async fn start(
+    cli_path: PathBuf,
+    account: String,
+    notifications: mpsc::UnboundedSender<Notification>,
+  ) -> Result<Rpc> {
+    let shared = Arc::new(Shared {
+      next_id: AtomicU64::new(1),
+      link: Mutex::new(Link::Down {
+        reason: "signal-cli is starting".to_owned(),
+      }),
+    });
+    let running = launch(&shared, &cli_path, &account).await?;
+    tokio::spawn(supervise(
+      Arc::clone(&shared),
+      cli_path,
+      account,
+      running,
+      notifications,
+    ));
+    Ok(Rpc { shared })
+  }
 
-    /// Sends one request and waits up to 30 s for its result.
-    #[tracing::instrument(level = "debug", skip(self, params))]
-    pub(super) async fn call<P, R>(&self, method: &'static str, params: &P) -> Result<R>
-    where
-        P: Serialize + Sync,
-        R: DeserializeOwned,
-    {
-        let id = self.shared.next_id.fetch_add(1, Ordering::Relaxed);
-        let mut line = serde_json::to_string(&Request {
-            jsonrpc: "2.0",
-            id,
-            method,
-            params,
-        })
-        .with_context(|| format!("failed to encode the signal-cli {method} request"))?;
-        line.push('\n');
-        let (waiter, answer) = oneshot::channel();
-        let writer = match &mut *self.shared.link.lock().await {
-            Link::Up { writer, pending } => {
-                pending.insert(id, waiter);
-                writer.clone()
-            }
-            Link::Down { reason } => bail!("signal-cli is not running: {reason}"),
-        };
-        let exchange = async {
-            writer
-                .send(line)
-                .await
-                .map_err(|_| anyhow!("signal-cli stopped before the request was written"))?;
-            answer
-                .await
-                .map_err(|_| anyhow!("signal-cli dropped the request"))?
-        };
-        let Ok(result) = tokio::time::timeout(REQUEST_TIMEOUT, exchange).await else {
-            self.shared.take_waiter(id).await;
-            bail!(
-                "signal-cli did not answer {method} within {} s",
-                REQUEST_TIMEOUT.as_secs()
-            )
-        };
-        let result = result.with_context(|| format!("signal-cli {method} failed"))?;
-        serde_json::from_value(result)
-            .with_context(|| format!("signal-cli {method} returned an unexpected result"))
-    }
+  /// Sends one request and waits up to 30 s for its result.
+  #[tracing::instrument(level = "debug", skip(self, params))]
+  pub(super) async fn call<P, R>(&self, method: &'static str, params: &P) -> Result<R>
+  where
+    P: Serialize + Sync,
+    R: DeserializeOwned,
+  {
+    let id = self.shared.next_id.fetch_add(1, Ordering::Relaxed);
+    let mut line = serde_json::to_string(&Request {
+      jsonrpc: "2.0",
+      id,
+      method,
+      params,
+    })
+    .with_context(|| format!("failed to encode the signal-cli {method} request"))?;
+    line.push('\n');
+    let (waiter, answer) = oneshot::channel();
+    let writer = match &mut *self.shared.link.lock().await {
+      Link::Up { writer, pending } => {
+        pending.insert(id, waiter);
+        writer.clone()
+      }
+      Link::Down { reason } => bail!("signal-cli is not running: {reason}"),
+    };
+    let exchange = async {
+      writer
+        .send(line)
+        .await
+        .map_err(|_| anyhow!("signal-cli stopped before the request was written"))?;
+      answer
+        .await
+        .map_err(|_| anyhow!("signal-cli dropped the request"))?
+    };
+    let Ok(result) = tokio::time::timeout(REQUEST_TIMEOUT, exchange).await else {
+      self.shared.take_waiter(id).await;
+      bail!(
+        "signal-cli did not answer {method} within {} s",
+        REQUEST_TIMEOUT.as_secs()
+      )
+    };
+    let result = result.with_context(|| format!("signal-cli {method} failed"))?;
+    serde_json::from_value(result)
+      .with_context(|| format!("signal-cli {method} returned an unexpected result"))
+  }
 
-    /// Sends one request whose answer the caller does not read (typing,
-    /// a read receipt): it fails only when the request does.
-    pub(super) async fn notify<P>(&self, method: &'static str, params: &P) -> Result<()>
-    where
-        P: Serialize + Sync,
-    {
-        let _: IgnoredAny = self.call(method, params).await?;
-        Ok(())
-    }
+  /// Sends one request whose answer the caller does not read (typing,
+  /// a read receipt): it fails only when the request does.
+  pub(super) async fn notify<P>(&self, method: &'static str, params: &P) -> Result<()>
+  where
+    P: Serialize + Sync,
+  {
+    let _: IgnoredAny = self.call(method, params).await?;
+    Ok(())
+  }
 }
 
 /// Spawns one child, its stdin writer and stderr forwarder, and marks the
 /// link up.
 #[tracing::instrument(skip_all)]
 async fn launch(shared: &Shared, cli_path: &Path, account: &str) -> Result<Running> {
-    let mut child = Command::new(cli_path)
-        .arg("-a")
-        .arg(account)
-        .arg("jsonRpc")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .with_context(|| format!("failed to start {}", cli_path.display()))?;
-    let mut stdin = child.stdin.take().context("signal-cli has no stdin pipe")?;
-    let stdout = child
-        .stdout
-        .take()
-        .context("signal-cli has no stdout pipe")?;
-    let stderr = child
-        .stderr
-        .take()
-        .context("signal-cli has no stderr pipe")?;
-    tokio::spawn(async move {
-        let mut lines = BufReader::new(stderr).lines();
-        while let Some(line) = lines.next_line().await.unwrap_or_else(|error| {
-            tracing::warn!(%error, "failed to read signal-cli stderr");
-            None
-        }) {
-            tracing::warn!(target: "signal_cli", "{line}");
-        }
-    });
-    let (writer, mut requests) = mpsc::channel::<String>(WRITE_QUEUE);
-    let writer_task = tokio::spawn(async move {
-        while let Some(line) = requests.recv().await {
-            stdin
-                .write_all(line.as_bytes())
-                .await
-                .context("failed to write to signal-cli stdin")?;
-            stdin
-                .flush()
-                .await
-                .context("failed to flush signal-cli stdin")?;
-        }
-        Ok(())
-    });
-    *shared.link.lock().await = Link::Up {
-        writer,
-        pending: HashMap::new(),
-    };
-    tracing::info!(pid = ?child.id(), "signal-cli started");
-    Ok(Running {
-        child,
-        stdout: BufReader::new(stdout).lines(),
-        writer: writer_task,
-    })
+  let mut child = Command::new(cli_path)
+    .arg("-a")
+    .arg(account)
+    .arg("jsonRpc")
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .kill_on_drop(true)
+    .spawn()
+    .with_context(|| format!("failed to start {}", cli_path.display()))?;
+  let mut stdin = child.stdin.take().context("signal-cli has no stdin pipe")?;
+  let stdout = child
+    .stdout
+    .take()
+    .context("signal-cli has no stdout pipe")?;
+  let stderr = child
+    .stderr
+    .take()
+    .context("signal-cli has no stderr pipe")?;
+  tokio::spawn(async move {
+    let mut lines = BufReader::new(stderr).lines();
+    while let Some(line) = lines.next_line().await.unwrap_or_else(|error| {
+      tracing::warn!(%error, "failed to read signal-cli stderr");
+      None
+    }) {
+      tracing::warn!(target: "signal_cli", "{line}");
+    }
+  });
+  let (writer, mut requests) = mpsc::channel::<String>(WRITE_QUEUE);
+  let writer_task = tokio::spawn(async move {
+    while let Some(line) = requests.recv().await {
+      stdin
+        .write_all(line.as_bytes())
+        .await
+        .context("failed to write to signal-cli stdin")?;
+      stdin
+        .flush()
+        .await
+        .context("failed to flush signal-cli stdin")?;
+    }
+    Ok(())
+  });
+  *shared.link.lock().await = Link::Up {
+    writer,
+    pending: HashMap::new(),
+  };
+  tracing::info!(pid = ?child.id(), "signal-cli started");
+  Ok(Running {
+    child,
+    stdout: BufReader::new(stdout).lines(),
+    writer: writer_task,
+  })
 }
 
 impl Response {
-    async fn deliver(self, shared: &Shared) {
-        let Some(id) = self.id else {
-            match self.outcome {
-                Outcome::Result(_) => {
-                    tracing::warn!("signal-cli sent a result without a request id");
-                }
-                Outcome::Error(error) => tracing::warn!(
-                    code = error.code,
-                    "signal-cli rejected a request: {}",
-                    error.message
-                ),
-            }
-            return;
-        };
-        let Some(waiter) = shared.take_waiter(id).await else {
-            tracing::debug!(id, "signal-cli answered an abandoned request");
-            return;
-        };
-        let result = match self.outcome {
-            Outcome::Result(value) => Ok(value),
-            Outcome::Error(error) => Err(anyhow!("{} (code {})", error.message, error.code)),
-        };
-        // A closed receiver is a request that already gave up.
-        let _ = waiter.send(result);
-    }
+  async fn deliver(self, shared: &Shared) {
+    let Some(id) = self.id else {
+      match self.outcome {
+        Outcome::Result(_) => {
+          tracing::warn!("signal-cli sent a result without a request id");
+        }
+        Outcome::Error(error) => tracing::warn!(
+          code = error.code,
+          "signal-cli rejected a request: {}",
+          error.message
+        ),
+      }
+      return;
+    };
+    let Some(waiter) = shared.take_waiter(id).await else {
+      tracing::debug!(id, "signal-cli answered an abandoned request");
+      return;
+    };
+    let result = match self.outcome {
+      Outcome::Result(value) => Ok(value),
+      Outcome::Error(error) => Err(anyhow!("{} (code {})", error.message, error.code)),
+    };
+    // A closed receiver is a request that already gave up.
+    let _ = waiter.send(result);
+  }
 }
 
 impl Running {
-    async fn kill(&mut self) {
-        if let Err(kill) = self.child.kill().await {
-            tracing::warn!(error = %kill, "failed to kill signal-cli");
-        }
+  async fn kill(&mut self) {
+    if let Err(kill) = self.child.kill().await {
+      tracing::warn!(error = %kill, "failed to kill signal-cli");
     }
+  }
 }
 
 /// Serves the child until it exits, then restarts it with exponential
@@ -311,71 +311,69 @@ impl Running {
 /// notification receiver closes.
 #[tracing::instrument(skip_all)]
 async fn supervise(
-    shared: Arc<Shared>,
-    cli_path: PathBuf,
-    account: String,
-    mut running: Running,
-    notifications: mpsc::UnboundedSender<Notification>,
+  shared: Arc<Shared>,
+  cli_path: PathBuf,
+  account: String,
+  mut running: Running,
+  notifications: mpsc::UnboundedSender<Notification>,
 ) {
-    let mut backoff = BACKOFF_MIN;
-    loop {
-        let started = Instant::now();
-        let reason = loop {
-            tokio::select! {
-                () = notifications.closed() => {
-                    shared.go_down("the gateway stopped").await;
-                    return;
-                }
-                line = running.stdout.next_line() => match line {
-                    Ok(Some(line)) => match serde_json::from_str::<Frame>(&line) {
-                        Ok(Frame::Response(response)) => response.deliver(&shared).await,
-                        Ok(Frame::Notification(notification)) => {
-                            if notifications.send(notification).is_err() {
-                                shared.go_down("the gateway stopped").await;
-                                return;
-                            }
-                        }
-                        // The line may hold message text: log only the parse error.
-                        Err(error) => tracing::warn!(%error, "unrecognized signal-cli output line"),
-                    },
-                    Ok(None) => break match running.child.wait().await {
-                        Ok(status) => format!("it exited with {status}"),
-                        Err(error) => format!("waiting for it failed: {error}"),
-                    },
-                    Err(error) => {
-                        running.kill().await;
-                        break format!("reading its output failed: {error}");
-                    }
-                },
-                written = &mut running.writer => {
-                    running.kill().await;
-                    break match written {
-                        Ok(Ok(())) => "its request queue closed".to_owned(),
-                        Ok(Err(error)) => format!("{error:#}"),
-                        Err(error) => format!("its stdin writer failed: {error}"),
-                    };
-                }
-            }
-        };
-        shared.go_down(&reason).await;
-        if started.elapsed() >= HEALTHY_RUN {
-            backoff = BACKOFF_MIN;
-        }
-        tracing::warn!("signal-cli stopped ({reason}); restarting in {backoff:?}");
-        running = loop {
-            tokio::select! {
-                () = notifications.closed() => return,
-                () = tokio::time::sleep(backoff) => {}
-            }
-            backoff = (backoff * 2).min(BACKOFF_MAX);
-            match launch(&shared, &cli_path, &account).await {
-                Ok(running) => break running,
-                Err(error) => {
-                    tracing::warn!(
-                        "restarting signal-cli failed: {error:#}; retrying in {backoff:?}"
-                    );
-                }
-            }
-        };
+  let mut backoff = BACKOFF_MIN;
+  loop {
+    let started = Instant::now();
+    let reason = loop {
+      tokio::select! {
+          () = notifications.closed() => {
+              shared.go_down("the gateway stopped").await;
+              return;
+          }
+          line = running.stdout.next_line() => match line {
+              Ok(Some(line)) => match serde_json::from_str::<Frame>(&line) {
+                  Ok(Frame::Response(response)) => response.deliver(&shared).await,
+                  Ok(Frame::Notification(notification)) => {
+                      if notifications.send(notification).is_err() {
+                          shared.go_down("the gateway stopped").await;
+                          return;
+                      }
+                  }
+                  // The line may hold message text: log only the parse error.
+                  Err(error) => tracing::warn!(%error, "unrecognized signal-cli output line"),
+              },
+              Ok(None) => break match running.child.wait().await {
+                  Ok(status) => format!("it exited with {status}"),
+                  Err(error) => format!("waiting for it failed: {error}"),
+              },
+              Err(error) => {
+                  running.kill().await;
+                  break format!("reading its output failed: {error}");
+              }
+          },
+          written = &mut running.writer => {
+              running.kill().await;
+              break match written {
+                  Ok(Ok(())) => "its request queue closed".to_owned(),
+                  Ok(Err(error)) => format!("{error:#}"),
+                  Err(error) => format!("its stdin writer failed: {error}"),
+              };
+          }
+      }
+    };
+    shared.go_down(&reason).await;
+    if started.elapsed() >= HEALTHY_RUN {
+      backoff = BACKOFF_MIN;
     }
+    tracing::warn!("signal-cli stopped ({reason}); restarting in {backoff:?}");
+    running = loop {
+      tokio::select! {
+          () = notifications.closed() => return,
+          () = tokio::time::sleep(backoff) => {}
+      }
+      backoff = (backoff * 2).min(BACKOFF_MAX);
+      match launch(&shared, &cli_path, &account).await {
+        Ok(running) => break running,
+        Err(error) => {
+          tracing::warn!("restarting signal-cli failed: {error:#}; retrying in {backoff:?}");
+        }
+      }
+    };
+  }
 }

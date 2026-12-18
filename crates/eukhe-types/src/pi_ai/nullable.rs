@@ -12,13 +12,13 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 // serde's `with` contract passes the field by reference.
 #[allow(clippy::ref_option)]
 pub fn serialize<S: Serializer, T: Serialize>(
-    value: &Option<Option<T>>,
-    serializer: S,
+  value: &Option<Option<T>>,
+  serializer: S,
 ) -> Result<S::Ok, S::Error> {
-    match value {
-        Some(Some(inner)) => inner.serialize(serializer),
-        Some(None) | None => serializer.serialize_none(),
-    }
+  match value {
+    Some(Some(inner)) => inner.serialize(serializer),
+    Some(None) | None => serializer.serialize_none(),
+  }
 }
 
 /// Deserialize a present field; absence is handled by `#[serde(default)]`.
@@ -27,7 +27,7 @@ pub fn serialize<S: Serializer, T: Serialize>(
 ///
 /// Returns the deserializer's error.
 pub fn deserialize<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
-    deserializer: D,
+  deserializer: D,
 ) -> Result<Option<Option<T>>, D::Error> {
-    Option::<T>::deserialize(deserializer).map(Some)
+  Option::<T>::deserialize(deserializer).map(Some)
 }

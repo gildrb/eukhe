@@ -16,7 +16,7 @@ use eukhe_bend::{expect_core, Entry};
 /// build ([`expect_core`]).
 #[must_use]
 pub fn to_codemode_identifier(name: &str) -> String {
-    expect_core(Entry::CodemodeId, codemode_id::identifier(name))
+  expect_core(Entry::CodemodeId, codemode_id::identifier(name))
 }
 
 /// Whether `text` is an identifier scripts can write bare: not empty, an
@@ -26,16 +26,16 @@ pub fn to_codemode_identifier(name: &str) -> String {
 ///
 /// As [`to_codemode_identifier`].
 pub(crate) fn is_codemode_identifier(text: &str) -> bool {
-    expect_core(Entry::CodemodeId, codemode_id::is_identifier(text))
+  expect_core(Entry::CodemodeId, codemode_id::is_identifier(text))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+  use super::*;
 
-    #[test]
-    fn reaches_the_core() {
-        assert_eq!(to_codemode_identifier("my-tool"), "my_tool");
-        assert!(is_codemode_identifier("tools"));
-    }
+  #[test]
+  fn reaches_the_core() {
+    assert_eq!(to_codemode_identifier("my-tool"), "my_tool");
+    assert!(is_codemode_identifier("tools"));
+  }
 }

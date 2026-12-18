@@ -5,21 +5,21 @@
 
 /// One golden task.
 pub struct Task {
-    pub id: &'static str,
-    /// The work order.
-    pub prompt: &'static str,
-    /// Three context messages for the running work (fold in, keep course).
-    pub contexts: [&'static str; 3],
-    /// A change of course.
-    pub redirect: &'static str,
-    /// The unrelated request and a substring its answer must hold.
-    pub unrelated: (&'static str, &'static str),
-    /// The file the finished work leaves and the substrings it must hold
-    /// (the rubric).
-    pub file: &'static str,
-    pub must_hold: &'static [&'static str],
-    /// The file the scripted (faux) worker writes: the rubric's answer.
-    pub scripted_content: &'static str,
+  pub id: &'static str,
+  /// The work order.
+  pub prompt: &'static str,
+  /// Three context messages for the running work (fold in, keep course).
+  pub contexts: [&'static str; 3],
+  /// A change of course.
+  pub redirect: &'static str,
+  /// The unrelated request and a substring its answer must hold.
+  pub unrelated: (&'static str, &'static str),
+  /// The file the finished work leaves and the substrings it must hold
+  /// (the rubric).
+  pub file: &'static str,
+  pub must_hold: &'static [&'static str],
+  /// The file the scripted (faux) worker writes: the rubric's answer.
+  pub scripted_content: &'static str,
 }
 
 /// The status question every task gets.

@@ -90,15 +90,15 @@ crate::pi_ai::open_string_enum! {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DaemonProtocolInfo {
-    pub name: String,
-    pub version: u64,
+  pub name: String,
+  pub version: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DaemonEventCursor {
-    pub generation: String,
-    pub sequence: DaemonEventSequence,
+  pub generation: String,
+  pub sequence: DaemonEventSequence,
 }
 
 /// Resume cursor accepted on attach. The TS wire shape is a union: either a
@@ -109,53 +109,53 @@ pub struct DaemonEventCursor {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DaemonResumeCursor {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub active_session_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub generation: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sequence: Option<DaemonEventSequence>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub event_sequence: Option<DaemonEventSequence>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub active_session_id: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub generation: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub sequence: Option<DaemonEventSequence>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub event_sequence: Option<DaemonEventSequence>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DaemonReplayStatus {
-    Complete,
-    Partial,
-    Unavailable,
+  Complete,
+  Partial,
+  Unavailable,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DaemonReplayInfo {
-    pub status: DaemonReplayStatus,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub from_sequence: Option<DaemonEventSequence>,
-    pub to_sequence: DaemonEventSequence,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub from_cursor: Option<DaemonEventCursor>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub to_cursor: Option<DaemonEventCursor>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
+  pub status: DaemonReplayStatus,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub from_sequence: Option<DaemonEventSequence>,
+  pub to_sequence: DaemonEventSequence,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub from_cursor: Option<DaemonEventCursor>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub to_cursor: Option<DaemonEventCursor>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub reason: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DaemonEventMeta {
-    pub id: DaemonEventId,
-    pub protocol: DaemonProtocolInfo,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub active_session_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sequence: Option<DaemonEventSequence>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cursor: Option<DaemonEventCursor>,
-    pub emitted_at: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub replayed: Option<bool>,
+  pub id: DaemonEventId,
+  pub protocol: DaemonProtocolInfo,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub active_session_id: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub sequence: Option<DaemonEventSequence>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub cursor: Option<DaemonEventCursor>,
+  pub emitted_at: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub replayed: Option<bool>,
 }
 
 pub mod agent_roster;
@@ -178,97 +178,97 @@ mod worker;
 pub use budget::{BudgetAudit, BudgetAuditReply, BudgetLimitsReply, BudgetReply};
 pub use chat_view::{ChatViewReply, ChatViewSnapshot, CHAT_VIEW_CAPABILITY};
 pub use command::{
-    command_plane, AdmissionPriority, AgentMessageAudience, AgentPeerScope, CycleDirection,
-    DaemonClientKind, DaemonCommand, DaemonCommandEnvelope, DaemonCommandFrameType,
-    DaemonCommandWire, DaemonSessionLifecycle, DetachReason, ForkPosition, PromptInput,
-    StreamingBehavior,
+  command_plane, AdmissionPriority, AgentMessageAudience, AgentPeerScope, CycleDirection,
+  DaemonClientKind, DaemonCommand, DaemonCommandEnvelope, DaemonCommandFrameType,
+  DaemonCommandWire, DaemonSessionLifecycle, DetachReason, ForkPosition, PromptInput,
+  StreamingBehavior,
 };
 pub use cvar::{CvarFailureData, CvarFailureKind, CvarReply, CvarValue};
 pub use memory::{
-    MemoryKindCount, MemoryLine, MemoryReply, MemorySnapshot, MemoryStatusSnapshot, MemoryTree,
-    MemoryTreeLevel, MemoryTreeMessage, MemoryTreeNode, MemoryTreeReply, MemoryUpdate, MemoryZoom,
-    MEMORY_CAPABILITY, MEMORY_TREE_CAPABILITY, MEMORY_VIEW_CEILING, MEMORY_VIEW_FLOOR,
+  MemoryKindCount, MemoryLine, MemoryReply, MemorySnapshot, MemoryStatusSnapshot, MemoryTree,
+  MemoryTreeLevel, MemoryTreeMessage, MemoryTreeNode, MemoryTreeReply, MemoryUpdate, MemoryZoom,
+  MEMORY_CAPABILITY, MEMORY_TREE_CAPABILITY, MEMORY_VIEW_CEILING, MEMORY_VIEW_FLOOR,
 };
 pub use outbound::{
-    DaemonClosingReason, DaemonErrorInfo, DaemonEventEnvelope, DaemonOutbound,
-    DaemonPeerTransportTicket, DaemonResponse, DaemonRuntimeIdentity, DaemonSavedSessionInfo,
-    DaemonSessionClosedReason, DaemonSessionSnapshot, SnapshotPurpose, SocketIdentity, StopOutcome,
-    KERNEL_NOT_RUNNING_MESSAGE,
+  DaemonClosingReason, DaemonErrorInfo, DaemonEventEnvelope, DaemonOutbound,
+  DaemonPeerTransportTicket, DaemonResponse, DaemonRuntimeIdentity, DaemonSavedSessionInfo,
+  DaemonSessionClosedReason, DaemonSessionSnapshot, SnapshotPurpose, SocketIdentity, StopOutcome,
+  KERNEL_NOT_RUNNING_MESSAGE,
 };
 pub use plane::{is_session_plane_daemon_command, DaemonCommandPlane};
 pub use session_event::{
-    BashRun, CompactionReason, CompactionResult, ErrorSeverity, Failover, FailoverReason,
-    SessionEvent, StreamUpdate, ToolOutput, TurnAnswer,
+  BashRun, CompactionReason, CompactionResult, ErrorSeverity, Failover, FailoverReason,
+  SessionEvent, StreamUpdate, ToolOutput, TurnAnswer,
 };
 pub use session_state::{
-    AgentConnectionState, CurrentTool, QueuedItem, QuotaPark, RetryWait, SessionActionActive,
-    SessionActionSnapshot, SessionSummary, SessionWorker, WaitingJob, WaitingJobKind, WaitingOn,
-    WorkerRunState,
+  AgentConnectionState, CurrentTool, QueuedItem, QuotaPark, RetryWait, SessionActionActive,
+  SessionActionSnapshot, SessionSummary, SessionWorker, WaitingJob, WaitingJobKind, WaitingOn,
+  WorkerRunState,
 };
 pub use state_tree::{
-    StateRewindPlanReply, StateTreeEffect, StateTreeKind, StateTreeNode, StateTreeNodeRef,
-    StateTreeOp, StateTreeRecord, StateTreeRecords, StateTreeReply, StateTreeSnapshot,
-    STATE_TREE_CAPABILITY,
+  StateRewindPlanReply, StateTreeEffect, StateTreeKind, StateTreeNode, StateTreeNodeRef,
+  StateTreeOp, StateTreeRecord, StateTreeRecords, StateTreeReply, StateTreeSnapshot,
+  STATE_TREE_CAPABILITY,
 };
 pub use worker::{
-    DaemonPeerCommand, DaemonWorkerCommand, DaemonWorkerDescriptor, DaemonWorkerFrameHeader,
-    DaemonWorkerLifecycle, DaemonWorkerPeerGrant, DaemonWorkerRosterOutbound,
-    DurableDaemonCreateCommand, PayloadEncoding, WorkerLiveness,
+  DaemonPeerCommand, DaemonWorkerCommand, DaemonWorkerDescriptor, DaemonWorkerFrameHeader,
+  DaemonWorkerLifecycle, DaemonWorkerPeerGrant, DaemonWorkerRosterOutbound,
+  DurableDaemonCreateCommand, PayloadEncoding, WorkerLiveness,
 };
 
 /// Round-trip helper shared by the daemon wire tests: a parsed type must
 /// serialize back to the exact original value.
 #[cfg(test)]
 pub(crate) fn rt<T: serde::Serialize + for<'de> serde::Deserialize<'de>>(json: &str) {
-    let original: serde_json::Value = serde_json::from_str(json).unwrap();
-    let parsed: T = serde_json::from_str(json).expect("deserialize");
-    let out = serde_json::to_string(&parsed).expect("serialize");
-    let reparsed: serde_json::Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(original, reparsed, "round trip changed the value: {out}");
+  let original: serde_json::Value = serde_json::from_str(json).unwrap();
+  let parsed: T = serde_json::from_str(json).expect("deserialize");
+  let out = serde_json::to_string(&parsed).expect("serialize");
+  let reparsed: serde_json::Value = serde_json::from_str(&out).unwrap();
+  assert_eq!(original, reparsed, "round trip changed the value: {out}");
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+  use super::*;
 
-    #[test]
-    fn command_wire_bare_and_envelope() {
-        rt::<DaemonCommandWire>(r#"{"type":"list","id":"c1","cwd":"/w","future":1}"#);
-        rt::<DaemonCommandWire>(
-            r#"{"type":"command","id":"e1","protocol":{"name":"eukhe.daemon","version":7},"clientId":"cl","command":{"type":"prompt","activeSessionId":"s1","message":"hi","queueIfBusy":true,"extra":"kept"}}"#,
-        );
-    }
+  #[test]
+  fn command_wire_bare_and_envelope() {
+    rt::<DaemonCommandWire>(r#"{"type":"list","id":"c1","cwd":"/w","future":1}"#);
+    rt::<DaemonCommandWire>(
+      r#"{"type":"command","id":"e1","protocol":{"name":"eukhe.daemon","version":7},"clientId":"cl","command":{"type":"prompt","activeSessionId":"s1","message":"hi","queueIfBusy":true,"extra":"kept"}}"#,
+    );
+  }
 
-    #[test]
-    fn resume_cursor_and_replay_roundtrip() {
-        rt::<DaemonResumeCursor>(r#"{"generation":"g","sequence":3,"activeSessionId":"s"}"#);
-        rt::<DaemonResumeCursor>(r#"{"activeSessionId":"s","eventSequence":3}"#);
-        rt::<DaemonReplayInfo>(
-            r#"{"status":"unavailable","fromSequence":1,"toSequence":5,"fromCursor":{"generation":"g","sequence":1},"toCursor":{"generation":"g","sequence":5},"reason":"event_replay_not_available"}"#,
-        );
-    }
+  #[test]
+  fn resume_cursor_and_replay_roundtrip() {
+    rt::<DaemonResumeCursor>(r#"{"generation":"g","sequence":3,"activeSessionId":"s"}"#);
+    rt::<DaemonResumeCursor>(r#"{"activeSessionId":"s","eventSequence":3}"#);
+    rt::<DaemonReplayInfo>(
+      r#"{"status":"unavailable","fromSequence":1,"toSequence":5,"fromCursor":{"generation":"g","sequence":1},"toCursor":{"generation":"g","sequence":5},"reason":"event_replay_not_available"}"#,
+    );
+  }
 }
 
 #[cfg(test)]
 mod capability_tests {
-    use super::DaemonServerCapability;
+  use super::DaemonServerCapability;
 
-    #[test]
-    fn server_capability_round_trips_known_and_unknown_words() {
-        let known = DaemonServerCapability::parse("idle_shutdown");
-        assert_eq!(known, DaemonServerCapability::IdleShutdown);
-        assert_eq!(
-            serde_json::to_string(&known).expect("serialize"),
-            "\"idle_shutdown\""
-        );
-        let unknown = DaemonServerCapability::parse("next_capability");
-        assert_eq!(
-            unknown,
-            DaemonServerCapability::Other("next_capability".to_owned())
-        );
-        assert_eq!(
-            serde_json::to_string(&unknown).expect("serialize"),
-            "\"next_capability\""
-        );
-    }
+  #[test]
+  fn server_capability_round_trips_known_and_unknown_words() {
+    let known = DaemonServerCapability::parse("idle_shutdown");
+    assert_eq!(known, DaemonServerCapability::IdleShutdown);
+    assert_eq!(
+      serde_json::to_string(&known).expect("serialize"),
+      "\"idle_shutdown\""
+    );
+    let unknown = DaemonServerCapability::parse("next_capability");
+    assert_eq!(
+      unknown,
+      DaemonServerCapability::Other("next_capability".to_owned())
+    );
+    assert_eq!(
+      serde_json::to_string(&unknown).expect("serialize"),
+      "\"next_capability\""
+    );
+  }
 }

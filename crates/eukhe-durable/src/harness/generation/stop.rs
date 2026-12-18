@@ -30,15 +30,15 @@ use crate::session::SessionResult;
 /// `bend/ffi_stop.bend`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Facts {
-    /// The reply hit the output limit: what the walk and the ladder of a
-    /// length stop read about its window.
-    pub(crate) cut: Option<Cut>,
-    /// The reply has a text block that is not blank.
-    pub(crate) text: bool,
-    /// Tool-call markup in the text that the harness could not read.
-    pub(crate) broken: bool,
-    /// The session owns running work whose end wakes it.
-    pub(crate) pending: bool,
+  /// The reply hit the output limit: what the walk and the ladder of a
+  /// length stop read about its window.
+  pub(crate) cut: Option<Cut>,
+  /// The reply has a text block that is not blank.
+  pub(crate) text: bool,
+  /// Tool-call markup in the text that the harness could not read.
+  pub(crate) broken: bool,
+  /// The session owns running work whose end wakes it.
+  pub(crate) pending: bool,
 }
 
 /// The window at a reply that hit the output limit: the model's context
@@ -51,51 +51,51 @@ pub(crate) struct Facts {
 /// ([`Stuck::Thought`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Cut {
-    pub(crate) window: u64,
-    pub(crate) catalog: u64,
-    pub(crate) prompt: u64,
-    pub(crate) output: u64,
-    pub(crate) cuttable: bool,
-    pub(crate) lower: bool,
+  pub(crate) window: u64,
+  pub(crate) catalog: u64,
+  pub(crate) prompt: u64,
+  pub(crate) output: u64,
+  pub(crate) cuttable: bool,
+  pub(crate) lower: bool,
 }
 
 /// What the walk picks at a candidate stop (`Pick` of `bend/stop.bend`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Pick {
-    /// The stop stands: the reply is the run's answer.
-    Stands,
-    /// The stop stands without the reply: a cut reply with text whose
-    /// window ran out with no compaction to make. The run ends; the reply
-    /// stays in the transcript, out of the model's context, with no
-    /// warning.
-    Drops,
-    /// A Director continues the run: the recovery that caps it.
-    Goes(Stuck),
+  /// The stop stands: the reply is the run's answer.
+  Stands,
+  /// The stop stands without the reply: a cut reply with text whose
+  /// window ran out with no compaction to make. The run ends; the reply
+  /// stays in the transcript, out of the model's context, with no
+  /// warning.
+  Drops,
+  /// A Director continues the run: the recovery that caps it.
+  Goes(Stuck),
 }
 
 /// Whether the session owns running work whose end wakes it (the
 /// `PendingWork` Director's fact): a `pending_work` hook says so. A hook
 /// that cannot tell fails the generation, as any read of its facts does.
 pub(super) async fn pending(runtime: &Runtime, cx: &Context) -> SessionResult<bool> {
-    let pending = Arc::new(AtomicBool::new(false));
-    let api = runtime.hook_api();
-    runtime
-        .hooks()
-        .each_required(
-            |hooks: &GenerationHooks| hooks.pending_work.clone(),
-            |hook| {
-                let asked = hook(&api, cx);
-                let pending = Arc::clone(&pending);
-                async move {
-                    if asked.await? {
-                        pending.store(true, Ordering::Relaxed);
-                    }
-                    Ok(())
-                }
-            },
-        )
-        .await?;
-    Ok(pending.load(Ordering::Relaxed))
+  let pending = Arc::new(AtomicBool::new(false));
+  let api = runtime.hook_api();
+  runtime
+    .hooks()
+    .each_required(
+      |hooks: &GenerationHooks| hooks.pending_work.clone(),
+      |hook| {
+        let asked = hook(&api, cx);
+        let pending = Arc::clone(&pending);
+        async move {
+          if asked.await? {
+            pending.store(true, Ordering::Relaxed);
+          }
+          Ok(())
+        }
+      },
+    )
+    .await?;
+  Ok(pending.load(Ordering::Relaxed))
 }
 
 /// What the walk picks at the stop `facts`: the stop stands, a Director
@@ -106,61 +106,61 @@ pub(super) async fn pending(runtime: &Runtime, cx: &Context) -> SessionResult<bo
 /// `stop_cut_spent_never_kept`, `stop_cut_unknown_window_never_kept`). A
 /// reply that was not cut has no window: the entry reads 0s.
 pub(crate) fn walk(facts: Facts) -> Pick {
-    let window = facts.cut.unwrap_or(Cut {
-        window: 0,
-        catalog: 0,
-        prompt: 0,
-        output: 0,
-        cuttable: false,
-        lower: false,
-    });
-    decide(
-        Entry::Stop,
-        |w| {
-            w.tag(0)
-                .bool(facts.cut.is_some())
-                .bool(facts.text)
-                .bool(facts.broken)
-                .bool(facts.pending)
-                .nat(saturated(window.window))
-                .nat(saturated(window.catalog))
-                .nat(saturated(window.prompt))
-                .nat(saturated(window.output))
-                .bool(window.cuttable);
-        },
-        |r| match r.tag_of(6, "a stop pick")? {
-            0 => Ok(Pick::Stands),
-            1 => facts
-                .cut
-                .map(|cut| {
-                    Pick::Goes(Stuck::Thought {
-                        window: cut.window,
-                        catalog: cut.catalog,
-                        prompt: cut.prompt,
-                        output: cut.output,
-                        cuttable: cut.cuttable,
-                        lower: cut.lower,
-                    })
-                })
-                .ok_or_else(|| mismatch("no LengthStop at a reply that was not cut")),
-            2 => Ok(Pick::Goes(Stuck::Empty)),
-            3 => Ok(Pick::Goes(Stuck::Leak)),
-            4 => Err(mismatch("a Director that continues")),
-            5 => Ok(Pick::Drops),
-            6..=u32::MAX => Err(mismatch("a stop pick")),
-        },
-    )
+  let window = facts.cut.unwrap_or(Cut {
+    window: 0,
+    catalog: 0,
+    prompt: 0,
+    output: 0,
+    cuttable: false,
+    lower: false,
+  });
+  decide(
+    Entry::Stop,
+    |w| {
+      w.tag(0)
+        .bool(facts.cut.is_some())
+        .bool(facts.text)
+        .bool(facts.broken)
+        .bool(facts.pending)
+        .nat(saturated(window.window))
+        .nat(saturated(window.catalog))
+        .nat(saturated(window.prompt))
+        .nat(saturated(window.output))
+        .bool(window.cuttable);
+    },
+    |r| match r.tag_of(6, "a stop pick")? {
+      0 => Ok(Pick::Stands),
+      1 => facts
+        .cut
+        .map(|cut| {
+          Pick::Goes(Stuck::Thought {
+            window: cut.window,
+            catalog: cut.catalog,
+            prompt: cut.prompt,
+            output: cut.output,
+            cuttable: cut.cuttable,
+            lower: cut.lower,
+          })
+        })
+        .ok_or_else(|| mismatch("no LengthStop at a reply that was not cut")),
+      2 => Ok(Pick::Goes(Stuck::Empty)),
+      3 => Ok(Pick::Goes(Stuck::Leak)),
+      4 => Err(mismatch("a Director that continues")),
+      5 => Ok(Pick::Drops),
+      6..=u32::MAX => Err(mismatch("a stop pick")),
+    },
+  )
 }
 
 /// The note that ends a request after `done` tool rounds of the run's
 /// `max` (`maxToolRounds`): the rounds left, once few remain (laws
 /// `stop_rounds_quiet_while_many_left`, `stop_rounds_note_near_the_cap`).
 pub(crate) fn rounds_note(max: u32, done: u32) -> Option<String> {
-    decide(
-        Entry::Stop,
-        |w| {
-            w.tag(1).nat(u64::from(max)).nat(u64::from(done));
-        },
-        |r| r.optional(|r| Ok(r.str()?.to_owned())),
-    )
+  decide(
+    Entry::Stop,
+    |w| {
+      w.tag(1).nat(u64::from(max)).nat(u64::from(done));
+    },
+    |r| r.optional(|r| Ok(r.str()?.to_owned())),
+  )
 }

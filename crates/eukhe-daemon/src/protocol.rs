@@ -6,13 +6,13 @@
 //! meta / replay helpers, and response constructors.
 
 pub use eukhe_types::daemon::{
-    DaemonClosingReason, DaemonCommand, DaemonCommandEnvelope as WireCommandEnvelope,
-    DaemonCommandFrameType, DaemonErrorInfo, DaemonEventCursor, DaemonEventId, DaemonEventMeta,
-    DaemonEventSequence, DaemonOutbound, DaemonProtocolInfo, DaemonReplayInfo, DaemonReplayStatus,
-    DaemonResponse, DaemonResumeCursor, DaemonRuntimeIdentity, DaemonSavedSessionInfo,
-    DaemonServerCapability, DaemonSessionClosedReason, DaemonSessionSnapshot,
-    DaemonWorkerDescriptor, DaemonWorkerLifecycle, DurableDaemonCreateCommand,
-    DAEMON_PROTOCOL_NAME, DAEMON_PROTOCOL_VERSION, DAEMON_SCHEMA_ID, DAEMON_SCHEMA_REVISION,
+  DaemonClosingReason, DaemonCommand, DaemonCommandEnvelope as WireCommandEnvelope,
+  DaemonCommandFrameType, DaemonErrorInfo, DaemonEventCursor, DaemonEventId, DaemonEventMeta,
+  DaemonEventSequence, DaemonOutbound, DaemonProtocolInfo, DaemonReplayInfo, DaemonReplayStatus,
+  DaemonResponse, DaemonResumeCursor, DaemonRuntimeIdentity, DaemonSavedSessionInfo,
+  DaemonServerCapability, DaemonSessionClosedReason, DaemonSessionSnapshot, DaemonWorkerDescriptor,
+  DaemonWorkerLifecycle, DurableDaemonCreateCommand, DAEMON_PROTOCOL_NAME, DAEMON_PROTOCOL_VERSION,
+  DAEMON_SCHEMA_ID, DAEMON_SCHEMA_REVISION,
 };
 use serde_json::Value;
 
@@ -30,258 +30,258 @@ pub const DAEMON_APP_VERSION: &str = eukhe_build_info::VERSION;
 /// client command types in TS declared order, followed by the Rust-native
 /// supervisor/worker frames the Rust daemon additionally accepts).
 pub const KNOWN_COMMAND_TYPES: &[&str] = &[
-    "ack_result",
-    "list",
-    "list_agent_peers",
-    "get_direct_worker_transport",
-    "roster_subscribe",
-    "roster_unsubscribe",
-    "list_saved_sessions",
-    "create",
-    "attach",
-    "reattach",
-    "detach",
-    "complete_owned_session",
-    "promote_owned_session",
-    "kill",
-    "rename",
-    "prompt",
-    "cancel_prompt_admission",
-    "prompt_and_wait",
-    "steer",
-    "follow_up",
-    "restore_next_turn",
-    "restore_actions",
-    "append_custom_message",
-    "resume_queue",
-    "send_message",
-    "agent_messages_status",
-    "agent_messages_pause",
-    "agent_messages_resume",
-    "agent_messages_clear",
-    "abort",
-    "abort_and_send_queued",
-    "start_side_question",
-    "abort_side_question",
-    "execute_bash",
-    "execute_bash_and_wait",
-    "abort_bash",
-    "cancel_rlm_child",
-    "delete_rlm_subagent",
-    "wait_for_idle",
-    "wait_for_headless_completion",
-    "get_session_header",
-    "get_state",
-    "get_connection_state",
-    "get_messages",
-    "get_rlm_children",
-    "get_session_stats",
-    "get_context_tree",
-    "get_commands",
-    "get_resource_snapshot",
-    "replace_acp_mcp_servers",
-    "get_model_catalog",
-    "get_available_models",
-    "get_queue",
-    "mutate_queued_message",
-    "clear_queue",
-    "abort_and_clear_queue",
-    "acquire_session_input_pause",
-    "release_session_input_pause",
-    "cron_list",
-    "heartbeats_list",
-    "heartbeat_manage",
-    "cron_add",
-    "cron_cancel",
-    "heartbeat_get",
-    "heartbeat_set",
-    "heartbeat_update",
-    "set_model",
-    "cycle_model",
-    "set_scoped_models",
-    "set_thinking_level",
-    "cycle_thinking_level",
-    "set_service_tier",
-    "set_transport",
-    "set_steering_mode",
-    "set_follow_up_mode",
-    "set_auto_compaction",
-    "set_auto_retry",
-    "compact",
-    "refine",
-    "abort_compaction",
-    "abort_branch_summary",
-    "abort_retry",
-    "reload",
-    "new_session",
-    "switch_session",
-    "fork",
-    "navigate_tree",
-    "import_jsonl",
-    "export_html",
-    "export_jsonl",
-    "set_session_name",
-    "get_rlm_max_depth_status",
-    "set_rlm_max_depth",
-    "rename_saved_session",
-    "delete_saved_session",
-    "get_session_context",
-    "get_session_tree",
-    "get_user_messages_for_forking",
-    "get_last_assistant_text",
-    "get_system_prompt",
-    "get_tool_definition",
-    "set_session_entry_label",
-    "retry_worker",
-    "restart",
-    "shutdown",
-    "list_kernel_bash",
-    "tail_kernel_bash",
-    "kill_kernel_bash",
-    "answer_editor_permission",
-    "relay_editor_permission",
-    "relay_ran_effect",
-    "worker_register",
-    "worker_roster_delta",
-    "provider_admission_acquire",
-    "get_worker_peer_transport",
-    "get_mcp_connections",
-    "set_mcp_static_token",
-    "remove_mcp_connection",
-    "mark_anthropic_warning_shown",
-    "get_chat_view",
-    "get_memory",
-    "get_memory_tree",
-    "get_state_tree",
-    "subscribe_state_tree",
-    "unsubscribe_state_tree",
-    "get_state_rewind_plan",
-    "agent_reply",
-    "get_run_outcome",
-    "get_worker_liveness",
-    "cvar",
-    "cvar_save",
-    "register_headless_parent",
-    "headless_parent_receipt",
-    "get_unknown_effects",
-    "get_ran_effects",
-    "resolve_unknown_effect",
-    "get_budget",
-    "set_budget",
-    "set_budget_limits",
-    "add_budget",
-    "audit_budget",
-    "undo_turn",
-    "get_turn_diff",
-    "set_acceptance",
-    "get_acceptance",
-    "refresh_models",
+  "ack_result",
+  "list",
+  "list_agent_peers",
+  "get_direct_worker_transport",
+  "roster_subscribe",
+  "roster_unsubscribe",
+  "list_saved_sessions",
+  "create",
+  "attach",
+  "reattach",
+  "detach",
+  "complete_owned_session",
+  "promote_owned_session",
+  "kill",
+  "rename",
+  "prompt",
+  "cancel_prompt_admission",
+  "prompt_and_wait",
+  "steer",
+  "follow_up",
+  "restore_next_turn",
+  "restore_actions",
+  "append_custom_message",
+  "resume_queue",
+  "send_message",
+  "agent_messages_status",
+  "agent_messages_pause",
+  "agent_messages_resume",
+  "agent_messages_clear",
+  "abort",
+  "abort_and_send_queued",
+  "start_side_question",
+  "abort_side_question",
+  "execute_bash",
+  "execute_bash_and_wait",
+  "abort_bash",
+  "cancel_rlm_child",
+  "delete_rlm_subagent",
+  "wait_for_idle",
+  "wait_for_headless_completion",
+  "get_session_header",
+  "get_state",
+  "get_connection_state",
+  "get_messages",
+  "get_rlm_children",
+  "get_session_stats",
+  "get_context_tree",
+  "get_commands",
+  "get_resource_snapshot",
+  "replace_acp_mcp_servers",
+  "get_model_catalog",
+  "get_available_models",
+  "get_queue",
+  "mutate_queued_message",
+  "clear_queue",
+  "abort_and_clear_queue",
+  "acquire_session_input_pause",
+  "release_session_input_pause",
+  "cron_list",
+  "heartbeats_list",
+  "heartbeat_manage",
+  "cron_add",
+  "cron_cancel",
+  "heartbeat_get",
+  "heartbeat_set",
+  "heartbeat_update",
+  "set_model",
+  "cycle_model",
+  "set_scoped_models",
+  "set_thinking_level",
+  "cycle_thinking_level",
+  "set_service_tier",
+  "set_transport",
+  "set_steering_mode",
+  "set_follow_up_mode",
+  "set_auto_compaction",
+  "set_auto_retry",
+  "compact",
+  "refine",
+  "abort_compaction",
+  "abort_branch_summary",
+  "abort_retry",
+  "reload",
+  "new_session",
+  "switch_session",
+  "fork",
+  "navigate_tree",
+  "import_jsonl",
+  "export_html",
+  "export_jsonl",
+  "set_session_name",
+  "get_rlm_max_depth_status",
+  "set_rlm_max_depth",
+  "rename_saved_session",
+  "delete_saved_session",
+  "get_session_context",
+  "get_session_tree",
+  "get_user_messages_for_forking",
+  "get_last_assistant_text",
+  "get_system_prompt",
+  "get_tool_definition",
+  "set_session_entry_label",
+  "retry_worker",
+  "restart",
+  "shutdown",
+  "list_kernel_bash",
+  "tail_kernel_bash",
+  "kill_kernel_bash",
+  "answer_editor_permission",
+  "relay_editor_permission",
+  "relay_ran_effect",
+  "worker_register",
+  "worker_roster_delta",
+  "provider_admission_acquire",
+  "get_worker_peer_transport",
+  "get_mcp_connections",
+  "set_mcp_static_token",
+  "remove_mcp_connection",
+  "mark_anthropic_warning_shown",
+  "get_chat_view",
+  "get_memory",
+  "get_memory_tree",
+  "get_state_tree",
+  "subscribe_state_tree",
+  "unsubscribe_state_tree",
+  "get_state_rewind_plan",
+  "agent_reply",
+  "get_run_outcome",
+  "get_worker_liveness",
+  "cvar",
+  "cvar_save",
+  "register_headless_parent",
+  "headless_parent_receipt",
+  "get_unknown_effects",
+  "get_ran_effects",
+  "resolve_unknown_effect",
+  "get_budget",
+  "set_budget",
+  "set_budget_limits",
+  "add_budget",
+  "audit_budget",
+  "undo_turn",
+  "get_turn_diff",
+  "set_acceptance",
+  "get_acceptance",
+  "refresh_models",
 ];
 
 /// Parsed client command envelope.
 #[derive(Debug, Clone)]
 pub struct DaemonCommandEnvelope {
-    pub id: String,
-    pub protocol: DaemonProtocolInfo,
-    pub client_id: Option<String>,
-    pub command: DaemonCommand,
+  pub id: String,
+  pub protocol: DaemonProtocolInfo,
+  pub client_id: Option<String>,
+  pub command: DaemonCommand,
 }
 
 /// Envelope parse failure with TS-parity error strings.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum EnvelopeParseError {
-    #[error("Daemon commands require protocol {0} or newer")]
-    ProtocolTooOld(u64),
-    /// The client speaks a newer protocol than this daemon: the client
-    /// is newer than the daemon, not older.
-    #[error("Daemon command protocol {client} is newer than this daemon's protocol {daemon}: the client is newer than the daemon")]
-    ProtocolTooNew { client: u64, daemon: u64 },
-    #[error("Unknown daemon command: {0}")]
-    UnknownCommand(String),
-    #[error("Invalid daemon command: {0}")]
-    Invalid(String),
+  #[error("Daemon commands require protocol {0} or newer")]
+  ProtocolTooOld(u64),
+  /// The client speaks a newer protocol than this daemon: the client
+  /// is newer than the daemon, not older.
+  #[error("Daemon command protocol {client} is newer than this daemon's protocol {daemon}: the client is newer than the daemon")]
+  ProtocolTooNew { client: u64, daemon: u64 },
+  #[error("Unknown daemon command: {0}")]
+  UnknownCommand(String),
+  #[error("Invalid daemon command: {0}")]
+  Invalid(String),
 }
 
 impl EnvelopeParseError {
-    #[must_use]
-    pub fn is_unknown_command(&self) -> bool {
-        matches!(self, EnvelopeParseError::UnknownCommand(_))
-    }
+  #[must_use]
+  pub fn is_unknown_command(&self) -> bool {
+    matches!(self, EnvelopeParseError::UnknownCommand(_))
+  }
 }
 
 /// Current protocol identity for this build.
 #[must_use]
 pub fn current_protocol_info() -> DaemonProtocolInfo {
-    DaemonProtocolInfo {
-        name: DAEMON_PROTOCOL_NAME.to_string(),
-        version: DAEMON_PROTOCOL_VERSION,
-    }
+  DaemonProtocolInfo {
+    name: DAEMON_PROTOCOL_NAME.to_string(),
+    version: DAEMON_PROTOCOL_VERSION,
+  }
 }
 
 /// TS `normalizeClientCapabilities`: filter against the supported set.
 #[must_use]
 pub fn normalize_client_capabilities(capabilities: &[String]) -> Vec<String> {
-    capabilities
-        .iter()
-        .filter(|cap| supported_client_capabilities().contains(&DaemonServerCapability::parse(cap)))
-        .cloned()
-        .collect()
+  capabilities
+    .iter()
+    .filter(|cap| supported_client_capabilities().contains(&DaemonServerCapability::parse(cap)))
+    .cloned()
+    .collect()
 }
 
 #[must_use]
 pub fn default_client_capabilities() -> Vec<String> {
-    vec!["attach_snapshot".to_string(), "event_sequence".to_string()]
+  vec!["attach_snapshot".to_string(), "event_sequence".to_string()]
 }
 
 #[must_use]
 pub fn supported_client_capabilities() -> &'static [DaemonServerCapability] {
-    &[
-        DaemonServerCapability::AttachSnapshot,
-        DaemonServerCapability::EventSequence,
-        DaemonServerCapability::SlimAttach,
-        DaemonServerCapability::ChunkedSnapshot,
-        DaemonServerCapability::ClientOwnedSessions,
-        DaemonServerCapability::ElideSnapshotImages,
-        // An editor attached through ACP: asked before each irreversible
-        // effect (`editor_permission` frames).
-        DaemonServerCapability::EditorPermission,
-    ]
+  &[
+    DaemonServerCapability::AttachSnapshot,
+    DaemonServerCapability::EventSequence,
+    DaemonServerCapability::SlimAttach,
+    DaemonServerCapability::ChunkedSnapshot,
+    DaemonServerCapability::ClientOwnedSessions,
+    DaemonServerCapability::ElideSnapshotImages,
+    // An editor attached through ACP: asked before each irreversible
+    // effect (`editor_permission` frames).
+    DaemonServerCapability::EditorPermission,
+  ]
 }
 
 #[must_use]
 pub fn default_server_capabilities() -> Vec<DaemonServerCapability> {
-    supported_client_capabilities()
-        .to_vec()
-        .into_iter()
-        .chain([
-            DaemonServerCapability::DeleteRlmSubagent,
-            DaemonServerCapability::HeartbeatCatalog,
-            DaemonServerCapability::HeartbeatManagement,
-            DaemonServerCapability::ModelCatalog,
-            DaemonServerCapability::SideQuestionTranscript,
-            DaemonServerCapability::TransientBash,
-            DaemonServerCapability::KernelBashActivity,
-            DaemonServerCapability::FactoryActivity,
-            DaemonServerCapability::WorkflowActivity,
-            DaemonServerCapability::SessionInputAdmission,
-            DaemonServerCapability::PromptAdmissionCancellation,
-            DaemonServerCapability::OwnedPromptCancellation,
-            DaemonServerCapability::QueueMessageMutation,
-            DaemonServerCapability::AuthoritativeChildRoster,
-            DaemonServerCapability::OwnedSessionRecoveryContext,
-            DaemonServerCapability::RlmQuiescenceBarrier,
-            DaemonServerCapability::SessionInputPause,
-            DaemonServerCapability::AcpMcpServers,
-            DaemonServerCapability::AbortAndSendQueued,
-            DaemonServerCapability::AgentRoster,
-            DaemonServerCapability::DirectPeerTransport,
-            DaemonServerCapability::parse(eukhe_types::daemon::CHAT_VIEW_CAPABILITY),
-            DaemonServerCapability::parse(eukhe_types::daemon::MEMORY_CAPABILITY),
-            DaemonServerCapability::parse(eukhe_types::daemon::MEMORY_TREE_CAPABILITY),
-            DaemonServerCapability::parse(eukhe_types::daemon::STATE_TREE_CAPABILITY),
-            DaemonServerCapability::parse(eukhe_types::daemon::IDLE_SHUTDOWN_CAPABILITY),
-        ])
-        .collect()
+  supported_client_capabilities()
+    .to_vec()
+    .into_iter()
+    .chain([
+      DaemonServerCapability::DeleteRlmSubagent,
+      DaemonServerCapability::HeartbeatCatalog,
+      DaemonServerCapability::HeartbeatManagement,
+      DaemonServerCapability::ModelCatalog,
+      DaemonServerCapability::SideQuestionTranscript,
+      DaemonServerCapability::TransientBash,
+      DaemonServerCapability::KernelBashActivity,
+      DaemonServerCapability::FactoryActivity,
+      DaemonServerCapability::WorkflowActivity,
+      DaemonServerCapability::SessionInputAdmission,
+      DaemonServerCapability::PromptAdmissionCancellation,
+      DaemonServerCapability::OwnedPromptCancellation,
+      DaemonServerCapability::QueueMessageMutation,
+      DaemonServerCapability::AuthoritativeChildRoster,
+      DaemonServerCapability::OwnedSessionRecoveryContext,
+      DaemonServerCapability::RlmQuiescenceBarrier,
+      DaemonServerCapability::SessionInputPause,
+      DaemonServerCapability::AcpMcpServers,
+      DaemonServerCapability::AbortAndSendQueued,
+      DaemonServerCapability::AgentRoster,
+      DaemonServerCapability::DirectPeerTransport,
+      DaemonServerCapability::parse(eukhe_types::daemon::CHAT_VIEW_CAPABILITY),
+      DaemonServerCapability::parse(eukhe_types::daemon::MEMORY_CAPABILITY),
+      DaemonServerCapability::parse(eukhe_types::daemon::MEMORY_TREE_CAPABILITY),
+      DaemonServerCapability::parse(eukhe_types::daemon::STATE_TREE_CAPABILITY),
+      DaemonServerCapability::parse(eukhe_types::daemon::IDLE_SHUTDOWN_CAPABILITY),
+    ])
+    .collect()
 }
 
 /// Parse a client command line the way the TS supervisor does: only
@@ -298,180 +298,180 @@ pub fn default_server_capabilities() -> Vec<DaemonServerCapability> {
 /// command payload), the protocol is too old or newer than this daemon's,
 /// or the command type is unknown (`EnvelopeParseError`).
 pub fn parse_supervisor_command_line(
-    line: &str,
+  line: &str,
 ) -> Result<DaemonCommandEnvelope, EnvelopeParseError> {
-    let mut value: Value = serde_json::from_str(line)
-        .map_err(|e| EnvelopeParseError::Invalid(format!("invalid JSON: {e}")))?;
-    if value.get("type").and_then(Value::as_str) != Some("command") {
-        return Err(EnvelopeParseError::ProtocolTooOld(
-            DAEMON_COMMAND_ENVELOPE_MIN_PROTOCOL_VERSION,
-        ));
+  let mut value: Value = serde_json::from_str(line)
+    .map_err(|e| EnvelopeParseError::Invalid(format!("invalid JSON: {e}")))?;
+  if value.get("type").and_then(Value::as_str) != Some("command") {
+    return Err(EnvelopeParseError::ProtocolTooOld(
+      DAEMON_COMMAND_ENVELOPE_MIN_PROTOCOL_VERSION,
+    ));
+  }
+  let obj = value
+    .as_object_mut()
+    .ok_or_else(|| EnvelopeParseError::Invalid("command line is not an object".into()))?;
+  let envelope_id = obj
+    .get("id")
+    .and_then(Value::as_str)
+    .ok_or_else(|| EnvelopeParseError::Invalid("command envelope is missing id".into()))?
+    .to_string();
+  let protocol = obj
+    .get("protocol")
+    .ok_or(EnvelopeParseError::ProtocolTooOld(
+      DAEMON_COMMAND_ENVELOPE_MIN_PROTOCOL_VERSION,
+    ))?;
+  let name = protocol.get("name").and_then(Value::as_str).unwrap_or("");
+  let version = protocol.get("version").and_then(Value::as_u64).unwrap_or(0);
+  if name != DAEMON_PROTOCOL_NAME || version < DAEMON_COMMAND_ENVELOPE_MIN_PROTOCOL_VERSION {
+    return Err(EnvelopeParseError::ProtocolTooOld(
+      DAEMON_COMMAND_ENVELOPE_MIN_PROTOCOL_VERSION,
+    ));
+  }
+  if version > DAEMON_PROTOCOL_VERSION {
+    return Err(EnvelopeParseError::ProtocolTooNew {
+      client: version,
+      daemon: DAEMON_PROTOCOL_VERSION,
+    });
+  }
+  let protocol = DaemonProtocolInfo {
+    name: name.to_string(),
+    version,
+  };
+  let client_id = match obj.get("clientId") {
+    None | Some(Value::Null) => None,
+    Some(Value::String(s)) => Some(s.clone()),
+    Some(_) => {
+      return Err(EnvelopeParseError::Invalid(
+        "clientId must be a string".into(),
+      ))
     }
-    let obj = value
-        .as_object_mut()
-        .ok_or_else(|| EnvelopeParseError::Invalid("command line is not an object".into()))?;
-    let envelope_id = obj
-        .get("id")
-        .and_then(Value::as_str)
-        .ok_or_else(|| EnvelopeParseError::Invalid("command envelope is missing id".into()))?
-        .to_string();
-    let protocol = obj
-        .get("protocol")
-        .ok_or(EnvelopeParseError::ProtocolTooOld(
-            DAEMON_COMMAND_ENVELOPE_MIN_PROTOCOL_VERSION,
-        ))?;
-    let name = protocol.get("name").and_then(Value::as_str).unwrap_or("");
-    let version = protocol.get("version").and_then(Value::as_u64).unwrap_or(0);
-    if name != DAEMON_PROTOCOL_NAME || version < DAEMON_COMMAND_ENVELOPE_MIN_PROTOCOL_VERSION {
-        return Err(EnvelopeParseError::ProtocolTooOld(
-            DAEMON_COMMAND_ENVELOPE_MIN_PROTOCOL_VERSION,
-        ));
+  };
+  let command_value = obj
+    .remove("command")
+    .ok_or_else(|| EnvelopeParseError::Invalid("command envelope is missing command".into()))?;
+  // Keep the tag for the error after deserialization consumes the command value.
+  let type_name = command_value
+    .get("type")
+    .and_then(Value::as_str)
+    .unwrap_or("unknown")
+    .to_string();
+  let Ok(command) = serde_json::from_value::<DaemonCommand>(command_value) else {
+    if !KNOWN_COMMAND_TYPES.contains(&type_name.as_str()) {
+      return Err(EnvelopeParseError::UnknownCommand(type_name));
     }
-    if version > DAEMON_PROTOCOL_VERSION {
-        return Err(EnvelopeParseError::ProtocolTooNew {
-            client: version,
-            daemon: DAEMON_PROTOCOL_VERSION,
-        });
-    }
-    let protocol = DaemonProtocolInfo {
-        name: name.to_string(),
-        version,
-    };
-    let client_id = match obj.get("clientId") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(s)) => Some(s.clone()),
-        Some(_) => {
-            return Err(EnvelopeParseError::Invalid(
-                "clientId must be a string".into(),
-            ))
-        }
-    };
-    let command_value = obj
-        .remove("command")
-        .ok_or_else(|| EnvelopeParseError::Invalid("command envelope is missing command".into()))?;
-    // Keep the tag for the error after deserialization consumes the command value.
-    let type_name = command_value
-        .get("type")
-        .and_then(Value::as_str)
-        .unwrap_or("unknown")
-        .to_string();
-    let Ok(command) = serde_json::from_value::<DaemonCommand>(command_value) else {
-        if !KNOWN_COMMAND_TYPES.contains(&type_name.as_str()) {
-            return Err(EnvelopeParseError::UnknownCommand(type_name));
-        }
-        return Err(EnvelopeParseError::Invalid(format!(
-            "malformed {type_name} command"
-        )));
-    };
-    Ok(DaemonCommandEnvelope {
-        id: envelope_id,
-        protocol,
-        client_id,
-        command,
-    })
+    return Err(EnvelopeParseError::Invalid(format!(
+      "malformed {type_name} command"
+    )));
+  };
+  Ok(DaemonCommandEnvelope {
+    id: envelope_id,
+    protocol,
+    client_id,
+    command,
+  })
 }
 
 /// `proc:<start_time>` identity of a process (shared platform contract).
 /// `None` when the platform has no procfs identity.
 #[must_use]
 pub fn process_start_id(pid: u32) -> Option<String> {
-    eukhe_types::platform::process::process_start_id(pid)
+  eukhe_types::platform::process::process_start_id(pid)
 }
 
 /// Port of `createDaemonEventMeta`.
 pub fn create_daemon_event_meta(
-    active_session_id: &str,
-    sequence: DaemonEventSequence,
-    emitted_at: Option<String>,
-    generation: Option<&str>,
+  active_session_id: &str,
+  sequence: DaemonEventSequence,
+  emitted_at: Option<String>,
+  generation: Option<&str>,
 ) -> DaemonEventMeta {
-    DaemonEventMeta {
-        id: format!("{active_session_id}:{sequence}"),
-        protocol: current_protocol_info(),
-        active_session_id: Some(active_session_id.to_string()),
-        sequence: Some(sequence),
-        cursor: Some(DaemonEventCursor {
-            generation: generation.unwrap_or(active_session_id).to_string(),
-            sequence,
-        }),
-        emitted_at: emitted_at.unwrap_or_else(crate::util::now_iso),
-        replayed: None,
-    }
+  DaemonEventMeta {
+    id: format!("{active_session_id}:{sequence}"),
+    protocol: current_protocol_info(),
+    active_session_id: Some(active_session_id.to_string()),
+    sequence: Some(sequence),
+    cursor: Some(DaemonEventCursor {
+      generation: generation.unwrap_or(active_session_id).to_string(),
+      sequence,
+    }),
+    emitted_at: emitted_at.unwrap_or_else(crate::util::now_iso),
+    replayed: None,
+  }
 }
 
 /// Port of `createDaemonReplayInfo`.
 #[must_use]
 pub fn create_daemon_replay_info(
-    resume_cursor: Option<&DaemonResumeCursor>,
-    last_event_sequence: DaemonEventSequence,
-    generation: &str,
+  resume_cursor: Option<&DaemonResumeCursor>,
+  last_event_sequence: DaemonEventSequence,
+  generation: &str,
 ) -> DaemonReplayInfo {
-    let to_cursor = DaemonEventCursor {
-        generation: generation.to_string(),
-        sequence: last_event_sequence,
+  let to_cursor = DaemonEventCursor {
+    generation: generation.to_string(),
+    sequence: last_event_sequence,
+  };
+  let Some(resume) = resume_cursor else {
+    return DaemonReplayInfo {
+      status: DaemonReplayStatus::Complete,
+      from_sequence: None,
+      to_sequence: last_event_sequence,
+      from_cursor: None,
+      to_cursor: Some(to_cursor),
+      reason: None,
     };
-    let Some(resume) = resume_cursor else {
-        return DaemonReplayInfo {
-            status: DaemonReplayStatus::Complete,
-            from_sequence: None,
-            to_sequence: last_event_sequence,
-            from_cursor: None,
-            to_cursor: Some(to_cursor),
-            reason: None,
-        };
+  };
+  let resume_sequence = resume
+    .sequence
+    .or(resume.event_sequence)
+    .unwrap_or_default();
+  let from_cursor = resume
+    .generation
+    .as_deref()
+    .map(|generation| DaemonEventCursor {
+      generation: generation.to_string(),
+      sequence: resume_sequence,
+    });
+  let unavailable = |reason: &str| DaemonReplayInfo {
+    status: DaemonReplayStatus::Unavailable,
+    from_sequence: Some(resume_sequence),
+    to_sequence: last_event_sequence,
+    from_cursor: from_cursor.clone(),
+    to_cursor: Some(to_cursor.clone()),
+    reason: Some(reason.to_string()),
+  };
+  if let Some(from) = &from_cursor {
+    if from.generation != generation {
+      return unavailable("event_generation_changed");
+    }
+  }
+  if resume_sequence > last_event_sequence {
+    return unavailable("resume_cursor_ahead_of_session");
+  }
+  if resume_sequence == last_event_sequence {
+    return DaemonReplayInfo {
+      status: DaemonReplayStatus::Complete,
+      from_sequence: Some(resume_sequence),
+      to_sequence: last_event_sequence,
+      from_cursor,
+      to_cursor: Some(to_cursor),
+      reason: None,
     };
-    let resume_sequence = resume
-        .sequence
-        .or(resume.event_sequence)
-        .unwrap_or_default();
-    let from_cursor = resume
-        .generation
-        .as_deref()
-        .map(|generation| DaemonEventCursor {
-            generation: generation.to_string(),
-            sequence: resume_sequence,
-        });
-    let unavailable = |reason: &str| DaemonReplayInfo {
-        status: DaemonReplayStatus::Unavailable,
-        from_sequence: Some(resume_sequence),
-        to_sequence: last_event_sequence,
-        from_cursor: from_cursor.clone(),
-        to_cursor: Some(to_cursor.clone()),
-        reason: Some(reason.to_string()),
-    };
-    if let Some(from) = &from_cursor {
-        if from.generation != generation {
-            return unavailable("event_generation_changed");
-        }
-    }
-    if resume_sequence > last_event_sequence {
-        return unavailable("resume_cursor_ahead_of_session");
-    }
-    if resume_sequence == last_event_sequence {
-        return DaemonReplayInfo {
-            status: DaemonReplayStatus::Complete,
-            from_sequence: Some(resume_sequence),
-            to_sequence: last_event_sequence,
-            from_cursor,
-            to_cursor: Some(to_cursor),
-            reason: None,
-        };
-    }
-    unavailable("event_replay_not_available")
+  }
+  unavailable("event_replay_not_available")
 }
 
 /// Response constructors with the TS shape (`type: "response"` included on
 /// serialize by the `DaemonOutbound::Response` variant; standalone responses
 /// add the tag here).
 pub fn response_success(id: Option<&str>, command: &str, data: Option<Value>) -> DaemonResponse {
-    DaemonResponse {
-        id: id.map(str::to_string),
-        command: command.to_string(),
-        success: true,
-        data,
-        error: None,
-        error_info: None,
-    }
+  DaemonResponse {
+    id: id.map(str::to_string),
+    command: command.to_string(),
+    success: true,
+    data,
+    error: None,
+    error_info: None,
+  }
 }
 
 /// A create rejection the worker typed on the wire (`errorInfo`): the
@@ -481,14 +481,14 @@ pub fn response_success(id: Option<&str>, command: &str, data: Option<Value>) ->
 /// renders or acts on the wire info itself.
 #[derive(Debug)]
 pub(crate) struct TypedCreateRejection {
-    pub message: String,
-    pub error_info: DaemonErrorInfo,
+  pub message: String,
+  pub error_info: DaemonErrorInfo,
 }
 
 impl std::fmt::Display for TypedCreateRejection {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.message)
-    }
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.write_str(&self.message)
+  }
 }
 
 impl std::error::Error for TypedCreateRejection {}
@@ -497,73 +497,73 @@ impl std::error::Error for TypedCreateRejection {}
 /// command and request id.
 #[derive(Debug)]
 pub(crate) struct CommandFailure {
-    pub message: String,
-    pub error_info: Option<DaemonErrorInfo>,
+  pub message: String,
+  pub error_info: Option<DaemonErrorInfo>,
 }
 
 impl CommandFailure {
-    pub(crate) fn plain(message: impl Into<String>) -> Self {
-        Self {
-            message: message.into(),
-            error_info: None,
-        }
+  pub(crate) fn plain(message: impl Into<String>) -> Self {
+    Self {
+      message: message.into(),
+      error_info: None,
     }
+  }
 
-    fn response(self, id: Option<&str>, command: &str) -> DaemonResponse {
-        DaemonResponse {
-            id: id.map(str::to_owned),
-            command: command.to_owned(),
-            success: false,
-            data: None,
-            error: Some(self.message),
-            error_info: self.error_info,
-        }
+  fn response(self, id: Option<&str>, command: &str) -> DaemonResponse {
+    DaemonResponse {
+      id: id.map(str::to_owned),
+      command: command.to_owned(),
+      success: false,
+      data: None,
+      error: Some(self.message),
+      error_info: self.error_info,
     }
+  }
 }
 
 impl From<anyhow::Error> for CommandFailure {
-    fn from(error: anyhow::Error) -> Self {
-        Self::plain(error.to_string())
-    }
+  fn from(error: anyhow::Error) -> Self {
+    Self::plain(error.to_string())
+  }
 }
 
 impl From<eukhe_durable::session::SessionError> for CommandFailure {
-    fn from(error: eukhe_durable::session::SessionError) -> Self {
-        Self::plain(error.to_string())
-    }
+  fn from(error: eukhe_durable::session::SessionError) -> Self {
+    Self::plain(error.to_string())
+  }
 }
 
 #[must_use]
 pub fn response_failure(
-    id: Option<&str>,
-    command: &str,
-    error: &str,
-    error_info: Option<DaemonErrorInfo>,
+  id: Option<&str>,
+  command: &str,
+  error: &str,
+  error_info: Option<DaemonErrorInfo>,
 ) -> DaemonResponse {
-    CommandFailure {
-        message: error.to_owned(),
-        error_info,
-    }
-    .response(id, command)
+  CommandFailure {
+    message: error.to_owned(),
+    error_info,
+  }
+  .response(id, command)
 }
 
 /// Render a command result once, preserving any structured refusal.
 pub(crate) fn result_response(
-    id: Option<&str>,
-    command: &str,
-    result: Result<Option<Value>, impl Into<CommandFailure>>,
+  id: Option<&str>,
+  command: &str,
+  result: Result<Option<Value>, impl Into<CommandFailure>>,
 ) -> DaemonResponse {
-    match result {
-        Ok(data) => response_success(id, command, data),
-        Err(error) => error.into().response(id, command),
-    }
+  match result {
+    Ok(data) => response_success(id, command, data),
+    Err(error) => error.into().response(id, command),
+  }
 }
 
 /// A supervisor arm's local answer: one response line, and the client
 /// connection stays open (the dispatch tuple's `false`).
 #[must_use]
 pub(crate) fn local_reply(response: &DaemonResponse) -> (Vec<Value>, bool) {
-    (vec![response_line(response)], false)
+  (vec![response_line(response)], false)
 }
 
 /// Serialize a standalone response line (`type: "response"`).
@@ -575,32 +575,32 @@ pub(crate) fn local_reply(response: &DaemonResponse) -> (Vec<Value>, bool) {
 /// runs with `preserve_order`), so a trailing insert would emit the tag last.
 #[must_use]
 pub fn response_line(response: &DaemonResponse) -> Value {
-    let mut obj = serde_json::Map::new();
-    if let Some(id) = &response.id {
-        obj.insert("id".to_string(), Value::String(id.clone()));
+  let mut obj = serde_json::Map::new();
+  if let Some(id) = &response.id {
+    obj.insert("id".to_string(), Value::String(id.clone()));
+  }
+  obj.insert("type".to_string(), Value::String("response".to_string()));
+  obj.insert(
+    "command".to_string(),
+    Value::String(response.command.clone()),
+  );
+  obj.insert("success".to_string(), Value::Bool(response.success));
+  match (&response.data, &response.error) {
+    (Some(data), _) => {
+      obj.insert("data".to_string(), data.clone());
     }
-    obj.insert("type".to_string(), Value::String("response".to_string()));
+    (None, Some(error)) => {
+      obj.insert("error".to_string(), Value::String(error.clone()));
+    }
+    (None, None) => {}
+  }
+  if let Some(error_info) = &response.error_info {
     obj.insert(
-        "command".to_string(),
-        Value::String(response.command.clone()),
+      "errorInfo".to_string(),
+      serde_json::to_value(error_info).unwrap_or(Value::Null),
     );
-    obj.insert("success".to_string(), Value::Bool(response.success));
-    match (&response.data, &response.error) {
-        (Some(data), _) => {
-            obj.insert("data".to_string(), data.clone());
-        }
-        (None, Some(error)) => {
-            obj.insert("error".to_string(), Value::String(error.clone()));
-        }
-        (None, None) => {}
-    }
-    if let Some(error_info) = &response.error_info {
-        obj.insert(
-            "errorInfo".to_string(),
-            serde_json::to_value(error_info).unwrap_or(Value::Null),
-        );
-    }
-    Value::Object(obj)
+  }
+  Value::Object(obj)
 }
 
 /// Serialize a standalone response line (`type: "response"`) straight to
@@ -616,377 +616,377 @@ pub fn response_line(response: &DaemonResponse) -> Value {
 /// transient allocations.
 #[must_use]
 pub fn response_line_bytes(response: &DaemonResponse) -> Vec<u8> {
-    let mut buf = Vec::with_capacity(256);
-    if write_response_line(&mut buf, response).is_err() {
-        return Vec::new();
-    }
-    buf
+  let mut buf = Vec::with_capacity(256);
+  if write_response_line(&mut buf, response).is_err() {
+    return Vec::new();
+  }
+  buf
 }
 
 /// The line of a successful answer whose `data` serializes as it is
 /// written: the bytes [`response_line_bytes`] writes for the response
 /// holding `data` as a tree, without building that tree.
 pub(crate) fn success_line_bytes(
-    command: &str,
-    data: &impl serde::Serialize,
+  command: &str,
+  data: &impl serde::Serialize,
 ) -> serde_json::Result<Vec<u8>> {
-    let mut buf = Vec::new();
-    write_response_head(&mut buf, /*id*/ None, command, /*success*/ true)?;
-    buf.extend_from_slice(b",\"data\":");
-    serde_json::to_writer(&mut buf, data)?;
-    buf.push(b'}');
-    Ok(buf)
+  let mut buf = Vec::new();
+  write_response_head(&mut buf, /*id*/ None, command, /*success*/ true)?;
+  buf.extend_from_slice(b",\"data\":");
+  serde_json::to_writer(&mut buf, data)?;
+  buf.push(b'}');
+  Ok(buf)
 }
 
 /// Write the response line's wire bytes into `buf`: the TS key order from
 /// [`response_line`], each value serialized in place instead of being
 /// cloned into an intermediate tree first.
 fn write_response_line(buf: &mut Vec<u8>, response: &DaemonResponse) -> serde_json::Result<()> {
-    write_response_head(
-        buf,
-        response.id.as_deref(),
-        &response.command,
-        response.success,
-    )?;
-    match (&response.data, &response.error) {
-        (Some(data), _) => {
-            buf.extend_from_slice(b",\"data\":");
-            serde_json::to_writer(&mut *buf, data)?;
-        }
-        (None, Some(error)) => {
-            buf.extend_from_slice(b",\"error\":");
-            serde_json::to_writer(&mut *buf, error)?;
-        }
-        (None, None) => {}
+  write_response_head(
+    buf,
+    response.id.as_deref(),
+    &response.command,
+    response.success,
+  )?;
+  match (&response.data, &response.error) {
+    (Some(data), _) => {
+      buf.extend_from_slice(b",\"data\":");
+      serde_json::to_writer(&mut *buf, data)?;
     }
-    if let Some(error_info) = &response.error_info {
-        buf.extend_from_slice(b",\"errorInfo\":");
-        let error_info = serde_json::to_value(error_info).unwrap_or(Value::Null);
-        serde_json::to_writer(&mut *buf, &error_info)?;
+    (None, Some(error)) => {
+      buf.extend_from_slice(b",\"error\":");
+      serde_json::to_writer(&mut *buf, error)?;
     }
-    buf.push(b'}');
-    Ok(())
+    (None, None) => {}
+  }
+  if let Some(error_info) = &response.error_info {
+    buf.extend_from_slice(b",\"errorInfo\":");
+    let error_info = serde_json::to_value(error_info).unwrap_or(Value::Null);
+    serde_json::to_writer(&mut *buf, &error_info)?;
+  }
+  buf.push(b'}');
+  Ok(())
 }
 
 /// The opening of a response line, through its `success`.
 fn write_response_head(
-    buf: &mut Vec<u8>,
-    id: Option<&str>,
-    command: &str,
-    success: bool,
+  buf: &mut Vec<u8>,
+  id: Option<&str>,
+  command: &str,
+  success: bool,
 ) -> serde_json::Result<()> {
-    buf.push(b'{');
-    if let Some(id) = id {
-        buf.extend_from_slice(b"\"id\":");
-        serde_json::to_writer(&mut *buf, id)?;
-        buf.push(b',');
-    }
-    buf.extend_from_slice(b"\"type\":\"response\",\"command\":");
-    serde_json::to_writer(&mut *buf, command)?;
-    buf.extend_from_slice(b",\"success\":");
-    serde_json::to_writer(&mut *buf, &success)?;
-    Ok(())
+  buf.push(b'{');
+  if let Some(id) = id {
+    buf.extend_from_slice(b"\"id\":");
+    serde_json::to_writer(&mut *buf, id)?;
+    buf.push(b',');
+  }
+  buf.extend_from_slice(b"\"type\":\"response\",\"command\":");
+  serde_json::to_writer(&mut *buf, command)?;
+  buf.extend_from_slice(b",\"success\":");
+  serde_json::to_writer(&mut *buf, &success)?;
+  Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use serde_json::json;
+  use super::*;
+  use serde_json::json;
 
-    #[test]
-    fn kernel_bash_activity_commands_are_session_scoped() {
-        for (command, kind) in [
-            (
-                serde_json::json!({"type":"list_kernel_bash","activeSessionId":"session"}),
-                "list_kernel_bash",
-            ),
-            (
-                serde_json::json!({"type":"tail_kernel_bash","activeSessionId":"session","activityId":"opaque","lines":20}),
-                "tail_kernel_bash",
-            ),
-            (
-                serde_json::json!({"type":"kill_kernel_bash","activeSessionId":"session","activityId":"opaque"}),
-                "kill_kernel_bash",
-            ),
-        ] {
-            let line = serde_json::json!({"type":"command","id":"c1", "protocol":current_protocol_info(), "command":command}).to_string();
-            let parsed = parse_supervisor_command_line(&line).unwrap();
-            assert_eq!(parsed.command.wire_name(), kind);
-            assert_eq!(parsed.command.active_session_id(), Some("session"));
-            assert!(eukhe_types::daemon::is_session_plane_daemon_command(kind));
+  #[test]
+  fn kernel_bash_activity_commands_are_session_scoped() {
+    for (command, kind) in [
+      (
+        serde_json::json!({"type":"list_kernel_bash","activeSessionId":"session"}),
+        "list_kernel_bash",
+      ),
+      (
+        serde_json::json!({"type":"tail_kernel_bash","activeSessionId":"session","activityId":"opaque","lines":20}),
+        "tail_kernel_bash",
+      ),
+      (
+        serde_json::json!({"type":"kill_kernel_bash","activeSessionId":"session","activityId":"opaque"}),
+        "kill_kernel_bash",
+      ),
+    ] {
+      let line = serde_json::json!({"type":"command","id":"c1", "protocol":current_protocol_info(), "command":command}).to_string();
+      let parsed = parse_supervisor_command_line(&line).unwrap();
+      assert_eq!(parsed.command.wire_name(), kind);
+      assert_eq!(parsed.command.active_session_id(), Some("session"));
+      assert!(eukhe_types::daemon::is_session_plane_daemon_command(kind));
+    }
+    assert!(default_server_capabilities().contains(&DaemonServerCapability::KernelBashActivity));
+  }
+
+  #[test]
+  fn answer_editor_permission_is_session_scoped() {
+    let line = json!({
+        "type": "command",
+        "id": "c1",
+        "protocol": current_protocol_info(),
+        "command": {
+            "type": "answer_editor_permission",
+            "activeSessionId": "session",
+            "requestId": "r1",
+            "verdict": "allow",
+        },
+    })
+    .to_string();
+    let parsed = parse_supervisor_command_line(&line).unwrap();
+    assert_eq!(
+      (
+        parsed.command.wire_name(),
+        parsed.command.active_session_id(),
+        KNOWN_COMMAND_TYPES.contains(&"answer_editor_permission"),
+        eukhe_types::daemon::is_session_plane_daemon_command("answer_editor_permission"),
+      ),
+      ("answer_editor_permission", Some("session"), true, true)
+    );
+  }
+
+  #[test]
+  fn factory_activity_commands_are_session_scoped() {
+    for (command, action, run_id, spec_id, timeout_ms) in [
+      (
+        serde_json::json!({"type":"factory_activity","activeSessionId":"session","action":"graph"}),
+        "graph",
+        None::<&str>,
+        None::<&str>,
+        None::<u64>,
+      ),
+      (
+        serde_json::json!({"type":"factory_activity","activeSessionId":"session","action":"watch","runId":"run-1","timeoutMs":2000}),
+        "watch",
+        Some("run-1"),
+        None,
+        Some(2000),
+      ),
+      (
+        serde_json::json!({"type":"factory_activity","activeSessionId":"session","action":"run","specId":"review-loop"}),
+        "run",
+        None,
+        Some("review-loop"),
+        None,
+      ),
+      (
+        serde_json::json!({"type":"factory_activity","activeSessionId":"session","action":"stop","runId":"run-1"}),
+        "stop",
+        Some("run-1"),
+        None,
+        None,
+      ),
+    ] {
+      let line = serde_json::json!({"type":"command","id":"c1", "protocol":current_protocol_info(), "command":command}).to_string();
+      let parsed = parse_supervisor_command_line(&line).unwrap();
+      assert_eq!(parsed.command.wire_name(), "factory_activity");
+      assert_eq!(parsed.command.active_session_id(), Some("session"));
+      match &parsed.command {
+        DaemonCommand::FactoryActivity {
+          action: parsed_action,
+          run_id: parsed_run,
+          spec_id: parsed_spec,
+          timeout_ms: parsed_timeout,
+          ..
+        } => {
+          assert_eq!(parsed_action.as_str(), action);
+          assert_eq!(parsed_run.as_deref(), run_id);
+          assert_eq!(parsed_spec.as_deref(), spec_id);
+          assert_eq!(*parsed_timeout, timeout_ms);
         }
-        assert!(default_server_capabilities().contains(&DaemonServerCapability::KernelBashActivity));
+        _ => panic!("expected FactoryActivity"),
+      }
     }
+    assert!(default_server_capabilities().contains(&DaemonServerCapability::FactoryActivity));
+  }
 
-    #[test]
-    fn answer_editor_permission_is_session_scoped() {
-        let line = json!({
-            "type": "command",
-            "id": "c1",
-            "protocol": current_protocol_info(),
-            "command": {
-                "type": "answer_editor_permission",
-                "activeSessionId": "session",
-                "requestId": "r1",
-                "verdict": "allow",
-            },
-        })
-        .to_string();
-        let parsed = parse_supervisor_command_line(&line).unwrap();
-        assert_eq!(
-            (
-                parsed.command.wire_name(),
-                parsed.command.active_session_id(),
-                KNOWN_COMMAND_TYPES.contains(&"answer_editor_permission"),
-                eukhe_types::daemon::is_session_plane_daemon_command("answer_editor_permission"),
-            ),
-            ("answer_editor_permission", Some("session"), true, true)
-        );
+  #[test]
+  fn envelope_round_trips() {
+    let line = r#"{"type":"command","id":"c1","protocol":{"name":"eukhe.daemon","version":7},"command":{"type":"list","all":true}}"#;
+    let envelope = parse_supervisor_command_line(line).expect("envelope parses");
+    assert_eq!(envelope.id, "c1");
+    assert!(matches!(envelope.command, DaemonCommand::List { .. }));
+  }
+
+  #[test]
+  fn supervisor_parser_preserves_envelope_and_bare_error_shapes() {
+    let cases = [
+      (
+        r#"{"type":"list"}"#,
+        "Daemon commands require protocol 7 or newer",
+      ),
+      (
+        r#"{"type":"command","protocol":{"name":"eukhe.daemon","version":7},"command":{"type":"list"}}"#,
+        "Invalid daemon command: command envelope is missing id",
+      ),
+      (
+        r#"{"type":"command","id":"x","protocol":{"name":"eukhe.daemon","version":7},"clientId":42,"command":{"type":"list"}}"#,
+        "Invalid daemon command: clientId must be a string",
+      ),
+      (
+        r#"{"type":"command","id":"x","protocol":{"name":"eukhe.daemon","version":7}}"#,
+        "Invalid daemon command: command envelope is missing command",
+      ),
+      (
+        r#"{"type":"command","id":"x","protocol":{"name":"eukhe.daemon","version":7},"command":{"type":"not-real"}}"#,
+        "Unknown daemon command: not-real",
+      ),
+      (
+        r#"{"type":"command","id":"x","protocol":{"name":"eukhe.daemon","version":7},"command":{"type":"prompt"}}"#,
+        "Invalid daemon command: malformed prompt command",
+      ),
+    ];
+    for (line, expected) in cases {
+      assert_eq!(
+        parse_supervisor_command_line(line).unwrap_err().to_string(),
+        expected
+      );
     }
+    let command = json!({"type":"prompt", "activeSessionId":"s", "message":"hello", "content":{"blocks":[{"text":"nested"}]}});
+    let line = json!({"type":"command", "id":"x", "clientId":"client", "protocol":{"name":"eukhe.daemon","version":7}, "command":command}).to_string();
+    let parsed = parse_supervisor_command_line(&line).unwrap();
+    assert_eq!(parsed.id, "x");
+    assert_eq!(parsed.client_id.as_deref(), Some("client"));
+    assert_eq!(serde_json::to_value(parsed.command).unwrap(), command);
+  }
 
-    #[test]
-    fn factory_activity_commands_are_session_scoped() {
-        for (command, action, run_id, spec_id, timeout_ms) in [
-            (
-                serde_json::json!({"type":"factory_activity","activeSessionId":"session","action":"graph"}),
-                "graph",
-                None::<&str>,
-                None::<&str>,
-                None::<u64>,
-            ),
-            (
-                serde_json::json!({"type":"factory_activity","activeSessionId":"session","action":"watch","runId":"run-1","timeoutMs":2000}),
-                "watch",
-                Some("run-1"),
-                None,
-                Some(2000),
-            ),
-            (
-                serde_json::json!({"type":"factory_activity","activeSessionId":"session","action":"run","specId":"review-loop"}),
-                "run",
-                None,
-                Some("review-loop"),
-                None,
-            ),
-            (
-                serde_json::json!({"type":"factory_activity","activeSessionId":"session","action":"stop","runId":"run-1"}),
-                "stop",
-                Some("run-1"),
-                None,
-                None,
-            ),
-        ] {
-            let line = serde_json::json!({"type":"command","id":"c1", "protocol":current_protocol_info(), "command":command}).to_string();
-            let parsed = parse_supervisor_command_line(&line).unwrap();
-            assert_eq!(parsed.command.wire_name(), "factory_activity");
-            assert_eq!(parsed.command.active_session_id(), Some("session"));
-            match &parsed.command {
-                DaemonCommand::FactoryActivity {
-                    action: parsed_action,
-                    run_id: parsed_run,
-                    spec_id: parsed_spec,
-                    timeout_ms: parsed_timeout,
-                    ..
-                } => {
-                    assert_eq!(parsed_action.as_str(), action);
-                    assert_eq!(parsed_run.as_deref(), run_id);
-                    assert_eq!(parsed_spec.as_deref(), spec_id);
-                    assert_eq!(*parsed_timeout, timeout_ms);
-                }
-                _ => panic!("expected FactoryActivity"),
-            }
-        }
-        assert!(default_server_capabilities().contains(&DaemonServerCapability::FactoryActivity));
-    }
+  #[test]
+  fn unknown_command_is_preserved() {
+    let line = r#"{"type":"command","id":"c2","protocol":{"name":"eukhe.daemon","version":7},"command":{"type":"bogus_command","activeSessionId":"x"}}"#;
+    let err = parse_supervisor_command_line(line).unwrap_err();
+    assert_eq!(err.to_string(), "Unknown daemon command: bogus_command");
+  }
 
-    #[test]
-    fn envelope_round_trips() {
-        let line = r#"{"type":"command","id":"c1","protocol":{"name":"eukhe.daemon","version":7},"command":{"type":"list","all":true}}"#;
-        let envelope = parse_supervisor_command_line(line).expect("envelope parses");
-        assert_eq!(envelope.id, "c1");
-        assert!(matches!(envelope.command, DaemonCommand::List { .. }));
-    }
+  #[test]
+  fn old_protocol_is_rejected() {
+    let line = r#"{"type":"command","id":"c3","protocol":{"name":"eukhe.daemon","version":6},"command":{"type":"list"}}"#;
+    let err = parse_supervisor_command_line(line).unwrap_err();
+    assert_eq!(
+      err.to_string(),
+      "Daemon commands require protocol 7 or newer"
+    );
+  }
 
-    #[test]
-    fn supervisor_parser_preserves_envelope_and_bare_error_shapes() {
-        let cases = [
-            (
-                r#"{"type":"list"}"#,
-                "Daemon commands require protocol 7 or newer",
-            ),
-            (
-                r#"{"type":"command","protocol":{"name":"eukhe.daemon","version":7},"command":{"type":"list"}}"#,
-                "Invalid daemon command: command envelope is missing id",
-            ),
-            (
-                r#"{"type":"command","id":"x","protocol":{"name":"eukhe.daemon","version":7},"clientId":42,"command":{"type":"list"}}"#,
-                "Invalid daemon command: clientId must be a string",
-            ),
-            (
-                r#"{"type":"command","id":"x","protocol":{"name":"eukhe.daemon","version":7}}"#,
-                "Invalid daemon command: command envelope is missing command",
-            ),
-            (
-                r#"{"type":"command","id":"x","protocol":{"name":"eukhe.daemon","version":7},"command":{"type":"not-real"}}"#,
-                "Unknown daemon command: not-real",
-            ),
-            (
-                r#"{"type":"command","id":"x","protocol":{"name":"eukhe.daemon","version":7},"command":{"type":"prompt"}}"#,
-                "Invalid daemon command: malformed prompt command",
-            ),
-        ];
-        for (line, expected) in cases {
-            assert_eq!(
-                parse_supervisor_command_line(line).unwrap_err().to_string(),
-                expected
-            );
-        }
-        let command = json!({"type":"prompt", "activeSessionId":"s", "message":"hello", "content":{"blocks":[{"text":"nested"}]}});
-        let line = json!({"type":"command", "id":"x", "clientId":"client", "protocol":{"name":"eukhe.daemon","version":7}, "command":command}).to_string();
-        let parsed = parse_supervisor_command_line(&line).unwrap();
-        assert_eq!(parsed.id, "x");
-        assert_eq!(parsed.client_id.as_deref(), Some("client"));
-        assert_eq!(serde_json::to_value(parsed.command).unwrap(), command);
-    }
-
-    #[test]
-    fn unknown_command_is_preserved() {
-        let line = r#"{"type":"command","id":"c2","protocol":{"name":"eukhe.daemon","version":7},"command":{"type":"bogus_command","activeSessionId":"x"}}"#;
-        let err = parse_supervisor_command_line(line).unwrap_err();
-        assert_eq!(err.to_string(), "Unknown daemon command: bogus_command");
-    }
-
-    #[test]
-    fn old_protocol_is_rejected() {
-        let line = r#"{"type":"command","id":"c3","protocol":{"name":"eukhe.daemon","version":6},"command":{"type":"list"}}"#;
-        let err = parse_supervisor_command_line(line).unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            "Daemon commands require protocol 7 or newer"
-        );
-    }
-
-    /// A client of a newer protocol is told that it is the newer side, not
-    /// that it must upgrade to the protocol it already passed.
-    #[test]
-    fn newer_protocol_is_rejected_as_too_new() {
-        let newer = DAEMON_PROTOCOL_VERSION + 1;
-        let line = json!({"type":"command", "id":"c4", "protocol":{"name":DAEMON_PROTOCOL_NAME,"version":newer}, "command":{"type":"list"}}).to_string();
-        let err = parse_supervisor_command_line(&line).unwrap_err();
-        assert_eq!(
+  /// A client of a newer protocol is told that it is the newer side, not
+  /// that it must upgrade to the protocol it already passed.
+  #[test]
+  fn newer_protocol_is_rejected_as_too_new() {
+    let newer = DAEMON_PROTOCOL_VERSION + 1;
+    let line = json!({"type":"command", "id":"c4", "protocol":{"name":DAEMON_PROTOCOL_NAME,"version":newer}, "command":{"type":"list"}}).to_string();
+    let err = parse_supervisor_command_line(&line).unwrap_err();
+    assert_eq!(
             err.to_string(),
             format!("Daemon command protocol {newer} is newer than this daemon's protocol {DAEMON_PROTOCOL_VERSION}: the client is newer than the daemon")
         );
-    }
+  }
 
-    #[test]
-    fn replay_info_matches_ts() {
-        let info = create_daemon_replay_info(None, 5, "legacy");
-        assert_eq!(info.status, DaemonReplayStatus::Complete);
-        let info = create_daemon_replay_info(
-            Some(&DaemonResumeCursor {
-                active_session_id: None,
-                generation: Some("other".to_string()),
-                sequence: Some(2),
-                event_sequence: None,
-            }),
-            5,
-            "legacy",
-        );
-        assert_eq!(info.reason.as_deref(), Some("event_generation_changed"));
-        let info = create_daemon_replay_info(
-            Some(&DaemonResumeCursor {
-                active_session_id: None,
-                generation: None,
-                sequence: None,
-                event_sequence: Some(9),
-            }),
-            5,
-            "legacy",
-        );
-        assert_eq!(
-            info.reason.as_deref(),
-            Some("resume_cursor_ahead_of_session")
-        );
-    }
+  #[test]
+  fn replay_info_matches_ts() {
+    let info = create_daemon_replay_info(None, 5, "legacy");
+    assert_eq!(info.status, DaemonReplayStatus::Complete);
+    let info = create_daemon_replay_info(
+      Some(&DaemonResumeCursor {
+        active_session_id: None,
+        generation: Some("other".to_string()),
+        sequence: Some(2),
+        event_sequence: None,
+      }),
+      5,
+      "legacy",
+    );
+    assert_eq!(info.reason.as_deref(), Some("event_generation_changed"));
+    let info = create_daemon_replay_info(
+      Some(&DaemonResumeCursor {
+        active_session_id: None,
+        generation: None,
+        sequence: None,
+        event_sequence: Some(9),
+      }),
+      5,
+      "legacy",
+    );
+    assert_eq!(
+      info.reason.as_deref(),
+      Some("resume_cursor_ahead_of_session")
+    );
+  }
 
-    /// The standalone response line byte-orders its keys exactly like the
-    /// TS daemon wire bytes (`daemon-protocol.ts` `success`/`failure`):
-    /// id?, type, command, success, then data or error/errorInfo.
-    #[test]
-    fn response_line_serializes_in_the_ts_key_order() {
-        let success = response_success(Some("k1"), "compact", Some(json!({"x": 1})));
-        assert_eq!(
+  /// The standalone response line byte-orders its keys exactly like the
+  /// TS daemon wire bytes (`daemon-protocol.ts` `success`/`failure`):
+  /// id?, type, command, success, then data or error/errorInfo.
+  #[test]
+  fn response_line_serializes_in_the_ts_key_order() {
+    let success = response_success(Some("k1"), "compact", Some(json!({"x": 1})));
+    assert_eq!(
             serde_json::to_string(&response_line(&success)).unwrap(),
             "{\"id\":\"k1\",\"type\":\"response\",\"command\":\"compact\",\"success\":true,\"data\":{\"x\":1}}"
         );
-        let failure = response_failure(Some("k2"), "compact", "boom", None);
-        assert_eq!(
+    let failure = response_failure(Some("k2"), "compact", "boom", None);
+    assert_eq!(
             serde_json::to_string(&response_line(&failure)).unwrap(),
             "{\"id\":\"k2\",\"type\":\"response\",\"command\":\"compact\",\"success\":false,\"error\":\"boom\"}"
         );
-    }
+  }
 
-    /// The zero-copy response-line serializer must be byte-identical to the
-    /// reference `response_line` + `to_vec` path over every response
-    /// shape: the worker's wire bytes (and the supervisor's client-line
-    /// splice riding on them) depend on it.
-    #[test]
-    fn response_line_bytes_matches_the_reference_tree_path() {
-        let shapes: Vec<DaemonResponse> = vec![
-            response_success(Some("k1"), "compact", Some(json!({"x": 1}))),
-            response_success(None, "append_custom_message", None),
-            response_failure(Some("k2"), "compact", "boom", None),
-            response_failure(
-                None,
-                "attach",
-                "refused",
-                Some(DaemonErrorInfo::MissingSessionCwd {
-                    issue: json!({"sessionId": "s1"}),
-                }),
-            ),
-            response_success(
-                Some("u1"),
-                "get_messages",
-                Some(json!({
-                    "messages": [
-                        {"role": "user", "content": "quotes \" backslash \\ newline \n tab \t emoji 🚀"},
-                        {"role": "assistant", "content": ["part one", "part two"]},
-                        {"role": "custom", "n": 3, "nested": {"deep": [1, 2, {"x": null}]}}
-                    ],
-                    "count": 3,
-                })),
-            ),
-            // data wins over error, exactly like the reference match arms
-            DaemonResponse {
-                id: Some("both".to_string()),
-                command: "attach".to_string(),
-                success: false,
-                data: Some(json!({"a": [1, 2, 3]})),
-                error: Some("ignored".to_string()),
-                error_info: Some(DaemonErrorInfo::SessionImportFileNotFound {
-                    file_path: "/tmp/gone.jsonl".to_string(),
-                }),
-            },
-            // a large tree: the size class the clone removal targets
-            response_success(
-                Some("big"),
-                "get_messages",
-                Some(json!({
-                    "messages": (0..10_000)
-                        .map(|i| json!({"seq": i, "text": "payload line of text", "tags": ["a", "b"]}))
-                        .collect::<Vec<_>>(),
-                })),
-            ),
-        ];
-        for response in &shapes {
-            let reference = serde_json::to_vec(&response_line(response)).unwrap();
-            assert_eq!(response_line_bytes(response), reference);
-        }
-        // and the exact TS key order for the canonical success form
-        assert_eq!(
+  /// The zero-copy response-line serializer must be byte-identical to the
+  /// reference `response_line` + `to_vec` path over every response
+  /// shape: the worker's wire bytes (and the supervisor's client-line
+  /// splice riding on them) depend on it.
+  #[test]
+  fn response_line_bytes_matches_the_reference_tree_path() {
+    let shapes: Vec<DaemonResponse> = vec![
+      response_success(Some("k1"), "compact", Some(json!({"x": 1}))),
+      response_success(None, "append_custom_message", None),
+      response_failure(Some("k2"), "compact", "boom", None),
+      response_failure(
+        None,
+        "attach",
+        "refused",
+        Some(DaemonErrorInfo::MissingSessionCwd {
+          issue: json!({"sessionId": "s1"}),
+        }),
+      ),
+      response_success(
+        Some("u1"),
+        "get_messages",
+        Some(json!({
+            "messages": [
+                {"role": "user", "content": "quotes \" backslash \\ newline \n tab \t emoji 🚀"},
+                {"role": "assistant", "content": ["part one", "part two"]},
+                {"role": "custom", "n": 3, "nested": {"deep": [1, 2, {"x": null}]}}
+            ],
+            "count": 3,
+        })),
+      ),
+      // data wins over error, exactly like the reference match arms
+      DaemonResponse {
+        id: Some("both".to_string()),
+        command: "attach".to_string(),
+        success: false,
+        data: Some(json!({"a": [1, 2, 3]})),
+        error: Some("ignored".to_string()),
+        error_info: Some(DaemonErrorInfo::SessionImportFileNotFound {
+          file_path: "/tmp/gone.jsonl".to_string(),
+        }),
+      },
+      // a large tree: the size class the clone removal targets
+      response_success(
+        Some("big"),
+        "get_messages",
+        Some(json!({
+            "messages": (0..10_000)
+                .map(|i| json!({"seq": i, "text": "payload line of text", "tags": ["a", "b"]}))
+                .collect::<Vec<_>>(),
+        })),
+      ),
+    ];
+    for response in &shapes {
+      let reference = serde_json::to_vec(&response_line(response)).unwrap();
+      assert_eq!(response_line_bytes(response), reference);
+    }
+    // and the exact TS key order for the canonical success form
+    assert_eq!(
             String::from_utf8(response_line_bytes(&shapes[0])).unwrap(),
             "{\"id\":\"k1\",\"type\":\"response\",\"command\":\"compact\",\"success\":true,\"data\":{\"x\":1}}"
         );
-    }
+  }
 }

@@ -24,31 +24,31 @@ pub const LOOP_STOP_COMMAND: &str = "/loop --stop";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LoopCondition {
-    pub command: String,
-    pub until: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub stated: bool,
+  pub command: String,
+  pub until: bool,
+  #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+  pub stated: bool,
 }
 
 /// What one check of the condition showed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum LoopEvidence {
-    /// The command exited with this status.
-    Exited { code: u64 },
-    /// The command ended with no exit status (a signal).
-    NoStatus,
-    /// The command outran `loop.conditionTimeoutMs`.
-    TimedOut,
-    /// The command could not start.
-    SpawnFailed,
-    /// The check was cancelled before it answered.
-    Cancelled,
-    /// The judge of a stated condition ruled: `met`, the condition holds.
-    Ruled { met: bool },
-    /// The judge of a stated condition could not rule (its request failed,
-    /// or its reply answered neither).
-    Unruled,
+  /// The command exited with this status.
+  Exited { code: u64 },
+  /// The command ended with no exit status (a signal).
+  NoStatus,
+  /// The command outran `loop.conditionTimeoutMs`.
+  TimedOut,
+  /// The command could not start.
+  SpawnFailed,
+  /// The check was cancelled before it answered.
+  Cancelled,
+  /// The judge of a stated condition ruled: `met`, the condition holds.
+  Ruled { met: bool },
+  /// The judge of a stated condition could not rule (its request failed,
+  /// or its reply answered neither).
+  Unruled,
 }
 
 /// What a piece of evidence says of the loop's stop condition. On the wire
@@ -57,44 +57,44 @@ pub enum LoopEvidence {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum LoopVerdict {
-    /// The stop condition holds.
-    Confirmed = 0,
-    /// The stop condition does not hold yet.
-    Refuted = 1,
-    /// The check itself is broken: never read as either.
-    Broken = 2,
-    /// Nothing was learned (the check was cancelled).
-    Unjudged = 3,
+  /// The stop condition holds.
+  Confirmed = 0,
+  /// The stop condition does not hold yet.
+  Refuted = 1,
+  /// The check itself is broken: never read as either.
+  Broken = 2,
+  /// Nothing was learned (the check was cancelled).
+  Unjudged = 3,
 }
 
 impl LoopVerdict {
-    /// The wire number.
-    #[must_use]
-    pub fn tag(self) -> u8 {
-        self as u8
-    }
+  /// The wire number.
+  #[must_use]
+  pub fn tag(self) -> u8 {
+    self as u8
+  }
 
-    /// The verdict of a wire number.
-    #[must_use]
-    pub fn from_tag(tag: u8) -> Option<Self> {
-        [Self::Confirmed, Self::Refuted, Self::Broken, Self::Unjudged]
-            .get(usize::from(tag))
-            .copied()
-    }
+  /// The verdict of a wire number.
+  #[must_use]
+  pub fn from_tag(tag: u8) -> Option<Self> {
+    [Self::Confirmed, Self::Refuted, Self::Broken, Self::Unjudged]
+      .get(usize::from(tag))
+      .copied()
+  }
 }
 
 impl Serialize for LoopVerdict {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_u8(self.tag())
-    }
+  fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_u8(self.tag())
+  }
 }
 
 impl<'de> Deserialize<'de> for LoopVerdict {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let tag = u8::deserialize(deserializer)?;
-        LoopVerdict::from_tag(tag)
-            .ok_or_else(|| serde::de::Error::custom(format!("a loop verdict is 0 to 3, not {tag}")))
-    }
+  fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    let tag = u8::deserialize(deserializer)?;
+    LoopVerdict::from_tag(tag)
+      .ok_or_else(|| serde::de::Error::custom(format!("a loop verdict is 0 to 3, not {tag}")))
+  }
 }
 
 crate::pi_ai::string_enum! {
@@ -124,49 +124,49 @@ crate::pi_ai::string_enum! {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum LoopPhase {
-    /// No loop.
-    Off,
-    /// On, waiting for the prompt to repeat.
-    Armed,
-    /// An iteration's turn is in flight.
-    Turn,
-    /// The turn settled; the condition is checked.
-    Judging,
-    /// Suspended by the user's interrupt, waiting for a new prompt.
-    Paused,
-    /// Over.
-    Ended { end: LoopEnd },
+  /// No loop.
+  Off,
+  /// On, waiting for the prompt to repeat.
+  Armed,
+  /// An iteration's turn is in flight.
+  Turn,
+  /// The turn settled; the condition is checked.
+  Judging,
+  /// Suspended by the user's interrupt, waiting for a new prompt.
+  Paused,
+  /// Over.
+  Ended { end: LoopEnd },
 }
 
 impl LoopPhase {
-    /// Whether a loop is on (armed, in a turn, judging or paused).
-    #[must_use]
-    pub fn is_on(self) -> bool {
-        match self {
-            LoopPhase::Armed | LoopPhase::Turn | LoopPhase::Judging | LoopPhase::Paused => true,
-            LoopPhase::Off | LoopPhase::Ended { .. } => false,
-        }
+  /// Whether a loop is on (armed, in a turn, judging or paused).
+  #[must_use]
+  pub fn is_on(self) -> bool {
+    match self {
+      LoopPhase::Armed | LoopPhase::Turn | LoopPhase::Judging | LoopPhase::Paused => true,
+      LoopPhase::Off | LoopPhase::Ended { .. } => false,
     }
+  }
 }
 
 /// The bound given at `/loop`: a count of automatic iterations or a span.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
-    tag = "kind",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
+  tag = "kind",
+  rename_all = "camelCase",
+  rename_all_fields = "camelCase"
 )]
 pub enum LoopLimit {
-    Iterations { iterations: u64 },
-    Duration { duration_ms: u64 },
+  Iterations { iterations: u64 },
+  Duration { duration_ms: u64 },
 }
 
 /// The last evidence a loop read, and the iteration it was read after.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LoopCheck {
-    pub iteration: u64,
-    pub evidence: LoopEvidence,
+  pub iteration: u64,
+  pub evidence: LoopEvidence,
 }
 
 /// The state of one session's loop: the value the compiled core steps
@@ -174,39 +174,39 @@ pub struct LoopCheck {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LoopState {
-    pub phase: LoopPhase,
-    /// The iterations started (the first turn is 1).
-    pub iteration: u64,
-    /// The automatic iterations left; absent with no count.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub remaining: Option<u64>,
-    /// The deadline, in milliseconds since the epoch; absent with no span.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub deadline_ms: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub condition: Option<LoopCondition>,
-    /// The prompt repeated; empty while armed or paused.
-    pub prompt: String,
-    /// The turns that failed in a row.
-    pub failures: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_check: Option<LoopCheck>,
+  pub phase: LoopPhase,
+  /// The iterations started (the first turn is 1).
+  pub iteration: u64,
+  /// The automatic iterations left; absent with no count.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub remaining: Option<u64>,
+  /// The deadline, in milliseconds since the epoch; absent with no span.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub deadline_ms: Option<u64>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub condition: Option<LoopCondition>,
+  /// The prompt repeated; empty while armed or paused.
+  pub prompt: String,
+  /// The turns that failed in a row.
+  pub failures: u64,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub last_check: Option<LoopCheck>,
 }
 
 impl Default for LoopState {
-    /// No loop.
-    fn default() -> Self {
-        Self {
-            phase: LoopPhase::Off,
-            iteration: 0,
-            remaining: None,
-            deadline_ms: None,
-            condition: None,
-            prompt: String::new(),
-            failures: 0,
-            last_check: None,
-        }
+  /// No loop.
+  fn default() -> Self {
+    Self {
+      phase: LoopPhase::Off,
+      iteration: 0,
+      remaining: None,
+      deadline_ms: None,
+      condition: None,
+      prompt: String::new(),
+      failures: 0,
+      last_check: None,
     }
+  }
 }
 
 /// What every surface shows of a loop: its state, the bound it was started
@@ -215,107 +215,107 @@ impl Default for LoopState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LoopStatus {
-    #[serde(flatten)]
-    pub state: LoopState,
-    /// The bound given at `/loop`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub limit: Option<LoopLimit>,
-    /// When the loop was started, in milliseconds since the epoch.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub started_at_ms: Option<u64>,
-    /// The verdict of `lastCheck` on the loop's stop condition (0
-    /// confirmed, 1 refuted, 2 broken, 3 unjudged). The check is fresh
-    /// (read after the last turn) exactly when `lastCheck.iteration ==
-    /// iteration`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub verdict: Option<LoopVerdict>,
-    /// The last line the loop reported (its start, its end).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub message: Option<String>,
+  #[serde(flatten)]
+  pub state: LoopState,
+  /// The bound given at `/loop`.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub limit: Option<LoopLimit>,
+  /// When the loop was started, in milliseconds since the epoch.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub started_at_ms: Option<u64>,
+  /// The verdict of `lastCheck` on the loop's stop condition (0
+  /// confirmed, 1 refuted, 2 broken, 3 unjudged). The check is fresh
+  /// (read after the last turn) exactly when `lastCheck.iteration ==
+  /// iteration`.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub verdict: Option<LoopVerdict>,
+  /// The last line the loop reported (its start, its end).
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub message: Option<String>,
 }
 
 impl Default for LoopStatus {
-    /// No loop.
-    fn default() -> Self {
-        Self {
-            state: LoopState::default(),
-            limit: None,
-            started_at_ms: None,
-            verdict: None,
-            message: None,
-        }
+  /// No loop.
+  fn default() -> Self {
+    Self {
+      state: LoopState::default(),
+      limit: None,
+      started_at_ms: None,
+      verdict: None,
+      message: None,
     }
+  }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+  use super::*;
 
-    /// The wire shape clients read: the state flattened, the verdict a
-    /// number, absent fields omitted.
-    #[test]
-    fn a_status_round_trips_in_its_wire_shape() {
-        let status = LoopStatus {
-            state: LoopState {
-                phase: LoopPhase::Ended {
-                    end: LoopEnd::Satisfied,
-                },
-                iteration: 3,
-                remaining: Some(7),
-                deadline_ms: None,
-                condition: Some(LoopCondition {
-                    command: "test -f done".to_owned(),
-                    until: true,
-                    stated: false,
-                }),
-                prompt: "fix it".to_owned(),
-                failures: 0,
-                last_check: Some(LoopCheck {
-                    iteration: 3,
-                    evidence: LoopEvidence::Exited { code: 0 },
-                }),
-            },
-            limit: Some(LoopLimit::Iterations { iterations: 10 }),
-            started_at_ms: Some(5),
-            verdict: Some(LoopVerdict::Confirmed),
-            message: None,
-        };
-        let text = serde_json::to_string(&status).expect("encode");
-        assert_eq!(
-            text,
-            r#"{"phase":{"state":"ended","end":"satisfied"},"iteration":3,"remaining":7,"condition":{"command":"test -f done","until":true},"prompt":"fix it","failures":0,"lastCheck":{"iteration":3,"evidence":{"kind":"exited","code":0}},"limit":{"kind":"iterations","iterations":10},"startedAtMs":5,"verdict":0}"#
-        );
-        assert_eq!(
-            serde_json::from_str::<LoopStatus>(&text).expect("decode"),
-            status
-        );
-    }
+  /// The wire shape clients read: the state flattened, the verdict a
+  /// number, absent fields omitted.
+  #[test]
+  fn a_status_round_trips_in_its_wire_shape() {
+    let status = LoopStatus {
+      state: LoopState {
+        phase: LoopPhase::Ended {
+          end: LoopEnd::Satisfied,
+        },
+        iteration: 3,
+        remaining: Some(7),
+        deadline_ms: None,
+        condition: Some(LoopCondition {
+          command: "test -f done".to_owned(),
+          until: true,
+          stated: false,
+        }),
+        prompt: "fix it".to_owned(),
+        failures: 0,
+        last_check: Some(LoopCheck {
+          iteration: 3,
+          evidence: LoopEvidence::Exited { code: 0 },
+        }),
+      },
+      limit: Some(LoopLimit::Iterations { iterations: 10 }),
+      started_at_ms: Some(5),
+      verdict: Some(LoopVerdict::Confirmed),
+      message: None,
+    };
+    let text = serde_json::to_string(&status).expect("encode");
+    assert_eq!(
+      text,
+      r#"{"phase":{"state":"ended","end":"satisfied"},"iteration":3,"remaining":7,"condition":{"command":"test -f done","until":true},"prompt":"fix it","failures":0,"lastCheck":{"iteration":3,"evidence":{"kind":"exited","code":0}},"limit":{"kind":"iterations","iterations":10},"startedAtMs":5,"verdict":0}"#
+    );
+    assert_eq!(
+      serde_json::from_str::<LoopStatus>(&text).expect("decode"),
+      status
+    );
+  }
 
-    /// A stated condition and a judge's ruling in their wire shape; a
-    /// condition stored before stated conditions existed reads as a
-    /// command.
-    #[test]
-    fn a_stated_condition_and_a_ruling_round_trip() {
-        let check = LoopCheck {
-            iteration: 2,
-            evidence: LoopEvidence::Ruled { met: false },
-        };
-        let condition = LoopCondition {
-            command: "the tests pass".to_owned(),
-            until: true,
-            stated: true,
-        };
-        let text = serde_json::to_string(&(&condition, check)).expect("encode");
-        assert_eq!(
-            text,
-            r#"[{"command":"the tests pass","until":true,"stated":true},{"iteration":2,"evidence":{"kind":"ruled","met":false}}]"#
-        );
-        assert_eq!(
-            serde_json::to_string(&LoopEvidence::Unruled).expect("encode"),
-            r#"{"kind":"unruled"}"#
-        );
-        let old: LoopCondition =
-            serde_json::from_str(r#"{"command":"test -f done","until":false}"#).expect("decode");
-        assert!(!old.stated);
-    }
+  /// A stated condition and a judge's ruling in their wire shape; a
+  /// condition stored before stated conditions existed reads as a
+  /// command.
+  #[test]
+  fn a_stated_condition_and_a_ruling_round_trip() {
+    let check = LoopCheck {
+      iteration: 2,
+      evidence: LoopEvidence::Ruled { met: false },
+    };
+    let condition = LoopCondition {
+      command: "the tests pass".to_owned(),
+      until: true,
+      stated: true,
+    };
+    let text = serde_json::to_string(&(&condition, check)).expect("encode");
+    assert_eq!(
+      text,
+      r#"[{"command":"the tests pass","until":true,"stated":true},{"iteration":2,"evidence":{"kind":"ruled","met":false}}]"#
+    );
+    assert_eq!(
+      serde_json::to_string(&LoopEvidence::Unruled).expect("encode"),
+      r#"{"kind":"unruled"}"#
+    );
+    let old: LoopCondition =
+      serde_json::from_str(r#"{"command":"test -f done","until":false}"#).expect("decode");
+    assert!(!old.stated);
+  }
 }

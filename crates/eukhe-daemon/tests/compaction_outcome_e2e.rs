@@ -16,20 +16,20 @@
 // dead-guard expect()s would add panic paths where silent wrap was
 // deliberate.
 #![allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss
+  clippy::cast_possible_truncation,
+  clippy::cast_possible_wrap,
+  clippy::cast_sign_loss,
+  clippy::cast_precision_loss
 )]
 // The fn-length threshold is a style gate, not correctness; the structure
 // campaign owns the god-fn splits as a follow-up.
 #![allow(clippy::too_many_lines)]
 // API-shape opinions, not defects; the surfaces are deliberate.
 #![allow(
-    clippy::unnecessary_wraps,
-    clippy::zero_sized_map_values,
-    clippy::struct_excessive_bools,
-    clippy::struct_field_names
+  clippy::unnecessary_wraps,
+  clippy::zero_sized_map_values,
+  clippy::struct_excessive_bools,
+  clippy::struct_field_names
 )]
 use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -50,14 +50,14 @@ mod durable_store;
 
 /// The text of a stored custom row's content (a string or text blocks).
 fn row_text(content: &Value) -> String {
-    match content {
-        Value::String(text) => text.clone(),
-        Value::Array(blocks) => blocks
-            .iter()
-            .filter_map(|block| block["text"].as_str())
-            .collect(),
-        _ => String::new(),
-    }
+  match content {
+    Value::String(text) => text.clone(),
+    Value::Array(blocks) => blocks
+      .iter()
+      .filter_map(|block| block["text"].as_str())
+      .collect(),
+    _ => String::new(),
+  }
 }
 
 /// An OpenAI-compatible SSE mock with a switchable failure mode for the
@@ -67,39 +67,39 @@ fn row_text(content: &Value) -> String {
 /// reply. The per-request usage list makes the second turn's usage cross
 /// the compaction threshold (127910 tokens against a 500-token headroom).
 struct CompactionMock {
-    requests: Arc<Mutex<Vec<Value>>>,
-    fail_summarizer: Arc<AtomicBool>,
-    port: u16,
+  requests: Arc<Mutex<Vec<Value>>>,
+  fail_summarizer: Arc<AtomicBool>,
+  port: u16,
 }
 
 impl CompactionMock {
-    fn start() -> CompactionMock {
-        let requests = Arc::new(Mutex::new(Vec::new()));
-        let fail_summarizer = Arc::new(AtomicBool::new(false));
-        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock");
-        let port = listener.local_addr().expect("mock addr").port();
-        let requests_for_thread = Arc::clone(&requests);
-        let fail_for_thread = Arc::clone(&fail_summarizer);
+  fn start() -> CompactionMock {
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let fail_summarizer = Arc::new(AtomicBool::new(false));
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock");
+    let port = listener.local_addr().expect("mock addr").port();
+    let requests_for_thread = Arc::clone(&requests);
+    let fail_for_thread = Arc::clone(&fail_summarizer);
+    std::thread::spawn(move || {
+      for stream in listener.incoming() {
+        let Ok(stream) = stream else { continue };
+        let requests = Arc::clone(&requests_for_thread);
+        let fail = Arc::clone(&fail_for_thread);
         std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let Ok(stream) = stream else { continue };
-                let requests = Arc::clone(&requests_for_thread);
-                let fail = Arc::clone(&fail_for_thread);
-                std::thread::spawn(move || {
-                    let _ = serve(stream, &requests, &fail);
-                });
-            }
+          let _ = serve(stream, &requests, &fail);
         });
-        CompactionMock {
-            requests,
-            fail_summarizer,
-            port,
-        }
+      }
+    });
+    CompactionMock {
+      requests,
+      fail_summarizer,
+      port,
     }
+  }
 
-    fn url(&self) -> String {
-        format!("http://127.0.0.1:{}/v1", self.port)
-    }
+  fn url(&self) -> String {
+    format!("http://127.0.0.1:{}/v1", self.port)
+  }
 }
 
 #[path = "support/completion.rs"]
@@ -110,47 +110,46 @@ mod threshold;
 use threshold::{crossing_usage, is_summarizer_request};
 
 fn serve(
-    mut stream: TcpStream,
-    requests: &Arc<Mutex<Vec<Value>>>,
-    fail_summarizer: &Arc<AtomicBool>,
+  mut stream: TcpStream,
+  requests: &Arc<Mutex<Vec<Value>>>,
+  fail_summarizer: &Arc<AtomicBool>,
 ) -> std::io::Result<()> {
-    let mut reader = BufReader::new(stream.try_clone()?);
-    let mut head = String::new();
-    loop {
-        let mut line = String::new();
-        if reader.read_line(&mut line)? == 0 {
-            return Ok(());
-        }
-        head.push_str(&line);
-        if line == "\r\n" {
-            break;
-        }
+  let mut reader = BufReader::new(stream.try_clone()?);
+  let mut head = String::new();
+  loop {
+    let mut line = String::new();
+    if reader.read_line(&mut line)? == 0 {
+      return Ok(());
     }
-    // Only the completion calls (POST) are the daemon's: anything else on
-    // the port (a localhost port scanner's `GET /v1/models`) is answered
-    // 404 and never recorded.
-    if !head.starts_with("POST ") {
-        return stream.write_all(
-            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-        );
+    head.push_str(&line);
+    if line == "\r\n" {
+      break;
     }
-    let mut content_length = 0usize;
-    for line in head.lines() {
-        let lower = line.to_ascii_lowercase();
-        if let Some(value) = lower.strip_prefix("content-length:") {
-            content_length = value.trim().parse().unwrap_or_default();
-        }
+  }
+  // Only the completion calls (POST) are the daemon's: anything else on
+  // the port (a localhost port scanner's `GET /v1/models`) is answered
+  // 404 and never recorded.
+  if !head.starts_with("POST ") {
+    return stream
+      .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+  }
+  let mut content_length = 0usize;
+  for line in head.lines() {
+    let lower = line.to_ascii_lowercase();
+    if let Some(value) = lower.strip_prefix("content-length:") {
+      content_length = value.trim().parse().unwrap_or_default();
     }
-    let mut body_bytes = vec![0u8; content_length];
-    if content_length > 0 {
-        reader.read_exact(&mut body_bytes)?;
-    }
-    let body: Value = serde_json::from_slice(&body_bytes).unwrap_or(Value::Null);
-    let index = requests.lock().expect("mock lock").len();
-    requests.lock().expect("mock lock").push(body.clone());
-    if fail_summarizer.load(Ordering::SeqCst) && is_summarizer_request(&body) {
-        let error = json!({"error": {"message": "summarizer unavailable"}}).to_string();
-        return stream.write_all(
+  }
+  let mut body_bytes = vec![0u8; content_length];
+  if content_length > 0 {
+    reader.read_exact(&mut body_bytes)?;
+  }
+  let body: Value = serde_json::from_slice(&body_bytes).unwrap_or(Value::Null);
+  let index = requests.lock().expect("mock lock").len();
+  requests.lock().expect("mock lock").push(body.clone());
+  if fail_summarizer.load(Ordering::SeqCst) && is_summarizer_request(&body) {
+    let error = json!({"error": {"message": "summarizer unavailable"}}).to_string();
+    return stream.write_all(
             format!(
                 "HTTP/1.1 500 Internal Server Error\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
                 error.len(),
@@ -158,42 +157,42 @@ fn serve(
             )
             .as_bytes(),
         );
-    }
-    // Turn 2 (the crossing turn) reports the over-threshold usage; every
-    // other request (including the recovery compaction's summarizer)
-    // reports the small usage so the session does not re-cross.
-    let usage = if index == 1 {
-        crossing_usage()
-    } else {
-        small_usage()
-    };
-    let mut payload = String::new();
-    for data in [
-        chunk(
-            &json!({"role": "assistant", "content": "parity reply"}),
-            None,
-            &small_usage(),
-        ),
-        chunk(&json!({}), Some("stop"), &usage),
-        json!({
-            "id": "chatcmpl-test",
-            "object": "chat.completion.chunk",
-            "created": 1_750_000_000,
-            "model": "mock-1",
-            "choices": [],
-            "usage": usage,
-        })
-        .to_string(),
-    ] {
-        write!(payload, "data: {data}\n\n").expect("write to String");
-    }
-    payload.push_str("data: [DONE]\n\n");
-    stream.write_all(
-        format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n{payload}"
-        )
-        .as_bytes(),
+  }
+  // Turn 2 (the crossing turn) reports the over-threshold usage; every
+  // other request (including the recovery compaction's summarizer)
+  // reports the small usage so the session does not re-cross.
+  let usage = if index == 1 {
+    crossing_usage()
+  } else {
+    small_usage()
+  };
+  let mut payload = String::new();
+  for data in [
+    chunk(
+      &json!({"role": "assistant", "content": "parity reply"}),
+      None,
+      &small_usage(),
+    ),
+    chunk(&json!({}), Some("stop"), &usage),
+    json!({
+        "id": "chatcmpl-test",
+        "object": "chat.completion.chunk",
+        "created": 1_750_000_000,
+        "model": "mock-1",
+        "choices": [],
+        "usage": usage,
+    })
+    .to_string(),
+  ] {
+    write!(payload, "data: {data}\n\n").expect("write to String");
+  }
+  payload.push_str("data: [DONE]\n\n");
+  stream.write_all(
+    format!(
+      "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n{payload}"
     )
+    .as_bytes(),
+  )
 }
 
 #[path = "support/event_client.rs"]
@@ -205,243 +204,242 @@ type Client = event_client::Client<30, 60>;
 /// exclusion on the next turn.
 #[test]
 fn forced_failed_auto_compaction_records_the_durable_outcome_row() {
-    let dir = tempfile::tempdir().expect("temp dir");
-    let agent_dir = dir.path().join("agent");
-    let session_dir = agent_dir.join("sessions");
-    std::fs::create_dir_all(&session_dir).expect("session dir");
-    let mock = CompactionMock::start();
-    std::fs::write(
-        agent_dir.join("models.json"),
-        json!({
-            "providers": {
-                "local-inference": {
-                    "api": "openai-completions",
-                    "baseUrl": mock.url(),
-                    "apiKey": "sk-battery",
-                    "models": [
-                        {
-                            "id": "mock-1",
-                            "name": "Mock 1",
-                            "api": "openai-completions",
-                            "contextWindow": 128_000,
-                            "maxTokens": 4096,
-                        }
-                    ]
-                }
+  let dir = tempfile::tempdir().expect("temp dir");
+  let agent_dir = dir.path().join("agent");
+  let session_dir = agent_dir.join("sessions");
+  std::fs::create_dir_all(&session_dir).expect("session dir");
+  let mock = CompactionMock::start();
+  std::fs::write(
+    agent_dir.join("models.json"),
+    json!({
+        "providers": {
+            "local-inference": {
+                "api": "openai-completions",
+                "baseUrl": mock.url(),
+                "apiKey": "sk-battery",
+                "models": [
+                    {
+                        "id": "mock-1",
+                        "name": "Mock 1",
+                        "api": "openai-completions",
+                        "contextWindow": 128_000,
+                        "maxTokens": 4096,
+                    }
+                ]
             }
-        })
-        .to_string(),
-    )
-    .expect("write models.json");
-    // A tiny reserve: pi-durable's blocking threshold sits at 127_500 on
-    // the 128k window, so the 127_910 crossing fires before the next
-    // request. A tiny keep-recent budget keeps the seeded turns
-    // summarizable.
-    std::fs::write(
-        agent_dir.join("settings.json"),
-        json!({ "compaction": {"enabled": true, "reserveTokens": 500, "keepRecentTokens": 10} })
-            .to_string(),
-    )
-    .expect("write settings.json");
-    let socket = dir.path().join("daemon.sock");
-    let _supervisor = spawn_supervisor(&socket, &agent_dir);
-    let mut client = Client::connect(&socket);
+        }
+    })
+    .to_string(),
+  )
+  .expect("write models.json");
+  // A tiny reserve: pi-durable's blocking threshold sits at 127_500 on
+  // the 128k window, so the 127_910 crossing fires before the next
+  // request. A tiny keep-recent budget keeps the seeded turns
+  // summarizable.
+  std::fs::write(
+    agent_dir.join("settings.json"),
+    json!({ "compaction": {"enabled": true, "reserveTokens": 500, "keepRecentTokens": 10} })
+      .to_string(),
+  )
+  .expect("write settings.json");
+  let socket = dir.path().join("daemon.sock");
+  let _supervisor = spawn_supervisor(&socket, &agent_dir);
+  let mut client = Client::connect(&socket);
 
-    client.wire.send_command(
-        "c1",
-        &json!({
-            "type": "create",
-            "config": {
-                "cwd": dir.path().to_string_lossy(),
-                "sessionDir": session_dir.to_string_lossy(),
-                "provider": "local-inference",
-                "model": "mock-1",
-                // A chat-memory root starts every turn fresh and never
-                // threshold-compacts; a depth-1 session keeps its context.
-                "rlmDepth": 1,
-            },
-        }),
-    );
-    let created = client.request("c1");
-    assert_eq!(created["success"], true, "create failed: {created}");
-    let session_id = created["data"]["id"]
-        .as_str()
-        .or_else(|| created["data"]["sessionId"].as_str())
-        .or_else(|| created["data"]["activeSessionId"].as_str())
-        .expect("session id")
-        .to_string();
+  client.wire.send_command(
+    "c1",
+    &json!({
+        "type": "create",
+        "config": {
+            "cwd": dir.path().to_string_lossy(),
+            "sessionDir": session_dir.to_string_lossy(),
+            "provider": "local-inference",
+            "model": "mock-1",
+            // A chat-memory root starts every turn fresh and never
+            // threshold-compacts; a depth-1 session keeps its context.
+            "rlmDepth": 1,
+        },
+    }),
+  );
+  let created = client.request("c1");
+  assert_eq!(created["success"], true, "create failed: {created}");
+  let session_id = created["data"]["id"]
+    .as_str()
+    .or_else(|| created["data"]["sessionId"].as_str())
+    .or_else(|| created["data"]["activeSessionId"].as_str())
+    .expect("session id")
+    .to_string();
 
-    client.wire.send_command(
-        "a1",
-        &json!({ "type": "attach", "activeSessionId": session_id }),
-    );
-    let attached = client.request("a1");
-    assert_eq!(attached["success"], true, "attach failed: {attached}");
+  client.wire.send_command(
+    "a1",
+    &json!({ "type": "attach", "activeSessionId": session_id }),
+  );
+  let attached = client.request("a1");
+  assert_eq!(attached["success"], true, "attach failed: {attached}");
 
-    // Seed turn (small usage): the compaction threshold stays silent.
-    client.wire.send_command(
-        "p1",
-        &json!({"type": "prompt_and_wait", "activeSessionId": session_id, "message": "seed turn"}),
-    );
-    let seeded = client.request("p1");
-    assert_eq!(seeded["success"], true, "seed prompt failed: {seeded}");
+  // Seed turn (small usage): the compaction threshold stays silent.
+  client.wire.send_command(
+    "p1",
+    &json!({"type": "prompt_and_wait", "activeSessionId": session_id, "message": "seed turn"}),
+  );
+  let seeded = client.request("p1");
+  assert_eq!(seeded["success"], true, "seed prompt failed: {seeded}");
 
-    // The crossing turn reports 127910 tokens (over the 500-token
-    // headroom).
-    client.wire.send_command(
-        "p2",
-        &json!({"type": "prompt_and_wait", "activeSessionId": session_id, "message": "crossing turn"}),
-    );
-    let crossed = client.request("p2");
-    assert_eq!(
-        crossed["success"], true,
-        "crossing prompt failed: {crossed}"
-    );
+  // The crossing turn reports 127910 tokens (over the 500-token
+  // headroom).
+  client.wire.send_command(
+    "p2",
+    &json!({"type": "prompt_and_wait", "activeSessionId": session_id, "message": "crossing turn"}),
+  );
+  let crossed = client.request("p2");
+  assert_eq!(
+    crossed["success"], true,
+    "crossing prompt failed: {crossed}"
+  );
 
-    // pi-durable checks the threshold before each request, not at the
-    // settled crossing turn: the next prompt's preparation fires the
-    // blocking compaction, and the mock fails its summarizer request. The
-    // context it judged too large is never sent: the run fails with
-    // `model_error` (pi-durable 1.2) and the waited prompt answers its text.
-    mock.fail_summarizer.store(true, Ordering::SeqCst);
-    client.wire.send_command(
+  // pi-durable checks the threshold before each request, not at the
+  // settled crossing turn: the next prompt's preparation fires the
+  // blocking compaction, and the mock fails its summarizer request. The
+  // context it judged too large is never sent: the run fails with
+  // `model_error` (pi-durable 1.2) and the waited prompt answers its text.
+  mock.fail_summarizer.store(true, Ordering::SeqCst);
+  client.wire.send_command(
         "p3",
         &json!({"type": "prompt_and_wait", "activeSessionId": session_id, "message": "compacting turn"}),
     );
-    let compacting = client.request("p3");
-    assert_eq!(
-        compacting["success"], false,
-        "the compacting prompt fails: {compacting}"
-    );
-    let summarizer_index = 2; // turn 1, turn 2, then turn 3's compaction summarizer
-    let failed_turn_requests = mock.requests.lock().expect("mock lock").clone();
-    assert!(
-        failed_turn_requests
-            .get(summarizer_index)
-            .is_some_and(is_summarizer_request),
-        "the compaction summarizer request never arrived"
-    );
-    assert!(
-        failed_turn_requests[summarizer_index..]
-            .iter()
-            .all(is_summarizer_request),
-        "the failed compaction's run sent no turn request"
-    );
-    client.wait_for_event(
-        Duration::from_mins(1),
-        "the failed threshold compaction_end",
-        |event| {
-            event["type"] == "compaction_end"
-                && event["reason"] == "threshold"
-                && event["errorMessage"].is_string()
-        },
-    );
+  let compacting = client.request("p3");
+  assert_eq!(
+    compacting["success"], false,
+    "the compacting prompt fails: {compacting}"
+  );
+  let summarizer_index = 2; // turn 1, turn 2, then turn 3's compaction summarizer
+  let failed_turn_requests = mock.requests.lock().expect("mock lock").clone();
+  assert!(
+    failed_turn_requests
+      .get(summarizer_index)
+      .is_some_and(is_summarizer_request),
+    "the compaction summarizer request never arrived"
+  );
+  assert!(
+    failed_turn_requests[summarizer_index..]
+      .iter()
+      .all(is_summarizer_request),
+    "the failed compaction's run sent no turn request"
+  );
+  client.wait_for_event(
+    Duration::from_mins(1),
+    "the failed threshold compaction_end",
+    |event| {
+      event["type"] == "compaction_end"
+        && event["reason"] == "threshold"
+        && event["errorMessage"].is_string()
+    },
+  );
 
-    // The broadcast: the durable row's message pair, then the settled
-    // compaction_end carrying the same failure message (TS
-    // `_endCompactionUnsuccessfully` order).
-    let row_start = client
-        .events
-        .iter()
-        .position(|event| {
-            event["type"] == "message_start"
-                && event["message"]["customType"] == "compaction_outcome"
-        })
-        .unwrap_or_else(|| {
-            panic!(
-                "the outcome row's message_start broadcast; events: {:#?}; requests: {:#?}",
-                client.events,
-                mock.requests.lock().expect("mock lock").len()
-            )
-        });
-    let row_end = client
-        .events
-        .iter()
-        .position(|event| {
-            event["type"] == "message_end" && event["message"]["customType"] == "compaction_outcome"
-        })
-        .expect("the outcome row's message_end broadcast");
-    assert!(row_end > row_start, "the row's pair stays in order");
-    let row = client.events[row_start]["message"].clone();
-    assert_eq!(row["role"], "custom");
-    let failure_message = row["content"].as_str().expect("row content");
-    assert!(
-        failure_message.starts_with("Auto-compaction failed:"),
-        "the row carries the failure message: {failure_message}"
-    );
-    assert_eq!(
-        compacting["error"],
-        json!(failure_message.replacen("Auto-compaction failed:", "Compaction failed:", 1)),
-        "the prompt answers the run's model_error text"
-    );
-    assert_eq!(
-        row["details"],
-        json!({"reason": "threshold", "outcome": "failed"})
-    );
-    assert_eq!(row["display"], true);
-    let compaction_end_index = client
-        .events
-        .iter()
-        .position(|event| {
-            event["type"] == "compaction_end"
-                && event["reason"] == "threshold"
-                && event["errorMessage"].is_string()
-        })
-        .expect("the failed compaction_end broadcast");
-    assert!(
-        compaction_end_index > row_end,
-        "the end event follows the disclosure pair"
-    );
-    let end_event = client.events[compaction_end_index].clone();
-    assert_eq!(end_event["errorMessage"], json!(failure_message));
-    // TS `_endCompactionUnsuccessfully` passes no `errorSeverity` for
-    // automatic failures (the options carry customInstructions only), so
-    // the wire carries no key at all.
-    assert_eq!(end_event["errorSeverity"], json!(null));
-    assert_eq!(end_event["aborted"], false);
-    assert_eq!(end_event["willRetry"], false);
+  // The broadcast: the durable row's message pair, then the settled
+  // compaction_end carrying the same failure message (TS
+  // `_endCompactionUnsuccessfully` order).
+  let row_start = client
+    .events
+    .iter()
+    .position(|event| {
+      event["type"] == "message_start" && event["message"]["customType"] == "compaction_outcome"
+    })
+    .unwrap_or_else(|| {
+      panic!(
+        "the outcome row's message_start broadcast; events: {:#?}; requests: {:#?}",
+        client.events,
+        mock.requests.lock().expect("mock lock").len()
+      )
+    });
+  let row_end = client
+    .events
+    .iter()
+    .position(|event| {
+      event["type"] == "message_end" && event["message"]["customType"] == "compaction_outcome"
+    })
+    .expect("the outcome row's message_end broadcast");
+  assert!(row_end > row_start, "the row's pair stays in order");
+  let row = client.events[row_start]["message"].clone();
+  assert_eq!(row["role"], "custom");
+  let failure_message = row["content"].as_str().expect("row content");
+  assert!(
+    failure_message.starts_with("Auto-compaction failed:"),
+    "the row carries the failure message: {failure_message}"
+  );
+  assert_eq!(
+    compacting["error"],
+    json!(failure_message.replacen("Auto-compaction failed:", "Compaction failed:", 1)),
+    "the prompt answers the run's model_error text"
+  );
+  assert_eq!(
+    row["details"],
+    json!({"reason": "threshold", "outcome": "failed"})
+  );
+  assert_eq!(row["display"], true);
+  let compaction_end_index = client
+    .events
+    .iter()
+    .position(|event| {
+      event["type"] == "compaction_end"
+        && event["reason"] == "threshold"
+        && event["errorMessage"].is_string()
+    })
+    .expect("the failed compaction_end broadcast");
+  assert!(
+    compaction_end_index > row_end,
+    "the end event follows the disclosure pair"
+  );
+  let end_event = client.events[compaction_end_index].clone();
+  assert_eq!(end_event["errorMessage"], json!(failure_message));
+  // TS `_endCompactionUnsuccessfully` passes no `errorSeverity` for
+  // automatic failures (the options carry customInstructions only), so
+  // the wire carries no key at all.
+  assert_eq!(end_event["errorSeverity"], json!(null));
+  assert_eq!(end_event["aborted"], false);
+  assert_eq!(end_event["willRetry"], false);
 
-    // The durable session carries the row (an `eukhe.custom` entry with
-    // the TS appendCustomMessageEntryWithRollback fields: customType/
-    // content/display/details).
-    let dirs = durable_store::session_dirs(&session_dir);
-    assert_eq!(dirs.len(), 1, "one session storage: {dirs:?}");
-    let stored = durable_store::read_transcript(&dirs[0]);
-    let durable_rows = stored.custom_rows("compaction_outcome");
-    assert_eq!(durable_rows.len(), 1, "exactly one durable outcome row");
-    let durable = durable_rows[0];
-    assert_eq!(row_text(&durable["content"]), failure_message);
-    assert_eq!(durable["display"], true);
-    assert_eq!(
-        durable["details"],
-        json!({"reason": "threshold", "outcome": "failed"})
-    );
+  // The durable session carries the row (an `eukhe.custom` entry with
+  // the TS appendCustomMessageEntryWithRollback fields: customType/
+  // content/display/details).
+  let dirs = durable_store::session_dirs(&session_dir);
+  assert_eq!(dirs.len(), 1, "one session storage: {dirs:?}");
+  let stored = durable_store::read_transcript(&dirs[0]);
+  let durable_rows = stored.custom_rows("compaction_outcome");
+  assert_eq!(durable_rows.len(), 1, "exactly one durable outcome row");
+  let durable = durable_rows[0];
+  assert_eq!(row_text(&durable["content"]), failure_message);
+  assert_eq!(durable["display"], true);
+  assert_eq!(
+    durable["details"],
+    json!({"reason": "threshold", "outcome": "failed"})
+  );
 
-    // The next turn runs (its own blocking compaction now succeeds), and no
-    // provider request after the failed compaction ever contains the
-    // disclosure — the model-context exclusion that keeps the KV-cacheable
-    // prefix unaffected.
-    mock.fail_summarizer.store(false, Ordering::SeqCst);
-    client.wire.send_command(
-        "p4",
-        &json!({"type": "prompt_and_wait", "activeSessionId": session_id, "message": "next turn"}),
-    );
-    let next = client.request("p4");
-    assert_eq!(next["success"], true, "next prompt failed: {next}");
-    let requests = mock.requests.lock().expect("mock lock").clone();
-    let turn_requests: Vec<&Value> = requests[summarizer_index..]
-        .iter()
-        .filter(|body| !is_summarizer_request(body))
-        .collect();
+  // The next turn runs (its own blocking compaction now succeeds), and no
+  // provider request after the failed compaction ever contains the
+  // disclosure — the model-context exclusion that keeps the KV-cacheable
+  // prefix unaffected.
+  mock.fail_summarizer.store(false, Ordering::SeqCst);
+  client.wire.send_command(
+    "p4",
+    &json!({"type": "prompt_and_wait", "activeSessionId": session_id, "message": "next turn"}),
+  );
+  let next = client.request("p4");
+  assert_eq!(next["success"], true, "next prompt failed: {next}");
+  let requests = mock.requests.lock().expect("mock lock").clone();
+  let turn_requests: Vec<&Value> = requests[summarizer_index..]
+    .iter()
+    .filter(|body| !is_summarizer_request(body))
+    .collect();
+  assert!(
+    !turn_requests.is_empty(),
+    "the next turn reached the provider"
+  );
+  for request in turn_requests {
+    let serialized = serde_json::to_string(request).expect("serialize request");
     assert!(
-        !turn_requests.is_empty(),
-        "the next turn reached the provider"
+      !serialized.contains("compaction_outcome") && !serialized.contains(failure_message),
+      "the disclosure never reaches the provider request"
     );
-    for request in turn_requests {
-        let serialized = serde_json::to_string(request).expect("serialize request");
-        assert!(
-            !serialized.contains("compaction_outcome") && !serialized.contains(failure_message),
-            "the disclosure never reaches the provider request"
-        );
-    }
+  }
 }

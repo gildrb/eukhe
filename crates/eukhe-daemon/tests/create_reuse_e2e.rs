@@ -23,18 +23,18 @@ use process::Daemon;
 // The timeout panic path cannot wait on the child; the test process exits
 // immediately afterwards, reaping it.
 fn spawn_daemon(socket: &Path, agent_dir: &Path, poison_lease_owner: Option<&str>) -> Daemon {
-    let mut command = supervisor_command(socket, agent_dir);
-    command.env(
-        eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
-        "15000",
-    );
-    if let Some(owner) = poison_lease_owner {
-        // An ancestor's lease owner id (a CLI running inside a worker's
-        // environment): without the per-worker stamp every lease the
-        // daemon's workers write would name this stale id instead.
-        command.env(eukhe_daemon::lease::SESSION_LEASE_OWNER_ID_ENV, owner);
-    }
-    Daemon::spawn_bound(&mut command, socket, Duration::from_secs(10))
+  let mut command = supervisor_command(socket, agent_dir);
+  command.env(
+    eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
+    "15000",
+  );
+  if let Some(owner) = poison_lease_owner {
+    // An ancestor's lease owner id (a CLI running inside a worker's
+    // environment): without the per-worker stamp every lease the
+    // daemon's workers write would name this stale id instead.
+    command.env(eukhe_daemon::lease::SESSION_LEASE_OWNER_ID_ENV, owner);
+  }
+  Daemon::spawn_bound(&mut command, socket, Duration::from_secs(10))
 }
 
 #[path = "support/command_client.rs"]
@@ -45,53 +45,52 @@ type Client = command_client::Client<20, 20, 5>;
 mod scripted_prompt;
 
 fn write_script(dir: &Path, responses: &[&str]) -> PathBuf {
-    let script_path = dir.join("script.json");
-    let scripted: Vec<Value> = responses
-        .iter()
-        .map(|text| json!({ "text": text }))
-        .collect();
-    std::fs::write(&script_path, json!({ "responses": scripted }).to_string())
-        .expect("write script");
-    script_path
+  let script_path = dir.join("script.json");
+  let scripted: Vec<Value> = responses
+    .iter()
+    .map(|text| json!({ "text": text }))
+    .collect();
+  std::fs::write(&script_path, json!({ "responses": scripted }).to_string()).expect("write script");
+  script_path
 }
 
 /// The session's durable file (TS `get_session_stats` -> sessionFile).
 fn session_file_of(client: &mut Client, id: &str, request_id: &str) -> String {
-    client.send_command(
-        request_id,
-        &json!({ "type": "get_session_stats", "activeSessionId": id }),
-    );
-    let stats = client.read_response(request_id);
-    assert_eq!(stats["success"], true, "stats failed: {stats}");
-    stats["data"]["sessionFile"]
-        .as_str()
-        .expect("session file in stats")
-        .to_string()
+  client.send_command(
+    request_id,
+    &json!({ "type": "get_session_stats", "activeSessionId": id }),
+  );
+  let stats = client.read_response(request_id);
+  assert_eq!(stats["success"], true, "stats failed: {stats}");
+  stats["data"]["sessionFile"]
+    .as_str()
+    .expect("session file in stats")
+    .to_string()
 }
 
 /// The active id a create response answered (the summary's `id`, the same
 /// field a pane attaches by).
 fn create_session(client: &mut Client, request_id: &str, config: &Value) -> (String, Value) {
-    client.send_command(request_id, &json!({ "type": "create", "config": config }));
-    let created = client.read_response(request_id);
-    assert_eq!(created["success"], true, "create failed: {created}");
-    let id = created["data"]["id"]
-        .as_str()
-        .or_else(|| created["data"]["sessionId"].as_str())
-        .expect("session id in create response")
-        .to_string();
-    (id, created)
+  client.send_command(request_id, &json!({ "type": "create", "config": config }));
+  let created = client.read_response(request_id);
+  assert_eq!(created["success"], true, "create failed: {created}");
+  let id = created["data"]["id"]
+    .as_str()
+    .or_else(|| created["data"]["sessionId"].as_str())
+    .expect("session id in create response")
+    .to_string();
+  (id, created)
 }
 
 /// The `get_budget` response data of the session `id`.
 fn budget_of(client: &mut Client, id: &str, request_id: &str) -> Value {
-    client.send_command(
-        request_id,
-        &json!({ "type": "get_budget", "activeSessionId": id }),
-    );
-    let budget = client.read_response(request_id);
-    assert_eq!(budget["success"], true, "get_budget failed: {budget}");
-    budget["data"].clone()
+  client.send_command(
+    request_id,
+    &json!({ "type": "get_budget", "activeSessionId": id }),
+  );
+  let budget = client.read_response(request_id);
+  assert_eq!(budget["success"], true, "get_budget failed: {budget}");
+  budget["data"].clone()
 }
 
 /// Kevin's reproducer, green: opening a saved session whose worker is
@@ -100,95 +99,95 @@ fn budget_of(client: &mut Client, id: &str, request_id: &str) -> Value {
 /// exactly one session for the file.
 #[test]
 fn create_over_a_live_worker_answers_the_live_binding() {
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let socket = dir.path().join("daemon.sock");
-    let agent_dir = dir.path().join("agent");
-    std::fs::create_dir_all(&agent_dir).expect("agent dir");
-    let _daemon = spawn_daemon(&socket, &agent_dir, None);
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let socket = dir.path().join("daemon.sock");
+  let agent_dir = dir.path().join("agent");
+  std::fs::create_dir_all(&agent_dir).expect("agent dir");
+  let _daemon = spawn_daemon(&socket, &agent_dir, None);
 
-    let script_path = write_script(dir.path(), &["first scripted", "second scripted"]);
-    let create_config = json!({
-        "cwd": dir.path().to_string_lossy(),
-        "sessionDir": agent_dir.join("sessions").to_string_lossy(),
-        "script": script_path.to_string_lossy(),
-    });
+  let script_path = write_script(dir.path(), &["first scripted", "second scripted"]);
+  let create_config = json!({
+      "cwd": dir.path().to_string_lossy(),
+      "sessionDir": agent_dir.join("sessions").to_string_lossy(),
+      "script": script_path.to_string_lossy(),
+  });
 
-    // The session's first worker: one pane creates it and attaches.
-    let mut first_pane = Client::connect_checked(&socket);
-    let (first_id, _created) = create_session(&mut first_pane, "c1", &create_config);
-    first_pane.send_command(
-        "a1",
-        &json!({ "type": "attach", "activeSessionId": first_id }),
-    );
-    let attached = first_pane.read_response("a1");
-    assert_eq!(attached["success"], true, "attach failed: {attached}");
-    let live_id = attached["data"]["activeSessionId"]
-        .as_str()
-        .or_else(|| attached["data"]["id"].as_str())
-        .expect("active id in attach result")
-        .to_string();
-    let session_file = session_file_of(&mut first_pane, &live_id, "s1");
+  // The session's first worker: one pane creates it and attaches.
+  let mut first_pane = Client::connect_checked(&socket);
+  let (first_id, _created) = create_session(&mut first_pane, "c1", &create_config);
+  first_pane.send_command(
+    "a1",
+    &json!({ "type": "attach", "activeSessionId": first_id }),
+  );
+  let attached = first_pane.read_response("a1");
+  assert_eq!(attached["success"], true, "attach failed: {attached}");
+  let live_id = attached["data"]["activeSessionId"]
+    .as_str()
+    .or_else(|| attached["data"]["id"].as_str())
+    .expect("active id in attach result")
+    .to_string();
+  let session_file = session_file_of(&mut first_pane, &live_id, "s1");
 
-    // The reproducer: a second pane opens the SAME saved session. The
-    // daemon must answer the live binding (an attach), not reject the
-    // create with `Session is already active in <stale id>`.
-    let mut second_pane = Client::connect_checked(&socket);
-    second_pane.send_command(
-        "c2",
-        &json!({
-            "type": "create",
-            "sessionPath": session_file,
-            "config": create_config,
-        }),
-    );
-    let reopened = second_pane.read_response("c2");
-    assert_eq!(
-        reopened["success"], true,
-        "opening an already-active session must attach, not reject: {reopened}"
-    );
-    let reused_id = reopened["data"]["id"]
-        .as_str()
-        .or_else(|| reopened["data"]["sessionId"].as_str())
-        .expect("session id in the reused create response")
-        .to_string();
-    assert_eq!(
-        reused_id, live_id,
-        "the open must answer the LIVE binding's active id"
-    );
+  // The reproducer: a second pane opens the SAME saved session. The
+  // daemon must answer the live binding (an attach), not reject the
+  // create with `Session is already active in <stale id>`.
+  let mut second_pane = Client::connect_checked(&socket);
+  second_pane.send_command(
+    "c2",
+    &json!({
+        "type": "create",
+        "sessionPath": session_file,
+        "config": create_config,
+    }),
+  );
+  let reopened = second_pane.read_response("c2");
+  assert_eq!(
+    reopened["success"], true,
+    "opening an already-active session must attach, not reject: {reopened}"
+  );
+  let reused_id = reopened["data"]["id"]
+    .as_str()
+    .or_else(|| reopened["data"]["sessionId"].as_str())
+    .expect("session id in the reused create response")
+    .to_string();
+  assert_eq!(
+    reused_id, live_id,
+    "the open must answer the LIVE binding's active id"
+  );
 
-    // The reused binding routes: the second pane attaches by it and a
-    // prompt runs its turn (multi-client attach, not a zombie id).
-    second_pane.send_command(
-        "a2",
-        &json!({ "type": "attach", "activeSessionId": reused_id }),
-    );
-    let second_attached = second_pane.read_response("a2");
-    assert_eq!(
-        second_attached["success"], true,
-        "attach by the reused id failed: {second_attached}"
-    );
-    let first_text = second_pane.prompt_and_final_text(
-        "p1",
-        &json!({ "type": "prompt", "activeSessionId": reused_id, "message": "hi" }),
-    );
-    assert_eq!(first_text, "first scripted");
+  // The reused binding routes: the second pane attaches by it and a
+  // prompt runs its turn (multi-client attach, not a zombie id).
+  second_pane.send_command(
+    "a2",
+    &json!({ "type": "attach", "activeSessionId": reused_id }),
+  );
+  let second_attached = second_pane.read_response("a2");
+  assert_eq!(
+    second_attached["success"], true,
+    "attach by the reused id failed: {second_attached}"
+  );
+  let first_text = second_pane.prompt_and_final_text(
+    "p1",
+    &json!({ "type": "prompt", "activeSessionId": reused_id, "message": "hi" }),
+  );
+  assert_eq!(first_text, "first scripted");
 
-    // Exactly one session serves the file: the reuse launched nothing.
-    second_pane.send_command("l1", &json!({ "type": "list", "all": true }));
-    let listed = second_pane.read_response("l1");
-    assert_eq!(listed["success"], true, "list failed: {listed}");
-    let sessions = listed["data"]["sessions"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
-    let for_file = sessions
-        .iter()
-        .filter(|row| row.get("sessionFile").and_then(Value::as_str) == Some(session_file.as_str()))
-        .count();
-    assert_eq!(
-        for_file, 1,
-        "the reuse must not mint a second worker for the file: {sessions:?}"
-    );
+  // Exactly one session serves the file: the reuse launched nothing.
+  second_pane.send_command("l1", &json!({ "type": "list", "all": true }));
+  let listed = second_pane.read_response("l1");
+  assert_eq!(listed["success"], true, "list failed: {listed}");
+  let sessions = listed["data"]["sessions"]
+    .as_array()
+    .cloned()
+    .unwrap_or_default();
+  let for_file = sessions
+    .iter()
+    .filter(|row| row.get("sessionFile").and_then(Value::as_str) == Some(session_file.as_str()))
+    .count();
+  assert_eq!(
+    for_file, 1,
+    "the reuse must not mint a second worker for the file: {sessions:?}"
+  );
 }
 
 /// The lease owner id is stamped per worker (TS daemon-supervisor mints it
@@ -198,51 +197,51 @@ fn create_over_a_live_worker_answers_the_live_binding() {
 /// remove (a genuinely foreign lease holder) names a real binding.
 #[test]
 fn the_lease_owner_names_the_live_worker_not_a_stale_inherited_id() {
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let socket = dir.path().join("daemon.sock");
-    let agent_dir = dir.path().join("agent");
-    std::fs::create_dir_all(&agent_dir).expect("agent dir");
-    let _daemon = spawn_daemon(&socket, &agent_dir, Some("stale-owner-245ddb974b6d"));
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let socket = dir.path().join("daemon.sock");
+  let agent_dir = dir.path().join("agent");
+  std::fs::create_dir_all(&agent_dir).expect("agent dir");
+  let _daemon = spawn_daemon(&socket, &agent_dir, Some("stale-owner-245ddb974b6d"));
 
-    let script_path = write_script(dir.path(), &["one scripted"]);
-    let create_config = json!({
-        "cwd": dir.path().to_string_lossy(),
-        "sessionDir": agent_dir.join("sessions").to_string_lossy(),
-        "script": script_path.to_string_lossy(),
-    });
-    let mut client = Client::connect_checked(&socket);
-    let (worker_id, _created) = create_session(&mut client, "c1", &create_config);
-    let session_file = session_file_of(&mut client, &worker_id, "s1");
+  let script_path = write_script(dir.path(), &["one scripted"]);
+  let create_config = json!({
+      "cwd": dir.path().to_string_lossy(),
+      "sessionDir": agent_dir.join("sessions").to_string_lossy(),
+      "script": script_path.to_string_lossy(),
+  });
+  let mut client = Client::connect_checked(&socket);
+  let (worker_id, _created) = create_session(&mut client, "c1", &create_config);
+  let session_file = session_file_of(&mut client, &worker_id, "s1");
 
-    // The lease the live worker wrote for the session file. The lease key
-    // is a hash of the canonical path, but a file acquired before it
-    // existed is keyed by its raw path (the canonicalize fallback), so the
-    // test locates the lease by the owner's sessionPath instead of
-    // recomputing the key - by path identity, as the owner records the
-    // canonical spelling (macOS temp dirs sit behind `/var` ->
-    // `/private/var`).
-    let canonical_file = std::fs::canonicalize(&session_file).expect("canonical session file");
-    let leases_dir = agent_dir.join("session-leases");
-    let owner: Value = std::fs::read_dir(&leases_dir)
-        .expect("session-leases directory")
-        .filter_map(std::result::Result::ok)
-        .filter_map(|entry| std::fs::read_to_string(entry.path().join("owner.json")).ok())
-        .map(|content| serde_json::from_str::<Value>(&content).expect("owner.json"))
-        .find(|owner| {
-            owner["sessionPath"]
-                .as_str()
-                .and_then(|path| std::fs::canonicalize(path).ok())
-                .as_ref()
-                == Some(&canonical_file)
-        })
-        .unwrap_or_else(|| panic!("no session lease for {session_file}"));
-    let named = owner["activeSessionId"]
+  // The lease the live worker wrote for the session file. The lease key
+  // is a hash of the canonical path, but a file acquired before it
+  // existed is keyed by its raw path (the canonicalize fallback), so the
+  // test locates the lease by the owner's sessionPath instead of
+  // recomputing the key - by path identity, as the owner records the
+  // canonical spelling (macOS temp dirs sit behind `/var` ->
+  // `/private/var`).
+  let canonical_file = std::fs::canonicalize(&session_file).expect("canonical session file");
+  let leases_dir = agent_dir.join("session-leases");
+  let owner: Value = std::fs::read_dir(&leases_dir)
+    .expect("session-leases directory")
+    .filter_map(std::result::Result::ok)
+    .filter_map(|entry| std::fs::read_to_string(entry.path().join("owner.json")).ok())
+    .map(|content| serde_json::from_str::<Value>(&content).expect("owner.json"))
+    .find(|owner| {
+      owner["sessionPath"]
         .as_str()
-        .expect("the lease names its owner session");
-    assert_eq!(
-        named, worker_id,
-        "the lease must name the LIVE worker's active id, not an inherited one"
-    );
+        .and_then(|path| std::fs::canonicalize(path).ok())
+        .as_ref()
+        == Some(&canonical_file)
+    })
+    .unwrap_or_else(|| panic!("no session lease for {session_file}"));
+  let named = owner["activeSessionId"]
+    .as_str()
+    .expect("the lease names its owner session");
+  assert_eq!(
+    named, worker_id,
+    "the lease must name the LIVE worker's active id, not an inherited one"
+  );
 }
 
 /// A stale binding (the file's previous worker is dead) keeps the launch
@@ -251,80 +250,80 @@ fn the_lease_owner_names_the_live_worker_not_a_stale_inherited_id() {
 /// never a bare rejection in this case either).
 #[test]
 fn create_over_a_dead_workers_file_launches_and_rebinds() {
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let socket = dir.path().join("daemon.sock");
-    let agent_dir = dir.path().join("agent");
-    std::fs::create_dir_all(&agent_dir).expect("agent dir");
-    let _daemon = spawn_daemon(&socket, &agent_dir, None);
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let socket = dir.path().join("daemon.sock");
+  let agent_dir = dir.path().join("agent");
+  std::fs::create_dir_all(&agent_dir).expect("agent dir");
+  let _daemon = spawn_daemon(&socket, &agent_dir, None);
 
-    let script_path = write_script(dir.path(), &["first scripted", "second scripted"]);
-    let create_config = json!({
-        "cwd": dir.path().to_string_lossy(),
-        "sessionDir": agent_dir.join("sessions").to_string_lossy(),
-        "script": script_path.to_string_lossy(),
-    });
+  let script_path = write_script(dir.path(), &["first scripted", "second scripted"]);
+  let create_config = json!({
+      "cwd": dir.path().to_string_lossy(),
+      "sessionDir": agent_dir.join("sessions").to_string_lossy(),
+      "script": script_path.to_string_lossy(),
+  });
 
-    let mut first_pane = Client::connect_checked(&socket);
-    let (first_id, _created) = create_session(&mut first_pane, "c1", &create_config);
-    first_pane.send_command(
-        "a1",
-        &json!({ "type": "attach", "activeSessionId": first_id }),
-    );
-    let attached = first_pane.read_response("a1");
-    assert_eq!(attached["success"], true, "attach failed: {attached}");
-    let old_id = attached["data"]["activeSessionId"]
-        .as_str()
-        .or_else(|| attached["data"]["id"].as_str())
-        .expect("active id in attach result")
-        .to_string();
-    let session_file = session_file_of(&mut first_pane, &old_id, "s1");
+  let mut first_pane = Client::connect_checked(&socket);
+  let (first_id, _created) = create_session(&mut first_pane, "c1", &create_config);
+  first_pane.send_command(
+    "a1",
+    &json!({ "type": "attach", "activeSessionId": first_id }),
+  );
+  let attached = first_pane.read_response("a1");
+  assert_eq!(attached["success"], true, "attach failed: {attached}");
+  let old_id = attached["data"]["activeSessionId"]
+    .as_str()
+    .or_else(|| attached["data"]["id"].as_str())
+    .expect("active id in attach result")
+    .to_string();
+  let session_file = session_file_of(&mut first_pane, &old_id, "s1");
 
-    // The worker dies (registry entry and descriptor gone): the binding
-    // left behind is stale.
-    let mut driver = Client::connect_checked(&socket);
-    driver.send_command("k1", &json!({ "type": "kill", "activeSessionId": old_id }));
-    let killed = driver.read_response("k1");
-    assert_eq!(killed["success"], true, "kill failed: {killed}");
+  // The worker dies (registry entry and descriptor gone): the binding
+  // left behind is stale.
+  let mut driver = Client::connect_checked(&socket);
+  driver.send_command("k1", &json!({ "type": "kill", "activeSessionId": old_id }));
+  let killed = driver.read_response("k1");
+  assert_eq!(killed["success"], true, "kill failed: {killed}");
 
-    // The open of the superseded file succeeds (the dead holder's lease
-    // is reclaimed) and mints the successor binding.
-    driver.send_command(
-        "c2",
-        &json!({
-            "type": "create",
-            "sessionPath": session_file,
-            "config": create_config,
-        }),
-    );
-    let recreated = driver.read_response("c2");
-    assert_eq!(
-        recreated["success"], true,
-        "opening a dead worker's session file must launch a successor, not reject: {recreated}"
-    );
-    let new_id = recreated["data"]["id"]
-        .as_str()
-        .or_else(|| recreated["data"]["sessionId"].as_str())
-        .expect("session id in the successor create response")
-        .to_string();
-    assert_ne!(new_id, old_id, "the successor mints a new active id");
+  // The open of the superseded file succeeds (the dead holder's lease
+  // is reclaimed) and mints the successor binding.
+  driver.send_command(
+    "c2",
+    &json!({
+        "type": "create",
+        "sessionPath": session_file,
+        "config": create_config,
+    }),
+  );
+  let recreated = driver.read_response("c2");
+  assert_eq!(
+    recreated["success"], true,
+    "opening a dead worker's session file must launch a successor, not reject: {recreated}"
+  );
+  let new_id = recreated["data"]["id"]
+    .as_str()
+    .or_else(|| recreated["data"]["sessionId"].as_str())
+    .expect("session id in the successor create response")
+    .to_string();
+  assert_ne!(new_id, old_id, "the successor mints a new active id");
 
-    // The supersede notice reaches the pane still attached to the old id
-    // (the #2575 seam, driven by this create).
-    let binding = first_pane.read_line_of_type("session_binding");
-    assert_eq!(binding["previousActiveSessionId"], old_id.as_str());
-    assert_ne!(
-        binding["activeSessionId"].as_str(),
-        Some(old_id.as_str()),
-        "the binding event advertises the successor"
-    );
-    // One session, maybe two spellings: the re-open names the file by its
-    // canonical path (macOS temp dirs sit behind `/var` -> `/private/var`).
-    assert_eq!(
-        binding["sessionFile"]
-            .as_str()
-            .map(|file| std::fs::canonicalize(file).expect("canonical binding file")),
-        Some(std::fs::canonicalize(&session_file).expect("canonical session file"))
-    );
+  // The supersede notice reaches the pane still attached to the old id
+  // (the #2575 seam, driven by this create).
+  let binding = first_pane.read_line_of_type("session_binding");
+  assert_eq!(binding["previousActiveSessionId"], old_id.as_str());
+  assert_ne!(
+    binding["activeSessionId"].as_str(),
+    Some(old_id.as_str()),
+    "the binding event advertises the successor"
+  );
+  // One session, maybe two spellings: the re-open names the file by its
+  // canonical path (macOS temp dirs sit behind `/var` -> `/private/var`).
+  assert_eq!(
+    binding["sessionFile"]
+      .as_str()
+      .map(|file| std::fs::canonicalize(file).expect("canonical binding file")),
+    Some(std::fs::canonicalize(&session_file).expect("canonical session file"))
+  );
 }
 
 /// The per-file open single-flight (TS `openingWorkers`'s join): two
@@ -335,108 +334,107 @@ fn create_over_a_dead_workers_file_launches_and_rebinds() {
 /// surfaces `Session is already active`.
 #[test]
 fn concurrent_creates_for_one_file_share_a_single_launch() {
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let socket = dir.path().join("daemon.sock");
-    let agent_dir = dir.path().join("agent");
-    std::fs::create_dir_all(&agent_dir).expect("agent dir");
-    let _daemon = spawn_daemon(&socket, &agent_dir, None);
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let socket = dir.path().join("daemon.sock");
+  let agent_dir = dir.path().join("agent");
+  std::fs::create_dir_all(&agent_dir).expect("agent dir");
+  let _daemon = spawn_daemon(&socket, &agent_dir, None);
 
-    let script_path = write_script(dir.path(), &["first scripted", "second scripted"]);
-    let create_config = json!({
-        "cwd": dir.path().to_string_lossy(),
-        "sessionDir": agent_dir.join("sessions").to_string_lossy(),
-        "script": script_path.to_string_lossy(),
-    });
+  let script_path = write_script(dir.path(), &["first scripted", "second scripted"]);
+  let create_config = json!({
+      "cwd": dir.path().to_string_lossy(),
+      "sessionDir": agent_dir.join("sessions").to_string_lossy(),
+      "script": script_path.to_string_lossy(),
+  });
 
-    // The saved, unserved session: a valid file no worker hosts.
-    let sessions_dir = agent_dir.join("sessions");
-    std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
-    let saved_id = uuid::Uuid::now_v7().to_string();
-    let session_path = sessions_dir.join(format!("{saved_id}.jsonl"));
-    let header = json!({"type": "session", "version": 3, "id": saved_id,
+  // The saved, unserved session: a valid file no worker hosts.
+  let sessions_dir = agent_dir.join("sessions");
+  std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
+  let saved_id = uuid::Uuid::now_v7().to_string();
+  let session_path = sessions_dir.join(format!("{saved_id}.jsonl"));
+  let header = json!({"type": "session", "version": 3, "id": saved_id,
         "timestamp": "2026-01-01T00:00:00.000Z", "cwd": dir.path().to_string_lossy()});
-    let state = json!({"type": "session_state", "id": "s0", "parentId": null,
+  let state = json!({"type": "session_state", "id": "s0", "parentId": null,
         "timestamp": "2026-01-01T00:00:00.000Z", "state": {"status": "active"}});
-    std::fs::write(&session_path, format!("{header}\n{state}\n")).expect("write the saved session");
+  std::fs::write(&session_path, format!("{header}\n{state}\n")).expect("write the saved session");
 
-    // Two panes open the SAME file concurrently: both requests are in
-    // flight before either answers.
-    let mut first = Client::connect_checked(&socket);
-    let mut second = Client::connect_checked(&socket);
-    first.send_command(
-        "c-first",
-        &json!({
-            "type": "create",
-            "sessionPath": session_path.to_string_lossy(),
-            "config": create_config,
-        }),
-    );
-    second.send_command(
-        "c-second",
-        &json!({
-            "type": "create",
-            "sessionPath": session_path.to_string_lossy(),
-            "config": create_config,
-        }),
-    );
-    let opened_first = first.read_response("c-first");
-    let opened_second = second.read_response("c-second");
-    for (label, opened) in [("first", &opened_first), ("second", &opened_second)] {
-        assert_eq!(
-            opened["success"], true,
-            "the concurrent {label} open must not lose the session lease: {opened}"
-        );
-    }
-    let first_id = opened_first["data"]["id"]
-        .as_str()
-        .or_else(|| opened_first["data"]["sessionId"].as_str())
-        .expect("session id in the first open")
-        .to_string();
-    let second_id = opened_second["data"]["id"]
-        .as_str()
-        .or_else(|| opened_second["data"]["sessionId"].as_str())
-        .expect("session id in the second open")
-        .to_string();
+  // Two panes open the SAME file concurrently: both requests are in
+  // flight before either answers.
+  let mut first = Client::connect_checked(&socket);
+  let mut second = Client::connect_checked(&socket);
+  first.send_command(
+    "c-first",
+    &json!({
+        "type": "create",
+        "sessionPath": session_path.to_string_lossy(),
+        "config": create_config,
+    }),
+  );
+  second.send_command(
+    "c-second",
+    &json!({
+        "type": "create",
+        "sessionPath": session_path.to_string_lossy(),
+        "config": create_config,
+    }),
+  );
+  let opened_first = first.read_response("c-first");
+  let opened_second = second.read_response("c-second");
+  for (label, opened) in [("first", &opened_first), ("second", &opened_second)] {
     assert_eq!(
-        first_id, second_id,
-        "the concurrent opens must share one live binding (one launch, one reuse)"
+      opened["success"], true,
+      "the concurrent {label} open must not lose the session lease: {opened}"
     );
+  }
+  let first_id = opened_first["data"]["id"]
+    .as_str()
+    .or_else(|| opened_first["data"]["sessionId"].as_str())
+    .expect("session id in the first open")
+    .to_string();
+  let second_id = opened_second["data"]["id"]
+    .as_str()
+    .or_else(|| opened_second["data"]["sessionId"].as_str())
+    .expect("session id in the second open")
+    .to_string();
+  assert_eq!(
+    first_id, second_id,
+    "the concurrent opens must share one live binding (one launch, one reuse)"
+  );
 
-    // The shared binding routes: the second pane attaches by it and a
-    // prompt runs its turn.
-    second.send_command(
-        "a-second",
-        &json!({ "type": "attach", "activeSessionId": second_id }),
-    );
-    let attached = second.read_response("a-second");
-    assert_eq!(attached["success"], true, "attach failed: {attached}");
-    let text = second.prompt_and_final_text(
-        "p-second",
-        &json!({ "type": "prompt", "activeSessionId": second_id, "message": "hi" }),
-    );
-    assert_eq!(text, "first scripted");
+  // The shared binding routes: the second pane attaches by it and a
+  // prompt runs its turn.
+  second.send_command(
+    "a-second",
+    &json!({ "type": "attach", "activeSessionId": second_id }),
+  );
+  let attached = second.read_response("a-second");
+  assert_eq!(attached["success"], true, "attach failed: {attached}");
+  let text = second.prompt_and_final_text(
+    "p-second",
+    &json!({ "type": "prompt", "activeSessionId": second_id, "message": "hi" }),
+  );
+  assert_eq!(text, "first scripted");
 
-    // Exactly one session serves the file: the single launch. The legacy
-    // `<id>.jsonl` opens as its imported `<id>/` storage, the session file
-    // the worker registers.
-    first.send_command("l1", &json!({ "type": "list", "all": true }));
-    let listed = first.read_response("l1");
-    let sessions = listed["data"]["sessions"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
-    let storage_dir = session_path.with_extension("");
-    let for_file = sessions
-        .iter()
-        .filter(|row| {
-            row.get("sessionFile").and_then(Value::as_str)
-                == Some(storage_dir.to_string_lossy().as_ref())
-        })
-        .count();
-    assert_eq!(
-        for_file, 1,
-        "one launch must serve the concurrent opens: {sessions:?}"
-    );
+  // Exactly one session serves the file: the single launch. The legacy
+  // `<id>.jsonl` opens as its imported `<id>/` storage, the session file
+  // the worker registers.
+  first.send_command("l1", &json!({ "type": "list", "all": true }));
+  let listed = first.read_response("l1");
+  let sessions = listed["data"]["sessions"]
+    .as_array()
+    .cloned()
+    .unwrap_or_default();
+  let storage_dir = session_path.with_extension("");
+  let for_file = sessions
+    .iter()
+    .filter(|row| {
+      row.get("sessionFile").and_then(Value::as_str) == Some(storage_dir.to_string_lossy().as_ref())
+    })
+    .count();
+  assert_eq!(
+    for_file, 1,
+    "one launch must serve the concurrent opens: {sessions:?}"
+  );
 }
 
 /// An open that names a budget gives it to a live session that has none;
@@ -444,71 +442,71 @@ fn concurrent_creates_for_one_file_share_a_single_launch() {
 /// as the principal's limits for the session's runs (B15, B19).
 #[test]
 fn create_over_a_live_worker_gives_it_each_creates_budget() {
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let socket = dir.path().join("daemon.sock");
-    let agent_dir = dir.path().join("agent");
-    std::fs::create_dir_all(&agent_dir).expect("agent dir");
-    let _daemon = spawn_daemon(&socket, &agent_dir, None);
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let socket = dir.path().join("daemon.sock");
+  let agent_dir = dir.path().join("agent");
+  std::fs::create_dir_all(&agent_dir).expect("agent dir");
+  let _daemon = spawn_daemon(&socket, &agent_dir, None);
 
-    let script_path = write_script(dir.path(), &["unused"]);
-    let config = |budget: Value| {
-        json!({
-            "cwd": dir.path().to_string_lossy(),
-            "sessionDir": agent_dir.join("sessions").to_string_lossy(),
-            "script": script_path.to_string_lossy(),
-            "budget": budget,
-        })
-    };
-    let mut client = Client::connect_checked(&socket);
-    let (live_id, created) = create_session(&mut client, "c1", &config(Value::Null));
-    let session_id = created["data"]["sessionId"]
-        .as_str()
-        .expect("session id in create response")
-        .to_string();
-    let session_file = session_file_of(&mut client, &live_id, "s1");
+  let script_path = write_script(dir.path(), &["unused"]);
+  let config = |budget: Value| {
+    json!({
+        "cwd": dir.path().to_string_lossy(),
+        "sessionDir": agent_dir.join("sessions").to_string_lossy(),
+        "script": script_path.to_string_lossy(),
+        "budget": budget,
+    })
+  };
+  let mut client = Client::connect_checked(&socket);
+  let (live_id, created) = create_session(&mut client, "c1", &config(Value::Null));
+  let session_id = created["data"]["sessionId"]
+    .as_str()
+    .expect("session id in create response")
+    .to_string();
+  let session_file = session_file_of(&mut client, &live_id, "s1");
 
-    let mut budgets = vec![budget_of(&mut client, &live_id, "g0")];
-    for (create_id, read_id, tool_calls) in [("c2", "g1", 12), ("c3", "g2", 99)] {
-        client.send_command(
-            create_id,
-            &json!({
-                "type": "create",
-                "sessionPath": session_file,
-                "config": config(json!({ "toolCalls": tool_calls })),
-            }),
-        );
-        let reopened = client.read_response(create_id);
-        assert_eq!(reopened["success"], true, "the open failed: {reopened}");
-        budgets.push(budget_of(&mut client, &live_id, read_id));
-    }
-
-    let zero = json!({ "costMicros": 0, "tokens": 0, "timeMs": 0, "toolCalls": 0, "requests": 0 });
-    let until_finished = json!({ "source": "until_finished" });
-    let budget = |tool_calls: u64| {
-        json!({
-            "budget": {
-                "sessionId": session_id,
-                "agentSessionId": session_id,
-                "limits": { "toolCalls": tool_calls },
-                "free": { "costMicros": 0, "tokens": 0, "timeMs": 0, "toolCalls": tool_calls, "requests": 0 },
-                "held": zero,
-                "spent": zero,
-                "lent": zero,
-                "over": zero,
-                "phase": "working",
-                "kind": "interactive",
-                "sources": {
-                    "costMicros": until_finished,
-                    "tokens": until_finished,
-                    "timeMs": until_finished,
-                    "toolCalls": { "source": "set" },
-                    "requests": until_finished,
-                },
-            },
-        })
-    };
-    assert_eq!(
-        budgets,
-        vec![json!({ "budget": null }), budget(12), budget(99)]
+  let mut budgets = vec![budget_of(&mut client, &live_id, "g0")];
+  for (create_id, read_id, tool_calls) in [("c2", "g1", 12), ("c3", "g2", 99)] {
+    client.send_command(
+      create_id,
+      &json!({
+          "type": "create",
+          "sessionPath": session_file,
+          "config": config(json!({ "toolCalls": tool_calls })),
+      }),
     );
+    let reopened = client.read_response(create_id);
+    assert_eq!(reopened["success"], true, "the open failed: {reopened}");
+    budgets.push(budget_of(&mut client, &live_id, read_id));
+  }
+
+  let zero = json!({ "costMicros": 0, "tokens": 0, "timeMs": 0, "toolCalls": 0, "requests": 0 });
+  let until_finished = json!({ "source": "until_finished" });
+  let budget = |tool_calls: u64| {
+    json!({
+        "budget": {
+            "sessionId": session_id,
+            "agentSessionId": session_id,
+            "limits": { "toolCalls": tool_calls },
+            "free": { "costMicros": 0, "tokens": 0, "timeMs": 0, "toolCalls": tool_calls, "requests": 0 },
+            "held": zero,
+            "spent": zero,
+            "lent": zero,
+            "over": zero,
+            "phase": "working",
+            "kind": "interactive",
+            "sources": {
+                "costMicros": until_finished,
+                "tokens": until_finished,
+                "timeMs": until_finished,
+                "toolCalls": { "source": "set" },
+                "requests": until_finished,
+            },
+        },
+    })
+  };
+  assert_eq!(
+    budgets,
+    vec![json!({ "budget": null }), budget(12), budget(99)]
+  );
 }

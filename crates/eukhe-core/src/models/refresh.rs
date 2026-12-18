@@ -15,11 +15,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use eukhe_ai::capabilities::{Capability, Support};
 use eukhe_ai::models::{Models, ModelsCapabilityOptions};
 use eukhe_models::overlay::{
-    overlay_models, provider_listing, with_provider_listing, ProviderListing, RefreshOverlay,
+  overlay_models, provider_listing, with_provider_listing, ProviderListing, RefreshOverlay,
 };
 use eukhe_types::ai::Model;
 use eukhe_types::models_refresh::{
-    AddedModel, ModelsRefreshReport, ProviderRefresh, RefreshOutcome, SkipReason,
+  AddedModel, ModelsRefreshReport, ProviderRefresh, RefreshOutcome, SkipReason,
 };
 
 use crate::auth::AuthStorage;
@@ -32,22 +32,22 @@ pub const OVERLAY_FILE_NAME: &str = "models-refresh.json";
 /// Which providers a refresh asks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProviderSelection {
-    /// Every provider with credentials.
-    SignedIn,
-    /// These providers, in this order.
-    Named(Vec<String>),
+  /// Every provider with credentials.
+  SignedIn,
+  /// These providers, in this order.
+  Named(Vec<String>),
 }
 
 /// A finished refresh: its report and every model of the overlay the
 /// built-in catalog lacks (what a running session joins).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Refreshed {
-    pub report: ModelsRefreshReport,
-    pub models: Vec<Model>,
+  pub report: ModelsRefreshReport,
+  pub models: Vec<Model>,
 }
 
 fn overlay_path(agent_dir: &Path) -> PathBuf {
-    agent_dir.join(OVERLAY_FILE_NAME)
+  agent_dir.join(OVERLAY_FILE_NAME)
 }
 
 /// The overlay of `agent_dir`; empty when the file is missing. A file that
@@ -55,143 +55,143 @@ fn overlay_path(agent_dir: &Path) -> PathBuf {
 /// it).
 #[must_use]
 pub fn load_overlay(agent_dir: &Path) -> RefreshOverlay {
-    let path = overlay_path(agent_dir);
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return RefreshOverlay::default();
-        }
-        Err(error) => {
-            tracing::warn!("{} does not read: {error}", path.display());
-            return RefreshOverlay::default();
-        }
-    };
-    serde_json::from_str(&text).unwrap_or_else(|error| {
-        tracing::warn!("{} does not parse: {error}", path.display());
-        RefreshOverlay::default()
-    })
+  let path = overlay_path(agent_dir);
+  let text = match std::fs::read_to_string(&path) {
+    Ok(text) => text,
+    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+      return RefreshOverlay::default();
+    }
+    Err(error) => {
+      tracing::warn!("{} does not read: {error}", path.display());
+      return RefreshOverlay::default();
+    }
+  };
+  serde_json::from_str(&text).unwrap_or_else(|error| {
+    tracing::warn!("{} does not parse: {error}", path.display());
+    RefreshOverlay::default()
+  })
 }
 
 /// The overlay models of `agent_dir` that `pinned` (the built-in catalog)
 /// lacks.
 #[must_use]
 pub fn overlay_catalog_models(agent_dir: &Path, pinned: &[Model]) -> Vec<Model> {
-    overlay_models(pinned, &load_overlay(agent_dir))
+  overlay_models(pinned, &load_overlay(agent_dir))
 }
 
 /// Write `overlay` atomically (temp file and rename, synced).
 fn save_overlay(agent_dir: &Path, overlay: &RefreshOverlay) -> anyhow::Result<()> {
-    let mut text = serde_json::to_string_pretty(overlay)?;
-    text.push('\n');
-    atomic_write_with(
-        &overlay_path(agent_dir),
-        &text,
-        AtomicWriteOptions { fsync: true },
-    )
+  let mut text = serde_json::to_string_pretty(overlay)?;
+  text.push('\n');
+  atomic_write_with(
+    &overlay_path(agent_dir),
+    &text,
+    AtomicWriteOptions { fsync: true },
+  )
 }
 
 /// The providers of `models`, each once, in id order.
 fn providers<'a>(models: impl Iterator<Item = &'a Model>) -> BTreeSet<&'a str> {
-    models.map(|model| model.provider.as_str()).collect()
+  models.map(|model| model.provider.as_str()).collect()
 }
 
 /// The providers a refresh considers, with whether each has credentials:
 /// every provider with credentials, sorted, or the named ones in order
 /// (each once).
 fn selected_providers(
-    registry: &ModelRegistry,
-    selection: &ProviderSelection,
+  registry: &ModelRegistry,
+  selection: &ProviderSelection,
 ) -> Vec<(String, Option<SkipReason>)> {
-    let signed_in = providers(registry.get_available().into_iter());
-    match selection {
-        ProviderSelection::SignedIn => signed_in
-            .into_iter()
-            .map(|provider| (provider.to_owned(), None))
-            .collect(),
-        ProviderSelection::Named(names) => {
-            let known = providers(registry.get_all());
-            let mut seen = BTreeSet::new();
-            names
-                .iter()
-                .filter(|name| seen.insert(name.as_str()))
-                .map(|name| {
-                    let skip = if signed_in.contains(name.as_str()) {
-                        None
-                    } else if known.contains(name.as_str()) {
-                        Some(SkipReason::NotSignedIn)
-                    } else {
-                        Some(SkipReason::NotInCatalog)
-                    };
-                    (name.clone(), skip)
-                })
-                .collect()
-        }
+  let signed_in = providers(registry.get_available().into_iter());
+  match selection {
+    ProviderSelection::SignedIn => signed_in
+      .into_iter()
+      .map(|provider| (provider.to_owned(), None))
+      .collect(),
+    ProviderSelection::Named(names) => {
+      let known = providers(registry.get_all());
+      let mut seen = BTreeSet::new();
+      names
+        .iter()
+        .filter(|name| seen.insert(name.as_str()))
+        .map(|name| {
+          let skip = if signed_in.contains(name.as_str()) {
+            None
+          } else if known.contains(name.as_str()) {
+            Some(SkipReason::NotSignedIn)
+          } else {
+            Some(SkipReason::NotInCatalog)
+          };
+          (name.clone(), skip)
+        })
+        .collect()
     }
+  }
 }
 
 /// What asking one provider came to, before it is reported.
 enum Asked {
-    Listing(Option<ProviderListing>),
-    Skipped(SkipReason),
-    Failed(String),
+  Listing(Option<ProviderListing>),
+  Skipped(SkipReason),
+  Failed(String),
 }
 
 /// Ask `provider`'s listing endpoint through its first chat model that has
 /// one.
 async fn ask_provider(
-    models: &Models,
-    pinned: &[Model],
-    provider: &str,
-    skip: Option<SkipReason>,
+  models: &Models,
+  pinned: &[Model],
+  provider: &str,
+  skip: Option<SkipReason>,
 ) -> Asked {
-    if let Some(reason) = skip {
-        return Asked::Skipped(reason);
-    }
-    let Some(model) = models.get_models(Some(provider)).into_iter().find(|model| {
-        matches!(
-            models.capabilities(model).support(Capability::ListModels),
-            Support::Native { .. }
-        )
-    }) else {
-        return Asked::Skipped(SkipReason::NoListingEndpoint);
-    };
-    match models
-        .list_models(&model, ModelsCapabilityOptions::default())
-        .await
-    {
-        Ok(listed) => Asked::Listing(provider_listing(pinned, provider, &listed)),
-        Err(error) => Asked::Failed(
-            error
-                .to_string()
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" "),
-        ),
-    }
+  if let Some(reason) = skip {
+    return Asked::Skipped(reason);
+  }
+  let Some(model) = models.get_models(Some(provider)).into_iter().find(|model| {
+    matches!(
+      models.capabilities(model).support(Capability::ListModels),
+      Support::Native { .. }
+    )
+  }) else {
+    return Asked::Skipped(SkipReason::NoListingEndpoint);
+  };
+  match models
+    .list_models(&model, ModelsCapabilityOptions::default())
+    .await
+  {
+    Ok(listed) => Asked::Listing(provider_listing(pinned, provider, &listed)),
+    Err(error) => Asked::Failed(
+      error
+        .to_string()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" "),
+    ),
+  }
 }
 
 /// The report and overlay both use the same successful listing. A provider
 /// without a template still answered, replacing its old listing with none.
 fn listing_outcome(listing: Option<&ProviderListing>) -> RefreshOutcome {
-    RefreshOutcome::Refreshed {
-        added: listing
-            .iter()
-            .flat_map(|listing| &listing.added)
-            .map(|model| AddedModel {
-                id: model.id.to_string(),
-                name: model.name.to_string(),
-            })
-            .collect(),
-        known: listing.map_or(0, |listing| listing.known),
-    }
+  RefreshOutcome::Refreshed {
+    added: listing
+      .iter()
+      .flat_map(|listing| &listing.added)
+      .map(|model| AddedModel {
+        id: model.id.to_string(),
+        name: model.name.to_string(),
+      })
+      .collect(),
+    known: listing.map_or(0, |listing| listing.known),
+  }
 }
 
 /// The UTC ISO 8601 form of `instant`.
 fn iso(instant: SystemTime) -> String {
-    let millis = instant.duration_since(UNIX_EPOCH).map_or(0, |duration| {
-        i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
-    });
-    crate::session::manager::format_iso(millis)
+  let millis = instant.duration_since(UNIX_EPOCH).map_or(0, |duration| {
+    i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
+  });
+  crate::session::manager::format_iso(millis)
 }
 
 /// Refresh the selected providers' model lists into `agent_dir`'s
@@ -204,98 +204,98 @@ fn iso(instant: SystemTime) -> String {
 ///
 /// The overlay does not write.
 pub async fn refresh_models(
-    agent_dir: &Path,
-    models: &Models,
-    selection: &ProviderSelection,
-    now: SystemTime,
+  agent_dir: &Path,
+  models: &Models,
+  selection: &ProviderSelection,
+  now: SystemTime,
 ) -> anyhow::Result<Refreshed> {
-    let registry = ModelRegistry::create(
-        AuthStorage::create(agent_dir),
-        agent_dir.join("models.json"),
-    );
-    let pinned = ModelRegistry::built_in_catalog_models();
-    let providers = selected_providers(&registry, selection);
-    let asked = futures::future::join_all(
-        providers
-            .iter()
-            .map(|(provider, skip)| ask_provider(models, pinned, provider, *skip)),
-    )
-    .await;
-    let refreshed_at = iso(now);
-    let mut overlay = load_overlay(agent_dir);
-    let mut answered = false;
-    let mut rows = Vec::with_capacity(providers.len());
-    for ((provider, _), reply) in providers.into_iter().zip(asked) {
-        let outcome = match reply {
-            Asked::Listing(listing) => {
-                let summary = listing_outcome(listing.as_ref());
-                overlay = with_provider_listing(overlay, &provider, listing, &refreshed_at);
-                answered = true;
-                summary
-            }
-            Asked::Skipped(reason) => RefreshOutcome::Skipped { reason },
-            Asked::Failed(error) => RefreshOutcome::Failed { error },
-        };
-        rows.push(ProviderRefresh { provider, outcome });
-    }
-    if answered {
-        save_overlay(agent_dir, &overlay)?;
-    }
-    Ok(Refreshed {
-        report: ModelsRefreshReport {
-            refreshed_at,
-            providers: rows,
-        },
-        models: overlay_models(pinned, &overlay),
-    })
+  let registry = ModelRegistry::create(
+    AuthStorage::create(agent_dir),
+    agent_dir.join("models.json"),
+  );
+  let pinned = ModelRegistry::built_in_catalog_models();
+  let providers = selected_providers(&registry, selection);
+  let asked = futures::future::join_all(
+    providers
+      .iter()
+      .map(|(provider, skip)| ask_provider(models, pinned, provider, *skip)),
+  )
+  .await;
+  let refreshed_at = iso(now);
+  let mut overlay = load_overlay(agent_dir);
+  let mut answered = false;
+  let mut rows = Vec::with_capacity(providers.len());
+  for ((provider, _), reply) in providers.into_iter().zip(asked) {
+    let outcome = match reply {
+      Asked::Listing(listing) => {
+        let summary = listing_outcome(listing.as_ref());
+        overlay = with_provider_listing(overlay, &provider, listing, &refreshed_at);
+        answered = true;
+        summary
+      }
+      Asked::Skipped(reason) => RefreshOutcome::Skipped { reason },
+      Asked::Failed(error) => RefreshOutcome::Failed { error },
+    };
+    rows.push(ProviderRefresh { provider, outcome });
+  }
+  if answered {
+    save_overlay(agent_dir, &overlay)?;
+  }
+  Ok(Refreshed {
+    report: ModelsRefreshReport {
+      refreshed_at,
+      providers: rows,
+    },
+    models: overlay_models(pinned, &overlay),
+  })
 }
 
 /// The `HH:MM` local time of the UTC ISO instant `iso`; the instant as
 /// given when it does not read.
 #[must_use]
 pub fn local_clock(iso: &str) -> String {
-    crate::platform::local_time::parse_utc_iso(iso)
-        .and_then(|instant| crate::platform::local_time::local_time(instant).ok())
-        .map_or_else(
-            || iso.to_owned(),
-            |local| format!("{:02}:{:02}", local.hour, local.minute),
-        )
+  crate::platform::local_time::parse_utc_iso(iso)
+    .and_then(|instant| crate::platform::local_time::local_time(instant).ok())
+    .map_or_else(
+      || iso.to_owned(),
+      |local| format!("{:02}:{:02}", local.hour, local.minute),
+    )
 }
 
 /// The report as text lines: the time (`clock`), then per provider its
 /// outcome and each added model.
 #[must_use]
 pub fn report_lines(report: &ModelsRefreshReport, clock: &str) -> Vec<String> {
-    if report.providers.is_empty() {
-        return vec!["No signed-in provider has a model-listing endpoint.".to_owned()];
+  if report.providers.is_empty() {
+    return vec!["No signed-in provider has a model-listing endpoint.".to_owned()];
+  }
+  let mut lines = vec![format!("Model lists refreshed at {clock}")];
+  for row in &report.providers {
+    let provider = &row.provider;
+    match &row.outcome {
+      RefreshOutcome::Refreshed { added, known } => {
+        lines.push(format!(
+          "{provider}: {} new, {known} already known",
+          added.len()
+        ));
+        lines.extend(
+          added
+            .iter()
+            .map(|model| format!("  {provider}/{}  {}", model.id, model.name)),
+        );
+      }
+      RefreshOutcome::Skipped { reason } => {
+        let reason = match reason {
+          SkipReason::NoListingEndpoint => "no model-listing endpoint",
+          SkipReason::NotSignedIn => "not signed in",
+          SkipReason::NotInCatalog => "unknown provider",
+        };
+        lines.push(format!("{provider}: skipped: {reason}"));
+      }
+      RefreshOutcome::Failed { error } => lines.push(format!("{provider}: failed: {error}")),
     }
-    let mut lines = vec![format!("Model lists refreshed at {clock}")];
-    for row in &report.providers {
-        let provider = &row.provider;
-        match &row.outcome {
-            RefreshOutcome::Refreshed { added, known } => {
-                lines.push(format!(
-                    "{provider}: {} new, {known} already known",
-                    added.len()
-                ));
-                lines.extend(
-                    added
-                        .iter()
-                        .map(|model| format!("  {provider}/{}  {}", model.id, model.name)),
-                );
-            }
-            RefreshOutcome::Skipped { reason } => {
-                let reason = match reason {
-                    SkipReason::NoListingEndpoint => "no model-listing endpoint",
-                    SkipReason::NotSignedIn => "not signed in",
-                    SkipReason::NotInCatalog => "unknown provider",
-                };
-                lines.push(format!("{provider}: skipped: {reason}"));
-            }
-            RefreshOutcome::Failed { error } => lines.push(format!("{provider}: failed: {error}")),
-        }
-    }
-    lines
+  }
+  lines
 }
 
 #[cfg(test)]

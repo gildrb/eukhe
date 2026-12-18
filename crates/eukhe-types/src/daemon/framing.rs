@@ -17,32 +17,32 @@ const MOVED_PAYLOAD_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone, Copy)]
 pub struct PrivateFrameLimits {
-    pub max_header_bytes: usize,
-    pub max_payload_bytes: usize,
+  pub max_header_bytes: usize,
+  pub max_payload_bytes: usize,
 }
 
 pub const DEFAULT_PRIVATE_FRAME_LIMITS: PrivateFrameLimits = PrivateFrameLimits {
-    max_header_bytes: 1024 * 1024,
-    max_payload_bytes: 1024 * 1024 * 1024,
+  max_header_bytes: 1024 * 1024,
+  max_payload_bytes: 1024 * 1024 * 1024,
 };
 
 impl Default for PrivateFrameLimits {
-    fn default() -> Self {
-        DEFAULT_PRIVATE_FRAME_LIMITS
-    }
+  fn default() -> Self {
+    DEFAULT_PRIVATE_FRAME_LIMITS
+  }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrivateFrame {
-    pub header: serde_json::Value,
-    pub payload: Vec<u8>,
+  pub header: serde_json::Value,
+  pub payload: Vec<u8>,
 }
 
 fn assert_frame_length(name: &str, value: usize, maximum: usize) -> Result<()> {
-    if value > maximum {
-        return Err(anyhow!("Invalid private frame {name}: {value}"));
-    }
-    Ok(())
+  if value > maximum {
+    return Err(anyhow!("Invalid private frame {name}: {value}"));
+  }
+  Ok(())
 }
 
 /// Encode one length-prefixed private frame.
@@ -52,29 +52,29 @@ fn assert_frame_length(name: &str, value: usize, maximum: usize) -> Result<()> {
 /// Returns an error if serializing `header` fails, if the encoded header is
 /// empty, or if the header or payload length exceeds `limits`.
 fn encode_frame_header(
-    header: &serde_json::Value,
-    payload_len: usize,
-    limits: PrivateFrameLimits,
-    /*reserve_after_header*/ reserve_after_header: usize,
+  header: &serde_json::Value,
+  payload_len: usize,
+  limits: PrivateFrameLimits,
+  /*reserve_after_header*/ reserve_after_header: usize,
 ) -> Result<Vec<u8>> {
-    let header_bytes = serde_json::to_vec(header).context("serialize private frame header")?;
-    if header_bytes.is_empty() {
-        return Err(anyhow!("Private frame header cannot be empty"));
-    }
-    assert_frame_length("header length", header_bytes.len(), limits.max_header_bytes)?;
-    assert_frame_length("payload length", payload_len, limits.max_payload_bytes)?;
-    let mut frame =
-        Vec::with_capacity(FRAME_PREFIX_BYTES + header_bytes.len() + reserve_after_header);
-    // Wire widths: the prefix packs lengths as u32 BE, which the decoder
-    // reads back; limits were asserted just above.
-    #[allow(clippy::cast_possible_truncation)]
-    let header_len = header_bytes.len() as u32;
-    #[allow(clippy::cast_possible_truncation)]
-    let payload_len = payload_len as u32;
-    frame.extend_from_slice(&header_len.to_be_bytes());
-    frame.extend_from_slice(&payload_len.to_be_bytes());
-    frame.extend_from_slice(&header_bytes);
-    Ok(frame)
+  let header_bytes = serde_json::to_vec(header).context("serialize private frame header")?;
+  if header_bytes.is_empty() {
+    return Err(anyhow!("Private frame header cannot be empty"));
+  }
+  assert_frame_length("header length", header_bytes.len(), limits.max_header_bytes)?;
+  assert_frame_length("payload length", payload_len, limits.max_payload_bytes)?;
+  let mut frame =
+    Vec::with_capacity(FRAME_PREFIX_BYTES + header_bytes.len() + reserve_after_header);
+  // Wire widths: the prefix packs lengths as u32 BE, which the decoder
+  // reads back; limits were asserted just above.
+  #[allow(clippy::cast_possible_truncation)]
+  let header_len = header_bytes.len() as u32;
+  #[allow(clippy::cast_possible_truncation)]
+  let payload_len = payload_len as u32;
+  frame.extend_from_slice(&header_len.to_be_bytes());
+  frame.extend_from_slice(&payload_len.to_be_bytes());
+  frame.extend_from_slice(&header_bytes);
+  Ok(frame)
 }
 
 /// Encode one length-prefixed private frame.
@@ -84,20 +84,20 @@ fn encode_frame_header(
 /// Returns an error if serializing `header` fails, if the encoded header is
 /// empty, or if the header or payload length exceeds `limits`.
 pub fn encode_private_frame(
-    header: &serde_json::Value,
-    payload: &[u8],
-    limits: PrivateFrameLimits,
+  header: &serde_json::Value,
+  payload: &[u8],
+  limits: PrivateFrameLimits,
 ) -> Result<Vec<u8>> {
-    let mut frame = encode_frame_header(header, payload.len(), limits, payload.len())?;
-    frame.extend_from_slice(payload);
-    Ok(frame)
+  let mut frame = encode_frame_header(header, payload.len(), limits, payload.len())?;
+  frame.extend_from_slice(payload);
+  Ok(frame)
 }
 
 /// Incremental decoder: feed it socket chunks, pull complete frames out.
 #[derive(Debug, Default)]
 pub struct PrivateFrameDecoder {
-    buffer: Vec<u8>,
-    limits: PrivateFrameLimits,
+  buffer: Vec<u8>,
+  limits: PrivateFrameLimits,
 }
 
 /// The decoder keeps its buffer up to this capacity between frames; the
@@ -105,104 +105,104 @@ pub struct PrivateFrameDecoder {
 const KEPT_BUFFER_BYTES: usize = 64 * 1024;
 
 impl PrivateFrameDecoder {
-    #[must_use]
-    pub fn new(limits: PrivateFrameLimits) -> Self {
-        Self {
-            buffer: Vec::new(),
-            limits,
-        }
+  #[must_use]
+  pub fn new(limits: PrivateFrameLimits) -> Self {
+    Self {
+      buffer: Vec::new(),
+      limits,
     }
+  }
 
-    #[must_use]
-    pub fn buffered_bytes(&self) -> usize {
+  #[must_use]
+  pub fn buffered_bytes(&self) -> usize {
+    self.buffer.len()
+  }
+
+  /// Feed one socket chunk in; returns every frame the chunk completed.
+  /// Incomplete trailing bytes stay buffered for the next call.
+  ///
+  /// # Errors
+  ///
+  /// Returns an error if a buffered frame's length prefix exceeds
+  /// `limits`, its header length is zero, or its header bytes are not a
+  /// JSON object.
+  pub fn push(&mut self, chunk: &[u8]) -> Result<Vec<PrivateFrame>> {
+    self.buffer.extend_from_slice(chunk);
+    let mut frames = Vec::new();
+    let mut offset = 0usize;
+    while self.buffer.len() - offset >= FRAME_PREFIX_BYTES {
+      let prefix = &self.buffer[offset..offset + FRAME_PREFIX_BYTES];
+      let header_len = u32::from_be_bytes([prefix[0], prefix[1], prefix[2], prefix[3]]) as usize;
+      let payload_len = u32::from_be_bytes([prefix[4], prefix[5], prefix[6], prefix[7]]) as usize;
+      assert_frame_length("header length", header_len, self.limits.max_header_bytes)?;
+      assert_frame_length("payload length", payload_len, self.limits.max_payload_bytes)?;
+      if header_len == 0 {
+        return Err(anyhow!("Private frame header cannot be empty"));
+      }
+      let frame_len = FRAME_PREFIX_BYTES + header_len + payload_len;
+      if self.buffer.len() - offset < frame_len {
+        // The rest of the frame arrives in later chunks: room for
+        // all of it (and the next read's overshoot) in one
+        // allocation, instead of doubling the buffer through a large
+        // payload and keeping the doubled capacity.
+        self.buffer.drain(..offset);
+        self
+          .buffer
+          .reserve_exact(frame_len + READ_CHUNK_BYTES - self.buffer.len());
+        return Ok(frames);
+      }
+      let header_start = offset + FRAME_PREFIX_BYTES;
+      let payload_start = header_start + header_len;
+      let header: serde_json::Value =
+        serde_json::from_slice(&self.buffer[header_start..payload_start])
+          .map_err(|e| anyhow!("Invalid private frame header JSON: {e}"))?;
+      if !header.is_object() {
+        return Err(anyhow!("Invalid private frame routing header"));
+      }
+      let payload = if payload_len < MOVED_PAYLOAD_BYTES {
+        let payload = self.buffer[payload_start..payload_start + payload_len].to_vec();
+        offset += frame_len;
+        payload
+      } else {
+        // A large payload (an attach transcript) leaves in the
+        // buffer it arrived in, not as a copy; the bytes after its
+        // frame start the next buffer.
+        let rest = self.buffer.split_off(offset + frame_len);
+        let mut payload = std::mem::replace(&mut self.buffer, rest);
+        payload.drain(..payload_start);
+        offset = 0;
+        payload
+      };
+      frames.push(PrivateFrame { header, payload });
+    }
+    if offset > 0 {
+      self.buffer.drain(..offset);
+      // A drained large frame (an attach transcript) leaves no
+      // resident copy of itself in the buffer.
+      if self.buffer.capacity() > KEPT_BUFFER_BYTES {
+        self
+          .buffer
+          .shrink_to(KEPT_BUFFER_BYTES.max(self.buffer.len()));
+      }
+    }
+    Ok(frames)
+  }
+
+  /// Errors when the channel ended mid-frame, like `PrivateFrameDecoder.finish`.
+  ///
+  /// # Errors
+  ///
+  /// Returns an error when buffered bytes remain, i.e. the channel ended
+  /// mid-frame.
+  pub fn finish(&self) -> Result<()> {
+    if !self.buffer.is_empty() {
+      return Err(anyhow!(
+        "Private frame channel ended with {} incomplete bytes",
         self.buffer.len()
+      ));
     }
-
-    /// Feed one socket chunk in; returns every frame the chunk completed.
-    /// Incomplete trailing bytes stay buffered for the next call.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if a buffered frame's length prefix exceeds
-    /// `limits`, its header length is zero, or its header bytes are not a
-    /// JSON object.
-    pub fn push(&mut self, chunk: &[u8]) -> Result<Vec<PrivateFrame>> {
-        self.buffer.extend_from_slice(chunk);
-        let mut frames = Vec::new();
-        let mut offset = 0usize;
-        while self.buffer.len() - offset >= FRAME_PREFIX_BYTES {
-            let prefix = &self.buffer[offset..offset + FRAME_PREFIX_BYTES];
-            let header_len =
-                u32::from_be_bytes([prefix[0], prefix[1], prefix[2], prefix[3]]) as usize;
-            let payload_len =
-                u32::from_be_bytes([prefix[4], prefix[5], prefix[6], prefix[7]]) as usize;
-            assert_frame_length("header length", header_len, self.limits.max_header_bytes)?;
-            assert_frame_length("payload length", payload_len, self.limits.max_payload_bytes)?;
-            if header_len == 0 {
-                return Err(anyhow!("Private frame header cannot be empty"));
-            }
-            let frame_len = FRAME_PREFIX_BYTES + header_len + payload_len;
-            if self.buffer.len() - offset < frame_len {
-                // The rest of the frame arrives in later chunks: room for
-                // all of it (and the next read's overshoot) in one
-                // allocation, instead of doubling the buffer through a large
-                // payload and keeping the doubled capacity.
-                self.buffer.drain(..offset);
-                self.buffer
-                    .reserve_exact(frame_len + READ_CHUNK_BYTES - self.buffer.len());
-                return Ok(frames);
-            }
-            let header_start = offset + FRAME_PREFIX_BYTES;
-            let payload_start = header_start + header_len;
-            let header: serde_json::Value =
-                serde_json::from_slice(&self.buffer[header_start..payload_start])
-                    .map_err(|e| anyhow!("Invalid private frame header JSON: {e}"))?;
-            if !header.is_object() {
-                return Err(anyhow!("Invalid private frame routing header"));
-            }
-            let payload = if payload_len < MOVED_PAYLOAD_BYTES {
-                let payload = self.buffer[payload_start..payload_start + payload_len].to_vec();
-                offset += frame_len;
-                payload
-            } else {
-                // A large payload (an attach transcript) leaves in the
-                // buffer it arrived in, not as a copy; the bytes after its
-                // frame start the next buffer.
-                let rest = self.buffer.split_off(offset + frame_len);
-                let mut payload = std::mem::replace(&mut self.buffer, rest);
-                payload.drain(..payload_start);
-                offset = 0;
-                payload
-            };
-            frames.push(PrivateFrame { header, payload });
-        }
-        if offset > 0 {
-            self.buffer.drain(..offset);
-            // A drained large frame (an attach transcript) leaves no
-            // resident copy of itself in the buffer.
-            if self.buffer.capacity() > KEPT_BUFFER_BYTES {
-                self.buffer
-                    .shrink_to(KEPT_BUFFER_BYTES.max(self.buffer.len()));
-            }
-        }
-        Ok(frames)
-    }
-
-    /// Errors when the channel ended mid-frame, like `PrivateFrameDecoder.finish`.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when buffered bytes remain, i.e. the channel ended
-    /// mid-frame.
-    pub fn finish(&self) -> Result<()> {
-        if !self.buffer.is_empty() {
-            return Err(anyhow!(
-                "Private frame channel ended with {} incomplete bytes",
-                self.buffer.len()
-            ));
-        }
-        Ok(())
-    }
+    Ok(())
+  }
 }
 
 /// Write one frame to a byte sink.
@@ -212,15 +212,15 @@ impl PrivateFrameDecoder {
 /// Returns an error if encoding the frame fails or if writing or flushing
 /// it on `writer` fails.
 pub async fn write_frame<W: AsyncWrite + Unpin>(
-    writer: &mut W,
-    header: &serde_json::Value,
-    payload: &[u8],
-    limits: PrivateFrameLimits,
+  writer: &mut W,
+  header: &serde_json::Value,
+  payload: &[u8],
+  limits: PrivateFrameLimits,
 ) -> Result<()> {
-    let frame = encode_private_frame(header, payload, limits)?;
-    writer.write_all(&frame).await?;
-    writer.flush().await?;
-    Ok(())
+  let frame = encode_private_frame(header, payload, limits)?;
+  writer.write_all(&frame).await?;
+  writer.flush().await?;
+  Ok(())
 }
 
 /// Write a private frame without re-buffering the payload.
@@ -240,16 +240,16 @@ pub async fn write_frame<W: AsyncWrite + Unpin>(
 /// empty, if the header or payload length exceeds `limits`, or if writing
 /// the frame on `writer` fails.
 pub async fn write_frame_segments<W: AsyncWrite + Unpin>(
-    writer: &mut W,
-    header: &serde_json::Value,
-    payload: &[u8],
-    limits: PrivateFrameLimits,
+  writer: &mut W,
+  header: &serde_json::Value,
+  payload: &[u8],
+  limits: PrivateFrameLimits,
 ) -> Result<()> {
-    let prefix = encode_frame_header(header, payload.len(), limits, 0)?;
-    writer.write_all(&prefix).await?;
-    writer.write_all(payload).await?;
-    writer.flush().await?;
-    Ok(())
+  let prefix = encode_frame_header(header, payload.len(), limits, 0)?;
+  writer.write_all(&prefix).await?;
+  writer.write_all(payload).await?;
+  writer.flush().await?;
+  Ok(())
 }
 
 /// Stateful frame reader over a byte stream. Frames that arrive in the same
@@ -257,259 +257,258 @@ pub async fn write_frame_segments<W: AsyncWrite + Unpin>(
 /// out one `read_frame` call at a time; partial frames stay buffered until the
 /// next chunk completes them. `Ok(None)` means clean EOF at a frame boundary.
 pub struct PrivateFrameReader<R> {
-    reader: R,
-    decoder: PrivateFrameDecoder,
-    queue: std::collections::VecDeque<PrivateFrame>,
+  reader: R,
+  decoder: PrivateFrameDecoder,
+  queue: std::collections::VecDeque<PrivateFrame>,
 }
 
 impl<R: AsyncRead + Unpin> PrivateFrameReader<R> {
-    pub fn new(reader: R, limits: PrivateFrameLimits) -> Self {
-        Self {
-            reader,
-            decoder: PrivateFrameDecoder::new(limits),
-            queue: std::collections::VecDeque::new(),
-        }
+  pub fn new(reader: R, limits: PrivateFrameLimits) -> Self {
+    Self {
+      reader,
+      decoder: PrivateFrameDecoder::new(limits),
+      queue: std::collections::VecDeque::new(),
     }
+  }
 
-    /// Buffered bytes of a partially received frame, if any.
-    pub fn buffered_bytes(&self) -> usize {
-        self.decoder.buffered_bytes()
-    }
+  /// Buffered bytes of a partially received frame, if any.
+  pub fn buffered_bytes(&self) -> usize {
+    self.decoder.buffered_bytes()
+  }
 
-    /// Read the next frame; `Ok(None)` means clean EOF at a frame boundary.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if reading from the underlying stream fails, the
-    /// stream ends mid-frame, or a received frame is malformed (length
-    /// prefix over `limits`, zero header length, or a header that is not a
-    /// JSON object).
-    pub async fn read_frame(&mut self) -> Result<Option<PrivateFrame>> {
-        let mut chunk = [0u8; READ_CHUNK_BYTES];
-        loop {
-            if let Some(frame) = self.queue.pop_front() {
-                return Ok(Some(frame));
-            }
-            let read = self.reader.read(&mut chunk).await?;
-            if read == 0 {
-                self.decoder
-                    .finish()
-                    .with_context(|| "private frame channel ended mid-frame")?;
-                if self.decoder.buffered_bytes() == 0 {
-                    return Ok(None);
-                }
-                return Err(anyhow!("Private frame channel ended mid-frame"));
-            }
-            // push() returns every frame completed by this chunk; partial
-            // frames stay buffered inside the decoder for the next read.
-            let frames = self.decoder.push(&chunk[..read])?;
-            self.queue.extend(frames);
+  /// Read the next frame; `Ok(None)` means clean EOF at a frame boundary.
+  ///
+  /// # Errors
+  ///
+  /// Returns an error if reading from the underlying stream fails, the
+  /// stream ends mid-frame, or a received frame is malformed (length
+  /// prefix over `limits`, zero header length, or a header that is not a
+  /// JSON object).
+  pub async fn read_frame(&mut self) -> Result<Option<PrivateFrame>> {
+    let mut chunk = [0u8; READ_CHUNK_BYTES];
+    loop {
+      if let Some(frame) = self.queue.pop_front() {
+        return Ok(Some(frame));
+      }
+      let read = self.reader.read(&mut chunk).await?;
+      if read == 0 {
+        self
+          .decoder
+          .finish()
+          .with_context(|| "private frame channel ended mid-frame")?;
+        if self.decoder.buffered_bytes() == 0 {
+          return Ok(None);
         }
+        return Err(anyhow!("Private frame channel ended mid-frame"));
+      }
+      // push() returns every frame completed by this chunk; partial
+      // frames stay buffered inside the decoder for the next read.
+      let frames = self.decoder.push(&chunk[..read])?;
+      self.queue.extend(frames);
     }
+  }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+  use super::*;
 
-    fn header(kind: &str) -> serde_json::Value {
-        serde_json::json!({ "kind": kind })
+  fn header(kind: &str) -> serde_json::Value {
+    serde_json::json!({ "kind": kind })
+  }
+
+  /// A drained large frame leaves no resident copy behind: the buffer
+  /// drops back to the kept capacity once the frame is out.
+  #[test]
+  fn a_large_frame_does_not_stay_resident() {
+    let payload = vec![b'x'; 4 * KEPT_BUFFER_BYTES];
+    let frame =
+      encode_private_frame(&header("response"), &payload, DEFAULT_PRIVATE_FRAME_LIMITS).unwrap();
+    let mut decoder = PrivateFrameDecoder::new(DEFAULT_PRIVATE_FRAME_LIMITS);
+    let frames = decoder.push(&frame).unwrap();
+    assert_eq!(frames[0].payload, payload);
+    assert_eq!(decoder.buffered_bytes(), 0);
+    assert!(decoder.buffer.capacity() <= KEPT_BUFFER_BYTES);
+  }
+
+  #[test]
+  fn round_trips_frames() {
+    let frame = encode_private_frame(
+      &header("command"),
+      b"{\"x\":1}",
+      DEFAULT_PRIVATE_FRAME_LIMITS,
+    )
+    .unwrap();
+    let mut decoder = PrivateFrameDecoder::new(DEFAULT_PRIVATE_FRAME_LIMITS);
+    let frames = decoder.push(&frame).unwrap();
+    assert_eq!(frames.len(), 1);
+    assert_eq!(frames[0].header["kind"], "command");
+    assert_eq!(frames[0].payload, b"{\"x\":1}");
+  }
+
+  /// A large payload leaves in the buffer it arrived in: it comes out
+  /// whole across socket-sized chunks, the small frames around it too,
+  /// and the decoder keeps no frame-sized buffer after it.
+  #[test]
+  fn a_large_payload_moves_out_whole_between_small_frames() {
+    // `i % 251` is 0..=250: non-negative, fits u8 exactly.
+    #[allow(clippy::cast_sign_loss)]
+    let large: Vec<u8> = (0..300_000).map(|i| (i % 251) as u8).collect();
+    let mut stream = Vec::new();
+    for payload in [&b"{\"a\":1}"[..], &large[..], &b"{\"b\":2}"[..]] {
+      stream.extend(
+        encode_private_frame(&header("outbound"), payload, DEFAULT_PRIVATE_FRAME_LIMITS).unwrap(),
+      );
     }
-
-    /// A drained large frame leaves no resident copy behind: the buffer
-    /// drops back to the kept capacity once the frame is out.
-    #[test]
-    fn a_large_frame_does_not_stay_resident() {
-        let payload = vec![b'x'; 4 * KEPT_BUFFER_BYTES];
-        let frame =
-            encode_private_frame(&header("response"), &payload, DEFAULT_PRIVATE_FRAME_LIMITS)
-                .unwrap();
-        let mut decoder = PrivateFrameDecoder::new(DEFAULT_PRIVATE_FRAME_LIMITS);
-        let frames = decoder.push(&frame).unwrap();
-        assert_eq!(frames[0].payload, payload);
-        assert_eq!(decoder.buffered_bytes(), 0);
-        assert!(decoder.buffer.capacity() <= KEPT_BUFFER_BYTES);
+    let mut decoder = PrivateFrameDecoder::new(DEFAULT_PRIVATE_FRAME_LIMITS);
+    let mut payloads = Vec::new();
+    for chunk in stream.chunks(READ_CHUNK_BYTES) {
+      payloads.extend(decoder.push(chunk).unwrap().into_iter().map(|f| f.payload));
     }
+    assert_eq!(
+      payloads,
+      [b"{\"a\":1}".to_vec(), large, b"{\"b\":2}".to_vec()]
+    );
+    assert_eq!(decoder.buffered_bytes(), 0);
+    assert!(decoder.buffer.capacity() < MOVED_PAYLOAD_BYTES);
+  }
 
-    #[test]
-    fn round_trips_frames() {
-        let frame = encode_private_frame(
-            &header("command"),
-            b"{\"x\":1}",
-            DEFAULT_PRIVATE_FRAME_LIMITS,
-        )
-        .unwrap();
-        let mut decoder = PrivateFrameDecoder::new(DEFAULT_PRIVATE_FRAME_LIMITS);
-        let frames = decoder.push(&frame).unwrap();
-        assert_eq!(frames.len(), 1);
-        assert_eq!(frames[0].header["kind"], "command");
-        assert_eq!(frames[0].payload, b"{\"x\":1}");
-    }
+  #[tokio::test]
+  async fn segments_write_the_same_stream_as_the_buffered_frame() {
+    // `i % 251` is 0..=250: non-negative, fits u8 exactly.
+    #[allow(clippy::cast_sign_loss)]
+    let payload: Vec<u8> = (0..100_000).map(|i| (i % 251) as u8).collect();
+    let mut buffered = Vec::new();
+    write_frame(
+      &mut buffered,
+      &header("outbound"),
+      &payload,
+      DEFAULT_PRIVATE_FRAME_LIMITS,
+    )
+    .await
+    .unwrap();
+    let mut segmented = Vec::new();
+    write_frame_segments(
+      &mut segmented,
+      &header("outbound"),
+      &payload,
+      DEFAULT_PRIVATE_FRAME_LIMITS,
+    )
+    .await
+    .unwrap();
+    assert_eq!(buffered, segmented);
 
-    /// A large payload leaves in the buffer it arrived in: it comes out
-    /// whole across socket-sized chunks, the small frames around it too,
-    /// and the decoder keeps no frame-sized buffer after it.
-    #[test]
-    fn a_large_payload_moves_out_whole_between_small_frames() {
-        // `i % 251` is 0..=250: non-negative, fits u8 exactly.
-        #[allow(clippy::cast_sign_loss)]
-        let large: Vec<u8> = (0..300_000).map(|i| (i % 251) as u8).collect();
-        let mut stream = Vec::new();
-        for payload in [&b"{\"a\":1}"[..], &large[..], &b"{\"b\":2}"[..]] {
-            stream.extend(
-                encode_private_frame(&header("outbound"), payload, DEFAULT_PRIVATE_FRAME_LIMITS)
-                    .unwrap(),
-            );
-        }
-        let mut decoder = PrivateFrameDecoder::new(DEFAULT_PRIVATE_FRAME_LIMITS);
-        let mut payloads = Vec::new();
-        for chunk in stream.chunks(READ_CHUNK_BYTES) {
-            payloads.extend(decoder.push(chunk).unwrap().into_iter().map(|f| f.payload));
-        }
-        assert_eq!(
-            payloads,
-            [b"{\"a\":1}".to_vec(), large, b"{\"b\":2}".to_vec()]
-        );
-        assert_eq!(decoder.buffered_bytes(), 0);
-        assert!(decoder.buffer.capacity() < MOVED_PAYLOAD_BYTES);
-    }
+    let mut decoder = PrivateFrameDecoder::new(DEFAULT_PRIVATE_FRAME_LIMITS);
+    let frames = decoder.push(&segmented).unwrap();
+    assert_eq!(frames.len(), 1);
+    assert_eq!(frames[0].header["kind"], "outbound");
+    assert_eq!(frames[0].payload, payload);
+  }
 
-    #[tokio::test]
-    async fn segments_write_the_same_stream_as_the_buffered_frame() {
-        // `i % 251` is 0..=250: non-negative, fits u8 exactly.
-        #[allow(clippy::cast_sign_loss)]
-        let payload: Vec<u8> = (0..100_000).map(|i| (i % 251) as u8).collect();
-        let mut buffered = Vec::new();
-        write_frame(
-            &mut buffered,
-            &header("outbound"),
-            &payload,
-            DEFAULT_PRIVATE_FRAME_LIMITS,
-        )
-        .await
-        .unwrap();
-        let mut segmented = Vec::new();
-        write_frame_segments(
-            &mut segmented,
-            &header("outbound"),
-            &payload,
-            DEFAULT_PRIVATE_FRAME_LIMITS,
-        )
-        .await
-        .unwrap();
-        assert_eq!(buffered, segmented);
+  #[tokio::test]
+  async fn segments_reject_the_same_oversized_frames() {
+    let payload = vec![0u8; DEFAULT_PRIVATE_FRAME_LIMITS.max_payload_bytes + 1];
+    let mut sink = Vec::new();
+    let error = write_frame_segments(
+      &mut sink,
+      &header("outbound"),
+      &payload,
+      DEFAULT_PRIVATE_FRAME_LIMITS,
+    )
+    .await;
+    assert!(error.is_err());
+    assert_eq!(sink, Vec::<u8>::new());
+  }
 
-        let mut decoder = PrivateFrameDecoder::new(DEFAULT_PRIVATE_FRAME_LIMITS);
-        let frames = decoder.push(&segmented).unwrap();
-        assert_eq!(frames.len(), 1);
-        assert_eq!(frames[0].header["kind"], "outbound");
-        assert_eq!(frames[0].payload, payload);
-    }
+  #[test]
+  fn splits_and_reassembles_chunks() {
+    let frame = encode_private_frame(
+      &header("outbound"),
+      &[7u8; 100],
+      DEFAULT_PRIVATE_FRAME_LIMITS,
+    )
+    .unwrap();
+    let mut decoder = PrivateFrameDecoder::new(DEFAULT_PRIVATE_FRAME_LIMITS);
+    assert_eq!(decoder.push(&frame[..10]).unwrap(), Vec::new());
+    assert_eq!(decoder.push(&frame[10..60]).unwrap(), Vec::new());
+    let frames = decoder.push(&frame[60..]).unwrap();
+    assert_eq!(frames.len(), 1);
+    assert_eq!(frames[0].payload, vec![7u8; 100]);
+  }
 
-    #[tokio::test]
-    async fn segments_reject_the_same_oversized_frames() {
-        let payload = vec![0u8; DEFAULT_PRIVATE_FRAME_LIMITS.max_payload_bytes + 1];
-        let mut sink = Vec::new();
-        let error = write_frame_segments(
-            &mut sink,
-            &header("outbound"),
-            &payload,
-            DEFAULT_PRIVATE_FRAME_LIMITS,
-        )
-        .await;
-        assert!(error.is_err());
-        assert_eq!(sink, Vec::<u8>::new());
-    }
+  #[tokio::test]
+  async fn read_frame_round_trips_over_duplex() {
+    let (mut client, server) = tokio::io::duplex(64);
+    // Interleave write/read: the 64-byte duplex buffer cannot hold two
+    // frames at once, so a write blocks until the peer reads it.
+    write_frame(
+      &mut client,
+      &header("command"),
+      b"{\"x\":1}",
+      DEFAULT_PRIVATE_FRAME_LIMITS,
+    )
+    .await
+    .unwrap();
+    let mut frame_reader = PrivateFrameReader::new(server, DEFAULT_PRIVATE_FRAME_LIMITS);
+    let first = frame_reader
+      .read_frame()
+      .await
+      .unwrap()
+      .expect("first frame");
+    assert_eq!(first.header["kind"], "command");
+    assert_eq!(first.payload, b"{\"x\":1}");
+    write_frame(
+      &mut client,
+      &header("command"),
+      b"{\"y\":2}",
+      DEFAULT_PRIVATE_FRAME_LIMITS,
+    )
+    .await
+    .unwrap();
+    let second = frame_reader
+      .read_frame()
+      .await
+      .unwrap()
+      .expect("second frame");
+    assert_eq!(second.payload, b"{\"y\":2}");
+  }
 
-    #[test]
-    fn splits_and_reassembles_chunks() {
-        let frame = encode_private_frame(
-            &header("outbound"),
-            &[7u8; 100],
-            DEFAULT_PRIVATE_FRAME_LIMITS,
-        )
-        .unwrap();
-        let mut decoder = PrivateFrameDecoder::new(DEFAULT_PRIVATE_FRAME_LIMITS);
-        assert_eq!(decoder.push(&frame[..10]).unwrap(), Vec::new());
-        assert_eq!(decoder.push(&frame[10..60]).unwrap(), Vec::new());
-        let frames = decoder.push(&frame[60..]).unwrap();
-        assert_eq!(frames.len(), 1);
-        assert_eq!(frames[0].payload, vec![7u8; 100]);
-    }
+  #[tokio::test]
+  async fn frame_reader_yields_every_frame_in_one_chunk() {
+    // Two frames coalesced into one chunk must both come out; the old
+    // one-shot reader dropped all but the first frame of a burst.
+    let first = encode_private_frame(
+      &header("command"),
+      b"{\"a\":1}",
+      DEFAULT_PRIVATE_FRAME_LIMITS,
+    )
+    .unwrap();
+    let second = encode_private_frame(
+      &header("outbound"),
+      b"{\"b\":2}",
+      DEFAULT_PRIVATE_FRAME_LIMITS,
+    )
+    .unwrap();
+    let wire: Vec<u8> = [first, second].concat();
+    let mut frame_reader =
+      PrivateFrameReader::new(std::io::Cursor::new(wire), DEFAULT_PRIVATE_FRAME_LIMITS);
+    let frame = frame_reader.read_frame().await.unwrap().unwrap();
+    assert_eq!(frame.payload, b"{\"a\":1}");
+    let frame = frame_reader.read_frame().await.unwrap().unwrap();
+    assert_eq!(frame.payload, b"{\"b\":2}");
+    assert!(frame_reader.read_frame().await.unwrap().is_none());
+  }
 
-    #[tokio::test]
-    async fn read_frame_round_trips_over_duplex() {
-        let (mut client, server) = tokio::io::duplex(64);
-        // Interleave write/read: the 64-byte duplex buffer cannot hold two
-        // frames at once, so a write blocks until the peer reads it.
-        write_frame(
-            &mut client,
-            &header("command"),
-            b"{\"x\":1}",
-            DEFAULT_PRIVATE_FRAME_LIMITS,
-        )
-        .await
-        .unwrap();
-        let mut frame_reader = PrivateFrameReader::new(server, DEFAULT_PRIVATE_FRAME_LIMITS);
-        let first = frame_reader
-            .read_frame()
-            .await
-            .unwrap()
-            .expect("first frame");
-        assert_eq!(first.header["kind"], "command");
-        assert_eq!(first.payload, b"{\"x\":1}");
-        write_frame(
-            &mut client,
-            &header("command"),
-            b"{\"y\":2}",
-            DEFAULT_PRIVATE_FRAME_LIMITS,
-        )
-        .await
-        .unwrap();
-        let second = frame_reader
-            .read_frame()
-            .await
-            .unwrap()
-            .expect("second frame");
-        assert_eq!(second.payload, b"{\"y\":2}");
-    }
-
-    #[tokio::test]
-    async fn frame_reader_yields_every_frame_in_one_chunk() {
-        // Two frames coalesced into one chunk must both come out; the old
-        // one-shot reader dropped all but the first frame of a burst.
-        let first = encode_private_frame(
-            &header("command"),
-            b"{\"a\":1}",
-            DEFAULT_PRIVATE_FRAME_LIMITS,
-        )
-        .unwrap();
-        let second = encode_private_frame(
-            &header("outbound"),
-            b"{\"b\":2}",
-            DEFAULT_PRIVATE_FRAME_LIMITS,
-        )
-        .unwrap();
-        let wire: Vec<u8> = [first, second].concat();
-        let mut frame_reader =
-            PrivateFrameReader::new(std::io::Cursor::new(wire), DEFAULT_PRIVATE_FRAME_LIMITS);
-        let frame = frame_reader.read_frame().await.unwrap().unwrap();
-        assert_eq!(frame.payload, b"{\"a\":1}");
-        let frame = frame_reader.read_frame().await.unwrap().unwrap();
-        assert_eq!(frame.payload, b"{\"b\":2}");
-        assert!(frame_reader.read_frame().await.unwrap().is_none());
-    }
-
-    #[test]
-    fn rejects_oversized_headers() {
-        let limits = PrivateFrameLimits {
-            max_header_bytes: 8,
-            max_payload_bytes: 1024,
-        };
-        let header_value = serde_json::json!({"kind": "aaaaaaaaaaaaaaaaaaaa"});
-        let err = encode_private_frame(&header_value, &[], limits).unwrap_err();
-        assert!(err
-            .to_string()
-            .contains("Invalid private frame header length"));
-    }
+  #[test]
+  fn rejects_oversized_headers() {
+    let limits = PrivateFrameLimits {
+      max_header_bytes: 8,
+      max_payload_bytes: 1024,
+    };
+    let header_value = serde_json::json!({"kind": "aaaaaaaaaaaaaaaaaaaa"});
+    let err = encode_private_frame(&header_value, &[], limits).unwrap_err();
+    assert!(err
+      .to_string()
+      .contains("Invalid private frame header length"));
+  }
 }

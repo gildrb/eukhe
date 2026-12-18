@@ -36,75 +36,74 @@ const CHILD_PREFIX: &str = "child:";
 /// `zoom(id, n)`, `zoom("Name")` and `date(id)` over the session's chat
 /// memory, `None` in a session without one.
 pub(crate) fn memory_tools(memory: Option<Memory>) -> Vec<Arc<ToolRegistration>> {
-    let zoom_memory = memory.clone();
-    let zoom = ToolRegistration::new(
-        "zoom",
-        ZOOM_TOOL_DESCRIPTION,
-        tool_contract::parameters(
-            2,
-            [
-                (
-                    "id",
-                    Type::union([
-                        Type::integer_with(Options::new().set("minimum", 0)),
-                        Type::string(),
-                    ]),
-                ),
-                (
-                    "n",
-                    Type::optional(Type::integer_with(Options::new().set("minimum", 1))),
-                ),
-            ],
+  let zoom_memory = memory.clone();
+  let zoom = ToolRegistration::new(
+    "zoom",
+    ZOOM_TOOL_DESCRIPTION,
+    tool_contract::parameters(
+      2,
+      [
+        (
+          "id",
+          Type::union([
+            Type::integer_with(Options::new().set("minimum", 0)),
+            Type::string(),
+          ]),
         ),
-        move |params, api, cx| {
-            let memory = zoom_memory.clone();
-            async move {
-                let zoomed =
-                    if let Some(name) = params.get("id").and_then(serde_json::Value::as_str) {
-                        Zoomed {
-                            text: agent_chat(&*api, api.conversation_id(), name, &cx).await?,
-                            images: Vec::new(),
-                        }
-                    } else {
-                        let id = integer_argument(&params, "id")?;
-                        let count = integer_argument(&params, "n")?;
-                        chat_memory(memory)?
-                            .zoom(id, count)
-                            .await
-                            .map_err(|error| memory_error(&error))?
-                    };
-                Ok(tool_contract::result(
-                    zoomed.text,
-                    zoomed.images,
-                    serde_json::json!({ "version": ZOOM_VERSION }),
-                ))
-            }
-        },
-    );
-    let date = ToolRegistration::new(
-        "date",
-        DATE_TOOL_DESCRIPTION,
-        tool_contract::parameters(
-            1,
-            [("id", Type::integer_with(Options::new().set("minimum", 0)))],
+        (
+          "n",
+          Type::optional(Type::integer_with(Options::new().set("minimum", 1))),
         ),
-        move |params, _api, _cx| {
-            let memory = memory.clone();
-            async move {
-                let id = integer_argument(&params, "id")?;
-                let text = chat_memory(memory)?
-                    .date(id)
-                    .await
-                    .map_err(|error| memory_error(&error))?;
-                Ok(tool_contract::result(
-                    text,
-                    [],
-                    serde_json::json!({ "version": DATE_VERSION }),
-                ))
-            }
-        },
-    );
-    vec![define_tool(zoom), define_tool(date)]
+      ],
+    ),
+    move |params, api, cx| {
+      let memory = zoom_memory.clone();
+      async move {
+        let zoomed = if let Some(name) = params.get("id").and_then(serde_json::Value::as_str) {
+          Zoomed {
+            text: agent_chat(&*api, api.conversation_id(), name, &cx).await?,
+            images: Vec::new(),
+          }
+        } else {
+          let id = integer_argument(&params, "id")?;
+          let count = integer_argument(&params, "n")?;
+          chat_memory(memory)?
+            .zoom(id, count)
+            .await
+            .map_err(|error| memory_error(&error))?
+        };
+        Ok(tool_contract::result(
+          zoomed.text,
+          zoomed.images,
+          serde_json::json!({ "version": ZOOM_VERSION }),
+        ))
+      }
+    },
+  );
+  let date = ToolRegistration::new(
+    "date",
+    DATE_TOOL_DESCRIPTION,
+    tool_contract::parameters(
+      1,
+      [("id", Type::integer_with(Options::new().set("minimum", 0)))],
+    ),
+    move |params, _api, _cx| {
+      let memory = memory.clone();
+      async move {
+        let id = integer_argument(&params, "id")?;
+        let text = chat_memory(memory)?
+          .date(id)
+          .await
+          .map_err(|error| memory_error(&error))?;
+        Ok(tool_contract::result(
+          text,
+          [],
+          serde_json::json!({ "version": DATE_VERSION }),
+        ))
+      }
+    },
+  );
+  vec![define_tool(zoom), define_tool(date)]
 }
 
 /// `zoom("Name")`: the whole chat of the subagent `name` (with or without
@@ -117,40 +116,40 @@ pub(crate) fn memory_tools(memory: Option<Memory>) -> Vec<Arc<ToolRegistration>>
 /// read.
 #[tracing::instrument(name = "optchat.agent_chat", skip(reader, cx))]
 pub(crate) async fn agent_chat(
-    reader: &(impl DocumentReader + ?Sized),
-    conversation: ConversationId,
-    name: &str,
-    cx: &Context,
+  reader: &(impl DocumentReader + ?Sized),
+  conversation: ConversationId,
+  name: &str,
+  cx: &Context,
 ) -> SessionResult<String> {
-    let selector = name.strip_prefix(CHILD_PREFIX).unwrap_or(name);
-    let child = find_child(reader, conversation, selector, cx)
-        .await
-        .map_err(|error| memory_error(&error))?;
-    let Some(child) = child else {
-        return Ok(format!("No agent {name}."));
-    };
-    if child.entry.session_dir.is_empty() {
-        return Ok(format!("Agent {name} has no chat yet."));
-    }
-    let location = SessionLocation::Durable(child.entry.session_dir.into());
-    let transcript = read_main_transcript(&location, cx)
-        .await
-        .map_err(SessionError::other)?;
-    chat_text(&transcript.entries)
+  let selector = name.strip_prefix(CHILD_PREFIX).unwrap_or(name);
+  let child = find_child(reader, conversation, selector, cx)
+    .await
+    .map_err(|error| memory_error(&error))?;
+  let Some(child) = child else {
+    return Ok(format!("No agent {name}."));
+  };
+  if child.entry.session_dir.is_empty() {
+    return Ok(format!("Agent {name} has no chat yet."));
+  }
+  let location = SessionLocation::Durable(child.entry.session_dir.into());
+  let transcript = read_main_transcript(&location, cx)
+    .await
+    .map_err(SessionError::other)?;
+  chat_text(&transcript.entries)
 }
 
 fn integer_argument(params: &serde_json::Value, name: &str) -> SessionResult<u64> {
-    params
-        .get(name)
-        .and_then(serde_json::Value::as_u64)
-        .ok_or_else(|| SessionError::error(format!("`{name}` must be a non-negative integer")))
+  params
+    .get(name)
+    .and_then(serde_json::Value::as_u64)
+    .ok_or_else(|| SessionError::error(format!("`{name}` must be a non-negative integer")))
 }
 
 fn chat_memory(memory: Option<Memory>) -> SessionResult<Memory> {
-    memory.ok_or_else(|| SessionError::error(NO_MEMORY))
+  memory.ok_or_else(|| SessionError::error(NO_MEMORY))
 }
 
 /// A chat memory failure as the harness reports it.
 pub(crate) fn memory_error(error: &anyhow::Error) -> SessionError {
-    SessionError::error(format!("{error:#}"))
+  SessionError::error(format!("{error:#}"))
 }

@@ -11,20 +11,20 @@
 // dead-guard expect()s would add panic paths where silent wrap was
 // deliberate.
 #![allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss
+  clippy::cast_possible_truncation,
+  clippy::cast_possible_wrap,
+  clippy::cast_sign_loss,
+  clippy::cast_precision_loss
 )]
 // The fn-length threshold is a style gate, not correctness; the structure
 // campaign owns the god-fn splits as a follow-up.
 #![allow(clippy::too_many_lines)]
 // API-shape opinions, not defects; the surfaces are deliberate.
 #![allow(
-    clippy::unnecessary_wraps,
-    clippy::zero_sized_map_values,
-    clippy::struct_excessive_bools,
-    clippy::struct_field_names
+  clippy::unnecessary_wraps,
+  clippy::zero_sized_map_values,
+  clippy::struct_excessive_bools,
+  clippy::struct_field_names
 )]
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};

@@ -11,7 +11,7 @@ use std::sync::Arc;
 use eukhe_core::durable::acceptance::{acceptance_state, set_acceptance};
 use eukhe_core::durable::budget::BudgetError;
 use eukhe_core::durable::{
-    fork_main_conversation, fork_session, hidden_input, ForkPoint, SessionLocation,
+  fork_main_conversation, fork_session, hidden_input, ForkPoint, SessionLocation,
 };
 use eukhe_core::session::window::WindowStats;
 use eukhe_durable::entries::USER_ENTRY;
@@ -34,9 +34,9 @@ use crate::worker::durable_host::wire_messages::transcript_rows;
 
 /// The current session's fork-aware history, oldest first.
 async fn history(state: &RpcState) -> Result<Vec<EntryRecord>, RpcCommandError> {
-    const HISTORY_PAGE: usize = 256;
-    let main = state.session.session().await.main();
-    Ok(main.history(HISTORY_PAGE, &rpc_context()).await?)
+  const HISTORY_PAGE: usize = 256;
+  let main = state.session.session().await.main();
+  Ok(main.history(HISTORY_PAGE, &rpc_context()).await?)
 }
 
 /// Handle one session-level command.
@@ -46,105 +46,105 @@ async fn history(state: &RpcState) -> Result<Vec<EntryRecord>, RpcCommandError> 
 /// Returns the TS in-process error text for the daemon-mode surfaces and
 /// the session-level handlers' own errors.
 pub(crate) async fn handle(
-    state: &Arc<RpcState>,
-    name: &str,
-    payload: &Value,
+  state: &Arc<RpcState>,
+  name: &str,
+  payload: &Value,
 ) -> Result<ResponseData, RpcCommandError> {
-    match name {
-        "switch_session" => switch_session(state, payload).await,
-        "fork" => fork(state, payload).await,
-        "clone" => clone(state).await,
-        "get_fork_messages" => get_fork_messages(state).await,
-        "get_last_assistant_text" => get_last_assistant_text(state).await,
-        "set_session_name" => set_session_name(state, payload).await,
-        "set_acceptance" => set_acceptance_checks(state, payload).await,
-        "get_acceptance" => read_acceptance(state).await,
-        "get_messages" => get_messages(state).await,
-        "export_html" => export_html(state, payload).await,
-        "get_session_stats" => get_session_stats(state).await,
-        "get_commands" => get_commands(state).await,
-        // The TS in-process scheduling surface: the list/get commands
-        // answer empty (no scheduler lives in-process); the mutating
-        // commands answer their daemon-mode errors.
-        "list_schedules" => Ok(ResponseData::Present(json!({ "jobs": [] }))),
-        "list_heartbeats" => Ok(ResponseData::Present(json!({ "heartbeats": [] }))),
-        "get_heartbeat" => Ok(ResponseData::Present(json!({ "heartbeat": Value::Null }))),
-        "add_schedule" | "cancel_schedule" => Err(RpcCommandError::CronRequiresDaemon),
-        "set_heartbeat" | "update_heartbeat" | "manage_heartbeat" => {
-            Err(RpcCommandError::HeartbeatsRequireDaemon)
-        }
-        "send_message"
-        | "agent_messages_status"
-        | "agent_messages_pause"
-        | "agent_messages_resume"
-        | "agent_messages_clear" => Err(RpcCommandError::AgentMessagingRequiresDaemon),
-        // The in-process session hosts no family, so no active session
-        // is observable: the TS `watchSession` miss for an unknown child
-        // id is the exact answer here.
-        "observe" => {
-            let id = payload
-                .get("activeSessionId")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            Err(RpcCommandError::UnknownActiveSession { id: id.to_string() })
-        }
-        // TS `stopObservation` of a session this connection never
-        // observed: a no-op success; `abort_bash` aborts nothing
-        // in-process (no bash slot exists) and answers the same.
-        "unobserve" | "abort_bash" => Ok(ResponseData::Absent),
-        "bash" => Err(RpcCommandError::BashBackendGap),
-        unknown => Err(RpcCommandError::UnknownCommand {
-            command: unknown.to_string(),
-        }),
+  match name {
+    "switch_session" => switch_session(state, payload).await,
+    "fork" => fork(state, payload).await,
+    "clone" => clone(state).await,
+    "get_fork_messages" => get_fork_messages(state).await,
+    "get_last_assistant_text" => get_last_assistant_text(state).await,
+    "set_session_name" => set_session_name(state, payload).await,
+    "set_acceptance" => set_acceptance_checks(state, payload).await,
+    "get_acceptance" => read_acceptance(state).await,
+    "get_messages" => get_messages(state).await,
+    "export_html" => export_html(state, payload).await,
+    "get_session_stats" => get_session_stats(state).await,
+    "get_commands" => get_commands(state).await,
+    // The TS in-process scheduling surface: the list/get commands
+    // answer empty (no scheduler lives in-process); the mutating
+    // commands answer their daemon-mode errors.
+    "list_schedules" => Ok(ResponseData::Present(json!({ "jobs": [] }))),
+    "list_heartbeats" => Ok(ResponseData::Present(json!({ "heartbeats": [] }))),
+    "get_heartbeat" => Ok(ResponseData::Present(json!({ "heartbeat": Value::Null }))),
+    "add_schedule" | "cancel_schedule" => Err(RpcCommandError::CronRequiresDaemon),
+    "set_heartbeat" | "update_heartbeat" | "manage_heartbeat" => {
+      Err(RpcCommandError::HeartbeatsRequireDaemon)
     }
+    "send_message"
+    | "agent_messages_status"
+    | "agent_messages_pause"
+    | "agent_messages_resume"
+    | "agent_messages_clear" => Err(RpcCommandError::AgentMessagingRequiresDaemon),
+    // The in-process session hosts no family, so no active session
+    // is observable: the TS `watchSession` miss for an unknown child
+    // id is the exact answer here.
+    "observe" => {
+      let id = payload
+        .get("activeSessionId")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+      Err(RpcCommandError::UnknownActiveSession { id: id.to_string() })
+    }
+    // TS `stopObservation` of a session this connection never
+    // observed: a no-op success; `abort_bash` aborts nothing
+    // in-process (no bash slot exists) and answers the same.
+    "unobserve" | "abort_bash" => Ok(ResponseData::Absent),
+    "bash" => Err(RpcCommandError::BashBackendGap),
+    unknown => Err(RpcCommandError::UnknownCommand {
+      command: unknown.to_string(),
+    }),
+  }
 }
 
 /// `switch_session` (TS `runtimeHost.switchSession`): open the session (a
 /// durable storage directory or a legacy file) as the connection's
 /// replacement session.
 async fn switch_session(
-    state: &Arc<RpcState>,
-    payload: &Value,
+  state: &Arc<RpcState>,
+  payload: &Value,
 ) -> Result<ResponseData, RpcCommandError> {
-    let session_path = payload
-        .get("sessionPath")
-        .and_then(Value::as_str)
-        .ok_or_else(|| RpcCommandError::missing("switch_session", "a sessionPath"))?;
-    state
-        .session
-        .replace(RpcEngineRequest::Open {
-            session_path: std::path::PathBuf::from(session_path),
-            reuse_lease: false,
-        })
-        .await?;
-    Ok(ResponseData::session_changed())
+  let session_path = payload
+    .get("sessionPath")
+    .and_then(Value::as_str)
+    .ok_or_else(|| RpcCommandError::missing("switch_session", "a sessionPath"))?;
+  state
+    .session
+    .replace(RpcEngineRequest::Open {
+      session_path: std::path::PathBuf::from(session_path),
+      reuse_lease: false,
+    })
+    .await?;
+  Ok(ResponseData::session_changed())
 }
 
 /// The entry id of a fork command: the string form `get_fork_messages`
 /// answers, or a bare number.
 fn parse_entry_id(value: &Value) -> Option<EntryId> {
-    match value {
-        Value::String(text) => text.parse::<u64>().ok().map(EntryId::from_number),
-        Value::Number(number) => number.as_u64().map(EntryId::from_number),
-        _ => None,
-    }
+  match value {
+    Value::String(text) => text.parse::<u64>().ok().map(EntryId::from_number),
+    Value::Number(number) => number.as_u64().map(EntryId::from_number),
+    _ => None,
+  }
 }
 
 /// The text of a user entry (its user message's text blocks, joined);
 /// `None` for an engine's own input ([`hidden_input`]), which is no user
 /// message to fork from.
 fn user_entry_text(entry: &EntryRecord) -> Option<String> {
-    if !USER_ENTRY.is(Some(entry)) || hidden_input(entry).is_some() {
-        return None;
-    }
-    entry
-        .model
-        .as_ref()?
-        .iter()
-        .find_map(|message| match message {
-            Message::User(user) => Some(user.content.content_text("").into_owned()),
-            _ => None,
-        })
+  if !USER_ENTRY.is(Some(entry)) || hidden_input(entry).is_some() {
+    return None;
+  }
+  entry
+    .model
+    .as_ref()?
+    .iter()
+    .find_map(|message| match message {
+      Message::User(user) => Some(user.content.content_text("").into_owned()),
+      _ => None,
+    })
 }
 
 /// `fork` (TS `runtimeHost.fork(entryId)`, position "before" the user
@@ -152,43 +152,43 @@ fn user_entry_text(entry: &EntryRecord) -> Option<String> {
 /// predecessor, or empty when it is the first entry) and move the
 /// connection onto the fork; the selected text rides the response.
 async fn fork(state: &Arc<RpcState>, payload: &Value) -> Result<ResponseData, RpcCommandError> {
-    let entry_id = payload
-        .get("entryId")
-        .and_then(parse_entry_id)
-        .ok_or_else(|| RpcCommandError::missing("fork", "an entryId"))?;
-    // One replacement lease across the history read AND the fork: a
-    // switch_session or new_session landing between them would fork the
-    // retired session at the entry validated on the live one.
-    let lease = state.session.replacement_lease().await;
-    let history = history(state).await?;
-    let index = history
-        .iter()
-        .position(|entry| entry.id == entry_id)
-        .ok_or(RpcCommandError::InvalidForkEntry)?;
-    let text = user_entry_text(&history[index]).ok_or(RpcCommandError::InvalidForkEntry)?;
-    let point = match index.checked_sub(1) {
-        Some(previous) => ForkPoint::Entry(history[previous].id),
-        None => ForkPoint::Start,
-    };
-    fork_at(state, point).await?;
-    drop(lease);
-    Ok(ResponseData::Present(
-        json!({ "cancelled": false, "text": text }),
-    ))
+  let entry_id = payload
+    .get("entryId")
+    .and_then(parse_entry_id)
+    .ok_or_else(|| RpcCommandError::missing("fork", "an entryId"))?;
+  // One replacement lease across the history read AND the fork: a
+  // switch_session or new_session landing between them would fork the
+  // retired session at the entry validated on the live one.
+  let lease = state.session.replacement_lease().await;
+  let history = history(state).await?;
+  let index = history
+    .iter()
+    .position(|entry| entry.id == entry_id)
+    .ok_or(RpcCommandError::InvalidForkEntry)?;
+  let text = user_entry_text(&history[index]).ok_or(RpcCommandError::InvalidForkEntry)?;
+  let point = match index.checked_sub(1) {
+    Some(previous) => ForkPoint::Entry(history[previous].id),
+    None => ForkPoint::Start,
+  };
+  fork_at(state, point).await?;
+  drop(lease);
+  Ok(ResponseData::Present(
+    json!({ "cancelled": false, "text": text }),
+  ))
 }
 
 /// `clone` (TS `connection.clone` -> `fork(leafId, { position: "at" })`):
 /// fork at the latest entry; a session without entries answers the TS
 /// error.
 async fn clone(state: &Arc<RpcState>) -> Result<ResponseData, RpcCommandError> {
-    let lease = state.session.replacement_lease().await;
-    let history = history(state).await?;
-    if history.is_empty() {
-        return Err(RpcCommandError::CloneWithoutEntries);
-    }
-    fork_at(state, ForkPoint::Latest).await?;
-    drop(lease);
-    Ok(ResponseData::session_changed())
+  let lease = state.session.replacement_lease().await;
+  let history = history(state).await?;
+  if history.is_empty() {
+    return Err(RpcCommandError::CloneWithoutEntries);
+  }
+  fork_at(state, ForkPoint::Latest).await?;
+  drop(lease);
+  Ok(ResponseData::session_changed())
 }
 
 /// The shared fork tail (the caller holds the replacement lease): settle
@@ -198,104 +198,103 @@ async fn clone(state: &Arc<RpcState>) -> Result<ResponseData, RpcCommandError> {
 /// session forks its main conversation in place (its budget stays) and
 /// the pump follows the new main.
 async fn fork_at(state: &Arc<RpcState>, point: ForkPoint) -> Result<(), RpcCommandError> {
-    let cx = rpc_context();
-    let session = state.session.session().await;
-    let main = session.main();
-    main.wait_for_idle(&cx).await?;
-    let Some(storage_dir) = session.deps().storage_dir.clone() else {
-        let _ops = state.session_ops.lock().await;
-        fork_main_conversation(session.harness(), &main, point, None, &cx).await?;
-        session.reload_main(&cx).await?;
-        return Ok(state.session.reattach_pump(&session).await?);
-    };
-    let sessions_dir =
-        storage_dir
-            .parent()
-            .ok_or_else(|| RpcCommandError::StorageWithoutParent {
-                dir: storage_dir.clone(),
-            })?;
-    let forked_dir = sessions_dir.join(uuid::Uuid::now_v7().to_string());
-    fork_session(
-        &SessionLocation::Durable(storage_dir.clone()),
-        point,
-        None,
-        &forked_dir,
-        &cx,
-    )
-    .await?;
-    let source = session.budget().agent().to_owned();
-    drop(session);
-    state
-        .session
-        .replace_locked(RpcEngineRequest::Open {
-            session_path: forked_dir,
-            reuse_lease: false,
-        })
-        .await?;
-    // The fork is a shared member of the source's account, below it; the
-    // read after the join publishes its budget (`budget_update`).
-    let fork = state.session.session().await.budget();
-    tokio::task::spawn_blocking(move || match fork.ledger().join(&source) {
-        Ok(_) | Err(BudgetError::NoBudget(_) | BudgetError::AlreadyOpen(_)) => {
-            drop(fork.report());
-            Ok(())
-        }
-        Err(error) => Err(error),
+  let cx = rpc_context();
+  let session = state.session.session().await;
+  let main = session.main();
+  main.wait_for_idle(&cx).await?;
+  let Some(storage_dir) = session.deps().storage_dir.clone() else {
+    let _ops = state.session_ops.lock().await;
+    fork_main_conversation(session.harness(), &main, point, None, &cx).await?;
+    session.reload_main(&cx).await?;
+    return Ok(state.session.reattach_pump(&session).await?);
+  };
+  let sessions_dir = storage_dir
+    .parent()
+    .ok_or_else(|| RpcCommandError::StorageWithoutParent {
+      dir: storage_dir.clone(),
+    })?;
+  let forked_dir = sessions_dir.join(uuid::Uuid::now_v7().to_string());
+  fork_session(
+    &SessionLocation::Durable(storage_dir.clone()),
+    point,
+    None,
+    &forked_dir,
+    &cx,
+  )
+  .await?;
+  let source = session.budget().agent().to_owned();
+  drop(session);
+  state
+    .session
+    .replace_locked(RpcEngineRequest::Open {
+      session_path: forked_dir,
+      reuse_lease: false,
     })
-    .await??;
-    Ok(())
+    .await?;
+  // The fork is a shared member of the source's account, below it; the
+  // read after the join publishes its budget (`budget_update`).
+  let fork = state.session.session().await.budget();
+  tokio::task::spawn_blocking(move || match fork.ledger().join(&source) {
+    Ok(_) | Err(BudgetError::NoBudget(_) | BudgetError::AlreadyOpen(_)) => {
+      drop(fork.report());
+      Ok(())
+    }
+    Err(error) => Err(error),
+  })
+  .await??;
+  Ok(())
 }
 
 /// `get_fork_messages` (TS `getUserMessagesForForking`): the user
 /// messages with text, oldest first.
 async fn get_fork_messages(state: &Arc<RpcState>) -> Result<ResponseData, RpcCommandError> {
-    let history = history(state).await?;
-    let messages: Vec<Value> = history
-        .iter()
-        .filter_map(|entry| {
-            let text = user_entry_text(entry).filter(|text| !text.is_empty())?;
-            Some(json!({ "entryId": entry.id.to_string(), "text": text }))
-        })
-        .collect();
-    Ok(ResponseData::list("messages", messages))
+  let history = history(state).await?;
+  let messages: Vec<Value> = history
+    .iter()
+    .filter_map(|entry| {
+      let text = user_entry_text(entry).filter(|text| !text.is_empty())?;
+      Some(json!({ "entryId": entry.id.to_string(), "text": text }))
+    })
+    .collect();
+  Ok(ResponseData::list("messages", messages))
 }
 
 /// `get_last_assistant_text` (TS `getLastAssistantText`): the last
 /// assistant message's concatenated text.
 async fn get_last_assistant_text(state: &Arc<RpcState>) -> Result<ResponseData, RpcCommandError> {
-    let messages = context_messages(&state.session.session().await.main(), &rpc_context()).await?;
-    Ok(ResponseData::Present(
-        json!({ "text": last_assistant_text(&messages) }),
-    ))
+  let messages = context_messages(&state.session.session().await.main(), &rpc_context()).await?;
+  Ok(ResponseData::Present(
+    json!({ "text": last_assistant_text(&messages) }),
+  ))
 }
 
 /// `set_session_name` (TS `session.setSessionName`): the durable session
 /// name plus the `session_info_changed` event.
 async fn set_session_name(
-    state: &Arc<RpcState>,
-    payload: &Value,
+  state: &Arc<RpcState>,
+  payload: &Value,
 ) -> Result<ResponseData, RpcCommandError> {
-    let name = payload
-        .get("name")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .ok_or_else(|| RpcCommandError::missing("set_session_name", "a name"))?;
-    if name.is_empty() {
-        return Err(RpcCommandError::EmptySessionName);
-    }
-    // Serialize the rename with any whole-session replacement: a switch
-    // between the write and the event would publish the retired
-    // session's name as the live session's.
-    let _lease = state.session.replacement_lease().await;
-    let session = state.session.session().await;
-    persist_session_name(session.harness(), Some(name.to_string()), &rpc_context()).await?;
-    state
-        .session
-        .outputs()
-        .write_events([SessionEvent::SessionInfoChanged {
-            name: Some(name.to_string()),
-        }]);
-    Ok(ResponseData::Absent)
+  let name = payload
+    .get("name")
+    .and_then(Value::as_str)
+    .map(str::trim)
+    .ok_or_else(|| RpcCommandError::missing("set_session_name", "a name"))?;
+  if name.is_empty() {
+    return Err(RpcCommandError::EmptySessionName);
+  }
+  // Serialize the rename with any whole-session replacement: a switch
+  // between the write and the event would publish the retired
+  // session's name as the live session's.
+  let _lease = state.session.replacement_lease().await;
+  let session = state.session.session().await;
+  persist_session_name(session.harness(), Some(name.to_string()), &rpc_context()).await?;
+  state
+    .session
+    .outputs()
+    .write_events([SessionEvent::SessionInfoChanged {
+      name: Some(name.to_string()),
+    }]);
+  Ok(ResponseData::Absent)
 }
 
 /// `set_acceptance { checks?, maxReturns?, intent? }`: set the checks of
@@ -303,153 +302,152 @@ async fn set_session_name(
 /// the intent check unless `intent` is false) and answer the new
 /// `AcceptanceState`.
 async fn set_acceptance_checks(
-    state: &Arc<RpcState>,
-    payload: &Value,
+  state: &Arc<RpcState>,
+  payload: &Value,
 ) -> Result<ResponseData, RpcCommandError> {
-    let (specs, max_returns) = AcceptanceRequest::parse(payload)?.specs();
-    // Serialize with any whole-session replacement: the checks land on
-    // the live session, never on a retired one.
-    let _lease = state.session.replacement_lease().await;
-    let session = state.session.session().await;
-    let acceptance = set_acceptance(
-        session.harness(),
-        session.main().id(),
-        specs,
-        max_returns,
-        &session.deps().cwd,
-        &rpc_context(),
-    )
-    .await?;
-    ResponseData::serialized(acceptance)
+  let (specs, max_returns) = AcceptanceRequest::parse(payload)?.specs();
+  // Serialize with any whole-session replacement: the checks land on
+  // the live session, never on a retired one.
+  let _lease = state.session.replacement_lease().await;
+  let session = state.session.session().await;
+  let acceptance = set_acceptance(
+    session.harness(),
+    session.main().id(),
+    specs,
+    max_returns,
+    &session.deps().cwd,
+    &rpc_context(),
+  )
+  .await?;
+  ResponseData::serialized(acceptance)
 }
 
 /// `get_acceptance`: the main conversation's `AcceptanceState`.
 async fn read_acceptance(state: &Arc<RpcState>) -> Result<ResponseData, RpcCommandError> {
-    let session = state.session.session().await;
-    let acceptance =
-        acceptance_state(session.harness(), session.main().id(), &rpc_context()).await?;
-    ResponseData::serialized(acceptance)
+  let session = state.session.session().await;
+  let acceptance = acceptance_state(session.harness(), session.main().id(), &rpc_context()).await?;
+  ResponseData::serialized(acceptance)
 }
 
 /// `get_messages` (TS `session.state.messages`): the main conversation's
 /// active context.
 async fn get_messages(state: &Arc<RpcState>) -> Result<ResponseData, RpcCommandError> {
-    let messages = context_messages(&state.session.session().await.main(), &rpc_context()).await?;
-    Ok(ResponseData::list("messages", messages))
+  let messages = context_messages(&state.session.session().await.main(), &rpc_context()).await?;
+  Ok(ResponseData::list("messages", messages))
 }
 
 /// `export_html` (TS `session.exportToHtml`): the standalone viewer file
 /// over the main conversation; the response carries the written path. A
 /// relative output path lands under the SESSION's project.
 async fn export_html(
-    state: &Arc<RpcState>,
-    payload: &Value,
+  state: &Arc<RpcState>,
+  payload: &Value,
 ) -> Result<ResponseData, RpcCommandError> {
-    let output_path = payload.get("outputPath").and_then(Value::as_str);
-    let handle = state.session.handle().await;
-    let session = &handle.session;
-    let deps = session.deps();
-    if deps.storage_dir.is_none() {
-        return Err(RpcCommandError::ExportInMemory);
-    }
-    let output_path = output_path.map(|path| deps.cwd.join(path).display().to_string());
-    let path = export_session_html(
-        deps,
-        &session.main(),
-        output_path.as_deref(),
-        crate::session_export::durable::ExportThemes::from_payload(payload),
-        &rpc_context(),
-    )
-    .await
-    .map_err(|source| RpcCommandError::Export { source })?;
-    Ok(ResponseData::Present(json!({ "path": path })))
+  let output_path = payload.get("outputPath").and_then(Value::as_str);
+  let handle = state.session.handle().await;
+  let session = &handle.session;
+  let deps = session.deps();
+  if deps.storage_dir.is_none() {
+    return Err(RpcCommandError::ExportInMemory);
+  }
+  let output_path = output_path.map(|path| deps.cwd.join(path).display().to_string());
+  let path = export_session_html(
+    deps,
+    &session.main(),
+    output_path.as_deref(),
+    crate::session_export::durable::ExportThemes::from_payload(payload),
+    &rpc_context(),
+  )
+  .await
+  .map_err(|source| RpcCommandError::Export { source })?;
+  Ok(ResponseData::Present(json!({ "path": path })))
 }
 
 fn message_stats(messages: impl IntoIterator<Item = Value>) -> WindowStats {
-    let mut counts = crate::session_stats::count_messages(messages);
-    // RPC totals count only user and assistant rows.
-    counts.total_messages = counts
-        .user_messages
-        .saturating_add(counts.assistant_messages);
-    counts
+  let mut counts = crate::session_stats::count_messages(messages);
+  // RPC totals count only user and assistant rows.
+  counts.total_messages = counts
+    .user_messages
+    .saturating_add(counts.assistant_messages);
+  counts
 }
 
 /// `get_session_stats` (TS `getSessionStats` over `state.messages`).
 async fn get_session_stats(state: &Arc<RpcState>) -> Result<ResponseData, RpcCommandError> {
-    let handle = state.session.handle().await;
-    let session = &handle.session;
-    let deps = session.deps();
-    let cx = rpc_context();
-    let view = session
-        .main()
-        .context(&cx, ContextOptions::default())
-        .await?;
-    let counts = message_stats(transcript_rows(view.entries.iter().map(AsRef::as_ref)));
-    let agent = main_agent(session, &cx).await?;
-    let mut session_stats =
-        crate::session_stats::totals(deps.storage_dir.as_deref(), &deps.session_id, &counts);
-    if let Some(meter) = agent_model(session, &agent)
-        .as_ref()
-        .and_then(ContextMeter::of_model)
-    {
-        session_stats["contextUsage"] = context_usage(&view, &meter);
-    }
-    Ok(ResponseData::Present(session_stats))
+  let handle = state.session.handle().await;
+  let session = &handle.session;
+  let deps = session.deps();
+  let cx = rpc_context();
+  let view = session
+    .main()
+    .context(&cx, ContextOptions::default())
+    .await?;
+  let counts = message_stats(transcript_rows(view.entries.iter().map(AsRef::as_ref)));
+  let agent = main_agent(session, &cx).await?;
+  let mut session_stats =
+    crate::session_stats::totals(deps.storage_dir.as_deref(), &deps.session_id, &counts);
+  if let Some(meter) = agent_model(session, &agent)
+    .as_ref()
+    .and_then(ContextMeter::of_model)
+  {
+    session_stats["contextUsage"] = context_usage(&view, &meter);
+  }
+  Ok(ResponseData::Present(session_stats))
 }
 
 /// `get_commands` (TS `createAgentConnectionCommands`): prompt
 /// templates, then skills.
 async fn get_commands(state: &Arc<RpcState>) -> Result<ResponseData, RpcCommandError> {
-    let session = state.session.session().await;
-    let commands = connection_commands(&session.deps().resources);
-    Ok(ResponseData::list("commands", commands))
+  let session = state.session.session().await;
+  let commands = connection_commands(&session.deps().resources);
+  Ok(ResponseData::list("commands", commands))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+  use super::*;
 
-    #[test]
-    fn entry_ids_parse_from_strings_and_numbers() {
-        assert_eq!(parse_entry_id(&json!("12")), Some(EntryId::from_number(12)));
-        assert_eq!(parse_entry_id(&json!(7)), Some(EntryId::from_number(7)));
-        assert_eq!(parse_entry_id(&json!("nope")), None);
-        assert_eq!(parse_entry_id(&Value::Null), None);
-    }
+  #[test]
+  fn entry_ids_parse_from_strings_and_numbers() {
+    assert_eq!(parse_entry_id(&json!("12")), Some(EntryId::from_number(12)));
+    assert_eq!(parse_entry_id(&json!(7)), Some(EntryId::from_number(7)));
+    assert_eq!(parse_entry_id(&json!("nope")), None);
+    assert_eq!(parse_entry_id(&Value::Null), None);
+  }
 
-    #[test]
-    fn message_stats_count_roles_and_usage() {
-        let messages = vec![
-            json!({ "role": "user", "content": "hi" }),
-            json!({
-                "role": "assistant",
-                "content": [
-                    { "type": "text", "text": "x" },
-                    { "type": "toolCall", "id": "c", "name": "t", "arguments": {} },
-                ],
-                "usage": {
-                    "input": 10, "output": 5, "cacheRead": 2, "cacheWrite": 1,
-                    "cost": { "total": 0.5 },
-                },
-            }),
-            json!({ "role": "toolResult", "content": [] }),
-            json!({ "role": "custom", "content": "row" }),
-        ];
-        assert_eq!(
-            crate::session_stats::totals(None, "live", &message_stats(messages)),
-            json!({
-                "sessionFile": null,
-                "sessionId": "live",
-                "userMessages": 1,
-                "assistantMessages": 1,
-                "toolCalls": 1,
-                "toolResults": 1,
-                "totalMessages": 2,
-                "tokens": {
-                    "input": 10, "output": 5, "cacheRead": 2, "cacheWrite": 1, "total": 18,
-                },
-                "cost": 0.5,
-            })
-        );
-    }
+  #[test]
+  fn message_stats_count_roles_and_usage() {
+    let messages = vec![
+      json!({ "role": "user", "content": "hi" }),
+      json!({
+          "role": "assistant",
+          "content": [
+              { "type": "text", "text": "x" },
+              { "type": "toolCall", "id": "c", "name": "t", "arguments": {} },
+          ],
+          "usage": {
+              "input": 10, "output": 5, "cacheRead": 2, "cacheWrite": 1,
+              "cost": { "total": 0.5 },
+          },
+      }),
+      json!({ "role": "toolResult", "content": [] }),
+      json!({ "role": "custom", "content": "row" }),
+    ];
+    assert_eq!(
+      crate::session_stats::totals(None, "live", &message_stats(messages)),
+      json!({
+          "sessionFile": null,
+          "sessionId": "live",
+          "userMessages": 1,
+          "assistantMessages": 1,
+          "toolCalls": 1,
+          "toolResults": 1,
+          "totalMessages": 2,
+          "tokens": {
+              "input": 10, "output": 5, "cacheRead": 2, "cacheWrite": 1, "total": 18,
+          },
+          "cost": 0.5,
+      })
+    );
+  }
 }

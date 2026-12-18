@@ -10,125 +10,123 @@ use std::sync::{Arc, Mutex, Weak};
 
 use eukhe_core::durable::{EukheSession, TreeCursor};
 use eukhe_durable::tree::{
-    CursorAhead, NodeId, RewindEffect, StateKey, StateNode, StateTree, TreeOp, TreeRecord,
+  CursorAhead, NodeId, RewindEffect, StateKey, StateNode, StateTree, TreeOp, TreeRecord,
 };
 use eukhe_types::daemon::{
-    DaemonOutbound, StateRewindPlanReply, StateTreeEffect, StateTreeNode, StateTreeNodeRef,
-    StateTreeOp, StateTreeRecord, StateTreeRecords, StateTreeReply, StateTreeSnapshot,
+  DaemonOutbound, StateRewindPlanReply, StateTreeEffect, StateTreeNode, StateTreeNodeRef,
+  StateTreeOp, StateTreeRecord, StateTreeRecords, StateTreeReply, StateTreeSnapshot,
 };
 use serde_json::Value;
 use tokio::sync::watch;
 
 use super::{
-    lock_core, CommandResult, EventPump, HostedSession, OutboundFrame, SessionCore, Worker,
+  lock_core, CommandResult, EventPump, HostedSession, OutboundFrame, SessionCore, Worker,
 };
 
 /// Why the state tree did not convert to its wire form.
 #[derive(Debug, thiserror::Error)]
 enum StateTreeWireError {
-    /// The client's cursor is past the tree's.
-    #[error(transparent)]
-    CursorAhead(#[from] CursorAhead),
-    /// A node the tree holds has no key.
-    #[error("state tree node {} has no key", .id.0)]
-    NoKey { id: NodeId },
+  /// The client's cursor is past the tree's.
+  #[error(transparent)]
+  CursorAhead(#[from] CursorAhead),
+  /// A node the tree holds has no key.
+  #[error("state tree node {} has no key", .id.0)]
+  NoKey { id: NodeId },
 }
 
 impl Worker {
-    /// Follow the state tree of `hosted` (the installed session; `None`
-    /// for none): the previous forwarder stops, and a new one sends each
-    /// new record batch as a `state_tree_update` frame until the next
-    /// follow.
-    pub(crate) fn follow_state_tree(&self, hosted: Option<&HostedSession>) {
-        let task = hosted
-            .and_then(|hosted| hosted.session().ok())
-            .map(|session| {
-                tokio::spawn(forward_state_tree(
-                    Arc::downgrade(&session),
-                    session.state_tree().cursor(),
-                    Arc::clone(&self.core),
-                    Arc::clone(&self.events),
-                ))
-            });
-        super::lifecycle::replace_forwarder(&self.state_tree_updates, task);
-    }
+  /// Follow the state tree of `hosted` (the installed session; `None`
+  /// for none): the previous forwarder stops, and a new one sends each
+  /// new record batch as a `state_tree_update` frame until the next
+  /// follow.
+  pub(crate) fn follow_state_tree(&self, hosted: Option<&HostedSession>) {
+    let task = hosted
+      .and_then(|hosted| hosted.session().ok())
+      .map(|session| {
+        tokio::spawn(forward_state_tree(
+          Arc::downgrade(&session),
+          session.state_tree().cursor(),
+          Arc::clone(&self.core),
+          Arc::clone(&self.events),
+        ))
+      });
+    super::lifecycle::replace_forwarder(&self.state_tree_updates, task);
+  }
 
-    /// `get_state_tree { since? }` and `subscribe_state_tree { since? }`
-    /// (Rust-native, advertised by the `state_tree` capability): the whole
-    /// state tree with its cursor, or the records after the client cursor
-    /// `since`. The supervisor keeps the subscription; for the worker both
-    /// are the same read.
-    pub(crate) async fn handle_get_state_tree(&self, payload: &Value) -> CommandResult {
-        let hosted = self.ready_session()?;
-        let since = payload
-            .get("since")
-            .filter(|value| !value.is_null())
-            .map(|value| cursor(value).ok_or_else(|| anyhow::anyhow!("invalid since: {value}")))
-            .transpose()?;
-        let session = hosted.session()?;
-        let reply = session
-            .state_tree()
-            .read(|state| match since {
-                None => Ok(StateTreeReply::Snapshot(StateTreeSnapshot {
-                    cursor: wire_cursor(state.cursor()),
-                    seq: state.seq().map(eukhe_durable::types::Seq::get),
-                    nodes: state
-                        .tree()
-                        .iter()
-                        .map(|(id, node)| wire_node(state, id, node.parent, &node.value))
-                        .collect::<Result<_, _>>()?,
-                })),
-                Some(since) => records(state, since).map(StateTreeReply::Records),
-            })
-            .await;
-        respond(reply)
-    }
+  /// `get_state_tree { since? }` and `subscribe_state_tree { since? }`
+  /// (Rust-native, advertised by the `state_tree` capability): the whole
+  /// state tree with its cursor, or the records after the client cursor
+  /// `since`. The supervisor keeps the subscription; for the worker both
+  /// are the same read.
+  pub(crate) async fn handle_get_state_tree(&self, payload: &Value) -> CommandResult {
+    let hosted = self.ready_session()?;
+    let since = payload
+      .get("since")
+      .filter(|value| !value.is_null())
+      .map(|value| cursor(value).ok_or_else(|| anyhow::anyhow!("invalid since: {value}")))
+      .transpose()?;
+    let session = hosted.session()?;
+    let reply = session
+      .state_tree()
+      .read(|state| match since {
+        None => Ok(StateTreeReply::Snapshot(StateTreeSnapshot {
+          cursor: wire_cursor(state.cursor()),
+          seq: state.seq().map(eukhe_durable::types::Seq::get),
+          nodes: state
+            .tree()
+            .iter()
+            .map(|(id, node)| wire_node(state, id, node.parent, &node.value))
+            .collect::<Result<_, _>>()?,
+        })),
+        Some(since) => records(state, since).map(StateTreeReply::Records),
+      })
+      .await;
+    respond(reply)
+  }
 
-    /// `get_state_rewind_plan { cursor }` (Rust-native, advertised by the
-    /// `state_tree` capability): what a rewind of the state tree to the
-    /// tree at `cursor` does to the work of each node.
-    pub(crate) async fn handle_get_state_rewind_plan(&self, payload: &Value) -> CommandResult {
-        let hosted = self.ready_session()?;
-        let target = payload
-            .get("cursor")
-            .and_then(cursor)
-            .ok_or_else(|| anyhow::Error::msg("cursor must be a number"))?;
-        let session = hosted.session()?;
-        let reply = session
-            .state_tree()
-            .read(|state| {
-                let effects = state
-                    .rewind_plan(target)?
-                    .into_iter()
-                    .map(|effect| {
-                        Ok(match effect {
-                            RewindEffect::Start(id) => StateTreeEffect::Start(node_ref(state, id)?),
-                            RewindEffect::Stop(id) => StateTreeEffect::Stop(node_ref(state, id)?),
-                            RewindEffect::Restore(id) => {
-                                StateTreeEffect::Restore(node_ref(state, id)?)
-                            }
-                        })
-                    })
-                    .collect::<Result<Vec<_>, StateTreeWireError>>()?;
-                Ok(StateRewindPlanReply {
-                    cursor: wire_cursor(state.cursor()),
-                    target: wire_cursor(target),
-                    effects,
-                })
+  /// `get_state_rewind_plan { cursor }` (Rust-native, advertised by the
+  /// `state_tree` capability): what a rewind of the state tree to the
+  /// tree at `cursor` does to the work of each node.
+  pub(crate) async fn handle_get_state_rewind_plan(&self, payload: &Value) -> CommandResult {
+    let hosted = self.ready_session()?;
+    let target = payload
+      .get("cursor")
+      .and_then(cursor)
+      .ok_or_else(|| anyhow::Error::msg("cursor must be a number"))?;
+    let session = hosted.session()?;
+    let reply = session
+      .state_tree()
+      .read(|state| {
+        let effects = state
+          .rewind_plan(target)?
+          .into_iter()
+          .map(|effect| {
+            Ok(match effect {
+              RewindEffect::Start(id) => StateTreeEffect::Start(node_ref(state, id)?),
+              RewindEffect::Stop(id) => StateTreeEffect::Stop(node_ref(state, id)?),
+              RewindEffect::Restore(id) => StateTreeEffect::Restore(node_ref(state, id)?),
             })
-            .await;
-        respond(reply)
-    }
+          })
+          .collect::<Result<Vec<_>, StateTreeWireError>>()?;
+        Ok(StateRewindPlanReply {
+          cursor: wire_cursor(state.cursor()),
+          target: wire_cursor(target),
+          effects,
+        })
+      })
+      .await;
+    respond(reply)
+  }
 }
 
 fn cursor(value: &Value) -> Option<usize> {
-    usize::try_from(value.as_u64()?).ok()
+  usize::try_from(value.as_u64()?).ok()
 }
 
 /// The response for a read of the tree: `None` when its build failed.
 fn respond<T: serde::Serialize>(reply: Option<Result<T, StateTreeWireError>>) -> CommandResult {
-    let data = reply.ok_or_else(|| anyhow::Error::msg("the state tree build failed"))??;
-    Ok(Some(serde_json::to_value(data)?))
+  let data = reply.ok_or_else(|| anyhow::Error::msg("the state tree build failed"))??;
+  Ok(Some(serde_json::to_value(data)?))
 }
 
 /// Send each new record batch of the tree as a `state_tree_update` frame.
@@ -137,119 +135,118 @@ fn respond<T: serde::Serialize>(reply: Option<Result<T, StateTreeWireError>>) ->
 /// subscriber reads its own start with `subscribe_state_tree`.
 #[tracing::instrument(skip_all)]
 async fn forward_state_tree(
-    session: Weak<EukheSession>,
-    mut cursor: watch::Receiver<TreeCursor>,
-    core: Arc<Mutex<SessionCore>>,
-    events: Arc<EventPump>,
+  session: Weak<EukheSession>,
+  mut cursor: watch::Receiver<TreeCursor>,
+  core: Arc<Mutex<SessionCore>>,
+  events: Arc<EventPump>,
 ) {
-    let mut sent: Option<usize> = None;
-    loop {
-        let current = *cursor.borrow_and_update();
-        match (current, sent) {
-            (TreeCursor::Failed, _) => return,
-            (TreeCursor::Building, _) => {}
-            (TreeCursor::Ready(now), None) => sent = Some(now),
-            (TreeCursor::Ready(now), Some(from)) => {
-                if now > from {
-                    let Some(session) = session.upgrade() else {
-                        return;
-                    };
-                    match session
-                        .state_tree()
-                        .read(|state| records(state, from))
-                        .await
-                    {
-                        Some(Ok(update)) => {
-                            sent = usize::try_from(update.cursor).ok();
-                            let active_session_id = lock_core(&core).active_session_id.clone();
-                            let outbound = DaemonOutbound::StateTreeUpdate {
-                                active_session_id,
-                                update,
-                                rest: serde_json::Map::default(),
-                            };
-                            match serde_json::to_vec(&outbound) {
-                                Ok(payload) => {
-                                    events.send(OutboundFrame::state_tree_update(payload));
-                                }
-                                Err(error) => {
-                                    tracing::warn!(%error, "state tree frame serialization failed");
-                                }
-                            }
-                        }
-                        Some(Err(error)) => {
-                            tracing::warn!(%error, "state tree updates stopped");
-                            return;
-                        }
-                        None => return,
-                    }
-                }
-            }
-        }
-        if cursor.changed().await.is_err() {
+  let mut sent: Option<usize> = None;
+  loop {
+    let current = *cursor.borrow_and_update();
+    match (current, sent) {
+      (TreeCursor::Failed, _) => return,
+      (TreeCursor::Building, _) => {}
+      (TreeCursor::Ready(now), None) => sent = Some(now),
+      (TreeCursor::Ready(now), Some(from)) => {
+        if now > from {
+          let Some(session) = session.upgrade() else {
             return;
+          };
+          match session
+            .state_tree()
+            .read(|state| records(state, from))
+            .await
+          {
+            Some(Ok(update)) => {
+              sent = usize::try_from(update.cursor).ok();
+              let active_session_id = lock_core(&core).active_session_id.clone();
+              let outbound = DaemonOutbound::StateTreeUpdate {
+                active_session_id,
+                update,
+                rest: serde_json::Map::default(),
+              };
+              match serde_json::to_vec(&outbound) {
+                Ok(payload) => {
+                  events.send(OutboundFrame::state_tree_update(payload));
+                }
+                Err(error) => {
+                  tracing::warn!(%error, "state tree frame serialization failed");
+                }
+              }
+            }
+            Some(Err(error)) => {
+              tracing::warn!(%error, "state tree updates stopped");
+              return;
+            }
+            None => return,
+          }
         }
+      }
     }
+    if cursor.changed().await.is_err() {
+      return;
+    }
+  }
 }
 
 fn wire_cursor(cursor: usize) -> u64 {
-    u64::try_from(cursor).unwrap_or(u64::MAX)
+  u64::try_from(cursor).unwrap_or(u64::MAX)
 }
 
 fn key_of(state: &StateTree, id: NodeId) -> Result<&StateKey, StateTreeWireError> {
-    state.key(id).ok_or(StateTreeWireError::NoKey { id })
+  state.key(id).ok_or(StateTreeWireError::NoKey { id })
 }
 
 fn node_ref(state: &StateTree, id: NodeId) -> Result<StateTreeNodeRef, StateTreeWireError> {
-    let key = key_of(state, id)?;
-    Ok(StateTreeNodeRef {
-        id: id.0,
-        kind: key.kind(),
-        key: key.id().to_owned(),
-    })
+  let key = key_of(state, id)?;
+  Ok(StateTreeNodeRef {
+    id: id.0,
+    kind: key.kind(),
+    key: key.id().to_owned(),
+  })
 }
 
 fn wire_node(
-    state: &StateTree,
-    id: NodeId,
-    parent: NodeId,
-    node: &StateNode,
+  state: &StateTree,
+  id: NodeId,
+  parent: NodeId,
+  node: &StateNode,
 ) -> Result<StateTreeNode, StateTreeWireError> {
-    Ok(StateTreeNode {
-        id: id.0,
-        parent: parent.0,
-        kind: node.kind,
-        key: key_of(state, id)?.id().to_owned(),
-        value: (*node.value).clone(),
-    })
+  Ok(StateTreeNode {
+    id: id.0,
+    parent: parent.0,
+    kind: node.kind,
+    key: key_of(state, id)?.id().to_owned(),
+    value: (*node.value).clone(),
+  })
 }
 
 fn wire_op(state: &StateTree, op: &TreeOp<StateNode>) -> Result<StateTreeOp, StateTreeWireError> {
-    Ok(match op {
-        TreeOp::Put { id, parent, value } => {
-            StateTreeOp::Put(wire_node(state, *id, *parent, value)?)
-        }
-        TreeOp::Del { id } => StateTreeOp::Del { id: id.0 },
-    })
+  Ok(match op {
+    TreeOp::Put { id, parent, value } => StateTreeOp::Put(wire_node(state, *id, *parent, value)?),
+    TreeOp::Del { id } => StateTreeOp::Del { id: id.0 },
+  })
 }
 
 fn records(state: &StateTree, from: usize) -> Result<StateTreeRecords, StateTreeWireError> {
-    let records = state
-        .records_since(from)?
-        .iter()
-        .map(|record| {
-            Ok(match record {
-                TreeRecord::Do(op) => StateTreeRecord::Do(wire_op(state, op)?),
-                TreeRecord::Rewind(ops) => StateTreeRecord::Rewind(
-                    ops.iter()
-                        .map(|op| wire_op(state, op))
-                        .collect::<Result<_, StateTreeWireError>>()?,
-                ),
-            })
-        })
-        .collect::<Result<_, StateTreeWireError>>()?;
-    Ok(StateTreeRecords {
-        from: wire_cursor(from),
-        cursor: wire_cursor(state.cursor()),
-        records,
+  let records = state
+    .records_since(from)?
+    .iter()
+    .map(|record| {
+      Ok(match record {
+        TreeRecord::Do(op) => StateTreeRecord::Do(wire_op(state, op)?),
+        TreeRecord::Rewind(ops) => StateTreeRecord::Rewind(
+          ops
+            .iter()
+            .map(|op| wire_op(state, op))
+            .collect::<Result<_, StateTreeWireError>>()?,
+        ),
+      })
     })
+    .collect::<Result<_, StateTreeWireError>>()?;
+  Ok(StateTreeRecords {
+    from: wire_cursor(from),
+    cursor: wire_cursor(state.cursor()),
+    records,
+  })
 }

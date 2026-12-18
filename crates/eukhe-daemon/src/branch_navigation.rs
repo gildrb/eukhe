@@ -38,7 +38,7 @@ use eukhe_core::durable::compaction::auxiliary_model::show_auxiliary_notice;
 use eukhe_core::durable::jobs::{stop_orphans, Orphans};
 use eukhe_core::durable::rlm::{release_settled_kernel, transfer_kernel};
 use eukhe_core::durable::{
-    fork_main_conversation, fork_session_conversation, ForkPoint, SessionLocation,
+  fork_main_conversation, fork_session_conversation, ForkPoint, SessionLocation,
 };
 use eukhe_durable::harness::{Conversation, ConversationEntryQuery, Harness};
 use eukhe_durable::session::{SessionError, SessionResult};
@@ -55,562 +55,562 @@ use tree::{custom_entry_text, is_custom_entry, user_entry_text, SessionTree};
 /// The tree surface the dispatch table reaches directly: the getters, the
 /// label write, and the branch-summary abort slot.
 pub(crate) struct TreeNavigation {
-    session: SessionSlot,
-    /// The live branch-summary run: each run replaces it (TS
-    /// `_branchSummaryAbortController`), numbered so a finished run clears
-    /// only its own slot.
-    abort: Mutex<Option<(u64, AbortController)>>,
-    runs: AtomicU64,
+  session: SessionSlot,
+  /// The live branch-summary run: each run replaces it (TS
+  /// `_branchSummaryAbortController`), numbered so a finished run clears
+  /// only its own slot.
+  abort: Mutex<Option<(u64, AbortController)>>,
+  runs: AtomicU64,
 }
 
 impl TreeNavigation {
-    pub(crate) fn new(session: SessionSlot) -> Self {
-        TreeNavigation {
-            session,
-            abort: Mutex::new(None),
-            runs: AtomicU64::new(0),
-        }
+  pub(crate) fn new(session: SessionSlot) -> Self {
+    TreeNavigation {
+      session,
+      abort: Mutex::new(None),
+      runs: AtomicU64::new(0),
     }
+  }
 
-    /// `abort_branch_summary`: abort the live run; the TS handler always
-    /// replies success.
-    pub(crate) fn abort(&self) {
-        if let Some((_, controller)) = self
-            .abort
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_ref()
-        {
-            controller.abort(None);
-        }
+  /// `abort_branch_summary`: abort the live run; the TS handler always
+  /// replies success.
+  pub(crate) fn abort(&self) {
+    if let Some((_, controller)) = self
+      .abort
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .as_ref()
+    {
+      controller.abort(None);
     }
+  }
 
-    fn begin_summary(&self) -> (u64, AbortController) {
-        let run = self.runs.fetch_add(1, Ordering::Relaxed) + 1;
-        let controller = AbortController::new();
-        *self.abort.lock().unwrap_or_else(PoisonError::into_inner) =
-            Some((run, controller.clone()));
-        (run, controller)
-    }
+  fn begin_summary(&self) -> (u64, AbortController) {
+    let run = self.runs.fetch_add(1, Ordering::Relaxed) + 1;
+    let controller = AbortController::new();
+    *self.abort.lock().unwrap_or_else(PoisonError::into_inner) = Some((run, controller.clone()));
+    (run, controller)
+  }
 
-    fn end_summary(&self, run: u64) {
-        let mut slot = self.abort.lock().unwrap_or_else(PoisonError::into_inner);
-        if slot.as_ref().is_some_and(|(live, _)| *live == run) {
-            *slot = None;
-        }
+  fn end_summary(&self, run: u64) {
+    let mut slot = self.abort.lock().unwrap_or_else(PoisonError::into_inner);
+    if slot.as_ref().is_some_and(|(live, _)| *live == run) {
+      *slot = None;
     }
+  }
 
-    /// The hosted session and its tree. These commands read the slot
-    /// directly, without the run admission checks of a tree move.
-    async fn load(&self) -> anyhow::Result<(std::sync::Arc<HostedSession>, SessionTree)> {
-        let hosted = self
-            .session
-            .get()
-            .ok_or_else(|| anyhow::anyhow!("Session is still initializing"))?;
-        let main = hosted.main()?;
-        let tree = SessionTree::load(hosted.harness(), main.id(), &BACKGROUND_CONTEXT).await?;
-        Ok((hosted, tree))
-    }
+  /// The hosted session and its tree. These commands read the slot
+  /// directly, without the run admission checks of a tree move.
+  async fn load(&self) -> anyhow::Result<(std::sync::Arc<HostedSession>, SessionTree)> {
+    let hosted = self
+      .session
+      .get()
+      .ok_or_else(|| anyhow::anyhow!("Session is still initializing"))?;
+    let main = hosted.main()?;
+    let tree = SessionTree::load(hosted.harness(), main.id(), &BACKGROUND_CONTEXT).await?;
+    Ok((hosted, tree))
+  }
 
-    /// `get_session_tree`: every shown entry with its label plus the
-    /// current leaf id (TS `getFlatTree` + `getLeafId`).
-    pub(crate) async fn get_session_tree(&self) -> CommandResult {
-        let (hosted, tree) = self.load().await?;
-        let labels = labels::read_labels(hosted.harness(), &BACKGROUND_CONTEXT).await?;
-        Ok(Some(json!({
-            "flatNodes": tree.flat_nodes(|id| labels.get(id)),
-            "leafId": tree.leaf().map(|id| id.to_string()),
-        })))
-    }
+  /// `get_session_tree`: every shown entry with its label plus the
+  /// current leaf id (TS `getFlatTree` + `getLeafId`).
+  pub(crate) async fn get_session_tree(&self) -> CommandResult {
+    let (hosted, tree) = self.load().await?;
+    let labels = labels::read_labels(hosted.harness(), &BACKGROUND_CONTEXT).await?;
+    Ok(Some(json!({
+        "flatNodes": tree.flat_nodes(|id| labels.get(id)),
+        "leafId": tree.leaf().map(|id| id.to_string()),
+    })))
+  }
 
-    /// `get_user_messages_for_forking`: the user messages with text (TS
-    /// `getUserMessagesForForking`).
-    pub(crate) async fn get_user_messages_for_forking(&self) -> CommandResult {
-        let (_, tree) = self.load().await?;
-        Ok(Some(
-            json!({ "messages": tree.user_messages_for_forking() }),
-        ))
-    }
+  /// `get_user_messages_for_forking`: the user messages with text (TS
+  /// `getUserMessagesForForking`).
+  pub(crate) async fn get_user_messages_for_forking(&self) -> CommandResult {
+    let (_, tree) = self.load().await?;
+    Ok(Some(
+      json!({ "messages": tree.user_messages_for_forking() }),
+    ))
+  }
 
-    /// `set_session_entry_label`: set or clear (`label` absent or null) an
-    /// entry's label (TS `appendLabelChange`; a missing target errors like
-    /// the TS throw).
-    pub(crate) async fn set_session_entry_label(&self, payload: &Value) -> CommandResult {
-        let entry_id = entry_id(payload);
-        let (hosted, tree) = self.load().await?;
-        tree.target(entry_id)?;
-        let label = payload
-            .get("label")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        labels::set_label(
-            hosted.harness(),
-            entry_id.to_owned(),
-            label,
-            &BACKGROUND_CONTEXT,
-        )
-        .await?;
-        Ok(None)
-    }
+  /// `set_session_entry_label`: set or clear (`label` absent or null) an
+  /// entry's label (TS `appendLabelChange`; a missing target errors like
+  /// the TS throw).
+  pub(crate) async fn set_session_entry_label(&self, payload: &Value) -> CommandResult {
+    let entry_id = entry_id(payload);
+    let (hosted, tree) = self.load().await?;
+    tree.target(entry_id)?;
+    let label = payload
+      .get("label")
+      .and_then(Value::as_str)
+      .map(str::to_owned);
+    labels::set_label(
+      hosted.harness(),
+      entry_id.to_owned(),
+      label,
+      &BACKGROUND_CONTEXT,
+    )
+    .await?;
+    Ok(None)
+  }
 }
 
 fn entry_id(payload: &Value) -> &str {
-    payload
-        .get("entryId")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
+  payload
+    .get("entryId")
+    .and_then(Value::as_str)
+    .unwrap_or_default()
 }
 
 impl SessionTree {
-    /// Resolve a wire entry id (the decimal durable id) against shown entries.
-    fn wire_entry(&self, id: &str) -> Option<&EntryRecord> {
-        id.parse()
-            .ok()
-            .and_then(|number| self.entry(EntryId::from_number(number)))
-            .map(|entry| &entry.record)
-    }
+  /// Resolve a wire entry id (the decimal durable id) against shown entries.
+  fn wire_entry(&self, id: &str) -> Option<&EntryRecord> {
+    id.parse()
+      .ok()
+      .and_then(|number| self.entry(EntryId::from_number(number)))
+      .map(|entry| &entry.record)
+  }
 
-    fn target(&self, id: &str) -> Result<&EntryRecord, NavigateError> {
-        self.wire_entry(id)
-            .ok_or_else(|| NavigateError::EntryNotFound {
-                target_id: id.to_owned(),
-            })
-    }
+  fn target(&self, id: &str) -> Result<&EntryRecord, NavigateError> {
+    self
+      .wire_entry(id)
+      .ok_or_else(|| NavigateError::EntryNotFound {
+        target_id: id.to_owned(),
+      })
+  }
 }
 
 /// Where the main conversation moves: the history of `source` through
 /// `point` (`None`: before its first entry).
 #[derive(Clone, Copy, Debug)]
 struct MovePoint {
-    source: ConversationId,
-    point: Option<EntryId>,
+  source: ConversationId,
+  point: Option<EntryId>,
 }
 
 impl MovePoint {
-    /// At `record` itself.
-    fn at(record: &EntryRecord) -> Self {
-        Self {
-            source: record.conversation_id,
-            point: Some(record.id),
-        }
+  /// At `record` itself.
+  fn at(record: &EntryRecord) -> Self {
+    Self {
+      source: record.conversation_id,
+      point: Some(record.id),
     }
+  }
 
-    /// Just before `record` in its conversation (TS: the leaf moves to the
-    /// target's parent).
-    async fn before(harness: &Harness, record: &EntryRecord, cx: &Context) -> SessionResult<Self> {
-        let conversation = conversation(harness, record.conversation_id, cx).await?;
-        let point = match record.id.get().checked_sub(1).filter(|id| *id > 0) {
-            Some(max) => conversation
-                .entries(
-                    ConversationEntryQuery {
-                        min_entry_id: None,
-                        max_entry_id: Some(EntryId::from_number(max)),
-                        order: None,
-                    },
-                    1,
-                    None,
-                    cx,
-                )
-                .await?
-                .items
-                .first()
-                .map(|entry| entry.id),
-            None => None,
-        };
-        Ok(Self {
-            source: record.conversation_id,
-            point,
-        })
-    }
+  /// Just before `record` in its conversation (TS: the leaf moves to the
+  /// target's parent).
+  async fn before(harness: &Harness, record: &EntryRecord, cx: &Context) -> SessionResult<Self> {
+    let conversation = conversation(harness, record.conversation_id, cx).await?;
+    let point = match record.id.get().checked_sub(1).filter(|id| *id > 0) {
+      Some(max) => conversation
+        .entries(
+          ConversationEntryQuery {
+            min_entry_id: None,
+            max_entry_id: Some(EntryId::from_number(max)),
+            order: None,
+          },
+          1,
+          None,
+          cx,
+        )
+        .await?
+        .items
+        .first()
+        .map(|entry| entry.id),
+      None => None,
+    };
+    Ok(Self {
+      source: record.conversation_id,
+      point,
+    })
+  }
 
-    fn fork_point(self) -> ForkPoint {
-        self.point.map_or(ForkPoint::Start, ForkPoint::Entry)
-    }
+  fn fork_point(self) -> ForkPoint {
+    self.point.map_or(ForkPoint::Start, ForkPoint::Entry)
+  }
 
-    /// TS `branchWithSummary`'s `fromId`: the new leaf, `"root"` before the
-    /// first entry.
-    fn summary_from_id(self) -> String {
-        self.point
-            .map_or_else(|| "root".to_owned(), |point| point.to_string())
-    }
+  /// TS `branchWithSummary`'s `fromId`: the new leaf, `"root"` before the
+  /// first entry.
+  fn summary_from_id(self) -> String {
+    self
+      .point
+      .map_or_else(|| "root".to_owned(), |point| point.to_string())
+  }
 }
 
 async fn conversation(
-    harness: &Harness,
-    id: ConversationId,
-    cx: &Context,
+  harness: &Harness,
+  id: ConversationId,
+  cx: &Context,
 ) -> SessionResult<Conversation> {
-    harness
-        .conversation(id, cx)
-        .await?
-        .ok_or_else(|| SessionError::error(format!("Conversation {id} does not exist")))
+  harness
+    .conversation(id, cx)
+    .await?
+    .ok_or_else(|| SessionError::error(format!("Conversation {id} does not exist")))
 }
 
 /// Fork `target.source` at `target.point` and make the fork the main
 /// conversation.
 async fn fork_main(
-    hosted: &HostedSession,
-    target: MovePoint,
-    cx: &Context,
+  hosted: &HostedSession,
+  target: MovePoint,
+  cx: &Context,
 ) -> SessionResult<Conversation> {
-    let source = conversation(hosted.harness(), target.source, cx).await?;
-    let forked =
-        fork_main_conversation(hosted.harness(), &source, target.fork_point(), None, cx).await?;
-    hosted.session()?.reload_main(cx).await?;
-    Ok(forked)
+  let source = conversation(hosted.harness(), target.source, cx).await?;
+  let forked =
+    fork_main_conversation(hosted.harness(), &source, target.fork_point(), None, cx).await?;
+  hosted.session()?.reload_main(cx).await?;
+  Ok(forked)
 }
 
 /// Make the history through `target` the main conversation: a
 /// conversation that already ends there (a branch the user left), else a
 /// fork.
 async fn move_main(
-    hosted: &HostedSession,
-    tree: &SessionTree,
-    main: ConversationId,
-    target: MovePoint,
-    cx: &Context,
+  hosted: &HostedSession,
+  tree: &SessionTree,
+  main: ConversationId,
+  target: MovePoint,
+  cx: &Context,
 ) -> SessionResult<Conversation> {
-    let existing = target.point.and_then(|point| {
-        tree.conversations()
-            .iter()
-            .find(|tip| tip.id != main && tip.tip == Some(point))
-    });
-    match existing {
-        Some(tip) => {
-            let moved = conversation(hosted.harness(), tip.id, cx).await?;
-            let session = hosted.session()?;
-            session.set_main(&moved, cx).await?;
-            session.reload_main(cx).await?;
-            Ok(moved)
-        }
-        None => fork_main(hosted, target, cx).await,
+  let existing = target.point.and_then(|point| {
+    tree
+      .conversations()
+      .iter()
+      .find(|tip| tip.id != main && tip.tip == Some(point))
+  });
+  match existing {
+    Some(tip) => {
+      let moved = conversation(hosted.harness(), tip.id, cx).await?;
+      let session = hosted.session()?;
+      session.set_main(&moved, cx).await?;
+      session.reload_main(cx).await?;
+      Ok(moved)
     }
+    None => fork_main(hosted, target, cx).await,
+  }
 }
 
 /// Stop the jobs a move of the session back to `target` orphans: every
 /// running job that started after `target.point` ([`stop_orphans`]).
 #[tracing::instrument(skip_all)]
 async fn stop_orphan_jobs(hosted: &HostedSession, target: MovePoint) -> Orphans {
-    match hosted.session() {
-        Ok(session) => stop_orphans(&session, target.point).await,
-        Err(error) => {
-            tracing::warn!(%error, "no session: a rewind stops no job");
-            Orphans::default()
-        }
+  match hosted.session() {
+    Ok(session) => stop_orphans(&session, target.point).await,
+    Err(error) => {
+      tracing::warn!(%error, "no session: a rewind stops no job");
+      Orphans::default()
     }
+  }
 }
 
 /// Name the orphan jobs in a response: `stoppedJobs` and `stoppingJobs`,
 /// each only when not empty.
 fn name_orphans(data: &mut Value, orphans: Orphans) {
-    let Orphans { stopped, stopping } = orphans;
-    if !stopped.is_empty() {
-        data["stoppedJobs"] = json!(stopped);
-    }
-    if !stopping.is_empty() {
-        data["stoppingJobs"] = json!(stopping);
-    }
+  let Orphans { stopped, stopping } = orphans;
+  if !stopped.is_empty() {
+    data["stoppedJobs"] = json!(stopped);
+  }
+  if !stopping.is_empty() {
+    data["stoppingJobs"] = json!(stopping);
+  }
 }
 
 /// The parsed `navigate_tree` payload.
 struct NavigateRequest {
-    target_id: String,
-    summarize: bool,
-    custom_instructions: Option<String>,
-    replace_instructions: bool,
-    label: Option<String>,
+  target_id: String,
+  summarize: bool,
+  custom_instructions: Option<String>,
+  replace_instructions: bool,
+  label: Option<String>,
 }
 
 impl NavigateRequest {
-    fn parse(payload: &Value) -> Self {
-        let text = |key: &str| payload.get(key).and_then(Value::as_str).map(str::to_owned);
-        let flag = |key: &str| payload.get(key).and_then(Value::as_bool) == Some(true);
-        Self {
-            target_id: text("targetId").unwrap_or_default(),
-            summarize: flag("summarize"),
-            custom_instructions: text("customInstructions"),
-            replace_instructions: flag("replaceInstructions"),
-            label: text("label"),
-        }
+  fn parse(payload: &Value) -> Self {
+    let text = |key: &str| payload.get(key).and_then(Value::as_str).map(str::to_owned);
+    let flag = |key: &str| payload.get(key).and_then(Value::as_bool) == Some(true);
+    Self {
+      target_id: text("targetId").unwrap_or_default(),
+      summarize: flag("summarize"),
+      custom_instructions: text("customInstructions"),
+      replace_instructions: flag("replaceInstructions"),
+      label: text("label"),
     }
+  }
 }
 
 impl Worker {
-    /// Abort the main conversation's run when it is busy (TS
-    /// `acquireQueuedWorkPause` + `waitForIdle`), answering the queued
-    /// inputs the abort withdrew.
-    async fn interrupt_main(
-        &self,
-        main: &Conversation,
-        cx: &Context,
-    ) -> SessionResult<Vec<QueuedInput>> {
-        let (busy, inbox) = {
-            let core = lock_core(&self.core);
-            let inbox = core.view.as_ref().map_or_default(|view| view.inbox.clone());
-            (core.is_busy(), inbox)
-        };
-        if !busy && inbox.is_empty() {
-            return Ok(Vec::new());
-        }
-        stop_turn(main, cx).await?;
-        Ok(inbox)
+  /// Abort the main conversation's run when it is busy (TS
+  /// `acquireQueuedWorkPause` + `waitForIdle`), answering the queued
+  /// inputs the abort withdrew.
+  async fn interrupt_main(
+    &self,
+    main: &Conversation,
+    cx: &Context,
+  ) -> SessionResult<Vec<QueuedInput>> {
+    let (busy, inbox) = {
+      let core = lock_core(&self.core);
+      let inbox = core.view.as_ref().map_or_default(|view| view.inbox.clone());
+      (core.is_busy(), inbox)
+    };
+    if !busy && inbox.is_empty() {
+      return Ok(Vec::new());
     }
+    stop_turn(main, cx).await?;
+    Ok(inbox)
+  }
 
-    /// `navigate_tree` (TS `AgentSession.navigateTree`): move the leaf onto
-    /// a tree node, optionally summarizing the abandoned branch first. The
-    /// response carries `editorText` when the target was a user message or
-    /// custom message (the text re-enters the input bar) and the
-    /// `summaryEntry` a summary wrote.
-    pub(crate) async fn handle_navigate_tree(&self, payload: &Value) -> CommandResult {
-        let hosted = self.ready_session()?;
-        let _replacement_gate = self.replacement_gate.lock().await;
-        // The navigation withdraws the queued inputs, may run a branch
-        // summary, and admits the inputs again: it holds the run gate for
-        // all of it, so an idle shutdown never stops it halfway.
-        let _admission = crate::worker::RunAdmission::enter(&self.core).await;
-        let request = NavigateRequest::parse(payload);
-        Ok(Some(
-            self.navigate(&hosted, &request, &BACKGROUND_CONTEXT)
-                .await?,
-        ))
+  /// `navigate_tree` (TS `AgentSession.navigateTree`): move the leaf onto
+  /// a tree node, optionally summarizing the abandoned branch first. The
+  /// response carries `editorText` when the target was a user message or
+  /// custom message (the text re-enters the input bar) and the
+  /// `summaryEntry` a summary wrote.
+  pub(crate) async fn handle_navigate_tree(&self, payload: &Value) -> CommandResult {
+    let hosted = self.ready_session()?;
+    let _replacement_gate = self.replacement_gate.lock().await;
+    // The navigation withdraws the queued inputs, may run a branch
+    // summary, and admits the inputs again: it holds the run gate for
+    // all of it, so an idle shutdown never stops it halfway.
+    let _admission = crate::worker::RunAdmission::enter(&self.core).await;
+    let request = NavigateRequest::parse(payload);
+    Ok(Some(
+      self
+        .navigate(&hosted, &request, &BACKGROUND_CONTEXT)
+        .await?,
+    ))
+  }
+
+  async fn navigate(
+    &self,
+    hosted: &HostedSession,
+    request: &NavigateRequest,
+    cx: &Context,
+  ) -> Result<Value, NavigateError> {
+    let harness = hosted.harness();
+    let main = hosted.main()?;
+    let tree = SessionTree::load(harness, main.id(), cx).await?;
+    let target_id = request.target_id.as_str();
+    let target = tree.target(target_id)?;
+    // No-op when already at the target.
+    if tree.leaf() == Some(target.id) {
+      return Ok(json!({ "cancelled": false }));
     }
+    let (point, editor_text) = if let Some(text) = user_entry_text(target) {
+      (MovePoint::before(harness, target, cx).await?, Some(text))
+    } else if is_custom_entry(target) {
+      (
+        MovePoint::before(harness, target, cx).await?,
+        custom_entry_text(target),
+      )
+    } else {
+      (MovePoint::at(target), None)
+    };
+    let withdrawn = self.interrupt_main(&main, cx).await?;
 
-    async fn navigate(
-        &self,
-        hosted: &HostedSession,
-        request: &NavigateRequest,
-        cx: &Context,
-    ) -> Result<Value, NavigateError> {
-        let harness = hosted.harness();
-        let main = hosted.main()?;
-        let tree = SessionTree::load(harness, main.id(), cx).await?;
-        let target_id = request.target_id.as_str();
-        let target = tree.target(target_id)?;
-        // No-op when already at the target.
-        if tree.leaf() == Some(target.id) {
-            return Ok(json!({ "cancelled": false }));
-        }
-        let (point, editor_text) = if let Some(text) = user_entry_text(target) {
-            (MovePoint::before(harness, target, cx).await?, Some(text))
-        } else if is_custom_entry(target) {
-            (
-                MovePoint::before(harness, target, cx).await?,
-                custom_entry_text(target),
-            )
-        } else {
-            (MovePoint::at(target), None)
-        };
-        let withdrawn = self.interrupt_main(&main, cx).await?;
-
-        // The abandoned-branch summary (TS `generateBranchSummary` over
-        // `collectEntriesForBranchSummary`).
-        // The auxiliary-model notice travels with the completed summary,
-        // shown in the conversation the user sees once the move settles.
-        let mut branch_summary = None;
-        if request.summarize {
-            let old_leaf = tree.leaf().map(|id| id.to_string());
-            let collected = collect_entries_for_branch_summary(
-                &tree.file_entries(),
-                old_leaf.as_deref(),
-                target_id,
-            );
-            if !collected.entries.is_empty() {
-                let (run, controller) = self.tree_navigation.begin_summary();
-                let summarized = summary::generate(
-                    hosted.deps(),
-                    &main,
-                    SummaryRequest {
-                        entries: &collected.entries,
-                        custom_instructions: request.custom_instructions.as_deref(),
-                        replace_instructions: request.replace_instructions,
-                    },
-                    controller.signal(),
-                    cx,
-                )
-                .await;
-                self.tree_navigation.end_summary(run);
-                match summarized.outcome {
-                    SummaryOutcome::Complete(summary) => {
-                        branch_summary = Some((summary, summarized.notice));
-                    }
-                    SummaryOutcome::Aborted => {
-                        if let Some(notice) = summarized.notice {
-                            show_auxiliary_notice(&main, notice, cx).await;
-                        }
-                        resubmit_queued(&main, withdrawn, cx).await?;
-                        return Ok(json!({ "cancelled": true, "aborted": true }));
-                    }
-                    SummaryOutcome::Failed(error) => {
-                        if let Some(notice) = summarized.notice {
-                            show_auxiliary_notice(&main, notice, cx).await;
-                        }
-                        resubmit_queued(&main, withdrawn, cx).await?;
-                        return Err(error.into());
-                    }
-                }
-            }
-        }
-
-        let moved = move_main(hosted, &tree, main.id(), point, cx).await?;
-        // A tree move is no replacement: the session's kernel follows the
-        // main conversation, warm (TS `navigateTree` keeps it).
-        transfer_kernel(hosted.deps(), main.id(), moved.id()).await;
-        let orphans = stop_orphan_jobs(hosted, point).await;
-        let summary_entry = if let Some((summary, notice)) = branch_summary {
-            let entry =
-                summary::write_summary(&moved, point.summary_from_id(), *summary, cx).await?;
-            if let Some(notice) = notice {
-                show_auxiliary_notice(&moved, notice, cx).await;
-            }
-            Some(entry)
-        } else {
-            None
-        };
-        // A created summary takes the label; a plain move labels the target.
-        if let Some(label) = &request.label {
-            let labeled = summary_entry.unwrap_or(target.id).to_string();
-            labels::set_label(harness, labeled, Some(label.clone()), cx).await?;
-        }
-        self.show_conversation(hosted, &moved).await?;
-        resubmit_queued(&moved, withdrawn, cx).await?;
-        self.push_roster_delta();
-        let mut data = json!({ "cancelled": false });
-        if let Some(editor_text) = editor_text {
-            data["editorText"] = json!(editor_text);
-        }
-        name_orphans(&mut data, orphans);
-        if let Some(summary_entry) = summary_entry {
-            let tree = SessionTree::load(harness, moved.id(), cx).await?;
-            if let Some(entry) = tree.entry_json(summary_entry) {
-                data["summaryEntry"] = entry;
-            }
-        }
-        Ok(data)
-    }
-
-    /// `fork` (TS `AgentSessionRuntime.fork`): fork the conversation at an
-    /// entry and continue on the fork. `position: "before"` (default)
-    /// forks before a user message with its text returned as
-    /// `selectedText`; `"at"` keeps the history through the entry. The
-    /// running turn is aborted and its queued inputs dropped (TS disposes
-    /// the replaced runtime's queue); a bad entry fails before anything
-    /// moves.
-    ///
-    /// A persisted session forks into a new storage beside it (TS
-    /// `createBranchedSession` writes a new session file) that replaces the
-    /// live session under the worker's address: a new session id, the
-    /// original untouched, its kernel disposed and the fork's started cold.
-    /// The fork stays complete on disk when its replacement fails. An
-    /// in-memory session forks its main conversation in place (TS
-    /// non-persisted branching); the fork's kernel starts cold there too.
-    pub(crate) async fn handle_fork(&self, payload: &Value) -> Result<Value, CommandFailure> {
-        let hosted = self.ready_session()?;
-        let _replacement_gate = self.replacement_gate.lock().await;
-        let cx = &BACKGROUND_CONTEXT;
-        // An invalid target must not interrupt the turn.
-        let (point, selected_text) = fork_point(&hosted, payload, cx)
-            .await
-            .map_err(|error| CommandFailure::plain(error.to_string()))?;
-        let main = hosted.main()?;
-        self.interrupt_main(&main, cx).await?;
-        let prepared = if let Some(storage_dir) = hosted.storage_dir() {
-            Some(self.fork_into_session(storage_dir, point, cx).await?)
-        } else {
-            // An in-memory session's fork becomes the main conversation
-            // and is shown; the replaced main conversation's kernel is disposed.
-            let forked = fork_main(&hosted, point, cx).await?;
-            release_settled_kernel(hosted.deps(), main.id()).await;
-            self.show_conversation(&hosted, &forked).await?;
-            self.push_roster_delta();
-            None
-        };
-        drop(main);
-        let orphans = stop_orphan_jobs(&hosted, point).await;
-        if let Some(prepared) = prepared {
-            self.replace_session_locked(prepared).await?;
-        }
-        let mut data = json!({ "cancelled": false });
-        name_orphans(&mut data, orphans);
-        if let Some(text) = selected_text {
-            data["selectedText"] = Value::String(text);
-        }
-        Ok(data)
-    }
-
-    /// Fork `point` of the settled session at
-    /// `storage_dir` into a new storage beside it: the replacement the
-    /// fork's prepare phase hands over.
-    async fn fork_into_session(
-        &self,
-        storage_dir: &Path,
-        point: MovePoint,
-        cx: &Context,
-    ) -> Result<PreparedReplacement, CommandFailure> {
-        let sessions_dir = storage_dir.parent().ok_or_else(|| {
-            CommandFailure::plain(format!(
-                "Session storage {} has no parent",
-                storage_dir.display()
-            ))
-        })?;
-        let forked_dir = sessions_dir.join(uuid::Uuid::now_v7().to_string());
-        fork_session_conversation(
-            &SessionLocation::Durable(storage_dir.to_path_buf()),
-            point.source,
-            point.fork_point(),
-            None,
-            &forked_dir,
-            cx,
+    // The abandoned-branch summary (TS `generateBranchSummary` over
+    // `collectEntriesForBranchSummary`).
+    // The auxiliary-model notice travels with the completed summary,
+    // shown in the conversation the user sees once the move settles.
+    let mut branch_summary = None;
+    if request.summarize {
+      let old_leaf = tree.leaf().map(|id| id.to_string());
+      let collected =
+        collect_entries_for_branch_summary(&tree.file_entries(), old_leaf.as_deref(), target_id);
+      if !collected.entries.is_empty() {
+        let (run, controller) = self.tree_navigation.begin_summary();
+        let summarized = summary::generate(
+          hosted.deps(),
+          &main,
+          SummaryRequest {
+            entries: &collected.entries,
+            custom_instructions: request.custom_instructions.as_deref(),
+            replace_instructions: request.replace_instructions,
+          },
+          controller.signal(),
+          cx,
         )
-        .await
-        .map_err(|error| CommandFailure::plain(format!("{error:#}")))?;
-        self.navigation
-            .prepare_fork(forked_dir, &self.config.agent_dir)
+        .await;
+        self.tree_navigation.end_summary(run);
+        match summarized.outcome {
+          SummaryOutcome::Complete(summary) => {
+            branch_summary = Some((summary, summarized.notice));
+          }
+          SummaryOutcome::Aborted => {
+            if let Some(notice) = summarized.notice {
+              show_auxiliary_notice(&main, notice, cx).await;
+            }
+            resubmit_queued(&main, withdrawn, cx).await?;
+            return Ok(json!({ "cancelled": true, "aborted": true }));
+          }
+          SummaryOutcome::Failed(error) => {
+            if let Some(notice) = summarized.notice {
+              show_auxiliary_notice(&main, notice, cx).await;
+            }
+            resubmit_queued(&main, withdrawn, cx).await?;
+            return Err(error.into());
+          }
+        }
+      }
     }
+
+    let moved = move_main(hosted, &tree, main.id(), point, cx).await?;
+    // A tree move is no replacement: the session's kernel follows the
+    // main conversation, warm (TS `navigateTree` keeps it).
+    transfer_kernel(hosted.deps(), main.id(), moved.id()).await;
+    let orphans = stop_orphan_jobs(hosted, point).await;
+    let summary_entry = if let Some((summary, notice)) = branch_summary {
+      let entry = summary::write_summary(&moved, point.summary_from_id(), *summary, cx).await?;
+      if let Some(notice) = notice {
+        show_auxiliary_notice(&moved, notice, cx).await;
+      }
+      Some(entry)
+    } else {
+      None
+    };
+    // A created summary takes the label; a plain move labels the target.
+    if let Some(label) = &request.label {
+      let labeled = summary_entry.unwrap_or(target.id).to_string();
+      labels::set_label(harness, labeled, Some(label.clone()), cx).await?;
+    }
+    self.show_conversation(hosted, &moved).await?;
+    resubmit_queued(&moved, withdrawn, cx).await?;
+    self.push_roster_delta();
+    let mut data = json!({ "cancelled": false });
+    if let Some(editor_text) = editor_text {
+      data["editorText"] = json!(editor_text);
+    }
+    name_orphans(&mut data, orphans);
+    if let Some(summary_entry) = summary_entry {
+      let tree = SessionTree::load(harness, moved.id(), cx).await?;
+      if let Some(entry) = tree.entry_json(summary_entry) {
+        data["summaryEntry"] = entry;
+      }
+    }
+    Ok(data)
+  }
+
+  /// `fork` (TS `AgentSessionRuntime.fork`): fork the conversation at an
+  /// entry and continue on the fork. `position: "before"` (default)
+  /// forks before a user message with its text returned as
+  /// `selectedText`; `"at"` keeps the history through the entry. The
+  /// running turn is aborted and its queued inputs dropped (TS disposes
+  /// the replaced runtime's queue); a bad entry fails before anything
+  /// moves.
+  ///
+  /// A persisted session forks into a new storage beside it (TS
+  /// `createBranchedSession` writes a new session file) that replaces the
+  /// live session under the worker's address: a new session id, the
+  /// original untouched, its kernel disposed and the fork's started cold.
+  /// The fork stays complete on disk when its replacement fails. An
+  /// in-memory session forks its main conversation in place (TS
+  /// non-persisted branching); the fork's kernel starts cold there too.
+  pub(crate) async fn handle_fork(&self, payload: &Value) -> Result<Value, CommandFailure> {
+    let hosted = self.ready_session()?;
+    let _replacement_gate = self.replacement_gate.lock().await;
+    let cx = &BACKGROUND_CONTEXT;
+    // An invalid target must not interrupt the turn.
+    let (point, selected_text) = fork_point(&hosted, payload, cx)
+      .await
+      .map_err(|error| CommandFailure::plain(error.to_string()))?;
+    let main = hosted.main()?;
+    self.interrupt_main(&main, cx).await?;
+    let prepared = if let Some(storage_dir) = hosted.storage_dir() {
+      Some(self.fork_into_session(storage_dir, point, cx).await?)
+    } else {
+      // An in-memory session's fork becomes the main conversation
+      // and is shown; the replaced main conversation's kernel is disposed.
+      let forked = fork_main(&hosted, point, cx).await?;
+      release_settled_kernel(hosted.deps(), main.id()).await;
+      self.show_conversation(&hosted, &forked).await?;
+      self.push_roster_delta();
+      None
+    };
+    drop(main);
+    let orphans = stop_orphan_jobs(&hosted, point).await;
+    if let Some(prepared) = prepared {
+      self.replace_session_locked(prepared).await?;
+    }
+    let mut data = json!({ "cancelled": false });
+    name_orphans(&mut data, orphans);
+    if let Some(text) = selected_text {
+      data["selectedText"] = Value::String(text);
+    }
+    Ok(data)
+  }
+
+  /// Fork `point` of the settled session at
+  /// `storage_dir` into a new storage beside it: the replacement the
+  /// fork's prepare phase hands over.
+  async fn fork_into_session(
+    &self,
+    storage_dir: &Path,
+    point: MovePoint,
+    cx: &Context,
+  ) -> Result<PreparedReplacement, CommandFailure> {
+    let sessions_dir = storage_dir.parent().ok_or_else(|| {
+      CommandFailure::plain(format!(
+        "Session storage {} has no parent",
+        storage_dir.display()
+      ))
+    })?;
+    let forked_dir = sessions_dir.join(uuid::Uuid::now_v7().to_string());
+    fork_session_conversation(
+      &SessionLocation::Durable(storage_dir.to_path_buf()),
+      point.source,
+      point.fork_point(),
+      None,
+      &forked_dir,
+      cx,
+    )
+    .await
+    .map_err(|error| CommandFailure::plain(format!("{error:#}")))?;
+    self
+      .navigation
+      .prepare_fork(forked_dir, &self.config.agent_dir)
+  }
 }
 
 /// Resolve the fork target of a `fork` payload: the move point and, for a
 /// fork before a user message, its text. A missing entry, or a `before`
 /// fork of a non-user entry, is the TS invalid-entry error.
 async fn fork_point(
-    hosted: &HostedSession,
-    payload: &Value,
-    cx: &Context,
+  hosted: &HostedSession,
+  payload: &Value,
+  cx: &Context,
 ) -> Result<(MovePoint, Option<String>), ForkPointError> {
-    let entry_id = entry_id(payload);
-    let at = payload.get("position").and_then(Value::as_str) == Some("at");
-    let harness = hosted.harness();
-    let main = hosted.main()?;
-    let tree = SessionTree::load(harness, main.id(), cx).await?;
-    let target = tree
-        .wire_entry(entry_id)
-        .ok_or(ForkPointError::InvalidEntry)?;
-    if at {
-        return Ok((MovePoint::at(target), None));
-    }
-    let text = user_entry_text(target).ok_or(ForkPointError::InvalidEntry)?;
-    let point = MovePoint::before(harness, target, cx).await?;
-    Ok((point, Some(text)))
+  let entry_id = entry_id(payload);
+  let at = payload.get("position").and_then(Value::as_str) == Some("at");
+  let harness = hosted.harness();
+  let main = hosted.main()?;
+  let tree = SessionTree::load(harness, main.id(), cx).await?;
+  let target = tree
+    .wire_entry(entry_id)
+    .ok_or(ForkPointError::InvalidEntry)?;
+  if at {
+    return Ok((MovePoint::at(target), None));
+  }
+  let text = user_entry_text(target).ok_or(ForkPointError::InvalidEntry)?;
+  let point = MovePoint::before(harness, target, cx).await?;
+  Ok((point, Some(text)))
 }
 
 /// Why a `navigate_tree` did not move the leaf.
 #[derive(Debug, thiserror::Error)]
 enum NavigateError {
-    #[error(transparent)]
-    Session(#[from] SessionError),
-    #[error("Entry {target_id} not found")]
-    EntryNotFound { target_id: String },
-    /// The abandoned-branch summary failed; the move did not happen.
-    #[error(transparent)]
-    Summary(#[from] SummaryError),
+  #[error(transparent)]
+  Session(#[from] SessionError),
+  #[error("Entry {target_id} not found")]
+  EntryNotFound { target_id: String },
+  /// The abandoned-branch summary failed; the move did not happen.
+  #[error(transparent)]
+  Summary(#[from] SummaryError),
 }
 
 /// Why a `fork` payload names no fork target.
 #[derive(Debug, thiserror::Error)]
 enum ForkPointError {
-    #[error(transparent)]
-    Session(#[from] SessionError),
-    /// A missing entry, or a `before` fork of a non-user entry (the TS
-    /// invalid-entry error).
-    #[error("Invalid entry ID for forking")]
-    InvalidEntry,
+  #[error(transparent)]
+  Session(#[from] SessionError),
+  /// A missing entry, or a `before` fork of a non-user entry (the TS
+  /// invalid-entry error).
+  #[error("Invalid entry ID for forking")]
+  InvalidEntry,
 }

@@ -10,10 +10,10 @@
 //   values (screen coordinates, byte counts, timestamps); guarded
 //   conversions would add panic paths the bounds guarantee away.
 #![allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss
+  clippy::cast_possible_truncation,
+  clippy::cast_possible_wrap,
+  clippy::cast_sign_loss,
+  clippy::cast_precision_loss
 )]
 // - the render routes are flat tables (one arm per route); splitting them
 //   would add indirection without changing the flow.
@@ -155,24 +155,24 @@ use crate::style::Style;
 /// A styled run of text. `style` applies to the whole `content`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Span {
-    pub style: Style,
-    pub content: String,
+  pub style: Style,
+  pub content: String,
 }
 
 impl Span {
-    pub fn raw(content: impl Into<String>) -> Self {
-        Span {
-            style: Style::default(),
-            content: content.into(),
-        }
+  pub fn raw(content: impl Into<String>) -> Self {
+    Span {
+      style: Style::default(),
+      content: content.into(),
     }
+  }
 
-    pub fn styled(content: impl Into<String>, style: Style) -> Self {
-        Span {
-            style,
-            content: content.into(),
-        }
+  pub fn styled(content: impl Into<String>, style: Style) -> Self {
+    Span {
+      style,
+      content: content.into(),
     }
+  }
 }
 
 /// A rendered line: styled spans laid out left to right.

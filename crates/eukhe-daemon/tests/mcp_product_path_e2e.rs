@@ -19,20 +19,20 @@
 // dead-guard expect()s would add panic paths where silent wrap was
 // deliberate.
 #![allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss
+  clippy::cast_possible_truncation,
+  clippy::cast_possible_wrap,
+  clippy::cast_sign_loss,
+  clippy::cast_precision_loss
 )]
 // The fn-length threshold is a style gate, not correctness; the structure
 // campaign owns the god-fn splits as a follow-up.
 #![allow(clippy::too_many_lines)]
 // API-shape opinions, not defects; the surfaces are deliberate.
 #![allow(
-    clippy::unnecessary_wraps,
-    clippy::zero_sized_map_values,
-    clippy::struct_excessive_bools,
-    clippy::struct_field_names
+  clippy::unnecessary_wraps,
+  clippy::zero_sized_map_values,
+  clippy::struct_excessive_bools,
+  clippy::struct_field_names
 )]
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -51,7 +51,7 @@ type Client = command_client::Client<120, 240>;
 /// round trip on disk for the test (and print it so the tool result carries
 /// the same proof).
 fn mcp_cell(receipt_path: &Path) -> String {
-    format!(
+  format!(
         "from rlm import mcp\nimport json, traceback\ntry:\n    tools = await mcp.list_tools(\"fixture-echo\")\n    result = await mcp.call_tool(\"fixture-echo\", \"echo\", {{\"message\": \"hello from the daemon e2e\"}})\n    payload = {{\"tools\": tools, \"result\": result}}\n    open({receipt_path:?}, \"w\").write(json.dumps(payload))\n    print(json.dumps(payload))\nexcept Exception:\n    open({error_path:?}, \"w\").write(traceback.format_exc())\n    raise",
         receipt_path = receipt_path.display().to_string(),
         error_path = receipt_path.with_extension("error").display().to_string(),
@@ -60,183 +60,183 @@ fn mcp_cell(receipt_path: &Path) -> String {
 
 /// The session's messages through the supervisor route.
 fn messages(client: &mut Client, id: &str, active_session_id: &str) -> Vec<Value> {
-    client.send_command(
-        id,
-        &json!({ "type": "get_messages", "activeSessionId": active_session_id }),
-    );
-    let response = client.read_response(id);
-    assert_eq!(response["success"], true, "get_messages failed: {response}");
-    response["data"]["messages"]
-        .as_array()
-        .cloned()
-        .expect("messages array")
+  client.send_command(
+    id,
+    &json!({ "type": "get_messages", "activeSessionId": active_session_id }),
+  );
+  let response = client.read_response(id);
+  assert_eq!(response["success"], true, "get_messages failed: {response}");
+  response["data"]["messages"]
+    .as_array()
+    .cloned()
+    .expect("messages array")
 }
 
 /// The tool-result message rows the session recorded (TS `role: "toolResult"`).
 fn tool_result_texts(session_messages: &[Value]) -> Vec<String> {
-    session_messages
-        .iter()
-        .filter(|message| {
-            message
-                .get("role")
-                .or_else(|| message.get("message").and_then(|m| m.get("role")))
-                .and_then(Value::as_str)
-                == Some("toolResult")
-        })
-        .map(|message| {
-            let content = message
-                .get("content")
-                .or_else(|| message.get("message").and_then(|m| m.get("content")));
-            match content {
-                Some(Value::String(text)) => text.clone(),
-                Some(Value::Array(blocks)) => blocks
-                    .iter()
-                    .filter_map(|block| block.get("text").and_then(Value::as_str))
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-                _ => String::new(),
-            }
-        })
-        .collect()
+  session_messages
+    .iter()
+    .filter(|message| {
+      message
+        .get("role")
+        .or_else(|| message.get("message").and_then(|m| m.get("role")))
+        .and_then(Value::as_str)
+        == Some("toolResult")
+    })
+    .map(|message| {
+      let content = message
+        .get("content")
+        .or_else(|| message.get("message").and_then(|m| m.get("content")));
+      match content {
+        Some(Value::String(text)) => text.clone(),
+        Some(Value::Array(blocks)) => blocks
+          .iter()
+          .filter_map(|block| block.get("text").and_then(Value::as_str))
+          .collect::<Vec<_>>()
+          .join("\n"),
+        _ => String::new(),
+      }
+    })
+    .collect()
 }
 
 /// Settings-declared stdio server -> prompt gating -> `mcp.config` host
 /// request -> kernel MCP client spawn -> `tools/list` -> `tools/call`.
 #[test]
 fn settings_declared_stdio_server_round_trips_through_the_kernel_mcp_client() {
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let agent_dir = dir.path().join("agent");
-    let sessions_dir = agent_dir.join("sessions");
-    std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let agent_dir = dir.path().join("agent");
+  let sessions_dir = agent_dir.join("sessions");
+  std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
 
-    // The committed stdio echo fixture (test env isolation: absolute paths,
-    // because the kernel spawns the server process itself).
-    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests")
-        .join("fixtures")
-        .join("mcp_echo_server.py");
-    assert!(fixture.exists(), "fixture missing: {fixture:?}");
+  // The committed stdio echo fixture (test env isolation: absolute paths,
+  // because the kernel spawns the server process itself).
+  let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    .join("tests")
+    .join("fixtures")
+    .join("mcp_echo_server.py");
+  assert!(fixture.exists(), "fixture missing: {fixture:?}");
 
-    // The settings declaration the mcp gating reads at session create.
-    std::fs::write(
-        agent_dir.join("settings.json"),
-        json!({
-            "mcpServers": {
-                "fixture-echo": {
-                    "type": "stdio",
-                    "command": "python3",
-                    "args": [fixture.to_string_lossy()],
-                },
+  // The settings declaration the mcp gating reads at session create.
+  std::fs::write(
+    agent_dir.join("settings.json"),
+    json!({
+        "mcpServers": {
+            "fixture-echo": {
+                "type": "stdio",
+                "command": "python3",
+                "args": [fixture.to_string_lossy()],
             },
-        })
-        .to_string(),
-    )
-    .expect("write settings.json");
+        },
+    })
+    .to_string(),
+  )
+  .expect("write settings.json");
 
-    // The turn script: one python cell that runs the MCP round trip, then
-    // a closing text turn.
-    let receipts_dir = dir.path().join("receipts");
-    std::fs::create_dir_all(&receipts_dir).expect("receipts dir");
-    let receipt = receipts_dir.join("mcp.json");
-    let script = dir.path().join("faux.json");
-    std::fs::write(
-        &script,
-        json!({
-            "engine": "faux",
-            "responses": [
-                { "content": [
-                    { "type": "toolCall", "name": "python", "arguments": {
-                        "code": mcp_cell(&receipt),
-                    } },
-                ] },
-                { "text": "mcp round trip done" },
-            ],
-        })
-        .to_string(),
-    )
-    .expect("write faux script");
+  // The turn script: one python cell that runs the MCP round trip, then
+  // a closing text turn.
+  let receipts_dir = dir.path().join("receipts");
+  std::fs::create_dir_all(&receipts_dir).expect("receipts dir");
+  let receipt = receipts_dir.join("mcp.json");
+  let script = dir.path().join("faux.json");
+  std::fs::write(
+    &script,
+    json!({
+        "engine": "faux",
+        "responses": [
+            { "content": [
+                { "type": "toolCall", "name": "python", "arguments": {
+                    "code": mcp_cell(&receipt),
+                } },
+            ] },
+            { "text": "mcp round trip done" },
+        ],
+    })
+    .to_string(),
+  )
+  .expect("write faux script");
 
-    let socket = dir.path().join("mcp.sock");
-    let _daemon = spawn_supervisor(&socket, &agent_dir);
-    let (mut client, hello) = Client::connect(&socket);
-    assert_eq!(hello["type"], "daemon_hello");
+  let socket = dir.path().join("mcp.sock");
+  let _daemon = spawn_supervisor(&socket, &agent_dir);
+  let (mut client, hello) = Client::connect(&socket);
+  assert_eq!(hello["type"], "daemon_hello");
 
-    client.send_command(
-        "c1",
-        &json!({
-            "type": "create",
-            "config": {
-                "cwd": dir.path().to_string_lossy(),
-                "sessionDir": sessions_dir.to_string_lossy(),
-                "script": script.to_string_lossy(),
-            },
-        }),
-    );
-    let created = client.read_response("c1");
-    assert_eq!(created["success"], true, "create failed: {created}");
-    let session_id = created["data"]["activeSessionId"]
-        .as_str()
-        .or_else(|| created["data"]["id"].as_str())
-        .expect("active session id")
-        .to_string();
+  client.send_command(
+    "c1",
+    &json!({
+        "type": "create",
+        "config": {
+            "cwd": dir.path().to_string_lossy(),
+            "sessionDir": sessions_dir.to_string_lossy(),
+            "script": script.to_string_lossy(),
+        },
+    }),
+  );
+  let created = client.read_response("c1");
+  assert_eq!(created["success"], true, "create failed: {created}");
+  let session_id = created["data"]["activeSessionId"]
+    .as_str()
+    .or_else(|| created["data"]["id"].as_str())
+    .expect("active session id")
+    .to_string();
 
-    client.send_command(
-        "p1",
-        &json!({ "type": "prompt", "activeSessionId": session_id, "message": "use the echo server" }),
-    );
-    let prompted = client.read_response("p1");
-    assert_eq!(prompted["success"], true, "prompt failed: {prompted}");
-    client.send_command(
-        "w1",
-        &json!({ "type": "wait_for_idle", "activeSessionId": session_id }),
-    );
-    let idle = client.read_response("w1");
-    assert_eq!(idle["success"], true, "wait_for_idle failed: {idle}");
+  client.send_command(
+    "p1",
+    &json!({ "type": "prompt", "activeSessionId": session_id, "message": "use the echo server" }),
+  );
+  let prompted = client.read_response("p1");
+  assert_eq!(prompted["success"], true, "prompt failed: {prompted}");
+  client.send_command(
+    "w1",
+    &json!({ "type": "wait_for_idle", "activeSessionId": session_id }),
+  );
+  let idle = client.read_response("w1");
+  assert_eq!(idle["success"], true, "wait_for_idle failed: {idle}");
 
-    // The kernel cell recorded the round trip (or its failure, with the
-    // traceback).
-    let error_path = receipt.with_extension("error");
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let payload = loop {
-        if let Ok(error) = std::fs::read_to_string(&error_path) {
-            panic!("MCP round trip failed in the kernel cell: {error}");
-        }
-        if let Ok(content) = std::fs::read_to_string(&receipt) {
-            break serde_json::from_str::<Value>(&content).expect("receipt json");
-        }
-        assert!(
-            Instant::now() < deadline,
-            "receipt never appeared at {}",
-            receipt.display()
-        );
-        std::thread::sleep(Duration::from_millis(50));
-    };
-    // tools/list: the fixture's single `echo` tool.
-    let tools = payload["tools"].as_array().expect("tools array");
-    assert_eq!(tools.len(), 1, "one tool: {payload}");
-    assert_eq!(tools[0]["name"], "echo", "tool payload: {payload}");
-    assert_eq!(
-        tools[0]["description"], "Echoes the message argument back.",
-        "tool payload: {payload}"
-    );
-    // tools/call: the echoed argument.
-    assert_eq!(
-        payload["result"], "hello from the daemon e2e",
-        "echo result: {payload}"
-    );
-
-    // The same proof reached the session: the python tool result (cell
-    // output) carries the tool name and the echoed argument.
-    let session_messages = messages(&mut client, "m1", &session_id);
-    let tool_results = tool_result_texts(&session_messages);
-    let python_result = tool_results
-        .iter()
-        .find(|text| text.contains("hello from the daemon e2e"))
-        .expect("python tool result with the echo payload: {tool_results:?}");
+  // The kernel cell recorded the round trip (or its failure, with the
+  // traceback).
+  let error_path = receipt.with_extension("error");
+  let deadline = Instant::now() + Duration::from_secs(5);
+  let payload = loop {
+    if let Ok(error) = std::fs::read_to_string(&error_path) {
+      panic!("MCP round trip failed in the kernel cell: {error}");
+    }
+    if let Ok(content) = std::fs::read_to_string(&receipt) {
+      break serde_json::from_str::<Value>(&content).expect("receipt json");
+    }
     assert!(
-        python_result.contains("\"name\": \"echo\""),
-        "tool name in the cell output: {python_result}"
+      Instant::now() < deadline,
+      "receipt never appeared at {}",
+      receipt.display()
     );
+    std::thread::sleep(Duration::from_millis(50));
+  };
+  // tools/list: the fixture's single `echo` tool.
+  let tools = payload["tools"].as_array().expect("tools array");
+  assert_eq!(tools.len(), 1, "one tool: {payload}");
+  assert_eq!(tools[0]["name"], "echo", "tool payload: {payload}");
+  assert_eq!(
+    tools[0]["description"], "Echoes the message argument back.",
+    "tool payload: {payload}"
+  );
+  // tools/call: the echoed argument.
+  assert_eq!(
+    payload["result"], "hello from the daemon e2e",
+    "echo result: {payload}"
+  );
+
+  // The same proof reached the session: the python tool result (cell
+  // output) carries the tool name and the echoed argument.
+  let session_messages = messages(&mut client, "m1", &session_id);
+  let tool_results = tool_result_texts(&session_messages);
+  let python_result = tool_results
+    .iter()
+    .find(|text| text.contains("hello from the daemon e2e"))
+    .expect("python tool result with the echo payload: {tool_results:?}");
+  assert!(
+    python_result.contains("\"name\": \"echo\""),
+    "tool name in the cell output: {python_result}"
+  );
 }
 
 /// A run never starts an interactive login: the kernel's `begin_login`
@@ -244,121 +244,121 @@ fn settings_declared_stdio_server_round_trips_through_the_kernel_mcp_client() {
 /// the text that names the user's `/mcp login`, and the cell goes on.
 #[test]
 fn begin_login_host_request_is_refused_in_the_worker() {
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let agent_dir = dir.path().join("agent");
-    let sessions_dir = agent_dir.join("sessions");
-    std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let agent_dir = dir.path().join("agent");
+  let sessions_dir = agent_dir.join("sessions");
+  std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
 
-    let receipts_dir = dir.path().join("receipts");
-    std::fs::create_dir_all(&receipts_dir).expect("receipts dir");
-    let receipt = receipts_dir.join("begin-login.json");
-    let error_receipt = receipt.with_extension("error");
-    let cell = [
-        "from rlm import host_request",
-        "import json, traceback",
-        "try:",
-        "    outcomes = []",
-        "    for payload in ({\"server\": \"unknown-e2e\"}, {}):",
-        "        try:",
-        "            await host_request(\"mcp.begin_login\", payload)",
-        "            outcomes.append({\"ok\": True})",
-        "        except Exception as exc:",
-        "            outcomes.append({\"error\": str(exc)})",
-        "    open(RECEIPT, \"w\").write(json.dumps(outcomes))",
-        "    print(json.dumps(outcomes))",
-        "except Exception:",
-        "    open(ERROR_RECEIPT, \"w\").write(traceback.format_exc())",
-        "    raise",
-    ]
-    .join("\n")
-    .replace(
-        "ERROR_RECEIPT",
-        &format!("{:?}", error_receipt.display().to_string()),
-    )
-    .replace("RECEIPT", &format!("{:?}", receipt.display().to_string()));
-    let script = dir.path().join("faux.json");
-    std::fs::write(
-        &script,
-        json!({
-            "engine": "faux",
-            "responses": [
-                { "content": [
-                    { "type": "toolCall", "name": "python", "arguments": {
-                        "code": cell,
-                    } },
-                ] },
-                { "text": "begin_login probe done" },
-            ],
-        })
-        .to_string(),
-    )
-    .expect("write faux script");
+  let receipts_dir = dir.path().join("receipts");
+  std::fs::create_dir_all(&receipts_dir).expect("receipts dir");
+  let receipt = receipts_dir.join("begin-login.json");
+  let error_receipt = receipt.with_extension("error");
+  let cell = [
+    "from rlm import host_request",
+    "import json, traceback",
+    "try:",
+    "    outcomes = []",
+    "    for payload in ({\"server\": \"unknown-e2e\"}, {}):",
+    "        try:",
+    "            await host_request(\"mcp.begin_login\", payload)",
+    "            outcomes.append({\"ok\": True})",
+    "        except Exception as exc:",
+    "            outcomes.append({\"error\": str(exc)})",
+    "    open(RECEIPT, \"w\").write(json.dumps(outcomes))",
+    "    print(json.dumps(outcomes))",
+    "except Exception:",
+    "    open(ERROR_RECEIPT, \"w\").write(traceback.format_exc())",
+    "    raise",
+  ]
+  .join("\n")
+  .replace(
+    "ERROR_RECEIPT",
+    &format!("{:?}", error_receipt.display().to_string()),
+  )
+  .replace("RECEIPT", &format!("{:?}", receipt.display().to_string()));
+  let script = dir.path().join("faux.json");
+  std::fs::write(
+    &script,
+    json!({
+        "engine": "faux",
+        "responses": [
+            { "content": [
+                { "type": "toolCall", "name": "python", "arguments": {
+                    "code": cell,
+                } },
+            ] },
+            { "text": "begin_login probe done" },
+        ],
+    })
+    .to_string(),
+  )
+  .expect("write faux script");
 
-    let socket = dir.path().join("mcp.sock");
-    let _daemon = spawn_supervisor(&socket, &agent_dir);
-    let (mut client, hello) = Client::connect(&socket);
-    assert_eq!(hello["type"], "daemon_hello");
+  let socket = dir.path().join("mcp.sock");
+  let _daemon = spawn_supervisor(&socket, &agent_dir);
+  let (mut client, hello) = Client::connect(&socket);
+  assert_eq!(hello["type"], "daemon_hello");
 
-    client.send_command(
-        "c1",
-        &json!({
-            "type": "create",
-            "config": {
-                "cwd": dir.path().to_string_lossy(),
-                "sessionDir": sessions_dir.to_string_lossy(),
-                "script": script.to_string_lossy(),
-            },
-        }),
-    );
-    let created = client.read_response("c1");
-    assert_eq!(created["success"], true, "create failed: {created}");
-    let session_id = created["data"]["activeSessionId"]
-        .as_str()
-        .or_else(|| created["data"]["id"].as_str())
-        .expect("active session id")
-        .to_string();
-    client.send_command(
-        "p1",
-        &json!({ "type": "prompt", "activeSessionId": session_id, "message": "probe begin_login" }),
-    );
-    assert_eq!(client.read_response("p1")["success"], true, "prompt failed");
-    client.send_command(
-        "w1",
-        &json!({ "type": "wait_for_idle", "activeSessionId": session_id }),
-    );
-    assert_eq!(
-        client.read_response("w1")["success"],
-        true,
-        "wait_for_idle failed"
-    );
+  client.send_command(
+    "c1",
+    &json!({
+        "type": "create",
+        "config": {
+            "cwd": dir.path().to_string_lossy(),
+            "sessionDir": sessions_dir.to_string_lossy(),
+            "script": script.to_string_lossy(),
+        },
+    }),
+  );
+  let created = client.read_response("c1");
+  assert_eq!(created["success"], true, "create failed: {created}");
+  let session_id = created["data"]["activeSessionId"]
+    .as_str()
+    .or_else(|| created["data"]["id"].as_str())
+    .expect("active session id")
+    .to_string();
+  client.send_command(
+    "p1",
+    &json!({ "type": "prompt", "activeSessionId": session_id, "message": "probe begin_login" }),
+  );
+  assert_eq!(client.read_response("p1")["success"], true, "prompt failed");
+  client.send_command(
+    "w1",
+    &json!({ "type": "wait_for_idle", "activeSessionId": session_id }),
+  );
+  assert_eq!(
+    client.read_response("w1")["success"],
+    true,
+    "wait_for_idle failed"
+  );
 
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let outcomes = loop {
-        if let Ok(error) = std::fs::read_to_string(&error_receipt) {
-            panic!("begin_login probe failed in the kernel cell: {error}");
-        }
-        if let Ok(content) = std::fs::read_to_string(&receipt) {
-            break serde_json::from_str::<Value>(&content).expect("receipt json");
-        }
-        if Instant::now() > deadline {
-            let session_messages = messages(&mut client, "dbg", &session_id);
-            panic!(
-                "receipt never appeared at {}; messages: {session_messages:?}",
-                receipt.display()
-            );
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    };
-    // The worker refused the login at once, then the missing server.
-    let outcomes = outcomes.as_array().expect("outcomes array");
-    assert_eq!(outcomes.len(), 2, "probe outcomes: {outcomes:?}");
-    assert_eq!(
-        outcomes[0]["error"],
-        "MCP server unknown-e2e is not signed in; the final answer names /mcp login unknown-e2e",
-        "probe outcomes: {outcomes:?}"
-    );
-    assert_eq!(
-        outcomes[1]["error"], "mcp.begin_login requires a server",
-        "probe outcomes: {outcomes:?}"
-    );
+  let deadline = Instant::now() + Duration::from_secs(5);
+  let outcomes = loop {
+    if let Ok(error) = std::fs::read_to_string(&error_receipt) {
+      panic!("begin_login probe failed in the kernel cell: {error}");
+    }
+    if let Ok(content) = std::fs::read_to_string(&receipt) {
+      break serde_json::from_str::<Value>(&content).expect("receipt json");
+    }
+    if Instant::now() > deadline {
+      let session_messages = messages(&mut client, "dbg", &session_id);
+      panic!(
+        "receipt never appeared at {}; messages: {session_messages:?}",
+        receipt.display()
+      );
+    }
+    std::thread::sleep(Duration::from_millis(50));
+  };
+  // The worker refused the login at once, then the missing server.
+  let outcomes = outcomes.as_array().expect("outcomes array");
+  assert_eq!(outcomes.len(), 2, "probe outcomes: {outcomes:?}");
+  assert_eq!(
+    outcomes[0]["error"],
+    "MCP server unknown-e2e is not signed in; the final answer names /mcp login unknown-e2e",
+    "probe outcomes: {outcomes:?}"
+  );
+  assert_eq!(
+    outcomes[1]["error"], "mcp.begin_login requires a server",
+    "probe outcomes: {outcomes:?}"
+  );
 }

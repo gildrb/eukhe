@@ -19,18 +19,18 @@ pub(crate) mod types;
 mod one_store_tests;
 
 pub use getters::{
-    resolve_session_dir, BudgetLimitsMode, SessionDir, SessionDirSource, SignalGateway,
-    LEGACY_SESSION_DIR_ENV, SESSION_DIR_ENV,
+  resolve_session_dir, BudgetLimitsMode, SessionDir, SessionDirSource, SignalGateway,
+  LEGACY_SESSION_DIR_ENV, SESSION_DIR_ENV,
 };
 pub use manager::{IdleEviction, SessionArchivePolicy, SettingsError, SettingsManager};
 pub use persist::{Persisted, Shadow};
 pub use retired::RetiredSetting;
 pub use storage::{
-    FileSettingsStorage, Holding, InMemorySettingsStorage, SettingsScope, SettingsStorage,
-    CONFIG_DIR_NAME, PROFILE_DIR,
+  FileSettingsStorage, Holding, InMemorySettingsStorage, SettingsScope, SettingsStorage,
+  CONFIG_DIR_NAME, PROFILE_DIR,
 };
 pub use trust::{ProjectTrust, TrustLevel};
 pub use types::{
-    AutoRefineSettings, CompactionSettings, DirectorSettings, GatewaySettings, MemorySettings,
-    QueueModeSetting, Settings, SignalGatewaySettings, ThinkingLevelSetting, TransportSetting,
+  AutoRefineSettings, CompactionSettings, DirectorSettings, GatewaySettings, MemorySettings,
+  QueueModeSetting, Settings, SignalGatewaySettings, ThinkingLevelSetting, TransportSetting,
 };

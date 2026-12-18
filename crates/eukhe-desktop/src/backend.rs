@@ -38,59 +38,59 @@ pub(crate) use crate::ax::FieldKind;
 
 /// How one attempt of a step reaches its window.
 #[allow(
-    dead_code,
-    reason = "the platform backends read the mode and menu policy"
+  dead_code,
+  reason = "the platform backends read the mode and menu policy"
 )]
 pub(crate) struct Delivery<'a> {
-    pub(crate) mode: DeliveryMode,
-    /// Whether a background press that opens a control's menu is refused.
-    pub(crate) menus: MenuPress,
-    token: &'a Token,
-    watch: &'a InputWatch,
+  pub(crate) mode: DeliveryMode,
+  /// Whether a background press that opens a control's menu is refused.
+  pub(crate) menus: MenuPress,
+  token: &'a Token,
+  watch: &'a InputWatch,
 }
 
 #[allow(dead_code, reason = "called by the platform backends")]
 impl<'a> Delivery<'a> {
-    pub(crate) fn new(
-        mode: DeliveryMode,
-        menus: MenuPress,
-        token: &'a Token,
-        watch: &'a InputWatch,
-    ) -> Self {
-        Self {
-            mode,
-            menus,
-            token,
-            watch,
-        }
+  pub(crate) fn new(
+    mode: DeliveryMode,
+    menus: MenuPress,
+    token: &'a Token,
+    watch: &'a InputWatch,
+  ) -> Self {
+    Self {
+      mode,
+      menus,
+      token,
+      watch,
     }
+  }
 
-    /// Before each press: refuses on a cancel or the user's own input, as
-    /// `Refused` when `sent` is nothing yet, else `Unverified`.
-    pub(crate) fn before_press(&self, sent: Sent) -> Result<(), Error> {
-        self.token.check_sent(sent)?;
-        self.watch.check_press(sent)
-    }
+  /// Before each press: refuses on a cancel or the user's own input, as
+  /// `Refused` when `sent` is nothing yet, else `Unverified`.
+  pub(crate) fn before_press(&self, sent: Sent) -> Result<(), Error> {
+    self.token.check_sent(sent)?;
+    self.watch.check_press(sent)
+  }
 
-    /// The step's cancellation, for waits between presses.
-    pub(crate) fn token(&self) -> &Token {
-        self.token
-    }
+  /// The step's cancellation, for waits between presses.
+  pub(crate) fn token(&self) -> &Token {
+    self.token
+  }
 
-    /// The step's watch on the user's input, to route a helper process.
-    pub(crate) fn watch(&self) -> &InputWatch {
-        self.watch
-    }
+  /// The step's watch on the user's input, to route a helper process.
+  pub(crate) fn watch(&self) -> &InputWatch {
+    self.watch
+  }
 }
 
 /// A mouse button.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MouseButton {
-    #[default]
-    Left,
-    Right,
-    Middle,
+  #[default]
+  Left,
+  Right,
+  Middle,
 }
 
 /// Clicks in one gesture: 1 to 3.
@@ -99,35 +99,35 @@ pub enum MouseButton {
 pub struct ClickCount(u8);
 
 impl ClickCount {
-    pub const SINGLE: Self = Self(1);
+  pub const SINGLE: Self = Self(1);
 
-    #[must_use]
-    pub const fn get(self) -> u8 {
-        self.0
-    }
+  #[must_use]
+  pub const fn get(self) -> u8 {
+    self.0
+  }
 }
 
 impl Default for ClickCount {
-    fn default() -> Self {
-        Self::SINGLE
-    }
+  fn default() -> Self {
+    Self::SINGLE
+  }
 }
 
 impl TryFrom<u8> for ClickCount {
-    type Error = ClickCountRange;
+  type Error = ClickCountRange;
 
-    fn try_from(count: u8) -> Result<Self, ClickCountRange> {
-        (1..=3)
-            .contains(&count)
-            .then_some(Self(count))
-            .ok_or(ClickCountRange(count))
-    }
+  fn try_from(count: u8) -> Result<Self, ClickCountRange> {
+    (1..=3)
+      .contains(&count)
+      .then_some(Self(count))
+      .ok_or(ClickCountRange(count))
+  }
 }
 
 impl From<ClickCount> for u8 {
-    fn from(count: ClickCount) -> Self {
-        count.0
-    }
+  fn from(count: ClickCount) -> Self {
+    count.0
+  }
 }
 
 /// A click count outside 1 to 3.
@@ -138,36 +138,36 @@ pub struct ClickCountRange(u8);
 /// Pointer input at a global point.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum PointerEvent {
-    Click {
-        at: GlobalPoint,
-        button: MouseButton,
-        count: ClickCount,
-        modifiers: Modifiers,
-    },
-    Scroll {
-        at: GlobalPoint,
-        delta: ScrollDelta,
-    },
+  Click {
+    at: GlobalPoint,
+    button: MouseButton,
+    count: ClickCount,
+    modifiers: Modifiers,
+  },
+  Scroll {
+    at: GlobalPoint,
+    delta: ScrollDelta,
+  },
 }
 
 /// Keyboard input for an element or a window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Typing<'a> {
-    Text(&'a str),
-    Chord(Chord),
+  Text(&'a str),
+  Chord(Chord),
 }
 
 /// What an element's value reads right after `set_value` wrote it.
 pub(crate) struct ValueReadback {
-    /// `None` when the value could not be read back.
-    pub(crate) actual: Option<String>,
-    pub(crate) field: FieldKind,
+  /// `None` when the value could not be read back.
+  pub(crate) actual: Option<String>,
+  pub(crate) field: FieldKind,
 }
 
 /// The selection an element reports right after `select_range`.
 pub(crate) struct SelectionReadback {
-    pub(crate) range: Utf16Range,
-    /// The element's value as read with the selection.
-    pub(crate) value: String,
-    pub(crate) focus: Focus,
+  pub(crate) range: Utf16Range,
+  /// The element's value as read with the selection.
+  pub(crate) value: String,
+  pub(crate) focus: Focus,
 }

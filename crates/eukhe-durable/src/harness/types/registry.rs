@@ -12,15 +12,15 @@ use crate::tasks::AnyTask;
 /// One installed tool with its extension.
 #[derive(Debug, Clone)]
 pub struct InstalledTool {
-    pub extension: Arc<Extension>,
-    pub tool: Arc<ToolRegistration>,
+  pub extension: Arc<Extension>,
+  pub tool: Arc<ToolRegistration>,
 }
 
 /// One installed section with its extension.
 #[derive(Debug, Clone)]
 pub struct InstalledSection {
-    pub extension: Arc<Extension>,
-    pub section: Arc<PromptSection>,
+  pub extension: Arc<Extension>,
+  pub section: Arc<PromptSection>,
 }
 
 /// Built-in task definitions every registry holds (TS `BUILTIN_TASKS`, in
@@ -28,32 +28,32 @@ pub struct InstalledSection {
 /// replaced.
 #[derive(Debug, Clone)]
 pub(crate) struct BuiltinTasks {
-    /// `pi.generation`.
-    pub(crate) generation: AnyTask,
-    /// `pi.tool`.
-    pub(crate) tool: AnyTask,
-    /// `pi.compaction`.
-    pub(crate) compaction: AnyTask,
+  /// `pi.generation`.
+  pub(crate) generation: AnyTask,
+  /// `pi.tool`.
+  pub(crate) tool: AnyTask,
+  /// `pi.compaction`.
+  pub(crate) compaction: AnyTask,
 }
 
 impl BuiltinTasks {
-    /// `GenerationTask`, `ToolTask`, and `CompactionTask`.
-    pub(crate) fn new() -> Self {
-        Self {
-            generation: crate::harness::generation::GENERATION_TASK.erase(),
-            tool: crate::harness::tool::TOOL_TASK.erase(),
-            compaction: crate::harness::compaction::COMPACTION_TASK.erase(),
-        }
+  /// `GenerationTask`, `ToolTask`, and `CompactionTask`.
+  pub(crate) fn new() -> Self {
+    Self {
+      generation: crate::harness::generation::GENERATION_TASK.erase(),
+      tool: crate::harness::tool::TOOL_TASK.erase(),
+      compaction: crate::harness::compaction::COMPACTION_TASK.erase(),
     }
+  }
 
-    /// The built-ins in registry order.
-    pub(crate) fn to_vec(&self) -> Vec<AnyTask> {
-        vec![
-            self.generation.clone(),
-            self.tool.clone(),
-            self.compaction.clone(),
-        ]
-    }
+  /// The built-ins in registry order.
+  pub(crate) fn to_vec(&self) -> Vec<AnyTask> {
+    vec![
+      self.generation.clone(),
+      self.tool.clone(),
+      self.compaction.clone(),
+    ]
+  }
 }
 
 /// Read side of a registry consumed by a Harness (TS `RegistryReader`).
@@ -63,8 +63,8 @@ impl BuiltinTasks {
 /// publication, which wakes the scheduler to reconsider blocked tasks. The
 /// returned handle removes the listener.
 pub trait RegistryReader: Send + Sync {
-    /// Immutable view of the whole current registry.
-    fn snapshot(&self) -> RegistrySnapshot;
-    /// Call `listener` after every publication.
-    fn subscribe(&self, listener: Arc<dyn Fn() + Send + Sync>) -> Unsubscribe;
+  /// Immutable view of the whole current registry.
+  fn snapshot(&self) -> RegistrySnapshot;
+  /// Call `listener` after every publication.
+  fn subscribe(&self, listener: Arc<dyn Fn() + Send + Sync>) -> Unsubscribe;
 }

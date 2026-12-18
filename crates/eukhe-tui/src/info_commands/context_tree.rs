@@ -18,12 +18,12 @@ const CONTEXT_ROW_BUDGET: usize = 10;
 /// A JS number rendered with at most one decimal: `Math.round(x * 10) / 10`
 /// through number-to-string (no trailing `.0`).
 fn js_tenth(value: f64) -> String {
-    let tenth = (value * 10.0).round() / 10.0;
-    if tenth.fract() == 0.0 {
-        format!("{}", tenth as u64)
-    } else {
-        format!("{tenth:.1}")
-    }
+  let tenth = (value * 10.0).round() / 10.0;
+  if tenth.fract() == 0.0 {
+    format!("{}", tenth as u64)
+  } else {
+    format!("{tenth:.1}")
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -34,107 +34,107 @@ fn js_tenth(value: f64) -> String {
 /// display reads).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 struct UsageTotals {
-    input: u64,
-    output: u64,
-    cache_read: u64,
-    cache_write: u64,
-    cost_total: f64,
+  input: u64,
+  output: u64,
+  cache_read: u64,
+  cache_write: u64,
+  cost_total: f64,
 }
 
 impl UsageTotals {
-    /// `spentTokens`: input + output + cache read + cache write.
-    fn spent_tokens(&self) -> u64 {
-        self.input + self.output + self.cache_read + self.cache_write
-    }
+  /// `spentTokens`: input + output + cache read + cache write.
+  fn spent_tokens(&self) -> u64 {
+    self.input + self.output + self.cache_read + self.cache_write
+  }
 
-    /// Fold another parsed total into this one (the per-model tree sums).
-    fn add_fold(&mut self, other: &UsageTotals) {
-        self.input += other.input;
-        self.output += other.output;
-        self.cache_read += other.cache_read;
-        self.cache_write += other.cache_write;
-        self.cost_total += other.cost_total;
-    }
+  /// Fold another parsed total into this one (the per-model tree sums).
+  fn add_fold(&mut self, other: &UsageTotals) {
+    self.input += other.input;
+    self.output += other.output;
+    self.cache_read += other.cache_read;
+    self.cache_write += other.cache_write;
+    self.cost_total += other.cost_total;
+  }
 
-    fn parse(usage: &Value) -> Self {
-        let count = |field: &str| usage.get(field).and_then(Value::as_u64).unwrap_or_default();
-        Self {
-            input: count("input"),
-            output: count("output"),
-            cache_read: count("cacheRead"),
-            cache_write: count("cacheWrite"),
-            // Start the fold at positive zero even for -0.0: the
-            // collapse ranking uses total_cmp, which distinguishes them.
-            cost_total: 0.0
-                + usage
-                    .get("cost")
-                    .and_then(|cost| cost.get("total"))
-                    .and_then(Value::as_f64)
-                    .unwrap_or_default(),
-        }
+  fn parse(usage: &Value) -> Self {
+    let count = |field: &str| usage.get(field).and_then(Value::as_u64).unwrap_or_default();
+    Self {
+      input: count("input"),
+      output: count("output"),
+      cache_read: count("cacheRead"),
+      cache_write: count("cacheWrite"),
+      // Start the fold at positive zero even for -0.0: the
+      // collapse ranking uses total_cmp, which distinguishes them.
+      cost_total: 0.0
+        + usage
+          .get("cost")
+          .and_then(|cost| cost.get("total"))
+          .and_then(Value::as_f64)
+          .unwrap_or_default(),
     }
+  }
 }
 
 /// `formatCost`: `$<toFixed(2)>`.
 fn format_cost(cost: f64) -> String {
-    format!("${}", js_to_fixed(cost, 2))
+  format!("${}", js_to_fixed(cost, 2))
 }
 
 /// Absent usage has no column detail. A present snapshot needs both
 /// tokens and percent; either missing means compaction just ran.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum ContextUsageSnapshot {
-    Unknown,
-    Known {
-        tokens: u64,
-        context_window: u64,
-        percent: f64,
-    },
+  Unknown,
+  Known {
+    tokens: u64,
+    context_window: u64,
+    percent: f64,
+  },
 }
 
 impl ContextUsageSnapshot {
-    fn parse(usage: &Value) -> Self {
-        let tokens = usage.get("tokens").and_then(Value::as_u64);
-        let percent = usage.get("percent").and_then(Value::as_f64);
-        let (Some(tokens), Some(percent)) = (tokens, percent) else {
-            return Self::Unknown;
-        };
-        Self::Known {
-            tokens,
-            percent,
-            context_window: usage
-                .get("contextWindow")
-                .and_then(Value::as_u64)
-                .unwrap_or_default(),
-        }
+  fn parse(usage: &Value) -> Self {
+    let tokens = usage.get("tokens").and_then(Value::as_u64);
+    let percent = usage.get("percent").and_then(Value::as_f64);
+    let (Some(tokens), Some(percent)) = (tokens, percent) else {
+      return Self::Unknown;
+    };
+    Self::Known {
+      tokens,
+      percent,
+      context_window: usage
+        .get("contextWindow")
+        .and_then(Value::as_u64)
+        .unwrap_or_default(),
     }
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Model<'a> {
-    provider: &'a str,
-    id: &'a str,
+  provider: &'a str,
+  id: &'a str,
 }
 
 impl<'a> Model<'a> {
-    fn parse(value: &'a Value) -> Option<Self> {
-        Some(Self {
-            provider: value.get("provider").and_then(Value::as_str)?,
-            id: value.get("id").and_then(Value::as_str)?,
-        })
-    }
+  fn parse(value: &'a Value) -> Option<Self> {
+    Some(Self {
+      provider: value.get("provider").and_then(Value::as_str)?,
+      id: value.get("id").and_then(Value::as_str)?,
+    })
+  }
 
-    fn bare_id(self) -> &'a str {
-        self.id.rsplit('/').next().unwrap_or(self.id)
-    }
+  fn bare_id(self) -> &'a str {
+    self.id.rsplit('/').next().unwrap_or(self.id)
+  }
 }
 
 /// One model's own-usage bucket from the daemon's per-model fold
 /// (`ownUsageByModel`): the spend billed at that model's rates.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct ModelUsage<'a> {
-    model: Model<'a>,
-    totals: UsageTotals,
+  model: Model<'a>,
+  totals: UsageTotals,
 }
 
 /// One agent row of the context tree (TS `ContextTreeNode`), plus this
@@ -143,175 +143,175 @@ struct ModelUsage<'a> {
 /// other models -- shows which model billed what).
 #[derive(Debug, Clone, PartialEq)]
 struct ContextNode<'a> {
-    id: &'a str,
-    label: &'a str,
-    status: &'a str,
-    model: Option<Model<'a>>,
-    own_usage: UsageTotals,
-    own_usage_by_model: Vec<ModelUsage<'a>>,
-    context_usage: Option<ContextUsageSnapshot>,
-    children: Vec<ContextNode<'a>>,
+  id: &'a str,
+  label: &'a str,
+  status: &'a str,
+  model: Option<Model<'a>>,
+  own_usage: UsageTotals,
+  own_usage_by_model: Vec<ModelUsage<'a>>,
+  context_usage: Option<ContextUsageSnapshot>,
+  children: Vec<ContextNode<'a>>,
 }
 
 fn parse_context_node(value: &Value) -> ContextNode<'_> {
-    let text = |field: &str| value.get(field).and_then(Value::as_str).unwrap_or_default();
-    ContextNode {
-        id: text("id"),
-        label: text("label"),
-        status: text("status"),
-        model: value.get("model").and_then(Model::parse),
-        own_usage: value.get("ownUsage").map_or_default(UsageTotals::parse),
-        own_usage_by_model: value
-            .get("ownUsageByModel")
-            .and_then(Value::as_array)
-            .map_or_default(|buckets| {
-                buckets
-                    .iter()
-                    .filter_map(|bucket| {
-                        Some(ModelUsage {
-                            model: Model::parse(bucket)?,
-                            totals: UsageTotals::parse(bucket.get("ownUsage")?),
-                        })
-                    })
-                    .collect()
-            }),
-        context_usage: value.get("contextUsage").map(ContextUsageSnapshot::parse),
-        children: value
-            .get("children")
-            .and_then(Value::as_array)
-            .map_or_default(|children| children.iter().map(parse_context_node).collect()),
-    }
+  let text = |field: &str| value.get(field).and_then(Value::as_str).unwrap_or_default();
+  ContextNode {
+    id: text("id"),
+    label: text("label"),
+    status: text("status"),
+    model: value.get("model").and_then(Model::parse),
+    own_usage: value.get("ownUsage").map_or_default(UsageTotals::parse),
+    own_usage_by_model: value
+      .get("ownUsageByModel")
+      .and_then(Value::as_array)
+      .map_or_default(|buckets| {
+        buckets
+          .iter()
+          .filter_map(|bucket| {
+            Some(ModelUsage {
+              model: Model::parse(bucket)?,
+              totals: UsageTotals::parse(bucket.get("ownUsage")?),
+            })
+          })
+          .collect()
+      }),
+    context_usage: value.get("contextUsage").map(ContextUsageSnapshot::parse),
+    children: value
+      .get("children")
+      .and_then(Value::as_array)
+      .map_or_default(|children| children.iter().map(parse_context_node).collect()),
+  }
 }
 
 /// One flattened tree row: the node and its drawing prefix (TS
 /// `ContextTreeRow`).
 struct TreeRow<'a> {
-    node: &'a ContextNode<'a>,
-    prefix: String,
+  node: &'a ContextNode<'a>,
+  prefix: String,
 }
 
 fn flatten_tree<'a>(root: &'a ContextNode<'a>) -> Vec<TreeRow<'a>> {
-    let mut rows = vec![TreeRow {
-        node: root,
-        prefix: String::new(),
-    }];
-    walk_tree(&root.children, "", &mut rows);
-    rows
+  let mut rows = vec![TreeRow {
+    node: root,
+    prefix: String::new(),
+  }];
+  walk_tree(&root.children, "", &mut rows);
+  rows
 }
 
 fn walk_tree<'a>(children: &'a [ContextNode<'a>], ancestors: &str, rows: &mut Vec<TreeRow<'a>>) {
-    for (index, child) in children.iter().enumerate() {
-        let (branch, continuation) = if index + 1 == children.len() {
-            (crate::glyphs::TREE_LAST, crate::glyphs::TREE_SPACE)
-        } else {
-            (crate::glyphs::TREE_MID, crate::glyphs::TREE_PIPE)
-        };
-        rows.push(TreeRow {
-            node: child,
-            prefix: format!("{ancestors}{branch}"),
-        });
-        walk_tree(&child.children, &format!("{ancestors}{continuation}"), rows);
-    }
+  for (index, child) in children.iter().enumerate() {
+    let (branch, continuation) = if index + 1 == children.len() {
+      (crate::glyphs::TREE_LAST, crate::glyphs::TREE_SPACE)
+    } else {
+      (crate::glyphs::TREE_MID, crate::glyphs::TREE_PIPE)
+    };
+    rows.push(TreeRow {
+      node: child,
+      prefix: format!("{ancestors}{branch}"),
+    });
+    walk_tree(&child.children, &format!("{ancestors}{continuation}"), rows);
+  }
 }
 
 /// The status icon and its color (TS `statusIcon`); statuses outside the
 /// TS vocabulary render like `queued` (the TS switch is type-exhaustive and
 /// cannot produce one).
 fn status_icon(status: &str) -> (&'static str, ThemeColor) {
-    match status {
-        "active" => (crate::glyphs::DOT_ON, ThemeColor::Accent),
-        "running" => (crate::glyphs::RIGHT, ThemeColor::Accent),
-        "done" => (crate::glyphs::OK, ThemeColor::Success),
-        "error" | "cancelled" => (crate::glyphs::FAIL, ThemeColor::Error),
-        _ => (crate::glyphs::DOT_OFF, ThemeColor::Dim),
-    }
+  match status {
+    "active" => (crate::glyphs::DOT_ON, ThemeColor::Accent),
+    "running" => (crate::glyphs::RIGHT, ThemeColor::Accent),
+    "done" => (crate::glyphs::OK, ThemeColor::Success),
+    "error" | "cancelled" => (crate::glyphs::FAIL, ThemeColor::Error),
+    _ => (crate::glyphs::DOT_OFF, ThemeColor::Dim),
+  }
 }
 
 /// Plain-space padding to a visible width (TS `padEndAnsi` for the
 /// default-foreground padding these tables append).
 fn pad_end(text: &str, width: usize) -> String {
-    let used = str_width(text);
-    format!("{text}{}", " ".repeat(width.saturating_sub(used)))
+  let used = str_width(text);
+  format!("{text}{}", " ".repeat(width.saturating_sub(used)))
 }
 
 fn pad_start(text: &str, width: usize) -> String {
-    let used = str_width(text);
-    format!("{}{text}", " ".repeat(width.saturating_sub(used)))
+  let used = str_width(text);
+  format!("{}{text}", " ".repeat(width.saturating_sub(used)))
 }
 
 /// `truncateToWidth(text, max_width, "...")` for plain text: a clipped
 /// ellipsis when the width cannot hold it, else a prefix that fits
 /// `max_width - 3`.
 pub(super) fn truncate_plain(text: &str, max_width: usize) -> String {
-    if max_width == 0 {
-        return String::new();
+  if max_width == 0 {
+    return String::new();
+  }
+  if str_width(text) <= max_width {
+    return text.to_string();
+  }
+  let ellipsis = crate::glyphs::ELLIPSIS;
+  let ellipsis_width = str_width(ellipsis);
+  let (source, suffix, available) = if ellipsis_width >= max_width {
+    (ellipsis, "", max_width)
+  } else {
+    (text, ellipsis, max_width - ellipsis_width)
+  };
+  let mut out = String::new();
+  for c in source.chars() {
+    if str_width(&out) + char_width(c) > available {
+      break;
     }
-    if str_width(text) <= max_width {
-        return text.to_string();
-    }
-    let ellipsis = crate::glyphs::ELLIPSIS;
-    let ellipsis_width = str_width(ellipsis);
-    let (source, suffix, available) = if ellipsis_width >= max_width {
-        (ellipsis, "", max_width)
-    } else {
-        (text, ellipsis, max_width - ellipsis_width)
-    };
-    let mut out = String::new();
-    for c in source.chars() {
-        if str_width(&out) + char_width(c) > available {
-            break;
-        }
-        out.push(c);
-    }
-    out.push_str(suffix);
-    out
+    out.push(c);
+  }
+  out.push_str(suffix);
+  out
 }
 
 /// The context column for one row (TS `formatContextColumn`).
 fn context_column(usage: Option<ContextUsageSnapshot>, with_bar: bool) -> Vec<ClientSpan> {
-    let Some(usage) = usage else {
-        return vec![dim("-")];
-    };
-    let ContextUsageSnapshot::Known {
-        tokens,
-        percent,
-        context_window,
-    } = usage
-    else {
-        return vec![dim("unknown after compaction")];
-    };
-    let percent = percent.round();
-    let detail = format!(
-        "{}/{}",
-        crate::chrome::format_token_count(tokens),
-        crate::chrome::format_token_count(context_window)
-    );
-    let text = vec![raw_span(format!("{percent}% ")), dim(format!("({detail})"))];
-    if !with_bar {
-        return text;
-    }
-    let filled = ((percent / 100.0) * CONTEXT_BAR_WIDTH as f64)
-        .round()
-        .clamp(0.0, CONTEXT_BAR_WIDTH as f64) as usize;
-    let bar_color = if percent >= 80.0 {
-        ThemeColor::Warning
-    } else {
-        ThemeColor::Accent
-    };
-    let mut row = vec![
-        ClientSpan::colored(crate::glyphs::METER_ON.repeat(filled), bar_color),
-        dim(crate::glyphs::METER_OFF.repeat(CONTEXT_BAR_WIDTH - filled)),
-        raw_span(" "),
-    ];
-    row.extend(text);
-    row
+  let Some(usage) = usage else {
+    return vec![dim("-")];
+  };
+  let ContextUsageSnapshot::Known {
+    tokens,
+    percent,
+    context_window,
+  } = usage
+  else {
+    return vec![dim("unknown after compaction")];
+  };
+  let percent = percent.round();
+  let detail = format!(
+    "{}/{}",
+    crate::chrome::format_token_count(tokens),
+    crate::chrome::format_token_count(context_window)
+  );
+  let text = vec![raw_span(format!("{percent}% ")), dim(format!("({detail})"))];
+  if !with_bar {
+    return text;
+  }
+  let filled = ((percent / 100.0) * CONTEXT_BAR_WIDTH as f64)
+    .round()
+    .clamp(0.0, CONTEXT_BAR_WIDTH as f64) as usize;
+  let bar_color = if percent >= 80.0 {
+    ThemeColor::Warning
+  } else {
+    ThemeColor::Accent
+  };
+  let mut row = vec![
+    ClientSpan::colored(crate::glyphs::METER_ON.repeat(filled), bar_color),
+    dim(crate::glyphs::METER_OFF.repeat(CONTEXT_BAR_WIDTH - filled)),
+    raw_span(" "),
+  ];
+  row.extend(text);
+  row
 }
 
 fn sum_own_usage(node: &ContextNode, total: &mut UsageTotals) {
-    total.add_fold(&node.own_usage);
-    for child in &node.children {
-        sum_own_usage(child, total);
-    }
+  total.add_fold(&node.own_usage);
+  for child in &node.children {
+    sum_own_usage(child, total);
+  }
 }
 
 /// The whole tree's own usage summed per model (the `/context` Cost
@@ -322,44 +322,44 @@ fn sum_own_usage(node: &ContextNode, total: &mut UsageTotals) {
 /// (a foreign file): a partial breakdown would not add up to the
 /// displayed total, so the Cost section stays plain.
 fn sum_own_usage_by_model<'a>(node: &ContextNode<'a>, total: &mut Vec<ModelUsage<'a>>) {
-    for bucket in &node.own_usage_by_model {
-        if let Some(existing) = total
-            .iter_mut()
-            .find(|existing| existing.model == bucket.model)
-        {
-            existing.totals.add_fold(&bucket.totals);
-        } else {
-            total.push(*bucket);
-        }
+  for bucket in &node.own_usage_by_model {
+    if let Some(existing) = total
+      .iter_mut()
+      .find(|existing| existing.model == bucket.model)
+    {
+      existing.totals.add_fold(&bucket.totals);
+    } else {
+      total.push(*bucket);
     }
-    for child in &node.children {
-        sum_own_usage_by_model(child, total);
-    }
+  }
+  for child in &node.children {
+    sum_own_usage_by_model(child, total);
+  }
 }
 
 /// The tree's per-model buckets when they account for every billed row.
 fn tree_own_usage_by_model<'a>(root: &ContextNode<'a>) -> Option<Vec<ModelUsage<'a>>> {
-    fn billed(node: &ContextNode) -> bool {
-        node.own_usage.spent_tokens() > 0 || node.own_usage.cost_total > 0.0
-    }
-    fn covers(node: &ContextNode) -> bool {
-        (!billed(node) || !node.own_usage_by_model.is_empty()) && node.children.iter().all(covers)
-    }
-    if !covers(root) {
-        return None;
-    }
-    let mut total = Vec::new();
-    sum_own_usage_by_model(root, &mut total);
-    Some(total)
+  fn billed(node: &ContextNode) -> bool {
+    node.own_usage.spent_tokens() > 0 || node.own_usage.cost_total > 0.0
+  }
+  fn covers(node: &ContextNode) -> bool {
+    (!billed(node) || !node.own_usage_by_model.is_empty()) && node.children.iter().all(covers)
+  }
+  if !covers(root) {
+    return None;
+  }
+  let mut total = Vec::new();
+  sum_own_usage_by_model(root, &mut total);
+  Some(total)
 }
 
 /// The collapsed view's summary row (a deliberate TS delta): the hidden
 /// agents folded into one label and their spend, so the visible rows plus
 /// the summary still add up to the grand totals.
 struct HiddenAgents {
-    label: String,
-    tokens: String,
-    cost: String,
+  label: String,
+  tokens: String,
+  cost: String,
 }
 
 /// Which agent rows [`context_tree_rows`] renders -- this port's collapse
@@ -368,12 +368,12 @@ struct HiddenAgents {
 /// display bounded and names the command that renders the whole tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContextTreeScope {
-    /// The default: a tree over the row budget renders its highest-usage
-    /// rows, a summary row for the rest, and the expand hint; a tree
-    /// within the budget renders every row, exactly the TS shape.
-    Collapsed,
-    /// `/context all`: every row of every tree, whatever its size.
-    EveryAgent,
+  /// The default: a tree over the row budget renders its highest-usage
+  /// rows, a summary row for the rest, and the expand hint; a tree
+  /// within the budget renders every row, exactly the TS shape.
+  Collapsed,
+  /// `/context all`: every row of every tree, whatever its size.
+  EveryAgent,
 }
 
 /// The `/context` rows (TS `formatContextTree`): the agent tree with own
@@ -382,258 +382,258 @@ pub enum ContextTreeScope {
 /// `scope` is this port's collapse knob (see [`ContextTreeScope`]); TS
 /// has no collapse.
 pub fn context_tree_rows(tree: &Value, width: usize, scope: ContextTreeScope) -> Vec<ClientLine> {
-    let root = parse_context_node(tree);
-    let mut rows = flatten_tree(&root);
-    let agent_count = rows.len();
+  let root = parse_context_node(tree);
+  let mut rows = flatten_tree(&root);
+  let agent_count = rows.len();
 
-    // The collapse (a deliberate TS delta: TS renders every row): a tree
-    // over the row budget keeps its highest-usage rows -- spend decides
-    // which agents matter -- and folds the rest into the summary row
-    // under the table. Ties keep tree order (the sort is stable); the
-    // summary and the grand totals still cover the whole tree.
-    let mut summary: Option<HiddenAgents> = None;
-    if scope == ContextTreeScope::Collapsed && rows.len() > CONTEXT_ROW_BUDGET {
-        rows.sort_by(|left, right| {
-            right
-                .node
-                .own_usage
-                .spent_tokens()
-                .cmp(&left.node.own_usage.spent_tokens())
-                .then_with(|| {
-                    right
-                        .node
-                        .own_usage
-                        .cost_total
-                        .total_cmp(&left.node.own_usage.cost_total)
-                })
-        });
-        let hidden_count = rows.len() - CONTEXT_ROW_BUDGET;
-        let mut hidden_total = UsageTotals::default();
-        for row in &rows[CONTEXT_ROW_BUDGET..] {
-            hidden_total.add_fold(&row.node.own_usage);
-        }
-        let noun = if hidden_count == 1 { "agent" } else { "agents" };
-        summary = Some(HiddenAgents {
-            label: format!("{hidden_count} more {noun}"),
-            tokens: crate::chrome::format_token_count(hidden_total.spent_tokens()),
-            cost: format_cost(hidden_total.cost_total),
-        });
-        rows.truncate(CONTEXT_ROW_BUDGET);
+  // The collapse (a deliberate TS delta: TS renders every row): a tree
+  // over the row budget keeps its highest-usage rows -- spend decides
+  // which agents matter -- and folds the rest into the summary row
+  // under the table. Ties keep tree order (the sort is stable); the
+  // summary and the grand totals still cover the whole tree.
+  let mut summary: Option<HiddenAgents> = None;
+  if scope == ContextTreeScope::Collapsed && rows.len() > CONTEXT_ROW_BUDGET {
+    rows.sort_by(|left, right| {
+      right
+        .node
+        .own_usage
+        .spent_tokens()
+        .cmp(&left.node.own_usage.spent_tokens())
+        .then_with(|| {
+          right
+            .node
+            .own_usage
+            .cost_total
+            .total_cmp(&left.node.own_usage.cost_total)
+        })
+    });
+    let hidden_count = rows.len() - CONTEXT_ROW_BUDGET;
+    let mut hidden_total = UsageTotals::default();
+    for row in &rows[CONTEXT_ROW_BUDGET..] {
+      hidden_total.add_fold(&row.node.own_usage);
     }
+    let noun = if hidden_count == 1 { "agent" } else { "agents" };
+    summary = Some(HiddenAgents {
+      label: format!("{hidden_count} more {noun}"),
+      tokens: crate::chrome::format_token_count(hidden_total.spent_tokens()),
+      cost: format_cost(hidden_total.cost_total),
+    });
+    rows.truncate(CONTEXT_ROW_BUDGET);
+  }
 
-    let token_cells: Vec<String> = rows
-        .iter()
-        .map(|row| crate::chrome::format_token_count(row.node.own_usage.spent_tokens()))
-        .collect();
-    let cost_cells: Vec<String> = rows
-        .iter()
-        .map(|row| format_cost(row.node.own_usage.cost_total))
-        .collect();
-    let token_width = token_cells
-        .iter()
-        .map(String::len)
-        .chain(["tokens".len()])
-        .chain(summary.iter().map(|hidden| hidden.tokens.len()))
-        .max()
-        .unwrap_or_default();
-    let cost_width = cost_cells
-        .iter()
-        .map(String::len)
-        .chain(["cost".len()])
-        .chain(summary.iter().map(|hidden| hidden.cost.len()))
-        .max()
-        .unwrap_or_default();
-    // The per-row model column -- a deliberate TS delta (TS shows only the
-    // root's `Model:` line): the model decides the cost, so every agent
-    // row carries its bare model id, "-" when the node carries no model.
-    // The column appears only when at least one node has a model; a tree
-    // without model identity renders exactly the TS layout.
-    let model_width = rows
-        .iter()
-        .filter_map(|row| row.node.model)
-        .map(|model| str_width(model.bare_id()))
-        .max()
-        .map(|width| width.max("model".len()));
-    let max_label = rows
-        .iter()
-        .map(|row| row.prefix.chars().count() + 2 + str_width(row.node.label))
-        .chain(summary.iter().map(|hidden| 2 + str_width(&hidden.label)))
-        .max()
-        .unwrap_or_default();
-    let label_width = MIN_LABEL_WIDTH.max(
-        max_label.min(
-            width
-                .saturating_sub(token_width)
-                .saturating_sub(cost_width)
-                .saturating_sub(model_width.map_or(0, |width| width + 2))
-                .saturating_sub(28),
-        ),
-    );
+  let token_cells: Vec<String> = rows
+    .iter()
+    .map(|row| crate::chrome::format_token_count(row.node.own_usage.spent_tokens()))
+    .collect();
+  let cost_cells: Vec<String> = rows
+    .iter()
+    .map(|row| format_cost(row.node.own_usage.cost_total))
+    .collect();
+  let token_width = token_cells
+    .iter()
+    .map(String::len)
+    .chain(["tokens".len()])
+    .chain(summary.iter().map(|hidden| hidden.tokens.len()))
+    .max()
+    .unwrap_or_default();
+  let cost_width = cost_cells
+    .iter()
+    .map(String::len)
+    .chain(["cost".len()])
+    .chain(summary.iter().map(|hidden| hidden.cost.len()))
+    .max()
+    .unwrap_or_default();
+  // The per-row model column -- a deliberate TS delta (TS shows only the
+  // root's `Model:` line): the model decides the cost, so every agent
+  // row carries its bare model id, "-" when the node carries no model.
+  // The column appears only when at least one node has a model; a tree
+  // without model identity renders exactly the TS layout.
+  let model_width = rows
+    .iter()
+    .filter_map(|row| row.node.model)
+    .map(|model| str_width(model.bare_id()))
+    .max()
+    .map(|width| width.max("model".len()));
+  let max_label = rows
+    .iter()
+    .map(|row| row.prefix.chars().count() + 2 + str_width(row.node.label))
+    .chain(summary.iter().map(|hidden| 2 + str_width(&hidden.label)))
+    .max()
+    .unwrap_or_default();
+  let label_width = MIN_LABEL_WIDTH.max(
+    max_label.min(
+      width
+        .saturating_sub(token_width)
+        .saturating_sub(cost_width)
+        .saturating_sub(model_width.map_or(0, |width| width + 2))
+        .saturating_sub(28),
+    ),
+  );
 
-    let mut lines: Vec<ClientLine> = vec![vec![raw_span("Context")], vec![]];
-    if let Some(Model { provider, id }) = root.model {
-        lines.push(vec![dim("Model:"), raw_span(format!(" {provider}/{id}"))]);
-        lines.push(vec![]);
-    }
-    let mut header = format!("  {}", pad_end("agent", label_width));
-    if let Some(model_width) = model_width {
-        let _ = write!(header, "  {}", pad_end("model", model_width));
-    }
-    let _ = write!(
-        header,
-        "  {}  {}  context",
-        pad_start("tokens", token_width),
-        pad_start("cost", cost_width)
-    );
-    lines.push(vec![dim(header)]);
-    // Agent and summary rows differ in their labels and token style,
-    // but share every column boundary and the dimmed cost.
-    let spend_row =
-        |mut spans: ClientLine, model: Option<Model<'_>>, tokens: ClientSpan, cost: String| {
-            let label_used: usize = spans.iter().map(|span| str_width(&span.text)).sum();
-            spans.push(raw_span(format!(
-                "{}  ",
-                " ".repeat((label_width + 2).saturating_sub(label_used))
-            )));
-            if let Some(model_width) = model_width {
-                spans.push(dim(pad_end(model.map_or("-", Model::bare_id), model_width)));
-                spans.push(raw_span("  "));
-            }
-            spans.push(tokens);
-            spans.push(raw_span("  "));
-            spans.push(raw_span(
-                " ".repeat(cost_width.saturating_sub(str_width(&cost))),
-            ));
-            spans.push(dim(cost));
-            spans.push(raw_span("  "));
-            spans
-        };
-    for ((row, tokens), cost) in rows.into_iter().zip(token_cells).zip(cost_cells) {
-        let label_space = label_width
-            .saturating_sub(row.prefix.chars().count())
-            .saturating_sub(2)
-            .max(1);
-        let label = truncate_plain(row.node.label, label_space);
-        let (icon, icon_color) = status_icon(row.node.status);
-        // TS padEndAnsi/padStartAnsi pad with plain spaces OUTSIDE the
-        // color codes, so the padding renders with the default foreground.
-        let label_spans = vec![
-            dim(row.prefix),
-            ClientSpan::colored(icon, icon_color),
-            raw_span(format!(" {label}")),
-        ];
-        let mut spans = spend_row(
-            label_spans,
-            row.node.model,
-            raw_span(pad_start(&tokens, token_width)),
-            cost,
-        );
-        spans.extend(context_column(
-            row.node.context_usage,
-            row.node.id == "root",
-        ));
-        lines.push(spans);
-    }
-
-    if let Some(hidden) = summary {
-        // The summary row (the hidden agents' folded spend, so the
-        // visible rows plus the summary still add up to the totals) and
-        // the expand affordance: the whole tree stays one command away.
-        let label_space = label_width.saturating_sub(2).max(1);
-        let label = truncate_plain(&hidden.label, label_space);
-        let mut spans = spend_row(
-            vec![dim("..."), dim(format!(" {label}"))],
-            None,
-            dim(pad_start(&hidden.tokens, token_width)),
-            hidden.cost,
-        );
-        spans.push(dim("-"));
-        lines.push(spans);
-        lines.push(vec![dim("Use /context all to show every agent.")]);
-    }
-
-    let mut totals = UsageTotals::default();
-    sum_own_usage(&root, &mut totals);
-    let mut total_line = vec![
-        dim("Total:"),
-        raw_span(format!(
-            " {} tokens ",
-            crate::chrome::format_token_count(totals.spent_tokens())
-        )),
-        dim("-"),
-        raw_span(format!(" {}", format_cost(totals.cost_total))),
+  let mut lines: Vec<ClientLine> = vec![vec![raw_span("Context")], vec![]];
+  if let Some(Model { provider, id }) = root.model {
+    lines.push(vec![dim("Model:"), raw_span(format!(" {provider}/{id}"))]);
+    lines.push(vec![]);
+  }
+  let mut header = format!("  {}", pad_end("agent", label_width));
+  if let Some(model_width) = model_width {
+    let _ = write!(header, "  {}", pad_end("model", model_width));
+  }
+  let _ = write!(
+    header,
+    "  {}  {}  context",
+    pad_start("tokens", token_width),
+    pad_start("cost", cost_width)
+  );
+  lines.push(vec![dim(header)]);
+  // Agent and summary rows differ in their labels and token style,
+  // but share every column boundary and the dimmed cost.
+  let spend_row =
+    |mut spans: ClientLine, model: Option<Model<'_>>, tokens: ClientSpan, cost: String| {
+      let label_used: usize = spans.iter().map(|span| str_width(&span.text)).sum();
+      spans.push(raw_span(format!(
+        "{}  ",
+        " ".repeat((label_width + 2).saturating_sub(label_used))
+      )));
+      if let Some(model_width) = model_width {
+        spans.push(dim(pad_end(model.map_or("-", Model::bare_id), model_width)));
+        spans.push(raw_span("  "));
+      }
+      spans.push(tokens);
+      spans.push(raw_span("  "));
+      spans.push(raw_span(
+        " ".repeat(cost_width.saturating_sub(str_width(&cost))),
+      ));
+      spans.push(dim(cost));
+      spans.push(raw_span("  "));
+      spans
+    };
+  for ((row, tokens), cost) in rows.into_iter().zip(token_cells).zip(cost_cells) {
+    let label_space = label_width
+      .saturating_sub(row.prefix.chars().count())
+      .saturating_sub(2)
+      .max(1);
+    let label = truncate_plain(row.node.label, label_space);
+    let (icon, icon_color) = status_icon(row.node.status);
+    // TS padEndAnsi/padStartAnsi pad with plain spaces OUTSIDE the
+    // color codes, so the padding renders with the default foreground.
+    let label_spans = vec![
+      dim(row.prefix),
+      ClientSpan::colored(icon, icon_color),
+      raw_span(format!(" {label}")),
     ];
-    if agent_count > 1 {
-        total_line.push(dim(format!(" across {agent_count} agents")));
-    }
-    lines.push(vec![]);
-    lines.push(total_line);
+    let mut spans = spend_row(
+      label_spans,
+      row.node.model,
+      raw_span(pad_start(&tokens, token_width)),
+      cost,
+    );
+    spans.extend(context_column(
+      row.node.context_usage,
+      row.node.id == "root",
+    ));
+    lines.push(spans);
+  }
 
+  if let Some(hidden) = summary {
+    // The summary row (the hidden agents' folded spend, so the
+    // visible rows plus the summary still add up to the totals) and
+    // the expand affordance: the whole tree stays one command away.
+    let label_space = label_width.saturating_sub(2).max(1);
+    let label = truncate_plain(&hidden.label, label_space);
+    let mut spans = spend_row(
+      vec![dim("..."), dim(format!(" {label}"))],
+      None,
+      dim(pad_start(&hidden.tokens, token_width)),
+      hidden.cost,
+    );
+    spans.push(dim("-"));
+    lines.push(spans);
+    lines.push(vec![dim("Use /context all to show every agent.")]);
+  }
+
+  let mut totals = UsageTotals::default();
+  sum_own_usage(&root, &mut totals);
+  let mut total_line = vec![
+    dim("Total:"),
+    raw_span(format!(
+      " {} tokens ",
+      crate::chrome::format_token_count(totals.spent_tokens())
+    )),
+    dim("-"),
+    raw_span(format!(" {}", format_cost(totals.cost_total))),
+  ];
+  if agent_count > 1 {
+    total_line.push(dim(format!(" across {agent_count} agents")));
+  }
+  lines.push(vec![]);
+  lines.push(total_line);
+
+  lines.push(vec![]);
+  lines.push(vec![raw_span("Tokens")]);
+  for (label, value) in [("Input:", totals.input), ("Output:", totals.output)] {
+    lines.push(vec![dim(label), raw_span(format!(" {}", grouped(value)))]);
+  }
+  for (label, value) in [
+    ("Cache Read:", totals.cache_read),
+    ("Cache Write:", totals.cache_write),
+  ] {
+    if value > 0 {
+      lines.push(vec![dim(label), raw_span(format!(" {}", grouped(value)))]);
+    }
+  }
+  lines.push(vec![
+    dim("Total:"),
+    raw_span(format!(" {}", grouped(totals.spent_tokens()))),
+  ]);
+
+  if totals.cost_total > 0.0 {
     lines.push(vec![]);
-    lines.push(vec![raw_span("Tokens")]);
-    for (label, value) in [("Input:", totals.input), ("Output:", totals.output)] {
-        lines.push(vec![dim(label), raw_span(format!(" {}", grouped(value)))]);
-    }
-    for (label, value) in [
-        ("Cache Read:", totals.cache_read),
-        ("Cache Write:", totals.cache_write),
-    ] {
-        if value > 0 {
-            lines.push(vec![dim(label), raw_span(format!(" {}", grouped(value)))]);
-        }
-    }
+    lines.push(vec![raw_span("Cost")]);
     lines.push(vec![
-        dim("Total:"),
-        raw_span(format!(" {}", grouped(totals.spent_tokens()))),
+      dim("Total:"),
+      raw_span(format!(" ${}", js_to_fixed(totals.cost_total, 4))),
     ]);
-
-    if totals.cost_total > 0.0 {
-        lines.push(vec![]);
-        lines.push(vec![raw_span("Cost")]);
+    // The per-model breakdown (the model mix decides the cost): the
+    // whole tree's per-model buckets, most expensive model first.
+    // Rendered only when the daemon sent buckets and the tree used
+    // more than one model -- a single-model tree already names its
+    // model in the `Model:` line and renders exactly TS.
+    let by_model = tree_own_usage_by_model(&root);
+    if let Some(mut by_model) = by_model.filter(|by_model| by_model.len() > 1) {
+      by_model.sort_by(|a, b| {
+        b.totals
+          .cost_total
+          .total_cmp(&a.totals.cost_total)
+          .then_with(|| a.model.cmp(&b.model))
+      });
+      for bucket in &by_model {
         lines.push(vec![
-            dim("Total:"),
-            raw_span(format!(" ${}", js_to_fixed(totals.cost_total, 4))),
+          dim(format!("{}/{}:", bucket.model.provider, bucket.model.id)),
+          raw_span(format!(" ${}", js_to_fixed(bucket.totals.cost_total, 4))),
         ]);
-        // The per-model breakdown (the model mix decides the cost): the
-        // whole tree's per-model buckets, most expensive model first.
-        // Rendered only when the daemon sent buckets and the tree used
-        // more than one model -- a single-model tree already names its
-        // model in the `Model:` line and renders exactly TS.
-        let by_model = tree_own_usage_by_model(&root);
-        if let Some(mut by_model) = by_model.filter(|by_model| by_model.len() > 1) {
-            by_model.sort_by(|a, b| {
-                b.totals
-                    .cost_total
-                    .total_cmp(&a.totals.cost_total)
-                    .then_with(|| a.model.cmp(&b.model))
-            });
-            for bucket in &by_model {
-                lines.push(vec![
-                    dim(format!("{}/{}:", bucket.model.provider, bucket.model.id)),
-                    raw_span(format!(" ${}", js_to_fixed(bucket.totals.cost_total, 4))),
-                ]);
-            }
-        }
+      }
     }
+  }
 
-    if let Some(root_context) = root.context_usage {
-        lines.push(vec![]);
-        lines.push(vec![raw_span("Context")]);
-        let current = match root_context {
-            ContextUsageSnapshot::Known {
-                tokens,
-                percent,
-                context_window,
-            } => format!(
-                " {} / {} ({}%)",
-                grouped(tokens),
-                grouped(context_window),
-                js_tenth(percent)
-            ),
-            ContextUsageSnapshot::Unknown => " unknown after compaction".to_string(),
-        };
-        lines.push(vec![dim("Current:"), raw_span(current)]);
-    }
+  if let Some(root_context) = root.context_usage {
+    lines.push(vec![]);
+    lines.push(vec![raw_span("Context")]);
+    let current = match root_context {
+      ContextUsageSnapshot::Known {
+        tokens,
+        percent,
+        context_window,
+      } => format!(
+        " {} / {} ({}%)",
+        grouped(tokens),
+        grouped(context_window),
+        js_tenth(percent)
+      ),
+      ContextUsageSnapshot::Unknown => " unknown after compaction".to_string(),
+    };
+    lines.push(vec![dim("Current:"), raw_span(current)]);
+  }
 
-    lines
+  lines
 }

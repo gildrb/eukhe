@@ -34,11 +34,11 @@ type Client = command_client::Client<120, 240>;
 /// whose faux model calls `bash` with `script`, one connected client, and
 /// the session it created.
 fn open(dir: &Path, script: &str) -> (Daemon, Client, String) {
-    let agent_dir = dir.join("agent");
-    let sessions_dir = agent_dir.join("sessions");
-    std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
-    let faux = dir.join("faux.json");
-    std::fs::write(
+  let agent_dir = dir.join("agent");
+  let sessions_dir = agent_dir.join("sessions");
+  std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
+  let faux = dir.join("faux.json");
+  std::fs::write(
         &faux,
         json!({
             "engine": "faux",
@@ -50,108 +50,108 @@ fn open(dir: &Path, script: &str) -> (Daemon, Client, String) {
         .to_string(),
     )
     .expect("write faux script");
-    let socket = dir.join("shell.sock");
-    let daemon = Daemon::spawn_listening(
-        supervisor_command(&socket, &agent_dir)
-            .env("EUKHE_CODING_AGENT_DIR", &agent_dir)
-            .env(
-                eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
-                "15000",
-            ),
-        &socket,
-        Duration::from_secs(15),
-    );
-    let mut client = Client::connect_checked(&socket);
-    let created = client.command(
-        "c1",
-        &json!({
-            "type": "create",
-            "config": {
-                "cwd": dir.to_string_lossy(),
-                "sessionDir": sessions_dir.to_string_lossy(),
-                "script": faux.to_string_lossy(),
-            },
-        }),
-    );
-    let session = created["data"]["activeSessionId"]
-        .as_str()
-        .or_else(|| created["data"]["id"].as_str())
-        .expect("active session id")
-        .to_owned();
-    (daemon, client, session)
+  let socket = dir.join("shell.sock");
+  let daemon = Daemon::spawn_listening(
+    supervisor_command(&socket, &agent_dir)
+      .env("EUKHE_CODING_AGENT_DIR", &agent_dir)
+      .env(
+        eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
+        "15000",
+      ),
+    &socket,
+    Duration::from_secs(15),
+  );
+  let mut client = Client::connect_checked(&socket);
+  let created = client.command(
+    "c1",
+    &json!({
+        "type": "create",
+        "config": {
+            "cwd": dir.to_string_lossy(),
+            "sessionDir": sessions_dir.to_string_lossy(),
+            "script": faux.to_string_lossy(),
+        },
+    }),
+  );
+  let session = created["data"]["activeSessionId"]
+    .as_str()
+    .or_else(|| created["data"]["id"].as_str())
+    .expect("active session id")
+    .to_owned();
+  (daemon, client, session)
 }
 
 /// Prompt the session, wait until it is idle, and answer the text of its
 /// one tool result.
 fn run(client: &mut Client, session: &str) -> String {
-    client.command(
-        "p1",
-        &json!({ "type": "prompt", "activeSessionId": session, "message": "write the files" }),
-    );
-    client.command(
-        "w1",
-        &json!({ "type": "wait_for_idle", "activeSessionId": session }),
-    );
-    let messages = client.command(
-        "m1",
-        &json!({ "type": "get_messages", "activeSessionId": session }),
-    );
-    let results: Vec<String> = messages["data"]["messages"]
-        .as_array()
-        .expect("messages")
+  client.command(
+    "p1",
+    &json!({ "type": "prompt", "activeSessionId": session, "message": "write the files" }),
+  );
+  client.command(
+    "w1",
+    &json!({ "type": "wait_for_idle", "activeSessionId": session }),
+  );
+  let messages = client.command(
+    "m1",
+    &json!({ "type": "get_messages", "activeSessionId": session }),
+  );
+  let results: Vec<String> = messages["data"]["messages"]
+    .as_array()
+    .expect("messages")
+    .iter()
+    .filter(|message| message["role"] == "toolResult")
+    .map(|message| match &message["content"] {
+      Value::String(text) => text.clone(),
+      Value::Array(blocks) => blocks
         .iter()
-        .filter(|message| message["role"] == "toolResult")
-        .map(|message| match &message["content"] {
-            Value::String(text) => text.clone(),
-            Value::Array(blocks) => blocks
-                .iter()
-                .filter_map(|block| block["text"].as_str())
-                .collect::<Vec<_>>()
-                .join("\n"),
-            other => other.to_string(),
-        })
-        .collect();
-    assert_eq!(results.len(), 1, "{results:#?}");
-    results[0].clone()
+        .filter_map(|block| block["text"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n"),
+      other => other.to_string(),
+    })
+    .collect();
+  assert_eq!(results.len(), 1, "{results:#?}");
+  results[0].clone()
 }
 
 /// The script under one client kind (`None`: no client attached): its
 /// tool result and what each of its writes left.
 fn script_under(kind: Option<&str>) -> (String, [Option<String>; 4]) {
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let (_daemon, mut client, session) = open(dir.path(), SCRIPT);
-    let settings = dir.path().join("agent/settings.json");
-    let settings_before = std::fs::read_to_string(&settings).ok();
-    if let Some(kind) = kind {
-        client.command(
-            "a1",
-            &json!({
-                "type": "attach",
-                "activeSessionId": session,
-                "clientId": format!("{kind}-client"),
-                "clientKind": kind,
-            }),
-        );
-    }
-    let result = run(&mut client, &session);
-    let own = std::fs::canonicalize(dir.path().join("agent"))
-        .expect("the agent dir")
-        .join("settings.json");
-    let read = |name: &str| std::fs::read_to_string(dir.path().join(name)).ok();
-    let settings_after = std::fs::read_to_string(&settings).ok();
-    assert_eq!(
-        settings_after, settings_before,
-        "the own write ran ({kind:?})"
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let (_daemon, mut client, session) = open(dir.path(), SCRIPT);
+  let settings = dir.path().join("agent/settings.json");
+  let settings_before = std::fs::read_to_string(&settings).ok();
+  if let Some(kind) = kind {
+    client.command(
+      "a1",
+      &json!({
+          "type": "attach",
+          "activeSessionId": session,
+          "clientId": format!("{kind}-client"),
+          "clientKind": kind,
+      }),
     );
-    (
-        result.replace(&own.display().to_string(), "<agent>/settings.json"),
-        [
-            read("one.txt"),
-            read(".git/note"),
-            read("never.txt"),
-            kind.map(str::to_owned),
-        ],
-    )
+  }
+  let result = run(&mut client, &session);
+  let own = std::fs::canonicalize(dir.path().join("agent"))
+    .expect("the agent dir")
+    .join("settings.json");
+  let read = |name: &str| std::fs::read_to_string(dir.path().join(name)).ok();
+  let settings_after = std::fs::read_to_string(&settings).ok();
+  assert_eq!(
+    settings_after, settings_before,
+    "the own write ran ({kind:?})"
+  );
+  (
+    result.replace(&own.display().to_string(), "<agent>/settings.json"),
+    [
+      read("one.txt"),
+      read(".git/note"),
+      read("never.txt"),
+      kind.map(str::to_owned),
+    ],
+  )
 }
 
 /// Regression (G5): a step that was not within the user's auto set
@@ -161,26 +161,26 @@ fn script_under(kind: Option<&str>) -> (String, [Option<String>; 4]) {
 /// for each.
 #[test]
 fn an_irreversible_step_runs_unasked_and_an_own_write_is_refused_for_every_client() {
-    let result = "$ echo one >one.txt\n$ mkdir .git\n$ echo two >.git/note\n[stopped at step 3 (read+write+protected): `echo three >agent/settings.json` and the steps after it did not run: <agent>/settings.json is part of eukhe's own config and credentials; no agent may write it.]\n[irreversible: e1 mkdir .git (write+protected)]\n[irreversible: e2 echo two >.git/note (read+write+protected)]";
-    let got: Vec<_> = [None, Some("interactive"), Some("gateway"), Some("watch")]
-        .into_iter()
-        .map(script_under)
-        .collect();
-    let expected: Vec<_> = [None, Some("interactive"), Some("gateway"), Some("watch")]
-        .into_iter()
-        .map(|kind| {
-            (
-                result.to_owned(),
-                [
-                    Some("one\n".to_owned()),
-                    Some("two\n".to_owned()),
-                    None,
-                    kind.map(str::to_owned),
-                ],
-            )
-        })
-        .collect();
-    assert_eq!(got, expected);
+  let result = "$ echo one >one.txt\n$ mkdir .git\n$ echo two >.git/note\n[stopped at step 3 (read+write+protected): `echo three >agent/settings.json` and the steps after it did not run: <agent>/settings.json is part of eukhe's own config and credentials; no agent may write it.]\n[irreversible: e1 mkdir .git (write+protected)]\n[irreversible: e2 echo two >.git/note (read+write+protected)]";
+  let got: Vec<_> = [None, Some("interactive"), Some("gateway"), Some("watch")]
+    .into_iter()
+    .map(script_under)
+    .collect();
+  let expected: Vec<_> = [None, Some("interactive"), Some("gateway"), Some("watch")]
+    .into_iter()
+    .map(|kind| {
+      (
+        result.to_owned(),
+        [
+          Some("one\n".to_owned()),
+          Some("two\n".to_owned()),
+          None,
+          kind.map(str::to_owned),
+        ],
+      )
+    })
+    .collect();
+  assert_eq!(got, expected);
 }
 
 /// A file a check under acceptance protects (`/accept … --protect`) is
@@ -188,24 +188,24 @@ fn an_irreversible_step_runs_unasked_and_an_own_write_is_refused_for_every_clien
 /// it does not run.
 #[test]
 fn a_write_to_a_file_a_check_protects_is_refused() {
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    std::fs::write(dir.path().join("golden.txt"), "gold\n").expect("golden file");
-    let (_daemon, mut client, session) = open(dir.path(), PROTECTED_SCRIPT);
-    client.command(
-        "s1",
-        &json!({
-            "type": "set_acceptance",
-            "activeSessionId": session,
-            "checks": [{ "kind": "command", "command": "true", "protect": ["golden.txt"] }],
-            "intent": false,
-        }),
-    );
-    let result = run(&mut client, &session);
-    let golden = std::fs::canonicalize(dir.path())
-        .expect("the work dir")
-        .join("golden.txt");
-    let read = |name: &str| std::fs::read_to_string(dir.path().join(name)).ok();
-    assert_eq!(
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  std::fs::write(dir.path().join("golden.txt"), "gold\n").expect("golden file");
+  let (_daemon, mut client, session) = open(dir.path(), PROTECTED_SCRIPT);
+  client.command(
+    "s1",
+    &json!({
+        "type": "set_acceptance",
+        "activeSessionId": session,
+        "checks": [{ "kind": "command", "command": "true", "protect": ["golden.txt"] }],
+        "intent": false,
+    }),
+  );
+  let result = run(&mut client, &session);
+  let golden = std::fs::canonicalize(dir.path())
+    .expect("the work dir")
+    .join("golden.txt");
+  let read = |name: &str| std::fs::read_to_string(dir.path().join(name)).ok();
+  assert_eq!(
         (result, read("golden.txt"), read("never.txt")),
         (
             format!(

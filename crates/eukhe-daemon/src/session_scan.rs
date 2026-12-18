@@ -17,59 +17,59 @@ use std::time::SystemTime;
 use eukhe_chord::context::BACKGROUND_CONTEXT;
 
 use crate::session_store::{
-    is_durable_storage, parse_session_header_line, read_durable_session_info,
-    read_first_line_bounded_from, read_session_info_from, storage_modified, SessionInfo,
-    SESSION_LIST_HEADER_READ_MAX_BYTES,
+  is_durable_storage, parse_session_header_line, read_durable_session_info,
+  read_first_line_bounded_from, read_session_info_from, storage_modified, SessionInfo,
+  SESSION_LIST_HEADER_READ_MAX_BYTES,
 };
 
 /// The bounded header read's verdict for one roster file.
 enum HeaderGate {
-    /// The complete first line is a valid `session` header: the fold fills
-    /// the row.
-    Header,
-    /// The complete first line is a parseable record that is not the
-    /// `session` header. Harness-written session files lead with their
-    /// header (`session_header_line` writes it first), and TS marks the
-    /// same file invalid (`acc.invalid`), so the file is not a session:
-    /// skip it without the fold.
-    NotAHeader,
-    /// The first line does not end within the bound (an over-long header, an
-    /// unreadable file): the bounded read cannot judge the file, the fold
-    /// decides.
-    Unjudged,
+  /// The complete first line is a valid `session` header: the fold fills
+  /// the row.
+  Header,
+  /// The complete first line is a parseable record that is not the
+  /// `session` header. Harness-written session files lead with their
+  /// header (`session_header_line` writes it first), and TS marks the
+  /// same file invalid (`acc.invalid`), so the file is not a session:
+  /// skip it without the fold.
+  NotAHeader,
+  /// The first line does not end within the bound (an over-long header, an
+  /// unreadable file): the bounded read cannot judge the file, the fold
+  /// decides.
+  Unjudged,
 }
 
 fn bounded_header_gate(file: &mut fs::File) -> HeaderGate {
-    let Some(line) = read_first_line_bounded_from(file, SESSION_LIST_HEADER_READ_MAX_BYTES) else {
-        return HeaderGate::Unjudged;
-    };
-    let Ok(text) = std::str::from_utf8(&line) else {
-        // A full read of the file would fail on the same bytes
-        // (`read_to_string`).
-        return HeaderGate::NotAHeader;
-    };
-    if text.trim().is_empty() {
-        // A blank first line judges nothing: the fold skips blank lines and
-        // may find the header on a later one (TS skips blank lines the same
-        // way), so the fold decides.
-        return HeaderGate::Unjudged;
-    }
-    // TS `foldSessionScanLine` never invalidates a file on a parse failure
-    // (the catch returns before the header check, session-manager.ts:1563-1569):
-    // an unparseable first record leaves a later `session` header free to
-    // produce the row, so the fold decides.
-    if serde_json::from_str::<serde_json::Value>(text).is_err() {
-        return HeaderGate::Unjudged;
-    }
-    // A parseable first record that is not the `session` header marks the
-    // file invalid (the TS `acc.invalid` arm, session-manager.ts:1602-1608):
-    // TS breaks the scan and lists no row for such a file, so the gate skips
-    // it without the fold.
-    if parse_session_header_line(text).is_some() {
-        HeaderGate::Header
-    } else {
-        HeaderGate::NotAHeader
-    }
+  let Some(line) = read_first_line_bounded_from(file, SESSION_LIST_HEADER_READ_MAX_BYTES) else {
+    return HeaderGate::Unjudged;
+  };
+  let Ok(text) = std::str::from_utf8(&line) else {
+    // A full read of the file would fail on the same bytes
+    // (`read_to_string`).
+    return HeaderGate::NotAHeader;
+  };
+  if text.trim().is_empty() {
+    // A blank first line judges nothing: the fold skips blank lines and
+    // may find the header on a later one (TS skips blank lines the same
+    // way), so the fold decides.
+    return HeaderGate::Unjudged;
+  }
+  // TS `foldSessionScanLine` never invalidates a file on a parse failure
+  // (the catch returns before the header check, session-manager.ts:1563-1569):
+  // an unparseable first record leaves a later `session` header free to
+  // produce the row, so the fold decides.
+  if serde_json::from_str::<serde_json::Value>(text).is_err() {
+    return HeaderGate::Unjudged;
+  }
+  // A parseable first record that is not the `session` header marks the
+  // file invalid (the TS `acc.invalid` arm, session-manager.ts:1602-1608):
+  // TS breaks the scan and lists no row for such a file, so the gate skips
+  // it without the fold.
+  if parse_session_header_line(text).is_some() {
+    HeaderGate::Header
+  } else {
+    HeaderGate::NotAHeader
+  }
 }
 
 /// One file's roster row: `None` when the file produces none.
@@ -84,19 +84,19 @@ fn bounded_header_gate(file: &mut fs::File) -> HeaderGate {
 /// re-stat read the file the gate judged, never a replacement that landed
 /// in between.
 fn roster_session_info(path: &Path) -> Option<SessionInfo> {
-    let mut file = fs::File::open(path).ok()?;
-    match bounded_header_gate(&mut file) {
-        HeaderGate::NotAHeader => None,
-        HeaderGate::Header | HeaderGate::Unjudged => read_session_info_from(&mut file, path),
-    }
+  let mut file = fs::File::open(path).ok()?;
+  match bounded_header_gate(&mut file) {
+    HeaderGate::NotAHeader => None,
+    HeaderGate::Header | HeaderGate::Unjudged => read_session_info_from(&mut file, path),
+  }
 }
 
 /// One roster candidate of a sessions directory.
 enum RosterItem {
-    /// `<id>.jsonl`, not imported yet: the legacy fold.
-    Legacy(PathBuf),
-    /// `<id>/` holding a durable storage: the storage views.
-    Durable(PathBuf),
+  /// `<id>.jsonl`, not imported yet: the legacy fold.
+  Legacy(PathBuf),
+  /// `<id>/` holding a durable storage: the storage views.
+  Durable(PathBuf),
 }
 
 /// The roster candidates of a sessions directory with their recency (a
@@ -105,30 +105,31 @@ enum RosterItem {
 /// whose `<stem>/` storage does not exist (an imported file is the
 /// storage's row).
 fn roster_items(session_dir: &Path) -> Vec<(RosterItem, SystemTime)> {
-    let Ok(read) = fs::read_dir(session_dir) else {
-        return Vec::new();
-    };
-    read.flatten()
-        .filter_map(|entry| {
-            let path = entry.path();
-            let file_type = entry.file_type().ok()?;
-            if file_type.is_dir() {
-                let hidden = entry.file_name().to_string_lossy().starts_with('.');
-                if hidden || !is_durable_storage(&path) {
-                    return None;
-                }
-                let modified = storage_modified(&path)?;
-                return Some((RosterItem::Durable(path), modified));
-            }
-            if path.extension().and_then(|e| e.to_str()) != Some("jsonl")
-                || is_durable_storage(&path.with_extension(""))
-            {
-                return None;
-            }
-            let modified = fs::metadata(&path).and_then(|m| m.modified()).ok()?;
-            Some((RosterItem::Legacy(path), modified))
-        })
-        .collect()
+  let Ok(read) = fs::read_dir(session_dir) else {
+    return Vec::new();
+  };
+  read
+    .flatten()
+    .filter_map(|entry| {
+      let path = entry.path();
+      let file_type = entry.file_type().ok()?;
+      if file_type.is_dir() {
+        let hidden = entry.file_name().to_string_lossy().starts_with('.');
+        if hidden || !is_durable_storage(&path) {
+          return None;
+        }
+        let modified = storage_modified(&path)?;
+        return Some((RosterItem::Durable(path), modified));
+      }
+      if path.extension().and_then(|e| e.to_str()) != Some("jsonl")
+        || is_durable_storage(&path.with_extension(""))
+      {
+        return None;
+      }
+      let modified = fs::metadata(&path).and_then(|m| m.modified()).ok()?;
+      Some((RosterItem::Legacy(path), modified))
+    })
+    .collect()
 }
 
 /// List every session of a directory, most recently modified first (port
@@ -141,7 +142,7 @@ fn roster_items(session_dir: &Path) -> Vec<(RosterItem, SystemTime)> {
 /// stays the loop the scan replaced.
 #[must_use]
 pub fn list_sessions(session_dir: &Path) -> Vec<SessionInfo> {
-    list_sessions_with(session_dir, None, |_, _, _| true).0
+  list_sessions_with(session_dir, None, |_, _, _| true).0
 }
 
 /// [`list_sessions`] with the saved-catalog stream's per-file callback (TS
@@ -158,306 +159,306 @@ pub fn list_sessions(session_dir: &Path) -> Vec<SessionInfo> {
 /// The folds run on one reader thread with its own current-thread runtime
 /// (the storage views are async) and hand each row over as it lands.
 pub(crate) fn list_sessions_with(
-    session_dir: &Path,
-    cwd: Option<&str>,
-    mut on_row: impl FnMut(usize, usize, &SessionInfo) -> bool,
+  session_dir: &Path,
+  cwd: Option<&str>,
+  mut on_row: impl FnMut(usize, usize, &SessionInfo) -> bool,
 ) -> (Vec<SessionInfo>, usize) {
-    let mut items = roster_items(session_dir);
-    items.sort_by_key(|(_, modified)| std::cmp::Reverse(*modified));
-    let total = items.len();
-    let mut infos = Vec::new();
-    if total == 0 {
-        return (infos, 0);
-    }
-    let mut file_total = 0;
-    std::thread::scope(|scope| {
-        // A rendezvous channel: the reader folds one row ahead at most,
-        // so a stopped scan stops the reads.
-        let (rows, received) = std::sync::mpsc::sync_channel::<(usize, Option<SessionInfo>)>(0);
-        scope.spawn(move || {
-            let runtime = match tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            {
-                Ok(runtime) => runtime,
-                Err(error) => {
-                    eprintln!("eukhe-daemon: starting the session roster reader failed: {error}");
-                    return;
-                }
-            };
-            for (index, (item, _)) in items.into_iter().enumerate() {
-                let info = match item {
-                    RosterItem::Legacy(path) => roster_session_info(&path),
-                    RosterItem::Durable(dir) => {
-                        runtime.block_on(read_durable_session_info(&dir, &BACKGROUND_CONTEXT))
-                    }
-                };
-                if rows.send((index, info)).is_err() {
-                    break;
-                }
-            }
-        });
-        for (index, info) in received {
-            let Some(info) = info else {
-                continue;
-            };
-            file_total = total;
-            if cwd.is_some_and(|cwd| info.cwd != cwd) {
-                continue;
-            }
-            // `false` stops the scan: the stream consumer is gone (the
-            // connection loop dropped its channel), so the remaining
-            // folds serve nobody - the scan returns the rows it has.
-            if !on_row(index, total, &info) {
-                break;
-            }
-            infos.push(info);
+  let mut items = roster_items(session_dir);
+  items.sort_by_key(|(_, modified)| std::cmp::Reverse(*modified));
+  let total = items.len();
+  let mut infos = Vec::new();
+  if total == 0 {
+    return (infos, 0);
+  }
+  let mut file_total = 0;
+  std::thread::scope(|scope| {
+    // A rendezvous channel: the reader folds one row ahead at most,
+    // so a stopped scan stops the reads.
+    let (rows, received) = std::sync::mpsc::sync_channel::<(usize, Option<SessionInfo>)>(0);
+    scope.spawn(move || {
+      let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+      {
+        Ok(runtime) => runtime,
+        Err(error) => {
+          eprintln!("eukhe-daemon: starting the session roster reader failed: {error}");
+          return;
         }
+      };
+      for (index, (item, _)) in items.into_iter().enumerate() {
+        let info = match item {
+          RosterItem::Legacy(path) => roster_session_info(&path),
+          RosterItem::Durable(dir) => {
+            runtime.block_on(read_durable_session_info(&dir, &BACKGROUND_CONTEXT))
+          }
+        };
+        if rows.send((index, info)).is_err() {
+          break;
+        }
+      }
     });
-    (infos, file_total)
+    for (index, info) in received {
+      let Some(info) = info else {
+        continue;
+      };
+      file_total = total;
+      if cwd.is_some_and(|cwd| info.cwd != cwd) {
+        continue;
+      }
+      // `false` stops the scan: the stream consumer is gone (the
+      // connection loop dropped its channel), so the remaining
+      // folds serve nobody - the scan returns the rows it has.
+      if !on_row(index, total, &info) {
+        break;
+      }
+      infos.push(info);
+    }
+  });
+  (infos, file_total)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::session_store::{read_session_info, session_file_name, SessionFile};
-    use serde_json::json;
-    use std::path::PathBuf;
+  use super::*;
+  use crate::session_store::{read_session_info, session_file_name, SessionFile};
+  use serde_json::json;
+  use std::path::PathBuf;
 
-    fn temp_dir() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("eukhe-daemon-scan-{}", uuid::Uuid::new_v4()));
-        fs::create_dir_all(&dir).unwrap();
-        dir
+  fn temp_dir() -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("eukhe-daemon-scan-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&dir).unwrap();
+    dir
+  }
+
+  /// Write one valid session file with `message_count` user/assistant turns
+  /// and return its path. The rewrite stamps the filesystem mtime.
+  fn write_session(dir: &Path, cwd: &str, name: Option<&str>, message_count: usize) -> PathBuf {
+    let mut session = SessionFile::create(cwd, None, 0);
+    if let Some(name) = name {
+      session.append_session_info(name);
     }
-
-    /// Write one valid session file with `message_count` user/assistant turns
-    /// and return its path. The rewrite stamps the filesystem mtime.
-    fn write_session(dir: &Path, cwd: &str, name: Option<&str>, message_count: usize) -> PathBuf {
-        let mut session = SessionFile::create(cwd, None, 0);
-        if let Some(name) = name {
-            session.append_session_info(name);
-        }
-        for turn in 0..message_count {
-            session.append_message(&json!({
-                "role": "user", "content": format!("user {turn}"), "timestamp": (turn + 1) as u64
-            }));
-            session.append_message(&json!({
-                "role": "assistant", "content": format!("assistant {turn}"),
-                "provider": "p", "model": "m", "timestamp": (turn + 1) as u64
-            }));
-        }
-        let path = dir.join(session_file_name(session.session_id()));
-        session.set_path(path.clone());
-        session.rewrite().unwrap();
-        path
+    for turn in 0..message_count {
+      session.append_message(&json!({
+          "role": "user", "content": format!("user {turn}"), "timestamp": (turn + 1) as u64
+      }));
+      session.append_message(&json!({
+          "role": "assistant", "content": format!("assistant {turn}"),
+          "provider": "p", "model": "m", "timestamp": (turn + 1) as u64
+      }));
     }
+    let path = dir.join(session_file_name(session.session_id()));
+    session.set_path(path.clone());
+    session.rewrite().unwrap();
+    path
+  }
 
-    /// The scan this module replaced: sequential folds collected in
-    /// directory order, stable-sorted by mtime. The scan's oracle.
-    fn sequential_list_sessions(session_dir: &Path) -> Vec<SessionInfo> {
-        let Ok(read) = fs::read_dir(session_dir) else {
-            return Vec::new();
-        };
-        let mut infos: Vec<(SessionInfo, SystemTime)> = read
-            .flatten()
-            .map(|entry| entry.path())
-            .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("jsonl"))
-            .filter_map(|path| {
-                let modified = fs::metadata(&path).and_then(|m| m.modified()).ok()?;
-                read_session_info(&path).map(|info| (info, modified))
-            })
-            .collect();
-        infos.sort_by_key(|(_, modified)| std::cmp::Reverse(*modified));
-        infos.into_iter().map(|(info, _)| info).collect()
+  /// The scan this module replaced: sequential folds collected in
+  /// directory order, stable-sorted by mtime. The scan's oracle.
+  fn sequential_list_sessions(session_dir: &Path) -> Vec<SessionInfo> {
+    let Ok(read) = fs::read_dir(session_dir) else {
+      return Vec::new();
+    };
+    let mut infos: Vec<(SessionInfo, SystemTime)> = read
+      .flatten()
+      .map(|entry| entry.path())
+      .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("jsonl"))
+      .filter_map(|path| {
+        let modified = fs::metadata(&path).and_then(|m| m.modified()).ok()?;
+        read_session_info(&path).map(|info| (info, modified))
+      })
+      .collect();
+    infos.sort_by_key(|(_, modified)| std::cmp::Reverse(*modified));
+    infos.into_iter().map(|(info, _)| info).collect()
+  }
+
+  #[test]
+  fn rows_match_the_sequential_fold_and_order() {
+    let dir = temp_dir();
+    write_session(&dir, "/repo/a", Some("alpha"), 3);
+    write_session(&dir, "/repo/b", None, 1);
+    write_session(&dir, "/repo/c", Some("gamma"), 12);
+    let scanned = list_sessions(&dir);
+    assert_eq!(scanned, sequential_list_sessions(&dir));
+    assert_eq!(scanned.len(), 3);
+    assert_eq!(scanned[0].name.as_deref(), Some("gamma"));
+  }
+
+  #[test]
+  fn empty_dir_lists_nothing() {
+    let dir = temp_dir();
+    assert_eq!(list_sessions(&dir).len(), 0);
+  }
+
+  #[test]
+  fn missing_dir_lists_nothing() {
+    assert_eq!(list_sessions(&temp_dir().join("absent")).len(), 0);
+  }
+
+  #[test]
+  fn skips_a_file_whose_first_parseable_line_is_not_the_session_header() {
+    let dir = temp_dir();
+    // A session header preceded by a parseable non-session record: TS
+    // marks the file invalid (`acc.invalid`, session-manager.ts:1602-1608)
+    // and lists no row, so the gate skips it without the fold - even
+    // though a header follows.
+    let mistyped = dir.join("mistyped.jsonl");
+    let mut session = SessionFile::create("/repo/mistyped", None, 0);
+    session.set_path(mistyped.clone());
+    session.rewrite().unwrap();
+    let header_line = fs::read_to_string(&mistyped).unwrap();
+    fs::write(
+      &mistyped,
+      format!("{{\"type\":\"message\",\"id\":\"x1\"}}\n{header_line}"),
+    )
+    .unwrap();
+    // An unparseable first line with no header anywhere is no skip
+    // either: the fold decides and finds no row.
+    let foreign = dir.join("foreign.jsonl");
+    fs::write(&foreign, "not a session file at all\n").unwrap();
+    assert_eq!(list_sessions(&dir).len(), 0);
+  }
+
+  #[test]
+  fn still_lists_a_file_with_an_unparseable_first_line_and_a_later_header() {
+    let dir = temp_dir();
+    // TS `foldSessionScanLine` never invalidates on a parse failure (the
+    // catch returns before the header check, session-manager.ts:1563-1569):
+    // a truncated or foreign first line must not hide a recoverable
+    // session, so the fold decides the file.
+    let path = write_session(&dir, "/repo/junk-first", None, 1);
+    let content = fs::read_to_string(&path).unwrap();
+    fs::write(&path, format!("not a session file at all\n{content}")).unwrap();
+    let scanned = list_sessions(&dir);
+    assert_eq!(scanned, sequential_list_sessions(&dir));
+    assert_eq!(scanned.len(), 1);
+    assert_eq!(scanned[0].cwd, "/repo/junk-first");
+  }
+
+  #[test]
+  fn still_lists_a_file_with_a_leading_blank_line() {
+    let dir = temp_dir();
+    let path = write_session(&dir, "/repo/blank-first", Some("blank"), 1);
+    let content = fs::read_to_string(&path).unwrap();
+    fs::write(&path, format!("\n{content}")).unwrap();
+    let scanned = list_sessions(&dir);
+    assert_eq!(scanned, sequential_list_sessions(&dir));
+    assert_eq!(scanned.len(), 1);
+    assert_eq!(scanned[0].name.as_deref(), Some("blank"));
+  }
+
+  #[test]
+  fn still_lists_a_file_with_an_over_long_header_line() {
+    let dir = temp_dir();
+    // A cwd long enough to push the serialized header past the 512-byte
+    // bound: the bounded read refuses to judge the line, and the row
+    // must still come out exactly as the fold produces it.
+    let long_cwd = format!("/repo/{}", "x".repeat(600));
+    write_session(&dir, &long_cwd, Some("wide"), 1);
+    let scanned = list_sessions(&dir);
+    assert_eq!(scanned.len(), 1);
+    assert_eq!(
+      scanned[0],
+      read_session_info(&dir.join(session_file_name(&scanned[0].id))).unwrap()
+    );
+    assert_eq!(scanned[0].cwd, long_cwd);
+  }
+
+  #[test]
+  // A wall-clock probe, not a correctness test: it only prints timings of a
+  // real sessions dir (EUKHE_ROSTER_BENCH_DIR), so it runs on demand with
+  // `cargo test -p eukhe-daemon --release -- --ignored roster_scan_wall_clock --nocapture`.
+  #[ignore = "wall-clock probe, not a correctness test: prints timings of a real sessions dir (EUKHE_ROSTER_BENCH_DIR)"]
+  fn roster_scan_wall_clock() {
+    let dir = match std::env::var_os("EUKHE_ROSTER_BENCH_DIR") {
+      Some(dir) => PathBuf::from(dir),
+      None => Path::new(&std::env::var_os("HOME").unwrap_or_default()).join(".eukhe/sessions"),
+    };
+    let warm = list_sessions(&dir);
+    eprintln!("roster_scan_wall_clock: {} rows (warm pass)", warm.len());
+    for _ in 0..3 {
+      let started = std::time::Instant::now();
+      let infos = list_sessions(&dir);
+      eprintln!(
+        "roster_scan_wall_clock: {} rows in {:?}",
+        infos.len(),
+        started.elapsed()
+      );
     }
+  }
 
-    #[test]
-    fn rows_match_the_sequential_fold_and_order() {
-        let dir = temp_dir();
-        write_session(&dir, "/repo/a", Some("alpha"), 3);
-        write_session(&dir, "/repo/b", None, 1);
-        write_session(&dir, "/repo/c", Some("gamma"), 12);
-        let scanned = list_sessions(&dir);
-        assert_eq!(scanned, sequential_list_sessions(&dir));
-        assert_eq!(scanned.len(), 3);
-        assert_eq!(scanned[0].name.as_deref(), Some("gamma"));
-    }
-
-    #[test]
-    fn empty_dir_lists_nothing() {
-        let dir = temp_dir();
-        assert_eq!(list_sessions(&dir).len(), 0);
-    }
-
-    #[test]
-    fn missing_dir_lists_nothing() {
-        assert_eq!(list_sessions(&temp_dir().join("absent")).len(), 0);
-    }
-
-    #[test]
-    fn skips_a_file_whose_first_parseable_line_is_not_the_session_header() {
-        let dir = temp_dir();
-        // A session header preceded by a parseable non-session record: TS
-        // marks the file invalid (`acc.invalid`, session-manager.ts:1602-1608)
-        // and lists no row, so the gate skips it without the fold - even
-        // though a header follows.
-        let mistyped = dir.join("mistyped.jsonl");
-        let mut session = SessionFile::create("/repo/mistyped", None, 0);
-        session.set_path(mistyped.clone());
-        session.rewrite().unwrap();
-        let header_line = fs::read_to_string(&mistyped).unwrap();
-        fs::write(
-            &mistyped,
-            format!("{{\"type\":\"message\",\"id\":\"x1\"}}\n{header_line}"),
-        )
+  /// The streaming callback variant emits every row as its own file's
+  /// fold completes, newest first (the metadata pass precedes the
+  /// folds), with the scan's sorted-file index and total riding along
+  /// (TS `listSessionsFromDir`'s per-file `onSession`/`onProgress`).
+  #[test]
+  fn list_sessions_with_emits_rows_newest_first_with_scan_counts() {
+    let dir = temp_dir();
+    let base = SystemTime::now() - std::time::Duration::from_hours(1);
+    let outside =
+      |_, _, _: &SessionInfo| -> bool { panic!("an out-of-scope row reached the stream") };
+    assert_eq!(
+      list_sessions_with(&dir, Some("/other"), outside),
+      (Vec::new(), 0)
+    );
+    for (index, name) in ["old row", "mid row", "new row"].iter().enumerate() {
+      let path = write_session(&dir, "/repo/x", Some(name), 1);
+      let file = fs::File::options().write(true).open(&path).unwrap();
+      let modified = base + std::time::Duration::from_secs(60 * (index as u64 + 1));
+      file
+        .set_times(std::fs::FileTimes::new().set_modified(modified))
         .unwrap();
-        // An unparseable first line with no header anywhere is no skip
-        // either: the fold decides and finds no row.
-        let foreign = dir.join("foreign.jsonl");
-        fs::write(&foreign, "not a session file at all\n").unwrap();
-        assert_eq!(list_sessions(&dir).len(), 0);
     }
-
-    #[test]
-    fn still_lists_a_file_with_an_unparseable_first_line_and_a_later_header() {
-        let dir = temp_dir();
-        // TS `foldSessionScanLine` never invalidates on a parse failure (the
-        // catch returns before the header check, session-manager.ts:1563-1569):
-        // a truncated or foreign first line must not hide a recoverable
-        // session, so the fold decides the file.
-        let path = write_session(&dir, "/repo/junk-first", None, 1);
-        let content = fs::read_to_string(&path).unwrap();
-        fs::write(&path, format!("not a session file at all\n{content}")).unwrap();
-        let scanned = list_sessions(&dir);
-        assert_eq!(scanned, sequential_list_sessions(&dir));
-        assert_eq!(scanned.len(), 1);
-        assert_eq!(scanned[0].cwd, "/repo/junk-first");
-    }
-
-    #[test]
-    fn still_lists_a_file_with_a_leading_blank_line() {
-        let dir = temp_dir();
-        let path = write_session(&dir, "/repo/blank-first", Some("blank"), 1);
-        let content = fs::read_to_string(&path).unwrap();
-        fs::write(&path, format!("\n{content}")).unwrap();
-        let scanned = list_sessions(&dir);
-        assert_eq!(scanned, sequential_list_sessions(&dir));
-        assert_eq!(scanned.len(), 1);
-        assert_eq!(scanned[0].name.as_deref(), Some("blank"));
-    }
-
-    #[test]
-    fn still_lists_a_file_with_an_over_long_header_line() {
-        let dir = temp_dir();
-        // A cwd long enough to push the serialized header past the 512-byte
-        // bound: the bounded read refuses to judge the line, and the row
-        // must still come out exactly as the fold produces it.
-        let long_cwd = format!("/repo/{}", "x".repeat(600));
-        write_session(&dir, &long_cwd, Some("wide"), 1);
-        let scanned = list_sessions(&dir);
-        assert_eq!(scanned.len(), 1);
-        assert_eq!(
-            scanned[0],
-            read_session_info(&dir.join(session_file_name(&scanned[0].id))).unwrap()
-        );
-        assert_eq!(scanned[0].cwd, long_cwd);
-    }
-
-    #[test]
-    // A wall-clock probe, not a correctness test: it only prints timings of a
-    // real sessions dir (EUKHE_ROSTER_BENCH_DIR), so it runs on demand with
-    // `cargo test -p eukhe-daemon --release -- --ignored roster_scan_wall_clock --nocapture`.
-    #[ignore = "wall-clock probe, not a correctness test: prints timings of a real sessions dir (EUKHE_ROSTER_BENCH_DIR)"]
-    fn roster_scan_wall_clock() {
-        let dir = match std::env::var_os("EUKHE_ROSTER_BENCH_DIR") {
-            Some(dir) => PathBuf::from(dir),
-            None => {
-                Path::new(&std::env::var_os("HOME").unwrap_or_default()).join(".eukhe/sessions")
-            }
-        };
-        let warm = list_sessions(&dir);
-        eprintln!("roster_scan_wall_clock: {} rows (warm pass)", warm.len());
-        for _ in 0..3 {
-            let started = std::time::Instant::now();
-            let infos = list_sessions(&dir);
-            eprintln!(
-                "roster_scan_wall_clock: {} rows in {:?}",
-                infos.len(),
-                started.elapsed()
-            );
-        }
-    }
-
-    /// The streaming callback variant emits every row as its own file's
-    /// fold completes, newest first (the metadata pass precedes the
-    /// folds), with the scan's sorted-file index and total riding along
-    /// (TS `listSessionsFromDir`'s per-file `onSession`/`onProgress`).
-    #[test]
-    fn list_sessions_with_emits_rows_newest_first_with_scan_counts() {
-        let dir = temp_dir();
-        let base = SystemTime::now() - std::time::Duration::from_hours(1);
-        let outside =
-            |_, _, _: &SessionInfo| -> bool { panic!("an out-of-scope row reached the stream") };
-        assert_eq!(
-            list_sessions_with(&dir, Some("/other"), outside),
-            (Vec::new(), 0)
-        );
-        for (index, name) in ["old row", "mid row", "new row"].iter().enumerate() {
-            let path = write_session(&dir, "/repo/x", Some(name), 1);
-            let file = fs::File::options().write(true).open(&path).unwrap();
-            let modified = base + std::time::Duration::from_secs(60 * (index as u64 + 1));
-            file.set_times(std::fs::FileTimes::new().set_modified(modified))
-                .unwrap();
-        }
-        assert_eq!(
-            list_sessions_with(&dir, Some("/other"), outside),
-            (Vec::new(), 3)
-        );
-        let mut seen: Vec<(usize, usize, Option<String>)> = Vec::new();
-        let (rows, total) = list_sessions_with(&dir, None, |index, total, info| {
-            seen.push((index, total, info.name.clone()));
-            true
-        });
-        assert_eq!(total, 3);
-        assert_eq!(rows.len(), 3);
-        assert_eq!(seen.len(), 3, "every row emitted as its fold completes");
-        assert_eq!(
+    assert_eq!(
+      list_sessions_with(&dir, Some("/other"), outside),
+      (Vec::new(), 3)
+    );
+    let mut seen: Vec<(usize, usize, Option<String>)> = Vec::new();
+    let (rows, total) = list_sessions_with(&dir, None, |index, total, info| {
+      seen.push((index, total, info.name.clone()));
+      true
+    });
+    assert_eq!(total, 3);
+    assert_eq!(rows.len(), 3);
+    assert_eq!(seen.len(), 3, "every row emitted as its fold completes");
+    assert_eq!(
             seen[0],
             (0, 3, Some("new row".to_string())),
             "the newest row emits first with scan counts 1-of-3 (the entry anchor's row is frame #1): {seen:?}"
         );
-        assert_eq!(
-            seen.last().map(|(index, total, _)| (*index, *total)),
-            Some((2, 3)),
-            "the oldest row emits last: {seen:?}"
-        );
-        assert_eq!(
-            seen.iter()
-                .map(|(_, _, name)| name.clone())
-                .collect::<Vec<_>>(),
-            vec![
-                Some("new row".to_string()),
-                Some("mid row".to_string()),
-                Some("old row".to_string()),
-            ],
-            "the emission order is newest first: {seen:?}"
-        );
-    }
+    assert_eq!(
+      seen.last().map(|(index, total, _)| (*index, *total)),
+      Some((2, 3)),
+      "the oldest row emits last: {seen:?}"
+    );
+    assert_eq!(
+      seen
+        .iter()
+        .map(|(_, _, name)| name.clone())
+        .collect::<Vec<_>>(),
+      vec![
+        Some("new row".to_string()),
+        Some("mid row".to_string()),
+        Some("old row".to_string()),
+      ],
+      "the emission order is newest first: {seen:?}"
+    );
+  }
 
-    /// The callback's `false` stops the scan (the stream consumer is
-    /// gone): the rows folded so far return, the rest never fold.
-    #[test]
-    fn list_sessions_with_stops_when_the_consumer_stops() {
-        let dir = temp_dir();
-        write_session(&dir, "/repo/a", Some("first"), 1);
-        write_session(&dir, "/repo/b", Some("second"), 1);
-        write_session(&dir, "/repo/c", Some("third"), 1);
-        let mut emitted = 0usize;
-        let (rows, _) = list_sessions_with(&dir, None, |_, _, _| {
-            emitted += 1;
-            emitted < 2
-        });
-        assert_eq!(emitted, 2, "the scan stops at the consumer's false");
-        assert_eq!(rows.len(), 1, "only the emitted row returns: {rows:?}");
-    }
+  /// The callback's `false` stops the scan (the stream consumer is
+  /// gone): the rows folded so far return, the rest never fold.
+  #[test]
+  fn list_sessions_with_stops_when_the_consumer_stops() {
+    let dir = temp_dir();
+    write_session(&dir, "/repo/a", Some("first"), 1);
+    write_session(&dir, "/repo/b", Some("second"), 1);
+    write_session(&dir, "/repo/c", Some("third"), 1);
+    let mut emitted = 0usize;
+    let (rows, _) = list_sessions_with(&dir, None, |_, _, _| {
+      emitted += 1;
+      emitted < 2
+    });
+    assert_eq!(emitted, 2, "the scan stops at the consumer's false");
+    assert_eq!(rows.len(), 1, "only the emitted row returns: {rows:?}");
+  }
 }

@@ -6,69 +6,69 @@
 use anyhow::Context as _;
 
 use super::{
-    bail, canonical_session_path, fs, json, HashMap, Path, PathBuf, Result, RlmLedgerDeleteReason,
-    RlmLedgerEdge, Value,
+  bail, canonical_session_path, fs, json, HashMap, Path, PathBuf, Result, RlmLedgerDeleteReason,
+  RlmLedgerEdge, Value,
 };
 
 /// One replayed ledger record (`meta` records carry no edge and are skipped).
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum LedgerRecord {
-    Spawn {
-        child_id: String,
-        parent: String,
-        child: String,
-        depth: u32,
-        name: String,
-    },
-    Rename {
-        child_id: String,
-        child: String,
-        name: String,
-    },
-    Delete {
-        child_id: String,
-        child: String,
-        reason: RlmLedgerDeleteReason,
-        usage: Option<crate::session_usage::SessionUsageSummary>,
-    },
+  Spawn {
+    child_id: String,
+    parent: String,
+    child: String,
+    depth: u32,
+    name: String,
+  },
+  Rename {
+    child_id: String,
+    child: String,
+    name: String,
+  },
+  Delete {
+    child_id: String,
+    child: String,
+    reason: RlmLedgerDeleteReason,
+    usage: Option<crate::session_usage::SessionUsageSummary>,
+  },
 }
 
 fn str_field(record: &Value, key: &str) -> Option<String> {
-    record.get(key).and_then(Value::as_str).map(str::to_string)
+  record.get(key).and_then(Value::as_str).map(str::to_string)
 }
 
 /// Parse one delete record's usage snapshot (TS `SessionUsageSummary`
 /// wire shape). A present-but-malformed snapshot is a corrupt record: the
 /// record is rejected rather than billing a partial number.
 fn parse_deleted_usage(
-    usage: &Value,
-    line_no: usize,
+  usage: &Value,
+  line_no: usize,
 ) -> Result<crate::session_usage::SessionUsageSummary> {
-    let invalid = || {
-        anyhow::Error::msg(format!(
-            "malformed RLM ledger line {line_no}: invalid delete usage"
-        ))
-    };
-    let input_tokens = usage
-        .get("inputTokens")
-        .and_then(Value::as_u64)
-        .ok_or_else(invalid)?;
-    let output_tokens = usage
-        .get("outputTokens")
-        .and_then(Value::as_u64)
-        .ok_or_else(invalid)?;
-    let cost = usage
-        .get("cost")
-        .and_then(Value::as_f64)
-        .ok_or_else(invalid)?;
-    if cost.is_nan() || cost.is_sign_negative() {
-        return Err(invalid());
-    }
-    Ok(crate::session_usage::SessionUsageSummary {
-        input_tokens,
-        output_tokens,
-        cost,
-    })
+  let invalid = || {
+    anyhow::Error::msg(format!(
+      "malformed RLM ledger line {line_no}: invalid delete usage"
+    ))
+  };
+  let input_tokens = usage
+    .get("inputTokens")
+    .and_then(Value::as_u64)
+    .ok_or_else(invalid)?;
+  let output_tokens = usage
+    .get("outputTokens")
+    .and_then(Value::as_u64)
+    .ok_or_else(invalid)?;
+  let cost = usage
+    .get("cost")
+    .and_then(Value::as_f64)
+    .ok_or_else(invalid)?;
+  if cost.is_nan() || cost.is_sign_negative() {
+    return Err(invalid());
+  }
+  Ok(crate::session_usage::SessionUsageSummary {
+    input_tokens,
+    output_tokens,
+    cost,
+  })
 }
 
 /// Parse one ledger line: `v:1` records with a known op, `None` for a known
@@ -76,116 +76,116 @@ fn parse_deleted_usage(
 /// else - which replay logs and skips: one bad line costs one record, never
 /// the ledger.
 pub(super) fn parse_ledger_line(line: &str, index: usize) -> Result<Option<LedgerRecord>> {
-    let line_no = index + 1;
-    let record: Value = serde_json::from_str(line.trim())
-        .with_context(|| format!("malformed RLM ledger line {line_no}"))?;
-    if record.get("v") != Some(&json!(1)) {
-        bail!("malformed RLM ledger line {line_no}: unsupported record version");
+  let line_no = index + 1;
+  let record: Value = serde_json::from_str(line.trim())
+    .with_context(|| format!("malformed RLM ledger line {line_no}"))?;
+  if record.get("v") != Some(&json!(1)) {
+    bail!("malformed RLM ledger line {line_no}: unsupported record version");
+  }
+  if record.get("at").and_then(Value::as_str).is_none() {
+    bail!("malformed RLM ledger line {line_no}: missing at");
+  }
+  let op = record.get("op").and_then(Value::as_str).unwrap_or_default();
+  let child_id = || str_field(&record, "childId");
+  let child = || str_field(&record, "child");
+  match op {
+    "spawn" => {
+      let (Some(child_id), Some(parent), Some(child), Some(name)) = (
+        child_id(),
+        str_field(&record, "parent"),
+        child(),
+        str_field(&record, "name"),
+      ) else {
+        bail!("malformed RLM ledger line {line_no}: invalid spawn record");
+      };
+      let Some(depth) = record.get("depth").and_then(Value::as_u64) else {
+        bail!("malformed RLM ledger line {line_no}: invalid spawn record");
+      };
+      if depth < 1 || depth > u64::from(u32::MAX) {
+        bail!("malformed RLM ledger line {line_no}: invalid spawn record");
+      }
+      Ok(Some(LedgerRecord::Spawn {
+        child_id,
+        parent,
+        child,
+        depth: depth as u32,
+        name,
+      }))
     }
-    if record.get("at").and_then(Value::as_str).is_none() {
-        bail!("malformed RLM ledger line {line_no}: missing at");
+    "rename" => {
+      let (Some(child_id), Some(child), Some(name)) =
+        (child_id(), child(), str_field(&record, "name"))
+      else {
+        bail!("malformed RLM ledger line {line_no}: invalid rename record");
+      };
+      Ok(Some(LedgerRecord::Rename {
+        child_id,
+        child,
+        name,
+      }))
     }
-    let op = record.get("op").and_then(Value::as_str).unwrap_or_default();
-    let child_id = || str_field(&record, "childId");
-    let child = || str_field(&record, "child");
-    match op {
-        "spawn" => {
-            let (Some(child_id), Some(parent), Some(child), Some(name)) = (
-                child_id(),
-                str_field(&record, "parent"),
-                child(),
-                str_field(&record, "name"),
-            ) else {
-                bail!("malformed RLM ledger line {line_no}: invalid spawn record");
-            };
-            let Some(depth) = record.get("depth").and_then(Value::as_u64) else {
-                bail!("malformed RLM ledger line {line_no}: invalid spawn record");
-            };
-            if depth < 1 || depth > u64::from(u32::MAX) {
-                bail!("malformed RLM ledger line {line_no}: invalid spawn record");
-            }
-            Ok(Some(LedgerRecord::Spawn {
-                child_id,
-                parent,
-                child,
-                depth: depth as u32,
-                name,
-            }))
-        }
-        "rename" => {
-            let (Some(child_id), Some(child), Some(name)) =
-                (child_id(), child(), str_field(&record, "name"))
-            else {
-                bail!("malformed RLM ledger line {line_no}: invalid rename record");
-            };
-            Ok(Some(LedgerRecord::Rename {
-                child_id,
-                child,
-                name,
-            }))
-        }
-        "delete" => {
-            let (Some(child_id), Some(child)) = (child_id(), child()) else {
-                bail!("malformed RLM ledger line {line_no}: invalid delete record");
-            };
-            let Some(reason) = record
-                .get("reason")
-                .and_then(Value::as_str)
-                .and_then(RlmLedgerDeleteReason::from_wire)
-            else {
-                bail!("malformed RLM ledger line {line_no}: invalid delete record");
-            };
-            // The post-settlement amendment record carries the deleted
-            // child's captured own usage. Old readers skip unknown fields,
-            // so the snapshot rides the delete record without a version
-            // bump; a present-but-malformed snapshot is a corrupt record.
-            let usage = record
-                .get("usage")
-                .map(|usage| parse_deleted_usage(usage, line_no))
-                .transpose()?;
-            Ok(Some(LedgerRecord::Delete {
-                child_id,
-                child,
-                reason,
-                usage,
-            }))
-        }
-        _ => Ok(None),
+    "delete" => {
+      let (Some(child_id), Some(child)) = (child_id(), child()) else {
+        bail!("malformed RLM ledger line {line_no}: invalid delete record");
+      };
+      let Some(reason) = record
+        .get("reason")
+        .and_then(Value::as_str)
+        .and_then(RlmLedgerDeleteReason::from_wire)
+      else {
+        bail!("malformed RLM ledger line {line_no}: invalid delete record");
+      };
+      // The post-settlement amendment record carries the deleted
+      // child's captured own usage. Old readers skip unknown fields,
+      // so the snapshot rides the delete record without a version
+      // bump; a present-but-malformed snapshot is a corrupt record.
+      let usage = record
+        .get("usage")
+        .map(|usage| parse_deleted_usage(usage, line_no))
+        .transpose()?;
+      Ok(Some(LedgerRecord::Delete {
+        child_id,
+        child,
+        reason,
+        usage,
+      }))
     }
+    _ => Ok(None),
+  }
 }
 
 /// The replayed edge set: replay order plus a key index for record joins.
 #[derive(Debug, Default, Clone)]
 pub(super) struct ReplayState {
-    pub(super) edges: Vec<RlmLedgerEdge>,
-    pub(super) index: HashMap<String, usize>,
+  pub(super) edges: Vec<RlmLedgerEdge>,
+  pub(super) index: HashMap<String, usize>,
 }
 
 impl ReplayState {
-    /// Rename and delete use the canonical join first. After a symlink
-    /// retarget, only a child id unique across all edges is unambiguous.
-    pub(super) fn amendment_target(
-        &mut self,
-        child_id: &str,
-        child: &str,
-    ) -> Option<&mut RlmLedgerEdge> {
-        if let Some(&at) = self.index.get(&edge_key(child_id, child)) {
-            return Some(&mut self.edges[at]);
-        }
-        let mut matches = self
-            .edges
-            .iter_mut()
-            .filter(|edge| edge.child_id == child_id);
-        let sole = matches.next()?;
-        matches.next().is_none().then_some(sole)
+  /// Rename and delete use the canonical join first. After a symlink
+  /// retarget, only a child id unique across all edges is unambiguous.
+  pub(super) fn amendment_target(
+    &mut self,
+    child_id: &str,
+    child: &str,
+  ) -> Option<&mut RlmLedgerEdge> {
+    if let Some(&at) = self.index.get(&edge_key(child_id, child)) {
+      return Some(&mut self.edges[at]);
     }
+    let mut matches = self
+      .edges
+      .iter_mut()
+      .filter(|edge| edge.child_id == child_id);
+    let sole = matches.next()?;
+    matches.next().is_none().then_some(sole)
+  }
 }
 
 pub(super) fn edge_key(child_id: &str, child: &str) -> String {
-    format!(
-        "{child_id}\u{0}{}",
-        canonical_session_path(Path::new(child)).to_string_lossy()
-    )
+  format!(
+    "{child_id}\u{0}{}",
+    canonical_session_path(Path::new(child)).to_string_lossy()
+  )
 }
 
 /// One `live_edges` liveness pass: a recorded path that stats as a session
@@ -196,61 +196,61 @@ pub(super) fn edge_key(child_id: &str, child: &str) -> String {
 /// the session-artifacts tree the port writes. The per-pass cache keeps
 /// the artifact walk to at most one pass per ledger read.
 pub(super) struct LivePathResolver {
-    agent_dir: PathBuf,
-    sessions_dir: PathBuf,
-    resolved: HashMap<String, Option<PathBuf>>,
-    artifact_index: Option<HashMap<String, PathBuf>>,
+  agent_dir: PathBuf,
+  sessions_dir: PathBuf,
+  resolved: HashMap<String, Option<PathBuf>>,
+  artifact_index: Option<HashMap<String, PathBuf>>,
 }
 
 impl LivePathResolver {
-    pub(super) fn new(agent_dir: PathBuf, sessions_dir: PathBuf) -> Self {
-        LivePathResolver {
-            agent_dir,
-            sessions_dir,
-            resolved: HashMap::new(),
-            artifact_index: None,
-        }
+  pub(super) fn new(agent_dir: PathBuf, sessions_dir: PathBuf) -> Self {
+    LivePathResolver {
+      agent_dir,
+      sessions_dir,
+      resolved: HashMap::new(),
+      artifact_index: None,
     }
+  }
 
-    /// The live session file for one recorded edge path, `None` when the
-    /// session is gone everywhere (the edge endpoint is dead).
-    pub(super) fn resolve(&mut self, recorded: &str) -> Option<PathBuf> {
-        if let Some(hit) = self.resolved.get(recorded) {
-            return hit.clone();
-        }
-        let live = self.resolve_uncached(recorded);
-        self.resolved.insert(recorded.to_string(), live.clone());
-        live
+  /// The live session file for one recorded edge path, `None` when the
+  /// session is gone everywhere (the edge endpoint is dead).
+  pub(super) fn resolve(&mut self, recorded: &str) -> Option<PathBuf> {
+    if let Some(hit) = self.resolved.get(recorded) {
+      return hit.clone();
     }
+    let live = self.resolve_uncached(recorded);
+    self.resolved.insert(recorded.to_string(), live.clone());
+    live
+  }
 
-    fn resolve_uncached(&mut self, recorded: &str) -> Option<PathBuf> {
-        let recorded_path = Path::new(recorded);
-        if is_session(recorded_path) {
-            return Some(recorded_path.to_path_buf());
-        }
-        let id = recorded_path.file_stem()?.to_string_lossy().to_string();
-        if id.is_empty() {
-            return None;
-        }
-        // A legacy file path imported into its sibling storage dir.
-        if let Some(storage) = recorded_path.parent().map(|parent| parent.join(&id)) {
-            if is_session(&storage) {
-                return Some(storage);
-            }
-        }
-        for candidate in [
-            self.sessions_dir.join(format!("{id}.jsonl")),
-            self.sessions_dir.join(&id),
-        ] {
-            if is_session(&candidate) {
-                return Some(candidate);
-            }
-        }
-        let index = self
-            .artifact_index
-            .get_or_insert_with(|| artifact_session_index(&self.agent_dir));
-        index.get(&id).cloned()
+  fn resolve_uncached(&mut self, recorded: &str) -> Option<PathBuf> {
+    let recorded_path = Path::new(recorded);
+    if is_session(recorded_path) {
+      return Some(recorded_path.to_path_buf());
     }
+    let id = recorded_path.file_stem()?.to_string_lossy().to_string();
+    if id.is_empty() {
+      return None;
+    }
+    // A legacy file path imported into its sibling storage dir.
+    if let Some(storage) = recorded_path.parent().map(|parent| parent.join(&id)) {
+      if is_session(&storage) {
+        return Some(storage);
+      }
+    }
+    for candidate in [
+      self.sessions_dir.join(format!("{id}.jsonl")),
+      self.sessions_dir.join(&id),
+    ] {
+      if is_session(&candidate) {
+        return Some(candidate);
+      }
+    }
+    let index = self
+      .artifact_index
+      .get_or_insert_with(|| artifact_session_index(&self.agent_dir));
+    index.get(&id).cloned()
+  }
 }
 
 /// The sessions under the artifacts tree, keyed by their durable session
@@ -261,89 +261,89 @@ impl LivePathResolver {
 /// state) key by their own stems and never collide with session-id
 /// lookups.
 fn artifact_session_index(agent_dir: &Path) -> HashMap<String, PathBuf> {
-    let mut index = HashMap::new();
-    let root = agent_dir.join(crate::context_tree_children::RLM_SESSION_ARTIFACTS_DIR);
-    let Ok(parents) = std::fs::read_dir(&root) else {
-        return index;
+  let mut index = HashMap::new();
+  let root = agent_dir.join(crate::context_tree_children::RLM_SESSION_ARTIFACTS_DIR);
+  let Ok(parents) = std::fs::read_dir(&root) else {
+    return index;
+  };
+  for parent in parents.flatten() {
+    let Ok(subs) = std::fs::read_dir(parent.path()) else {
+      continue;
     };
-    for parent in parents.flatten() {
-        let Ok(subs) = std::fs::read_dir(parent.path()) else {
-            continue;
+    for sub in subs.flatten() {
+      let Ok(files) = std::fs::read_dir(sub.path()) else {
+        continue;
+      };
+      for file in files.flatten() {
+        let path = file.path();
+        let key = if path.extension().and_then(|ext| ext.to_str()) == Some("jsonl") {
+          path.file_stem()
+        } else if is_storage_dir(&path) {
+          path.file_name()
+        } else {
+          None
         };
-        for sub in subs.flatten() {
-            let Ok(files) = std::fs::read_dir(sub.path()) else {
-                continue;
-            };
-            for file in files.flatten() {
-                let path = file.path();
-                let key = if path.extension().and_then(|ext| ext.to_str()) == Some("jsonl") {
-                    path.file_stem()
-                } else if is_storage_dir(&path) {
-                    path.file_name()
-                } else {
-                    None
-                };
-                if let Some(key) = key {
-                    index.insert(key.to_string_lossy().to_string(), path);
-                }
-            }
+        if let Some(key) = key {
+          index.insert(key.to_string_lossy().to_string(), path);
         }
+      }
     }
-    index
+  }
+  index
 }
 
 #[derive(Debug)]
 pub(super) struct ReplaySnapshot {
-    pub(super) identity: FileIdentity,
-    pub(super) edges: std::sync::Arc<[RlmLedgerEdge]>,
+  pub(super) identity: FileIdentity,
+  pub(super) edges: std::sync::Arc<[RlmLedgerEdge]>,
 }
 
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub(super) struct FileIdentity {
-    size: u64,
-    mtime: Option<std::time::SystemTime>,
-    ino: u64,
+  size: u64,
+  mtime: Option<std::time::SystemTime>,
+  ino: u64,
 }
 
 /// Resolve a path lexically (`.`/`..` folded) against the current dir.
 fn resolve_path(dir: &Path) -> PathBuf {
-    let joined = if dir.is_absolute() {
-        dir.to_path_buf()
-    } else {
-        std::env::current_dir()
-            .unwrap_or_else(|_| PathBuf::from("."))
-            .join(dir)
-    };
-    eukhe_docs::lexical_normalize(&joined)
+  let joined = if dir.is_absolute() {
+    dir.to_path_buf()
+  } else {
+    std::env::current_dir()
+      .unwrap_or_else(|_| PathBuf::from("."))
+      .join(dir)
+  };
+  eukhe_docs::lexical_normalize(&joined)
 }
 
 /// Canonicalize a directory: realpath when it exists, plain resolve otherwise.
 pub(super) fn canonicalize_dir(dir: &Path) -> PathBuf {
-    let resolved = resolve_path(dir);
-    resolved.canonicalize().unwrap_or(resolved)
+  let resolved = resolve_path(dir);
+  resolved.canonicalize().unwrap_or(resolved)
 }
 
 pub(super) fn file_identity(path: &Path) -> Option<FileIdentity> {
-    let metadata = fs::metadata(path).ok()?;
-    Some(FileIdentity {
-        size: metadata.len(),
-        mtime: metadata.modified().ok(),
-        ino: std::os::unix::fs::MetadataExt::ino(&metadata),
-    })
+  let metadata = fs::metadata(path).ok()?;
+  Some(FileIdentity {
+    size: metadata.len(),
+    mtime: metadata.modified().ok(),
+    ino: std::os::unix::fs::MetadataExt::ino(&metadata),
+  })
 }
 
 pub(super) fn is_file(path: &Path) -> bool {
-    fs::metadata(path).is_ok_and(|m| m.is_file())
+  fs::metadata(path).is_ok_and(|m| m.is_file())
 }
 
 /// A durable session's storage dir: a directory holding the store's
 /// `main.jsonl` commit log.
 fn is_storage_dir(path: &Path) -> bool {
-    is_file(&path.join("main.jsonl"))
+  is_file(&path.join("main.jsonl"))
 }
 
 /// Whether `path` names a live session: a legacy session file, or a
 /// durable storage dir (the `sessionFile` a durable worker reports).
 pub(super) fn is_session(path: &Path) -> bool {
-    is_file(path) || is_storage_dir(path)
+  is_file(path) || is_storage_dir(path)
 }

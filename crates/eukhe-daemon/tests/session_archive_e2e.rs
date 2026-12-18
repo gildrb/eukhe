@@ -21,20 +21,20 @@
 // dead-guard expect()s would add panic paths where silent wrap was
 // deliberate.
 #![allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss
+  clippy::cast_possible_truncation,
+  clippy::cast_possible_wrap,
+  clippy::cast_sign_loss,
+  clippy::cast_precision_loss
 )]
 // The fn-length threshold is a style gate, not correctness; the structure
 // campaign owns the god-fn splits as a follow-up.
 #![allow(clippy::too_many_lines)]
 // API-shape opinions, not defects; the surfaces are deliberate.
 #![allow(
-    clippy::unnecessary_wraps,
-    clippy::zero_sized_map_values,
-    clippy::struct_excessive_bools,
-    clippy::struct_field_names
+  clippy::unnecessary_wraps,
+  clippy::zero_sized_map_values,
+  clippy::struct_excessive_bools,
+  clippy::struct_field_names
 )]
 use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -54,94 +54,95 @@ use process::Daemon;
 /// One always-200 SSE answer per request (the mock the woken session turns
 /// against).
 fn spawn_mock(answer: &'static str) -> PathBuf /* url */ {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock");
-    let url = format!(
-        "http://127.0.0.1:{}/v1",
-        listener.local_addr().unwrap().port()
-    );
-    std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            let Ok(stream) = stream else { continue };
-            std::thread::spawn(move || {
-                let _ = serve(stream, answer);
-            });
-        }
-    });
-    PathBuf::from(url)
+  let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock");
+  let url = format!(
+    "http://127.0.0.1:{}/v1",
+    listener.local_addr().unwrap().port()
+  );
+  std::thread::spawn(move || {
+    for stream in listener.incoming() {
+      let Ok(stream) = stream else { continue };
+      std::thread::spawn(move || {
+        let _ = serve(stream, answer);
+      });
+    }
+  });
+  PathBuf::from(url)
 }
 
 fn chunk(delta: &Value, finish_reason: Option<&str>) -> String {
-    json!({
-        "id": "chatcmpl-archive",
-        "object": "chat.completion.chunk",
-        "created": 1_750_000_000,
-        "model": "mock-1",
-        "choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}],
-    })
-    .to_string()
+  json!({
+      "id": "chatcmpl-archive",
+      "object": "chat.completion.chunk",
+      "created": 1_750_000_000,
+      "model": "mock-1",
+      "choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}],
+  })
+  .to_string()
 }
 
 fn serve(mut stream: TcpStream, answer: &str) -> std::io::Result<()> {
-    let mut reader = BufReader::new(stream.try_clone()?);
-    let mut content_length = 0usize;
-    // Only the completion calls (POST) are the daemon's: anything else on
-    // the port (a localhost port scanner's `GET /v1/models`) is answered
-    // 404.
-    let mut request_line = String::new();
-    if reader.read_line(&mut request_line)? == 0 {
-        return Ok(());
+  let mut reader = BufReader::new(stream.try_clone()?);
+  let mut content_length = 0usize;
+  // Only the completion calls (POST) are the daemon's: anything else on
+  // the port (a localhost port scanner's `GET /v1/models`) is answered
+  // 404.
+  let mut request_line = String::new();
+  if reader.read_line(&mut request_line)? == 0 {
+    return Ok(());
+  }
+  if !request_line.starts_with("POST ") {
+    return stream
+      .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+  }
+  loop {
+    let mut line = String::new();
+    if reader.read_line(&mut line)? == 0 {
+      return Ok(());
     }
-    if !request_line.starts_with("POST ") {
-        return stream.write_all(
-            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-        );
+    if line == "\r\n" {
+      break;
     }
-    loop {
-        let mut line = String::new();
-        if reader.read_line(&mut line)? == 0 {
-            return Ok(());
-        }
-        if line == "\r\n" {
-            break;
-        }
-        let lower = line.to_ascii_lowercase();
-        if let Some(value) = lower.strip_prefix("content-length:") {
-            content_length = value.trim().parse().unwrap_or_default();
-        }
+    let lower = line.to_ascii_lowercase();
+    if let Some(value) = lower.strip_prefix("content-length:") {
+      content_length = value.trim().parse().unwrap_or_default();
     }
-    let mut body = vec![0u8; content_length];
-    if content_length > 0 {
-        reader.read_exact(&mut body)?;
-    }
-    let mut payload = String::new();
-    for data in [
-        chunk(&json!({"role": "assistant", "content": answer}), None),
-        chunk(&json!({}), Some("stop")),
-    ] {
-        write!(payload, "data: {data}\n\n").expect("write to String");
-    }
-    payload.push_str("data: [DONE]\n\n");
-    stream.write_all(
-        format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n{payload}")
-            .as_bytes(),
+  }
+  let mut body = vec![0u8; content_length];
+  if content_length > 0 {
+    reader.read_exact(&mut body)?;
+  }
+  let mut payload = String::new();
+  for data in [
+    chunk(&json!({"role": "assistant", "content": answer}), None),
+    chunk(&json!({}), Some("stop")),
+  ] {
+    write!(payload, "data: {data}\n\n").expect("write to String");
+  }
+  payload.push_str("data: [DONE]\n\n");
+  stream.write_all(
+    format!(
+      "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n{payload}"
     )
+    .as_bytes(),
+  )
 }
 
 fn spawn_daemon(socket: &Path, agent_dir: &Path) -> Daemon {
-    Daemon::spawn(
-        supervisor_command(socket, agent_dir)
-            .env("EUKHE_MODEL_PROVIDER", "local-inference")
-            .env("EUKHE_MODEL", "mock-1")
-            // A supervisor killed at teardown must not leak its session workers
-            // into later test binaries: the worker's supervisor-lost exit (TS
-            // `exitIfSupervisorOrphanedForTooLong`) runs on this short window
-            // instead of the 5-minute default.
-            .env(
-                eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
-                "15000",
-            ),
-        socket,
-    )
+  Daemon::spawn(
+    supervisor_command(socket, agent_dir)
+      .env("EUKHE_MODEL_PROVIDER", "local-inference")
+      .env("EUKHE_MODEL", "mock-1")
+      // A supervisor killed at teardown must not leak its session workers
+      // into later test binaries: the worker's supervisor-lost exit (TS
+      // `exitIfSupervisorOrphanedForTooLong`) runs on this short window
+      // instead of the 5-minute default.
+      .env(
+        eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
+        "15000",
+      ),
+    socket,
+  )
 }
 
 #[path = "support/command_client.rs"]
@@ -150,304 +151,304 @@ type Client = command_client::Client<30, 60, 15>;
 
 /// Poll a sync probe until it yields a value.
 fn wait_until<T>(deadline: Duration, mut probe: impl FnMut() -> Option<T>) -> T {
-    let deadline = Instant::now() + deadline;
-    loop {
-        if let Some(value) = probe() {
-            return value;
-        }
-        assert!(Instant::now() < deadline, "condition never became true");
-        std::thread::sleep(Duration::from_millis(50));
+  let deadline = Instant::now() + deadline;
+  loop {
+    if let Some(value) = probe() {
+      return value;
     }
+    assert!(Instant::now() < deadline, "condition never became true");
+    std::thread::sleep(Duration::from_millis(50));
+  }
 }
 
 /// A saved session fixture: header + name + one user message.
 fn write_fixture(sessions_dir: &Path, name: &str) -> String {
-    let id = uuid::Uuid::now_v7().to_string();
-    let at = "2026-01-01T00:00:00.000Z";
-    let lines = [
-        serde_json::json!({"type": "session", "version": 3, "id": id, "timestamp": at, "cwd": "/work"}),
-        serde_json::json!({"type": "session_info", "id": "i0", "parentId": null, "timestamp": at,
+  let id = uuid::Uuid::now_v7().to_string();
+  let at = "2026-01-01T00:00:00.000Z";
+  let lines = [
+    serde_json::json!({"type": "session", "version": 3, "id": id, "timestamp": at, "cwd": "/work"}),
+    serde_json::json!({"type": "session_info", "id": "i0", "parentId": null, "timestamp": at,
             "name": name.trim()}),
-        serde_json::json!({"type": "message", "id": "m0", "parentId": "i0", "timestamp": at,
+    serde_json::json!({"type": "message", "id": "m0", "parentId": "i0", "timestamp": at,
             "message": {"role": "user", "content": "hi", "timestamp": 1u64}}),
-    ];
-    let mut body = String::new();
-    for line in &lines {
-        body.push_str(&line.to_string());
-        body.push('\n');
-    }
-    std::fs::write(sessions_dir.join(format!("{id}.jsonl")), body).expect("write fixture session");
-    id
+  ];
+  let mut body = String::new();
+  for line in &lines {
+    body.push_str(&line.to_string());
+    body.push('\n');
+  }
+  std::fs::write(sessions_dir.join(format!("{id}.jsonl")), body).expect("write fixture session");
+  id
 }
 
 /// Backdate a session's mtime (the age rule keys on it): a legacy file's
 /// own, or every file of a durable storage directory (its recency is its
 /// newest file).
 fn age_days(path: &Path, days: u64) {
-    let seconds = days * 24 * 60 * 60;
-    let mtime = filetime::FileTime::from_unix_time(seconds as i64, 0);
-    if path.is_dir() {
-        for entry in std::fs::read_dir(path).expect("storage dir") {
-            let file = entry.expect("storage entry").path();
-            if file.is_file() {
-                filetime::set_file_mtime(&file, mtime).expect("set mtime");
-            }
-        }
-    } else {
-        filetime::set_file_mtime(path, mtime).expect("set mtime");
+  let seconds = days * 24 * 60 * 60;
+  let mtime = filetime::FileTime::from_unix_time(seconds as i64, 0);
+  if path.is_dir() {
+    for entry in std::fs::read_dir(path).expect("storage dir") {
+      let file = entry.expect("storage entry").path();
+      if file.is_file() {
+        filetime::set_file_mtime(&file, mtime).expect("set mtime");
+      }
     }
+  } else {
+    filetime::set_file_mtime(path, mtime).expect("set mtime");
+  }
 }
 
 /// An active scheduled job pinning one session file (the disk analogue of
 /// the TS idle-eviction `hasRegisteredCronJob` guard): the sweep must never
 /// archive its target.
 fn pin_with_scheduled_job(agent_dir: &Path, session_id: &str, session_file: &Path) {
-    let partition = agent_dir.join("session-artifacts").join(session_id);
-    std::fs::create_dir_all(&partition).expect("artifacts partition");
-    // No `nextRunAt`: the job is never due, so the boot re-arm never wakes
-    // it; its active status alone pins the file.
-    let job = json!({
-        "id": "job-pin",
-        "status": "active",
-        "activeSessionId": session_id,
-        "sessionId": session_id,
-        "sessionFile": session_file.to_string_lossy(),
-        "cwd": "/work",
-        "prompt": "tick",
-        "schedule": { "kind": "interval", "expression": "every 1h", "intervalMs": 3_600_000 },
-        "createdAt": "2026-01-01T00:00:00.000Z",
-        "updatedAt": "2026-01-01T00:00:00.000Z",
-    });
-    std::fs::write(
-        partition.join("scheduled-jobs.json"),
-        serde_json::to_string(&json!({ "jobs": [job], "dispatches": [] })).expect("job json"),
-    )
-    .expect("write scheduled-jobs.json");
+  let partition = agent_dir.join("session-artifacts").join(session_id);
+  std::fs::create_dir_all(&partition).expect("artifacts partition");
+  // No `nextRunAt`: the job is never due, so the boot re-arm never wakes
+  // it; its active status alone pins the file.
+  let job = json!({
+      "id": "job-pin",
+      "status": "active",
+      "activeSessionId": session_id,
+      "sessionId": session_id,
+      "sessionFile": session_file.to_string_lossy(),
+      "cwd": "/work",
+      "prompt": "tick",
+      "schedule": { "kind": "interval", "expression": "every 1h", "intervalMs": 3_600_000 },
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "updatedAt": "2026-01-01T00:00:00.000Z",
+  });
+  std::fs::write(
+    partition.join("scheduled-jobs.json"),
+    serde_json::to_string(&json!({ "jobs": [job], "dispatches": [] })).expect("job json"),
+  )
+  .expect("write scheduled-jobs.json");
 }
 
 /// The saved-session catalog rows (the `list_saved_sessions` final
 /// response).
 fn saved_rows(client: &mut Client, id: &str, cwd: &Path) -> Vec<Value> {
-    client.send_command(
-        id,
-        &json!({ "type": "list_saved_sessions", "cwd": cwd.to_string_lossy() }),
-    );
-    loop {
-        let line = client.read_line();
-        if line.get("id").and_then(Value::as_str) == Some(id) {
-            if let Some(sessions) = line["data"]["sessions"].as_array() {
-                return sessions.clone();
-            }
-        }
+  client.send_command(
+    id,
+    &json!({ "type": "list_saved_sessions", "cwd": cwd.to_string_lossy() }),
+  );
+  loop {
+    let line = client.read_line();
+    if line.get("id").and_then(Value::as_str) == Some(id) {
+      if let Some(sessions) = line["data"]["sessions"].as_array() {
+        return sessions.clone();
+      }
     }
+  }
 }
 
 /// Assert the daemon log mentions one of `needles` (the rotating log for
 /// the supervisor socket under `<agent-dir>/logs`).
 fn log_mentions(agent_dir: &Path, needle: &str) -> bool {
-    let Ok(entries) = std::fs::read_dir(agent_dir.join("logs")) else {
-        return false;
-    };
-    entries
-        .flatten()
-        .map(|entry| entry.path())
-        .any(|path| std::fs::read_to_string(&path).is_ok_and(|content| content.contains(needle)))
+  let Ok(entries) = std::fs::read_dir(agent_dir.join("logs")) else {
+    return false;
+  };
+  entries
+    .flatten()
+    .map(|entry| entry.path())
+    .any(|path| std::fs::read_to_string(&path).is_ok_and(|content| content.contains(needle)))
 }
 
 #[test]
 fn boot_sweep_archives_aged_sessions_and_the_catalog_excludes_them() {
-    let dir = tempfile::tempdir().expect("temp dir");
-    let agent_dir = dir.path().join("agent");
-    let sessions = agent_dir.join("sessions");
-    std::fs::create_dir_all(&sessions).expect("sessions dir");
+  let dir = tempfile::tempdir().expect("temp dir");
+  let agent_dir = dir.path().join("agent");
+  let sessions = agent_dir.join("sessions");
+  std::fs::create_dir_all(&sessions).expect("sessions dir");
 
-    let aged_one = write_fixture(&sessions, "aged-one");
-    let aged_two = write_fixture(&sessions, "aged-two");
-    let fresh = write_fixture(&sessions, "fresh-one");
-    let pinned = write_fixture(&sessions, "pinned-old");
-    // The default policy (30 days) retires both aged fixtures; the fresh
-    // one and the job-pinned one stay.
-    age_days(&sessions.join(format!("{aged_one}.jsonl")), 40);
-    age_days(&sessions.join(format!("{aged_two}.jsonl")), 40);
-    age_days(&sessions.join(format!("{pinned}.jsonl")), 40);
-    pin_with_scheduled_job(
-        &agent_dir,
-        &pinned,
-        &sessions.join(format!("{pinned}.jsonl")),
-    );
+  let aged_one = write_fixture(&sessions, "aged-one");
+  let aged_two = write_fixture(&sessions, "aged-two");
+  let fresh = write_fixture(&sessions, "fresh-one");
+  let pinned = write_fixture(&sessions, "pinned-old");
+  // The default policy (30 days) retires both aged fixtures; the fresh
+  // one and the job-pinned one stay.
+  age_days(&sessions.join(format!("{aged_one}.jsonl")), 40);
+  age_days(&sessions.join(format!("{aged_two}.jsonl")), 40);
+  age_days(&sessions.join(format!("{pinned}.jsonl")), 40);
+  pin_with_scheduled_job(
+    &agent_dir,
+    &pinned,
+    &sessions.join(format!("{pinned}.jsonl")),
+  );
 
-    let socket = dir.path().join("daemon.sock");
-    let _daemon = spawn_daemon(&socket, &agent_dir);
-    let (mut client, hello) = Client::connect(&socket);
-    assert_eq!(hello["type"], "daemon_hello");
+  let socket = dir.path().join("daemon.sock");
+  let _daemon = spawn_daemon(&socket, &agent_dir);
+  let (mut client, hello) = Client::connect(&socket);
+  assert_eq!(hello["type"], "daemon_hello");
 
-    // The boot sweep ran: the aged sessions moved into the archive, the
-    // fresh and the pinned ones stay live.
-    let archive = agent_dir.join("sessions-archive");
-    wait_until(Duration::from_secs(10), || {
-        (archive.join(format!("{aged_one}.jsonl")).is_file()
-            && archive.join(format!("{aged_two}.jsonl")).is_file())
-        .then_some(())
-    });
-    assert!(!sessions.join(format!("{aged_one}.jsonl")).is_file());
-    assert!(!sessions.join(format!("{aged_two}.jsonl")).is_file());
-    assert!(
-        sessions.join(format!("{fresh}.jsonl")).is_file(),
-        "fresh session stays live"
-    );
-    assert!(
-        sessions.join(format!("{pinned}.jsonl")).is_file(),
-        "scheduled-job sessions are never archived"
-    );
-    assert!(
-        !archive.join(format!("{fresh}.jsonl")).is_file()
-            && !archive.join(format!("{pinned}.jsonl")).is_file(),
-        "only the aged sessions archived"
-    );
+  // The boot sweep ran: the aged sessions moved into the archive, the
+  // fresh and the pinned ones stay live.
+  let archive = agent_dir.join("sessions-archive");
+  wait_until(Duration::from_secs(10), || {
+    (archive.join(format!("{aged_one}.jsonl")).is_file()
+      && archive.join(format!("{aged_two}.jsonl")).is_file())
+    .then_some(())
+  });
+  assert!(!sessions.join(format!("{aged_one}.jsonl")).is_file());
+  assert!(!sessions.join(format!("{aged_two}.jsonl")).is_file());
+  assert!(
+    sessions.join(format!("{fresh}.jsonl")).is_file(),
+    "fresh session stays live"
+  );
+  assert!(
+    sessions.join(format!("{pinned}.jsonl")).is_file(),
+    "scheduled-job sessions are never archived"
+  );
+  assert!(
+    !archive.join(format!("{fresh}.jsonl")).is_file()
+      && !archive.join(format!("{pinned}.jsonl")).is_file(),
+    "only the aged sessions archived"
+  );
 
-    // Catalog integration: the archived rows no longer surface.
-    let rows = saved_rows(&mut client, "l1", dir.path());
-    let names: Vec<&str> = rows.iter().filter_map(|row| row["name"].as_str()).collect();
-    assert_eq!(names, vec!["fresh-one", "pinned-old"], "rows: {rows:?}");
+  // Catalog integration: the archived rows no longer surface.
+  let rows = saved_rows(&mut client, "l1", dir.path());
+  let names: Vec<&str> = rows.iter().filter_map(|row| row["name"].as_str()).collect();
+  assert_eq!(names, vec!["fresh-one", "pinned-old"], "rows: {rows:?}");
 
-    // The daemon logged the sweep.
-    wait_until(Duration::from_secs(5), || {
-        log_mentions(&agent_dir, "archived 2 session(s)").then_some(())
-    });
+  // The daemon logged the sweep.
+  wait_until(Duration::from_secs(5), || {
+    log_mentions(&agent_dir, "archived 2 session(s)").then_some(())
+  });
 }
 
 #[test]
 fn an_archived_session_resumes_through_the_wake() {
-    let dir = tempfile::tempdir().expect("temp dir");
-    let agent_dir = dir.path().join("agent");
-    let sessions = agent_dir.join("sessions");
-    std::fs::create_dir_all(&sessions).expect("sessions dir");
-    let url = spawn_mock("archive reply");
-    std::fs::write(
-        agent_dir.join("models.json"),
-        json!({
-            "providers": {
-                "local-inference": {
-                    "api": "openai-completions",
-                    "baseUrl": url.to_string_lossy(),
-                    "apiKey": "sk-archive",
-                    "models": [
-                        {
-                            "id": "mock-1",
-                            "name": "Mock 1",
-                            "api": "openai-completions",
-                            "contextWindow": 128_000,
-                            "maxTokens": 4096
-                        }
-                    ]
-                }
+  let dir = tempfile::tempdir().expect("temp dir");
+  let agent_dir = dir.path().join("agent");
+  let sessions = agent_dir.join("sessions");
+  std::fs::create_dir_all(&sessions).expect("sessions dir");
+  let url = spawn_mock("archive reply");
+  std::fs::write(
+    agent_dir.join("models.json"),
+    json!({
+        "providers": {
+            "local-inference": {
+                "api": "openai-completions",
+                "baseUrl": url.to_string_lossy(),
+                "apiKey": "sk-archive",
+                "models": [
+                    {
+                        "id": "mock-1",
+                        "name": "Mock 1",
+                        "api": "openai-completions",
+                        "contextWindow": 128_000,
+                        "maxTokens": 4096
+                    }
+                ]
             }
-        })
-        .to_string(),
-    )
-    .expect("write models.json");
+        }
+    })
+    .to_string(),
+  )
+  .expect("write models.json");
 
-    // Phase 1: a live session runs one turn, then stops; its file stays.
-    let socket = dir.path().join("daemon.sock");
-    let first = spawn_daemon(&socket, &agent_dir);
-    let session_id = {
-        let (mut client, hello) = Client::connect(&socket);
-        assert_eq!(hello["type"], "daemon_hello");
-        client.send_command(
-            "c1",
-            &json!({
-                "type": "create",
-                "name": "beta",
-                "config": {
-                    "cwd": dir.path().to_string_lossy(),
-                    "sessionDir": sessions.to_string_lossy(),
-                    "provider": "local-inference",
-                    "model": "mock-1",
-                },
-            }),
-        );
-        let created = client.read_response("c1");
-        assert_eq!(created["success"], true, "create failed: {created}");
-        let active_id = created["data"]["id"]
-            .as_str()
-            .or_else(|| created["data"]["activeSessionId"].as_str())
-            .expect("active id")
-            .to_string();
-        let session_id = created["data"]["sessionId"]
-            .as_str()
-            .expect("session id")
-            .to_string();
-        client.send_command(
-            "p1",
-            &json!({
-                "type": "prompt_and_wait",
-                "activeSessionId": active_id,
-                "message": "first turn",
-            }),
-        );
-        assert_eq!(
-            client.read_response("p1")["success"],
-            true,
-            "first turn failed"
-        );
-        client.send_command(
-            "k1",
-            &json!({ "type": "kill", "activeSessionId": active_id }),
-        );
-        assert_eq!(client.read_response("k1")["success"], true, "kill failed");
-        session_id
-    };
-    drop(first);
-
-    // Phase 2: backdate the saved session past the default age rule and
-    // restart the supervisor; its boot sweep archives the session. The
-    // session is its durable storage directory (`<sessions>/<id>/`).
-    let saved = sessions.join(&session_id);
-    assert!(
-        saved.is_dir(),
-        "killed session saved at {}",
-        saved.display()
-    );
-    age_days(&saved, 40);
-    let _second = spawn_daemon(&socket, &agent_dir);
-    let archive = agent_dir.join("sessions-archive");
+  // Phase 1: a live session runs one turn, then stops; its file stays.
+  let socket = dir.path().join("daemon.sock");
+  let first = spawn_daemon(&socket, &agent_dir);
+  let session_id = {
     let (mut client, hello) = Client::connect(&socket);
     assert_eq!(hello["type"], "daemon_hello");
-    wait_until(Duration::from_secs(10), || {
-        archive.join(&session_id).is_dir().then_some(())
-    });
-    assert!(!saved.exists(), "aged session left the sessions dir");
-
-    // Phase 3: the resume. Sending by name falls back to the archive,
-    // restores the file into the sessions dir, wakes its worker, and the
-    // turn runs against the mock.
     client.send_command(
-        "s1",
-        &json!({ "type": "send_message", "targetActiveSessionId": "beta", "message": "wake up" }),
+      "c1",
+      &json!({
+          "type": "create",
+          "name": "beta",
+          "config": {
+              "cwd": dir.path().to_string_lossy(),
+              "sessionDir": sessions.to_string_lossy(),
+              "provider": "local-inference",
+              "model": "mock-1",
+          },
+      }),
     );
-    let sent = client.read_response("s1");
-    assert_eq!(sent["success"], true, "send by name failed: {sent}");
-    let receipt = &sent["data"];
-    assert_eq!(receipt["deliveryStatus"], "delivered", "{receipt}");
-    let woken_id = receipt["target"]["activeSessionId"]
-        .as_str()
-        .expect("woken active id")
-        .to_string();
+    let created = client.read_response("c1");
+    assert_eq!(created["success"], true, "create failed: {created}");
+    let active_id = created["data"]["id"]
+      .as_str()
+      .or_else(|| created["data"]["activeSessionId"].as_str())
+      .expect("active id")
+      .to_string();
+    let session_id = created["data"]["sessionId"]
+      .as_str()
+      .expect("session id")
+      .to_string();
+    client.send_command(
+      "p1",
+      &json!({
+          "type": "prompt_and_wait",
+          "activeSessionId": active_id,
+          "message": "first turn",
+      }),
+    );
+    assert_eq!(
+      client.read_response("p1")["success"],
+      true,
+      "first turn failed"
+    );
+    client.send_command(
+      "k1",
+      &json!({ "type": "kill", "activeSessionId": active_id }),
+    );
+    assert_eq!(client.read_response("k1")["success"], true, "kill failed");
+    session_id
+  };
+  drop(first);
 
-    // The restored session is live again and the turn ran.
-    wait_until(Duration::from_secs(10), || saved.is_dir().then_some(()));
-    wait_until(Duration::from_secs(30), || {
-        client.send_command(
-            "gm1",
-            &json!({ "type": "get_messages", "activeSessionId": woken_id }),
-        );
-        let response = client.read_response("gm1");
-        assert_eq!(response["success"], true, "get_messages failed");
-        let text = serde_json::to_string(&response["data"]).expect("messages json");
-        text.contains("archive reply").then_some(text)
-    });
-    assert!(
-        !archive.join(&session_id).exists(),
-        "restore left the archive"
+  // Phase 2: backdate the saved session past the default age rule and
+  // restart the supervisor; its boot sweep archives the session. The
+  // session is its durable storage directory (`<sessions>/<id>/`).
+  let saved = sessions.join(&session_id);
+  assert!(
+    saved.is_dir(),
+    "killed session saved at {}",
+    saved.display()
+  );
+  age_days(&saved, 40);
+  let _second = spawn_daemon(&socket, &agent_dir);
+  let archive = agent_dir.join("sessions-archive");
+  let (mut client, hello) = Client::connect(&socket);
+  assert_eq!(hello["type"], "daemon_hello");
+  wait_until(Duration::from_secs(10), || {
+    archive.join(&session_id).is_dir().then_some(())
+  });
+  assert!(!saved.exists(), "aged session left the sessions dir");
+
+  // Phase 3: the resume. Sending by name falls back to the archive,
+  // restores the file into the sessions dir, wakes its worker, and the
+  // turn runs against the mock.
+  client.send_command(
+    "s1",
+    &json!({ "type": "send_message", "targetActiveSessionId": "beta", "message": "wake up" }),
+  );
+  let sent = client.read_response("s1");
+  assert_eq!(sent["success"], true, "send by name failed: {sent}");
+  let receipt = &sent["data"];
+  assert_eq!(receipt["deliveryStatus"], "delivered", "{receipt}");
+  let woken_id = receipt["target"]["activeSessionId"]
+    .as_str()
+    .expect("woken active id")
+    .to_string();
+
+  // The restored session is live again and the turn ran.
+  wait_until(Duration::from_secs(10), || saved.is_dir().then_some(()));
+  wait_until(Duration::from_secs(30), || {
+    client.send_command(
+      "gm1",
+      &json!({ "type": "get_messages", "activeSessionId": woken_id }),
     );
+    let response = client.read_response("gm1");
+    assert_eq!(response["success"], true, "get_messages failed");
+    let text = serde_json::to_string(&response["data"]).expect("messages json");
+    text.contains("archive reply").then_some(text)
+  });
+  assert!(
+    !archive.join(&session_id).exists(),
+    "restore left the archive"
+  );
 }

@@ -27,82 +27,82 @@ type Client = command_client::Client<120, 240>;
 
 /// Send one command and answer its successful response data.
 fn request(client: &mut Client, id: &str, command: &Value) -> Value {
-    client.send_command(id, command);
-    let response = client.read_response(id);
-    assert_eq!(response["success"], true, "{id} failed: {response}");
-    response["data"].clone()
+  client.send_command(id, command);
+  let response = client.read_response(id);
+  assert_eq!(response["success"], true, "{id} failed: {response}");
+  response["data"].clone()
 }
 
 /// Create one scripted session through the supervisor; answers its live id.
 fn create_session(
-    client: &mut Client,
-    dir: &Path,
-    name: &str,
-    script: &Value,
-    child_script: Option<&Value>,
+  client: &mut Client,
+  dir: &Path,
+  name: &str,
+  script: &Value,
+  child_script: Option<&Value>,
 ) -> String {
-    let sessions_dir = dir.join("sessions");
-    std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
-    let write = |file: &str, script: &Value| {
-        let path = dir.join(file);
-        std::fs::write(&path, script.to_string()).expect("write script");
-        path.to_string_lossy().to_string()
-    };
-    let mut config = json!({
-        "cwd": dir.to_string_lossy(),
-        "sessionDir": sessions_dir.to_string_lossy(),
-        "script": write(&format!("{name}.json"), script),
-    });
-    if let Some(child_script) = child_script {
-        config["childScript"] = json!(write(&format!("{name}-child.json"), child_script));
-    }
-    let created = request(
-        client,
-        &format!("create-{name}"),
-        &json!({ "type": "create", "name": name, "config": config }),
-    );
-    created["activeSessionId"]
-        .as_str()
-        .expect("active session id")
-        .to_string()
+  let sessions_dir = dir.join("sessions");
+  std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
+  let write = |file: &str, script: &Value| {
+    let path = dir.join(file);
+    std::fs::write(&path, script.to_string()).expect("write script");
+    path.to_string_lossy().to_string()
+  };
+  let mut config = json!({
+      "cwd": dir.to_string_lossy(),
+      "sessionDir": sessions_dir.to_string_lossy(),
+      "script": write(&format!("{name}.json"), script),
+  });
+  if let Some(child_script) = child_script {
+    config["childScript"] = json!(write(&format!("{name}-child.json"), child_script));
+  }
+  let created = request(
+    client,
+    &format!("create-{name}"),
+    &json!({ "type": "create", "name": name, "config": config }),
+  );
+  created["activeSessionId"]
+    .as_str()
+    .expect("active session id")
+    .to_string()
 }
 
 /// The session's wire messages.
 fn messages(client: &mut Client, id: &str, session: &str) -> Vec<Value> {
-    request(
-        client,
-        id,
-        &json!({ "type": "get_messages", "activeSessionId": session }),
-    )["messages"]
-        .as_array()
-        .cloned()
-        .expect("messages array")
+  request(
+    client,
+    id,
+    &json!({ "type": "get_messages", "activeSessionId": session }),
+  )["messages"]
+    .as_array()
+    .cloned()
+    .expect("messages array")
 }
 
 /// The text of every assistant message that stopped (one per answered
 /// turn), in order.
 fn answers(messages: &[Value]) -> Vec<String> {
-    messages
-        .iter()
-        .filter(|message| message["role"] == "assistant" && message["stopReason"] == "stop")
-        .map(|message| {
-            message["content"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|block| block["text"].as_str())
-                .collect::<String>()
-        })
-        .collect()
+  messages
+    .iter()
+    .filter(|message| message["role"] == "assistant" && message["stopReason"] == "stop")
+    .map(|message| {
+      message["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|block| block["text"].as_str())
+        .collect::<String>()
+    })
+    .collect()
 }
 
 /// Wait for the session to go idle.
 fn wait_idle(client: &mut Client, id: &str, session: &str) {
-    request(
-        client,
-        id,
-        &json!({ "type": "wait_for_idle", "activeSessionId": session }),
-    );
+  request(
+    client,
+    id,
+    &json!({ "type": "wait_for_idle", "activeSessionId": session }),
+  );
 }
 
 /// A user's `@alpha` message from `root` (the prompt's `replyTo`): alpha's
@@ -110,104 +110,104 @@ fn wait_idle(client: &mut Client, id: &str, session: &str) {
 /// turn for it, and a redelivery of the same reply is a no-op.
 #[test]
 fn a_user_message_reply_returns_once_to_the_users_session() {
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let agent_dir = dir.path().join("agent");
-    std::fs::create_dir_all(&agent_dir).expect("agent dir");
-    let socket = dir.path().join("supervisor.sock");
-    let _daemon = spawn_supervisor(&socket, &agent_dir);
-    let (mut client, hello) = Client::connect(&socket);
-    assert_eq!(hello["type"], "daemon_hello");
-    // The user's session would answer a turn it must never run.
-    let root = create_session(
-        &mut client,
-        dir.path(),
-        "root",
-        &json!({ "engine": "faux", "responses": [{ "text": "root must not run" }] }),
-        None,
-    );
-    let alpha = create_session(
-        &mut client,
-        dir.path(),
-        "alpha",
-        &json!({ "engine": "faux", "responses": [{ "text": "I reported 42.\nThe rest of it." }] }),
-        None,
-    );
-    request(
-        &mut client,
-        "ask",
-        &json!({
-            "type": "prompt",
-            "activeSessionId": alpha,
-            "message": "what number did you report?",
-            "replyTo": root,
-        }),
-    );
-    wait_idle(&mut client, "alpha-idle", &alpha);
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let agent_dir = dir.path().join("agent");
+  std::fs::create_dir_all(&agent_dir).expect("agent dir");
+  let socket = dir.path().join("supervisor.sock");
+  let _daemon = spawn_supervisor(&socket, &agent_dir);
+  let (mut client, hello) = Client::connect(&socket);
+  assert_eq!(hello["type"], "daemon_hello");
+  // The user's session would answer a turn it must never run.
+  let root = create_session(
+    &mut client,
+    dir.path(),
+    "root",
+    &json!({ "engine": "faux", "responses": [{ "text": "root must not run" }] }),
+    None,
+  );
+  let alpha = create_session(
+    &mut client,
+    dir.path(),
+    "alpha",
+    &json!({ "engine": "faux", "responses": [{ "text": "I reported 42.\nThe rest of it." }] }),
+    None,
+  );
+  request(
+    &mut client,
+    "ask",
+    &json!({
+        "type": "prompt",
+        "activeSessionId": alpha,
+        "message": "what number did you report?",
+        "replyTo": root,
+    }),
+  );
+  wait_idle(&mut client, "alpha-idle", &alpha);
 
-    let deadline = Instant::now() + Duration::from_secs(20);
-    let rows = loop {
-        let rows = messages(&mut client, "root-messages", &root);
-        if !rows.is_empty() {
-            break rows;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the reply never reached the user's session"
-        );
-        std::thread::sleep(Duration::from_millis(100));
-    };
-    let reply_id = rows[0]["details"]["id"]
-        .as_str()
-        .expect("reply id")
-        .to_string();
-    let expected = vec![json!({
-        "role": "custom",
-        "customType": "agent_reply",
-        "content": [{ "type": "text", "text": "[agent-reply from alpha]\n\nI reported 42.\nThe rest of it." }],
-        "display": true,
-        "details": { "id": reply_id, "from": "alpha", "message": "I reported 42.\nThe rest of it." },
-        "timestamp": rows[0]["timestamp"],
-    })];
-    assert_eq!(rows, expected, "one reply row and no root turn");
+  let deadline = Instant::now() + Duration::from_secs(20);
+  let rows = loop {
+    let rows = messages(&mut client, "root-messages", &root);
+    if !rows.is_empty() {
+      break rows;
+    }
+    assert!(
+      Instant::now() < deadline,
+      "the reply never reached the user's session"
+    );
+    std::thread::sleep(Duration::from_millis(100));
+  };
+  let reply_id = rows[0]["details"]["id"]
+    .as_str()
+    .expect("reply id")
+    .to_string();
+  let expected = vec![json!({
+      "role": "custom",
+      "customType": "agent_reply",
+      "content": [{ "type": "text", "text": "[agent-reply from alpha]\n\nI reported 42.\nThe rest of it." }],
+      "display": true,
+      "details": { "id": reply_id, "from": "alpha", "message": "I reported 42.\nThe rest of it." },
+      "timestamp": rows[0]["timestamp"],
+  })];
+  assert_eq!(rows, expected, "one reply row and no root turn");
 
-    // A redelivery (a restarted agent re-sending its latest reply) lands
-    // nowhere: the row is keyed by the reply id.
-    request(
-        &mut client,
-        "redeliver",
-        &json!({
-            "type": "agent_reply",
-            "activeSessionId": root,
-            "from": "alpha",
-            "text": "I reported 42.\nThe rest of it.",
-            "replyId": reply_id,
-        }),
-    );
-    wait_idle(&mut client, "root-idle", &root);
-    assert_eq!(messages(&mut client, "root-again", &root), expected);
-    // Alpha's own transcript: its owed-reply bookkeeping row (hidden)
-    // stands before the user's question; the answer follows.
-    let alpha_rows = messages(&mut client, "alpha-messages", &alpha);
-    assert_eq!(
-        alpha_rows
-            .iter()
-            .map(|message| (
-                message["role"].as_str().unwrap_or_default(),
-                message["customType"].as_str(),
-                message["display"].as_bool(),
-            ))
-            .collect::<Vec<_>>(),
-        vec![
-            ("custom", Some("agent_reply_owed"), Some(false)),
-            ("user", None, None),
-            ("assistant", None, None),
-        ]
-    );
+  // A redelivery (a restarted agent re-sending its latest reply) lands
+  // nowhere: the row is keyed by the reply id.
+  request(
+    &mut client,
+    "redeliver",
+    &json!({
+        "type": "agent_reply",
+        "activeSessionId": root,
+        "from": "alpha",
+        "text": "I reported 42.\nThe rest of it.",
+        "replyId": reply_id,
+    }),
+  );
+  wait_idle(&mut client, "root-idle", &root);
+  assert_eq!(messages(&mut client, "root-again", &root), expected);
+  // Alpha's own transcript: its owed-reply bookkeeping row (hidden)
+  // stands before the user's question; the answer follows.
+  let alpha_rows = messages(&mut client, "alpha-messages", &alpha);
+  assert_eq!(
+    alpha_rows
+      .iter()
+      .map(|message| (
+        message["role"].as_str().unwrap_or_default(),
+        message["customType"].as_str(),
+        message["display"].as_bool(),
+      ))
+      .collect::<Vec<_>>(),
+    vec![
+      ("custom", Some("agent_reply_owed"), Some(false)),
+      ("user", None, None),
+      ("assistant", None, None),
+    ]
+  );
 }
 
 /// The kernel cell a child runs to report to its parent.
 fn report_cell(receipt: &Path) -> String {
-    format!(
+  format!(
         "from rlm import host_request\nimport json, traceback\ntry:\n    receipt = await host_request(\"agent_message.send\", {{\"message\": \"I found 42\", \"receiver_role\": \"parent\"}})\n    open({receipt:?}, \"w\").write(json.dumps(receipt))\nexcept Exception:\n    open({receipt:?}, \"w\").write(traceback.format_exc())\n    raise",
         receipt = receipt.display().to_string(),
     )
@@ -219,7 +219,7 @@ fn report_cell(receipt: &Path) -> String {
 /// runs the one child script), so `kid` is the one child that reports.
 /// Deleting the running `spare` tells the parent it was cancelled.
 fn spawn_cell() -> &'static str {
-    "handle, spare = await rlm.split({\"scope\": [\"kid\"], \"task\": \"find the number\", \"name\": \"kid\"}, {\"scope\": [\"spare\"], \"task\": \"stand by\", \"name\": \"spare\"})\nawait rlm.delete_subagent(spare)\nprint(handle.rlm_child_id)"
+  "handle, spare = await rlm.split({\"scope\": [\"kid\"], \"task\": \"find the number\", \"name\": \"kid\"}, {\"scope\": [\"spare\"], \"task\": \"stand by\", \"name\": \"spare\"})\nawait rlm.delete_subagent(spare)\nprint(handle.rlm_child_id)"
 }
 
 /// A child that reported to its parent (an agent message) exits passively:
@@ -227,90 +227,91 @@ fn spawn_cell() -> &'static str {
 /// turn its settle would otherwise queue.
 #[test]
 fn a_child_that_reported_exits_without_waking_its_parent() {
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let agent_dir = dir.path().join("agent");
-    std::fs::create_dir_all(&agent_dir).expect("agent dir");
-    let socket = dir.path().join("supervisor.sock");
-    let receipt = dir.path().join("report.json");
-    let _daemon = spawn_supervisor(&socket, &agent_dir);
-    let (mut client, hello) = Client::connect(&socket);
-    assert_eq!(hello["type"], "daemon_hello");
-    // The spare's cancel notice answers in the turn after the spawn turn;
-    // the report waits out both, so it answers in a turn of its own; a
-    // no-reply notice turn for the kid would consume "notice seen".
-    let parent = create_session(
-        &mut client,
-        dir.path(),
-        "parent",
-        &json!({
-            "engine": "faux",
-            "responses": [
-                { "content": [
-                    { "type": "toolCall", "name": "python", "arguments": { "code": spawn_cell() } },
-                ] },
-                { "text": "spawn turn done" },
-                { "text": "spare cancel seen" },
-                { "text": "report seen" },
-                { "text": "notice seen" },
-            ],
-        }),
-        Some(&json!({
-            "responses": [
-                { "content": [
-                    { "type": "toolCall", "name": "python",
-                      "arguments": { "code": report_cell(&receipt) } },
-                ], "delayMs": 1_500 },
-                { "text": "kid done" },
-            ],
-        })),
-    );
-    request(
-        &mut client,
-        "spawn",
-        &json!({ "type": "prompt", "activeSessionId": parent, "message": "spawn the kid" }),
-    );
-    request(
-        &mut client,
-        "quiet",
-        &json!({
-            "type": "wait_for_idle",
-            "activeSessionId": parent,
-            "waitForRlmQuiescence": true,
-        }),
-    );
-    let report = std::fs::read_to_string(&receipt).expect("the child's report receipt");
-    let report: Value = serde_json::from_str(&report)
-        .unwrap_or_else(|_| panic!("the child's report failed: {report}"));
-    assert_eq!(report["receiverRole"], "parent", "{report}");
-    let children = request(
-        &mut client,
-        "children",
-        &json!({ "type": "get_rlm_children", "activeSessionId": parent }),
-    );
-    assert_eq!(
-        children["children"]
-            .as_array()
-            .expect("children")
-            .iter()
-            .map(|row| (row["sessionName"].clone(), row["status"].clone()))
-            .collect::<Vec<_>>(),
-        vec![(json!("kid"), json!("done"))]
-    );
-    let rows = messages(&mut client, "parent-messages", &parent);
-    assert_eq!(
-        answers(&rows),
-        vec![
-            "spawn turn done".to_string(),
-            "spare cancel seen".to_string(),
-            "report seen".to_string()
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let agent_dir = dir.path().join("agent");
+  std::fs::create_dir_all(&agent_dir).expect("agent dir");
+  let socket = dir.path().join("supervisor.sock");
+  let receipt = dir.path().join("report.json");
+  let _daemon = spawn_supervisor(&socket, &agent_dir);
+  let (mut client, hello) = Client::connect(&socket);
+  assert_eq!(hello["type"], "daemon_hello");
+  // The spare's cancel notice answers in the turn after the spawn turn;
+  // the report waits out both, so it answers in a turn of its own; a
+  // no-reply notice turn for the kid would consume "notice seen".
+  let parent = create_session(
+    &mut client,
+    dir.path(),
+    "parent",
+    &json!({
+        "engine": "faux",
+        "responses": [
+            { "content": [
+                { "type": "toolCall", "name": "python", "arguments": { "code": spawn_cell() } },
+            ] },
+            { "text": "spawn turn done" },
+            { "text": "spare cancel seen" },
+            { "text": "report seen" },
+            { "text": "notice seen" },
         ],
-        "one turn for the spare's cancel, one for the report, none for a notice: {rows:?}"
-    );
-    assert_eq!(
-        rows.iter()
-            .filter_map(|message| message["customType"].as_str())
-            .collect::<Vec<_>>(),
-        vec!["agent_message"],
-        "the report is the only delivered row (no notice): {rows:?}"
-    );
+    }),
+    Some(&json!({
+        "responses": [
+            { "content": [
+                { "type": "toolCall", "name": "python",
+                  "arguments": { "code": report_cell(&receipt) } },
+            ], "delayMs": 1_500 },
+            { "text": "kid done" },
+        ],
+    })),
+  );
+  request(
+    &mut client,
+    "spawn",
+    &json!({ "type": "prompt", "activeSessionId": parent, "message": "spawn the kid" }),
+  );
+  request(
+    &mut client,
+    "quiet",
+    &json!({
+        "type": "wait_for_idle",
+        "activeSessionId": parent,
+        "waitForRlmQuiescence": true,
+    }),
+  );
+  let report = std::fs::read_to_string(&receipt).expect("the child's report receipt");
+  let report: Value =
+    serde_json::from_str(&report).unwrap_or_else(|_| panic!("the child's report failed: {report}"));
+  assert_eq!(report["receiverRole"], "parent", "{report}");
+  let children = request(
+    &mut client,
+    "children",
+    &json!({ "type": "get_rlm_children", "activeSessionId": parent }),
+  );
+  assert_eq!(
+    children["children"]
+      .as_array()
+      .expect("children")
+      .iter()
+      .map(|row| (row["sessionName"].clone(), row["status"].clone()))
+      .collect::<Vec<_>>(),
+    vec![(json!("kid"), json!("done"))]
+  );
+  let rows = messages(&mut client, "parent-messages", &parent);
+  assert_eq!(
+    answers(&rows),
+    vec![
+      "spawn turn done".to_string(),
+      "spare cancel seen".to_string(),
+      "report seen".to_string()
+    ],
+    "one turn for the spare's cancel, one for the report, none for a notice: {rows:?}"
+  );
+  assert_eq!(
+    rows
+      .iter()
+      .filter_map(|message| message["customType"].as_str())
+      .collect::<Vec<_>>(),
+    vec!["agent_message"],
+    "the report is the only delivered row (no notice): {rows:?}"
+  );
 }

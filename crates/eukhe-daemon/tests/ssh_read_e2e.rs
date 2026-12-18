@@ -26,20 +26,20 @@ type Client = command_client::Client<120, 240>;
 // One scenario, read top to bottom.
 #[allow(clippy::too_many_lines)]
 fn the_read_tool_reads_an_allowed_host_through_the_users_ssh() {
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let agent_dir = dir.path().join("agent");
-    let sessions_dir = agent_dir.join("sessions");
-    let bin = dir.path().join("bin");
-    let remote_home = dir.path().join("remote-home");
-    for made in [&sessions_dir, &bin, &remote_home] {
-        std::fs::create_dir_all(made).expect("dir");
-    }
-    std::fs::write(remote_home.join("hello.txt"), "hello from fakebox\n").expect("remote file");
-    let ssh = bin.join("ssh");
-    std::fs::write(
-        &ssh,
-        format!(
-            r#"#!/bin/sh
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let agent_dir = dir.path().join("agent");
+  let sessions_dir = agent_dir.join("sessions");
+  let bin = dir.path().join("bin");
+  let remote_home = dir.path().join("remote-home");
+  for made in [&sessions_dir, &bin, &remote_home] {
+    std::fs::create_dir_all(made).expect("dir");
+  }
+  std::fs::write(remote_home.join("hello.txt"), "hello from fakebox\n").expect("remote file");
+  let ssh = bin.join("ssh");
+  std::fs::write(
+    &ssh,
+    format!(
+      r#"#!/bin/sh
 printf '%s\0' "$@" >> '{log}'
 while [ "$1" != "--" ]; do shift; done
 case "$2" in
@@ -48,125 +48,125 @@ case "$2" in
 esac
 exit 255
 "#,
-            log = dir.path().join("ssh-args").display(),
-            home = remote_home.display(),
-        ),
-    )
-    .expect("fake ssh");
-    std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-    std::fs::write(
-        agent_dir.join("settings.json"),
-        json!({ "ssh": { "hosts": ["fakebox", "nokey"] } }).to_string(),
-    )
-    .expect("write settings.json");
-    let read =
-        |path: &str| json!({ "type": "toolCall", "name": "read", "arguments": { "path": path } });
-    let script = dir.path().join("faux.json");
-    std::fs::write(
-        &script,
-        json!({
-            "engine": "faux",
-            "responses": [
-                { "content": [
-                    read("ssh://fakebox/~/hello.txt"),
-                    read("ssh://elsewhere/etc/hosts"),
-                    read("ssh://nokey/etc/hosts"),
-                ] },
-                { "text": "done" },
-            ],
-        })
-        .to_string(),
-    )
-    .expect("write faux script");
+      log = dir.path().join("ssh-args").display(),
+      home = remote_home.display(),
+    ),
+  )
+  .expect("fake ssh");
+  std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+  std::fs::write(
+    agent_dir.join("settings.json"),
+    json!({ "ssh": { "hosts": ["fakebox", "nokey"] } }).to_string(),
+  )
+  .expect("write settings.json");
+  let read =
+    |path: &str| json!({ "type": "toolCall", "name": "read", "arguments": { "path": path } });
+  let script = dir.path().join("faux.json");
+  std::fs::write(
+    &script,
+    json!({
+        "engine": "faux",
+        "responses": [
+            { "content": [
+                read("ssh://fakebox/~/hello.txt"),
+                read("ssh://elsewhere/etc/hosts"),
+                read("ssh://nokey/etc/hosts"),
+            ] },
+            { "text": "done" },
+        ],
+    })
+    .to_string(),
+  )
+  .expect("write faux script");
 
-    let socket = dir.path().join("ssh.sock");
-    let path = format!("{}:{}", bin.display(), std::env::var("PATH").expect("PATH"));
-    let _daemon = Daemon::spawn_listening(
-        supervisor_command(&socket, &agent_dir)
-            .env("EUKHE_CODING_AGENT_DIR", &agent_dir)
-            .env("PATH", path)
-            .env(
-                eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
-                "15000",
-            ),
-        &socket,
-        Duration::from_secs(15),
-    );
-    let (mut client, hello) = Client::connect(&socket);
-    assert_eq!(hello["type"], "daemon_hello");
-    let created = client.command(
-        "c1",
-        &json!({
-            "type": "create",
-            "config": {
-                "cwd": dir.path().to_string_lossy(),
-                "sessionDir": sessions_dir.to_string_lossy(),
-                "script": script.to_string_lossy(),
-            },
-        }),
-    );
-    let session = created["data"]["activeSessionId"]
-        .as_str()
-        .or_else(|| created["data"]["id"].as_str())
-        .expect("active session id")
-        .to_owned();
-    client.command(
-        "p1",
-        &json!({ "type": "prompt", "activeSessionId": session, "message": "read the remote files" }),
-    );
-    client.command(
-        "w1",
-        &json!({ "type": "wait_for_idle", "activeSessionId": session }),
-    );
-    let messages = client.command(
-        "m1",
-        &json!({ "type": "get_messages", "activeSessionId": session }),
-    );
-    // The reads run at once and settle in any order: results and
-    // invocations are compared sorted.
-    let mut results: Vec<(String, bool)> = messages["data"]["messages"]
+  let socket = dir.path().join("ssh.sock");
+  let path = format!("{}:{}", bin.display(), std::env::var("PATH").expect("PATH"));
+  let _daemon = Daemon::spawn_listening(
+    supervisor_command(&socket, &agent_dir)
+      .env("EUKHE_CODING_AGENT_DIR", &agent_dir)
+      .env("PATH", path)
+      .env(
+        eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
+        "15000",
+      ),
+    &socket,
+    Duration::from_secs(15),
+  );
+  let (mut client, hello) = Client::connect(&socket);
+  assert_eq!(hello["type"], "daemon_hello");
+  let created = client.command(
+    "c1",
+    &json!({
+        "type": "create",
+        "config": {
+            "cwd": dir.path().to_string_lossy(),
+            "sessionDir": sessions_dir.to_string_lossy(),
+            "script": script.to_string_lossy(),
+        },
+    }),
+  );
+  let session = created["data"]["activeSessionId"]
+    .as_str()
+    .or_else(|| created["data"]["id"].as_str())
+    .expect("active session id")
+    .to_owned();
+  client.command(
+    "p1",
+    &json!({ "type": "prompt", "activeSessionId": session, "message": "read the remote files" }),
+  );
+  client.command(
+    "w1",
+    &json!({ "type": "wait_for_idle", "activeSessionId": session }),
+  );
+  let messages = client.command(
+    "m1",
+    &json!({ "type": "get_messages", "activeSessionId": session }),
+  );
+  // The reads run at once and settle in any order: results and
+  // invocations are compared sorted.
+  let mut results: Vec<(String, bool)> = messages["data"]["messages"]
+    .as_array()
+    .expect("messages")
+    .iter()
+    .filter(|message| message["role"] == "toolResult")
+    .map(|message| {
+      let text = message["content"]
         .as_array()
-        .expect("messages")
+        .expect("content blocks")
         .iter()
-        .filter(|message| message["role"] == "toolResult")
-        .map(|message| {
-            let text = message["content"]
-                .as_array()
-                .expect("content blocks")
-                .iter()
-                .filter_map(|block| block["text"].as_str())
-                .collect::<Vec<_>>()
-                .join("\n");
-            (text, message["isError"] == true)
-        })
-        .collect();
-    results.sort();
-    // One invocation is ten arguments.
-    let arguments: Vec<String> = std::fs::read(dir.path().join("ssh-args"))
-        .expect("ssh ran")
-        .split(|byte| *byte == 0)
-        .filter(|arg| !arg.is_empty())
-        .map(|arg| String::from_utf8(arg.to_vec()).expect("utf-8 argument"))
-        .collect();
-    let mut invocations: Vec<Vec<String>> = arguments.chunks(10).map(<[String]>::to_vec).collect();
-    invocations.sort();
-    let invocation = |host: &str, command: &str| {
-        [
-            "-T",
-            "-o",
-            "BatchMode=yes",
-            "-o",
-            "ConnectTimeout=30",
-            "-o",
-            "ClearAllForwardings=yes",
-            "--",
-            host,
-            command,
-        ]
-        .map(str::to_owned)
-        .to_vec()
-    };
-    assert_eq!(
+        .filter_map(|block| block["text"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+      (text, message["isError"] == true)
+    })
+    .collect();
+  results.sort();
+  // One invocation is ten arguments.
+  let arguments: Vec<String> = std::fs::read(dir.path().join("ssh-args"))
+    .expect("ssh ran")
+    .split(|byte| *byte == 0)
+    .filter(|arg| !arg.is_empty())
+    .map(|arg| String::from_utf8(arg.to_vec()).expect("utf-8 argument"))
+    .collect();
+  let mut invocations: Vec<Vec<String>> = arguments.chunks(10).map(<[String]>::to_vec).collect();
+  invocations.sort();
+  let invocation = |host: &str, command: &str| {
+    [
+      "-T",
+      "-o",
+      "BatchMode=yes",
+      "-o",
+      "ConnectTimeout=30",
+      "-o",
+      "ClearAllForwardings=yes",
+      "--",
+      host,
+      command,
+    ]
+    .map(str::to_owned)
+    .to_vec()
+  };
+  assert_eq!(
         (results, invocations),
         (
             vec![

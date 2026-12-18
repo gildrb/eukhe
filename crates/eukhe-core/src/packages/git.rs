@@ -19,296 +19,296 @@ use super::NETWORK_TIMEOUT_MS;
 /// install root (parse-time validation should make that unreachable; this
 /// guards every install, update, and removal that acts on the path).
 pub fn git_install_path(
-    source: &GitSource,
-    scope: SourceScope,
-    cwd: &Path,
-    agent_dir: &Path,
+  source: &GitSource,
+  scope: SourceScope,
+  cwd: &Path,
+  agent_dir: &Path,
 ) -> Result<PathBuf> {
-    let root = git_install_root(scope, cwd, agent_dir).unwrap_or_else(super::temporary_root);
-    let path = match scope {
-        SourceScope::Temporary => {
-            super::temporary_dir(&format!("git-{}", source.host), Some(&source.path))
-        }
-        SourceScope::Project | SourceScope::User => root.join(&source.host).join(&source.path),
-    };
-    let contained = path.strip_prefix(&root).is_ok_and(|relative| {
-        relative.components().next().is_some()
-            && relative
-                .components()
-                .all(|component| matches!(component, Component::Normal(_)))
-    });
-    if !contained {
-        bail!(
-            "git package path {} escapes install root {}",
-            path.display(),
-            root.display()
-        );
+  let root = git_install_root(scope, cwd, agent_dir).unwrap_or_else(super::temporary_root);
+  let path = match scope {
+    SourceScope::Temporary => {
+      super::temporary_dir(&format!("git-{}", source.host), Some(&source.path))
     }
-    Ok(path)
+    SourceScope::Project | SourceScope::User => root.join(&source.host).join(&source.path),
+  };
+  let contained = path.strip_prefix(&root).is_ok_and(|relative| {
+    relative.components().next().is_some()
+      && relative
+        .components()
+        .all(|component| matches!(component, Component::Normal(_)))
+  });
+  if !contained {
+    bail!(
+      "git package path {} escapes install root {}",
+      path.display(),
+      root.display()
+    );
+  }
+  Ok(path)
 }
 
 /// Git install root (used for the `.gitignore` write); `None` for temporary.
 pub fn git_install_root(scope: SourceScope, cwd: &Path, agent_dir: &Path) -> Option<PathBuf> {
-    match scope {
-        SourceScope::Temporary => None,
-        SourceScope::Project => Some(cwd.join(super::CONFIG_DIR_NAME).join("git")),
-        SourceScope::User => Some(agent_dir.join("git")),
-    }
+  match scope {
+    SourceScope::Temporary => None,
+    SourceScope::Project => Some(cwd.join(super::CONFIG_DIR_NAME).join("git")),
+    SourceScope::User => Some(agent_dir.join("git")),
+  }
 }
 
 /// Clone the package repo and install its npm dependencies when present.
 pub fn install_git(
-    source: &GitSource,
-    scope: SourceScope,
-    cwd: &Path,
-    agent_dir: &Path,
-    npm_command: Option<&[String]>,
+  source: &GitSource,
+  scope: SourceScope,
+  cwd: &Path,
+  agent_dir: &Path,
+  npm_command: Option<&[String]>,
 ) -> Result<()> {
-    let target_dir = git_install_path(source, scope, cwd, agent_dir)?;
-    if target_dir.exists() {
-        return Ok(());
-    }
-    if let Some(git_root) = git_install_root(scope, cwd, agent_dir) {
-        npm::ensure_gitignore(&git_root)?;
-    }
-    if let Some(parent) = target_dir.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
+  let target_dir = git_install_path(source, scope, cwd, agent_dir)?;
+  if target_dir.exists() {
+    return Ok(());
+  }
+  if let Some(git_root) = git_install_root(scope, cwd, agent_dir) {
+    npm::ensure_gitignore(&git_root)?;
+  }
+  if let Some(parent) = target_dir.parent() {
+    std::fs::create_dir_all(parent)?;
+  }
 
-    // `--` keeps the URL and target positional; the parser already rejects
-    // option-like clone URLs and refs.
-    run_command(
-        "git",
-        &[
-            "clone",
-            "--",
-            &source.repo,
-            &target_dir.display().to_string(),
-        ],
-        None,
-    )?;
-    if let Some(git_ref) = source.r#ref.as_deref() {
-        // A trailing `--` makes git read the ref as a branch/commit, never a
-        // pathspec; branch names still DWIM to their `origin/` tracking ref.
-        run_command("git", &["checkout", git_ref, "--"], Some(&target_dir))?;
-    }
-    install_dependencies(&target_dir, npm_command)
+  // `--` keeps the URL and target positional; the parser already rejects
+  // option-like clone URLs and refs.
+  run_command(
+    "git",
+    &[
+      "clone",
+      "--",
+      &source.repo,
+      &target_dir.display().to_string(),
+    ],
+    None,
+  )?;
+  if let Some(git_ref) = source.r#ref.as_deref() {
+    // A trailing `--` makes git read the ref as a branch/commit, never a
+    // pathspec; branch names still DWIM to their `origin/` tracking ref.
+    run_command("git", &["checkout", git_ref, "--"], Some(&target_dir))?;
+  }
+  install_dependencies(&target_dir, npm_command)
 }
 
 fn install_dependencies(target_dir: &Path, npm_command: Option<&[String]>) -> Result<()> {
-    if target_dir.join("package.json").exists() {
-        let (program, args) = npm::npm_command(npm_command);
-        run_command(
-            program,
-            &npm::argv(args, npm::git_dependency_install_args(npm_command)),
-            Some(target_dir),
-        )?;
-    }
-    Ok(())
+  if target_dir.join("package.json").exists() {
+    let (program, args) = npm::npm_command(npm_command);
+    run_command(
+      program,
+      &npm::argv(args, npm::git_dependency_install_args(npm_command)),
+      Some(target_dir),
+    )?;
+  }
+  Ok(())
 }
 
 /// The upstream target a git package updates against: the tracking branch
 /// when one exists, otherwise the remote HEAD after refreshing it.
 struct GitUpdateTarget {
-    git_ref: &'static str,
-    refspec: String,
+  git_ref: &'static str,
+  refspec: String,
 }
 
 fn branch_refspec(branch: &str) -> String {
-    format!("+refs/heads/{branch}:refs/remotes/origin/{branch}")
+  format!("+refs/heads/{branch}:refs/remotes/origin/{branch}")
 }
 
 fn get_local_git_update_target(installed_path: &Path) -> GitUpdateTarget {
-    let upstream = run_command_capture(
-        "git",
-        &["rev-parse", "--abbrev-ref", "@{upstream}"],
-        Some(installed_path),
-        Some(std::time::Duration::from_millis(NETWORK_TIMEOUT_MS)),
-        &[],
-    );
-    let trimmed_upstream = upstream.unwrap_or_default();
-    if let Some(branch) = trimmed_upstream
-        .strip_prefix("origin/")
-        .filter(|branch| !branch.is_empty())
-    {
-        return GitUpdateTarget {
-            git_ref: "@{upstream}",
-            refspec: branch_refspec(branch),
-        };
-    }
+  let upstream = run_command_capture(
+    "git",
+    &["rev-parse", "--abbrev-ref", "@{upstream}"],
+    Some(installed_path),
+    Some(std::time::Duration::from_millis(NETWORK_TIMEOUT_MS)),
+    &[],
+  );
+  let trimmed_upstream = upstream.unwrap_or_default();
+  if let Some(branch) = trimmed_upstream
+    .strip_prefix("origin/")
+    .filter(|branch| !branch.is_empty())
+  {
+    return GitUpdateTarget {
+      git_ref: "@{upstream}",
+      refspec: branch_refspec(branch),
+    };
+  }
 
-    // No usable upstream branch: re-detect the remote HEAD and fetch it.
-    let _ = run_command(
-        "git",
-        &["remote", "set-head", "origin", "-a"],
-        Some(installed_path),
-    );
-    let origin_head_ref = run_command_capture(
-        "git",
-        &["symbolic-ref", "refs/remotes/origin/HEAD"],
-        Some(installed_path),
-        Some(std::time::Duration::from_millis(NETWORK_TIMEOUT_MS)),
-        &[],
-    )
-    .unwrap_or_default();
-    let branch = origin_head_ref
-        .trim()
-        .trim_start_matches("refs/remotes/origin/");
-    GitUpdateTarget {
-        git_ref: "origin/HEAD",
-        refspec: if branch.is_empty() {
-            "+HEAD:refs/remotes/origin/HEAD".into()
-        } else {
-            branch_refspec(branch)
-        },
-    }
+  // No usable upstream branch: re-detect the remote HEAD and fetch it.
+  let _ = run_command(
+    "git",
+    &["remote", "set-head", "origin", "-a"],
+    Some(installed_path),
+  );
+  let origin_head_ref = run_command_capture(
+    "git",
+    &["symbolic-ref", "refs/remotes/origin/HEAD"],
+    Some(installed_path),
+    Some(std::time::Duration::from_millis(NETWORK_TIMEOUT_MS)),
+    &[],
+  )
+  .unwrap_or_default();
+  let branch = origin_head_ref
+    .trim()
+    .trim_start_matches("refs/remotes/origin/");
+  GitUpdateTarget {
+    git_ref: "origin/HEAD",
+    refspec: if branch.is_empty() {
+      "+HEAD:refs/remotes/origin/HEAD".into()
+    } else {
+      branch_refspec(branch)
+    },
+  }
 }
 
 /// Update an installed git package: fetch the upstream target, hard-reset to
 /// it when moved, prune untracked files, and reinstall dependencies.
 pub fn update_git(
-    source: &GitSource,
-    scope: SourceScope,
-    cwd: &Path,
-    agent_dir: &Path,
-    npm_command: Option<&[String]>,
+  source: &GitSource,
+  scope: SourceScope,
+  cwd: &Path,
+  agent_dir: &Path,
+  npm_command: Option<&[String]>,
 ) -> Result<()> {
-    let target_dir = git_install_path(source, scope, cwd, agent_dir)?;
-    if !target_dir.exists() {
-        return install_git(source, scope, cwd, agent_dir, npm_command);
-    }
+  let target_dir = git_install_path(source, scope, cwd, agent_dir)?;
+  if !target_dir.exists() {
+    return install_git(source, scope, cwd, agent_dir, npm_command);
+  }
 
-    let target = get_local_git_update_target(&target_dir);
+  let target = get_local_git_update_target(&target_dir);
 
-    run_command(
-        "git",
-        &["fetch", "--prune", "--no-tags", "origin", &target.refspec],
-        Some(&target_dir),
-    )?;
+  run_command(
+    "git",
+    &["fetch", "--prune", "--no-tags", "origin", &target.refspec],
+    Some(&target_dir),
+  )?;
 
-    let timeout = Some(std::time::Duration::from_millis(NETWORK_TIMEOUT_MS));
-    let local_head = run_command_capture(
-        "git",
-        &["rev-parse", "HEAD"],
-        Some(&target_dir),
-        timeout,
-        &[],
-    )?;
-    let target_head = run_command_capture(
-        "git",
-        &["rev-parse", target.git_ref],
-        Some(&target_dir),
-        timeout,
-        &[],
-    )?;
-    if local_head == target_head {
-        return Ok(());
-    }
+  let timeout = Some(std::time::Duration::from_millis(NETWORK_TIMEOUT_MS));
+  let local_head = run_command_capture(
+    "git",
+    &["rev-parse", "HEAD"],
+    Some(&target_dir),
+    timeout,
+    &[],
+  )?;
+  let target_head = run_command_capture(
+    "git",
+    &["rev-parse", target.git_ref],
+    Some(&target_dir),
+    timeout,
+    &[],
+  )?;
+  if local_head == target_head {
+    return Ok(());
+  }
 
-    run_command(
-        "git",
-        &["reset", "--hard", target.git_ref],
-        Some(&target_dir),
-    )?;
-    // Package checkouts must be pristine after an update.
-    run_command("git", &["clean", "-fdx"], Some(&target_dir))?;
+  run_command(
+    "git",
+    &["reset", "--hard", target.git_ref],
+    Some(&target_dir),
+  )?;
+  // Package checkouts must be pristine after an update.
+  run_command("git", &["clean", "-fdx"], Some(&target_dir))?;
 
-    install_dependencies(&target_dir, npm_command)
+  install_dependencies(&target_dir, npm_command)
 }
 
 /// Remove an installed git package and prune now-empty parent directories up
 /// to the install root.
 pub fn remove_git(
-    source: &GitSource,
-    scope: SourceScope,
-    cwd: &Path,
-    agent_dir: &Path,
+  source: &GitSource,
+  scope: SourceScope,
+  cwd: &Path,
+  agent_dir: &Path,
 ) -> Result<()> {
-    let target_dir = git_install_path(source, scope, cwd, agent_dir)?;
-    if !target_dir.exists() {
-        return Ok(());
-    }
-    match std::fs::remove_dir_all(&target_dir) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error.into()),
-    }
-    if let Some(install_root) = git_install_root(scope, cwd, agent_dir) {
-        prune_empty_git_parents(&target_dir, &install_root);
-    }
-    Ok(())
+  let target_dir = git_install_path(source, scope, cwd, agent_dir)?;
+  if !target_dir.exists() {
+    return Ok(());
+  }
+  match std::fs::remove_dir_all(&target_dir) {
+    Ok(()) => {}
+    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+    Err(error) => return Err(error.into()),
+  }
+  if let Some(install_root) = git_install_root(scope, cwd, agent_dir) {
+    prune_empty_git_parents(&target_dir, &install_root);
+  }
+  Ok(())
 }
 
 fn prune_empty_git_parents(target_dir: &Path, install_root: &Path) {
-    for current in target_dir.ancestors().skip(1) {
-        if current == install_root || !current.starts_with(install_root) {
-            break;
-        }
-        if !current.exists() {
-            continue;
-        }
-        let empty = std::fs::read_dir(current).is_ok_and(|entries| entries.count() == 0);
-        if !empty || std::fs::remove_dir_all(current).is_err() {
-            break;
-        }
+  for current in target_dir.ancestors().skip(1) {
+    if current == install_root || !current.starts_with(install_root) {
+      break;
     }
+    if !current.exists() {
+      continue;
+    }
+    let empty = std::fs::read_dir(current).is_ok_and(|entries| entries.count() == 0);
+    if !empty || std::fs::remove_dir_all(current).is_err() {
+      break;
+    }
+  }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+  use super::*;
 
-    fn source_with_path(path: &str) -> GitSource {
-        GitSource {
-            repo: "https://h.io/user/repo".to_string(),
-            host: "h.io".to_string(),
-            path: path.to_string(),
-            r#ref: None,
-            pinned: false,
-        }
+  fn source_with_path(path: &str) -> GitSource {
+    GitSource {
+      repo: "https://h.io/user/repo".to_string(),
+      host: "h.io".to_string(),
+      path: path.to_string(),
+      r#ref: None,
+      pinned: false,
     }
+  }
 
-    #[test]
-    fn remove_refuses_paths_outside_the_install_root() {
-        let root = tempfile::tempdir().unwrap();
-        let cwd = root.path().join("project");
-        let agent_dir = root.path().join("agent");
-        let victim = cwd.join("victim");
-        std::fs::create_dir_all(&victim).unwrap();
-        let install_root = cwd.join(super::super::CONFIG_DIR_NAME).join("git");
+  #[test]
+  fn remove_refuses_paths_outside_the_install_root() {
+    let root = tempfile::tempdir().unwrap();
+    let cwd = root.path().join("project");
+    let agent_dir = root.path().join("agent");
+    let victim = cwd.join("victim");
+    std::fs::create_dir_all(&victim).unwrap();
+    let install_root = cwd.join(super::super::CONFIG_DIR_NAME).join("git");
 
-        for path in ["../../../victim", victim.to_str().unwrap()] {
-            let escaped = install_root.join("h.io").join(path);
-            let error = remove_git(
-                &source_with_path(path),
-                SourceScope::Project,
-                &cwd,
-                &agent_dir,
-            )
-            .unwrap_err();
-            assert_eq!(
-                error.to_string(),
-                format!(
-                    "git package path {} escapes install root {}",
-                    escaped.display(),
-                    install_root.display()
-                )
-            );
-            assert!(victim.exists(), "{path}");
-        }
-    }
-
-    #[test]
-    fn install_path_stays_below_the_install_root() {
-        let root = tempfile::tempdir().unwrap();
-        let agent_dir = root.path().join("agent");
-        let path = git_install_path(
-            &source_with_path("user/repo"),
-            SourceScope::User,
-            root.path(),
-            &agent_dir,
+    for path in ["../../../victim", victim.to_str().unwrap()] {
+      let escaped = install_root.join("h.io").join(path);
+      let error = remove_git(
+        &source_with_path(path),
+        SourceScope::Project,
+        &cwd,
+        &agent_dir,
+      )
+      .unwrap_err();
+      assert_eq!(
+        error.to_string(),
+        format!(
+          "git package path {} escapes install root {}",
+          escaped.display(),
+          install_root.display()
         )
-        .unwrap();
-        assert_eq!(path, agent_dir.join("git").join("h.io").join("user/repo"));
+      );
+      assert!(victim.exists(), "{path}");
     }
+  }
+
+  #[test]
+  fn install_path_stays_below_the_install_root() {
+    let root = tempfile::tempdir().unwrap();
+    let agent_dir = root.path().join("agent");
+    let path = git_install_path(
+      &source_with_path("user/repo"),
+      SourceScope::User,
+      root.path(),
+      &agent_dir,
+    )
+    .unwrap();
+    assert_eq!(path, agent_dir.join("git").join("h.io").join("user/repo"));
+  }
 }

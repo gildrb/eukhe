@@ -12,63 +12,63 @@ use crate::write::WriteRefusal;
 /// Failure raised while parsing, locating, staging, or writing an edit.
 #[derive(Debug, thiserror::Error)]
 pub enum EditError {
-    /// The wire payload could not be parsed.
-    #[error("{message}")]
-    Parse {
-        /// Message.
-        message: String,
-    },
-    /// A section body did not parse.
-    #[error(transparent)]
-    Syntax(#[from] HashlineParseError),
-    /// The payload parsed but could not be applied (missing file, overlap,
-    /// invalid op, auto-generated target, no-op, …).
-    #[error("{0}")]
-    Apply(String),
-    /// A search anchor could not be located in the target text.
-    #[error("{0}")]
-    Match(String),
-    /// The host's gate refused a write (the path policy, or the user), or
-    /// its real path moved before the lock.
-    #[error("Did not write {display}: {reason}")]
-    Refused {
-        /// The path as the model wrote it.
-        display: String,
-        /// Why the write did not happen.
-        #[source]
-        reason: WriteRefusal,
-    },
-    /// Filesystem failure reading or writing a target; the message names
-    /// the path, so a payload of many files shows which one failed.
-    #[error("{display}: {source}")]
-    Io {
-        /// The path as the model wrote it.
-        display: String,
-        /// The absolute path.
-        path: PathBuf,
-        #[source]
-        /// Source.
-        source: std::io::Error,
-    },
+  /// The wire payload could not be parsed.
+  #[error("{message}")]
+  Parse {
+    /// Message.
+    message: String,
+  },
+  /// A section body did not parse.
+  #[error(transparent)]
+  Syntax(#[from] HashlineParseError),
+  /// The payload parsed but could not be applied (missing file, overlap,
+  /// invalid op, auto-generated target, no-op, …).
+  #[error("{0}")]
+  Apply(String),
+  /// A search anchor could not be located in the target text.
+  #[error("{0}")]
+  Match(String),
+  /// The host's gate refused a write (the path policy, or the user), or
+  /// its real path moved before the lock.
+  #[error("Did not write {display}: {reason}")]
+  Refused {
+    /// The path as the model wrote it.
+    display: String,
+    /// Why the write did not happen.
+    #[source]
+    reason: WriteRefusal,
+  },
+  /// Filesystem failure reading or writing a target; the message names
+  /// the path, so a payload of many files shows which one failed.
+  #[error("{display}: {source}")]
+  Io {
+    /// The path as the model wrote it.
+    display: String,
+    /// The absolute path.
+    path: PathBuf,
+    #[source]
+    /// Source.
+    source: std::io::Error,
+  },
 }
 
 impl EditError {
-    /// Parse failure.
-    pub fn parse(message: impl Into<String>) -> Self {
-        Self::Parse {
-            message: message.into(),
-        }
+  /// Parse failure.
+  pub fn parse(message: impl Into<String>) -> Self {
+    Self::Parse {
+      message: message.into(),
     }
+  }
 
-    /// Apply failure carrying a preformatted message.
-    pub fn apply(message: impl Into<String>) -> Self {
-        Self::Apply(message.into())
-    }
+  /// Apply failure carrying a preformatted message.
+  pub fn apply(message: impl Into<String>) -> Self {
+    Self::Apply(message.into())
+  }
 
-    /// Match failure carrying a preformatted message.
-    pub fn matched(message: impl Into<String>) -> Self {
-        Self::Match(message.into())
-    }
+  /// Match failure carrying a preformatted message.
+  pub fn matched(message: impl Into<String>) -> Self {
+    Self::Match(message.into())
+  }
 }
 
 /// Convenience alias used throughout the crate.

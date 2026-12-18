@@ -25,14 +25,14 @@ use runtime::LazyModel;
 ///
 /// [`WorkerFailure::Load`] when the options are invalid.
 pub fn open(
-    model: &'static CatalogModel,
-    dir: PathBuf,
-    options: &EngineOptions,
+  model: &'static CatalogModel,
+  dir: PathBuf,
+  options: &EngineOptions,
 ) -> Result<Box<dyn Engine>, WorkerFailure> {
-    let runtime = runtime::Runtime::new(options)?;
-    match model.kind {
-        ModelKind::Text { template } => Ok(Box::new(text::TextEngine::new(dir, template, runtime))),
-        ModelKind::SpeechToText => Ok(Box::new(LazyModel::<whisper::Whisper>::new(dir, runtime))),
-        ModelKind::TextToSpeech => Ok(Box::new(LazyModel::<kokoro::Kokoro>::new(dir, runtime))),
-    }
+  let runtime = runtime::Runtime::new(options)?;
+  match model.kind {
+    ModelKind::Text { template } => Ok(Box::new(text::TextEngine::new(dir, template, runtime))),
+    ModelKind::SpeechToText => Ok(Box::new(LazyModel::<whisper::Whisper>::new(dir, runtime))),
+    ModelKind::TextToSpeech => Ok(Box::new(LazyModel::<kokoro::Kokoro>::new(dir, runtime))),
+  }
 }

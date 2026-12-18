@@ -18,20 +18,20 @@
 // dead-guard expect()s would add panic paths where silent wrap was
 // deliberate.
 #![allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss
+  clippy::cast_possible_truncation,
+  clippy::cast_possible_wrap,
+  clippy::cast_sign_loss,
+  clippy::cast_precision_loss
 )]
 // The fn-length threshold is a style gate, not correctness; the structure
 // campaign owns the god-fn splits as a follow-up.
 #![allow(clippy::too_many_lines)]
 // API-shape opinions, not defects; the surfaces are deliberate.
 #![allow(
-    clippy::unnecessary_wraps,
-    clippy::zero_sized_map_values,
-    clippy::struct_excessive_bools,
-    clippy::struct_field_names
+  clippy::unnecessary_wraps,
+  clippy::zero_sized_map_values,
+  clippy::struct_excessive_bools,
+  clippy::struct_field_names
 )]
 use std::path::Path;
 use std::process::Command;
@@ -50,52 +50,52 @@ use supervisor::spawn_listening as spawn_supervisor;
 /// log line lands after the registry records the worker, so it is the
 /// "routable" signal, not just a spawned process).
 fn workers_registered_since(log_path: &Path, since: &str) -> Vec<String> {
-    let Ok(content) = std::fs::read_to_string(log_path) else {
-        return Vec::new();
+  let Ok(content) = std::fs::read_to_string(log_path) else {
+    return Vec::new();
+  };
+  let mut ids = Vec::new();
+  for line in content.lines() {
+    let Some(rest) = line.strip_prefix('[') else {
+      continue;
     };
-    let mut ids = Vec::new();
-    for line in content.lines() {
-        let Some(rest) = line.strip_prefix('[') else {
-            continue;
-        };
-        let Some((timestamp, message)) = rest.split_once(']') else {
-            continue;
-        };
-        if timestamp < since {
-            continue;
-        }
-        let message = message.trim();
-        if let Some(id) = message.strip_prefix("session worker ") {
-            if let Some((worker_id, tail)) = id.split_once(" re-registered (epoch") {
-                if tail.contains(')') {
-                    ids.push(worker_id.to_string());
-                }
-            } else if let Some((worker_id, tail)) = id.split_once(" registered (epoch") {
-                if tail.contains(')') {
-                    ids.push(worker_id.to_string());
-                }
-            }
-        }
+    let Some((timestamp, message)) = rest.split_once(']') else {
+      continue;
+    };
+    if timestamp < since {
+      continue;
     }
-    ids
+    let message = message.trim();
+    if let Some(id) = message.strip_prefix("session worker ") {
+      if let Some((worker_id, tail)) = id.split_once(" re-registered (epoch") {
+        if tail.contains(')') {
+          ids.push(worker_id.to_string());
+        }
+      } else if let Some((worker_id, tail)) = id.split_once(" registered (epoch") {
+        if tail.contains(')') {
+          ids.push(worker_id.to_string());
+        }
+      }
+    }
+  }
+  ids
 }
 
 fn distinct(values: Vec<String>) -> Vec<String> {
-    let mut values = values;
-    values.sort();
-    values.dedup();
-    values
+  let mut values = values;
+  values.sort();
+  values.dedup();
+  values
 }
 
 /// `kill -9` an arbitrary pid: the harness only holds Child handles for
 /// the supervisors, while the workers are adopted pids on the wire.
 fn kill9(pid: u32) {
-    let status = Command::new("kill")
-        .arg("-9")
-        .arg(pid.to_string())
-        .status()
-        .expect("spawn kill");
-    assert!(status.success(), "kill -9 {pid} failed: {status}");
+  let status = Command::new("kill")
+    .arg("-9")
+    .arg(pid.to_string())
+    .status()
+    .expect("spawn kill");
+  assert!(status.success(), "kill -9 {pid} failed: {status}");
 }
 
 #[path = "support/command_client.rs"]
@@ -109,133 +109,133 @@ const SESSIONS: usize = 12;
 
 #[test]
 fn control_plane_stays_responsive_while_a_large_adoption_pass_recovers() {
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let socket = dir.path().join("daemon.sock");
-    let agent_dir = dir.path().join("agent");
-    let sessions_dir = agent_dir.join("sessions");
-    std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
-    let script_path = dir.path().join("script.json");
-    std::fs::write(
-        &script_path,
-        json!({ "responses": [ { "text": "one", "delayMs": 10 } ] }).to_string(),
-    )
-    .expect("write script");
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let socket = dir.path().join("daemon.sock");
+  let agent_dir = dir.path().join("agent");
+  let sessions_dir = agent_dir.join("sessions");
+  std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
+  let script_path = dir.path().join("script.json");
+  std::fs::write(
+    &script_path,
+    json!({ "responses": [ { "text": "one", "delayMs": 10 } ] }).to_string(),
+  )
+  .expect("write script");
 
-    let mut daemon = spawn_supervisor(&socket, &agent_dir);
-    let (mut client, hello) = Client::connect(&socket);
-    assert_eq!(hello["type"], "daemon_hello");
+  let mut daemon = spawn_supervisor(&socket, &agent_dir);
+  let (mut client, hello) = Client::connect(&socket);
+  assert_eq!(hello["type"], "daemon_hello");
 
-    // A large sessions dir: twelve scripted sessions, one worker each.
-    let mut session_ids = Vec::new();
-    for index in 0..SESSIONS {
-        client.send_command(
-            &format!("c{index}"),
-            &json!({
-                "type": "create",
-                "config": {
-                    "cwd": dir.path().to_string_lossy(),
-                    "sessionDir": sessions_dir.to_string_lossy(),
-                    "script": script_path.to_string_lossy(),
-                },
-            }),
-        );
-        let created = client.read_response(&format!("c{index}"));
-        assert_eq!(created["success"], true, "create {index} failed: {created}");
-        session_ids.push(
-            created["data"]["id"]
-                .as_str()
-                .or_else(|| created["data"]["sessionId"].as_str())
-                .expect("session id")
-                .to_string(),
-        );
-    }
-    let supervisor_pid = daemon.child.id();
-    let deadline = Instant::now() + Duration::from_mins(1);
-    let worker_pids = loop {
-        let children = child_pids_of(supervisor_pid);
-        if children.len() == SESSIONS {
-            break children;
-        }
-        assert!(Instant::now() < deadline, "twelve workers never spawned");
-        std::thread::sleep(Duration::from_millis(50));
-    };
-
-    // The recovery workload: every worker dead, its descriptor persisted.
-    daemon.child.kill().expect("kill -9 supervisor");
-    let _ = daemon.child.wait();
-    for pid in &worker_pids {
-        kill9(*pid);
-    }
-
-    // Restart: the adoption pass must relaunch all twelve in the
-    // background while serving starts immediately.
-    let restart_before = eukhe_daemon::util::now_iso();
-    let daemon2 = spawn_supervisor(&socket, &agent_dir);
-    let restart_supervisor_pid = daemon2.child.id();
-
-    // The control plane answers mid-recovery: hello within the latency
-    // bound while the pass is visibly unfinished (strictly fewer than
-    // twelve relaunched children). If serving ever awaited the recovery,
-    // this hello would land after the whole pass with all twelve up.
-    let hello_start = Instant::now();
-    let (mut client, hello) = Client::connect(&socket);
-    let hello_latency = hello_start.elapsed();
-    assert_eq!(hello["type"], "daemon_hello");
-    assert!(
-        hello_latency < Duration::from_secs(2),
-        "hello starved behind the recovery: {hello_latency:?}"
+  // A large sessions dir: twelve scripted sessions, one worker each.
+  let mut session_ids = Vec::new();
+  for index in 0..SESSIONS {
+    client.send_command(
+      &format!("c{index}"),
+      &json!({
+          "type": "create",
+          "config": {
+              "cwd": dir.path().to_string_lossy(),
+              "sessionDir": sessions_dir.to_string_lossy(),
+              "script": script_path.to_string_lossy(),
+          },
+      }),
     );
-    assert!(
+    let created = client.read_response(&format!("c{index}"));
+    assert_eq!(created["success"], true, "create {index} failed: {created}");
+    session_ids.push(
+      created["data"]["id"]
+        .as_str()
+        .or_else(|| created["data"]["sessionId"].as_str())
+        .expect("session id")
+        .to_string(),
+    );
+  }
+  let supervisor_pid = daemon.child.id();
+  let deadline = Instant::now() + Duration::from_mins(1);
+  let worker_pids = loop {
+    let children = child_pids_of(supervisor_pid);
+    if children.len() == SESSIONS {
+      break children;
+    }
+    assert!(Instant::now() < deadline, "twelve workers never spawned");
+    std::thread::sleep(Duration::from_millis(50));
+  };
+
+  // The recovery workload: every worker dead, its descriptor persisted.
+  daemon.child.kill().expect("kill -9 supervisor");
+  let _ = daemon.child.wait();
+  for pid in &worker_pids {
+    kill9(*pid);
+  }
+
+  // Restart: the adoption pass must relaunch all twelve in the
+  // background while serving starts immediately.
+  let restart_before = eukhe_daemon::util::now_iso();
+  let daemon2 = spawn_supervisor(&socket, &agent_dir);
+  let restart_supervisor_pid = daemon2.child.id();
+
+  // The control plane answers mid-recovery: hello within the latency
+  // bound while the pass is visibly unfinished (strictly fewer than
+  // twelve relaunched children). If serving ever awaited the recovery,
+  // this hello would land after the whole pass with all twelve up.
+  let hello_start = Instant::now();
+  let (mut client, hello) = Client::connect(&socket);
+  let hello_latency = hello_start.elapsed();
+  assert_eq!(hello["type"], "daemon_hello");
+  assert!(
+    hello_latency < Duration::from_secs(2),
+    "hello starved behind the recovery: {hello_latency:?}"
+  );
+  assert!(
         child_pids_of(restart_supervisor_pid).len() < SESSIONS,
         "the recovery finished before the first hello; the responsiveness check is vacuous (children: {:?})",
         child_pids_of(restart_supervisor_pid)
     );
 
-    // list answers mid-recovery too: it serves the registered rows instead
-    // of queueing behind the rest of the pass.
-    let list_start = Instant::now();
-    client.send_command("list-mid-recovery", &json!({ "type": "list" }));
-    let list_response = client.read_response("list-mid-recovery");
-    let list_latency = list_start.elapsed();
-    assert_eq!(
-        list_response["success"], true,
-        "list mid-recovery failed: {list_response}"
-    );
-    assert!(
-        list_latency < Duration::from_secs(2),
-        "list starved behind the recovery: {list_latency:?}"
-    );
+  // list answers mid-recovery too: it serves the registered rows instead
+  // of queueing behind the rest of the pass.
+  let list_start = Instant::now();
+  client.send_command("list-mid-recovery", &json!({ "type": "list" }));
+  let list_response = client.read_response("list-mid-recovery");
+  let list_latency = list_start.elapsed();
+  assert_eq!(
+    list_response["success"], true,
+    "list mid-recovery failed: {list_response}"
+  );
+  assert!(
+    list_latency < Duration::from_secs(2),
+    "list starved behind the recovery: {list_latency:?}"
+  );
 
-    // Queued recoveries complete: every dead descriptor is relaunched and
-    // registers within a bounded window. The wait is on registrations (the
-    // log line lands after the registry records the worker), not on child
-    // processes: a relaunched worker process exists before its create
-    // replay finishes, and a routed command for a not-yet-registered
-    // session correctly fails fast (plain-restart adoption is covered by
-    // the client's reconnect retry).
-    let log_path = eukhe_daemon::paths::daemon_log_path(&socket, &agent_dir);
-    let deadline = Instant::now() + Duration::from_mins(2);
-    loop {
-        if distinct(workers_registered_since(&log_path, &restart_before)).len() == SESSIONS {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the adoption pass did not re-register every session; log: {}",
-            std::fs::read_to_string(&log_path).unwrap_or_default()
-        );
-        std::thread::sleep(Duration::from_millis(100));
+  // Queued recoveries complete: every dead descriptor is relaunched and
+  // registers within a bounded window. The wait is on registrations (the
+  // log line lands after the registry records the worker), not on child
+  // processes: a relaunched worker process exists before its create
+  // replay finishes, and a routed command for a not-yet-registered
+  // session correctly fails fast (plain-restart adoption is covered by
+  // the client's reconnect retry).
+  let log_path = eukhe_daemon::paths::daemon_log_path(&socket, &agent_dir);
+  let deadline = Instant::now() + Duration::from_mins(2);
+  loop {
+    if distinct(workers_registered_since(&log_path, &restart_before)).len() == SESSIONS {
+      break;
     }
+    assert!(
+      Instant::now() < deadline,
+      "the adoption pass did not re-register every session; log: {}",
+      std::fs::read_to_string(&log_path).unwrap_or_default()
+    );
+    std::thread::sleep(Duration::from_millis(100));
+  }
 
-    // A routed command lands through the rebuilt roster: attach to one of
-    // the recovered sessions.
-    client.send_command(
-        "attach-recovered",
-        &json!({ "type": "attach", "activeSessionId": session_ids[0] }),
-    );
-    let attached = client.read_response("attach-recovered");
-    assert_eq!(
-        attached["success"], true,
-        "attach to a recovered session failed: {attached}"
-    );
+  // A routed command lands through the rebuilt roster: attach to one of
+  // the recovered sessions.
+  client.send_command(
+    "attach-recovered",
+    &json!({ "type": "attach", "activeSessionId": session_ids[0] }),
+  );
+  let attached = client.read_response("attach-recovered");
+  assert_eq!(
+    attached["success"], true,
+    "attach to a recovered session failed: {attached}"
+  );
 }

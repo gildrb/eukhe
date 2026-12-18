@@ -15,16 +15,16 @@ use crate::model_roles::ModelRole;
 
 /// Session-executed commands (their behavior lives in the session engine).
 pub const SESSION_SLASH_COMMAND_NAMES: [&str; 10] = [
-    "compact",
-    "refine",
-    "rules",
-    "auto",
-    "accept",
-    "remind",
-    "force",
-    "dynamic-workflow",
-    "autoresearch",
-    "loop",
+  "compact",
+  "refine",
+  "rules",
+  "auto",
+  "accept",
+  "remind",
+  "force",
+  "dynamic-workflow",
+  "autoresearch",
+  "loop",
 ];
 
 /// Durable row custom types (TS core/messages.ts): the command echo and its
@@ -35,16 +35,16 @@ pub const SESSION_SLASH_COMMAND_RESULT_CUSTOM_TYPE: &str = "session_slash_comman
 /// True when `value` names a session-executed command.
 #[must_use]
 pub fn is_session_slash_command_name(value: &str) -> bool {
-    SESSION_SLASH_COMMAND_NAMES.contains(&value)
+  SESSION_SLASH_COMMAND_NAMES.contains(&value)
 }
 
 /// Where a command executes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlashCommandExecution {
-    /// Client-side UI action (default).
-    Client,
-    /// Session-engine behavior.
-    Session,
+  /// Client-side UI action (default).
+  Client,
+  /// Session-engine behavior.
+  Session,
 }
 
 /// One builtin slash command. Descriptions and argument hints are
@@ -53,44 +53,43 @@ pub enum SlashCommandExecution {
 /// the TS->Rust migration path, not the TS update surface.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BuiltinSlashCommand {
-    pub name: &'static str,
-    pub description: &'static str,
-    pub execution: SlashCommandExecution,
-    pub argument_hint: Option<&'static str>,
-    pub aliases: &'static [&'static str],
-    pub takes_argument: bool,
-    /// The words that may follow the name, each a path of its own
-    /// (`/memory model`). The interface adds the lists that depend on the
-    /// live session (`/tier`, `/effort`, `/workflows size`,
-    /// `/dynamic-workflow --size`).
-    pub subcommands: &'static [Subcommand],
-    /// The bare command runs its default (`/memory` is `/memory view`)
-    /// instead of waiting for a subcommand.
-    pub subcommand_optional: bool,
+  pub name: &'static str,
+  pub description: &'static str,
+  pub execution: SlashCommandExecution,
+  pub argument_hint: Option<&'static str>,
+  pub aliases: &'static [&'static str],
+  pub takes_argument: bool,
+  /// The words that may follow the name, each a path of its own
+  /// (`/memory model`). The interface adds the lists that depend on the
+  /// live session (`/tier`, `/effort`, `/workflows size`,
+  /// `/dynamic-workflow --size`).
+  pub subcommands: &'static [Subcommand],
+  /// The bare command runs its default (`/memory` is `/memory view`)
+  /// instead of waiting for a subcommand.
+  pub subcommand_optional: bool,
 }
 
 /// One subcommand: the next word of a command's path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Subcommand {
-    pub name: &'static str,
-    pub description: &'static str,
-    /// The text that follows it, shown as the ghost hint; `<..>` when it
-    /// is required (Enter waits for it).
-    pub usage: Option<&'static str>,
+  pub name: &'static str,
+  pub description: &'static str,
+  /// The text that follows it, shown as the ghost hint; `<..>` when it
+  /// is required (Enter waits for it).
+  pub usage: Option<&'static str>,
 }
 
 const MEMORY_SUBCOMMANDS: &[Subcommand] = &[
-    Subcommand {
-        name: "view",
-        description: "Browse the chat memory as a dated, expandable tree",
-        usage: None,
-    },
-    Subcommand {
-        name: "model",
-        description:
-            "Select the model used for memory compaction (the /model hub at the memory role)",
-        usage: None,
-    },
+  Subcommand {
+    name: "view",
+    description: "Browse the chat memory as a dated, expandable tree",
+    usage: None,
+  },
+  Subcommand {
+    name: "model",
+    description: "Select the model used for memory compaction (the /model hub at the memory role)",
+    usage: None,
+  },
 ];
 
 /// The `/model` subcommand that sets the all-roles model (`modelRoles.all`).
@@ -100,84 +99,84 @@ pub const MODEL_ALL_ROLES_SUBCOMMAND: &str = "--all";
 /// `/model --all [provider/model]` (the all-roles model, the hub's last
 /// row).
 const MODEL_SUBCOMMANDS: [Subcommand; ModelRole::ALL.len() + 1] = {
-    let mut out = [Subcommand {
-        name: "",
-        description: "",
-        usage: None,
-    }; ModelRole::ALL.len() + 1];
-    let mut i = 0;
-    while i < ModelRole::ALL.len() {
-        let role = ModelRole::ALL[i];
-        out[i] = Subcommand {
-            name: role.id(),
-            description: role.label(),
-            usage: None,
-        };
-        i += 1;
-    }
+  let mut out = [Subcommand {
+    name: "",
+    description: "",
+    usage: None,
+  }; ModelRole::ALL.len() + 1];
+  let mut i = 0;
+  while i < ModelRole::ALL.len() {
+    let role = ModelRole::ALL[i];
     out[i] = Subcommand {
+      name: role.id(),
+      description: role.label(),
+      usage: None,
+    };
+    i += 1;
+  }
+  out[i] = Subcommand {
         name: MODEL_ALL_ROLES_SUBCOMMAND,
         description: "The model of every role without its own: switches the session to it and saves it (no model: opens the picker)",
         usage: Some("[provider/model]"),
     };
-    out
+  out
 };
 
 /// `/models refresh`.
 pub const MODELS_REFRESH_SUBCOMMAND: &str = "refresh";
 
 const MODELS_SUBCOMMANDS: &[Subcommand] = &[Subcommand {
-    name: MODELS_REFRESH_SUBCOMMAND,
-    description: "Ask the signed-in providers for their model lists and add the new models",
-    usage: None,
+  name: MODELS_REFRESH_SUBCOMMAND,
+  description: "Ask the signed-in providers for their model lists and add the new models",
+  usage: None,
 }];
 
 const WORKFLOWS_SUBCOMMANDS: &[Subcommand] = &[Subcommand {
-    name: "size",
-    description: "Select the default dynamic workflow size (opens selector UI)",
-    usage: Some("[small|medium|large]"),
+  name: "size",
+  description: "Select the default dynamic workflow size (opens selector UI)",
+  usage: Some("[small|medium|large]"),
 }];
 
 const DYNAMIC_WORKFLOW_SUBCOMMANDS: &[Subcommand] = &[Subcommand {
-    name: "--size",
-    description: "The size of this run",
-    usage: Some("<small|medium|large> <request>"),
+  name: "--size",
+  description: "The size of this run",
+  usage: Some("<small|medium|large> <request>"),
 }];
 
 const AUTORESEARCH_SUBCOMMANDS: &[Subcommand] = &[
-    Subcommand {
-        name: "status",
-        description: "Show the autoresearch session of this branch",
-        usage: None,
-    },
-    Subcommand {
-        name: "off",
-        description: "Turn autoresearch mode and its loop off",
-        usage: None,
-    },
-    Subcommand {
-        name: "clear",
-        description: "Turn autoresearch off and close the session of this branch",
-        usage: None,
-    },
+  Subcommand {
+    name: "status",
+    description: "Show the autoresearch session of this branch",
+    usage: None,
+  },
+  Subcommand {
+    name: "off",
+    description: "Turn autoresearch mode and its loop off",
+    usage: None,
+  },
+  Subcommand {
+    name: "clear",
+    description: "Turn autoresearch off and close the session of this branch",
+    usage: None,
+  },
 ];
 
 const EFFECTS_SUBCOMMANDS: &[Subcommand] = &[
-    Subcommand {
-        name: "ran",
-        description: "Correct a step treated as not run: it ran",
-        usage: Some("<id>"),
-    },
-    Subcommand {
-        name: "not-run",
-        description: "Confirm a step treated as not run did not run",
-        usage: Some("<id>"),
-    },
+  Subcommand {
+    name: "ran",
+    description: "Correct a step treated as not run: it ran",
+    usage: Some("<id>"),
+  },
+  Subcommand {
+    name: "not-run",
+    description: "Confirm a step treated as not run did not run",
+    usage: Some("<id>"),
+  },
 ];
 
 /// The rule command's usage in the terminal and phone help.
 pub const RULES_HELP: &str =
-    "/rules [--global] <complaint>  Save a rule for this project or, with --global, all projects";
+  "/rules [--global] <complaint>  Save a rule for this project or, with --global, all projects";
 
 const CANONICAL_BUILTIN_SLASH_COMMANDS: &[BuiltinSlashCommand] = &[
     BuiltinSlashCommand { name: "settings", description: "Open settings menu", execution: SlashCommandExecution::Client, argument_hint: None, aliases: &[], takes_argument: false, subcommands: &[], subcommand_optional: false },
@@ -242,130 +241,132 @@ const CANONICAL_BUILTIN_SLASH_COMMANDS: &[BuiltinSlashCommand] = &[
 
 /// The registry with alias resolution maps prebuilt.
 pub struct SlashCommandRegistry {
-    commands: &'static [BuiltinSlashCommand],
-    by_name: HashMap<&'static str, &'static BuiltinSlashCommand>,
-    alias_to_name: HashMap<&'static str, &'static str>,
+  commands: &'static [BuiltinSlashCommand],
+  by_name: HashMap<&'static str, &'static BuiltinSlashCommand>,
+  alias_to_name: HashMap<&'static str, &'static str>,
 }
 
 impl SlashCommandRegistry {
-    #[must_use]
-    pub fn builtin() -> Self {
-        let mut by_name = HashMap::new();
-        let mut alias_to_name = HashMap::new();
-        for command in CANONICAL_BUILTIN_SLASH_COMMANDS {
-            by_name.insert(command.name, command);
-            for alias in command.aliases {
-                alias_to_name.insert(*alias, command.name);
-            }
-        }
-        Self {
-            commands: CANONICAL_BUILTIN_SLASH_COMMANDS,
-            by_name,
-            alias_to_name,
-        }
+  #[must_use]
+  pub fn builtin() -> Self {
+    let mut by_name = HashMap::new();
+    let mut alias_to_name = HashMap::new();
+    for command in CANONICAL_BUILTIN_SLASH_COMMANDS {
+      by_name.insert(command.name, command);
+      for alias in command.aliases {
+        alias_to_name.insert(*alias, command.name);
+      }
     }
+    Self {
+      commands: CANONICAL_BUILTIN_SLASH_COMMANDS,
+      by_name,
+      alias_to_name,
+    }
+  }
 
-    /// Shared immutable builtin registry for read-only hot paths such as TUI rendering.
-    /// `builtin()` remains available to callers that expect an owned registry.
-    pub fn builtin_cached() -> &'static Self {
-        static REGISTRY: std::sync::OnceLock<SlashCommandRegistry> = std::sync::OnceLock::new();
-        REGISTRY.get_or_init(Self::builtin)
-    }
+  /// Shared immutable builtin registry for read-only hot paths such as TUI rendering.
+  /// `builtin()` remains available to callers that expect an owned registry.
+  pub fn builtin_cached() -> &'static Self {
+    static REGISTRY: std::sync::OnceLock<SlashCommandRegistry> = std::sync::OnceLock::new();
+    REGISTRY.get_or_init(Self::builtin)
+  }
 
-    #[must_use]
-    pub fn all(&self) -> &'static [BuiltinSlashCommand] {
-        self.commands
-    }
+  #[must_use]
+  pub fn all(&self) -> &'static [BuiltinSlashCommand] {
+    self.commands
+  }
 
-    /// Resolve an alias to its canonical name.
-    #[must_use]
-    pub fn resolve_name(&self, name: &str) -> Option<&'static str> {
-        self.alias_to_name
-            .get(name)
-            .copied()
-            .or_else(|| self.by_name.get(name).map(|command| command.name))
-    }
+  /// Resolve an alias to its canonical name.
+  #[must_use]
+  pub fn resolve_name(&self, name: &str) -> Option<&'static str> {
+    self
+      .alias_to_name
+      .get(name)
+      .copied()
+      .or_else(|| self.by_name.get(name).map(|command| command.name))
+  }
 
-    #[must_use]
-    pub fn is_builtin(&self, name: &str) -> bool {
-        self.by_name.contains_key(name) || self.alias_to_name.contains_key(name)
-    }
+  #[must_use]
+  pub fn is_builtin(&self, name: &str) -> bool {
+    self.by_name.contains_key(name) || self.alias_to_name.contains_key(name)
+  }
 
-    #[must_use]
-    pub fn get(&self, name: &str) -> Option<&'static BuiltinSlashCommand> {
-        self.resolve_name(name)
-            .and_then(|name| self.by_name.get(name).copied())
-    }
+  #[must_use]
+  pub fn get(&self, name: &str) -> Option<&'static BuiltinSlashCommand> {
+    self
+      .resolve_name(name)
+      .and_then(|name| self.by_name.get(name).copied())
+  }
 
-    /// Whether a builtin command consumes an argument (aliases included).
-    /// `/clear` stays the no-argument compat alias even though `/new` takes one.
-    #[must_use]
-    pub fn takes_argument(&self, name: &str) -> bool {
-        if name == "clear" {
-            return false;
-        }
-        self.get(name).is_some_and(|command| command.takes_argument)
+  /// Whether a builtin command consumes an argument (aliases included).
+  /// `/clear` stays the no-argument compat alias even though `/new` takes one.
+  #[must_use]
+  pub fn takes_argument(&self, name: &str) -> bool {
+    if name == "clear" {
+      return false;
     }
+    self.get(name).is_some_and(|command| command.takes_argument)
+  }
 
-    /// Parse and resolve a full input line.
-    #[must_use]
-    pub fn parse(&self, text: &str) -> Option<ResolvedSlashCommand> {
-        let (name, args) = parse_slash_command(text)?;
-        let resolved = self.resolve_name(&name)?;
-        let is_alias = resolved != name;
-        Some(ResolvedSlashCommand {
-            name: resolved,
-            original_name: name,
-            is_alias,
-            args,
-        })
-    }
+  /// Parse and resolve a full input line.
+  #[must_use]
+  pub fn parse(&self, text: &str) -> Option<ResolvedSlashCommand> {
+    let (name, args) = parse_slash_command(text)?;
+    let resolved = self.resolve_name(&name)?;
+    let is_alias = resolved != name;
+    Some(ResolvedSlashCommand {
+      name: resolved,
+      original_name: name,
+      is_alias,
+      args,
+    })
+  }
 
-    /// The suggestion candidates for a mistyped command: every canonical
-    /// name and alias, in registry order (`findSlashCommandSuggestion` in
-    /// core/slash-commands.ts searches this list).
-    #[must_use]
-    pub fn suggestion_candidates(&self) -> Vec<&'static str> {
-        let mut candidates = Vec::new();
-        for command in self.commands {
-            candidates.push(command.name);
-            candidates.extend(command.aliases.iter().copied());
-        }
-        candidates
+  /// The suggestion candidates for a mistyped command: every canonical
+  /// name and alias, in registry order (`findSlashCommandSuggestion` in
+  /// core/slash-commands.ts searches this list).
+  #[must_use]
+  pub fn suggestion_candidates(&self) -> Vec<&'static str> {
+    let mut candidates = Vec::new();
+    for command in self.commands {
+      candidates.push(command.name);
+      candidates.extend(command.aliases.iter().copied());
     }
+    candidates
+  }
 }
 
 /// A parsed and resolved slash command.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedSlashCommand {
-    pub name: &'static str,
-    /// The name as typed (an alias when `is_alias`).
-    pub original_name: String,
-    pub is_alias: bool,
-    pub args: String,
+  pub name: &'static str,
+  /// The name as typed (an alias when `is_alias`).
+  pub original_name: String,
+  pub is_alias: bool,
+  pub args: String,
 }
 
 /// Parse a `/name args` line. A leading `/` is required; the name is the
 /// token up to the first whitespace separator, the rest (trimmed) is the
 /// argument string.
 pub fn parse_slash_command(text: &str) -> Option<(String, String)> {
-    if !text.starts_with('/') {
-        return None;
-    }
-    let rest = &text[1..];
-    match rest.split_once(char::is_whitespace) {
-        Some((name, args)) => Some((name.to_string(), args.trim().to_string())),
-        None => Some((rest.to_string(), String::new())),
-    }
+  if !text.starts_with('/') {
+    return None;
+  }
+  let rest = &text[1..];
+  match rest.split_once(char::is_whitespace) {
+    Some((name, args)) => Some((name.to_string(), args.trim().to_string())),
+    None => Some((rest.to_string(), String::new())),
+  }
 }
 /// One `/skill:<name>` token found in a draft (the token without its
 /// leading slash, as `skill:<name>`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillInvocation<'a> {
-    pub name: &'a str,
-    /// Byte range of the whole `/skill:<name>` token in the scanned text.
-    pub start: usize,
-    pub end: usize,
+  pub name: &'a str,
+  /// Byte range of the whole `/skill:<name>` token in the scanned text.
+  pub start: usize,
+  pub end: usize,
 }
 
 /// The `/skill:<name>` tokens of a draft, in order. A token counts only
@@ -374,76 +375,77 @@ pub struct SkillInvocation<'a> {
 /// it). Non-skill slash tokens (`/model`, `/compact`) never match.
 #[must_use]
 pub fn skill_invocations(text: &str) -> Vec<SkillInvocation<'_>> {
-    let bytes = text.as_bytes();
-    let mut spans = Vec::new();
-    let mut fence: Option<&str> = None;
-    let mut quoted = false;
-    let mut escaped = false;
-    let mut i = 0usize;
-    while i < bytes.len() {
-        if fence.is_none() && !quoted && bytes[i] == b'`' {
-            let run = fence_run(bytes, i);
-            // An opening run keeps its length; a lone run of 1 or 2 is
-            // inline text, not a fence.
-            if run >= 3 {
-                fence = Some(&text[i..i + run]);
-                i += run;
-                continue;
-            }
-        } else if let Some(open) = fence {
-            if bytes[i] == b'`' && text[i..].starts_with(open) {
-                fence = None;
-                i += open.len();
-                continue;
-            }
-        } else if quoted {
-            if escaped {
-                escaped = false;
-            } else if bytes[i] == b'\\' {
-                escaped = true;
-            } else if bytes[i] == b'"' {
-                quoted = false;
-            }
-        } else {
-            match bytes[i] {
-                b'"' => quoted = true,
-                b'/' if starts_skill_token(text, i) => {
-                    let name_end = invocation_name_end(text, i + "skill:".len() + 1);
-                    spans.push(SkillInvocation {
-                        name: &text[i + "/skill:".len()..name_end],
-                        start: i,
-                        end: name_end,
-                    });
-                    i = name_end;
-                    continue;
-                }
-                _ => {}
-            }
+  let bytes = text.as_bytes();
+  let mut spans = Vec::new();
+  let mut fence: Option<&str> = None;
+  let mut quoted = false;
+  let mut escaped = false;
+  let mut i = 0usize;
+  while i < bytes.len() {
+    if fence.is_none() && !quoted && bytes[i] == b'`' {
+      let run = fence_run(bytes, i);
+      // An opening run keeps its length; a lone run of 1 or 2 is
+      // inline text, not a fence.
+      if run >= 3 {
+        fence = Some(&text[i..i + run]);
+        i += run;
+        continue;
+      }
+    } else if let Some(open) = fence {
+      if bytes[i] == b'`' && text[i..].starts_with(open) {
+        fence = None;
+        i += open.len();
+        continue;
+      }
+    } else if quoted {
+      if escaped {
+        escaped = false;
+      } else if bytes[i] == b'\\' {
+        escaped = true;
+      } else if bytes[i] == b'"' {
+        quoted = false;
+      }
+    } else {
+      match bytes[i] {
+        b'"' => quoted = true,
+        b'/' if starts_skill_token(text, i) => {
+          let name_end = invocation_name_end(text, i + "skill:".len() + 1);
+          spans.push(SkillInvocation {
+            name: &text[i + "/skill:".len()..name_end],
+            start: i,
+            end: name_end,
+          });
+          i = name_end;
+          continue;
         }
-        i += 1;
+        _ => {}
+      }
     }
-    spans
+    i += 1;
+  }
+  spans
 }
 
 /// The run of backticks starting at `at` (a fence opens only with a run
 /// of three or more).
 fn fence_run(bytes: &[u8], at: usize) -> usize {
-    bytes[at..].iter().take_while(|&&b| b == b'`').count()
+  bytes[at..].iter().take_while(|&&b| b == b'`').count()
 }
 
 fn starts_skill_token(text: &str, at: usize) -> bool {
-    text[at..].starts_with("/skill:")
-        && !text[..at]
-            .chars()
-            .next_back()
-            .is_some_and(char::is_alphanumeric)
+  text[at..].starts_with("/skill:")
+    && !text[..at]
+      .chars()
+      .next_back()
+      .is_some_and(char::is_alphanumeric)
 }
 
 fn invocation_name_end(text: &str, from: usize) -> usize {
-    let rest = &text[from..];
-    from + rest
-        .find(|c: char| c.is_whitespace() || matches!(c, '"' | ')' | '`'))
-        .unwrap_or(rest.len())
+  let rest = &text[from..];
+  from
+    + rest
+      .find(|c: char| c.is_whitespace() || matches!(c, '"' | ')' | '`'))
+      .unwrap_or(rest.len())
 }
 
 /// Expand every [`skill_invocations`] token `resolve` knows: each known
@@ -453,45 +455,45 @@ fn invocation_name_end(text: &str, from: usize) -> usize {
 /// surrounding text (its token spans removed, whitespace collapsed) as
 /// the request, `None` when no token resolved.
 pub fn expand_skill_invocations(
-    text: &str,
-    mut resolve: impl FnMut(&str) -> Option<String>,
+  text: &str,
+  mut resolve: impl FnMut(&str) -> Option<String>,
 ) -> Option<String> {
-    let invocations = skill_invocations(text);
-    let mut blocks = Vec::new();
-    let mut resolved = Vec::new();
-    for invocation in &invocations {
-        if let Some(block) = resolve(invocation.name) {
-            blocks.push(block);
-            resolved.push(invocation.clone());
-        }
+  let invocations = skill_invocations(text);
+  let mut blocks = Vec::new();
+  let mut resolved = Vec::new();
+  for invocation in &invocations {
+    if let Some(block) = resolve(invocation.name) {
+      blocks.push(block);
+      resolved.push(invocation.clone());
     }
-    if resolved.is_empty() {
-        return None;
-    }
-    let mut request = String::new();
-    let mut cursor = 0usize;
-    for invocation in &resolved {
-        push_words(&mut request, &text[cursor..invocation.start]);
-        cursor = invocation.end;
-    }
-    push_words(&mut request, &text[cursor..]);
-    let mut out = blocks.join("\n\n");
-    if !request.is_empty() {
-        out.push_str("\n\n");
-        out.push_str(&request);
-    }
-    Some(out)
+  }
+  if resolved.is_empty() {
+    return None;
+  }
+  let mut request = String::new();
+  let mut cursor = 0usize;
+  for invocation in &resolved {
+    push_words(&mut request, &text[cursor..invocation.start]);
+    cursor = invocation.end;
+  }
+  push_words(&mut request, &text[cursor..]);
+  let mut out = blocks.join("\n\n");
+  if !request.is_empty() {
+    out.push_str("\n\n");
+    out.push_str(&request);
+  }
+  Some(out)
 }
 
 /// Append `text`'s words to `out`, single-spaced (the request keeps the
 /// surrounding words, never the holes a token left).
 fn push_words(out: &mut String, text: &str) {
-    for word in text.split_ascii_whitespace() {
-        if !out.is_empty() {
-            out.push(' ');
-        }
-        out.push_str(word);
+  for word in text.split_ascii_whitespace() {
+    if !out.is_empty() {
+      out.push(' ');
     }
+    out.push_str(word);
+  }
 }
 
 /// Levenshtein edit distance, in characters (`slashCommandEditDistance`).
@@ -499,174 +501,173 @@ fn push_words(out: &mut String, text: &str) {
 /// the tool-name suggestion of eukhe-durable (`tool_unavailable_message`).
 #[must_use]
 pub fn edit_distance(left: &str, right: &str) -> usize {
-    let left: Vec<char> = left.chars().collect();
-    let right: Vec<char> = right.chars().collect();
-    let mut previous: Vec<usize> = (0..=right.len()).collect();
-    let mut current = vec![0usize; right.len() + 1];
-    for i in 1..=left.len() {
-        current[0] = i;
-        for j in 1..=right.len() {
-            let substitution = previous[j - 1] + usize::from(left[i - 1] != right[j - 1]);
-            current[j] = (previous[j] + 1).min(current[j - 1] + 1).min(substitution);
-        }
-        std::mem::swap(&mut previous, &mut current);
+  let left: Vec<char> = left.chars().collect();
+  let right: Vec<char> = right.chars().collect();
+  let mut previous: Vec<usize> = (0..=right.len()).collect();
+  let mut current = vec![0usize; right.len() + 1];
+  for i in 1..=left.len() {
+    current[0] = i;
+    for j in 1..=right.len() {
+      let substitution = previous[j - 1] + usize::from(left[i - 1] != right[j - 1]);
+      current[j] = (previous[j] + 1).min(current[j - 1] + 1).min(substitution);
     }
-    previous[right.len()]
+    std::mem::swap(&mut previous, &mut current);
+  }
+  previous[right.len()]
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+  use super::*;
 
-    #[test]
-    fn registry_resolves_aliases() {
-        let registry = SlashCommandRegistry::builtin();
-        assert_eq!(registry.resolve_name("clear"), Some("new"));
-        assert_eq!(registry.resolve_name("thinking"), Some("effort"));
-        assert_eq!(registry.resolve_name("usage"), Some("context"));
-        assert_eq!(registry.resolve_name("rename"), Some("name"));
-        assert_eq!(registry.resolve_name("side"), Some("btw"));
-        assert_eq!(registry.resolve_name("autonomous"), Some("auto"));
-        assert_eq!(registry.resolve_name("goal"), Some("auto"));
-        assert!(registry.is_builtin("model"));
-        assert!(!registry.is_builtin("nope"));
-        // /clear remains the no-argument alias.
-        assert!(!registry.takes_argument("clear"));
-        assert!(registry.takes_argument("new"));
-    }
+  #[test]
+  fn registry_resolves_aliases() {
+    let registry = SlashCommandRegistry::builtin();
+    assert_eq!(registry.resolve_name("clear"), Some("new"));
+    assert_eq!(registry.resolve_name("thinking"), Some("effort"));
+    assert_eq!(registry.resolve_name("usage"), Some("context"));
+    assert_eq!(registry.resolve_name("rename"), Some("name"));
+    assert_eq!(registry.resolve_name("side"), Some("btw"));
+    assert_eq!(registry.resolve_name("autonomous"), Some("auto"));
+    assert_eq!(registry.resolve_name("goal"), Some("auto"));
+    assert!(registry.is_builtin("model"));
+    assert!(!registry.is_builtin("nope"));
+    // /clear remains the no-argument alias.
+    assert!(!registry.takes_argument("clear"));
+    assert!(registry.takes_argument("new"));
+  }
 
-    #[test]
-    fn cached_registry_matches_owned_registry() {
-        let owned = SlashCommandRegistry::builtin();
-        let cached = SlashCommandRegistry::builtin_cached();
-        assert!(std::ptr::eq(cached, SlashCommandRegistry::builtin_cached()));
-        assert_eq!(cached.all(), owned.all());
-        assert_eq!(
-            cached.suggestion_candidates(),
-            owned.suggestion_candidates()
-        );
-        for name in owned.suggestion_candidates().into_iter().chain(["unknown"]) {
-            assert_eq!(cached.resolve_name(name), owned.resolve_name(name));
-            assert_eq!(cached.get(name), owned.get(name));
-            assert_eq!(cached.is_builtin(name), owned.is_builtin(name));
-            assert_eq!(cached.takes_argument(name), owned.takes_argument(name));
-            let input = format!("/{name} -- example");
-            assert_eq!(cached.parse(&input), owned.parse(&input));
-        }
+  #[test]
+  fn cached_registry_matches_owned_registry() {
+    let owned = SlashCommandRegistry::builtin();
+    let cached = SlashCommandRegistry::builtin_cached();
+    assert!(std::ptr::eq(cached, SlashCommandRegistry::builtin_cached()));
+    assert_eq!(cached.all(), owned.all());
+    assert_eq!(
+      cached.suggestion_candidates(),
+      owned.suggestion_candidates()
+    );
+    for name in owned.suggestion_candidates().into_iter().chain(["unknown"]) {
+      assert_eq!(cached.resolve_name(name), owned.resolve_name(name));
+      assert_eq!(cached.get(name), owned.get(name));
+      assert_eq!(cached.is_builtin(name), owned.is_builtin(name));
+      assert_eq!(cached.takes_argument(name), owned.takes_argument(name));
+      let input = format!("/{name} -- example");
+      assert_eq!(cached.parse(&input), owned.parse(&input));
     }
+  }
 
-    #[test]
-    fn parse_resolves_and_keeps_args() {
-        let registry = SlashCommandRegistry::builtin();
-        let resolved = registry.parse("/thinking high").unwrap();
-        assert_eq!(resolved.name, "effort");
-        assert!(resolved.is_alias);
-        assert_eq!(resolved.original_name, "thinking");
-        assert_eq!(resolved.args, "high");
-        let plain = registry.parse("/model").unwrap();
-        assert_eq!(plain.name, "model");
-        assert_eq!(plain.args, "");
-        assert!(registry.parse("not a command").is_none());
-    }
+  #[test]
+  fn parse_resolves_and_keeps_args() {
+    let registry = SlashCommandRegistry::builtin();
+    let resolved = registry.parse("/thinking high").unwrap();
+    assert_eq!(resolved.name, "effort");
+    assert!(resolved.is_alias);
+    assert_eq!(resolved.original_name, "thinking");
+    assert_eq!(resolved.args, "high");
+    let plain = registry.parse("/model").unwrap();
+    assert_eq!(plain.name, "model");
+    assert_eq!(plain.args, "");
+    assert!(registry.parse("not a command").is_none());
+  }
 
-    #[test]
-    fn session_commands_execute_in_session() {
-        let registry = SlashCommandRegistry::builtin();
-        for name in SESSION_SLASH_COMMAND_NAMES {
-            assert!(is_session_slash_command_name(name));
-            assert_eq!(
-                registry.get(name).unwrap().execution,
-                SlashCommandExecution::Session
-            );
-        }
+  #[test]
+  fn session_commands_execute_in_session() {
+    let registry = SlashCommandRegistry::builtin();
+    for name in SESSION_SLASH_COMMAND_NAMES {
+      assert!(is_session_slash_command_name(name));
+      assert_eq!(
+        registry.get(name).unwrap().execution,
+        SlashCommandExecution::Session
+      );
     }
+  }
 
-    /// `/budget` runs in the client and takes its words as one argument.
-    #[test]
-    fn budget_is_a_client_command_with_an_argument() {
-        let registry = SlashCommandRegistry::builtin();
-        assert_eq!(
-            (
-                registry.parse("/budget set cost=2 tokens=200k"),
-                registry
-                    .get("budget")
-                    .map(|command| (command.execution, command.takes_argument)),
-            ),
-            (
-                Some(ResolvedSlashCommand {
-                    name: "budget",
-                    original_name: "budget".to_string(),
-                    is_alias: false,
-                    args: "set cost=2 tokens=200k".to_string(),
-                }),
-                Some((SlashCommandExecution::Client, true)),
-            )
-        );
-    }
+  /// `/budget` runs in the client and takes its words as one argument.
+  #[test]
+  fn budget_is_a_client_command_with_an_argument() {
+    let registry = SlashCommandRegistry::builtin();
+    assert_eq!(
+      (
+        registry.parse("/budget set cost=2 tokens=200k"),
+        registry
+          .get("budget")
+          .map(|command| (command.execution, command.takes_argument)),
+      ),
+      (
+        Some(ResolvedSlashCommand {
+          name: "budget",
+          original_name: "budget".to_string(),
+          is_alias: false,
+          args: "set cost=2 tokens=200k".to_string(),
+        }),
+        Some((SlashCommandExecution::Client, true)),
+      )
+    );
+  }
 
-    #[test]
-    fn edit_distance_counts_substitutions() {
-        assert_eq!(edit_distance("abc", "abc"), 0);
-        assert_eq!(edit_distance("ab", "ac"), 1);
-        assert_eq!(edit_distance("", "abc"), 3);
-    }
+  #[test]
+  fn edit_distance_counts_substitutions() {
+    assert_eq!(edit_distance("abc", "abc"), 0);
+    assert_eq!(edit_distance("ab", "ac"), 1);
+    assert_eq!(edit_distance("", "abc"), 3);
+  }
 
-    fn block(name: &str) -> String {
-        format!("<skill name=\"{name}\" location=\"/{name}/SKILL.md\">\nDo it.\n</skill>")
-    }
+  fn block(name: &str) -> String {
+    format!("<skill name=\"{name}\" location=\"/{name}/SKILL.md\">\nDo it.\n</skill>")
+  }
 
-    /// A mid-text `/skill:<name>` token expands: the block replaces the
-    /// token and the surrounding words become the request.
-    #[test]
-    fn a_mid_text_skill_token_expands() {
-        let text = "please use /skill:brainstorm to plan this";
-        let expanded = expand_skill_invocations(text, |name| Some(block(name))).expect("expands");
-        assert!(expanded.starts_with("<skill name=\"brainstorm\""));
-        let request = expanded
-            .rsplit_once("</skill>")
-            .map(|(_, rest)| rest.trim())
-            .expect("block then request");
-        assert_eq!(request, "please use to plan this");
-    }
+  /// A mid-text `/skill:<name>` token expands: the block replaces the
+  /// token and the surrounding words become the request.
+  #[test]
+  fn a_mid_text_skill_token_expands() {
+    let text = "please use /skill:brainstorm to plan this";
+    let expanded = expand_skill_invocations(text, |name| Some(block(name))).expect("expands");
+    assert!(expanded.starts_with("<skill name=\"brainstorm\""));
+    let request = expanded
+      .rsplit_once("</skill>")
+      .map(|(_, rest)| rest.trim())
+      .expect("block then request");
+    assert_eq!(request, "please use to plan this");
+  }
 
-    /// Every skill token in one draft expands, in order.
-    #[test]
-    fn multiple_skill_tokens_expand() {
-        let spans = skill_invocations("a /skill:one b /skill:two c");
-        assert_eq!(
-            spans.iter().map(|s| s.name).collect::<Vec<_>>(),
-            ["one", "two"]
-        );
-        let expanded =
-            expand_skill_invocations("a /skill:one b /skill:two c", |name| Some(block(name)))
-                .expect("expands");
-        assert_eq!(
-            expanded.matches("<skill name=").count(),
-            2,
-            "both blocks: {expanded}"
-        );
-        assert!(expanded.ends_with("a b c"));
-    }
+  /// Every skill token in one draft expands, in order.
+  #[test]
+  fn multiple_skill_tokens_expand() {
+    let spans = skill_invocations("a /skill:one b /skill:two c");
+    assert_eq!(
+      spans.iter().map(|s| s.name).collect::<Vec<_>>(),
+      ["one", "two"]
+    );
+    let expanded =
+      expand_skill_invocations("a /skill:one b /skill:two c", |name| Some(block(name)))
+        .expect("expands");
+    assert_eq!(
+      expanded.matches("<skill name=").count(),
+      2,
+      "both blocks: {expanded}"
+    );
+    assert!(expanded.ends_with("a b c"));
+  }
 
-    /// A token inside a quoted string or a fenced code block stays
-    /// literal; an unknown skill name stays literal too.
-    #[test]
-    fn quoted_fenced_and_unknown_tokens_stay_literal() {
-        let text = "say \"/skill:quoted\" then\n```sh\n/skill:fenced\n```\nend /skill:known";
-        let spans = skill_invocations(text);
-        assert_eq!(spans.len(), 1);
-        assert_eq!(spans[0].name, "known");
-        let expanded =
-            expand_skill_invocations("talk to /skill:gone about it", |name| match name {
-                "gone" => None,
-                other => Some(block(other)),
-            });
-        assert_eq!(expanded, None, "an unknown token never expands");
-    }
+  /// A token inside a quoted string or a fenced code block stays
+  /// literal; an unknown skill name stays literal too.
+  #[test]
+  fn quoted_fenced_and_unknown_tokens_stay_literal() {
+    let text = "say \"/skill:quoted\" then\n```sh\n/skill:fenced\n```\nend /skill:known";
+    let spans = skill_invocations(text);
+    assert_eq!(spans.len(), 1);
+    assert_eq!(spans[0].name, "known");
+    let expanded = expand_skill_invocations("talk to /skill:gone about it", |name| match name {
+      "gone" => None,
+      other => Some(block(other)),
+    });
+    assert_eq!(expanded, None, "an unknown token never expands");
+  }
 
-    /// Non-skill slash commands mid-text stay literal.
-    #[test]
-    fn non_skill_slash_commands_mid_text_stay_literal() {
-        assert_eq!(skill_invocations("run /model then /compact it").len(), 0);
-    }
+  /// Non-skill slash commands mid-text stay literal.
+  #[test]
+  fn non_skill_slash_commands_mid_text_stay_literal() {
+    assert_eq!(skill_invocations("run /model then /compact it").len(), 0);
+  }
 }

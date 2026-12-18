@@ -170,45 +170,45 @@ pub const DATE_TOOL_DESCRIPTION: &str = "The date and time of message id.";
 
 /// The size ruler of a compaction task: [`super::NODE`] dashes (§4).
 fn ruler() -> String {
-    "-".repeat(super::NODE)
+  "-".repeat(super::NODE)
 }
 
 /// A turn's memory layer (§5). The user's own instructions follow it.
 #[must_use]
 pub fn memory_system_layer() -> String {
-    format!("{INTRO}\n\n{VIEW_DOC}\n\n{VIEW_TOOLS}\n\n{TURNS_HEAD}\n\n{TURNS_TAIL}")
+  format!("{INTRO}\n\n{VIEW_DOC}\n\n{VIEW_TOOLS}\n\n{TURNS_HEAD}\n\n{TURNS_TAIL}")
 }
 
 /// Main's memory layer in the `main-worker` shape: the memory layer with
 /// the routing doctrine in place of "do the user's tasks yourself".
 #[must_use]
 pub fn main_system_layer() -> String {
-    format!("{INTRO}\n\n{VIEW_DOC}\n\n{VIEW_TOOLS}\n\n{MAIN_TURNS_HEAD}\n\n{TURNS_TAIL}")
+  format!("{INTRO}\n\n{VIEW_DOC}\n\n{VIEW_TOOLS}\n\n{MAIN_TURNS_HEAD}\n\n{TURNS_TAIL}")
 }
 
 /// A subagent's static memory layer: the subagent prompt, then how to
 /// read the view.
 #[must_use]
 pub fn subagent_system_layer() -> String {
-    format!("{SUBAGENT}\n\n{VIEW_DOC}\n\n{VIEW_TOOLS}")
+  format!("{SUBAGENT}\n\n{VIEW_DOC}\n\n{VIEW_TOOLS}")
 }
 
 /// A compaction's whole system prompt: its instructions, then how to read
 /// the view.
 pub(crate) fn compactor_system_prompt() -> String {
-    format!("{COMPACTIONS}\n\n{VIEW_DOC}")
+  format!("{COMPACTIONS}\n\n{VIEW_DOC}")
 }
 
 /// The worker's memory layer in the `main-worker` shape: the memory layer
 /// of its own chat, with the worker doctrine after the turns head.
 #[must_use]
 pub fn worker_system_layer() -> String {
-    format!("{INTRO}\n\n{VIEW_DOC}\n\n{VIEW_TOOLS}\n\n{TURNS_HEAD}\n\n{WORKER}\n\n{TURNS_TAIL}")
+  format!("{INTRO}\n\n{VIEW_DOC}\n\n{VIEW_TOOLS}\n\n{TURNS_HEAD}\n\n{WORKER}\n\n{TURNS_TAIL}")
 }
 
 /// The compaction task for message `id` (§4, verbatim).
 pub(crate) fn compress_task(id: u64, kind_and_text: &str) -> String {
-    format!(
+  format!(
         "Compaction: compress message {id} into one line of at most 512 bytes\n(about 70 words), the length of this ruler:\n{ruler}\n<input>\n{kind_and_text}\n</input>",
         ruler = ruler()
     )
@@ -218,12 +218,12 @@ pub(crate) fn compress_task(id: u64, kind_and_text: &str) -> String {
 /// name, the messages they cover (`first` to `last`, inclusive), then both
 /// lines, newlines flattened.
 pub(crate) fn merge_task(
-    a: &str,
-    b: &str,
-    (first, last): (u64, u64),
-    (left, right): (&str, &str),
+  a: &str,
+  b: &str,
+  (first, last): (u64, u64),
+  (left, right): (&str, &str),
 ) -> String {
-    format!(
+  format!(
         "Compaction: merge lines {a} and {b}, adjacent, into one line of at most\n512 bytes (about 70 words), the length of this ruler:\n{ruler}\n<chat> may hold their messages, {first} to {last}, in more detail: take details\nof them from there too.\n<input>\n{left}\n{right}\n</input>",
         ruler = ruler(),
         left = super::view::flatten(left),
@@ -233,12 +233,12 @@ pub(crate) fn merge_task(
 
 #[cfg(test)]
 mod tests {
-    /// The tasks carry the 512-dash ruler and their input whole; a merge's
-    /// lines are flattened.
-    #[test]
-    fn tasks_carry_the_ruler_and_the_whole_input() {
-        let ruler = "-".repeat(512);
-        assert_eq!(
+  /// The tasks carry the 512-dash ruler and their input whole; a merge's
+  /// lines are flattened.
+  #[test]
+  fn tasks_carry_the_ruler_and_the_whole_input() {
+    let ruler = "-".repeat(512);
+    assert_eq!(
             (
                 super::compress_task(7, "user: x\ny"),
                 super::merge_task("40+4", "44+4", (40, 47), ("a\nb", "c\r\nd")),
@@ -248,5 +248,5 @@ mod tests {
                 format!("Compaction: merge lines 40+4 and 44+4, adjacent, into one line of at most\n512 bytes (about 70 words), the length of this ruler:\n{ruler}\n<chat> may hold their messages, 40 to 47, in more detail: take details\nof them from there too.\n<input>\na b\nc d\n</input>"),
             )
         );
-    }
+  }
 }

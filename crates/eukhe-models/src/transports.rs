@@ -26,20 +26,20 @@ use crate::Model;
 /// and this crate's tests convert every entry.
 #[must_use]
 pub fn compiled_models() -> &'static [Model] {
-    static COMPILED: LazyLock<Vec<Model>> = LazyLock::new(|| {
-        let mut models: Vec<Model> = MODELS
-            .values()
-            .flat_map(|catalog| catalog.values())
-            .map(|model| {
-                registry_model(model)
-                    .unwrap_or_else(|error| panic!("the compiled pi-ai catalog converts: {error}"))
-            })
-            .collect();
-        metrics::attach_all(&mut models);
-        models.shrink_to_fit();
-        models
-    });
-    &COMPILED
+  static COMPILED: LazyLock<Vec<Model>> = LazyLock::new(|| {
+    let mut models: Vec<Model> = MODELS
+      .values()
+      .flat_map(|catalog| catalog.values())
+      .map(|model| {
+        registry_model(model)
+          .unwrap_or_else(|error| panic!("the compiled pi-ai catalog converts: {error}"))
+      })
+      .collect();
+    metrics::attach_all(&mut models);
+    models.shrink_to_fit();
+    models
+  });
+  &COMPILED
 }
 
 /// The transports the client implements that the pi-ai compiled catalog
@@ -49,74 +49,74 @@ pub fn compiled_models() -> &'static [Model] {
 /// catalog's entries on these transports, and the catalog still cannot
 /// introduce any other.
 pub const SUPPLEMENTAL_TRANSPORTS: [(&str, &str, &str); 1] =
-    [("azure-openai-responses", "azure-openai-responses", "")];
+  [("azure-openai-responses", "azure-openai-responses", "")];
 
 /// Distinct compiled `(provider, api, baseUrl)` tuples: the compiled
 /// catalog's, then [`SUPPLEMENTAL_TRANSPORTS`].
 #[must_use]
 pub fn compiled_transport_tuples() -> Vec<(&'static str, &'static str, &'static str)> {
-    let mut seen: HashSet<(&str, &str, &str)> = HashSet::new();
-    compiled_models()
-        .iter()
-        .map(|model| {
-            (
-                model.provider.as_str(),
-                model.api.as_str(),
-                model.base_url.as_str(),
-            )
-        })
-        .chain(SUPPLEMENTAL_TRANSPORTS)
-        .filter(|tuple| seen.insert(*tuple))
-        .collect()
+  let mut seen: HashSet<(&str, &str, &str)> = HashSet::new();
+  compiled_models()
+    .iter()
+    .map(|model| {
+      (
+        model.provider.as_str(),
+        model.api.as_str(),
+        model.base_url.as_str(),
+      )
+    })
+    .chain(SUPPLEMENTAL_TRANSPORTS)
+    .filter(|tuple| seen.insert(*tuple))
+    .collect()
 }
 
 /// The provider ids the client compiles in: every compiled catalog
 /// provider and the supplemental transports' providers.
 #[must_use]
 pub fn compiled_provider_ids() -> std::collections::BTreeSet<&'static str> {
-    compiled_models()
+  compiled_models()
+    .iter()
+    .map(|model| model.provider.as_str())
+    .chain(
+      SUPPLEMENTAL_TRANSPORTS
         .iter()
-        .map(|model| model.provider.as_str())
-        .chain(
-            SUPPLEMENTAL_TRANSPORTS
-                .iter()
-                .map(|(provider, _, _)| *provider),
-        )
-        .collect()
+        .map(|(provider, _, _)| *provider),
+    )
+    .collect()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+  use super::*;
 
-    #[test]
-    fn the_compiled_catalog_converts_every_pi_ai_entry() {
-        let pi_ai_entries: usize = MODELS.values().map(|catalog| catalog.len()).sum();
-        assert_eq!(compiled_models().len(), pi_ai_entries);
-    }
+  #[test]
+  fn the_compiled_catalog_converts_every_pi_ai_entry() {
+    let pi_ai_entries: usize = MODELS.values().map(|catalog| catalog.len()).sum();
+    assert_eq!(compiled_models().len(), pi_ai_entries);
+  }
 
-    /// The supplement carries only transports the pi-ai table lacks: a
-    /// tuple pi-ai gains drops from the supplement.
-    #[test]
-    fn the_supplement_only_adds_missing_transports() {
-        let compiled: HashSet<(&str, &str, &str)> = compiled_models()
-            .iter()
-            .map(|model| {
-                (
-                    model.provider.as_str(),
-                    model.api.as_str(),
-                    model.base_url.as_str(),
-                )
-            })
-            .collect();
-        for tuple in SUPPLEMENTAL_TRANSPORTS {
-            assert!(!compiled.contains(&tuple), "{tuple:?} is compiled already");
-        }
-        let tuples = compiled_transport_tuples();
-        let providers = compiled_provider_ids();
-        for tuple in SUPPLEMENTAL_TRANSPORTS {
-            assert!(tuples.contains(&tuple), "{tuple:?}");
-            assert!(providers.contains(tuple.0), "{tuple:?}");
-        }
+  /// The supplement carries only transports the pi-ai table lacks: a
+  /// tuple pi-ai gains drops from the supplement.
+  #[test]
+  fn the_supplement_only_adds_missing_transports() {
+    let compiled: HashSet<(&str, &str, &str)> = compiled_models()
+      .iter()
+      .map(|model| {
+        (
+          model.provider.as_str(),
+          model.api.as_str(),
+          model.base_url.as_str(),
+        )
+      })
+      .collect();
+    for tuple in SUPPLEMENTAL_TRANSPORTS {
+      assert!(!compiled.contains(&tuple), "{tuple:?} is compiled already");
     }
+    let tuples = compiled_transport_tuples();
+    let providers = compiled_provider_ids();
+    for tuple in SUPPLEMENTAL_TRANSPORTS {
+      assert!(tuples.contains(&tuple), "{tuple:?}");
+      assert!(providers.contains(tuple.0), "{tuple:?}");
+    }
+  }
 }

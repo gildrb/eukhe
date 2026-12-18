@@ -8,12 +8,12 @@
 // silent wrap was deliberate (the per-site triage found NO genuinely
 // suspect family in this crate - the lane dossier records the read).
 #![allow(
-    clippy::large_futures,
-    clippy::too_many_lines,
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss
+  clippy::large_futures,
+  clippy::too_many_lines,
+  clippy::cast_possible_truncation,
+  clippy::cast_possible_wrap,
+  clippy::cast_sign_loss,
+  clippy::cast_precision_loss
 )]
 // Test-only: the exact-float `assert_eq!`s assert parsed fixture values
 // (the byte-identity contract - values written as JSON literals); an

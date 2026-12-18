@@ -56,30 +56,30 @@ use process_table::descends_from;
 /// Every live `python -m rlm.repl` pid under `supervisor`: the kernels its
 /// session workers started (a zombie lists no arguments).
 fn kernel_pids(supervisor: u32) -> Vec<u32> {
-    let table = process_table::snapshot();
-    let mut found: Vec<u32> = table
-        .iter()
-        .filter(|row| row.runs(&["-m", "rlm.repl"]) && descends_from(&table, row.pid, supervisor))
-        .map(|row| row.pid)
-        .collect();
-    found.sort_unstable();
-    found
+  let table = process_table::snapshot();
+  let mut found: Vec<u32> = table
+    .iter()
+    .filter(|row| row.runs(&["-m", "rlm.repl"]) && descends_from(&table, row.pid, supervisor))
+    .map(|row| row.pid)
+    .collect();
+  found.sort_unstable();
+  found
 }
 
 /// Poll until at least one kernel under `supervisor` exists.
 fn await_new_kernel(supervisor: u32, budget: Duration) -> Vec<u32> {
-    let deadline = Instant::now() + budget;
-    loop {
-        let fresh = kernel_pids(supervisor);
-        if !fresh.is_empty() {
-            return fresh;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "no kernel process appeared within the budget"
-        );
-        std::thread::sleep(Duration::from_millis(100));
+  let deadline = Instant::now() + budget;
+  loop {
+    let fresh = kernel_pids(supervisor);
+    if !fresh.is_empty() {
+      return fresh;
     }
+    assert!(
+      Instant::now() < deadline,
+      "no kernel process appeared within the budget"
+    );
+    std::thread::sleep(Duration::from_millis(100));
+  }
 }
 
 /// Poll until the old kernel pids are gone AND a fresh kernel exists: a
@@ -88,52 +88,52 @@ fn await_new_kernel(supervisor: u32, budget: Duration) -> Vec<u32> {
 /// the old one finishes its final snapshot flush, so any ordering passes -
 /// only the end state (old gone, new alive) is the contract.
 fn await_kernel_turnover(supervisor: u32, old: &[u32], budget: Duration) {
-    let deadline = Instant::now() + budget;
-    loop {
-        let fresh = kernel_pids(supervisor);
-        let old_gone = old.iter().all(|pid| !fresh.contains(pid));
-        if old_gone && !fresh.is_empty() {
-            return;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "kernel turnover never landed (old {old:?}, now {fresh:?})"
-        );
-        std::thread::sleep(Duration::from_millis(100));
+  let deadline = Instant::now() + budget;
+  loop {
+    let fresh = kernel_pids(supervisor);
+    let old_gone = old.iter().all(|pid| !fresh.contains(pid));
+    if old_gone && !fresh.is_empty() {
+      return;
     }
+    assert!(
+      Instant::now() < deadline,
+      "kernel turnover never landed (old {old:?}, now {fresh:?})"
+    );
+    std::thread::sleep(Duration::from_millis(100));
+  }
 }
 
 /// Poll until the kernel pids under `supervisor` are exactly `expected` (same
 /// pids, no additions): a tree move must not turn the kernel over.
 fn await_same_kernels(supervisor: u32, expected: &[u32], budget: Duration) {
-    let deadline = Instant::now() + budget;
-    loop {
-        let fresh = kernel_pids(supervisor);
-        if fresh == expected {
-            return;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "kernel set drifted on a warm path (expected {expected:?}, now {fresh:?})"
-        );
-        std::thread::sleep(Duration::from_millis(100));
+  let deadline = Instant::now() + budget;
+  loop {
+    let fresh = kernel_pids(supervisor);
+    if fresh == expected {
+      return;
     }
+    assert!(
+      Instant::now() < deadline,
+      "kernel set drifted on a warm path (expected {expected:?}, now {fresh:?})"
+    );
+    std::thread::sleep(Duration::from_millis(100));
+  }
 }
 
 fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
-    std::fs::create_dir_all(agent_dir).expect("agent dir");
-    Daemon::spawn_listening(
-        supervisor_command(socket, agent_dir)
-            // Hermetic agent dir: the ambient environment may export a real
-            // agent dir; point every fallback at the test sandbox instead.
-            .env("EUKHE_CODING_AGENT_DIR", agent_dir)
-            .env(
-                eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
-                "15000",
-            ),
-        socket,
-        Duration::from_secs(15),
-    )
+  std::fs::create_dir_all(agent_dir).expect("agent dir");
+  Daemon::spawn_listening(
+    supervisor_command(socket, agent_dir)
+      // Hermetic agent dir: the ambient environment may export a real
+      // agent dir; point every fallback at the test sandbox instead.
+      .env("EUKHE_CODING_AGENT_DIR", agent_dir)
+      .env(
+        eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
+        "15000",
+      ),
+    socket,
+    Duration::from_secs(15),
+  )
 }
 
 /// JSONL supervisor client (command envelopes, id-matched responses).
@@ -145,24 +145,24 @@ type Client = command_client::Client<120, 240>;
 /// the probe records `"warm"` when the variable survived into the
 /// session's kernel and `"cold"` when the kernel started fresh.
 fn receipt_path(dir: &Path, name: &str) -> PathBuf {
-    let receipts = dir.join("receipts");
-    std::fs::create_dir_all(&receipts).expect("receipts dir");
-    receipts.join(format!("{name}.txt"))
+  let receipts = dir.join("receipts");
+  std::fs::create_dir_all(&receipts).expect("receipts dir");
+  receipts.join(format!("{name}.txt"))
 }
 
 /// The first turn's cell: set the marker and write the receipt.
 fn seed_cell(dir: &Path, name: &str) -> String {
-    let receipt = receipt_path(dir, name);
-    format!(
-        "marker = \"warm\"\nopen({receipt:?}, \"w\").write(\"seeded\")\nprint(\"seeded\")",
-        receipt = receipt.to_string_lossy(),
-    )
+  let receipt = receipt_path(dir, name);
+  format!(
+    "marker = \"warm\"\nopen({receipt:?}, \"w\").write(\"seeded\")\nprint(\"seeded\")",
+    receipt = receipt.to_string_lossy(),
+  )
 }
 
 /// The probe cell: record whether `marker` survived the session move.
 fn probe_cell(dir: &Path, name: &str) -> String {
-    let receipt = receipt_path(dir, name);
-    format!(
+  let receipt = receipt_path(dir, name);
+  format!(
         "try:\n    state = marker\nexcept NameError:\n    state = \"cold\"\nopen({receipt:?}, \"w\").write(state)\nprint(state)",
         receipt = receipt.to_string_lossy(),
     )
@@ -173,109 +173,109 @@ fn probe_cell(dir: &Path, name: &str) -> String {
 /// replacement (the worker keeps its engine), so the second turn runs
 /// whatever kernel the moved-to session owns.
 fn write_faux_script(dir: &Path) -> PathBuf {
-    let script = dir.join("faux.json");
-    std::fs::write(
-        &script,
-        json!({
-            "engine": "faux",
-            "responses": [
-                { "content": [
-                    { "type": "toolCall", "name": "python", "arguments": {
-                        "code": seed_cell(dir, "seed"),
-                    } },
-                ] },
-                { "text": "done" },
-                { "content": [
-                    { "type": "toolCall", "name": "python", "arguments": {
-                        "code": probe_cell(dir, "probe"),
-                    } },
-                ] },
-                { "text": "done" },
-            ],
-        })
-        .to_string(),
-    )
-    .expect("write faux script");
-    script
+  let script = dir.join("faux.json");
+  std::fs::write(
+    &script,
+    json!({
+        "engine": "faux",
+        "responses": [
+            { "content": [
+                { "type": "toolCall", "name": "python", "arguments": {
+                    "code": seed_cell(dir, "seed"),
+                } },
+            ] },
+            { "text": "done" },
+            { "content": [
+                { "type": "toolCall", "name": "python", "arguments": {
+                    "code": probe_cell(dir, "probe"),
+                } },
+            ] },
+            { "text": "done" },
+        ],
+    })
+    .to_string(),
+  )
+  .expect("write faux script");
+  script
 }
 
 /// Create a session on the supervisor and run one scripted turn
 /// (prompt + idle wait). Returns the active session id.
 fn create_session(client: &mut Client, dir: &Path, script: &Path, id: &str) -> String {
-    let sessions_dir = dir.join("sessions");
-    std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
-    client.send_command(
-        id,
-        &json!({
-            "type": "create",
-            "config": {
-                "cwd": dir.to_string_lossy(),
-                "sessionDir": sessions_dir.to_string_lossy(),
-                "script": script.to_string_lossy(),
-            },
-        }),
-    );
-    let created = client.read_response(id);
-    assert_eq!(created["success"], true, "create failed: {created}");
-    created["data"]["activeSessionId"]
-        .as_str()
-        .or_else(|| created["data"]["id"].as_str())
-        .expect("active session id")
-        .to_string()
+  let sessions_dir = dir.join("sessions");
+  std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
+  client.send_command(
+    id,
+    &json!({
+        "type": "create",
+        "config": {
+            "cwd": dir.to_string_lossy(),
+            "sessionDir": sessions_dir.to_string_lossy(),
+            "script": script.to_string_lossy(),
+        },
+    }),
+  );
+  let created = client.read_response(id);
+  assert_eq!(created["success"], true, "create failed: {created}");
+  created["data"]["activeSessionId"]
+    .as_str()
+    .or_else(|| created["data"]["id"].as_str())
+    .expect("active session id")
+    .to_string()
 }
 
 /// Run one turn (prompt + idle wait) on the session.
 fn run_turn(client: &mut Client, session_id: &str, message: &str, id: &str) {
-    client.send_command(
-        id,
-        &json!({ "type": "prompt", "activeSessionId": session_id, "message": message }),
-    );
-    let prompted = client.read_response(id);
-    assert_eq!(prompted["success"], true, "prompt failed: {prompted}");
-    let idle_id = format!("{id}-idle");
-    client.send_command(
-        &idle_id,
-        &json!({ "type": "wait_for_idle", "activeSessionId": session_id }),
-    );
-    let idle = client.read_response(&idle_id);
-    assert_eq!(idle["success"], true, "wait_for_idle failed: {idle}");
+  client.send_command(
+    id,
+    &json!({ "type": "prompt", "activeSessionId": session_id, "message": message }),
+  );
+  let prompted = client.read_response(id);
+  assert_eq!(prompted["success"], true, "prompt failed: {prompted}");
+  let idle_id = format!("{id}-idle");
+  client.send_command(
+    &idle_id,
+    &json!({ "type": "wait_for_idle", "activeSessionId": session_id }),
+  );
+  let idle = client.read_response(&idle_id);
+  assert_eq!(idle["success"], true, "wait_for_idle failed: {idle}");
 }
 
 /// A cell's receipt proves the kernel executed it; the content is the
 /// cell's verdict (`seeded` for the seed, `warm`/`cold` for the probe).
 fn await_receipt(dir: &Path, name: &str) -> String {
-    await_receipt_text(&receipt_path(dir, name))
+  await_receipt_text(&receipt_path(dir, name))
 }
 
 /// Poll for a kernel cell's receipt content (the cwd rebind verifier
 /// reads the full path the cell wrote).
 fn await_receipt_text(receipt: &Path) -> String {
-    let deadline = Instant::now() + Duration::from_mins(1);
-    loop {
-        if let Ok(content) = std::fs::read_to_string(receipt) {
-            return content;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "kernel cell receipt never appeared at {}",
-            receipt.display()
-        );
-        std::thread::sleep(Duration::from_millis(50));
+  let deadline = Instant::now() + Duration::from_mins(1);
+  loop {
+    if let Ok(content) = std::fs::read_to_string(receipt) {
+      return content;
     }
+    assert!(
+      Instant::now() < deadline,
+      "kernel cell receipt never appeared at {}",
+      receipt.display()
+    );
+    std::thread::sleep(Duration::from_millis(50));
+  }
 }
 
 /// The first user message's entry id (a fork/navigation target).
 fn first_user_entry_id(client: &mut Client, session_id: &str, id: &str) -> String {
-    client.send_command(
-        id,
-        &json!({ "type": "get_user_messages_for_forking", "activeSessionId": session_id }),
-    );
-    let messages = client.read_response(id);
-    assert_eq!(messages["success"], true, "fork points failed: {messages}");
-    messages["data"]["messages"][0]["entryId"]
-        .as_str()
-        .expect("first user entry id")
-        .to_string()
+  client.send_command(
+    id,
+    &json!({ "type": "get_user_messages_for_forking", "activeSessionId": session_id }),
+  );
+  let messages = client.read_response(id);
+  assert_eq!(messages["success"], true, "fork points failed: {messages}");
+  messages["data"]["messages"][0]["entryId"]
+    .as_str()
+    .expect("first user entry id")
+    .to_string()
 }
 
 /// `new_session` (TS `AgentSessionRuntime.newSession` ->
@@ -285,36 +285,36 @@ fn first_user_entry_id(client: &mut Client, session_id: &str, id: &str) -> Strin
 /// the old session's kernel does not survive into the new session.
 #[test]
 fn new_session_disposes_the_kernel_and_starts_cold() {
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let agent_dir = dir.path().join("agent");
-    let socket = dir.path().join("supervisor.sock");
-    let script = write_faux_script(dir.path());
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let agent_dir = dir.path().join("agent");
+  let socket = dir.path().join("supervisor.sock");
+  let script = write_faux_script(dir.path());
 
-    let daemon = spawn_supervisor(&socket, &agent_dir);
-    let supervisor = daemon.child.id();
-    let (mut client, hello) = Client::connect(&socket);
-    assert_eq!(hello["type"], "daemon_hello");
-    let session_id = create_session(&mut client, dir.path(), &script, "c1");
-    run_turn(&mut client, &session_id, "seed the marker", "t1");
-    let first = await_new_kernel(supervisor, Duration::from_mins(2));
-    assert_eq!(await_receipt(dir.path(), "seed"), "seeded");
+  let daemon = spawn_supervisor(&socket, &agent_dir);
+  let supervisor = daemon.child.id();
+  let (mut client, hello) = Client::connect(&socket);
+  assert_eq!(hello["type"], "daemon_hello");
+  let session_id = create_session(&mut client, dir.path(), &script, "c1");
+  run_turn(&mut client, &session_id, "seed the marker", "t1");
+  let first = await_new_kernel(supervisor, Duration::from_mins(2));
+  assert_eq!(await_receipt(dir.path(), "seed"), "seeded");
 
-    // The replacement: TS disposes the old runtime first.
-    client.send_command(
-        "n1",
-        &json!({ "type": "new_session", "activeSessionId": session_id }),
-    );
-    let replaced = client.read_response("n1");
-    assert_eq!(replaced["success"], true, "new_session failed: {replaced}");
+  // The replacement: TS disposes the old runtime first.
+  client.send_command(
+    "n1",
+    &json!({ "type": "new_session", "activeSessionId": session_id }),
+  );
+  let replaced = client.read_response("n1");
+  assert_eq!(replaced["success"], true, "new_session failed: {replaced}");
 
-    // The fresh session's kernel executes the probe on a cold namespace.
-    run_turn(&mut client, &session_id, "probe the marker", "t2");
-    assert_eq!(
-        await_receipt(dir.path(), "probe"),
-        "cold",
-        "the new session's kernel kept the old session's namespace"
-    );
-    await_kernel_turnover(supervisor, &first, Duration::from_mins(2));
+  // The fresh session's kernel executes the probe on a cold namespace.
+  run_turn(&mut client, &session_id, "probe the marker", "t2");
+  assert_eq!(
+    await_receipt(dir.path(), "probe"),
+    "cold",
+    "the new session's kernel kept the old session's namespace"
+  );
+  await_kernel_turnover(supervisor, &first, Duration::from_mins(2));
 }
 
 /// `switch_session` (TS `AgentSessionRuntime.switchSession` ->
@@ -324,80 +324,80 @@ fn new_session_disposes_the_kernel_and_starts_cold() {
 /// survives the failed switch untouched.
 #[test]
 fn switch_session_disposes_the_kernel_and_a_failed_target_keeps_it() {
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let agent_dir = dir.path().join("agent");
-    let socket = dir.path().join("supervisor.sock");
-    let script = write_faux_script(dir.path());
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let agent_dir = dir.path().join("agent");
+  let socket = dir.path().join("supervisor.sock");
+  let script = write_faux_script(dir.path());
 
-    let daemon = spawn_supervisor(&socket, &agent_dir);
-    let supervisor = daemon.child.id();
-    let (mut client, hello) = Client::connect(&socket);
-    assert_eq!(hello["type"], "daemon_hello");
-    let session_id = create_session(&mut client, dir.path(), &script, "c1");
-    run_turn(&mut client, &session_id, "seed the marker", "t1");
-    let first = await_new_kernel(supervisor, Duration::from_mins(2));
-    assert_eq!(await_receipt(dir.path(), "seed"), "seeded");
+  let daemon = spawn_supervisor(&socket, &agent_dir);
+  let supervisor = daemon.child.id();
+  let (mut client, hello) = Client::connect(&socket);
+  assert_eq!(hello["type"], "daemon_hello");
+  let session_id = create_session(&mut client, dir.path(), &script, "c1");
+  run_turn(&mut client, &session_id, "seed the marker", "t1");
+  let first = await_new_kernel(supervisor, Duration::from_mins(2));
+  assert_eq!(await_receipt(dir.path(), "seed"), "seeded");
 
-    // A missing switch target fails at the prepare: the live session and
-    // its kernel stay untouched (no teardown on a failed prepare).
-    client.send_command(
-        "s1",
-        &json!({
-            "type": "switch_session",
-            "activeSessionId": session_id,
-            "sessionPath": "/tmp/definitely-missing-replacement.jsonl",
-        }),
-    );
-    let failed = client.read_response("s1");
-    assert_eq!(
-        failed["success"], false,
-        "missing switch target succeeded: {failed}"
-    );
-    assert!(
-        failed["error"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("/tmp/definitely-missing-replacement.jsonl"),
-        "missing switch target error: {failed:?}"
-    );
-    await_same_kernels(supervisor, &first, Duration::from_secs(30));
+  // A missing switch target fails at the prepare: the live session and
+  // its kernel stay untouched (no teardown on a failed prepare).
+  client.send_command(
+    "s1",
+    &json!({
+        "type": "switch_session",
+        "activeSessionId": session_id,
+        "sessionPath": "/tmp/definitely-missing-replacement.jsonl",
+    }),
+  );
+  let failed = client.read_response("s1");
+  assert_eq!(
+    failed["success"], false,
+    "missing switch target succeeded: {failed}"
+  );
+  assert!(
+    failed["error"]
+      .as_str()
+      .unwrap_or_default()
+      .contains("/tmp/definitely-missing-replacement.jsonl"),
+    "missing switch target error: {failed:?}"
+  );
+  await_same_kernels(supervisor, &first, Duration::from_secs(30));
 
-    // A prepared target replaces the runtime: kernel turnover + cold
-    // namespace on the switched-to session.
-    let target = dir.path().join("sessions").join("switch-target.jsonl");
-    std::fs::write(
-        &target,
-        format!(
-            "{}\n",
-            json!({
-                "type": "session",
-                "id": "switch-target",
-                "timestamp": "2026-09-21T00:00:00.000Z",
-                "cwd": dir.path().to_string_lossy(),
-            })
-        ),
-    )
-    .expect("write switch target");
-    client.send_command(
-        "s2",
-        &json!({
-            "type": "switch_session",
-            "activeSessionId": session_id,
-            "sessionPath": target.to_string_lossy(),
-        }),
-    );
-    let switched = client.read_response("s2");
-    assert_eq!(
-        switched["success"], true,
-        "switch_session failed: {switched}"
-    );
-    run_turn(&mut client, &session_id, "probe the marker", "t2");
-    assert_eq!(
-        await_receipt(dir.path(), "probe"),
-        "cold",
-        "the switched-to session's kernel kept the old session's namespace"
-    );
-    await_kernel_turnover(supervisor, &first, Duration::from_mins(2));
+  // A prepared target replaces the runtime: kernel turnover + cold
+  // namespace on the switched-to session.
+  let target = dir.path().join("sessions").join("switch-target.jsonl");
+  std::fs::write(
+    &target,
+    format!(
+      "{}\n",
+      json!({
+          "type": "session",
+          "id": "switch-target",
+          "timestamp": "2026-09-21T00:00:00.000Z",
+          "cwd": dir.path().to_string_lossy(),
+      })
+    ),
+  )
+  .expect("write switch target");
+  client.send_command(
+    "s2",
+    &json!({
+        "type": "switch_session",
+        "activeSessionId": session_id,
+        "sessionPath": target.to_string_lossy(),
+    }),
+  );
+  let switched = client.read_response("s2");
+  assert_eq!(
+    switched["success"], true,
+    "switch_session failed: {switched}"
+  );
+  run_turn(&mut client, &session_id, "probe the marker", "t2");
+  assert_eq!(
+    await_receipt(dir.path(), "probe"),
+    "cold",
+    "the switched-to session's kernel kept the old session's namespace"
+  );
+  await_kernel_turnover(supervisor, &first, Duration::from_mins(2));
 }
 
 /// `fork` (TS `AgentSessionRuntime.fork` -> `teardownForReplacement`):
@@ -406,47 +406,47 @@ fn switch_session_disposes_the_kernel_and_a_failed_target_keeps_it() {
 /// no kernel state).
 #[test]
 fn fork_disposes_the_kernel_and_starts_cold() {
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let agent_dir = dir.path().join("agent");
-    let socket = dir.path().join("supervisor.sock");
-    let script = write_faux_script(dir.path());
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let agent_dir = dir.path().join("agent");
+  let socket = dir.path().join("supervisor.sock");
+  let script = write_faux_script(dir.path());
 
-    let daemon = spawn_supervisor(&socket, &agent_dir);
-    let supervisor = daemon.child.id();
-    let (mut client, hello) = Client::connect(&socket);
-    assert_eq!(hello["type"], "daemon_hello");
-    let session_id = create_session(&mut client, dir.path(), &script, "c1");
-    run_turn(&mut client, &session_id, "seed the marker", "t1");
-    let first = await_new_kernel(supervisor, Duration::from_mins(2));
-    assert_eq!(await_receipt(dir.path(), "seed"), "seeded");
+  let daemon = spawn_supervisor(&socket, &agent_dir);
+  let supervisor = daemon.child.id();
+  let (mut client, hello) = Client::connect(&socket);
+  assert_eq!(hello["type"], "daemon_hello");
+  let session_id = create_session(&mut client, dir.path(), &script, "c1");
+  run_turn(&mut client, &session_id, "seed the marker", "t1");
+  let first = await_new_kernel(supervisor, Duration::from_mins(2));
+  assert_eq!(await_receipt(dir.path(), "seed"), "seeded");
 
-    // Fork before the first user message: the fork's branch is empty and
-    // the runtime is replaced wholesale.
-    let entry_id = first_user_entry_id(&mut client, &session_id, "f0");
-    client.send_command(
-        "f1",
-        &json!({
-            "type": "fork",
-            "activeSessionId": session_id,
-            "entryId": entry_id,
-            "position": "before",
-        }),
-    );
-    let forked = client.read_response("f1");
-    assert_eq!(forked["success"], true, "fork failed: {forked}");
-    assert_eq!(
-        forked["data"]["cancelled"], false,
-        "fork cancelled: {forked}"
-    );
+  // Fork before the first user message: the fork's branch is empty and
+  // the runtime is replaced wholesale.
+  let entry_id = first_user_entry_id(&mut client, &session_id, "f0");
+  client.send_command(
+    "f1",
+    &json!({
+        "type": "fork",
+        "activeSessionId": session_id,
+        "entryId": entry_id,
+        "position": "before",
+    }),
+  );
+  let forked = client.read_response("f1");
+  assert_eq!(forked["success"], true, "fork failed: {forked}");
+  assert_eq!(
+    forked["data"]["cancelled"], false,
+    "fork cancelled: {forked}"
+  );
 
-    // The fork's kernel executes the probe on a cold namespace.
-    run_turn(&mut client, &session_id, "probe the marker", "t2");
-    assert_eq!(
-        await_receipt(dir.path(), "probe"),
-        "cold",
-        "the forked session's kernel kept the source session's namespace"
-    );
-    await_kernel_turnover(supervisor, &first, Duration::from_mins(2));
+  // The fork's kernel executes the probe on a cold namespace.
+  run_turn(&mut client, &session_id, "probe the marker", "t2");
+  assert_eq!(
+    await_receipt(dir.path(), "probe"),
+    "cold",
+    "the forked session's kernel kept the source session's namespace"
+  );
+  await_kernel_turnover(supervisor, &first, Duration::from_mins(2));
 }
 
 /// The switch cwd rebind (TS `switchSession` -> `createRuntime({ cwd:
@@ -456,103 +456,104 @@ fn fork_disposes_the_kernel_and_starts_cold() {
 /// not the worker's original one.
 #[test]
 fn switch_session_rebinds_the_kernel_cwd_onto_the_target_session() {
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let agent_dir = dir.path().join("agent");
-    let socket = dir.path().join("supervisor.sock");
-    let alpha = dir.path().join("alpha");
-    let beta = dir.path().join("beta");
-    std::fs::create_dir_all(&alpha).expect("alpha dir");
-    std::fs::create_dir_all(&beta).expect("beta dir");
-    // One scripted turn: an python cell writes the kernel's cwd receipt.
-    let receipt = dir.path().join("receipts").join("cwd.txt");
-    std::fs::create_dir_all(receipt.parent().expect("receipts dir")).expect("receipts dir");
-    let script = dir.path().join("faux.json");
-    std::fs::write(
-        &script,
-        json!({
-            "engine": "faux",
-            "responses": [
-                { "content": [
-                    { "type": "toolCall", "name": "python", "arguments": {
-                        "code": format!(
-                            "import os\nopen({receipt:?}, \"w\").write(os.getcwd())\nprint(\"cwd\")",
-                            receipt = receipt.to_string_lossy(),
-                        ),
-                    } },
-                ] },
-                { "text": "done" },
-            ],
-        })
-        .to_string(),
-    )
-    .expect("write faux script");
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let agent_dir = dir.path().join("agent");
+  let socket = dir.path().join("supervisor.sock");
+  let alpha = dir.path().join("alpha");
+  let beta = dir.path().join("beta");
+  std::fs::create_dir_all(&alpha).expect("alpha dir");
+  std::fs::create_dir_all(&beta).expect("beta dir");
+  // One scripted turn: an python cell writes the kernel's cwd receipt.
+  let receipt = dir.path().join("receipts").join("cwd.txt");
+  std::fs::create_dir_all(receipt.parent().expect("receipts dir")).expect("receipts dir");
+  let script = dir.path().join("faux.json");
+  std::fs::write(
+    &script,
+    json!({
+        "engine": "faux",
+        "responses": [
+            { "content": [
+                { "type": "toolCall", "name": "python", "arguments": {
+                    "code": format!(
+                        "import os\nopen({receipt:?}, \"w\").write(os.getcwd())\nprint(\"cwd\")",
+                        receipt = receipt.to_string_lossy(),
+                    ),
+                } },
+            ] },
+            { "text": "done" },
+        ],
+    })
+    .to_string(),
+  )
+  .expect("write faux script");
 
-    let _daemon = spawn_supervisor(&socket, &agent_dir);
-    let (mut client, hello) = Client::connect(&socket);
-    assert_eq!(hello["type"], "daemon_hello");
-    let sessions_dir = dir.path().join("sessions");
-    std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
-    client.send_command(
-        "c1",
-        &json!({
-            "type": "create",
-            "config": {
-                "cwd": alpha.to_string_lossy(),
-                "sessionDir": sessions_dir.to_string_lossy(),
-                "script": script.to_string_lossy(),
-            },
-        }),
-    );
-    let created = client.read_response("c1");
-    assert_eq!(created["success"], true, "create failed: {created}");
-    let session_id = created["data"]["activeSessionId"]
-        .as_str()
-        .or_else(|| created["data"]["id"].as_str())
-        .expect("active session id")
-        .to_string();
+  let _daemon = spawn_supervisor(&socket, &agent_dir);
+  let (mut client, hello) = Client::connect(&socket);
+  assert_eq!(hello["type"], "daemon_hello");
+  let sessions_dir = dir.path().join("sessions");
+  std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
+  client.send_command(
+    "c1",
+    &json!({
+        "type": "create",
+        "config": {
+            "cwd": alpha.to_string_lossy(),
+            "sessionDir": sessions_dir.to_string_lossy(),
+            "script": script.to_string_lossy(),
+        },
+    }),
+  );
+  let created = client.read_response("c1");
+  assert_eq!(created["success"], true, "create failed: {created}");
+  let session_id = created["data"]["activeSessionId"]
+    .as_str()
+    .or_else(|| created["data"]["id"].as_str())
+    .expect("active session id")
+    .to_string();
 
-    // A target session file recording the OTHER directory as its cwd.
-    let target = sessions_dir.join("switch-target.jsonl");
-    std::fs::write(
-        &target,
-        format!(
-            "{}\n",
-            json!({
-                "type": "session",
-                "id": "switch-target",
-                "timestamp": "2026-09-21T00:00:00.000Z",
-                "cwd": beta.to_string_lossy(),
-            })
-        ),
-    )
-    .expect("write switch target");
-    client.send_command(
-        "s1",
-        &json!({
-            "type": "switch_session",
-            "activeSessionId": session_id,
-            "sessionPath": target.to_string_lossy(),
-        }),
-    );
-    let switched = client.read_response("s1");
-    assert_eq!(
-        switched["success"], true,
-        "switch_session failed: {switched}"
-    );
+  // A target session file recording the OTHER directory as its cwd.
+  let target = sessions_dir.join("switch-target.jsonl");
+  std::fs::write(
+    &target,
+    format!(
+      "{}\n",
+      json!({
+          "type": "session",
+          "id": "switch-target",
+          "timestamp": "2026-09-21T00:00:00.000Z",
+          "cwd": beta.to_string_lossy(),
+      })
+    ),
+  )
+  .expect("write switch target");
+  client.send_command(
+    "s1",
+    &json!({
+        "type": "switch_session",
+        "activeSessionId": session_id,
+        "sessionPath": target.to_string_lossy(),
+    }),
+  );
+  let switched = client.read_response("s1");
+  assert_eq!(
+    switched["success"], true,
+    "switch_session failed: {switched}"
+  );
 
-    // The post-switch turn runs the cell on the rebuilt session's kernel:
-    // the cwd the tools see is the target session's recorded cwd, as
-    // `os.getcwd()` resolves it (macOS temp dirs sit behind `/var` ->
-    // `/private/var`).
-    run_turn(&mut client, &session_id, "print the cwd", "t1");
-    let observed = await_receipt_text(&receipt);
-    assert_eq!(
-        observed,
-        beta.canonicalize()
-            .expect("canonical beta")
-            .to_string_lossy(),
-        "the switched-to session's kernel kept the worker's original cwd"
-    );
+  // The post-switch turn runs the cell on the rebuilt session's kernel:
+  // the cwd the tools see is the target session's recorded cwd, as
+  // `os.getcwd()` resolves it (macOS temp dirs sit behind `/var` ->
+  // `/private/var`).
+  run_turn(&mut client, &session_id, "print the cwd", "t1");
+  let observed = await_receipt_text(&receipt);
+  assert_eq!(
+    observed,
+    beta
+      .canonicalize()
+      .expect("canonical beta")
+      .to_string_lossy(),
+    "the switched-to session's kernel kept the worker's original cwd"
+  );
 }
 
 /// `navigate_tree` (TS `AgentSession.navigateTree`): a tree move is NOT
@@ -560,45 +561,45 @@ fn switch_session_rebinds_the_kernel_cwd_onto_the_target_session() {
 /// namespace is WARM (the marker set before the move survives it).
 #[test]
 fn navigate_tree_keeps_the_kernel_warm() {
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let agent_dir = dir.path().join("agent");
-    let socket = dir.path().join("supervisor.sock");
-    let script = write_faux_script(dir.path());
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let agent_dir = dir.path().join("agent");
+  let socket = dir.path().join("supervisor.sock");
+  let script = write_faux_script(dir.path());
 
-    let daemon = spawn_supervisor(&socket, &agent_dir);
-    let supervisor = daemon.child.id();
-    let (mut client, hello) = Client::connect(&socket);
-    assert_eq!(hello["type"], "daemon_hello");
-    let session_id = create_session(&mut client, dir.path(), &script, "c1");
-    run_turn(&mut client, &session_id, "seed the marker", "t1");
-    let first = await_new_kernel(supervisor, Duration::from_mins(2));
-    assert_eq!(await_receipt(dir.path(), "seed"), "seeded");
+  let daemon = spawn_supervisor(&socket, &agent_dir);
+  let supervisor = daemon.child.id();
+  let (mut client, hello) = Client::connect(&socket);
+  assert_eq!(hello["type"], "daemon_hello");
+  let session_id = create_session(&mut client, dir.path(), &script, "c1");
+  run_turn(&mut client, &session_id, "seed the marker", "t1");
+  let first = await_new_kernel(supervisor, Duration::from_mins(2));
+  assert_eq!(await_receipt(dir.path(), "seed"), "seeded");
 
-    // A branch move to the first user message: in-place context rebuild,
-    // same session, same kernel.
-    let entry_id = first_user_entry_id(&mut client, &session_id, "m0");
-    client.send_command(
-        "m1",
-        &json!({
-            "type": "navigate_tree",
-            "activeSessionId": session_id,
-            "targetId": entry_id,
-        }),
-    );
-    let moved = client.read_response("m1");
-    assert_eq!(moved["success"], true, "navigate_tree failed: {moved}");
-    assert_eq!(
-        moved["data"]["cancelled"], false,
-        "navigate_tree cancelled: {moved}"
-    );
-    await_same_kernels(supervisor, &first, Duration::from_secs(30));
+  // A branch move to the first user message: in-place context rebuild,
+  // same session, same kernel.
+  let entry_id = first_user_entry_id(&mut client, &session_id, "m0");
+  client.send_command(
+    "m1",
+    &json!({
+        "type": "navigate_tree",
+        "activeSessionId": session_id,
+        "targetId": entry_id,
+    }),
+  );
+  let moved = client.read_response("m1");
+  assert_eq!(moved["success"], true, "navigate_tree failed: {moved}");
+  assert_eq!(
+    moved["data"]["cancelled"], false,
+    "navigate_tree cancelled: {moved}"
+  );
+  await_same_kernels(supervisor, &first, Duration::from_secs(30));
 
-    // The same kernel's namespace survived the move.
-    run_turn(&mut client, &session_id, "probe the marker", "t2");
-    assert_eq!(
-        await_receipt(dir.path(), "probe"),
-        "warm",
-        "a tree move lost the live kernel's namespace"
-    );
-    await_same_kernels(supervisor, &first, Duration::from_secs(30));
+  // The same kernel's namespace survived the move.
+  run_turn(&mut client, &session_id, "probe the marker", "t2");
+  assert_eq!(
+    await_receipt(dir.path(), "probe"),
+    "warm",
+    "a tree move lost the live kernel's namespace"
+  );
+  await_same_kernels(supervisor, &first, Duration::from_secs(30));
 }

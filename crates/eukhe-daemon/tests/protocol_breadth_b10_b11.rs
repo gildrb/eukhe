@@ -13,20 +13,20 @@
 // dead-guard expect()s would add panic paths where silent wrap was
 // deliberate.
 #![allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss
+  clippy::cast_possible_truncation,
+  clippy::cast_possible_wrap,
+  clippy::cast_sign_loss,
+  clippy::cast_precision_loss
 )]
 // The fn-length threshold is a style gate, not correctness; the structure
 // campaign owns the god-fn splits as a follow-up.
 #![allow(clippy::too_many_lines)]
 // API-shape opinions, not defects; the surfaces are deliberate.
 #![allow(
-    clippy::unnecessary_wraps,
-    clippy::zero_sized_map_values,
-    clippy::struct_excessive_bools,
-    clippy::struct_field_names
+  clippy::unnecessary_wraps,
+  clippy::zero_sized_map_values,
+  clippy::struct_excessive_bools,
+  clippy::struct_field_names
 )]
 use std::path::PathBuf;
 use std::process::Command;
@@ -53,213 +53,213 @@ mod buffered_lines;
 static SERIAL: Mutex<()> = Mutex::new(());
 
 fn serial_lock() -> std::sync::MutexGuard<'static, ()> {
-    match SERIAL.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    }
+  match SERIAL.lock() {
+    Ok(guard) => guard,
+    Err(poisoned) => poisoned.into_inner(),
+  }
 }
 
 /// Create one scripted session; returns (daemon, client, session id,
 /// socket path).
 fn scripted_session(
-    dir: &std::path::Path,
-    agent_dir: &std::path::Path,
+  dir: &std::path::Path,
+  agent_dir: &std::path::Path,
 ) -> (Daemon, Client, String, std::path::PathBuf) {
-    let socket = dir.join("daemon.sock");
-    let daemon = spawn_daemon(&socket, agent_dir);
-    let (mut client, _hello) = Client::connect(&socket);
-    let script_path = dir.join("script.json");
-    std::fs::write(
-        &script_path,
-        json!({ "responses": [ { "text": "ack", "delayMs": 10 } ] }).to_string(),
-    )
-    .expect("write script");
-    client.send_command(
-        "create-1",
-        &json!({
-            "type": "create",
-            "config": {
-                "cwd": dir.to_string_lossy(),
-                "sessionDir": agent_dir.join("sessions").to_string_lossy(),
-                "script": script_path.to_string_lossy(),
-            },
-        }),
-    );
-    let created = client.read_response("create-1");
-    assert_eq!(created["success"], true, "create failed: {created}");
-    let session_id = created["data"]["id"]
-        .as_str()
-        .or_else(|| created["data"]["sessionId"].as_str())
-        .expect("session id")
-        .to_string();
-    (daemon, client, session_id, socket)
+  let socket = dir.join("daemon.sock");
+  let daemon = spawn_daemon(&socket, agent_dir);
+  let (mut client, _hello) = Client::connect(&socket);
+  let script_path = dir.join("script.json");
+  std::fs::write(
+    &script_path,
+    json!({ "responses": [ { "text": "ack", "delayMs": 10 } ] }).to_string(),
+  )
+  .expect("write script");
+  client.send_command(
+    "create-1",
+    &json!({
+        "type": "create",
+        "config": {
+            "cwd": dir.to_string_lossy(),
+            "sessionDir": agent_dir.join("sessions").to_string_lossy(),
+            "script": script_path.to_string_lossy(),
+        },
+    }),
+  );
+  let created = client.read_response("create-1");
+  assert_eq!(created["success"], true, "create failed: {created}");
+  let session_id = created["data"]["id"]
+    .as_str()
+    .or_else(|| created["data"]["sessionId"].as_str())
+    .expect("session id")
+    .to_string();
+  (daemon, client, session_id, socket)
 }
 
 /// Wave b10: the scheduling catalog rides the supervisor route and answers
 /// the TS wire shapes against a live scripted session.
 #[test]
 fn wave_b10_scheduling_wire_shapes() {
-    let _serial = serial_lock();
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let agent_dir = dir.path().join("agent");
-    std::fs::create_dir_all(&agent_dir).expect("agent dir");
-    let (_daemon, mut client, session_id, _socket) = scripted_session(dir.path(), &agent_dir);
+  let _serial = serial_lock();
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let agent_dir = dir.path().join("agent");
+  std::fs::create_dir_all(&agent_dir).expect("agent dir");
+  let (_daemon, mut client, session_id, _socket) = scripted_session(dir.path(), &agent_dir);
 
-    // cron_add: the TS job wire object (source "cron", the live session
-    // identity, the parsed one-shot schedule, a next run).
-    client.send_command(
-        "c1",
-        &json!({
-            "type": "cron_add", "activeSessionId": session_id,
-            "schedule": "in 10m", "prompt": "run me"
-        }),
-    );
-    let response = client.read_response("c1");
-    assert_eq!(response["success"], true, "{response}");
-    let job = response["data"]["job"].clone();
-    assert_eq!(job["status"], "active");
-    assert_eq!(job["source"], "cron");
-    assert_eq!(job["runtimeKind"], "top-level");
-    assert_eq!(job["activeSessionId"], session_id.as_str());
-    assert_eq!(job["schedule"]["kind"], "once");
-    assert_eq!(job["prompt"], "run me");
-    assert!(job["nextRunAt"].is_string(), "{job}");
-    let job_id = job["id"].as_str().expect("job id").to_string();
+  // cron_add: the TS job wire object (source "cron", the live session
+  // identity, the parsed one-shot schedule, a next run).
+  client.send_command(
+    "c1",
+    &json!({
+        "type": "cron_add", "activeSessionId": session_id,
+        "schedule": "in 10m", "prompt": "run me"
+    }),
+  );
+  let response = client.read_response("c1");
+  assert_eq!(response["success"], true, "{response}");
+  let job = response["data"]["job"].clone();
+  assert_eq!(job["status"], "active");
+  assert_eq!(job["source"], "cron");
+  assert_eq!(job["runtimeKind"], "top-level");
+  assert_eq!(job["activeSessionId"], session_id.as_str());
+  assert_eq!(job["schedule"]["kind"], "once");
+  assert_eq!(job["prompt"], "run me");
+  assert!(job["nextRunAt"].is_string(), "{job}");
+  let job_id = job["id"].as_str().expect("job id").to_string();
 
-    // cron_list (selector form): the job.
-    client.send_command(
-        "c2",
-        &json!({ "type": "cron_list", "activeSessionId": session_id }),
-    );
-    let response = client.read_response("c2");
-    assert_eq!(response["success"], true, "{response}");
-    let jobs = response["data"]["jobs"].as_array().expect("jobs");
-    assert_eq!(jobs.len(), 1, "{jobs:?}");
-    assert_eq!(jobs[0]["id"], job_id.as_str());
+  // cron_list (selector form): the job.
+  client.send_command(
+    "c2",
+    &json!({ "type": "cron_list", "activeSessionId": session_id }),
+  );
+  let response = client.read_response("c2");
+  assert_eq!(response["success"], true, "{response}");
+  let jobs = response["data"]["jobs"].as_array().expect("jobs");
+  assert_eq!(jobs.len(), 1, "{jobs:?}");
+  assert_eq!(jobs[0]["id"], job_id.as_str());
 
-    // cron_list (selector-less): the supervisor merge over the live
-    // worker plus the passive catalog.
-    client.send_command("c3", &json!({ "type": "cron_list" }));
-    let response = client.read_response("c3");
-    assert_eq!(response["success"], true, "{response}");
-    let jobs = response["data"]["jobs"].as_array().expect("jobs");
-    assert_eq!(jobs.len(), 1, "{jobs:?}");
-    assert_eq!(jobs[0]["id"], job_id.as_str());
+  // cron_list (selector-less): the supervisor merge over the live
+  // worker plus the passive catalog.
+  client.send_command("c3", &json!({ "type": "cron_list" }));
+  let response = client.read_response("c3");
+  assert_eq!(response["success"], true, "{response}");
+  let jobs = response["data"]["jobs"].as_array().expect("jobs");
+  assert_eq!(jobs.len(), 1, "{jobs:?}");
+  assert_eq!(jobs[0]["id"], job_id.as_str());
 
-    // heartbeats_list before any heartbeat: the empty catalog.
-    client.send_command("h0", &json!({ "type": "heartbeats_list" }));
-    let response = client.read_response("h0");
-    assert_eq!(response["success"], true, "{response}");
-    assert_eq!(response["data"]["heartbeats"], json!([]));
+  // heartbeats_list before any heartbeat: the empty catalog.
+  client.send_command("h0", &json!({ "type": "heartbeats_list" }));
+  let response = client.read_response("h0");
+  assert_eq!(response["success"], true, "{response}");
+  assert_eq!(response["data"]["heartbeats"], json!([]));
 
-    // heartbeat_set: the TS heartbeat job (source "heartbeat", the
-    // requested delivery mode).
-    client.send_command(
-        "h1",
-        &json!({
-            "type": "heartbeat_set", "activeSessionId": session_id,
-            "schedule": "every 10m", "prompt": "check in",
-            "deliveryMode": "follow_up"
-        }),
-    );
-    let response = client.read_response("h1");
-    assert_eq!(response["success"], true, "{response}");
-    let heartbeat = response["data"]["heartbeat"].clone();
-    assert_eq!(heartbeat["source"], "heartbeat");
-    assert_eq!(heartbeat["status"], "active");
-    assert_eq!(heartbeat["deliveryMode"], "follow_up");
-    let heartbeat_id = heartbeat["id"].as_str().expect("heartbeat id").to_string();
+  // heartbeat_set: the TS heartbeat job (source "heartbeat", the
+  // requested delivery mode).
+  client.send_command(
+    "h1",
+    &json!({
+        "type": "heartbeat_set", "activeSessionId": session_id,
+        "schedule": "every 10m", "prompt": "check in",
+        "deliveryMode": "follow_up"
+    }),
+  );
+  let response = client.read_response("h1");
+  assert_eq!(response["success"], true, "{response}");
+  let heartbeat = response["data"]["heartbeat"].clone();
+  assert_eq!(heartbeat["source"], "heartbeat");
+  assert_eq!(heartbeat["status"], "active");
+  assert_eq!(heartbeat["deliveryMode"], "follow_up");
+  let heartbeat_id = heartbeat["id"].as_str().expect("heartbeat id").to_string();
 
-    // heartbeat_get: the session's heartbeat.
-    client.send_command(
-        "h2",
-        &json!({ "type": "heartbeat_get", "activeSessionId": session_id }),
-    );
-    let response = client.read_response("h2");
-    assert_eq!(response["success"], true, "{response}");
-    assert_eq!(response["data"]["heartbeat"]["id"], heartbeat_id.as_str());
+  // heartbeat_get: the session's heartbeat.
+  client.send_command(
+    "h2",
+    &json!({ "type": "heartbeat_get", "activeSessionId": session_id }),
+  );
+  let response = client.read_response("h2");
+  assert_eq!(response["success"], true, "{response}");
+  assert_eq!(response["data"]["heartbeat"]["id"], heartbeat_id.as_str());
 
-    // heartbeats_list: the merged catalog row ({ job, sessionName?,
-    // firstMessage? }).
-    client.send_command("h3", &json!({ "type": "heartbeats_list" }));
-    let response = client.read_response("h3");
-    assert_eq!(response["success"], true, "{response}");
-    let heartbeats = response["data"]["heartbeats"].as_array().expect("rows");
-    assert_eq!(heartbeats.len(), 1, "{heartbeats:?}");
-    assert_eq!(heartbeats[0]["job"]["id"], heartbeat_id.as_str());
+  // heartbeats_list: the merged catalog row ({ job, sessionName?,
+  // firstMessage? }).
+  client.send_command("h3", &json!({ "type": "heartbeats_list" }));
+  let response = client.read_response("h3");
+  assert_eq!(response["success"], true, "{response}");
+  let heartbeats = response["data"]["heartbeats"].as_array().expect("rows");
+  assert_eq!(heartbeats.len(), 1, "{heartbeats:?}");
+  assert_eq!(heartbeats[0]["job"]["id"], heartbeat_id.as_str());
 
-    // heartbeat_update (pause): the paused heartbeat.
-    client.send_command(
-        "h4",
-        &json!({
-            "type": "heartbeat_update", "activeSessionId": session_id,
-            "action": "pause"
-        }),
-    );
-    let response = client.read_response("h4");
-    assert_eq!(response["success"], true, "{response}");
-    assert_eq!(response["data"]["heartbeat"]["status"], "paused");
+  // heartbeat_update (pause): the paused heartbeat.
+  client.send_command(
+    "h4",
+    &json!({
+        "type": "heartbeat_update", "activeSessionId": session_id,
+        "action": "pause"
+    }),
+  );
+  let response = client.read_response("h4");
+  assert_eq!(response["success"], true, "{response}");
+  assert_eq!(response["data"]["heartbeat"]["status"], "paused");
 
-    // heartbeat_manage (resume): the active heartbeat again.
-    client.send_command(
-        "h5",
-        &json!({
-            "type": "heartbeat_manage", "activeSessionId": session_id,
-            "jobId": heartbeat_id, "action": "resume"
-        }),
-    );
-    let response = client.read_response("h5");
-    assert_eq!(response["success"], true, "{response}");
-    assert_eq!(response["data"]["heartbeat"]["status"], "active");
+  // heartbeat_manage (resume): the active heartbeat again.
+  client.send_command(
+    "h5",
+    &json!({
+        "type": "heartbeat_manage", "activeSessionId": session_id,
+        "jobId": heartbeat_id, "action": "resume"
+    }),
+  );
+  let response = client.read_response("h5");
+  assert_eq!(response["success"], true, "{response}");
+  assert_eq!(response["data"]["heartbeat"]["status"], "active");
 
-    // heartbeat_manage (stop): the cancelled heartbeat.
-    client.send_command(
-        "h6",
-        &json!({
-            "type": "heartbeat_manage", "activeSessionId": session_id,
-            "jobId": heartbeat_id, "action": "stop"
-        }),
-    );
-    let response = client.read_response("h6");
-    assert_eq!(response["success"], true, "{response}");
-    assert_eq!(response["data"]["heartbeat"]["status"], "cancelled");
+  // heartbeat_manage (stop): the cancelled heartbeat.
+  client.send_command(
+    "h6",
+    &json!({
+        "type": "heartbeat_manage", "activeSessionId": session_id,
+        "jobId": heartbeat_id, "action": "stop"
+    }),
+  );
+  let response = client.read_response("h6");
+  assert_eq!(response["success"], true, "{response}");
+  assert_eq!(response["data"]["heartbeat"]["status"], "cancelled");
 
-    // heartbeat_get with no live heartbeat: null (TS `?? null`).
-    client.send_command(
-        "h7",
-        &json!({ "type": "heartbeat_get", "activeSessionId": session_id }),
-    );
-    let response = client.read_response("h7");
-    assert_eq!(response["success"], true, "{response}");
-    assert_eq!(response["data"]["heartbeat"], Value::Null);
+  // heartbeat_get with no live heartbeat: null (TS `?? null`).
+  client.send_command(
+    "h7",
+    &json!({ "type": "heartbeat_get", "activeSessionId": session_id }),
+  );
+  let response = client.read_response("h7");
+  assert_eq!(response["success"], true, "{response}");
+  assert_eq!(response["data"]["heartbeat"], Value::Null);
 
-    // cron_cancel (selector-less): the supervisor finds the owning
-    // worker and cancels through it.
-    client.send_command("c4", &json!({ "type": "cron_cancel", "jobId": job_id }));
-    let response = client.read_response("c4");
-    assert_eq!(response["success"], true, "{response}");
-    assert_eq!(response["data"]["job"]["status"], "cancelled");
+  // cron_cancel (selector-less): the supervisor finds the owning
+  // worker and cancels through it.
+  client.send_command("c4", &json!({ "type": "cron_cancel", "jobId": job_id }));
+  let response = client.read_response("c4");
+  assert_eq!(response["success"], true, "{response}");
+  assert_eq!(response["data"]["job"]["status"], "cancelled");
 
-    // cron_cancel of an unknown job: the TS error.
-    client.send_command(
-        "c5",
-        &json!({ "type": "cron_cancel", "jobId": "ghost-job" }),
-    );
-    let response = client.read_response("c5");
-    assert_eq!(response["success"], false, "{response}");
-    assert_eq!(response["error"], "No cron job found: ghost-job");
+  // cron_cancel of an unknown job: the TS error.
+  client.send_command(
+    "c5",
+    &json!({ "type": "cron_cancel", "jobId": "ghost-job" }),
+  );
+  let response = client.read_response("c5");
+  assert_eq!(response["success"], false, "{response}");
+  assert_eq!(response["error"], "No cron job found: ghost-job");
 
-    // heartbeat_manage of an unknown job: the TS error.
-    client.send_command(
-        "h8",
-        &json!({
-            "type": "heartbeat_manage", "activeSessionId": session_id,
-            "jobId": "ghost-beat", "action": "pause"
-        }),
-    );
-    let response = client.read_response("h8");
-    assert_eq!(response["success"], false, "{response}");
-    assert_eq!(response["error"], "No active heartbeat found: ghost-beat");
+  // heartbeat_manage of an unknown job: the TS error.
+  client.send_command(
+    "h8",
+    &json!({
+        "type": "heartbeat_manage", "activeSessionId": session_id,
+        "jobId": "ghost-beat", "action": "pause"
+    }),
+  );
+  let response = client.read_response("h8");
+  assert_eq!(response["success"], false, "{response}");
+  assert_eq!(response["error"], "No active heartbeat found: ghost-beat");
 }
 
 /// A job write invalidates the supervisor's cached `cron_list` slice: a
@@ -268,73 +268,73 @@ fn wave_b10_scheduling_wire_shapes() {
 /// flow), and a job added after it is listed.
 #[test]
 fn cron_list_after_cancel_and_add_is_fresh() {
-    let _serial = serial_lock();
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let agent_dir = dir.path().join("agent");
-    std::fs::create_dir_all(&agent_dir).expect("agent dir");
-    let (_daemon, mut client, session_id, _socket) = scripted_session(dir.path(), &agent_dir);
-    let add = |client: &mut Client, id: &str, schedule: &str| -> String {
-        client.send_command(
-            id,
-            &json!({
-                "type": "cron_add", "activeSessionId": session_id,
-                "schedule": schedule, "prompt": format!("prompt {id}")
-            }),
-        );
-        let response = client.read_response(id);
-        assert_eq!(response["success"], true, "{response}");
-        response["data"]["job"]["id"]
-            .as_str()
-            .expect("job id")
-            .to_string()
-    };
-    let cron_job = add(&mut client, "a1", "0 9 * * 1-5");
-    let once_job = add(&mut client, "a2", "in 10m");
-    let listed = |client: &mut Client, id: &str, include_inactive: bool| -> Vec<(String, String)> {
-        client.send_command(
-            id,
-            &json!({ "type": "cron_list", "includeInactive": include_inactive }),
-        );
-        let response = client.read_response(id);
-        assert_eq!(response["success"], true, "{response}");
-        let mut rows: Vec<(String, String)> = response["data"]["jobs"]
-            .as_array()
-            .expect("jobs")
-            .iter()
-            .map(|job| {
-                (
-                    job["id"].as_str().unwrap_or_default().to_string(),
-                    job["status"].as_str().unwrap_or_default().to_string(),
-                )
-            })
-            .collect();
-        rows.sort();
-        rows
-    };
-    let mut both = vec![
-        (cron_job.clone(), "active".to_string()),
-        (once_job.clone(), "active".to_string()),
-    ];
-    both.sort();
-    assert_eq!(listed(&mut client, "l1", false), both);
-
-    client.send_command("c1", &json!({ "type": "cron_cancel", "jobId": once_job }));
-    let response = client.read_response("c1");
+  let _serial = serial_lock();
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let agent_dir = dir.path().join("agent");
+  std::fs::create_dir_all(&agent_dir).expect("agent dir");
+  let (_daemon, mut client, session_id, _socket) = scripted_session(dir.path(), &agent_dir);
+  let add = |client: &mut Client, id: &str, schedule: &str| -> String {
+    client.send_command(
+      id,
+      &json!({
+          "type": "cron_add", "activeSessionId": session_id,
+          "schedule": schedule, "prompt": format!("prompt {id}")
+      }),
+    );
+    let response = client.read_response(id);
     assert_eq!(response["success"], true, "{response}");
-    assert_eq!(
-        listed(&mut client, "l2", false),
-        vec![(cron_job, "active".to_string())]
+    response["data"]["job"]["id"]
+      .as_str()
+      .expect("job id")
+      .to_string()
+  };
+  let cron_job = add(&mut client, "a1", "0 9 * * 1-5");
+  let once_job = add(&mut client, "a2", "in 10m");
+  let listed = |client: &mut Client, id: &str, include_inactive: bool| -> Vec<(String, String)> {
+    client.send_command(
+      id,
+      &json!({ "type": "cron_list", "includeInactive": include_inactive }),
     );
-    assert!(
-        listed(&mut client, "l3", true).contains(&(once_job, "cancelled".to_string())),
-        "the cancelled job keeps its row in the inactive cut"
-    );
+    let response = client.read_response(id);
+    assert_eq!(response["success"], true, "{response}");
+    let mut rows: Vec<(String, String)> = response["data"]["jobs"]
+      .as_array()
+      .expect("jobs")
+      .iter()
+      .map(|job| {
+        (
+          job["id"].as_str().unwrap_or_default().to_string(),
+          job["status"].as_str().unwrap_or_default().to_string(),
+        )
+      })
+      .collect();
+    rows.sort();
+    rows
+  };
+  let mut both = vec![
+    (cron_job.clone(), "active".to_string()),
+    (once_job.clone(), "active".to_string()),
+  ];
+  both.sort();
+  assert_eq!(listed(&mut client, "l1", false), both);
 
-    let third = add(&mut client, "a3", "in 20m");
-    assert!(
-        listed(&mut client, "l4", false).contains(&(third, "active".to_string())),
-        "a job added after a served list is listed"
-    );
+  client.send_command("c1", &json!({ "type": "cron_cancel", "jobId": once_job }));
+  let response = client.read_response("c1");
+  assert_eq!(response["success"], true, "{response}");
+  assert_eq!(
+    listed(&mut client, "l2", false),
+    vec![(cron_job, "active".to_string())]
+  );
+  assert!(
+    listed(&mut client, "l3", true).contains(&(once_job, "cancelled".to_string())),
+    "the cancelled job keeps its row in the inactive cut"
+  );
+
+  let third = add(&mut client, "a3", "in 20m");
+  assert!(
+    listed(&mut client, "l4", false).contains(&(third, "active".to_string())),
+    "a job added after a served list is listed"
+  );
 }
 
 /// Wave b10: a scheduled once job actually fires into the session and the
@@ -342,114 +342,114 @@ fn cron_list_after_cancel_and_add_is_fresh() {
 /// claim-dispatch-record loop through the worker's queue).
 #[test]
 fn wave_b10_scheduled_prompt_fires() {
-    let _serial = serial_lock();
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let agent_dir = dir.path().join("agent");
-    std::fs::create_dir_all(&agent_dir).expect("agent dir");
-    let (_daemon, mut client, session_id, _socket) = scripted_session(dir.path(), &agent_dir);
+  let _serial = serial_lock();
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let agent_dir = dir.path().join("agent");
+  std::fs::create_dir_all(&agent_dir).expect("agent dir");
+  let (_daemon, mut client, session_id, _socket) = scripted_session(dir.path(), &agent_dir);
 
-    // A one-shot `at` schedule a couple of seconds out (the `in` form
-    // takes no seconds unit).
-    let at = format!(
-        "at {}",
-        eukhe_daemon::util::iso_from_unix_ms(eukhe_daemon::util::now_ms() + 2500)
+  // A one-shot `at` schedule a couple of seconds out (the `in` form
+  // takes no seconds unit).
+  let at = format!(
+    "at {}",
+    eukhe_daemon::util::iso_from_unix_ms(eukhe_daemon::util::now_ms() + 2500)
+  );
+  client.send_command(
+    "f1",
+    &json!({
+        "type": "cron_add", "activeSessionId": session_id,
+        "schedule": at, "prompt": "fire me"
+    }),
+  );
+  let response = client.read_response("f1");
+  assert_eq!(response["success"], true, "{response}");
+  let job_id = response["data"]["job"]["id"]
+    .as_str()
+    .expect("id")
+    .to_string();
+
+  // The once job fires, its turn settles, and the catalog records the
+  // run (completed, runCount 1, lastRunAt).
+  let deadline = Instant::now() + Duration::from_secs(20);
+  loop {
+    assert!(
+      Instant::now() < deadline,
+      "the scheduled prompt never fired"
     );
     client.send_command(
-        "f1",
-        &json!({
-            "type": "cron_add", "activeSessionId": session_id,
-            "schedule": at, "prompt": "fire me"
-        }),
+      "f2",
+      &json!({
+          "type": "cron_list", "activeSessionId": session_id,
+          "includeInactive": true
+      }),
     );
-    let response = client.read_response("f1");
+    let response = client.read_response("f2");
     assert_eq!(response["success"], true, "{response}");
-    let job_id = response["data"]["job"]["id"]
-        .as_str()
-        .expect("id")
-        .to_string();
-
-    // The once job fires, its turn settles, and the catalog records the
-    // run (completed, runCount 1, lastRunAt).
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        assert!(
-            Instant::now() < deadline,
-            "the scheduled prompt never fired"
-        );
-        client.send_command(
-            "f2",
-            &json!({
-                "type": "cron_list", "activeSessionId": session_id,
-                "includeInactive": true
-            }),
-        );
-        let response = client.read_response("f2");
-        assert_eq!(response["success"], true, "{response}");
-        let jobs = response["data"]["jobs"].as_array().expect("jobs");
-        let job = jobs
-            .iter()
-            .find(|job| job["id"].as_str() == Some(job_id.as_str()))
-            .expect("job listed");
-        if job["status"] == "completed" {
-            assert_eq!(job["runCount"], 1, "{job}");
-            assert!(job["lastRunAt"].is_string(), "{job}");
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(250));
+    let jobs = response["data"]["jobs"].as_array().expect("jobs");
+    let job = jobs
+      .iter()
+      .find(|job| job["id"].as_str() == Some(job_id.as_str()))
+      .expect("job listed");
+    if job["status"] == "completed" {
+      assert_eq!(job["runCount"], 1, "{job}");
+      assert!(job["lastRunAt"].is_string(), "{job}");
+      break;
     }
+    std::thread::sleep(Duration::from_millis(250));
+  }
 }
 
 /// Wave b10 selector-less catalog shapes on a fresh supervisor (no live
 /// workers): the TS empty-catalog objects and the routing refusals.
 #[test]
 fn wave_b10_fresh_supervisor_catalog() {
-    let _serial = serial_lock();
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let agent_dir = dir.path().join("agent");
-    std::fs::create_dir_all(&agent_dir).expect("agent dir");
-    let socket = dir.path().join("daemon.sock");
-    let _daemon = spawn_daemon(&socket, &agent_dir);
-    let (mut client, _hello) = Client::connect(&socket);
+  let _serial = serial_lock();
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let agent_dir = dir.path().join("agent");
+  std::fs::create_dir_all(&agent_dir).expect("agent dir");
+  let socket = dir.path().join("daemon.sock");
+  let _daemon = spawn_daemon(&socket, &agent_dir);
+  let (mut client, _hello) = Client::connect(&socket);
 
-    client.send_command("s1", &json!({ "type": "cron_list" }));
-    let response = client.read_response("s1");
-    assert_eq!(response["success"], true, "{response}");
-    assert_eq!(response["data"], json!({ "jobs": [] }));
+  client.send_command("s1", &json!({ "type": "cron_list" }));
+  let response = client.read_response("s1");
+  assert_eq!(response["success"], true, "{response}");
+  assert_eq!(response["data"], json!({ "jobs": [] }));
 
-    client.send_command("s2", &json!({ "type": "heartbeats_list" }));
-    let response = client.read_response("s2");
-    assert_eq!(response["success"], true, "{response}");
-    assert_eq!(response["data"], json!({ "heartbeats": [] }));
+  client.send_command("s2", &json!({ "type": "heartbeats_list" }));
+  let response = client.read_response("s2");
+  assert_eq!(response["success"], true, "{response}");
+  assert_eq!(response["data"], json!({ "heartbeats": [] }));
 
-    client.send_command(
-        "s3",
-        &json!({ "type": "cron_cancel", "jobId": "ghost-job" }),
-    );
-    let response = client.read_response("s3");
-    assert_eq!(response["success"], false, "{response}");
-    assert_eq!(response["error"], "No cron job found: ghost-job");
+  client.send_command(
+    "s3",
+    &json!({ "type": "cron_cancel", "jobId": "ghost-job" }),
+  );
+  let response = client.read_response("s3");
+  assert_eq!(response["success"], false, "{response}");
+  assert_eq!(response["error"], "No cron job found: ghost-job");
 
-    client.send_command(
-        "s4",
-        &json!({
-            "type": "heartbeat_manage", "activeSessionId": "bogus-1",
-            "jobId": "j", "action": "pause"
-        }),
-    );
-    let response = client.read_response("s4");
-    assert_eq!(response["success"], false, "{response}");
-    assert_eq!(response["error"], "Unknown active session: bogus-1");
+  client.send_command(
+    "s4",
+    &json!({
+        "type": "heartbeat_manage", "activeSessionId": "bogus-1",
+        "jobId": "j", "action": "pause"
+    }),
+  );
+  let response = client.read_response("s4");
+  assert_eq!(response["success"], false, "{response}");
+  assert_eq!(response["error"], "Unknown active session: bogus-1");
 
-    client.send_command(
-        "s5",
-        &json!({
-            "type": "cron_add", "activeSessionId": "bogus-1",
-            "schedule": "every 10m", "prompt": "hi"
-        }),
-    );
-    let response = client.read_response("s5");
-    assert_eq!(response["success"], false, "{response}");
-    assert_eq!(response["error"], "Unknown active session: bogus-1");
+  client.send_command(
+    "s5",
+    &json!({
+        "type": "cron_add", "activeSessionId": "bogus-1",
+        "schedule": "every 10m", "prompt": "hi"
+    }),
+  );
+  let response = client.read_response("s5");
+  assert_eq!(response["success"], false, "{response}");
+  assert_eq!(response["error"], "Unknown active session: bogus-1");
 }
 
 /// Wave b11: the saved-session catalog and peer-roster wire shapes -
@@ -457,145 +457,145 @@ fn wave_b10_fresh_supervisor_catalog() {
 /// live-session rename.
 #[test]
 fn wave_b11_saved_sessions_wire_shapes() {
-    let _serial = serial_lock();
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let agent_dir = dir.path().join("agent");
-    std::fs::create_dir_all(&agent_dir).expect("agent dir");
+  let _serial = serial_lock();
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let agent_dir = dir.path().join("agent");
+  std::fs::create_dir_all(&agent_dir).expect("agent dir");
 
-    // A fresh supervisor: the unknown-path and auth error paths.
-    {
-        let socket = dir.path().join("daemon.sock");
-        let _daemon = spawn_daemon(&socket, &agent_dir);
-        let (mut client, _hello) = Client::connect(&socket);
+  // A fresh supervisor: the unknown-path and auth error paths.
+  {
+    let socket = dir.path().join("daemon.sock");
+    let _daemon = spawn_daemon(&socket, &agent_dir);
+    let (mut client, _hello) = Client::connect(&socket);
 
-        client.send_command(
-            "r0",
-            &json!({
-                "type": "rename_saved_session",
-                "sessionPath": "/tmp/does-not-exist-xyz.jsonl",
-                "name": "renamed"
-            }),
-        );
-        let response = client.read_response("r0");
-        assert_eq!(response["success"], false, "{response}");
-        assert_eq!(
-            response["error"],
-            "Session not found: /tmp/does-not-exist-xyz.jsonl"
-        );
-
-        client.send_command(
-            "d0",
-            &json!({
-                "type": "delete_saved_session",
-                "sessionPath": "/tmp/does-not-exist-xyz.jsonl"
-            }),
-        );
-        let response = client.read_response("d0");
-        // The delete answers the TS DeleteSessionFileResult failure
-        // object (success with ok:false).
-        assert_eq!(response["success"], true, "{response}");
-        assert_eq!(response["data"]["ok"], false, "{response}");
-
-        client.send_command("p0", &json!({ "type": "list_agent_peers" }));
-        let response = client.read_response("p0");
-        assert_eq!(response["success"], false, "{response}");
-        assert_eq!(response["error"], "Worker authentication failed");
-    }
-
-    // A live session plus a saved one: the offline rename/delete and the
-    // live rename.
-    let (_daemon, mut client, session_id, _socket) = scripted_session(dir.path(), &agent_dir);
-    let live_file = {
-        // The live session's file: read it off the worker's state.
-        client.send_command(
-            "g0",
-            &json!({ "type": "get_state", "activeSessionId": session_id }),
-        );
-        let response = client.read_response("g0");
-        assert_eq!(response["success"], true, "{response}");
-        response["data"]["sessionFile"]
-            .as_str()
-            .expect("session file")
-            .to_string()
-    };
-
-    // A second, saved session in the catalog.
-    let saved_path = {
-        let sessions_dir = agent_dir.join("sessions");
-        std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
-        let id = uuid::Uuid::now_v7().to_string();
-        let path = sessions_dir.join(eukhe_daemon::session_store::session_file_name(&id));
-        let header = json!({"type": "session", "version": 3, "id": id,
-            "timestamp": "2026-01-01T00:00:00.000Z", "cwd": dir.path().to_string_lossy()});
-        std::fs::write(&path, format!("{header}\n")).expect("write saved session");
-        path
-    };
-
-    // The offline rename: the session_info entry lands in the file.
     client.send_command(
-        "r1",
-        &json!({
-            "type": "rename_saved_session",
-            "sessionPath": saved_path.to_string_lossy(),
-            "name": "renamed"
-        }),
+      "r0",
+      &json!({
+          "type": "rename_saved_session",
+          "sessionPath": "/tmp/does-not-exist-xyz.jsonl",
+          "name": "renamed"
+      }),
     );
-    let response = client.read_response("r1");
-    assert_eq!(response["success"], true, "{response}");
-    assert_eq!(response["data"], Value::Null, "{response}");
-    let info = eukhe_daemon::session_store::read_session_info(&saved_path)
-        .expect("saved session readable");
-    assert_eq!(info.name.as_deref(), Some("renamed"));
-
-    // The offline delete: the file and its artifact partition go.
-    client.send_command(
-        "d1",
-        &json!({
-            "type": "delete_saved_session",
-            "sessionPath": saved_path.to_string_lossy()
-        }),
-    );
-    let response = client.read_response("d1");
-    assert_eq!(response["success"], true, "{response}");
-    assert_eq!(response["data"]["ok"], true, "{response}");
-    assert!(!saved_path.is_file(), "saved session deleted");
-
-    // The live rename: the owning worker's arm answers the TS no-data
-    // success and the live name follows.
-    client.send_command(
-        "r2",
-        &json!({
-            "type": "rename_saved_session",
-            "activeSessionId": session_id,
-            "sessionPath": live_file,
-            "name": "live name"
-        }),
-    );
-    let response = client.read_response("r2");
-    assert_eq!(response["success"], true, "{response}");
-    assert_eq!(response["data"], Value::Null, "{response}");
-    client.send_command(
-        "g1",
-        &json!({ "type": "get_state", "activeSessionId": session_id }),
-    );
-    let response = client.read_response("g1");
-    assert_eq!(response["success"], true, "{response}");
-    assert_eq!(response["data"]["sessionName"], "live name", "{response}");
-
-    // The active session refuses the delete.
-    client.send_command(
-        "d2",
-        &json!({
-            "type": "delete_saved_session",
-            "sessionPath": live_file
-        }),
-    );
-    let response = client.read_response("d2");
+    let response = client.read_response("r0");
     assert_eq!(response["success"], false, "{response}");
     assert_eq!(
-        response["error"],
-        "Cannot delete the currently active session"
+      response["error"],
+      "Session not found: /tmp/does-not-exist-xyz.jsonl"
     );
+
+    client.send_command(
+      "d0",
+      &json!({
+          "type": "delete_saved_session",
+          "sessionPath": "/tmp/does-not-exist-xyz.jsonl"
+      }),
+    );
+    let response = client.read_response("d0");
+    // The delete answers the TS DeleteSessionFileResult failure
+    // object (success with ok:false).
+    assert_eq!(response["success"], true, "{response}");
+    assert_eq!(response["data"]["ok"], false, "{response}");
+
+    client.send_command("p0", &json!({ "type": "list_agent_peers" }));
+    let response = client.read_response("p0");
+    assert_eq!(response["success"], false, "{response}");
+    assert_eq!(response["error"], "Worker authentication failed");
+  }
+
+  // A live session plus a saved one: the offline rename/delete and the
+  // live rename.
+  let (_daemon, mut client, session_id, _socket) = scripted_session(dir.path(), &agent_dir);
+  let live_file = {
+    // The live session's file: read it off the worker's state.
+    client.send_command(
+      "g0",
+      &json!({ "type": "get_state", "activeSessionId": session_id }),
+    );
+    let response = client.read_response("g0");
+    assert_eq!(response["success"], true, "{response}");
+    response["data"]["sessionFile"]
+      .as_str()
+      .expect("session file")
+      .to_string()
+  };
+
+  // A second, saved session in the catalog.
+  let saved_path = {
+    let sessions_dir = agent_dir.join("sessions");
+    std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
+    let id = uuid::Uuid::now_v7().to_string();
+    let path = sessions_dir.join(eukhe_daemon::session_store::session_file_name(&id));
+    let header = json!({"type": "session", "version": 3, "id": id,
+            "timestamp": "2026-01-01T00:00:00.000Z", "cwd": dir.path().to_string_lossy()});
+    std::fs::write(&path, format!("{header}\n")).expect("write saved session");
+    path
+  };
+
+  // The offline rename: the session_info entry lands in the file.
+  client.send_command(
+    "r1",
+    &json!({
+        "type": "rename_saved_session",
+        "sessionPath": saved_path.to_string_lossy(),
+        "name": "renamed"
+    }),
+  );
+  let response = client.read_response("r1");
+  assert_eq!(response["success"], true, "{response}");
+  assert_eq!(response["data"], Value::Null, "{response}");
+  let info =
+    eukhe_daemon::session_store::read_session_info(&saved_path).expect("saved session readable");
+  assert_eq!(info.name.as_deref(), Some("renamed"));
+
+  // The offline delete: the file and its artifact partition go.
+  client.send_command(
+    "d1",
+    &json!({
+        "type": "delete_saved_session",
+        "sessionPath": saved_path.to_string_lossy()
+    }),
+  );
+  let response = client.read_response("d1");
+  assert_eq!(response["success"], true, "{response}");
+  assert_eq!(response["data"]["ok"], true, "{response}");
+  assert!(!saved_path.is_file(), "saved session deleted");
+
+  // The live rename: the owning worker's arm answers the TS no-data
+  // success and the live name follows.
+  client.send_command(
+    "r2",
+    &json!({
+        "type": "rename_saved_session",
+        "activeSessionId": session_id,
+        "sessionPath": live_file,
+        "name": "live name"
+    }),
+  );
+  let response = client.read_response("r2");
+  assert_eq!(response["success"], true, "{response}");
+  assert_eq!(response["data"], Value::Null, "{response}");
+  client.send_command(
+    "g1",
+    &json!({ "type": "get_state", "activeSessionId": session_id }),
+  );
+  let response = client.read_response("g1");
+  assert_eq!(response["success"], true, "{response}");
+  assert_eq!(response["data"]["sessionName"], "live name", "{response}");
+
+  // The active session refuses the delete.
+  client.send_command(
+    "d2",
+    &json!({
+        "type": "delete_saved_session",
+        "sessionPath": live_file
+    }),
+  );
+  let response = client.read_response("d2");
+  assert_eq!(response["success"], false, "{response}");
+  assert_eq!(
+    response["error"],
+    "Cannot delete the currently active session"
+  );
 }
 
 /// The heartbeat-catalog snapshot fallback (TS `worker.heartbeatSnapshot`):
@@ -606,57 +606,57 @@ fn wave_b11_saved_sessions_wire_shapes() {
 /// `failed`), which is the client's keep-the-last-catalog signal.
 #[test]
 fn wave_b10_heartbeat_snapshot_fallback() {
-    let _serial = serial_lock();
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let agent_dir = dir.path().join("agent");
-    std::fs::create_dir_all(&agent_dir).expect("agent dir");
-    let (_daemon, mut client, session_id, _socket) = scripted_session(dir.path(), &agent_dir);
+  let _serial = serial_lock();
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let agent_dir = dir.path().join("agent");
+  std::fs::create_dir_all(&agent_dir).expect("agent dir");
+  let (_daemon, mut client, session_id, _socket) = scripted_session(dir.path(), &agent_dir);
 
-    // One live heartbeat, then a good catalog read: the worker's snapshot
-    // holds the row.
-    client.send_command(
-        "s1",
-        &json!({
-            "type": "heartbeat_set", "activeSessionId": session_id,
-            "schedule": "every 10m", "prompt": "check in"
-        }),
-    );
-    let response = client.read_response("s1");
-    assert_eq!(response["success"], true, "{response}");
-    client.send_command("s2", &json!({ "type": "heartbeats_list" }));
-    let response = client.read_response("s2");
-    assert_eq!(response["success"], true, "{response}");
-    let heartbeats = response["data"]["heartbeats"].as_array().expect("rows");
-    assert_eq!(heartbeats.len(), 1, "{heartbeats:?}");
+  // One live heartbeat, then a good catalog read: the worker's snapshot
+  // holds the row.
+  client.send_command(
+    "s1",
+    &json!({
+        "type": "heartbeat_set", "activeSessionId": session_id,
+        "schedule": "every 10m", "prompt": "check in"
+    }),
+  );
+  let response = client.read_response("s1");
+  assert_eq!(response["success"], true, "{response}");
+  client.send_command("s2", &json!({ "type": "heartbeats_list" }));
+  let response = client.read_response("s2");
+  assert_eq!(response["success"], true, "{response}");
+  let heartbeats = response["data"]["heartbeats"].as_array().expect("rows");
+  assert_eq!(heartbeats.len(), 1, "{heartbeats:?}");
 
-    // Freeze the worker: the supervisor's 5s forward cannot answer, and the
-    // last-good snapshot keeps the row in the merged catalog.
-    let pid = worker_pid(&agent_dir);
-    stop(pid);
-    client.send_command("s3", &json!({ "type": "heartbeats_list" }));
-    let response = client.read_response("s3");
-    assert_eq!(response["success"], true, "{response}");
-    let heartbeats = response["data"]["heartbeats"].as_array().expect("rows");
-    assert_eq!(heartbeats.len(), 1, "{heartbeats:?}");
-    assert_eq!(heartbeats[0]["job"]["prompt"], "check in");
-    cont(pid);
+  // Freeze the worker: the supervisor's 5s forward cannot answer, and the
+  // last-good snapshot keeps the row in the merged catalog.
+  let pid = worker_pid(&agent_dir);
+  stop(pid);
+  client.send_command("s3", &json!({ "type": "heartbeats_list" }));
+  let response = client.read_response("s3");
+  assert_eq!(response["success"], true, "{response}");
+  let heartbeats = response["data"]["heartbeats"].as_array().expect("rows");
+  assert_eq!(heartbeats.len(), 1, "{heartbeats:?}");
+  assert_eq!(heartbeats[0]["job"]["prompt"], "check in");
+  cont(pid);
 
-    // A worker-side mutation marks the snapshot stale; a frozen worker then
-    // fails the response instead of serving the stale rows (TS `failed`).
-    client.send_command(
-        "s4",
-        &json!({
-            "type": "heartbeat_update", "activeSessionId": session_id,
-            "action": "pause"
-        }),
-    );
-    let response = client.read_response("s4");
-    assert_eq!(response["success"], true, "{response}");
-    stop(pid);
-    client.send_command("s5", &json!({ "type": "heartbeats_list" }));
-    let response = client.read_response("s5");
-    assert_eq!(response["success"], false, "{response}");
-    cont(pid);
+  // A worker-side mutation marks the snapshot stale; a frozen worker then
+  // fails the response instead of serving the stale rows (TS `failed`).
+  client.send_command(
+    "s4",
+    &json!({
+        "type": "heartbeat_update", "activeSessionId": session_id,
+        "action": "pause"
+    }),
+  );
+  let response = client.read_response("s4");
+  assert_eq!(response["success"], true, "{response}");
+  stop(pid);
+  client.send_command("s5", &json!({ "type": "heartbeats_list" }));
+  let response = client.read_response("s5");
+  assert_eq!(response["success"], false, "{response}");
+  cont(pid);
 }
 
 /// TS #2487, the single-worker catalog: the served slice is the worker's
@@ -666,59 +666,59 @@ fn wave_b10_heartbeat_snapshot_fallback() {
 /// its slice, and the two responses match row for row.
 #[test]
 fn wave_b10_single_worker_slice_is_byte_identical() {
-    let _serial = serial_lock();
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let agent_dir = dir.path().join("agent");
-    std::fs::create_dir_all(&agent_dir).expect("agent dir");
-    let (_daemon, mut client, session_id, _socket) = scripted_session(dir.path(), &agent_dir);
-    client.send_command(
-        "add",
-        &json!({
-            "type": "cron_add", "activeSessionId": session_id,
-            "schedule": "in 10m", "prompt": "run me"
-        }),
-    );
-    let response = client.read_response("add");
-    assert_eq!(response["success"], true, "{response}");
-    client.send_command(
-        "set",
-        &json!({
-            "type": "heartbeat_set", "activeSessionId": session_id,
-            "schedule": "every 10m", "prompt": "check in"
-        }),
-    );
-    let response = client.read_response("set");
-    assert_eq!(response["success"], true, "{response}");
+  let _serial = serial_lock();
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let agent_dir = dir.path().join("agent");
+  std::fs::create_dir_all(&agent_dir).expect("agent dir");
+  let (_daemon, mut client, session_id, _socket) = scripted_session(dir.path(), &agent_dir);
+  client.send_command(
+    "add",
+    &json!({
+        "type": "cron_add", "activeSessionId": session_id,
+        "schedule": "in 10m", "prompt": "run me"
+    }),
+  );
+  let response = client.read_response("add");
+  assert_eq!(response["success"], true, "{response}");
+  client.send_command(
+    "set",
+    &json!({
+        "type": "heartbeat_set", "activeSessionId": session_id,
+        "schedule": "every 10m", "prompt": "check in"
+    }),
+  );
+  let response = client.read_response("set");
+  assert_eq!(response["success"], true, "{response}");
 
-    client.send_command("fresh1", &json!({ "type": "heartbeats_list" }));
-    let first = client.read_response("fresh1");
-    assert_eq!(first["success"], true, "{first}");
-    client.send_command("cron1", &json!({ "type": "cron_list" }));
-    let first_cron = client.read_response("cron1");
-    assert_eq!(first_cron["success"], true, "{first_cron}");
+  client.send_command("fresh1", &json!({ "type": "heartbeats_list" }));
+  let first = client.read_response("fresh1");
+  assert_eq!(first["success"], true, "{first}");
+  client.send_command("cron1", &json!({ "type": "cron_list" }));
+  let first_cron = client.read_response("cron1");
+  assert_eq!(first_cron["success"], true, "{first_cron}");
 
-    // Freeze the worker: the served slices answer both catalogs fast, and
-    // the responses are byte-identical to the fresh-forward ones.
-    let pid = worker_pid(&agent_dir);
-    stop(pid);
-    let started = Instant::now();
-    client.send_command("fresh2", &json!({ "type": "heartbeats_list" }));
-    let second = client.read_response("fresh2");
-    let served = started.elapsed();
-    assert_eq!(second["success"], true, "{second}");
-    assert_eq!(second["data"], first["data"], "slice != fresh forward");
-    assert!(
-        served < Duration::from_secs(2),
-        "a re-forward would hold the 5s timeout: {served:?}"
-    );
-    client.send_command("cron2", &json!({ "type": "cron_list" }));
-    let second_cron = client.read_response("cron2");
-    assert_eq!(second_cron["success"], true, "{second_cron}");
-    assert_eq!(
-        second_cron["data"], first_cron["data"],
-        "slice != fresh forward"
-    );
-    cont(pid);
+  // Freeze the worker: the served slices answer both catalogs fast, and
+  // the responses are byte-identical to the fresh-forward ones.
+  let pid = worker_pid(&agent_dir);
+  stop(pid);
+  let started = Instant::now();
+  client.send_command("fresh2", &json!({ "type": "heartbeats_list" }));
+  let second = client.read_response("fresh2");
+  let served = started.elapsed();
+  assert_eq!(second["success"], true, "{second}");
+  assert_eq!(second["data"], first["data"], "slice != fresh forward");
+  assert!(
+    served < Duration::from_secs(2),
+    "a re-forward would hold the 5s timeout: {served:?}"
+  );
+  client.send_command("cron2", &json!({ "type": "cron_list" }));
+  let second_cron = client.read_response("cron2");
+  assert_eq!(second_cron["success"], true, "{second_cron}");
+  assert_eq!(
+    second_cron["data"], first_cron["data"],
+    "slice != fresh forward"
+  );
+  cont(pid);
 }
 
 /// TS #2487: the supervisor serves each worker's own catalog slice from its
@@ -734,196 +734,196 @@ fn wave_b10_single_worker_slice_is_byte_identical() {
 /// serving the pre-mutation rows).
 #[test]
 fn wave_b10_catalog_slices_served_without_reforwarding() {
-    let _serial = serial_lock();
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let agent_dir = dir.path().join("agent");
-    std::fs::create_dir_all(&agent_dir).expect("agent dir");
-    let socket = dir.path().join("daemon.sock");
-    let _daemon = spawn_daemon(&socket, &agent_dir);
-    let (mut client_a, _hello_a) = Client::connect(&socket);
-    let (mut client_b, _hello_b) = Client::connect(&socket);
-    let session_a = create_scripted_session(&mut client_a, &agent_dir, dir.path(), "a");
-    let session_b = create_scripted_session(&mut client_b, &agent_dir, dir.path(), "b");
-    for (client, session, suffix) in [
-        (&mut client_a, &session_a, "a"),
-        (&mut client_b, &session_b, "b"),
-    ] {
-        client.send_command(
-            "set",
-            &json!({
-                "type": "heartbeat_set", "activeSessionId": session,
-                "schedule": "every 10m", "prompt": format!("check in {suffix}")
-            }),
-        );
-        let response = client.read_response("set");
-        assert_eq!(response["success"], true, "{response}");
-    }
-
-    // The merged catalog carries each worker's own slice.
-    client_a.send_command("list1", &json!({ "type": "heartbeats_list" }));
-    let response = client_a.read_response("list1");
+  let _serial = serial_lock();
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let agent_dir = dir.path().join("agent");
+  std::fs::create_dir_all(&agent_dir).expect("agent dir");
+  let socket = dir.path().join("daemon.sock");
+  let _daemon = spawn_daemon(&socket, &agent_dir);
+  let (mut client_a, _hello_a) = Client::connect(&socket);
+  let (mut client_b, _hello_b) = Client::connect(&socket);
+  let session_a = create_scripted_session(&mut client_a, &agent_dir, dir.path(), "a");
+  let session_b = create_scripted_session(&mut client_b, &agent_dir, dir.path(), "b");
+  for (client, session, suffix) in [
+    (&mut client_a, &session_a, "a"),
+    (&mut client_b, &session_b, "b"),
+  ] {
+    client.send_command(
+      "set",
+      &json!({
+          "type": "heartbeat_set", "activeSessionId": session,
+          "schedule": "every 10m", "prompt": format!("check in {suffix}")
+      }),
+    );
+    let response = client.read_response("set");
     assert_eq!(response["success"], true, "{response}");
-    let prompts = heartbeat_prompts(&response);
-    assert_eq!(prompts.len(), 2, "{prompts:?}");
-    assert!(
-        prompts.iter().any(|prompt| prompt == "check in a"),
-        "{prompts:?}"
-    );
-    assert!(
-        prompts.iter().any(|prompt| prompt == "check in b"),
-        "{prompts:?}"
-    );
+  }
 
-    // Both slices serve without re-consulting: both workers frozen, the
-    // second list still answers fast (each frozen worker would hold the
-    // 5s catalog-forward timeout on a fresh forward).
-    let pid_a = worker_pid(&agent_dir);
-    let pid_b = second_worker_pid(&agent_dir, pid_a);
-    stop(pid_a);
-    stop(pid_b);
-    let started = Instant::now();
-    client_a.send_command("list2", &json!({ "type": "heartbeats_list" }));
-    let response = client_a.read_response("list2");
-    let served = started.elapsed();
-    assert_eq!(response["success"], true, "{response}");
-    let prompts = heartbeat_prompts(&response);
-    assert_eq!(prompts.len(), 2, "{prompts:?}");
-    assert!(
-        served < Duration::from_secs(2),
-        "a re-forward to a frozen worker would hold the 5s timeout: {served:?}"
-    );
+  // The merged catalog carries each worker's own slice.
+  client_a.send_command("list1", &json!({ "type": "heartbeats_list" }));
+  let response = client_a.read_response("list1");
+  assert_eq!(response["success"], true, "{response}");
+  let prompts = heartbeat_prompts(&response);
+  assert_eq!(prompts.len(), 2, "{prompts:?}");
+  assert!(
+    prompts.iter().any(|prompt| prompt == "check in a"),
+    "{prompts:?}"
+  );
+  assert!(
+    prompts.iter().any(|prompt| prompt == "check in b"),
+    "{prompts:?}"
+  );
 
-    // A worker-side mutation bumps that worker's generation: its slice is
-    // stale, so the next list consults it again — the frozen mutated
-    // worker fails the response (TS `failed`), not the stale pre-mutation
-    // rows.
-    cont(pid_a);
-    cont(pid_b);
-    client_b.send_command(
-        "pause",
-        &json!({
-            "type": "heartbeat_update", "activeSessionId": session_b,
-            "action": "pause"
-        }),
-    );
-    let response = client_b.read_response("pause");
-    assert_eq!(response["success"], true, "{response}");
-    stop(pid_a);
-    stop(pid_b);
-    client_a.send_command("list3", &json!({ "type": "heartbeats_list" }));
-    let response = client_a.read_response("list3");
-    assert_eq!(response["success"], false, "{response}");
-    cont(pid_a);
-    cont(pid_b);
+  // Both slices serve without re-consulting: both workers frozen, the
+  // second list still answers fast (each frozen worker would hold the
+  // 5s catalog-forward timeout on a fresh forward).
+  let pid_a = worker_pid(&agent_dir);
+  let pid_b = second_worker_pid(&agent_dir, pid_a);
+  stop(pid_a);
+  stop(pid_b);
+  let started = Instant::now();
+  client_a.send_command("list2", &json!({ "type": "heartbeats_list" }));
+  let response = client_a.read_response("list2");
+  let served = started.elapsed();
+  assert_eq!(response["success"], true, "{response}");
+  let prompts = heartbeat_prompts(&response);
+  assert_eq!(prompts.len(), 2, "{prompts:?}");
+  assert!(
+    served < Duration::from_secs(2),
+    "a re-forward to a frozen worker would hold the 5s timeout: {served:?}"
+  );
+
+  // A worker-side mutation bumps that worker's generation: its slice is
+  // stale, so the next list consults it again — the frozen mutated
+  // worker fails the response (TS `failed`), not the stale pre-mutation
+  // rows.
+  cont(pid_a);
+  cont(pid_b);
+  client_b.send_command(
+    "pause",
+    &json!({
+        "type": "heartbeat_update", "activeSessionId": session_b,
+        "action": "pause"
+    }),
+  );
+  let response = client_b.read_response("pause");
+  assert_eq!(response["success"], true, "{response}");
+  stop(pid_a);
+  stop(pid_b);
+  client_a.send_command("list3", &json!({ "type": "heartbeats_list" }));
+  let response = client_a.read_response("list3");
+  assert_eq!(response["success"], false, "{response}");
+  cont(pid_a);
+  cont(pid_b);
 }
 
 /// The paused/active prompts in a merged `heartbeats_list` response.
 fn heartbeat_prompts(response: &Value) -> Vec<String> {
-    response["data"]["heartbeats"]
-        .as_array()
-        .expect("rows")
-        .iter()
-        .filter_map(|heartbeat| heartbeat["job"]["prompt"].as_str().map(str::to_string))
-        .collect()
+  response["data"]["heartbeats"]
+    .as_array()
+    .expect("rows")
+    .iter()
+    .filter_map(|heartbeat| heartbeat["job"]["prompt"].as_str().map(str::to_string))
+    .collect()
 }
 
 /// A second resident worker's pid (distinct from `first`).
 fn second_worker_pid(agent_dir: &std::path::Path, first: u32) -> u32 {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        let mut pids = Vec::new();
-        for entry in std::fs::read_dir(agent_dir.join("daemon-workers")).expect("dir") {
-            let Ok(entry) = entry else { continue };
-            for descriptor in std::fs::read_dir(entry.path()).expect("worker dir") {
-                let Ok(descriptor) = descriptor else { continue };
-                let path = descriptor.path();
-                if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
-                    continue;
-                }
-                let Ok(text) = std::fs::read_to_string(&path) else {
-                    continue;
-                };
-                let Ok(value): Result<Value, _> = serde_json::from_str(&text) else {
-                    continue;
-                };
-                if let Some(pid) = value["pid"].as_u64().filter(|pid| *pid as u32 != first) {
-                    pids.push(pid as u32);
-                }
-            }
+  let deadline = Instant::now() + Duration::from_secs(10);
+  loop {
+    let mut pids = Vec::new();
+    for entry in std::fs::read_dir(agent_dir.join("daemon-workers")).expect("dir") {
+      let Ok(entry) = entry else { continue };
+      for descriptor in std::fs::read_dir(entry.path()).expect("worker dir") {
+        let Ok(descriptor) = descriptor else { continue };
+        let path = descriptor.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+          continue;
         }
-        if let Some(pid) = pids.first() {
-            return *pid;
+        let Ok(text) = std::fs::read_to_string(&path) else {
+          continue;
+        };
+        let Ok(value): Result<Value, _> = serde_json::from_str(&text) else {
+          continue;
+        };
+        if let Some(pid) = value["pid"].as_u64().filter(|pid| *pid as u32 != first) {
+          pids.push(pid as u32);
         }
-        assert!(
-            Instant::now() < deadline,
-            "second worker descriptor never appeared"
-        );
-        std::thread::sleep(Duration::from_millis(20));
+      }
     }
+    if let Some(pid) = pids.first() {
+      return *pid;
+    }
+    assert!(
+      Instant::now() < deadline,
+      "second worker descriptor never appeared"
+    );
+    std::thread::sleep(Duration::from_millis(20));
+  }
 }
 
 /// Create one scripted live session on `client` (the `scripted_session`
 /// helper's shape, for a second session on a shared daemon).
 fn create_scripted_session(
-    client: &mut Client,
-    agent_dir: &std::path::Path,
-    dir: &std::path::Path,
-    suffix: &str,
+  client: &mut Client,
+  agent_dir: &std::path::Path,
+  dir: &std::path::Path,
+  suffix: &str,
 ) -> String {
-    let script_path = dir.join(format!("script-{suffix}.json"));
-    std::fs::write(
-        &script_path,
-        json!({ "responses": [ { "text": "ack", "delayMs": 10 } ] }).to_string(),
-    )
-    .expect("write script");
-    client.send_command(
-        format!("create-{suffix}").as_str(),
-        &json!({
-            "type": "create",
-            "config": {
-                "cwd": dir.to_string_lossy(),
-                "sessionDir": agent_dir.join("sessions").to_string_lossy(),
-                "script": script_path.to_string_lossy(),
-            },
-        }),
-    );
-    let created = client.read_response(format!("create-{suffix}").as_str());
-    assert_eq!(created["success"], true, "create failed: {created}");
-    created["data"]["id"]
-        .as_str()
-        .or_else(|| created["data"]["sessionId"].as_str())
-        .expect("session id")
-        .to_string()
+  let script_path = dir.join(format!("script-{suffix}.json"));
+  std::fs::write(
+    &script_path,
+    json!({ "responses": [ { "text": "ack", "delayMs": 10 } ] }).to_string(),
+  )
+  .expect("write script");
+  client.send_command(
+    format!("create-{suffix}").as_str(),
+    &json!({
+        "type": "create",
+        "config": {
+            "cwd": dir.to_string_lossy(),
+            "sessionDir": agent_dir.join("sessions").to_string_lossy(),
+            "script": script_path.to_string_lossy(),
+        },
+    }),
+  );
+  let created = client.read_response(format!("create-{suffix}").as_str());
+  assert_eq!(created["success"], true, "create failed: {created}");
+  created["data"]["id"]
+    .as_str()
+    .or_else(|| created["data"]["sessionId"].as_str())
+    .expect("session id")
+    .to_string()
 }
 
 /// The resident worker's pid from its persisted descriptor.
 fn worker_pid(agent_dir: &std::path::Path) -> u32 {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        let mut paths: Vec<PathBuf> = std::fs::read_dir(agent_dir.join("daemon-workers"))
-            .expect("daemon-workers dir")
-            .filter_map(std::result::Result::ok)
-            .filter_map(|entry| std::fs::read_dir(entry.path()).ok())
-            .flatten()
-            .filter_map(std::result::Result::ok)
-            .map(|entry| entry.path())
-            .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("json"))
-            .collect();
-        paths.sort();
-        if let Some(path) = paths.last() {
-            let descriptor: Value =
-                serde_json::from_str(&std::fs::read_to_string(path).expect("descriptor read"))
-                    .expect("descriptor parse");
-            if let Some(pid) = descriptor["pid"].as_u64() {
-                return pid as u32;
-            }
-        }
-        assert!(
-            Instant::now() < deadline,
-            "worker descriptor never appeared"
-        );
-        std::thread::sleep(Duration::from_millis(50));
+  let deadline = Instant::now() + Duration::from_secs(10);
+  loop {
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(agent_dir.join("daemon-workers"))
+      .expect("daemon-workers dir")
+      .filter_map(std::result::Result::ok)
+      .filter_map(|entry| std::fs::read_dir(entry.path()).ok())
+      .flatten()
+      .filter_map(std::result::Result::ok)
+      .map(|entry| entry.path())
+      .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("json"))
+      .collect();
+    paths.sort();
+    if let Some(path) = paths.last() {
+      let descriptor: Value =
+        serde_json::from_str(&std::fs::read_to_string(path).expect("descriptor read"))
+          .expect("descriptor parse");
+      if let Some(pid) = descriptor["pid"].as_u64() {
+        return pid as u32;
+      }
     }
+    assert!(
+      Instant::now() < deadline,
+      "worker descriptor never appeared"
+    );
+    std::thread::sleep(Duration::from_millis(50));
+  }
 }
 
 /// SIGSTOP `pid` and wait until the stop took hold. `kill` returns once
@@ -932,40 +932,40 @@ fn worker_pid(agent_dir: &std::path::Path) -> u32 {
 /// other threads keep serving the worker's socket. Once `ps` reports the
 /// stop, every thread has it pending.
 fn stop(pid: u32) {
+  assert!(
+    Command::new("kill")
+      .args(["-STOP", &pid.to_string()])
+      .status()
+      .expect("kill -STOP")
+      .success(),
+    "SIGSTOP {pid} failed"
+  );
+  let deadline = Instant::now() + Duration::from_secs(30);
+  while !String::from_utf8_lossy(
+    &Command::new("ps")
+      .args(["-o", "stat=", "-p", &pid.to_string()])
+      .output()
+      .expect("ps")
+      .stdout,
+  )
+  .trim_start()
+  .starts_with('T')
+  {
     assert!(
-        Command::new("kill")
-            .args(["-STOP", &pid.to_string()])
-            .status()
-            .expect("kill -STOP")
-            .success(),
-        "SIGSTOP {pid} failed"
+      Instant::now() < deadline,
+      "{pid} never stopped after SIGSTOP"
     );
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !String::from_utf8_lossy(
-        &Command::new("ps")
-            .args(["-o", "stat=", "-p", &pid.to_string()])
-            .output()
-            .expect("ps")
-            .stdout,
-    )
-    .trim_start()
-    .starts_with('T')
-    {
-        assert!(
-            Instant::now() < deadline,
-            "{pid} never stopped after SIGSTOP"
-        );
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    std::thread::sleep(Duration::from_millis(5));
+  }
 }
 
 fn cont(pid: u32) {
-    assert!(
-        Command::new("kill")
-            .args(["-CONT", &pid.to_string()])
-            .status()
-            .expect("kill -CONT")
-            .success(),
-        "SIGCONT {pid} failed"
-    );
+  assert!(
+    Command::new("kill")
+      .args(["-CONT", &pid.to_string()])
+      .status()
+      .expect("kill -CONT")
+      .success(),
+    "SIGCONT {pid} failed"
+  );
 }

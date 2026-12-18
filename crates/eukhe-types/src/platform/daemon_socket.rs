@@ -20,26 +20,26 @@ use crate::platform::dirs::{agent_dir, RUN_DIR_NAME};
 /// refuses to start without an agent dir.
 #[must_use]
 pub fn socket_dir() -> PathBuf {
-    agent_dir().map_or_else(legacy_socket_dir, |dir| dir.join(RUN_DIR_NAME))
+  agent_dir().map_or_else(legacy_socket_dir, |dir| dir.join(RUN_DIR_NAME))
 }
 
 /// Default supervisor endpoint: `daemon.sock` in the [`socket_dir`].
 #[must_use]
 pub fn default_daemon_socket_path() -> PathBuf {
-    socket_dir().join("daemon.sock")
+  socket_dir().join("daemon.sock")
 }
 
 /// The socket dir of releases up to 0.10.73: `eukhe-<uid>` in `$TMPDIR`
 /// (else `/tmp`).
 #[must_use]
 pub fn legacy_socket_dir() -> PathBuf {
-    let tmp = std::env::var_os("TMPDIR").map_or_else(|| PathBuf::from("/tmp"), PathBuf::from);
-    tmp.join(format!("eukhe-{}", current_uid()))
+  let tmp = std::env::var_os("TMPDIR").map_or_else(|| PathBuf::from("/tmp"), PathBuf::from);
+  tmp.join(format!("eukhe-{}", current_uid()))
 }
 
 /// The default supervisor socket of releases up to 0.10.73: `daemon.sock`
 /// in the [`legacy_socket_dir`].
 #[must_use]
 pub fn legacy_daemon_socket_path() -> PathBuf {
-    legacy_socket_dir().join("daemon.sock")
+  legacy_socket_dir().join("daemon.sock")
 }

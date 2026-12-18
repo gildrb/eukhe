@@ -18,88 +18,88 @@ const EXECUTABLE_MODE: &str = "100755";
 /// Apply `fixes` (one per entry) to the workspace of `store`; the paths it
 /// changed, sorted.
 pub(super) async fn apply(
-    store: &Store,
-    entries: Vec<Entry>,
-    fixes: &[Fix],
+  store: &Store,
+  entries: Vec<Entry>,
+  fixes: &[Fix],
 ) -> Result<Vec<String>, UndoError> {
-    if entries.len() != fixes.len() {
-        return Err(UndoError::Answer(
-            format!("{} fixes for {} paths", fixes.len(), entries.len()),
+  if entries.len() != fixes.len() {
+    return Err(UndoError::Answer(
+      format!("{} fixes for {} paths", fixes.len(), entries.len()),
+      "/undo",
+    ));
+  }
+  let workspace = store.workspace();
+  for (entry, fix) in entries.iter().zip(fixes) {
+    if *fix == Fix::Remove {
+      remove(workspace, &entry.path)?;
+    }
+  }
+  // Entries are already in path order, including removals.
+  let mut restored = Vec::new();
+  for (entry, fix) in entries.into_iter().zip(fixes) {
+    match fix {
+      Fix::Keep => continue,
+      Fix::Remove => {}
+      Fix::Write => {
+        let blob = entry.before.ok_or_else(|| {
+          UndoError::Answer(
+            format!("a write of {} the snapshot does not have", entry.path),
             "/undo",
-        ));
+          )
+        })?;
+        write(store, workspace, &entry.path, &blob).await?;
+      }
     }
-    let workspace = store.workspace();
-    for (entry, fix) in entries.iter().zip(fixes) {
-        if *fix == Fix::Remove {
-            remove(workspace, &entry.path)?;
-        }
-    }
-    // Entries are already in path order, including removals.
-    let mut restored = Vec::new();
-    for (entry, fix) in entries.into_iter().zip(fixes) {
-        match fix {
-            Fix::Keep => continue,
-            Fix::Remove => {}
-            Fix::Write => {
-                let blob = entry.before.ok_or_else(|| {
-                    UndoError::Answer(
-                        format!("a write of {} the snapshot does not have", entry.path),
-                        "/undo",
-                    )
-                })?;
-                write(store, workspace, &entry.path, &blob).await?;
-            }
-        }
-        restored.push(entry.path);
-    }
-    Ok(restored)
+    restored.push(entry.path);
+  }
+  Ok(restored)
 }
 
 /// Remove the file or symlink at `path`, then each parent directory it
 /// leaves empty, up to the workspace.
 fn remove(workspace: &Path, path: &str) -> Result<(), UndoError> {
-    let full = workspace.join(path);
-    existing(std::fs::remove_file(&full))?;
-    let mut dir = full.parent();
-    while let Some(parent) =
-        dir.filter(|parent| *parent != workspace && parent.starts_with(workspace))
-    {
-        // A directory that is not empty stays: stop there.
-        if std::fs::remove_dir(parent).is_err() {
-            break;
-        }
-        dir = parent.parent();
+  let full = workspace.join(path);
+  existing(std::fs::remove_file(&full))?;
+  let mut dir = full.parent();
+  while let Some(parent) =
+    dir.filter(|parent| *parent != workspace && parent.starts_with(workspace))
+  {
+    // A directory that is not empty stays: stop there.
+    if std::fs::remove_dir(parent).is_err() {
+      break;
     }
-    Ok(())
+    dir = parent.parent();
+  }
+  Ok(())
 }
 
 /// Write the snapshot's `blob` at `path`, replacing what is there.
 async fn write(store: &Store, workspace: &Path, path: &str, blob: &Blob) -> Result<(), UndoError> {
-    let full = workspace.join(path);
-    if let Some(parent) = full.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let content = store.blob(&blob.oid).await?;
-    if let Some(meta) = existing(std::fs::symlink_metadata(&full))? {
-        // A directory that still holds files (held back ones) stays: the
-        // write fails rather than touch them.
-        if meta.is_dir() {
-            std::fs::remove_dir(&full)?;
-        } else {
-            std::fs::remove_file(&full)?;
-        }
-    }
-    if blob.mode == SYMLINK_MODE {
-        let target = String::from_utf8_lossy(&content);
-        std::os::unix::fs::symlink(&*target, &full)?;
-        return Ok(());
-    }
-    std::fs::write(&full, &content)?;
-    let mode = if blob.mode == EXECUTABLE_MODE {
-        0o755
+  let full = workspace.join(path);
+  if let Some(parent) = full.parent() {
+    std::fs::create_dir_all(parent)?;
+  }
+  let content = store.blob(&blob.oid).await?;
+  if let Some(meta) = existing(std::fs::symlink_metadata(&full))? {
+    // A directory that still holds files (held back ones) stays: the
+    // write fails rather than touch them.
+    if meta.is_dir() {
+      std::fs::remove_dir(&full)?;
     } else {
-        0o644
-    };
-    std::fs::set_permissions(&full, std::os::unix::fs::PermissionsExt::from_mode(mode))?;
-    Ok(())
+      std::fs::remove_file(&full)?;
+    }
+  }
+  if blob.mode == SYMLINK_MODE {
+    let target = String::from_utf8_lossy(&content);
+    std::os::unix::fs::symlink(&*target, &full)?;
+    return Ok(());
+  }
+  std::fs::write(&full, &content)?;
+  let mode = if blob.mode == EXECUTABLE_MODE {
+    0o755
+  } else {
+    0o644
+  };
+  std::fs::set_permissions(&full, std::os::unix::fs::PermissionsExt::from_mode(mode))?;
+  Ok(())
 }

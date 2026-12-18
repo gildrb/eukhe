@@ -19,18 +19,18 @@ pub(crate) const TAIL_MAX_BYTES: usize = 50 * 1024;
 /// from the session context.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BashShortcut {
-    pub command: String,
-    pub excluded: bool,
+  pub command: String,
+  pub excluded: bool,
 }
 
 /// A submission routed through the bash shortcut.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BashBang {
-    /// A bare `!`/`!!` with nothing after it: bash mode with nothing to
-    /// run (TS returns without sending a prompt).
-    Bare,
-    /// A command to run through the user-bash slot.
-    Run(BashShortcut),
+  /// A bare `!`/`!!` with nothing after it: bash mode with nothing to
+  /// run (TS returns without sending a prompt).
+  Bare,
+  /// A command to run through the user-bash slot.
+  Run(BashShortcut),
 }
 
 /// TS `getBashPromptInfo` (custom-editor.ts): the prompt prefix the
@@ -40,37 +40,37 @@ pub enum BashBang {
 /// trailing space).
 #[must_use]
 pub fn bash_prompt_info(line: &str) -> Option<(&'static str, usize)> {
-    let trimmed = line.trim_start();
-    let leading = line.chars().count() - trimmed.chars().count();
-    if trimmed.starts_with("!!") {
-        let hidden = leading + if trimmed.starts_with("!! ") { 3 } else { 2 };
-        Some(("!! ", hidden))
-    } else if trimmed.starts_with('!') {
-        let hidden = leading + if trimmed.starts_with("! ") { 2 } else { 1 };
-        Some(("! ", hidden))
-    } else {
-        None
-    }
+  let trimmed = line.trim_start();
+  let leading = line.chars().count() - trimmed.chars().count();
+  if trimmed.starts_with("!!") {
+    let hidden = leading + if trimmed.starts_with("!! ") { 3 } else { 2 };
+    Some(("!! ", hidden))
+  } else if trimmed.starts_with('!') {
+    let hidden = leading + if trimmed.starts_with("! ") { 2 } else { 1 };
+    Some(("! ", hidden))
+  } else {
+    None
+  }
 }
 
 /// Parse a submitted text through the bash shortcut (TS `text.startsWith("!")`
 /// ladder). `None` for submissions that do not start with `!`.
 #[must_use]
 pub fn parse_bash_bang(text: &str) -> Option<BashBang> {
-    let rest = match text.strip_prefix("!!") {
-        Some(rest) => rest,
-        None if text.starts_with('!') => &text[1..],
-        None => return None,
-    };
-    let command = rest.trim();
-    if command.is_empty() {
-        return Some(BashBang::Bare);
-    }
-    let excluded = text.starts_with("!!");
-    Some(BashBang::Run(BashShortcut {
-        command: command.to_string(),
-        excluded,
-    }))
+  let rest = match text.strip_prefix("!!") {
+    Some(rest) => rest,
+    None if text.starts_with('!') => &text[1..],
+    None => return None,
+  };
+  let command = rest.trim();
+  if command.is_empty() {
+    return Some(BashBang::Bare);
+  }
+  let excluded = text.starts_with("!!");
+  Some(BashBang::Run(BashShortcut {
+    command: command.to_string(),
+    excluded,
+  }))
 }
 
 /// Format bash output for the follow-up seed text (TS `bashOutputToText`):
@@ -79,38 +79,38 @@ pub fn parse_bash_bang(text: &str) -> Option<BashBang> {
 /// exit-code suffix and the daemon's bound notice.
 #[must_use]
 pub fn bash_output_to_text(
-    output: &str,
-    exit_code: Option<i64>,
-    omitted: Option<&OmittedOutput>,
-    artifact: Option<&str>,
+  output: &str,
+  exit_code: Option<i64>,
+  omitted: Option<&OmittedOutput>,
+  artifact: Option<&str>,
 ) -> String {
-    let mut text = if output.is_empty() {
-        "(no output)".to_string()
-    } else {
-        let longest = output
-            .match_indices('`')
-            .map(|(start, _)| {
-                output[start..]
-                    .chars()
-                    .take_while(|character| *character == '`')
-                    .count()
-            })
-            .max()
-            .unwrap_or(0);
-        let fence = "`".repeat(longest.saturating_add(1).max(3));
-        format!("{fence}\n{output}\n{fence}")
-    };
-    match exit_code {
-        Some(code) if code != 0 => {
-            let _ = write!(text, "\n\nCommand exited with code {code}");
-        }
-        _ => {}
+  let mut text = if output.is_empty() {
+    "(no output)".to_string()
+  } else {
+    let longest = output
+      .match_indices('`')
+      .map(|(start, _)| {
+        output[start..]
+          .chars()
+          .take_while(|character| *character == '`')
+          .count()
+      })
+      .max()
+      .unwrap_or(0);
+    let fence = "`".repeat(longest.saturating_add(1).max(3));
+    format!("{fence}\n{output}\n{fence}")
+  };
+  match exit_code {
+    Some(code) if code != 0 => {
+      let _ = write!(text, "\n\nCommand exited with code {code}");
     }
-    if omitted.is_some() || artifact.is_some() {
-        text.push_str("\n\n");
-        text.push_str(&bound_notice(omitted, artifact));
-    }
-    text
+    _ => {}
+  }
+  if omitted.is_some() || artifact.is_some() {
+    text.push_str("\n\n");
+    text.push_str(&bound_notice(omitted, artifact));
+  }
+  text
 }
 
 /// The bash card's display window over the streamed output (TS
@@ -120,121 +120,121 @@ pub fn bash_output_to_text(
 /// the bash card trims its stream to that.
 #[must_use]
 pub fn truncate_tail(content: &str) -> (String, bool) {
-    let total_bytes = content.len();
-    let lines: Vec<&str> = content.split('\n').collect();
-    if lines.len() <= TAIL_MAX_LINES && total_bytes <= TAIL_MAX_BYTES {
-        return (content.to_string(), false);
+  let total_bytes = content.len();
+  let lines: Vec<&str> = content.split('\n').collect();
+  if lines.len() <= TAIL_MAX_LINES && total_bytes <= TAIL_MAX_BYTES {
+    return (content.to_string(), false);
+  }
+  let mut collected: Vec<&str> = Vec::new();
+  let mut used_bytes = 0usize;
+  for line in lines.iter().rev() {
+    if collected.len() >= TAIL_MAX_LINES {
+      break;
     }
-    let mut collected: Vec<&str> = Vec::new();
-    let mut used_bytes = 0usize;
-    for line in lines.iter().rev() {
-        if collected.len() >= TAIL_MAX_LINES {
-            break;
-        }
-        let line_bytes = line.len() + usize::from(!collected.is_empty());
-        if used_bytes + line_bytes > TAIL_MAX_BYTES {
-            break;
-        }
-        collected.push(line);
-        used_bytes += line_bytes;
+    let line_bytes = line.len() + usize::from(!collected.is_empty());
+    if used_bytes + line_bytes > TAIL_MAX_BYTES {
+      break;
     }
-    collected.reverse();
-    (collected.join("\n"), true)
+    collected.push(line);
+    used_bytes += line_bytes;
+  }
+  collected.reverse();
+  (collected.join("\n"), true)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+  use super::*;
 
-    /// `!command` runs and joins the context; `!!command` runs excluded;
-    /// a bare `!`/`!!` (whitespace only counts as bare) is inert; other
-    /// submissions do not route through the shortcut at all.
-    #[test]
-    fn parses_the_variants() {
-        assert_eq!(
-            parse_bash_bang("!echo hi"),
-            Some(BashBang::Run(BashShortcut {
-                command: "echo hi".to_string(),
-                excluded: false
-            }))
-        );
-        assert_eq!(
-            parse_bash_bang("!!echo hi"),
-            Some(BashBang::Run(BashShortcut {
-                command: "echo hi".to_string(),
-                excluded: true
-            }))
-        );
-        assert_eq!(parse_bash_bang("!"), Some(BashBang::Bare));
-        assert_eq!(parse_bash_bang("!!"), Some(BashBang::Bare));
-        assert_eq!(parse_bash_bang("!   "), Some(BashBang::Bare));
-        assert_eq!(parse_bash_bang("echo hi"), None);
-        assert_eq!(parse_bash_bang("/help"), None);
-    }
+  /// `!command` runs and joins the context; `!!command` runs excluded;
+  /// a bare `!`/`!!` (whitespace only counts as bare) is inert; other
+  /// submissions do not route through the shortcut at all.
+  #[test]
+  fn parses_the_variants() {
+    assert_eq!(
+      parse_bash_bang("!echo hi"),
+      Some(BashBang::Run(BashShortcut {
+        command: "echo hi".to_string(),
+        excluded: false
+      }))
+    );
+    assert_eq!(
+      parse_bash_bang("!!echo hi"),
+      Some(BashBang::Run(BashShortcut {
+        command: "echo hi".to_string(),
+        excluded: true
+      }))
+    );
+    assert_eq!(parse_bash_bang("!"), Some(BashBang::Bare));
+    assert_eq!(parse_bash_bang("!!"), Some(BashBang::Bare));
+    assert_eq!(parse_bash_bang("!   "), Some(BashBang::Bare));
+    assert_eq!(parse_bash_bang("echo hi"), None);
+    assert_eq!(parse_bash_bang("/help"), None);
+  }
 
-    /// A `!!`-prefixed command still parses its own body for a second `!`
-    /// (the variant is the leading prefix, not the whole text).
-    #[test]
-    fn double_bang_keeps_the_command_body() {
-        assert_eq!(
-            parse_bash_bang("!! !nested"),
-            Some(BashBang::Run(BashShortcut {
-                command: "!nested".to_string(),
-                excluded: true
-            }))
-        );
-    }
+  /// A `!!`-prefixed command still parses its own body for a second `!`
+  /// (the variant is the leading prefix, not the whole text).
+  #[test]
+  fn double_bang_keeps_the_command_body() {
+    assert_eq!(
+      parse_bash_bang("!! !nested"),
+      Some(BashBang::Run(BashShortcut {
+        command: "!nested".to_string(),
+        excluded: true
+      }))
+    );
+  }
 
-    /// The seed text fences the output, names the fence longer than any
-    /// backtick run inside the output, and carries the exit-code and
-    /// truncation suffixes. The fence floor is 3 and it grows past a
-    /// run only by one (TS `Math.max(3, longest + 1)`).
-    #[test]
-    fn seed_text_matches_the_ts_shape() {
-        assert_eq!(
-            bash_output_to_text("hi", Some(0), None, None),
-            "```\nhi\n```"
-        );
-        let omitted = OmittedOutput {
-            bytes: 7,
-            lines: 1,
-            at: eukhe_types::output::OmittedAt::AfterLine(2),
-        };
-        assert_eq!(
+  /// The seed text fences the output, names the fence longer than any
+  /// backtick run inside the output, and carries the exit-code and
+  /// truncation suffixes. The fence floor is 3 and it grows past a
+  /// run only by one (TS `Math.max(3, longest + 1)`).
+  #[test]
+  fn seed_text_matches_the_ts_shape() {
+    assert_eq!(
+      bash_output_to_text("hi", Some(0), None, None),
+      "```\nhi\n```"
+    );
+    let omitted = OmittedOutput {
+      bytes: 7,
+      lines: 1,
+      at: eukhe_types::output::OmittedAt::AfterLine(2),
+    };
+    assert_eq!(
             bash_output_to_text("``x", Some(2), Some(&omitted), Some("/tmp/spill.log")),
             "```\n``x\n```\n\nCommand exited with code 2\n\n<harness>\n[info] Output bounded. 7 bytes (1 lines) omitted after line 2. Full output: /tmp/spill.log\n</harness>"
         );
-        assert_eq!(
-            bash_output_to_text("```x", Some(0), None, None),
-            "````\n```x\n````"
-        );
-        assert_eq!(bash_output_to_text("", None, None, None), "(no output)");
-    }
+    assert_eq!(
+      bash_output_to_text("```x", Some(0), None, None),
+      "````\n```x\n````"
+    );
+    assert_eq!(bash_output_to_text("", None, None, None), "(no output)");
+  }
 
-    /// `bash_prompt_info` (TS `getBashPromptInfo`): `!!` outranks `!`,
-    /// leading whitespace counts toward the hidden prefix, and a typed
-    /// trailing space makes the prefix one wider.
-    #[test]
-    fn bash_prompt_info_matches_the_ts_ladder() {
-        assert_eq!(bash_prompt_info("!echo hi"), Some(("! ", 1)));
-        assert_eq!(bash_prompt_info("!!echo hi"), Some(("!! ", 2)));
-        assert_eq!(bash_prompt_info("! echo hi"), Some(("! ", 2)));
-        assert_eq!(bash_prompt_info("!! echo hi"), Some(("!! ", 3)));
-        assert_eq!(bash_prompt_info("  !echo"), Some(("! ", 3)));
-        assert_eq!(bash_prompt_info("!"), Some(("! ", 1)));
-        assert_eq!(bash_prompt_info("echo hi"), None);
-        assert_eq!(bash_prompt_info(""), None);
-    }
+  /// `bash_prompt_info` (TS `getBashPromptInfo`): `!!` outranks `!`,
+  /// leading whitespace counts toward the hidden prefix, and a typed
+  /// trailing space makes the prefix one wider.
+  #[test]
+  fn bash_prompt_info_matches_the_ts_ladder() {
+    assert_eq!(bash_prompt_info("!echo hi"), Some(("! ", 1)));
+    assert_eq!(bash_prompt_info("!!echo hi"), Some(("!! ", 2)));
+    assert_eq!(bash_prompt_info("! echo hi"), Some(("! ", 2)));
+    assert_eq!(bash_prompt_info("!! echo hi"), Some(("!! ", 3)));
+    assert_eq!(bash_prompt_info("  !echo"), Some(("! ", 3)));
+    assert_eq!(bash_prompt_info("!"), Some(("! ", 1)));
+    assert_eq!(bash_prompt_info("echo hi"), None);
+    assert_eq!(bash_prompt_info(""), None);
+  }
 
-    /// Tail truncation keeps the last lines within the byte budget.
-    #[test]
-    fn tail_truncation_keeps_the_tail() {
-        let long = vec!["line"; 3000].join("\n");
-        let (kept, truncated) = truncate_tail(&long);
-        assert!(truncated);
-        assert!(kept.starts_with("line") && kept.lines().count() <= TAIL_MAX_LINES);
-        let (same, truncated) = truncate_tail("short");
-        assert_eq!(same, "short");
-        assert!(!truncated);
-    }
+  /// Tail truncation keeps the last lines within the byte budget.
+  #[test]
+  fn tail_truncation_keeps_the_tail() {
+    let long = vec!["line"; 3000].join("\n");
+    let (kept, truncated) = truncate_tail(&long);
+    assert!(truncated);
+    assert!(kept.starts_with("line") && kept.lines().count() <= TAIL_MAX_LINES);
+    let (same, truncated) = truncate_tail("short");
+    assert_eq!(same, "short");
+    assert!(!truncated);
+  }
 }

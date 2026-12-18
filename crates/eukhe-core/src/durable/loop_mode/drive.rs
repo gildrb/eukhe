@@ -22,7 +22,7 @@ use eukhe_chord::context::Context;
 use eukhe_durable::entries::{ASSISTANT_ENTRY, USER_ENTRY};
 use eukhe_durable::harness::types::{InputSubmissionDraft, WhenBusy};
 use eukhe_durable::harness::{
-    Conversation, ConversationEntryQuery, Harness, InboxItem, INBOX_DOC, LIVE_DOC,
+  Conversation, ConversationEntryQuery, Harness, InboxItem, INBOX_DOC, LIVE_DOC,
 };
 use eukhe_durable::session::{SessionError, SessionResult, Tx};
 use eukhe_durable::types::{ConversationId, SubmissionId, SubmissionStatus, TaskId};
@@ -36,10 +36,10 @@ use super::docs::{LoopDoc, LoopYield, LOOP_MODE_DOC};
 use super::LOOP_NOTICE_CUSTOM_TYPE;
 use crate::autonomous::{now_millis, GateCommandRunner};
 use crate::durable::acceptance::{
-    read_answer, workspace_files, Judge, JudgeQuestion, JudgeReply, JudgeRequest,
+  read_answer, workspace_files, Judge, JudgeQuestion, JudgeReply, JudgeRequest,
 };
 use crate::durable::autonomous::{
-    continuation_held, conversation_of, open_doc, read_doc, write_doc,
+  continuation_held, conversation_of, open_doc, read_doc, write_doc,
 };
 use crate::durable::entries::custom_entry_draft;
 use crate::durable::HarnessCell;
@@ -62,152 +62,155 @@ const MAX_FILES_CHARS: usize = 24_000;
 /// budget funds one more turn (blocking: ledger file IO).
 #[derive(Clone)]
 pub(crate) struct LoopHost {
-    pub(crate) harness: HarnessCell,
-    pub(crate) gates: Arc<dyn GateCommandRunner>,
-    pub(crate) judge: Arc<dyn Judge>,
-    pub(crate) cwd: PathBuf,
-    pub(crate) funded: Arc<dyn Fn() -> bool + Send + Sync>,
+  pub(crate) harness: HarnessCell,
+  pub(crate) gates: Arc<dyn GateCommandRunner>,
+  pub(crate) judge: Arc<dyn Judge>,
+  pub(crate) cwd: PathBuf,
+  pub(crate) funded: Arc<dyn Fn() -> bool + Send + Sync>,
 }
 
 /// The text of an answer: its text blocks.
 fn answer_text(message: &AssistantMessage) -> String {
-    message.content.content_text("\n").into_owned()
+  message.content.content_text("\n").into_owned()
 }
 
 /// `text` cut to `max` chars.
 fn cut(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text.to_owned();
-    }
-    let prefix: String = text.chars().take(max).collect();
-    format!("{prefix}\n... [truncated]")
+  if text.chars().count() <= max {
+    return text.to_owned();
+  }
+  let prefix: String = text.chars().take(max).collect();
+  format!("{prefix}\n... [truncated]")
 }
 
 /// The judge's reason: its reply after the PASS or FAIL that opens it.
 fn reason(reply: &str) -> String {
-    let rest = reply
-        .trim_start()
-        .trim_start_matches(|c: char| c.is_ascii_alphabetic());
-    rest.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, ':' | '.' | '-' | ','))
-        .trim()
-        .to_owned()
+  let rest = reply
+    .trim_start()
+    .trim_start_matches(|c: char| c.is_ascii_alphabetic());
+  rest
+    .trim_start_matches(|c: char| c.is_whitespace() || matches!(c, ':' | '.' | '-' | ','))
+    .trim()
+    .to_owned()
 }
 
 /// Where a decision is carried out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mode {
-    /// At the final answer of this generation task: an iteration starts as
-    /// the answer's continuation.
-    Yield(TaskId),
-    /// Outside a run: an iteration starts as a submission.
-    Idle,
+  /// At the final answer of this generation task: an iteration starts as
+  /// the answer's continuation.
+  Yield(TaskId),
+  /// Outside a run: an iteration starts as a submission.
+  Idle,
 }
 
 /// A fresh send settles through the run-end observer. Only a resumed
 /// submission takes its outcome from the stored status.
 enum Delivery {
-    Fresh,
-    Resume,
+  Fresh,
+  Resume,
 }
 
 /// What happened, before the facts the commit adds (the clock, the
 /// iteration the state names).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Input {
-    Enter {
-        limit: Option<LoopLimit>,
-        condition: Option<LoopCondition>,
-        prompt: Option<String>,
-    },
-    Stop,
-    Abort,
-    Prompt {
-        task_id: TaskId,
-    },
-    /// The turn in flight settled.
-    TurnSettled(TurnOutcome),
-    Judged {
-        iteration: u64,
-        evidence: LoopEvidence,
-        output: String,
-    },
-    /// Take up the pending work.
-    TakeUp,
+  Enter {
+    limit: Option<LoopLimit>,
+    condition: Option<LoopCondition>,
+    prompt: Option<String>,
+  },
+  Stop,
+  Abort,
+  Prompt {
+    task_id: TaskId,
+  },
+  /// The turn in flight settled.
+  TurnSettled(TurnOutcome),
+  Judged {
+    iteration: u64,
+    evidence: LoopEvidence,
+    output: String,
+  },
+  /// Take up the pending work.
+  TakeUp,
 }
 
 /// Capture the admission boundary in the commit that starts the wait. An
 /// input already queued may reach the transcript only after that commit.
 async fn waiting_after(
-    tx: &Tx,
-    conversation_id: ConversationId,
+  tx: &Tx,
+  conversation_id: ConversationId,
 ) -> SessionResult<Option<SubmissionId>> {
-    let (_, live) = open_doc(tx, &LIVE_DOC, conversation_id).await?;
-    let (_, inbox) = open_doc(tx, &INBOX_DOC, conversation_id).await?;
-    Ok(live
-        .run
-        .into_iter()
-        .flat_map(|run| run.inputs)
-        .chain(inbox.items.last().map(InboxItem::id))
-        .max())
+  let (_, live) = open_doc(tx, &LIVE_DOC, conversation_id).await?;
+  let (_, inbox) = open_doc(tx, &INBOX_DOC, conversation_id).await?;
+  Ok(
+    live
+      .run
+      .into_iter()
+      .flat_map(|run| run.inputs)
+      .chain(inbox.items.last().map(InboxItem::id))
+      .max(),
+  )
 }
 
 /// Read the input this generation answers, not a previous turn's prompt.
 /// Admission order distinguishes prompts even in the same millisecond.
 async fn prompt_to_adopt(
-    tx: &Tx,
-    conversation_id: ConversationId,
-    task_id: TaskId,
-    doc: &LoopDoc,
+  tx: &Tx,
+  conversation_id: ConversationId,
+  task_id: TaskId,
+  doc: &LoopDoc,
 ) -> SessionResult<Option<String>> {
-    if !doc.waiting_for_prompt() {
-        return Ok(None);
-    }
-    let (_, live) = open_doc(tx, &LIVE_DOC, conversation_id).await?;
-    let Some(run) = live.run.filter(|run| run.task_id == task_id) else {
-        return Ok(None);
-    };
-    let Some(&input) = run.inputs.last() else {
-        return Ok(None);
-    };
-    if doc.waiting_after.is_some_and(|last| input <= last) {
-        return Ok(None);
-    }
-    let Some(id) = tx
-        .submission(input)
-        .await?
-        .and_then(|row| row.state.entry())
-    else {
-        return Ok(None);
-    };
-    let Some(entry) = tx.typed_entry(&USER_ENTRY, id).await? else {
-        return Ok(None);
-    };
-    let Some(Message::User(user)) = entry.model.as_ref().and_then(|model| model.first()) else {
-        return Ok(None);
-    };
-    if entry.data().origin != InputOrigin::User
-        || doc
-            .waiting_since_ms
-            .is_some_and(|since| user.timestamp <= since)
-    {
-        return Ok(None);
-    }
-    let text = user.content.content_text("\n").into_owned();
-    Ok((!text.trim().is_empty()).then_some(text))
+  if !doc.waiting_for_prompt() {
+    return Ok(None);
+  }
+  let (_, live) = open_doc(tx, &LIVE_DOC, conversation_id).await?;
+  let Some(run) = live.run.filter(|run| run.task_id == task_id) else {
+    return Ok(None);
+  };
+  let Some(&input) = run.inputs.last() else {
+    return Ok(None);
+  };
+  if doc.waiting_after.is_some_and(|last| input <= last) {
+    return Ok(None);
+  }
+  let Some(id) = tx
+    .submission(input)
+    .await?
+    .and_then(|row| row.state.entry())
+  else {
+    return Ok(None);
+  };
+  let Some(entry) = tx.typed_entry(&USER_ENTRY, id).await? else {
+    return Ok(None);
+  };
+  let Some(Message::User(user)) = entry.model.as_ref().and_then(|model| model.first()) else {
+    return Ok(None);
+  };
+  if entry.data().origin != InputOrigin::User
+    || doc
+      .waiting_since_ms
+      .is_some_and(|since| user.timestamp <= since)
+  {
+    return Ok(None);
+  }
+  let text = user.content.content_text("\n").into_owned();
+  Ok((!text.trim().is_empty()).then_some(text))
 }
 
 /// The facts of one decision that Rust gathers outside the commit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Facts {
-    /// The session is not idle: queued user input, unsettled children or
-    /// workflow runs, or (outside a run) a run in flight.
-    pub(crate) blocked: bool,
-    /// The budget funds one more turn.
-    pub(crate) funded: bool,
+  /// The session is not idle: queued user input, unsettled children or
+  /// workflow runs, or (outside a run) a run in flight.
+  pub(crate) blocked: bool,
+  /// The budget funds one more turn.
+  pub(crate) funded: bool,
 }
 
 pub(crate) fn core_error(error: &eukhe_bend::Error) -> SessionError {
-    SessionError::error(format!("the loop's decision failed: {error}"))
+  SessionError::error(format!("the loop's decision failed: {error}"))
 }
 
 /// The marker line that closes an iteration's loop frame.
@@ -223,70 +226,70 @@ pub(crate) const LOOP_FRAME_END: &str = "[/loop]";
 /// compiled core's `Submit` text is carried unchanged inside the frame.
 #[must_use]
 pub(super) fn iteration_prompt(
-    doc: &LoopDoc,
-    iteration: u64,
-    prompt: &str,
+  doc: &LoopDoc,
+  iteration: u64,
+  prompt: &str,
 ) -> (String, InputOrigin) {
-    let state = &doc.state;
-    let left = state
-        .remaining
-        .map_or_default(|left| format!(", {left} turns left"));
-    let condition = match &state.condition {
-        Some(condition) => {
-            let (flag, ends) = if condition.until {
-                ("--until", "the loop ends when it holds")
-            } else {
-                ("--while", "the loop ends when it no longer holds")
-            };
-            let checked = if condition.stated {
-                "a judge checks it against each reply"
-            } else {
-                "the command runs after every turn"
-            };
-            format!(" {flag}: {} — {ends}; {checked}", condition.command)
+  let state = &doc.state;
+  let left = state
+    .remaining
+    .map_or_default(|left| format!(", {left} turns left"));
+  let condition = match &state.condition {
+    Some(condition) => {
+      let (flag, ends) = if condition.until {
+        ("--until", "the loop ends when it holds")
+      } else {
+        ("--while", "the loop ends when it no longer holds")
+      };
+      let checked = if condition.stated {
+        "a judge checks it against each reply"
+      } else {
+        "the command runs after every turn"
+      };
+      format!(" {flag}: {} — {ends}; {checked}", condition.command)
+    }
+    None => String::new(),
+  };
+  let last = match state.last_check {
+    Some(check) => {
+      let shown = EvidenceView::Prompt.describe(check.evidence);
+      match doc
+        .check_output
+        .as_deref()
+        .filter(|output| !output.trim().is_empty())
+      {
+        Some(output) => {
+          format!(
+            "Last check at iteration {}: {shown}: {output}\n",
+            check.iteration
+          )
         }
-        None => String::new(),
-    };
-    let last = match state.last_check {
-        Some(check) => {
-            let shown = EvidenceView::Prompt.describe(check.evidence);
-            match doc
-                .check_output
-                .as_deref()
-                .filter(|output| !output.trim().is_empty())
-            {
-                Some(output) => {
-                    format!(
-                        "Last check at iteration {}: {shown}: {output}\n",
-                        check.iteration
-                    )
-                }
-                None => format!("Last check at iteration {}: {shown}.\n", check.iteration),
-            }
-        }
-        None => String::new(),
-    };
-    let text = format!(
-        "[loop iteration {iteration}{left}{condition}]\n{last}This repetition is the loop, \
+        None => format!("Last check at iteration {}: {shown}.\n", check.iteration),
+      }
+    }
+    None => String::new(),
+  };
+  let text = format!(
+    "[loop iteration {iteration}{left}{condition}]\n{last}This repetition is the loop, \
          never a new message from the user: work toward the state that ends the loop, and end \
          the reply by saying plainly whether the condition holds now.\n{LOOP_FRAME_END}\n{prompt}"
-    );
-    (text, InputOrigin::Loop { iteration })
+  );
+  (text, InputOrigin::Loop { iteration })
 }
 
 /// The display row of a loop's end.
 fn notice_row(
-    text: String,
-    end: LoopEnd,
-    timestamp: u64,
+  text: String,
+  end: LoopEnd,
+  timestamp: u64,
 ) -> SessionResult<eukhe_durable::types::EntryDraft> {
-    Ok(custom_entry_draft(
-        LOOP_NOTICE_CUSTOM_TYPE,
-        UserContent::Text(text),
-        true,
-        Some(json!({ "end": end.as_str() })),
-        timestamp,
-    )?)
+  Ok(custom_entry_draft(
+    LOOP_NOTICE_CUSTOM_TYPE,
+    UserContent::Text(text),
+    true,
+    Some(json!({ "end": end.as_str() })),
+    timestamp,
+  )?)
 }
 
 /// One decision in one commit: the event built from `input`, `facts` and
@@ -299,449 +302,438 @@ fn notice_row(
 ///
 /// The core's refusal (a number past the wire), or commit failures.
 pub(crate) async fn decide(
-    conversation: &Conversation,
-    input: Input,
-    facts: Facts,
-    mode: Mode,
-    notice: bool,
-    cx: &Context,
+  conversation: &Conversation,
+  input: Input,
+  facts: Facts,
+  mode: Mode,
+  notice: bool,
+  cx: &Context,
 ) -> SessionResult<(LoopDoc, LoopAct)> {
-    let conversation_id = conversation.id();
-    conversation
-        .commit(
-            move |tx| async move {
-                let now = now_millis();
-                let (draft, before) = open_doc(&tx, &LOOP_MODE_DOC, conversation_id).await?;
-                let mut doc = before.clone();
-                let event = match input {
-                    Input::Enter {
-                        limit,
-                        condition,
-                        prompt,
-                    } => LoopEvent::Enter {
-                        limit,
-                        condition,
-                        prompt,
-                        now_ms: now,
-                    },
-                    Input::Stop => LoopEvent::Stop,
-                    Input::Abort => LoopEvent::Abort,
-                    Input::Prompt { task_id } => {
-                        let Some(text) =
-                            prompt_to_adopt(&tx, conversation_id, task_id, &before).await?
-                        else {
-                            return Ok((before, LoopAct::Rest));
-                        };
-                        LoopEvent::Prompt { text }
-                    }
-                    Input::TurnSettled(outcome) => match before.state.phase {
-                        LoopPhase::Turn => LoopEvent::Settled {
-                            iteration: before.state.iteration,
-                            outcome,
-                            blocked: facts.blocked,
-                            now_ms: now,
-                            funded: facts.funded,
-                        },
-                        // The turn settled before and its check never
-                        // answered: take the check up.
-                        LoopPhase::Judging => LoopEvent::Restart,
-                        LoopPhase::Off
-                        | LoopPhase::Armed
-                        | LoopPhase::Paused
-                        | LoopPhase::Ended { .. } => return Ok((before, LoopAct::Rest)),
-                    },
-                    Input::Judged {
-                        iteration,
-                        evidence,
-                        output,
-                    } => {
-                        doc.check_output = (!output.trim().is_empty()).then_some(output);
-                        LoopEvent::Judged {
-                            iteration,
-                            evidence,
-                            blocked: facts.blocked,
-                            now_ms: now,
-                            funded: facts.funded,
-                        }
-                    }
-                    Input::TakeUp => LoopEvent::Restart,
-                };
-                let (next, act) = step(&before.state, &event).map_err(|e| core_error(&e))?;
-                doc.state = next;
-                if let (LoopEvent::Enter { limit, .. }, false) = (event, before.state.phase.is_on())
-                {
-                    // A new loop: nothing of the last one stays.
-                    doc = LoopDoc {
-                        state: doc.state,
-                        loop_id: Some(format!("{now:x}")),
-                        limit,
-                        started_at_ms: Some(now),
-                        ..LoopDoc::default()
-                    };
-                    doc.message = Some(enabled_message(&doc));
-                }
-                if doc.waiting_for_prompt() && doc.state.phase != before.state.phase {
-                    doc.waiting_after = waiting_after(&tx, conversation_id).await?;
-                    doc.waiting_since_ms = None;
-                }
-                match &act {
-                    LoopAct::Report(end) => {
-                        let text = end_message(&doc, *end);
-                        doc.message = Some(text.clone());
-                        doc.yield_record = None;
-                        doc.held = false;
-                        if notice {
-                            tx.append_entry(conversation_id, notice_row(text, *end, now)?)
-                                .await?;
-                        }
-                    }
-                    LoopAct::Submit { iteration, .. } => {
-                        doc.yield_record = match mode {
-                            Mode::Yield(task_id) => Some(LoopYield {
-                                task_id,
-                                iteration: *iteration,
-                            }),
-                            Mode::Idle => None,
-                        };
-                    }
-                    LoopAct::Adopt { iteration } => {
-                        doc.adopted = Some(*iteration);
-                        doc.waiting_after = None;
-                        doc.waiting_since_ms = None;
-                    }
-                    LoopAct::Rest
-                    | LoopAct::Judge { .. }
-                    | LoopAct::Resume { .. }
-                    | LoopAct::Defer => {}
-                }
-                if doc != before {
-                    write_doc(&draft, &doc)?;
-                }
-                Ok((doc, act))
+  let conversation_id = conversation.id();
+  conversation
+    .commit(
+      move |tx| async move {
+        let now = now_millis();
+        let (draft, before) = open_doc(&tx, &LOOP_MODE_DOC, conversation_id).await?;
+        let mut doc = before.clone();
+        let event = match input {
+          Input::Enter {
+            limit,
+            condition,
+            prompt,
+          } => LoopEvent::Enter {
+            limit,
+            condition,
+            prompt,
+            now_ms: now,
+          },
+          Input::Stop => LoopEvent::Stop,
+          Input::Abort => LoopEvent::Abort,
+          Input::Prompt { task_id } => {
+            let Some(text) = prompt_to_adopt(&tx, conversation_id, task_id, &before).await? else {
+              return Ok((before, LoopAct::Rest));
+            };
+            LoopEvent::Prompt { text }
+          }
+          Input::TurnSettled(outcome) => match before.state.phase {
+            LoopPhase::Turn => LoopEvent::Settled {
+              iteration: before.state.iteration,
+              outcome,
+              blocked: facts.blocked,
+              now_ms: now,
+              funded: facts.funded,
             },
-            cx,
-        )
-        .await
+            // The turn settled before and its check never
+            // answered: take the check up.
+            LoopPhase::Judging => LoopEvent::Restart,
+            LoopPhase::Off | LoopPhase::Armed | LoopPhase::Paused | LoopPhase::Ended { .. } => {
+              return Ok((before, LoopAct::Rest))
+            }
+          },
+          Input::Judged {
+            iteration,
+            evidence,
+            output,
+          } => {
+            doc.check_output = (!output.trim().is_empty()).then_some(output);
+            LoopEvent::Judged {
+              iteration,
+              evidence,
+              blocked: facts.blocked,
+              now_ms: now,
+              funded: facts.funded,
+            }
+          }
+          Input::TakeUp => LoopEvent::Restart,
+        };
+        let (next, act) = step(&before.state, &event).map_err(|e| core_error(&e))?;
+        doc.state = next;
+        if let (LoopEvent::Enter { limit, .. }, false) = (event, before.state.phase.is_on()) {
+          // A new loop: nothing of the last one stays.
+          doc = LoopDoc {
+            state: doc.state,
+            loop_id: Some(format!("{now:x}")),
+            limit,
+            started_at_ms: Some(now),
+            ..LoopDoc::default()
+          };
+          doc.message = Some(enabled_message(&doc));
+        }
+        if doc.waiting_for_prompt() && doc.state.phase != before.state.phase {
+          doc.waiting_after = waiting_after(&tx, conversation_id).await?;
+          doc.waiting_since_ms = None;
+        }
+        match &act {
+          LoopAct::Report(end) => {
+            let text = end_message(&doc, *end);
+            doc.message = Some(text.clone());
+            doc.yield_record = None;
+            doc.held = false;
+            if notice {
+              tx.append_entry(conversation_id, notice_row(text, *end, now)?)
+                .await?;
+            }
+          }
+          LoopAct::Submit { iteration, .. } => {
+            doc.yield_record = match mode {
+              Mode::Yield(task_id) => Some(LoopYield {
+                task_id,
+                iteration: *iteration,
+              }),
+              Mode::Idle => None,
+            };
+          }
+          LoopAct::Adopt { iteration } => {
+            doc.adopted = Some(*iteration);
+            doc.waiting_after = None;
+            doc.waiting_since_ms = None;
+          }
+          LoopAct::Rest | LoopAct::Judge { .. } | LoopAct::Resume { .. } | LoopAct::Defer => {}
+        }
+        if doc != before {
+          write_doc(&draft, &doc)?;
+        }
+        Ok((doc, act))
+      },
+      cx,
+    )
+    .await
 }
 
 impl LoopHost {
-    /// The conversation `conversation_id` of the open Harness.
-    pub(crate) async fn conversation(
-        &self,
-        conversation_id: ConversationId,
-        cx: &Context,
-    ) -> SessionResult<Conversation> {
-        conversation_of(&self.harness.require()?, conversation_id, cx).await
-    }
+  /// The conversation `conversation_id` of the open Harness.
+  pub(crate) async fn conversation(
+    &self,
+    conversation_id: ConversationId,
+    cx: &Context,
+  ) -> SessionResult<Conversation> {
+    conversation_of(&self.harness.require()?, conversation_id, cx).await
+  }
 
-    /// The facts of a decision in `mode` on `conversation_id`.
-    pub(crate) async fn facts(
-        &self,
-        harness: &Harness,
-        conversation_id: ConversationId,
-        mode: Mode,
-        cx: &Context,
-    ) -> SessionResult<Facts> {
-        let mut blocked = continuation_held(harness, conversation_id, cx).await?;
-        if mode == Mode::Idle && !blocked {
-            blocked = read_doc(harness, &LIVE_DOC, conversation_id, cx)
-                .await?
-                .is_some_and(|live| live.run.is_some());
-        }
-        let funded = Arc::clone(&self.funded);
-        let funded = tokio::task::spawn_blocking(move || funded())
-            .await
-            .map_err(SessionError::other)?;
-        Ok(Facts { blocked, funded })
+  /// The facts of a decision in `mode` on `conversation_id`.
+  pub(crate) async fn facts(
+    &self,
+    harness: &Harness,
+    conversation_id: ConversationId,
+    mode: Mode,
+    cx: &Context,
+  ) -> SessionResult<Facts> {
+    let mut blocked = continuation_held(harness, conversation_id, cx).await?;
+    if mode == Mode::Idle && !blocked {
+      blocked = read_doc(harness, &LIVE_DOC, conversation_id, cx)
+        .await?
+        .is_some_and(|live| live.run.is_some());
     }
+    let funded = Arc::clone(&self.funded);
+    let funded = tokio::task::spawn_blocking(move || funded())
+      .await
+      .map_err(SessionError::other)?;
+    Ok(Facts { blocked, funded })
+  }
 
-    /// Run the condition command once and read its evidence: the exit
-    /// status, never the output.
-    async fn check(&self, condition: &LoopCondition) -> (LoopEvidence, String) {
-        match self
-            .gates
-            .run_gate(&condition.command, CONDITION_TIMEOUT_MS)
-            .await
-        {
-            Err(error) => (LoopEvidence::SpawnFailed, format!("{error:#}")),
-            Ok(run) if run.timed_out => (LoopEvidence::TimedOut, String::new()),
-            Ok(run) => {
-                let output = if run.stdout.trim().is_empty() {
-                    run.stderr
-                } else {
-                    run.stdout
-                };
-                let evidence = run
-                    .status
-                    .and_then(|code| u64::try_from(code).ok())
-                    .map_or(LoopEvidence::NoStatus, |code| LoopEvidence::Exited { code });
-                (evidence, output)
-            }
-        }
+  /// Run the condition command once and read its evidence: the exit
+  /// status, never the output.
+  async fn check(&self, condition: &LoopCondition) -> (LoopEvidence, String) {
+    match self
+      .gates
+      .run_gate(&condition.command, CONDITION_TIMEOUT_MS)
+      .await
+    {
+      Err(error) => (LoopEvidence::SpawnFailed, format!("{error:#}")),
+      Ok(run) if run.timed_out => (LoopEvidence::TimedOut, String::new()),
+      Ok(run) => {
+        let output = if run.stdout.trim().is_empty() {
+          run.stderr
+        } else {
+          run.stdout
+        };
+        let evidence = run
+          .status
+          .and_then(|code| u64::try_from(code).ok())
+          .map_or(LoopEvidence::NoStatus, |code| LoopEvidence::Exited { code });
+        (evidence, output)
+      }
     }
+  }
 
-    /// Whether the shell that runs condition commands finds `word`: an
-    /// executable on PATH or a shell builtin (`type -t`). A lookup that
-    /// cannot run finds nothing.
-    pub(crate) async fn resolves(&self, word: &str) -> bool {
-        let quoted = format!("'{}'", word.replace('\'', r"'\''"));
-        self.gates
-            .run_gate(&format!("type -t -- {quoted}"), LOOKUP_TIMEOUT_MS)
-            .await
-            .is_ok_and(|run| {
-                !run.timed_out
-                    && run.status == Some(0)
-                    && matches!(run.stdout.trim(), "file" | "builtin")
-            })
+  /// Whether the shell that runs condition commands finds `word`: an
+  /// executable on PATH or a shell builtin (`type -t`). A lookup that
+  /// cannot run finds nothing.
+  pub(crate) async fn resolves(&self, word: &str) -> bool {
+    let quoted = format!("'{}'", word.replace('\'', r"'\''"));
+    self
+      .gates
+      .run_gate(&format!("type -t -- {quoted}"), LOOKUP_TIMEOUT_MS)
+      .await
+      .is_ok_and(|run| {
+        !run.timed_out && run.status == Some(0) && matches!(run.stdout.trim(), "file" | "builtin")
+      })
+  }
+
+  /// The final answer of the turn that settled: `answer` when the hook
+  /// holds it, else the newest answer in the transcript.
+  async fn final_answer(
+    &self,
+    conversation: &Conversation,
+    answer: Option<&AssistantMessage>,
+    cx: &Context,
+  ) -> SessionResult<Option<String>> {
+    if let Some(answer) = answer {
+      return Ok(Some(answer_text(answer)));
     }
+    let page = conversation
+      .entries(ConversationEntryQuery::default(), RECENT_ENTRIES, None, cx)
+      .await?;
+    // Newest first.
+    Ok(
+      page
+        .items
+        .iter()
+        .filter(|entry| entry.kind == ASSISTANT_ENTRY.kind())
+        .find_map(|entry| match entry.model.as_ref()?.first()? {
+          Message::Assistant(message) => Some(answer_text(message)),
+          _ => None,
+        }),
+    )
+  }
 
-    /// The final answer of the turn that settled: `answer` when the hook
-    /// holds it, else the newest answer in the transcript.
-    async fn final_answer(
-        &self,
-        conversation: &Conversation,
-        answer: Option<&AssistantMessage>,
-        cx: &Context,
-    ) -> SessionResult<Option<String>> {
-        if let Some(answer) = answer {
-            return Ok(Some(answer_text(answer)));
-        }
-        let page = conversation
-            .entries(ConversationEntryQuery::default(), RECENT_ENTRIES, None, cx)
-            .await?;
-        // Newest first.
-        Ok(page
-            .items
-            .iter()
-            .filter(|entry| entry.kind == ASSISTANT_ENTRY.kind())
-            .find_map(|entry| match entry.model.as_ref()?.first()? {
-                Message::Assistant(message) => Some(answer_text(message)),
-                _ => None,
-            }))
+  /// Ask the judge whether the stated condition holds: the evidence is
+  /// the turn's final answer and the workspace's changes, gathered here;
+  /// no word of the condition runs. A judge that fails or answers
+  /// neither PASS nor FAIL could not rule.
+  ///
+  /// # Errors
+  ///
+  /// `cx` was cancelled (nothing is learned: the check runs again), or a
+  /// read failure.
+  async fn rule(
+    &self,
+    conversation: &Conversation,
+    condition: &LoopCondition,
+    answer: Option<&AssistantMessage>,
+    cx: &Context,
+  ) -> SessionResult<(LoopEvidence, String)> {
+    let mut parts = Vec::new();
+    parts.push(
+      self
+        .final_answer(conversation, answer, cx)
+        .await?
+        .map_or_else(
+          || "The last turn has no final answer.".to_owned(),
+          |text| {
+            format!(
+              "The worker's final answer of its last turn (its own account):\n{}",
+              cut(&text, MAX_ANSWER_CHARS)
+            )
+          },
+        ),
+    );
+    let snapshot = self.gates.capture_snapshot().await;
+    parts.extend(snapshot.as_ref().map(|snapshot| {
+      cut(
+        &format!(
+          "`git status --porcelain`:\n{}\n\n`git diff HEAD`:\n{}",
+          snapshot.status.replace('\0', "\n"),
+          snapshot.diff
+        ),
+        MAX_CHANGES_CHARS,
+      )
+    }));
+    match workspace_files(&self.cwd, MAX_FILES_CHARS).await {
+      Some(files) => parts.push(files),
+      None if snapshot.is_none() => {
+        parts.push("The harness could not read the workspace.".to_owned());
+      }
+      None => {}
     }
+    let reply = self
+      .judge
+      .judge(
+        JudgeRequest {
+          conversation_id: conversation.id(),
+          question: JudgeQuestion::Stated(condition.command.clone()),
+          evidence: parts.join("\n\n"),
+          model: None,
+        },
+        cx,
+      )
+      .await;
+    if reply == JudgeReply::Stopped {
+      if let Some(reason) = cx.abort_signal().and_then(|signal| signal.reason()) {
+        return Err(SessionError::Aborted(reason));
+      }
+    }
+    Ok(match (read_answer(&reply), reply) {
+      (Answer::Yes, JudgeReply::Text(text)) => (LoopEvidence::Ruled { met: true }, reason(&text)),
+      (Answer::No, JudgeReply::Text(text)) => (LoopEvidence::Ruled { met: false }, reason(&text)),
+      (_, JudgeReply::Stopped) => (LoopEvidence::Cancelled, String::new()),
+      (_, JudgeReply::Unavailable(why)) => (LoopEvidence::Unruled, why),
+      (_, JudgeReply::Text(text)) => (
+        LoopEvidence::Unruled,
+        format!(
+          "its reply starts with neither PASS nor FAIL: {}",
+          text.trim()
+        ),
+      ),
+    })
+  }
 
-    /// Ask the judge whether the stated condition holds: the evidence is
-    /// the turn's final answer and the workspace's changes, gathered here;
-    /// no word of the condition runs. A judge that fails or answers
-    /// neither PASS nor FAIL could not rule.
-    ///
-    /// # Errors
-    ///
-    /// `cx` was cancelled (nothing is learned: the check runs again), or a
-    /// read failure.
-    async fn rule(
-        &self,
-        conversation: &Conversation,
-        condition: &LoopCondition,
-        answer: Option<&AssistantMessage>,
-        cx: &Context,
-    ) -> SessionResult<(LoopEvidence, String)> {
-        let mut parts = Vec::new();
-        parts.push(
-            self.final_answer(conversation, answer, cx)
-                .await?
-                .map_or_else(
-                    || "The last turn has no final answer.".to_owned(),
-                    |text| {
-                        format!(
-                            "The worker's final answer of its last turn (its own account):\n{}",
-                            cut(&text, MAX_ANSWER_CHARS)
-                        )
-                    },
-                ),
+  /// Send an iteration with a stable request id: a second send queues
+  /// nothing. A refused submission is a failed turn, never a pause.
+  async fn send(
+    delivery: Delivery,
+    conversation: &Conversation,
+    doc: &LoopDoc,
+    iteration: u64,
+    text: &str,
+    cx: &Context,
+  ) -> Option<TurnOutcome> {
+    let request_id = turn_request_id(doc, iteration, doc.resends);
+    let (text, origin) = iteration_prompt(doc, iteration, text);
+    let sent = async {
+      let submission = conversation
+        .submit(
+          InputSubmissionDraft {
+            request_id: Some(request_id),
+            content: UserContent::Text(text),
+            when_busy: Some(WhenBusy::FollowUp),
+            origin,
+            entry: None,
+          },
+          cx,
+        )
+        .await?;
+      Ok::<_, SessionError>(submission.status(cx).await?.state.status())
+    }
+    .await;
+    match (delivery, sent) {
+      (_, Err(error)) => {
+        tracing::warn!(
+            target: "eukhe.loop",
+            "the session refused iteration {iteration}'s submission, a failed turn: {error}"
         );
-        let snapshot = self.gates.capture_snapshot().await;
-        parts.extend(snapshot.as_ref().map(|snapshot| {
-            cut(
-                &format!(
-                    "`git status --porcelain`:\n{}\n\n`git diff HEAD`:\n{}",
-                    snapshot.status.replace('\0', "\n"),
-                    snapshot.diff
-                ),
-                MAX_CHANGES_CHARS,
-            )
-        }));
-        match workspace_files(&self.cwd, MAX_FILES_CHARS).await {
-            Some(files) => parts.push(files),
-            None if snapshot.is_none() => {
-                parts.push("The harness could not read the workspace.".to_owned());
-            }
-            None => {}
-        }
-        let reply = self
-            .judge
-            .judge(
-                JudgeRequest {
-                    conversation_id: conversation.id(),
-                    question: JudgeQuestion::Stated(condition.command.clone()),
-                    evidence: parts.join("\n\n"),
-                    model: None,
-                },
-                cx,
-            )
-            .await;
-        if reply == JudgeReply::Stopped {
-            if let Some(reason) = cx.abort_signal().and_then(|signal| signal.reason()) {
-                return Err(SessionError::Aborted(reason));
-            }
-        }
-        Ok(match (read_answer(&reply), reply) {
-            (Answer::Yes, JudgeReply::Text(text)) => {
-                (LoopEvidence::Ruled { met: true }, reason(&text))
-            }
-            (Answer::No, JudgeReply::Text(text)) => {
-                (LoopEvidence::Ruled { met: false }, reason(&text))
-            }
-            (_, JudgeReply::Stopped) => (LoopEvidence::Cancelled, String::new()),
-            (_, JudgeReply::Unavailable(why)) => (LoopEvidence::Unruled, why),
-            (_, JudgeReply::Text(text)) => (
-                LoopEvidence::Unruled,
-                format!(
-                    "its reply starts with neither PASS nor FAIL: {}",
-                    text.trim()
-                ),
-            ),
-        })
+        Some(TurnOutcome::Errored)
+      }
+      (Delivery::Fresh, Ok(_))
+      | (Delivery::Resume, Ok(SubmissionStatus::Queued | SubmissionStatus::Placed)) => None,
+      (Delivery::Resume, Ok(SubmissionStatus::Done)) => Some(TurnOutcome::Ran),
+      (Delivery::Resume, Ok(SubmissionStatus::Unanswered)) => Some(TurnOutcome::Errored),
     }
+  }
 
-    /// Send an iteration with a stable request id: a second send queues
-    /// nothing. A refused submission is a failed turn, never a pause.
-    async fn send(
-        delivery: Delivery,
-        conversation: &Conversation,
-        doc: &LoopDoc,
-        iteration: u64,
-        text: &str,
-        cx: &Context,
-    ) -> Option<TurnOutcome> {
-        let request_id = turn_request_id(doc, iteration, doc.resends);
-        let (text, origin) = iteration_prompt(doc, iteration, text);
-        let sent = async {
-            let submission = conversation
-                .submit(
-                    InputSubmissionDraft {
-                        request_id: Some(request_id),
-                        content: UserContent::Text(text),
-                        when_busy: Some(WhenBusy::FollowUp),
-                        origin,
-                        entry: None,
-                    },
-                    cx,
-                )
-                .await?;
-            Ok::<_, SessionError>(submission.status(cx).await?.state.status())
-        }
-        .await;
-        match (delivery, sent) {
-            (_, Err(error)) => {
-                tracing::warn!(
-                    target: "eukhe.loop",
-                    "the session refused iteration {iteration}'s submission, a failed turn: {error}"
-                );
-                Some(TurnOutcome::Errored)
+  /// Decide on `input`, then carry out every act it leads to: check the
+  /// condition (run its command, or ask the judge of a stated condition,
+  /// with `answer` the turn's final answer when the hook holds it) and
+  /// decide on its evidence, start the next iteration (as the
+  /// continuation this returns in [`Mode::Yield`], as a submission in
+  /// [`Mode::Idle`]), or take up a turn in flight.
+  ///
+  /// # Errors
+  ///
+  /// Read, commit or submission failures.
+  pub(crate) async fn drive(
+    &self,
+    conversation: &Conversation,
+    mut input: Input,
+    mode: Mode,
+    answer: Option<&AssistantMessage>,
+    cx: &Context,
+  ) -> SessionResult<Option<(String, InputOrigin)>> {
+    let harness = self.harness.require()?;
+    loop {
+      let facts = self.facts(&harness, conversation.id(), mode, cx).await?;
+      let (doc, act) = decide(conversation, input, facts, mode, true, cx).await?;
+      let settled = match (act, mode) {
+        (LoopAct::Judge { iteration }, _) => {
+          let (evidence, output) = match &doc.state.condition {
+            Some(condition) if condition.stated => {
+              self.rule(conversation, condition, answer, cx).await?
             }
-            (Delivery::Fresh, Ok(_))
-            | (Delivery::Resume, Ok(SubmissionStatus::Queued | SubmissionStatus::Placed)) => None,
-            (Delivery::Resume, Ok(SubmissionStatus::Done)) => Some(TurnOutcome::Ran),
-            (Delivery::Resume, Ok(SubmissionStatus::Unanswered)) => Some(TurnOutcome::Errored),
+            Some(condition) => self.check(condition).await,
+            None => (LoopEvidence::SpawnFailed, String::new()),
+          };
+          input = Input::Judged {
+            iteration,
+            evidence,
+            output,
+          };
+          continue;
         }
+        (LoopAct::Submit { iteration, text }, Mode::Yield(_)) => {
+          return Ok(Some(iteration_prompt(&doc, iteration, &text)));
+        }
+        (LoopAct::Submit { iteration, text }, Mode::Idle) => {
+          Self::send(Delivery::Fresh, conversation, &doc, iteration, &text, cx).await
+        }
+        (LoopAct::Resume { iteration, text }, Mode::Idle) => {
+          // An adopted prompt or a continuation is already in
+          // the transcript. Only a submission needs a resend.
+          let continued = doc
+            .yield_record
+            .is_some_and(|record| record.iteration == iteration);
+          if continued || doc.adopted == Some(iteration) {
+            Some(recorded_outcome(conversation, cx).await?)
+          } else {
+            Self::send(Delivery::Resume, conversation, &doc, iteration, &text, cx).await
+          }
+        }
+        (LoopAct::Resume { .. }, Mode::Yield(_))
+        | (LoopAct::Rest | LoopAct::Adopt { .. } | LoopAct::Report(_) | LoopAct::Defer, _) => None,
+      };
+      let Some(outcome) = settled else {
+        return Ok(None);
+      };
+      input = Input::TurnSettled(outcome);
     }
+  }
 
-    /// Decide on `input`, then carry out every act it leads to: check the
-    /// condition (run its command, or ask the judge of a stated condition,
-    /// with `answer` the turn's final answer when the hook holds it) and
-    /// decide on its evidence, start the next iteration (as the
-    /// continuation this returns in [`Mode::Yield`], as a submission in
-    /// [`Mode::Idle`]), or take up a turn in flight.
-    ///
-    /// # Errors
-    ///
-    /// Read, commit or submission failures.
-    pub(crate) async fn drive(
-        &self,
-        conversation: &Conversation,
-        mut input: Input,
-        mode: Mode,
-        answer: Option<&AssistantMessage>,
-        cx: &Context,
-    ) -> SessionResult<Option<(String, InputOrigin)>> {
-        let harness = self.harness.require()?;
-        loop {
-            let facts = self.facts(&harness, conversation.id(), mode, cx).await?;
-            let (doc, act) = decide(conversation, input, facts, mode, true, cx).await?;
-            let settled = match (act, mode) {
-                (LoopAct::Judge { iteration }, _) => {
-                    let (evidence, output) = match &doc.state.condition {
-                        Some(condition) if condition.stated => {
-                            self.rule(conversation, condition, answer, cx).await?
-                        }
-                        Some(condition) => self.check(condition).await,
-                        None => (LoopEvidence::SpawnFailed, String::new()),
-                    };
-                    input = Input::Judged {
-                        iteration,
-                        evidence,
-                        output,
-                    };
-                    continue;
-                }
-                (LoopAct::Submit { iteration, text }, Mode::Yield(_)) => {
-                    return Ok(Some(iteration_prompt(&doc, iteration, &text)));
-                }
-                (LoopAct::Submit { iteration, text }, Mode::Idle) => {
-                    Self::send(Delivery::Fresh, conversation, &doc, iteration, &text, cx).await
-                }
-                (LoopAct::Resume { iteration, text }, Mode::Idle) => {
-                    // An adopted prompt or a continuation is already in
-                    // the transcript. Only a submission needs a resend.
-                    let continued = doc
-                        .yield_record
-                        .is_some_and(|record| record.iteration == iteration);
-                    if continued || doc.adopted == Some(iteration) {
-                        Some(recorded_outcome(conversation, cx).await?)
-                    } else {
-                        Self::send(Delivery::Resume, conversation, &doc, iteration, &text, cx).await
-                    }
-                }
-                (LoopAct::Resume { .. }, Mode::Yield(_))
-                | (
-                    LoopAct::Rest | LoopAct::Adopt { .. } | LoopAct::Report(_) | LoopAct::Defer,
-                    _,
-                ) => None,
-            };
-            let Some(outcome) = settled else {
-                return Ok(None);
-            };
-            input = Input::TurnSettled(outcome);
-        }
+  /// Start iteration `iteration` as a submission. A submission the
+  /// session refuses is a failed turn: the loop counts it and goes on
+  /// (the check, the next iteration) or ends at the cap of failed turns;
+  /// it never pauses.
+  pub(crate) async fn start(
+    &self,
+    conversation: &Conversation,
+    doc: &LoopDoc,
+    iteration: u64,
+    text: String,
+    cx: &Context,
+  ) -> SessionResult<()> {
+    if let Some(outcome) =
+      Self::send(Delivery::Fresh, conversation, doc, iteration, &text, cx).await
+    {
+      self
+        .drive(
+          conversation,
+          Input::TurnSettled(outcome),
+          Mode::Idle,
+          None,
+          cx,
+        )
+        .await?;
     }
-
-    /// Start iteration `iteration` as a submission. A submission the
-    /// session refuses is a failed turn: the loop counts it and goes on
-    /// (the check, the next iteration) or ends at the cap of failed turns;
-    /// it never pauses.
-    pub(crate) async fn start(
-        &self,
-        conversation: &Conversation,
-        doc: &LoopDoc,
-        iteration: u64,
-        text: String,
-        cx: &Context,
-    ) -> SessionResult<()> {
-        if let Some(outcome) =
-            Self::send(Delivery::Fresh, conversation, doc, iteration, &text, cx).await
-        {
-            self.drive(
-                conversation,
-                Input::TurnSettled(outcome),
-                Mode::Idle,
-                None,
-                cx,
-            )
-            .await?;
-        }
-        Ok(())
-    }
+    Ok(())
+  }
 }
 
 /// How a turn whose prompt is in the transcript settled, as the
@@ -749,11 +741,11 @@ impl LoopHost {
 /// that ended its turn (`stop`) ran; an answer cut or failed, or no
 /// answer after the prompt, failed.
 async fn recorded_outcome(conversation: &Conversation, cx: &Context) -> SessionResult<TurnOutcome> {
-    let page = conversation
-        .entries(ConversationEntryQuery::default(), RECENT_ENTRIES, None, cx)
-        .await?;
-    // Newest first.
-    let ran = page
+  let page = conversation
+    .entries(ConversationEntryQuery::default(), RECENT_ENTRIES, None, cx)
+    .await?;
+  // Newest first.
+  let ran = page
         .items
         .iter()
         .find(|entry| entry.kind == ASSISTANT_ENTRY.kind() || entry.kind == USER_ENTRY.kind())
@@ -761,20 +753,20 @@ async fn recorded_outcome(conversation: &Conversation, cx: &Context) -> SessionR
         .is_some_and(|message| {
             matches!(message, Message::Assistant(answer) if answer.stop_reason == StopReason::Stop)
         });
-    Ok(if ran {
-        TurnOutcome::Ran
-    } else {
-        TurnOutcome::Errored
-    })
+  Ok(if ran {
+    TurnOutcome::Ran
+  } else {
+    TurnOutcome::Errored
+  })
 }
 
 /// The request id of iteration `iteration`'s turn of `doc`'s loop, sent
 /// again `resends` times before (a cut turn is sent again under a new id).
 pub(super) fn turn_request_id(doc: &LoopDoc, iteration: u64, resends: u64) -> String {
-    let loop_id = doc.loop_id.as_deref().unwrap_or("0");
-    if resends == 0 {
-        format!("loop:{loop_id}:{iteration}")
-    } else {
-        format!("loop:{loop_id}:{iteration}:{resends}")
-    }
+  let loop_id = doc.loop_id.as_deref().unwrap_or("0");
+  if resends == 0 {
+    format!("loop:{loop_id}:{iteration}")
+  } else {
+    format!("loop:{loop_id}:{iteration}:{resends}")
+  }
 }

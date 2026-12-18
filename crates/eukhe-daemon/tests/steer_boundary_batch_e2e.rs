@@ -24,20 +24,20 @@
 // dead-guard expect()s would add panic paths where silent wrap was
 // deliberate.
 #![allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss
+  clippy::cast_possible_truncation,
+  clippy::cast_possible_wrap,
+  clippy::cast_sign_loss,
+  clippy::cast_precision_loss
 )]
 // The fn-length threshold is a style gate, not correctness; the structure
 // campaign owns the god-fn splits as a follow-up.
 #![allow(clippy::too_many_lines)]
 // API-shape opinions, not defects; the surfaces are deliberate.
 #![allow(
-    clippy::unnecessary_wraps,
-    clippy::zero_sized_map_values,
-    clippy::struct_excessive_bools,
-    clippy::struct_field_names
+  clippy::unnecessary_wraps,
+  clippy::zero_sized_map_values,
+  clippy::struct_excessive_bools,
+  clippy::struct_field_names
 )]
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -57,8 +57,8 @@ use process::Daemon;
 /// the batch reply for the co-delivered prefix, the drip replies for the
 /// pre-fix one-per-boundary shape.
 fn faux_script(dir: &Path) -> PathBuf {
-    let path = dir.join("faux-script.json");
-    std::fs::write(
+  let path = dir.join("faux-script.json");
+  std::fs::write(
         &path,
         json!({
             "engine": "faux",
@@ -84,22 +84,22 @@ fn faux_script(dir: &Path) -> PathBuf {
         .to_string(),
     )
     .expect("write faux script");
-    path
+  path
 }
 
 fn spawn_supervisor(socket: &Path, agent_dir: &Path, script: &Path) -> Daemon {
-    std::fs::create_dir_all(agent_dir).expect("agent dir");
-    Daemon::spawn_bound(
-        supervisor_command(socket, agent_dir)
-            .env_remove("EUKHE_CODING_AGENT_DIR")
-            .env(eukhe_daemon::worker::WORKER_SCRIPT_ENV, script)
-            .env(
-                eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
-                "15000",
-            ),
-        socket,
-        Duration::from_secs(10),
-    )
+  std::fs::create_dir_all(agent_dir).expect("agent dir");
+  Daemon::spawn_bound(
+    supervisor_command(socket, agent_dir)
+      .env_remove("EUKHE_CODING_AGENT_DIR")
+      .env(eukhe_daemon::worker::WORKER_SCRIPT_ENV, script)
+      .env(
+        eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
+        "15000",
+      ),
+    socket,
+    Duration::from_secs(10),
+  )
 }
 
 #[path = "support/event_client.rs"]
@@ -110,216 +110,216 @@ type Client = event_client::Client<60, 120>;
 /// long turn's `agent_end`: the batch evidence.
 #[test]
 fn multi_steer_parked_mid_run_co_delivers_as_one_batched_turn() {
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let agent_dir = dir.path().join("agent");
-    let cwd = dir.path().join("work");
-    std::fs::create_dir_all(&cwd).expect("work dir");
-    let script = faux_script(dir.path());
-    let socket = dir.path().join("steer-batch.sock");
-    let supervisor = spawn_supervisor(&socket, &agent_dir, &script);
-    let mut client = Client::connect(&socket);
-    let created = client.send(
-        "c1",
-        &json!({
-            "type": "create",
-            "config": {
-                "cwd": cwd.to_string_lossy(),
-                "model": "faux-1",
-            },
-        }),
-    );
-    assert_eq!(created["success"], true, "create failed: {created}");
-    let session_id = created["data"]["id"]
-        .as_str()
-        .or_else(|| created["data"]["sessionId"].as_str())
-        .expect("session id")
-        .to_string();
-    let attached = client.send(
-        "a1",
-        &json!({ "type": "attach", "activeSessionId": session_id }),
-    );
-    assert_eq!(attached["success"], true, "attach failed: {attached}");
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let agent_dir = dir.path().join("agent");
+  let cwd = dir.path().join("work");
+  std::fs::create_dir_all(&cwd).expect("work dir");
+  let script = faux_script(dir.path());
+  let socket = dir.path().join("steer-batch.sock");
+  let supervisor = spawn_supervisor(&socket, &agent_dir, &script);
+  let mut client = Client::connect(&socket);
+  let created = client.send(
+    "c1",
+    &json!({
+        "type": "create",
+        "config": {
+            "cwd": cwd.to_string_lossy(),
+            "model": "faux-1",
+        },
+    }),
+  );
+  assert_eq!(created["success"], true, "create failed: {created}");
+  let session_id = created["data"]["id"]
+    .as_str()
+    .or_else(|| created["data"]["sessionId"].as_str())
+    .expect("session id")
+    .to_string();
+  let attached = client.send(
+    "a1",
+    &json!({ "type": "attach", "activeSessionId": session_id }),
+  );
+  assert_eq!(attached["success"], true, "attach failed: {attached}");
 
-    // The long turn starts: its first model response runs the sleep cell.
-    let started = client.send(
-        "p1",
-        &json!({ "type": "prompt", "activeSessionId": session_id, "message": "run the sleeps" }),
-    );
-    assert_eq!(started["success"], true, "prompt failed: {started}");
-    // Park the steers strictly mid-tool: the cell writes its start marker,
-    // then sleeps — every steer lands while the tool call runs.
-    let marker = cwd.join("sleep-one-started");
-    let deadline = Instant::now() + Duration::from_mins(3);
-    while Instant::now() < deadline {
-        if marker.exists() {
-            break;
-        }
-        client.drain_until_quiet(Duration::from_millis(300), Duration::from_secs(60));
+  // The long turn starts: its first model response runs the sleep cell.
+  let started = client.send(
+    "p1",
+    &json!({ "type": "prompt", "activeSessionId": session_id, "message": "run the sleeps" }),
+  );
+  assert_eq!(started["success"], true, "prompt failed: {started}");
+  // Park the steers strictly mid-tool: the cell writes its start marker,
+  // then sleeps — every steer lands while the tool call runs.
+  let marker = cwd.join("sleep-one-started");
+  let deadline = Instant::now() + Duration::from_mins(3);
+  while Instant::now() < deadline {
+    if marker.exists() {
+      break;
     }
-    assert!(
-        marker.exists(),
-        "the sleep cell never started; events: {:#?}",
-        client.events
+    client.drain_until_quiet(Duration::from_millis(300), Duration::from_secs(60));
+  }
+  assert!(
+    marker.exists(),
+    "the sleep cell never started; events: {:#?}",
+    client.events
+  );
+  for (id, message) in [
+    ("s1", "steer one"),
+    ("s2", "steer two"),
+    ("s3", "steer three"),
+  ] {
+    let steered = client.send(
+      id,
+      &json!({ "type": "steer", "activeSessionId": session_id, "message": message }),
     );
-    for (id, message) in [
-        ("s1", "steer one"),
-        ("s2", "steer two"),
-        ("s3", "steer three"),
-    ] {
-        let steered = client.send(
-            id,
-            &json!({ "type": "steer", "activeSessionId": session_id, "message": message }),
-        );
-        assert_eq!(steered["success"], true, "{id} failed: {steered}");
-    }
-    // The follow-up parks behind the steering lane (never merges in).
-    let follow = client.send(
-        "f1",
-        &json!({ "type": "follow_up", "activeSessionId": session_id, "message": "follow up last" }),
-    );
-    assert_eq!(follow["success"], true, "follow_up failed: {follow}");
+    assert_eq!(steered["success"], true, "{id} failed: {steered}");
+  }
+  // The follow-up parks behind the steering lane (never merges in).
+  let follow = client.send(
+    "f1",
+    &json!({ "type": "follow_up", "activeSessionId": session_id, "message": "follow up last" }),
+  );
+  assert_eq!(follow["success"], true, "follow_up failed: {follow}");
 
-    // Drain until the wire is quiet AND the follow-up row landed (the
-    // follow-up lane delivers behind the steering lane, so its row plus a
-    // quiet wire means the queue fully drained — true under either
-    // delivery shape).
-    let settled = Instant::now() + Duration::from_mins(3);
-    loop {
-        let before = client.events.len();
-        client.drain_until_quiet(Duration::from_millis(500), Duration::from_secs(60));
-        let drained_quiet = client.events.len() == before;
-        let texts = event_texts(&client.events);
-        if drained_quiet && texts.iter().any(|text| text == "follow up last") {
-            break;
-        }
-        assert!(
-            Instant::now() < settled,
-            "the queue never drained; events: {:#?}",
-            event_types(&client.events)
-        );
-    }
-    client.drain_until_quiet(Duration::from_secs(2), Duration::from_secs(60));
-
-    // Adapted to pi-durable: the tool boundary places the parked steers
-    // into the RUNNING run (its post-tools boundary; spec §6), so the
-    // long turn and the steer batch share the first run, and
-    // the follow-up (placed only at the run's final boundary) runs as its
-    // own: two agent_starts in all (not one per steer — the drip-feed),
-    // the steer rows before the first agent_end, the follow-up's row
-    // inside the second run.
-    let types = event_types(&client.events);
-    let agent_starts: Vec<usize> = types
-        .iter()
-        .enumerate()
-        .filter(|(_, t)| *t == "agent_start")
-        .map(|(index, _)| index)
-        .collect();
-    assert_eq!(
-        agent_starts.len(),
-        2,
-        "the long run carrying the steer batch, then the follow-up's own run: {types:?}"
-    );
-    let first_agent_end = types
-        .iter()
-        .position(|t| t == "agent_end")
-        .expect("the long run settled");
-    let steer_three_at =
-        row_index(&client.events, "user", "steer three").expect("steer three delivered");
-    let follow_up_row =
-        row_index(&client.events, "user", "follow up last").expect("the follow-up delivered");
-    assert!(
-        steer_three_at < first_agent_end
-            && first_agent_end < agent_starts[1]
-            && agent_starts[1] < follow_up_row,
-        "the batch rides the long run, the follow-up opens its own: {types:?}"
-    );
-
-    // The three steers co-delivered as consecutive user rows of the one
-    // batched turn, followed by ONE assistant reply addressing the batch
-    // — then the follow-up row and its own reply.
+  // Drain until the wire is quiet AND the follow-up row landed (the
+  // follow-up lane delivers behind the steering lane, so its row plus a
+  // quiet wire means the queue fully drained — true under either
+  // delivery shape).
+  let settled = Instant::now() + Duration::from_mins(3);
+  loop {
+    let before = client.events.len();
+    client.drain_until_quiet(Duration::from_millis(500), Duration::from_secs(60));
+    let drained_quiet = client.events.len() == before;
     let texts = event_texts(&client.events);
-    let steer_one = texts
-        .iter()
-        .position(|t| t == "steer one")
-        .expect("steer one delivered");
-    assert_eq!(
-        &texts[steer_one..steer_one + 3],
-        &[
-            "steer one".to_string(),
-            "steer two".to_string(),
-            "steer three".to_string()
-        ],
-        "the steers co-delivered as one chained batch: {texts:?}"
+    if drained_quiet && texts.iter().any(|text| text == "follow up last") {
+      break;
+    }
+    assert!(
+      Instant::now() < settled,
+      "the queue never drained; events: {:#?}",
+      event_types(&client.events)
     );
-    assert_eq!(
-        texts[steer_one + 3],
-        "batch reply for all three steers",
-        "ONE assistant reply addresses the whole batch: {texts:?}"
-    );
-    assert_eq!(
-        texts[steer_one + 4],
-        "follow up last",
-        "the follow-up delivers behind the batch, never merged: {texts:?}"
-    );
-    let rows = event_rows(&client.events);
-    let follow_up_at = rows
-        .iter()
-        .position(|(role, text)| role == "user" && text == "follow up last")
-        .expect("the follow-up row delivered");
-    assert_eq!(
-        rows[follow_up_at + 1].0,
-        "assistant",
-        "the follow-up's own turn carries its own reply: {rows:?}"
-    );
-    drop(supervisor);
+  }
+  client.drain_until_quiet(Duration::from_secs(2), Duration::from_secs(60));
+
+  // Adapted to pi-durable: the tool boundary places the parked steers
+  // into the RUNNING run (its post-tools boundary; spec §6), so the
+  // long turn and the steer batch share the first run, and
+  // the follow-up (placed only at the run's final boundary) runs as its
+  // own: two agent_starts in all (not one per steer — the drip-feed),
+  // the steer rows before the first agent_end, the follow-up's row
+  // inside the second run.
+  let types = event_types(&client.events);
+  let agent_starts: Vec<usize> = types
+    .iter()
+    .enumerate()
+    .filter(|(_, t)| *t == "agent_start")
+    .map(|(index, _)| index)
+    .collect();
+  assert_eq!(
+    agent_starts.len(),
+    2,
+    "the long run carrying the steer batch, then the follow-up's own run: {types:?}"
+  );
+  let first_agent_end = types
+    .iter()
+    .position(|t| t == "agent_end")
+    .expect("the long run settled");
+  let steer_three_at =
+    row_index(&client.events, "user", "steer three").expect("steer three delivered");
+  let follow_up_row =
+    row_index(&client.events, "user", "follow up last").expect("the follow-up delivered");
+  assert!(
+    steer_three_at < first_agent_end
+      && first_agent_end < agent_starts[1]
+      && agent_starts[1] < follow_up_row,
+    "the batch rides the long run, the follow-up opens its own: {types:?}"
+  );
+
+  // The three steers co-delivered as consecutive user rows of the one
+  // batched turn, followed by ONE assistant reply addressing the batch
+  // — then the follow-up row and its own reply.
+  let texts = event_texts(&client.events);
+  let steer_one = texts
+    .iter()
+    .position(|t| t == "steer one")
+    .expect("steer one delivered");
+  assert_eq!(
+    &texts[steer_one..steer_one + 3],
+    &[
+      "steer one".to_string(),
+      "steer two".to_string(),
+      "steer three".to_string()
+    ],
+    "the steers co-delivered as one chained batch: {texts:?}"
+  );
+  assert_eq!(
+    texts[steer_one + 3],
+    "batch reply for all three steers",
+    "ONE assistant reply addresses the whole batch: {texts:?}"
+  );
+  assert_eq!(
+    texts[steer_one + 4],
+    "follow up last",
+    "the follow-up delivers behind the batch, never merged: {texts:?}"
+  );
+  let rows = event_rows(&client.events);
+  let follow_up_at = rows
+    .iter()
+    .position(|(role, text)| role == "user" && text == "follow up last")
+    .expect("the follow-up row delivered");
+  assert_eq!(
+    rows[follow_up_at + 1].0,
+    "assistant",
+    "the follow-up's own turn carries its own reply: {rows:?}"
+  );
+  drop(supervisor);
 }
 
 fn event_types(events: &[Value]) -> Vec<String> {
-    events
-        .iter()
-        .filter_map(|event| event.get("type").and_then(Value::as_str))
-        .map(str::to_string)
-        .collect()
+  events
+    .iter()
+    .filter_map(|event| event.get("type").and_then(Value::as_str))
+    .map(str::to_string)
+    .collect()
 }
 
 /// The (role, text) of one `message_end` row.
 fn row_of(event: &Value) -> Option<(String, String)> {
-    if event.get("type").and_then(Value::as_str) != Some("message_end") {
-        return None;
-    }
-    let message = event.get("message")?;
-    let role = message.get("role").and_then(Value::as_str)?;
-    let text = match message.get("content") {
-        Some(Value::String(text)) => text.clone(),
-        Some(Value::Array(blocks)) => blocks
-            .iter()
-            .filter_map(|block| block.get("text").and_then(Value::as_str))
-            .collect::<Vec<_>>()
-            .join(""),
-        _ => String::new(),
-    };
-    Some((role.to_string(), text))
+  if event.get("type").and_then(Value::as_str) != Some("message_end") {
+    return None;
+  }
+  let message = event.get("message")?;
+  let role = message.get("role").and_then(Value::as_str)?;
+  let text = match message.get("content") {
+    Some(Value::String(text)) => text.clone(),
+    Some(Value::Array(blocks)) => blocks
+      .iter()
+      .filter_map(|block| block.get("text").and_then(Value::as_str))
+      .collect::<Vec<_>>()
+      .join(""),
+    _ => String::new(),
+  };
+  Some((role.to_string(), text))
 }
 
 /// The (role, text) of every `message_end` row, in wire order — the
 /// delivered-message trace (user rows and assistant replies).
 fn event_rows(events: &[Value]) -> Vec<(String, String)> {
-    events.iter().filter_map(row_of).collect()
+  events.iter().filter_map(row_of).collect()
 }
 
 /// The event index of the `message_end` row with this role and text.
 fn row_index(events: &[Value], role: &str, text: &str) -> Option<usize> {
-    events.iter().position(|event| {
-        row_of(event).is_some_and(|(row_role, row_text)| row_role == role && row_text == text)
-    })
+  events.iter().position(|event| {
+    row_of(event).is_some_and(|(row_role, row_text)| row_role == role && row_text == text)
+  })
 }
 
 /// The flat text of every delivered user/assistant row, in wire order —
 /// the delivery trace (tool results stay out of the positional asserts).
 fn event_texts(events: &[Value]) -> Vec<String> {
-    event_rows(events)
-        .into_iter()
-        .filter(|(role, _)| role == "user" || role == "assistant")
-        .map(|(_, text)| text)
-        .collect()
+  event_rows(events)
+    .into_iter()
+    .filter(|(role, _)| role == "user" || role == "assistant")
+    .map(|(_, text)| text)
+    .collect()
 }

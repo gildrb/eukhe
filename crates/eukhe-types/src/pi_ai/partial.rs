@@ -20,178 +20,178 @@ use super::message::AssistantMessage;
 pub struct Partial(Arc<Mutex<AssistantMessage>>);
 
 impl Partial {
-    /// A partial holding `message`.
-    #[must_use]
-    pub fn new(message: AssistantMessage) -> Self {
-        Self(Arc::new(Mutex::new(message)))
-    }
+  /// A partial holding `message`.
+  #[must_use]
+  pub fn new(message: AssistantMessage) -> Self {
+    Self(Arc::new(Mutex::new(message)))
+  }
 
-    fn lock(&self) -> MutexGuard<'_, AssistantMessage> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
+  fn lock(&self) -> MutexGuard<'_, AssistantMessage> {
+    self.0.lock().unwrap_or_else(PoisonError::into_inner)
+  }
 
-    /// Run `read` on the current message.
-    pub fn read<R>(&self, read: impl FnOnce(&AssistantMessage) -> R) -> R {
-        read(&self.lock())
-    }
+  /// Run `read` on the current message.
+  pub fn read<R>(&self, read: impl FnOnce(&AssistantMessage) -> R) -> R {
+    read(&self.lock())
+  }
 
-    /// A copy of the current message.
-    #[must_use]
-    pub fn snapshot(&self) -> AssistantMessage {
-        self.read(AssistantMessage::clone)
-    }
+  /// A copy of the current message.
+  #[must_use]
+  pub fn snapshot(&self) -> AssistantMessage {
+    self.read(AssistantMessage::clone)
+  }
 
-    /// Make the shared message a copy of `output` (a change no event
-    /// describes).
-    pub fn replace(&self, output: &AssistantMessage) {
-        self.lock().clone_from(output);
-    }
+  /// Make the shared message a copy of `output` (a change no event
+  /// describes).
+  pub fn replace(&self, output: &AssistantMessage) {
+    self.lock().clone_from(output);
+  }
 
-    /// Make the shared message equal `output` after the change `event`
-    /// describes. A delta appends to (or, for tool calls, replaces) its block
-    /// and refreshes the message fields; any other event copies the message.
-    /// Text and thinking grow by appending between their `*_start` and
-    /// `*_end` (the event protocol); a delta that rewrote its block copies
-    /// the block whole.
-    pub fn publish(&self, output: &AssistantMessage, event: &AssistantMessageEvent) {
-        let mut shared = self.lock();
-        let grown = match event {
-            AssistantMessageEvent::TextDelta { content_index, .. }
-            | AssistantMessageEvent::ThinkingDelta { content_index, .. }
-            | AssistantMessageEvent::ToolCallDelta { content_index, .. } => {
-                grow(&mut shared, output, *content_index)
-            }
-            AssistantMessageEvent::Start { .. }
-            | AssistantMessageEvent::PromptProgress { .. }
-            | AssistantMessageEvent::TextStart { .. }
-            | AssistantMessageEvent::TextEnd { .. }
-            | AssistantMessageEvent::ThinkingStart { .. }
-            | AssistantMessageEvent::ThinkingEnd { .. }
-            | AssistantMessageEvent::ToolCallStart { .. }
-            | AssistantMessageEvent::ToolCallEnd { .. }
-            | AssistantMessageEvent::Done { .. }
-            | AssistantMessageEvent::Error { .. } => false,
-        };
-        if !grown {
-            shared.clone_from(output);
-        }
-        debug_assert!(
-            *shared == *output,
-            "a {} event changed the partial outside its block",
-            event.type_name()
-        );
+  /// Make the shared message equal `output` after the change `event`
+  /// describes. A delta appends to (or, for tool calls, replaces) its block
+  /// and refreshes the message fields; any other event copies the message.
+  /// Text and thinking grow by appending between their `*_start` and
+  /// `*_end` (the event protocol); a delta that rewrote its block copies
+  /// the block whole.
+  pub fn publish(&self, output: &AssistantMessage, event: &AssistantMessageEvent) {
+    let mut shared = self.lock();
+    let grown = match event {
+      AssistantMessageEvent::TextDelta { content_index, .. }
+      | AssistantMessageEvent::ThinkingDelta { content_index, .. }
+      | AssistantMessageEvent::ToolCallDelta { content_index, .. } => {
+        grow(&mut shared, output, *content_index)
+      }
+      AssistantMessageEvent::Start { .. }
+      | AssistantMessageEvent::PromptProgress { .. }
+      | AssistantMessageEvent::TextStart { .. }
+      | AssistantMessageEvent::TextEnd { .. }
+      | AssistantMessageEvent::ThinkingStart { .. }
+      | AssistantMessageEvent::ThinkingEnd { .. }
+      | AssistantMessageEvent::ToolCallStart { .. }
+      | AssistantMessageEvent::ToolCallEnd { .. }
+      | AssistantMessageEvent::Done { .. }
+      | AssistantMessageEvent::Error { .. } => false,
+    };
+    if !grown {
+      shared.clone_from(output);
     }
+    debug_assert!(
+      *shared == *output,
+      "a {} event changed the partial outside its block",
+      event.type_name()
+    );
+  }
 }
 
 /// Grow `shared` to `output` through block `index`; `false` when the block
 /// is missing or changed kind, which needs a full copy.
 fn grow(shared: &mut AssistantMessage, output: &AssistantMessage, index: usize) -> bool {
-    if shared.content.len() != output.content.len() {
-        return false;
+  if shared.content.len() != output.content.len() {
+    return false;
+  }
+  let (Some(target), Some(source)) = (shared.content.get_mut(index), output.content.get(index))
+  else {
+    return false;
+  };
+  match (target, source) {
+    (AssistantContentBlock::Text(target), AssistantContentBlock::Text(source)) => {
+      target.text = Arc::clone(&source.text);
+      assign(&mut target.text_signature, &source.text_signature);
+      assign(&mut target.cache_breakpoint, &source.cache_breakpoint);
     }
-    let (Some(target), Some(source)) = (shared.content.get_mut(index), output.content.get(index))
-    else {
-        return false;
-    };
-    match (target, source) {
-        (AssistantContentBlock::Text(target), AssistantContentBlock::Text(source)) => {
-            target.text = Arc::clone(&source.text);
-            assign(&mut target.text_signature, &source.text_signature);
-            assign(&mut target.cache_breakpoint, &source.cache_breakpoint);
-        }
-        (AssistantContentBlock::Thinking(target), AssistantContentBlock::Thinking(source)) => {
-            target.thinking = Arc::clone(&source.thinking);
-            assign(&mut target.thinking_signature, &source.thinking_signature);
-            target.redacted = source.redacted;
-        }
-        (AssistantContentBlock::ToolCall(target), AssistantContentBlock::ToolCall(source)) => {
-            assign(target, source);
-        }
-        (
-            AssistantContentBlock::Text(_)
-            | AssistantContentBlock::Thinking(_)
-            | AssistantContentBlock::ToolCall(_),
-            AssistantContentBlock::Text(_)
-            | AssistantContentBlock::Thinking(_)
-            | AssistantContentBlock::ToolCall(_),
-        ) => return false,
+    (AssistantContentBlock::Thinking(target), AssistantContentBlock::Thinking(source)) => {
+      target.thinking = Arc::clone(&source.thinking);
+      assign(&mut target.thinking_signature, &source.thinking_signature);
+      target.redacted = source.redacted;
     }
-    let AssistantMessage {
-        content: _,
-        api,
-        provider,
-        model,
-        response_model,
-        response_id,
-        provider_thinking_level,
-        thinking_level,
-        diagnostics,
-        usage,
-        stop_reason,
-        deferred,
-        error_message,
-        raw_stop_reason,
-        end_turn,
-        timestamp,
-        duration_ms,
-        timing,
-    } = output;
-    assign(&mut shared.api, api);
-    assign(&mut shared.provider, provider);
-    assign(&mut shared.model, model);
-    assign(&mut shared.response_model, response_model);
-    assign(&mut shared.response_id, response_id);
-    assign(&mut shared.provider_thinking_level, provider_thinking_level);
-    assign(&mut shared.thinking_level, thinking_level);
-    assign(&mut shared.diagnostics, diagnostics);
-    assign(&mut shared.usage, usage);
-    assign(&mut shared.stop_reason, stop_reason);
-    assign(&mut shared.deferred, deferred);
-    assign(&mut shared.error_message, error_message);
-    assign(&mut shared.raw_stop_reason, raw_stop_reason);
-    shared.end_turn = *end_turn;
-    shared.timestamp = *timestamp;
-    shared.duration_ms = *duration_ms;
-    shared.timing = *timing;
-    true
+    (AssistantContentBlock::ToolCall(target), AssistantContentBlock::ToolCall(source)) => {
+      assign(target, source);
+    }
+    (
+      AssistantContentBlock::Text(_)
+      | AssistantContentBlock::Thinking(_)
+      | AssistantContentBlock::ToolCall(_),
+      AssistantContentBlock::Text(_)
+      | AssistantContentBlock::Thinking(_)
+      | AssistantContentBlock::ToolCall(_),
+    ) => return false,
+  }
+  let AssistantMessage {
+    content: _,
+    api,
+    provider,
+    model,
+    response_model,
+    response_id,
+    provider_thinking_level,
+    thinking_level,
+    diagnostics,
+    usage,
+    stop_reason,
+    deferred,
+    error_message,
+    raw_stop_reason,
+    end_turn,
+    timestamp,
+    duration_ms,
+    timing,
+  } = output;
+  assign(&mut shared.api, api);
+  assign(&mut shared.provider, provider);
+  assign(&mut shared.model, model);
+  assign(&mut shared.response_model, response_model);
+  assign(&mut shared.response_id, response_id);
+  assign(&mut shared.provider_thinking_level, provider_thinking_level);
+  assign(&mut shared.thinking_level, thinking_level);
+  assign(&mut shared.diagnostics, diagnostics);
+  assign(&mut shared.usage, usage);
+  assign(&mut shared.stop_reason, stop_reason);
+  assign(&mut shared.deferred, deferred);
+  assign(&mut shared.error_message, error_message);
+  assign(&mut shared.raw_stop_reason, raw_stop_reason);
+  shared.end_turn = *end_turn;
+  shared.timestamp = *timestamp;
+  shared.duration_ms = *duration_ms;
+  shared.timing = *timing;
+  true
 }
 
 fn assign<T: PartialEq + Clone>(target: &mut T, source: &T) {
-    if target != source {
-        target.clone_from(source);
-    }
+  if target != source {
+    target.clone_from(source);
+  }
 }
 
 impl From<AssistantMessage> for Partial {
-    fn from(message: AssistantMessage) -> Self {
-        Self::new(message)
-    }
+  fn from(message: AssistantMessage) -> Self {
+    Self::new(message)
+  }
 }
 
 impl PartialEq for Partial {
-    fn eq(&self, other: &Self) -> bool {
-        if Arc::ptr_eq(&self.0, &other.0) {
-            return true;
-        }
-        let other = other.snapshot();
-        self.read(|this| *this == other)
+  fn eq(&self, other: &Self) -> bool {
+    if Arc::ptr_eq(&self.0, &other.0) {
+      return true;
     }
+    let other = other.snapshot();
+    self.read(|this| *this == other)
+  }
 }
 
 impl fmt::Debug for Partial {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.read(|message| message.fmt(formatter))
-    }
+  fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+    self.read(|message| message.fmt(formatter))
+  }
 }
 
 impl Serialize for Partial {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.read(|message| message.serialize(serializer))
-    }
+  fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    self.read(|message| message.serialize(serializer))
+  }
 }
 
 impl<'de> Deserialize<'de> for Partial {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        AssistantMessage::deserialize(deserializer).map(Self::new)
-    }
+  fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    AssistantMessage::deserialize(deserializer).map(Self::new)
+  }
 }

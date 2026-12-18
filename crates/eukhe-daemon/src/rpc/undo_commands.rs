@@ -23,9 +23,9 @@ use crate::worker::diff_scope;
 /// A run is going, nothing is left to undo, that turn has no snapshot, or
 /// git or file IO failed.
 pub(crate) async fn undo_turn(state: &Arc<RpcState>) -> Result<ResponseData, RpcCommandError> {
-    let session = state.session.session().await;
-    let reply = undo_session_turn(&session, &rpc_context()).await?;
-    ResponseData::serialized(reply)
+  let session = state.session.session().await;
+  let reply = undo_session_turn(&session, &rpc_context()).await?;
+  ResponseData::serialized(reply)
 }
 
 /// `get_turn_diff { scope }`: what changed in the workspace since the
@@ -37,12 +37,12 @@ pub(crate) async fn undo_turn(state: &Arc<RpcState>) -> Result<ResponseData, Rpc
 /// A `scope` other than `turn` or `all`, no turn yet, that turn has no
 /// snapshot, or git IO failed.
 pub(crate) async fn get_turn_diff(
-    state: &Arc<RpcState>,
-    payload: &Value,
+  state: &Arc<RpcState>,
+  payload: &Value,
 ) -> Result<ResponseData, RpcCommandError> {
-    let scope =
-        diff_scope(payload).map_err(|_| RpcCommandError::missing("get_turn_diff", "scope"))?;
-    let session = state.session.session().await;
-    let reply = turn_diff(&session, scope).await?;
-    ResponseData::serialized(reply)
+  let scope =
+    diff_scope(payload).map_err(|_| RpcCommandError::missing("get_turn_diff", "scope"))?;
+  let session = state.session.session().await;
+  let reply = turn_diff(&session, scope).await?;
+  ResponseData::serialized(reply)
 }

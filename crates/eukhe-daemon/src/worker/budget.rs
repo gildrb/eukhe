@@ -15,29 +15,29 @@ use eukhe_core::settings::cvar::table;
 use eukhe_core::settings::BudgetLimitsMode;
 use eukhe_types::budget::{BudgetAmounts, RunKind, RunLimits};
 use eukhe_types::daemon::{
-    BudgetAudit, BudgetAuditReply, BudgetLimitsReply, BudgetReply, SessionEvent,
+  BudgetAudit, BudgetAuditReply, BudgetLimitsReply, BudgetReply, SessionEvent,
 };
 use serde_json::Value;
 
 use super::input::PromptError;
 use super::{
-    emit_event_locked, lock_core, CommandResult, EventPump, HostedSession, SessionCore, Worker,
+  emit_event_locked, lock_core, CommandResult, EventPump, HostedSession, SessionCore, Worker,
 };
 use crate::setting_switches::{CvarReply, SwitchError};
 
 /// What a create does to its session's budget before the first turn.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum CreateBudget {
-    /// Nothing: the session spends from the budget its ledger (or its
-    /// parent's) gives it, if any.
-    Keep,
-    /// The create config's `budget`: the session's standing limits, each
-    /// run's set limits from now on (the current run's included).
-    Set(RunLimits),
-    /// A fork of the session `source`: it draws from the source's budget,
-    /// a shared member of its account below the source. A source without a
-    /// budget leaves the fork without one.
-    Share { source: String },
+  /// Nothing: the session spends from the budget its ledger (or its
+  /// parent's) gives it, if any.
+  Keep,
+  /// The create config's `budget`: the session's standing limits, each
+  /// run's set limits from now on (the current run's included).
+  Set(RunLimits),
+  /// A fork of the session `source`: it draws from the source's budget,
+  /// a shared member of its account below the source. A source without a
+  /// budget leaves the fork without one.
+  Share { source: String },
 }
 
 /// Apply `budget` to the session `hosted` (ledger file IO, on the blocking
@@ -48,239 +48,243 @@ pub(crate) enum CreateBudget {
 /// The ledger's failure (its text): the session would spend without the
 /// budget its creator gave it.
 pub(crate) async fn apply_create_budget(
-    hosted: &HostedSession,
-    budget: &CreateBudget,
+  hosted: &HostedSession,
+  budget: &CreateBudget,
 ) -> Result<(), String> {
-    if *budget == CreateBudget::Keep {
-        return Ok(());
-    }
-    let gate = hosted
-        .session()
-        .map_err(|error| error.to_string())?
-        .budget();
-    let budget = budget.clone();
-    tokio::task::spawn_blocking(move || match budget {
-        CreateBudget::Keep => Ok(()),
-        CreateBudget::Set(limits) => gate
-            .set_standing(limits)
-            .map(|_| ())
-            .map_err(|error| error.to_string()),
-        CreateBudget::Share { source } => match gate.ledger().join(&source) {
-            // A source without a budget; a fork that already draws from it
-            // or has a budget of its own (a reopen).
-            Ok(_) | Err(BudgetError::NoBudget(_) | BudgetError::AlreadyOpen(_)) => Ok(()),
-            Err(error) => Err(error.to_string()),
-        },
-    })
-    .await
+  if *budget == CreateBudget::Keep {
+    return Ok(());
+  }
+  let gate = hosted
+    .session()
     .map_err(|error| error.to_string())?
+    .budget();
+  let budget = budget.clone();
+  tokio::task::spawn_blocking(move || match budget {
+    CreateBudget::Keep => Ok(()),
+    CreateBudget::Set(limits) => gate
+      .set_standing(limits)
+      .map(|_| ())
+      .map_err(|error| error.to_string()),
+    CreateBudget::Share { source } => match gate.ledger().join(&source) {
+      // A source without a budget; a fork that already draws from it
+      // or has a budget of its own (a reopen).
+      Ok(_) | Err(BudgetError::NoBudget(_) | BudgetError::AlreadyOpen(_)) => Ok(()),
+      Err(error) => Err(error.to_string()),
+    },
+  })
+  .await
+  .map_err(|error| error.to_string())?
 }
 
 impl Worker {
-    /// Follow the budget and the check feed of `hosted` (the installed
-    /// session; `None` for none): the previous forwarder stops, and a new
-    /// one sends the session's budget, then each change of it, as
-    /// `budget_update` events, and each check report as a `check_update`
-    /// event, until the next follow.
-    pub(crate) fn follow_budget(&self, hosted: Option<&HostedSession>) {
-        let epoch = {
-            let mut core = lock_core(&self.core);
-            core.budget_epoch += 1;
-            core.budget_epoch
-        };
-        let task = hosted
-            .and_then(|hosted| hosted.session().ok())
-            .map(|session| {
-                let budget = forward_budget(
-                    session.budget(),
-                    epoch,
-                    Arc::clone(&self.core),
-                    Arc::clone(&self.events),
-                );
-                let checks = super::checks::forward_checks(
-                    session.checks(),
-                    epoch,
-                    Arc::clone(&self.core),
-                    Arc::clone(&self.events),
-                );
-                tokio::spawn(async move {
-                    tokio::join!(budget, checks);
-                })
-            });
-        super::lifecycle::replace_forwarder(&self.budget_updates, task);
-    }
-
-    /// A message of the principal (`text`; empty for one that carries no
-    /// prefix of the principal's): sent while the session is idle it
-    /// starts a fresh interactive run, its limits filled with what its
-    /// `/b` prefix asks; one that joins the running run (queued or
-    /// steering) sets what its prefix asks on that run
-    /// ([`BudgetGate::begin_message`]). Returns the text after the prefix.
-    /// Ledger file IO, on the blocking pool.
-    ///
-    /// # Errors
-    ///
-    /// Only a rejection by the ledger carries the prefix refusal tag.
-    pub(super) async fn begin_message_run(
-        &self,
-        hosted: &HostedSession,
-        text: &str,
-    ) -> Result<String, PromptError> {
-        let joins = self.run_live();
-        let session = hosted
-            .session()
-            .map_err(|error| PromptError::Message(error.to_string()))?;
-        let gate = session.budget();
-        let text = text.to_owned();
-        tokio::task::spawn_blocking(move || gate.begin_message(RunKind::Interactive, joins, &text))
-            .await
-            .map_err(|error| {
-                PromptError::Message(format!("the budget ledger call did not finish: {error}"))
-            })?
-            .map_err(|error| PromptError::PrefixRefused(error.to_string()))
-    }
-
-    /// `get_budget` (Rust-native): the session's budget, `budget` null for
-    /// a session without one.
-    pub(crate) async fn handle_get_budget(&self) -> CommandResult {
-        self.answer_budget(|gate| {
-            Ok(BudgetReply {
-                budget: gate.report(),
-            })
+  /// Follow the budget and the check feed of `hosted` (the installed
+  /// session; `None` for none): the previous forwarder stops, and a new
+  /// one sends the session's budget, then each change of it, as
+  /// `budget_update` events, and each check report as a `check_update`
+  /// event, until the next follow.
+  pub(crate) fn follow_budget(&self, hosted: Option<&HostedSession>) {
+    let epoch = {
+      let mut core = lock_core(&self.core);
+      core.budget_epoch += 1;
+      core.budget_epoch
+    };
+    let task = hosted
+      .and_then(|hosted| hosted.session().ok())
+      .map(|session| {
+        let budget = forward_budget(
+          session.budget(),
+          epoch,
+          Arc::clone(&self.core),
+          Arc::clone(&self.events),
+        );
+        let checks = super::checks::forward_checks(
+          session.checks(),
+          epoch,
+          Arc::clone(&self.core),
+          Arc::clone(&self.events),
+        );
+        tokio::spawn(async move {
+          tokio::join!(budget, checks);
         })
-        .await
-    }
+      });
+    super::lifecycle::replace_forwarder(&self.budget_updates, task);
+  }
 
-    /// `set_budget { limits, standing }` (Rust-native): the limits of the
-    /// session's running run, or, while it runs nothing, of its next run;
-    /// with `standing`, the session's standing limits (every run's, the
-    /// current one's included); a number or `unlimited` per dimension.
-    pub(crate) async fn handle_set_budget(&self, payload: &Value) -> CommandResult {
-        let limits: RunLimits = field(payload, "limits")?;
-        let standing = payload
-            .get("standing")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        let live = self.run_live();
-        self.answer_budget(move |gate| {
-            let report = if standing {
-                gate.set_standing(limits)?
-            } else if live {
-                gate.set(limits)?
-            } else {
-                gate.set_next(limits)?
-            };
-            Ok(BudgetReply {
-                budget: Some(report),
-            })
+  /// A message of the principal (`text`; empty for one that carries no
+  /// prefix of the principal's): sent while the session is idle it
+  /// starts a fresh interactive run, its limits filled with what its
+  /// `/b` prefix asks; one that joins the running run (queued or
+  /// steering) sets what its prefix asks on that run
+  /// ([`BudgetGate::begin_message`]). Returns the text after the prefix.
+  /// Ledger file IO, on the blocking pool.
+  ///
+  /// # Errors
+  ///
+  /// Only a rejection by the ledger carries the prefix refusal tag.
+  pub(super) async fn begin_message_run(
+    &self,
+    hosted: &HostedSession,
+    text: &str,
+  ) -> Result<String, PromptError> {
+    let joins = self.run_live();
+    let session = hosted
+      .session()
+      .map_err(|error| PromptError::Message(error.to_string()))?;
+    let gate = session.budget();
+    let text = text.to_owned();
+    tokio::task::spawn_blocking(move || gate.begin_message(RunKind::Interactive, joins, &text))
+      .await
+      .map_err(|error| {
+        PromptError::Message(format!("the budget ledger call did not finish: {error}"))
+      })?
+      .map_err(|error| PromptError::PrefixRefused(error.to_string()))
+  }
+
+  /// `get_budget` (Rust-native): the session's budget, `budget` null for
+  /// a session without one.
+  pub(crate) async fn handle_get_budget(&self) -> CommandResult {
+    self
+      .answer_budget(|gate| {
+        Ok(BudgetReply {
+          budget: gate.report(),
         })
-        .await
-    }
+      })
+      .await
+  }
 
-    /// `set_budget_limits { on }` (Rust-native): write `budget.limits` to
-    /// the global config.cfg and answer the line of the toggle: with
-    /// limits on, the numbers the active profile enforces for this
-    /// session's login.
-    pub(super) async fn handle_set_budget_limits(&self, payload: &Value) -> CvarReply {
-        let on = field(payload, "on").map_err(|error| SwitchError::Message(error.to_string()))?;
-        self.answer_budget_limits(on).await
-    }
-
-    /// The prompt toggle and `set_budget_limits` return the same line.
-    pub(super) async fn answer_budget_limits(&self, on: bool) -> CvarReply {
-        let mode = if on {
-            BudgetLimitsMode::On
+  /// `set_budget { limits, standing }` (Rust-native): the limits of the
+  /// session's running run, or, while it runs nothing, of its next run;
+  /// with `standing`, the session's standing limits (every run's, the
+  /// current one's included); a number or `unlimited` per dimension.
+  pub(crate) async fn handle_set_budget(&self, payload: &Value) -> CommandResult {
+    let limits: RunLimits = field(payload, "limits")?;
+    let standing = payload
+      .get("standing")
+      .and_then(Value::as_bool)
+      .unwrap_or(false);
+    let live = self.run_live();
+    self
+      .answer_budget(move |gate| {
+        let report = if standing {
+          gate.set_standing(limits)?
+        } else if live {
+          gate.set(limits)?
         } else {
-            BudgetLimitsMode::Off
+          gate.set_next(limits)?
         };
-        self.write_cvar(&table::BUDGET_LIMITS, mode.word(), CvarLineScope::Global)
-            .await?;
-        let text = if on {
-            let hosted = self
-                .ready_session()
-                .map_err(|error| SwitchError::Message(error.to_string()))?;
-            let session = hosted
-                .session()
-                .map_err(|error| SwitchError::Message(error.to_string()))?;
-            let auth = session.budget().auth();
-            let settings = hosted.deps().settings.manager();
-            crate::limits_text::on_line(
-                auth,
-                settings.get_budget_plan_reserve(),
-                &settings.get_budget_profile(),
-            )
+        Ok(BudgetReply {
+          budget: Some(report),
+        })
+      })
+      .await
+  }
+
+  /// `set_budget_limits { on }` (Rust-native): write `budget.limits` to
+  /// the global config.cfg and answer the line of the toggle: with
+  /// limits on, the numbers the active profile enforces for this
+  /// session's login.
+  pub(super) async fn handle_set_budget_limits(&self, payload: &Value) -> CvarReply {
+    let on = field(payload, "on").map_err(|error| SwitchError::Message(error.to_string()))?;
+    self.answer_budget_limits(on).await
+  }
+
+  /// The prompt toggle and `set_budget_limits` return the same line.
+  pub(super) async fn answer_budget_limits(&self, on: bool) -> CvarReply {
+    let mode = if on {
+      BudgetLimitsMode::On
+    } else {
+      BudgetLimitsMode::Off
+    };
+    self
+      .write_cvar(&table::BUDGET_LIMITS, mode.word(), CvarLineScope::Global)
+      .await?;
+    let text = if on {
+      let hosted = self
+        .ready_session()
+        .map_err(|error| SwitchError::Message(error.to_string()))?;
+      let session = hosted
+        .session()
+        .map_err(|error| SwitchError::Message(error.to_string()))?;
+      let auth = session.budget().auth();
+      let settings = hosted.deps().settings.manager();
+      crate::limits_text::on_line(
+        auth,
+        settings.get_budget_plan_reserve(),
+        &settings.get_budget_profile(),
+      )
+    } else {
+      crate::limits_text::LIMITS_OFF.to_owned()
+    };
+    Ok(serde_json::to_value(BudgetLimitsReply { text }).ok())
+  }
+
+  /// `add_budget { amounts }` (Rust-native): `amounts` more budget for
+  /// the session's running run, or, while it runs nothing, for its next
+  /// run; a session without a budget gets them as its budget.
+  pub(crate) async fn handle_add_budget(&self, payload: &Value) -> CommandResult {
+    let amounts: BudgetAmounts = field(payload, "amounts")?;
+    let live = self.run_live();
+    self
+      .answer_budget(move |gate| {
+        let report = if live {
+          gate.add(amounts)?
         } else {
-            crate::limits_text::LIMITS_OFF.to_owned()
+          gate.add_next(amounts)?
         };
-        Ok(serde_json::to_value(BudgetLimitsReply { text }).ok())
-    }
-
-    /// `add_budget { amounts }` (Rust-native): `amounts` more budget for
-    /// the session's running run, or, while it runs nothing, for its next
-    /// run; a session without a budget gets them as its budget.
-    pub(crate) async fn handle_add_budget(&self, payload: &Value) -> CommandResult {
-        let amounts: BudgetAmounts = field(payload, "amounts")?;
-        let live = self.run_live();
-        self.answer_budget(move |gate| {
-            let report = if live {
-                gate.add(amounts)?
-            } else {
-                gate.add_next(amounts)?
-            };
-            Ok(BudgetReply {
-                budget: Some(report),
-            })
+        Ok(BudgetReply {
+          budget: Some(report),
         })
-        .await
-    }
+      })
+      .await
+  }
 
-    /// Whether a run is live on the session's shown conversation: limits
-    /// set or added meanwhile are its own, else the next run's.
-    fn run_live(&self) -> bool {
-        lock_core(&self.core).is_busy()
-    }
+  /// Whether a run is live on the session's shown conversation: limits
+  /// set or added meanwhile are its own, else the next run's.
+  fn run_live(&self) -> bool {
+    lock_core(&self.core).is_busy()
+  }
 
-    /// `audit_budget` (Rust-native): the ledger replayed record by record,
-    /// and its settled spends against the total it reports.
-    pub(crate) async fn handle_audit_budget(&self) -> CommandResult {
-        self.answer_budget(|gate| {
-            let audit = gate.audit()?;
-            Ok(BudgetAuditReply {
-                audit: BudgetAudit {
-                    records: audit.records,
-                    settled: audit.settled,
-                    spent: audit.spent,
-                    exact: audit.exact(),
-                    first_mismatch: audit.first_mismatch,
-                },
-            })
+  /// `audit_budget` (Rust-native): the ledger replayed record by record,
+  /// and its settled spends against the total it reports.
+  pub(crate) async fn handle_audit_budget(&self) -> CommandResult {
+    self
+      .answer_budget(|gate| {
+        let audit = gate.audit()?;
+        Ok(BudgetAuditReply {
+          audit: BudgetAudit {
+            records: audit.records,
+            settled: audit.settled,
+            spent: audit.spent,
+            exact: audit.exact(),
+            first_mismatch: audit.first_mismatch,
+          },
         })
-        .await
-    }
+      })
+      .await
+  }
 
-    /// Answer with what `call` reads from or does to the session's budget,
-    /// or with the ledger's error.
-    async fn answer_budget<T: serde::Serialize + Send + 'static>(
-        &self,
-        call: impl FnOnce(&BudgetGate) -> anyhow::Result<T> + Send + 'static,
-    ) -> CommandResult {
-        let hosted = self.ready_session()?;
-        let session = hosted.session()?;
-        let gate = session.budget();
-        let reply = tokio::task::spawn_blocking(move || call(&gate))
-            .await
-            .map_err(|error| anyhow::anyhow!("the budget ledger call did not finish: {error}"))??;
-        Ok(Some(serde_json::to_value(reply)?))
-    }
+  /// Answer with what `call` reads from or does to the session's budget,
+  /// or with the ledger's error.
+  async fn answer_budget<T: serde::Serialize + Send + 'static>(
+    &self,
+    call: impl FnOnce(&BudgetGate) -> anyhow::Result<T> + Send + 'static,
+  ) -> CommandResult {
+    let hosted = self.ready_session()?;
+    let session = hosted.session()?;
+    let gate = session.budget();
+    let reply = tokio::task::spawn_blocking(move || call(&gate))
+      .await
+      .map_err(|error| anyhow::anyhow!("the budget ledger call did not finish: {error}"))??;
+    Ok(Some(serde_json::to_value(reply)?))
+  }
 }
 
 /// The field `key` of a budget command, or the refusal that names it.
 fn field<T: serde::de::DeserializeOwned>(payload: &Value, key: &str) -> anyhow::Result<T> {
-    let value = payload
-        .get(key)
-        .ok_or_else(|| anyhow::anyhow!("{key} is required"))?;
-    serde::Deserialize::deserialize(value)
-        .map_err(|error| anyhow::anyhow!("invalid {key}: {error}"))
+  let value = payload
+    .get(key)
+    .ok_or_else(|| anyhow::anyhow!("{key} is required"))?;
+  serde::Deserialize::deserialize(value).map_err(|error| anyhow::anyhow!("invalid {key}: {error}"))
 }
 
 /// Send the budget `gate` reports, then each change of it: the report
@@ -292,67 +296,67 @@ fn field<T: serde::de::DeserializeOwned>(payload: &Value, key: &str) -> anyhow::
 /// when another follow took its place (`epoch` is no longer the core's).
 #[tracing::instrument(skip_all)]
 async fn forward_budget(
-    gate: Arc<BudgetGate>,
-    epoch: u64,
-    core: Arc<Mutex<SessionCore>>,
-    events: Arc<EventPump>,
+  gate: Arc<BudgetGate>,
+  epoch: u64,
+  core: Arc<Mutex<SessionCore>>,
+  events: Arc<EventPump>,
 ) {
-    // Subscribed before the first read: a change the read misses is
-    // delivered after it.
-    let mut updates = gate.watch();
-    let mut notices = gate.plan_notices();
-    let mut budget = match tokio::task::spawn_blocking(move || gate.report()).await {
-        Ok(budget) => budget,
-        Err(error) => {
-            eprintln!("eukhe-daemon worker: reading the session's budget did not finish: {error}");
-            return;
-        }
-    };
-    loop {
-        {
-            let mut core = lock_core(&core);
-            if core.budget_epoch != epoch {
+  // Subscribed before the first read: a change the read misses is
+  // delivered after it.
+  let mut updates = gate.watch();
+  let mut notices = gate.plan_notices();
+  let mut budget = match tokio::task::spawn_blocking(move || gate.report()).await {
+    Ok(budget) => budget,
+    Err(error) => {
+      eprintln!("eukhe-daemon worker: reading the session's budget did not finish: {error}");
+      return;
+    }
+  };
+  loop {
+    {
+      let mut core = lock_core(&core);
+      if core.budget_epoch != epoch {
+        return;
+      }
+      if core.budget != budget {
+        core.budget.clone_from(&budget);
+        emit_event_locked(
+          &mut core,
+          &events,
+          SessionEvent::BudgetUpdate {
+            budget: budget.clone(),
+          },
+        );
+      }
+    }
+    tokio::select! {
+        changed = updates.changed() => {
+            if changed.is_err() {
                 return;
             }
-            if core.budget != budget {
-                core.budget.clone_from(&budget);
-                emit_event_locked(
-                    &mut core,
-                    &events,
-                    SessionEvent::BudgetUpdate {
-                        budget: budget.clone(),
-                    },
-                );
-            }
+            budget.clone_from(&updates.borrow_and_update());
         }
-        tokio::select! {
-            changed = updates.changed() => {
-                if changed.is_err() {
+        notice = notices.recv() => match notice {
+            Ok(notice) => {
+                let text = crate::limits_text::plan_usage_line(
+                    &notice.window,
+                    notice.reserve_percent,
+                    crate::util::now_ms(),
+                    &crate::limits_text::local_clock,
+                );
+                let mut core = lock_core(&core);
+                if core.budget_epoch != epoch {
                     return;
                 }
-                budget.clone_from(&updates.borrow_and_update());
+                emit_event_locked(&mut core, &events, SessionEvent::PlanUsage { notice, text });
             }
-            notice = notices.recv() => match notice {
-                Ok(notice) => {
-                    let text = crate::limits_text::plan_usage_line(
-                        &notice.window,
-                        notice.reserve_percent,
-                        crate::util::now_ms(),
-                        &crate::limits_text::local_clock,
-                    );
-                    let mut core = lock_core(&core);
-                    if core.budget_epoch != epoch {
-                        return;
-                    }
-                    emit_event_locked(&mut core, &events, SessionEvent::PlanUsage { notice, text });
-                }
-                // A notice missed while the forwarder lagged is not sent
-                // again: the next reading past the line is.
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
-            },
-        }
+            // A notice missed while the forwarder lagged is not sent
+            // again: the next reading past the line is.
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+            Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+        },
     }
+  }
 }
 
 #[cfg(test)]

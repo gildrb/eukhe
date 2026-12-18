@@ -51,7 +51,7 @@ const DETAIL_SPACER_ROWS: usize = 1;
 /// detail line drops instead of overflowing the terminal (TS
 /// `MIN_ROWS_FOR_DETAIL`, measured against the picker's row budget).
 const MIN_ROWS_FOR_DETAIL: usize =
-    SEARCH_FIELD_ROWS + HINT_ROWS + SCROLL_INDICATOR_ROWS + DETAIL_ROWS + DETAIL_SPACER_ROWS + 2;
+  SEARCH_FIELD_ROWS + HINT_ROWS + SCROLL_INDICATOR_ROWS + DETAIL_ROWS + DETAIL_SPACER_ROWS + 2;
 
 /// The empty state's window rows (the message plus its blank row before
 /// the hint): the layout must budget them before the message renders.
@@ -73,11 +73,12 @@ const SCORE_DESCRIPTION_SUBSTRING: f64 = 600.0;
 /// The query's word split (TS `words`): Unicode letters and numbers,
 /// lowercased, empties dropped.
 fn words(text: &str) -> Vec<String> {
-    text.to_lowercase()
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .map(str::to_string)
-        .collect()
+  text
+    .to_lowercase()
+    .split(|c: char| !c.is_alphanumeric())
+    .filter(|word| !word.is_empty())
+    .map(str::to_string)
+    .collect()
 }
 
 /// TS string operations run on UTF-16 code units (`.length`, indexing,
@@ -85,40 +86,40 @@ fn words(text: &str) -> Vec<String> {
 /// units: a surrogate pair counts as two and a substring position is a
 /// unit index, or non-ASCII queries rank differently from the TS picker.
 fn utf16_len(text: &str) -> usize {
-    text.chars().map(char::len_utf16).sum()
+  text.chars().map(char::len_utf16).sum()
 }
 
 /// The first UTF-16 code-unit index of `needle` in `haystack`, like TS
 /// `indexOf` (byte offsets diverge past ASCII).
 fn utf16_index(haystack: &[u16], needle: &[u16]) -> Option<usize> {
-    if needle.is_empty() || haystack.len() < needle.len() {
-        return None;
-    }
-    haystack
-        .windows(needle.len())
-        .position(|window| window == needle)
+  if needle.is_empty() || haystack.len() < needle.len() {
+    return None;
+  }
+  haystack
+    .windows(needle.len())
+    .position(|window| window == needle)
 }
 
 /// Identity match: exact, prefix (plus the remaining-length tiebreak),
 /// word start, substring (plus the position tiebreak), then the
 /// subsequence fallback with its span penalty.
 fn identity_match_score(text: &str, token: &str) -> Option<f64> {
-    let haystack = text.to_lowercase();
-    if haystack == *token {
-        return Some(SCORE_EXACT);
-    }
-    if let Some(rest) = haystack.strip_prefix(token) {
-        return Some(SCORE_PREFIX + utf16_len(rest) as f64 * 0.01);
-    }
-    if words(&haystack).iter().any(|word| word.starts_with(token)) {
-        return Some(SCORE_WORD_START);
-    }
-    let units: Vec<u16> = haystack.encode_utf16().collect();
-    let token_units: Vec<u16> = token.encode_utf16().collect();
-    if let Some(at) = utf16_index(&units, &token_units) {
-        return Some(SCORE_SUBSTRING + at as f64 * 0.01);
-    }
-    subsequence_match_score(&units, &token_units)
+  let haystack = text.to_lowercase();
+  if haystack == *token {
+    return Some(SCORE_EXACT);
+  }
+  if let Some(rest) = haystack.strip_prefix(token) {
+    return Some(SCORE_PREFIX + utf16_len(rest) as f64 * 0.01);
+  }
+  if words(&haystack).iter().any(|word| word.starts_with(token)) {
+    return Some(SCORE_WORD_START);
+  }
+  let units: Vec<u16> = haystack.encode_utf16().collect();
+  let token_units: Vec<u16> = token.encode_utf16().collect();
+  if let Some(at) = utf16_index(&units, &token_units) {
+    return Some(SCORE_SUBSTRING + at as f64 * 0.01);
+  }
+  subsequence_match_score(&units, &token_units)
 }
 
 /// Identity-only subsequence fallback (TS `subsequenceMatchScore`,
@@ -128,51 +129,51 @@ fn identity_match_score(text: &str, token: &str) -> Option<f64> {
 /// finds cockroachdb) while rejecting the scattered matches; the span
 /// tiebreak spreads matches.
 fn subsequence_match_score(haystack: &[u16], token: &[u16]) -> Option<f64> {
-    if token.len() < 2 || token.len() > haystack.len() {
-        return None;
+  if token.len() < 2 || token.len() > haystack.len() {
+    return None;
+  }
+  let mut token_index = 0;
+  let mut run_length: i64 = 0;
+  let mut longest_run: i64 = 0;
+  let mut first_match: i64 = -1;
+  let mut last_match: i64 = -1;
+  let mut index = 0;
+  while index < haystack.len() && token_index < token.len() {
+    let matched = haystack[index] == token[token_index];
+    if !matched {
+      index += 1;
+      continue;
     }
-    let mut token_index = 0;
-    let mut run_length: i64 = 0;
-    let mut longest_run: i64 = 0;
-    let mut first_match: i64 = -1;
-    let mut last_match: i64 = -1;
-    let mut index = 0;
-    while index < haystack.len() && token_index < token.len() {
-        let matched = haystack[index] == token[token_index];
-        if !matched {
-            index += 1;
-            continue;
-        }
-        run_length = if last_match == index as i64 - 1 {
-            run_length + 1
-        } else {
-            1
-        };
-        longest_run = longest_run.max(run_length);
-        if first_match == -1 {
-            first_match = index as i64;
-        }
-        last_match = index as i64;
-        token_index += 1;
-        index += 1;
+    run_length = if last_match == index as i64 - 1 {
+      run_length + 1
+    } else {
+      1
+    };
+    longest_run = longest_run.max(run_length);
+    if first_match == -1 {
+      first_match = index as i64;
     }
-    if token_index < token.len() || longest_run < 2.max((token.len() as i64 + 1) / 2) {
-        return None;
-    }
-    let span = (last_match - first_match + 1) - token.len() as i64;
-    Some(SCORE_SUBSEQUENCE + span as f64 * 2.0)
+    last_match = index as i64;
+    token_index += 1;
+    index += 1;
+  }
+  if token_index < token.len() || longest_run < 2.max((token.len() as i64 + 1) / 2) {
+    return None;
+  }
+  let span = (last_match - first_match + 1) - token.len() as i64;
+  Some(SCORE_SUBSEQUENCE + span as f64 * 2.0)
 }
 
 /// Description text matches only as a word start or substring (plus the
 /// UTF-16 position tiebreak, like TS `indexOf`) -- never a subsequence.
 fn description_match_score(text: &str, token: &str) -> Option<f64> {
-    let haystack = text.to_lowercase();
-    if words(&haystack).iter().any(|word| word.starts_with(token)) {
-        return Some(SCORE_DESCRIPTION_WORD_START);
-    }
-    let units: Vec<u16> = haystack.encode_utf16().collect();
-    let token_units: Vec<u16> = token.encode_utf16().collect();
-    utf16_index(&units, &token_units).map(|at| SCORE_DESCRIPTION_SUBSTRING + at as f64 * 0.01)
+  let haystack = text.to_lowercase();
+  if words(&haystack).iter().any(|word| word.starts_with(token)) {
+    return Some(SCORE_DESCRIPTION_WORD_START);
+  }
+  let units: Vec<u16> = haystack.encode_utf16().collect();
+  let token_units: Vec<u16> = token.encode_utf16().collect();
+  utf16_index(&units, &token_units).map(|at| SCORE_DESCRIPTION_SUBSTRING + at as f64 * 0.01)
 }
 
 /// The row's search score for the whole query (TS `serviceMatchScore`):
@@ -180,51 +181,51 @@ fn description_match_score(text: &str, token: &str) -> Option<f64> {
 /// summed into the row's total. Identity fields first; the
 /// description/setup-hint band only when no identity field matched.
 fn row_search_score(row: &McpServiceRow, query: &str) -> Option<f64> {
-    let query = query.trim().to_lowercase();
-    let tokens: Vec<&str> = query
-        .split_whitespace()
-        .filter(|token| !token.is_empty())
-        .collect();
-    if tokens.is_empty() {
-        return Some(0.0);
+  let query = query.trim().to_lowercase();
+  let tokens: Vec<&str> = query
+    .split_whitespace()
+    .filter(|token| !token.is_empty())
+    .collect();
+  if tokens.is_empty() {
+    return Some(0.0);
+  }
+  let mut total = 0.0;
+  for token in tokens {
+    let mut best: Option<f64> = None;
+    for field in row.identity_fields() {
+      if let Some(score) = identity_match_score(field, token) {
+        best = Some(best.map_or(score, |current| current.min(score)));
+      }
     }
-    let mut total = 0.0;
-    for token in tokens {
-        let mut best: Option<f64> = None;
-        for field in row.identity_fields() {
-            if let Some(score) = identity_match_score(field, token) {
-                best = Some(best.map_or(score, |current| current.min(score)));
-            }
+    if best.is_none() {
+      for field in row.description_fields() {
+        if let Some(score) = description_match_score(field, token) {
+          best = Some(best.map_or(score, |current| current.min(score)));
         }
-        if best.is_none() {
-            for field in row.description_fields() {
-                if let Some(score) = description_match_score(field, token) {
-                    best = Some(best.map_or(score, |current| current.min(score)));
-                }
-            }
-        }
-        best?;
-        total += best.expect("matched");
+      }
     }
-    Some(total)
+    best?;
+    total += best.expect("matched");
+  }
+  Some(total)
 }
 
 /// One key press while the view is open.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum McpViewAction {
-    /// Enter on a connectable connection/service: run its login flow (the
-    /// caller resolves the auth hook; TS `authenticate`). `label` is the
-    /// service's display name (the inline auth panel's title reads
-    /// "Login to {label}").
-    Select { server: String, label: String },
-    /// Enter on a pasteable token service with no installed account: open
-    /// the paste flow (TS `actionText` "paste token"). `label` is the
-    /// service's display name (the panel's title reads "Connect {label}").
-    Paste { server: String, label: String },
-    /// Esc, Ctrl+C, or back: close without selecting.
-    Cancel,
-    /// Navigation or search editing only.
-    None,
+  /// Enter on a connectable connection/service: run its login flow (the
+  /// caller resolves the auth hook; TS `authenticate`). `label` is the
+  /// service's display name (the inline auth panel's title reads
+  /// "Login to {label}").
+  Select { server: String, label: String },
+  /// Enter on a pasteable token service with no installed account: open
+  /// the paste flow (TS `actionText` "paste token"). `label` is the
+  /// service's display name (the panel's title reads "Connect {label}").
+  Paste { server: String, label: String },
+  /// Esc, Ctrl+C, or back: close without selecting.
+  Cancel,
+  /// Navigation or search editing only.
+  None,
 }
 
 /// The `/mcp` service-catalog view: the resolved catalog's cards (the
@@ -233,328 +234,329 @@ pub enum McpViewAction {
 /// picker's search bands and one fixed detail line.
 #[derive(Debug)]
 pub struct McpView {
-    rows: Vec<McpServiceRow>,
-    search: SearchInput,
-    filtered: Vec<usize>,
-    selected: usize,
-    viewport_rows: usize,
-    visible_items: usize,
-    last_query: String,
+  rows: Vec<McpServiceRow>,
+  search: SearchInput,
+  filtered: Vec<usize>,
+  selected: usize,
+  viewport_rows: usize,
+  visible_items: usize,
+  last_query: String,
 }
 
 impl McpView {
-    /// Build the view over the daemon's `get_mcp_connections` response:
-    /// the resolved `services` cards (the catalog surface). The response
-    /// carries no live tool listing -- the picker opens from this local
-    /// state exactly like TS, so the open is instant.
-    pub fn from_response(data: &Value, viewport_rows: usize) -> Self {
-        let services: Vec<McpServiceRow> = data
-            .get("services")
-            .and_then(Value::as_array)
-            .map_or_default(|entries| {
-                entries
-                    .iter()
-                    .filter_map(McpServiceRow::from_value)
-                    .collect()
-            });
-        // The catalog cards own the service rows when the daemon serves
-        // them (TS `buildPluginViews` already includes user-declared
-        // servers); a daemon that predates the catalog surface serves only
-        // the legacy `connections` roster, and its rows render from the
-        // roster.
-        let rows: Vec<McpServiceRow> = if services.is_empty() {
-            data.get("connections")
-                .and_then(Value::as_array)
-                .map_or_default(|entries| {
-                    entries
-                        .iter()
-                        .filter_map(McpServiceRow::from_roster_entry)
-                        .collect()
-                })
-        } else {
-            services
-        };
-        let mut view = McpView {
-            rows,
-            search: SearchInput::new(),
-            filtered: Vec::new(),
-            selected: 0,
-            viewport_rows,
-            visible_items: PREFERRED_VISIBLE_SERVICES,
-            last_query: String::new(),
-        };
-        view.refilter();
-        view
+  /// Build the view over the daemon's `get_mcp_connections` response:
+  /// the resolved `services` cards (the catalog surface). The response
+  /// carries no live tool listing -- the picker opens from this local
+  /// state exactly like TS, so the open is instant.
+  pub fn from_response(data: &Value, viewport_rows: usize) -> Self {
+    let services: Vec<McpServiceRow> = data
+      .get("services")
+      .and_then(Value::as_array)
+      .map_or_default(|entries| {
+        entries
+          .iter()
+          .filter_map(McpServiceRow::from_value)
+          .collect()
+      });
+    // The catalog cards own the service rows when the daemon serves
+    // them (TS `buildPluginViews` already includes user-declared
+    // servers); a daemon that predates the catalog surface serves only
+    // the legacy `connections` roster, and its rows render from the
+    // roster.
+    let rows: Vec<McpServiceRow> = if services.is_empty() {
+      data
+        .get("connections")
+        .and_then(Value::as_array)
+        .map_or_default(|entries| {
+          entries
+            .iter()
+            .filter_map(McpServiceRow::from_roster_entry)
+            .collect()
+        })
+    } else {
+      services
+    };
+    let mut view = McpView {
+      rows,
+      search: SearchInput::new(),
+      filtered: Vec::new(),
+      selected: 0,
+      viewport_rows,
+      visible_items: PREFERRED_VISIBLE_SERVICES,
+      last_query: String::new(),
+    };
+    view.refilter();
+    view
+  }
+
+  /// The selected row's action target (Enter's service id).
+  pub fn selected_server(&self) -> Option<&str> {
+    self
+      .rows
+      .get(*self.filtered.get(self.selected)?)
+      .map(McpServiceRow::target)
+  }
+
+  /// One key press (TS `ServiceCatalogPickerComponent.handleInput`):
+  /// arrows clamp at the list's bounds (never wrap), page keys step by
+  /// the visible window, Enter routes by the selected row, Esc closes,
+  /// and everything else edits the search field -- including the left
+  /// arrow (the catalog surface has no parent to go back to, so it
+  /// stays inert instead of cancelling).
+  pub fn handle_key(&mut self, key: &str, kb: &KeybindingsManager) -> McpViewAction {
+    if key == "ctrl+c" {
+      return McpViewAction::Cancel;
+    }
+    let matches = kb.matcher(key);
+    if matches("tui.select.up") {
+      if !self.filtered.is_empty() {
+        self.selected = self.selected.saturating_sub(1);
+      }
+      return McpViewAction::None;
+    }
+    if matches("tui.select.down") {
+      if !self.filtered.is_empty() {
+        self.selected = (self.selected + 1).min(self.filtered.len() - 1);
+      }
+      return McpViewAction::None;
+    }
+    if matches("tui.select.pageUp") || matches("tui.select.pageDown") {
+      let direction = if matches("tui.select.pageUp") {
+        -(self.visible_items as isize)
+      } else {
+        self.visible_items as isize
+      };
+      let count = self.filtered.len();
+      if count > 0 {
+        self.selected = (self.selected as isize + direction).clamp(0, count as isize - 1) as usize;
+      }
+      return McpViewAction::None;
+    }
+    if matches("tui.select.confirm") {
+      let selected_row = self
+        .filtered
+        .get(self.selected)
+        .and_then(|index| self.rows.get(*index));
+      return match selected_row {
+        Some(service) if service.wants_paste() => McpViewAction::Paste {
+          server: service.target().to_string(),
+          label: service.label.clone(),
+        },
+        Some(service) => McpViewAction::Select {
+          server: service.target().to_string(),
+          label: service.label.clone(),
+        },
+        None => McpViewAction::None,
+      };
+    }
+    // Esc/Ctrl+C close; the modal back key closes from an empty
+    // search (its left-edge editing otherwise feeds the field).
+    if matches("tui.select.cancel") || (matches("app.modal.back") && self.search.cursor() == 0) {
+      return McpViewAction::Cancel;
+    }
+    // Everything else edits the search field.
+    let previous = self.search.value().to_string();
+    self.search.handle_key(key, kb);
+    if self.search.value() != previous {
+      self.refilter();
+    }
+    McpViewAction::None
+  }
+
+  /// Prefill the filter (`/mcp <partial>` + Tab or `/plugins <q>`
+  /// opens the view filtered to the typed match), the caret at the
+  /// partial's end so typing extends it.
+  pub fn set_search(&mut self, query: &str) {
+    self.search.prefill(query);
+    self.refilter();
+  }
+
+  /// A bracketed paste into the search field.
+  pub fn paste(&mut self, text: &str) {
+    let previous = self.search.value().to_string();
+    self.search.paste(text);
+    if self.search.value() != previous {
+      self.refilter();
+    }
+  }
+
+  /// The picked frame (TS `updateList` + `render`, the inline panel:
+  /// the bordered search field, the visible window's rows, the scroll
+  /// indicator, ONE fixed detail line under a blank row, the hint).
+  pub fn render(&mut self, theme: &Theme, width: usize, kb: &KeybindingsManager) -> Vec<Line> {
+    self.visible_items = self.list_layout();
+
+    let mut lines = search_field_lines(
+      theme,
+      width,
+      self.search.value(),
+      self.search.cursor(),
+      true,
+      SEARCH_PLACEHOLDER,
+    );
+
+    let (start, end) = self.window();
+    for index in start..end {
+      let Some(&filtered_index) = self.filtered.get(index) else {
+        continue;
+      };
+      let Some(row) = self.rows.get(filtered_index) else {
+        continue;
+      };
+      let selected = index == self.selected;
+      let primary: Line = vec![Span::raw(row.primary_line())];
+      // Rows carry their status flush right (TS inline `MenuRow`
+      // trailing meta): the honest state vocabulary.
+      let (color, status) = row.status_text();
+      lines.push(crate::menu_panel::menu_row(
+        theme,
+        width,
+        primary,
+        &[crate::menu_panel::MenuSegment::themed(color, &status)],
+        selected,
+      ));
     }
 
-    /// The selected row's action target (Enter's service id).
-    pub fn selected_server(&self) -> Option<&str> {
-        self.rows
-            .get(*self.filtered.get(self.selected)?)
-            .map(McpServiceRow::target)
+    // Nothing to scroll when the frame renders no rows (the
+    // reserved-height guard's 0): the indicator would spend a row
+    // the viewport does not have.
+    if self.visible_items > 0 && (start > 0 || end < self.filtered.len()) {
+      let indicator = format!("  ({}/{})", self.selected + 1, self.filtered.len());
+      // A narrow frame truncates the indicator to its width (the
+      // menu-panel status-row shape): it never overwrites the
+      // adjacent cells.
+      let line = vec![theme.fg_span(ThemeColor::Muted, indicator)];
+      lines.push(crate::width::truncate_line(&line, width, ""));
     }
 
-    /// One key press (TS `ServiceCatalogPickerComponent.handleInput`):
-    /// arrows clamp at the list's bounds (never wrap), page keys step by
-    /// the visible window, Enter routes by the selected row, Esc closes,
-    /// and everything else edits the search field -- including the left
-    /// arrow (the catalog surface has no parent to go back to, so it
-    /// stays inert instead of cancelling).
-    pub fn handle_key(&mut self, key: &str, kb: &KeybindingsManager) -> McpViewAction {
-        if key == "ctrl+c" {
-            return McpViewAction::Cancel;
+    let selected_row = self
+      .filtered
+      .get(self.selected)
+      .and_then(|index| self.rows.get(*index));
+    if self.visible_items > 0 {
+      if self.filtered.is_empty() {
+        // The empty state's message and its blank row spend the
+        // two rows the window budgets: a viewport too short for
+        // both keeps the skeleton alone (the frame never draws
+        // past its viewport).
+        if self.visible_items >= EMPTY_STATE_ROWS {
+          let message = if self.rows.is_empty() {
+            "No external services available"
+          } else {
+            "No matching services. Add one with `eukhe mcp add`"
+          };
+          // The message row aligns with the rows' labels (the
+          // TS `TruncatedText` pad plus the text's own leading
+          // space) and truncates to the frame width.
+          let line = vec![theme.fg_span(ThemeColor::Muted, format!("  {message}"))];
+          lines.push(crate::width::truncate_line(&line, width, ""));
+          // One blank row between the empty state and the
+          // shortcuts line (TS): the message never touches the
+          // keybinds.
+          lines.push(Vec::new());
         }
-        let matches = kb.matcher(key);
-        if matches("tui.select.up") {
-            if !self.filtered.is_empty() {
-                self.selected = self.selected.saturating_sub(1);
-            }
-            return McpViewAction::None;
+      } else if self.detail_rows() > 0 {
+        // One blank line between the last row and the description
+        // (TS), then the ONE fixed detail line.
+        lines.push(Vec::new());
+        if let Some(row) = selected_row {
+          // TS `secondaryText ?? statusText`: the detail falls
+          // back to the row's status when the entry carries no
+          // copy; the shared menu grammar's detail_row
+          // truncates and pads the line.
+          let text = flatten_to_single_line(
+            &row
+              .detail_text()
+              .map_or_else(|| row.status_text().1, Cow::Borrowed),
+          );
+          let line = vec![theme.fg_span(ThemeColor::Muted, format!(" {text}"))];
+          lines.push(crate::menu_panel::detail_row(width, &line));
         }
-        if matches("tui.select.down") {
-            if !self.filtered.is_empty() {
-                self.selected = (self.selected + 1).min(self.filtered.len() - 1);
-            }
-            return McpViewAction::None;
-        }
-        if matches("tui.select.pageUp") || matches("tui.select.pageDown") {
-            let direction = if matches("tui.select.pageUp") {
-                -(self.visible_items as isize)
-            } else {
-                self.visible_items as isize
-            };
-            let count = self.filtered.len();
-            if count > 0 {
-                self.selected =
-                    (self.selected as isize + direction).clamp(0, count as isize - 1) as usize;
-            }
-            return McpViewAction::None;
-        }
-        if matches("tui.select.confirm") {
-            let selected_row = self
-                .filtered
-                .get(self.selected)
-                .and_then(|index| self.rows.get(*index));
-            return match selected_row {
-                Some(service) if service.wants_paste() => McpViewAction::Paste {
-                    server: service.target().to_string(),
-                    label: service.label.clone(),
-                },
-                Some(service) => McpViewAction::Select {
-                    server: service.target().to_string(),
-                    label: service.label.clone(),
-                },
-                None => McpViewAction::None,
-            };
-        }
-        // Esc/Ctrl+C close; the modal back key closes from an empty
-        // search (its left-edge editing otherwise feeds the field).
-        if matches("tui.select.cancel") || (matches("app.modal.back") && self.search.cursor() == 0)
-        {
-            return McpViewAction::Cancel;
-        }
-        // Everything else edits the search field.
-        let previous = self.search.value().to_string();
-        self.search.handle_key(key, kb);
-        if self.search.value() != previous {
-            self.refilter();
-        }
-        McpViewAction::None
+      }
     }
 
-    /// Prefill the filter (`/mcp <partial>` + Tab or `/plugins <q>`
-    /// opens the view filtered to the typed match), the caret at the
-    /// partial's end so typing extends it.
-    pub fn set_search(&mut self, query: &str) {
-        self.search.prefill(query);
-        self.refilter();
+    let action = selected_row.map(McpServiceRow::action_text);
+    lines.push(hint_line(theme, width, kb, action));
+    lines
+  }
+
+  /// The inline list layout (TS `getMenuListLayout` shape): the
+  /// reserved rows are the search field and the hint, plus the detail
+  /// group when the viewport can fit it.
+  fn list_layout(&self) -> usize {
+    // The shared layout floors at one row so a picker never reads
+    // empty; this view must never render past its viewport, so a
+    // frame too short for any row renders none (the scroll
+    // indicator follows: nothing to scroll).
+    let reserved = SEARCH_FIELD_ROWS + HINT_ROWS + self.detail_rows();
+    if self.viewport_rows <= reserved {
+      return 0;
     }
+    menu_list_layout(
+      Some(self.viewport_rows),
+      PREFERRED_VISIBLE_SERVICES,
+      self.filtered.len(),
+      reserved,
+      SCROLL_INDICATOR_ROWS,
+    )
+  }
 
-    /// A bracketed paste into the search field.
-    pub fn paste(&mut self, text: &str) {
-        let previous = self.search.value().to_string();
-        self.search.paste(text);
-        if self.search.value() != previous {
-            self.refilter();
-        }
+  /// The detail group's rows (TS `DETAIL_ROWS` + `DETAIL_SPACER_ROWS`),
+  /// dropped when the viewport cannot fit the panel skeleton (TS
+  /// `MIN_ROWS_FOR_DETAIL`).
+  fn detail_rows(&self) -> usize {
+    if self.viewport_rows >= MIN_ROWS_FOR_DETAIL {
+      DETAIL_ROWS + DETAIL_SPACER_ROWS
+    } else {
+      0
     }
+  }
 
-    /// The picked frame (TS `updateList` + `render`, the inline panel:
-    /// the bordered search field, the visible window's rows, the scroll
-    /// indicator, ONE fixed detail line under a blank row, the hint).
-    pub fn render(&mut self, theme: &Theme, width: usize, kb: &KeybindingsManager) -> Vec<Line> {
-        self.visible_items = self.list_layout();
-
-        let mut lines = search_field_lines(
-            theme,
-            width,
-            self.search.value(),
-            self.search.cursor(),
-            true,
-            SEARCH_PLACEHOLDER,
-        );
-
-        let (start, end) = self.window();
-        for index in start..end {
-            let Some(&filtered_index) = self.filtered.get(index) else {
-                continue;
-            };
-            let Some(row) = self.rows.get(filtered_index) else {
-                continue;
-            };
-            let selected = index == self.selected;
-            let primary: Line = vec![Span::raw(row.primary_line())];
-            // Rows carry their status flush right (TS inline `MenuRow`
-            // trailing meta): the honest state vocabulary.
-            let (color, status) = row.status_text();
-            lines.push(crate::menu_panel::menu_row(
-                theme,
-                width,
-                primary,
-                &[crate::menu_panel::MenuSegment::themed(color, &status)],
-                selected,
-            ));
-        }
-
-        // Nothing to scroll when the frame renders no rows (the
-        // reserved-height guard's 0): the indicator would spend a row
-        // the viewport does not have.
-        if self.visible_items > 0 && (start > 0 || end < self.filtered.len()) {
-            let indicator = format!("  ({}/{})", self.selected + 1, self.filtered.len());
-            // A narrow frame truncates the indicator to its width (the
-            // menu-panel status-row shape): it never overwrites the
-            // adjacent cells.
-            let line = vec![theme.fg_span(ThemeColor::Muted, indicator)];
-            lines.push(crate::width::truncate_line(&line, width, ""));
-        }
-
-        let selected_row = self
-            .filtered
-            .get(self.selected)
-            .and_then(|index| self.rows.get(*index));
-        if self.visible_items > 0 {
-            if self.filtered.is_empty() {
-                // The empty state's message and its blank row spend the
-                // two rows the window budgets: a viewport too short for
-                // both keeps the skeleton alone (the frame never draws
-                // past its viewport).
-                if self.visible_items >= EMPTY_STATE_ROWS {
-                    let message = if self.rows.is_empty() {
-                        "No external services available"
-                    } else {
-                        "No matching services. Add one with `eukhe mcp add`"
-                    };
-                    // The message row aligns with the rows' labels (the
-                    // TS `TruncatedText` pad plus the text's own leading
-                    // space) and truncates to the frame width.
-                    let line = vec![theme.fg_span(ThemeColor::Muted, format!("  {message}"))];
-                    lines.push(crate::width::truncate_line(&line, width, ""));
-                    // One blank row between the empty state and the
-                    // shortcuts line (TS): the message never touches the
-                    // keybinds.
-                    lines.push(Vec::new());
-                }
-            } else if self.detail_rows() > 0 {
-                // One blank line between the last row and the description
-                // (TS), then the ONE fixed detail line.
-                lines.push(Vec::new());
-                if let Some(row) = selected_row {
-                    // TS `secondaryText ?? statusText`: the detail falls
-                    // back to the row's status when the entry carries no
-                    // copy; the shared menu grammar's detail_row
-                    // truncates and pads the line.
-                    let text = flatten_to_single_line(
-                        &row.detail_text()
-                            .map_or_else(|| row.status_text().1, Cow::Borrowed),
-                    );
-                    let line = vec![theme.fg_span(ThemeColor::Muted, format!(" {text}"))];
-                    lines.push(crate::menu_panel::detail_row(width, &line));
-                }
-            }
-        }
-
-        let action = selected_row.map(McpServiceRow::action_text);
-        lines.push(hint_line(theme, width, kb, action));
-        lines
+  /// The visible row window centered on the selection. A frame too
+  /// short for any row carries the EMPTY window -- never raised back
+  /// to one row (`list_layout`'s reserved-height guard owns the 0).
+  fn window(&self) -> (usize, usize) {
+    if self.visible_items == 0 {
+      return (0, 0);
     }
+    let max_visible = self.visible_items;
+    let selected = self.selected.min(self.filtered.len().saturating_sub(1));
+    let start = selected
+      .saturating_sub(max_visible / 2)
+      .min(self.filtered.len().saturating_sub(max_visible));
+    let end = (start + max_visible).min(self.filtered.len());
+    (start, end)
+  }
 
-    /// The inline list layout (TS `getMenuListLayout` shape): the
-    /// reserved rows are the search field and the hint, plus the detail
-    /// group when the viewport can fit it.
-    fn list_layout(&self) -> usize {
-        // The shared layout floors at one row so a picker never reads
-        // empty; this view must never render past its viewport, so a
-        // frame too short for any row renders none (the scroll
-        // indicator follows: nothing to scroll).
-        let reserved = SEARCH_FIELD_ROWS + HINT_ROWS + self.detail_rows();
-        if self.viewport_rows <= reserved {
-            return 0;
-        }
-        menu_list_layout(
-            Some(self.viewport_rows),
-            PREFERRED_VISIBLE_SERVICES,
-            self.filtered.len(),
-            reserved,
-            SCROLL_INDICATOR_ROWS,
-        )
+  /// Rebuild the filtered view (TS `filterServices`): an empty query
+  /// shows everything; a query scores every row against the query's
+  /// tokens (identity fields first, then the description band), every
+  /// token must match, and rows rank by their summed score -- stable,
+  /// so equal scores keep the catalog's connected-first order.
+  fn refilter(&mut self) {
+    let query = self.search.value().to_string();
+    let query_changed = query != self.last_query;
+    self.last_query.clone_from(&query);
+    let trimmed = query.trim().to_string();
+    self.filtered = if trimmed.is_empty() {
+      (0..self.rows.len()).collect()
+    } else {
+      let mut scored: Vec<(f64, usize)> = self
+        .rows
+        .iter()
+        .enumerate()
+        .filter_map(|(index, row)| Some((row_search_score(row, &trimmed)?, index)))
+        .collect();
+      scored.sort_by(|left, right| left.0.total_cmp(&right.0));
+      scored.into_iter().map(|(_, index)| index).collect()
+    };
+    if query_changed {
+      self.selected = 0;
+    } else {
+      self.selected = self.selected.min(self.filtered.len().saturating_sub(1));
     }
-
-    /// The detail group's rows (TS `DETAIL_ROWS` + `DETAIL_SPACER_ROWS`),
-    /// dropped when the viewport cannot fit the panel skeleton (TS
-    /// `MIN_ROWS_FOR_DETAIL`).
-    fn detail_rows(&self) -> usize {
-        if self.viewport_rows >= MIN_ROWS_FOR_DETAIL {
-            DETAIL_ROWS + DETAIL_SPACER_ROWS
-        } else {
-            0
-        }
-    }
-
-    /// The visible row window centered on the selection. A frame too
-    /// short for any row carries the EMPTY window -- never raised back
-    /// to one row (`list_layout`'s reserved-height guard owns the 0).
-    fn window(&self) -> (usize, usize) {
-        if self.visible_items == 0 {
-            return (0, 0);
-        }
-        let max_visible = self.visible_items;
-        let selected = self.selected.min(self.filtered.len().saturating_sub(1));
-        let start = selected
-            .saturating_sub(max_visible / 2)
-            .min(self.filtered.len().saturating_sub(max_visible));
-        let end = (start + max_visible).min(self.filtered.len());
-        (start, end)
-    }
-
-    /// Rebuild the filtered view (TS `filterServices`): an empty query
-    /// shows everything; a query scores every row against the query's
-    /// tokens (identity fields first, then the description band), every
-    /// token must match, and rows rank by their summed score -- stable,
-    /// so equal scores keep the catalog's connected-first order.
-    fn refilter(&mut self) {
-        let query = self.search.value().to_string();
-        let query_changed = query != self.last_query;
-        self.last_query.clone_from(&query);
-        let trimmed = query.trim().to_string();
-        self.filtered = if trimmed.is_empty() {
-            (0..self.rows.len()).collect()
-        } else {
-            let mut scored: Vec<(f64, usize)> = self
-                .rows
-                .iter()
-                .enumerate()
-                .filter_map(|(index, row)| Some((row_search_score(row, &trimmed)?, index)))
-                .collect();
-            scored.sort_by(|left, right| left.0.total_cmp(&right.0));
-            scored.into_iter().map(|(_, index)| index).collect()
-        };
-        if query_changed {
-            self.selected = 0;
-        } else {
-            self.selected = self.selected.min(self.filtered.len().saturating_sub(1));
-        }
-        self.visible_items = self.list_layout();
-    }
+    self.visible_items = self.list_layout();
+  }
 }
 
 /// The trailing key hint (TS `ServiceCatalogPickerComponent.render`, the
@@ -562,21 +564,21 @@ impl McpView {
 /// segment appears only when a row is selected (TS renders no `Enter
 /// select` filler).
 fn hint_line(theme: &Theme, width: usize, kb: &KeybindingsManager, action: Option<&str>) -> Line {
-    let select_key = kb.key_label_or("tui.select.confirm", "Enter");
-    let close_key = kb.key_label_or("tui.select.cancel", "Esc");
-    let action_segment = action.map_or_default(|action| format!("{select_key} {action} - "));
-    let hint = if width >= 70 {
-        let navigation = format!(
-            "{}/{} navigate - ",
-            kb.key_label_or("tui.select.up", crate::glyphs::KEY_UP),
-            kb.key_label_or("tui.select.down", crate::glyphs::KEY_DOWN)
-        );
-        format!("{navigation}{action_segment}{close_key} close")
-    } else {
-        format!("{action_segment}{close_key} close")
-    };
-    let line = vec![theme.fg_span(ThemeColor::Dim, format!(" {hint}"))];
-    crate::width::truncate_line(&line, width, "")
+  let select_key = kb.key_label_or("tui.select.confirm", "Enter");
+  let close_key = kb.key_label_or("tui.select.cancel", "Esc");
+  let action_segment = action.map_or_default(|action| format!("{select_key} {action} - "));
+  let hint = if width >= 70 {
+    let navigation = format!(
+      "{}/{} navigate - ",
+      kb.key_label_or("tui.select.up", crate::glyphs::KEY_UP),
+      kb.key_label_or("tui.select.down", crate::glyphs::KEY_DOWN)
+    );
+    format!("{navigation}{action_segment}{close_key} close")
+  } else {
+    format!("{action_segment}{close_key} close")
+  };
+  let line = vec![theme.fg_span(ThemeColor::Dim, format!(" {hint}"))];
+  crate::width::truncate_line(&line, width, "")
 }
 #[cfg(test)]
 mod tests;

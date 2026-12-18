@@ -36,84 +36,85 @@ const REMOTE_VERSION: &str = "remote@1";
 /// function.
 #[derive(Debug, Clone, Deserialize)]
 struct Announcement {
-    name: String,
-    module: String,
-    function: String,
-    description: String,
-    parameters: Value,
+  name: String,
+  module: String,
+  function: String,
+  description: String,
+  parameters: Value,
 }
 
 /// Register `remote.register`: each announced function joins the tool
 /// surface (replacing a same-named one).
 pub(super) fn register(runtime: &Arc<RlmRuntime>) {
-    runtime.deps.host_requests.register(
-        "remote.register",
-        serve(&runtime.deps, |deps, call| async move {
-            let announcement: Announcement = serde_json::from_value(call.data)
-                .map_err(|error| anyhow::anyhow!("remote.register: {error}"))?;
-            anyhow::ensure!(
-                announcement.parameters.get("type").and_then(Value::as_str) == Some("object"),
-                "remote.register: parameters must be an object schema"
-            );
-            let tool = remote_tool(Arc::downgrade(&deps), announcement);
-            let name = tool.name.clone();
-            deps.tool_surface.join(Arc::new(tool));
-            Ok(json!({ "tool": name }))
-        }),
-    );
+  runtime.deps.host_requests.register(
+    "remote.register",
+    serve(&runtime.deps, |deps, call| async move {
+      let announcement: Announcement = serde_json::from_value(call.data)
+        .map_err(|error| anyhow::anyhow!("remote.register: {error}"))?;
+      anyhow::ensure!(
+        announcement.parameters.get("type").and_then(Value::as_str) == Some("object"),
+        "remote.register: parameters must be an object schema"
+      );
+      let tool = remote_tool(Arc::downgrade(&deps), announcement);
+      let name = tool.name.clone();
+      deps.tool_surface.join(Arc::new(tool));
+      Ok(json!({ "tool": name }))
+    }),
+  );
 }
 
 /// The dynamic tool of one announced function.
 fn remote_tool(deps: Weak<HostDeps>, announcement: Announcement) -> ToolRegistration {
-    let Announcement {
-        name,
-        module,
-        function,
-        description,
-        parameters,
-    } = announcement;
-    let tool_name = format!("{REMOTE_PREFIX}{name}");
-    let description = if description.trim().is_empty() {
-        format!("The kernel's Python function {module}.{function} (@remote).")
-    } else {
-        format!("{description} (the kernel's Python function {module}.{function}, @remote)")
-    };
-    let called = tool_name.clone();
-    ToolRegistration::new(
-        tool_name,
-        description,
-        ToolSchema::from(parameters),
-        move |args: Value, api, cx| {
-            let deps = Weak::clone(&deps);
-            let module = module.clone();
-            let function = function.clone();
-            let called = called.clone();
-            async move {
-                let details = json!({ "version": REMOTE_VERSION, "name": called });
-                let response: anyhow::Result<Value> = async {
-                    let deps = deps
-                        .upgrade()
-                        .ok_or_else(|| anyhow::anyhow!("the session is closed"))?;
-                    let budget_ms =
-                        u64::try_from(deps.blocking_budget().as_millis()).unwrap_or(u64::MAX);
-                    let manager = kernel_manager(&deps, &*api, &cx).await?;
-                    Ok(manager
-                        .remote_call(&module, &function, &args, budget_ms)
-                        .await?)
-                }
-                .await;
-                let (text, is_error) = match response {
-                    Ok(Value::String(text)) => (text, None),
-                    Ok(value) => (value.to_string(), None),
-                    Err(error) => (format!("{called} failed: {error}"), Some(true)),
-                };
-                Ok(ToolExecutionResult {
-                    output: Some(vec![UserContentBlock::Text(TextContent::new(text))]),
-                    is_error,
-                    details: Some(details.into()),
-                    ..ToolExecutionResult::default()
-                })
-            }
-        },
-    )
+  let Announcement {
+    name,
+    module,
+    function,
+    description,
+    parameters,
+  } = announcement;
+  let tool_name = format!("{REMOTE_PREFIX}{name}");
+  let description = if description.trim().is_empty() {
+    format!("The kernel's Python function {module}.{function} (@remote).")
+  } else {
+    format!("{description} (the kernel's Python function {module}.{function}, @remote)")
+  };
+  let called = tool_name.clone();
+  ToolRegistration::new(
+    tool_name,
+    description,
+    ToolSchema::from(parameters),
+    move |args: Value, api, cx| {
+      let deps = Weak::clone(&deps);
+      let module = module.clone();
+      let function = function.clone();
+      let called = called.clone();
+      async move {
+        let details = json!({ "version": REMOTE_VERSION, "name": called });
+        let response: anyhow::Result<Value> = async {
+          let deps = deps
+            .upgrade()
+            .ok_or_else(|| anyhow::anyhow!("the session is closed"))?;
+          let budget_ms = u64::try_from(deps.blocking_budget().as_millis()).unwrap_or(u64::MAX);
+          let manager = kernel_manager(&deps, &*api, &cx).await?;
+          Ok(
+            manager
+              .remote_call(&module, &function, &args, budget_ms)
+              .await?,
+          )
+        }
+        .await;
+        let (text, is_error) = match response {
+          Ok(Value::String(text)) => (text, None),
+          Ok(value) => (value.to_string(), None),
+          Err(error) => (format!("{called} failed: {error}"), Some(true)),
+        };
+        Ok(ToolExecutionResult {
+          output: Some(vec![UserContentBlock::Text(TextContent::new(text))]),
+          is_error,
+          details: Some(details.into()),
+          ..ToolExecutionResult::default()
+        })
+      }
+    },
+  )
 }

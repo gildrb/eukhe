@@ -12,7 +12,7 @@ use std::path::Path;
 ///
 /// Returns an error when the directory cannot be opened or synced.
 pub fn sync_directory(path: &Path) -> io::Result<()> {
-    File::open(path)?.sync_all()
+  File::open(path)?.sync_all()
 }
 
 /// Flush one file's written bytes with a plain `fsync(2)`; std's
@@ -23,7 +23,7 @@ pub fn sync_directory(path: &Path) -> io::Result<()> {
 ///
 /// Returns the OS error when the sync fails.
 pub fn fsync(file: &File) -> io::Result<()> {
-    nix::unistd::fsync(file.as_raw_fd()).map_err(io::Error::from)
+  nix::unistd::fsync(file.as_raw_fd()).map_err(io::Error::from)
 }
 
 /// Rename `from` to `to` only when nothing is at `to`: the check and the
@@ -36,12 +36,12 @@ pub fn fsync(file: &File) -> io::Result<()> {
 /// `AlreadyExists` when an entry is at `to`; else the OS error (also on a
 /// file system that cannot rename without replacement).
 pub fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
-    rustix::fs::renameat_with(
-        rustix::fs::CWD,
-        from,
-        rustix::fs::CWD,
-        to,
-        rustix::fs::RenameFlags::NOREPLACE,
-    )
-    .map_err(io::Error::from)
+  rustix::fs::renameat_with(
+    rustix::fs::CWD,
+    from,
+    rustix::fs::CWD,
+    to,
+    rustix::fs::RenameFlags::NOREPLACE,
+  )
+  .map_err(io::Error::from)
 }

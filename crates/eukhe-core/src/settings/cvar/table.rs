@@ -41,14 +41,14 @@ mod tests;
 pub(crate) const QUEUE_MODES: &[&str] = &["all", "one-at-a-time"];
 pub(crate) const TRANSPORTS: &[&str] = &["auto", "sse", "web-socket", "websocket-cached"];
 pub(crate) const THINKING_LEVELS: &[&str] =
-    &["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+  &["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 /// The thinking levels plus `""`: unset (the model's own default).
 pub(crate) const OPTIONAL_THINKING_LEVELS: &[&str] = &[
-    "", "off", "minimal", "low", "medium", "high", "xhigh", "max",
+  "", "off", "minimal", "low", "medium", "high", "xhigh", "max",
 ];
 pub(crate) const SERVICE_TIERS: &[&str] = &["auto", "default", "flex", "scale", "priority"];
 pub(crate) const TREE_FILTER_MODES: &[&str] =
-    &["default", "no-tools", "user-only", "labeled-only", "all"];
+  &["default", "no-tools", "user-only", "labeled-only", "all"];
 pub(crate) const CHAT_DETAILS: &[&str] = &["overview", "details", "all"];
 /// `sessionShape`: `single` (the session does the work itself) or
 /// `main-worker` (main talks, a persistent worker child does the work).
@@ -397,13 +397,13 @@ declarations! {
 /// Every other setting a user sets is saved in the global `config.cfg`
 /// (`SettingsManager::save_global`).
 pub const DOCUMENTS: &[&Decl] = &[
-    &ONBOARDING_SHOWN,
-    &ONBOARDING_COMPLETED,
-    &RECENT_MODELS,
-    &MCP_SERVERS,
-    &PACKAGES,
-    &SKILLS,
-    &PROMPTS,
-    &THEMES,
-    &FACTORY_ENABLED,
+  &ONBOARDING_SHOWN,
+  &ONBOARDING_COMPLETED,
+  &RECENT_MODELS,
+  &MCP_SERVERS,
+  &PACKAGES,
+  &SKILLS,
+  &PROMPTS,
+  &THEMES,
+  &FACTORY_ENABLED,
 ];

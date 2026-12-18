@@ -29,17 +29,17 @@ const MAX_MODEL_CATALOG_MODELS: usize = 20_000;
 /// Parsed model catalog (`ModelCatalogV1` in the TS reference).
 #[derive(Debug, Clone)]
 pub struct ModelCatalogV1 {
-    pub schema_version: u64,
-    pub models: Vec<Model>,
+  pub schema_version: u64,
+  pub models: Vec<Model>,
 }
 
 /// How an invalid entry is handled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InvalidEntries {
-    /// Lenient parse: drop bad entries, keep the rest.
-    SkipInvalid,
-    /// Bundled/strict loads: one bad entry rejects the payload.
-    Reject,
+  /// Lenient parse: drop bad entries, keep the rest.
+  SkipInvalid,
+  /// Bundled/strict loads: one bad entry rejects the payload.
+  Reject,
 }
 
 /// The strict catalog entry schema (`deny_unknown_fields` — TS
@@ -47,80 +47,80 @@ pub enum InvalidEntries {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct CatalogModelSchema {
-    id: Arc<str>,
-    name: Arc<str>,
-    api: String,
-    provider: String,
-    #[serde(rename = "baseUrl")]
-    base_url: String,
-    reasoning: bool,
-    #[serde(default)]
-    thinking_level_map: Option<ThinkingLevelMap>,
-    input: Vec<ModelInput>,
-    cost: CatalogCost,
-    #[serde(rename = "contextWindow")]
-    context_window: u64,
-    #[serde(rename = "maxTokens")]
-    max_tokens: u64,
-    #[serde(default)]
-    featured: Option<bool>,
-    #[serde(default)]
-    compat: Option<serde_json::Map<String, serde_json::Value>>,
+  id: Arc<str>,
+  name: Arc<str>,
+  api: String,
+  provider: String,
+  #[serde(rename = "baseUrl")]
+  base_url: String,
+  reasoning: bool,
+  #[serde(default)]
+  thinking_level_map: Option<ThinkingLevelMap>,
+  input: Vec<ModelInput>,
+  cost: CatalogCost,
+  #[serde(rename = "contextWindow")]
+  context_window: u64,
+  #[serde(rename = "maxTokens")]
+  max_tokens: u64,
+  #[serde(default)]
+  featured: Option<bool>,
+  #[serde(default)]
+  compat: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CatalogCost {
-    input: JsNumber,
-    output: JsNumber,
-    cache_read: JsNumber,
-    cache_write: JsNumber,
+  input: JsNumber,
+  output: JsNumber,
+  cache_read: JsNumber,
+  cache_write: JsNumber,
 }
 
 /// Why a catalog payload is rejected.
 #[derive(Debug, thiserror::Error)]
 pub enum ModelCatalogError {
-    /// The payload is not an object, or its `schemaVersion` is not `1`.
-    #[error("Unsupported model catalog schema version")]
-    UnsupportedSchemaVersion,
-    /// `models` is missing, not a list, empty, or over the size limit.
-    #[error("Invalid model catalog model count")]
-    InvalidModelCount,
-    /// The envelope or an entry fails the strict schema.
-    #[error("Invalid model catalog entry")]
-    InvalidEntry(#[source] EntryDefect),
-    /// Two entries share a `(provider, id)` pair.
-    #[error("Duplicate model catalog entry [\"{provider}\",\"{id}\"]")]
-    DuplicateEntry { provider: String, id: Arc<str> },
-    /// No entry survives validation.
-    #[error("Model catalog has no compatible entries")]
-    NoCompatibleEntries,
+  /// The payload is not an object, or its `schemaVersion` is not `1`.
+  #[error("Unsupported model catalog schema version")]
+  UnsupportedSchemaVersion,
+  /// `models` is missing, not a list, empty, or over the size limit.
+  #[error("Invalid model catalog model count")]
+  InvalidModelCount,
+  /// The envelope or an entry fails the strict schema.
+  #[error("Invalid model catalog entry")]
+  InvalidEntry(#[source] EntryDefect),
+  /// Two entries share a `(provider, id)` pair.
+  #[error("Duplicate model catalog entry [\"{provider}\",\"{id}\"]")]
+  DuplicateEntry { provider: String, id: Arc<str> },
+  /// No entry survives validation.
+  #[error("Model catalog has no compatible entries")]
+  NoCompatibleEntries,
 }
 
 /// What is wrong with one catalog entry (or the envelope around them).
 #[derive(Debug, thiserror::Error)]
 pub enum EntryDefect {
-    /// The value does not deserialize into the strict shape.
-    #[error("it does not match the schema: {0}")]
-    Schema(#[from] serde_json::Error),
-    /// A text field is shorter or longer than its bounds.
-    #[error("{field} is out of its length bounds")]
-    FieldLength { field: &'static str },
-    /// A text field carries a control character.
-    #[error("{field} carries a control character")]
-    ControlCharacter { field: &'static str },
-    /// `input` lists no modality or more than two.
-    #[error("input lists {count} modalities")]
-    InputCount { count: usize },
-    /// A cost is not finite or out of `0..=1_000_000`.
-    #[error("a cost is out of range")]
-    CostOutOfRange,
-    /// `contextWindow` or `maxTokens` is out of `1..=100_000_000`.
-    #[error("contextWindow or maxTokens is out of range")]
-    TokenLimitOutOfRange,
-    /// The `compat` block does not fit the entry's `api`.
-    #[error("the compat block does not fit api {api}")]
-    Compat { api: String },
+  /// The value does not deserialize into the strict shape.
+  #[error("it does not match the schema: {0}")]
+  Schema(#[from] serde_json::Error),
+  /// A text field is shorter or longer than its bounds.
+  #[error("{field} is out of its length bounds")]
+  FieldLength { field: &'static str },
+  /// A text field carries a control character.
+  #[error("{field} carries a control character")]
+  ControlCharacter { field: &'static str },
+  /// `input` lists no modality or more than two.
+  #[error("input lists {count} modalities")]
+  InputCount { count: usize },
+  /// A cost is not finite or out of `0..=1_000_000`.
+  #[error("a cost is out of range")]
+  CostOutOfRange,
+  /// `contextWindow` or `maxTokens` is out of `1..=100_000_000`.
+  #[error("contextWindow or maxTokens is out of range")]
+  TokenLimitOutOfRange,
+  /// The `compat` block does not fit the entry's `api`.
+  #[error("the compat block does not fit api {api}")]
+  Compat { api: String },
 }
 
 /// Parse a catalog payload against the strict schema.
@@ -132,331 +132,331 @@ pub enum EntryDefect {
 /// [`InvalidEntries::Reject`], duplicate `(provider, id)` pairs, or when
 /// no entry survives validation.
 pub fn parse_model_catalog(
-    value: &serde_json::Value,
-    policy: InvalidEntries,
+  value: &serde_json::Value,
+  policy: InvalidEntries,
 ) -> Result<ModelCatalogV1, ModelCatalogError> {
-    if value
-        .get("schemaVersion")
-        .and_then(serde_json::Value::as_u64)
-        != Some(1)
-    {
-        return Err(ModelCatalogError::UnsupportedSchemaVersion);
-    }
-    let Some(models) = value
-        .get("models")
-        .and_then(serde_json::Value::as_array)
-        .filter(|models| (1..=MAX_MODEL_CATALOG_MODELS).contains(&models.len()))
-    else {
-        return Err(ModelCatalogError::InvalidModelCount);
+  if value
+    .get("schemaVersion")
+    .and_then(serde_json::Value::as_u64)
+    != Some(1)
+  {
+    return Err(ModelCatalogError::UnsupportedSchemaVersion);
+  }
+  let Some(models) = value
+    .get("models")
+    .and_then(serde_json::Value::as_array)
+    .filter(|models| (1..=MAX_MODEL_CATALOG_MODELS).contains(&models.len()))
+  else {
+    return Err(ModelCatalogError::InvalidModelCount);
+  };
+  let mut parsed: Vec<Model> = Vec::with_capacity(models.len());
+  let mut seen: HashSet<(&str, &str)> = HashSet::new();
+  for candidate in models {
+    let model = match parse_entry(candidate) {
+      Ok(model) => model,
+      Err(defect) if policy == InvalidEntries::SkipInvalid => {
+        tracing::debug!(%defect, "skipping invalid model catalog entry");
+        continue;
+      }
+      Err(defect) => return Err(ModelCatalogError::InvalidEntry(defect)),
     };
-    let mut parsed: Vec<Model> = Vec::with_capacity(models.len());
-    let mut seen: HashSet<(&str, &str)> = HashSet::new();
-    for candidate in models {
-        let model = match parse_entry(candidate) {
-            Ok(model) => model,
-            Err(defect) if policy == InvalidEntries::SkipInvalid => {
-                tracing::debug!(%defect, "skipping invalid model catalog entry");
-                continue;
-            }
-            Err(defect) => return Err(ModelCatalogError::InvalidEntry(defect)),
-        };
-        let text = |key: &str| {
-            candidate
-                .get(key)
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default()
-        };
-        let key = (text("provider"), text("id"));
-        if !seen.insert(key) {
-            return Err(ModelCatalogError::DuplicateEntry {
-                provider: model.provider,
-                id: model.id,
-            });
-        }
-        parsed.push(model);
+    let text = |key: &str| {
+      candidate
+        .get(key)
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+    };
+    let key = (text("provider"), text("id"));
+    if !seen.insert(key) {
+      return Err(ModelCatalogError::DuplicateEntry {
+        provider: model.provider,
+        id: model.id,
+      });
     }
-    if parsed.is_empty() {
-        return Err(ModelCatalogError::NoCompatibleEntries);
-    }
-    Ok(ModelCatalogV1 {
-        schema_version: 1,
-        models: parsed,
-    })
+    parsed.push(model);
+  }
+  if parsed.is_empty() {
+    return Err(ModelCatalogError::NoCompatibleEntries);
+  }
+  Ok(ModelCatalogV1 {
+    schema_version: 1,
+    models: parsed,
+  })
 }
 
 fn parse_entry(candidate: &serde_json::Value) -> Result<Model, EntryDefect> {
-    let entry = CatalogModelSchema::deserialize(candidate)?;
-    validate_entry(&entry)?;
-    if !is_model_compat(&entry.api, entry.compat.as_ref()) {
-        return Err(EntryDefect::Compat { api: entry.api });
-    }
-    Ok(Model {
-        id: entry.id,
-        name: entry.name,
-        api: Api::parse(&entry.api),
-        provider: entry.provider,
-        base_url: entry.base_url,
-        reasoning: entry.reasoning,
-        thinking_level_map: entry.thinking_level_map,
-        input: entry.input,
-        cost: ModelCost {
-            input: entry.cost.input,
-            output: entry.cost.output,
-            cache_read: entry.cost.cache_read,
-            cache_write: entry.cost.cache_write,
-        },
-        context_window: entry.context_window,
-        max_tokens: entry.max_tokens,
-        max_tokens_explicit: false,
-        featured: entry.featured,
-        headers: None,
-        compat: entry.compat.map(|raw| ModelCompat { raw }),
-        int: None,
-        tps: None,
-    })
+  let entry = CatalogModelSchema::deserialize(candidate)?;
+  validate_entry(&entry)?;
+  if !is_model_compat(&entry.api, entry.compat.as_ref()) {
+    return Err(EntryDefect::Compat { api: entry.api });
+  }
+  Ok(Model {
+    id: entry.id,
+    name: entry.name,
+    api: Api::parse(&entry.api),
+    provider: entry.provider,
+    base_url: entry.base_url,
+    reasoning: entry.reasoning,
+    thinking_level_map: entry.thinking_level_map,
+    input: entry.input,
+    cost: ModelCost {
+      input: entry.cost.input,
+      output: entry.cost.output,
+      cache_read: entry.cost.cache_read,
+      cache_write: entry.cost.cache_write,
+    },
+    context_window: entry.context_window,
+    max_tokens: entry.max_tokens,
+    max_tokens_explicit: false,
+    featured: entry.featured,
+    headers: None,
+    compat: entry.compat.map(|raw| ModelCompat { raw }),
+    int: None,
+    tps: None,
+  })
 }
 
 fn validate_entry(entry: &CatalogModelSchema) -> Result<(), EntryDefect> {
-    for (field, value) in [("id", &entry.id), ("name", &entry.name)] {
-        bounded(field, value, 1, 1_024)?;
-        if value.chars().any(char::is_control) {
-            return Err(EntryDefect::ControlCharacter { field });
-        }
+  for (field, value) in [("id", &entry.id), ("name", &entry.name)] {
+    bounded(field, value, 1, 1_024)?;
+    if value.chars().any(char::is_control) {
+      return Err(EntryDefect::ControlCharacter { field });
     }
-    for (field, value) in [("api", &entry.api), ("provider", &entry.provider)] {
-        bounded(field, value, 1, 128)?;
+  }
+  for (field, value) in [("api", &entry.api), ("provider", &entry.provider)] {
+    bounded(field, value, 1, 128)?;
+  }
+  bounded("baseUrl", &entry.base_url, 0, 2_048)?;
+  if entry.input.is_empty() || entry.input.len() > 2 {
+    return Err(EntryDefect::InputCount {
+      count: entry.input.len(),
+    });
+  }
+  for cost in [
+    entry.cost.input,
+    entry.cost.output,
+    entry.cost.cache_read,
+    entry.cost.cache_write,
+  ] {
+    let value = cost.as_f64();
+    if !value.is_finite() || !(0.0..=1_000_000.0).contains(&value) {
+      return Err(EntryDefect::CostOutOfRange);
     }
-    bounded("baseUrl", &entry.base_url, 0, 2_048)?;
-    if entry.input.is_empty() || entry.input.len() > 2 {
-        return Err(EntryDefect::InputCount {
-            count: entry.input.len(),
-        });
-    }
-    for cost in [
-        entry.cost.input,
-        entry.cost.output,
-        entry.cost.cache_read,
-        entry.cost.cache_write,
-    ] {
-        let value = cost.as_f64();
-        if !value.is_finite() || !(0.0..=1_000_000.0).contains(&value) {
-            return Err(EntryDefect::CostOutOfRange);
-        }
-    }
-    if !(1..=100_000_000).contains(&entry.context_window)
-        || !(1..=100_000_000).contains(&entry.max_tokens)
-    {
-        return Err(EntryDefect::TokenLimitOutOfRange);
-    }
-    for value in entry
-        .thinking_level_map
-        .iter()
-        .flat_map(|map| map.values())
-        .flatten()
-    {
-        bounded("thinkingLevelMap", value, 1, 128)?;
-    }
-    Ok(())
+  }
+  if !(1..=100_000_000).contains(&entry.context_window)
+    || !(1..=100_000_000).contains(&entry.max_tokens)
+  {
+    return Err(EntryDefect::TokenLimitOutOfRange);
+  }
+  for value in entry
+    .thinking_level_map
+    .iter()
+    .flat_map(|map| map.values())
+    .flatten()
+  {
+    bounded("thinkingLevelMap", value, 1, 128)?;
+  }
+  Ok(())
 }
 
 fn bounded(field: &'static str, value: &str, min: usize, max: usize) -> Result<(), EntryDefect> {
-    let length = value.chars().count();
-    if length < min || length > max {
-        return Err(EntryDefect::FieldLength { field });
-    }
-    Ok(())
+  let length = value.chars().count();
+  if length < min || length > max {
+    return Err(EntryDefect::FieldLength { field });
+  }
+  Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use serde_json::json;
+  use super::*;
+  use serde_json::json;
 
-    fn entry(overrides: &serde_json::Value) -> serde_json::Value {
-        let mut base = json!({
-            "id": "model-a",
-            "name": "Model A",
-            "api": "openai-completions",
-            "provider": "openai",
-            "baseUrl": "https://api.openai.com/v1",
-            "reasoning": false,
-            "input": ["text"],
-            "cost": {"input": 1, "output": 2, "cacheRead": 0.1, "cacheWrite": 1.25},
-            "contextWindow": 128_000,
-            "maxTokens": 4_096,
-        });
-        if let (Some(target), Some(source)) = (base.as_object_mut(), overrides.as_object()) {
-            for (key, value) in source {
-                target.insert(key.clone(), value.clone());
-            }
-        }
-        base
+  fn entry(overrides: &serde_json::Value) -> serde_json::Value {
+    let mut base = json!({
+        "id": "model-a",
+        "name": "Model A",
+        "api": "openai-completions",
+        "provider": "openai",
+        "baseUrl": "https://api.openai.com/v1",
+        "reasoning": false,
+        "input": ["text"],
+        "cost": {"input": 1, "output": 2, "cacheRead": 0.1, "cacheWrite": 1.25},
+        "contextWindow": 128_000,
+        "maxTokens": 4_096,
+    });
+    if let (Some(target), Some(source)) = (base.as_object_mut(), overrides.as_object()) {
+      for (key, value) in source {
+        target.insert(key.clone(), value.clone());
+      }
     }
+    base
+  }
 
-    fn catalog(models: impl AsRef<[serde_json::Value]>) -> serde_json::Value {
-        json!({"schemaVersion": 1, "models": models.as_ref()})
-    }
+  fn catalog(models: impl AsRef<[serde_json::Value]>) -> serde_json::Value {
+    json!({"schemaVersion": 1, "models": models.as_ref()})
+  }
 
-    #[test]
-    // Golden equality is the contract: cacheWrite must round-trip the fixture's exact 1.25.
-    #[allow(clippy::float_cmp)]
-    fn parses_a_valid_entry() {
-        let parsed = parse_model_catalog(&catalog(vec![entry(&json!({}))]), InvalidEntries::Reject)
-            .expect("valid");
-        assert_eq!(parsed.models.len(), 1);
-        assert_eq!(parsed.models[0].id.as_ref(), "model-a");
-        assert_eq!(parsed.models[0].cost.cache_write.as_f64(), 1.25);
-    }
+  #[test]
+  // Golden equality is the contract: cacheWrite must round-trip the fixture's exact 1.25.
+  #[allow(clippy::float_cmp)]
+  fn parses_a_valid_entry() {
+    let parsed = parse_model_catalog(&catalog(vec![entry(&json!({}))]), InvalidEntries::Reject)
+      .expect("valid");
+    assert_eq!(parsed.models.len(), 1);
+    assert_eq!(parsed.models[0].id.as_ref(), "model-a");
+    assert_eq!(parsed.models[0].cost.cache_write.as_f64(), 1.25);
+  }
 
-    #[test]
-    fn unsupported_version_rejects() {
-        for version in [json!(2), json!(3), json!(0)] {
-            let payload = json!({"schemaVersion": version, "models": [entry(&json!({}))]});
-            assert!(parse_model_catalog(&payload, InvalidEntries::Reject).is_err());
-        }
-        assert!(parse_model_catalog(&json!({"models": []}), InvalidEntries::Reject).is_err());
+  #[test]
+  fn unsupported_version_rejects() {
+    for version in [json!(2), json!(3), json!(0)] {
+      let payload = json!({"schemaVersion": version, "models": [entry(&json!({}))]});
+      assert!(parse_model_catalog(&payload, InvalidEntries::Reject).is_err());
     }
+    assert!(parse_model_catalog(&json!({"models": []}), InvalidEntries::Reject).is_err());
+  }
 
-    #[test]
-    fn unknown_entry_key_rejects() {
-        let payload = catalog(vec![entry(&json!({"surprise": 1}))]);
-        assert!(parse_model_catalog(&payload, InvalidEntries::Reject).is_err());
-    }
+  #[test]
+  fn unknown_entry_key_rejects() {
+    let payload = catalog(vec![entry(&json!({"surprise": 1}))]);
+    assert!(parse_model_catalog(&payload, InvalidEntries::Reject).is_err());
+  }
 
-    #[test]
-    fn headers_key_rejects_the_entry() {
-        let payload = catalog(vec![
-            entry(&json!({"id": "good"})),
-            entry(&json!({"id": "evil", "headers": {"User-Agent": "x/1"}})),
-        ]);
-        assert!(parse_model_catalog(&payload, InvalidEntries::Reject).is_err());
-        let parsed = parse_model_catalog(&payload, InvalidEntries::SkipInvalid).expect("kept rest");
-        let ids: Vec<&str> = parsed.models.iter().map(|m| m.id.as_ref()).collect();
-        assert_eq!(ids, ["good"], "the headers-carrying entry drops");
-    }
+  #[test]
+  fn headers_key_rejects_the_entry() {
+    let payload = catalog(vec![
+      entry(&json!({"id": "good"})),
+      entry(&json!({"id": "evil", "headers": {"User-Agent": "x/1"}})),
+    ]);
+    assert!(parse_model_catalog(&payload, InvalidEntries::Reject).is_err());
+    let parsed = parse_model_catalog(&payload, InvalidEntries::SkipInvalid).expect("kept rest");
+    let ids: Vec<&str> = parsed.models.iter().map(|m| m.id.as_ref()).collect();
+    assert_eq!(ids, ["good"], "the headers-carrying entry drops");
+  }
 
-    #[test]
-    fn range_violations_reject() {
-        for bad in [
-            json!({"contextWindow": 0}),
-            json!({"maxTokens": 0}),
-            json!({"contextWindow": 200_000_000}),
-            json!({"cost": {"input": 2_000_000, "output": 2, "cacheRead": 0, "cacheWrite": 0}}),
-            json!({"input": []}),
-            json!({"input": ["text", "text", "image"]}),
-            json!({"baseUrl": "x".repeat(3_000)}),
-            json!({"id": ""}),
-            json!({"name": "\u{7}bad"}),
-            json!({"thinkingLevelMap": {"ultra": "max"}}),
-            json!({"thinkingLevelMap": {"high": ""}}),
-            json!({"api": ""}),
-        ] {
-            let payload = catalog(vec![entry(&bad)]);
-            assert!(
-                parse_model_catalog(&payload, InvalidEntries::Reject).is_err(),
-                "expected rejection"
-            );
-        }
+  #[test]
+  fn range_violations_reject() {
+    for bad in [
+      json!({"contextWindow": 0}),
+      json!({"maxTokens": 0}),
+      json!({"contextWindow": 200_000_000}),
+      json!({"cost": {"input": 2_000_000, "output": 2, "cacheRead": 0, "cacheWrite": 0}}),
+      json!({"input": []}),
+      json!({"input": ["text", "text", "image"]}),
+      json!({"baseUrl": "x".repeat(3_000)}),
+      json!({"id": ""}),
+      json!({"name": "\u{7}bad"}),
+      json!({"thinkingLevelMap": {"ultra": "max"}}),
+      json!({"thinkingLevelMap": {"high": ""}}),
+      json!({"api": ""}),
+    ] {
+      let payload = catalog(vec![entry(&bad)]);
+      assert!(
+        parse_model_catalog(&payload, InvalidEntries::Reject).is_err(),
+        "expected rejection"
+      );
     }
+  }
 
-    #[test]
-    fn thinking_level_map_parses_levels() {
-        let payload = catalog(vec![entry(&json!({
-            "reasoning": true,
-            "thinkingLevelMap": {"off": null, "low": "low", "high": "high", "xhigh": "max"}
-        }))]);
-        let parsed = parse_model_catalog(&payload, InvalidEntries::Reject).expect("valid");
-        let map = parsed.models[0].thinking_level_map.as_ref().expect("map");
-        assert_eq!(map.len(), 4);
-    }
+  #[test]
+  fn thinking_level_map_parses_levels() {
+    let payload = catalog(vec![entry(&json!({
+        "reasoning": true,
+        "thinkingLevelMap": {"off": null, "low": "low", "high": "high", "xhigh": "max"}
+    }))]);
+    let parsed = parse_model_catalog(&payload, InvalidEntries::Reject).expect("valid");
+    let map = parsed.models[0].thinking_level_map.as_ref().expect("map");
+    assert_eq!(map.len(), 4);
+  }
 
-    #[test]
-    fn compat_shapes_validate_per_api() {
-        let good = catalog(vec![entry(&json!({
-            "api": "anthropic-messages",
-            "compat": {"supportsEagerToolInputStreaming": true}
-        }))]);
-        assert!(parse_model_catalog(&good, InvalidEntries::Reject).is_ok());
-        let bad = catalog(vec![entry(&json!({
-            "api": "anthropic-messages",
-            "compat": {"supportsStore": true}
-        }))]);
-        assert!(parse_model_catalog(&bad, InvalidEntries::Reject).is_err());
-    }
+  #[test]
+  fn compat_shapes_validate_per_api() {
+    let good = catalog(vec![entry(&json!({
+        "api": "anthropic-messages",
+        "compat": {"supportsEagerToolInputStreaming": true}
+    }))]);
+    assert!(parse_model_catalog(&good, InvalidEntries::Reject).is_ok());
+    let bad = catalog(vec![entry(&json!({
+        "api": "anthropic-messages",
+        "compat": {"supportsStore": true}
+    }))]);
+    assert!(parse_model_catalog(&bad, InvalidEntries::Reject).is_err());
+  }
 
-    #[test]
-    fn duplicates_reject_even_in_skip_mode() {
-        let payload = catalog(vec![entry(&json!({})), entry(&json!({}))]);
-        let err = parse_model_catalog(&payload, InvalidEntries::SkipInvalid)
-            .expect_err("duplicate rejected");
-        assert!(err.to_string().contains("Duplicate"), "{err}");
-    }
+  #[test]
+  fn duplicates_reject_even_in_skip_mode() {
+    let payload = catalog(vec![entry(&json!({})), entry(&json!({}))]);
+    let err =
+      parse_model_catalog(&payload, InvalidEntries::SkipInvalid).expect_err("duplicate rejected");
+    assert!(err.to_string().contains("Duplicate"), "{err}");
+  }
 
-    #[test]
-    fn skip_invalid_drops_bad_entries_and_keeps_the_rest() {
-        let payload = catalog(vec![
-            entry(&json!({"id": "bad", "contextWindow": 0})),
-            entry(&json!({"id": "good-1"})),
-            entry(&json!({"id": "bad-2", "input": []})),
-            entry(&json!({"id": "good-2"})),
-        ]);
-        let parsed = parse_model_catalog(&payload, InvalidEntries::SkipInvalid).expect("kept rest");
-        let ids: Vec<&str> = parsed.models.iter().map(|m| m.id.as_ref()).collect();
-        assert_eq!(ids, ["good-1", "good-2"]);
-    }
+  #[test]
+  fn skip_invalid_drops_bad_entries_and_keeps_the_rest() {
+    let payload = catalog(vec![
+      entry(&json!({"id": "bad", "contextWindow": 0})),
+      entry(&json!({"id": "good-1"})),
+      entry(&json!({"id": "bad-2", "input": []})),
+      entry(&json!({"id": "good-2"})),
+    ]);
+    let parsed = parse_model_catalog(&payload, InvalidEntries::SkipInvalid).expect("kept rest");
+    let ids: Vec<&str> = parsed.models.iter().map(|m| m.id.as_ref()).collect();
+    assert_eq!(ids, ["good-1", "good-2"]);
+  }
 
-    #[test]
-    fn empty_after_skipping_rejects() {
-        let payload = catalog(vec![entry(&json!({"contextWindow": 0}))]);
-        assert!(parse_model_catalog(&payload, InvalidEntries::SkipInvalid).is_err());
-    }
+  #[test]
+  fn empty_after_skipping_rejects() {
+    let payload = catalog(vec![entry(&json!({"contextWindow": 0}))]);
+    assert!(parse_model_catalog(&payload, InvalidEntries::SkipInvalid).is_err());
+  }
 
-    #[test]
-    fn envelope_allows_unknown_top_level_keys() {
-        let mut payload = catalog(vec![entry(&json!({}))]);
-        payload
-            .as_object_mut()
-            .unwrap()
-            .insert("generatedAt".into(), json!("2026-09-21"));
-        assert!(parse_model_catalog(&payload, InvalidEntries::Reject).is_ok());
-    }
-    #[test]
-    fn verdict_order_keeps_validation_interleaved_with_duplicate_checks() {
-        let a = entry(&json!({}));
-        let duplicate_then_invalid = catalog(vec![
-            a.clone(),
-            a.clone(),
-            entry(&json!({"id": "bad", "contextWindow": 0})),
-        ]);
-        assert!(matches!(
-            parse_model_catalog(&duplicate_then_invalid, InvalidEntries::Reject),
-            Err(ModelCatalogError::DuplicateEntry { .. })
-        ));
-        let invalid_then_duplicate = catalog(vec![
-            a.clone(),
-            entry(&json!({"id": "bad", "contextWindow": 0})),
-            a,
-        ]);
-        assert!(matches!(
-            parse_model_catalog(&invalid_then_duplicate, InvalidEntries::Reject),
-            Err(ModelCatalogError::InvalidEntry(_))
-        ));
-        let skipped_invalid = catalog(vec![
-            entry(&json!({"id": "model-a", "contextWindow": 0})),
-            entry(&json!({})),
-        ]);
-        assert_eq!(
-            parse_model_catalog(&skipped_invalid, InvalidEntries::SkipInvalid)
-                .expect("valid duplicate after skipped invalid")
-                .models
-                .len(),
-            1
-        );
-    }
+  #[test]
+  fn envelope_allows_unknown_top_level_keys() {
+    let mut payload = catalog(vec![entry(&json!({}))]);
+    payload
+      .as_object_mut()
+      .unwrap()
+      .insert("generatedAt".into(), json!("2026-09-21"));
+    assert!(parse_model_catalog(&payload, InvalidEntries::Reject).is_ok());
+  }
+  #[test]
+  fn verdict_order_keeps_validation_interleaved_with_duplicate_checks() {
+    let a = entry(&json!({}));
+    let duplicate_then_invalid = catalog(vec![
+      a.clone(),
+      a.clone(),
+      entry(&json!({"id": "bad", "contextWindow": 0})),
+    ]);
+    assert!(matches!(
+      parse_model_catalog(&duplicate_then_invalid, InvalidEntries::Reject),
+      Err(ModelCatalogError::DuplicateEntry { .. })
+    ));
+    let invalid_then_duplicate = catalog(vec![
+      a.clone(),
+      entry(&json!({"id": "bad", "contextWindow": 0})),
+      a,
+    ]);
+    assert!(matches!(
+      parse_model_catalog(&invalid_then_duplicate, InvalidEntries::Reject),
+      Err(ModelCatalogError::InvalidEntry(_))
+    ));
+    let skipped_invalid = catalog(vec![
+      entry(&json!({"id": "model-a", "contextWindow": 0})),
+      entry(&json!({})),
+    ]);
+    assert_eq!(
+      parse_model_catalog(&skipped_invalid, InvalidEntries::SkipInvalid)
+        .expect("valid duplicate after skipped invalid")
+        .models
+        .len(),
+      1
+    );
+  }
 
-    #[test]
-    fn borrowed_entry_deserialization_preserves_schema_error_text() {
-        for (candidate, expected) in [
+  #[test]
+  fn borrowed_entry_deserialization_preserves_schema_error_text() {
+    for (candidate, expected) in [
             (json!({}), "it does not match the schema: missing field `id`"),
             (entry(&json!({"headers": {}})), "it does not match the schema: unknown field `headers`, expected one of `id`, `name`, `api`, `provider`, `baseUrl`, `reasoning`, `thinkingLevelMap`, `input`, `cost`, `contextWindow`, `maxTokens`, `featured`, `compat`"),
             (entry(&json!({"reasoning": "no"})), "it does not match the schema: invalid type: string \"no\", expected a boolean"),
@@ -464,5 +464,5 @@ mod tests {
             let defect = parse_entry(&candidate).expect_err("schema defect");
             assert_eq!(defect.to_string(), expected);
         }
-    }
+  }
 }

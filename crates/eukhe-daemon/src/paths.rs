@@ -22,7 +22,7 @@ pub const CONFIG_DIR_NAME: &str = eukhe_types::platform::dirs::AGENT_DIR_NAME;
 /// Returns an error when the home directory cannot be resolved from the
 /// supported environment variables.
 pub fn home_dir() -> Result<PathBuf> {
-    eukhe_types::platform::home_dir().ok_or_else(|| anyhow!("home directory not found: set HOME"))
+  eukhe_types::platform::home_dir().ok_or_else(|| anyhow!("home directory not found: set HOME"))
 }
 
 /// Expand a leading `~`/`~/` against [`home_dir`]; other paths pass through.
@@ -33,13 +33,13 @@ pub fn home_dir() -> Result<PathBuf> {
 /// [`home_dir`] cannot resolve it; every other path passes through
 /// unchanged.
 pub fn expand_tilde(path: &str) -> Result<PathBuf> {
-    if let Some(rest) = path.strip_prefix("~/") {
-        Ok(home_dir()?.join(rest))
-    } else if path == "~" {
-        home_dir()
-    } else {
-        Ok(PathBuf::from(path))
-    }
+  if let Some(rest) = path.strip_prefix("~/") {
+    Ok(home_dir()?.join(rest))
+  } else if path == "~" {
+    home_dir()
+  } else {
+    Ok(PathBuf::from(path))
+  }
 }
 
 /// The agent state root: the `EUKHE_CODING_AGENT_DIR` override
@@ -51,10 +51,10 @@ pub fn expand_tilde(path: &str) -> Result<PathBuf> {
 /// Returns an error when the override cannot be tilde-expanded, or when the
 /// fallback needs the home directory and [`home_dir`] cannot resolve it.
 pub fn agent_dir() -> Result<PathBuf> {
-    match std::env::var_os(AGENT_DIR_ENV) {
-        Some(dir) if !dir.is_empty() => expand_tilde(&dir.to_string_lossy()),
-        _ => Ok(home_dir()?.join(CONFIG_DIR_NAME)),
-    }
+  match std::env::var_os(AGENT_DIR_ENV) {
+    Some(dir) if !dir.is_empty() => expand_tilde(&dir.to_string_lossy()),
+    _ => Ok(home_dir()?.join(CONFIG_DIR_NAME)),
+  }
 }
 
 /// The sessions root by the one sessionDir precedence
@@ -67,13 +67,13 @@ pub fn agent_dir() -> Result<PathBuf> {
 /// Returns an error when a value names the home directory and it is not
 /// known.
 pub fn sessions_dir(agent_dir: &Path) -> Result<PathBuf> {
-    let settings = eukhe_core::settings::SettingsManager::create(agent_dir, agent_dir);
-    Ok(eukhe_core::settings::resolve_session_dir(None, &settings, agent_dir)?.path)
+  let settings = eukhe_core::settings::SettingsManager::create(agent_dir, agent_dir);
+  Ok(eukhe_core::settings::resolve_session_dir(None, &settings, agent_dir)?.path)
 }
 
 #[must_use]
 pub fn logs_dir(agent_dir: &Path) -> PathBuf {
-    agent_dir.join("logs")
+  agent_dir.join("logs")
 }
 
 /// Create the directory and any missing parents with mode 0700 (no
@@ -85,83 +85,83 @@ pub fn logs_dir(agent_dir: &Path) -> PathBuf {
 ///
 /// Returns an error when the directory cannot be created or made private.
 pub fn ensure_dir(path: &Path) -> Result<()> {
-    eukhe_core::platform::perms::create_dir_all_private(path)
-        .with_context(|| format!("create the private dir {}", path.display()))?;
-    eukhe_core::platform::perms::restrict_dir(path)
-        .with_context(|| format!("set mode 0700 on {}", path.display()))
+  eukhe_core::platform::perms::create_dir_all_private(path)
+    .with_context(|| format!("create the private dir {}", path.display()))?;
+  eukhe_core::platform::perms::restrict_dir(path)
+    .with_context(|| format!("set mode 0700 on {}", path.display()))
 }
 
 /// sha256 hex, first `chars` characters.
 #[must_use]
 pub fn hash_key(input: &str, chars: usize) -> String {
-    let digest = Sha256::digest(input.as_bytes());
-    digest.iter().fold(String::new(), |mut key, b| {
-        use std::fmt::Write;
-        write!(key, "{b:02x}").expect("write to String");
-        key
-    })[..chars]
-        .to_string()
+  let digest = Sha256::digest(input.as_bytes());
+  digest.iter().fold(String::new(), |mut key, b| {
+    use std::fmt::Write;
+    write!(key, "{b:02x}").expect("write to String");
+    key
+  })[..chars]
+    .to_string()
 }
 
 /// Log path for a daemon socket (port of `getDaemonLogPath`): readable basename
 /// plus an 8-char hash of the normalized socket path.
 #[must_use]
 pub fn daemon_log_path(socket_path: &Path, agent_dir: &Path) -> PathBuf {
-    let normalized = socket_path.to_string_lossy().to_string();
-    let base = socket_path.file_name().map_or_else(
-        || "daemon.sock".to_string(),
-        |n| n.to_string_lossy().to_string(),
-    );
-    logs_dir(agent_dir).join(format!("{base}.{}.log", hash_key(&normalized, 8)))
+  let normalized = socket_path.to_string_lossy().to_string();
+  let base = socket_path.file_name().map_or_else(
+    || "daemon.sock".to_string(),
+    |n| n.to_string_lossy().to_string(),
+  );
+  logs_dir(agent_dir).join(format!("{base}.{}.log", hash_key(&normalized, 8)))
 }
 
 /// Rotating log appender: keep the file bounded with one generation rotation
 /// (port of `appendRotatingLog`).
 pub struct RotatingLog {
-    path: PathBuf,
-    max_bytes: u64,
+  path: PathBuf,
+  max_bytes: u64,
 }
 
 impl RotatingLog {
-    #[must_use]
-    pub fn new(path: PathBuf) -> Self {
-        RotatingLog {
-            path,
-            max_bytes: 5 * 1024 * 1024,
-        }
+  #[must_use]
+  pub fn new(path: PathBuf) -> Self {
+    RotatingLog {
+      path,
+      max_bytes: 5 * 1024 * 1024,
     }
+  }
 
-    pub fn append(&self, line: &str) {
-        // The log lives in `<agent-dir>/logs`; create it if this is the first
-        // write (a fresh agent dir has no logs directory yet).
-        if let Some(parent) = self.path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        let Ok(mut file) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)
-        else {
-            return;
-        };
-        let payload = format!("{line}\n");
-        if let Ok(metadata) = file.metadata() {
-            if metadata.len() + payload.len() as u64 > self.max_bytes {
-                drop(file);
-                let rotated = self.path.with_extension("log.1");
-                let _ = std::fs::rename(&self.path, &rotated);
-                match std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(&self.path)
-                {
-                    Ok(reopened) => file = reopened,
-                    Err(_) => return,
-                }
-            }
-        }
-        let _ = file.write_all(payload.as_bytes());
+  pub fn append(&self, line: &str) {
+    // The log lives in `<agent-dir>/logs`; create it if this is the first
+    // write (a fresh agent dir has no logs directory yet).
+    if let Some(parent) = self.path.parent() {
+      let _ = std::fs::create_dir_all(parent);
     }
+    let Ok(mut file) = std::fs::OpenOptions::new()
+      .create(true)
+      .append(true)
+      .open(&self.path)
+    else {
+      return;
+    };
+    let payload = format!("{line}\n");
+    if let Ok(metadata) = file.metadata() {
+      if metadata.len() + payload.len() as u64 > self.max_bytes {
+        drop(file);
+        let rotated = self.path.with_extension("log.1");
+        let _ = std::fs::rename(&self.path, &rotated);
+        match std::fs::OpenOptions::new()
+          .create(true)
+          .append(true)
+          .open(&self.path)
+        {
+          Ok(reopened) => file = reopened,
+          Err(_) => return,
+        }
+      }
+    }
+    let _ = file.write_all(payload.as_bytes());
+  }
 }
 
 use std::io::Write as _;
@@ -169,24 +169,24 @@ use std::io::Write as _;
 /// Age of a file's mtime, for stale-lease detection.
 #[must_use]
 pub fn mtime_age(path: &Path) -> Option<Duration> {
-    let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok()?;
-    SystemTime::now().duration_since(modified).ok()
+  let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok()?;
+  SystemTime::now().duration_since(modified).ok()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+  use super::*;
 
-    #[test]
-    fn log_path_hashes_socket() {
-        let path = daemon_log_path(Path::new("/tmp/eukhe-1/daemon.sock"), Path::new("/ad"));
-        assert!(path.starts_with("/ad/logs"));
-        assert!(path
-            .file_name()
-            .unwrap()
-            .to_string_lossy()
-            .contains("daemon.sock."));
-        let other = daemon_log_path(Path::new("/tmp/eukhe-2/daemon.sock"), Path::new("/ad"));
-        assert_ne!(path, other);
-    }
+  #[test]
+  fn log_path_hashes_socket() {
+    let path = daemon_log_path(Path::new("/tmp/eukhe-1/daemon.sock"), Path::new("/ad"));
+    assert!(path.starts_with("/ad/logs"));
+    assert!(path
+      .file_name()
+      .unwrap()
+      .to_string_lossy()
+      .contains("daemon.sock."));
+    let other = daemon_log_path(Path::new("/tmp/eukhe-2/daemon.sock"), Path::new("/ad"));
+    assert_ne!(path, other);
+  }
 }

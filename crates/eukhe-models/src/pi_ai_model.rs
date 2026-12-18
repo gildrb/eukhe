@@ -21,20 +21,20 @@ use crate::Model;
 /// Why a pi-ai model has no registry form.
 #[derive(Debug, thiserror::Error)]
 pub enum ConversionError {
-    /// The compatibility block serialized to a JSON value other than an
-    /// object.
-    #[error("the compat block of {model} has no registry form: expected an object, got {value}")]
-    CompatNotAnObject {
-        model: String,
-        value: serde_json::Value,
-    },
-    /// The compatibility block did not serialize.
-    #[error("the compat block of {model} has no registry form: {source}")]
-    CompatUnserializable {
-        model: String,
-        #[source]
-        source: serde_json::Error,
-    },
+  /// The compatibility block serialized to a JSON value other than an
+  /// object.
+  #[error("the compat block of {model} has no registry form: expected an object, got {value}")]
+  CompatNotAnObject {
+    model: String,
+    value: serde_json::Value,
+  },
+  /// The compatibility block did not serialize.
+  #[error("the compat block of {model} has no registry form: {source}")]
+  CompatUnserializable {
+    model: String,
+    #[source]
+    source: serde_json::Error,
+  },
 }
 
 /// The registry form of one pi-ai catalog model.
@@ -44,135 +44,136 @@ pub enum ConversionError {
 /// Fails when the compatibility block does not serialize to a JSON object
 /// (the registry keeps it as the raw map).
 pub fn registry_model(model: &pi_ai::Model) -> Result<Model, ConversionError> {
-    Ok(Model {
-        id: Arc::clone(&model.id),
-        name: Arc::clone(&model.name),
-        api: model.api.clone(),
-        provider: model.provider.as_str().to_owned(),
-        base_url: model.base_url.clone(),
-        reasoning: model.reasoning,
-        thinking_level_map: model.thinking_level_map.as_ref().map(|map| {
-            map.iter()
-                .map(|(&level, value)| (level, value.clone()))
-                .collect()
-        }),
-        input: model.input.clone(),
-        cost: ModelCost {
-            input: model.cost.input.into(),
-            output: model.cost.output.into(),
-            cache_read: model.cost.cache_read.into(),
-            cache_write: model.cost.cache_write.into(),
-        },
-        context_window: model.context_window,
-        max_tokens: model.max_tokens,
-        max_tokens_explicit: false,
-        featured: model.featured,
-        headers: model.headers.as_ref().map(|headers| {
-            headers
-                .iter()
-                .map(|(name, value)| (name.clone(), value.clone()))
-                .collect::<BTreeMap<_, _>>()
-        }),
-        compat: model
-            .compat
-            .as_ref()
-            .map(|compat| registry_compat(&model.id, compat))
-            .transpose()?,
-        int: None,
-        tps: None,
-    })
+  Ok(Model {
+    id: Arc::clone(&model.id),
+    name: Arc::clone(&model.name),
+    api: model.api.clone(),
+    provider: model.provider.as_str().to_owned(),
+    base_url: model.base_url.clone(),
+    reasoning: model.reasoning,
+    thinking_level_map: model.thinking_level_map.as_ref().map(|map| {
+      map
+        .iter()
+        .map(|(&level, value)| (level, value.clone()))
+        .collect()
+    }),
+    input: model.input.clone(),
+    cost: ModelCost {
+      input: model.cost.input.into(),
+      output: model.cost.output.into(),
+      cache_read: model.cost.cache_read.into(),
+      cache_write: model.cost.cache_write.into(),
+    },
+    context_window: model.context_window,
+    max_tokens: model.max_tokens,
+    max_tokens_explicit: false,
+    featured: model.featured,
+    headers: model.headers.as_ref().map(|headers| {
+      headers
+        .iter()
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect::<BTreeMap<_, _>>()
+    }),
+    compat: model
+      .compat
+      .as_ref()
+      .map(|compat| registry_compat(&model.id, compat))
+      .transpose()?,
+    int: None,
+    tps: None,
+  })
 }
 
 /// The registry keeps the compat block as its raw JSON map (both forms
 /// share the TS wire shape).
 fn registry_compat(id: &str, compat: &pi_ai::ModelCompat) -> Result<ModelCompat, ConversionError> {
-    match serde_json::to_value(compat) {
-        Ok(serde_json::Value::Object(raw)) => Ok(ModelCompat { raw }),
-        Ok(value) => Err(ConversionError::CompatNotAnObject {
-            model: id.to_string(),
-            value,
-        }),
-        Err(source) => Err(ConversionError::CompatUnserializable {
-            model: id.to_string(),
-            source,
-        }),
-    }
+  match serde_json::to_value(compat) {
+    Ok(serde_json::Value::Object(raw)) => Ok(ModelCompat { raw }),
+    Ok(value) => Err(ConversionError::CompatNotAnObject {
+      model: id.to_string(),
+      value,
+    }),
+    Err(source) => Err(ConversionError::CompatUnserializable {
+      model: id.to_string(),
+      source,
+    }),
+  }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+  use super::*;
 
-    fn pi_model(value: serde_json::Value) -> pi_ai::Model {
-        serde_json::from_value(value).expect("a pi-ai model")
-    }
+  fn pi_model(value: serde_json::Value) -> pi_ai::Model {
+    serde_json::from_value(value).expect("a pi-ai model")
+  }
 
-    #[test]
-    fn every_shared_field_carries_over() {
-        let source = pi_model(serde_json::json!({
-            "id": "m-1",
-            "name": "Model One",
-            "api": "openai-completions",
-            "provider": "prov",
-            "baseUrl": "https://prov.example/v1",
-            "reasoning": true,
-            "thinkingLevelMap": {"off": null, "high": "high", "minimal": "low"},
-            "input": ["text", "image"],
-            "cost": {
-                "input": 1.25,
-                "output": 10,
-                "cacheRead": 0.125,
-                "cacheWrite": 0,
-                "tiers": [{"input": 2.5, "output": 15, "cacheRead": 0.25, "cacheWrite": 0, "inputTokensAbove": 200_000}]
-            },
-            "contextWindow": 400_000,
-            "maxTokens": 128_000,
-            "featured": true,
-            "headers": {"X-Title": "eukhe", "A-First": "1"},
-            "compat": {"supportsDeveloperRole": false, "maxTokensField": "max_tokens"},
-            "promptCache": {"short": 300}
-        }));
-        let converted = registry_model(&source).expect("converts");
-        let expected: Model = serde_json::from_value(serde_json::json!({
-            "id": "m-1",
-            "name": "Model One",
-            "api": "openai-completions",
-            "provider": "prov",
-            "baseUrl": "https://prov.example/v1",
-            "reasoning": true,
-            "thinkingLevelMap": {"off": null, "minimal": "low", "high": "high"},
-            "input": ["text", "image"],
-            "cost": {"input": 1.25, "output": 10, "cacheRead": 0.125, "cacheWrite": 0},
-            "contextWindow": 400_000,
-            "maxTokens": 128_000,
-            "featured": true,
-            "headers": {"A-First": "1", "X-Title": "eukhe"},
-            "compat": {"supportsDeveloperRole": false, "maxTokensField": "max_tokens"}
-        }))
-        .expect("a registry model");
-        assert_eq!(converted, expected);
-        assert!(!converted.max_tokens_explicit);
-    }
+  #[test]
+  fn every_shared_field_carries_over() {
+    let source = pi_model(serde_json::json!({
+        "id": "m-1",
+        "name": "Model One",
+        "api": "openai-completions",
+        "provider": "prov",
+        "baseUrl": "https://prov.example/v1",
+        "reasoning": true,
+        "thinkingLevelMap": {"off": null, "high": "high", "minimal": "low"},
+        "input": ["text", "image"],
+        "cost": {
+            "input": 1.25,
+            "output": 10,
+            "cacheRead": 0.125,
+            "cacheWrite": 0,
+            "tiers": [{"input": 2.5, "output": 15, "cacheRead": 0.25, "cacheWrite": 0, "inputTokensAbove": 200_000}]
+        },
+        "contextWindow": 400_000,
+        "maxTokens": 128_000,
+        "featured": true,
+        "headers": {"X-Title": "eukhe", "A-First": "1"},
+        "compat": {"supportsDeveloperRole": false, "maxTokensField": "max_tokens"},
+        "promptCache": {"short": 300}
+    }));
+    let converted = registry_model(&source).expect("converts");
+    let expected: Model = serde_json::from_value(serde_json::json!({
+        "id": "m-1",
+        "name": "Model One",
+        "api": "openai-completions",
+        "provider": "prov",
+        "baseUrl": "https://prov.example/v1",
+        "reasoning": true,
+        "thinkingLevelMap": {"off": null, "minimal": "low", "high": "high"},
+        "input": ["text", "image"],
+        "cost": {"input": 1.25, "output": 10, "cacheRead": 0.125, "cacheWrite": 0},
+        "contextWindow": 400_000,
+        "maxTokens": 128_000,
+        "featured": true,
+        "headers": {"A-First": "1", "X-Title": "eukhe"},
+        "compat": {"supportsDeveloperRole": false, "maxTokensField": "max_tokens"}
+    }))
+    .expect("a registry model");
+    assert_eq!(converted, expected);
+    assert!(!converted.max_tokens_explicit);
+  }
 
-    #[test]
-    fn absent_optional_fields_stay_absent() {
-        let source = pi_model(serde_json::json!({
-            "id": "bare",
-            "name": "Bare",
-            "api": "anthropic-messages",
-            "provider": "anthropic",
-            "baseUrl": "https://api.anthropic.com",
-            "reasoning": false,
-            "input": ["text"],
-            "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
-            "contextWindow": 1,
-            "maxTokens": 1
-        }));
-        let converted = registry_model(&source).expect("converts");
-        assert_eq!(converted.thinking_level_map, None);
-        assert_eq!(converted.headers, None);
-        assert_eq!(converted.compat, None);
-        assert_eq!(converted.featured, None);
-        assert_eq!(converted.input, vec![pi_ai::Modality::Text]);
-    }
+  #[test]
+  fn absent_optional_fields_stay_absent() {
+    let source = pi_model(serde_json::json!({
+        "id": "bare",
+        "name": "Bare",
+        "api": "anthropic-messages",
+        "provider": "anthropic",
+        "baseUrl": "https://api.anthropic.com",
+        "reasoning": false,
+        "input": ["text"],
+        "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
+        "contextWindow": 1,
+        "maxTokens": 1
+    }));
+    let converted = registry_model(&source).expect("converts");
+    assert_eq!(converted.thinking_level_map, None);
+    assert_eq!(converted.headers, None);
+    assert_eq!(converted.compat, None);
+    assert_eq!(converted.featured, None);
+    assert_eq!(converted.input, vec![pi_ai::Modality::Text]);
+  }
 }

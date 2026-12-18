@@ -22,78 +22,78 @@ const GITLINK_MODE: &str = "160000";
 /// One `git status --porcelain=v2` record a snapshot cares about.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum StatusEntry {
-    /// A tracked path with changes staged, unstaged, or both (`1`
-    /// records), or an unmerged conflict path (`u` records). `gitlink`
-    /// marks a submodule reference (mode `160000` in the index or the
-    /// worktree), whose content is never captured.
-    Tracked {
-        path: String,
-        xy: String,
-        gitlink: bool,
-    },
-    /// A nonignored untracked path (`?` records). Paths ending in `/` are
-    /// directories git declined to recurse into (nested repositories).
-    Untracked { path: String },
+  /// A tracked path with changes staged, unstaged, or both (`1`
+  /// records), or an unmerged conflict path (`u` records). `gitlink`
+  /// marks a submodule reference (mode `160000` in the index or the
+  /// worktree), whose content is never captured.
+  Tracked {
+    path: String,
+    xy: String,
+    gitlink: bool,
+  },
+  /// A nonignored untracked path (`?` records). Paths ending in `/` are
+  /// directories git declined to recurse into (nested repositories).
+  Untracked { path: String },
 }
 
 impl StatusEntry {
-    pub(crate) fn path(&self) -> &str {
-        match self {
-            StatusEntry::Tracked { path, .. } | StatusEntry::Untracked { path } => path,
-        }
+  pub(crate) fn path(&self) -> &str {
+    match self {
+      StatusEntry::Tracked { path, .. } | StatusEntry::Untracked { path } => path,
     }
+  }
 }
 
 /// The parsed status: the HEAD commit (absent on an unborn branch) and the
 /// delta entries, sorted by path.
 #[derive(Clone, Debug)]
 pub(crate) struct GitStatus {
-    pub(crate) head_commit: Option<String>,
-    pub(crate) entries: Vec<StatusEntry>,
+  pub(crate) head_commit: Option<String>,
+  pub(crate) entries: Vec<StatusEntry>,
 }
 
 /// Resolve `dir` to the root of the git worktree it sits in; porcelain
 /// paths are relative to that root, so it is the base for every read.
 pub(crate) async fn resolve_worktree_root(
-    dir: &Path,
-    timeout_ms: u64,
+  dir: &Path,
+  timeout_ms: u64,
 ) -> Result<PathBuf, SnapshotError> {
-    let output = run_git(&["rev-parse", "--show-toplevel"], dir, timeout_ms).await?;
-    let top = String::from_utf8(output)
-        .map_err(|error| SnapshotError::Git {
-            detail: format!("git rev-parse output is not UTF-8: {error}"),
-        })?
-        .trim_end()
-        .to_string();
-    if top.is_empty() {
-        return Err(SnapshotError::Git {
-            detail: "git rev-parse returned no worktree root".to_string(),
-        });
-    }
-    Ok(PathBuf::from(top))
+  let output = run_git(&["rev-parse", "--show-toplevel"], dir, timeout_ms).await?;
+  let top = String::from_utf8(output)
+    .map_err(|error| SnapshotError::Git {
+      detail: format!("git rev-parse output is not UTF-8: {error}"),
+    })?
+    .trim_end()
+    .to_string();
+  if top.is_empty() {
+    return Err(SnapshotError::Git {
+      detail: "git rev-parse returned no worktree root".to_string(),
+    });
+  }
+  Ok(PathBuf::from(top))
 }
 
 /// Read the worktree delta with one `git status --porcelain=v2` run
 /// (NUL-separated, no rename detection, all untracked files enumerated).
 pub(crate) async fn read_worktree_status(
-    root: &Path,
-    timeout_ms: u64,
+  root: &Path,
+  timeout_ms: u64,
 ) -> Result<GitStatus, SnapshotError> {
-    let output = run_git(
-        &[
-            "--no-optional-locks",
-            "status",
-            "--porcelain=v2",
-            "-z",
-            "--branch",
-            "--no-renames",
-            "--untracked-files=all",
-        ],
-        root,
-        timeout_ms,
-    )
-    .await?;
-    parse_status(&output)
+  let output = run_git(
+    &[
+      "--no-optional-locks",
+      "status",
+      "--porcelain=v2",
+      "-z",
+      "--branch",
+      "--no-renames",
+      "--untracked-files=all",
+    ],
+    root,
+    timeout_ms,
+  )
+  .await?;
+  parse_status(&output)
 }
 
 /// Run one git command, capturing stdout (bounded) and failing with a
@@ -111,131 +111,129 @@ pub(crate) async fn read_worktree_status(
 /// failure is classified from git's message, which a translated git
 /// (a German `LANG`) would otherwise word in the user's language.
 pub(crate) fn git_command(args: &[&str], cwd: &Path) -> tokio::process::Command {
-    const GIT_SELECTION_VARS: [&str; 7] = [
-        "GIT_DIR",
-        "GIT_WORK_TREE",
-        "GIT_INDEX_FILE",
-        "GIT_OBJECT_DIRECTORY",
-        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-        "GIT_COMMON_DIR",
-        "GIT_NAMESPACE",
-    ];
-    let mut command = tokio::process::Command::new("git");
-    command
-        .args(eukhe_shell::GIT_UNTRUSTED_REPO_ARGS)
-        .args(args)
-        .current_dir(cwd)
-        .env("LC_ALL", "C");
-    for variable in GIT_SELECTION_VARS {
-        command.env_remove(variable);
-    }
-    command
+  const GIT_SELECTION_VARS: [&str; 7] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_NAMESPACE",
+  ];
+  let mut command = tokio::process::Command::new("git");
+  command
+    .args(eukhe_shell::GIT_UNTRUSTED_REPO_ARGS)
+    .args(args)
+    .current_dir(cwd)
+    .env("LC_ALL", "C");
+  for variable in GIT_SELECTION_VARS {
+    command.env_remove(variable);
+  }
+  command
 }
 
 async fn run_git(args: &[&str], cwd: &Path, timeout_ms: u64) -> Result<Vec<u8>, SnapshotError> {
-    let mut command = git_command(args, cwd);
-    let mut child = command
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|error| SnapshotError::Git {
-            detail: format!("failed to spawn git: {error}"),
-        })?;
-    let stdout_pipe = child.stdout.take();
-    let stderr_pipe = child.stderr.take();
-    let drain_and_wait = async {
-        let wait = async {
-            child.wait().await.map_err(|error| SnapshotError::Git {
-                detail: format!("failed to reap git: {error}"),
-            })
-        };
-        let stdout = read_pipe_capped(stdout_pipe, MAX_STATUS_OUTPUT_BYTES);
-        let stderr = read_pipe_capped(stderr_pipe, MAX_STDERR_BYTES);
-        let (status, (stdout, stdout_truncated), (stderr, stderr_truncated)) =
-            tokio::join!(wait, stdout, stderr);
-        let status = status?;
-        if !status.success() {
-            let mut detail = String::from_utf8_lossy(&stderr).trim().to_string();
-            if detail.is_empty() {
-                detail = format!("git exited with status {status}");
-            }
-            if detail.contains("not a git repository")
-                || detail.contains("must be run in a work tree")
-            {
-                return Err(SnapshotError::NotAWorktree {
-                    path: cwd.to_path_buf(),
-                    detail,
-                });
-            }
-            return Err(SnapshotError::Git { detail });
-        }
-        if stdout_truncated || stderr_truncated {
-            return Err(SnapshotError::Git {
-                detail: format!("git {} output exceeded its cap", args.join(" ")),
-            });
-        }
-        Ok(stdout)
+  let mut command = git_command(args, cwd);
+  let mut child = command
+    .stdin(std::process::Stdio::null())
+    .stdout(std::process::Stdio::piped())
+    .stderr(std::process::Stdio::piped())
+    .kill_on_drop(true)
+    .spawn()
+    .map_err(|error| SnapshotError::Git {
+      detail: format!("failed to spawn git: {error}"),
+    })?;
+  let stdout_pipe = child.stdout.take();
+  let stderr_pipe = child.stderr.take();
+  let drain_and_wait = async {
+    let wait = async {
+      child.wait().await.map_err(|error| SnapshotError::Git {
+        detail: format!("failed to reap git: {error}"),
+      })
     };
-    tokio::time::timeout(
-        tokio::time::Duration::from_millis(timeout_ms.max(1)),
-        drain_and_wait,
-    )
-    .await
-    .map_err(|_| SnapshotError::Git {
-        detail: format!("git {} timed out after {timeout_ms}ms", args.join(" ")),
-    })?
+    let stdout = read_pipe_capped(stdout_pipe, MAX_STATUS_OUTPUT_BYTES);
+    let stderr = read_pipe_capped(stderr_pipe, MAX_STDERR_BYTES);
+    let (status, (stdout, stdout_truncated), (stderr, stderr_truncated)) =
+      tokio::join!(wait, stdout, stderr);
+    let status = status?;
+    if !status.success() {
+      let mut detail = String::from_utf8_lossy(&stderr).trim().to_string();
+      if detail.is_empty() {
+        detail = format!("git exited with status {status}");
+      }
+      if detail.contains("not a git repository") || detail.contains("must be run in a work tree") {
+        return Err(SnapshotError::NotAWorktree {
+          path: cwd.to_path_buf(),
+          detail,
+        });
+      }
+      return Err(SnapshotError::Git { detail });
+    }
+    if stdout_truncated || stderr_truncated {
+      return Err(SnapshotError::Git {
+        detail: format!("git {} output exceeded its cap", args.join(" ")),
+      });
+    }
+    Ok(stdout)
+  };
+  tokio::time::timeout(
+    tokio::time::Duration::from_millis(timeout_ms.max(1)),
+    drain_and_wait,
+  )
+  .await
+  .map_err(|_| SnapshotError::Git {
+    detail: format!("git {} timed out after {timeout_ms}ms", args.join(" ")),
+  })?
 }
 
 /// Read one output pipe to EOF, keeping at most `cap` bytes; the remainder
 /// is drained so a full pipe never blocks the child. Truncation is
 /// reported so callers can fail instead of acting on partial output.
 async fn read_pipe_capped<R: tokio::io::AsyncRead + Unpin>(
-    mut pipe: Option<R>,
-    cap: usize,
+  mut pipe: Option<R>,
+  cap: usize,
 ) -> (Vec<u8>, bool) {
-    use tokio::io::AsyncReadExt;
-    let mut kept: Vec<u8> = Vec::new();
-    let mut truncated = false;
-    if let Some(pipe) = pipe.as_mut() {
-        let mut chunk = vec![0u8; 16 * 1024];
-        loop {
-            match pipe.read(&mut chunk).await {
-                Ok(0) => break,
-                Ok(read) => {
-                    let room = cap.saturating_sub(kept.len());
-                    kept.extend_from_slice(&chunk[..read.min(room)]);
-                    if read > room {
-                        truncated = true;
-                    }
-                }
-                Err(_) => {
-                    truncated = true;
-                    break;
-                }
-            }
+  use tokio::io::AsyncReadExt;
+  let mut kept: Vec<u8> = Vec::new();
+  let mut truncated = false;
+  if let Some(pipe) = pipe.as_mut() {
+    let mut chunk = vec![0u8; 16 * 1024];
+    loop {
+      match pipe.read(&mut chunk).await {
+        Ok(0) => break,
+        Ok(read) => {
+          let room = cap.saturating_sub(kept.len());
+          kept.extend_from_slice(&chunk[..read.min(room)]);
+          if read > room {
+            truncated = true;
+          }
         }
+        Err(_) => {
+          truncated = true;
+          break;
+        }
+      }
     }
-    (kept, truncated)
+  }
+  (kept, truncated)
 }
 
 /// One entry of HEAD's tree, from `git ls-tree -r`: a path with its mode.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct HeadTreeEntry {
-    pub(crate) path: String,
-    /// The git mode string (`100644`, `100755`, `120000`, `160000`).
-    pub(crate) mode: String,
-    /// A submodule gitlink rather than a file.
-    pub(crate) gitlink: bool,
-    /// The index marks the path skip-worktree (a sparse checkout, or
-    /// `update-index --skip-worktree`): `git status` never reports its
-    /// worktree state, so an absent leaf is by design, not a mutation.
-    pub(crate) skip_worktree: bool,
-    /// The object id HEAD records for the path (a blob id, or the
-    /// gitlink commit id); the baseline verifies captured bytes against
-    /// it, `git hash-object` equivalent.
-    pub(crate) oid: String,
+  pub(crate) path: String,
+  /// The git mode string (`100644`, `100755`, `120000`, `160000`).
+  pub(crate) mode: String,
+  /// A submodule gitlink rather than a file.
+  pub(crate) gitlink: bool,
+  /// The index marks the path skip-worktree (a sparse checkout, or
+  /// `update-index --skip-worktree`): `git status` never reports its
+  /// worktree state, so an absent leaf is by design, not a mutation.
+  pub(crate) skip_worktree: bool,
+  /// The object id HEAD records for the path (a blob id, or the
+  /// gitlink commit id); the baseline verifies captured bytes against
+  /// it, `git hash-object` equivalent.
+  pub(crate) oid: String,
 }
 
 /// Read every path in `commit`'s tree, where `commit` is the object id
@@ -249,102 +247,101 @@ pub(crate) struct HeadTreeEntry {
 /// index's skip-worktree bits ride along so the baseline can tell an
 /// absent sparse path from a vanished one.
 pub(crate) async fn read_head_tree(
-    root: &Path,
-    commit: &str,
-    timeout_ms: u64,
+  root: &Path,
+  commit: &str,
+  timeout_ms: u64,
 ) -> Result<Vec<HeadTreeEntry>, SnapshotError> {
-    let output = run_git(&["ls-tree", "-r", "-z", commit], root, timeout_ms).await?;
-    let index = run_git(&["ls-files", "-t", "-z"], root, timeout_ms).await?;
-    let skip_worktree: HashSet<&str> = records(&index, "ls-files")?
-        .filter_map(|record| record.strip_prefix("S "))
-        .collect();
-    parse_head_tree(&output, &skip_worktree)
+  let output = run_git(&["ls-tree", "-r", "-z", commit], root, timeout_ms).await?;
+  let index = run_git(&["ls-files", "-t", "-z"], root, timeout_ms).await?;
+  let skip_worktree: HashSet<&str> = records(&index, "ls-files")?
+    .filter_map(|record| record.strip_prefix("S "))
+    .collect();
+  parse_head_tree(&output, &skip_worktree)
 }
 
 /// All three listings use NUL separators. Validate the entire output
 /// before interpreting a record, so encoding errors take precedence.
 fn records<'a>(
-    output: &'a [u8],
-    command: &str,
+  output: &'a [u8],
+  command: &str,
 ) -> Result<impl Iterator<Item = &'a str>, SnapshotError> {
-    let text = std::str::from_utf8(output).map_err(|_| SnapshotError::MalformedStatus {
-        detail: format!("{command} output is not UTF-8"),
-    })?;
-    Ok(text.split('\0').filter(|record| !record.is_empty()))
+  let text = std::str::from_utf8(output).map_err(|_| SnapshotError::MalformedStatus {
+    detail: format!("{command} output is not UTF-8"),
+  })?;
+  Ok(text.split('\0').filter(|record| !record.is_empty()))
 }
 
 /// Parse NUL-separated `git ls-tree -r -z` records:
 /// `<mode> <type> <object>\t<path>`.
 fn parse_head_tree(
-    output: &[u8],
-    skip_worktree: &HashSet<&str>,
+  output: &[u8],
+  skip_worktree: &HashSet<&str>,
 ) -> Result<Vec<HeadTreeEntry>, SnapshotError> {
-    let mut entries = Vec::new();
-    for record in records(output, "ls-tree")? {
-        let Some((meta, path)) = record.split_once('\t') else {
-            return Err(SnapshotError::MalformedStatus {
-                detail: format!("unrecognized ls-tree record {record:?}"),
-            });
-        };
-        let mut fields = meta.split(' ');
-        let (Some(mode), Some(kind), Some(oid)) = (fields.next(), fields.next(), fields.next())
-        else {
-            return Err(SnapshotError::MalformedStatus {
-                detail: format!("malformed ls-tree metadata {meta:?}"),
-            });
-        };
-        if path.is_empty() {
-            return Err(SnapshotError::MalformedStatus {
-                detail: format!("empty ls-tree path for {meta:?}"),
-            });
-        }
-        entries.push(HeadTreeEntry {
-            path: path.to_string(),
-            mode: mode.to_string(),
-            gitlink: kind == "commit",
-            skip_worktree: skip_worktree.contains(path),
-            oid: oid.to_string(),
-        });
+  let mut entries = Vec::new();
+  for record in records(output, "ls-tree")? {
+    let Some((meta, path)) = record.split_once('\t') else {
+      return Err(SnapshotError::MalformedStatus {
+        detail: format!("unrecognized ls-tree record {record:?}"),
+      });
+    };
+    let mut fields = meta.split(' ');
+    let (Some(mode), Some(kind), Some(oid)) = (fields.next(), fields.next(), fields.next()) else {
+      return Err(SnapshotError::MalformedStatus {
+        detail: format!("malformed ls-tree metadata {meta:?}"),
+      });
+    };
+    if path.is_empty() {
+      return Err(SnapshotError::MalformedStatus {
+        detail: format!("empty ls-tree path for {meta:?}"),
+      });
     }
-    entries.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(entries)
+    entries.push(HeadTreeEntry {
+      path: path.to_string(),
+      mode: mode.to_string(),
+      gitlink: kind == "commit",
+      skip_worktree: skip_worktree.contains(path),
+      oid: oid.to_string(),
+    });
+  }
+  entries.sort_by(|a, b| a.path.cmp(&b.path));
+  Ok(entries)
 }
 
 /// Parse NUL-separated `git status --porcelain=v2 --branch` output into a
 /// [`GitStatus`]. Records are sorted by path for deterministic capture.
 pub(crate) fn parse_status(output: &[u8]) -> Result<GitStatus, SnapshotError> {
-    let mut head_commit = None;
-    let mut entries = Vec::new();
-    for record in records(output, "status")? {
-        if let Some(oid) = record.strip_prefix("# branch.oid ") {
-            // An unborn branch reports "(initial)"; no commit exists yet.
-            if oid != "(initial)" {
-                head_commit = Some(oid.to_string());
-            }
-            continue;
-        }
-        if record.starts_with('#') || record.starts_with("! ") {
-            continue; // Other branch headers and ignored paths.
-        }
-        if let Some(path) = record.strip_prefix("? ") {
-            entries.push(StatusEntry::Untracked {
-                path: path.to_string(),
-            });
-            continue;
-        }
-        if record.starts_with("1 ") || record.starts_with("u ") {
-            entries.push(parse_tracked_record(record)?);
-            continue;
-        }
-        return Err(SnapshotError::MalformedStatus {
-            detail: format!("unrecognized status record {record:?}"),
-        });
+  let mut head_commit = None;
+  let mut entries = Vec::new();
+  for record in records(output, "status")? {
+    if let Some(oid) = record.strip_prefix("# branch.oid ") {
+      // An unborn branch reports "(initial)"; no commit exists yet.
+      if oid != "(initial)" {
+        head_commit = Some(oid.to_string());
+      }
+      continue;
     }
-    entries.sort_by(|a, b| a.path().cmp(b.path()));
-    Ok(GitStatus {
-        head_commit,
-        entries,
-    })
+    if record.starts_with('#') || record.starts_with("! ") {
+      continue; // Other branch headers and ignored paths.
+    }
+    if let Some(path) = record.strip_prefix("? ") {
+      entries.push(StatusEntry::Untracked {
+        path: path.to_string(),
+      });
+      continue;
+    }
+    if record.starts_with("1 ") || record.starts_with("u ") {
+      entries.push(parse_tracked_record(record)?);
+      continue;
+    }
+    return Err(SnapshotError::MalformedStatus {
+      detail: format!("unrecognized status record {record:?}"),
+    });
+  }
+  entries.sort_by(|a, b| a.path().cmp(b.path()));
+  Ok(GitStatus {
+    head_commit,
+    entries,
+  })
 }
 
 /// Parse one `1` (changed tracked) or `u` (unmerged conflict) record. The
@@ -355,35 +352,35 @@ pub(crate) fn parse_status(output: &[u8]) -> Result<GitStatus, SnapshotError> {
 /// fields) — gitlink when the stage-3 (`m3`) or worktree (`mW`) mode is
 /// `160000`.
 fn parse_tracked_record(record: &str) -> Result<StatusEntry, SnapshotError> {
-    let malformed = |detail: String| SnapshotError::MalformedStatus {
-        detail: format!("malformed status record {record:?}: {detail}"),
-    };
-    let (field_count, gitlink_modes) = if record.starts_with("u ") {
-        (11, 5..=6)
-    } else {
-        (9, 4..=5)
-    };
-    let fields: Vec<&str> = record.splitn(field_count, ' ').collect();
-    if fields.len() != field_count {
-        return Err(malformed(format!(
-            "expected {field_count} fields, found {}",
-            fields.len()
-        )));
-    }
-    let xy = fields[1];
-    let path = fields[field_count - 1];
-    if xy.len() != 2 || !xy.is_ascii() {
-        return Err(malformed(format!("bad XY field {xy:?}")));
-    }
-    if path.is_empty() {
-        return Err(malformed("empty path".to_string()));
-    }
-    // Field 2 is the submodule state; the mode fields follow, ending at
-    // the worktree mode right before the hash fields.
-    let gitlink = fields[gitlink_modes].contains(&GITLINK_MODE);
-    Ok(StatusEntry::Tracked {
-        path: path.to_string(),
-        xy: xy.to_string(),
-        gitlink,
-    })
+  let malformed = |detail: String| SnapshotError::MalformedStatus {
+    detail: format!("malformed status record {record:?}: {detail}"),
+  };
+  let (field_count, gitlink_modes) = if record.starts_with("u ") {
+    (11, 5..=6)
+  } else {
+    (9, 4..=5)
+  };
+  let fields: Vec<&str> = record.splitn(field_count, ' ').collect();
+  if fields.len() != field_count {
+    return Err(malformed(format!(
+      "expected {field_count} fields, found {}",
+      fields.len()
+    )));
+  }
+  let xy = fields[1];
+  let path = fields[field_count - 1];
+  if xy.len() != 2 || !xy.is_ascii() {
+    return Err(malformed(format!("bad XY field {xy:?}")));
+  }
+  if path.is_empty() {
+    return Err(malformed("empty path".to_string()));
+  }
+  // Field 2 is the submodule state; the mode fields follow, ending at
+  // the worktree mode right before the hash fields.
+  let gitlink = fields[gitlink_modes].contains(&GITLINK_MODE);
+  Ok(StatusEntry::Tracked {
+    path: path.to_string(),
+    xy: xy.to_string(),
+    gitlink,
+  })
 }

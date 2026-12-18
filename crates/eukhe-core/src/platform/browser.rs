@@ -16,10 +16,10 @@ const OPENER: &str = "xdg-open";
 /// URL itself, so a failed launch (no desktop session, no opener) never
 /// fails the login. The spawn result is deliberately not an error surface.
 pub fn open_in_browser(url: &str) {
-    let _ = Command::new(OPENER)
-        .arg(url)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
+  let _ = Command::new(OPENER)
+    .arg(url)
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::null())
+    .spawn();
 }

@@ -49,8 +49,8 @@ use eukhe_bend::{Entry, Stepper};
 use eukhe_durable::harness::Truncation;
 use eukhe_durable::session::SessionResult;
 use eukhe_durable::types::{
-    CommitChange, CommitPublication, ConversationId, EntryId, InputSubmission, Seq, SubmissionId,
-    SubmissionState,
+  CommitChange, CommitPublication, ConversationId, EntryId, InputSubmission, Seq, SubmissionId,
+  SubmissionState,
 };
 use eukhe_types::job::JobId;
 use eukhe_types::platform::kill_point::kill_point;
@@ -61,8 +61,7 @@ use crate::durable::HarnessCell;
 pub use delivery::{JobResult, NoticeAdmission};
 use tree::JobEnded;
 pub use tree::{
-    install, running_jobs_section, stop_orphans, Orphans, JOB_DOC_KIND,
-    JOB_RECORD_FAILED_CUSTOM_TYPE,
+  install, running_jobs_section, stop_orphans, Orphans, JOB_DOC_KIND, JOB_RECORD_FAILED_CUSTOM_TYPE,
 };
 
 /// Ended jobs a table keeps for `jobs.list` and `jobs.wait`.
@@ -71,167 +70,167 @@ const ENDED_HISTORY: usize = 16;
 /// What runs as a job.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum JobKind {
-    /// An `python` cell whose call detached.
-    Cell,
-    /// A user bash command (`!`, `execute_bash`, `execute_bash_and_wait`).
-    UserBash,
-    /// A `bash` tool script whose call detached.
-    Shell,
+  /// An `python` cell whose call detached.
+  Cell,
+  /// A user bash command (`!`, `execute_bash`, `execute_bash_and_wait`).
+  UserBash,
+  /// A `bash` tool script whose call detached.
+  Shell,
 }
 
 impl JobKind {
-    /// The name: `cell`, `bash`, or `shell`.
-    #[must_use]
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Cell => "cell",
-            Self::UserBash => "bash",
-            Self::Shell => "shell",
-        }
+  /// The name: `cell`, `bash`, or `shell`.
+  #[must_use]
+  pub fn name(self) -> &'static str {
+    match self {
+      Self::Cell => "cell",
+      Self::UserBash => "bash",
+      Self::Shell => "shell",
     }
+  }
 }
 
 /// How a job ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum JobEnd {
-    /// The process exited with this code.
-    Exited(i64),
-    /// The kill signal ended it.
-    Killed,
+  /// The process exited with this code.
+  Exited(i64),
+  /// The kill signal ended it.
+  Killed,
 }
 
 /// Where a job is: live with the output bytes it kept and dropped, or
 /// ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum JobState {
-    Live {
-        kept: u64,
-        dropped: u64,
-    },
-    Ended {
-        kept: u64,
-        dropped: u64,
-        end: JobEnd,
-    },
+  Live {
+    kept: u64,
+    dropped: u64,
+  },
+  Ended {
+    kept: u64,
+    dropped: u64,
+    end: JobEnd,
+  },
 }
 
 /// What a job sees.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum JobEvent {
-    /// `n` bytes of output.
-    Output(u64),
-    /// The process exited with this code.
-    Exited(i64),
-    /// The kill signal reached the job.
-    Killed,
+  /// `n` bytes of output.
+  Output(u64),
+  /// The process exited with this code.
+  Exited(i64),
+  /// The kill signal reached the job.
+  Killed,
 }
 
 impl JobState {
-    /// A new job.
-    pub const START: Self = Self::Live {
-        kept: 0,
-        dropped: 0,
-    };
+  /// A new job.
+  pub const START: Self = Self::Live {
+    kept: 0,
+    dropped: 0,
+  };
 
-    /// The state after `event`, and the end the event reported: `feed`
-    /// and `ends.of` in `bend/job.bend` (`laws/job.bend` S2), run by the
-    /// compiled Bend core. Under the cap `Some(c)` a job keeps at most `c`
-    /// bytes and counts the rest as dropped; `None` (the opt-out) keeps
-    /// all; the bytes kept plus dropped saturate at the wire's
-    /// [`NAT_MAX`] (`job_feed_fills`). An ended job ignores every event.
-    #[must_use]
-    pub fn step(self, cap: Option<u64>, event: JobEvent) -> (Self, Option<JobEnd>) {
-        let mut request = Writer::new();
-        // The bound of the bytes kept plus dropped: the wire's largest Nat.
-        request.nat(NAT_MAX);
-        request.optional(cap.map(|cap| cap.min(NAT_MAX)), Writer::nat);
-        match self {
-            Self::Live { kept, dropped } => {
-                request.tag(0).nat(kept).nat(dropped);
-            }
-            Self::Ended { kept, dropped, end } => {
-                request.tag(1).nat(kept).nat(dropped);
-                put_end(&mut request, end);
-            }
-        }
-        match event {
-            JobEvent::Output(bytes) => {
-                request.tag(0).nat(bytes.min(NAT_MAX));
-            }
-            JobEvent::Exited(code) => {
-                let (hi, lo) = code_words(code);
-                request.tag(1).u32(hi).u32(lo);
-            }
-            JobEvent::Killed => {
-                request.tag(2);
-            }
-        }
-        Entry::Job.evaluate(&mut request, |reply| {
-            let tag = reply.tag_of(2, "a job")?;
-            let kept = reply.nat()?;
-            let dropped = reply.nat()?;
-            let next = if tag == 0 {
-                Self::Live { kept, dropped }
-            } else {
-                Self::Ended {
-                    kept,
-                    dropped,
-                    end: get_end(reply)?,
-                }
-            };
-            // The ends the event reported: none, or its one end.
-            let end = match reply.tag_of(2, "at most one job end")? {
-                0 => None,
-                _ => Some(get_end(reply)?),
-            };
-            Ok((next, end))
-        })
+  /// The state after `event`, and the end the event reported: `feed`
+  /// and `ends.of` in `bend/job.bend` (`laws/job.bend` S2), run by the
+  /// compiled Bend core. Under the cap `Some(c)` a job keeps at most `c`
+  /// bytes and counts the rest as dropped; `None` (the opt-out) keeps
+  /// all; the bytes kept plus dropped saturate at the wire's
+  /// [`NAT_MAX`] (`job_feed_fills`). An ended job ignores every event.
+  #[must_use]
+  pub fn step(self, cap: Option<u64>, event: JobEvent) -> (Self, Option<JobEnd>) {
+    let mut request = Writer::new();
+    // The bound of the bytes kept plus dropped: the wire's largest Nat.
+    request.nat(NAT_MAX);
+    request.optional(cap.map(|cap| cap.min(NAT_MAX)), Writer::nat);
+    match self {
+      Self::Live { kept, dropped } => {
+        request.tag(0).nat(kept).nat(dropped);
+      }
+      Self::Ended { kept, dropped, end } => {
+        request.tag(1).nat(kept).nat(dropped);
+        put_end(&mut request, end);
+      }
     }
+    match event {
+      JobEvent::Output(bytes) => {
+        request.tag(0).nat(bytes.min(NAT_MAX));
+      }
+      JobEvent::Exited(code) => {
+        let (hi, lo) = code_words(code);
+        request.tag(1).u32(hi).u32(lo);
+      }
+      JobEvent::Killed => {
+        request.tag(2);
+      }
+    }
+    Entry::Job.evaluate(&mut request, |reply| {
+      let tag = reply.tag_of(2, "a job")?;
+      let kept = reply.nat()?;
+      let dropped = reply.nat()?;
+      let next = if tag == 0 {
+        Self::Live { kept, dropped }
+      } else {
+        Self::Ended {
+          kept,
+          dropped,
+          end: get_end(reply)?,
+        }
+      };
+      // The ends the event reported: none, or its one end.
+      let end = match reply.tag_of(2, "at most one job end")? {
+        0 => None,
+        _ => Some(get_end(reply)?),
+      };
+      Ok((next, end))
+    })
+  }
 
-    /// The job still runs.
-    #[must_use]
-    pub fn is_live(self) -> bool {
-        matches!(self, Self::Live { .. })
-    }
+  /// The job still runs.
+  #[must_use]
+  pub fn is_live(self) -> bool {
+    matches!(self, Self::Live { .. })
+  }
 }
 
 /// An exit code as the core's `Code`: the i64's two 32-bit words, high
 /// first (two's complement), so every code crosses exactly.
 fn code_words(code: i64) -> (u32, u32) {
-    let bits = u64::from_ne_bytes(code.to_ne_bytes());
-    ((bits >> 32) as u32, bits as u32)
+  let bits = u64::from_ne_bytes(code.to_ne_bytes());
+  ((bits >> 32) as u32, bits as u32)
 }
 
 fn put_end(request: &mut Writer, end: JobEnd) {
-    match end {
-        JobEnd::Exited(code) => {
-            let (hi, lo) = code_words(code);
-            request.tag(0).u32(hi).u32(lo);
-        }
-        JobEnd::Killed => {
-            request.tag(1);
-        }
+  match end {
+    JobEnd::Exited(code) => {
+      let (hi, lo) = code_words(code);
+      request.tag(0).u32(hi).u32(lo);
     }
+    JobEnd::Killed => {
+      request.tag(1);
+    }
+  }
 }
 
 fn get_end(reply: &mut Reader<'_>) -> Result<JobEnd, WireError> {
-    Ok(match reply.tag_of(2, "a job end")? {
-        0 => {
-            let hi = reply.u32()?;
-            let lo = reply.u32()?;
-            JobEnd::Exited(i64::from_ne_bytes(
-                ((u64::from(hi) << 32) | u64::from(lo)).to_ne_bytes(),
-            ))
-        }
-        // `tag_of` answers a tag below 2: this is 1.
-        _ => JobEnd::Killed,
-    })
+  Ok(match reply.tag_of(2, "a job end")? {
+    0 => {
+      let hi = reply.u32()?;
+      let lo = reply.u32()?;
+      JobEnd::Exited(i64::from_ne_bytes(
+        ((u64::from(hi) << 32) | u64::from(lo)).to_ne_bytes(),
+      ))
+    }
+    // `tag_of` answers a tag below 2: this is 1.
+    _ => JobEnd::Killed,
+  })
 }
 
 /// A commit as the core's `Maybe<Nat>` (a commit sequence counts commits,
 /// so it stays far below the wire's largest Nat).
 fn put_commit(request: &mut Writer, commit: Option<Seq>) {
-    request.optional(commit.map(Seq::get), Writer::nat);
+  request.optional(commit.map(Seq::get), Writer::nat);
 }
 
 /// The kills of a rewind to the entry committed at `target`, one per job
@@ -239,24 +238,25 @@ fn put_commit(request: &mut Writer, commit: Option<Seq>) {
 /// (`bend/ffi_job_rewind.bend`) on whether each job runs and the commit it
 /// started after.
 fn rewind_kills(target: Option<Seq>, jobs: &[Job]) -> Result<Vec<bool>, eukhe_bend::Error> {
-    let mut request = Writer::new();
-    put_commit(&mut request, target);
-    request.count(jobs.len());
-    for job in jobs {
-        request.bool(job.is_running());
-        put_commit(&mut request, job.inner.after);
+  let mut request = Writer::new();
+  put_commit(&mut request, target);
+  request.count(jobs.len());
+  for job in jobs {
+    request.bool(job.is_running());
+    put_commit(&mut request, job.inner.after);
+  }
+  Entry::JobRewind.query(&mut request, |reply| {
+    if reply.count()? != jobs.len() {
+      return Err(WireError::Malformed {
+        at: 0,
+        expected: "one kill per job",
+      });
     }
-    Entry::JobRewind.query(&mut request, |reply| {
-        if reply.count()? != jobs.len() {
-            return Err(WireError::Malformed {
-                at: 0,
-                expected: "one kill per job",
-            });
-        }
-        jobs.iter()
-            .map(|_| reply.bool())
-            .collect::<Result<Vec<_>, _>>()
-    })
+    jobs
+      .iter()
+      .map(|_| reply.bool())
+      .collect::<Result<Vec<_>, _>>()
+  })
 }
 
 /// The kill of a job: it sends the kill signal to what runs (a process, a
@@ -269,159 +269,160 @@ pub type KillSwitch = Box<dyn Fn(&Job) + Send + Sync>;
 /// start record is durable.
 #[must_use = "a recorded job is started with `JobTable::start`"]
 pub struct StartRecord {
-    id: JobId,
-    kind: JobKind,
-    /// What runs, for people: the command of a bash.
-    label: String,
+  id: JobId,
+  kind: JobKind,
+  /// What runs, for people: the command of a bash.
+  label: String,
 }
 
 /// How a recorded job runs ([`JobTable::start`]).
 pub struct JobSpec {
-    /// The output cap (default on; [`Truncation::Off`] is the opt-out).
-    pub truncation: Truncation,
-    /// The output bytes the run wrote before it became a job (a cell or a
-    /// script whose call detached): they count under the cap as the job's
-    /// first output, so the job counts every byte of the run.
-    pub written: u64,
-    pub kill: KillSwitch,
+  /// The output cap (default on; [`Truncation::Off`] is the opt-out).
+  pub truncation: Truncation,
+  /// The output bytes the run wrote before it became a job (a cell or a
+  /// script whose call detached): they count under the cap as the job's
+  /// first output, so the job counts every byte of the run.
+  pub written: u64,
+  pub kill: KillSwitch,
 }
 
 struct JobInner {
-    id: JobId,
-    kind: JobKind,
-    label: String,
-    started: Instant,
-    /// The commit of the last entry the table saw when the job started
-    /// (`None`: no entry since the session opened). A rewind decides from
-    /// it, not from the job's node.
-    after: Option<Seq>,
-    /// The cap in bytes; `None` keeps all.
-    cap: Option<u64>,
-    state: watch::Sender<JobState>,
-    kill: KillSwitch,
-    /// The table's tree writer, which records the end.
-    records: mpsc::UnboundedSender<JobEnded>,
-    /// Where the job's result goes once it settles ([`delivery`]).
-    slot: Mutex<delivery::Slot>,
-    /// The table's pulse, moved by every change a wait may act on.
-    pulse: Arc<watch::Sender<u64>>,
-    /// The table's notices in admission ([`NoticeAdmission`]).
-    admitting: Arc<AtomicUsize>,
+  id: JobId,
+  kind: JobKind,
+  label: String,
+  started: Instant,
+  /// The commit of the last entry the table saw when the job started
+  /// (`None`: no entry since the session opened). A rewind decides from
+  /// it, not from the job's node.
+  after: Option<Seq>,
+  /// The cap in bytes; `None` keeps all.
+  cap: Option<u64>,
+  state: watch::Sender<JobState>,
+  kill: KillSwitch,
+  /// The table's tree writer, which records the end.
+  records: mpsc::UnboundedSender<JobEnded>,
+  /// Where the job's result goes once it settles ([`delivery`]).
+  slot: Mutex<delivery::Slot>,
+  /// The table's pulse, moved by every change a wait may act on.
+  pulse: Arc<watch::Sender<u64>>,
+  /// The table's notices in admission ([`NoticeAdmission`]).
+  admitting: Arc<AtomicUsize>,
 }
 
 /// One job; a clone is the same job.
 #[derive(Clone)]
 pub struct Job {
-    inner: Arc<JobInner>,
+  inner: Arc<JobInner>,
 }
 
 impl Job {
-    #[must_use]
-    pub fn id(&self) -> &JobId {
-        &self.inner.id
-    }
+  #[must_use]
+  pub fn id(&self) -> &JobId {
+    &self.inner.id
+  }
 
-    #[must_use]
-    pub fn kind(&self) -> JobKind {
-        self.inner.kind
-    }
+  #[must_use]
+  pub fn kind(&self) -> JobKind {
+    self.inner.kind
+  }
 
-    #[must_use]
-    pub fn label(&self) -> &str {
-        &self.inner.label
-    }
+  #[must_use]
+  pub fn label(&self) -> &str {
+    &self.inner.label
+  }
 
-    #[must_use]
-    pub fn elapsed(&self) -> Duration {
-        self.inner.started.elapsed()
-    }
+  #[must_use]
+  pub fn elapsed(&self) -> Duration {
+    self.inner.started.elapsed()
+  }
 
-    /// When the job started, in Unix milliseconds: what a client counts
-    /// its running time from.
-    #[must_use]
-    pub fn started_at_ms(&self) -> u64 {
-        let started = std::time::SystemTime::now()
-            .checked_sub(self.elapsed())
-            .unwrap_or(std::time::UNIX_EPOCH);
-        started
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |since| {
-                u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
-            })
-    }
+  /// When the job started, in Unix milliseconds: what a client counts
+  /// its running time from.
+  #[must_use]
+  pub fn started_at_ms(&self) -> u64 {
+    let started = std::time::SystemTime::now()
+      .checked_sub(self.elapsed())
+      .unwrap_or(std::time::UNIX_EPOCH);
+    started
+      .duration_since(std::time::UNIX_EPOCH)
+      .map_or(0, |since| {
+        u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+      })
+  }
 
-    #[must_use]
-    pub fn state(&self) -> JobState {
-        *self.inner.state.borrow()
-    }
+  #[must_use]
+  pub fn state(&self) -> JobState {
+    *self.inner.state.borrow()
+  }
 
-    /// The job has not ended.
-    #[must_use]
-    pub fn is_running(&self) -> bool {
-        self.state().is_live()
-    }
+  /// The job has not ended.
+  #[must_use]
+  pub fn is_running(&self) -> bool {
+    self.state().is_live()
+  }
 
-    /// Apply one event. The event that ends the job reports its end to the
-    /// table's writer. Every later event is ignored, so a job reports
-    /// exactly one end.
-    pub fn record(&self, event: JobEvent) {
-        let mut ended = None;
-        self.inner.state.send_if_modified(|state| {
-            let (next, end) = state.step(self.inner.cap, event);
-            ended = end;
-            let changed = next != *state;
-            *state = next;
-            changed
-        });
-        if let Some(end) = ended {
-            // A closed writer means the session closed: its end is not
-            // durable, so the next open reports the job interrupted.
-            let _ = self.inner.records.send(JobEnded {
-                id: self.inner.id.clone(),
-                kind: self.inner.kind,
-                label: self.inner.label.clone(),
-                end,
-            });
-            self.pulse();
-        }
+  /// Apply one event. The event that ends the job reports its end to the
+  /// table's writer. Every later event is ignored, so a job reports
+  /// exactly one end.
+  pub fn record(&self, event: JobEvent) {
+    let mut ended = None;
+    self.inner.state.send_if_modified(|state| {
+      let (next, end) = state.step(self.inner.cap, event);
+      ended = end;
+      let changed = next != *state;
+      *state = next;
+      changed
+    });
+    if let Some(end) = ended {
+      // A closed writer means the session closed: its end is not
+      // durable, so the next open reports the job interrupted.
+      let _ = self.inner.records.send(JobEnded {
+        id: self.inner.id.clone(),
+        kind: self.inner.kind,
+        label: self.inner.label.clone(),
+        end,
+      });
+      self.pulse();
     }
+  }
 
-    /// Move the table's pulse: a wait looks again.
-    fn pulse(&self) {
-        self.inner
-            .pulse
-            .send_modify(|beat| *beat = beat.wrapping_add(1));
-    }
+  /// Move the table's pulse: a wait looks again.
+  fn pulse(&self) {
+    self
+      .inner
+      .pulse
+      .send_modify(|beat| *beat = beat.wrapping_add(1));
+  }
 
-    /// Send the kill signal to a running job; nothing for an ended one.
-    pub fn kill(&self) {
-        if self.is_running() {
-            (self.inner.kill)(self);
-        }
+  /// Send the kill signal to a running job; nothing for an ended one.
+  pub fn kill(&self) {
+    if self.is_running() {
+      (self.inner.kill)(self);
     }
+  }
 
-    /// Resolves with the end of the job.
-    pub async fn ended(&self) -> JobEnd {
-        let mut state = self.inner.state.subscribe();
-        // The job holds the sender, so the channel stays open.
-        match state
-            .wait_for(|state| !state.is_live())
-            .await
-            .map(|state| *state)
-        {
-            Ok(JobState::Ended { end, .. }) => end,
-            Ok(JobState::Live { .. }) | Err(_) => std::future::pending().await,
-        }
+  /// Resolves with the end of the job.
+  pub async fn ended(&self) -> JobEnd {
+    let mut state = self.inner.state.subscribe();
+    // The job holds the sender, so the channel stays open.
+    match state
+      .wait_for(|state| !state.is_live())
+      .await
+      .map(|state| *state)
+    {
+      Ok(JobState::Ended { end, .. }) => end,
+      Ok(JobState::Live { .. }) | Err(_) => std::future::pending().await,
     }
+  }
 }
 
 /// The answer of a blocking call on a job.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wait<T> {
-    /// The job ended in time.
-    Settled(T),
-    /// The budget passed: the job runs on in the background.
-    Detached,
+  /// The job ended in time.
+  Settled(T),
+  /// The budget passed: the job runs on in the background.
+  Detached,
 }
 
 /// The event of a wait's stepper (entry `job_wait`): the deadline timer
@@ -441,327 +442,326 @@ const END: u32 = 1;
 /// wait on a job uses it, with a deadline within the session's blocking
 /// budget ([`HostDeps::blocking_budget`](super::HostDeps::blocking_budget)).
 pub async fn wait_until<F: Future>(deadline: tokio::time::Instant, end: F) -> Wait<F::Output> {
-    let mut value = None;
-    let opened = Stepper::open_with(
-        Entry::JobWait,
-        |writer| {
-            writer.nat(1);
-        },
-        read_turn,
-    );
-    let (mut core, first) = eukhe_bend::expect_core(Entry::JobWait, opened);
-    if let Some(waited) = turn(first, &mut value) {
-        return waited;
+  let mut value = None;
+  let opened = Stepper::open_with(
+    Entry::JobWait,
+    |writer| {
+      writer.nat(1);
+    },
+    read_turn,
+  );
+  let (mut core, first) = eukhe_bend::expect_core(Entry::JobWait, opened);
+  if let Some(waited) = turn(first, &mut value) {
+    return waited;
+  }
+  let mut timer = std::pin::pin!(tokio::time::sleep_until(deadline));
+  let mut end = std::pin::pin!(end);
+  let mut fired = false;
+  std::future::poll_fn(|cx| {
+    // The timer fires once; the clock shows a deadline already past
+    // before tokio's timer wheel turns.
+    if !fired && (tokio::time::Instant::now() >= deadline || timer.as_mut().poll(cx).is_ready()) {
+      fired = true;
+      if let Some(waited) = send(&mut core, TICK, &mut value) {
+        return Poll::Ready(waited);
+      }
     }
-    let mut timer = std::pin::pin!(tokio::time::sleep_until(deadline));
-    let mut end = std::pin::pin!(end);
-    let mut fired = false;
-    std::future::poll_fn(|cx| {
-        // The timer fires once; the clock shows a deadline already past
-        // before tokio's timer wheel turns.
-        if !fired && (tokio::time::Instant::now() >= deadline || timer.as_mut().poll(cx).is_ready())
-        {
-            fired = true;
-            if let Some(waited) = send(&mut core, TICK, &mut value) {
-                return Poll::Ready(waited);
-            }
+    // The end comes once.
+    if value.is_none() {
+      if let Poll::Ready(ended) = end.as_mut().poll(cx) {
+        value = Some(ended);
+        if let Some(waited) = send(&mut core, END, &mut value) {
+          return Poll::Ready(waited);
         }
-        // The end comes once.
-        if value.is_none() {
-            if let Poll::Ready(ended) = end.as_mut().poll(cx) {
-                value = Some(ended);
-                if let Some(waited) = send(&mut core, END, &mut value) {
-                    return Poll::Ready(waited);
-                }
-            }
-        }
-        Poll::Pending
-    })
-    .await
+      }
+    }
+    Poll::Pending
+  })
+  .await
 }
 
 /// Sends a wait's stepper `event` ([`TICK`] or [`END`]); answers its turn.
 fn send<T>(core: &mut Stepper, event: u32, value: &mut Option<T>) -> Option<Wait<T>> {
-    let next = core.decide(
-        |writer| {
-            writer.tag(event);
-        },
-        read_turn,
-    );
-    turn(next, value)
+  let next = core.decide(
+    |writer| {
+      writer.tag(event);
+    },
+    read_turn,
+  );
+  turn(next, value)
 }
 
 fn read_turn(reply: &mut Reader<'_>) -> Result<u32, WireError> {
-    reply.tag_of(3, "a turn of a wait")
+  reply.tag_of(3, "a turn of a wait")
 }
 
 /// The turn a wait's stepper replied: `None` while the call waits,
 /// `Settled` with the end's `value`, or `Detached`.
 fn turn<T>(turn: u32, value: &mut Option<T>) -> Option<Wait<T>> {
-    match turn {
-        0 => None,
-        1 => {
-            // Take the outcome only after the whole frame has been validated.
-            let ended = value.take().ok_or(WireError::Malformed {
-                at: 0,
-                expected: "a settle after the end came",
-            });
-            Some(Wait::Settled(eukhe_bend::expect_core(
-                Entry::JobWait,
-                ended,
-            )))
-        }
-        // read_turn bounds the tag below 3.
-        2.. => Some(Wait::Detached),
+  match turn {
+    0 => None,
+    1 => {
+      // Take the outcome only after the whole frame has been validated.
+      let ended = value.take().ok_or(WireError::Malformed {
+        at: 0,
+        expected: "a settle after the end came",
+      });
+      Some(Wait::Settled(eukhe_bend::expect_core(
+        Entry::JobWait,
+        ended,
+      )))
     }
+    // read_turn bounds the tag below 3.
+    2.. => Some(Wait::Detached),
+  }
 }
 
 /// The entries the session committed since it opened, in commit order.
 #[derive(Default)]
 struct EntryOrder {
-    /// The commit of the last entry.
-    last: Option<Seq>,
-    commits: HashMap<EntryId, Seq>,
+  /// The commit of the last entry.
+  last: Option<Seq>,
+  commits: HashMap<EntryId, Seq>,
 }
 
 /// The jobs of one session: the running ones and the latest ended ones.
 pub struct JobTable {
-    jobs: Mutex<VecDeque<Job>>,
-    entries: Mutex<EntryOrder>,
-    records: mpsc::UnboundedSender<JobEnded>,
-    /// The writer's end of `records`, until the session opens.
-    queue: Mutex<Option<mpsc::UnboundedReceiver<JobEnded>>>,
-    /// The session's Harness, which commits each start record.
-    harness: HarnessCell,
-    /// The jobs this process recorded (from before their start record
-    /// commits): the node of one is never a job of an earlier process.
-    recorded: Mutex<HashSet<JobId>>,
-    /// Moved by every change a `jobs.wait` acts on: a job's delivery or
-    /// end, an input queued or placed.
-    pulse: Arc<watch::Sender<u64>>,
-    /// The inputs admitted to a conversation and not yet in its
-    /// transcript (a steer, a peer's message, a report), seen since the
-    /// session opened.
-    queued: Mutex<HashMap<SubmissionId, ConversationId>>,
-    /// The job notices handed to the session's wake and not yet queued
-    /// ([`NoticeAdmission`]).
-    admitting: Arc<AtomicUsize>,
+  jobs: Mutex<VecDeque<Job>>,
+  entries: Mutex<EntryOrder>,
+  records: mpsc::UnboundedSender<JobEnded>,
+  /// The writer's end of `records`, until the session opens.
+  queue: Mutex<Option<mpsc::UnboundedReceiver<JobEnded>>>,
+  /// The session's Harness, which commits each start record.
+  harness: HarnessCell,
+  /// The jobs this process recorded (from before their start record
+  /// commits): the node of one is never a job of an earlier process.
+  recorded: Mutex<HashSet<JobId>>,
+  /// Moved by every change a `jobs.wait` acts on: a job's delivery or
+  /// end, an input queued or placed.
+  pulse: Arc<watch::Sender<u64>>,
+  /// The inputs admitted to a conversation and not yet in its
+  /// transcript (a steer, a peer's message, a report), seen since the
+  /// session opened.
+  queued: Mutex<HashMap<SubmissionId, ConversationId>>,
+  /// The job notices handed to the session's wake and not yet queued
+  /// ([`NoticeAdmission`]).
+  admitting: Arc<AtomicUsize>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+  mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl JobTable {
-    /// The jobs of the session whose Harness `harness` holds once it opens.
-    #[must_use]
-    pub fn new(harness: HarnessCell) -> Self {
-        let (records, queue) = mpsc::unbounded_channel();
-        Self {
-            jobs: Mutex::new(VecDeque::new()),
-            entries: Mutex::default(),
-            records,
-            queue: Mutex::new(Some(queue)),
-            harness,
-            recorded: Mutex::default(),
-            pulse: Arc::new(watch::channel(0).0),
-            queued: Mutex::default(),
-            admitting: Arc::default(),
-        }
+  /// The jobs of the session whose Harness `harness` holds once it opens.
+  #[must_use]
+  pub fn new(harness: HarnessCell) -> Self {
+    let (records, queue) = mpsc::unbounded_channel();
+    Self {
+      jobs: Mutex::new(VecDeque::new()),
+      entries: Mutex::default(),
+      records,
+      queue: Mutex::new(Some(queue)),
+      harness,
+      recorded: Mutex::default(),
+      pulse: Arc::new(watch::channel(0).0),
+      queued: Mutex::default(),
+      admitting: Arc::default(),
     }
+  }
 
-    /// Commit the start record of the job `id` (its node), awaited: the
-    /// kill points `job:intended` and `job:started` follow it, before the
-    /// caller launches anything or reports a detach.
-    ///
-    /// # Errors
-    ///
-    /// The session is not open, or the commit failed: the job must not
-    /// start.
-    #[tracing::instrument(skip_all, fields(job = %id))]
-    pub async fn record_start(
-        &self,
-        id: JobId,
-        kind: JobKind,
-        label: String,
-    ) -> SessionResult<StartRecord> {
-        let harness = self.harness.require()?;
-        lock(&self.recorded).insert(id.clone());
-        tree::commit_start(&harness, &id, kind, &label).await?;
-        // One record holds both: the job is intended and started at once.
-        kill_point("job", "intended");
-        kill_point("job", "started");
-        Ok(StartRecord { id, kind, label })
+  /// Commit the start record of the job `id` (its node), awaited: the
+  /// kill points `job:intended` and `job:started` follow it, before the
+  /// caller launches anything or reports a detach.
+  ///
+  /// # Errors
+  ///
+  /// The session is not open, or the commit failed: the job must not
+  /// start.
+  #[tracing::instrument(skip_all, fields(job = %id))]
+  pub async fn record_start(
+    &self,
+    id: JobId,
+    kind: JobKind,
+    label: String,
+  ) -> SessionResult<StartRecord> {
+    let harness = self.harness.require()?;
+    lock(&self.recorded).insert(id.clone());
+    tree::commit_start(&harness, &id, kind, &label).await?;
+    // One record holds both: the job is intended and started at once.
+    kill_point("job", "intended");
+    kill_point("job", "started");
+    Ok(StartRecord { id, kind, label })
+  }
+
+  /// This process recorded the job `id`.
+  fn recorded(&self, id: &JobId) -> bool {
+    lock(&self.recorded).contains(id)
+  }
+
+  /// Start the recorded job: it runs until its owner records its end.
+  pub fn start(&self, record: StartRecord, spec: JobSpec) -> Job {
+    let StartRecord { id, kind, label } = record;
+    let JobSpec {
+      truncation,
+      written,
+      kill,
+    } = spec;
+    let cap = truncation
+      .max_bytes()
+      .map(|cap| u64::try_from(cap).unwrap_or(u64::MAX));
+    let (state, _) = watch::channel(JobState::START);
+    let job = Job {
+      inner: Arc::new(JobInner {
+        id,
+        kind,
+        label,
+        started: Instant::now(),
+        after: lock(&self.entries).last,
+        cap,
+        state,
+        kill,
+        records: self.records.clone(),
+        slot: Mutex::default(),
+        pulse: Arc::clone(&self.pulse),
+        admitting: Arc::clone(&self.admitting),
+      }),
+    };
+    job.record(JobEvent::Output(written));
+    let mut jobs = lock(&self.jobs);
+    while jobs.len() >= ENDED_HISTORY {
+      // A kept result stays until a wait takes it.
+      let Some(oldest_ended) = jobs
+        .iter()
+        .position(|job| !job.is_running() && job.target() != Target::Ready)
+      else {
+        break;
+      };
+      jobs.remove(oldest_ended);
     }
+    jobs.push_back(job.clone());
+    drop(jobs);
+    job.pulse();
+    job
+  }
 
-    /// This process recorded the job `id`.
-    fn recorded(&self, id: &JobId) -> bool {
-        lock(&self.recorded).contains(id)
-    }
+  /// The job `id`, running or recently ended.
+  #[must_use]
+  pub fn get(&self, id: &str) -> Option<Job> {
+    lock(&self.jobs)
+      .iter()
+      .find(|job| job.id().as_str() == id)
+      .cloned()
+  }
 
-    /// Start the recorded job: it runs until its owner records its end.
-    pub fn start(&self, record: StartRecord, spec: JobSpec) -> Job {
-        let StartRecord { id, kind, label } = record;
-        let JobSpec {
-            truncation,
-            written,
-            kill,
-        } = spec;
-        let cap = truncation
-            .max_bytes()
-            .map(|cap| u64::try_from(cap).unwrap_or(u64::MAX));
-        let (state, _) = watch::channel(JobState::START);
-        let job = Job {
-            inner: Arc::new(JobInner {
-                id,
-                kind,
-                label,
-                started: Instant::now(),
-                after: lock(&self.entries).last,
-                cap,
-                state,
-                kill,
-                records: self.records.clone(),
-                slot: Mutex::default(),
-                pulse: Arc::clone(&self.pulse),
-                admitting: Arc::clone(&self.admitting),
-            }),
-        };
-        job.record(JobEvent::Output(written));
-        let mut jobs = lock(&self.jobs);
-        while jobs.len() >= ENDED_HISTORY {
-            // A kept result stays until a wait takes it.
-            let Some(oldest_ended) = jobs
-                .iter()
-                .position(|job| !job.is_running() && job.target() != Target::Ready)
-            else {
-                break;
+  /// Every job the table holds, oldest first.
+  #[must_use]
+  pub fn jobs(&self) -> Vec<Job> {
+    lock(&self.jobs).iter().cloned().collect()
+  }
+
+  /// The jobs of the agent's own work (detached cells and `bash` tool
+  /// scripts; not the user's bash), oldest first.
+  #[must_use]
+  pub fn agent_jobs(&self) -> Vec<Job> {
+    lock(&self.jobs)
+      .iter()
+      .filter(|job| !matches!(job.kind(), JobKind::UserBash))
+      .cloned()
+      .collect()
+  }
+
+  /// The session's own work is pending: a detached cell or `bash` tool
+  /// script runs, or one settled with a result kept for a wait (no
+  /// notice took it: a session without a wake path, or a wait watches
+  /// it).
+  #[must_use]
+  pub fn pending_work(&self) -> bool {
+    self
+      .agent_jobs()
+      .iter()
+      .any(|job| job.is_running() || job.target() == Target::Ready)
+  }
+
+  /// An input admitted to `conversation` waits for its turn boundary.
+  #[must_use]
+  pub fn queued_input(&self, conversation: ConversationId) -> bool {
+    lock(&self.queued)
+      .values()
+      .any(|queued| *queued == conversation)
+  }
+
+  /// A job's notice is on its way into the session's main conversation
+  /// ([`NoticeAdmission`]): handed to the wake, not yet queued.
+  #[must_use]
+  pub fn notice_in_admission(&self) -> bool {
+    self.admitting.load(Ordering::SeqCst) > 0
+  }
+
+  /// The pulse a wait watches: it moves on every change the wait acts
+  /// on.
+  #[must_use]
+  pub fn pulse(&self) -> watch::Receiver<u64> {
+    self.pulse.subscribe()
+  }
+
+  /// The rewind to the session just after `target` was added (`None`:
+  /// before every entry): it keeps the running jobs that started before
+  /// that entry was committed, so their nodes are in the state tree at
+  /// the target, and sends the kill to every other one; the compiled Bend
+  /// core decides which (the model's `kills`, `bend/ffi_job_rewind.bend`).
+  /// The order comes from the commits the table saw, not from the job
+  /// nodes. An entry the table did not see was committed before the
+  /// session opened, so before every job.
+  /// The jobs it sent the kill to, oldest first.
+  pub fn rewind_to(&self, target: Option<EntryId>) -> Vec<Job> {
+    let target = target.and_then(|entry| lock(&self.entries).commits.get(&entry).copied());
+    let jobs = self.jobs();
+    let kills = eukhe_bend::expect_core(Entry::JobRewind, rewind_kills(target, &jobs));
+    jobs
+      .into_iter()
+      .zip(kills)
+      .filter_map(|(job, kill)| kill.then_some(job))
+      .inspect(Job::kill)
+      .collect()
+  }
+
+  /// Note the entries and the input submissions of a commit (the
+  /// session's commit listener).
+  pub(super) fn observe(&self, publication: &CommitPublication) {
+    let mut moved = false;
+    {
+      let mut entries = lock(&self.entries);
+      let mut queued = lock(&self.queued);
+      for change in &publication.changes {
+        match change {
+          CommitChange::Entry(record) => {
+            entries.commits.insert(record.id, publication.seq);
+            entries.last = Some(publication.seq);
+          }
+          CommitChange::Submission(record) => {
+            moved |= match &record.state {
+              SubmissionState::Input(InputSubmission::Queued) => {
+                queued.insert(record.id, record.conversation_id).is_none()
+              }
+              SubmissionState::Input(
+                InputSubmission::Placed { .. }
+                | InputSubmission::Done { .. }
+                | InputSubmission::Unanswered { .. },
+              )
+              | SubmissionState::Write(_) => queued.remove(&record.id).is_some(),
             };
-            jobs.remove(oldest_ended);
+          }
+          CommitChange::Conversation(_) | CommitChange::Task(_) | CommitChange::Document(_) => {}
         }
-        jobs.push_back(job.clone());
-        drop(jobs);
-        job.pulse();
-        job
+      }
     }
+    if moved {
+      self.pulse.send_modify(|beat| *beat = beat.wrapping_add(1));
+    }
+  }
 
-    /// The job `id`, running or recently ended.
-    #[must_use]
-    pub fn get(&self, id: &str) -> Option<Job> {
-        lock(&self.jobs)
-            .iter()
-            .find(|job| job.id().as_str() == id)
-            .cloned()
-    }
-
-    /// Every job the table holds, oldest first.
-    #[must_use]
-    pub fn jobs(&self) -> Vec<Job> {
-        lock(&self.jobs).iter().cloned().collect()
-    }
-
-    /// The jobs of the agent's own work (detached cells and `bash` tool
-    /// scripts; not the user's bash), oldest first.
-    #[must_use]
-    pub fn agent_jobs(&self) -> Vec<Job> {
-        lock(&self.jobs)
-            .iter()
-            .filter(|job| !matches!(job.kind(), JobKind::UserBash))
-            .cloned()
-            .collect()
-    }
-
-    /// The session's own work is pending: a detached cell or `bash` tool
-    /// script runs, or one settled with a result kept for a wait (no
-    /// notice took it: a session without a wake path, or a wait watches
-    /// it).
-    #[must_use]
-    pub fn pending_work(&self) -> bool {
-        self.agent_jobs()
-            .iter()
-            .any(|job| job.is_running() || job.target() == Target::Ready)
-    }
-
-    /// An input admitted to `conversation` waits for its turn boundary.
-    #[must_use]
-    pub fn queued_input(&self, conversation: ConversationId) -> bool {
-        lock(&self.queued)
-            .values()
-            .any(|queued| *queued == conversation)
-    }
-
-    /// A job's notice is on its way into the session's main conversation
-    /// ([`NoticeAdmission`]): handed to the wake, not yet queued.
-    #[must_use]
-    pub fn notice_in_admission(&self) -> bool {
-        self.admitting.load(Ordering::SeqCst) > 0
-    }
-
-    /// The pulse a wait watches: it moves on every change the wait acts
-    /// on.
-    #[must_use]
-    pub fn pulse(&self) -> watch::Receiver<u64> {
-        self.pulse.subscribe()
-    }
-
-    /// The rewind to the session just after `target` was added (`None`:
-    /// before every entry): it keeps the running jobs that started before
-    /// that entry was committed, so their nodes are in the state tree at
-    /// the target, and sends the kill to every other one; the compiled Bend
-    /// core decides which (the model's `kills`, `bend/ffi_job_rewind.bend`).
-    /// The order comes from the commits the table saw, not from the job
-    /// nodes. An entry the table did not see was committed before the
-    /// session opened, so before every job.
-    /// The jobs it sent the kill to, oldest first.
-    pub fn rewind_to(&self, target: Option<EntryId>) -> Vec<Job> {
-        let target = target.and_then(|entry| lock(&self.entries).commits.get(&entry).copied());
-        let jobs = self.jobs();
-        let kills = eukhe_bend::expect_core(Entry::JobRewind, rewind_kills(target, &jobs));
-        jobs.into_iter()
-            .zip(kills)
-            .filter_map(|(job, kill)| kill.then_some(job))
-            .inspect(Job::kill)
-            .collect()
-    }
-
-    /// Note the entries and the input submissions of a commit (the
-    /// session's commit listener).
-    pub(super) fn observe(&self, publication: &CommitPublication) {
-        let mut moved = false;
-        {
-            let mut entries = lock(&self.entries);
-            let mut queued = lock(&self.queued);
-            for change in &publication.changes {
-                match change {
-                    CommitChange::Entry(record) => {
-                        entries.commits.insert(record.id, publication.seq);
-                        entries.last = Some(publication.seq);
-                    }
-                    CommitChange::Submission(record) => {
-                        moved |= match &record.state {
-                            SubmissionState::Input(InputSubmission::Queued) => {
-                                queued.insert(record.id, record.conversation_id).is_none()
-                            }
-                            SubmissionState::Input(
-                                InputSubmission::Placed { .. }
-                                | InputSubmission::Done { .. }
-                                | InputSubmission::Unanswered { .. },
-                            )
-                            | SubmissionState::Write(_) => queued.remove(&record.id).is_some(),
-                        };
-                    }
-                    CommitChange::Conversation(_)
-                    | CommitChange::Task(_)
-                    | CommitChange::Document(_) => {}
-                }
-            }
-        }
-        if moved {
-            self.pulse.send_modify(|beat| *beat = beat.wrapping_add(1));
-        }
-    }
-
-    fn take_queue(&self) -> Option<mpsc::UnboundedReceiver<JobEnded>> {
-        lock(&self.queue).take()
-    }
+  fn take_queue(&self) -> Option<mpsc::UnboundedReceiver<JobEnded>> {
+    lock(&self.queue).take()
+  }
 }

@@ -32,54 +32,53 @@ pub(crate) use string_enum::{open_string_enum, string_enum};
 pub use indexmap::IndexMap;
 
 pub use api::{
-    Api, ClassifierApi, ImageApi, KnownApi, KnownClassifierApi, KnownImageApi, KnownProvider,
-    ProviderId,
+  Api, ClassifierApi, ImageApi, KnownApi, KnownClassifierApi, KnownImageApi, KnownProvider,
+  ProviderId,
 };
 pub use classifier::{
-    ClassifierAnswer, ClassifierBoolCriteria, ClassifierContext, ClassifierQuestion,
-    ClassifierResult, ClassifierStopReason,
+  ClassifierAnswer, ClassifierBoolCriteria, ClassifierContext, ClassifierQuestion,
+  ClassifierResult, ClassifierStopReason,
 };
 pub use compat::{
-    AnthropicAllowedFallbackModel, AnthropicDisabledThinking, AnthropicMessagesCompat,
-    AnthropicSessionAffinityFormat, BedrockCompat, CacheControlFormat, MaxTokensField,
-    MistralConversationsCompat, ModelCompat, OpenAICompletionsCompat, OpenAIResponsesCompat,
-    ReasoningDisableMode, ThinkingFormat,
+  AnthropicAllowedFallbackModel, AnthropicDisabledThinking, AnthropicMessagesCompat,
+  AnthropicSessionAffinityFormat, BedrockCompat, CacheControlFormat, MaxTokensField,
+  MistralConversationsCompat, ModelCompat, OpenAICompletionsCompat, OpenAIResponsesCompat,
+  ReasoningDisableMode, ThinkingFormat,
 };
 pub use content::{
-    AssistantContentBlock, CacheBreakpoint, ContentBlockText, ImageContent, SystemContent,
-    TextContent, TextSignaturePhase, TextSignatureV1, ThinkingContent, ToolCall, UserContent,
-    UserContentBlock,
+  AssistantContentBlock, CacheBreakpoint, ContentBlockText, ImageContent, SystemContent,
+  TextContent, TextSignaturePhase, TextSignatureV1, ThinkingContent, ToolCall, UserContent,
+  UserContentBlock,
 };
 pub use context::{Context, TranscriptContext};
 pub use event::AssistantMessageEvent;
 pub use images::{
-    AssistantImages, ImagesContext, ImagesInputContent, ImagesOutputContent, ImagesStopReason,
+  AssistantImages, ImagesContext, ImagesInputContent, ImagesOutputContent, ImagesStopReason,
 };
 pub use message::{
-    AssistantMessage, AssistantMessageDiagnostic, DeferredHandle, DiagnosticCode,
-    DiagnosticErrorInfo, DiagnosticKind, Message, NestedToolCallRecord, NestedToolCallStatus,
-    NestedToolCalls, StreamFailureKind, SystemMessage, ToolResultMessage, UserMessage,
+  AssistantMessage, AssistantMessageDiagnostic, DeferredHandle, DiagnosticCode,
+  DiagnosticErrorInfo, DiagnosticKind, Message, NestedToolCallRecord, NestedToolCallStatus,
+  NestedToolCalls, StreamFailureKind, SystemMessage, ToolResultMessage, UserMessage,
 };
 pub use model::{
-    AnyModel, ChatModelType, ClassifierModel, ImageModel, Modality, Model, ModelCost,
-    ModelCostRates, ModelCostTier, ModelImageInputLimits, ModelImageResizeOptions,
-    ModelInputLimits, ModelType,
+  AnyModel, ChatModelType, ClassifierModel, ImageModel, Modality, Model, ModelCost, ModelCostRates,
+  ModelCostTier, ModelImageInputLimits, ModelImageResizeOptions, ModelInputLimits, ModelType,
 };
 pub use partial::Partial;
 pub use routing::{
-    DataCollection, OpenRouterMaxPrice, OpenRouterPercentiles, OpenRouterRouting, OpenRouterSort,
-    OpenRouterSortOptions, OpenRouterThreshold, PriceValue, VercelGatewayRouting,
+  DataCollection, OpenRouterMaxPrice, OpenRouterPercentiles, OpenRouterRouting, OpenRouterSort,
+  OpenRouterSortOptions, OpenRouterThreshold, PriceValue, VercelGatewayRouting,
 };
 pub use settings::{
-    CacheRetention, ChatTemplateKwargValue, ChatTemplateVar, ChatTemplateVarRef, ModelPromptCache,
-    ModelThinkingLevel, ProviderEnv, ProviderHeaders, ProviderResponse, SamplingParams,
-    SamplingParamsByThinkingLevel, ServiceTier, SessionAffinityFormat, ThinkingBudgets,
-    ThinkingLevel, ThinkingLevelMap, ThinkingTokenBudgetField, ToolChoice, Transport,
+  CacheRetention, ChatTemplateKwargValue, ChatTemplateVar, ChatTemplateVarRef, ModelPromptCache,
+  ModelThinkingLevel, ProviderEnv, ProviderHeaders, ProviderResponse, SamplingParams,
+  SamplingParamsByThinkingLevel, ServiceTier, SessionAffinityFormat, ThinkingBudgets,
+  ThinkingLevel, ThinkingLevelMap, ThinkingTokenBudgetField, ToolChoice, Transport,
 };
 pub use timing::{PromptProgress, ResponseTiming};
 pub use tool::{
-    ConstrainedSamplingConfig, GrammarFormat, GrammarVariants, JsonSchemaStrictness, Tool,
-    ToolConstrainedSampling, ToolReference,
+  ConstrainedSamplingConfig, GrammarFormat, GrammarVariants, JsonSchemaStrictness, Tool,
+  ToolConstrainedSampling, ToolReference,
 };
 pub use tool_schema::ToolSchema;
 pub use usage::{DoneReason, ErrorReason, StopReason, Usage, UsageCost};

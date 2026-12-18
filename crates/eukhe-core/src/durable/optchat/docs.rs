@@ -16,29 +16,29 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CallState {
-    /// The run that last took this view over (a root's call); absent for
-    /// a subagent, whose view is pinned once per conversation.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub run_key: Option<String>,
-    /// The head marker of the root's transcript when the view was
-    /// rendered: its newest compaction or reset, absent before the first.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub head: Option<EntryId>,
-    /// The view cut at its cache marks; every piece but the last carries a
-    /// cache breakpoint.
-    pub pieces: Vec<String>,
-    /// Chat messages the view covers (`T`).
-    pub through: u64,
-    /// When the view was rendered (ms since the epoch): the timestamp of
-    /// the call's first message.
-    pub timestamp: u64,
+  /// The run that last took this view over (a root's call); absent for
+  /// a subagent, whose view is pinned once per conversation.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub run_key: Option<String>,
+  /// The head marker of the root's transcript when the view was
+  /// rendered: its newest compaction or reset, absent before the first.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub head: Option<EntryId>,
+  /// The view cut at its cache marks; every piece but the last carries a
+  /// cache breakpoint.
+  pub pieces: Vec<String>,
+  /// Chat messages the view covers (`T`).
+  pub through: u64,
+  /// When the view was rendered (ms since the epoch): the timestamp of
+  /// the call's first message.
+  pub timestamp: u64,
 }
 
 /// `eukhe.optchat.call`: a fork starts its own call.
 pub static CALL_DOC: ConversationDoc<CallState> = v1_doc(
-    "eukhe.optchat.call",
-    LatestFork::Initial,
-    Checkpoint::Default,
+  "eukhe.optchat.call",
+  LatestFork::Initial,
+  Checkpoint::Default,
 );
 
 /// Where a root conversation's chat logging stands: every entry through
@@ -47,38 +47,38 @@ pub static CALL_DOC: ConversationDoc<CallState> = v1_doc(
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LoggedState {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub through: Option<EntryId>,
-    pub lines: u64,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub through: Option<EntryId>,
+  pub lines: u64,
 }
 
 /// `eukhe.optchat.logged`: a fork carries its parent's cursor, so the
 /// history it shares is not logged twice.
 pub static LOGGED_DOC: ConversationDoc<LoggedState> = v1_doc(
-    "eukhe.optchat.logged",
-    LatestFork::Current,
-    Checkpoint::Default,
+  "eukhe.optchat.logged",
+  LatestFork::Current,
+  Checkpoint::Default,
 );
 
 /// Write `value` over the document draft: every field set, absent
 /// optional fields removed.
 pub(crate) fn write<T: Serialize>(
-    draft: &Draft,
-    value: &T,
-    optional: &[&str],
+  draft: &Draft,
+  value: &T,
+  optional: &[&str],
 ) -> SessionResult<()> {
-    let JsonValue::Object(fields) = to_json(value)? else {
-        return Err(eukhe_durable::session::SessionError::type_error(
-            "an eukhe.optchat document must be an object",
-        ));
-    };
-    for key in optional {
-        if fields.get(key).is_none() {
-            draft.delete(*key)?;
-        }
+  let JsonValue::Object(fields) = to_json(value)? else {
+    return Err(eukhe_durable::session::SessionError::type_error(
+      "an eukhe.optchat document must be an object",
+    ));
+  };
+  for key in optional {
+    if fields.get(key).is_none() {
+      draft.delete(*key)?;
     }
-    for (key, field) in fields.iter() {
-        draft.set(key.as_ref(), field.clone())?;
-    }
-    Ok(())
+  }
+  for (key, field) in fields.iter() {
+    draft.set(key.as_ref(), field.clone())?;
+  }
+  Ok(())
 }

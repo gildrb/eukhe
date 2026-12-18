@@ -14,85 +14,85 @@ use crate::ai::StopReason;
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Role {
-    Assistant,
-    #[serde(other)]
-    Other,
+  Assistant,
+  #[serde(other)]
+  Other,
 }
 
 /// `message[key]` as `T`; absent or another shape is `None`.
 fn field<'a, T: Deserialize<'a>>(message: &'a Value, key: &str) -> Option<T> {
-    message
-        .get(key)
-        .and_then(|value| T::deserialize(value).ok())
+  message
+    .get(key)
+    .and_then(|value| T::deserialize(value).ok())
 }
 
 /// `totalTokens` when positive, else the four-field sum (TS
 /// `calculateContextTokens` over the raw usage object).
 pub fn calculate_context_tokens(usage: &Value) -> u64 {
-    usage
-        .get("totalTokens")
-        .and_then(Value::as_u64)
-        .filter(|total| *total > 0)
-        .unwrap_or_else(|| {
-            ["input", "output", "cacheRead", "cacheWrite"]
-                .into_iter()
-                .filter_map(|field| usage.get(field).and_then(Value::as_u64))
-                .fold(0, u64::saturating_add)
-        })
+  usage
+    .get("totalTokens")
+    .and_then(Value::as_u64)
+    .filter(|total| *total > 0)
+    .unwrap_or_else(|| {
+      ["input", "output", "cacheRead", "cacheWrite"]
+        .into_iter()
+        .filter_map(|field| usage.get(field).and_then(Value::as_u64))
+        .fold(0, u64::saturating_add)
+    })
 }
 
 /// Assistant usage that is safe to read (TS `getAssistantUsage` skips
 /// aborted and error stops).
 #[must_use]
 pub fn valid_assistant_usage(message: &Value) -> Option<&Value> {
-    if field(message, "role") != Some(Role::Assistant) {
-        return None;
-    }
-    if let Some(StopReason::Aborted | StopReason::Error) = field(message, "stopReason") {
-        return None;
-    }
-    message.get("usage").filter(|usage| !usage.is_null())
+  if field(message, "role") != Some(Role::Assistant) {
+    return None;
+  }
+  if let Some(StopReason::Aborted | StopReason::Error) = field(message, "stopReason") {
+    return None;
+  }
+  message.get("usage").filter(|usage| !usage.is_null())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use serde_json::json;
+  use super::*;
+  use serde_json::json;
 
-    #[test]
-    fn total_tokens_wins_when_positive() {
-        assert_eq!(
-            calculate_context_tokens(&json!({ "totalTokens": 42, "input": 100 })),
-            42
-        );
-        // A zero totalTokens falls back to the four-field sum.
-        assert_eq!(
-            calculate_context_tokens(
-                &json!({ "totalTokens": 0, "input": 10, "output": 20, "cacheRead": 5, "cacheWrite": 7 })
-            ),
-            42
-        );
-    }
+  #[test]
+  fn total_tokens_wins_when_positive() {
+    assert_eq!(
+      calculate_context_tokens(&json!({ "totalTokens": 42, "input": 100 })),
+      42
+    );
+    // A zero totalTokens falls back to the four-field sum.
+    assert_eq!(
+      calculate_context_tokens(
+        &json!({ "totalTokens": 0, "input": 10, "output": 20, "cacheRead": 5, "cacheWrite": 7 })
+      ),
+      42
+    );
+  }
 
-    #[test]
-    fn assistant_usage_skips_aborted_and_error_stops() {
-        assert_eq!(
-            valid_assistant_usage(&json!({ "role": "user", "usage": { "input": 1 } })),
-            None
-        );
-        assert_eq!(
-            valid_assistant_usage(
-                &json!({ "role": "assistant", "stopReason": "aborted", "usage": { "input": 1 } })
-            ),
-            None
-        );
-        assert_eq!(
-            valid_assistant_usage(
-                &json!({ "role": "assistant", "stopReason": "error", "usage": { "input": 1 } })
-            ),
-            None
-        );
-        let message = json!({ "role": "assistant", "usage": { "input": 3 } });
-        assert_eq!(valid_assistant_usage(&message), Some(&message["usage"]));
-    }
+  #[test]
+  fn assistant_usage_skips_aborted_and_error_stops() {
+    assert_eq!(
+      valid_assistant_usage(&json!({ "role": "user", "usage": { "input": 1 } })),
+      None
+    );
+    assert_eq!(
+      valid_assistant_usage(
+        &json!({ "role": "assistant", "stopReason": "aborted", "usage": { "input": 1 } })
+      ),
+      None
+    );
+    assert_eq!(
+      valid_assistant_usage(
+        &json!({ "role": "assistant", "stopReason": "error", "usage": { "input": 1 } })
+      ),
+      None
+    );
+    let message = json!({ "role": "assistant", "usage": { "input": 3 } });
+    assert_eq!(valid_assistant_usage(&message), Some(&message["usage"]));
+  }
 }

@@ -16,20 +16,20 @@
 // dead-guard expect()s would add panic paths where silent wrap was
 // deliberate.
 #![allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss
+  clippy::cast_possible_truncation,
+  clippy::cast_possible_wrap,
+  clippy::cast_sign_loss,
+  clippy::cast_precision_loss
 )]
 // The fn-length threshold is a style gate, not correctness; the structure
 // campaign owns the god-fn splits as a follow-up.
 #![allow(clippy::too_many_lines)]
 // API-shape opinions, not defects; the surfaces are deliberate.
 #![allow(
-    clippy::unnecessary_wraps,
-    clippy::zero_sized_map_values,
-    clippy::struct_excessive_bools,
-    clippy::struct_field_names
+  clippy::unnecessary_wraps,
+  clippy::zero_sized_map_values,
+  clippy::struct_excessive_bools,
+  clippy::struct_field_names
 )]
 
 #[path = "support/supervisor.rs"]
@@ -45,163 +45,163 @@ mod scripted_prompt;
 
 #[test]
 fn stale_active_id_rebinds_after_worker_replacement() {
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let socket = dir.path().join("daemon.sock");
-    let agent_dir = dir.path().join("agent");
-    std::fs::create_dir_all(&agent_dir).expect("agent dir");
-    let _daemon = spawn_daemon(&socket, &agent_dir);
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let socket = dir.path().join("daemon.sock");
+  let agent_dir = dir.path().join("agent");
+  std::fs::create_dir_all(&agent_dir).expect("agent dir");
+  let _daemon = spawn_daemon(&socket, &agent_dir);
 
-    let script_path = dir.path().join("script.json");
-    std::fs::write(
-        &script_path,
-        serde_json::json!({ "responses": [
+  let script_path = dir.path().join("script.json");
+  std::fs::write(
+    &script_path,
+    serde_json::json!({ "responses": [
             { "text": "first scripted" },
             { "text": "second scripted" },
         ] })
-        .to_string(),
-    )
-    .expect("write script");
-    let create_config = serde_json::json!({
-        "cwd": dir.path().to_string_lossy(),
-        "sessionDir": agent_dir.join("sessions").to_string_lossy(),
-        "script": script_path.to_string_lossy(),
-    });
+    .to_string(),
+  )
+  .expect("write script");
+  let create_config = serde_json::json!({
+      "cwd": dir.path().to_string_lossy(),
+      "sessionDir": agent_dir.join("sessions").to_string_lossy(),
+      "script": script_path.to_string_lossy(),
+  });
 
-    // The session's first worker: create, attach, learn the durable
-    // identity.
-    let mut attached_client = Client::connect_checked(&socket);
-    attached_client.send_command(
-        "c1",
-        &serde_json::json!({ "type": "create", "config": create_config }),
-    );
-    let created = attached_client.read_response("c1");
-    assert_eq!(created["success"], true, "create failed: {created}");
-    let created_id = created["data"]["id"]
-        .as_str()
-        .or_else(|| created["data"]["sessionId"].as_str())
-        .expect("session id in create response")
-        .to_string();
-    attached_client.send_command(
-        "a1",
-        &serde_json::json!({ "type": "attach", "activeSessionId": created_id }),
-    );
-    let attached = attached_client.read_response("a1");
-    assert_eq!(attached["success"], true, "attach failed: {attached}");
-    // The id a pane actually holds: the attach result's active id (a
-    // create-id selector resolves to the worker's current id).
-    let old_id = attached["data"]["activeSessionId"]
-        .as_str()
-        .expect("active id in attach result")
-        .to_string();
-    attached_client.send_command(
-        "s1",
-        &serde_json::json!({ "type": "get_session_stats", "activeSessionId": old_id }),
-    );
-    let stats = attached_client.read_response("s1");
-    let session_file = stats["data"]["sessionFile"]
-        .as_str()
-        .expect("session file in stats")
-        .to_string();
+  // The session's first worker: create, attach, learn the durable
+  // identity.
+  let mut attached_client = Client::connect_checked(&socket);
+  attached_client.send_command(
+    "c1",
+    &serde_json::json!({ "type": "create", "config": create_config }),
+  );
+  let created = attached_client.read_response("c1");
+  assert_eq!(created["success"], true, "create failed: {created}");
+  let created_id = created["data"]["id"]
+    .as_str()
+    .or_else(|| created["data"]["sessionId"].as_str())
+    .expect("session id in create response")
+    .to_string();
+  attached_client.send_command(
+    "a1",
+    &serde_json::json!({ "type": "attach", "activeSessionId": created_id }),
+  );
+  let attached = attached_client.read_response("a1");
+  assert_eq!(attached["success"], true, "attach failed: {attached}");
+  // The id a pane actually holds: the attach result's active id (a
+  // create-id selector resolves to the worker's current id).
+  let old_id = attached["data"]["activeSessionId"]
+    .as_str()
+    .expect("active id in attach result")
+    .to_string();
+  attached_client.send_command(
+    "s1",
+    &serde_json::json!({ "type": "get_session_stats", "activeSessionId": old_id }),
+  );
+  let stats = attached_client.read_response("s1");
+  let session_file = stats["data"]["sessionFile"]
+    .as_str()
+    .expect("session file in stats")
+    .to_string();
 
-    // Forced replacement: kill the worker (registry entry and descriptor
-    // gone - the give-up shape), then re-open the same session file. The
-    // new worker mints a new active id over the same durable session.
-    let mut driver = Client::connect_checked(&socket);
-    driver.send_command(
-        "k1",
-        &serde_json::json!({ "type": "kill", "activeSessionId": old_id }),
-    );
-    let killed = driver.read_response("k1");
-    assert_eq!(killed["success"], true, "kill failed: {killed}");
-    driver.send_command(
-        "c2",
-        &serde_json::json!({
-            "type": "create",
-            "sessionPath": session_file,
-            "config": create_config,
-        }),
-    );
-    let recreated = driver.read_response("c2");
-    assert_eq!(recreated["success"], true, "re-create failed: {recreated}");
-    let new_id = recreated["data"]["id"]
-        .as_str()
-        .or_else(|| recreated["data"]["sessionId"].as_str())
-        .expect("session id in re-create response")
-        .to_string();
-    assert_ne!(new_id, old_id, "the replacement must mint a new active id");
+  // Forced replacement: kill the worker (registry entry and descriptor
+  // gone - the give-up shape), then re-open the same session file. The
+  // new worker mints a new active id over the same durable session.
+  let mut driver = Client::connect_checked(&socket);
+  driver.send_command(
+    "k1",
+    &serde_json::json!({ "type": "kill", "activeSessionId": old_id }),
+  );
+  let killed = driver.read_response("k1");
+  assert_eq!(killed["success"], true, "kill failed: {killed}");
+  driver.send_command(
+    "c2",
+    &serde_json::json!({
+        "type": "create",
+        "sessionPath": session_file,
+        "config": create_config,
+    }),
+  );
+  let recreated = driver.read_response("c2");
+  assert_eq!(recreated["success"], true, "re-create failed: {recreated}");
+  let new_id = recreated["data"]["id"]
+    .as_str()
+    .or_else(|| recreated["data"]["sessionId"].as_str())
+    .expect("session id in re-create response")
+    .to_string();
+  assert_ne!(new_id, old_id, "the replacement must mint a new active id");
 
-    // The supersede notice reaches the client still attached to the old id.
-    // The advertised id is the replacement worker's own active id (the
-    // create response echoes the supervisor-side id, which may differ);
-    // its routability is proven by the reattach below.
-    let binding = attached_client.read_line_of_type("session_binding");
-    assert_eq!(binding["previousActiveSessionId"], old_id.as_str());
-    let new_active = binding["activeSessionId"]
-        .as_str()
-        .expect("current active id in binding event")
-        .to_string();
-    assert_ne!(new_active, old_id);
-    // One session, maybe two spellings: the re-open names the file by its
-    // canonical path (macOS temp dirs sit behind `/var` -> `/private/var`).
-    assert_eq!(
-        binding["sessionFile"]
-            .as_str()
-            .map(|file| std::fs::canonicalize(file).expect("canonical binding file")),
-        Some(std::fs::canonicalize(&session_file).expect("canonical session file"))
-    );
+  // The supersede notice reaches the client still attached to the old id.
+  // The advertised id is the replacement worker's own active id (the
+  // create response echoes the supervisor-side id, which may differ);
+  // its routability is proven by the reattach below.
+  let binding = attached_client.read_line_of_type("session_binding");
+  assert_eq!(binding["previousActiveSessionId"], old_id.as_str());
+  let new_active = binding["activeSessionId"]
+    .as_str()
+    .expect("current active id in binding event")
+    .to_string();
+  assert_ne!(new_active, old_id);
+  // One session, maybe two spellings: the re-open names the file by its
+  // canonical path (macOS temp dirs sit behind `/var` -> `/private/var`).
+  assert_eq!(
+    binding["sessionFile"]
+      .as_str()
+      .map(|file| std::fs::canonicalize(file).expect("canonical binding file")),
+    Some(std::fs::canonicalize(&session_file).expect("canonical session file"))
+  );
 
-    // A prompt through the SUPERSEDED id (with an admission id: the
-    // admission route's rebind seam) succeeds and streams its turn back to
-    // this client - the rebind retargeted the connection's event routing.
-    let first = attached_client.prompt_and_final_text(
-        "p1",
-        &serde_json::json!({
-            "type": "prompt",
-            "activeSessionId": old_id,
-            "message": "hi",
-            "admissionId": "rebind-adm-1",
-        }),
-    );
-    assert_eq!(first, "first scripted");
+  // A prompt through the SUPERSEDED id (with an admission id: the
+  // admission route's rebind seam) succeeds and streams its turn back to
+  // this client - the rebind retargeted the connection's event routing.
+  let first = attached_client.prompt_and_final_text(
+    "p1",
+    &serde_json::json!({
+        "type": "prompt",
+        "activeSessionId": old_id,
+        "message": "hi",
+        "admissionId": "rebind-adm-1",
+    }),
+  );
+  assert_eq!(first, "first scripted");
 
-    // Exactly-once: the rebound prompt consumed exactly one scripted
-    // response, so a follow-up prompt through the CURRENT id gets the next
-    // one (a double delivery would have consumed both).
-    let second = attached_client.prompt_and_final_text(
-        "p2",
-        &serde_json::json!({
-            "type": "prompt",
-            "activeSessionId": new_active,
-            "message": "again",
-        }),
-    );
-    assert_eq!(second, "second scripted");
+  // Exactly-once: the rebound prompt consumed exactly one scripted
+  // response, so a follow-up prompt through the CURRENT id gets the next
+  // one (a double delivery would have consumed both).
+  let second = attached_client.prompt_and_final_text(
+    "p2",
+    &serde_json::json!({
+        "type": "prompt",
+        "activeSessionId": new_active,
+        "message": "again",
+    }),
+  );
+  assert_eq!(second, "second scripted");
 
-    // The pane-restart path: a fresh client attaching by the superseded id
-    // lands attached to the session's current worker.
-    let mut restarted_pane = Client::connect_checked(&socket);
-    restarted_pane.send_command(
-        "a2",
-        &serde_json::json!({ "type": "attach", "activeSessionId": old_id }),
-    );
-    let reattached = restarted_pane.read_response("a2");
-    assert_eq!(
-        reattached["success"], true,
-        "attach by the superseded id failed: {reattached}"
-    );
-    assert_eq!(reattached["data"]["activeSessionId"], new_active.as_str());
+  // The pane-restart path: a fresh client attaching by the superseded id
+  // lands attached to the session's current worker.
+  let mut restarted_pane = Client::connect_checked(&socket);
+  restarted_pane.send_command(
+    "a2",
+    &serde_json::json!({ "type": "attach", "activeSessionId": old_id }),
+  );
+  let reattached = restarted_pane.read_response("a2");
+  assert_eq!(
+    reattached["success"], true,
+    "attach by the superseded id failed: {reattached}"
+  );
+  assert_eq!(reattached["data"]["activeSessionId"], new_active.as_str());
 
-    // A selector that never matched anything keeps the raw TS error - the
-    // rebind only applies to superseded ids with a live successor.
-    driver.send_command(
-        "p3",
-        &serde_json::json!({
-            "type": "prompt",
-            "activeSessionId": "no-such-session",
-            "message": "hi",
-        }),
-    );
-    let missing = driver.read_response("p3");
-    assert_eq!(missing["success"], false);
-    assert_eq!(missing["error"], "Unknown active session: no-such-session");
+  // A selector that never matched anything keeps the raw TS error - the
+  // rebind only applies to superseded ids with a live successor.
+  driver.send_command(
+    "p3",
+    &serde_json::json!({
+        "type": "prompt",
+        "activeSessionId": "no-such-session",
+        "message": "hi",
+    }),
+  );
+  let missing = driver.read_response("p3");
+  assert_eq!(missing["success"], false);
+  assert_eq!(missing["error"], "Unknown active session: no-such-session");
 }

@@ -24,20 +24,20 @@
 // dead-guard expect()s would add panic paths where silent wrap was
 // deliberate.
 #![allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss
+  clippy::cast_possible_truncation,
+  clippy::cast_possible_wrap,
+  clippy::cast_sign_loss,
+  clippy::cast_precision_loss
 )]
 // The fn-length threshold is a style gate, not correctness; the structure
 // campaign owns the god-fn splits as a follow-up.
 #![allow(clippy::too_many_lines)]
 // API-shape opinions, not defects; the surfaces are deliberate.
 #![allow(
-    clippy::unnecessary_wraps,
-    clippy::zero_sized_map_values,
-    clippy::struct_excessive_bools,
-    clippy::struct_field_names
+  clippy::unnecessary_wraps,
+  clippy::zero_sized_map_values,
+  clippy::struct_excessive_bools,
+  clippy::struct_field_names
 )]
 use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -60,409 +60,408 @@ use daemon::supervisor_command;
 use process::Daemon;
 
 fn spawn_daemon(socket: &Path, agent_dir: &Path) -> Daemon {
-    std::fs::create_dir_all(agent_dir).expect("agent dir");
-    Daemon::spawn_bound(
-        supervisor_command(socket, agent_dir)
-            .env("EUKHE_CODING_AGENT_DIR", agent_dir)
-            // A supervisor killed at teardown must not leak its session
-            // workers into later test binaries: the worker's supervisor-lost
-            // exit runs on this short window instead of the 5-minute
-            // default. The window is far wider than the restart gap below.
-            .env(
-                eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
-                "20000",
-            ),
-        socket,
-        Duration::from_secs(15),
-    )
+  std::fs::create_dir_all(agent_dir).expect("agent dir");
+  Daemon::spawn_bound(
+    supervisor_command(socket, agent_dir)
+      .env("EUKHE_CODING_AGENT_DIR", agent_dir)
+      // A supervisor killed at teardown must not leak its session
+      // workers into later test binaries: the worker's supervisor-lost
+      // exit runs on this short window instead of the 5-minute
+      // default. The window is far wider than the restart gap below.
+      .env(
+        eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
+        "20000",
+      ),
+    socket,
+    Duration::from_secs(15),
+  )
 }
 
 /// The sequential mock provider: one SSE answer per request in order
 /// (the cell-start tool call, the turn-end reply, then the wake reply
 /// every later request reads).
 fn spawn_mock(next: &'static AtomicUsize) -> PathBuf {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock");
-    let url = format!(
-        "http://127.0.0.1:{}/v1",
-        listener.local_addr().unwrap().port()
-    );
-    std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            let Ok(stream) = stream else { continue };
-            std::thread::spawn(move || {
-                let _ = serve(stream, next);
-            });
-        }
-    });
-    PathBuf::from(url)
+  let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock");
+  let url = format!(
+    "http://127.0.0.1:{}/v1",
+    listener.local_addr().unwrap().port()
+  );
+  std::thread::spawn(move || {
+    for stream in listener.incoming() {
+      let Ok(stream) = stream else { continue };
+      std::thread::spawn(move || {
+        let _ = serve(stream, next);
+      });
+    }
+  });
+  PathBuf::from(url)
 }
 
 fn chunk(delta: &Value, finish_reason: Option<&str>) -> String {
-    json!({
-        "id": "chatcmpl-wake",
-        "object": "chat.completion.chunk",
-        "created": 1_750_000_000,
-        "model": "mock-1",
-        "choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}],
-    })
-    .to_string()
+  json!({
+      "id": "chatcmpl-wake",
+      "object": "chat.completion.chunk",
+      "created": 1_750_000_000,
+      "model": "mock-1",
+      "choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}],
+  })
+  .to_string()
 }
 
 fn serve(mut stream: TcpStream, next: &AtomicUsize) -> std::io::Result<()> {
-    let mut reader = BufReader::new(stream.try_clone()?);
-    let mut content_length = 0usize;
-    // Only the completion calls (POST) are the daemon's: anything else on
-    // the port (a localhost port scanner's `GET /v1/models`) is answered
-    // 404 and never takes a scripted answer.
-    let mut request_line = String::new();
-    if reader.read_line(&mut request_line)? == 0 {
-        return Ok(());
+  let mut reader = BufReader::new(stream.try_clone()?);
+  let mut content_length = 0usize;
+  // Only the completion calls (POST) are the daemon's: anything else on
+  // the port (a localhost port scanner's `GET /v1/models`) is answered
+  // 404 and never takes a scripted answer.
+  let mut request_line = String::new();
+  if reader.read_line(&mut request_line)? == 0 {
+    return Ok(());
+  }
+  if !request_line.starts_with("POST ") {
+    return stream
+      .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+  }
+  loop {
+    let mut line = String::new();
+    if reader.read_line(&mut line)? == 0 {
+      return Ok(());
     }
-    if !request_line.starts_with("POST ") {
-        return stream.write_all(
-            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-        );
+    if line == "\r\n" {
+      break;
     }
-    loop {
-        let mut line = String::new();
-        if reader.read_line(&mut line)? == 0 {
-            return Ok(());
-        }
-        if line == "\r\n" {
-            break;
-        }
-        let lower = line.to_ascii_lowercase();
-        if let Some(value) = lower.strip_prefix("content-length:") {
-            content_length = value.trim().parse().unwrap_or_default();
-        }
+    let lower = line.to_ascii_lowercase();
+    if let Some(value) = lower.strip_prefix("content-length:") {
+      content_length = value.trim().parse().unwrap_or_default();
     }
-    let mut body = vec![0u8; content_length];
-    if content_length > 0 {
-        reader.read_exact(&mut body)?;
-    }
-    // The scripted sequence: request 1 answers with the python tool
-    // call that starts the detached watcher, request 2 ends the turn,
-    // and every later request (the wake turn) answers with the woken
-    // reply.
-    let request = next.fetch_add(1, Ordering::SeqCst);
-    let mut payload = String::new();
-    let data = match request {
-        0 => [
-            chunk(
-                &json!({
-                    "role": "assistant",
-                    "content": "",
-                    "tool_calls": [{
-                        "index": 0,
-                        "id": "call-wake-1",
-                        "type": "function",
-                        "function": {
-                            "name": "python",
-                            "arguments": "{\"code\": \"bash(\\\"sleep 12; echo RW_WAKE_DONE\\\")\\nprint('watcher armed')\"}"
-                        }
-                    }]
-                }),
-                None,
-            ),
-            chunk(&json!({}), Some("tool_calls")),
-        ],
-        1 => [
-            chunk(
-                &json!({"role": "assistant", "content": "watcher started"}),
-                None,
-            ),
-            chunk(&json!({}), Some("stop")),
-        ],
-        _ => [
-            chunk(
-                &json!({"role": "assistant", "content": "woken by the bash-done notice"}),
-                None,
-            ),
-            chunk(&json!({}), Some("stop")),
-        ],
-    };
-    for data in data {
-        write!(payload, "data: {data}\n\n").expect("write to String");
-    }
-    payload.push_str("data: [DONE]\n\n");
-    stream.write_all(
-        format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n{payload}"
-        )
-        .as_bytes(),
+  }
+  let mut body = vec![0u8; content_length];
+  if content_length > 0 {
+    reader.read_exact(&mut body)?;
+  }
+  // The scripted sequence: request 1 answers with the python tool
+  // call that starts the detached watcher, request 2 ends the turn,
+  // and every later request (the wake turn) answers with the woken
+  // reply.
+  let request = next.fetch_add(1, Ordering::SeqCst);
+  let mut payload = String::new();
+  let data = match request {
+    0 => [
+      chunk(
+        &json!({
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [{
+                "index": 0,
+                "id": "call-wake-1",
+                "type": "function",
+                "function": {
+                    "name": "python",
+                    "arguments": "{\"code\": \"bash(\\\"sleep 12; echo RW_WAKE_DONE\\\")\\nprint('watcher armed')\"}"
+                }
+            }]
+        }),
+        None,
+      ),
+      chunk(&json!({}), Some("tool_calls")),
+    ],
+    1 => [
+      chunk(
+        &json!({"role": "assistant", "content": "watcher started"}),
+        None,
+      ),
+      chunk(&json!({}), Some("stop")),
+    ],
+    _ => [
+      chunk(
+        &json!({"role": "assistant", "content": "woken by the bash-done notice"}),
+        None,
+      ),
+      chunk(&json!({}), Some("stop")),
+    ],
+  };
+  for data in data {
+    write!(payload, "data: {data}\n\n").expect("write to String");
+  }
+  payload.push_str("data: [DONE]\n\n");
+  stream.write_all(
+    format!(
+      "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n{payload}"
     )
+    .as_bytes(),
+  )
 }
 
 type Client = command_client::Client<120, 120>;
 
 impl Client {
-    fn messages(&mut self, active_session_id: &str) -> String {
-        let response = self.exchange(
-            "gm",
-            &json!({ "type": "get_messages", "activeSessionId": active_session_id }),
-        );
-        assert_eq!(response["success"], true, "get_messages failed: {response}");
-        serde_json::to_string(&response["data"]).expect("messages json")
-    }
+  fn messages(&mut self, active_session_id: &str) -> String {
+    let response = self.exchange(
+      "gm",
+      &json!({ "type": "get_messages", "activeSessionId": active_session_id }),
+    );
+    assert_eq!(response["success"], true, "get_messages failed: {response}");
+    serde_json::to_string(&response["data"]).expect("messages json")
+  }
 }
 
 fn wait_until<T>(deadline: Duration, mut probe: impl FnMut() -> Option<T>) -> T {
-    let deadline = Instant::now() + deadline;
-    loop {
-        if let Some(value) = probe() {
-            return value;
-        }
-        assert!(Instant::now() < deadline, "condition never became true");
-        std::thread::sleep(Duration::from_millis(100));
+  let deadline = Instant::now() + deadline;
+  loop {
+    if let Some(value) = probe() {
+      return value;
     }
+    assert!(Instant::now() < deadline, "condition never became true");
+    std::thread::sleep(Duration::from_millis(100));
+  }
 }
 
 /// One live session's create through the supervisor route.
 fn create_session(client: &mut Client, id: &str, dir: &Path, agent_dir: &Path) -> (String, String) {
-    let sessions = agent_dir.join("sessions");
-    std::fs::create_dir_all(&sessions).expect("sessions dir");
-    let created = client.exchange(
-        id,
-        &json!({
-            "type": "create",
-            "name": "wake-lane",
-            "config": {
-                "cwd": dir.to_string_lossy(),
-                "sessionDir": sessions.to_string_lossy(),
-                "provider": "local-inference",
-                "model": "mock-1",
-            },
-        }),
-    );
-    assert_eq!(created["success"], true, "create failed: {created}");
-    let active_id = created["data"]["id"]
-        .as_str()
-        .or_else(|| created["data"]["activeSessionId"].as_str())
-        .expect("active session id")
-        .to_string();
-    let session_id = created["data"]["sessionId"]
-        .as_str()
-        .expect("durable session id")
-        .to_string();
-    (active_id, session_id)
+  let sessions = agent_dir.join("sessions");
+  std::fs::create_dir_all(&sessions).expect("sessions dir");
+  let created = client.exchange(
+    id,
+    &json!({
+        "type": "create",
+        "name": "wake-lane",
+        "config": {
+            "cwd": dir.to_string_lossy(),
+            "sessionDir": sessions.to_string_lossy(),
+            "provider": "local-inference",
+            "model": "mock-1",
+        },
+    }),
+  );
+  assert_eq!(created["success"], true, "create failed: {created}");
+  let active_id = created["data"]["id"]
+    .as_str()
+    .or_else(|| created["data"]["activeSessionId"].as_str())
+    .expect("active session id")
+    .to_string();
+  let session_id = created["data"]["sessionId"]
+    .as_str()
+    .expect("durable session id")
+    .to_string();
+  (active_id, session_id)
 }
 
 #[test]
 fn a_detached_bash_completion_wakes_the_idle_session_across_a_supervisor_restart() {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let root = tempfile::TempDir::new().expect("temp dir");
-    let dir = root.path().to_path_buf();
-    let agent_dir = dir.join("agent");
-    std::fs::create_dir_all(&agent_dir).expect("agent dir");
-    let socket = dir.join("daemon.sock");
-    let url = spawn_mock(&NEXT);
-    std::fs::write(
-        agent_dir.join("models.json"),
-        json!({
-            "providers": {
-                "local-inference": {
-                    "api": "openai-completions",
-                    "baseUrl": url.to_string_lossy(),
-                    "apiKey": "sk-wake",
-                    "models": [
-                        {
-                            "id": "mock-1",
-                            "name": "Mock 1",
-                            "api": "openai-completions",
-                            "contextWindow": 128_000,
-                            "maxTokens": 4096
-                        }
-                    ]
-                }
+  static NEXT: AtomicUsize = AtomicUsize::new(0);
+  let root = tempfile::TempDir::new().expect("temp dir");
+  let dir = root.path().to_path_buf();
+  let agent_dir = dir.join("agent");
+  std::fs::create_dir_all(&agent_dir).expect("agent dir");
+  let socket = dir.join("daemon.sock");
+  let url = spawn_mock(&NEXT);
+  std::fs::write(
+    agent_dir.join("models.json"),
+    json!({
+        "providers": {
+            "local-inference": {
+                "api": "openai-completions",
+                "baseUrl": url.to_string_lossy(),
+                "apiKey": "sk-wake",
+                "models": [
+                    {
+                        "id": "mock-1",
+                        "name": "Mock 1",
+                        "api": "openai-completions",
+                        "contextWindow": 128_000,
+                        "maxTokens": 4096
+                    }
+                ]
             }
-        })
-        .to_string(),
-    )
-    .expect("write models.json");
+        }
+    })
+    .to_string(),
+  )
+  .expect("write models.json");
 
-    // First generation: the session starts the detached watcher and goes
-    // idle (the turn settles while `sleep 12` keeps running).
-    let mut supervisor = spawn_daemon(&socket, &agent_dir);
-    let mut client = Client::connect_checked(&socket);
-    let (active_id, session_id) = create_session(&mut client, "c1", &dir, &agent_dir);
-    let started = client.exchange(
-        "p1",
-        &json!({
-            "type": "prompt_and_wait",
-            "activeSessionId": active_id,
-            "message": "start the watcher and stop",
-        }),
-    );
-    assert_eq!(started["success"], true, "first turn failed: {started}");
-    // The session's durable storage (`<sessions>/<id>/`).
-    let session_file = agent_dir.join("sessions").join(&session_id);
-    assert!(
-        supervisor
-            .child
-            .try_wait()
-            .expect("supervisor alive")
-            .is_none(),
-        "the first supervisor died mid-test"
-    );
+  // First generation: the session starts the detached watcher and goes
+  // idle (the turn settles while `sleep 12` keeps running).
+  let mut supervisor = spawn_daemon(&socket, &agent_dir);
+  let mut client = Client::connect_checked(&socket);
+  let (active_id, session_id) = create_session(&mut client, "c1", &dir, &agent_dir);
+  let started = client.exchange(
+    "p1",
+    &json!({
+        "type": "prompt_and_wait",
+        "activeSessionId": active_id,
+        "message": "start the watcher and stop",
+    }),
+  );
+  assert_eq!(started["success"], true, "first turn failed: {started}");
+  // The session's durable storage (`<sessions>/<id>/`).
+  let session_file = agent_dir.join("sessions").join(&session_id);
+  assert!(
+    supervisor
+      .child
+      .try_wait()
+      .expect("supervisor alive")
+      .is_none(),
+    "the first supervisor died mid-test"
+  );
 
-    // The supervisor dies hard (kill -9: the worker process survives,
-    // orphaned) and relaunches over the same socket — the adoption scan
-    // re-adopts the live worker.
-    drop(client);
-    supervisor.kill_supervisor();
-    std::fs::remove_file(&socket).ok();
-    let _supervisor = spawn_daemon(&socket, &agent_dir);
-    let mut client = Client::connect_checked(&socket);
-    wait_until(Duration::from_secs(30), || {
-        client
-            .listed_sessions()
-            .iter()
-            .any(|(active, id)| *active == active_id || *id == session_id)
-            .then_some(())
-    });
+  // The supervisor dies hard (kill -9: the worker process survives,
+  // orphaned) and relaunches over the same socket — the adoption scan
+  // re-adopts the live worker.
+  drop(client);
+  supervisor.kill_supervisor();
+  std::fs::remove_file(&socket).ok();
+  let _supervisor = spawn_daemon(&socket, &agent_dir);
+  let mut client = Client::connect_checked(&socket);
+  wait_until(Duration::from_secs(30), || {
+    client
+      .listed_sessions()
+      .iter()
+      .any(|(active, id)| *active == active_id || *id == session_id)
+      .then_some(())
+  });
 
-    // THE ASSERT: the detached command finishes after the re-adoption and
-    // its completion notice WAKES the idle session — the bash-done row
-    // lands and the woken turn runs to its reply.
-    let messages = wait_until(Duration::from_mins(1), || {
-        let messages = client.messages(&active_id);
-        (messages.contains("bash-done") && messages.contains("woken by the bash-done notice"))
-            .then_some(messages)
-    });
-    assert!(
-        messages.contains("[bash-done pid:"),
-        "the bash-done notice never landed: {messages}"
-    );
-    // The durable row: the async-bash-completion custom entry persisted.
-    assert!(
-        session_rows_containing(&session_file, "async_bash_completion") > 0,
-        "the async_bash_completion row never persisted"
-    );
+  // THE ASSERT: the detached command finishes after the re-adoption and
+  // its completion notice WAKES the idle session — the bash-done row
+  // lands and the woken turn runs to its reply.
+  let messages = wait_until(Duration::from_mins(1), || {
+    let messages = client.messages(&active_id);
+    (messages.contains("bash-done") && messages.contains("woken by the bash-done notice"))
+      .then_some(messages)
+  });
+  assert!(
+    messages.contains("[bash-done pid:"),
+    "the bash-done notice never landed: {messages}"
+  );
+  // The durable row: the async-bash-completion custom entry persisted.
+  assert!(
+    session_rows_containing(&session_file, "async_bash_completion") > 0,
+    "the async_bash_completion row never persisted"
+  );
 
-    // Teardown: stop the session through the live supervisor so the
-    // worker (and its kernel + watcher) do not leak past the test.
-    client.exchange(
-        "k1",
-        &json!({ "type": "kill", "activeSessionId": active_id }),
-    );
+  // Teardown: stop the session through the live supervisor so the
+  // worker (and its kernel + watcher) do not leak past the test.
+  client.exchange(
+    "k1",
+    &json!({ "type": "kill", "activeSessionId": active_id }),
+  );
 }
 
 #[test]
 fn a_heartbeat_keeps_firing_across_a_supervisor_restart() {
-    let root = tempfile::TempDir::new().expect("temp dir");
-    let dir = root.path().to_path_buf();
-    let agent_dir = dir.join("agent");
-    let socket = dir.join("stop.sock");
-    let script = dir.join("faux.json");
-    std::fs::write(
-        &script,
-        json!({
-            "engine": "faux",
-            "responses": [
-                { "text": "the lane works on" },
-                { "text": "the lane works on" },
-                { "text": "the lane works on" },
-                { "text": "the lane works on" },
-                { "text": "the lane works on" },
-                { "text": "the lane works on" },
-                { "text": "the lane works on" },
-                { "text": "the lane works on" },
-            ]
-        })
-        .to_string(),
-    )
-    .expect("write faux script");
+  let root = tempfile::TempDir::new().expect("temp dir");
+  let dir = root.path().to_path_buf();
+  let agent_dir = dir.join("agent");
+  let socket = dir.join("stop.sock");
+  let script = dir.join("faux.json");
+  std::fs::write(
+    &script,
+    json!({
+        "engine": "faux",
+        "responses": [
+            { "text": "the lane works on" },
+            { "text": "the lane works on" },
+            { "text": "the lane works on" },
+            { "text": "the lane works on" },
+            { "text": "the lane works on" },
+            { "text": "the lane works on" },
+            { "text": "the lane works on" },
+            { "text": "the lane works on" },
+        ]
+    })
+    .to_string(),
+  )
+  .expect("write faux script");
 
-    // First generation: a scripted session with a 5s heartbeat.
-    let mut supervisor = spawn_daemon(&socket, &agent_dir);
-    let mut client = Client::connect_checked(&socket);
-    let sessions = agent_dir.join("sessions");
-    std::fs::create_dir_all(&sessions).expect("sessions dir");
-    let created = client.exchange(
-        "c1",
-        &json!({
-            "type": "create",
-            "name": "hb-lane",
-            "config": {
-                "cwd": dir.to_string_lossy(),
-                "sessionDir": sessions.to_string_lossy(),
-                "script": script.to_string_lossy(),
-            },
-        }),
-    );
-    assert_eq!(created["success"], true, "create failed: {created}");
-    let active_id = created["data"]["id"]
-        .as_str()
-        .or_else(|| created["data"]["activeSessionId"].as_str())
-        .expect("active id")
-        .to_string();
-    let session_id = created["data"]["sessionId"]
-        .as_str()
-        .expect("session id")
-        .to_string();
-    let session_file = agent_dir.join("sessions").join(&session_id);
-    let heartbeat = client.exchange(
-        "hb",
-        &json!({
-            "type": "heartbeat_set",
-            "activeSessionId": active_id,
-            "schedule": "every 10s",
-            "prompt": "liveness ping",
-        }),
-    );
-    assert_eq!(
-        heartbeat["success"], true,
-        "heartbeat_set failed: {heartbeat}"
-    );
-    let first_turn = client.exchange(
-        "p1",
-        &json!({
-            "type": "prompt_and_wait",
-            "activeSessionId": active_id,
-            "message": "warm the lane",
-        }),
-    );
-    assert_eq!(
-        first_turn["success"], true,
-        "first turn failed: {first_turn}"
-    );
+  // First generation: a scripted session with a 5s heartbeat.
+  let mut supervisor = spawn_daemon(&socket, &agent_dir);
+  let mut client = Client::connect_checked(&socket);
+  let sessions = agent_dir.join("sessions");
+  std::fs::create_dir_all(&sessions).expect("sessions dir");
+  let created = client.exchange(
+    "c1",
+    &json!({
+        "type": "create",
+        "name": "hb-lane",
+        "config": {
+            "cwd": dir.to_string_lossy(),
+            "sessionDir": sessions.to_string_lossy(),
+            "script": script.to_string_lossy(),
+        },
+    }),
+  );
+  assert_eq!(created["success"], true, "create failed: {created}");
+  let active_id = created["data"]["id"]
+    .as_str()
+    .or_else(|| created["data"]["activeSessionId"].as_str())
+    .expect("active id")
+    .to_string();
+  let session_id = created["data"]["sessionId"]
+    .as_str()
+    .expect("session id")
+    .to_string();
+  let session_file = agent_dir.join("sessions").join(&session_id);
+  let heartbeat = client.exchange(
+    "hb",
+    &json!({
+        "type": "heartbeat_set",
+        "activeSessionId": active_id,
+        "schedule": "every 10s",
+        "prompt": "liveness ping",
+    }),
+  );
+  assert_eq!(
+    heartbeat["success"], true,
+    "heartbeat_set failed: {heartbeat}"
+  );
+  let first_turn = client.exchange(
+    "p1",
+    &json!({
+        "type": "prompt_and_wait",
+        "activeSessionId": active_id,
+        "message": "warm the lane",
+    }),
+  );
+  assert_eq!(
+    first_turn["success"], true,
+    "first turn failed: {first_turn}"
+  );
 
-    // At least one scheduled fire delivered before the crash.
-    let rows_before_restart = wait_until(Duration::from_secs(20), || {
-        let rows = session_rows_containing(&session_file, "heartbeat_prompt");
-        (rows > 0).then_some(rows)
-    });
+  // At least one scheduled fire delivered before the crash.
+  let rows_before_restart = wait_until(Duration::from_secs(20), || {
+    let rows = session_rows_containing(&session_file, "heartbeat_prompt");
+    (rows > 0).then_some(rows)
+  });
 
-    // The supervisor dies hard and relaunches; the worker is re-adopted.
-    drop(client);
-    supervisor.kill_supervisor();
-    std::fs::remove_file(&socket).ok();
-    let _supervisor = spawn_daemon(&socket, &agent_dir);
-    let mut client = Client::connect_checked(&socket);
-    wait_until(Duration::from_secs(30), || {
-        client
-            .listed_sessions()
-            .iter()
-            .any(|(active, id)| *active == active_id || *id == session_id)
-            .then_some(())
-    });
+  // The supervisor dies hard and relaunches; the worker is re-adopted.
+  drop(client);
+  supervisor.kill_supervisor();
+  std::fs::remove_file(&socket).ok();
+  let _supervisor = spawn_daemon(&socket, &agent_dir);
+  let mut client = Client::connect_checked(&socket);
+  wait_until(Duration::from_secs(30), || {
+    client
+      .listed_sessions()
+      .iter()
+      .any(|(active, id)| *active == active_id || *id == session_id)
+      .then_some(())
+  });
 
-    // THE ASSERT: the heartbeat keeps firing after the re-adoption — the
-    // row count grows past the pre-restart snapshot (a fire delivered by
-    // the re-adopted worker).
-    let grew = wait_until(Duration::from_secs(30), || {
-        let rows = session_rows_containing(&session_file, "heartbeat_prompt");
-        (rows > rows_before_restart).then_some(rows)
-    });
-    assert!(
-        grew > rows_before_restart,
-        "no heartbeat fired after the restart ({rows_before_restart} rows)"
-    );
+  // THE ASSERT: the heartbeat keeps firing after the re-adoption — the
+  // row count grows past the pre-restart snapshot (a fire delivered by
+  // the re-adopted worker).
+  let grew = wait_until(Duration::from_secs(30), || {
+    let rows = session_rows_containing(&session_file, "heartbeat_prompt");
+    (rows > rows_before_restart).then_some(rows)
+  });
+  assert!(
+    grew > rows_before_restart,
+    "no heartbeat fired after the restart ({rows_before_restart} rows)"
+  );
 
-    client.exchange(
-        "k1",
-        &json!({ "type": "kill", "activeSessionId": active_id }),
-    );
+  client.exchange(
+    "k1",
+    &json!({ "type": "kill", "activeSessionId": active_id }),
+  );
 }
 
 /// The boot-time wake interplay with the storm gates (the ~200-agent
@@ -473,133 +472,133 @@ fn a_heartbeat_keeps_firing_across_a_supervisor_restart() {
 /// parked scheduler wakes only its own session, never a dead one).
 #[test]
 fn a_boot_fires_the_adopted_worker_due_job_and_never_resurrects_the_killed_sibling() {
-    let root = tempfile::TempDir::new().expect("temp dir");
-    let dir = root.path().to_path_buf();
-    let agent_dir = dir.join("agent");
-    let socket = dir.join("storm.sock");
-    let script = dir.join("faux.json");
-    std::fs::write(
-        &script,
-        json!({
-            "engine": "faux",
-            "responses": [
-                { "text": "the lane works on" },
-                { "text": "the lane works on" },
-                { "text": "the lane works on" },
-                { "text": "the lane works on" },
-                { "text": "the lane works on" },
-                { "text": "the lane works on" },
-                { "text": "the lane works on" },
-                { "text": "the lane works on" },
-            ]
-        })
+  let root = tempfile::TempDir::new().expect("temp dir");
+  let dir = root.path().to_path_buf();
+  let agent_dir = dir.join("agent");
+  let socket = dir.join("storm.sock");
+  let script = dir.join("faux.json");
+  std::fs::write(
+    &script,
+    json!({
+        "engine": "faux",
+        "responses": [
+            { "text": "the lane works on" },
+            { "text": "the lane works on" },
+            { "text": "the lane works on" },
+            { "text": "the lane works on" },
+            { "text": "the lane works on" },
+            { "text": "the lane works on" },
+            { "text": "the lane works on" },
+            { "text": "the lane works on" },
+        ]
+    })
+    .to_string(),
+  )
+  .expect("write faux script");
+
+  let mut supervisor = spawn_daemon(&socket, &agent_dir);
+  let mut client = Client::connect_checked(&socket);
+  let sessions = agent_dir.join("sessions");
+  std::fs::create_dir_all(&sessions).expect("sessions dir");
+  let mut created_ids = Vec::new();
+  for name in ["wake-lane", "dead-lane"] {
+    let created = client.exchange(
+      name,
+      &json!({
+          "type": "create",
+          "name": name,
+          "config": {
+              "cwd": dir.to_string_lossy(),
+              "sessionDir": sessions.to_string_lossy(),
+              "script": script.to_string_lossy(),
+          },
+      }),
+    );
+    assert_eq!(created["success"], true, "create failed: {created}");
+    created_ids.push((
+      created["data"]["id"]
+        .as_str()
+        .or_else(|| created["data"]["activeSessionId"].as_str())
+        .expect("active id")
         .to_string(),
-    )
-    .expect("write faux script");
+      created["data"]["sessionId"]
+        .as_str()
+        .expect("session id")
+        .to_string(),
+    ));
+  }
+  let (wake_active, wake_session) = created_ids[0].clone();
+  let (dead_active, dead_session) = created_ids[1].clone();
+  let wake_file = agent_dir.join("sessions").join(&wake_session);
 
-    let mut supervisor = spawn_daemon(&socket, &agent_dir);
-    let mut client = Client::connect_checked(&socket);
-    let sessions = agent_dir.join("sessions");
-    std::fs::create_dir_all(&sessions).expect("sessions dir");
-    let mut created_ids = Vec::new();
-    for name in ["wake-lane", "dead-lane"] {
-        let created = client.exchange(
-            name,
-            &json!({
-                "type": "create",
-                "name": name,
-                "config": {
-                    "cwd": dir.to_string_lossy(),
-                    "sessionDir": sessions.to_string_lossy(),
-                    "script": script.to_string_lossy(),
-                },
-            }),
-        );
-        assert_eq!(created["success"], true, "create failed: {created}");
-        created_ids.push((
-            created["data"]["id"]
-                .as_str()
-                .or_else(|| created["data"]["activeSessionId"].as_str())
-                .expect("active id")
-                .to_string(),
-            created["data"]["sessionId"]
-                .as_str()
-                .expect("session id")
-                .to_string(),
-        ));
-    }
-    let (wake_active, wake_session) = created_ids[0].clone();
-    let (dead_active, dead_session) = created_ids[1].clone();
-    let wake_file = agent_dir.join("sessions").join(&wake_session);
+  // The wake lane carries the due heartbeat; the dead lane is wire-
+  // killed (its jobs cancel and its file archives — the stop gates).
+  let heartbeat = client.exchange(
+    "hb",
+    &json!({
+        "type": "heartbeat_set",
+        "activeSessionId": wake_active,
+        "schedule": "every 10s",
+        "prompt": "liveness ping",
+    }),
+  );
+  assert_eq!(
+    heartbeat["success"], true,
+    "heartbeat_set failed: {heartbeat}"
+  );
+  let killed = client.exchange(
+    "kill",
+    &json!({ "type": "kill", "activeSessionId": dead_active }),
+  );
+  assert_eq!(killed["success"], true, "kill failed: {killed}");
 
-    // The wake lane carries the due heartbeat; the dead lane is wire-
-    // killed (its jobs cancel and its file archives — the stop gates).
-    let heartbeat = client.exchange(
-        "hb",
-        &json!({
-            "type": "heartbeat_set",
-            "activeSessionId": wake_active,
-            "schedule": "every 10s",
-            "prompt": "liveness ping",
-        }),
-    );
-    assert_eq!(
-        heartbeat["success"], true,
-        "heartbeat_set failed: {heartbeat}"
-    );
-    let killed = client.exchange(
-        "kill",
-        &json!({ "type": "kill", "activeSessionId": dead_active }),
-    );
-    assert_eq!(killed["success"], true, "kill failed: {killed}");
+  // At least one fire delivered before the crash.
+  let rows_before_restart = wait_until(Duration::from_secs(20), || {
+    let rows = session_rows_containing(&wake_file, "heartbeat_prompt");
+    (rows > 0).then_some(rows)
+  });
 
-    // At least one fire delivered before the crash.
-    let rows_before_restart = wait_until(Duration::from_secs(20), || {
-        let rows = session_rows_containing(&wake_file, "heartbeat_prompt");
-        (rows > 0).then_some(rows)
-    });
+  // The supervisor dies hard and relaunches: the wake lane's worker is
+  // adopted alive (its due fire must continue), the killed lane's stop
+  // finishes at the boot scan instead of resurrecting.
+  drop(client);
+  supervisor.kill_supervisor();
+  std::fs::remove_file(&socket).ok();
+  let _supervisor = spawn_daemon(&socket, &agent_dir);
+  let mut client = Client::connect_checked(&socket);
+  wait_until(Duration::from_secs(30), || {
+    client
+      .listed_sessions()
+      .iter()
+      .any(|(active, id)| *active == wake_active || *id == wake_session)
+      .then_some(())
+  });
 
-    // The supervisor dies hard and relaunches: the wake lane's worker is
-    // adopted alive (its due fire must continue), the killed lane's stop
-    // finishes at the boot scan instead of resurrecting.
-    drop(client);
-    supervisor.kill_supervisor();
-    std::fs::remove_file(&socket).ok();
-    let _supervisor = spawn_daemon(&socket, &agent_dir);
-    let mut client = Client::connect_checked(&socket);
-    wait_until(Duration::from_secs(30), || {
-        client
-            .listed_sessions()
-            .iter()
-            .any(|(active, id)| *active == wake_active || *id == wake_session)
-            .then_some(())
-    });
-
-    // THE STORM GATE: the killed lane never resurrects across the boot
-    // window, while the adopted worker's due fire keeps landing.
-    let window = Instant::now() + Duration::from_secs(20);
-    while Instant::now() < window {
-        let roster = client.listed_sessions();
-        assert!(
-            !roster
-                .iter()
-                .any(|(active, id)| *active == dead_active || *id == dead_session),
-            "the killed session resurrected at boot: {roster:?}"
-        );
-    }
-    let grew = wait_until(Duration::from_secs(30), || {
-        let rows = session_rows_containing(&wake_file, "heartbeat_prompt");
-        (rows > rows_before_restart).then_some(rows)
-    });
+  // THE STORM GATE: the killed lane never resurrects across the boot
+  // window, while the adopted worker's due fire keeps landing.
+  let window = Instant::now() + Duration::from_secs(20);
+  while Instant::now() < window {
+    let roster = client.listed_sessions();
     assert!(
-        grew > rows_before_restart,
-        "no heartbeat fired after the restart ({rows_before_restart} rows)"
+      !roster
+        .iter()
+        .any(|(active, id)| *active == dead_active || *id == dead_session),
+      "the killed session resurrected at boot: {roster:?}"
     );
+  }
+  let grew = wait_until(Duration::from_secs(30), || {
+    let rows = session_rows_containing(&wake_file, "heartbeat_prompt");
+    (rows > rows_before_restart).then_some(rows)
+  });
+  assert!(
+    grew > rows_before_restart,
+    "no heartbeat fired after the restart ({rows_before_restart} rows)"
+  );
 
-    client.exchange(
-        "k1",
-        &json!({ "type": "kill", "activeSessionId": wake_active }),
-    );
+  client.exchange(
+    "k1",
+    &json!({ "type": "kill", "activeSessionId": wake_active }),
+  );
 }
 
 /// The main-conversation entries of a durable session storage whose JSON
@@ -608,23 +607,21 @@ fn a_boot_fires_the_adopted_worker_due_job_and_never_resurrects_the_killed_sibli
 /// counted the lines of a `<id>.jsonl` file). A storage not written yet
 /// counts nothing.
 fn session_rows_containing(storage: &Path, needle: &str) -> usize {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("reader runtime");
-    let location = eukhe_core::durable::SessionLocation::Durable(storage.to_path_buf());
-    runtime
-        .block_on(eukhe_core::durable::read_main_transcript(
-            &location,
-            &eukhe_chord::context::BACKGROUND_CONTEXT,
-        ))
-        .map_or(0, |transcript| {
-            transcript
-                .entries
-                .iter()
-                .filter(|entry| {
-                    serde_json::to_string(entry).is_ok_and(|json| json.contains(needle))
-                })
-                .count()
-        })
+  let runtime = tokio::runtime::Builder::new_current_thread()
+    .enable_all()
+    .build()
+    .expect("reader runtime");
+  let location = eukhe_core::durable::SessionLocation::Durable(storage.to_path_buf());
+  runtime
+    .block_on(eukhe_core::durable::read_main_transcript(
+      &location,
+      &eukhe_chord::context::BACKGROUND_CONTEXT,
+    ))
+    .map_or(0, |transcript| {
+      transcript
+        .entries
+        .iter()
+        .filter(|entry| serde_json::to_string(entry).is_ok_and(|json| json.contains(needle)))
+        .count()
+    })
 }

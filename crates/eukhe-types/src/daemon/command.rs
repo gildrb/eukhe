@@ -4,8 +4,8 @@
 #[cfg(test)]
 use super::rt;
 use super::{
-    AgentMessage, DaemonClientCapability, DaemonClientId, DaemonCommandId, DaemonProtocolInfo,
-    DaemonResumeCursor, Deserialize, JsonMap, Serialize, Value,
+  AgentMessage, DaemonClientCapability, DaemonClientId, DaemonCommandId, DaemonProtocolInfo,
+  DaemonResumeCursor, Deserialize, JsonMap, Serialize, Value,
 };
 use crate::acceptance::CheckSpec;
 
@@ -17,47 +17,47 @@ use crate::acceptance::CheckSpec;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DaemonCommandEnvelope {
-    /// Fixed `"command"` frame tag.
-    #[serde(rename = "type")]
-    pub frame_type: DaemonCommandFrameType,
-    pub id: DaemonCommandId,
-    pub protocol: DaemonProtocolInfo,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub client_id: Option<DaemonClientId>,
-    pub command: DaemonCommand,
+  /// Fixed `"command"` frame tag.
+  #[serde(rename = "type")]
+  pub frame_type: DaemonCommandFrameType,
+  pub id: DaemonCommandId,
+  pub protocol: DaemonProtocolInfo,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub client_id: Option<DaemonClientId>,
+  pub command: DaemonCommand,
 }
 
 /// Frame tag of [`DaemonCommandEnvelope`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DaemonCommandFrameType {
-    #[serde(rename = "command")]
-    Command,
+  #[serde(rename = "command")]
+  Command,
 }
 
 /// A bare command or a command envelope, both accepted on one socket line.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum DaemonCommandWire {
-    Command(DaemonCommand),
-    Envelope(DaemonCommandEnvelope),
+  Command(DaemonCommand),
+  Envelope(DaemonCommandEnvelope),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum StreamingBehavior {
-    Steer,
-    FollowUp,
+  Steer,
+  FollowUp,
 }
 
 /// The rows a `list_agent_peers` answers with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentPeerScope {
-    /// Every other live connected worker's root row (the TS peer roster).
-    Live,
-    /// Every supervisor roster row — live, seeded passivated children,
-    /// and the requester's own row — the source of the family mesh.
-    Roster,
+  /// Every other live connected worker's root row (the TS peer roster).
+  Live,
+  /// Every supervisor roster row — live, seeded passivated children,
+  /// and the requester's own row — the source of the family mesh.
+  Roster,
 }
 
 /// Who an agent message is addressed to. Family messages follow the durable
@@ -66,27 +66,27 @@ pub enum AgentPeerScope {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AgentMessageAudience {
-    Family,
-    Peer,
+  Family,
+  Peer,
 }
 
 impl AgentMessageAudience {
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Family => "family",
-            Self::Peer => "peer",
-        }
+  #[must_use]
+  pub fn as_str(self) -> &'static str {
+    match self {
+      Self::Family => "family",
+      Self::Peer => "peer",
     }
+  }
 
-    #[must_use]
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "family" => Some(Self::Family),
-            "peer" => Some(Self::Peer),
-            _ => None,
-        }
+  #[must_use]
+  pub fn parse(value: &str) -> Option<Self> {
+    match value {
+      "family" => Some(Self::Family),
+      "peer" => Some(Self::Peer),
+      _ => None,
     }
+  }
 }
 
 /// The class of a model request asking for provider admission
@@ -98,18 +98,18 @@ impl AgentMessageAudience {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AdmissionPriority {
-    /// A session's model request (root turns and subagents alike).
-    #[default]
-    Interactive,
-    /// The chat-memory compactor's.
-    Background,
+  /// A session's model request (root turns and subagents alike).
+  #[default]
+  Interactive,
+  /// The chat-memory compactor's.
+  Background,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DaemonSessionLifecycle {
-    Resident,
-    ClientOwned,
+  Resident,
+  ClientOwned,
 }
 
 /// Who an attached client is ([`DaemonCommand::Attach`] `clientKind`). An
@@ -117,15 +117,15 @@ pub enum DaemonSessionLifecycle {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DaemonClientKind {
-    /// A person at a screen (the TUI, the dashboard, an editor).
-    #[default]
-    Interactive,
-    /// The Signal gateway (`eukhe gateway`).
-    Gateway,
-    /// A display-only view of a session another client owns (the TUI's
-    /// worker pane): it receives the session's snapshot and events and
-    /// does not keep the session's kernel resident.
-    Watch,
+  /// A person at a screen (the TUI, the dashboard, an editor).
+  #[default]
+  Interactive,
+  /// The Signal gateway (`eukhe gateway`).
+  Gateway,
+  /// A display-only view of a session another client owns (the TUI's
+  /// worker pane): it receives the session's snapshot and events and
+  /// does not keep the session's kernel resident.
+  Watch,
 }
 
 /// Why a client detaches from a session (`detach`'s `reason`); a detach
@@ -133,55 +133,55 @@ pub enum DaemonClientKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DetachReason {
-    /// The client left the session for another one (`/new`, `/resume`).
-    /// Once no client is attached and the session has no work, its worker
-    /// is released after a short grace (a left session is not kept
-    /// running); the session stays saved, and the next open or prompt
-    /// starts a worker over it again.
-    Switch,
+  /// The client left the session for another one (`/new`, `/resume`).
+  /// Once no client is attached and the session has no work, its worker
+  /// is released after a short grace (a left session is not kept
+  /// running); the session stays saved, and the next open or prompt
+  /// starts a worker over it again.
+  Switch,
 }
 
 /// `prompt`/`steer`/`follow_up`-family input payload.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PromptInput {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub content: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub images: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub streaming_behavior: Option<StreamingBehavior>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub queue_if_busy: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expand_prompt_templates: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent_message_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub custom_message: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub queue_key: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub prefix_messages: Option<Value>,
-    /// Unique only when the caller needs cancellable pre-ownership admission.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub admission_id: Option<String>,
-    /// One-shot capability ONLY the daemon's own RLM children delivery
-    /// mints (`child_status_notices`, same worker process as the queue
-    /// admission): the parent worker accepts a reserved child-status
-    /// custom row exclusively with a live mint. Never a client field —
-    /// a caller-supplied value can never name a live mint, so the
-    /// reserved-kind intake rejects it all the same.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rlm_notice_nonce: Option<String>,
-    /// The live session whose user sent this prompt as an `@name` message
-    /// (Rust-native): the run's final answer returns there as a durable
-    /// `agent_reply` row (shown to the user, logged to chat memory, never
-    /// a turn of its own).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reply_to: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub content: Option<Value>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub images: Option<Value>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub streaming_behavior: Option<StreamingBehavior>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub queue_if_busy: Option<bool>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub expand_prompt_templates: Option<bool>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub source: Option<Value>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub agent_message_id: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub custom_message: Option<Value>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub queue_key: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub prefix_messages: Option<Value>,
+  /// Unique only when the caller needs cancellable pre-ownership admission.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub admission_id: Option<String>,
+  /// One-shot capability ONLY the daemon's own RLM children delivery
+  /// mints (`child_status_notices`, same worker process as the queue
+  /// admission): the parent worker accepts a reserved child-status
+  /// custom row exclusively with a live mint. Never a client field —
+  /// a caller-supplied value can never name a live mint, so the
+  /// reserved-kind intake rejects it all the same.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub rlm_notice_nonce: Option<String>,
+  /// The live session whose user sent this prompt as an `@name` message
+  /// (Rust-native): the run's final answer returns there as a durable
+  /// `agent_reply` row (shown to the user, logged to chat memory, never
+  /// a turn of its own).
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub reply_to: Option<String>,
 }
 
 macro_rules! daemon_commands {
@@ -1082,80 +1082,80 @@ daemon_commands! {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CycleDirection {
-    Forward,
-    Backward,
+  Forward,
+  Backward,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ForkPosition {
-    Before,
-    At,
+  Before,
+  At,
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+  use super::*;
 
-    #[test]
-    fn commands_roundtrip() {
-        for wire in [
-            r#"{"type":"steer","activeSessionId":"s1","message":"m","content":[{"type":"text","text":"x"}],"streamingBehavior":"steer","queueKey":"q","admissionId":"a1"}"#,
-            r#"{"type":"cancel_prompt_admission","activeSessionId":"s1","admissionId":"a1","cancelOwned":true}"#,
-            r#"{"type":"worker_register","activeSessionId":"abc123def456","sessionId":"s-uuid","socketPath":"/tmp/w.sock","workerInstanceId":"inst-1","token":"tok","pid":4242}"#,
-            r#"{"type":"mark_anthropic_warning_shown","activeSessionId":"s1"}"#,
-            r#"{"type":"list_agent_peers","workerToken":"t","scope":"roster"}"#,
-            r#"{"type":"agent_reply","activeSessionId":"root","from":"alpha","text":"42","replyId":"r1"}"#,
-            r#"{"type":"prompt","activeSessionId":"alpha","message":"what number?","replyTo":"root"}"#,
-            r#"{"type":"get_chat_view","activeSessionId":"s1"}"#,
-            r#"{"type":"get_memory","activeSessionId":"s1"}"#,
-            r#"{"type":"get_memory","activeSessionId":"s1","zoom":{"id":40,"count":8}}"#,
-            r#"{"type":"get_memory_tree","activeSessionId":"s1"}"#,
-            r#"{"type":"get_memory_tree","activeSessionId":"s1","node":{"id":40,"count":8}}"#,
-            r#"{"type":"get_state_tree","activeSessionId":"s1"}"#,
-            r#"{"type":"get_state_tree","activeSessionId":"s1","since":12}"#,
-            r#"{"type":"get_state_rewind_plan","activeSessionId":"s1","cursor":0}"#,
-            r#"{"type":"subscribe_state_tree","activeSessionId":"s1","since":3}"#,
-            r#"{"type":"unsubscribe_state_tree","activeSessionId":"s1"}"#,
-            r#"{"type":"get_unknown_effects","activeSessionId":"s1"}"#,
-            r#"{"type":"resolve_unknown_effect","activeSessionId":"s1","effectId":"tool:c1","resolution":"notRun"}"#,
-            r#"{"type":"get_ran_effects","activeSessionId":"s1"}"#,
-            r#"{"type":"relay_ran_effect","activeSessionId":"s1","effect":{"key":"s2:c1:0","kind":"shellStep","command":"git push","classes":["exec","net"],"agent":"fix-tests","sessionId":"s2","atMs":5}}"#,
-            r#"{"type":"answer_editor_permission","activeSessionId":"s1","requestId":"c1:0","verdict":"unsupported"}"#,
-            r#"{"type":"relay_editor_permission","activeSessionId":"s1","request":{"requestId":"c1:0","toolCallId":"c1","command":"git push","classes":["net"],"agent":"fix-tests"}}"#,
-            r#"{"type":"set_acceptance","activeSessionId":"s1","checks":[{"kind":"command","command":"cargo test","expect":0,"timeoutMs":60000,"protect":["tests/a.rs"]},{"kind":"judge","condition":"the README says how","evidence":["cat README.md"]}],"maxReturns":2,"intent":false}"#,
-            r#"{"type":"set_acceptance","activeSessionId":"s1"}"#,
-            r#"{"type":"get_acceptance","activeSessionId":"s1"}"#,
-        ] {
-            rt::<DaemonCommand>(wire);
-        }
+  #[test]
+  fn commands_roundtrip() {
+    for wire in [
+      r#"{"type":"steer","activeSessionId":"s1","message":"m","content":[{"type":"text","text":"x"}],"streamingBehavior":"steer","queueKey":"q","admissionId":"a1"}"#,
+      r#"{"type":"cancel_prompt_admission","activeSessionId":"s1","admissionId":"a1","cancelOwned":true}"#,
+      r#"{"type":"worker_register","activeSessionId":"abc123def456","sessionId":"s-uuid","socketPath":"/tmp/w.sock","workerInstanceId":"inst-1","token":"tok","pid":4242}"#,
+      r#"{"type":"mark_anthropic_warning_shown","activeSessionId":"s1"}"#,
+      r#"{"type":"list_agent_peers","workerToken":"t","scope":"roster"}"#,
+      r#"{"type":"agent_reply","activeSessionId":"root","from":"alpha","text":"42","replyId":"r1"}"#,
+      r#"{"type":"prompt","activeSessionId":"alpha","message":"what number?","replyTo":"root"}"#,
+      r#"{"type":"get_chat_view","activeSessionId":"s1"}"#,
+      r#"{"type":"get_memory","activeSessionId":"s1"}"#,
+      r#"{"type":"get_memory","activeSessionId":"s1","zoom":{"id":40,"count":8}}"#,
+      r#"{"type":"get_memory_tree","activeSessionId":"s1"}"#,
+      r#"{"type":"get_memory_tree","activeSessionId":"s1","node":{"id":40,"count":8}}"#,
+      r#"{"type":"get_state_tree","activeSessionId":"s1"}"#,
+      r#"{"type":"get_state_tree","activeSessionId":"s1","since":12}"#,
+      r#"{"type":"get_state_rewind_plan","activeSessionId":"s1","cursor":0}"#,
+      r#"{"type":"subscribe_state_tree","activeSessionId":"s1","since":3}"#,
+      r#"{"type":"unsubscribe_state_tree","activeSessionId":"s1"}"#,
+      r#"{"type":"get_unknown_effects","activeSessionId":"s1"}"#,
+      r#"{"type":"resolve_unknown_effect","activeSessionId":"s1","effectId":"tool:c1","resolution":"notRun"}"#,
+      r#"{"type":"get_ran_effects","activeSessionId":"s1"}"#,
+      r#"{"type":"relay_ran_effect","activeSessionId":"s1","effect":{"key":"s2:c1:0","kind":"shellStep","command":"git push","classes":["exec","net"],"agent":"fix-tests","sessionId":"s2","atMs":5}}"#,
+      r#"{"type":"answer_editor_permission","activeSessionId":"s1","requestId":"c1:0","verdict":"unsupported"}"#,
+      r#"{"type":"relay_editor_permission","activeSessionId":"s1","request":{"requestId":"c1:0","toolCallId":"c1","command":"git push","classes":["net"],"agent":"fix-tests"}}"#,
+      r#"{"type":"set_acceptance","activeSessionId":"s1","checks":[{"kind":"command","command":"cargo test","expect":0,"timeoutMs":60000,"protect":["tests/a.rs"]},{"kind":"judge","condition":"the README says how","evidence":["cat README.md"]}],"maxReturns":2,"intent":false}"#,
+      r#"{"type":"set_acceptance","activeSessionId":"s1"}"#,
+      r#"{"type":"get_acceptance","activeSessionId":"s1"}"#,
+    ] {
+      rt::<DaemonCommand>(wire);
     }
+  }
 
-    #[test]
-    fn omitted_acceptance_fields_use_check_defaults() {
-        let command: DaemonCommand = serde_json::from_str(
+  #[test]
+  fn omitted_acceptance_fields_use_check_defaults() {
+    let command: DaemonCommand = serde_json::from_str(
             r#"{"type":"set_acceptance","activeSessionId":"s1","checks":[{"kind":"command","command":"true"}]}"#,
         )
         .expect("a set_acceptance command");
-        let DaemonCommand::SetAcceptance {
-            checks,
-            max_returns,
-            intent,
-            ..
-        } = command
-        else {
-            panic!("expected a set_acceptance command");
-        };
-        assert_eq!(
-            checks,
-            vec![CheckSpec::Command {
-                command: "true".to_owned(),
-                expect: 0,
-                timeout_ms: None,
-                protect: Vec::new(),
-                strength: None,
-            }]
-        );
-        assert_eq!((max_returns, intent), (None, None));
-    }
+    let DaemonCommand::SetAcceptance {
+      checks,
+      max_returns,
+      intent,
+      ..
+    } = command
+    else {
+      panic!("expected a set_acceptance command");
+    };
+    assert_eq!(
+      checks,
+      vec![CheckSpec::Command {
+        command: "true".to_owned(),
+        expect: 0,
+        timeout_ms: None,
+        protect: Vec::new(),
+        strength: None,
+      }]
+    );
+    assert_eq!((max_returns, intent), (None, None));
+  }
 }

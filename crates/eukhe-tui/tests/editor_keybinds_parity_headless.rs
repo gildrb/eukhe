@@ -13,10 +13,10 @@
 //   values (screen coordinates, byte counts, timestamps); guarded
 //   conversions would add panic paths the bounds guarantee away.
 #![allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss
+  clippy::cast_possible_truncation,
+  clippy::cast_possible_wrap,
+  clippy::cast_sign_loss,
+  clippy::cast_precision_loss
 )]
 // - the render routes are flat tables (one arm per route); splitting them
 //   would add indirection without changing the flow.
@@ -47,81 +47,81 @@ use headless::options;
 use serde_json::json;
 
 impl MockSupervisor {
-    /// Serve one connection: attach an empty session and ack every
-    /// command. The plan never submits — the editor state is the subject.
-    fn serve(self) {
-        let (stream, mut writer) = self.accept(&[]);
+  /// Serve one connection: attach an empty session and ack every
+  /// command. The plan never submits — the editor state is the subject.
+  fn serve(self) {
+    let (stream, mut writer) = self.accept(&[]);
 
-        for request in commands::read(stream) {
-            let (id, command_type, _) = request.parts();
-            match command_type {
-                "create" => {
-                    write_json(
-                        &mut writer,
-                        &json!({
-                            "type": "response",
-                            "id": id,
-                            "command": "create",
-                            "success": true,
-                            "data": {
-                                "activeSessionId": "s1",
-                                "id": "s1",
-                                "sessionId": "sess-1",
-                                "sessionFile": "/tmp/sess-1.jsonl",
-                            },
-                        }),
-                    );
-                }
-                "attach" => {
-                    write_json(
-                        &mut writer,
-                        &json!({
-                            "type": "response",
-                            "id": id,
-                            "command": "attach",
-                            "success": true,
-                            "data": {
-                                "protocol": { "name": "eukhe.daemon", "version": 7 },
-                                "activeSessionId": "s1",
-                                "snapshot": {
-                                    "activeSessionId": "s1",
-                                    "summary": { "id": "s1", "cwd": "/tmp" },
-                                    "state": {
-                                        "activeSessionId": "s1",
-                                        "cwd": "/tmp",
-                                        "sessionId": "sess-1",
-                                        "sessionName": "editing session",
-                                        "model": null,
-                                        "isStreaming": false,
-                                        "isCompacting": false,
-                                        "sessionActions": { "queuedCount": 0, "steering": [], "followUps": [] },
-                                    },
-                                    "messages": [],
-                                    "lastEventSequence": 0,
-                                    "lastEventCursor": null,
-                                },
-                                "client": { "id": "mock", "capabilities": [] },
-                                "lastEventSequence": 0,
-                                "lastEventCursor": null,
-                            },
-                        }),
-                    );
-                }
-                _ => {
-                    write_json(
-                        &mut writer,
-                        &json!({
-                            "type": "response",
-                            "id": id,
-                            "command": command_type,
-                            "success": true,
-                            "data": {},
-                        }),
-                    );
-                }
-            }
+    for request in commands::read(stream) {
+      let (id, command_type, _) = request.parts();
+      match command_type {
+        "create" => {
+          write_json(
+            &mut writer,
+            &json!({
+                "type": "response",
+                "id": id,
+                "command": "create",
+                "success": true,
+                "data": {
+                    "activeSessionId": "s1",
+                    "id": "s1",
+                    "sessionId": "sess-1",
+                    "sessionFile": "/tmp/sess-1.jsonl",
+                },
+            }),
+          );
         }
+        "attach" => {
+          write_json(
+            &mut writer,
+            &json!({
+                "type": "response",
+                "id": id,
+                "command": "attach",
+                "success": true,
+                "data": {
+                    "protocol": { "name": "eukhe.daemon", "version": 7 },
+                    "activeSessionId": "s1",
+                    "snapshot": {
+                        "activeSessionId": "s1",
+                        "summary": { "id": "s1", "cwd": "/tmp" },
+                        "state": {
+                            "activeSessionId": "s1",
+                            "cwd": "/tmp",
+                            "sessionId": "sess-1",
+                            "sessionName": "editing session",
+                            "model": null,
+                            "isStreaming": false,
+                            "isCompacting": false,
+                            "sessionActions": { "queuedCount": 0, "steering": [], "followUps": [] },
+                        },
+                        "messages": [],
+                        "lastEventSequence": 0,
+                        "lastEventCursor": null,
+                    },
+                    "client": { "id": "mock", "capabilities": [] },
+                    "lastEventSequence": 0,
+                    "lastEventCursor": null,
+                },
+            }),
+          );
+        }
+        _ => {
+          write_json(
+            &mut writer,
+            &json!({
+                "type": "response",
+                "id": id,
+                "command": command_type,
+                "success": true,
+                "data": {},
+            }),
+          );
+        }
+      }
     }
+  }
 }
 
 /// Run a headless plan against a fresh mock supervisor; the captured
@@ -132,137 +132,137 @@ use plan::run_plan;
 /// control bytes this layer remaps (`0x1f` -> `Char('7')+CTRL` is
 /// `ctrl+-`), the kitty shift+ctrl letter family, and the bare modifiers.
 fn key(code: KeyCode, modifiers: KeyModifiers) -> HeadlessStep {
-    HeadlessStep::Key(KeyEvent::new(code, modifiers))
+  HeadlessStep::Key(KeyEvent::new(code, modifiers))
 }
 
 /// Undo: the byte a terminal sends for `Ctrl+-` (`0x1f`), which crossterm
 /// parses as `Char('7')+CTRL` and keys.rs remaps to the `ctrl+-` id.
 fn undo_key() -> HeadlessStep {
-    key(KeyCode::Char('7'), KeyModifiers::CONTROL)
+  key(KeyCode::Char('7'), KeyModifiers::CONTROL)
 }
 
 /// Redo: a kitty terminal sends `Ctrl+Shift+Z` as the shifted alternate,
 /// which crossterm resolves to `Char('Z')+CTRL` (SHIFT cleared) — the
 /// `shift+ctrl+z` id that matches the redo binding.
 fn redo_key() -> HeadlessStep {
-    key(KeyCode::Char('Z'), KeyModifiers::CONTROL)
+  key(KeyCode::Char('Z'), KeyModifiers::CONTROL)
 }
 
 /// Select all: `Ctrl+Shift+A`, the same kitty shifted-alternate shape.
 fn select_all_key() -> HeadlessStep {
-    key(KeyCode::Char('A'), KeyModifiers::CONTROL)
+  key(KeyCode::Char('A'), KeyModifiers::CONTROL)
 }
 
 /// A real terminal sends `Ctrl+Home` as `CSI 1;5H`; crossterm parses it
 /// to Home+CTRL, which keys.rs reports as the `ctrl+home` id.
 fn ctrl_home() -> HeadlessStep {
-    key(KeyCode::Home, KeyModifiers::CONTROL)
+  key(KeyCode::Home, KeyModifiers::CONTROL)
 }
 
 /// The paste->undo family: a paste lands in the editor, one undo restores
 /// the pre-paste draft, and redo restores the pasted text again.
 #[test]
 fn paste_undo_redo_round_trip() {
-    let frames = run_plan(vec![
-        HeadlessStep::Type("draft before".to_string()),
-        HeadlessStep::Paste("PASTED PAYLOAD".to_string()),
-        undo_key(),
-        redo_key(),
-    ]);
-    let all = frames.join("\n");
-    assert!(
-        all.contains("draft before"),
-        "the draft text renders in the editor surface"
-    );
-    assert!(
-        all.contains("PASTED PAYLOAD"),
-        "the pasted payload renders after redo"
-    );
-    // The undo landed between: some frame shows the draft without the
-    // payload (the paste undone) before the redo frame re-adds it.
-    let undone = frames
-        .iter()
-        .any(|frame| frame.contains("draft before") && !frame.contains("PASTED PAYLOAD"));
-    assert!(
-        undone,
-        "undo removes the whole paste in one press (pre-paste draft restored)"
-    );
-    let pasted_frame = frames
-        .iter()
-        .position(|frame| frame.contains("PASTED PAYLOAD"));
-    // The LAST draft-without-payload frame is the undo frame (the first
-    // one is the pre-paste typing).
-    let undone_frame = frames
-        .iter()
-        .rposition(|frame| frame.contains("draft before") && !frame.contains("PASTED PAYLOAD"));
-    assert!(
-        match (pasted_frame, undone_frame) {
-            (Some(pasted), Some(undone)) => undone > pasted,
-            _ => false,
-        },
-        "the undo frame follows the paste frame (undo, not pre-paste state)"
-    );
+  let frames = run_plan(vec![
+    HeadlessStep::Type("draft before".to_string()),
+    HeadlessStep::Paste("PASTED PAYLOAD".to_string()),
+    undo_key(),
+    redo_key(),
+  ]);
+  let all = frames.join("\n");
+  assert!(
+    all.contains("draft before"),
+    "the draft text renders in the editor surface"
+  );
+  assert!(
+    all.contains("PASTED PAYLOAD"),
+    "the pasted payload renders after redo"
+  );
+  // The undo landed between: some frame shows the draft without the
+  // payload (the paste undone) before the redo frame re-adds it.
+  let undone = frames
+    .iter()
+    .any(|frame| frame.contains("draft before") && !frame.contains("PASTED PAYLOAD"));
+  assert!(
+    undone,
+    "undo removes the whole paste in one press (pre-paste draft restored)"
+  );
+  let pasted_frame = frames
+    .iter()
+    .position(|frame| frame.contains("PASTED PAYLOAD"));
+  // The LAST draft-without-payload frame is the undo frame (the first
+  // one is the pre-paste typing).
+  let undone_frame = frames
+    .iter()
+    .rposition(|frame| frame.contains("draft before") && !frame.contains("PASTED PAYLOAD"));
+  assert!(
+    match (pasted_frame, undone_frame) {
+      (Some(pasted), Some(undone)) => undone > pasted,
+      _ => false,
+    },
+    "the undo frame follows the paste frame (undo, not pre-paste state)"
+  );
 }
 
 /// Select-all then typing replaces the whole prompt (the standard
 /// editor's replace-selection behavior), and one undo restores it.
 #[test]
 fn select_all_replaces_and_undo_restores() {
-    let frames = run_plan(vec![
-        HeadlessStep::Type("original draft text".to_string()),
-        select_all_key(),
-        HeadlessStep::Type("replacement".to_string()),
-        undo_key(),
-    ]);
-    let all = frames.join("\n");
-    assert!(all.contains("replacement"), "the typed replace landed");
-    let restored = frames
-        .iter()
-        .any(|frame| frame.contains("original draft text"));
-    assert!(
-        restored,
-        "undo restores the replaced original after the select-all overwrite"
-    );
-    // The final frame shows the restored original.
-    assert!(
-        frames
-            .last()
-            .is_some_and(|frame| frame.contains("original draft text")),
-        "the final frame is the restored original: {frames:?}"
-    );
+  let frames = run_plan(vec![
+    HeadlessStep::Type("original draft text".to_string()),
+    select_all_key(),
+    HeadlessStep::Type("replacement".to_string()),
+    undo_key(),
+  ]);
+  let all = frames.join("\n");
+  assert!(all.contains("replacement"), "the typed replace landed");
+  let restored = frames
+    .iter()
+    .any(|frame| frame.contains("original draft text"));
+  assert!(
+    restored,
+    "undo restores the replaced original after the select-all overwrite"
+  );
+  // The final frame shows the restored original.
+  assert!(
+    frames
+      .last()
+      .is_some_and(|frame| frame.contains("original draft text")),
+    "the final frame is the restored original: {frames:?}"
+  );
 }
 
 /// Shift+Left selects, Backspace deletes the selection (not one char).
 #[test]
 fn shift_selection_backspace_deletes_the_selection() {
-    let frames = run_plan(vec![
-        HeadlessStep::Type("abcdef".to_string()),
-        key(KeyCode::Left, KeyModifiers::SHIFT),
-        key(KeyCode::Left, KeyModifiers::SHIFT),
-        key(KeyCode::Backspace, KeyModifiers::NONE),
-    ]);
-    assert!(
-        frames.last().is_some_and(|frame| frame.contains("abcd")),
-        "backspace removed the whole two-char selection: {frames:?}"
-    );
-    assert!(
-        frames.last().is_some_and(|frame| !frame.contains("abcde")),
-        "the selection (not one character) was deleted: {frames:?}"
-    );
+  let frames = run_plan(vec![
+    HeadlessStep::Type("abcdef".to_string()),
+    key(KeyCode::Left, KeyModifiers::SHIFT),
+    key(KeyCode::Left, KeyModifiers::SHIFT),
+    key(KeyCode::Backspace, KeyModifiers::NONE),
+  ]);
+  assert!(
+    frames.last().is_some_and(|frame| frame.contains("abcd")),
+    "backspace removed the whole two-char selection: {frames:?}"
+  );
+  assert!(
+    frames.last().is_some_and(|frame| !frame.contains("abcde")),
+    "the selection (not one character) was deleted: {frames:?}"
+  );
 }
 
 /// Ctrl+Home jumps to the start of the text; typing inserts there.
 #[test]
 fn ctrl_home_jumps_to_the_start() {
-    let frames = run_plan(vec![
-        HeadlessStep::Type("tail text".to_string()),
-        ctrl_home(),
-        HeadlessStep::Type("HEAD ".to_string()),
-    ]);
-    assert!(
-        frames
-            .last()
-            .is_some_and(|frame| frame.contains("HEAD tail text")),
-        "the doc-start jump placed the insertion at the head: {frames:?}"
-    );
+  let frames = run_plan(vec![
+    HeadlessStep::Type("tail text".to_string()),
+    ctrl_home(),
+    HeadlessStep::Type("HEAD ".to_string()),
+  ]);
+  assert!(
+    frames
+      .last()
+      .is_some_and(|frame| frame.contains("HEAD tail text")),
+    "the doc-start jump placed the insertion at the head: {frames:?}"
+  );
 }

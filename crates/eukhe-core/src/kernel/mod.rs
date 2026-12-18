@@ -22,25 +22,25 @@ pub mod state_snapshot;
 pub mod transport;
 
 pub use bootstrap::{
-    build_rlm_bootstrap_code, ensure_kernel_python, kernel_state, kernel_unavailable,
-    lock_project_packages, pinned_python_version, pinned_uv_version, unused_kernel_venv,
-    EnsureKernelPythonOptions, KernelBootstrapProgressHandler, KernelFetchState, KernelPackages,
-    KernelPython, KernelPythonSkill, KernelUnavailable, ProjectLockChange, KERNEL_INSTALL_COMMAND,
-    LOCKED_PACKAGES, PYTHON_SKILL_IMPORT_ERROR_REPORT_MARKER,
+  build_rlm_bootstrap_code, ensure_kernel_python, kernel_state, kernel_unavailable,
+  lock_project_packages, pinned_python_version, pinned_uv_version, unused_kernel_venv,
+  EnsureKernelPythonOptions, KernelBootstrapProgressHandler, KernelFetchState, KernelPackages,
+  KernelPython, KernelPythonSkill, KernelUnavailable, ProjectLockChange, KERNEL_INSTALL_COMMAND,
+  LOCKED_PACKAGES, PYTHON_SKILL_IMPORT_ERROR_REPORT_MARKER,
 };
 pub use cancellation::AbortSignal;
 pub use manager::ReplKernelManager;
 pub use provisioner::IpythonKernelProvisioner;
 pub use rlm_runtime::{
-    create_default_rlm_subagent_session_name, find_rlm_model_matches,
-    find_unique_rlm_short_form_model_match, format_rlm_model_unavailable_error,
-    normalize_requested_rlm_subagent_model, normalize_requested_rlm_subagent_session_name,
-    normalize_requested_rlm_subagent_thinking_level, RlmModelInfo, RlmModelMatch, THINKING_LEVELS,
+  create_default_rlm_subagent_session_name, find_rlm_model_matches,
+  find_unique_rlm_short_form_model_match, format_rlm_model_unavailable_error,
+  normalize_requested_rlm_subagent_model, normalize_requested_rlm_subagent_session_name,
+  normalize_requested_rlm_subagent_thinking_level, RlmModelInfo, RlmModelMatch, THINKING_LEVELS,
 };
 pub use shared::{
-    HostRequestHandler, HostRequestHandlers, HostRequestPayload, KernelManagerOptions,
-    KernelSentAgentMessage, KernelShutdownOptions, KernelSnapshotConfig, StreamName,
-    EXECUTE_STATUS_ABORTED, EXECUTE_STATUS_ERROR, EXECUTE_STATUS_OK,
+  HostRequestHandler, HostRequestHandlers, HostRequestPayload, KernelManagerOptions,
+  KernelSentAgentMessage, KernelShutdownOptions, KernelSnapshotConfig, StreamName,
+  EXECUTE_STATUS_ABORTED, EXECUTE_STATUS_ERROR, EXECUTE_STATUS_OK,
 };
 pub use state_snapshot::{manifest_path_in, snapshot_path_in, RestoreResult, SnapshotResult};
 pub use transport::KernelTransport;

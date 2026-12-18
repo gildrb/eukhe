@@ -4,8 +4,8 @@
 //! most-recent-session lookup.
 
 use super::{
-    fs, info_sidecar, list_sessions, normalize_state_status, Cow, Deserialize, EntryType, HashMap,
-    Path, PathBuf, Serialize, SessionHeader, Usage, Value,
+  fs, info_sidecar, list_sessions, normalize_state_status, Cow, Deserialize, EntryType, HashMap,
+  Path, PathBuf, Serialize, SessionHeader, Usage, Value,
 };
 use crate::types::MessageRole;
 
@@ -13,39 +13,39 @@ use crate::types::MessageRole;
 /// metadata the daemon list surfaces for one session file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionInfo {
-    pub path: PathBuf,
-    pub id: String,
-    pub cwd: String,
-    pub name: Option<String>,
-    pub state: Option<String>,
-    pub model: Option<(String, String)>,
-    /// The last persisted `thinking_level_change` level (the durable row
-    /// `set_thinking_level` writes); agents-view summaries surface it for
-    /// sessions without a live worker (top-level and subagent alike).
-    pub thinking_level: Option<String>,
-    pub parent_session_path: Option<String>,
-    pub rlm_depth: u32,
-    pub created: String,
-    pub modified: String,
-    pub message_count: usize,
-    pub first_message: String,
-    /// Every user/assistant message text, concatenated, capped at
-    /// `SESSION_LIST_SEARCH_TEXT_MAX_CHARS` (TS `allMessagesText`: the
-    /// agents-view full-transcript search corpus).
-    pub all_messages_text: String,
-    /// TS `SessionInfo.usage`: the own-usage summary — assistant
-    /// aggregates plus summarization calls, minus every attributed child
-    /// block (`session_usage::UsageScan`; the child's own row carries the
-    /// child spend). `None` when the session recorded no billable work.
-    pub usage: Option<crate::session_usage::SessionUsageSummary>,
-    /// TS `SessionInfo.deletedDescendantUsage`: the recursive spend of
-    /// ledger-tombstoned descendants, attached by the catalog's listing
-    /// arm from the spawn ledger's deleted-descendant bucket (one read
-    /// per list, keyed by canonical parent path — TS
-    /// `withPassiveRlmDescendantInfos`). The agents-view recursive cost
-    /// rollup bills it to this row's own cost. Never set by the file
-    /// scan: it is ledger-derived, not transcript-derived.
-    pub deleted_descendant_usage: Option<crate::session_usage::SessionUsageSummary>,
+  pub path: PathBuf,
+  pub id: String,
+  pub cwd: String,
+  pub name: Option<String>,
+  pub state: Option<String>,
+  pub model: Option<(String, String)>,
+  /// The last persisted `thinking_level_change` level (the durable row
+  /// `set_thinking_level` writes); agents-view summaries surface it for
+  /// sessions without a live worker (top-level and subagent alike).
+  pub thinking_level: Option<String>,
+  pub parent_session_path: Option<String>,
+  pub rlm_depth: u32,
+  pub created: String,
+  pub modified: String,
+  pub message_count: usize,
+  pub first_message: String,
+  /// Every user/assistant message text, concatenated, capped at
+  /// `SESSION_LIST_SEARCH_TEXT_MAX_CHARS` (TS `allMessagesText`: the
+  /// agents-view full-transcript search corpus).
+  pub all_messages_text: String,
+  /// TS `SessionInfo.usage`: the own-usage summary — assistant
+  /// aggregates plus summarization calls, minus every attributed child
+  /// block (`session_usage::UsageScan`; the child's own row carries the
+  /// child spend). `None` when the session recorded no billable work.
+  pub usage: Option<crate::session_usage::SessionUsageSummary>,
+  /// TS `SessionInfo.deletedDescendantUsage`: the recursive spend of
+  /// ledger-tombstoned descendants, attached by the catalog's listing
+  /// arm from the spawn ledger's deleted-descendant bucket (one read
+  /// per list, keyed by canonical parent path — TS
+  /// `withPassiveRlmDescendantInfos`). The agents-view recursive cost
+  /// rollup bills it to this row's own cost. Never set by the file
+  /// scan: it is ledger-derived, not transcript-derived.
+  pub deleted_descendant_usage: Option<crate::session_usage::SessionUsageSummary>,
 }
 
 /// TS `SESSION_LIST_SEARCH_TEXT_MAX_CHARS`: the transcript search-text cap.
@@ -65,44 +65,44 @@ const SESSION_SCAN_READ_BUF_BYTES: usize = 64 * 1024;
 /// count after it, so the fold keeps an O(1) running counter instead of
 /// re-counting the capped string for every message.
 pub(super) fn append_capped_search_text(current: &mut String, text: &str, used: usize) -> usize {
-    if text.is_empty() || used >= SESSION_LIST_SEARCH_TEXT_MAX_CHARS {
-        return used;
-    }
-    let mut count = used;
-    if count > 0 {
-        current.push(' ');
-        count += 1;
-    }
-    let remaining = SESSION_LIST_SEARCH_TEXT_MAX_CHARS - count;
-    let mut taken = 0;
-    current.extend(text.chars().take(remaining).inspect(|_| taken += 1));
-    count + taken
+  if text.is_empty() || used >= SESSION_LIST_SEARCH_TEXT_MAX_CHARS {
+    return used;
+  }
+  let mut count = used;
+  if count > 0 {
+    current.push(' ');
+    count += 1;
+  }
+  let remaining = SESSION_LIST_SEARCH_TEXT_MAX_CHARS - count;
+  let mut taken = 0;
+  current.extend(text.chars().take(remaining).inspect(|_| taken += 1));
+  count + taken
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct SessionInfoGeneration {
-    pub(super) len: u64,
-    pub(super) dev: u64,
-    pub(super) ino: u64,
-    pub(super) mtime: i64,
-    pub(super) mtime_ns: i64,
-    pub(super) ctime: i64,
-    pub(super) ctime_ns: i64,
+  pub(super) len: u64,
+  pub(super) dev: u64,
+  pub(super) ino: u64,
+  pub(super) mtime: i64,
+  pub(super) mtime_ns: i64,
+  pub(super) ctime: i64,
+  pub(super) ctime_ns: i64,
 }
 
 impl SessionInfoGeneration {
-    pub(super) fn from_metadata(meta: &fs::Metadata) -> Self {
-        use std::os::unix::fs::MetadataExt;
-        Self {
-            len: meta.len(),
-            dev: meta.dev(),
-            ino: meta.ino(),
-            mtime: meta.mtime(),
-            mtime_ns: meta.mtime_nsec(),
-            ctime: meta.ctime(),
-            ctime_ns: meta.ctime_nsec(),
-        }
+  pub(super) fn from_metadata(meta: &fs::Metadata) -> Self {
+    use std::os::unix::fs::MetadataExt;
+    Self {
+      len: meta.len(),
+      dev: meta.dev(),
+      ino: meta.ino(),
+      mtime: meta.mtime(),
+      mtime_ns: meta.mtime_nsec(),
+      ctime: meta.ctime(),
+      ctime_ns: meta.ctime_nsec(),
     }
+  }
 }
 
 /// TS `SESSION_SCAN_MAX_RETAINED_USAGE_ENTRIES`: the cross-file memory
@@ -127,84 +127,84 @@ pub(super) const SESSION_SCAN_MAX_CACHED_STATES: usize = 4096;
 /// eviction walks from the front) and the retained-usage-entry counter.
 #[derive(Default)]
 pub(super) struct SessionInfoScanCache {
-    pub(super) states: HashMap<PathBuf, SessionScanState>,
-    /// Oldest first. One ordinal per live state keeps the recency index
-    /// bounded even when the same roster is refreshed indefinitely.
-    pub(super) order: std::collections::BTreeMap<u64, PathBuf>,
-    pub(super) ordinal_by_path: HashMap<PathBuf, u64>,
-    pub(super) next_ordinal: u64,
-    retained_usage_entries: usize,
+  pub(super) states: HashMap<PathBuf, SessionScanState>,
+  /// Oldest first. One ordinal per live state keeps the recency index
+  /// bounded even when the same roster is refreshed indefinitely.
+  pub(super) order: std::collections::BTreeMap<u64, PathBuf>,
+  pub(super) ordinal_by_path: HashMap<PathBuf, u64>,
+  pub(super) next_ordinal: u64,
+  retained_usage_entries: usize,
 }
 
 impl SessionInfoScanCache {
-    /// TS `dropSessionScanState`.
-    pub(super) fn drop_state(&mut self, path: &Path) {
-        if let Some(state) = self.states.remove(path) {
-            self.retained_usage_entries -= state.accounted_usage_entries;
-        }
-        self.remove_ordinal(path);
+  /// TS `dropSessionScanState`.
+  pub(super) fn drop_state(&mut self, path: &Path) {
+    if let Some(state) = self.states.remove(path) {
+      self.retained_usage_entries -= state.accounted_usage_entries;
     }
+    self.remove_ordinal(path);
+  }
 
-    fn remove_ordinal(&mut self, path: &Path) {
-        if let Some(ordinal) = self.ordinal_by_path.remove(path) {
-            self.order.remove(&ordinal);
-        }
+  fn remove_ordinal(&mut self, path: &Path) {
+    if let Some(ordinal) = self.ordinal_by_path.remove(path) {
+      self.order.remove(&ordinal);
     }
+  }
 
-    fn mark_recent(&mut self, path: &Path) {
-        // Rollover is unreachable in practice, but rebuilding the tiny
-        // (at most 4096 entries) recency index preserves exact LRU order.
-        if self.next_ordinal == u64::MAX {
-            let ordered: Vec<PathBuf> = self.order.values().cloned().collect();
-            self.order.clear();
-            self.ordinal_by_path.clear();
-            for (ordinal, old_path) in ordered.into_iter().enumerate() {
-                let ordinal = ordinal as u64;
-                self.ordinal_by_path.insert(old_path.clone(), ordinal);
-                self.order.insert(ordinal, old_path);
-            }
-            self.next_ordinal = self.order.len() as u64;
-        }
-        let ordinal = self.next_ordinal;
-        self.next_ordinal += 1;
-        self.ordinal_by_path.insert(path.to_path_buf(), ordinal);
-        self.order.insert(ordinal, path.to_path_buf());
+  fn mark_recent(&mut self, path: &Path) {
+    // Rollover is unreachable in practice, but rebuilding the tiny
+    // (at most 4096 entries) recency index preserves exact LRU order.
+    if self.next_ordinal == u64::MAX {
+      let ordered: Vec<PathBuf> = self.order.values().cloned().collect();
+      self.order.clear();
+      self.ordinal_by_path.clear();
+      for (ordinal, old_path) in ordered.into_iter().enumerate() {
+        let ordinal = ordinal as u64;
+        self.ordinal_by_path.insert(old_path.clone(), ordinal);
+        self.order.insert(ordinal, old_path);
+      }
+      self.next_ordinal = self.order.len() as u64;
     }
+    let ordinal = self.next_ordinal;
+    self.next_ordinal += 1;
+    self.ordinal_by_path.insert(path.to_path_buf(), ordinal);
+    self.order.insert(ordinal, path.to_path_buf());
+  }
 
-    /// The unchanged-file hit re-stores in TS (`storeSessionScanState
-    /// (filePath, previous)`) — LRU recency without re-accounting.
-    pub(super) fn touch(&mut self, path: &Path) {
-        if self.states.contains_key(path) {
-            self.remove_ordinal(path);
-            self.mark_recent(path);
-        }
+  /// The unchanged-file hit re-stores in TS (`storeSessionScanState
+  /// (filePath, previous)`) — LRU recency without re-accounting.
+  pub(super) fn touch(&mut self, path: &Path) {
+    if self.states.contains_key(path) {
+      self.remove_ordinal(path);
+      self.mark_recent(path);
     }
+  }
 
-    /// TS `storeSessionScanState`: (re-)store with fresh accounting, then
-    /// evict insertion-order-first states until the budget holds.
-    pub(super) fn store_state(&mut self, path: &Path, state: SessionScanState) {
-        self.drop_state(path);
-        let mut state = state;
-        state.accounted_usage_entries = state.acc.usage_scan.retained_entries();
-        self.retained_usage_entries += state.accounted_usage_entries;
-        self.states.insert(path.to_path_buf(), state);
-        self.mark_recent(path);
-        while self.retained_usage_entries > SESSION_SCAN_MAX_RETAINED_USAGE_ENTRIES
-            || self.states.len() > SESSION_SCAN_MAX_CACHED_STATES
-        {
-            let Some((_, front)) = self.order.first_key_value() else {
-                break;
-            };
-            let front = front.clone();
-            self.drop_state(&front);
-        }
+  /// TS `storeSessionScanState`: (re-)store with fresh accounting, then
+  /// evict insertion-order-first states until the budget holds.
+  pub(super) fn store_state(&mut self, path: &Path, state: SessionScanState) {
+    self.drop_state(path);
+    let mut state = state;
+    state.accounted_usage_entries = state.acc.usage_scan.retained_entries();
+    self.retained_usage_entries += state.accounted_usage_entries;
+    self.states.insert(path.to_path_buf(), state);
+    self.mark_recent(path);
+    while self.retained_usage_entries > SESSION_SCAN_MAX_RETAINED_USAGE_ENTRIES
+      || self.states.len() > SESSION_SCAN_MAX_CACHED_STATES
+    {
+      let Some((_, front)) = self.order.first_key_value() else {
+        break;
+      };
+      let front = front.clone();
+      self.drop_state(&front);
     }
+  }
 }
 
 pub(super) fn session_info_cache() -> &'static std::sync::Mutex<SessionInfoScanCache> {
-    static CACHE: std::sync::OnceLock<std::sync::Mutex<SessionInfoScanCache>> =
-        std::sync::OnceLock::new();
-    CACHE.get_or_init(|| std::sync::Mutex::new(SessionInfoScanCache::default()))
+  static CACHE: std::sync::OnceLock<std::sync::Mutex<SessionInfoScanCache>> =
+    std::sync::OnceLock::new();
+  CACHE.get_or_init(|| std::sync::Mutex::new(SessionInfoScanCache::default()))
 }
 
 /// TS `SESSION_SCAN_RESUME_TAIL_BYTES`: the trailing window of the consumed
@@ -224,21 +224,21 @@ pub(super) const SESSION_SCAN_RESUME_TAIL_BYTES: usize = 16;
 /// keep the old build's prefix fold.
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(super) struct SessionScanAccumulator {
-    header: Option<SessionHeader>,
-    name: Option<String>,
-    state: Option<String>,
-    model: Option<(String, String)>,
-    thinking_level: Option<String>,
-    pub(super) message_count: usize,
-    pub(super) first_message: String,
-    pub(super) all_messages_text: String,
-    /// [`SessionScanAccumulator::all_messages_text`]'s char count, kept in
-    /// lockstep by the only writer (`append_capped_search_text`): the cap
-    /// guard and the append read this O(1) counter instead of re-counting
-    /// the capped string per message (an O(messages x cap) fold tax).
-    pub(super) search_text_chars: usize,
-    last_activity_ms: Option<u64>,
-    usage_scan: crate::session_usage::UsageScan,
+  header: Option<SessionHeader>,
+  name: Option<String>,
+  state: Option<String>,
+  model: Option<(String, String)>,
+  thinking_level: Option<String>,
+  pub(super) message_count: usize,
+  pub(super) first_message: String,
+  pub(super) all_messages_text: String,
+  /// [`SessionScanAccumulator::all_messages_text`]'s char count, kept in
+  /// lockstep by the only writer (`append_capped_search_text`): the cap
+  /// guard and the append read this O(1) counter instead of re-counting
+  /// the capped string per message (an O(messages x cap) fold tax).
+  pub(super) search_text_chars: usize,
+  last_activity_ms: Option<u64>,
+  usage_scan: crate::session_usage::UsageScan,
 }
 
 /// One cached scan state (TS `SessionScanState`): the generation the state
@@ -248,88 +248,88 @@ pub(super) struct SessionScanAccumulator {
 /// rebuilds the row through the fold and `store_state` recounts).
 #[derive(Serialize, Deserialize)]
 pub(super) struct SessionScanState {
-    generation: SessionInfoGeneration,
-    pub(super) acc: SessionScanAccumulator,
-    /// Bytes consumed through the end of the last complete line.
-    offset: u64,
-    /// The trailing window of the consumed prefix (TS `advanceScanTail`).
-    pub(super) tail: [u8; SESSION_SCAN_RESUME_TAIL_BYTES],
-    #[serde(skip)]
-    info: Option<SessionInfo>,
-    /// Usage entries counted against the retained bound at the last store
-    /// (TS `accountedUsageEntries`).
-    #[serde(skip)]
-    accounted_usage_entries: usize,
+  generation: SessionInfoGeneration,
+  pub(super) acc: SessionScanAccumulator,
+  /// Bytes consumed through the end of the last complete line.
+  offset: u64,
+  /// The trailing window of the consumed prefix (TS `advanceScanTail`).
+  pub(super) tail: [u8; SESSION_SCAN_RESUME_TAIL_BYTES],
+  #[serde(skip)]
+  info: Option<SessionInfo>,
+  /// Usage entries counted against the retained bound at the last store
+  /// (TS `accountedUsageEntries`).
+  #[serde(skip)]
+  accounted_usage_entries: usize,
 }
 
 impl SessionScanState {
-    pub(super) fn fresh(generation: SessionInfoGeneration) -> Self {
-        Self {
-            generation,
-            acc: SessionScanAccumulator::default(),
-            offset: 0,
-            tail: [b'\n'; SESSION_SCAN_RESUME_TAIL_BYTES],
-            info: None,
-            accounted_usage_entries: 0,
-        }
+  pub(super) fn fresh(generation: SessionInfoGeneration) -> Self {
+    Self {
+      generation,
+      acc: SessionScanAccumulator::default(),
+      offset: 0,
+      tail: [b'\n'; SESSION_SCAN_RESUME_TAIL_BYTES],
+      info: None,
+      accounted_usage_entries: 0,
     }
+  }
 
-    /// The resume copy: the fold state travels, the derived info does not
-    /// (the appended entries rebuild it).
-    pub(super) fn clone_for_resume(&self) -> Self {
-        Self {
-            generation: self.generation,
-            acc: self.acc.clone(),
-            offset: self.offset,
-            tail: self.tail,
-            info: None,
-            accounted_usage_entries: 0,
-        }
+  /// The resume copy: the fold state travels, the derived info does not
+  /// (the appended entries rebuild it).
+  pub(super) fn clone_for_resume(&self) -> Self {
+    Self {
+      generation: self.generation,
+      acc: self.acc.clone(),
+      offset: self.offset,
+      tail: self.tail,
+      info: None,
+      accounted_usage_entries: 0,
     }
+  }
 
-    /// Only growth of the same inode can resume a changed generation.
-    fn grew_to(&self, generation: &SessionInfoGeneration) -> bool {
-        self.generation.dev == generation.dev
-            && self.generation.ino == generation.ino
-            && self.generation.len < generation.len
-    }
+  /// Only growth of the same inode can resume a changed generation.
+  fn grew_to(&self, generation: &SessionInfoGeneration) -> bool {
+    self.generation.dev == generation.dev
+      && self.generation.ino == generation.ino
+      && self.generation.len < generation.len
+  }
 
-    /// TS `advanceScanTail`: the consumed prefix's trailing window. A line at
-    /// least as long as the window keeps only its last bytes plus the
-    /// newline; a short line rolls into the previous window first. Both
-    /// cases copy inside the fixed window — the old shape allocated a
-    /// fresh `Vec` per line just to keep the last 16 bytes, so the scan
-    /// paid a `line.len()+17` allocation for every row it folded.
-    pub(super) fn advance_tail(&mut self, line: &[u8]) {
-        let keep = SESSION_SCAN_RESUME_TAIL_BYTES - 1;
-        let suffix = &line[line.len().saturating_sub(keep)..];
-        self.tail.copy_within(suffix.len() + 1.., 0);
-        self.tail[keep - suffix.len()..keep].copy_from_slice(suffix);
-        self.tail[keep] = b'\n';
-    }
+  /// TS `advanceScanTail`: the consumed prefix's trailing window. A line at
+  /// least as long as the window keeps only its last bytes plus the
+  /// newline; a short line rolls into the previous window first. Both
+  /// cases copy inside the fixed window — the old shape allocated a
+  /// fresh `Vec` per line just to keep the last 16 bytes, so the scan
+  /// paid a `line.len()+17` allocation for every row it folded.
+  pub(super) fn advance_tail(&mut self, line: &[u8]) {
+    let keep = SESSION_SCAN_RESUME_TAIL_BYTES - 1;
+    let suffix = &line[line.len().saturating_sub(keep)..];
+    self.tail.copy_within(suffix.len() + 1.., 0);
+    self.tail[keep - suffix.len()..keep].copy_from_slice(suffix);
+    self.tail[keep] = b'\n';
+  }
 
-    /// TS `scannedPrefixIntact`: the bytes just before the cursor match the
-    /// cached window, proving the resume starts where the cached fold left
-    /// off (a torn write or a rewrite that raced the scan is caught here).
-    /// Session files are append-only between whole-file rewrites; an
-    /// in-place interior edit that keeps the identity, growth, and this
-    /// window intact defeats the check on TS too - outside the writer
-    /// model (session-manager.ts: "In-place interior edits that defeat all
-    /// four are outside the writer model").
-    fn prefix_intact(&self, file: &fs::File) -> bool {
-        use std::io::{Read, Seek, SeekFrom};
-        if self.offset == 0 {
-            return true;
-        }
-        let window = SESSION_SCAN_RESUME_TAIL_BYTES as u64;
-        let start = self.offset.saturating_sub(window);
-        let len = (self.offset - start) as usize;
-        let mut read_back = [0u8; SESSION_SCAN_RESUME_TAIL_BYTES];
-        let mut cursor = file;
-        cursor.seek(SeekFrom::Start(start)).is_ok()
-            && cursor.read_exact(&mut read_back[..len]).is_ok()
-            && read_back[..len] == self.tail[self.tail.len() - len..]
+  /// TS `scannedPrefixIntact`: the bytes just before the cursor match the
+  /// cached window, proving the resume starts where the cached fold left
+  /// off (a torn write or a rewrite that raced the scan is caught here).
+  /// Session files are append-only between whole-file rewrites; an
+  /// in-place interior edit that keeps the identity, growth, and this
+  /// window intact defeats the check on TS too - outside the writer
+  /// model (session-manager.ts: "In-place interior edits that defeat all
+  /// four are outside the writer model").
+  fn prefix_intact(&self, file: &fs::File) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    if self.offset == 0 {
+      return true;
     }
+    let window = SESSION_SCAN_RESUME_TAIL_BYTES as u64;
+    let start = self.offset.saturating_sub(window);
+    let len = (self.offset - start) as usize;
+    let mut read_back = [0u8; SESSION_SCAN_RESUME_TAIL_BYTES];
+    let mut cursor = file;
+    cursor.seek(SeekFrom::Start(start)).is_ok()
+      && cursor.read_exact(&mut read_back[..len]).is_ok()
+      && read_back[..len] == self.tail[self.tail.len() - len..]
+  }
 }
 
 /// The listing fold only needs message metadata after the search corpus is
@@ -339,58 +339,58 @@ impl SessionScanState {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct SessionInfoMessage<'a> {
-    #[serde(default, borrow)]
-    pub(super) role: Option<&'a serde_json::value::RawValue>,
-    #[serde(default, borrow)]
-    pub(super) provider: Option<&'a serde_json::value::RawValue>,
-    #[serde(default, borrow)]
-    pub(super) model: Option<&'a serde_json::value::RawValue>,
-    #[serde(default, borrow)]
-    pub(super) timestamp: Option<&'a serde_json::value::RawValue>,
-    /// The lenient scan-side shape ([`crate::session_usage::ScanUsage`]):
-    /// a partial persisted block must not reject the row.
-    #[serde(default)]
-    usage: Option<crate::session_usage::ScanUsage>,
-    /// The message's `content`, borrowed from the scanned line (zero
-    /// copy, no materialization): the corpus and first-message text read
-    /// it only when the fold's guard passes.
-    #[serde(default, borrow)]
-    pub(super) content: Option<&'a serde_json::value::RawValue>,
+  #[serde(default, borrow)]
+  pub(super) role: Option<&'a serde_json::value::RawValue>,
+  #[serde(default, borrow)]
+  pub(super) provider: Option<&'a serde_json::value::RawValue>,
+  #[serde(default, borrow)]
+  pub(super) model: Option<&'a serde_json::value::RawValue>,
+  #[serde(default, borrow)]
+  pub(super) timestamp: Option<&'a serde_json::value::RawValue>,
+  /// The lenient scan-side shape ([`crate::session_usage::ScanUsage`]):
+  /// a partial persisted block must not reject the row.
+  #[serde(default)]
+  usage: Option<crate::session_usage::ScanUsage>,
+  /// The message's `content`, borrowed from the scanned line (zero
+  /// copy, no materialization): the corpus and first-message text read
+  /// it only when the fold's guard passes.
+  #[serde(default, borrow)]
+  pub(super) content: Option<&'a serde_json::value::RawValue>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct SessionInfoEntry<'a> {
-    #[serde(rename = "type")]
-    pub(super) type_: EntryType,
-    #[serde(borrow, rename = "id")]
-    pub(super) id: Cow<'a, str>,
-    #[serde(borrow, rename = "timestamp")]
-    pub(super) _timestamp: Cow<'a, str>,
-    #[serde(borrow, default, rename = "parentId")]
-    pub(super) _parent_id: Option<Cow<'a, str>>,
-    #[serde(default, borrow)]
-    pub(super) name: Option<&'a serde_json::value::RawValue>,
-    #[serde(default, borrow)]
-    pub(super) state: Option<&'a serde_json::value::RawValue>,
-    #[serde(default, borrow)]
-    pub(super) provider: Option<&'a serde_json::value::RawValue>,
-    #[serde(default, borrow)]
-    pub(super) model_id: Option<&'a serde_json::value::RawValue>,
-    #[serde(default, borrow)]
-    pub(super) thinking_level: Option<&'a serde_json::value::RawValue>,
-    #[serde(default, borrow)]
-    pub(super) message: Option<SessionInfoMessage<'a>>,
-    /// `child_usage_attributed`: the parent entry the aggregate folds into.
-    #[serde(borrow, default)]
-    pub(super) target_id: Option<Cow<'a, str>>,
-    #[serde(default)]
-    child_usage: Option<crate::session_usage::ScanUsage>,
-    #[serde(default)]
-    aggregate_usage: Option<crate::session_usage::ScanUsage>,
-    /// `compaction`/`branch_summary`: the summarization call's own usage.
-    #[serde(default)]
-    usage: Option<crate::session_usage::ScanUsage>,
+  #[serde(rename = "type")]
+  pub(super) type_: EntryType,
+  #[serde(borrow, rename = "id")]
+  pub(super) id: Cow<'a, str>,
+  #[serde(borrow, rename = "timestamp")]
+  pub(super) _timestamp: Cow<'a, str>,
+  #[serde(borrow, default, rename = "parentId")]
+  pub(super) _parent_id: Option<Cow<'a, str>>,
+  #[serde(default, borrow)]
+  pub(super) name: Option<&'a serde_json::value::RawValue>,
+  #[serde(default, borrow)]
+  pub(super) state: Option<&'a serde_json::value::RawValue>,
+  #[serde(default, borrow)]
+  pub(super) provider: Option<&'a serde_json::value::RawValue>,
+  #[serde(default, borrow)]
+  pub(super) model_id: Option<&'a serde_json::value::RawValue>,
+  #[serde(default, borrow)]
+  pub(super) thinking_level: Option<&'a serde_json::value::RawValue>,
+  #[serde(default, borrow)]
+  pub(super) message: Option<SessionInfoMessage<'a>>,
+  /// `child_usage_attributed`: the parent entry the aggregate folds into.
+  #[serde(borrow, default)]
+  pub(super) target_id: Option<Cow<'a, str>>,
+  #[serde(default)]
+  child_usage: Option<crate::session_usage::ScanUsage>,
+  #[serde(default)]
+  aggregate_usage: Option<crate::session_usage::ScanUsage>,
+  /// `compaction`/`branch_summary`: the summarization call's own usage.
+  #[serde(default)]
+  usage: Option<crate::session_usage::ScanUsage>,
 }
 
 /// Read a session's list metadata. A durable storage (the `<id>/`
@@ -402,11 +402,11 @@ pub(super) struct SessionInfoEntry<'a> {
 /// the top.
 #[must_use]
 pub fn read_session_info(path: &Path) -> Option<SessionInfo> {
-    if let Some(dir) = super::durable_storage_of(path) {
-        return super::durable_info::read_durable_session_info_blocking(&dir);
-    }
-    let mut file = fs::File::open(path).ok()?;
-    read_session_info_from(&mut file, path)
+  if let Some(dir) = super::durable_storage_of(path) {
+    return super::durable_info::read_durable_session_info_blocking(&dir);
+  }
+  let mut file = fs::File::open(path).ok()?;
+  read_session_info_from(&mut file, path)
 }
 
 /// [`read_session_info`] over an already-open handle: the roster gate
@@ -414,210 +414,211 @@ pub fn read_session_info(path: &Path) -> Option<SessionInfo> {
 /// rewinds the same handle and folds from byte 0), every other caller
 /// passes a fresh open.
 pub(crate) fn read_session_info_from(file: &mut fs::File, path: &Path) -> Option<SessionInfo> {
-    read_session_info_cached(file, path).map(resolve_parent_link)
+  read_session_info_cached(file, path).map(resolve_parent_link)
 }
 
 /// A legacy row's parent link names the parent's storage once the parent
 /// was imported. Resolved at every read, not cached: the parent's import
 /// happens after the child's row was folded.
 fn resolve_parent_link(mut info: SessionInfo) -> SessionInfo {
-    info.parent_session_path = info
-        .parent_session_path
-        .as_deref()
-        .map(super::durable_info::storage_session_path);
-    info
+  info.parent_session_path = info
+    .parent_session_path
+    .as_deref()
+    .map(super::durable_info::storage_session_path);
+  info
 }
 
 fn read_session_info_cached(file: &mut fs::File, path: &Path) -> Option<SessionInfo> {
-    let generation = SessionInfoGeneration::from_metadata(&file.metadata().ok()?);
+  let generation = SessionInfoGeneration::from_metadata(&file.metadata().ok()?);
 
-    // The unchanged case answers from the cache; the grown case resumes.
-    let state = {
-        let mut cache = session_info_cache().lock().ok()?;
-        match cache.states.get(path) {
-            Some(cached) if cached.generation == generation => {
-                let info = cached.info.clone();
-                cache.touch(path);
-                return info;
-            }
-            Some(cached) if cached.grew_to(&generation) => {
-                // A failed in-memory prefix check forces a cold read,
-                // not a second attempt against the persisted sidecar.
-                Some(if cached.prefix_intact(file) {
-                    cached.clone_for_resume()
-                } else {
-                    SessionScanState::fresh(generation)
-                })
-            }
-            // No in-process state serves (absent or invalidated): the
-            // persisted sidecar below decides, outside the lock (its
-            // load is file IO).
-            _ => None,
-        }
-    };
-    // A previous lease holder's state has no derived row. Equal
-    // generations rebuild it, grown files verify their prefix before
-    // resuming, and anything else starts a cold scan.
-    let mut state = state.unwrap_or_else(|| {
-        info_sidecar::load(path)
-            .filter(|cached| {
-                cached.generation == generation
-                    || (cached.grew_to(&generation) && cached.prefix_intact(file))
-            })
-            .unwrap_or_else(|| SessionScanState::fresh(generation))
-    });
-    // Position the shared cursor at the resume point. A fresh state rewinds
-    // to byte 0: `prefix_intact` leaves the cursor at the old consumed end
-    // (its tail-window read), and a fresh scan started there would miss the
-    // session header. TS restarts its stream at `state.offset` every scan.
-    if std::io::Seek::seek(file, std::io::SeekFrom::Start(state.offset)).is_err() {
-        return None;
-    }
-    let torn_tail = {
-        let mut reader = std::io::BufReader::with_capacity(SESSION_SCAN_READ_BUF_BYTES, &mut *file);
-        state.scan_from_cursor(&mut reader, generation.len)?
-    };
-    // TS's listing stat (`stats.mtime`): the durable last-resort value for
-    // `modified`, captured from the open file like TS captures it at
-    // readdir. `None` keeps unavailable (unreadable, pre-epoch) metadata
-    // distinct from a real epoch timestamp. The stat is read lazily —
-    // only when the `modified` fallback chain actually reaches it (a row
-    // with message timestamps, or a parseable header timestamp, never
-    // does) — the same metadata at the same moment the eager read paid a
-    // per-file stat for on every scan.
-    let stats_mtime_ms = || {
-        file.metadata().ok().and_then(|meta| {
-            meta.modified()
-                .ok()
-                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|duration| duration.as_millis() as u64)
+  // The unchanged case answers from the cache; the grown case resumes.
+  let state = {
+    let mut cache = session_info_cache().lock().ok()?;
+    match cache.states.get(path) {
+      Some(cached) if cached.generation == generation => {
+        let info = cached.info.clone();
+        cache.touch(path);
+        return info;
+      }
+      Some(cached) if cached.grew_to(&generation) => {
+        // A failed in-memory prefix check forces a cold read,
+        // not a second attempt against the persisted sidecar.
+        Some(if cached.prefix_intact(file) {
+          cached.clone_for_resume()
+        } else {
+          SessionScanState::fresh(generation)
         })
-    };
-    let info = state.build_info(path, stats_mtime_ms, Some(&torn_tail))?;
-    // A concurrent append/replacement must never certify stale metadata.
-    // Records without message timestamps never certify either: their
-    // `modified` is a durable value now (header time, then mtime), but the
-    // fold re-reads them instead of trusting a certified copy.
-    let modified_ms = state.acc.last_activity_ms.unwrap_or(0);
-    if modified_ms > 0
-        && file
-            .metadata()
-            .is_ok_and(|meta| SessionInfoGeneration::from_metadata(&meta) == generation)
-        && fs::metadata(path)
-            .is_ok_and(|meta| SessionInfoGeneration::from_metadata(&meta) == generation)
-    {
-        state.generation = generation;
-        state.info = Some(info.clone());
-        if let Ok(mut cache) = session_info_cache().lock() {
-            cache.store_state(path, state);
-        }
+      }
+      // No in-process state serves (absent or invalidated): the
+      // persisted sidecar below decides, outside the lock (its
+      // load is file IO).
+      _ => None,
     }
-    Some(info)
+  };
+  // A previous lease holder's state has no derived row. Equal
+  // generations rebuild it, grown files verify their prefix before
+  // resuming, and anything else starts a cold scan.
+  let mut state = state.unwrap_or_else(|| {
+    info_sidecar::load(path)
+      .filter(|cached| {
+        cached.generation == generation
+          || (cached.grew_to(&generation) && cached.prefix_intact(file))
+      })
+      .unwrap_or_else(|| SessionScanState::fresh(generation))
+  });
+  // Position the shared cursor at the resume point. A fresh state rewinds
+  // to byte 0: `prefix_intact` leaves the cursor at the old consumed end
+  // (its tail-window read), and a fresh scan started there would miss the
+  // session header. TS restarts its stream at `state.offset` every scan.
+  if std::io::Seek::seek(file, std::io::SeekFrom::Start(state.offset)).is_err() {
+    return None;
+  }
+  let torn_tail = {
+    let mut reader = std::io::BufReader::with_capacity(SESSION_SCAN_READ_BUF_BYTES, &mut *file);
+    state.scan_from_cursor(&mut reader, generation.len)?
+  };
+  // TS's listing stat (`stats.mtime`): the durable last-resort value for
+  // `modified`, captured from the open file like TS captures it at
+  // readdir. `None` keeps unavailable (unreadable, pre-epoch) metadata
+  // distinct from a real epoch timestamp. The stat is read lazily —
+  // only when the `modified` fallback chain actually reaches it (a row
+  // with message timestamps, or a parseable header timestamp, never
+  // does) — the same metadata at the same moment the eager read paid a
+  // per-file stat for on every scan.
+  let stats_mtime_ms = || {
+    file.metadata().ok().and_then(|meta| {
+      meta
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_millis() as u64)
+    })
+  };
+  let info = state.build_info(path, stats_mtime_ms, Some(&torn_tail))?;
+  // A concurrent append/replacement must never certify stale metadata.
+  // Records without message timestamps never certify either: their
+  // `modified` is a durable value now (header time, then mtime), but the
+  // fold re-reads them instead of trusting a certified copy.
+  let modified_ms = state.acc.last_activity_ms.unwrap_or(0);
+  if modified_ms > 0
+    && file
+      .metadata()
+      .is_ok_and(|meta| SessionInfoGeneration::from_metadata(&meta) == generation)
+    && fs::metadata(path)
+      .is_ok_and(|meta| SessionInfoGeneration::from_metadata(&meta) == generation)
+  {
+    state.generation = generation;
+    state.info = Some(info.clone());
+    if let Ok(mut cache) = session_info_cache().lock() {
+      cache.store_state(path, state);
+    }
+  }
+  Some(info)
 }
 
 impl SessionScanState {
-    /// Fold lines from the cursor (TS `scanSessionLines`): a complete line
-    /// advances the cursor and the tail; an unterminated final line is
-    /// never consumed (it may still be an in-progress append) and is
-    /// returned as the snapshot-only torn tail. `None` = the abort arm.
-    fn scan_from_cursor(
-        &mut self,
-        reader: &mut std::io::BufReader<&mut fs::File>,
-        size: u64,
-    ) -> Option<String> {
-        let mut line = String::new();
-        loop {
-            line.clear();
-            let consumed = std::io::BufRead::read_line(reader, &mut line).ok()?;
-            if consumed == 0 {
-                break;
-            }
-            let complete = line.ends_with('\n');
-            if !complete && (self.offset + consumed as u64) >= size {
-                // A torn trailing line: not folded here, the cursor stays
-                // put so the completed line folds on the next scan; the
-                // caller folds it into the current snapshot only.
-                return Some(line);
-            }
-            if complete {
-                line.pop();
-            }
-            fold_scan_entry(&mut self.acc, &line)?;
-            self.offset += consumed as u64;
-            self.advance_tail(line.as_bytes());
-            if !complete {
-                break;
-            }
-        }
-        Some(String::new())
+  /// Fold lines from the cursor (TS `scanSessionLines`): a complete line
+  /// advances the cursor and the tail; an unterminated final line is
+  /// never consumed (it may still be an in-progress append) and is
+  /// returned as the snapshot-only torn tail. `None` = the abort arm.
+  fn scan_from_cursor(
+    &mut self,
+    reader: &mut std::io::BufReader<&mut fs::File>,
+    size: u64,
+  ) -> Option<String> {
+    let mut line = String::new();
+    loop {
+      line.clear();
+      let consumed = std::io::BufRead::read_line(reader, &mut line).ok()?;
+      if consumed == 0 {
+        break;
+      }
+      let complete = line.ends_with('\n');
+      if !complete && (self.offset + consumed as u64) >= size {
+        // A torn trailing line: not folded here, the cursor stays
+        // put so the completed line folds on the next scan; the
+        // caller folds it into the current snapshot only.
+        return Some(line);
+      }
+      if complete {
+        line.pop();
+      }
+      fold_scan_entry(&mut self.acc, &line)?;
+      self.offset += consumed as u64;
+      self.advance_tail(line.as_bytes());
+      if !complete {
+        break;
+      }
     }
+    Some(String::new())
+  }
 
-    /// Derive the listing row (the tail of the old full scan). A non-empty
-    /// torn tail folds into a SNAPSHOT copy of the accumulator (TS
-    /// `snapshotSessionInfo`): the valid unterminated final line reaches
-    /// the row, while the consumed prefix - the resumable state - stays
-    /// untouched for the scan that sees the terminating newline.
-    pub(super) fn build_info(
-        &self,
-        path: &Path,
-        stats_mtime_ms: impl FnOnce() -> Option<u64>,
-        torn: Option<&str>,
-    ) -> Option<SessionInfo> {
-        let snapshot;
-        let acc = match torn.filter(|tail| !tail.trim().is_empty()) {
-            Some(tail) => {
-                let mut snap = self.acc.clone();
-                fold_scan_entry(&mut snap, tail)?;
-                snapshot = snap;
-                &snapshot
-            }
-            None => &self.acc,
-        };
-        let usage = acc.usage_scan.summary();
-        let header = acc.header.as_ref()?;
-        // TS `getSessionModifiedDateFromLastActivity`: the newest
-        // user/assistant message timestamp, then the header's own creation
-        // timestamp, then the file's mtime — never scan time. The port's
-        // `now()` fallback refreshed `modified` to the moment of every
-        // re-enumeration for records without message timestamps, so
-        // long-old sessions read as minutes old in the agents view. A zero
-        // here is a real epoch timestamp (a 1970 header or mtime renders
-        // 1970-01-01, like TS `toISOString`); only the message-timestamp
-        // arm filters zero, because the append path stamps a missing
-        // entry timestamp as 0, not activity. `None` — undatable header,
-        // unavailable mtime — renders blank, never a fabricated age.
-        let modified_ms = acc
-            .last_activity_ms
-            .filter(|ms| *ms > 0)
-            .or_else(|| crate::util::iso_to_unix_ms(&header.timestamp))
-            .or_else(stats_mtime_ms);
-        let modified = modified_ms.map_or_default(crate::util::iso_from_unix_ms);
-        Some(SessionInfo {
-            path: path.to_path_buf(),
-            id: header.id.as_ref().to_owned(),
-            cwd: header.cwd.clone(),
-            name: acc.name.clone(),
-            state: acc.state.clone(),
-            model: acc.model.clone(),
-            thinking_level: acc.thinking_level.clone(),
-            parent_session_path: header.parent_session.clone(),
-            rlm_depth: header.rlm_depth.unwrap_or(0) as u32,
-            created: header.timestamp.clone(),
-            modified,
-            message_count: acc.message_count,
-            first_message: if acc.first_message.is_empty() {
-                "(no messages)".to_string()
-            } else {
-                acc.first_message.clone()
-            },
-            all_messages_text: acc.all_messages_text.clone(),
-            usage,
-            // Ledger-derived (`withPassiveRlmDescendantInfos`), never the
-            // file scan's: the listing arm attaches it from the spawn
-            // ledger's deleted-descendant bucket.
-            deleted_descendant_usage: None,
-        })
-    }
+  /// Derive the listing row (the tail of the old full scan). A non-empty
+  /// torn tail folds into a SNAPSHOT copy of the accumulator (TS
+  /// `snapshotSessionInfo`): the valid unterminated final line reaches
+  /// the row, while the consumed prefix - the resumable state - stays
+  /// untouched for the scan that sees the terminating newline.
+  pub(super) fn build_info(
+    &self,
+    path: &Path,
+    stats_mtime_ms: impl FnOnce() -> Option<u64>,
+    torn: Option<&str>,
+  ) -> Option<SessionInfo> {
+    let snapshot;
+    let acc = match torn.filter(|tail| !tail.trim().is_empty()) {
+      Some(tail) => {
+        let mut snap = self.acc.clone();
+        fold_scan_entry(&mut snap, tail)?;
+        snapshot = snap;
+        &snapshot
+      }
+      None => &self.acc,
+    };
+    let usage = acc.usage_scan.summary();
+    let header = acc.header.as_ref()?;
+    // TS `getSessionModifiedDateFromLastActivity`: the newest
+    // user/assistant message timestamp, then the header's own creation
+    // timestamp, then the file's mtime — never scan time. The port's
+    // `now()` fallback refreshed `modified` to the moment of every
+    // re-enumeration for records without message timestamps, so
+    // long-old sessions read as minutes old in the agents view. A zero
+    // here is a real epoch timestamp (a 1970 header or mtime renders
+    // 1970-01-01, like TS `toISOString`); only the message-timestamp
+    // arm filters zero, because the append path stamps a missing
+    // entry timestamp as 0, not activity. `None` — undatable header,
+    // unavailable mtime — renders blank, never a fabricated age.
+    let modified_ms = acc
+      .last_activity_ms
+      .filter(|ms| *ms > 0)
+      .or_else(|| crate::util::iso_to_unix_ms(&header.timestamp))
+      .or_else(stats_mtime_ms);
+    let modified = modified_ms.map_or_default(crate::util::iso_from_unix_ms);
+    Some(SessionInfo {
+      path: path.to_path_buf(),
+      id: header.id.as_ref().to_owned(),
+      cwd: header.cwd.clone(),
+      name: acc.name.clone(),
+      state: acc.state.clone(),
+      model: acc.model.clone(),
+      thinking_level: acc.thinking_level.clone(),
+      parent_session_path: header.parent_session.clone(),
+      rlm_depth: header.rlm_depth.unwrap_or(0) as u32,
+      created: header.timestamp.clone(),
+      modified,
+      message_count: acc.message_count,
+      first_message: if acc.first_message.is_empty() {
+        "(no messages)".to_string()
+      } else {
+        acc.first_message.clone()
+      },
+      all_messages_text: acc.all_messages_text.clone(),
+      usage,
+      // Ledger-derived (`withPassiveRlmDescendantInfos`), never the
+      // file scan's: the listing arm attaches it from the spawn
+      // ledger's deleted-descendant bucket.
+      deleted_descendant_usage: None,
+    })
+  }
 }
 
 /// The text fold of one message's `content`, from the raw span the typed
@@ -627,9 +628,9 @@ impl SessionScanState {
 /// read as empty text — exactly what [`message_text`] returns for a
 /// message without content.
 pub(super) fn message_content_text(content: Option<&serde_json::value::RawValue>) -> String {
-    content.map_or_default(|raw| {
-        crate::types::content_to_text(&serde_json::from_str::<Value>(raw.get()).unwrap_or_default())
-    })
+  content.map_or_default(|raw| {
+    crate::types::content_to_text(&serde_json::from_str::<Value>(raw.get()).unwrap_or_default())
+  })
 }
 
 /// Read a borrowed raw span the way the owned-`Value` fold read it:
@@ -639,146 +640,145 @@ pub(super) fn message_content_text(content: Option<&serde_json::value::RawValue>
 /// does not — the zero-copy case, the only difference from `Value::as_str`
 /// being the allocation it skips).
 pub(super) fn raw_string(raw: Option<&serde_json::value::RawValue>) -> Option<Cow<'_, str>> {
-    serde_json::from_str(raw?.get()).ok()
+  serde_json::from_str(raw?.get()).ok()
 }
 
 /// `Value::as_u64` over a borrowed raw span: `Some` only when the field is
 /// present and a JSON number a `u64` parses.
 pub(super) fn raw_u64(raw: Option<&serde_json::value::RawValue>) -> Option<u64> {
-    serde_json::from_str(raw?.get()).ok()
+  serde_json::from_str(raw?.get()).ok()
 }
 /// Trim a parsed string once, keeping an already-owned untrimmed value.
 fn nonempty_trimmed_string(value: Option<Cow<'_, str>>) -> Option<String> {
-    let value = value?;
-    let trimmed = value.trim();
-    if trimmed.is_empty() {
-        None
-    } else if trimmed.len() == value.len() {
-        Some(value.into_owned())
-    } else {
-        Some(trimmed.to_string())
-    }
+  let value = value?;
+  let trimmed = value.trim();
+  if trimmed.is_empty() {
+    None
+  } else if trimmed.len() == value.len() {
+    Some(value.into_owned())
+  } else {
+    Some(trimmed.to_string())
+  }
 }
 
 /// Fold one complete line into the scan state (the old scan-loop body).
 /// `None` = the abort arm (a `model_change` without its model identity).
 pub(super) fn fold_scan_entry(acc: &mut SessionScanAccumulator, raw: &str) -> Option<()> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Some(());
+  let trimmed = raw.trim();
+  if trimmed.is_empty() {
+    return Some(());
+  }
+  let Ok(entry) = serde_json::from_str::<SessionInfoEntry>(trimmed) else {
+    return Some(());
+  };
+  match entry.type_ {
+    EntryType::Session => {
+      let parsed: SessionHeader = serde_json::from_str(trimmed).ok()?;
+      acc.header = Some(parsed);
     }
-    let Ok(entry) = serde_json::from_str::<SessionInfoEntry>(trimmed) else {
-        return Some(());
-    };
-    match entry.type_ {
-        EntryType::Session => {
-            let parsed: SessionHeader = serde_json::from_str(trimmed).ok()?;
-            acc.header = Some(parsed);
-        }
-        EntryType::SessionInfo => {
-            // The borrowed span reads exactly what `Value::as_str` read:
-            // a present non-string parses back to `None`, the same
-            // absent-as-`None` the owned `Value` gave (the only reader of
-            // `name`, this arm, pays the span's one parse).
-            acc.name = nonempty_trimmed_string(raw_string(entry.name));
-        }
-        EntryType::SessionState => {
-            if let Some(status) = entry
-                .state
-                .and_then(|raw| serde_json::from_str::<Value>(raw.get()).ok())
-                .as_ref()
-                .and_then(|s| s.get("status"))
-                .and_then(Value::as_str)
-            {
-                acc.state = Some(normalize_state_status(status));
-            }
-        }
-        EntryType::ModelChange => {
-            // The abort arm keeps its exact semantics: a `model_change`
-            // without a string provider or modelId (absent, or present but
-            // not a string) aborts the scan — `raw_string` returns `None`
-            // for both, the same two-step `?` the owned values paid for.
-            acc.model = Some((
-                raw_string(entry.provider)?.into_owned(),
-                raw_string(entry.model_id)?.into_owned(),
-            ));
-        }
-        EntryType::ThinkingLevelChange => {
-            if let Some(level) = nonempty_trimmed_string(raw_string(entry.thinking_level)) {
-                acc.thinking_level = Some(level);
-            }
-        }
-        EntryType::ChildUsageAttributed => {
-            acc.usage_scan.fold_child_attribution(
-                entry.target_id.as_deref(),
-                entry.child_usage.map(Usage::from),
-                entry.aggregate_usage.map(Usage::from),
-            );
-        }
-        EntryType::Compaction | EntryType::BranchSummary => {
-            acc.usage_scan
-                .fold_summarization(entry.usage.map(Usage::from));
-        }
-        EntryType::Message => {
-            acc.message_count += 1;
-            let Some(message) = entry.message else {
-                return Some(());
-            };
-            let first_user = match raw_string(message.role).as_deref().map(MessageRole::parse) {
-                Some(MessageRole::User) => acc.first_message.is_empty(),
-                Some(MessageRole::Assistant) => {
-                    acc.usage_scan
-                        .fold_assistant(entry.id, message.usage.map(Usage::from));
-                    if let (Some(provider), Some(model_id)) =
-                        (raw_string(message.provider), raw_string(message.model))
-                    {
-                        acc.model = Some((provider.into_owned(), model_id.into_owned()));
-                    }
-                    false
-                }
-                Some(MessageRole::ToolResult | MessageRole::Custom | MessageRole::Other) | None => {
-                    return Some(());
-                }
-            };
-            if let Some(timestamp) = raw_u64(message.timestamp) {
-                acc.last_activity_ms = Some(acc.last_activity_ms.unwrap_or(0).max(timestamp));
-            }
-            if first_user || acc.search_text_chars < SESSION_LIST_SEARCH_TEXT_MAX_CHARS {
-                let text = message_content_text(message.content);
-                acc.search_text_chars = append_capped_search_text(
-                    &mut acc.all_messages_text,
-                    &text,
-                    acc.search_text_chars,
-                );
-                if first_user {
-                    acc.first_message = text;
-                }
-            }
-        }
-        EntryType::CustomMessage
-        | EntryType::Custom
-        | EntryType::ServiceTierChange
-        | EntryType::Label
-        | EntryType::Other(_) => {}
+    EntryType::SessionInfo => {
+      // The borrowed span reads exactly what `Value::as_str` read:
+      // a present non-string parses back to `None`, the same
+      // absent-as-`None` the owned `Value` gave (the only reader of
+      // `name`, this arm, pays the span's one parse).
+      acc.name = nonempty_trimmed_string(raw_string(entry.name));
     }
-    Some(())
+    EntryType::SessionState => {
+      if let Some(status) = entry
+        .state
+        .and_then(|raw| serde_json::from_str::<Value>(raw.get()).ok())
+        .as_ref()
+        .and_then(|s| s.get("status"))
+        .and_then(Value::as_str)
+      {
+        acc.state = Some(normalize_state_status(status));
+      }
+    }
+    EntryType::ModelChange => {
+      // The abort arm keeps its exact semantics: a `model_change`
+      // without a string provider or modelId (absent, or present but
+      // not a string) aborts the scan — `raw_string` returns `None`
+      // for both, the same two-step `?` the owned values paid for.
+      acc.model = Some((
+        raw_string(entry.provider)?.into_owned(),
+        raw_string(entry.model_id)?.into_owned(),
+      ));
+    }
+    EntryType::ThinkingLevelChange => {
+      if let Some(level) = nonempty_trimmed_string(raw_string(entry.thinking_level)) {
+        acc.thinking_level = Some(level);
+      }
+    }
+    EntryType::ChildUsageAttributed => {
+      acc.usage_scan.fold_child_attribution(
+        entry.target_id.as_deref(),
+        entry.child_usage.map(Usage::from),
+        entry.aggregate_usage.map(Usage::from),
+      );
+    }
+    EntryType::Compaction | EntryType::BranchSummary => {
+      acc
+        .usage_scan
+        .fold_summarization(entry.usage.map(Usage::from));
+    }
+    EntryType::Message => {
+      acc.message_count += 1;
+      let Some(message) = entry.message else {
+        return Some(());
+      };
+      let first_user = match raw_string(message.role).as_deref().map(MessageRole::parse) {
+        Some(MessageRole::User) => acc.first_message.is_empty(),
+        Some(MessageRole::Assistant) => {
+          acc
+            .usage_scan
+            .fold_assistant(entry.id, message.usage.map(Usage::from));
+          if let (Some(provider), Some(model_id)) =
+            (raw_string(message.provider), raw_string(message.model))
+          {
+            acc.model = Some((provider.into_owned(), model_id.into_owned()));
+          }
+          false
+        }
+        Some(MessageRole::ToolResult | MessageRole::Custom | MessageRole::Other) | None => {
+          return Some(());
+        }
+      };
+      if let Some(timestamp) = raw_u64(message.timestamp) {
+        acc.last_activity_ms = Some(acc.last_activity_ms.unwrap_or(0).max(timestamp));
+      }
+      if first_user || acc.search_text_chars < SESSION_LIST_SEARCH_TEXT_MAX_CHARS {
+        let text = message_content_text(message.content);
+        acc.search_text_chars =
+          append_capped_search_text(&mut acc.all_messages_text, &text, acc.search_text_chars);
+        if first_user {
+          acc.first_message = text;
+        }
+      }
+    }
+    EntryType::CustomMessage
+    | EntryType::Custom
+    | EntryType::ServiceTierChange
+    | EntryType::Label
+    | EntryType::Other(_) => {}
+  }
+  Some(())
 }
 
 /// Most recent valid session for a cwd (port of `findMostRecentSessionForCwd`).
 #[must_use]
 pub fn find_most_recent_session_for_cwd(session_dir: &Path, cwd: &str) -> Option<PathBuf> {
-    list_sessions(session_dir)
-        .into_iter()
-        .find(|info| {
-            !info.cwd.is_empty()
-                && Path::new(&info.cwd).canonicalize().map_or_else(
-                    |_| info.cwd == cwd,
-                    |p| {
-                        p == Path::new(cwd)
-                            .canonicalize()
-                            .unwrap_or_else(|_| PathBuf::from(cwd))
-                    },
-                )
-        })
-        .map(|info| info.path)
+  list_sessions(session_dir)
+    .into_iter()
+    .find(|info| {
+      !info.cwd.is_empty()
+        && Path::new(&info.cwd).canonicalize().map_or_else(
+          |_| info.cwd == cwd,
+          |p| {
+            p == Path::new(cwd)
+              .canonicalize()
+              .unwrap_or_else(|_| PathBuf::from(cwd))
+          },
+        )
+    })
+    .map(|info| info.path)
 }

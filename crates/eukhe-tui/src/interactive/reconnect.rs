@@ -10,7 +10,7 @@ use anyhow::Context as _;
 /// its event receiver), reported back to the interactive loop through a
 /// oneshot.
 pub(super) type ReconnectConnect = tokio::sync::oneshot::Receiver<
-    anyhow::Result<(DaemonClient, mpsc::UnboundedReceiver<DaemonClientEvent>)>,
+  anyhow::Result<(DaemonClient, mpsc::UnboundedReceiver<DaemonClientEvent>)>,
 >;
 
 /// The client reconnect window after an unexpected daemon loss
@@ -25,21 +25,21 @@ const LOST_FIRST_ATTEMPT_MS: u64 = 1_000;
 /// its relaunch: the first attempt, plus that attempt's single connect
 /// (the connect and the hello budgets of [`DaemonClient::connect`]).
 const LOST_RELAUNCH_LATEST_MS: u64 = LOST_FIRST_ATTEMPT_MS
-    + eukhe_client::daemon_client::CONNECT_TIMEOUT_MS
-    + eukhe_client::daemon_client::HELLO_TIMEOUT_MS;
+  + eukhe_client::daemon_client::CONNECT_TIMEOUT_MS
+  + eukhe_client::daemon_client::HELLO_TIMEOUT_MS;
 
 // A worker alive at the loss outlives the relaunch (the worker's lost-exit
 // window derives from this bound).
 const _: () =
-    assert!(LOST_RELAUNCH_LATEST_MS <= eukhe_types::daemon::timing::CLIENT_RELAUNCH_WITHIN_MS);
+  assert!(LOST_RELAUNCH_LATEST_MS <= eukhe_types::daemon::timing::CLIENT_RELAUNCH_WITHIN_MS);
 
 /// How one reconnect attempt reaches the daemon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ConnectLeg {
-    /// Connect once.
-    Connect,
-    /// Relaunch the daemon of this client's build, then connect once.
-    RelaunchThenConnect,
+  /// Connect once.
+  Connect,
+  /// Relaunch the daemon of this client's build, then connect once.
+  RelaunchThenConnect,
 }
 
 /// The connect leg of the next attempt of a `kind` recovery after
@@ -48,50 +48,50 @@ pub(super) enum ConnectLeg {
 /// launcher returns at once when a daemon already runs). An announced
 /// shutdown never relaunches: an explicit stop stays stopped.
 pub(super) fn connect_leg(kind: RecoveryKind, failed_connects: u32) -> ConnectLeg {
-    match kind {
-        RecoveryKind::Lost if failed_connects > 0 => ConnectLeg::RelaunchThenConnect,
-        RecoveryKind::Lost | RecoveryKind::Shutdown => ConnectLeg::Connect,
-    }
+  match kind {
+    RecoveryKind::Lost if failed_connects > 0 => ConnectLeg::RelaunchThenConnect,
+    RecoveryKind::Lost | RecoveryKind::Shutdown => ConnectLeg::Connect,
+  }
 }
 
 /// One reconnect attempt's connect leg: relaunch when armed, then connect.
 pub(super) async fn connect_attempt(
-    launcher: Option<eukhe_client::saved_sessions::SharedDaemonLauncher>,
-    socket_path: &std::path::Path,
+  launcher: Option<eukhe_client::saved_sessions::SharedDaemonLauncher>,
+  socket_path: &std::path::Path,
 ) -> anyhow::Result<(DaemonClient, mpsc::UnboundedReceiver<DaemonClientEvent>)> {
-    if let Some(launcher) = launcher {
-        launcher
-            .ensure()
-            .await
-            .context("relaunch the Eukhe daemon")?;
-    }
-    DaemonClient::connect(socket_path).await
+  if let Some(launcher) = launcher {
+    launcher
+      .ensure()
+      .await
+      .context("relaunch the Eukhe daemon")?;
+  }
+  DaemonClient::connect(socket_path).await
 }
 
 /// What a failed reconnect connect attempt does next.
 pub(super) enum FailureAction {
-    /// A permanent daemon error: surface its notice and stop retrying.
-    Stop { notice: String },
-    /// A transient failure: surface `notice` when it changed and retry.
-    Retry {
-        state: ReconnectLoop,
-        notice: String,
-    },
+  /// A permanent daemon error: surface its notice and stop retrying.
+  Stop { notice: String },
+  /// A transient failure: surface `notice` when it changed and retry.
+  Retry {
+    state: ReconnectLoop,
+    notice: String,
+  },
 }
 
 impl ReconnectLoop {
-    /// Record one failed connect attempt: a permanent daemon error stops
-    /// the driver; any other failure advances the retry backoff.
-    pub(super) fn fail_connect(mut self, error: &anyhow::Error) -> FailureAction {
-        if let Some(notice) = eukhe_client::daemon_build::permanent_daemon_error(error) {
-            return FailureAction::Stop { notice };
-        }
-        self.failed_connects += 1;
-        FailureAction::Retry {
-            state: self.next_attempt(),
-            notice: format!("could not reconnect to the Eukhe daemon: {error:#} -- retrying..."),
-        }
+  /// Record one failed connect attempt: a permanent daemon error stops
+  /// the driver; any other failure advances the retry backoff.
+  pub(super) fn fail_connect(mut self, error: &anyhow::Error) -> FailureAction {
+    if let Some(notice) = eukhe_client::daemon_build::permanent_daemon_error(error) {
+      return FailureAction::Stop { notice };
     }
+    self.failed_connects += 1;
+    FailureAction::Retry {
+      state: self.next_attempt(),
+      notice: format!("could not reconnect to the Eukhe daemon: {error:#} -- retrying..."),
+    }
+  }
 }
 
 /// The reconnect backoff cap.
@@ -123,90 +123,90 @@ const SESSION_RECONNECT_BACKOFF_MAX: Duration = Duration::from_secs(2);
 /// through the supervisor -- which respawns the worker and hands out a
 /// fresh peer ticket -- with the TS backoff inside the TS window.
 pub(super) struct SessionReconnect {
-    pub(super) active_session_id: String,
-    pub(super) deadline: tokio::time::Instant,
-    pub(super) next_attempt: tokio::time::Instant,
-    delay: Duration,
+  pub(super) active_session_id: String,
+  pub(super) deadline: tokio::time::Instant,
+  pub(super) next_attempt: tokio::time::Instant,
+  delay: Duration,
 }
 
 impl SessionReconnect {
-    pub(super) fn start(active_session_id: &str) -> Self {
-        let window = std::env::var(SESSION_RECONNECT_WINDOW_ENV)
-            .ok()
-            .and_then(|ms| ms.parse().ok())
-            .map_or(SESSION_RECONNECT_WINDOW, Duration::from_millis);
-        SessionReconnect {
-            active_session_id: active_session_id.to_string(),
-            deadline: tokio::time::Instant::now() + window,
-            next_attempt: tokio::time::Instant::now(),
-            delay: Duration::from_millis(100),
-        }
+  pub(super) fn start(active_session_id: &str) -> Self {
+    let window = std::env::var(SESSION_RECONNECT_WINDOW_ENV)
+      .ok()
+      .and_then(|ms| ms.parse().ok())
+      .map_or(SESSION_RECONNECT_WINDOW, Duration::from_millis);
+    SessionReconnect {
+      active_session_id: active_session_id.to_string(),
+      deadline: tokio::time::Instant::now() + window,
+      next_attempt: tokio::time::Instant::now(),
+      delay: Duration::from_millis(100),
     }
+  }
 
-    /// The next attempt with doubling backoff (capped).
-    pub(super) fn next_attempt(mut self) -> Self {
-        self.delay = (self.delay * 2).min(SESSION_RECONNECT_BACKOFF_MAX);
-        self.next_attempt = tokio::time::Instant::now() + self.delay;
-        self
-    }
+  /// The next attempt with doubling backoff (capped).
+  pub(super) fn next_attempt(mut self) -> Self {
+    self.delay = (self.delay * 2).min(SESSION_RECONNECT_BACKOFF_MAX);
+    self.next_attempt = tokio::time::Instant::now() + self.delay;
+    self
+  }
 }
 
 /// One session-plane re-attach attempt. Returns the driver to keep (the
 /// next attempt) or `None` when the session is back, the user switched
 /// sessions, or the window closed.
 pub(super) async fn retry_session_attach(
-    session: &mut SessionUi,
-    view: &mut AgentView,
-    state: SessionReconnect,
+  session: &mut SessionUi,
+  view: &mut AgentView,
+  state: SessionReconnect,
 ) -> Option<SessionReconnect> {
-    // The user switched sessions while the link was down: the new attach
-    // owns its own connection, so this driver stops.
-    if state.active_session_id != session.active_session_id {
-        return None;
-    }
-    let Err(error) = session
-        .reattach_session(crate::session_ui::ReattachBy::ActiveId, view)
-        .await
-    else {
-        return None;
-    };
-    if tokio::time::Instant::now() <= state.deadline {
-        return Some(state.next_attempt());
-    }
-    // TS terminal close: the window expired, the last error surfaces as
-    // the closed event's error row, and the UI stays mounted. The next
-    // submit tries the re-attach once more: the supervisor reopens the
-    // session from storage once it can (a disk that filled up has room
-    // again), so a session outlasting the window is not lost to this view.
-    session.error_row(&format!("Daemon reconnection failed: {error}"), view);
-    session.reconnection_failed = Some(error);
-    session.dirty = true;
-    None
+  // The user switched sessions while the link was down: the new attach
+  // owns its own connection, so this driver stops.
+  if state.active_session_id != session.active_session_id {
+    return None;
+  }
+  let Err(error) = session
+    .reattach_session(crate::session_ui::ReattachBy::ActiveId, view)
+    .await
+  else {
+    return None;
+  };
+  if tokio::time::Instant::now() <= state.deadline {
+    return Some(state.next_attempt());
+  }
+  // TS terminal close: the window expired, the last error surfaces as
+  // the closed event's error row, and the UI stays mounted. The next
+  // submit tries the re-attach once more: the supervisor reopens the
+  // session from storage once it can (a disk that filled up has room
+  // again), so a session outlasting the window is not lost to this view.
+  session.error_row(&format!("Daemon reconnection failed: {error}"), view);
+  session.reconnection_failed = Some(error);
+  session.dirty = true;
+  None
 }
 
 /// The full reconnect window ran out: say why the surface is closing.
 pub(super) fn close_expired_recovery(
-    session: &mut SessionUi,
-    view: &mut AgentView,
-    kind: RecoveryKind,
+  session: &mut SessionUi,
+  view: &mut AgentView,
+  kind: RecoveryKind,
 ) {
-    match kind {
-        RecoveryKind::Shutdown => {
-            // TS #2458: the daemon never came back within the reconnect
-            // timeout -- the saved-transcript close (the session file
-            // survives on disk).
-            session.note(
+  match kind {
+    RecoveryKind::Shutdown => {
+      // TS #2458: the daemon never came back within the reconnect
+      // timeout -- the saved-transcript close (the session file
+      // survives on disk).
+      session.note(
                 "The Eukhe daemon shut down while this window was attached. The session transcript remains saved; restart Eukhe and reopen it from Agents View.",
                 view,
             );
-        }
-        RecoveryKind::Lost => {
-            session.note(
-                "could not reconnect to the daemon within 10 minutes -- run `eukhe attach` to resume.",
-                view,
-            );
-        }
     }
+    RecoveryKind::Lost => {
+      session.note(
+        "could not reconnect to the daemon within 10 minutes -- run `eukhe attach` to resume.",
+        view,
+      );
+    }
+  }
 }
 
 /// The interactive loop's full reconnect driver: attempts with backoff
@@ -219,59 +219,59 @@ pub(super) fn close_expired_recovery(
 /// attached window) -- the pane keeps its transcript and editor and
 /// retries instead of dying.
 pub(super) struct ReconnectLoop {
-    pub(super) deadline: tokio::time::Instant,
-    pub(super) next_attempt: tokio::time::Instant,
-    pub(super) delay: Duration,
-    /// The closing that armed this driver: the reattach banner and the
-    /// expiry row follow it.
-    pub(super) kind: RecoveryKind,
-    /// The connects that failed so far: [`connect_leg`] relaunches the
-    /// daemon after the first.
-    pub(super) failed_connects: u32,
-    /// The last connect failure text surfaced, so unchanged failures do
-    /// not repaint the same note.
-    pub(super) last_error: Option<String>,
+  pub(super) deadline: tokio::time::Instant,
+  pub(super) next_attempt: tokio::time::Instant,
+  pub(super) delay: Duration,
+  /// The closing that armed this driver: the reattach banner and the
+  /// expiry row follow it.
+  pub(super) kind: RecoveryKind,
+  /// The connects that failed so far: [`connect_leg`] relaunches the
+  /// daemon after the first.
+  pub(super) failed_connects: u32,
+  /// The last connect failure text surfaced, so unchanged failures do
+  /// not repaint the same note.
+  pub(super) last_error: Option<String>,
 }
 
 impl ReconnectLoop {
-    /// The unexpected-loss driver: the reconnect window with doubling
-    /// backoff and its own expiry row.
-    pub(super) fn start_lost() -> Self {
-        let delay = Duration::from_millis(LOST_FIRST_ATTEMPT_MS);
-        ReconnectLoop {
-            deadline: tokio::time::Instant::now() + RECONNECT_WINDOW,
-            next_attempt: tokio::time::Instant::now() + delay,
-            delay,
-            kind: RecoveryKind::Lost,
-            failed_connects: 0,
-            last_error: None,
-        }
+  /// The unexpected-loss driver: the reconnect window with doubling
+  /// backoff and its own expiry row.
+  pub(super) fn start_lost() -> Self {
+    let delay = Duration::from_millis(LOST_FIRST_ATTEMPT_MS);
+    ReconnectLoop {
+      deadline: tokio::time::Instant::now() + RECONNECT_WINDOW,
+      next_attempt: tokio::time::Instant::now() + delay,
+      delay,
+      kind: RecoveryKind::Lost,
+      failed_connects: 0,
+      last_error: None,
     }
+  }
 
-    /// TS #2458 `reconnectAfterShutdown`: the announced closing. The
-    /// window is the TS reconnect timeout (not the hiccup window -- an
-    /// explicit stop stays stopped), the cadence is
-    /// the TS fixed poll, and the expiry is the saved-transcript close.
-    pub(super) fn start_shutdown() -> Self {
-        ReconnectLoop {
-            deadline: tokio::time::Instant::now() + DAEMON_SHUTDOWN_RECONNECT_WINDOW,
-            next_attempt: tokio::time::Instant::now() + SHUTDOWN_RECONNECT_RETRY,
-            delay: SHUTDOWN_RECONNECT_RETRY,
-            kind: RecoveryKind::Shutdown,
-            failed_connects: 0,
-            last_error: None,
-        }
+  /// TS #2458 `reconnectAfterShutdown`: the announced closing. The
+  /// window is the TS reconnect timeout (not the hiccup window -- an
+  /// explicit stop stays stopped), the cadence is
+  /// the TS fixed poll, and the expiry is the saved-transcript close.
+  pub(super) fn start_shutdown() -> Self {
+    ReconnectLoop {
+      deadline: tokio::time::Instant::now() + DAEMON_SHUTDOWN_RECONNECT_WINDOW,
+      next_attempt: tokio::time::Instant::now() + SHUTDOWN_RECONNECT_RETRY,
+      delay: SHUTDOWN_RECONNECT_RETRY,
+      kind: RecoveryKind::Shutdown,
+      failed_connects: 0,
+      last_error: None,
     }
+  }
 
-    /// The next attempt: doubling backoff (capped) for the hiccup
-    /// window; the shutdown recovery keeps the TS fixed poll.
-    pub(super) fn next_attempt(mut self) -> Self {
-        if !matches!(self.kind, RecoveryKind::Shutdown) {
-            self.delay = (self.delay * 2).min(RECONNECT_BACKOFF_MAX);
-        }
-        self.next_attempt = tokio::time::Instant::now() + self.delay;
-        self
+  /// The next attempt: doubling backoff (capped) for the hiccup
+  /// window; the shutdown recovery keeps the TS fixed poll.
+  pub(super) fn next_attempt(mut self) -> Self {
+    if !matches!(self.kind, RecoveryKind::Shutdown) {
+      self.delay = (self.delay * 2).min(RECONNECT_BACKOFF_MAX);
     }
+    self.next_attempt = tokio::time::Instant::now() + self.delay;
+    self
+  }
 }
 
 /// TS #2458 `reconnectAfterShutdown`'s arming: an announced non-update
@@ -281,91 +281,91 @@ impl ReconnectLoop {
 /// stopped). No-op when the notice is absent (a bare session stop stays
 /// stopped) or a driver already owns the recovery; `true` when it armed.
 pub(super) fn arm_shutdown_recovery(
-    session: &mut SessionUi,
-    view: &mut AgentView,
-    reconnect: &mut Option<ReconnectLoop>,
-    session_reconnect: &mut Option<SessionReconnect>,
+  session: &mut SessionUi,
+  view: &mut AgentView,
+  reconnect: &mut Option<ReconnectLoop>,
+  session_reconnect: &mut Option<SessionReconnect>,
 ) -> bool {
-    if reconnect.is_some() || session.daemon_closing_notice.as_deref() != Some("shutdown") {
-        return false;
-    }
-    session.note_as(
-        "the Eukhe daemon shut down; waiting for it to come back...",
-        crate::chat::StatusKind::Warning,
-        view,
-    );
-    // TS #2458's yield rule: the shutdown recovery owns the run -- a
-    // session-plane retry armed by an earlier direct-link loss would race
-    // it through a dying supervisor, and its expiry would block submits
-    // after a later reconnect lands.
-    *session_reconnect = None;
-    *reconnect = Some(ReconnectLoop::start_shutdown());
-    session.dirty = true;
-    true
+  if reconnect.is_some() || session.daemon_closing_notice.as_deref() != Some("shutdown") {
+    return false;
+  }
+  session.note_as(
+    "the Eukhe daemon shut down; waiting for it to come back...",
+    crate::chat::StatusKind::Warning,
+    view,
+  );
+  // TS #2458's yield rule: the shutdown recovery owns the run -- a
+  // session-plane retry armed by an earlier direct-link loss would race
+  // it through a dying supervisor, and its expiry would block submits
+  // after a later reconnect lands.
+  *session_reconnect = None;
+  *reconnect = Some(ReconnectLoop::start_shutdown());
+  session.dirty = true;
+  true
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use eukhe_client::saved_sessions::{DaemonLauncher, SharedDaemonLauncher};
-    use std::future::Future;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Arc;
+  use super::*;
+  use eukhe_client::saved_sessions::{DaemonLauncher, SharedDaemonLauncher};
+  use std::future::Future;
+  use std::sync::atomic::{AtomicUsize, Ordering};
+  use std::sync::Arc;
 
-    struct OlderLauncher {
-        attempts: Arc<AtomicUsize>,
-        notice: String,
-    }
+  struct OlderLauncher {
+    attempts: Arc<AtomicUsize>,
+    notice: String,
+  }
 
-    impl DaemonLauncher for OlderLauncher {
-        fn ensure(&self) -> impl Future<Output = anyhow::Result<()>> + Send {
-            self.attempts.fetch_add(1, Ordering::SeqCst);
-            let notice = self.notice.clone();
-            async move { Err(anyhow::anyhow!("{notice}")) }
-        }
+  impl DaemonLauncher for OlderLauncher {
+    fn ensure(&self) -> impl Future<Output = anyhow::Result<()>> + Send {
+      self.attempts.fetch_add(1, Ordering::SeqCst);
+      let notice = self.notice.clone();
+      async move { Err(anyhow::anyhow!("{notice}")) }
     }
+  }
 
-    /// A launcher that refuses with the older-client notice stops the
-    /// reconnect driver immediately and keeps the notice text.
-    #[tokio::test]
-    async fn an_older_client_launcher_error_stops_reconnect_with_its_notice() {
-        let attempts = Arc::new(AtomicUsize::new(0));
-        let notice = eukhe_client::daemon_build::older_client_notice(
-            eukhe_client::daemon_build::Build::THIS,
-            eukhe_client::daemon_build::Build {
-                version: "99.0.0",
-                id: "newer-daemon",
-            },
-        );
-        let launcher = OlderLauncher {
-            attempts: Arc::clone(&attempts),
-            notice: notice.clone(),
-        };
-        let Err(error) = connect_attempt(
-            Some(SharedDaemonLauncher::new(launcher)),
-            std::path::Path::new("/tmp/eukhe-reconnect-never-listens.sock"),
-        )
-        .await
-        else {
-            panic!("the older-client launcher error must fail the attempt");
-        };
-        assert_eq!(attempts.load(Ordering::SeqCst), 1);
-        match ReconnectLoop::start_lost().fail_connect(&error) {
-            FailureAction::Stop { notice: shown } => assert_eq!(shown, notice),
-            FailureAction::Retry { .. } => panic!("the older-client error must stop retries"),
-        }
+  /// A launcher that refuses with the older-client notice stops the
+  /// reconnect driver immediately and keeps the notice text.
+  #[tokio::test]
+  async fn an_older_client_launcher_error_stops_reconnect_with_its_notice() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let notice = eukhe_client::daemon_build::older_client_notice(
+      eukhe_client::daemon_build::Build::THIS,
+      eukhe_client::daemon_build::Build {
+        version: "99.0.0",
+        id: "newer-daemon",
+      },
+    );
+    let launcher = OlderLauncher {
+      attempts: Arc::clone(&attempts),
+      notice: notice.clone(),
+    };
+    let Err(error) = connect_attempt(
+      Some(SharedDaemonLauncher::new(launcher)),
+      std::path::Path::new("/tmp/eukhe-reconnect-never-listens.sock"),
+    )
+    .await
+    else {
+      panic!("the older-client launcher error must fail the attempt");
+    };
+    assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    match ReconnectLoop::start_lost().fail_connect(&error) {
+      FailureAction::Stop { notice: shown } => assert_eq!(shown, notice),
+      FailureAction::Retry { .. } => panic!("the older-client error must stop retries"),
     }
+  }
 
-    /// A transient failure still advances the retry and carries its text.
-    #[tokio::test]
-    async fn a_transient_connect_failure_retries_with_its_text() {
-        let error = anyhow::anyhow!("connection refused");
-        match ReconnectLoop::start_lost().fail_connect(&error) {
-            FailureAction::Retry { state, notice } => {
-                assert_eq!(state.failed_connects, 1);
-                assert!(notice.contains("connection refused"));
-            }
-            FailureAction::Stop { .. } => panic!("a refused connect must retry"),
-        }
+  /// A transient failure still advances the retry and carries its text.
+  #[tokio::test]
+  async fn a_transient_connect_failure_retries_with_its_text() {
+    let error = anyhow::anyhow!("connection refused");
+    match ReconnectLoop::start_lost().fail_connect(&error) {
+      FailureAction::Retry { state, notice } => {
+        assert_eq!(state.failed_connects, 1);
+        assert!(notice.contains("connection refused"));
+      }
+      FailureAction::Stop { .. } => panic!("a refused connect must retry"),
     }
+  }
 }

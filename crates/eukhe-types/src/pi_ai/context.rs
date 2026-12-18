@@ -12,11 +12,11 @@ use super::tool::Tool;
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Context {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub system_prompt: Option<String>,
-    pub messages: Vec<Message>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tools: Option<Vec<Tool>>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub system_prompt: Option<String>,
+  pub messages: Vec<Message>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub tools: Option<Vec<Tool>>,
 }
 
 /// Normalized request context passed to providers and API implementations.
@@ -30,27 +30,27 @@ pub struct Context {
 /// deserializable, so a raw [`Context`] cannot become one by accident.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TranscriptContext {
-    messages: Vec<Message>,
+  messages: Vec<Message>,
 }
 
 impl TranscriptContext {
-    /// Brand already-normalized messages. Only the transcript normalizer
-    /// (`normalizeContext`, `collapseSystemMessages`) calls this.
-    #[doc(hidden)]
-    #[must_use]
-    pub fn from_normalized_messages(messages: Vec<Message>) -> Self {
-        Self { messages }
-    }
+  /// Brand already-normalized messages. Only the transcript normalizer
+  /// (`normalizeContext`, `collapseSystemMessages`) calls this.
+  #[doc(hidden)]
+  #[must_use]
+  pub fn from_normalized_messages(messages: Vec<Message>) -> Self {
+    Self { messages }
+  }
 
-    /// The transcript.
-    #[must_use]
-    pub fn messages(&self) -> &[Message] {
-        &self.messages
-    }
+  /// The transcript.
+  #[must_use]
+  pub fn messages(&self) -> &[Message] {
+    &self.messages
+  }
 
-    /// Take the transcript.
-    #[must_use]
-    pub fn into_messages(self) -> Vec<Message> {
-        self.messages
-    }
+  /// Take the transcript.
+  #[must_use]
+  pub fn into_messages(self) -> Vec<Message> {
+    self.messages
+  }
 }

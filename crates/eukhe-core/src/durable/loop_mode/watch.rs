@@ -12,11 +12,11 @@ use super::loop_status;
 pub type LoopUpdates = DocumentUpdates<LoopStatus>;
 
 impl Snapshot for LoopStatus {
-    const KIND: &'static str = LOOP_DOC_KIND;
+  const KIND: &'static str = LOOP_DOC_KIND;
 
-    async fn read(harness: &Harness, id: ConversationId, cx: &Context) -> SessionResult<Self> {
-        loop_status(harness, id, cx).await
-    }
+  async fn read(harness: &Harness, id: ConversationId, cx: &Context) -> SessionResult<Self> {
+    loop_status(harness, id, cx).await
+  }
 }
 
 /// Watch the loop of `conversation_id`: the current status first, then
@@ -26,9 +26,9 @@ impl Snapshot for LoopStatus {
 ///
 /// The Session is closed.
 pub fn watch_loop_updates(
-    harness: &Harness,
-    conversation_id: ConversationId,
-    cx: &Context,
+  harness: &Harness,
+  conversation_id: ConversationId,
+  cx: &Context,
 ) -> SessionResult<LoopUpdates> {
-    watch(harness, conversation_id, cx)
+  watch(harness, conversation_id, cx)
 }

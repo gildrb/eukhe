@@ -26,113 +26,113 @@ const AWS_FILE_ENV: [&str; 2] = ["AWS_SHARED_CREDENTIALS_FILE", "AWS_CONFIG_FILE
 /// What one [`StatePart`] holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StateKind {
-    /// The agent dir (`~/.eukhe`, or `EUKHE_CODING_AGENT_DIR`): the store,
-    /// the record and its anchors, the spend ledgers, the settings, the cron
-    /// jobs, the agent profiles.
-    AgentDir,
-    /// The daemon's and workers' sockets and their locks (`<agent
-    /// dir>/run`).
-    RunDir,
-    /// A credentials file or store Eukhe reads: `auth.json`, the dashboard
-    /// token, the AWS shared files (Bedrock).
-    Credentials,
-    /// The copies and snapshots of agents' work (`<agent dir>-work`): child
-    /// workspaces, check copies, kernel snapshots. A run's own copy is its
-    /// scope; every other copy is state.
-    WorkRoot,
-    /// The directory of Eukhe's running executable.
-    Executables,
-    /// A directory whose entries run later with the user's full access:
-    /// launchd agents (macOS), systemd user units and XDG autostart entries
-    /// (Linux). The user's crontab is reached only through `crontab`, a
-    /// setuid program, never as a path of the user.
-    AutoStart,
+  /// The agent dir (`~/.eukhe`, or `EUKHE_CODING_AGENT_DIR`): the store,
+  /// the record and its anchors, the spend ledgers, the settings, the cron
+  /// jobs, the agent profiles.
+  AgentDir,
+  /// The daemon's and workers' sockets and their locks (`<agent
+  /// dir>/run`).
+  RunDir,
+  /// A credentials file or store Eukhe reads: `auth.json`, the dashboard
+  /// token, the AWS shared files (Bedrock).
+  Credentials,
+  /// The copies and snapshots of agents' work (`<agent dir>-work`): child
+  /// workspaces, check copies, kernel snapshots. A run's own copy is its
+  /// scope; every other copy is state.
+  WorkRoot,
+  /// The directory of Eukhe's running executable.
+  Executables,
+  /// A directory whose entries run later with the user's full access:
+  /// launchd agents (macOS), systemd user units and XDG autostart entries
+  /// (Linux). The user's crontab is reached only through `crontab`, a
+  /// setuid program, never as a path of the user.
+  AutoStart,
 }
 
 /// One part of Eukhe's state: what it holds and where.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatePart {
-    pub kind: StateKind,
-    /// The part's path; a directory part covers everything under it.
-    pub path: PathBuf,
+  pub kind: StateKind,
+  /// The part's path; a directory part covers everything under it.
+  pub path: PathBuf,
 }
 
 /// Where this install keeps what [`state_list`] names.
 pub struct Install<'a> {
-    pub agent_dir: &'a Path,
-    /// The home directory; `None` when it does not resolve (the parts
-    /// under it are then not listed).
-    pub home: Option<&'a Path>,
-    /// The running executable's path; `None` when it does not resolve.
-    pub executable: Option<&'a Path>,
-    /// The base of a relative path in an environment variable.
-    pub cwd: &'a Path,
-    /// The value of an environment variable; `None` when unset.
-    pub env: &'a dyn Fn(&str) -> Option<OsString>,
+  pub agent_dir: &'a Path,
+  /// The home directory; `None` when it does not resolve (the parts
+  /// under it are then not listed).
+  pub home: Option<&'a Path>,
+  /// The running executable's path; `None` when it does not resolve.
+  pub executable: Option<&'a Path>,
+  /// The base of a relative path in an environment variable.
+  pub cwd: &'a Path,
+  /// The value of an environment variable; `None` when unset.
+  pub env: &'a dyn Fn(&str) -> Option<OsString>,
 }
 
 impl Install<'_> {
-    /// The value of the environment variable `name` as a path (`~`
-    /// expanded, a relative path against [`Self::cwd`]); `None` when unset
-    /// or empty.
-    fn env_path(&self, name: &str) -> Option<PathBuf> {
-        let value = (self.env)(name).filter(|value| !value.is_empty())?;
-        Some(self.cwd.join(expand_tilde(&value.to_string_lossy())))
-    }
+  /// The value of the environment variable `name` as a path (`~`
+  /// expanded, a relative path against [`Self::cwd`]); `None` when unset
+  /// or empty.
+  fn env_path(&self, name: &str) -> Option<PathBuf> {
+    let value = (self.env)(name).filter(|value| !value.is_empty())?;
+    Some(self.cwd.join(expand_tilde(&value.to_string_lossy())))
+  }
 }
 
 /// Every part of Eukhe's state for `install`.
 #[must_use]
 pub fn state_list(install: &Install<'_>) -> Vec<StatePart> {
-    let part = |kind, path| StatePart { kind, path };
-    let agent_dir = install.agent_dir;
-    let mut parts = vec![
-        part(StateKind::AgentDir, agent_dir.to_path_buf()),
-        part(StateKind::RunDir, agent_dir.join(RUN_DIR_NAME)),
-        part(StateKind::Credentials, agent_dir.join(AUTH_FILE_NAME)),
-        part(StateKind::Credentials, agent_dir.join(DASHBOARD_TOKEN_FILE)),
-    ];
-    if let Some(home) = install.home {
-        parts.push(part(StateKind::Credentials, home.join(".aws")));
-    }
-    parts.extend(
-        AWS_FILE_ENV
-            .iter()
-            .filter_map(|name| install.env_path(name))
-            .map(|path| part(StateKind::Credentials, path)),
-    );
-    if let Some(work_root) = work_root_of(agent_dir) {
-        parts.push(part(StateKind::WorkRoot, work_root));
-    }
-    if let Some(dir) = install.executable.and_then(Path::parent) {
-        parts.push(part(StateKind::Executables, dir.to_path_buf()));
-    }
-    parts.extend(
-        auto_start_dirs(install)
-            .into_iter()
-            .map(|path| part(StateKind::AutoStart, path)),
-    );
-    parts
+  let part = |kind, path| StatePart { kind, path };
+  let agent_dir = install.agent_dir;
+  let mut parts = vec![
+    part(StateKind::AgentDir, agent_dir.to_path_buf()),
+    part(StateKind::RunDir, agent_dir.join(RUN_DIR_NAME)),
+    part(StateKind::Credentials, agent_dir.join(AUTH_FILE_NAME)),
+    part(StateKind::Credentials, agent_dir.join(DASHBOARD_TOKEN_FILE)),
+  ];
+  if let Some(home) = install.home {
+    parts.push(part(StateKind::Credentials, home.join(".aws")));
+  }
+  parts.extend(
+    AWS_FILE_ENV
+      .iter()
+      .filter_map(|name| install.env_path(name))
+      .map(|path| part(StateKind::Credentials, path)),
+  );
+  if let Some(work_root) = work_root_of(agent_dir) {
+    parts.push(part(StateKind::WorkRoot, work_root));
+  }
+  if let Some(dir) = install.executable.and_then(Path::parent) {
+    parts.push(part(StateKind::Executables, dir.to_path_buf()));
+  }
+  parts.extend(
+    auto_start_dirs(install)
+      .into_iter()
+      .map(|path| part(StateKind::AutoStart, path)),
+  );
+  parts
 }
 
 /// The auto-start directories of this platform.
 #[cfg(target_os = "macos")]
 fn auto_start_dirs(install: &Install<'_>) -> Vec<PathBuf> {
-    install
-        .home
-        .map(|home| home.join("Library/LaunchAgents"))
-        .into_iter()
-        .collect()
+  install
+    .home
+    .map(|home| home.join("Library/LaunchAgents"))
+    .into_iter()
+    .collect()
 }
 
 /// The auto-start directories of this platform: under `XDG_CONFIG_HOME`,
 /// else `~/.config`.
 #[cfg(not(target_os = "macos"))]
 fn auto_start_dirs(install: &Install<'_>) -> Vec<PathBuf> {
-    let config = install
-        .env_path("XDG_CONFIG_HOME")
-        .or_else(|| install.home.map(|home| home.join(".config")));
-    config.map_or_default(|config| vec![config.join("systemd/user"), config.join("autostart")])
+  let config = install
+    .env_path("XDG_CONFIG_HOME")
+    .or_else(|| install.home.map(|home| home.join(".config")));
+  config.map_or_default(|config| vec![config.join("systemd/user"), config.join("autostart")])
 }
 
 #[cfg(test)]

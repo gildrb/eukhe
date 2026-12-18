@@ -18,7 +18,7 @@ pub type ImagesOutputContent = UserContentBlock;
 /// Input of an image-generation request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImagesContext {
-    pub input: Vec<ImagesInputContent>,
+  pub input: Vec<ImagesInputContent>,
 }
 
 string_enum! {
@@ -34,17 +34,17 @@ string_enum! {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AssistantImages {
-    pub api: ImageApi,
-    pub provider: ProviderId,
-    pub model: Arc<str>,
-    pub output: Vec<ImagesOutputContent>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub response_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub usage: Option<Usage>,
-    pub stop_reason: ImagesStopReason,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error_message: Option<String>,
-    /// Unix timestamp in milliseconds.
-    pub timestamp: u64,
+  pub api: ImageApi,
+  pub provider: ProviderId,
+  pub model: Arc<str>,
+  pub output: Vec<ImagesOutputContent>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub response_id: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub usage: Option<Usage>,
+  pub stop_reason: ImagesStopReason,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub error_message: Option<String>,
+  /// Unix timestamp in milliseconds.
+  pub timestamp: u64,
 }

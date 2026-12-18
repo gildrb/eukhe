@@ -18,56 +18,56 @@ use std::path::PathBuf;
 /// (it is the record of what the loader must accept), so the comparison
 /// canonicalizes that one known alias instead of asserting identity on it.
 fn canonicalize_foreign_spelling(mut value: Value) -> Value {
-    if let Some(stop_reason) = value
-        .get_mut("message")
-        .and_then(Value::as_object_mut)
-        .and_then(|message| message.get_mut("stopReason"))
-    {
-        if stop_reason == "tool_calls" {
-            *stop_reason = Value::String("toolUse".to_string());
-        }
+  if let Some(stop_reason) = value
+    .get_mut("message")
+    .and_then(Value::as_object_mut)
+    .and_then(|message| message.get_mut("stopReason"))
+  {
+    if stop_reason == "tool_calls" {
+      *stop_reason = Value::String("toolUse".to_string());
     }
-    value
+  }
+  value
 }
 
 fn roundtrip_file(path: &std::path::Path) -> usize {
-    let data = std::fs::read_to_string(path).expect("read session file");
-    let mut lines = 0usize;
-    for (n, line) in data.lines().enumerate() {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        let parsed: FileEntry = serde_json::from_str(line)
-            .unwrap_or_else(|e| panic!("{}:{}: deserialize failed: {e}", path.display(), n + 1));
-        let reserialized = serde_json::to_string(&parsed).expect("serialize entry");
-        let original: Value = serde_json::from_str(line).unwrap();
-        let roundtripped: Value = serde_json::from_str(&reserialized).unwrap();
-        assert_eq!(
-            canonicalize_foreign_spelling(original),
-            roundtripped,
-            "{}:{}: round trip changed the value\n  {}\n  {}",
-            path.display(),
-            n + 1,
-            line,
-            reserialized
-        );
-        lines += 1;
+  let data = std::fs::read_to_string(path).expect("read session file");
+  let mut lines = 0usize;
+  for (n, line) in data.lines().enumerate() {
+    let line = line.trim();
+    if line.is_empty() {
+      continue;
     }
-    lines
+    let parsed: FileEntry = serde_json::from_str(line)
+      .unwrap_or_else(|e| panic!("{}:{}: deserialize failed: {e}", path.display(), n + 1));
+    let reserialized = serde_json::to_string(&parsed).expect("serialize entry");
+    let original: Value = serde_json::from_str(line).unwrap();
+    let roundtripped: Value = serde_json::from_str(&reserialized).unwrap();
+    assert_eq!(
+      canonicalize_foreign_spelling(original),
+      roundtripped,
+      "{}:{}: round trip changed the value\n  {}\n  {}",
+      path.display(),
+      n + 1,
+      line,
+      reserialized
+    );
+    lines += 1;
+  }
+  lines
 }
 
 #[test]
 fn committed_fixture_roundtrips() {
-    let mut lines = 0usize;
-    for entry in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data")).unwrap() {
-        let path = entry.unwrap().path();
-        if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
-            continue;
-        }
-        lines += roundtrip_file(&path);
+  let mut lines = 0usize;
+  for entry in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data")).unwrap() {
+    let path = entry.unwrap().path();
+    if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+      continue;
     }
-    assert!(lines > 0, "no fixture lines found to verify");
+    lines += roundtrip_file(&path);
+  }
+  assert!(lines > 0, "no fixture lines found to verify");
 }
 
 /// Live sessions are opt-in: they are real user data whose presence and
@@ -76,33 +76,31 @@ fn committed_fixture_roundtrips() {
 /// `EUKHE_TYPES_SESSIONS_DIR` pointing at a sessions tree) to sweep them.
 #[test]
 fn live_captured_sessions_roundtrip_losslessly() {
-    if std::env::var_os("EUKHE_TYPES_LIVE_SESSIONS").as_deref() != Some(std::ffi::OsStr::new("1")) {
-        eprintln!("EUKHE_TYPES_LIVE_SESSIONS not set; skipping live-data sweep");
-        return;
+  if std::env::var_os("EUKHE_TYPES_LIVE_SESSIONS").as_deref() != Some(std::ffi::OsStr::new("1")) {
+    eprintln!("EUKHE_TYPES_LIVE_SESSIONS not set; skipping live-data sweep");
+    return;
+  }
+  let dir = std::env::var_os("EUKHE_TYPES_SESSIONS_DIR")
+    .map(PathBuf::from)
+    .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".eukhe").join("sessions")))
+    .unwrap_or_else(|| panic!("EUKHE_TYPES_LIVE_SESSIONS=1 but no sessions dir configured"));
+  assert!(dir.is_dir(), "sessions dir not found: {}", dir.display());
+  let mut files = 0usize;
+  let mut lines = 0usize;
+  let mut stack = vec![dir];
+  while let Some(dir) = stack.pop() {
+    let entries = std::fs::read_dir(&dir).expect("read sessions dir");
+    for entry in entries {
+      let entry = entry.expect("dir entry");
+      let path = entry.path();
+      if path.is_dir() {
+        stack.push(path);
+      } else if path.extension().and_then(|e| e.to_str()) == Some("jsonl") {
+        lines += roundtrip_file(&path);
+        files += 1;
+      }
     }
-    let dir = std::env::var_os("EUKHE_TYPES_SESSIONS_DIR")
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".eukhe").join("sessions"))
-        })
-        .unwrap_or_else(|| panic!("EUKHE_TYPES_LIVE_SESSIONS=1 but no sessions dir configured"));
-    assert!(dir.is_dir(), "sessions dir not found: {}", dir.display());
-    let mut files = 0usize;
-    let mut lines = 0usize;
-    let mut stack = vec![dir];
-    while let Some(dir) = stack.pop() {
-        let entries = std::fs::read_dir(&dir).expect("read sessions dir");
-        for entry in entries {
-            let entry = entry.expect("dir entry");
-            let path = entry.path();
-            if path.is_dir() {
-                stack.push(path);
-            } else if path.extension().and_then(|e| e.to_str()) == Some("jsonl") {
-                lines += roundtrip_file(&path);
-                files += 1;
-            }
-        }
-    }
-    assert!(files > 0, "no session files found to verify");
-    eprintln!("round-tripped {lines} lines across {files} session files");
+  }
+  assert!(files > 0, "no session files found to verify");
+  eprintln!("round-tripped {lines} lines across {files} session files");
 }

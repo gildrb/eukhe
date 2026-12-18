@@ -13,25 +13,25 @@ const CROWN: &str = r#"{
 
 #[test]
 fn crown_serde_format_and_paths() -> Result<(), serde_json::Error> {
-    let value: serde_json::Value = serde_json::from_str(CROWN)?;
-    let crown: Crown = serde_json::from_value(value.clone())?;
-    assert_eq!(serde_json::to_value(&crown)?, value);
+  let value: serde_json::Value = serde_json::from_str(CROWN)?;
+  let crown: Crown = serde_json::from_value(value.clone())?;
+  assert_eq!(serde_json::to_value(&crown)?, value);
 
-    assert_eq!(
-        crown.tree.at(&[Dir::Left]).map(|node| node.info().status),
-        Some(Status::Finished)
-    );
-    assert_eq!(
-        crown.tree.at(&[Dir::Right]).map(|node| node.info().status),
-        Some(Status::Failed)
-    );
-    assert_eq!(crown.helps[0].at, [Dir::Right]);
-    assert_eq!(crown.helps[0].status, Status::Cancelled);
-    Ok(())
+  assert_eq!(
+    crown.tree.at(&[Dir::Left]).map(|node| node.info().status),
+    Some(Status::Finished)
+  );
+  assert_eq!(
+    crown.tree.at(&[Dir::Right]).map(|node| node.info().status),
+    Some(Status::Failed)
+  );
+  assert_eq!(crown.helps[0].at, [Dir::Right]);
+  assert_eq!(crown.helps[0].status, Status::Cancelled);
+  Ok(())
 }
 
 #[test]
 fn crown_leaf_requires_tuple_info() {
-    let missing_info = r#"{"tree":{"kind":"leaf"},"helps":[]}"#;
-    assert!(serde_json::from_str::<Crown>(missing_info).is_err());
+  let missing_info = r#"{"tree":{"kind":"leaf"},"helps":[]}"#;
+  assert!(serde_json::from_str::<Crown>(missing_info).is_err());
 }

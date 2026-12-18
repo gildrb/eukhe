@@ -4,41 +4,41 @@ use eukhe_chord::json::JsonValue;
 use serde_json::json;
 
 use super::{
-    at, commit, create_root, cx, entry, id, ids, j, mint, n, ok, q, rejects, v, with, Cases, ROOT,
+  at, commit, create_root, cx, entry, id, ids, j, mint, n, ok, q, rejects, v, with, Cases, ROOT,
 };
 use crate::types::Cursor;
 
 pub(super) fn add_cases(cases: &mut Cases) {
-    add_commit_cases(cases);
-    add_detach_cases(cases);
-    add_entry_cases(cases);
-    add_conversation_cases(cases);
-    add_fork_history_case(cases);
+  add_commit_cases(cases);
+  add_detach_cases(cases);
+  add_entry_cases(cases);
+  add_conversation_cases(cases);
+  add_fork_history_case(cases);
 }
 
 fn add_commit_cases(cases: &mut Cases) {
-    cases.case(
-        "reserves ID 1 for the immutable root conversation",
-        |storage| async move {
-            let s = &*storage;
-            assert_eq!(mint(s).await, 2);
-            assert_eq!(create_root(s).await, ROOT);
-            assert_eq!(
-                j(&ok(s.conversation(id(ROOT), cx()).await)),
-                v(json!({ "id": ROOT }))
-            );
-            rejects(
-                commit(
-                    s,
-                    json!([{ "type": "conversation", "value": { "id": ROOT } }]),
-                ),
-                &format!("ID {ROOT} already belongs to conversation"),
-            )
-            .await;
-        },
-    );
+  cases.case(
+    "reserves ID 1 for the immutable root conversation",
+    |storage| async move {
+      let s = &*storage;
+      assert_eq!(mint(s).await, 2);
+      assert_eq!(create_root(s).await, ROOT);
+      assert_eq!(
+        j(&ok(s.conversation(id(ROOT), cx()).await)),
+        v(json!({ "id": ROOT }))
+      );
+      rejects(
+        commit(
+          s,
+          json!([{ "type": "conversation", "value": { "id": ROOT } }]),
+        ),
+        &format!("ID {ROOT} already belongs to conversation"),
+      )
+      .await;
+    },
+  );
 
-    cases.case(
+  cases.case(
         "commits mixed table writes atomically and rolls all of them back on failure",
         |storage| async move {
             let s = &*storage;
@@ -118,66 +118,68 @@ fn add_commit_cases(cases: &mut Cases) {
 /// object after commit" becomes copy-on-write mutation of the shared
 /// [`JsonValue`]s the writes were built from, and of values read back.
 fn add_detach_cases(cases: &mut Cases) {
-    cases.case(
-        "detaches retained writes and every returned record",
-        |storage| async move {
-            let s = &*storage;
-            let root_id = create_root(s).await;
-            let entry_id = mint(s).await;
-            let task_id = mint(s).await;
-            let submission_id = mint(s).await;
-            let mut entry_data = v(json!({ "nested": [1, 2] }));
-            let mut checkpoint = v(json!({ "phase": "ready", "nested": { "count": 1 } }));
-            let mut detail = v(json!({ "codes": ["initial"] }));
-            let stored_entry = entry(entry_id, root_id, "note", json!({ "data": entry_data }));
-            let stored_task = with(
-                super::pending_task(task_id, root_id),
-                json!({ "state": { "status": "pending", "checkpoint": checkpoint } }),
-            );
-            let stored_input = json!({
-                "id": submission_id,
-                "conversationId": root_id,
-                "type": "input",
-                "status": "unanswered",
-                "reason": "failed",
-                "detail": detail,
-            });
-            ok(commit(
-                s,
-                json!([
-                    { "type": "entry", "value": stored_entry },
-                    { "type": "task", "value": stored_task },
-                    { "type": "submission", "value": stored_input },
-                ]),
-            )
-            .await);
+  cases.case(
+    "detaches retained writes and every returned record",
+    |storage| async move {
+      let s = &*storage;
+      let root_id = create_root(s).await;
+      let entry_id = mint(s).await;
+      let task_id = mint(s).await;
+      let submission_id = mint(s).await;
+      let mut entry_data = v(json!({ "nested": [1, 2] }));
+      let mut checkpoint = v(json!({ "phase": "ready", "nested": { "count": 1 } }));
+      let mut detail = v(json!({ "codes": ["initial"] }));
+      let stored_entry = entry(entry_id, root_id, "note", json!({ "data": entry_data }));
+      let stored_task = with(
+        super::pending_task(task_id, root_id),
+        json!({ "state": { "status": "pending", "checkpoint": checkpoint } }),
+      );
+      let stored_input = json!({
+          "id": submission_id,
+          "conversationId": root_id,
+          "type": "input",
+          "status": "unanswered",
+          "reason": "failed",
+          "detail": detail,
+      });
+      ok(
+        commit(
+          s,
+          json!([
+              { "type": "entry", "value": stored_entry },
+              { "type": "task", "value": stored_task },
+              { "type": "submission", "value": stored_input },
+          ]),
+        )
+        .await,
+      );
 
-            push(at(&mut entry_data, &["nested"]), v(3));
-            set(at(&mut checkpoint, &["nested"]), "count", v(2));
-            push(at(&mut detail, &["codes"]), v("mutated"));
-            assert_detached(s, entry_id, task_id, submission_id).await;
+      push(at(&mut entry_data, &["nested"]), v(3));
+      set(at(&mut checkpoint, &["nested"]), "count", v(2));
+      push(at(&mut detail, &["codes"]), v("mutated"));
+      assert_detached(s, entry_id, task_id, submission_id).await;
 
-            let mut read_entry = j(&ok(s.entry(id(entry_id), cx()).await));
-            push(at(&mut read_entry, &["entry", "data", "nested"]), v(9));
-            let mut read_task = j(&ok(s.task(id(task_id), cx()).await));
-            if read_task["state"]["status"].as_str() != Some("terminal") {
-                set(
-                    at(&mut read_task, &["state", "checkpoint", "nested"]),
-                    "count",
-                    v(9),
-                );
-            }
-            let mut read_input = j(&ok(s.submission(id(submission_id), cx()).await));
-            push(
-                at(&mut read_input, &["detail", "codes"]),
-                v("read mutation"),
-            );
+      let mut read_entry = j(&ok(s.entry(id(entry_id), cx()).await));
+      push(at(&mut read_entry, &["entry", "data", "nested"]), v(9));
+      let mut read_task = j(&ok(s.task(id(task_id), cx()).await));
+      if read_task["state"]["status"].as_str() != Some("terminal") {
+        set(
+          at(&mut read_task, &["state", "checkpoint", "nested"]),
+          "count",
+          v(9),
+        );
+      }
+      let mut read_input = j(&ok(s.submission(id(submission_id), cx()).await));
+      push(
+        at(&mut read_input, &["detail", "codes"]),
+        v("read mutation"),
+      );
 
-            assert_detached(s, entry_id, task_id, submission_id).await;
-        },
-    );
+      assert_detached(s, entry_id, task_id, submission_id).await;
+    },
+  );
 
-    cases.case(
+  cases.case(
         "detaches prototype-like JSON keys without changing object prototypes",
         |storage| async move {
             let s = &*storage;
@@ -215,137 +217,145 @@ fn add_detach_cases(cases: &mut Cases) {
 }
 
 async fn assert_detached(
-    s: &dyn crate::types::Storage,
-    entry_id: u64,
-    task_id: u64,
-    submission_id: u64,
+  s: &dyn crate::types::Storage,
+  entry_id: u64,
+  task_id: u64,
+  submission_id: u64,
 ) {
-    assert_eq!(
-        j(&ok(s.entry(id(entry_id), cx()).await))["entry"]["data"],
-        v(json!({ "nested": [1, 2] }))
-    );
-    assert_eq!(
-        j(&ok(s.task(id(task_id), cx()).await))["state"],
-        v(
-            json!({ "status": "pending", "checkpoint": { "phase": "ready", "nested": { "count": 1 } } })
-        )
-    );
-    assert_eq!(
-        j(&ok(s.submission(id(submission_id), cx()).await))["detail"],
-        v(json!({ "codes": ["initial"] }))
-    );
+  assert_eq!(
+    j(&ok(s.entry(id(entry_id), cx()).await))["entry"]["data"],
+    v(json!({ "nested": [1, 2] }))
+  );
+  assert_eq!(
+    j(&ok(s.task(id(task_id), cx()).await))["state"],
+    v(json!({ "status": "pending", "checkpoint": { "phase": "ready", "nested": { "count": 1 } } }))
+  );
+  assert_eq!(
+    j(&ok(s.submission(id(submission_id), cx()).await))["detail"],
+    v(json!({ "codes": ["initial"] }))
+  );
 }
 
 /// `array.push(item)` on a copy-on-write JSON array.
 #[track_caller]
 fn push(array: &mut JsonValue, item: JsonValue) {
-    array.as_array_mut().expect("an array").push(item);
+  array.as_array_mut().expect("an array").push(item);
 }
 
 /// `object[key] = value` on a copy-on-write JSON object.
 #[track_caller]
 fn set(object: &mut JsonValue, key: &str, value: JsonValue) {
-    object
-        .as_object_mut()
-        .expect("an object")
-        .insert(key, value);
+  object
+    .as_object_mut()
+    .expect("an object")
+    .insert(key, value);
 }
 
 fn add_entry_cases(cases: &mut Cases) {
-    cases.case(
-        "indexes entries committed out of ID order",
-        |storage| async move {
-            let s = &*storage;
-            let root_id = create_root(s).await;
-            ok(commit(
-            s,
-            json!([
-                { "type": "entry", "value": entry(30, root_id, "message", json!({})) },
-                { "type": "entry", "value": entry(10, root_id, "message", json!({})) },
-                { "type": "entry", "value": entry(20, root_id, "marker", json!({ "head": 10 })) },
-            ]),
+  cases.case(
+    "indexes entries committed out of ID order",
+    |storage| async move {
+      let s = &*storage;
+      let root_id = create_root(s).await;
+      ok(
+        commit(
+          s,
+          json!([
+              { "type": "entry", "value": entry(30, root_id, "message", json!({})) },
+              { "type": "entry", "value": entry(10, root_id, "message", json!({})) },
+              { "type": "entry", "value": entry(20, root_id, "marker", json!({ "head": 10 })) },
+          ]),
         )
-        .await);
+        .await,
+      );
 
-            let page = ok(s
-                .scan_entries(&q(json!({ "conversationId": root_id })), 10, None, cx())
-                .await);
-            assert_eq!(ids(&page.items), v(json!([30, 20, 10])));
-            assert_eq!(
-                j(&ok(s
-                    .find_latest_head_marker(id(root_id), None, cx())
-                    .await))["id"],
-                v(20)
-            );
-        },
-    );
+      let page = ok(
+        s.scan_entries(&q(json!({ "conversationId": root_id })), 10, None, cx())
+          .await,
+      );
+      assert_eq!(ids(&page.items), v(json!([30, 20, 10])));
+      assert_eq!(
+        j(&ok(
+          s.find_latest_head_marker(id(root_id), None, cx()).await
+        ))["id"],
+        v(20)
+      );
+    },
+  );
 
-    cases.case(
-        "continues an entry cursor below its last item after a newer commit",
-        |storage| async move {
-            let s = &*storage;
-            let root_id = create_root(s).await;
-            let oldest_id = mint(s).await;
-            let middle_id = mint(s).await;
-            let newest_id = mint(s).await;
-            ok(commit(
-                s,
-                json!([
-                    { "type": "entry", "value": entry(oldest_id, root_id, "message", json!({})) },
-                    { "type": "entry", "value": entry(middle_id, root_id, "message", json!({})) },
-                    { "type": "entry", "value": entry(newest_id, root_id, "message", json!({})) },
-                ]),
-            )
-            .await);
+  cases.case(
+    "continues an entry cursor below its last item after a newer commit",
+    |storage| async move {
+      let s = &*storage;
+      let root_id = create_root(s).await;
+      let oldest_id = mint(s).await;
+      let middle_id = mint(s).await;
+      let newest_id = mint(s).await;
+      ok(
+        commit(
+          s,
+          json!([
+              { "type": "entry", "value": entry(oldest_id, root_id, "message", json!({})) },
+              { "type": "entry", "value": entry(middle_id, root_id, "message", json!({})) },
+              { "type": "entry", "value": entry(newest_id, root_id, "message", json!({})) },
+          ]),
+        )
+        .await,
+      );
 
-            let query = q(json!({ "conversationId": root_id }));
-            let first = ok(s.scan_entries(&query, 2, None, cx()).await);
-            assert_eq!(ids(&first.items), v(json!([newest_id, middle_id])));
-            let appended_id = mint(s).await;
-            ok(commit(
-                s,
-                json!([{ "type": "entry", "value": entry(appended_id, root_id, "message", json!({})) }]),
-            )
-            .await);
-            let second = ok(s.scan_entries(&query, 2, first.next.as_ref(), cx()).await);
-            assert_eq!(ids(&second.items), v(json!([oldest_id])));
-            assert!(second.next.is_none());
-        },
-    );
+      let query = q(json!({ "conversationId": root_id }));
+      let first = ok(s.scan_entries(&query, 2, None, cx()).await);
+      assert_eq!(ids(&first.items), v(json!([newest_id, middle_id])));
+      let appended_id = mint(s).await;
+      ok(
+        commit(
+          s,
+          json!([{ "type": "entry", "value": entry(appended_id, root_id, "message", json!({})) }]),
+        )
+        .await,
+      );
+      let second = ok(s.scan_entries(&query, 2, first.next.as_ref(), cx()).await);
+      assert_eq!(ids(&second.items), v(json!([oldest_id])));
+      assert!(second.next.is_none());
+    },
+  );
 }
 
 fn add_conversation_cases(cases: &mut Cases) {
-    cases.case(
-        "paginates conversations by opaque cursor in ascending ID order",
-        |storage| async move {
-            let s = &*storage;
-            let root_id = create_root(s).await;
-            let second_id = mint(s).await;
-            let third_id = mint(s).await;
-            ok(commit(
-                s,
-                json!([
-                    { "type": "conversation", "value": { "id": third_id } },
-                    { "type": "conversation", "value": { "id": second_id } },
-                ]),
-            )
-            .await);
+  cases.case(
+    "paginates conversations by opaque cursor in ascending ID order",
+    |storage| async move {
+      let s = &*storage;
+      let root_id = create_root(s).await;
+      let second_id = mint(s).await;
+      let third_id = mint(s).await;
+      ok(
+        commit(
+          s,
+          json!([
+              { "type": "conversation", "value": { "id": third_id } },
+              { "type": "conversation", "value": { "id": second_id } },
+          ]),
+        )
+        .await,
+      );
 
-            let query = q(json!({}));
-            let first = ok(s.scan_conversations(&query, 2, None, cx()).await);
-            assert_eq!(ids(&first.items), v(json!([root_id, second_id])));
-            let next = first.next.as_ref().expect("a next cursor");
-            let round_tripped: Cursor =
-                q(JsonValue::parse(&j(next).to_string()).expect("cursor JSON parses"));
-            let second = ok(s
-                .scan_conversations(&query, 2, Some(&round_tripped), cx())
-                .await);
-            assert_eq!(ids(&second.items), v(json!([third_id])));
-            assert!(second.next.is_none());
-        },
-    );
+      let query = q(json!({}));
+      let first = ok(s.scan_conversations(&query, 2, None, cx()).await);
+      assert_eq!(ids(&first.items), v(json!([root_id, second_id])));
+      let next = first.next.as_ref().expect("a next cursor");
+      let round_tripped: Cursor =
+        q(JsonValue::parse(&j(next).to_string()).expect("cursor JSON parses"));
+      let second = ok(
+        s.scan_conversations(&query, 2, Some(&round_tripped), cx())
+          .await,
+      );
+      assert_eq!(ids(&second.items), v(json!([third_id])));
+      assert!(second.next.is_none());
+    },
+  );
 
-    cases.case(
+  cases.case(
         "filters and pages conversations by durable owner edges",
         |storage| async move {
             let s = &*storage;
@@ -401,7 +411,7 @@ fn add_conversation_cases(cases: &mut Cases) {
 
 #[expect(clippy::too_many_lines, reason = "one TS conformance case, kept whole")]
 fn add_fork_history_case(cases: &mut Cases) {
-    cases.case(
+  cases.case(
         "scans deep fork history newest-first through every ancestor cap",
         |storage| async move {
             let s = &*storage;

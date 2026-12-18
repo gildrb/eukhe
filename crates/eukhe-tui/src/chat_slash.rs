@@ -22,248 +22,249 @@ use crate::{Line, Span};
 /// token must not open a transparent gap in it.
 #[must_use]
 pub fn render_slash_command(text: &str, theme: &Theme, width: usize) -> Vec<Line> {
-    let gutter = Gutter::User;
-    let bg = theme.bg_style(ThemeBg::UserMessageBg);
-    let mut mark = Some(Span::styled(
-        crate::glyphs::MARK_USER,
-        bg.patch(theme.fg_style(ThemeColor::Accent)),
-    ));
-    let mut lines: Vec<Line> = source_paragraphs(text, theme)
-        .iter()
-        .flat_map(|paragraph| crate::width::wrap_line(paragraph, gutter.body_width(width)))
-        .collect();
-    if lines.is_empty() {
-        lines.push(Vec::new());
-    }
-    let mut rows: Vec<Line> = lines
-        .into_iter()
-        .map(|line| {
-            let row: Line = match mark.take() {
-                Some(mark) => gutter.lead(Some(mark), theme),
-                None => gutter.hang(theme),
-            }
-            .into_iter()
-            .chain(line)
-            .map(|span| Span::styled(span.content, bg.patch(span.style)))
-            .collect();
-            crate::chat::pad_to(row, width, bg)
-        })
-        .collect();
-    // Zone markers on the echo block (TS `SlashCommandMessageComponent`);
-    // result rows render unmarked.
-    crate::osc133::mark_message(&mut rows);
-    rows
+  let gutter = Gutter::User;
+  let bg = theme.bg_style(ThemeBg::UserMessageBg);
+  let mut mark = Some(Span::styled(
+    crate::glyphs::MARK_USER,
+    bg.patch(theme.fg_style(ThemeColor::Accent)),
+  ));
+  let mut lines: Vec<Line> = source_paragraphs(text, theme)
+    .iter()
+    .flat_map(|paragraph| crate::width::wrap_line(paragraph, gutter.body_width(width)))
+    .collect();
+  if lines.is_empty() {
+    lines.push(Vec::new());
+  }
+  let mut rows: Vec<Line> = lines
+    .into_iter()
+    .map(|line| {
+      let row: Line = match mark.take() {
+        Some(mark) => gutter.lead(Some(mark), theme),
+        None => gutter.hang(theme),
+      }
+      .into_iter()
+      .chain(line)
+      .map(|span| Span::styled(span.content, bg.patch(span.style)))
+      .collect();
+      crate::chat::pad_to(row, width, bg)
+    })
+    .collect();
+  // Zone markers on the echo block (TS `SlashCommandMessageComponent`);
+  // result rows render unmarked.
+  crate::osc133::mark_message(&mut rows);
+  rows
 }
 
 /// Styled source paragraphs shared by rendering and exact row measurement.
 fn source_paragraphs(text: &str, theme: &Theme) -> Vec<Line> {
-    // The styled source line: the accent and token spans over the typed
-    // text (default foreground between them, TS `styleOther` identity).
-    let mut styled: Line = Vec::new();
-    let mut offset = 0usize;
-    for span in crate::prompt_highlight::slash_command_source_spans(text) {
-        if span.start > offset {
-            styled.push(Span::raw(crate::prompt_highlight::char_slice(
-                text, offset, span.start,
-            )));
-        }
-        styled.push(theme.fg(
-            span.color,
-            crate::prompt_highlight::char_slice(text, span.start, span.end),
-        ));
-        offset = span.end;
+  // The styled source line: the accent and token spans over the typed
+  // text (default foreground between them, TS `styleOther` identity).
+  let mut styled: Line = Vec::new();
+  let mut offset = 0usize;
+  for span in crate::prompt_highlight::slash_command_source_spans(text) {
+    if span.start > offset {
+      styled.push(Span::raw(crate::prompt_highlight::char_slice(
+        text, offset, span.start,
+      )));
     }
-    let total = text.chars().count();
-    if offset < total {
-        styled.push(Span::raw(crate::prompt_highlight::char_slice(
-            text, offset, total,
-        )));
+    styled.push(theme.fg(
+      span.color,
+      crate::prompt_highlight::char_slice(text, span.start, span.end),
+    ));
+    offset = span.end;
+  }
+  let total = text.chars().count();
+  if offset < total {
+    styled.push(Span::raw(crate::prompt_highlight::char_slice(
+      text, offset, total,
+    )));
+  }
+  // Wrap the styled line (TS wraps the styled string), splitting on the
+  // source newlines like `wrapTextWithAnsi` splits input lines.
+  let mut paragraphs: Vec<Line> = vec![Vec::new()];
+  for span in &styled {
+    for (index, part) in span.content.split('\n').enumerate() {
+      if index > 0 {
+        paragraphs.push(Vec::new());
+      }
+      if !part.is_empty() {
+        paragraphs
+          .last_mut()
+          .expect("paragraph list starts non-empty")
+          .push(Span::styled(part, span.style));
+      }
     }
-    // Wrap the styled line (TS wraps the styled string), splitting on the
-    // source newlines like `wrapTextWithAnsi` splits input lines.
-    let mut paragraphs: Vec<Line> = vec![Vec::new()];
-    for span in &styled {
-        for (index, part) in span.content.split('\n').enumerate() {
-            if index > 0 {
-                paragraphs.push(Vec::new());
-            }
-            if !part.is_empty() {
-                paragraphs
-                    .last_mut()
-                    .expect("paragraph list starts non-empty")
-                    .push(Span::styled(part, span.style));
-            }
-        }
-    }
-    paragraphs
+  }
+  paragraphs
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::osc133;
-    use crate::style::Style;
-    use crate::theme::{ColorMode, Theme, ThemeColor};
+  use super::*;
+  use crate::osc133;
+  use crate::style::Style;
+  use crate::theme::{ColorMode, Theme, ThemeColor};
 
-    fn theme() -> Theme {
-        Theme::builtin("forge", ColorMode::TrueColor)
-    }
+  fn theme() -> Theme {
+    Theme::builtin("forge", ColorMode::TrueColor)
+  }
 
-    /// The echo rows without their zone markers.
-    fn echo_rows(text: &str, width: usize) -> Vec<Line> {
-        render_slash_command(text, &theme(), width)
-            .into_iter()
-            .map(|mut row| {
-                osc133::strip(&mut row);
-                row
-            })
-            .collect()
-    }
+  /// The echo rows without their zone markers.
+  fn echo_rows(text: &str, width: usize) -> Vec<Line> {
+    render_slash_command(text, &theme(), width)
+      .into_iter()
+      .map(|mut row| {
+        osc133::strip(&mut row);
+        row
+      })
+      .collect()
+  }
 
-    fn plain(rows: &[Line]) -> Vec<String> {
-        rows.iter()
-            .map(|l| l.iter().map(|s| s.content.as_str()).collect::<String>())
-            .collect()
-    }
+  fn plain(rows: &[Line]) -> Vec<String> {
+    rows
+      .iter()
+      .map(|l| l.iter().map(|s| s.content.as_str()).collect::<String>())
+      .collect()
+  }
 
-    /// The echo sits in the user header's gutter: the `>` mark at column
-    /// 1, the command at column 3, one band row per line.
-    #[test]
-    fn echo_row_uses_the_user_gutter() {
-        let rows = render_slash_command("/auto status", &theme(), 40);
-        // The echo block carries the zone markers (TS marks the echo but
-        // never the result row).
-        assert!(osc133::row_markers(&rows[0]).end);
-        assert_eq!(
-            plain(&echo_rows("/auto status", 40)),
-            vec![format!(" > {}", "/auto status") + &" ".repeat(40 - 3 - 12)]
-        );
-    }
+  /// The echo sits in the user header's gutter: the `>` mark at column
+  /// 1, the command at column 3, one band row per line.
+  #[test]
+  fn echo_row_uses_the_user_gutter() {
+    let rows = render_slash_command("/auto status", &theme(), 40);
+    // The echo block carries the zone markers (TS marks the echo but
+    // never the result row).
+    assert!(osc133::row_markers(&rows[0]).end);
+    assert_eq!(
+      plain(&echo_rows("/auto status", 40)),
+      vec![format!(" > {}", "/auto status") + &" ".repeat(40 - 3 - 12)]
+    );
+  }
 
-    #[test]
-    fn echo_row_wraps_long_args() {
-        let text = plain(&echo_rows("/auto make the verifier pass everywhere", 30));
-        assert_eq!(text.len(), 2);
-        assert!(text[0].starts_with(" > /auto make the verifier"));
-        assert!(text[1].starts_with("   pass everywhere"));
-    }
+  #[test]
+  fn echo_row_wraps_long_args() {
+    let text = plain(&echo_rows("/auto make the verifier pass everywhere", 30));
+    assert_eq!(text.len(), 2);
+    assert!(text[0].starts_with(" > /auto make the verifier"));
+    assert!(text[1].starts_with("   pass everywhere"));
+  }
 
-    fn spans_of(row: &Line) -> Vec<(String, Style)> {
-        row.iter().map(|s| (s.content.clone(), s.style)).collect()
-    }
+  fn spans_of(row: &Line) -> Vec<(String, Style)> {
+    row.iter().map(|s| (s.content.clone(), s.style)).collect()
+  }
 
-    /// The styled spans of one render at `Style` level: token colors on
-    /// the block background (the block paints the whole row) and the
-    /// default foreground on it between the tokens.
-    fn echo_styles() -> (Style, Style, Style, Style, Style) {
-        let theme = theme();
-        let bg = theme
-            .bg_style(ThemeBg::UserMessageBg)
-            .bg
-            .expect("the user-message background is set");
-        let on_bg = |style: Style| Style::default().bg(bg).patch(style);
-        (
-            on_bg(theme.fg_style(ThemeColor::Accent)),
-            on_bg(theme.fg_style(ThemeColor::Success)),
-            on_bg(theme.fg_style(ThemeColor::MdLink)),
-            Style::default().bg(bg),
-            theme.bg_style(ThemeBg::UserMessageBg),
-        )
-    }
+  /// The styled spans of one render at `Style` level: token colors on
+  /// the block background (the block paints the whole row) and the
+  /// default foreground on it between the tokens.
+  fn echo_styles() -> (Style, Style, Style, Style, Style) {
+    let theme = theme();
+    let bg = theme
+      .bg_style(ThemeBg::UserMessageBg)
+      .bg
+      .expect("the user-message background is set");
+    let on_bg = |style: Style| Style::default().bg(bg).patch(style);
+    (
+      on_bg(theme.fg_style(ThemeColor::Accent)),
+      on_bg(theme.fg_style(ThemeColor::Success)),
+      on_bg(theme.fg_style(ThemeColor::MdLink)),
+      Style::default().bg(bg),
+      theme.bg_style(ThemeBg::UserMessageBg),
+    )
+  }
 
-    #[test]
-    fn echo_row_styles_command_and_tokens_like_ts() {
-        // TS `styleSlashCommandText`: accent on the leading `/name`,
-        // default foreground between, `success`/`mdLink` on the tokens.
-        let (accent, success, md_link, plain, pad) = echo_styles();
-        let rows = echo_rows("/compact fix @Cargo.toml --quiet", 60);
-        let styled = spans_of(&rows[0]);
-        assert_eq!(
-            styled,
-            vec![
-                (" ".to_string(), pad),
-                (">".to_string(), accent),
-                (" ".to_string(), pad),
-                ("/compact".to_string(), accent),
-                (" fix ".to_string(), plain),
-                ("@Cargo.toml".to_string(), success),
-                (" ".to_string(), plain),
-                ("--quiet".to_string(), md_link),
-                (" ".repeat(25), pad),
-            ]
-        );
-        // The whole text accents when the row is not a slash command (TS
-        // falls back to `commandEnd = text.length`).
-        let rows = echo_rows("plain echo text", 60);
-        let styled = spans_of(&rows[0]);
-        assert_eq!(
-            styled,
-            vec![
-                (" ".to_string(), pad),
-                (">".to_string(), accent),
-                (" ".to_string(), pad),
-                ("plain echo text".to_string(), accent),
-                (" ".repeat(42), pad),
-            ]
-        );
-        // An unrecognized leading `/name` still accents (the echo styles
-        // the typed command, not the registry); its bare `--` does not.
-        let rows = echo_rows("/nope x -- y", 60);
-        let styled = spans_of(&rows[0]);
-        assert!(
-            styled.iter().any(|(t, s)| t == "/nope" && *s == accent),
-            "unrecognized commands accent: {styled:?}"
-        );
-        assert!(
-            !styled.iter().any(|(t, _)| t == "--"),
-            "a no-argument command does not get the separator pattern: {styled:?}"
-        );
-    }
+  #[test]
+  fn echo_row_styles_command_and_tokens_like_ts() {
+    // TS `styleSlashCommandText`: accent on the leading `/name`,
+    // default foreground between, `success`/`mdLink` on the tokens.
+    let (accent, success, md_link, plain, pad) = echo_styles();
+    let rows = echo_rows("/compact fix @Cargo.toml --quiet", 60);
+    let styled = spans_of(&rows[0]);
+    assert_eq!(
+      styled,
+      vec![
+        (" ".to_string(), pad),
+        (">".to_string(), accent),
+        (" ".to_string(), pad),
+        ("/compact".to_string(), accent),
+        (" fix ".to_string(), plain),
+        ("@Cargo.toml".to_string(), success),
+        (" ".to_string(), plain),
+        ("--quiet".to_string(), md_link),
+        (" ".repeat(25), pad),
+      ]
+    );
+    // The whole text accents when the row is not a slash command (TS
+    // falls back to `commandEnd = text.length`).
+    let rows = echo_rows("plain echo text", 60);
+    let styled = spans_of(&rows[0]);
+    assert_eq!(
+      styled,
+      vec![
+        (" ".to_string(), pad),
+        (">".to_string(), accent),
+        (" ".to_string(), pad),
+        ("plain echo text".to_string(), accent),
+        (" ".repeat(42), pad),
+      ]
+    );
+    // An unrecognized leading `/name` still accents (the echo styles
+    // the typed command, not the registry); its bare `--` does not.
+    let rows = echo_rows("/nope x -- y", 60);
+    let styled = spans_of(&rows[0]);
+    assert!(
+      styled.iter().any(|(t, s)| t == "/nope" && *s == accent),
+      "unrecognized commands accent: {styled:?}"
+    );
+    assert!(
+      !styled.iter().any(|(t, _)| t == "--"),
+      "a no-argument command does not get the separator pattern: {styled:?}"
+    );
+  }
 
-    #[test]
-    fn echo_row_token_forms_follow_the_engine_pattern() {
-        let (_, success, md_link, _, _) = echo_styles();
-        // Quoted @-paths keep their spaces.
-        let rows = echo_rows(r#"/new @"my file" --draft"#, 60);
-        let styled = spans_of(&rows[0]);
-        assert!(
-            styled
-                .iter()
-                .any(|(t, s)| t == "@\"my file\"" && *s == success),
-            "quoted @path keeps its spaces: {styled:?}"
-        );
-        assert!(styled.iter().any(|(t, s)| t == "--draft" && *s == md_link));
-        // A bare `--` highlights for argument-taking commands.
-        let rows = echo_rows("/new x -- y", 60);
-        let styled = spans_of(&rows[0]);
-        assert!(styled.iter().any(|(t, s)| t == "--" && *s == md_link));
-    }
+  #[test]
+  fn echo_row_token_forms_follow_the_engine_pattern() {
+    let (_, success, md_link, _, _) = echo_styles();
+    // Quoted @-paths keep their spaces.
+    let rows = echo_rows(r#"/new @"my file" --draft"#, 60);
+    let styled = spans_of(&rows[0]);
+    assert!(
+      styled
+        .iter()
+        .any(|(t, s)| t == "@\"my file\"" && *s == success),
+      "quoted @path keeps its spaces: {styled:?}"
+    );
+    assert!(styled.iter().any(|(t, s)| t == "--draft" && *s == md_link));
+    // A bare `--` highlights for argument-taking commands.
+    let rows = echo_rows("/new x -- y", 60);
+    let styled = spans_of(&rows[0]);
+    assert!(styled.iter().any(|(t, s)| t == "--" && *s == md_link));
+  }
 
-    #[test]
-    fn echo_row_keeps_token_color_across_the_wrap() {
-        // A long token split by the wrap keeps its color on both halves
-        // (TS wraps the styled string, not the plain text): at the user
-        // gutter's body width 16 the 23-char token breaks into two colored
-        // chunks.
-        let rows = echo_rows("/new @01234567890123456789012 tail", 20);
-        let (_, success, _, _, _) = echo_styles();
-        let styled: Vec<Vec<(String, Style)>> = rows.iter().map(spans_of).collect();
-        let token_parts: Vec<String> = styled
-            .iter()
-            .flatten()
-            .filter(|(_, s)| *s == success)
-            .map(|(t, _)| t.clone())
-            .collect();
-        assert_eq!(
-            token_parts,
-            vec!["@012345678901234".to_string(), "56789012".to_string()]
-        );
-        assert!(
-            styled
-                .iter()
-                .flatten()
-                .any(|(t, s)| t == "tail" && *s != success),
-            "the plain word after the token stays default-fg: {styled:?}"
-        );
-    }
+  #[test]
+  fn echo_row_keeps_token_color_across_the_wrap() {
+    // A long token split by the wrap keeps its color on both halves
+    // (TS wraps the styled string, not the plain text): at the user
+    // gutter's body width 16 the 23-char token breaks into two colored
+    // chunks.
+    let rows = echo_rows("/new @01234567890123456789012 tail", 20);
+    let (_, success, _, _, _) = echo_styles();
+    let styled: Vec<Vec<(String, Style)>> = rows.iter().map(spans_of).collect();
+    let token_parts: Vec<String> = styled
+      .iter()
+      .flatten()
+      .filter(|(_, s)| *s == success)
+      .map(|(t, _)| t.clone())
+      .collect();
+    assert_eq!(
+      token_parts,
+      vec!["@012345678901234".to_string(), "56789012".to_string()]
+    );
+    assert!(
+      styled
+        .iter()
+        .flatten()
+        .any(|(t, s)| t == "tail" && *s != success),
+      "the plain word after the token stays default-fg: {styled:?}"
+    );
+  }
 }

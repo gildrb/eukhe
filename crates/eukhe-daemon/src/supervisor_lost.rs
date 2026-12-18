@@ -45,36 +45,37 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(1);
 /// The supervisor-lost exit window (TS `workerSupervisorLostExitMs`): the
 /// env override when it is a finite non-negative number, else the default.
 fn lost_exit_ms() -> u64 {
-    lost_exit_ms_from(
-        std::env::var(WORKER_SUPERVISOR_LOST_EXIT_MS_ENV)
-            .ok()
-            .as_deref(),
-    )
+  lost_exit_ms_from(
+    std::env::var(WORKER_SUPERVISOR_LOST_EXIT_MS_ENV)
+      .ok()
+      .as_deref(),
+  )
 }
 
 /// The TS parse contract: `Number(raw)` kept only when finite and >= 0.
 fn lost_exit_ms_from(raw: Option<&str>) -> u64 {
-    raw.and_then(|raw| raw.parse::<f64>().ok())
-        .filter(|value| value.is_finite() && *value >= 0.0)
-        .map_or_else(
-            || crate::timeouts::derived().worker_lost_exit_default_ms,
-            |value| value as u64,
-        )
+  raw
+    .and_then(|raw| raw.parse::<f64>().ok())
+    .filter(|value| value.is_finite() && *value >= 0.0)
+    .map_or_else(
+      || crate::timeouts::derived().worker_lost_exit_default_ms,
+      |value| value as u64,
+    )
 }
 
 /// Whether the supervisor socket accepts connections (TS
 /// `canConnectToSupervisor`): a connect that lands at all proves a live
 /// supervisor owns the socket.
 async fn supervisor_reachable(socket: &Path) -> bool {
-    crate::socket::can_connect(socket, CONNECT_TIMEOUT).await
+  crate::socket::can_connect(socket, CONNECT_TIMEOUT).await
 }
 
 /// Start the orphan-exit monitor for `worker`. The monitor runs for the
 /// whole life of the worker process.
 pub(crate) fn start(worker: Arc<Worker>) {
-    tokio::spawn(async move {
-        monitor(worker).await;
-    });
+  tokio::spawn(async move {
+    monitor(worker).await;
+  });
 }
 
 /// The availability-check loop. A shutdown in flight or a live
@@ -87,70 +88,70 @@ pub(crate) fn start(worker: Arc<Worker>) {
 /// exit bounded: work that cannot settle without a supervisor would
 /// otherwise keep the worker alive forever.
 async fn monitor(worker: Arc<Worker>) {
-    // The Bend core's wire carries Nats up to NAT_MAX (about 3170 years of
-    // ms): a window past it is `None` and never expires (the law
-    // `orphan_capped_window_never_expires`); the absence saturates at it.
-    let window_ms = Some(lost_exit_ms()).filter(|window| *window <= NAT_MAX);
-    let check = Duration::from_millis(WORKER_SUPERVISOR_CHECK_MS);
-    let mut checks = tokio::time::interval_at(tokio::time::Instant::now() + check, check);
-    checks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let mut absent_since: Option<tokio::time::Instant> = None;
-    loop {
-        checks.tick().await;
-        if worker.core.lock().unwrap().shutdown_requested
-            || worker.supervisor_claims.load(Ordering::SeqCst) > 0
-        {
-            absent_since = None;
-            continue;
-        }
-        if supervisor_reachable(&worker.config.supervisor_socket_path).await {
-            absent_since = None;
-            continue;
-        }
-        let since = *absent_since.get_or_insert_with(tokio::time::Instant::now);
-        let work = worker.session_work().await;
-        let absent_ms = u64::try_from(since.elapsed().as_millis())
-            .unwrap_or(u64::MAX)
-            .min(NAT_MAX);
-        if orphan_decision(window_ms, absent_ms, work).0 {
-            match try_leave_orphaned(&worker).await {
-                Ok(exit) => {
-                    eprintln!(
+  // The Bend core's wire carries Nats up to NAT_MAX (about 3170 years of
+  // ms): a window past it is `None` and never expires (the law
+  // `orphan_capped_window_never_expires`); the absence saturates at it.
+  let window_ms = Some(lost_exit_ms()).filter(|window| *window <= NAT_MAX);
+  let check = Duration::from_millis(WORKER_SUPERVISOR_CHECK_MS);
+  let mut checks = tokio::time::interval_at(tokio::time::Instant::now() + check, check);
+  checks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+  let mut absent_since: Option<tokio::time::Instant> = None;
+  loop {
+    checks.tick().await;
+    if worker.core.lock().unwrap().shutdown_requested
+      || worker.supervisor_claims.load(Ordering::SeqCst) > 0
+    {
+      absent_since = None;
+      continue;
+    }
+    if supervisor_reachable(&worker.config.supervisor_socket_path).await {
+      absent_since = None;
+      continue;
+    }
+    let since = *absent_since.get_or_insert_with(tokio::time::Instant::now);
+    let work = worker.session_work().await;
+    let absent_ms = u64::try_from(since.elapsed().as_millis())
+      .unwrap_or(u64::MAX)
+      .min(NAT_MAX);
+    if orphan_decision(window_ms, absent_ms, work).0 {
+      match try_leave_orphaned(&worker).await {
+        Ok(exit) => {
+          eprintln!(
                         "eukhe-daemon worker: supervisor {} unreachable for {}s; orphaned worker exits ({exit:?})",
                         worker.config.supervisor_socket_path.display(),
                         since.elapsed().as_secs()
                     );
-                    std::process::exit(0);
-                }
-                Err(error) => {
-                    tracing::error!(
-                        %error,
-                        "orphan exit recovery record failed; refusing to exit without durable evidence"
-                    );
-                    absent_since = None;
-                }
-            }
+          std::process::exit(0);
         }
+        Err(error) => {
+          tracing::error!(
+              %error,
+              "orphan exit recovery record failed; refusing to exit without durable evidence"
+          );
+          absent_since = None;
+        }
+      }
     }
+  }
 }
 
 /// Why a worker gives its work to the next supervisor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HandoverCause {
-    /// The supervisor is lost (the orphan exit).
-    Orphaned,
-    /// A supervisor replacement asked for the work.
-    Replaced,
+  /// The supervisor is lost (the orphan exit).
+  Orphaned,
+  /// A supervisor replacement asked for the work.
+  Replaced,
 }
 
 impl HandoverCause {
-    /// The recovery journal's operation of the handover record.
-    fn operation(self) -> &'static str {
-        match self {
-            Self::Orphaned => "orphaned",
-            Self::Replaced => "handover",
-        }
+  /// The recovery journal's operation of the handover record.
+  fn operation(self) -> &'static str {
+    match self {
+      Self::Orphaned => "orphaned",
+      Self::Replaced => "handover",
     }
+  }
 }
 
 /// Give the session's work to the next supervisor: record the session
@@ -165,26 +166,26 @@ impl HandoverCause {
 /// The busy evidence could not be persisted; the listener and session
 /// stay open and the caller must refuse the exit.
 pub(crate) async fn hand_over(worker: &Worker, cause: HandoverCause) -> anyhow::Result<()> {
-    worker.record_recovery(true, cause.operation())?;
-    worker.close_listener_then_cleanup_socket().await;
-    Ok(())
+  worker.record_recovery(true, cause.operation())?;
+  worker.close_listener_then_cleanup_socket().await;
+  Ok(())
 }
 
 async fn begin_orphan_exit(worker: &Worker) -> OrphanExit {
-    lock_core(&worker.core).shutdown_requested = true;
-    orphan_exit(worker.session_work().await)
+  lock_core(&worker.core).shutdown_requested = true;
+  orphan_exit(worker.session_work().await)
 }
 
 async fn execute_orphan_exit(worker: &Worker, exit: OrphanExit) -> anyhow::Result<()> {
-    match exit {
-        OrphanExit::Close => {
-            worker.record_recovery(false, "shutdown")?;
-            worker.close_hosted_session().await;
-            worker.close_listener_then_cleanup_socket().await;
-        }
-        OrphanExit::Handover => hand_over(worker, HandoverCause::Orphaned).await?,
+  match exit {
+    OrphanExit::Close => {
+      worker.record_recovery(false, "shutdown")?;
+      worker.close_hosted_session().await;
+      worker.close_listener_then_cleanup_socket().await;
     }
-    Ok(())
+    OrphanExit::Handover => hand_over(worker, HandoverCause::Orphaned).await?,
+  }
+  Ok(())
 }
 
 /// The checked orphan exit: close the admission under the session lock,
@@ -199,61 +200,61 @@ async fn execute_orphan_exit(worker: &Worker, exit: OrphanExit) -> anyhow::Resul
 /// failure reopens the admission and returns the error so the caller
 /// refuses to exit.
 pub(crate) async fn try_leave_orphaned(worker: &Worker) -> anyhow::Result<OrphanExit> {
-    let exit = begin_orphan_exit(worker).await;
-    if let Err(error) = execute_orphan_exit(worker, exit).await {
-        lock_core(&worker.core).shutdown_requested = false;
-        return Err(error);
-    }
-    Ok(exit)
+  let exit = begin_orphan_exit(worker).await;
+  if let Err(error) = execute_orphan_exit(worker, exit).await {
+    lock_core(&worker.core).shutdown_requested = false;
+    return Err(error);
+  }
+  Ok(exit)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+  use super::*;
 
-    /// The window parse is the TS `workerSupervisorLostExitMs` contract:
-    /// any finite non-negative number wins, everything else (absent,
-    /// garbage, negative, NaN) falls back to the default.
-    #[test]
-    fn lost_exit_window_parses_the_ts_contract() {
-        let parsed = [
-            None,
-            Some("garbage"),
-            Some("-1"),
-            Some("NaN"),
-            Some("0"),
-            Some("15000"),
-            Some("15000.5"),
-        ]
-        .map(lost_exit_ms_from);
-        let default = crate::timeouts::derived().worker_lost_exit_default_ms;
-        assert_eq!(
-            parsed,
-            [default, default, default, default, 0, 15_000, 15_000]
-        );
-    }
+  /// The window parse is the TS `workerSupervisorLostExitMs` contract:
+  /// any finite non-negative number wins, everything else (absent,
+  /// garbage, negative, NaN) falls back to the default.
+  #[test]
+  fn lost_exit_window_parses_the_ts_contract() {
+    let parsed = [
+      None,
+      Some("garbage"),
+      Some("-1"),
+      Some("NaN"),
+      Some("0"),
+      Some("15000"),
+      Some("15000.5"),
+    ]
+    .map(lost_exit_ms_from);
+    let default = crate::timeouts::derived().worker_lost_exit_default_ms;
+    assert_eq!(
+      parsed,
+      [default, default, default, default, 0, 15_000, 15_000]
+    );
+  }
 
-    /// The Rust codec of the orphan call: the work's tag, the window's
-    /// `Maybe`, the reply's flag and exit tag reach the compiled model and
-    /// come back (the laws pin the decision itself).
-    #[test]
-    fn the_orphan_decision_crosses_the_core() {
-        use crate::work_gate::Work;
-        assert_eq!(
-            orphan_decision(Some(15_000), 30_000, Work::Ongoing),
-            (true, OrphanExit::Handover)
-        );
-        assert_eq!(
-            orphan_decision(Some(15_000), 29_999, Work::Ongoing),
-            (false, OrphanExit::Handover)
-        );
-        assert_eq!(
-            orphan_decision(Some(15_000), 15_000, Work::Idle),
-            (true, OrphanExit::Close)
-        );
-        assert_eq!(
-            orphan_decision(None, NAT_MAX, Work::Idle),
-            (false, OrphanExit::Close)
-        );
-    }
+  /// The Rust codec of the orphan call: the work's tag, the window's
+  /// `Maybe`, the reply's flag and exit tag reach the compiled model and
+  /// come back (the laws pin the decision itself).
+  #[test]
+  fn the_orphan_decision_crosses_the_core() {
+    use crate::work_gate::Work;
+    assert_eq!(
+      orphan_decision(Some(15_000), 30_000, Work::Ongoing),
+      (true, OrphanExit::Handover)
+    );
+    assert_eq!(
+      orphan_decision(Some(15_000), 29_999, Work::Ongoing),
+      (false, OrphanExit::Handover)
+    );
+    assert_eq!(
+      orphan_decision(Some(15_000), 15_000, Work::Idle),
+      (true, OrphanExit::Close)
+    );
+    assert_eq!(
+      orphan_decision(None, NAT_MAX, Work::Idle),
+      (false, OrphanExit::Close)
+    );
+  }
 }

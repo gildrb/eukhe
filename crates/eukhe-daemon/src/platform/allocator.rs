@@ -25,10 +25,10 @@ const SET_BY_LAUNCH_ENV: &str = "EUKHE_ALLOCATOR_OPTIONS_SET";
 /// process's own environment sets the option (the user's setting reaches
 /// the child unchanged).
 pub fn set_allocator_options(command: &mut std::process::Command) {
-    let (name, value) = PURGE_DELAY;
-    if std::env::var_os(name).is_none() {
-        command.env(name, value).env(SET_BY_LAUNCH_ENV, "1");
-    }
+  let (name, value) = PURGE_DELAY;
+  if std::env::var_os(name).is_none() {
+    command.env(name, value).env(SET_BY_LAUNCH_ENV, "1");
+  }
 }
 
 /// Removes the options a launch added from this process's environment;
@@ -38,8 +38,8 @@ pub fn set_allocator_options(command: &mut std::process::Command) {
 /// workers get them again from [`set_allocator_options`]. A user's own
 /// setting carries no marker and stays.
 pub fn take_allocator_options() {
-    if std::env::var_os(SET_BY_LAUNCH_ENV).is_some() {
-        std::env::remove_var(PURGE_DELAY.0);
-        std::env::remove_var(SET_BY_LAUNCH_ENV);
-    }
+  if std::env::var_os(SET_BY_LAUNCH_ENV).is_some() {
+    std::env::remove_var(PURGE_DELAY.0);
+    std::env::remove_var(SET_BY_LAUNCH_ENV);
+  }
 }

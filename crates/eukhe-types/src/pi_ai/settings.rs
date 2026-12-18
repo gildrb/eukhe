@@ -13,14 +13,14 @@ use super::JsonObject;
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ToolChoice {
-    /// The model decides whether to call tools.
-    Auto,
-    /// The model calls no tool.
-    None,
-    /// The model must call some tool.
-    Required,
-    /// The model must call the named tool.
-    Tool(String),
+  /// The model decides whether to call tools.
+  Auto,
+  /// The model calls no tool.
+  None,
+  /// The model must call some tool.
+  Required,
+  /// The model must call the named tool.
+  Tool(String),
 }
 
 string_enum! {
@@ -51,41 +51,41 @@ string_enum! {
 }
 
 impl From<ThinkingLevel> for ModelThinkingLevel {
-    fn from(level: ThinkingLevel) -> Self {
-        match level {
-            ThinkingLevel::Minimal => Self::Minimal,
-            ThinkingLevel::Low => Self::Low,
-            ThinkingLevel::Medium => Self::Medium,
-            ThinkingLevel::High => Self::High,
-            ThinkingLevel::Xhigh => Self::Xhigh,
-            ThinkingLevel::Max => Self::Max,
-        }
+  fn from(level: ThinkingLevel) -> Self {
+    match level {
+      ThinkingLevel::Minimal => Self::Minimal,
+      ThinkingLevel::Low => Self::Low,
+      ThinkingLevel::Medium => Self::Medium,
+      ThinkingLevel::High => Self::High,
+      ThinkingLevel::Xhigh => Self::Xhigh,
+      ThinkingLevel::Max => Self::Max,
     }
+  }
 }
 
 impl ModelThinkingLevel {
-    /// The wire name shared by the `thinkingLevelMap` keys, the CLI
-    /// `--thinking` values, and the daemon `create` config (`"off"`,
-    /// `"minimal"`, ...). [`Self::parse`] reads this vocabulary; which
-    /// levels a model supports comes from the eukhe-ai quirks rulebook.
-    #[must_use]
-    pub const fn wire_name(self) -> &'static str {
-        self.as_str()
-    }
+  /// The wire name shared by the `thinkingLevelMap` keys, the CLI
+  /// `--thinking` values, and the daemon `create` config (`"off"`,
+  /// `"minimal"`, ...). [`Self::parse`] reads this vocabulary; which
+  /// levels a model supports comes from the eukhe-ai quirks rulebook.
+  #[must_use]
+  pub const fn wire_name(self) -> &'static str {
+    self.as_str()
+  }
 
-    /// Request effort after model-specific clamping. Off sends no effort.
-    #[must_use]
-    pub const fn reasoning(self) -> Option<ThinkingLevel> {
-        match self {
-            Self::Off => None,
-            Self::Minimal => Some(ThinkingLevel::Minimal),
-            Self::Low => Some(ThinkingLevel::Low),
-            Self::Medium => Some(ThinkingLevel::Medium),
-            Self::High => Some(ThinkingLevel::High),
-            Self::Xhigh => Some(ThinkingLevel::Xhigh),
-            Self::Max => Some(ThinkingLevel::Max),
-        }
+  /// Request effort after model-specific clamping. Off sends no effort.
+  #[must_use]
+  pub const fn reasoning(self) -> Option<ThinkingLevel> {
+    match self {
+      Self::Off => None,
+      Self::Minimal => Some(ThinkingLevel::Minimal),
+      Self::Low => Some(ThinkingLevel::Low),
+      Self::Medium => Some(ThinkingLevel::Medium),
+      Self::High => Some(ThinkingLevel::High),
+      Self::Xhigh => Some(ThinkingLevel::Xhigh),
+      Self::Max => Some(ThinkingLevel::Max),
     }
+  }
 }
 
 /// TS `Partial<Record<ModelThinkingLevel, string | null>>`: a missing key uses
@@ -111,21 +111,21 @@ string_enum! {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatTemplateVarRef {
-    #[serde(rename = "$var")]
-    pub var: ChatTemplateVar,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub omit_when_off: Option<bool>,
+  #[serde(rename = "$var")]
+  pub var: ChatTemplateVar,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub omit_when_off: Option<bool>,
 }
 
 /// TS `ChatTemplateKwargValue = string | number | boolean | null | { $var, omitWhenOff? }`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum ChatTemplateKwargValue {
-    String(String),
-    Number(#[serde(serialize_with = "super::js_number::serialize")] f64),
-    Bool(bool),
-    Null,
-    Var(ChatTemplateVarRef),
+  String(String),
+  Number(#[serde(serialize_with = "super::js_number::serialize")] f64),
+  Bool(bool),
+  Null,
+  Var(ChatTemplateVarRef),
 }
 
 string_enum! {
@@ -140,14 +140,14 @@ string_enum! {
 /// Token budgets for each thinking level (token-based providers only).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ThinkingBudgets {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub minimal: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub low: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub medium: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub high: Option<u64>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub minimal: Option<u64>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub low: Option<u64>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub medium: Option<u64>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub high: Option<u64>,
 }
 
 string_enum! {
@@ -164,18 +164,18 @@ string_enum! {
 /// not warm such caches.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ModelPromptCache {
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        serialize_with = "super::js_number::option::serialize"
-    )]
-    pub short: Option<f64>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        serialize_with = "super::js_number::option::serialize"
-    )]
-    pub long: Option<f64>,
+  #[serde(
+    default,
+    skip_serializing_if = "Option::is_none",
+    serialize_with = "super::js_number::option::serialize"
+  )]
+  pub short: Option<f64>,
+  #[serde(
+    default,
+    skip_serializing_if = "Option::is_none",
+    serialize_with = "super::js_number::option::serialize"
+  )]
+  pub long: Option<f64>,
 }
 
 string_enum! {
@@ -207,8 +207,8 @@ string_enum! {
 /// HTTP response metadata handed to `onResponse`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderResponse {
-    pub status: u16,
-    pub headers: IndexMap<String, String>,
+  pub status: u16,
+  pub headers: IndexMap<String, String>,
 }
 
 string_enum! {

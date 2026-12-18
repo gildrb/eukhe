@@ -17,11 +17,11 @@ use super::view::{line_text, Part, View};
 /// What the written page holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrowseSummary {
-    pub messages: u64,
-    pub nodes: u64,
-    pub view_lines: u64,
-    /// Whether the view came from a live owner.
-    pub live_view: bool,
+  pub messages: u64,
+  pub nodes: u64,
+  pub view_lines: u64,
+  /// Whether the view came from a live owner.
+  pub live_view: bool,
 }
 
 /// Write the memory in `dir` as one HTML page at `out`.
@@ -31,28 +31,28 @@ pub struct BrowseSummary {
 /// Returns an error when the chat files cannot be read or the page cannot
 /// be written.
 pub async fn write_browse_page(dir: &Path, out: &Path) -> anyhow::Result<BrowseSummary> {
-    let (store, chat, problems, live) = load(dir).await?;
-    let parts = live.as_ref().unwrap_or_else(|| chat.view()).parts();
-    let row = |html: &mut String, part: Part, text: &str| {
-        let (first, last) = chat.dates(part);
-        let span = if first == last {
-            first.to_string()
-        } else {
-            format!("{first} -> {last}")
-        };
-        let _ = write!(
-            html,
-            "<tr><td class=m>{}+{}</td><td class=m>{}</td><td class=m>{}</td><td><pre>{}</pre></td></tr>",
-            part.start(),
-            part.count(),
-            escape(&span),
-            text.len(),
-            escape(text)
-        );
+  let (store, chat, problems, live) = load(dir).await?;
+  let parts = live.as_ref().unwrap_or_else(|| chat.view()).parts();
+  let row = |html: &mut String, part: Part, text: &str| {
+    let (first, last) = chat.dates(part);
+    let span = if first == last {
+      first.to_string()
+    } else {
+      format!("{first} -> {last}")
     };
+    let _ = write!(
+      html,
+      "<tr><td class=m>{}+{}</td><td class=m>{}</td><td class=m>{}</td><td><pre>{}</pre></td></tr>",
+      part.start(),
+      part.count(),
+      escape(&span),
+      text.len(),
+      escape(text)
+    );
+  };
 
-    let mut html = String::new();
-    html.push_str(concat!(
+  let mut html = String::new();
+  html.push_str(concat!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><title>Chat memory</title><style>",
         "body{font:14px/1.45 ui-monospace,monospace;margin:24px;max-width:1100px}",
         "h1,h2{font-family:system-ui,sans-serif}table{border-collapse:collapse;width:100%}",
@@ -60,39 +60,39 @@ pub async fn write_browse_page(dir: &Path, out: &Path) -> anyhow::Result<BrowseS
         "pre{white-space:pre-wrap;margin:0}details summary{cursor:pointer}.m{color:#666;white-space:nowrap}",
         "</style></head><body>"
     ));
+  let _ = write!(
+    html,
+    "<h1>Chat memory</h1><p>{} messages - {} summaries - view: {} lines ({}) - {}</p>",
+    chat.total(),
+    chat.nodes().len(),
+    parts.len(),
+    if live.is_some() { "live" } else { "saved" },
+    escape(&dir.display().to_string())
+  );
+  if !problems.is_empty() {
+    html.push_str("<h2>Problems</h2><ul>");
+    for problem in &problems {
+      let _ = write!(html, "<li>{}</li>", escape(problem));
+    }
+    html.push_str("</ul>");
+  }
+
+  html.push_str(
+    "<h2>View</h2><table><tr><th>line</th><th>time span</th><th>bytes</th><th>text</th></tr>",
+  );
+  for part in parts {
+    row(&mut html, *part, line_text(*part, chat.nodes()));
+  }
+  html.push_str("</table>");
+
+  html.push_str(
+    "<h2>ROOT</h2><table><tr><th>id</th><th>date</th><th>bytes</th><th>message</th></tr>",
+  );
+  for (id, meta) in chat.messages().iter().enumerate() {
+    let record = store.read_message(meta)?;
+    let whole = labeled(record.kind, &record.text);
+    let first_line = whole.lines().next().unwrap_or("");
     let _ = write!(
-        html,
-        "<h1>Chat memory</h1><p>{} messages - {} summaries - view: {} lines ({}) - {}</p>",
-        chat.total(),
-        chat.nodes().len(),
-        parts.len(),
-        if live.is_some() { "live" } else { "saved" },
-        escape(&dir.display().to_string())
-    );
-    if !problems.is_empty() {
-        html.push_str("<h2>Problems</h2><ul>");
-        for problem in &problems {
-            let _ = write!(html, "<li>{}</li>", escape(problem));
-        }
-        html.push_str("</ul>");
-    }
-
-    html.push_str(
-        "<h2>View</h2><table><tr><th>line</th><th>time span</th><th>bytes</th><th>text</th></tr>",
-    );
-    for part in parts {
-        row(&mut html, *part, line_text(*part, chat.nodes()));
-    }
-    html.push_str("</table>");
-
-    html.push_str(
-        "<h2>ROOT</h2><table><tr><th>id</th><th>date</th><th>bytes</th><th>message</th></tr>",
-    );
-    for (id, meta) in chat.messages().iter().enumerate() {
-        let record = store.read_message(meta)?;
-        let whole = labeled(record.kind, &record.text);
-        let first_line = whole.lines().next().unwrap_or("");
-        let _ = write!(
             html,
             "<tr><td class=m>{id}</td><td class=m>{}</td><td class=m>{}</td><td><details><summary>{}</summary><pre>{}</pre></details></td></tr>",
             escape(&meta.date),
@@ -100,52 +100,52 @@ pub async fn write_browse_page(dir: &Path, out: &Path) -> anyhow::Result<BrowseS
             escape(&first_line.chars().take(160).collect::<String>()),
             escape(&whole)
         );
-    }
-    html.push_str("</table>");
+  }
+  html.push_str("</table>");
 
-    let mut levels: BTreeMap<u32, Vec<(Part, &str)>> = BTreeMap::new();
-    for (part, text) in chat.nodes().iter() {
-        levels.entry(part.l).or_default().push((part, text));
-    }
-    for (level, mut level_parts) in levels {
-        level_parts.sort_by_key(|(part, _)| part.i);
-        let _ = write!(
+  let mut levels: BTreeMap<u32, Vec<(Part, &str)>> = BTreeMap::new();
+  for (part, text) in chat.nodes().iter() {
+    levels.entry(part.l).or_default().push((part, text));
+  }
+  for (level, mut level_parts) in levels {
+    level_parts.sort_by_key(|(part, _)| part.i);
+    let _ = write!(
             html,
             "<h2>Level {level} ({} messages per line)</h2><table><tr><th>line</th><th>time span</th><th>bytes</th><th>text</th></tr>",
             1u64 << level
         );
-        for (part, text) in level_parts {
-            row(&mut html, part, text);
-        }
-        html.push_str("</table>");
+    for (part, text) in level_parts {
+      row(&mut html, part, text);
     }
-    html.push_str("</body></html>\n");
-    if let Some(parent) = out.parent().filter(|path| !path.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent)?;
-    }
-    std::fs::write(out, html)?;
-    Ok(BrowseSummary {
-        messages: chat.total(),
-        nodes: chat.nodes().len() as u64,
-        view_lines: parts.len() as u64,
-        live_view: live.is_some(),
-    })
+    html.push_str("</table>");
+  }
+  html.push_str("</body></html>\n");
+  if let Some(parent) = out.parent().filter(|path| !path.as_os_str().is_empty()) {
+    std::fs::create_dir_all(parent)?;
+  }
+  std::fs::write(out, html)?;
+  Ok(BrowseSummary {
+    messages: chat.total(),
+    nodes: chat.nodes().len() as u64,
+    view_lines: parts.len() as u64,
+    live_view: live.is_some(),
+  })
 }
 
 /// The chat as a reader sees it, without taking ownership.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReadView {
-    /// The agent's rendering of the view.
-    pub text: String,
-    pub messages: u64,
-    pub summaries: u64,
-    pub view_lines: u64,
-    pub view_bytes: u64,
-    /// Messages whose view line is not summarized yet.
-    pub unsummarized: u64,
-    /// Whether a live owner answered (its view), or the view is the saved
-    /// one.
-    pub live: bool,
+  /// The agent's rendering of the view.
+  pub text: String,
+  pub messages: u64,
+  pub summaries: u64,
+  pub view_lines: u64,
+  pub view_bytes: u64,
+  /// Messages whose view line is not summarized yet.
+  pub unsummarized: u64,
+  /// Whether a live owner answered (its view), or the view is the saved
+  /// one.
+  pub live: bool,
 }
 
 /// Read the chat in `dir`: the live owner's view when one answers, else
@@ -155,95 +155,95 @@ pub struct ReadView {
 ///
 /// Returns an error when the chat files cannot be read.
 pub async fn read_view(dir: &Path) -> anyhow::Result<ReadView> {
-    let (_, chat, _, live) = load(dir).await?;
-    let view = live.as_ref().unwrap_or_else(|| chat.view());
-    Ok(ReadView {
-        text: view.render(chat.nodes()),
-        messages: chat.total(),
-        summaries: chat.nodes().len() as u64,
-        view_lines: view.parts().len() as u64,
-        view_bytes: view.size() as u64,
-        unsummarized: chat.total() - view.first_unbuilt(chat.total(), chat.nodes()),
-        live: live.is_some(),
-    })
+  let (_, chat, _, live) = load(dir).await?;
+  let view = live.as_ref().unwrap_or_else(|| chat.view());
+  Ok(ReadView {
+    text: view.render(chat.nodes()),
+    messages: chat.total(),
+    summaries: chat.nodes().len() as u64,
+    view_lines: view.parts().len() as u64,
+    view_bytes: view.size() as u64,
+    unsummarized: chat.total() - view.first_unbuilt(chat.total(), chat.nodes()),
+    live: live.is_some(),
+  })
 }
 
 /// The chat files and the saved view, read without taking ownership: the
 /// view folds from the log (a chat from before the merge batches were
 /// logged imports its saved view in memory; the owner logs it).
 async fn load(dir: &Path) -> anyhow::Result<(Store, Chat, Vec<String>, Option<View>)> {
-    let live = super::service::live_parts(dir).await;
-    let (store, mut loaded, saved) = super::saved::open(dir, LoadMode::ReadOnly)?;
-    let mut problems = std::mem::take(&mut loaded.problems);
-    let (chat, _unlogged) = Chat::from_loaded(Budgets::default(), loaded, saved, &mut problems);
-    let live = live.map(|parts| {
-        let parts = parts.into_iter().map(|(l, i)| Part { l, i }).collect();
-        View::of(parts, chat.nodes())
-    });
-    Ok((store, chat, problems, live))
+  let live = super::service::live_parts(dir).await;
+  let (store, mut loaded, saved) = super::saved::open(dir, LoadMode::ReadOnly)?;
+  let mut problems = std::mem::take(&mut loaded.problems);
+  let (chat, _unlogged) = Chat::from_loaded(Budgets::default(), loaded, saved, &mut problems);
+  let live = live.map(|parts| {
+    let parts = parts.into_iter().map(|(l, i)| Part { l, i }).collect();
+    View::of(parts, chat.nodes())
+  });
+  Ok((store, chat, problems, live))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::memory::compactor::tests::Scripted;
-    use crate::memory::{Kind, Memory, SETTLE_TIMEOUT};
+  use super::*;
+  use crate::memory::compactor::tests::Scripted;
+  use crate::memory::{Kind, Memory, SETTLE_TIMEOUT};
 
-    /// A reader gets the live owner's view when one answers, else the saved
-    /// one; the page holds the view, ROOT and each tree level.
-    #[tokio::test]
-    async fn readers_see_the_live_view_or_the_saved_one() {
-        let dir = tempfile::tempdir().unwrap();
-        let pages = tempfile::tempdir().unwrap();
-        let memory = Memory::open(dir.path(), Scripted::with(Vec::new()))
-            .await
-            .unwrap();
-        memory.append(Kind::User, "hello <you>").await.unwrap();
-        memory.append(Kind::Eukhe, "hi").await.unwrap();
-        let rendered = memory.settled_history(SETTLE_TIMEOUT, 0).await.unwrap();
-        let live = read_view(dir.path()).await.unwrap();
-        assert_eq!(
-            live,
-            ReadView {
-                text: rendered.text,
-                messages: 2,
-                summaries: 3,
-                view_lines: 2,
-                view_bytes: ("user: hello <you>".len() + "eukhe: hi".len()) as u64,
-                unsummarized: 0,
-                live: true,
-            }
-        );
-        drop(memory);
-        let saved = read_view(dir.path()).await.unwrap();
-        assert_eq!(
-            saved,
-            ReadView {
-                live: false,
-                ..live
-            }
-        );
-        let out = pages.path().join("memory.html");
-        let summary = write_browse_page(dir.path(), &out).await.unwrap();
-        assert_eq!(
-            summary,
-            BrowseSummary {
-                messages: 2,
-                nodes: 3,
-                view_lines: 2,
-                live_view: false,
-            }
-        );
-        let html = std::fs::read_to_string(&out).unwrap();
-        for expected in [
-            "<h2>View</h2>",
-            "<h2>ROOT</h2>",
-            "<h2>Level 0 (1 messages per line)</h2>",
-            "<h2>Level 1 (2 messages per line)</h2>",
-            "<td class=m>0+2</td>",
-            "<pre>user: hello &lt;you&gt;\neukhe: hi</pre>",
-        ] {
-            assert!(html.contains(expected), "{expected} in {html}");
-        }
+  /// A reader gets the live owner's view when one answers, else the saved
+  /// one; the page holds the view, ROOT and each tree level.
+  #[tokio::test]
+  async fn readers_see_the_live_view_or_the_saved_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let pages = tempfile::tempdir().unwrap();
+    let memory = Memory::open(dir.path(), Scripted::with(Vec::new()))
+      .await
+      .unwrap();
+    memory.append(Kind::User, "hello <you>").await.unwrap();
+    memory.append(Kind::Eukhe, "hi").await.unwrap();
+    let rendered = memory.settled_history(SETTLE_TIMEOUT, 0).await.unwrap();
+    let live = read_view(dir.path()).await.unwrap();
+    assert_eq!(
+      live,
+      ReadView {
+        text: rendered.text,
+        messages: 2,
+        summaries: 3,
+        view_lines: 2,
+        view_bytes: ("user: hello <you>".len() + "eukhe: hi".len()) as u64,
+        unsummarized: 0,
+        live: true,
+      }
+    );
+    drop(memory);
+    let saved = read_view(dir.path()).await.unwrap();
+    assert_eq!(
+      saved,
+      ReadView {
+        live: false,
+        ..live
+      }
+    );
+    let out = pages.path().join("memory.html");
+    let summary = write_browse_page(dir.path(), &out).await.unwrap();
+    assert_eq!(
+      summary,
+      BrowseSummary {
+        messages: 2,
+        nodes: 3,
+        view_lines: 2,
+        live_view: false,
+      }
+    );
+    let html = std::fs::read_to_string(&out).unwrap();
+    for expected in [
+      "<h2>View</h2>",
+      "<h2>ROOT</h2>",
+      "<h2>Level 0 (1 messages per line)</h2>",
+      "<h2>Level 1 (2 messages per line)</h2>",
+      "<td class=m>0+2</td>",
+      "<pre>user: hello &lt;you&gt;\neukhe: hi</pre>",
+    ] {
+      assert!(html.contains(expected), "{expected} in {html}");
     }
+  }
 }

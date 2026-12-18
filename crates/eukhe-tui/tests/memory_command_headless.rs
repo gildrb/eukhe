@@ -24,7 +24,7 @@ mod snapshot;
 use snapshot::Snapshot;
 
 use eukhe_tui::interactive::{
-    run_interactive, HeadlessPlan, HeadlessStep, InteractiveOptions, SessionSelection, UiMode,
+  run_interactive, HeadlessPlan, HeadlessStep, InteractiveOptions, SessionSelection, UiMode,
 };
 use serde_json::{json, Value};
 
@@ -40,38 +40,38 @@ const OCT_2: &str = "2026-10-02T10:00:00.000+02:00";
 const OCT_3: &str = "2026-10-03T08:00:00.000+02:00";
 
 fn status() -> Value {
-    json!({
-        "messages": 43,
-        "lines": 2,
-        "viewBytes": 87_200,
-        "unsummarized": 2,
-        "running": 1,
-        "model": "anthropic/claude-haiku-4-5",
-        "lastError": null,
-    })
+  json!({
+      "messages": 43,
+      "lines": 2,
+      "viewBytes": 87_200,
+      "unsummarized": 2,
+      "running": 1,
+      "model": "anthropic/claude-haiku-4-5",
+      "lastError": null,
+  })
 }
 
 fn tree_node(
-    (id, count): (u64, u64),
-    (first, last): (&str, &str),
-    kinds: &Value,
-    summary: &Value,
+  (id, count): (u64, u64),
+  (first, last): (&str, &str),
+  kinds: &Value,
+  summary: &Value,
 ) -> Value {
-    json!({
-        "id": id,
-        "count": count,
-        "firstDate": first,
-        "lastDate": last,
-        "kinds": kinds,
-        "summary": summary,
-    })
+  json!({
+      "id": id,
+      "count": count,
+      "firstDate": first,
+      "lastDate": last,
+      "kinds": kinds,
+      "summary": summary,
+  })
 }
 
 /// One `get_memory_tree` level: the view's two lines, the two halves of
 /// `0+32`, or the message under `32+1`.
 fn tree_level(node: &Value) -> Value {
-    let level = if node.is_null() {
-        json!({ "kind": "lines", "nodes": [
+  let level = if node.is_null() {
+    json!({ "kind": "lines", "nodes": [
             tree_node(
                 (0, 32),
                 (OCT_1, OCT_2),
@@ -80,8 +80,8 @@ fn tree_level(node: &Value) -> Value {
             ),
             tree_node((32, 1), (OCT_3, OCT_3), &json!([{ "kind": "user", "count": 1 }]), &Value::Null),
         ] })
-    } else if *node == json!({ "id": 0, "count": 32 }) {
-        json!({ "kind": "lines", "nodes": [
+  } else if *node == json!({ "id": 0, "count": 32 }) {
+    json!({ "kind": "lines", "nodes": [
             tree_node(
                 (0, 16),
                 (OCT_1, "2026-10-01T18:00:00.000+02:00"),
@@ -95,16 +95,16 @@ fn tree_level(node: &Value) -> Value {
                 &json!("bot: hello"),
             ),
         ] })
-    } else {
-        assert_eq!(*node, json!({ "id": 32, "count": 1 }), "an unexpected line");
-        json!({ "kind": "message", "message": {
+  } else {
+    assert_eq!(*node, json!({ "id": 32, "count": 1 }), "an unexpected line");
+    json!({ "kind": "message", "message": {
             "id": 32,
             "kind": "user",
             "date": OCT_3,
             "text": "plan the release\nthen ship it",
         } })
-    };
-    json!({ "tree": { "status": status(), "node": node, "level": level } })
+  };
+  json!({ "tree": { "status": status(), "node": node, "level": level } })
 }
 
 /// Serve one connection: the hello (with the `memory` and `memory_tree`
@@ -112,189 +112,189 @@ fn tree_level(node: &Value) -> Value {
 /// `get_memory_tree` (the `0+32` expansion followed by two pushed
 /// `memory_update`s), and an empty success for everything else.
 fn serve(listener: &UnixListener) {
-    let (stream, _) = listener.accept().expect("accept");
-    let mut writer = stream.try_clone().expect("clone mock socket");
+  let (stream, _) = listener.accept().expect("accept");
+  let mut writer = stream.try_clone().expect("clone mock socket");
+  write_json(
+    &mut writer,
+    &supervisor_wire::hello(json!(["memory", "memory_tree"])),
+  );
+  for request in commands::read(stream) {
+    let (id, command_type, command) = request.parts();
+    let expanded =
+      command_type == "get_memory_tree" && command["node"] == json!({ "id": 0, "count": 32 });
+    let data = match command_type {
+      "attach" => attach_data(),
+      "get_memory" => {
+        assert_eq!(command["zoom"], Value::Null);
+        json!({ "memory": { "status": status(), "text": "0+32|user: hi\n32+1|plan" } })
+      }
+      "get_memory_tree" => {
+        assert_eq!(command["activeSessionId"], "s1");
+        tree_level(&command["node"])
+      }
+      _ => json!({}),
+    };
     write_json(
-        &mut writer,
-        &supervisor_wire::hello(json!(["memory", "memory_tree"])),
+      &mut writer,
+      &json!({
+          "type": "response",
+          "id": id,
+          "command": command_type,
+          "success": true,
+          "data": data,
+      }),
     );
-    for request in commands::read(stream) {
-        let (id, command_type, command) = request.parts();
-        let expanded =
-            command_type == "get_memory_tree" && command["node"] == json!({ "id": 0, "count": 32 });
-        let data = match command_type {
-            "attach" => attach_data(),
-            "get_memory" => {
-                assert_eq!(command["zoom"], Value::Null);
-                json!({ "memory": { "status": status(), "text": "0+32|user: hi\n32+1|plan" } })
-            }
-            "get_memory_tree" => {
-                assert_eq!(command["activeSessionId"], "s1");
-                tree_level(&command["node"])
-            }
-            _ => json!({}),
-        };
+    if expanded {
+      let pushes = [
+        json!({
+            "kind": "summarized",
+            "lines": [
+                { "id": 41, "count": 1, "text": "user: ship it" },
+                { "id": 42, "count": 1, "text": "talk: shipped" },
+            ],
+            "viewBytes": 90_100,
+        }),
+        json!({
+            "kind": "summarized",
+            "lines": [{ "id": 40, "count": 2, "text": "shipped it" }],
+            "viewBytes": 91_000,
+        }),
+      ];
+      for update in pushes {
         write_json(
-            &mut writer,
-            &json!({
-                "type": "response",
-                "id": id,
-                "command": command_type,
-                "success": true,
-                "data": data,
-            }),
+          &mut writer,
+          &json!({
+              "type": "session_event",
+              "activeSessionId": "s1",
+              "event": { "type": "memory_update", "update": update },
+          }),
         );
-        if expanded {
-            let pushes = [
-                json!({
-                    "kind": "summarized",
-                    "lines": [
-                        { "id": 41, "count": 1, "text": "user: ship it" },
-                        { "id": 42, "count": 1, "text": "talk: shipped" },
-                    ],
-                    "viewBytes": 90_100,
-                }),
-                json!({
-                    "kind": "summarized",
-                    "lines": [{ "id": 40, "count": 2, "text": "shipped it" }],
-                    "viewBytes": 91_000,
-                }),
-            ];
-            for update in pushes {
-                write_json(
-                    &mut writer,
-                    &json!({
-                        "type": "session_event",
-                        "activeSessionId": "s1",
-                        "event": { "type": "memory_update", "update": update },
-                    }),
-                );
-            }
-        }
+      }
     }
+  }
 }
 
 fn attach_data() -> Value {
-    Snapshot {
-        model: json!("faux-1"),
-        messages: &settled::messages(),
-        ..Snapshot::from("memory probe")
-    }
-    .data()
+  Snapshot {
+    model: json!("faux-1"),
+    messages: &settled::messages(),
+    ..Snapshot::from("memory probe")
+  }
+  .data()
 }
 
 fn options(socket: PathBuf) -> InteractiveOptions {
-    InteractiveOptions {
-        session: SessionSelection::Attach("s1".to_string()),
-        ..headless::options(socket)
-    }
+  InteractiveOptions {
+    session: SessionSelection::Attach("s1".to_string()),
+    ..headless::options(socket)
+  }
 }
 
 fn key(code: KeyCode) -> HeadlessStep {
-    HeadlessStep::Key(KeyEvent::new(code, KeyModifiers::NONE))
+  HeadlessStep::Key(KeyEvent::new(code, KeyModifiers::NONE))
 }
 
 /// The tree's rows in `frame`: the rows between the status header's blank
 /// and the key hint, trailing padding trimmed.
 fn tree_rows(frame: &str) -> Vec<String> {
-    let lines: Vec<&str> = frame.lines().map(str::trim_end).collect();
-    let header = lines
-        .iter()
-        .position(|line| *line == HEADER)
-        .expect("the tree's header");
-    lines[header + 2..]
-        .iter()
-        .take_while(|line| !line.contains(" move - "))
-        .map(|line| (*line).to_string())
-        .collect()
+  let lines: Vec<&str> = frame.lines().map(str::trim_end).collect();
+  let header = lines
+    .iter()
+    .position(|line| *line == HEADER)
+    .expect("the tree's header");
+  lines[header + 2..]
+    .iter()
+    .take_while(|line| !line.contains(" move - "))
+    .map(|line| (*line).to_string())
+    .collect()
 }
 
 #[test]
 fn memory_opens_the_tree_drills_down_and_shows_live_updates() {
-    std::env::remove_var("TMUX");
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let socket = dir.path().join("tui.sock");
-    let listener = UnixListener::bind(&socket).expect("bind mock socket");
-    let handle = std::thread::spawn(move || serve(&listener));
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .expect("tokio runtime");
-    let wait = |needle: &str| HeadlessStep::WaitRender {
-        needle: needle.to_string(),
+  std::env::remove_var("TMUX");
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let socket = dir.path().join("tui.sock");
+  let listener = UnixListener::bind(&socket).expect("bind mock socket");
+  let handle = std::thread::spawn(move || serve(&listener));
+  let runtime = tokio::runtime::Builder::new_multi_thread()
+    .enable_all()
+    .build()
+    .expect("tokio runtime");
+  let wait = |needle: &str| HeadlessStep::WaitRender {
+    needle: needle.to_string(),
+    timeout_ms: 10_000,
+  };
+  let plan = HeadlessPlan {
+    steps: vec![
+      // The open-time status seeds the gauge.
+      wait("mem 87K/128K"),
+      HeadlessStep::Submit("/memory".to_string()),
+      wait(HEADER),
+      wait("> + 32+1  2026-10-03 08:00  user 1  (not summarized yet)"),
+      // The newest line holds one message: Right opens it whole.
+      key(KeyCode::Right),
+      wait("    then ship it"),
+      // Up to the summary line, whose halves Right fetches.
+      key(KeyCode::Up),
+      key(KeyCode::Right),
+      wait("+ 16+16"),
+      // The updates pushed after the expansion move the gauge while
+      // the tree is open; Esc closes the tree, the gauge stays.
+      wait(LIVE_GAUGE),
+      key(KeyCode::Esc),
+      HeadlessStep::WaitGone {
+        needle: HEADER.to_string(),
         timeout_ms: 10_000,
-    };
-    let plan = HeadlessPlan {
-        steps: vec![
-            // The open-time status seeds the gauge.
-            wait("mem 87K/128K"),
-            HeadlessStep::Submit("/memory".to_string()),
-            wait(HEADER),
-            wait("> + 32+1  2026-10-03 08:00  user 1  (not summarized yet)"),
-            // The newest line holds one message: Right opens it whole.
-            key(KeyCode::Right),
-            wait("    then ship it"),
-            // Up to the summary line, whose halves Right fetches.
-            key(KeyCode::Up),
-            key(KeyCode::Right),
-            wait("+ 16+16"),
-            // The updates pushed after the expansion move the gauge while
-            // the tree is open; Esc closes the tree, the gauge stays.
-            wait(LIVE_GAUGE),
-            key(KeyCode::Esc),
-            HeadlessStep::WaitGone {
-                needle: HEADER.to_string(),
-                timeout_ms: 10_000,
-            },
-            wait(LIVE_GAUGE),
-            // An unknown subcommand runs nothing: never the memory view.
-            HeadlessStep::Submit("/memory zoom 40".to_string()),
-            wait("Unknown: /memory zoom. Choose one of: view, model"),
-        ],
-        width: 200,
-        height: 40,
-    };
-    let frames = runtime
-        .block_on(run_interactive(options(socket), UiMode::Headless(plan)))
-        .expect("interactive run")
-        .frames;
-    handle.join().expect("mock supervisor finished");
-    let all = || frames.join("\n---frame---\n");
-    let view = frames
-        .iter()
-        .find(|frame| frame.contains("> + 32+1"))
-        .unwrap_or_else(|| panic!("the view's rows:\n{}", all()));
-    assert_eq!(
-        tree_rows(view),
-        vec![
-            "  + 0+32  2026-10-01 09:00 -> 10-02 10:00  user 20, talk 12  user: hi | bot: hello",
-            "> + 32+1  2026-10-03 08:00  user 1  (not summarized yet)",
-        ]
-    );
-    let expanded = frames
-        .iter()
-        .rev()
-        .find(|frame| frame.contains("+ 16+16"))
-        .unwrap_or_else(|| panic!("the expanded tree:\n{}", all()));
-    assert_eq!(
-        tree_rows(expanded),
-        vec![
-            "> - 0+32  2026-10-01 09:00 -> 10-02 10:00  user 20, talk 12  user: hi | bot: hello",
-            "      user: hi | bot: hello",
-            "      then the release plan",
-            "    + 0+16  2026-10-01 09:00 -> 18:00  user 10, talk 6  user: hi",
-            "    + 16+16  2026-10-02 08:00 -> 10:00  user 10, talk 6  bot: hello",
-            "  - 32+1  2026-10-03 08:00  user 1  (not summarized yet)",
-            "    user  2026-10-03 08:00",
-            "    plan the release",
-            "    then ship it",
-        ]
-    );
-    assert!(
-        frames
-            .iter()
-            .all(|frame| !frame.contains("memory: summarized") && !frame.contains("41+1, 42+1")),
-        "a memory update is never a transcript row:\n{}",
-        all()
-    );
+      },
+      wait(LIVE_GAUGE),
+      // An unknown subcommand runs nothing: never the memory view.
+      HeadlessStep::Submit("/memory zoom 40".to_string()),
+      wait("Unknown: /memory zoom. Choose one of: view, model"),
+    ],
+    width: 200,
+    height: 40,
+  };
+  let frames = runtime
+    .block_on(run_interactive(options(socket), UiMode::Headless(plan)))
+    .expect("interactive run")
+    .frames;
+  handle.join().expect("mock supervisor finished");
+  let all = || frames.join("\n---frame---\n");
+  let view = frames
+    .iter()
+    .find(|frame| frame.contains("> + 32+1"))
+    .unwrap_or_else(|| panic!("the view's rows:\n{}", all()));
+  assert_eq!(
+    tree_rows(view),
+    vec![
+      "  + 0+32  2026-10-01 09:00 -> 10-02 10:00  user 20, talk 12  user: hi | bot: hello",
+      "> + 32+1  2026-10-03 08:00  user 1  (not summarized yet)",
+    ]
+  );
+  let expanded = frames
+    .iter()
+    .rev()
+    .find(|frame| frame.contains("+ 16+16"))
+    .unwrap_or_else(|| panic!("the expanded tree:\n{}", all()));
+  assert_eq!(
+    tree_rows(expanded),
+    vec![
+      "> - 0+32  2026-10-01 09:00 -> 10-02 10:00  user 20, talk 12  user: hi | bot: hello",
+      "      user: hi | bot: hello",
+      "      then the release plan",
+      "    + 0+16  2026-10-01 09:00 -> 18:00  user 10, talk 6  user: hi",
+      "    + 16+16  2026-10-02 08:00 -> 10:00  user 10, talk 6  bot: hello",
+      "  - 32+1  2026-10-03 08:00  user 1  (not summarized yet)",
+      "    user  2026-10-03 08:00",
+      "    plan the release",
+      "    then ship it",
+    ]
+  );
+  assert!(
+    frames
+      .iter()
+      .all(|frame| !frame.contains("memory: summarized") && !frame.contains("41+1, 42+1")),
+    "a memory update is never a transcript row:\n{}",
+    all()
+  );
 }

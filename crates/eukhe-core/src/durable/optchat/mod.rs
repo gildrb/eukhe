@@ -52,11 +52,11 @@ use logger::LoggerLink;
 /// # Errors
 /// The harness cannot read the document.
 pub async fn pinned_call(
-    harness: &eukhe_durable::harness::Harness,
-    conversation: eukhe_durable::types::ConversationId,
-    cx: &eukhe_chord::context::Context,
+  harness: &eukhe_durable::harness::Harness,
+  conversation: eukhe_durable::types::ConversationId,
+  cx: &eukhe_chord::context::Context,
 ) -> SessionResult<Option<CallState>> {
-    read_doc(harness, &CALL_DOC, conversation, cx).await
+  read_doc(harness, &CALL_DOC, conversation, cx).await
 }
 
 /// The extension name.
@@ -67,120 +67,120 @@ pub const EXTENSION_NAME: &str = "eukhe.optchat";
 /// session opens; without, only the tools, whose memory reads refuse.
 #[must_use]
 pub fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
-    let Some(memory) = deps.memory.clone() else {
-        return define_extension(Extension {
-            tools: tools::memory_tools(None),
-            ..Extension::named(EXTENSION_NAME)
-        });
-    };
-    let chat = OptChat::new(
-        memory,
-        deps.role.memory_role(),
-        deps.session_id.clone(),
-        Arc::clone(&deps.settings),
-        deps.harness.clone(),
-    );
-    // Weakly: the extension's hooks own the chat memory.
-    let _first_extension_wins = deps.optchat.set(Arc::downgrade(&chat));
-    if chat.role == MemoryRole::Root {
-        let logged = Arc::clone(&chat);
-        deps.add_service(Box::new(move |opened| {
-            async move {
-                let handle = logged.start_logger(opened.harness).await?;
-                let stop: super::ServiceStop = Box::new(move || handle.stop().boxed());
-                Ok(Some(stop))
-            }
-            .boxed()
-        }));
-    }
-    chat.extension()
+  let Some(memory) = deps.memory.clone() else {
+    return define_extension(Extension {
+      tools: tools::memory_tools(None),
+      ..Extension::named(EXTENSION_NAME)
+    });
+  };
+  let chat = OptChat::new(
+    memory,
+    deps.role.memory_role(),
+    deps.session_id.clone(),
+    Arc::clone(&deps.settings),
+    deps.harness.clone(),
+  );
+  // Weakly: the extension's hooks own the chat memory.
+  let _first_extension_wins = deps.optchat.set(Arc::downgrade(&chat));
+  if chat.role == MemoryRole::Root {
+    let logged = Arc::clone(&chat);
+    deps.add_service(Box::new(move |opened| {
+      async move {
+        let handle = logged.start_logger(opened.harness).await?;
+        let stop: super::ServiceStop = Box::new(move || handle.stop().boxed());
+        Ok(Some(stop))
+      }
+      .boxed()
+    }));
+  }
+  chat.extension()
 }
 
 /// One session's chat memory: shared by its hooks, tools, and logger.
 pub(crate) struct OptChat {
-    memory: Memory,
-    role: MemoryRole,
-    /// Scopes the logger's append keys (one scope per conversation).
-    session_id: String,
-    /// `memory.settleTimeoutMs`: how long a call waits for the view.
-    settings: Arc<EukheSettings>,
-    harness: HarnessCell,
-    /// The running logger (root sessions, while open).
-    logger: Mutex<Option<LoggerLink>>,
+  memory: Memory,
+  role: MemoryRole,
+  /// Scopes the logger's append keys (one scope per conversation).
+  session_id: String,
+  /// `memory.settleTimeoutMs`: how long a call waits for the view.
+  settings: Arc<EukheSettings>,
+  harness: HarnessCell,
+  /// The running logger (root sessions, while open).
+  logger: Mutex<Option<LoggerLink>>,
 }
 
 impl OptChat {
-    pub(crate) fn new(
-        memory: Memory,
-        role: MemoryRole,
-        session_id: String,
-        settings: Arc<EukheSettings>,
-        harness: HarnessCell,
-    ) -> Arc<Self> {
-        Arc::new(Self {
-            memory,
-            role,
-            session_id,
-            settings,
-            harness,
-            logger: Mutex::new(None),
-        })
-    }
+  pub(crate) fn new(
+    memory: Memory,
+    role: MemoryRole,
+    session_id: String,
+    settings: Arc<EukheSettings>,
+    harness: HarnessCell,
+  ) -> Arc<Self> {
+    Arc::new(Self {
+      memory,
+      role,
+      session_id,
+      settings,
+      harness,
+      logger: Mutex::new(None),
+    })
+  }
 
-    /// The extension: tools and hooks.
-    pub(crate) fn extension(self: &Arc<Self>) -> Arc<Extension> {
-        let chat = Arc::clone(self);
-        let generation = GenerationHooks {
-            before_request: Some(Arc::new(move |request, api, cx| {
-                request::transform(Arc::clone(&chat), request.clone(), api.clone(), cx.clone())
-                    .boxed()
-            })),
-            ..GenerationHooks::default()
-        };
-        define_extension(Extension {
-            tools: tools::memory_tools(Some(self.memory.clone())),
-            hooks: vec![hook(&*GENERATION_TASK, generation)],
-            ..Extension::named(EXTENSION_NAME)
-        })
-    }
+  /// The extension: tools and hooks.
+  pub(crate) fn extension(self: &Arc<Self>) -> Arc<Extension> {
+    let chat = Arc::clone(self);
+    let generation = GenerationHooks {
+      before_request: Some(Arc::new(move |request, api, cx| {
+        request::transform(Arc::clone(&chat), request.clone(), api.clone(), cx.clone()).boxed()
+      })),
+      ..GenerationHooks::default()
+    };
+    define_extension(Extension {
+      tools: tools::memory_tools(Some(self.memory.clone())),
+      hooks: vec![hook(&*GENERATION_TASK, generation)],
+      ..Extension::named(EXTENSION_NAME)
+    })
+  }
 
-    /// Start the post-commit logger over `harness`.
-    ///
-    /// # Errors
-    ///
-    /// The cursors of the root conversations cannot be read or created.
-    pub(crate) async fn start_logger(
-        self: &Arc<Self>,
-        harness: eukhe_durable::harness::Harness,
-    ) -> SessionResult<logger::LoggerHandle> {
-        logger::start(Arc::clone(self), harness).await
-    }
+  /// Start the post-commit logger over `harness`.
+  ///
+  /// # Errors
+  ///
+  /// The cursors of the root conversations cannot be read or created.
+  pub(crate) async fn start_logger(
+    self: &Arc<Self>,
+    harness: eukhe_durable::harness::Harness,
+  ) -> SessionResult<logger::LoggerHandle> {
+    logger::start(Arc::clone(self), harness).await
+  }
 
-    /// Wait until every entry of the root conversations that their runs
-    /// do not hold back (everything before a run's start until its call
-    /// pins its view) is in the chat log.
-    async fn flush(&self) -> SessionResult<()> {
-        let Some(link) = self.link() else {
-            return Err(SessionError::error("the chat logger is not running"));
-        };
-        link.flush().await
-    }
+  /// Wait until every entry of the root conversations that their runs
+  /// do not hold back (everything before a run's start until its call
+  /// pins its view) is in the chat log.
+  async fn flush(&self) -> SessionResult<()> {
+    let Some(link) = self.link() else {
+      return Err(SessionError::error("the chat logger is not running"));
+    };
+    link.flush().await
+  }
 
-    /// Have the logger look at the committed state again.
-    fn wake(&self) {
-        if let Some(link) = self.link() {
-            link.wake();
-        }
+  /// Have the logger look at the committed state again.
+  fn wake(&self) {
+    if let Some(link) = self.link() {
+      link.wake();
     }
+  }
 
-    fn link(&self) -> Option<LoggerLink> {
-        self.logger
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
+  fn link(&self) -> Option<LoggerLink> {
+    self
+      .logger
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .clone()
+  }
 
-    fn set_link(&self, link: Option<LoggerLink>) {
-        *self.logger.lock().unwrap_or_else(PoisonError::into_inner) = link;
-    }
+  fn set_link(&self, link: Option<LoggerLink>) {
+    *self.logger.lock().unwrap_or_else(PoisonError::into_inner) = link;
+  }
 }

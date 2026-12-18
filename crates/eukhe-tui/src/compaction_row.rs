@@ -15,29 +15,29 @@ pub use eukhe_types::daemon::CompactionReason;
 /// The loader label (TS `startCompactionLoader`): `focus` is the truncated
 /// custom instructions, `cancel_hint` the resolved `app.clear` key text.
 fn loader_label(reason: CompactionReason, focus: Option<&str>, cancel_hint: &str) -> String {
-    let focus = focus.map_or_default(|focus| format!(" (focus: {focus})"));
-    let label = match reason {
-        CompactionReason::Manual => format!("Compacting context{focus}..."),
-        CompactionReason::Overflow => "Context overflow detected, Auto-compacting...".to_string(),
-        CompactionReason::Threshold => "Auto-compacting...".to_string(),
-    };
-    format!("{label} ({cancel_hint} to cancel)")
+  let focus = focus.map_or_default(|focus| format!(" (focus: {focus})"));
+  let label = match reason {
+    CompactionReason::Manual => format!("Compacting context{focus}..."),
+    CompactionReason::Overflow => "Context overflow detected, Auto-compacting...".to_string(),
+    CompactionReason::Threshold => "Auto-compacting...".to_string(),
+  };
+  format!("{label} ({cancel_hint} to cancel)")
 }
 
 /// The live compaction loader (TS `autoCompactionLoader`): owns the status
 /// area from `compaction_start` to `compaction_end`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CompactionState {
-    /// Why the compaction runs (the wire event's `reason`).
-    pub reason: CompactionReason,
-    /// `/compact <instructions>` focus text (truncated for the label).
-    pub custom_instructions: Option<String>,
-    /// The summary as the compaction model generates it: one
-    /// `compaction_summary_delta` event's text appended per event, from
-    /// `compaction_start` (which resets it) to the `compaction_end` that
-    /// resolves the streamed block into the durable summary row. Empty
-    /// until the first delta arrives (the loader stands alone).
-    pub summary: String,
+  /// Why the compaction runs (the wire event's `reason`).
+  pub reason: CompactionReason,
+  /// `/compact <instructions>` focus text (truncated for the label).
+  pub custom_instructions: Option<String>,
+  /// The summary as the compaction model generates it: one
+  /// `compaction_summary_delta` event's text appended per event, from
+  /// `compaction_start` (which resets it) to the `compaction_end` that
+  /// resolves the streamed block into the durable summary row. Empty
+  /// until the first delta arrives (the loader stands alone).
+  pub summary: String,
 }
 
 /// The compaction loader rows (TS `Loader`: `["", spinner + message]`, both
@@ -48,50 +48,50 @@ pub struct CompactionState {
 /// (the compaction is a phase of the turn, and its clock stays on screen).
 #[must_use]
 pub fn render_compaction_loader(
-    state: &CompactionState,
-    turn_elapsed_secs: u64,
-    frame: usize,
-    cancel_hint: &str,
-    theme: &Theme,
-    width: usize,
+  state: &CompactionState,
+  turn_elapsed_secs: u64,
+  frame: usize,
+  cancel_hint: &str,
+  theme: &Theme,
+  width: usize,
 ) -> Vec<Line> {
-    let muted = theme.fg_style(ThemeColor::Muted);
-    let spinner = crate::glyphs::SPINNER[frame % crate::glyphs::SPINNER.len()];
-    let focus = state
-        .custom_instructions
-        .as_deref()
-        .filter(|instructions| !instructions.is_empty())
-        .map(|instructions| {
-            let truncated = truncate_line(
-                &vec![Span::raw(instructions.to_string())],
-                60,
-                crate::glyphs::ELLIPSIS,
-            );
-            truncated
-                .iter()
-                .map(|span| span.content.as_str())
-                .collect::<String>()
-        });
-    let label = format!(
-        "{}{}{}",
-        loader_label(state.reason, focus.as_deref(), cancel_hint),
-        crate::glyphs::SEP,
-        crate::chat::format_working_elapsed(turn_elapsed_secs)
-    );
-    let mut row: Line = vec![Span::styled(
-        " ".to_string(),
-        crate::style::Style::default(),
-    )];
-    row.push(Span::styled(spinner.to_string(), muted));
-    // The gap between the spinner and the label is unstyled (TS's row
-    // resets the pen between the two muted runs) -- a styled space would
-    // merge into one SGR run and change the emitted frame.
-    row.push(Span::raw(" ".to_string()));
-    row.push(Span::styled(label, muted));
-    vec![
-        Vec::new(),
-        crate::chat::pad_to(row, width, crate::style::Style::default()),
-    ]
+  let muted = theme.fg_style(ThemeColor::Muted);
+  let spinner = crate::glyphs::SPINNER[frame % crate::glyphs::SPINNER.len()];
+  let focus = state
+    .custom_instructions
+    .as_deref()
+    .filter(|instructions| !instructions.is_empty())
+    .map(|instructions| {
+      let truncated = truncate_line(
+        &vec![Span::raw(instructions.to_string())],
+        60,
+        crate::glyphs::ELLIPSIS,
+      );
+      truncated
+        .iter()
+        .map(|span| span.content.as_str())
+        .collect::<String>()
+    });
+  let label = format!(
+    "{}{}{}",
+    loader_label(state.reason, focus.as_deref(), cancel_hint),
+    crate::glyphs::SEP,
+    crate::chat::format_working_elapsed(turn_elapsed_secs)
+  );
+  let mut row: Line = vec![Span::styled(
+    " ".to_string(),
+    crate::style::Style::default(),
+  )];
+  row.push(Span::styled(spinner.to_string(), muted));
+  // The gap between the spinner and the label is unstyled (TS's row
+  // resets the pen between the two muted runs) -- a styled space would
+  // merge into one SGR run and change the emitted frame.
+  row.push(Span::raw(" ".to_string()));
+  row.push(Span::styled(label, muted));
+  vec![
+    Vec::new(),
+    crate::chat::pad_to(row, width, crate::style::Style::default()),
+  ]
 }
 
 /// The most wrapped rows the live streamed block renders: the block
@@ -111,87 +111,88 @@ pub const STREAM_BLOCK_MAX_ROWS: usize = 8;
 /// settled `compaction_end` clears the whole block when its durable
 /// summary row lands.
 pub fn render_compaction_stream(
-    state: &CompactionState,
-    expanded: bool,
-    theme: &Theme,
-    width: usize,
+  state: &CompactionState,
+  expanded: bool,
+  theme: &Theme,
+  width: usize,
 ) -> Vec<Line> {
-    if !expanded || state.summary.trim().is_empty() {
-        return Vec::new();
-    }
-    let body = theme.fg_style(ThemeColor::RefinementSummary);
-    let content_width = crate::branch::branch_content_width(width);
-    // The wrap window: the block renders only the newest
-    // [`STREAM_BLOCK_MAX_ROWS`] rows, so re-wrapping the whole growing
-    // summary on every delta would be quadratic work for no visual gain.
-    // Wrapping a tail window instead is exact: a text that fits in the
-    // cap rows holds at most cap * (content_width + 1) chars -- inside
-    // the (cap + 1) * (content_width + 1) window, so it wraps whole and
-    // unclamped -- and a clamped window wraps to at least cap + 1 rows
-    // (no row holds more than content_width chars plus its newline), so
-    // every kept row's boundaries live entirely inside the window. Only
-    // the window's first row can be a partial cut, and it always
-    // scrolls out of the cap.
-    let window = (STREAM_BLOCK_MAX_ROWS + 1) * (content_width + 1);
-    let total_chars = state.summary.chars().count();
-    let clamped = total_chars > window;
-    let text = if clamped {
-        state
-            .summary
-            .chars()
-            .skip(total_chars - window)
-            .collect::<String>()
+  if !expanded || state.summary.trim().is_empty() {
+    return Vec::new();
+  }
+  let body = theme.fg_style(ThemeColor::RefinementSummary);
+  let content_width = crate::branch::branch_content_width(width);
+  // The wrap window: the block renders only the newest
+  // [`STREAM_BLOCK_MAX_ROWS`] rows, so re-wrapping the whole growing
+  // summary on every delta would be quadratic work for no visual gain.
+  // Wrapping a tail window instead is exact: a text that fits in the
+  // cap rows holds at most cap * (content_width + 1) chars -- inside
+  // the (cap + 1) * (content_width + 1) window, so it wraps whole and
+  // unclamped -- and a clamped window wraps to at least cap + 1 rows
+  // (no row holds more than content_width chars plus its newline), so
+  // every kept row's boundaries live entirely inside the window. Only
+  // the window's first row can be a partial cut, and it always
+  // scrolls out of the cap.
+  let window = (STREAM_BLOCK_MAX_ROWS + 1) * (content_width + 1);
+  let total_chars = state.summary.chars().count();
+  let clamped = total_chars > window;
+  let text = if clamped {
+    state
+      .summary
+      .chars()
+      .skip(total_chars - window)
+      .collect::<String>()
+  } else {
+    state.summary.clone()
+  };
+  let wrapped = crate::width::wrap_text(&text, content_width);
+  // The tail follows the generation: render the newest rows, marking
+  // every cut with a dim ellipsis. The marker must reflect dropped
+  // CONTENT, not the kept row count: the scalar window bounds
+  // Unicode scalars while rows bound display columns, so a
+  // combining-mark-heavy suffix can clamp yet wrap to fewer rows than
+  // the cap -- the ellipsis still shows, because content older than
+  // the window was dropped either way.
+  let truncated = clamped || wrapped.len() > STREAM_BLOCK_MAX_ROWS;
+  let rows_to_paint = wrapped.len().saturating_sub(STREAM_BLOCK_MAX_ROWS)..;
+  let mut painted: Vec<Line> = Vec::new();
+  for (offset, line) in wrapped[rows_to_paint].iter().enumerate() {
+    let mut row: Line = Vec::new();
+    if truncated && offset == 0 {
+      // The ellipsis marks the cut on the oldest kept row. Its two
+      // columns come out of that row's own content -- the row is
+      // sliced to `content_width - 2` columns first -- so the
+      // prefix never pushes the line past the width and
+      // `truncate_line` never clips the row's tail.
+      row.push(Span::styled(
+        format!("{} ", crate::glyphs::ELLIPSIS),
+        theme.fg_style(ThemeColor::Dim),
+      ));
+      row.extend(crate::width::slice_line_by_column(
+        &line
+          .iter()
+          .map(|span| Span::styled(span.content.clone(), body))
+          .collect::<Line>(),
+        0,
+        content_width.saturating_sub(2),
+      ));
     } else {
-        state.summary.clone()
-    };
-    let wrapped = crate::width::wrap_text(&text, content_width);
-    // The tail follows the generation: render the newest rows, marking
-    // every cut with a dim ellipsis. The marker must reflect dropped
-    // CONTENT, not the kept row count: the scalar window bounds
-    // Unicode scalars while rows bound display columns, so a
-    // combining-mark-heavy suffix can clamp yet wrap to fewer rows than
-    // the cap -- the ellipsis still shows, because content older than
-    // the window was dropped either way.
-    let truncated = clamped || wrapped.len() > STREAM_BLOCK_MAX_ROWS;
-    let rows_to_paint = wrapped.len().saturating_sub(STREAM_BLOCK_MAX_ROWS)..;
-    let mut painted: Vec<Line> = Vec::new();
-    for (offset, line) in wrapped[rows_to_paint].iter().enumerate() {
-        let mut row: Line = Vec::new();
-        if truncated && offset == 0 {
-            // The ellipsis marks the cut on the oldest kept row. Its two
-            // columns come out of that row's own content -- the row is
-            // sliced to `content_width - 2` columns first -- so the
-            // prefix never pushes the line past the width and
-            // `truncate_line` never clips the row's tail.
-            row.push(Span::styled(
-                format!("{} ", crate::glyphs::ELLIPSIS),
-                theme.fg_style(ThemeColor::Dim),
-            ));
-            row.extend(crate::width::slice_line_by_column(
-                &line
-                    .iter()
-                    .map(|span| Span::styled(span.content.clone(), body))
-                    .collect::<Line>(),
-                0,
-                content_width.saturating_sub(2),
-            ));
-        } else {
-            row.extend(
-                line.iter()
-                    .map(|span| Span::styled(span.content.clone(), body)),
-            );
-        }
-        painted.push(row);
+      row.extend(
+        line
+          .iter()
+          .map(|span| Span::styled(span.content.clone(), body)),
+      );
     }
-    crate::branch::branch_rows(painted, theme)
-        .into_iter()
-        .map(|row| {
-            // The branch prefix alone can outgrow a tiny viewport, so
-            // clip before padding (the expanded summary's own rule).
-            let row = crate::width::truncate_line(&row, width, "");
-            crate::chat::pad_to(row, width, crate::style::Style::default())
-        })
-        .collect()
+    painted.push(row);
+  }
+  crate::branch::branch_rows(painted, theme)
+    .into_iter()
+    .map(|row| {
+      // The branch prefix alone can outgrow a tiny viewport, so
+      // clip before padding (the expanded summary's own rule).
+      let row = crate::width::truncate_line(&row, width, "");
+      crate::chat::pad_to(row, width, crate::style::Style::default())
+    })
+    .collect()
 }
 
 /// The `* Context compacted` transcript row (TS
@@ -207,413 +208,417 @@ pub fn render_compaction_stream(
 /// under the branch gutter.
 #[must_use]
 pub fn render_compaction_summary(
-    summary: &str,
-    tokens_before: u64,
-    custom_instructions: Option<&str>,
-    expanded: bool,
-    theme: &Theme,
-    width: usize,
+  summary: &str,
+  tokens_before: u64,
+  custom_instructions: Option<&str>,
+  expanded: bool,
+  theme: &Theme,
+  width: usize,
 ) -> Vec<Line> {
-    let header = theme.fg_style(ThemeColor::RefinementHeader);
-    let body = theme.fg_style(ThemeColor::RefinementSummary);
-    let dim = theme.fg_style(ThemeColor::Dim);
-    let summary = if summary.trim().is_empty() {
-        "No summary was recorded for this compaction."
-    } else {
-        summary
-    };
-    let focus = custom_instructions
-        .filter(|instructions| !instructions.is_empty())
-        .map_or_default(|instructions| format!(" - focus: {instructions}"));
-    let mut line: Line = vec![Span::styled(
-        format!("{} Context compacted", crate::glyphs::NOTICE),
-        header,
-    )];
-    if expanded {
-        line.push(Span::styled(
-            format!(" - Compacted from {} tokens{focus}", grouped(tokens_before)),
-            dim,
-        ));
-    }
-    // The `Text(spans, 1, 0)` header row set: spans wrapped at `width - 2`,
-    // one margin column, padded to the full width with the default style.
-    let mut rows = crate::custom_message::render::text_rows(&line, width);
-    if !expanded {
-        let collapsed = summary.split_whitespace().collect::<Vec<_>>().join(" ");
-        rows.extend(collapsed_summary_rows(&collapsed, body, width));
-        return rows;
-    }
-    // The expanded view: the raw summary through the markdown renderer
-    // (TS passes `this.message.summary` untrimmed -- the final paragraph row
-    // keeps its trailing space) under the branch grammar: the first
-    // markdown row carries the dim branch (`BRANCH`) gutter hanging off
-    // the `*` header, every row after the matching indent. The
-    // metadata rides the header row above, so no spacer or continuation
-    // metadata row follows the body.
-    let mut md = crate::markdown::MarkdownStyle::from_theme(theme);
-    md.body = body;
-    rows.extend(crate::branch::branch_markdown(summary, &md, theme, width));
-    rows
+  let header = theme.fg_style(ThemeColor::RefinementHeader);
+  let body = theme.fg_style(ThemeColor::RefinementSummary);
+  let dim = theme.fg_style(ThemeColor::Dim);
+  let summary = if summary.trim().is_empty() {
+    "No summary was recorded for this compaction."
+  } else {
+    summary
+  };
+  let focus = custom_instructions
+    .filter(|instructions| !instructions.is_empty())
+    .map_or_default(|instructions| format!(" - focus: {instructions}"));
+  let mut line: Line = vec![Span::styled(
+    format!("{} Context compacted", crate::glyphs::NOTICE),
+    header,
+  )];
+  if expanded {
+    line.push(Span::styled(
+      format!(" - Compacted from {} tokens{focus}", grouped(tokens_before)),
+      dim,
+    ));
+  }
+  // The `Text(spans, 1, 0)` header row set: spans wrapped at `width - 2`,
+  // one margin column, padded to the full width with the default style.
+  let mut rows = crate::custom_message::render::text_rows(&line, width);
+  if !expanded {
+    let collapsed = summary.split_whitespace().collect::<Vec<_>>().join(" ");
+    rows.extend(collapsed_summary_rows(&collapsed, body, width));
+    return rows;
+  }
+  // The expanded view: the raw summary through the markdown renderer
+  // (TS passes `this.message.summary` untrimmed -- the final paragraph row
+  // keeps its trailing space) under the branch grammar: the first
+  // markdown row carries the dim branch (`BRANCH`) gutter hanging off
+  // the `*` header, every row after the matching indent. The
+  // metadata rides the header row above, so no spacer or continuation
+  // metadata row follows the body.
+  let mut md = crate::markdown::MarkdownStyle::from_theme(theme);
+  md.body = body;
+  rows.extend(crate::branch::branch_markdown(summary, &md, theme, width));
+  rows
 }
 
 /// The collapsed summary (TS `EventSummary`): whitespace collapsed, wrapped
 /// at `width - 1`, capped at two lines with the ellipsis on the second.
 fn collapsed_summary_rows(summary: &str, style: crate::style::Style, width: usize) -> Vec<Line> {
-    let content_width = width.saturating_sub(1).max(1);
-    let wrapped = wrap_text(summary, content_width);
-    let mut lines: Vec<String> = wrapped
+  let content_width = width.saturating_sub(1).max(1);
+  let wrapped = wrap_text(summary, content_width);
+  let mut lines: Vec<String> = wrapped
+    .iter()
+    .map(|line| {
+      line
         .iter()
-        .map(|line| {
-            line.iter()
-                .map(|span| span.content.as_str())
-                .collect::<String>()
-        })
-        .collect();
-    if lines.len() > 2 {
-        lines.truncate(2);
-        let second = vec![Span::raw(format!(
-            "{} {}",
-            lines[1],
-            crate::glyphs::ELLIPSIS
-        ))];
-        let truncated = truncate_line(&second, content_width, crate::glyphs::ELLIPSIS);
-        lines[1] = truncated
-            .iter()
-            .map(|span| span.content.as_str())
-            .collect::<String>();
-    }
-    lines
-        .into_iter()
-        .map(|line| {
-            crate::chat::pad_to(
-                vec![Span::styled(format!(" {line}"), style)],
-                width,
-                crate::style::Style::default(),
-            )
-        })
-        .collect()
+        .map(|span| span.content.as_str())
+        .collect::<String>()
+    })
+    .collect();
+  if lines.len() > 2 {
+    lines.truncate(2);
+    let second = vec![Span::raw(format!(
+      "{} {}",
+      lines[1],
+      crate::glyphs::ELLIPSIS
+    ))];
+    let truncated = truncate_line(&second, content_width, crate::glyphs::ELLIPSIS);
+    lines[1] = truncated
+      .iter()
+      .map(|span| span.content.as_str())
+      .collect::<String>();
+  }
+  lines
+    .into_iter()
+    .map(|line| {
+      crate::chat::pad_to(
+        vec![Span::styled(format!(" {line}"), style)],
+        width,
+        crate::style::Style::default(),
+      )
+    })
+    .collect()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::theme::{ColorMode, Theme};
-    use crate::width::str_width;
+  use super::*;
+  use crate::theme::{ColorMode, Theme};
+  use crate::width::str_width;
 
-    fn theme() -> Theme {
-        Theme::builtin("forge", ColorMode::TrueColor)
+  fn theme() -> Theme {
+    Theme::builtin("forge", ColorMode::TrueColor)
+  }
+
+  fn plain(rows: &[Line]) -> Vec<String> {
+    rows
+      .iter()
+      .map(|line| {
+        line
+          .iter()
+          .map(|span| span.content.as_str())
+          .collect::<String>()
+      })
+      .map(|row| row.trim_end().to_string())
+      .collect()
+  }
+
+  /// The label of one rendered loader row (spinner, margin, then the
+  /// message text).
+  fn loader_text(state: &CompactionState, cancel_hint: &str) -> String {
+    let rows = render_compaction_loader(state, 0, 0, cancel_hint, &theme(), 80);
+    plain(&rows)[1].trim().to_string()
+  }
+
+  fn state(reason: CompactionReason, custom_instructions: Option<String>) -> CompactionState {
+    CompactionState {
+      reason,
+      custom_instructions,
+      summary: String::new(),
     }
+  }
 
-    fn plain(rows: &[Line]) -> Vec<String> {
-        rows.iter()
-            .map(|line| {
-                line.iter()
-                    .map(|span| span.content.as_str())
-                    .collect::<String>()
-            })
-            .map(|row| row.trim_end().to_string())
-            .collect()
+  fn streamed_state(reason: CompactionReason, summary: &str) -> CompactionState {
+    CompactionState {
+      reason,
+      custom_instructions: None,
+      summary: summary.to_string(),
     }
+  }
 
-    /// The label of one rendered loader row (spinner, margin, then the
-    /// message text).
-    fn loader_text(state: &CompactionState, cancel_hint: &str) -> String {
-        let rows = render_compaction_loader(state, 0, 0, cancel_hint, &theme(), 80);
-        plain(&rows)[1].trim().to_string()
+  #[test]
+  fn loader_label_matches_ts() {
+    assert_eq!(
+      loader_text(
+        &state(
+          CompactionReason::Manual,
+          Some("focus on the goal".to_string())
+        ),
+        "Ctrl+C"
+      ),
+      "| Compacting context (focus: focus on the goal)... (Ctrl+C to cancel) - 0s"
+    );
+    assert_eq!(
+      loader_text(&state(CompactionReason::Manual, None), "Ctrl+C"),
+      "| Compacting context... (Ctrl+C to cancel) - 0s"
+    );
+    assert_eq!(
+      loader_text(&state(CompactionReason::Overflow, None), "Ctrl+C"),
+      "| Context overflow detected, Auto-compacting... (Ctrl+C to cancel) - 0s"
+    );
+    assert_eq!(
+      loader_text(&state(CompactionReason::Threshold, None), "Ctrl+C"),
+      "| Auto-compacting... (Ctrl+C to cancel) - 0s"
+    );
+  }
+
+  /// The live streamed block renders only in the expanded detail
+  /// (`all`): collapsed details keep the loader alone (TS geometry),
+  /// and the expanded block nests on the branch grammar -- the gutter
+  /// on the first content row hanging off the loader, the four-column
+  /// continuation indent on every row after -- exactly like the
+  /// expanded `* Context compacted` content that settles it.
+  #[test]
+  fn stream_block_renders_expanded_only_on_the_branch_grammar() {
+    let state = streamed_state(
+      CompactionReason::Threshold,
+      "Summary line one.\nSecond line.",
+    );
+    // Collapsed details: nothing (the loader stands alone).
+    assert_eq!(
+      render_compaction_stream(&state, false, &theme(), 80).len(),
+      0
+    );
+    // An empty live summary: nothing yet (no delta arrived).
+    let empty = CompactionState {
+      reason: CompactionReason::Threshold,
+      custom_instructions: None,
+      summary: String::new(),
+    };
+    assert_eq!(
+      render_compaction_stream(&empty, true, &theme(), 80).len(),
+      0
+    );
+
+    let rows = render_compaction_stream(&state, true, &theme(), 80);
+    let text = plain(&rows);
+    assert_eq!(text.len(), 2, "one wrapped row per summary line: {text:?}");
+    assert!(
+      text[0].starts_with(&format!(" {}", crate::branch::BRANCH_GUTTER)),
+      "the first content row hangs off the loader on the branch gutter: {text:?}"
+    );
+    assert!(text[0].contains("Summary line one."));
+    assert!(
+      text[1].starts_with(crate::branch::BRANCH_INDENT),
+      "continuation rows sit on the branch indent: {text:?}"
+    );
+    assert!(text[1].contains("Second line."));
+  }
+
+  /// The live block follows the generation: a summary longer than the
+  /// cap renders its newest wrapped rows (a scrolling tail), with a
+  /// dim ellipsis marking the cut -- the status area never outgrows
+  /// [`STREAM_BLOCK_MAX_ROWS`].
+  #[test]
+  fn stream_block_follows_the_generation_tail() {
+    let summary: String = (0..40)
+      .map(|index| format!("generated line {index}."))
+      .collect::<Vec<_>>()
+      .join("\n");
+    let state = streamed_state(CompactionReason::Threshold, &summary);
+    let rows = render_compaction_stream(&state, true, &theme(), 80);
+    assert_eq!(rows.len(), STREAM_BLOCK_MAX_ROWS);
+    let text = plain(&rows);
+    assert!(
+      text[0].starts_with(&format!(" {}...", crate::branch::BRANCH_GUTTER))
+        || text[0].contains("..."),
+      "the cut tail is marked: {text:?}"
+    );
+    // The tail shows the NEWEST rows: the last rendered row carries
+    // the summary's final line.
+    assert!(
+      text
+        .last()
+        .is_some_and(|row| row.contains("generated line 39.")),
+      "the block follows the generation: {text:?}"
+    );
+    assert!(
+      !text.iter().any(|row| row.contains("generated line 0.")),
+      "the oldest rows scrolled out of the cap: {text:?}"
+    );
+  }
+
+  /// The ellipsis marks dropped CONTENT, not the kept row count: a
+  /// combining-mark-heavy summary (zero-width scalars ride every row,
+  /// so the scalar window holds more display rows than usual) can
+  /// clamp yet wrap to fewer rows than the cap -- the cut still shows
+  /// its marker (Macroscope round 3).
+  #[test]
+  fn stream_block_marks_the_cut_even_when_the_clamped_suffix_is_few_rows() {
+    // Combining marks: each base char carries a zero-width mark, so
+    // the scalar count doubles while the display columns stay one
+    // per pair.
+    let mut summary = String::new();
+    for _ in 0..400 {
+      summary.push('x');
+      summary.push('\u{0301}'); // combining acute accent
     }
-
-    fn state(reason: CompactionReason, custom_instructions: Option<String>) -> CompactionState {
-        CompactionState {
-            reason,
-            custom_instructions,
-            summary: String::new(),
-        }
+    let state = streamed_state(CompactionReason::Threshold, &summary);
+    let rows = render_compaction_stream(&state, true, &theme(), 80);
+    let text = plain(&rows);
+    // The scalar window (693) clamps the 800-scalar summary, and the
+    // 400-column content wraps past the cap -- but the invariant
+    // under test is the marker: the first rendered row carries it.
+    assert!(
+      text.first().is_some_and(|row| row.contains("...")),
+      "the clamped cut shows its ellipsis: {text:?}"
+    );
+    assert!(
+      rows.len() <= STREAM_BLOCK_MAX_ROWS,
+      "the cap bounds the block: {text:?}"
+    );
+    // And a SHORT combining-mark summary (inside the window, at most
+    // a few rows) stays unmarked -- nothing was dropped.
+    let mut short = String::new();
+    for _ in 0..20 {
+      short.push('x');
+      short.push('\u{0301}');
     }
+    let state = streamed_state(CompactionReason::Threshold, &short);
+    let rows = render_compaction_stream(&state, true, &theme(), 80);
+    let text = plain(&rows);
+    assert!(
+      !text.iter().any(|row| row.contains("...")),
+      "nothing was dropped, no marker: {text:?}"
+    );
+  }
 
-    fn streamed_state(reason: CompactionReason, summary: &str) -> CompactionState {
-        CompactionState {
-            reason,
-            custom_instructions: None,
-            summary: summary.to_string(),
-        }
-    }
+  #[test]
+  fn loader_label_truncates_long_focus() {
+    let long = "x".repeat(80);
+    let label = loader_text(&state(CompactionReason::Manual, Some(long)), "Ctrl+C");
+    assert!(
+      label.contains(&format!("(focus: {}...)", "x".repeat(57))),
+      "{label}"
+    );
+  }
 
-    #[test]
-    fn loader_label_matches_ts() {
-        assert_eq!(
-            loader_text(
-                &state(
-                    CompactionReason::Manual,
-                    Some("focus on the goal".to_string())
-                ),
-                "Ctrl+C"
-            ),
-            "| Compacting context (focus: focus on the goal)... (Ctrl+C to cancel) - 0s"
-        );
-        assert_eq!(
-            loader_text(&state(CompactionReason::Manual, None), "Ctrl+C"),
-            "| Compacting context... (Ctrl+C to cancel) - 0s"
-        );
-        assert_eq!(
-            loader_text(&state(CompactionReason::Overflow, None), "Ctrl+C"),
-            "| Context overflow detected, Auto-compacting... (Ctrl+C to cancel) - 0s"
-        );
-        assert_eq!(
-            loader_text(&state(CompactionReason::Threshold, None), "Ctrl+C"),
-            "| Auto-compacting... (Ctrl+C to cancel) - 0s"
-        );
-    }
+  #[test]
+  fn loader_rows_match_ts_geometry() {
+    let state = CompactionState {
+      reason: CompactionReason::Manual,
+      custom_instructions: None,
+      summary: String::new(),
+    };
+    let rows = render_compaction_loader(&state, 0, 0, "Ctrl+C", &theme(), 80);
+    assert_eq!(rows.len(), 2, "TS Loader renders a blank then the row");
+    let text = plain(&rows);
+    assert!(text[1].contains("Compacting context... (Ctrl+C to cancel)"));
+    // One margin column, then the spinner (the working loader's row
+    // geometry), all muted.
+    assert!(text[1].starts_with(&format!(" {}", crate::glyphs::SPINNER[0])));
+  }
 
-    /// The live streamed block renders only in the expanded detail
-    /// (`all`): collapsed details keep the loader alone (TS geometry),
-    /// and the expanded block nests on the branch grammar -- the gutter
-    /// on the first content row hanging off the loader, the four-column
-    /// continuation indent on every row after -- exactly like the
-    /// expanded `* Context compacted` content that settles it.
-    #[test]
-    fn stream_block_renders_expanded_only_on_the_branch_grammar() {
-        let state = streamed_state(
-            CompactionReason::Threshold,
-            "Summary line one.\nSecond line.",
-        );
-        // Collapsed details: nothing (the loader stands alone).
-        assert_eq!(
-            render_compaction_stream(&state, false, &theme(), 80).len(),
-            0
-        );
-        // An empty live summary: nothing yet (no delta arrived).
-        let empty = CompactionState {
-            reason: CompactionReason::Threshold,
-            custom_instructions: None,
-            summary: String::new(),
-        };
-        assert_eq!(
-            render_compaction_stream(&empty, true, &theme(), 80).len(),
-            0
-        );
+  #[test]
+  fn summary_row_collapsed_shape() {
+    let rows = render_compaction_summary(
+      "The session covered:\n  - task one\n  - task two",
+      12345,
+      None,
+      false,
+      &theme(),
+      60,
+    );
+    let text = plain(&rows);
+    assert_eq!(text[0].trim(), "* Context compacted");
+    // Whitespace collapsed, one leading inset column, capped at 2 lines.
+    assert_eq!(text[1].trim(), "The session covered: - task one - task two");
+    assert_eq!(text.len(), 2, "a short summary renders no third line");
+  }
 
-        let rows = render_compaction_stream(&state, true, &theme(), 80);
-        let text = plain(&rows);
-        assert_eq!(text.len(), 2, "one wrapped row per summary line: {text:?}");
-        assert!(
-            text[0].starts_with(&format!(" {}", crate::branch::BRANCH_GUTTER)),
-            "the first content row hangs off the loader on the branch gutter: {text:?}"
-        );
-        assert!(text[0].contains("Summary line one."));
-        assert!(
-            text[1].starts_with(crate::branch::BRANCH_INDENT),
-            "continuation rows sit on the branch indent: {text:?}"
-        );
-        assert!(text[1].contains("Second line."));
-    }
+  #[test]
+  fn summary_row_truncates_long_summaries() {
+    let summary = (0..40)
+      .map(|i| format!("word{i}"))
+      .collect::<Vec<_>>()
+      .join(" ");
+    let rows = render_compaction_summary(&summary, 100, None, false, &theme(), 40);
+    let text = plain(&rows);
+    assert_eq!(text.len(), 3, "header + two summary lines");
+    assert!(
+      text[2].ends_with("..."),
+      "the second line carries the ellipsis: {:?}",
+      text[2]
+    );
+  }
 
-    /// The live block follows the generation: a summary longer than the
-    /// cap renders its newest wrapped rows (a scrolling tail), with a
-    /// dim ellipsis marking the cut -- the status area never outgrows
-    /// [`STREAM_BLOCK_MAX_ROWS`].
-    #[test]
-    fn stream_block_follows_the_generation_tail() {
-        let summary: String = (0..40)
-            .map(|index| format!("generated line {index}."))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let state = streamed_state(CompactionReason::Threshold, &summary);
-        let rows = render_compaction_stream(&state, true, &theme(), 80);
-        assert_eq!(rows.len(), STREAM_BLOCK_MAX_ROWS);
-        let text = plain(&rows);
-        assert!(
-            text[0].starts_with(&format!(" {}...", crate::branch::BRANCH_GUTTER))
-                || text[0].contains("..."),
-            "the cut tail is marked: {text:?}"
-        );
-        // The tail shows the NEWEST rows: the last rendered row carries
-        // the summary's final line.
-        assert!(
-            text.last()
-                .is_some_and(|row| row.contains("generated line 39.")),
-            "the block follows the generation: {text:?}"
-        );
-        assert!(
-            !text.iter().any(|row| row.contains("generated line 0.")),
-            "the oldest rows scrolled out of the cap: {text:?}"
-        );
-    }
+  #[test]
+  fn summary_row_empty_summary_falls_back() {
+    let rows = render_compaction_summary("", 100, None, false, &theme(), 60);
+    let text = plain(&rows);
+    assert_eq!(
+      text[1].trim(),
+      "No summary was recorded for this compaction."
+    );
+  }
 
-    /// The ellipsis marks dropped CONTENT, not the kept row count: a
-    /// combining-mark-heavy summary (zero-width scalars ride every row,
-    /// so the scalar window holds more display rows than usual) can
-    /// clamp yet wrap to fewer rows than the cap -- the cut still shows
-    /// its marker (Macroscope round 3).
-    #[test]
-    fn stream_block_marks_the_cut_even_when_the_clamped_suffix_is_few_rows() {
-        // Combining marks: each base char carries a zero-width mark, so
-        // the scalar count doubles while the display columns stay one
-        // per pair.
-        let mut summary = String::new();
-        for _ in 0..400 {
-            summary.push('x');
-            summary.push('\u{0301}'); // combining acute accent
-        }
-        let state = streamed_state(CompactionReason::Threshold, &summary);
-        let rows = render_compaction_stream(&state, true, &theme(), 80);
-        let text = plain(&rows);
-        // The scalar window (693) clamps the 800-scalar summary, and the
-        // 400-column content wraps past the cap -- but the invariant
-        // under test is the marker: the first rendered row carries it.
-        assert!(
-            text.first().is_some_and(|row| row.contains("...")),
-            "the clamped cut shows its ellipsis: {text:?}"
-        );
-        assert!(
-            rows.len() <= STREAM_BLOCK_MAX_ROWS,
-            "the cap bounds the block: {text:?}"
-        );
-        // And a SHORT combining-mark summary (inside the window, at most
-        // a few rows) stays unmarked -- nothing was dropped.
-        let mut short = String::new();
-        for _ in 0..20 {
-            short.push('x');
-            short.push('\u{0301}');
-        }
-        let state = streamed_state(CompactionReason::Threshold, &short);
-        let rows = render_compaction_stream(&state, true, &theme(), 80);
-        let text = plain(&rows);
-        assert!(
-            !text.iter().any(|row| row.contains("...")),
-            "nothing was dropped, no marker: {text:?}"
-        );
-    }
+  /// The expanded metadata rides the header row (TS #2779): the dim
+  /// ` - Compacted from N tokens - focus: ...` span after the header span.
+  #[test]
+  fn summary_row_expanded_metadata() {
+    let rows =
+      render_compaction_summary("the story so far", 1234, Some("tests"), true, &theme(), 80);
+    let header = "* Context compacted";
+    let meta = " - Compacted from 1,234 tokens - focus: tests";
+    let used = 1 + str_width(header) + str_width(meta);
+    assert_eq!(
+      rows[0],
+      vec![
+        Span::raw(" "),
+        Span::styled(header, theme().fg_style(ThemeColor::RefinementHeader)),
+        Span::styled(meta, theme().fg_style(ThemeColor::Dim)),
+        Span::raw(" ".repeat(80 - used)),
+      ],
+      "{rows:?}"
+    );
+  }
 
-    #[test]
-    fn loader_label_truncates_long_focus() {
-        let long = "x".repeat(80);
-        let label = loader_text(&state(CompactionReason::Manual, Some(long)), "Ctrl+C");
-        assert!(
-            label.contains(&format!("(focus: {}...)", "x".repeat(57))),
-            "{label}"
-        );
-    }
+  /// The expanded body hangs on the branch grammar: the first markdown
+  /// row carries the dim branch (`BRANCH`) gutter hanging off the
+  /// `*` header (with its metadata), every row after the matching
+  /// indent -- and nothing else below the body.
+  #[test]
+  fn summary_row_expanded_renders_markdown_body() {
+    let rows = render_compaction_summary(
+      "## Summary\nthe session story",
+      100,
+      None,
+      true,
+      &theme(),
+      60,
+    );
+    let text = plain(&rows);
+    assert_eq!(
+      text,
+      vec![
+        " * Context compacted - Compacted from 100 tokens",
+        format!(" {}Summary", crate::branch::BRANCH_GUTTER).as_str(),
+        // TS markdown pushes a blank row between adjacent blocks
+        // (the heading and the paragraph share no blank source
+        // line, but `renderToken` still separates them).
+        "",
+        format!("{}the session story", crate::branch::BRANCH_INDENT).as_str(),
+      ],
+      "no extra rows: {text:?}"
+    );
+    // The gutter is dim; the markdown rows keep their own block
+    // styles (headings the heading color, paragraphs the summary
+    // body color); the continuation indent stays plain.
+    assert_eq!(rows[1][1].style, theme().fg_style(ThemeColor::Dim));
+    assert_eq!(rows[3][0].style, crate::style::Style::default());
+  }
 
-    #[test]
-    fn loader_rows_match_ts_geometry() {
-        let state = CompactionState {
-            reason: CompactionReason::Manual,
-            custom_instructions: None,
-            summary: String::new(),
-        };
-        let rows = render_compaction_loader(&state, 0, 0, "Ctrl+C", &theme(), 80);
-        assert_eq!(rows.len(), 2, "TS Loader renders a blank then the row");
-        let text = plain(&rows);
-        assert!(text[1].contains("Compacting context... (Ctrl+C to cancel)"));
-        // One margin column, then the spinner (the working loader's row
-        // geometry), all muted.
-        assert!(text[1].starts_with(&format!(" {}", crate::glyphs::SPINNER[0])));
-    }
-
-    #[test]
-    fn summary_row_collapsed_shape() {
-        let rows = render_compaction_summary(
-            "The session covered:\n  - task one\n  - task two",
-            12345,
-            None,
-            false,
-            &theme(),
-            60,
-        );
-        let text = plain(&rows);
-        assert_eq!(text[0].trim(), "* Context compacted");
-        // Whitespace collapsed, one leading inset column, capped at 2 lines.
-        assert_eq!(text[1].trim(), "The session covered: - task one - task two");
-        assert_eq!(text.len(), 2, "a short summary renders no third line");
-    }
-
-    #[test]
-    fn summary_row_truncates_long_summaries() {
-        let summary = (0..40)
-            .map(|i| format!("word{i}"))
-            .collect::<Vec<_>>()
-            .join(" ");
-        let rows = render_compaction_summary(&summary, 100, None, false, &theme(), 40);
-        let text = plain(&rows);
-        assert_eq!(text.len(), 3, "header + two summary lines");
-        assert!(
-            text[2].ends_with("..."),
-            "the second line carries the ellipsis: {:?}",
-            text[2]
-        );
-    }
-
-    #[test]
-    fn summary_row_empty_summary_falls_back() {
-        let rows = render_compaction_summary("", 100, None, false, &theme(), 60);
-        let text = plain(&rows);
-        assert_eq!(
-            text[1].trim(),
-            "No summary was recorded for this compaction."
-        );
-    }
-
-    /// The expanded metadata rides the header row (TS #2779): the dim
-    /// ` - Compacted from N tokens - focus: ...` span after the header span.
-    #[test]
-    fn summary_row_expanded_metadata() {
-        let rows =
-            render_compaction_summary("the story so far", 1234, Some("tests"), true, &theme(), 80);
-        let header = "* Context compacted";
-        let meta = " - Compacted from 1,234 tokens - focus: tests";
-        let used = 1 + str_width(header) + str_width(meta);
-        assert_eq!(
-            rows[0],
-            vec![
-                Span::raw(" "),
-                Span::styled(header, theme().fg_style(ThemeColor::RefinementHeader)),
-                Span::styled(meta, theme().fg_style(ThemeColor::Dim)),
-                Span::raw(" ".repeat(80 - used)),
-            ],
-            "{rows:?}"
-        );
-    }
-
-    /// The expanded body hangs on the branch grammar: the first markdown
-    /// row carries the dim branch (`BRANCH`) gutter hanging off the
-    /// `*` header (with its metadata), every row after the matching
-    /// indent -- and nothing else below the body.
-    #[test]
-    fn summary_row_expanded_renders_markdown_body() {
-        let rows = render_compaction_summary(
-            "## Summary\nthe session story",
-            100,
-            None,
-            true,
-            &theme(),
-            60,
-        );
-        let text = plain(&rows);
-        assert_eq!(
-            text,
-            vec![
-                " * Context compacted - Compacted from 100 tokens",
-                format!(" {}Summary", crate::branch::BRANCH_GUTTER).as_str(),
-                // TS markdown pushes a blank row between adjacent blocks
-                // (the heading and the paragraph share no blank source
-                // line, but `renderToken` still separates them).
-                "",
-                format!("{}the session story", crate::branch::BRANCH_INDENT).as_str(),
-            ],
-            "no extra rows: {text:?}"
-        );
-        // The gutter is dim; the markdown rows keep their own block
-        // styles (headings the heading color, paragraphs the summary
-        // body color); the continuation indent stays plain.
-        assert_eq!(rows[1][1].style, theme().fg_style(ThemeColor::Dim));
-        assert_eq!(rows[3][0].style, crate::style::Style::default());
-    }
-
-    #[test]
-    fn digits_group_with_commas() {
-        assert_eq!(grouped(0), "0");
-        assert_eq!(grouped(999), "999");
-        assert_eq!(grouped(1234), "1,234");
-        assert_eq!(grouped(12_345_678), "12,345,678");
-    }
+  #[test]
+  fn digits_group_with_commas() {
+    assert_eq!(grouped(0), "0");
+    assert_eq!(grouped(999), "999");
+    assert_eq!(grouped(1234), "1,234");
+    assert_eq!(grouped(12_345_678), "12,345,678");
+  }
 }

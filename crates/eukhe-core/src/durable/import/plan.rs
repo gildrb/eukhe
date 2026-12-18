@@ -9,15 +9,15 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 
 use eukhe_durable::entries::{
-    CompactionData, CompactionSummary, ToolResultData, ASSISTANT_ENTRY, COMPACTION_ENTRY,
-    TOOL_RESULT_ENTRY, USER_ENTRY,
+  CompactionData, CompactionSummary, ToolResultData, ASSISTANT_ENTRY, COMPACTION_ENTRY,
+  TOOL_RESULT_ENTRY, USER_ENTRY,
 };
 use eukhe_durable::harness::types::{CompactionReason, ModelRef};
 use eukhe_durable::types::{EntryDraft, TypedEntryDraft};
 use eukhe_types::ai::AssistantContentBlock;
 use eukhe_types::pi_ai::{Message, ModelThinkingLevel, UserContent};
 use eukhe_types::session::{
-    AgentMessage, BranchSummaryMessage, CompactionEntry, CompactionSummaryMessage, FileEntry,
+  AgentMessage, BranchSummaryMessage, CompactionEntry, CompactionSummaryMessage, FileEntry,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -25,43 +25,43 @@ use serde::Serialize;
 use super::ImportError;
 use crate::durable::compaction::utils::strip_file_list_blocks;
 use crate::durable::entries::{
-    bash_entry_draft, custom_entry_draft, BashEntryData, BranchSummaryData, CustomStateData,
-    BRANCH_SUMMARY_ENTRY, COMPACTION_SUMMARY_ENTRY, CUSTOM_STATE_ENTRY,
+  bash_entry_draft, custom_entry_draft, BashEntryData, BranchSummaryData, CustomStateData,
+  BRANCH_SUMMARY_ENTRY, COMPACTION_SUMMARY_ENTRY, CUSTOM_STATE_ENTRY,
 };
 use crate::durable::messages::convert_to_llm;
 use crate::session::{
-    migrate_to_current_version, parse_session_entries, session_path, timestamp_to_millis,
+  migrate_to_current_version, parse_session_entries, session_path, timestamp_to_millis,
 };
 
 /// Where an imported entry's context range starts (`EntryRecord.head`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PlannedHead {
-    /// Not a head marker.
-    None,
-    /// The range starts at the entry itself.
-    SelfEntry,
-    /// The range starts at the planned entry with this index.
-    Planned(usize),
+  /// Not a head marker.
+  None,
+  /// The range starts at the entry itself.
+  SelfEntry,
+  /// The range starts at the planned entry with this index.
+  Planned(usize),
 }
 
 /// One durable entry to append; `draft.head` is unset, see `head`.
 #[derive(Debug, Clone)]
 pub(super) struct PlannedEntry {
-    pub(super) draft: EntryDraft,
-    pub(super) head: PlannedHead,
+  pub(super) draft: EntryDraft,
+  pub(super) head: PlannedHead,
 }
 
 /// What the import writes.
 #[derive(Debug, Clone)]
 pub(super) struct ImportPlan {
-    pub(super) session_id: String,
-    pub(super) cwd: String,
-    pub(super) model: Option<ModelRef>,
-    pub(super) thinking_level: Option<ModelThinkingLevel>,
-    pub(super) leaf_id: Option<String>,
-    pub(super) entries: Vec<PlannedEntry>,
-    /// Branch rows neither imported as entries nor applied to agent state.
-    pub(super) skipped_rows: usize,
+  pub(super) session_id: String,
+  pub(super) cwd: String,
+  pub(super) model: Option<ModelRef>,
+  pub(super) thinking_level: Option<ModelThinkingLevel>,
+  pub(super) leaf_id: Option<String>,
+  pub(super) entries: Vec<PlannedEntry>,
+  /// Branch rows neither imported as entries nor applied to agent state.
+  pub(super) skipped_rows: usize,
 }
 
 /// Plan the import of a legacy session file's content.
@@ -71,358 +71,359 @@ pub(super) struct ImportPlan {
 /// The content has no session header, the branch's thinking level is not a
 /// known level, or a row does not convert to the durable shapes.
 pub(super) fn plan_import(content: &str) -> Result<ImportPlan, ImportError> {
-    let mut entries = parse_session_entries(content);
-    // Migration fills ids and versions in place; it never turns a non-header
-    // row into a header, so the first row is answered once, by the match below.
-    migrate_to_current_version(&mut entries);
-    let (session_id, cwd) = match entries.first() {
-        Some(FileEntry::Header { header }) => (header.id.to_string(), header.cwd.clone()),
-        _ => return Err(ImportError::MissingHeader),
-    };
-    // A header-only file has no entries, so no leaf (the header is not one).
-    let leaf_id = entries
-        .last()
-        .filter(|entry| !matches!(entry, FileEntry::Header { .. }))
-        .and_then(|entry| entry.id().map(str::to_owned));
-    let path = leaf_id
-        .as_deref()
-        .map_or_else(Vec::new, |id| session_path(&entries, Some(id)));
-    let mut planner = Planner::new(&entries, &path);
-    for position in 0..path.len() {
-        planner.plan_row(position)?;
-    }
-    let thinking_level = planner
-        .thinking_level
-        .map(|level| {
-            ModelThinkingLevel::parse(level).ok_or_else(|| ImportError::ThinkingLevel {
-                level: level.to_owned(),
-            })
-        })
-        .transpose()?;
-    let (model, entries, skipped_rows) = (planner.model, planner.entries, planner.skipped_rows);
-    Ok(ImportPlan {
-        session_id,
-        cwd,
-        model,
-        thinking_level,
-        leaf_id,
-        entries,
-        skipped_rows,
+  let mut entries = parse_session_entries(content);
+  // Migration fills ids and versions in place; it never turns a non-header
+  // row into a header, so the first row is answered once, by the match below.
+  migrate_to_current_version(&mut entries);
+  let (session_id, cwd) = match entries.first() {
+    Some(FileEntry::Header { header }) => (header.id.to_string(), header.cwd.clone()),
+    _ => return Err(ImportError::MissingHeader),
+  };
+  // A header-only file has no entries, so no leaf (the header is not one).
+  let leaf_id = entries
+    .last()
+    .filter(|entry| !matches!(entry, FileEntry::Header { .. }))
+    .and_then(|entry| entry.id().map(str::to_owned));
+  let path = leaf_id
+    .as_deref()
+    .map_or_else(Vec::new, |id| session_path(&entries, Some(id)));
+  let mut planner = Planner::new(&entries, &path);
+  for position in 0..path.len() {
+    planner.plan_row(position)?;
+  }
+  let thinking_level = planner
+    .thinking_level
+    .map(|level| {
+      ModelThinkingLevel::parse(level).ok_or_else(|| ImportError::ThinkingLevel {
+        level: level.to_owned(),
+      })
     })
+    .transpose()?;
+  let (model, entries, skipped_rows) = (planner.model, planner.entries, planner.skipped_rows);
+  Ok(ImportPlan {
+    session_id,
+    cwd,
+    model,
+    thinking_level,
+    leaf_id,
+    entries,
+    skipped_rows,
+  })
 }
 
 struct Planner<'a> {
-    source: &'a [FileEntry],
-    /// File indices in the active branch, in root-to-leaf order.
-    branch: &'a [usize],
-    model: Option<ModelRef>,
-    thinking_level: Option<&'a str>,
-    entries: Vec<PlannedEntry>,
-    /// Branch position of each planned entry.
-    positions: Vec<usize>,
-    skipped_rows: usize,
-    /// Tool name of each assistant tool call planned so far, by call id.
-    tool_names: HashMap<String, String>,
+  source: &'a [FileEntry],
+  /// File indices in the active branch, in root-to-leaf order.
+  branch: &'a [usize],
+  model: Option<ModelRef>,
+  thinking_level: Option<&'a str>,
+  entries: Vec<PlannedEntry>,
+  /// Branch position of each planned entry.
+  positions: Vec<usize>,
+  skipped_rows: usize,
+  /// Tool name of each assistant tool call planned so far, by call id.
+  tool_names: HashMap<String, String>,
 }
 
 impl<'a> Planner<'a> {
-    fn new(source: &'a [FileEntry], branch: &'a [usize]) -> Self {
-        Self {
-            source,
-            branch,
-            model: None,
-            thinking_level: None,
-            entries: Vec::new(),
-            positions: Vec::new(),
-            skipped_rows: 0,
-            tool_names: HashMap::new(),
-        }
+  fn new(source: &'a [FileEntry], branch: &'a [usize]) -> Self {
+    Self {
+      source,
+      branch,
+      model: None,
+      thinking_level: None,
+      entries: Vec::new(),
+      positions: Vec::new(),
+      skipped_rows: 0,
+      tool_names: HashMap::new(),
     }
+  }
 
-    fn push(&mut self, position: usize, draft: EntryDraft, head: PlannedHead) {
-        self.entries.push(PlannedEntry { draft, head });
-        self.positions.push(position);
-    }
+  fn push(&mut self, position: usize, draft: EntryDraft, head: PlannedHead) {
+    self.entries.push(PlannedEntry { draft, head });
+    self.positions.push(position);
+  }
 
-    fn plan_row(&mut self, position: usize) -> Result<(), ImportError> {
-        let entry = &self.source[self.branch[position]];
-        let id = entry.id().unwrap_or_default();
-        let timestamp = timestamp_to_millis(entry.timestamp());
-        match entry {
-            FileEntry::Header { .. } => {}
-            FileEntry::Message { message, .. } => {
-                let message = self.named_tool_result(message);
-                let draft = message_draft(&message, id)?;
-                self.push(position, draft, PlannedHead::None);
-            }
-            FileEntry::ThinkingLevelChange { payload, .. } => {
-                self.thinking_level = Some(payload.thinking_level.as_str());
-            }
-            FileEntry::ModelChange { payload, .. } => {
-                self.model = Some(ModelRef {
-                    provider: payload.provider.clone(),
-                    model_id: payload.model_id.clone(),
-                });
-            }
-            FileEntry::Compaction { payload, .. } => {
-                let (draft, head) = self.compaction(position, payload, id, timestamp)?;
-                self.push(position, draft, head);
-            }
-            FileEntry::BranchSummary { payload, .. } => {
-                let model = if payload.summary.is_empty() {
-                    None
-                } else {
-                    llm_view(
-                        &AgentMessage::BranchSummary(BranchSummaryMessage {
-                            summary: payload.summary.clone(),
-                            from_id: payload.from_id.clone(),
-                            timestamp,
-                        }),
-                        id,
-                    )?
-                };
-                let data = BranchSummaryData {
-                    summary: payload.summary.clone(),
-                    from_id: payload.from_id.clone(),
-                    details: payload.details.clone(),
-                    from_hook: payload.from_hook,
-                    timestamp,
-                };
-                let draft = BRANCH_SUMMARY_ENTRY.draft(&typed(model, data))?;
-                self.push(position, draft, PlannedHead::None);
-            }
-            FileEntry::Custom { payload, .. } => {
-                let data = CustomStateData {
-                    custom_type: payload.custom_type.clone(),
-                    data: payload.data.clone(),
-                };
-                let draft = CUSTOM_STATE_ENTRY.draft(&typed(None, data))?;
-                self.push(position, draft, PlannedHead::None);
-            }
-            FileEntry::CustomMessage { payload, .. } => {
-                let content: UserContent = convert(&payload.content, id)?;
-                let draft = custom_entry_draft(
-                    payload.custom_type.as_str(),
-                    content,
-                    payload.display,
-                    payload.details.clone(),
-                    timestamp,
-                )?;
-                self.push(position, draft, PlannedHead::None);
-            }
-            // Service tiers have no durable agent field; child usage is
-            // already folded into its assistant message by the parser.
-            FileEntry::ServiceTierChange { .. }
-            | FileEntry::ChildUsageAttributed { .. }
-            | FileEntry::Label { .. }
-            | FileEntry::SessionInfo { .. }
-            | FileEntry::SessionState { .. }
-            | FileEntry::GitState { .. }
-            | FileEntry::Unknown { .. } => self.skipped_rows += 1,
-        }
-        Ok(())
-    }
-
-    /// `message`, with a legacy tool result's missing `toolName` taken from
-    /// the assistant tool call it answers; records assistant tool calls.
-    fn named_tool_result<'m>(&mut self, message: &'m AgentMessage) -> Cow<'m, AgentMessage> {
-        match message {
-            AgentMessage::Assistant(assistant) => {
-                for block in &assistant.content {
-                    if let AssistantContentBlock::ToolCall(call) = block {
-                        self.tool_names.insert(call.id.clone(), call.name.clone());
-                    }
-                }
-                Cow::Borrowed(message)
-            }
-            AgentMessage::ToolResult(result) if result.tool_name.is_empty() => {
-                match self.tool_names.get(&result.tool_call_id) {
-                    Some(name) => {
-                        let mut result = result.clone();
-                        result.tool_name.clone_from(name);
-                        Cow::Owned(AgentMessage::ToolResult(result))
-                    }
-                    None => Cow::Borrowed(message),
-                }
-            }
-            _ => Cow::Borrowed(message),
-        }
-    }
-
-    /// A `pi.compaction` entry whose range starts at the first imported
-    /// entry from `firstKeptEntryId` up to the compaction, or at itself when
-    /// nothing before it is kept. Legacy rows do not record why they ran:
-    /// rows with custom instructions came from `/compact` (`manual`), the
-    /// rest are recorded as `threshold`.
-    fn compaction(
-        &self,
-        position: usize,
-        payload: &CompactionEntry,
-        id: &str,
-        timestamp: u64,
-    ) -> Result<(EntryDraft, PlannedHead), ImportError> {
-        let first_kept = self.branch[..position].iter().position(|&index| {
-            self.source[index].id() == Some(payload.first_kept_entry_id.as_str())
+  fn plan_row(&mut self, position: usize) -> Result<(), ImportError> {
+    let entry = &self.source[self.branch[position]];
+    let id = entry.id().unwrap_or_default();
+    let timestamp = timestamp_to_millis(entry.timestamp());
+    match entry {
+      FileEntry::Header { .. } => {}
+      FileEntry::Message { message, .. } => {
+        let message = self.named_tool_result(message);
+        let draft = message_draft(&message, id)?;
+        self.push(position, draft, PlannedHead::None);
+      }
+      FileEntry::ThinkingLevelChange { payload, .. } => {
+        self.thinking_level = Some(payload.thinking_level.as_str());
+      }
+      FileEntry::ModelChange { payload, .. } => {
+        self.model = Some(ModelRef {
+          provider: payload.provider.clone(),
+          model_id: payload.model_id.clone(),
         });
-        let head = first_kept
-            .and_then(|first_kept| {
-                self.positions
-                    .iter()
-                    .position(|&planned| planned >= first_kept)
-            })
-            .map_or(PlannedHead::SelfEntry, PlannedHead::Planned);
-        // The typed summary: the legacy text without its file-list blocks,
-        // the lists from the row's details.
-        let files = |key: &str| -> Vec<String> {
-            payload
-                .details
-                .as_ref()
-                .and_then(|details| details.get(key))
-                .and_then(serde_json::Value::as_array)
-                .map_or_default(|paths| {
-                    paths
-                        .iter()
-                        .filter_map(serde_json::Value::as_str)
-                        .map(str::to_owned)
-                        .collect()
-                })
-        };
-        let typed_summary = CompactionSummary {
-            summary: strip_file_list_blocks(&payload.summary),
-            read_files: files("readFiles"),
-            modified_files: files("modifiedFiles"),
-        };
-        let summary = AgentMessage::CompactionSummary(CompactionSummaryMessage {
-            summary: payload.summary.clone(),
-            tokens_before: payload.tokens_before,
-            retained_message_count: None,
-            custom_instructions: payload.custom_instructions.clone(),
-            timestamp,
-        });
-        let reason = if payload.custom_instructions.is_some() {
-            CompactionReason::Manual
+      }
+      FileEntry::Compaction { payload, .. } => {
+        let (draft, head) = self.compaction(position, payload, id, timestamp)?;
+        self.push(position, draft, head);
+      }
+      FileEntry::BranchSummary { payload, .. } => {
+        let model = if payload.summary.is_empty() {
+          None
         } else {
-            CompactionReason::Threshold
+          llm_view(
+            &AgentMessage::BranchSummary(BranchSummaryMessage {
+              summary: payload.summary.clone(),
+              from_id: payload.from_id.clone(),
+              timestamp,
+            }),
+            id,
+          )?
         };
-        let draft = COMPACTION_ENTRY.draft(&typed(
-            llm_view(&summary, id)?,
-            CompactionData {
-                reason,
-                summary: Some(typed_summary),
-            },
-        ))?;
-        Ok((draft, head))
+        let data = BranchSummaryData {
+          summary: payload.summary.clone(),
+          from_id: payload.from_id.clone(),
+          details: payload.details.clone(),
+          from_hook: payload.from_hook,
+          timestamp,
+        };
+        let draft = BRANCH_SUMMARY_ENTRY.draft(&typed(model, data))?;
+        self.push(position, draft, PlannedHead::None);
+      }
+      FileEntry::Custom { payload, .. } => {
+        let data = CustomStateData {
+          custom_type: payload.custom_type.clone(),
+          data: payload.data.clone(),
+        };
+        let draft = CUSTOM_STATE_ENTRY.draft(&typed(None, data))?;
+        self.push(position, draft, PlannedHead::None);
+      }
+      FileEntry::CustomMessage { payload, .. } => {
+        let content: UserContent = convert(&payload.content, id)?;
+        let draft = custom_entry_draft(
+          payload.custom_type.as_str(),
+          content,
+          payload.display,
+          payload.details.clone(),
+          timestamp,
+        )?;
+        self.push(position, draft, PlannedHead::None);
+      }
+      // Service tiers have no durable agent field; child usage is
+      // already folded into its assistant message by the parser.
+      FileEntry::ServiceTierChange { .. }
+      | FileEntry::ChildUsageAttributed { .. }
+      | FileEntry::Label { .. }
+      | FileEntry::SessionInfo { .. }
+      | FileEntry::SessionState { .. }
+      | FileEntry::GitState { .. }
+      | FileEntry::Unknown { .. } => self.skipped_rows += 1,
     }
+    Ok(())
+  }
+
+  /// `message`, with a legacy tool result's missing `toolName` taken from
+  /// the assistant tool call it answers; records assistant tool calls.
+  fn named_tool_result<'m>(&mut self, message: &'m AgentMessage) -> Cow<'m, AgentMessage> {
+    match message {
+      AgentMessage::Assistant(assistant) => {
+        for block in &assistant.content {
+          if let AssistantContentBlock::ToolCall(call) = block {
+            self.tool_names.insert(call.id.clone(), call.name.clone());
+          }
+        }
+        Cow::Borrowed(message)
+      }
+      AgentMessage::ToolResult(result) if result.tool_name.is_empty() => {
+        match self.tool_names.get(&result.tool_call_id) {
+          Some(name) => {
+            let mut result = result.clone();
+            result.tool_name.clone_from(name);
+            Cow::Owned(AgentMessage::ToolResult(result))
+          }
+          None => Cow::Borrowed(message),
+        }
+      }
+      _ => Cow::Borrowed(message),
+    }
+  }
+
+  /// A `pi.compaction` entry whose range starts at the first imported
+  /// entry from `firstKeptEntryId` up to the compaction, or at itself when
+  /// nothing before it is kept. Legacy rows do not record why they ran:
+  /// rows with custom instructions came from `/compact` (`manual`), the
+  /// rest are recorded as `threshold`.
+  fn compaction(
+    &self,
+    position: usize,
+    payload: &CompactionEntry,
+    id: &str,
+    timestamp: u64,
+  ) -> Result<(EntryDraft, PlannedHead), ImportError> {
+    let first_kept = self.branch[..position]
+      .iter()
+      .position(|&index| self.source[index].id() == Some(payload.first_kept_entry_id.as_str()));
+    let head = first_kept
+      .and_then(|first_kept| {
+        self
+          .positions
+          .iter()
+          .position(|&planned| planned >= first_kept)
+      })
+      .map_or(PlannedHead::SelfEntry, PlannedHead::Planned);
+    // The typed summary: the legacy text without its file-list blocks,
+    // the lists from the row's details.
+    let files = |key: &str| -> Vec<String> {
+      payload
+        .details
+        .as_ref()
+        .and_then(|details| details.get(key))
+        .and_then(serde_json::Value::as_array)
+        .map_or_default(|paths| {
+          paths
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .map(str::to_owned)
+            .collect()
+        })
+    };
+    let typed_summary = CompactionSummary {
+      summary: strip_file_list_blocks(&payload.summary),
+      read_files: files("readFiles"),
+      modified_files: files("modifiedFiles"),
+    };
+    let summary = AgentMessage::CompactionSummary(CompactionSummaryMessage {
+      summary: payload.summary.clone(),
+      tokens_before: payload.tokens_before,
+      retained_message_count: None,
+      custom_instructions: payload.custom_instructions.clone(),
+      timestamp,
+    });
+    let reason = if payload.custom_instructions.is_some() {
+      CompactionReason::Manual
+    } else {
+      CompactionReason::Threshold
+    };
+    let draft = COMPACTION_ENTRY.draft(&typed(
+      llm_view(&summary, id)?,
+      CompactionData {
+        reason,
+        summary: Some(typed_summary),
+      },
+    ))?;
+    Ok((draft, head))
+  }
 }
 
 /// The durable entry of one `message` row.
 fn message_draft(message: &AgentMessage, id: &str) -> Result<EntryDraft, ImportError> {
-    let model = llm_view(message, id)?;
-    Ok(match message {
-        AgentMessage::User(_) => untyped(USER_ENTRY.kind(), model),
-        AgentMessage::Assistant(_) => untyped(ASSISTANT_ENTRY.kind(), model),
-        AgentMessage::ToolResult(_) => TOOL_RESULT_ENTRY.draft(&typed(
-            model,
-            ToolResultData {
-                diagnostics: Vec::new(),
-            },
-        ))?,
-        AgentMessage::BashExecution(bash) => bash_entry_draft(
-            BashEntryData {
-                command: bash.command.clone(),
-                output: bash.output.clone(),
-                exit_code: bash.exit_code,
-                cancelled: bash.cancelled,
-                omitted: bash.omitted,
-                artifact: bash.artifact.clone(),
-                exclude_from_context: bash.exclude_from_context,
-            },
-            bash.timestamp,
-        )?,
-        AgentMessage::Custom(custom) => custom_entry_draft(
-            custom.custom_type.as_str(),
-            convert(&custom.content, id)?,
-            custom.display,
-            custom.details.clone(),
-            custom.timestamp,
-        )?,
-        AgentMessage::BranchSummary(summary) => BRANCH_SUMMARY_ENTRY.draft(&typed(
-            model,
-            BranchSummaryData {
-                summary: summary.summary.clone(),
-                from_id: summary.from_id.clone(),
-                details: None,
-                from_hook: None,
-                timestamp: summary.timestamp,
-            },
-        ))?,
-        AgentMessage::CompactionSummary(summary) => {
-            COMPACTION_SUMMARY_ENTRY.draft(&typed(model, summary.clone()))?
-        }
-    })
+  let model = llm_view(message, id)?;
+  Ok(match message {
+    AgentMessage::User(_) => untyped(USER_ENTRY.kind(), model),
+    AgentMessage::Assistant(_) => untyped(ASSISTANT_ENTRY.kind(), model),
+    AgentMessage::ToolResult(_) => TOOL_RESULT_ENTRY.draft(&typed(
+      model,
+      ToolResultData {
+        diagnostics: Vec::new(),
+      },
+    ))?,
+    AgentMessage::BashExecution(bash) => bash_entry_draft(
+      BashEntryData {
+        command: bash.command.clone(),
+        output: bash.output.clone(),
+        exit_code: bash.exit_code,
+        cancelled: bash.cancelled,
+        omitted: bash.omitted,
+        artifact: bash.artifact.clone(),
+        exclude_from_context: bash.exclude_from_context,
+      },
+      bash.timestamp,
+    )?,
+    AgentMessage::Custom(custom) => custom_entry_draft(
+      custom.custom_type.as_str(),
+      convert(&custom.content, id)?,
+      custom.display,
+      custom.details.clone(),
+      custom.timestamp,
+    )?,
+    AgentMessage::BranchSummary(summary) => BRANCH_SUMMARY_ENTRY.draft(&typed(
+      model,
+      BranchSummaryData {
+        summary: summary.summary.clone(),
+        from_id: summary.from_id.clone(),
+        details: None,
+        from_hook: None,
+        timestamp: summary.timestamp,
+      },
+    ))?,
+    AgentMessage::CompactionSummary(summary) => {
+      COMPACTION_SUMMARY_ENTRY.draft(&typed(model, summary.clone()))?
+    }
+  })
 }
 
 fn untyped(kind: &str, model: Option<Vec<Message>>) -> EntryDraft {
-    EntryDraft {
-        kind: kind.to_owned(),
-        model,
-        data: None,
-        head: None,
-        edits: None,
-    }
+  EntryDraft {
+    kind: kind.to_owned(),
+    model,
+    data: None,
+    head: None,
+    edits: None,
+  }
 }
 
 fn typed<D>(model: Option<Vec<Message>>, data: D) -> TypedEntryDraft<D> {
-    TypedEntryDraft {
-        model,
-        data,
-        head: None,
-        edits: None,
-    }
+  TypedEntryDraft {
+    model,
+    data,
+    head: None,
+    edits: None,
+  }
 }
 
 /// What the legacy session sent the model for `message`, in pi-ai shapes;
 /// `None` when it sent nothing.
 fn llm_view(message: &AgentMessage, id: &str) -> Result<Option<Vec<Message>>, ImportError> {
-    let converted = convert_to_llm(std::slice::from_ref(message));
-    if converted.is_empty() {
-        return Ok(None);
-    }
-    converted
-        .iter()
-        .map(|message| match message {
-            // A nameless tool result went out with an empty name; the old
-            // shape omits an empty name, the pi-ai shape requires it.
-            AgentMessage::ToolResult(result) if result.tool_name.is_empty() => {
-                let mut value = to_value(message, id)?;
-                if let Some(object) = value.as_object_mut() {
-                    object.insert("toolName".to_owned(), serde_json::Value::from(""));
-                }
-                serde_json::from_value(value).map_err(|source| ImportError::Convert {
-                    entry_id: id.to_owned(),
-                    source,
-                })
-            }
-            _ => convert(message, id),
+  let converted = convert_to_llm(std::slice::from_ref(message));
+  if converted.is_empty() {
+    return Ok(None);
+  }
+  converted
+    .iter()
+    .map(|message| match message {
+      // A nameless tool result went out with an empty name; the old
+      // shape omits an empty name, the pi-ai shape requires it.
+      AgentMessage::ToolResult(result) if result.tool_name.is_empty() => {
+        let mut value = to_value(message, id)?;
+        if let Some(object) = value.as_object_mut() {
+          object.insert("toolName".to_owned(), serde_json::Value::from(""));
+        }
+        serde_json::from_value(value).map_err(|source| ImportError::Convert {
+          entry_id: id.to_owned(),
+          source,
         })
-        .collect::<Result<Vec<Message>, _>>()
-        .map(Some)
+      }
+      _ => convert(message, id),
+    })
+    .collect::<Result<Vec<Message>, _>>()
+    .map(Some)
 }
 
 fn to_value<T: Serialize>(value: &T, id: &str) -> Result<serde_json::Value, ImportError> {
-    serde_json::to_value(value).map_err(|source| ImportError::Convert {
-        entry_id: id.to_owned(),
-        source,
-    })
+  serde_json::to_value(value).map_err(|source| ImportError::Convert {
+    entry_id: id.to_owned(),
+    source,
+  })
 }
 
 /// Legacy-session (`eukhe_types::ai`/`session`) JSON into its pi-ai shape: both
 /// use the same camelCase wire form.
 fn convert<T: Serialize, U: DeserializeOwned>(value: &T, id: &str) -> Result<U, ImportError> {
-    serde_json::to_value(value)
-        .and_then(serde_json::from_value)
-        .map_err(|source| ImportError::Convert {
-            entry_id: id.to_owned(),
-            source,
-        })
+  serde_json::to_value(value)
+    .and_then(serde_json::from_value)
+    .map_err(|source| ImportError::Convert {
+      entry_id: id.to_owned(),
+      source,
+    })
 }

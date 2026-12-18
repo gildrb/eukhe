@@ -45,8 +45,8 @@ use eukhe_durable::env::Utf8Decoder;
 use eukhe_durable::harness::define::{define_extension, define_tool};
 use eukhe_durable::harness::effects::EffectKind;
 use eukhe_durable::harness::types::{
-    Extension, ToolDiagnostic, ToolDiagnosticSeverity, ToolExecutionApi, ToolExecutionMode,
-    ToolExecutionResult, ToolOutputChunk, ToolRegistration, ToolReplay,
+  Extension, ToolDiagnostic, ToolDiagnosticSeverity, ToolExecutionApi, ToolExecutionMode,
+  ToolExecutionResult, ToolOutputChunk, ToolRegistration, ToolReplay,
 };
 use eukhe_durable::session::{SessionError, SessionResult};
 use eukhe_durable::types::ConversationId;
@@ -69,9 +69,9 @@ use crate::kernel::manager::local_env;
 /// Whether `script` names the `git` program: a word `git` or a path
 /// ending in `/git`.
 fn names_git(script: &str) -> bool {
-    script
-        .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/')))
-        .any(|word| word.rsplit('/').next() == Some("git"))
+  script
+    .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/')))
+    .any(|word| word.rsplit('/').next() == Some("git"))
 }
 
 /// What one script does around each step (spec I4, I12): the editor's
@@ -81,91 +81,92 @@ fn names_git(script: &str) -> bool {
 /// keeps it recorded). A `bash` call and an autoresearch benchmark run
 /// both run their steps through it.
 pub(crate) struct CallSteps {
-    deps: Arc<HostDeps>,
-    conversation: ConversationId,
-    /// Unique within the session: each step's question id and ledger key
-    /// is `<call>:<step>`.
-    call: String,
-    /// The tool call that runs the script, named to the editor.
-    tool_call: Option<String>,
-    recorded: Mutex<Vec<RanEffect>>,
+  deps: Arc<HostDeps>,
+  conversation: ConversationId,
+  /// Unique within the session: each step's question id and ledger key
+  /// is `<call>:<step>`.
+  call: String,
+  /// The tool call that runs the script, named to the editor.
+  tool_call: Option<String>,
+  recorded: Mutex<Vec<RanEffect>>,
 }
 
 impl CallSteps {
-    pub(crate) fn new(
-        deps: Arc<HostDeps>,
-        conversation: ConversationId,
-        call: String,
-        tool_call: Option<String>,
-    ) -> Self {
-        Self {
-            deps,
-            conversation,
-            call,
-            tool_call,
-            recorded: Mutex::new(Vec::new()),
-        }
+  pub(crate) fn new(
+    deps: Arc<HostDeps>,
+    conversation: ConversationId,
+    call: String,
+    tool_call: Option<String>,
+  ) -> Self {
+    Self {
+      deps,
+      conversation,
+      call,
+      tool_call,
+      recorded: Mutex::new(Vec::new()),
     }
+  }
 
-    /// The effects recorded so far, in step order (what the call's notes
-    /// list).
-    fn recorded(&self) -> Vec<RanEffect> {
-        self.recorded
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
+  /// The effects recorded so far, in step order (what the call's notes
+  /// list).
+  fn recorded(&self) -> Vec<RanEffect> {
+    self
+      .recorded
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .clone()
+  }
 }
 
 impl Steps for CallSteps {
-    fn allows(
-        &self,
-        step: u64,
-        command: &str,
-        effects: eukhe_types::shell::ShellEffects,
-    ) -> impl Future<Output = bool> + Send {
-        editor_permission::allows(
-            self.deps.editor_permission.clone(),
-            format!("{}:{step}", self.call),
-            self.tool_call.clone(),
-            command.to_owned(),
-            EffectClass::of_shell(effects),
-        )
-    }
+  fn allows(
+    &self,
+    step: u64,
+    command: &str,
+    effects: eukhe_types::shell::ShellEffects,
+  ) -> impl Future<Output = bool> + Send {
+    editor_permission::allows(
+      self.deps.editor_permission.clone(),
+      format!("{}:{step}", self.call),
+      self.tool_call.clone(),
+      command.to_owned(),
+      EffectClass::of_shell(effects),
+    )
+  }
 
-    fn claim(&self, paths: Vec<PathBuf>) -> impl Future<Output = Result<(), String>> + Send {
-        let claims = Arc::clone(&self.deps.claims);
-        async move {
-            tokio::task::spawn_blocking(move || claims.claim(&paths))
-                .await
-                .map_err(|error| format!("could not check write claims: {error}"))?
-                .map_err(|error| format!("{error:#}"))
-        }
+  fn claim(&self, paths: Vec<PathBuf>) -> impl Future<Output = Result<(), String>> + Send {
+    let claims = Arc::clone(&self.deps.claims);
+    async move {
+      tokio::task::spawn_blocking(move || claims.claim(&paths))
+        .await
+        .map_err(|error| format!("could not check write claims: {error}"))?
+        .map_err(|error| format!("{error:#}"))
     }
+  }
 
-    fn ran(&self, ran: &StepRun) -> impl Future<Output = ()> + Send {
-        let classes = EffectClass::of_shell(ran.effects);
-        let draft = eukhe_bend::rules::irreversible::is_irreversible(&classes).then(|| {
-            super::ran_effects::draft(
-                &self.deps,
-                &format!("{}:{}", self.call, ran.step),
-                RanKind::ShellStep,
-                ran.command.clone(),
-                classes,
-            )
-        });
-        async move {
-            if let Some(draft) = draft {
-                let recorded =
-                    super::ran_effects::record_effects(&self.deps, self.conversation, vec![draft])
-                        .await;
-                self.recorded
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .extend(recorded);
-            }
-        }
+  fn ran(&self, ran: &StepRun) -> impl Future<Output = ()> + Send {
+    let classes = EffectClass::of_shell(ran.effects);
+    let draft = eukhe_bend::rules::irreversible::is_irreversible(&classes).then(|| {
+      super::ran_effects::draft(
+        &self.deps,
+        &format!("{}:{}", self.call, ran.step),
+        RanKind::ShellStep,
+        ran.command.clone(),
+        classes,
+      )
+    });
+    async move {
+      if let Some(draft) = draft {
+        let recorded =
+          super::ran_effects::record_effects(&self.deps, self.conversation, vec![draft]).await;
+        self
+          .recorded
+          .lock()
+          .unwrap_or_else(PoisonError::into_inner)
+          .extend(recorded);
+      }
     }
+  }
 }
 
 /// The extension's name.
@@ -194,8 +195,8 @@ a `[job-settled]` message.";
 /// The bounded output of one script and its decoders, one per step's
 /// stream (a chunk may end inside a character).
 struct Shown {
-    bounded: BoundedOutput,
-    decoders: HashMap<(u64, Stream), Utf8Decoder>,
+  bounded: BoundedOutput,
+  decoders: HashMap<(u64, Stream), Utf8Decoder>,
 }
 
 /// The script's model-facing output as it runs: `$ command` when a step
@@ -205,93 +206,93 @@ struct Shown {
 /// run); once it detached, the bytes count on the job instead, which
 /// starts with the bytes written before ([`JobSpec::written`]).
 struct Transcript {
-    shown: Mutex<Shown>,
-    job: OnceLock<Job>,
-    /// The call whose progress the output is; `None` for a transcript
-    /// only read whole.
-    call: Option<Arc<dyn ToolExecutionApi>>,
+  shown: Mutex<Shown>,
+  job: OnceLock<Job>,
+  /// The call whose progress the output is; `None` for a transcript
+  /// only read whole.
+  call: Option<Arc<dyn ToolExecutionApi>>,
 }
 
 impl Transcript {
-    fn new(bounded: BoundedOutput, call: Option<Arc<dyn ToolExecutionApi>>) -> Self {
-        Self {
-            shown: Mutex::new(Shown {
-                bounded,
-                decoders: HashMap::new(),
-            }),
-            job: OnceLock::new(),
-            call,
-        }
+  fn new(bounded: BoundedOutput, call: Option<Arc<dyn ToolExecutionApi>>) -> Self {
+    Self {
+      shown: Mutex::new(Shown {
+        bounded,
+        decoders: HashMap::new(),
+      }),
+      job: OnceLock::new(),
+      call,
     }
+  }
 
-    fn shown(&self) -> MutexGuard<'_, Shown> {
-        self.shown.lock().unwrap_or_else(PoisonError::into_inner)
-    }
+  fn shown(&self) -> MutexGuard<'_, Shown> {
+    self.shown.lock().unwrap_or_else(PoisonError::into_inner)
+  }
 
-    /// Append `text`; a part starts on its own line.
-    fn push(&self, text: &str, part: bool) {
-        if text.is_empty() {
-            return;
-        }
-        let mut shown = self.shown();
-        let before = shown.bounded.bytes();
-        if part {
-            shown.bounded.push_part(text);
-        } else {
-            shown.bounded.push(text);
-        }
-        let written = shown.bounded.bytes() - before;
-        // Read under the lock the job starts under: every byte counts
-        // once, in the job's start or here.
-        let job = self.job.get().cloned();
-        drop(shown);
-        match (job, &self.call) {
-            (Some(job), _) => job.record(JobEvent::Output(written)),
-            // Progress only: the result carries the whole transcript. A
-            // call that settled in between (its detach) refuses the chunk,
-            // which the job's start already counted.
-            (None, Some(call)) => {
-                let _ = call.output(ToolOutputChunk::Text(text), None);
-            }
-            (None, None) => {}
-        }
+  /// Append `text`; a part starts on its own line.
+  fn push(&self, text: &str, part: bool) {
+    if text.is_empty() {
+      return;
     }
+    let mut shown = self.shown();
+    let before = shown.bounded.bytes();
+    if part {
+      shown.bounded.push_part(text);
+    } else {
+      shown.bounded.push(text);
+    }
+    let written = shown.bounded.bytes() - before;
+    // Read under the lock the job starts under: every byte counts
+    // once, in the job's start or here.
+    let job = self.job.get().cloned();
+    drop(shown);
+    match (job, &self.call) {
+      (Some(job), _) => job.record(JobEvent::Output(written)),
+      // Progress only: the result carries the whole transcript. A
+      // call that settled in between (its detach) refuses the chunk,
+      // which the job's start already counted.
+      (None, Some(call)) => {
+        let _ = call.output(ToolOutputChunk::Text(text), None);
+      }
+      (None, None) => {}
+    }
+  }
 
-    /// The output so far and its `output_bounded` diagnostic.
-    fn projection(&self) -> (String, Option<ToolDiagnostic>) {
-        self.shown().bounded.projection()
-    }
+  /// The output so far and its `output_bounded` diagnostic.
+  fn projection(&self) -> (String, Option<ToolDiagnostic>) {
+    self.shown().bounded.projection()
+  }
 }
 
 impl Sink for Transcript {
-    fn begin(&self, _step: u64, command: &str) {
-        self.push(&format!("$ {command}\n"), true);
-    }
+  fn begin(&self, _step: u64, command: &str) {
+    self.push(&format!("$ {command}\n"), true);
+  }
 
-    fn output(&self, step: u64, stream: Stream, bytes: &[u8]) {
-        let text = self
-            .shown()
-            .decoders
-            .entry((step, stream))
-            .or_default()
-            .decode_chunk(bytes);
-        self.push(&text, false);
-    }
+  fn output(&self, step: u64, stream: Stream, bytes: &[u8]) {
+    let text = self
+      .shown()
+      .decoders
+      .entry((step, stream))
+      .or_default()
+      .decode_chunk(bytes);
+    self.push(&text, false);
+  }
 
-    fn end(&self, step: u64, status: i32) {
-        let rest: String = {
-            let mut shown = self.shown();
-            [Stream::Stdout, Stream::Stderr]
-                .into_iter()
-                .filter_map(|stream| shown.decoders.remove(&(step, stream)))
-                .map(|mut decoder| decoder.finish())
-                .collect()
-        };
-        self.push(&rest, false);
-        if status != 0 {
-            self.push(&format!("[step {step} exited {status}]\n"), true);
-        }
+  fn end(&self, step: u64, status: i32) {
+    let rest: String = {
+      let mut shown = self.shown();
+      [Stream::Stdout, Stream::Stderr]
+        .into_iter()
+        .filter_map(|stream| shown.decoders.remove(&(step, stream)))
+        .map(|mut decoder| decoder.finish())
+        .collect()
+    };
+    self.push(&rest, false);
+    if status != 0 {
+      self.push(&format!("[step {step} exited {status}]\n"), true);
     }
+  }
 }
 
 /// Aborts the script's task when the call stops waiting for it before it
@@ -299,251 +300,250 @@ impl Sink for Transcript {
 struct AbortUnlessDetached(Option<tokio::task::AbortHandle>);
 
 impl Drop for AbortUnlessDetached {
-    fn drop(&mut self) {
-        if let Some(task) = self.0.take() {
-            task.abort();
-        }
+  fn drop(&mut self) {
+    if let Some(task) = self.0.take() {
+      task.abort();
     }
+  }
 }
 
 /// The shell extension of one session.
 #[must_use]
 pub fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
-    let deps = Arc::clone(deps);
-    let schema =
-        super::tool_contract::parameters(1, [("script", eukhe_ai::typebox::Type::string())]);
-    let mut registration = ToolRegistration::new(
-        NAME,
-        DESCRIPTION,
-        schema,
-        move |args: PiJsonValue, api: Arc<dyn ToolExecutionApi>, cx: Context| {
-            let deps = Arc::clone(&deps);
-            async move { execute(&deps, args, api, &cx).await }
-        },
-    );
-    // A step may have written before a crash: never replay. A git push or
-    // commit is adopted when the ref it moves shows it landed.
-    registration.execution_mode = Some(ToolExecutionMode::Sequential);
-    registration.replay = Some(ToolReplay::Unsafe);
-    registration.probe = Some(git_evidence::probe());
-    registration.extra = Some(Arc::new(super::runner::Runner {
-        caps: eukhe_types::shell::ShellEffects::of(&ShellEffect::ALL),
-        gate: super::runner::Gate::EachStep,
-    }));
-    define_extension(Extension {
-        tools: vec![define_tool(registration)],
-        ..Extension::named(SHELL_EXTENSION)
-    })
+  let deps = Arc::clone(deps);
+  let schema = super::tool_contract::parameters(1, [("script", eukhe_ai::typebox::Type::string())]);
+  let mut registration = ToolRegistration::new(
+    NAME,
+    DESCRIPTION,
+    schema,
+    move |args: PiJsonValue, api: Arc<dyn ToolExecutionApi>, cx: Context| {
+      let deps = Arc::clone(&deps);
+      async move { execute(&deps, args, api, &cx).await }
+    },
+  );
+  // A step may have written before a crash: never replay. A git push or
+  // commit is adopted when the ref it moves shows it landed.
+  registration.execution_mode = Some(ToolExecutionMode::Sequential);
+  registration.replay = Some(ToolReplay::Unsafe);
+  registration.probe = Some(git_evidence::probe());
+  registration.extra = Some(Arc::new(super::runner::Runner {
+    caps: eukhe_types::shell::ShellEffects::of(&ShellEffect::ALL),
+    gate: super::runner::Gate::EachStep,
+  }));
+  define_extension(Extension {
+    tools: vec![define_tool(registration)],
+    ..Extension::named(SHELL_EXTENSION)
+  })
 }
 
 #[tracing::instrument(level = "debug", skip_all, fields(task = %api.task_id()))]
 async fn execute(
-    deps: &Arc<HostDeps>,
-    args: PiJsonValue,
-    api: Arc<dyn ToolExecutionApi>,
-    cx: &Context,
+  deps: &Arc<HostDeps>,
+  args: PiJsonValue,
+  api: Arc<dyn ToolExecutionApi>,
+  cx: &Context,
 ) -> SessionResult<ToolExecutionResult> {
-    let Some(script) = args.get("script").and_then(PiJsonValue::as_str) else {
-        return Err(SessionError::error("bash needs a `script` string"));
-    };
-    let budget = deps.blocking_budget();
-    let deadline = tokio::time::Instant::now() + budget;
-    let cwd = deps.tool_cwd(api.agent(cx).await?.as_ref());
-    let transcript = Arc::new(Transcript::new(
-        deps.tool_output(api.as_ref()),
-        Some(Arc::clone(&api)),
-    ));
-    // An isolated child's copy becomes a repository when a script first
-    // names git.
-    if names_git(script) {
-        if let Some(workspace) = ChildWorkspace::of_tree(&cwd) {
-            if let Err(error) = workspace.git_view().await {
-                transcript.push(&format!("[no git view of this copy: {error:#}]\n"), true);
-            }
-        }
+  let Some(script) = args.get("script").and_then(PiJsonValue::as_str) else {
+    return Err(SessionError::error("bash needs a `script` string"));
+  };
+  let budget = deps.blocking_budget();
+  let deadline = tokio::time::Instant::now() + budget;
+  let cwd = deps.tool_cwd(api.agent(cx).await?.as_ref());
+  let transcript = Arc::new(Transcript::new(
+    deps.tool_output(api.as_ref()),
+    Some(Arc::clone(&api)),
+  ));
+  // An isolated child's copy becomes a repository when a script first
+  // names git.
+  if names_git(script) {
+    if let Some(workspace) = ChildWorkspace::of_tree(&cwd) {
+      if let Err(error) = workspace.git_view().await {
+        transcript.push(&format!("[no git view of this copy: {error:#}]\n"), true);
+      }
     }
-    // Durable before the script starts: a restart that cuts the call looks
-    // at the ref its git step moves.
-    if let Some(record) = git_evidence::record(script, &cwd).await? {
-        api.probe(record, cx).await?;
-    }
-    let workspace = cwd.clone();
-    let paths = super::path_policy::call_policy(deps, Some(api.conversation_id()), &cwd, cx).await;
-    let call_steps = Arc::new(CallSteps::new(
-        Arc::clone(deps),
-        api.conversation_id(),
-        api.call_id().to_owned(),
-        Some(api.call_id().to_owned()),
-    ));
-    // A detached script can still be writing after the turn goes idle.
-    let hold = deps.claims.hold();
-    let mut running = {
-        let env = local_env(&session_env(deps));
-        let (script, transcript, call_steps) = (
-            script.to_owned(),
-            Arc::clone(&transcript),
-            Arc::clone(&call_steps),
-        );
-        tokio::spawn(async move {
-            Shell::new(cwd, env, "bash")
-                .run(&script, &paths, &*call_steps, &*transcript)
-                .await
-        })
-    };
-    let mut abort_unless_detached = AbortUnlessDetached(Some(running.abort_handle()));
-    let waited = tokio::select! {
-        waited = jobs::wait_until(deadline, &mut running) => waited,
-        () = call_aborted(cx) => {
-            return Err(aborted(cx).unwrap_or_else(|| SessionError::error("aborted")));
-        }
-    };
-    let ran = match waited {
-        Wait::Settled(Ok(ran)) => ran,
-        Wait::Settled(Err(error)) => {
-            return Err(SessionError::error(format!(
-                "the script's task failed: {error}"
-            )))
-        }
-        Wait::Detached => {
-            // Stamped at the detach: until then the call blocked the
-            // model, so a later change is an edit made while the job ran
-            // (or the job's own write).
-            let before = TreeStamp::take(&workspace).await;
-            let id = JobId::new(format!("shell-{}", uuid::Uuid::new_v4().simple()))
-                .map_err(|error| SessionError::error(error.to_string()))?;
-            // The job's start is durable before its detach is reported: a
-            // script whose start is not recorded is stopped by the guard,
-            // never left running unrecorded.
-            let record = deps
-                .jobs
-                .record_start(id.clone(), JobKind::Shell, script.to_owned())
-                .await?;
-            abort_unless_detached.0 = None;
-            let job = {
-                let shown = transcript.shown();
-                let job = deps.jobs.start(
-                    record,
-                    JobSpec {
-                        truncation: api.truncation(),
-                        written: shown.bounded.bytes(),
-                        kill: {
-                            let task = running.abort_handle();
-                            Box::new(move |_| task.abort())
-                        },
-                    },
-                );
-                let _ = transcript.job.set(job.clone());
-                job
-            };
-            let (partial, bounded) = transcript.projection();
-            let sink = deps.job_settled.clone();
-            let settled_id = id.clone();
-            tokio::spawn(async move {
-                let _hold = hold;
-                let (status, event) = match running.await {
-                    Ok(ran) => {
-                        let code = settle(&ran, &transcript).unwrap_or(1);
-                        let status = if code == 0 {
-                            CellStatus::Ok
-                        } else {
-                            CellStatus::Error
-                        };
-                        (status, JobEvent::Exited(i64::from(code)))
-                    }
-                    Err(error) if error.is_cancelled() => {
-                        transcript.push("[killed: the job's kill stopped the script]\n", true);
-                        (CellStatus::Killed, JobEvent::Killed)
-                    }
-                    Err(error) => {
-                        transcript.push(&format!("[the script's task failed: {error}]\n"), true);
-                        (CellStatus::Error, JobEvent::Exited(1))
-                    }
-                };
-                // Each irreversible step was recorded at its own end.
-                transcript.push(
-                    &super::ran_effects::tool_notes(&call_steps.recorded()),
-                    true,
-                );
-                if let Some(drift) = before
-                    .drift(&TreeStamp::take(&workspace).await)
-                    .text("the job")
-                {
-                    transcript.push(&format!("[{drift}]\n"), true);
-                }
-                let (text, bounded) = transcript.projection();
-                let output = with_diagnostics(text, bounded.as_slice());
-                tracing::debug!(job = %settled_id, status = status.label(), "detached script settled");
-                // The result goes to a watching wait or the notice before
-                // the job reads ended.
-                job.settle(JobResult { status, output }, sink.as_ref());
-                job.record(event);
-            });
-            return Ok(detached_result(&id, budget, partial, bounded));
-        }
-    };
-    // The script ran; its result is not durable yet.
-    kill_point(EffectKind::Tool.name(), "ran");
-    let refused = settle(&ran, &transcript).is_none();
-    transcript.push(
-        &super::ran_effects::tool_notes(&call_steps.recorded()),
-        true,
+  }
+  // Durable before the script starts: a restart that cuts the call looks
+  // at the ref its git step moves.
+  if let Some(record) = git_evidence::record(script, &cwd).await? {
+    api.probe(record, cx).await?;
+  }
+  let workspace = cwd.clone();
+  let paths = super::path_policy::call_policy(deps, Some(api.conversation_id()), &cwd, cx).await;
+  let call_steps = Arc::new(CallSteps::new(
+    Arc::clone(deps),
+    api.conversation_id(),
+    api.call_id().to_owned(),
+    Some(api.call_id().to_owned()),
+  ));
+  // A detached script can still be writing after the turn goes idle.
+  let hold = deps.claims.hold();
+  let mut running = {
+    let env = local_env(&session_env(deps));
+    let (script, transcript, call_steps) = (
+      script.to_owned(),
+      Arc::clone(&transcript),
+      Arc::clone(&call_steps),
     );
-    let (text, bounded) = transcript.projection();
-    let steps: Vec<serde_json::Value> = ran
-        .steps
-        .iter()
-        .map(|step| {
-            serde_json::json!({
-                "step": step.step,
-                "command": step.command,
-                "effects": step.effects,
-                "status": step.status,
-            })
-        })
-        .collect();
-    let end = match &ran.end {
-        End::Finished { status } => serde_json::json!({ "kind": "finished", "status": status }),
-        End::Exited { status } => serde_json::json!({ "kind": "exited", "status": status }),
-        End::Refused {
-            step,
-            command,
-            effects,
-            own,
-        } => serde_json::json!({
-            "kind": "refused",
-            "step": step,
-            "command": command,
-            "effects": effects,
-            "own": own.path,
-        }),
-        End::Rejected {
-            step,
-            command,
-            effects,
-        } => serde_json::json!({
-            "kind": "rejected",
-            "step": step,
-            "command": command,
-            "effects": effects,
-        }),
-        End::Unclaimed { step, reason } => serde_json::json!({
-            "kind": "unclaimed",
-            "step": step,
-            "reason": reason,
-        }),
-    };
-    let details = serde_json::json!({ "version": VERSION, "steps": steps, "end": end });
-    Ok(ToolExecutionResult {
-        is_error: Some(refused),
-        diagnostics: bounded.map(|diagnostic| vec![diagnostic]),
-        ..tool_contract::result(text, [], details)
+    tokio::spawn(async move {
+      Shell::new(cwd, env, "bash")
+        .run(&script, &paths, &*call_steps, &*transcript)
+        .await
     })
+  };
+  let mut abort_unless_detached = AbortUnlessDetached(Some(running.abort_handle()));
+  let waited = tokio::select! {
+      waited = jobs::wait_until(deadline, &mut running) => waited,
+      () = call_aborted(cx) => {
+          return Err(aborted(cx).unwrap_or_else(|| SessionError::error("aborted")));
+      }
+  };
+  let ran = match waited {
+    Wait::Settled(Ok(ran)) => ran,
+    Wait::Settled(Err(error)) => {
+      return Err(SessionError::error(format!(
+        "the script's task failed: {error}"
+      )))
+    }
+    Wait::Detached => {
+      // Stamped at the detach: until then the call blocked the
+      // model, so a later change is an edit made while the job ran
+      // (or the job's own write).
+      let before = TreeStamp::take(&workspace).await;
+      let id = JobId::new(format!("shell-{}", uuid::Uuid::new_v4().simple()))
+        .map_err(|error| SessionError::error(error.to_string()))?;
+      // The job's start is durable before its detach is reported: a
+      // script whose start is not recorded is stopped by the guard,
+      // never left running unrecorded.
+      let record = deps
+        .jobs
+        .record_start(id.clone(), JobKind::Shell, script.to_owned())
+        .await?;
+      abort_unless_detached.0 = None;
+      let job = {
+        let shown = transcript.shown();
+        let job = deps.jobs.start(
+          record,
+          JobSpec {
+            truncation: api.truncation(),
+            written: shown.bounded.bytes(),
+            kill: {
+              let task = running.abort_handle();
+              Box::new(move |_| task.abort())
+            },
+          },
+        );
+        let _ = transcript.job.set(job.clone());
+        job
+      };
+      let (partial, bounded) = transcript.projection();
+      let sink = deps.job_settled.clone();
+      let settled_id = id.clone();
+      tokio::spawn(async move {
+        let _hold = hold;
+        let (status, event) = match running.await {
+          Ok(ran) => {
+            let code = settle(&ran, &transcript).unwrap_or(1);
+            let status = if code == 0 {
+              CellStatus::Ok
+            } else {
+              CellStatus::Error
+            };
+            (status, JobEvent::Exited(i64::from(code)))
+          }
+          Err(error) if error.is_cancelled() => {
+            transcript.push("[killed: the job's kill stopped the script]\n", true);
+            (CellStatus::Killed, JobEvent::Killed)
+          }
+          Err(error) => {
+            transcript.push(&format!("[the script's task failed: {error}]\n"), true);
+            (CellStatus::Error, JobEvent::Exited(1))
+          }
+        };
+        // Each irreversible step was recorded at its own end.
+        transcript.push(
+          &super::ran_effects::tool_notes(&call_steps.recorded()),
+          true,
+        );
+        if let Some(drift) = before
+          .drift(&TreeStamp::take(&workspace).await)
+          .text("the job")
+        {
+          transcript.push(&format!("[{drift}]\n"), true);
+        }
+        let (text, bounded) = transcript.projection();
+        let output = with_diagnostics(text, bounded.as_slice());
+        tracing::debug!(job = %settled_id, status = status.label(), "detached script settled");
+        // The result goes to a watching wait or the notice before
+        // the job reads ended.
+        job.settle(JobResult { status, output }, sink.as_ref());
+        job.record(event);
+      });
+      return Ok(detached_result(&id, budget, partial, bounded));
+    }
+  };
+  // The script ran; its result is not durable yet.
+  kill_point(EffectKind::Tool.name(), "ran");
+  let refused = settle(&ran, &transcript).is_none();
+  transcript.push(
+    &super::ran_effects::tool_notes(&call_steps.recorded()),
+    true,
+  );
+  let (text, bounded) = transcript.projection();
+  let steps: Vec<serde_json::Value> = ran
+    .steps
+    .iter()
+    .map(|step| {
+      serde_json::json!({
+          "step": step.step,
+          "command": step.command,
+          "effects": step.effects,
+          "status": step.status,
+      })
+    })
+    .collect();
+  let end = match &ran.end {
+    End::Finished { status } => serde_json::json!({ "kind": "finished", "status": status }),
+    End::Exited { status } => serde_json::json!({ "kind": "exited", "status": status }),
+    End::Refused {
+      step,
+      command,
+      effects,
+      own,
+    } => serde_json::json!({
+        "kind": "refused",
+        "step": step,
+        "command": command,
+        "effects": effects,
+        "own": own.path,
+    }),
+    End::Rejected {
+      step,
+      command,
+      effects,
+    } => serde_json::json!({
+        "kind": "rejected",
+        "step": step,
+        "command": command,
+        "effects": effects,
+    }),
+    End::Unclaimed { step, reason } => serde_json::json!({
+        "kind": "unclaimed",
+        "step": step,
+        "reason": reason,
+    }),
+  };
+  let details = serde_json::json!({ "version": VERSION, "steps": steps, "end": end });
+  Ok(ToolExecutionResult {
+    is_error: Some(refused),
+    diagnostics: bounded.map(|diagnostic| vec![diagnostic]),
+    ..tool_contract::result(text, [], details)
+  })
 }
 
 /// Record a refusal in the transcript. Only a step that ran has an exit
 /// code; a nonzero exit is not a tool refusal.
 fn settle(ran: &Ran, transcript: &Transcript) -> Option<i32> {
-    let message = match &ran.end {
+  let message = match &ran.end {
         End::Finished { status } | End::Exited { status } => return Some(*status),
         End::Refused {
             step,
@@ -566,43 +566,43 @@ fn settle(ran: &Ran, transcript: &Transcript) -> Option<i32> {
             "[stopped before step {step}: the pipeline and later steps did not run: {reason}]\n"
         ),
     };
-    transcript.push(&message, true);
-    None
+  transcript.push(&message, true);
+  None
 }
 
 /// The call of a script that outlived the blocking budget: the output so
 /// far, and the job it became.
 fn detached_result(
-    job: &JobId,
-    budget: Duration,
-    partial: String,
-    bounded: Option<ToolDiagnostic>,
+  job: &JobId,
+  budget: Duration,
+  partial: String,
+  bounded: Option<ToolDiagnostic>,
 ) -> ToolExecutionResult {
-    let budget_ms = u64::try_from(budget.as_millis()).unwrap_or(u64::MAX);
-    let mut diagnostics: Vec<ToolDiagnostic> = bounded.into_iter().collect();
-    diagnostics.push(ToolDiagnostic {
-        severity: ToolDiagnosticSeverity::Info,
-        code: Some("detached".to_owned()),
-        message: format!(
-            "The script outlived the {budget_ms} ms blocking budget and continues as job {job}. \
+  let budget_ms = u64::try_from(budget.as_millis()).unwrap_or(u64::MAX);
+  let mut diagnostics: Vec<ToolDiagnostic> = bounded.into_iter().collect();
+  diagnostics.push(ToolDiagnostic {
+    severity: ToolDiagnosticSeverity::Info,
+    code: Some("detached".to_owned()),
+    message: format!(
+      "The script outlived the {budget_ms} ms blocking budget and continues as job {job}. \
              Its result arrives on its own as a \
              [job-settled job:{job}] message: never poll. Do the work that does not need this \
              result and edits no file it reads (a check judges only the tree it ran on); \
              `await jobs.wait(\"{job}\")` only when nothing else can proceed."
-        ),
-        omitted: None,
-        artifact: None,
-        lines: None,
-    });
-    let details = serde_json::json!({
-        "version": VERSION,
-        "status": "detached",
-        "job": { "id": job.as_str(), "kind": JobKind::Shell.name() },
-        "budgetMs": budget_ms,
-    });
-    ToolExecutionResult {
-        is_error: Some(false),
-        diagnostics: Some(diagnostics),
-        ..tool_contract::result(partial, [], details)
-    }
+    ),
+    omitted: None,
+    artifact: None,
+    lines: None,
+  });
+  let details = serde_json::json!({
+      "version": VERSION,
+      "status": "detached",
+      "job": { "id": job.as_str(), "kind": JobKind::Shell.name() },
+      "budgetMs": budget_ms,
+  });
+  ToolExecutionResult {
+    is_error: Some(false),
+    diagnostics: Some(diagnostics),
+    ..tool_contract::result(partial, [], details)
+  }
 }

@@ -4,75 +4,75 @@ use eukhe_chord::json::JsonValue;
 use serde_json::json;
 
 use super::{
-    commit, create_root, cx, id, ids, j, mint, n, ok, pending_task, q, rejects, v, with, Cases,
+  commit, create_root, cx, id, ids, j, mint, n, ok, pending_task, q, rejects, v, with, Cases,
 };
 use crate::errors::StorageError;
 use crate::types::{Cursor, Storage};
 
 pub(super) fn add_cases(cases: &mut Cases) {
-    add_scan_order_case(cases);
-    add_task_cases(cases);
-    add_submission_cases(cases);
+  add_scan_order_case(cases);
+  add_task_cases(cases);
+  add_submission_cases(cases);
 }
 
 /// `(await storage.scanTasks(query, limit, undefined, context)).items` as JSON.
 async fn scan_tasks(s: &dyn Storage, query: serde_json::Value, limit: usize) -> JsonValue {
-    j(&ok(s.scan_tasks(&q(query), limit, None, cx()).await).items)
+  j(&ok(s.scan_tasks(&q(query), limit, None, cx()).await).items)
 }
 
 /// A table the scan order case pages through.
 #[derive(Clone, Copy)]
 enum Table {
-    Conversations,
-    Tasks,
-    Submissions,
+  Conversations,
+  Tasks,
+  Submissions,
 }
 
 /// `items.map(({ id }) => id)` as numbers.
 fn numbers<T: serde::Serialize>(items: &[T]) -> Vec<u64> {
-    items.iter().map(|item| n(&j(item)["id"])).collect()
+  items.iter().map(|item| n(&j(item)["id"])).collect()
 }
 
 /// One page of two from `table` in `order` (omitted for `None`) after
 /// `cursor`: its IDs and the next cursor.
 async fn scan_page(
-    s: &dyn Storage,
-    table: Table,
-    order: Option<&str>,
-    cursor: Option<&Cursor>,
+  s: &dyn Storage,
+  table: Table,
+  order: Option<&str>,
+  cursor: Option<&Cursor>,
 ) -> Result<(Vec<u64>, Option<Cursor>), StorageError> {
-    let query = order.map_or_else(|| json!({}), |order| json!({ "order": order }));
-    match table {
-        Table::Conversations => s
-            .scan_conversations(&q(query), 2, cursor, cx())
-            .await
-            .map(|page| (numbers(&page.items), page.next)),
-        Table::Tasks => s
-            .scan_tasks(&q(query), 2, cursor, cx())
-            .await
-            .map(|page| (numbers(&page.items), page.next)),
-        Table::Submissions => s
-            .scan_submissions(&q(query), 2, cursor, cx())
-            .await
-            .map(|page| (numbers(&page.items), page.next)),
-    }
+  let query = order.map_or_else(|| json!({}), |order| json!({ "order": order }));
+  match table {
+    Table::Conversations => s
+      .scan_conversations(&q(query), 2, cursor, cx())
+      .await
+      .map(|page| (numbers(&page.items), page.next)),
+    Table::Tasks => s
+      .scan_tasks(&q(query), 2, cursor, cx())
+      .await
+      .map(|page| (numbers(&page.items), page.next)),
+    Table::Submissions => s
+      .scan_submissions(&q(query), 2, cursor, cx())
+      .await
+      .map(|page| (numbers(&page.items), page.next)),
+  }
 }
 
 /// Every ID of `table` in `order`. Later pages pass only the cursor, through
 /// JSON: a cursor carries its order; the query may omit it.
 async fn all_ids(s: &dyn Storage, table: Table, order: Option<&str>) -> Vec<u64> {
-    let (mut found, mut next) = ok(scan_page(s, table, order, None).await);
-    while let Some(cursor) = next {
-        let cursor: Cursor = q(j(&cursor));
-        let (page, after) = ok(scan_page(s, table, None, Some(&cursor)).await);
-        found.extend(page);
-        next = after;
-    }
-    found
+  let (mut found, mut next) = ok(scan_page(s, table, order, None).await);
+  while let Some(cursor) = next {
+    let cursor: Cursor = q(j(&cursor));
+    let (page, after) = ok(scan_page(s, table, None, Some(&cursor)).await);
+    found.extend(page);
+    next = after;
+  }
+  found
 }
 
 fn add_scan_order_case(cases: &mut Cases) {
-    cases.case(
+  cases.case(
         "scans tables in either ID order and continues a cursor in its order",
         |storage| async move {
             let s = &*storage;
@@ -125,11 +125,11 @@ fn add_scan_order_case(cases: &mut Cases) {
 }
 
 #[expect(
-    clippy::too_many_lines,
-    reason = "TS conformance cases, kept whole and in TS order"
+  clippy::too_many_lines,
+  reason = "TS conformance cases, kept whole and in TS order"
 )]
 fn add_task_cases(cases: &mut Cases) {
-    cases.case(
+  cases.case(
         "replaces complete task records and pages filtered task scans",
         |storage| async move {
             let s = &*storage;
@@ -194,7 +194,7 @@ fn add_task_cases(cases: &mut Cases) {
         },
     );
 
-    cases.case(
+  cases.case(
         "stores owners and scans waiting and completing tasks by status",
         |storage| async move {
             let s = &*storage;
@@ -250,26 +250,26 @@ fn add_task_cases(cases: &mut Cases) {
 
 /// Every submission ID of a scan, paging one item at a time.
 async fn submission_ids(s: &dyn Storage, query: serde_json::Value) -> JsonValue {
-    let query = q(query);
-    let mut found = Vec::new();
-    let mut cursor: Option<Cursor> = None;
-    loop {
-        let page = ok(s.scan_submissions(&query, 1, cursor.as_ref(), cx()).await);
-        found.extend(page.items.iter().map(|item| j(item)["id"].clone()));
-        cursor = page.next;
-        if cursor.is_none() {
-            break;
-        }
+  let query = q(query);
+  let mut found = Vec::new();
+  let mut cursor: Option<Cursor> = None;
+  loop {
+    let page = ok(s.scan_submissions(&query, 1, cursor.as_ref(), cx()).await);
+    found.extend(page.items.iter().map(|item| j(item)["id"].clone()));
+    cursor = page.next;
+    if cursor.is_none() {
+      break;
     }
-    found.into_iter().collect()
+  }
+  found.into_iter().collect()
 }
 
 #[expect(
-    clippy::too_many_lines,
-    reason = "TS conformance cases, kept whole and in TS order"
+  clippy::too_many_lines,
+  reason = "TS conformance cases, kept whole and in TS order"
 )]
 fn add_submission_cases(cases: &mut Cases) {
-    cases.case(
+  cases.case(
         "indexes request IDs per conversation and replaces complete submission records",
         |storage| async move {
             let s = &*storage;
@@ -359,7 +359,7 @@ fn add_submission_cases(cases: &mut Cases) {
         },
     );
 
-    cases.case(
+  cases.case(
         "stores passive write submissions without input-only lifecycle states",
         |storage| async move {
             let s = &*storage;

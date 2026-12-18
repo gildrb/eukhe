@@ -19,58 +19,58 @@ pub const AUTO_REFINE_COMPACT_REASON: &str = "compact";
 /// clamps applied.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AutoRefineGates {
-    pub enabled: bool,
-    pub turn_interval: u64,
-    pub compact: bool,
-    pub cooldown_ms: u64,
+  pub enabled: bool,
+  pub turn_interval: u64,
+  pub compact: bool,
+  pub cooldown_ms: u64,
 }
 
 impl Default for AutoRefineGates {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            turn_interval: 25,
-            compact: true,
-            cooldown_ms: 20 * 60 * 1000,
-        }
+  fn default() -> Self {
+    Self {
+      enabled: true,
+      turn_interval: 25,
+      compact: true,
+      cooldown_ms: 20 * 60 * 1000,
     }
+  }
 }
 
 impl AutoRefineGates {
-    /// Resolve the gates from the raw settings block (TS
-    /// `getAutoRefineSettings`: `enabled`/`compact` default on, the turn
-    /// interval clamps to at least 1 and defaults to 25, the cooldown
-    /// clamps to at least 0 and defaults to 20 minutes).
-    #[must_use]
-    pub fn from_settings(raw: Option<&crate::settings::AutoRefineSettings>) -> Self {
-        let Some(raw) = raw else {
-            return Self::default();
-        };
-        let defaults = Self::default();
-        Self {
-            enabled: raw.enabled.unwrap_or(defaults.enabled),
-            turn_interval: raw.turn_interval.unwrap_or(defaults.turn_interval).max(1),
-            compact: raw.compact.unwrap_or(defaults.compact),
-            cooldown_ms: raw.cooldown_ms.unwrap_or(defaults.cooldown_ms),
-        }
+  /// Resolve the gates from the raw settings block (TS
+  /// `getAutoRefineSettings`: `enabled`/`compact` default on, the turn
+  /// interval clamps to at least 1 and defaults to 25, the cooldown
+  /// clamps to at least 0 and defaults to 20 minutes).
+  #[must_use]
+  pub fn from_settings(raw: Option<&crate::settings::AutoRefineSettings>) -> Self {
+    let Some(raw) = raw else {
+      return Self::default();
+    };
+    let defaults = Self::default();
+    Self {
+      enabled: raw.enabled.unwrap_or(defaults.enabled),
+      turn_interval: raw.turn_interval.unwrap_or(defaults.turn_interval).max(1),
+      compact: raw.compact.unwrap_or(defaults.compact),
+      cooldown_ms: raw.cooldown_ms.unwrap_or(defaults.cooldown_ms),
     }
+  }
 }
 
 /// The instructions an approved auto-refine review carries into the
 /// refinement run (TS `autoRefineInstructions`).
 #[must_use]
 pub fn auto_refine_instructions(reason: &str, review: &AutoRefineReview) -> String {
-    let detail = review
-        .instructions
-        .as_deref()
-        .map_or_default(|instructions| {
-            format!(
-                "
+  let detail = review
+    .instructions
+    .as_deref()
+    .map_or_default(|instructions| {
+      format!(
+        "
 
 Reviewer instructions: {instructions}"
-            )
-        });
-    format!(
+      )
+    });
+  format!(
         "Automatic refine review triggered by {reason}. Only create/update/delete local harness entries if there is clear evidence that should help this session continue. Prefer an empty edits array over speculative or one-off memories. Do not promote anything global unless explicitly requested. Reviewer rationale: {}{detail}",
         review.rationale
     )
@@ -79,146 +79,146 @@ Reviewer instructions: {instructions}"
 /// Who triggered a refinement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RefinementSource {
-    Auto,
-    User,
-    SelfRefine,
+  Auto,
+  User,
+  SelfRefine,
 }
 
 impl RefinementSource {
-    fn as_str(self) -> &'static str {
-        match self {
-            RefinementSource::Auto => "auto",
-            RefinementSource::User => "user",
-            RefinementSource::SelfRefine => "self",
-        }
+  fn as_str(self) -> &'static str {
+    match self {
+      RefinementSource::Auto => "auto",
+      RefinementSource::User => "user",
+      RefinementSource::SelfRefine => "self",
     }
+  }
 }
 
 fn details(result: &RefinementResult, source: Option<RefinementSource>) -> Value {
-    let mut details = json!({
-        "refinementId": result.id,
-        "summary": result.summary,
-        "scope": result.scope.unwrap_or(HarnessScope::Local),
-        "edits": result.applied_edits,
-    });
-    if let Some(source) = source {
-        details["source"] = json!(source.as_str());
-    }
-    if let Some(rollback) = &result.rollback_of {
-        details["rollbackOf"] = json!(rollback);
-    }
-    details
+  let mut details = json!({
+      "refinementId": result.id,
+      "summary": result.summary,
+      "scope": result.scope.unwrap_or(HarnessScope::Local),
+      "edits": result.applied_edits,
+  });
+  if let Some(source) = source {
+    details["source"] = json!(source.as_str());
+  }
+  if let Some(rollback) = &result.rollback_of {
+    details["rollbackOf"] = json!(rollback);
+  }
+  details
 }
 
 /// TUI-rendered outcome message (`refinement_outcome`).
 #[must_use]
 pub(super) fn create_refinement_outcome_message(result: &RefinementResult) -> CustomNotice {
-    let details = details(result, None);
-    CustomNotice::new(
-        REFINEMENT_OUTCOME_CUSTOM_TYPE,
-        format!("Refinement complete: {}", result.summary),
-        true,
-        Some(details),
-    )
+  let details = details(result, None);
+  CustomNotice::new(
+    REFINEMENT_OUTCOME_CUSTOM_TYPE,
+    format!("Refinement complete: {}", result.summary),
+    true,
+    Some(details),
+  )
 }
 
 /// Model-facing notice (`refinement_notice`, display=false).
 #[must_use]
 pub(super) fn create_refinement_notice_message(
-    result: &RefinementResult,
-    source: RefinementSource,
+  result: &RefinementResult,
+  source: RefinementSource,
 ) -> CustomNotice {
-    let details = details(result, Some(source));
-    CustomNotice::new(
-        REFINEMENT_NOTICE_CUSTOM_TYPE,
-        format!(
-            "[{}-refinement]\n\n{}",
-            source.as_str(),
-            format_refinement_notice_body(result)
-        ),
-        false,
-        Some(details),
-    )
+  let details = details(result, Some(source));
+  CustomNotice::new(
+    REFINEMENT_NOTICE_CUSTOM_TYPE,
+    format!(
+      "[{}-refinement]\n\n{}",
+      source.as_str(),
+      format_refinement_notice_body(result)
+    ),
+    false,
+    Some(details),
+  )
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+  use super::*;
 
-    #[test]
-    fn refinement_messages_match_wire_shape() {
-        let result = RefinementResult {
-            id: "refine_1".to_string(),
-            summary: "add memory".to_string(),
-            rationale: "seen twice".to_string(),
-            expected_outcome: "recall".to_string(),
-            applied_edits: vec![],
-            harness_state_path: String::new(),
-            rollback_of: None,
-            scope: Some(HarnessScope::Local),
-        };
-        let outcome = create_refinement_outcome_message(&result);
-        assert_eq!(outcome.custom_type, "refinement_outcome");
-        assert_eq!(outcome.text, "Refinement complete: add memory");
-        assert!(outcome.display);
-        let notice = create_refinement_notice_message(&result, RefinementSource::User);
-        assert_eq!(notice.custom_type, "refinement_notice");
-        assert!(!notice.display);
-        assert_eq!(notice.text, "[user-refinement]\n\nadd memory");
-    }
+  #[test]
+  fn refinement_messages_match_wire_shape() {
+    let result = RefinementResult {
+      id: "refine_1".to_string(),
+      summary: "add memory".to_string(),
+      rationale: "seen twice".to_string(),
+      expected_outcome: "recall".to_string(),
+      applied_edits: vec![],
+      harness_state_path: String::new(),
+      rollback_of: None,
+      scope: Some(HarnessScope::Local),
+    };
+    let outcome = create_refinement_outcome_message(&result);
+    assert_eq!(outcome.custom_type, "refinement_outcome");
+    assert_eq!(outcome.text, "Refinement complete: add memory");
+    assert!(outcome.display);
+    let notice = create_refinement_notice_message(&result, RefinementSource::User);
+    assert_eq!(notice.custom_type, "refinement_notice");
+    assert!(!notice.display);
+    assert_eq!(notice.text, "[user-refinement]\n\nadd memory");
+  }
 
-    #[test]
-    fn auto_refine_gates_resolve_the_ts_defaults_and_clamps() {
-        // Absent block: the product defaults.
-        assert_eq!(
-            AutoRefineGates::from_settings(None),
-            AutoRefineGates {
-                enabled: true,
-                turn_interval: 25,
-                compact: true,
-                cooldown_ms: 20 * 60 * 1000,
-            }
-        );
-        // Partial block: the declared values win; the interval clamps to
-        // at least 1 (TS `Math.max(1, ...)`).
-        let raw = crate::settings::AutoRefineSettings {
-            enabled: Some(false),
-            turn_interval: Some(0),
-            compact: Some(false),
-            cooldown_ms: Some(5),
-        };
-        assert_eq!(
-            AutoRefineGates::from_settings(Some(&raw)),
-            AutoRefineGates {
-                enabled: false,
-                turn_interval: 1,
-                compact: false,
-                cooldown_ms: 5,
-            }
-        );
-    }
+  #[test]
+  fn auto_refine_gates_resolve_the_ts_defaults_and_clamps() {
+    // Absent block: the product defaults.
+    assert_eq!(
+      AutoRefineGates::from_settings(None),
+      AutoRefineGates {
+        enabled: true,
+        turn_interval: 25,
+        compact: true,
+        cooldown_ms: 20 * 60 * 1000,
+      }
+    );
+    // Partial block: the declared values win; the interval clamps to
+    // at least 1 (TS `Math.max(1, ...)`).
+    let raw = crate::settings::AutoRefineSettings {
+      enabled: Some(false),
+      turn_interval: Some(0),
+      compact: Some(false),
+      cooldown_ms: Some(5),
+    };
+    assert_eq!(
+      AutoRefineGates::from_settings(Some(&raw)),
+      AutoRefineGates {
+        enabled: false,
+        turn_interval: 1,
+        compact: false,
+        cooldown_ms: 5,
+      }
+    );
+  }
 
-    #[test]
-    fn auto_refine_instructions_compose_the_ts_text() {
-        let review = AutoRefineReview {
-            should_refine: true,
-            rationale: "reusable tactic".to_string(),
-            instructions: Some("record it".to_string()),
-        };
-        assert_eq!(
+  #[test]
+  fn auto_refine_instructions_compose_the_ts_text() {
+    let review = AutoRefineReview {
+      should_refine: true,
+      rationale: "reusable tactic".to_string(),
+      instructions: Some("record it".to_string()),
+    };
+    assert_eq!(
             auto_refine_instructions("compact", &review),
             "Automatic refine review triggered by compact. Only create/update/delete local harness entries if there is clear evidence that should help this session continue. Prefer an empty edits array over speculative or one-off memories. Do not promote anything global unless explicitly requested. Reviewer rationale: reusable tactic
 
 Reviewer instructions: record it"
         );
-        let bare = AutoRefineReview {
-            should_refine: true,
-            rationale: "reusable tactic".to_string(),
-            instructions: None,
-        };
-        assert_eq!(
+    let bare = AutoRefineReview {
+      should_refine: true,
+      rationale: "reusable tactic".to_string(),
+      instructions: None,
+    };
+    assert_eq!(
             auto_refine_instructions("compact", &bare),
             "Automatic refine review triggered by compact. Only create/update/delete local harness entries if there is clear evidence that should help this session continue. Prefer an empty edits array over speculative or one-off memories. Do not promote anything global unless explicitly requested. Reviewer rationale: reusable tactic"
         );
-    }
+  }
 }

@@ -56,52 +56,52 @@ use crate::utok::utf::Unit;
 /// | `V5Sonnet` | Sonnet 5, Fable 5 (non-opus 5-series) |
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Family {
-    /// Claude 3 … Opus 4.5/4.6 vocabulary, curly quotes folded, ⟨caps⟩ at 4+.
-    V3,
-    /// Opus 4.7+ vocabulary: quotes literal, ⟨caps⟩ disabled.
-    V47,
-    /// v4.7 vocabulary with the opus-5 message frame: no frame ⟨bow⟩,
-    /// trailing ASCII whitespace absorbed for free, overhead 6.
-    V5,
-    /// v4.7 vocabulary with the sonnet/fable-5 frame: no frame ⟨bow⟩,
-    /// overhead 6, and a trailing-newline ladder — the frame appends nothing
-    /// but absorbs one token of the content-final newline run
-    /// (`tile(run) - 1`). Measured live against `claude-sonnet-5` /
-    /// `claude-fable-5` (2026-08-19; ladder dips pinned at run = 32);
-    /// upstream ctok's "Sonnet 5 counts like Opus 5" does not hold on
-    /// trailing whitespace.
-    V5Sonnet,
+  /// Claude 3 … Opus 4.5/4.6 vocabulary, curly quotes folded, ⟨caps⟩ at 4+.
+  V3,
+  /// Opus 4.7+ vocabulary: quotes literal, ⟨caps⟩ disabled.
+  V47,
+  /// v4.7 vocabulary with the opus-5 message frame: no frame ⟨bow⟩,
+  /// trailing ASCII whitespace absorbed for free, overhead 6.
+  V5,
+  /// v4.7 vocabulary with the sonnet/fable-5 frame: no frame ⟨bow⟩,
+  /// overhead 6, and a trailing-newline ladder — the frame appends nothing
+  /// but absorbs one token of the content-final newline run
+  /// (`tile(run) - 1`). Measured live against `claude-sonnet-5` /
+  /// `claude-fable-5` (2026-08-19; ladder dips pinned at run = 32);
+  /// upstream ctok's "Sonnet 5 counts like Opus 5" does not hold on
+  /// trailing whitespace.
+  V5Sonnet,
 }
 
 static CORE_V3: LazyLock<VocabCore> = LazyLock::new(|| {
-    let raw = zstd::decode_all(&include_bytes!("../../../data/ctok_v3.bin.zst")[..])
-        .expect("utoken: ctok v3 zstd decode failed");
-    VocabCore::parse(&raw)
+  let raw = zstd::decode_all(&include_bytes!("../../../data/ctok_v3.bin.zst")[..])
+    .expect("utoken: ctok v3 zstd decode failed");
+  VocabCore::parse(&raw)
 });
 
 static CORE_V47: LazyLock<VocabCore> = LazyLock::new(|| {
-    let raw = zstd::decode_all(&include_bytes!("../../../data/ctok_v4_7.bin.zst")[..])
-        .expect("utoken: ctok v4.7 zstd decode failed");
-    VocabCore::parse(&raw)
+  let raw = zstd::decode_all(&include_bytes!("../../../data/ctok_v4_7.bin.zst")[..])
+    .expect("utoken: ctok v4.7 zstd decode failed");
+  VocabCore::parse(&raw)
 });
 
 impl Family {
-    fn frame(self) -> (&'static VocabCore, FrameParams) {
-        let core: &VocabCore = match self {
-            Self::V3 => &CORE_V3,
-            Self::V47 | Self::V5 | Self::V5Sonnet => &CORE_V47,
-        };
-        let mut p = core.frame_params();
-        if matches!(self, Self::V5 | Self::V5Sonnet) {
-            // The 5-series reuses v4.7's vocabulary; only the message frame
-            // differs (ctok's `FAMILIES` overrides plus the live-measured
-            // sonnet/fable split).
-            p.message_overhead = 6;
-            p.frame_bow = false;
-            p.appended_newlines = (self == Self::V5Sonnet).then_some(0);
-        }
-        (core, p)
+  fn frame(self) -> (&'static VocabCore, FrameParams) {
+    let core: &VocabCore = match self {
+      Self::V3 => &CORE_V3,
+      Self::V47 | Self::V5 | Self::V5Sonnet => &CORE_V47,
+    };
+    let mut p = core.frame_params();
+    if matches!(self, Self::V5 | Self::V5Sonnet) {
+      // The 5-series reuses v4.7's vocabulary; only the message frame
+      // differs (ctok's `FAMILIES` overrides plus the live-measured
+      // sonnet/fable split).
+      p.message_overhead = 6;
+      p.frame_bow = false;
+      p.appended_newlines = (self == Self::V5Sonnet).then_some(0);
     }
+    (core, p)
+  }
 }
 
 /// Token count of `units` (any UTF flavor) as message *content*: the
@@ -110,24 +110,24 @@ impl Family {
 /// fragments. Valid text counts flavor-invariantly; malformed units decode
 /// permissively as U+FFFD (utf.rs semantics).
 pub(crate) fn content_token_count<U: Unit>(units: &[U], family: Family) -> u32 {
-    let (core, p) = family.frame();
-    let head_space = raw_head_space_units(units);
-    let mut tiler = core.tiler();
-    let mut tile = |body: &str| {
-        stream_norm(body, &p, head_space, |chunk| tiler.push(chunk));
-        tiler.finish()
-    };
-    if let Some(appended) = p.appended_newlines {
-        // One token can span into the frame. Split the normalized tail
-        // once, so the stream and the ladder price disjoint content.
-        let norm = nfc_units(units, p.fold_quotes);
-        let body = norm.trim_end_matches('\n');
-        tile(body) + core.ladder_tail_cost(norm.len() - body.len(), appended)
-    } else {
-        // The v5 frame absorbs raw ASCII whitespace before NFC: folded NBSP
-        // and other spaces are not free at the end.
-        tile(&nfc_units(trim_end_ws(units), p.fold_quotes))
-    }
+  let (core, p) = family.frame();
+  let head_space = raw_head_space_units(units);
+  let mut tiler = core.tiler();
+  let mut tile = |body: &str| {
+    stream_norm(body, &p, head_space, |chunk| tiler.push(chunk));
+    tiler.finish()
+  };
+  if let Some(appended) = p.appended_newlines {
+    // One token can span into the frame. Split the normalized tail
+    // once, so the stream and the ladder price disjoint content.
+    let norm = nfc_units(units, p.fold_quotes);
+    let body = norm.trim_end_matches('\n');
+    tile(body) + core.ladder_tail_cost(norm.len() - body.len(), appended)
+  } else {
+    // The v5 frame absorbs raw ASCII whitespace before NFC: folded NBSP
+    // and other spaces are not free at the end.
+    tile(&nfc_units(trim_end_ws(units), p.fold_quotes))
+  }
 }
 
 /// Reconstructed `count_tokens` value for `units` as a single user message:
@@ -135,153 +135,153 @@ pub(crate) fn content_token_count<U: Unit>(units: &[U], family: Family) -> u32 {
 // Exercised by the fixture tests; `lib.rs` only routes content counts.
 #[cfg_attr(not(test), allow(dead_code, reason = "used only by fixture tests"))]
 pub(crate) fn message_token_count<U: Unit>(units: &[U], family: Family) -> u32 {
-    content_token_count(units, family) + family.frame().1.message_overhead
+  content_token_count(units, family) + family.frame().1.message_overhead
 }
 
 #[cfg(test)]
 mod tests {
-    use serde::Deserialize;
+  use serde::Deserialize;
 
-    use super::{Family, content_token_count, message_token_count};
+  use super::{Family, content_token_count, message_token_count};
 
+  #[derive(Deserialize)]
+  struct Fixture {
+    text: String,
+    v3: u32,
+    v4_7: u32,
+    v5: u32,
+  }
+
+  /// Ground truth recorded from Python ctok 1.0.0 (`token_count(text, v)`
+  /// for v in 3.0/4.7/5.0). Regenerate with a `uv run --with ctok` sweep if
+  /// the vendored vocabulary files are updated.
+  fn fixtures() -> Vec<Fixture> {
+    serde_json::from_str(include_str!("testdata/fixtures.json")).expect("fixtures parse")
+  }
+
+  #[test]
+  fn matches_reference_counts() {
+    let mut checked = 0usize;
+    for f in fixtures() {
+      for (family, want) in [
+        (Family::V3, f.v3),
+        (Family::V47, f.v4_7),
+        (Family::V5, f.v5),
+      ] {
+        let got = message_token_count(f.text.as_bytes(), family);
+        assert_eq!(got, want, "family {family:?} text {:?}", f.text);
+        checked += 1;
+      }
+    }
+    assert!(
+      checked >= 250,
+      "fixture corpus unexpectedly small: {checked}"
+    );
+  }
+
+  #[test]
+  fn matches_live_sonnet5_counts() {
+    // The sonnet/fable-5 frame diverges from opus-5 on trailing
+    // whitespace and is not modeled by upstream ctok: these rows are raw
+    // `count_tokens` responses recorded from `claude-sonnet-5`
+    // (2026-08-19), whitespace-edge heavy, ladder dips included.
     #[derive(Deserialize)]
-    struct Fixture {
-        text: String,
-        v3: u32,
-        v4_7: u32,
-        v5: u32,
+    struct LiveRow {
+      text: String,
+      count: u32,
     }
-
-    /// Ground truth recorded from Python ctok 1.0.0 (`token_count(text, v)`
-    /// for v in 3.0/4.7/5.0). Regenerate with a `uv run --with ctok` sweep if
-    /// the vendored vocabulary files are updated.
-    fn fixtures() -> Vec<Fixture> {
-        serde_json::from_str(include_str!("testdata/fixtures.json")).expect("fixtures parse")
+    let rows: Vec<LiveRow> =
+      serde_json::from_str(include_str!("testdata/sonnet5_live.json")).expect("rows parse");
+    assert!(
+      rows.len() >= 50,
+      "live corpus unexpectedly small: {}",
+      rows.len()
+    );
+    for row in rows {
+      assert_eq!(
+        message_token_count(row.text.as_bytes(), Family::V5Sonnet),
+        row.count,
+        "text {:?}",
+        row.text
+      );
     }
+  }
 
-    #[test]
-    fn matches_reference_counts() {
-        let mut checked = 0usize;
-        for f in fixtures() {
-            for (family, want) in [
-                (Family::V3, f.v3),
-                (Family::V47, f.v4_7),
-                (Family::V5, f.v5),
-            ] {
-                let got = message_token_count(f.text.as_bytes(), family);
-                assert_eq!(got, want, "family {family:?} text {:?}", f.text);
-                checked += 1;
-            }
-        }
-        assert!(
-            checked >= 250,
-            "fixture corpus unexpectedly small: {checked}"
+  #[test]
+  fn content_count_is_message_minus_frame() {
+    // The public split every consumer relies on: summing fragments must
+    // never include per-message frame overhead.
+    assert_eq!(content_token_count(b"", Family::V5), 0);
+    for (family, overhead) in [
+      (Family::V3, 7),
+      (Family::V47, 11),
+      (Family::V5, 6),
+      (Family::V5Sonnet, 6),
+    ] {
+      let text = "hello, world";
+      assert_eq!(
+        message_token_count(text.as_bytes(), family),
+        content_token_count(text.as_bytes(), family) + overhead,
+      );
+    }
+  }
+
+  /// The stream spells markers as bytes no text can produce (`nfc` strips
+  /// every C0 control and folds NUL), so text that contains ctok's own marker
+  /// noncharacters, private-use codepoints, or raw controls tiles as the text
+  /// it is — no escaping stage in between. These rows were verified against
+  /// the previous noncharacter-marker encoder, which did escape them.
+  #[test]
+  fn marker_lookalikes_count_as_text() {
+    let rows: &[(&str, [u32; 4])] = &[
+      ("a\u{fdd0}b", [12, 16, 11, 11]),
+      ("a\u{fdd1}b", [12, 16, 11, 11]),
+      ("\u{fdd4}WORD", [13, 18, 12, 12]),
+      ("\u{fdd0}\u{fdd1}\u{fdd2}\u{fdd3}\u{fdd4}", [23, 27, 21, 21]),
+      ("hello \u{fdd0}world\u{fdd1} bye", [18, 24, 19, 19]),
+      // Private use is stripped, so both neighbours join one word.
+      ("a\u{e000}b\u{e004}c", [8, 13, 8, 8]),
+      ("\u{e000}\u{e001}\u{e002}", [8, 12, 6, 6]),
+      // C0 controls are stripped; NUL folds to a space instead.
+      ("a\u{01}\u{08}b\u{7f}c", [8, 13, 8, 8]),
+      ("a\0b", [9, 13, 8, 8]),
+    ];
+    for (text, want) in rows {
+      let families = [Family::V3, Family::V47, Family::V5, Family::V5Sonnet];
+      for (family, &expected) in families.into_iter().zip(want) {
+        assert_eq!(
+          message_token_count(text.as_bytes(), family),
+          expected,
+          "family {family:?} text {text:?}"
         );
+      }
     }
+  }
 
-    #[test]
-    fn matches_live_sonnet5_counts() {
-        // The sonnet/fable-5 frame diverges from opus-5 on trailing
-        // whitespace and is not modeled by upstream ctok: these rows are raw
-        // `count_tokens` responses recorded from `claude-sonnet-5`
-        // (2026-08-19), whitespace-edge heavy, ladder dips included.
-        #[derive(Deserialize)]
-        struct LiveRow {
-            text: String,
-            count: u32,
-        }
-        let rows: Vec<LiveRow> =
-            serde_json::from_str(include_str!("testdata/sonnet5_live.json")).expect("rows parse");
-        assert!(
-            rows.len() >= 50,
-            "live corpus unexpectedly small: {}",
-            rows.len()
+  #[test]
+  fn utf16_and_utf32_flavor_parity() {
+    // Valid text must count identically in every input flavor: the
+    // UTF-16/UTF-32 paths decode into the same normalization stream the
+    // &str/u8 path sees.
+    let families = [Family::V3, Family::V47, Family::V5, Family::V5Sonnet];
+    for f in fixtures() {
+      let u16s: Vec<u16> = f.text.encode_utf16().collect();
+      let u32s: Vec<u32> = f.text.chars().map(u32::from).collect();
+      for family in families {
+        let want = content_token_count(f.text.as_bytes(), family);
+        assert_eq!(
+          content_token_count(&u16s, family),
+          want,
+          "utf16 family {family:?} text {:?}",
+          f.text
         );
-        for row in rows {
-            assert_eq!(
-                message_token_count(row.text.as_bytes(), Family::V5Sonnet),
-                row.count,
-                "text {:?}",
-                row.text
-            );
-        }
+        assert_eq!(
+          content_token_count(&u32s, family),
+          want,
+          "utf32 family {family:?} text {:?}",
+          f.text
+        );
+      }
     }
-
-    #[test]
-    fn content_count_is_message_minus_frame() {
-        // The public split every consumer relies on: summing fragments must
-        // never include per-message frame overhead.
-        assert_eq!(content_token_count(b"", Family::V5), 0);
-        for (family, overhead) in [
-            (Family::V3, 7),
-            (Family::V47, 11),
-            (Family::V5, 6),
-            (Family::V5Sonnet, 6),
-        ] {
-            let text = "hello, world";
-            assert_eq!(
-                message_token_count(text.as_bytes(), family),
-                content_token_count(text.as_bytes(), family) + overhead,
-            );
-        }
-    }
-
-    /// The stream spells markers as bytes no text can produce (`nfc` strips
-    /// every C0 control and folds NUL), so text that contains ctok's own marker
-    /// noncharacters, private-use codepoints, or raw controls tiles as the text
-    /// it is — no escaping stage in between. These rows were verified against
-    /// the previous noncharacter-marker encoder, which did escape them.
-    #[test]
-    fn marker_lookalikes_count_as_text() {
-        let rows: &[(&str, [u32; 4])] = &[
-            ("a\u{fdd0}b", [12, 16, 11, 11]),
-            ("a\u{fdd1}b", [12, 16, 11, 11]),
-            ("\u{fdd4}WORD", [13, 18, 12, 12]),
-            ("\u{fdd0}\u{fdd1}\u{fdd2}\u{fdd3}\u{fdd4}", [23, 27, 21, 21]),
-            ("hello \u{fdd0}world\u{fdd1} bye", [18, 24, 19, 19]),
-            // Private use is stripped, so both neighbours join one word.
-            ("a\u{e000}b\u{e004}c", [8, 13, 8, 8]),
-            ("\u{e000}\u{e001}\u{e002}", [8, 12, 6, 6]),
-            // C0 controls are stripped; NUL folds to a space instead.
-            ("a\u{01}\u{08}b\u{7f}c", [8, 13, 8, 8]),
-            ("a\0b", [9, 13, 8, 8]),
-        ];
-        for (text, want) in rows {
-            let families = [Family::V3, Family::V47, Family::V5, Family::V5Sonnet];
-            for (family, &expected) in families.into_iter().zip(want) {
-                assert_eq!(
-                    message_token_count(text.as_bytes(), family),
-                    expected,
-                    "family {family:?} text {text:?}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn utf16_and_utf32_flavor_parity() {
-        // Valid text must count identically in every input flavor: the
-        // UTF-16/UTF-32 paths decode into the same normalization stream the
-        // &str/u8 path sees.
-        let families = [Family::V3, Family::V47, Family::V5, Family::V5Sonnet];
-        for f in fixtures() {
-            let u16s: Vec<u16> = f.text.encode_utf16().collect();
-            let u32s: Vec<u32> = f.text.chars().map(u32::from).collect();
-            for family in families {
-                let want = content_token_count(f.text.as_bytes(), family);
-                assert_eq!(
-                    content_token_count(&u16s, family),
-                    want,
-                    "utf16 family {family:?} text {:?}",
-                    f.text
-                );
-                assert_eq!(
-                    content_token_count(&u32s, family),
-                    want,
-                    "utf32 family {family:?} text {:?}",
-                    f.text
-                );
-            }
-        }
-    }
+  }
 }

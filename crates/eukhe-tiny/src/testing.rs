@@ -8,13 +8,13 @@ use crate::protocol::{ChatReply, ChatRequest, StopReason, WorkerFailure};
 
 /// A text model with no files: installed once its dir exists.
 pub static ECHO: CatalogModel = CatalogModel {
-    id: "echo",
-    title: "Echo (tests)",
-    kind: ModelKind::Text {
-        template: ChatTemplate::ChatMl,
-    },
-    roles: &[],
-    files: &[],
+  id: "echo",
+  title: "Echo (tests)",
+  kind: ModelKind::Text {
+    template: ChatTemplate::ChatMl,
+  },
+  roles: &[],
+  files: &[],
 };
 
 /// The chat message that makes [`Echo`] exit its process (a worker that
@@ -26,21 +26,21 @@ pub const CRASH: &str = "crash";
 pub struct Echo;
 
 impl Engine for Echo {
-    fn load(&mut self) -> Result<(), WorkerFailure> {
-        Ok(())
-    }
+  fn load(&mut self) -> Result<(), WorkerFailure> {
+    Ok(())
+  }
 
-    fn chat(&mut self, request: &ChatRequest) -> Result<ChatReply, WorkerFailure> {
-        let text = request
-            .messages
-            .last()
-            .map_or_else(Default::default, |message| message.content.clone());
-        if text == CRASH {
-            std::process::exit(3);
-        }
-        Ok(ChatReply {
-            text,
-            stop: StopReason::Eos,
-        })
+  fn chat(&mut self, request: &ChatRequest) -> Result<ChatReply, WorkerFailure> {
+    let text = request
+      .messages
+      .last()
+      .map_or_else(Default::default, |message| message.content.clone());
+    if text == CRASH {
+      std::process::exit(3);
     }
+    Ok(ChatReply {
+      text,
+      stop: StopReason::Eos,
+    })
+  }
 }

@@ -18,22 +18,22 @@ use anyhow::{Context, Result};
 /// The program a worker launch executes and the argv[0] it carries.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct WorkerImage {
-    /// The path handed to the exec.
-    pub(crate) program: PathBuf,
-    /// The argv[0] override: set when `program` is not the product path
-    /// itself, so process listings still name the product binary.
-    pub(crate) arg0: Option<OsString>,
+  /// The path handed to the exec.
+  pub(crate) program: PathBuf,
+  /// The argv[0] override: set when `program` is not the product path
+  /// itself, so process listings still name the product binary.
+  pub(crate) arg0: Option<OsString>,
 }
 
 impl WorkerImage {
-    /// A command that executes this image with its argv[0].
-    pub(crate) fn command(&self) -> tokio::process::Command {
-        let mut command = tokio::process::Command::new(&self.program);
-        if let Some(arg0) = &self.arg0 {
-            command.arg0(arg0);
-        }
-        command
+  /// A command that executes this image with its argv[0].
+  pub(crate) fn command(&self) -> tokio::process::Command {
+    let mut command = tokio::process::Command::new(&self.program);
+    if let Some(arg0) = &self.arg0 {
+      command.arg0(arg0);
     }
+    command
+  }
 }
 
 /// The supervisor's own image, resolved for a worker launch.
@@ -42,58 +42,58 @@ impl WorkerImage {
 ///
 /// Returns an error when the running executable cannot be resolved.
 pub(crate) fn worker_image() -> Result<WorkerImage> {
-    let current = std::env::current_exe().context("resolve the supervisor executable")?;
-    Ok(worker_image_for(&current))
+  let current = std::env::current_exe().context("resolve the supervisor executable")?;
+  Ok(worker_image_for(&current))
 }
 
 /// [`worker_image`] for a resolved `current_exe()` path.
 fn worker_image_for(current: &Path) -> WorkerImage {
-    #[cfg(target_os = "linux")]
+  #[cfg(target_os = "linux")]
+  {
+    // procfs marks an unlinked image by appending the suffix to the
+    // link target; the file at the original path (if any) is no longer
+    // this build.
+    const DELETED_SUFFIX: &str = " (deleted)";
+    if let Some(original) = current
+      .to_str()
+      .and_then(|path| path.strip_suffix(DELETED_SUFFIX))
     {
-        // procfs marks an unlinked image by appending the suffix to the
-        // link target; the file at the original path (if any) is no longer
-        // this build.
-        const DELETED_SUFFIX: &str = " (deleted)";
-        if let Some(original) = current
-            .to_str()
-            .and_then(|path| path.strip_suffix(DELETED_SUFFIX))
-        {
-            return WorkerImage {
-                program: PathBuf::from("/proc/self/exe"),
-                arg0: Some(OsString::from(original)),
-            };
-        }
+      return WorkerImage {
+        program: PathBuf::from("/proc/self/exe"),
+        arg0: Some(OsString::from(original)),
+      };
     }
-    WorkerImage {
-        program: current.to_path_buf(),
-        arg0: None,
-    }
+  }
+  WorkerImage {
+    program: current.to_path_buf(),
+    arg0: None,
+  }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+  use super::*;
 
-    #[test]
-    fn a_live_image_runs_from_its_own_path() {
-        assert_eq!(
-            worker_image_for(Path::new("/opt/eukhe/bin/eukhe")),
-            WorkerImage {
-                program: PathBuf::from("/opt/eukhe/bin/eukhe"),
-                arg0: None,
-            }
-        );
-    }
+  #[test]
+  fn a_live_image_runs_from_its_own_path() {
+    assert_eq!(
+      worker_image_for(Path::new("/opt/eukhe/bin/eukhe")),
+      WorkerImage {
+        program: PathBuf::from("/opt/eukhe/bin/eukhe"),
+        arg0: None,
+      }
+    );
+  }
 
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn a_replaced_image_runs_from_proc_self_exe() {
-        assert_eq!(
-            worker_image_for(Path::new("/repo/target/debug/eukhe (deleted)")),
-            WorkerImage {
-                program: PathBuf::from("/proc/self/exe"),
-                arg0: Some(OsString::from("/repo/target/debug/eukhe")),
-            }
-        );
-    }
+  #[cfg(target_os = "linux")]
+  #[test]
+  fn a_replaced_image_runs_from_proc_self_exe() {
+    assert_eq!(
+      worker_image_for(Path::new("/repo/target/debug/eukhe (deleted)")),
+      WorkerImage {
+        program: PathBuf::from("/proc/self/exe"),
+        arg0: Some(OsString::from("/repo/target/debug/eukhe")),
+      }
+    );
+  }
 }

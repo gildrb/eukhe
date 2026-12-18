@@ -11,102 +11,102 @@ use serde_json::Value;
 
 /// Parsed `details` of one ipython execution result.
 pub(crate) struct IpythonDetails {
-    pub(crate) duration_ms: Option<f64>,
-    pub(crate) status: Option<String>,
-    pub(crate) error_ename: Option<String>,
-    pub(crate) error: Option<IpythonError>,
-    pub(crate) sent_agent_messages: Vec<Value>,
-    pub(crate) bash_commands: Option<BashCommands>,
-    /// The job the call names: the cell's own job once it detached, the
-    /// job a `waiting` call waits on, the job a `busy` kernel runs.
-    pub(crate) job: Option<WaitingJob>,
+  pub(crate) duration_ms: Option<f64>,
+  pub(crate) status: Option<String>,
+  pub(crate) error_ename: Option<String>,
+  pub(crate) error: Option<IpythonError>,
+  pub(crate) sent_agent_messages: Vec<Value>,
+  pub(crate) bash_commands: Option<BashCommands>,
+  /// The job the call names: the cell's own job once it detached, the
+  /// job a `waiting` call waits on, the job a `busy` kernel runs.
+  pub(crate) job: Option<WaitingJob>,
 }
 
 pub(crate) struct IpythonError {
-    pub(crate) ename: String,
-    pub(crate) evalue: String,
+  pub(crate) ename: String,
+  pub(crate) evalue: String,
 }
 
 /// The `bashCommands` details field: the first executed `bash()` command,
 /// how many ran, and their summed non-blank line count.
 pub(crate) struct BashCommands {
-    pub(crate) first: String,
-    pub(crate) count: usize,
-    pub(crate) lines: usize,
+  pub(crate) first: String,
+  pub(crate) count: usize,
+  pub(crate) lines: usize,
 }
 
 fn read_bash_commands(value: &Value) -> Option<BashCommands> {
-    Some(BashCommands {
-        first: value["first"].as_str()?.to_string(),
-        count: usize::try_from(value["count"].as_u64()?).ok()?,
-        lines: usize::try_from(value["lines"].as_u64()?).ok()?,
-    })
+  Some(BashCommands {
+    first: value["first"].as_str()?.to_string(),
+    count: usize::try_from(value["count"].as_u64()?).ok()?,
+    lines: usize::try_from(value["lines"].as_u64()?).ok()?,
+  })
 }
 
 pub(crate) fn read_error_details(value: &Value) -> Option<IpythonError> {
-    Some(IpythonError {
-        ename: value["ename"].as_str()?.to_string(),
-        evalue: value["evalue"].as_str().unwrap_or_default().to_string(),
-    })
+  Some(IpythonError {
+    ename: value["ename"].as_str()?.to_string(),
+    evalue: value["evalue"].as_str().unwrap_or_default().to_string(),
+  })
 }
 
 /// The `job` details field: `{ id, kind?, label?, startedAtMs? }` (a
 /// job without `kind` is a cell: only a cell holds the kernel).
 pub(super) fn read_job(value: &Value) -> Option<WaitingJob> {
-    Some(WaitingJob {
-        id: JobId::new(value["id"].as_str()?).ok()?,
-        kind: match value["kind"].as_str() {
-            Some("cell") | None => WaitingJobKind::Cell,
-            Some("shell") => WaitingJobKind::Shell,
-            Some(_) => WaitingJobKind::Unknown,
-        },
-        label: value["label"].as_str().unwrap_or_default().to_string(),
-        started_at_ms: value["startedAtMs"].as_u64(),
-    })
+  Some(WaitingJob {
+    id: JobId::new(value["id"].as_str()?).ok()?,
+    kind: match value["kind"].as_str() {
+      Some("cell") | None => WaitingJobKind::Cell,
+      Some("shell") => WaitingJobKind::Shell,
+      Some(_) => WaitingJobKind::Unknown,
+    },
+    label: value["label"].as_str().unwrap_or_default().to_string(),
+    started_at_ms: value["startedAtMs"].as_u64(),
+  })
 }
 
 impl IpythonDetails {
-    pub(crate) fn parse(details: &Value) -> IpythonDetails {
-        let error = details.get("error").and_then(read_error_details);
-        IpythonDetails {
-            duration_ms: details["durationMs"].as_f64(),
-            status: details["status"].as_str().map(str::to_string),
-            error_ename: error
-                .as_ref()
-                .map(|e| e.ename.clone())
-                .or_else(|| details["errorEname"].as_str().map(str::to_string)),
-            error,
-            sent_agent_messages: details["sentAgentMessages"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default(),
-            bash_commands: details.get("bashCommands").and_then(read_bash_commands),
-            job: details.get("job").and_then(read_job),
-        }
+  pub(crate) fn parse(details: &Value) -> IpythonDetails {
+    let error = details.get("error").and_then(read_error_details);
+    IpythonDetails {
+      duration_ms: details["durationMs"].as_f64(),
+      status: details["status"].as_str().map(str::to_string),
+      error_ename: error
+        .as_ref()
+        .map(|e| e.ename.clone())
+        .or_else(|| details["errorEname"].as_str().map(str::to_string)),
+      error,
+      sent_agent_messages: details["sentAgentMessages"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default(),
+      bash_commands: details.get("bashCommands").and_then(read_bash_commands),
+      job: details.get("job").and_then(read_job),
     }
+  }
 }
 
 /// `formatDuration`: whole `ms` below a second, tenths above.
 pub(crate) fn format_duration(duration_ms: f64) -> String {
-    if duration_ms < 1000.0 {
-        format!("{}ms", duration_ms.round())
-    } else {
-        format!("{:.1}s", duration_ms / 1000.0)
-    }
+  if duration_ms < 1000.0 {
+    format!("{}ms", duration_ms.round())
+  } else {
+    format!("{:.1}s", duration_ms / 1000.0)
+  }
 }
 
 /// Strip one layer of repr quotes so an `execute_result` string compares
 /// cleanly (TS `stripReprQuotes`).
 pub(crate) fn strip_repr_quotes(text: &str) -> &str {
-    let trimmed = text.trim();
-    if trimmed.len() >= 2
-        && ((trimmed.starts_with('\'') && trimmed.ends_with('\''))
-            || (trimmed.starts_with('"') && trimmed.ends_with('"')))
-    {
-        &trimmed[1..trimmed.len() - 1]
-    } else {
-        trimmed
-    }
+  let trimmed = text.trim();
+  if trimmed.len() >= 2
+    && ((trimmed.starts_with('\'') && trimmed.ends_with('\''))
+      || (trimmed.starts_with('"') && trimmed.ends_with('"')))
+  {
+    &trimmed[1..trimmed.len() - 1]
+  } else {
+    trimmed
+  }
 }
 
 /// One parsed sent agent message (TS `SentAgentMessageDisplay`): the body
@@ -116,193 +116,193 @@ pub(crate) fn strip_repr_quotes(text: &str) -> &str {
 /// then `unknown`; the `to <role>` prefix and the role word fold into the
 /// viewer-relative arrow -- the operator's 2026-09-25 directive).
 pub(crate) struct SentAgentMessage {
-    pub(crate) message: String,
-    pub(crate) delivered: bool,
-    pub(crate) counterpart: String,
+  pub(crate) message: String,
+  pub(crate) delivered: bool,
+  pub(crate) counterpart: String,
 }
 
 /// Parse one `sentAgentMessages` entry; `None` on a malformed record
 /// (a missing message or target leaves nothing renderable).
 pub(crate) fn parse_sent_agent_message(value: &Value) -> Option<SentAgentMessage> {
-    let message = value.get("message")?.as_str()?.to_string();
-    let delivered = value.get("deliveryStatus").and_then(Value::as_str) == Some("delivered");
-    let target = value.get("target").unwrap_or(&Value::Null);
-    let counterpart = ["sessionName", "activeSessionId", "sessionId"]
-        .iter()
-        .find_map(|key| {
-            target
-                .get(*key)
-                .and_then(Value::as_str)
-                .map(str::to_string)
-                .filter(|name| !name.trim().is_empty())
-        })
-        .unwrap_or_else(|| "unknown".to_string());
-    Some(SentAgentMessage {
-        message,
-        delivered,
-        counterpart,
+  let message = value.get("message")?.as_str()?.to_string();
+  let delivered = value.get("deliveryStatus").and_then(Value::as_str) == Some("delivered");
+  let target = value.get("target").unwrap_or(&Value::Null);
+  let counterpart = ["sessionName", "activeSessionId", "sessionId"]
+    .iter()
+    .find_map(|key| {
+      target
+        .get(*key)
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .filter(|name| !name.trim().is_empty())
     })
+    .unwrap_or_else(|| "unknown".to_string());
+  Some(SentAgentMessage {
+    message,
+    delivered,
+    counterpart,
+  })
 }
 
 /// True when `text` is the `agent_message.send` receipt dict for one of the
 /// sent messages already summarized above the output (TS
 /// `isAgentMessageReceipt`).
 pub(crate) fn is_agent_message_receipt(text: Option<&str>, messages: &[Value]) -> bool {
-    if messages.is_empty() {
-        return false;
-    }
-    let stripped = strip_repr_quotes(text.unwrap_or_default());
-    let Some(receipt) = stripped
-        .strip_prefix("{'id': '")
-        .or_else(|| stripped.strip_prefix("{\"id\": \""))
-    else {
-        return false;
-    };
-    messages
-        .iter()
-        .filter_map(|message| message["id"].as_str())
-        .any(|id| receipt.starts_with(id))
+  if messages.is_empty() {
+    return false;
+  }
+  let stripped = strip_repr_quotes(text.unwrap_or_default());
+  let Some(receipt) = stripped
+    .strip_prefix("{'id': '")
+    .or_else(|| stripped.strip_prefix("{\"id\": \""))
+  else {
+    return false;
+  };
+  messages
+    .iter()
+    .filter_map(|message| message["id"].as_str())
+    .any(|id| receipt.starts_with(id))
 }
 
 /// A background shell launched by the cell (TS `readBackgroundShellHandle`:
 /// the result is a `<BashHandle pid=... running|exit_code=N command=...>`
 /// repr and the cell launches that literal command).
 pub(crate) struct BackgroundShell {
-    pub(crate) exit_code: Option<i64>,
+  pub(crate) exit_code: Option<i64>,
 }
 
 /// TS `readLiteralShellLaunch`: the cell is a single `bash('...')` call
 /// (optionally assigned, optionally preceded by the rlm import).
 pub(crate) fn literal_shell_command(code: &str) -> Option<String> {
-    let source = code
-        .trim()
-        .lines()
-        .filter(|line| {
-            !line.trim().is_empty() && !line.trim_start().starts_with("from rlm import bash")
-        })
-        .find(|line| line.trim() != "import rlm")?
-        .trim_end();
-    let open = source.find('(')?;
-    if !source.ends_with(')') {
-        return None;
+  let source = code
+    .trim()
+    .lines()
+    .filter(|line| {
+      !line.trim().is_empty() && !line.trim_start().starts_with("from rlm import bash")
+    })
+    .find(|line| line.trim() != "import rlm")?
+    .trim_end();
+  let open = source.find('(')?;
+  if !source.ends_with(')') {
+    return None;
+  }
+  let head = &source[..open];
+  let call = head.trim_end();
+  // `(?:([A-Za-z_]\w*)\s*=\s*)?(?:rlm\.)?bash`
+  let call_name = call.strip_suffix("bash")?;
+  let call_name = call_name.strip_suffix(".rlm").unwrap_or(call_name);
+  if !call_name.is_empty() {
+    let trimmed = call_name.trim();
+    let var = trimmed.strip_suffix('=').map(str::trim_end)?;
+    let mut chars = var.chars();
+    if !chars
+      .next()
+      .is_some_and(|c| c == '_' || c.is_ascii_alphabetic())
+      || !chars.all(|c| c == '_' || c.is_ascii_alphanumeric())
+    {
+      return None;
     }
-    let head = &source[..open];
-    let call = head.trim_end();
-    // `(?:([A-Za-z_]\w*)\s*=\s*)?(?:rlm\.)?bash`
-    let call_name = call.strip_suffix("bash")?;
-    let call_name = call_name.strip_suffix(".rlm").unwrap_or(call_name);
-    if !call_name.is_empty() {
-        let trimmed = call_name.trim();
-        let var = trimmed.strip_suffix('=').map(str::trim_end)?;
-        let mut chars = var.chars();
-        if !chars
-            .next()
-            .is_some_and(|c| c == '_' || c.is_ascii_alphabetic())
-            || !chars.all(|c| c == '_' || c.is_ascii_alphanumeric())
-        {
-            return None;
-        }
-    }
-    read_python_string(source[open + 1..source.len() - 1].trim())
+  }
+  read_python_string(source[open + 1..source.len() - 1].trim())
 }
 
 /// A single-quoted or double-quoted python string literal body (TS
 /// `readPythonString`).
 pub(crate) fn read_python_string(text: &str) -> Option<String> {
-    let mut chars = text.chars();
-    let quote = chars.next()?;
-    if quote != '\'' && quote != '"' {
-        return None;
+  let mut chars = text.chars();
+  let quote = chars.next()?;
+  if quote != '\'' && quote != '"' {
+    return None;
+  }
+  let mut out = String::new();
+  while let Some(c) = chars.next() {
+    if c == '\\' {
+      out.push(chars.next()?);
+      continue;
     }
-    let mut out = String::new();
-    while let Some(c) = chars.next() {
-        if c == '\\' {
-            out.push(chars.next()?);
-            continue;
-        }
-        if c == quote {
-            return Some(out);
-        }
-        out.push(c);
+    if c == quote {
+      return Some(out);
     }
-    None
+    out.push(c);
+  }
+  None
 }
 
 pub(crate) fn read_background_shell(code: &str, details: &Value) -> Option<BackgroundShell> {
-    let result = details.get("result")?.as_str()?;
-    let trimmed = result.trim();
-    let rest = trimmed.strip_prefix("<BashHandle pid=")?;
-    let (pid, rest) = rest.split_once(' ')?;
-    if pid.parse::<u64>().ok()? == 0 {
-        return None;
-    }
-    let (state, rest) = rest.split_once(' ')?;
-    let exit_code = if state == "running" {
-        None
-    } else {
-        let code = state.strip_prefix("exit_code=")?.parse::<i64>().ok()?;
-        Some(code)
-    };
-    if !rest.starts_with("command=") || !rest.ends_with('>') {
-        return None;
-    }
-    let command = read_python_string(&rest["command=".len()..rest.len() - 1])?;
-    if literal_shell_command(code).as_deref() != Some(command.as_str()) {
-        return None;
-    }
-    Some(BackgroundShell { exit_code })
+  let result = details.get("result")?.as_str()?;
+  let trimmed = result.trim();
+  let rest = trimmed.strip_prefix("<BashHandle pid=")?;
+  let (pid, rest) = rest.split_once(' ')?;
+  if pid.parse::<u64>().ok()? == 0 {
+    return None;
+  }
+  let (state, rest) = rest.split_once(' ')?;
+  let exit_code = if state == "running" {
+    None
+  } else {
+    let code = state.strip_prefix("exit_code=")?.parse::<i64>().ok()?;
+    Some(code)
+  };
+  if !rest.starts_with("command=") || !rest.ends_with('>') {
+    return None;
+  }
+  let command = read_python_string(&rest["command=".len()..rest.len() - 1])?;
+  if literal_shell_command(code).as_deref() != Some(command.as_str()) {
+    return None;
+  }
+  Some(BackgroundShell { exit_code })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+  use super::*;
 
-    #[test]
-    fn parse_sent_agent_message_shapes() {
-        // The delivered receipt with a full target and role.
-        let delivered = parse_sent_agent_message(&serde_json::json!({
-            "id": "agentmsg_1",
-            "message": "Ping.",
-            "deliveryStatus": "delivered",
-            "receiverRole": "parent",
-            "target": { "activeSessionId": "a1", "sessionId": "s1", "sessionName": "Worker" },
-        }))
-        .expect("delivered receipt");
-        assert!(delivered.delivered);
-        assert_eq!(delivered.message, "Ping.");
-        assert_eq!(delivered.counterpart, "Worker");
-        // Name -> active session id -> session id -> unknown (TS
-        // `formatAgentMessageParticipant` fallback order).
-        let by_active = parse_sent_agent_message(&serde_json::json!({
-            "id": "agentmsg_2",
-            "message": "Ping.",
-            "deliveryStatus": "queued",
-            "receiverRole": "child",
-            "target": { "activeSessionId": "a1", "sessionId": "s1" },
-        }))
-        .expect("queued receipt");
-        assert!(!by_active.delivered);
-        assert_eq!(by_active.counterpart, "a1");
-        let by_session = parse_sent_agent_message(&serde_json::json!({
-            "id": "agentmsg_3",
-            "message": "Ping.",
-            "deliveryStatus": "queued",
-            "target": { "sessionId": "s1" },
-        }))
-        .expect("bare target");
-        assert_eq!(by_session.counterpart, "s1");
-        let unknown = parse_sent_agent_message(&serde_json::json!({
-            "id": "agentmsg_4",
-            "message": "Ping.",
-            "deliveryStatus": "queued",
-        }))
-        .expect("missing target falls back to unknown");
-        assert_eq!(unknown.counterpart, "unknown");
-        // A missing message renders nothing.
-        assert!(parse_sent_agent_message(&serde_json::json!({
-            "id": "agentmsg_5",
-            "deliveryStatus": "delivered",
-        }))
-        .is_none());
-    }
+  #[test]
+  fn parse_sent_agent_message_shapes() {
+    // The delivered receipt with a full target and role.
+    let delivered = parse_sent_agent_message(&serde_json::json!({
+        "id": "agentmsg_1",
+        "message": "Ping.",
+        "deliveryStatus": "delivered",
+        "receiverRole": "parent",
+        "target": { "activeSessionId": "a1", "sessionId": "s1", "sessionName": "Worker" },
+    }))
+    .expect("delivered receipt");
+    assert!(delivered.delivered);
+    assert_eq!(delivered.message, "Ping.");
+    assert_eq!(delivered.counterpart, "Worker");
+    // Name -> active session id -> session id -> unknown (TS
+    // `formatAgentMessageParticipant` fallback order).
+    let by_active = parse_sent_agent_message(&serde_json::json!({
+        "id": "agentmsg_2",
+        "message": "Ping.",
+        "deliveryStatus": "queued",
+        "receiverRole": "child",
+        "target": { "activeSessionId": "a1", "sessionId": "s1" },
+    }))
+    .expect("queued receipt");
+    assert!(!by_active.delivered);
+    assert_eq!(by_active.counterpart, "a1");
+    let by_session = parse_sent_agent_message(&serde_json::json!({
+        "id": "agentmsg_3",
+        "message": "Ping.",
+        "deliveryStatus": "queued",
+        "target": { "sessionId": "s1" },
+    }))
+    .expect("bare target");
+    assert_eq!(by_session.counterpart, "s1");
+    let unknown = parse_sent_agent_message(&serde_json::json!({
+        "id": "agentmsg_4",
+        "message": "Ping.",
+        "deliveryStatus": "queued",
+    }))
+    .expect("missing target falls back to unknown");
+    assert_eq!(unknown.counterpart, "unknown");
+    // A missing message renders nothing.
+    assert!(parse_sent_agent_message(&serde_json::json!({
+        "id": "agentmsg_5",
+        "deliveryStatus": "delivered",
+    }))
+    .is_none());
+  }
 }

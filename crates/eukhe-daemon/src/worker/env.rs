@@ -18,4 +18,4 @@ pub const WORKER_SOCKET_ENV: &str = "EUKHE_INTERNAL_DAEMON_WORKER_SOCKET";
 /// orphaned (TS `WORKER_SUPERVISOR_LOST_EXIT_MS_ENV` wire parity; the
 /// supervisor's environment flows to the workers it spawns).
 pub const WORKER_SUPERVISOR_LOST_EXIT_MS_ENV: &str =
-    "EUKHE_INTERNAL_WORKER_SUPERVISOR_LOST_EXIT_MS";
+  "EUKHE_INTERNAL_WORKER_SUPERVISOR_LOST_EXIT_MS";

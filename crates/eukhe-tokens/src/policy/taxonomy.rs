@@ -26,372 +26,374 @@ use super::revision::{Revision, parse_revision, parse_revision_prefix};
 /// matches.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ModelIdentity {
-    pub(crate) class: &'static str,
-    pub(crate) family: Option<&'static str>,
-    pub(crate) revision: Option<Revision>,
+  pub(crate) class: &'static str,
+  pub(crate) family: Option<&'static str>,
+  pub(crate) revision: Option<Revision>,
 }
 
 pub(crate) const UNKNOWN_CLASS: &str = "unknown";
 
 #[derive(Deserialize)]
 struct Rules {
-    classes: Vec<Class>,
-    collapse: Collapse,
+  classes: Vec<Class>,
+  collapse: Collapse,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Class {
-    id: String,
-    matchers: Vec<Matcher>,
-    families: Vec<Family>,
-    revision_prefixes: Vec<RevisionPrefix>,
-    skip_bare: Vec<String>,
-    overrides: Vec<IdentityOverride>,
+  id: String,
+  matchers: Vec<Matcher>,
+  families: Vec<Family>,
+  revision_prefixes: Vec<RevisionPrefix>,
+  skip_bare: Vec<String>,
+  overrides: Vec<IdentityOverride>,
 }
 
 /// Declaration order is specificity, from weakest to strongest.
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "lowercase")]
 enum MatcherKind {
-    Glob,
-    Prefix,
-    Namespace,
-    Bounded,
-    Exact,
+  Glob,
+  Prefix,
+  Namespace,
+  Bounded,
+  Exact,
 }
 
 #[derive(Deserialize)]
 struct Matcher {
-    kind: MatcherKind,
-    token: String,
-    #[serde(default)]
-    bounded: bool,
+  kind: MatcherKind,
+  token: String,
+  #[serde(default)]
+  bounded: bool,
 }
 
 #[derive(Deserialize)]
 struct Family {
-    id: String,
-    glob: String,
-    priority: i32,
+  id: String,
+  glob: String,
+  priority: i32,
 }
 
 #[derive(Deserialize)]
 struct RevisionPrefix {
-    prefix: String,
-    #[serde(default)]
-    anywhere: bool,
+  prefix: String,
+  #[serde(default)]
+  anywhere: bool,
 }
 
 #[derive(Deserialize)]
 struct IdentityOverride {
-    /// Exact (case-insensitive) bare model id; otherwise `glob` applies.
-    model: Option<String>,
-    glob: Option<String>,
-    provider: Option<String>,
-    logical: Option<String>,
-    class: Option<String>,
-    family: Option<String>,
-    revision: Option<String>,
+  /// Exact (case-insensitive) bare model id; otherwise `glob` applies.
+  model: Option<String>,
+  glob: Option<String>,
+  provider: Option<String>,
+  logical: Option<String>,
+  class: Option<String>,
+  family: Option<String>,
+  revision: Option<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Collapse {
-    effort_families: Vec<EffortFamily>,
-    lanes: Vec<Lane>,
-    suffixes: Vec<SuffixRule>,
+  effort_families: Vec<EffortFamily>,
+  lanes: Vec<Lane>,
+  suffixes: Vec<SuffixRule>,
 }
 
 #[derive(Deserialize)]
 struct EffortFamily {
-    provider: String,
-    logical: String,
-    aliases: Vec<String>,
+  provider: String,
+  logical: String,
+  aliases: Vec<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Lane {
-    suffix: String,
-    providers: Vec<String>,
-    bare_prefix: Option<String>,
+  suffix: String,
+  providers: Vec<String>,
+  bare_prefix: Option<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SuffixRule {
-    suffix: String,
-    /// The effort tier the suffix names; only its presence matters here.
-    effort: Option<String>,
-    /// The suffix marks a thinking variant (`X-thinking` of `X`).
-    #[serde(default)]
-    thinking: bool,
-    except_bare_prefix: Option<String>,
+  suffix: String,
+  /// The effort tier the suffix names; only its presence matters here.
+  effort: Option<String>,
+  /// The suffix marks a thinking variant (`X-thinking` of `X`).
+  #[serde(default)]
+  thinking: bool,
+  except_bare_prefix: Option<String>,
 }
 
 static RULES: LazyLock<Rules> = LazyLock::new(|| {
-    let mut rules: Rules = serde_json::from_str(include_str!("taxonomy.json"))
-        .expect("taxonomy.json is the checked-in model identity rule set");
-    // Exact ids and provider scopes compare case-insensitively. Normalize
-    // the catalog side once, not for each model we classify.
-    for rule in rules
-        .classes
-        .iter_mut()
-        .flat_map(|class| &mut class.overrides)
-    {
-        for id in [&mut rule.model, &mut rule.provider].into_iter().flatten() {
-            *id = id.to_lowercase();
-        }
+  let mut rules: Rules = serde_json::from_str(include_str!("taxonomy.json"))
+    .expect("taxonomy.json is the checked-in model identity rule set");
+  // Exact ids and provider scopes compare case-insensitively. Normalize
+  // the catalog side once, not for each model we classify.
+  for rule in rules
+    .classes
+    .iter_mut()
+    .flat_map(|class| &mut class.overrides)
+  {
+    for id in [&mut rule.model, &mut rule.provider].into_iter().flatten() {
+      *id = id.to_lowercase();
     }
-    rules
+  }
+  rules
 });
 
 /// The part of an id after its last `/`.
 pub(crate) fn bare_of(id: &str) -> &str {
-    id.rfind('/').map_or(id, |slash| &id[slash + 1..])
+  id.rfind('/').map_or(id, |slash| &id[slash + 1..])
 }
 
 /// Anchored `*`-wildcard match: `*` spans any substring, the literal text
 /// stays anchored in order. Both sides are pre-lowercased.
 pub(crate) fn glob_match(pattern: &str, value: &str) -> bool {
-    let Some((head, rest)) = pattern.split_once('*') else {
-        return value == pattern;
+  let Some((head, rest)) = pattern.split_once('*') else {
+    return value == pattern;
+  };
+  let Some(mut remainder) = value.strip_prefix(head) else {
+    return false;
+  };
+  let (middle, last) = rest.rsplit_once('*').unwrap_or(("", rest));
+  for segment in middle.split('*').filter(|segment| !segment.is_empty()) {
+    let Some(found) = remainder.find(segment) else {
+      return false;
     };
-    let Some(mut remainder) = value.strip_prefix(head) else {
-        return false;
-    };
-    let (middle, last) = rest.rsplit_once('*').unwrap_or(("", rest));
-    for segment in middle.split('*').filter(|segment| !segment.is_empty()) {
-        let Some(found) = remainder.find(segment) else {
-            return false;
-        };
-        remainder = &remainder[found + segment.len()..];
-    }
-    remainder.ends_with(last)
+    remainder = &remainder[found + segment.len()..];
+  }
+  remainder.ends_with(last)
 }
 
 /// `value` is `token`, or starts with it followed by `-`, `_`, `.`, `:` or a
 /// digit.
 fn bounded_match(value: &str, token: &str) -> bool {
-    value.strip_prefix(token).is_some_and(|tail| {
-        matches!(
-            tail.as_bytes(),
-            [] | [b'-' | b'_' | b'.' | b':' | b'0'..=b'9', ..]
-        )
-    })
+  value.strip_prefix(token).is_some_and(|tail| {
+    matches!(
+      tail.as_bytes(),
+      [] | [b'-' | b'_' | b'.' | b':' | b'0'..=b'9', ..]
+    )
+  })
 }
 
 fn matcher_matches(matcher: &Matcher, lower: &str, bare: &str) -> bool {
-    match matcher.kind {
-        MatcherKind::Exact => bare == matcher.token,
-        MatcherKind::Bounded => bounded_match(bare, &matcher.token),
-        MatcherKind::Namespace if matcher.bounded => lower
-            .split(['/', '.', ':'])
-            .any(|part| !part.is_empty() && bounded_match(part, &matcher.token)),
-        MatcherKind::Namespace => lower
-            .split('/')
-            .any(|part| !part.is_empty() && part == matcher.token),
-        MatcherKind::Prefix => bare.starts_with(matcher.token.as_str()),
-        MatcherKind::Glob => glob_match(&matcher.token, bare),
-    }
+  match matcher.kind {
+    MatcherKind::Exact => bare == matcher.token,
+    MatcherKind::Bounded => bounded_match(bare, &matcher.token),
+    MatcherKind::Namespace if matcher.bounded => lower
+      .split(['/', '.', ':'])
+      .any(|part| !part.is_empty() && bounded_match(part, &matcher.token)),
+    MatcherKind::Namespace => lower
+      .split('/')
+      .any(|part| !part.is_empty() && part == matcher.token),
+    MatcherKind::Prefix => bare.starts_with(matcher.token.as_str()),
+    MatcherKind::Glob => glob_match(&matcher.token, bare),
+  }
 }
 
 fn non_wildcard_bytes(glob: &str) -> usize {
-    glob.bytes().filter(|&byte| byte != b'*').count()
+  glob.bytes().filter(|&byte| byte != b'*').count()
 }
 
 /// Only a tie between distinct candidates at the highest rank is
 /// ambiguous. A later higher rank clears any earlier tie.
 fn unique_best<R: Ord, T: Copy>(
-    candidates: impl Iterator<Item = (R, T)>,
-    same: impl Fn(T, T) -> bool,
+  candidates: impl Iterator<Item = (R, T)>,
+  same: impl Fn(T, T) -> bool,
 ) -> Result<Option<T>, ()> {
-    let mut winner = None;
-    let mut tied = false;
-    for (rank, candidate) in candidates {
-        match &winner {
-            Some((held, previous)) if *held == rank => tied |= !same(*previous, candidate),
-            Some((held, _)) if *held > rank => {}
-            _ => {
-                winner = Some((rank, candidate));
-                tied = false;
-            }
-        }
+  let mut winner = None;
+  let mut tied = false;
+  for (rank, candidate) in candidates {
+    match &winner {
+      Some((held, previous)) if *held == rank => tied |= !same(*previous, candidate),
+      Some((held, _)) if *held > rank => {}
+      _ => {
+        winner = Some((rank, candidate));
+        tied = false;
+      }
     }
-    if tied {
-        Err(())
-    } else {
-        Ok(winner.map(|(_, id)| id))
-    }
+  }
+  if tied {
+    Err(())
+  } else {
+    Ok(winner.map(|(_, id)| id))
+  }
 }
 
 /// Multiple matching globs for the same family still name one winner.
 fn rank_families(class: &'static Class, subject: &str) -> Result<Option<&'static str>, ()> {
-    let matches = class
-        .families
-        .iter()
-        .filter(|family| glob_match(&family.glob, subject));
-    unique_best(
-        matches.map(|family| {
-            let rank = (family.priority, non_wildcard_bytes(&family.glob));
-            (rank, family.id.as_str())
-        }),
-        str::eq,
-    )
+  let matches = class
+    .families
+    .iter()
+    .filter(|family| glob_match(&family.glob, subject));
+  unique_best(
+    matches.map(|family| {
+      let rank = (family.priority, non_wildcard_bytes(&family.glob));
+      (rank, family.id.as_str())
+    }),
+    str::eq,
+  )
 }
 
 /// A Bedrock-style `vendor.model` id with the class namespace stripped.
 fn strip_class_namespace<'a>(class: &Class, bare: &'a str) -> Option<&'a str> {
-    let separator = bare.find(['.', ':'])?;
-    if separator == 0 || separator == bare.len() - 1 {
-        return None;
-    }
-    let namespace = &bare[..separator];
-    class
-        .matchers
-        .iter()
-        .any(|matcher| matcher.token == namespace)
-        .then(|| &bare[separator + 1..])
+  let separator = bare.find(['.', ':'])?;
+  if separator == 0 || separator == bare.len() - 1 {
+    return None;
+  }
+  let namespace = &bare[..separator];
+  class
+    .matchers
+    .iter()
+    .any(|matcher| matcher.token == namespace)
+    .then(|| &bare[separator + 1..])
 }
 
 fn classify_family(class: &'static Class, bare: &str) -> Option<&'static str> {
-    if let Ok(family) = rank_families(class, bare) {
-        return family;
-    }
-    // A Bedrock-style `vendor.model` id names the product after the class
-    // namespace; only ambiguities are rescored.
-    strip_class_namespace(class, bare)
-        .and_then(|scoped| rank_families(class, scoped).ok().flatten())
+  if let Ok(family) = rank_families(class, bare) {
+    return family;
+  }
+  // A Bedrock-style `vendor.model` id names the product after the class
+  // namespace; only ambiguities are rescored.
+  strip_class_namespace(class, bare).and_then(|scoped| rank_families(class, scoped).ok().flatten())
 }
 
 fn extract_revision(class: &Class, bare: &str) -> Option<Revision> {
-    if class.skip_bare.iter().any(|skip| skip == bare) {
-        return None;
-    }
-    for rule in &class.revision_prefixes {
-        let tail = if rule.anywhere {
-            bare.find(rule.prefix.as_str())
-                .map(|start| &bare[start + rule.prefix.len()..])
-        } else {
-            bare.strip_prefix(rule.prefix.as_str())
-        };
-        let Some(tail) = tail else {
-            continue;
-        };
-        let digit = tail.find(|c: char| c.is_ascii_digit())?;
-        // The parsed triple is the revision; formatting and reparsing it
-        // would give the same one.
-        return parse_revision_prefix(&tail[digit..]);
-    }
-    None
+  if class.skip_bare.iter().any(|skip| skip == bare) {
+    return None;
+  }
+  for rule in &class.revision_prefixes {
+    let tail = if rule.anywhere {
+      bare
+        .find(rule.prefix.as_str())
+        .map(|start| &bare[start + rule.prefix.len()..])
+    } else {
+      bare.strip_prefix(rule.prefix.as_str())
+    };
+    let Some(tail) = tail else {
+      continue;
+    };
+    let digit = tail.find(|c: char| c.is_ascii_digit())?;
+    // The parsed triple is the revision; formatting and reparsing it
+    // would give the same one.
+    return parse_revision_prefix(&tail[digit..]);
+  }
+  None
 }
 
 pub(super) fn unknown() -> ModelIdentity {
-    ModelIdentity {
-        class: UNKNOWN_CLASS,
-        family: None,
-        revision: None,
-    }
+  ModelIdentity {
+    class: UNKNOWN_CLASS,
+    family: None,
+    revision: None,
+  }
 }
 
 /// Class, family and revision of a logical id. A pinned class bypasses
 /// class competition, but uses the same family and revision rules.
 fn classify_ranks(model: &str, pinned: Option<&str>) -> ModelIdentity {
-    let lower = model.trim().to_lowercase();
-    let bare = bare_of(&lower);
-    let class = if let Some(id) = pinned {
-        RULES.classes.iter().find(|class| class.id == id)
-    } else {
-        let matches = RULES
-            .classes
-            .iter()
-            .flat_map(|class| class.matchers.iter().map(move |matcher| (class, matcher)));
-        unique_best(
-            matches
-                .filter(|(_, matcher)| matcher_matches(matcher, &lower, bare))
-                .map(|(class, matcher)| ((matcher.kind, matcher.token.len()), class)),
-            |left, right| left.id == right.id,
-        )
-        .ok()
-        .flatten()
-    };
-    let Some(class) = class else {
-        return unknown();
-    };
-    ModelIdentity {
-        class: &class.id,
-        family: classify_family(class, bare),
-        revision: extract_revision(class, bare),
-    }
+  let lower = model.trim().to_lowercase();
+  let bare = bare_of(&lower);
+  let class = if let Some(id) = pinned {
+    RULES.classes.iter().find(|class| class.id == id)
+  } else {
+    let matches = RULES
+      .classes
+      .iter()
+      .flat_map(|class| class.matchers.iter().map(move |matcher| (class, matcher)));
+    unique_best(
+      matches
+        .filter(|(_, matcher)| matcher_matches(matcher, &lower, bare))
+        .map(|(class, matcher)| ((matcher.kind, matcher.token.len()), class)),
+      |left, right| left.id == right.id,
+    )
+    .ok()
+    .flatten()
+  };
+  let Some(class) = class else {
+    return unknown();
+  };
+  ModelIdentity {
+    class: &class.id,
+    family: classify_family(class, bare),
+    revision: extract_revision(class, bare),
+  }
 }
 
 /// The reviewed identity override for a bare wire id: exact model first
 /// (provider-scoped, then unscoped), then the most specific glob (scoped,
 /// else unscoped).
 fn find_identity_override(
-    lower_provider: &str,
-    bare_model: &str,
+  lower_provider: &str,
+  bare_model: &str,
 ) -> Option<&'static IdentityOverride> {
-    let lower_bare = bare_model.to_lowercase();
-    let rules = RULES.classes.iter().flat_map(|class| &class.overrides);
-    let in_scope = |rule: &&IdentityOverride| {
-        rule.provider
-            .as_deref()
-            .is_none_or(|scope| scope == lower_provider)
-    };
-    // Scoped rules precede global ones; ties keep the first exact declaration.
-    let exact = rules
-        .clone()
-        .filter(|rule| rule.model.as_deref() == Some(&lower_bare))
-        .filter(in_scope)
-        .min_by_key(|rule| rule.provider.is_none());
-    exact.or_else(|| {
-        let patterns = rules
-            .filter(|rule| rule.model.is_none())
-            .filter(in_scope)
-            .filter_map(|rule| rule.glob.as_deref().map(|glob| (rule, glob)))
-            .filter(|(_, glob)| glob_match(glob, &lower_bare))
-            .map(|(rule, glob)| ((rule.provider.is_some(), non_wildcard_bytes(glob)), rule));
-        // A tie at the winning scope and specificity is ambiguous.
-        unique_best(patterns, |_, _| false).ok().flatten()
-    })
+  let lower_bare = bare_model.to_lowercase();
+  let rules = RULES.classes.iter().flat_map(|class| &class.overrides);
+  let in_scope = |rule: &&IdentityOverride| {
+    rule
+      .provider
+      .as_deref()
+      .is_none_or(|scope| scope == lower_provider)
+  };
+  // Scoped rules precede global ones; ties keep the first exact declaration.
+  let exact = rules
+    .clone()
+    .filter(|rule| rule.model.as_deref() == Some(&lower_bare))
+    .filter(in_scope)
+    .min_by_key(|rule| rule.provider.is_none());
+  exact.or_else(|| {
+    let patterns = rules
+      .filter(|rule| rule.model.is_none())
+      .filter(in_scope)
+      .filter_map(|rule| rule.glob.as_deref().map(|glob| (rule, glob)))
+      .filter(|(_, glob)| glob_match(glob, &lower_bare))
+      .map(|(rule, glob)| ((rule.provider.is_some(), non_wildcard_bytes(glob)), rule));
+    // A tie at the winning scope and specificity is ambiguous.
+    unique_best(patterns, |_, _| false).ok().flatten()
+  })
 }
 
 /// The longest declared suffix `subject` (a lowercased id) ends in, effort
 /// suffixes only when `effort_only`; the first of equally long ones wins.
 fn longest_suffix_rule(subject: &str, effort_only: bool) -> Option<&'static SuffixRule> {
-    let subject_bare = bare_of(subject);
-    RULES
-        .collapse
-        .suffixes
-        .iter()
-        .filter(|rule| !effort_only || rule.effort.is_some())
-        .filter(|rule| subject.ends_with(rule.suffix.as_str()))
-        .filter(|rule| {
-            rule.except_bare_prefix
-                .as_deref()
-                .is_none_or(|except| !subject_bare.starts_with(except))
-        })
-        .min_by_key(|rule| std::cmp::Reverse(rule.suffix.len()))
+  let subject_bare = bare_of(subject);
+  RULES
+    .collapse
+    .suffixes
+    .iter()
+    .filter(|rule| !effort_only || rule.effort.is_some())
+    .filter(|rule| subject.ends_with(rule.suffix.as_str()))
+    .filter(|rule| {
+      rule
+        .except_bare_prefix
+        .as_deref()
+        .is_none_or(|except| !subject_bare.starts_with(except))
+    })
+    .min_by_key(|rule| std::cmp::Reverse(rule.suffix.len()))
 }
 
 /// The reviewed effort family that lists `lower` (a lowercased id) as an
 /// alias on `lower_provider`.
 fn effort_family(lower_provider: &str, lower: &str) -> Option<&'static EffortFamily> {
-    RULES.collapse.effort_families.iter().find(|family| {
-        family.provider == lower_provider && family.aliases.iter().any(|alias| alias == lower)
-    })
+  RULES.collapse.effort_families.iter().find(|family| {
+    family.provider == lower_provider && family.aliases.iter().any(|alias| alias == lower)
+  })
 }
 
 /// `model` up to byte `end` of its lowercased form; a non-ASCII id whose
 /// lowercase changes length falls back to the lowercased bytes.
 fn id_prefix<'a>(model: &'a str, lower: &str, end: usize) -> std::borrow::Cow<'a, str> {
-    use std::borrow::Cow;
-    model
-        .get(..end)
-        .filter(|_| model.len() == lower.len())
-        .map_or_else(|| Cow::Owned(lower[..end].to_owned()), Cow::Borrowed)
+  use std::borrow::Cow;
+  model
+    .get(..end)
+    .filter(|_| model.len() == lower.len())
+    .map_or_else(|| Cow::Owned(lower[..end].to_owned()), Cow::Borrowed)
 }
 
 /// The logical model a thinking-variant id names: `X` for `X-thinking`
@@ -400,342 +402,341 @@ fn id_prefix<'a>(model: &'a str, lower: &str, end: usize) -> std::borrow::Cow<'a
 /// suffix. A selector naming a retired thinking variant resolves to it.
 #[must_use]
 pub fn thinking_variant_logical_id<'a>(
-    provider: &str,
-    model: &'a str,
+  provider: &str,
+  model: &'a str,
 ) -> Option<std::borrow::Cow<'a, str>> {
-    let lower = model.to_lowercase();
-    if effort_family(&provider.to_lowercase(), &lower).is_some() {
-        return None;
-    }
-    let rule = longest_suffix_rule(&lower, false).filter(|rule| rule.thinking)?;
-    Some(id_prefix(model, &lower, lower.len() - rule.suffix.len()))
+  let lower = model.to_lowercase();
+  if effort_family(&provider.to_lowercase(), &lower).is_some() {
+    return None;
+  }
+  let rule = longest_suffix_rule(&lower, false).filter(|rule| rule.thinking)?;
+  Some(id_prefix(model, &lower, lower.len() - rule.suffix.len()))
 }
 
 /// The logical id after collapsing a declared thinking or effort suffix
 /// (the effort it names does not change identity).
 fn collapse_variant_id<'a>(lower_provider: &str, model: &'a str) -> std::borrow::Cow<'a, str> {
-    use std::borrow::Cow;
-    let collapse = &RULES.collapse;
-    let lower = model.to_lowercase();
-    if let Some(family) = effort_family(lower_provider, &lower) {
-        return Cow::Owned(family.logical.clone());
+  use std::borrow::Cow;
+  let collapse = &RULES.collapse;
+  let lower = model.to_lowercase();
+  if let Some(family) = effort_family(lower_provider, &lower) {
+    return Cow::Owned(family.logical.clone());
+  }
+  let prefix = |end: usize| id_prefix(model, &lower, end);
+  if let Some(rule) = longest_suffix_rule(&lower, false) {
+    return prefix(lower.len() - rule.suffix.len());
+  }
+  for lane in &collapse.lanes {
+    if !lane.providers.iter().any(|id| id == lower_provider)
+      || !lower.ends_with(lane.suffix.as_str())
+    {
+      continue;
     }
-    let prefix = |end: usize| id_prefix(model, &lower, end);
-    if let Some(rule) = longest_suffix_rule(&lower, false) {
-        return prefix(lower.len() - rule.suffix.len());
+    let trimmed = &lower[..lower.len() - lane.suffix.len()];
+    if lane
+      .bare_prefix
+      .as_deref()
+      .is_some_and(|bare_prefix| !bare_of(trimmed).starts_with(bare_prefix))
+    {
+      continue;
     }
-    for lane in &collapse.lanes {
-        if !lane.providers.iter().any(|id| id == lower_provider)
-            || !lower.ends_with(lane.suffix.as_str())
-        {
-            continue;
-        }
-        let trimmed = &lower[..lower.len() - lane.suffix.len()];
-        if lane
-            .bare_prefix
-            .as_deref()
-            .is_some_and(|bare_prefix| !bare_of(trimmed).starts_with(bare_prefix))
-        {
-            continue;
-        }
-        // The lane wraps effort tiers only; thinking variants never lane.
-        let Some(rule) = longest_suffix_rule(trimmed, true) else {
-            continue;
-        };
-        let base = prefix(trimmed.len() - rule.suffix.len());
-        if base.is_empty() || base.ends_with('/') {
-            continue;
-        }
-        let lane_tail = model
-            .get(trimmed.len()..)
-            .unwrap_or_else(|| &lower[trimmed.len()..]);
-        return Cow::Owned(format!("{base}{lane_tail}"));
+    // The lane wraps effort tiers only; thinking variants never lane.
+    let Some(rule) = longest_suffix_rule(trimmed, true) else {
+      continue;
+    };
+    let base = prefix(trimmed.len() - rule.suffix.len());
+    if base.is_empty() || base.ends_with('/') {
+      continue;
     }
-    Cow::Borrowed(model)
+    let lane_tail = model
+      .get(trimmed.len()..)
+      .unwrap_or_else(|| &lower[trimmed.len()..]);
+    return Cow::Owned(format!("{base}{lane_tail}"));
+  }
+  Cow::Borrowed(model)
 }
 
 /// Lenient classification of `model_id` on `provider`: reviewed
 /// override first, then suffix collapse, then class/family/revision ranks
 /// over the logical id.
 pub(crate) fn classify_model(provider: &str, model_id: &str) -> ModelIdentity {
-    let trimmed = model_id.trim();
-    let lower_provider = provider.to_lowercase();
-    if let Some(found) = find_identity_override(&lower_provider, bare_of(trimmed)) {
-        let logical = found.logical.as_deref().unwrap_or(trimmed);
-        let identity = classify_ranks(logical, found.class.as_deref());
-        return ModelIdentity {
-            family: found.family.as_deref().or(identity.family),
-            // An unparsable pinned revision compares like an absent one.
-            revision: found
-                .revision
-                .as_deref()
-                .map_or(identity.revision, parse_revision),
-            ..identity
-        };
-    }
-    if trimmed.len() == model_id.len() {
-        classify_ranks(&collapse_variant_id(&lower_provider, trimmed), None)
-    } else {
-        classify_ranks(trimmed, None)
-    }
+  let trimmed = model_id.trim();
+  let lower_provider = provider.to_lowercase();
+  if let Some(found) = find_identity_override(&lower_provider, bare_of(trimmed)) {
+    let logical = found.logical.as_deref().unwrap_or(trimmed);
+    let identity = classify_ranks(logical, found.class.as_deref());
+    return ModelIdentity {
+      family: found.family.as_deref().or(identity.family),
+      // An unparsable pinned revision compares like an absent one.
+      revision: found
+        .revision
+        .as_deref()
+        .map_or(identity.revision, parse_revision),
+      ..identity
+    };
+  }
+  if trimmed.len() == model_id.len() {
+    classify_ranks(&collapse_variant_id(&lower_provider, trimmed), None)
+  } else {
+    classify_ranks(trimmed, None)
+  }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+  use super::*;
 
-    fn identity(
-        class: &'static str,
-        family: Option<&'static str>,
-        revision: Option<Revision>,
-    ) -> ModelIdentity {
-        ModelIdentity {
-            class,
-            family,
-            revision,
-        }
+  fn identity(
+    class: &'static str,
+    family: Option<&'static str>,
+    revision: Option<Revision>,
+  ) -> ModelIdentity {
+    ModelIdentity {
+      class,
+      family,
+      revision,
     }
+  }
 
-    // Identity cases (the logical id, effort and thinking-variant facts are
-    // not kept here).
-    #[test]
-    fn extracts_dashed_revisions_and_classifies_namespaced_ids_by_bare_name() {
-        let opus = identity("anthropic", Some("opus"), Some([4, 6, 0]));
-        assert_eq!(classify_model("anthropic", "claude-opus-4-6"), opus);
-        assert_eq!(
-            classify_model("openrouter", "anthropic/claude-opus-4-6"),
-            opus
-        );
-    }
+  // Identity cases (the logical id, effort and thinking-variant facts are
+  // not kept here).
+  #[test]
+  fn extracts_dashed_revisions_and_classifies_namespaced_ids_by_bare_name() {
+    let opus = identity("anthropic", Some("opus"), Some([4, 6, 0]));
+    assert_eq!(classify_model("anthropic", "claude-opus-4-6"), opus);
+    assert_eq!(
+      classify_model("openrouter", "anthropic/claude-opus-4-6"),
+      opus
+    );
+  }
 
-    #[test]
-    fn class_namespace_does_not_compete_with_the_product_family() {
-        assert_eq!(
-            classify_model("litellm", "mistral.mixtral-8x7b-instruct-v0:1"),
-            identity("mistral", Some("mixtral"), None)
-        );
-        assert_eq!(
-            classify_model("litellm", "mistral.mistral-large-2402-v1:0"),
-            identity("mistral", Some("mistral"), None)
-        );
-    }
+  #[test]
+  fn class_namespace_does_not_compete_with_the_product_family() {
+    assert_eq!(
+      classify_model("litellm", "mistral.mixtral-8x7b-instruct-v0:1"),
+      identity("mistral", Some("mixtral"), None)
+    );
+    assert_eq!(
+      classify_model("litellm", "mistral.mistral-large-2402-v1:0"),
+      identity("mistral", Some("mistral"), None)
+    );
+  }
 
-    #[test]
-    fn bare_o_series_names_carry_no_revision() {
-        assert_eq!(
-            classify_model("openai", "o3"),
-            identity("openai", Some("o-series"), None)
-        );
-        assert_eq!(
-            classify_model("openai", "o3-mini"),
-            identity("openai", Some("o-series"), Some([3, 0, 0]))
-        );
-    }
+  #[test]
+  fn bare_o_series_names_carry_no_revision() {
+    assert_eq!(
+      classify_model("openai", "o3"),
+      identity("openai", Some("o-series"), None)
+    );
+    assert_eq!(
+      classify_model("openai", "o3-mini"),
+      identity("openai", Some("o-series"), Some([3, 0, 0]))
+    );
+  }
 
-    #[test]
-    fn deepseek_v4_revisions_ignore_suffixes_and_flash_aliases_resolve_to_v4_1() {
-        let flash = |revision| identity("deepseek", Some("flash"), revision);
-        assert_eq!(
-            classify_model("opencode-zen", "deepseek-v4-flash-free"),
-            flash(Some([4, 0, 0]))
-        );
-        assert_eq!(
-            classify_model("openrouter", "deepseek/deepseek-v4-flash-0731"),
-            flash(Some([4, 0, 0]))
-        );
-        assert_eq!(
-            classify_model("cline-pass", "deepseek-v4.1-flash"),
-            flash(Some([4, 1, 0]))
-        );
-        for provider in ["deepseek", "opencode-go"] {
-            assert_eq!(
-                classify_model(provider, "deepseek-flash"),
-                flash(Some([4, 1, 0]))
-            );
-        }
-        assert_eq!(classify_model("custom", "deepseek-flash"), flash(None));
-        assert_eq!(
-            classify_model("deepseek", "deepseek-r1"),
-            identity("deepseek", Some("r1"), None)
-        );
+  #[test]
+  fn deepseek_v4_revisions_ignore_suffixes_and_flash_aliases_resolve_to_v4_1() {
+    let flash = |revision| identity("deepseek", Some("flash"), revision);
+    assert_eq!(
+      classify_model("opencode-zen", "deepseek-v4-flash-free"),
+      flash(Some([4, 0, 0]))
+    );
+    assert_eq!(
+      classify_model("openrouter", "deepseek/deepseek-v4-flash-0731"),
+      flash(Some([4, 0, 0]))
+    );
+    assert_eq!(
+      classify_model("cline-pass", "deepseek-v4.1-flash"),
+      flash(Some([4, 1, 0]))
+    );
+    for provider in ["deepseek", "opencode-go"] {
+      assert_eq!(
+        classify_model(provider, "deepseek-flash"),
+        flash(Some([4, 1, 0]))
+      );
     }
+    assert_eq!(classify_model("custom", "deepseek-flash"), flash(None));
+    assert_eq!(
+      classify_model("deepseek", "deepseek-r1"),
+      identity("deepseek", Some("r1"), None)
+    );
+  }
 
-    #[test]
-    fn bounded_matchers_do_not_fire_on_substrings() {
-        assert_eq!(
-            classify_model("test", "anthropicology").class,
-            UNKNOWN_CLASS
-        );
-        assert_eq!(classify_model("test", "deepseeker").class, UNKNOWN_CLASS);
-    }
+  #[test]
+  fn bounded_matchers_do_not_fire_on_substrings() {
+    assert_eq!(
+      classify_model("test", "anthropicology").class,
+      UNKNOWN_CLASS
+    );
+    assert_eq!(classify_model("test", "deepseeker").class, UNKNOWN_CLASS);
+  }
 
-    #[test]
-    fn gpt_oss_outranks_the_gpt_prefix() {
-        assert_eq!(classify_model("openai", "gpt-oss-120b").class, "gpt-oss");
-    }
+  #[test]
+  fn gpt_oss_outranks_the_gpt_prefix() {
+    assert_eq!(classify_model("openai", "gpt-oss-120b").class, "gpt-oss");
+  }
 
-    #[test]
-    fn zai_vendor_prefixed_bare_ids_classify_as_glm() {
-        assert_eq!(
-            classify_model("mistral", "zai-glm-5-2"),
-            identity("glm", None, Some([5, 2, 0]))
-        );
-        assert_eq!(
-            classify_model("cerebras", "zai-glm-4.7"),
-            identity("glm", None, Some([4, 7, 0]))
-        );
-    }
+  #[test]
+  fn zai_vendor_prefixed_bare_ids_classify_as_glm() {
+    assert_eq!(
+      classify_model("mistral", "zai-glm-5-2"),
+      identity("glm", None, Some([5, 2, 0]))
+    );
+    assert_eq!(
+      classify_model("cerebras", "zai-glm-4.7"),
+      identity("glm", None, Some([4, 7, 0]))
+    );
+  }
 
-    #[test]
-    fn kimi_k3_skus_and_selectors_retain_k3_identity() {
-        let k3 = identity("kimi", Some("k3"), None);
-        for (provider, model) in [
-            ("", "k3"),
-            ("", "kimi-code/k3"),
-            ("", "kimi-coding/k3"),
-            ("kimi-code", "k3"),
-            ("kimi-coding", "K3"),
-            ("", "k3-256k"),
-            ("", "K3-256K"),
-            ("", "kimi-code/k3-256k"),
-            ("", "kimi-coding/K3-256K"),
-            ("kimi-code", "k3-256k"),
-            ("kimi-coding", "K3-256K"),
-        ] {
-            assert_eq!(classify_model(provider, model), k3, "{provider}/{model}");
-        }
-        for (provider, model) in [
-            ("", "k3.1-pro"),
-            ("kimi-code", "k3.1-pro"),
-            ("kimi-code", "k3.1-pro-highspeed"),
-        ] {
-            assert_eq!(
-                classify_model(provider, model),
-                identity("kimi", Some("k3"), Some([3, 1, 0])),
-                "{provider}/{model}"
-            );
-        }
-        for model in [
-            "k30",
-            "k3-custom",
-            "k3anthropic",
-            "k3-256",
-            "k3-256kb",
-            "k3-256k-custom",
-            "kimi-code/k3-256kb",
-        ] {
-            assert_eq!(
-                classify_model("", model),
-                identity(UNKNOWN_CLASS, None, None),
-                "{model}"
-            );
-        }
-        assert_eq!(classify_model("moonshot", "kimi-k3"), k3);
+  #[test]
+  fn kimi_k3_skus_and_selectors_retain_k3_identity() {
+    let k3 = identity("kimi", Some("k3"), None);
+    for (provider, model) in [
+      ("", "k3"),
+      ("", "kimi-code/k3"),
+      ("", "kimi-coding/k3"),
+      ("kimi-code", "k3"),
+      ("kimi-coding", "K3"),
+      ("", "k3-256k"),
+      ("", "K3-256K"),
+      ("", "kimi-code/k3-256k"),
+      ("", "kimi-coding/K3-256K"),
+      ("kimi-code", "k3-256k"),
+      ("kimi-coding", "K3-256K"),
+    ] {
+      assert_eq!(classify_model(provider, model), k3, "{provider}/{model}");
     }
+    for (provider, model) in [
+      ("", "k3.1-pro"),
+      ("kimi-code", "k3.1-pro"),
+      ("kimi-code", "k3.1-pro-highspeed"),
+    ] {
+      assert_eq!(
+        classify_model(provider, model),
+        identity("kimi", Some("k3"), Some([3, 1, 0])),
+        "{provider}/{model}"
+      );
+    }
+    for model in [
+      "k30",
+      "k3-custom",
+      "k3anthropic",
+      "k3-256",
+      "k3-256kb",
+      "k3-256k-custom",
+      "kimi-code/k3-256kb",
+    ] {
+      assert_eq!(
+        classify_model("", model),
+        identity(UNKNOWN_CLASS, None, None),
+        "{model}"
+      );
+    }
+    assert_eq!(classify_model("moonshot", "kimi-k3"), k3);
+  }
 
-    #[test]
-    fn variant_suffixes_collapse_to_the_logical_id() {
-        assert_eq!(
-            collapse_variant_id("vercel-ai-gateway", "glm-4.6-thinking"),
-            "glm-4.6"
-        );
-        assert_eq!(
-            classify_model("vercel-ai-gateway", "glm-4.6-thinking").class,
-            "glm"
-        );
-        // qwen3.6-max is a product SKU, not an effort variant.
-        assert_eq!(
-            collapse_variant_id("alibaba-token-plan", "qwen3.6-max"),
-            "qwen3.6-max"
-        );
-        assert_eq!(collapse_variant_id("openai", "gpt-5.5-High"), "gpt-5.5");
-        // Cursor's effort lane: the effort sits before the `-fast` lane token.
-        assert_eq!(
-            collapse_variant_id("cursor", "gpt-5.5-high-fast"),
-            "gpt-5.5-fast"
-        );
-        assert_eq!(
-            collapse_variant_id("openai", "gpt-5.5-high-fast"),
-            "gpt-5.5-high-fast"
-        );
-    }
+  #[test]
+  fn variant_suffixes_collapse_to_the_logical_id() {
+    assert_eq!(
+      collapse_variant_id("vercel-ai-gateway", "glm-4.6-thinking"),
+      "glm-4.6"
+    );
+    assert_eq!(
+      classify_model("vercel-ai-gateway", "glm-4.6-thinking").class,
+      "glm"
+    );
+    // qwen3.6-max is a product SKU, not an effort variant.
+    assert_eq!(
+      collapse_variant_id("alibaba-token-plan", "qwen3.6-max"),
+      "qwen3.6-max"
+    );
+    assert_eq!(collapse_variant_id("openai", "gpt-5.5-High"), "gpt-5.5");
+    // Cursor's effort lane: the effort sits before the `-fast` lane token.
+    assert_eq!(
+      collapse_variant_id("cursor", "gpt-5.5-high-fast"),
+      "gpt-5.5-fast"
+    );
+    assert_eq!(
+      collapse_variant_id("openai", "gpt-5.5-high-fast"),
+      "gpt-5.5-high-fast"
+    );
+  }
 
-    /// Only a thinking suffix names a thinking variant; the logical id
-    /// keeps the selector's spelling.
-    #[test]
-    fn thinking_variants_name_their_logical_model() {
-        assert_eq!(
-            thinking_variant_logical_id("vercel-ai-gateway", "alibaba/Qwen3-Max-Thinking")
-                .as_deref(),
-            Some("alibaba/Qwen3-Max")
-        );
-        assert_eq!(thinking_variant_logical_id("openai", "gpt-5.5-high"), None);
-        assert_eq!(
-            thinking_variant_logical_id("vercel-ai-gateway", "alibaba/qwen3-max"),
-            None
-        );
-    }
+  /// Only a thinking suffix names a thinking variant; the logical id
+  /// keeps the selector's spelling.
+  #[test]
+  fn thinking_variants_name_their_logical_model() {
+    assert_eq!(
+      thinking_variant_logical_id("vercel-ai-gateway", "alibaba/Qwen3-Max-Thinking").as_deref(),
+      Some("alibaba/Qwen3-Max")
+    );
+    assert_eq!(thinking_variant_logical_id("openai", "gpt-5.5-high"), None);
+    assert_eq!(
+      thinking_variant_logical_id("vercel-ai-gateway", "alibaba/qwen3-max"),
+      None
+    );
+  }
 
-    #[test]
-    fn reviewed_overrides_pin_identity() {
-        assert_eq!(
-            classify_model("openai", "daybreak-blue-latest"),
-            identity(UNKNOWN_CLASS, None, Some([5, 6, 0]))
-        );
-        assert_eq!(
-            classify_model("openai", "gpt-daybreak-blue-latest").revision,
-            Some([5, 6, 0])
-        );
-        assert_eq!(classify_model("kilo", "qwq-32b").class, "qwen");
-        for (model, revision) in [
-            ("Bonsai-27B", [3, 6, 0]),
-            ("PrismML/Ternary-Bonsai-27B-q2_0", [3, 6, 0]),
-            ("local/prefix-Ternary-BONSAI-2-27B-Q5_K_S.gguf", [3, 8, 0]),
-        ] {
-            assert_eq!(
-                classify_model("custom-local", model),
-                identity("qwen", None, Some(revision))
-            );
-        }
-        for model in [
-            "bonsai-270b",
-            "bonsai-2-270b",
-            "ternary-bonsai-270b-q4_k_m.gguf",
-            "namespace/bonsai-7b",
-        ] {
-            assert_eq!(
-                classify_model("llama.cpp", model),
-                identity(UNKNOWN_CLASS, None, None),
-                "{model}"
-            );
-        }
+  #[test]
+  fn reviewed_overrides_pin_identity() {
+    assert_eq!(
+      classify_model("openai", "daybreak-blue-latest"),
+      identity(UNKNOWN_CLASS, None, Some([5, 6, 0]))
+    );
+    assert_eq!(
+      classify_model("openai", "gpt-daybreak-blue-latest").revision,
+      Some([5, 6, 0])
+    );
+    assert_eq!(classify_model("kilo", "qwq-32b").class, "qwen");
+    for (model, revision) in [
+      ("Bonsai-27B", [3, 6, 0]),
+      ("PrismML/Ternary-Bonsai-27B-q2_0", [3, 6, 0]),
+      ("local/prefix-Ternary-BONSAI-2-27B-Q5_K_S.gguf", [3, 8, 0]),
+    ] {
+      assert_eq!(
+        classify_model("custom-local", model),
+        identity("qwen", None, Some(revision))
+      );
     }
+    for model in [
+      "bonsai-270b",
+      "bonsai-2-270b",
+      "ternary-bonsai-270b-q4_k_m.gguf",
+      "namespace/bonsai-7b",
+    ] {
+      assert_eq!(
+        classify_model("llama.cpp", model),
+        identity(UNKNOWN_CLASS, None, None),
+        "{model}"
+      );
+    }
+  }
 
-    #[test]
-    fn bedrock_dotted_ids_keep_their_vendor() {
-        for id in ["us.xai.grok-4.6", "global.xai.grok-4.6", "xai.grok-4.6"] {
-            assert_eq!(
-                classify_model("amazon-bedrock", id),
-                identity("xai", Some("grok"), Some([4, 6, 0])),
-                "{id}"
-            );
-        }
-        assert_eq!(
-            classify_model("sambanova", "Meta-Llama-3.3-70B-Instruct"),
-            identity("meta", Some("llama"), None)
-        );
+  #[test]
+  fn bedrock_dotted_ids_keep_their_vendor() {
+    for id in ["us.xai.grok-4.6", "global.xai.grok-4.6", "xai.grok-4.6"] {
+      assert_eq!(
+        classify_model("amazon-bedrock", id),
+        identity("xai", Some("grok"), Some([4, 6, 0])),
+        "{id}"
+      );
     }
+    assert_eq!(
+      classify_model("sambanova", "Meta-Llama-3.3-70B-Instruct"),
+      identity("meta", Some("llama"), None)
+    );
+  }
 
-    #[test]
-    fn glob_matching_is_anchored() {
-        assert!(glob_match("*opus*", "claude-opus-4-6"));
-        assert!(glob_match("gpt-*", "gpt-5"));
-        assert!(!glob_match("gpt-*", "chatgpt-5"));
-        assert!(glob_match("o1", "o1"));
-        assert!(!glob_match("o1", "o1-mini"));
-        assert!(glob_match("*k3.1-pro", "kimi-k3.1-pro"));
-        assert!(!glob_match("*k3.1-pro", "k3.1-pro-highspeed"));
-        assert!(glob_match("a*b*c", "abc"));
-        assert!(!glob_match("a*bc*c", "abc"));
-    }
+  #[test]
+  fn glob_matching_is_anchored() {
+    assert!(glob_match("*opus*", "claude-opus-4-6"));
+    assert!(glob_match("gpt-*", "gpt-5"));
+    assert!(!glob_match("gpt-*", "chatgpt-5"));
+    assert!(glob_match("o1", "o1"));
+    assert!(!glob_match("o1", "o1-mini"));
+    assert!(glob_match("*k3.1-pro", "kimi-k3.1-pro"));
+    assert!(!glob_match("*k3.1-pro", "k3.1-pro-highspeed"));
+    assert!(glob_match("a*b*c", "abc"));
+    assert!(!glob_match("a*bc*c", "abc"));
+  }
 }

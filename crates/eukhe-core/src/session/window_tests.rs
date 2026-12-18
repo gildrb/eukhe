@@ -2,21 +2,21 @@ use super::*;
 use serde_json::json;
 
 fn fixture() -> String {
-    let mut rows = vec![
-        json!({"type":"session","id":"s","version":3,"cwd":"/tmp","timestamp":"2026-01-01T00:00:00Z"}),
-        json!({"type":"thinking_level_change","id":"settings","parentId":null,"thinkingLevel":"high"}),
-    ];
-    let mut parent = "settings".to_owned();
-    for i in 0..220 {
-        let id = format!("u{i}");
-        rows.push(json!({"type":"message","id":id,"parentId":parent,"message":{"role":"user","content":if i == 0 { "x".repeat(CHUNK_BYTES * 3) } else { format!("hello {i}") },"timestamp":0}}));
-        parent = id;
-    }
-    rows.push(json!({"type":"compaction","id":"compact","parentId":parent,"summary":"summary","firstKeptEntryId":"u210","tokensBefore":999}));
-    // A sibling compaction must not replace the one on the active path.
-    rows.push(json!({"type":"compaction","id":"sibling","parentId":"u0","summary":"wrong","firstKeptEntryId":"u0","tokensBefore":999}));
-    rows.push(json!({"type":"message","id":"leaf","parentId":"compact","message":{"role":"user","content":"latest","timestamp":0}}));
-    rows.into_iter().map(|row| row.to_string() + "\n").collect()
+  let mut rows = vec![
+    json!({"type":"session","id":"s","version":3,"cwd":"/tmp","timestamp":"2026-01-01T00:00:00Z"}),
+    json!({"type":"thinking_level_change","id":"settings","parentId":null,"thinkingLevel":"high"}),
+  ];
+  let mut parent = "settings".to_owned();
+  for i in 0..220 {
+    let id = format!("u{i}");
+    rows.push(json!({"type":"message","id":id,"parentId":parent,"message":{"role":"user","content":if i == 0 { "x".repeat(CHUNK_BYTES * 3) } else { format!("hello {i}") },"timestamp":0}}));
+    parent = id;
+  }
+  rows.push(json!({"type":"compaction","id":"compact","parentId":parent,"summary":"summary","firstKeptEntryId":"u210","tokensBefore":999}));
+  // A sibling compaction must not replace the one on the active path.
+  rows.push(json!({"type":"compaction","id":"sibling","parentId":"u0","summary":"wrong","firstKeptEntryId":"u0","tokensBefore":999}));
+  rows.push(json!({"type":"message","id":"leaf","parentId":"compact","message":{"role":"user","content":"latest","timestamp":0}}));
+  rows.into_iter().map(|row| row.to_string() + "\n").collect()
 }
 
 /// An attribution targeting a discarded-prefix (older-path) assistant:
@@ -27,53 +27,53 @@ fn fixture() -> String {
 /// counts it.
 #[test]
 fn older_path_stats_fold_child_usage_attributions() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("older-attribution.jsonl");
-    let mut rows = vec![
-        json!({"type":"session","id":"s","version":3,"cwd":"/tmp","timestamp":"2026-01-01T00:00:00Z"}),
-        json!({"type":"message","id":"old-a","parentId":null,"message":{"role":"assistant","provider":"p","model":"m",
+  let dir = tempfile::tempdir().unwrap();
+  let path = dir.path().join("older-attribution.jsonl");
+  let mut rows = vec![
+    json!({"type":"session","id":"s","version":3,"cwd":"/tmp","timestamp":"2026-01-01T00:00:00Z"}),
+    json!({"type":"message","id":"old-a","parentId":null,"message":{"role":"assistant","provider":"p","model":"m",
             "content":[{"type":"text","text":"old"}],"timestamp":0,
             "usage":{"input":100,"output":10,"cacheRead":5,"cacheWrite":0,"totalTokens":115,
             "cost":{"input":0.1,"output":0.01,"cacheRead":0.0,"cacheWrite":0.0,"total":0.11}}}}),
-    ];
-    let mut parent = "old-a".to_owned();
-    for i in 0..220 {
-        let id = format!("u{i}");
-        rows.push(json!({"type":"message","id":id,"parentId":parent,"message":{"role":"user","content":format!("hello {i}"),"timestamp":0}}));
-        parent = id;
-    }
-    rows.push(json!({"type":"compaction","id":"compact","parentId":parent,"summary":"summary","firstKeptEntryId":"u210","tokensBefore":999}));
-    rows.push(json!({"type":"child_usage_attributed","id":"attr","parentId":"compact","targetId":"old-a","origin":"spawn_task",
+  ];
+  let mut parent = "old-a".to_owned();
+  for i in 0..220 {
+    let id = format!("u{i}");
+    rows.push(json!({"type":"message","id":id,"parentId":parent,"message":{"role":"user","content":format!("hello {i}"),"timestamp":0}}));
+    parent = id;
+  }
+  rows.push(json!({"type":"compaction","id":"compact","parentId":parent,"summary":"summary","firstKeptEntryId":"u210","tokensBefore":999}));
+  rows.push(json!({"type":"child_usage_attributed","id":"attr","parentId":"compact","targetId":"old-a","origin":"spawn_task",
         "childUsage":{"input":50,"output":5,"cacheRead":0,"cacheWrite":0,"totalTokens":55,
         "cost":{"input":0.05,"output":0.005,"cacheRead":0,"cacheWrite":0,"total":0.055}},
         "aggregateUsage":{"input":150,"output":15,"cacheRead":5,"cacheWrite":0,"totalTokens":115,
         "cost":{"input":0.15,"output":0.015,"cacheRead":0,"cacheWrite":0,"total":0.165}}}));
-    rows.push(json!({"type":"message","id":"leaf","parentId":"attr","message":{"role":"user","content":"latest","timestamp":0}}));
-    let body: String = rows
-        .into_iter()
-        .map(|row| {
-            row.to_string()
-                + "
+  rows.push(json!({"type":"message","id":"leaf","parentId":"attr","message":{"role":"user","content":"latest","timestamp":0}}));
+  let body: String = rows
+    .into_iter()
+    .map(|row| {
+      row.to_string()
+        + "
 "
-        })
-        .collect();
-    std::fs::write(&path, &body).unwrap();
-    let store = WindowedSessionStore::open(&path).unwrap().unwrap();
-    // The discarded assistant reports the aggregate (150/15/5, $0.165),
-    // never the raw row (100/10/5, $0.11) and never raw-plus-child.
-    let stats = store.older_path_stats();
-    assert_eq!(stats.assistant_messages, 1);
-    assert_eq!(stats.user_messages, 210);
-    assert_eq!(
-        (
-            stats.input,
-            stats.output,
-            stats.cache_read,
-            stats.cache_write
-        ),
-        (150, 15, 5, 0)
-    );
-    assert!((stats.cost - 0.165).abs() < 1e-9);
+    })
+    .collect();
+  std::fs::write(&path, &body).unwrap();
+  let store = WindowedSessionStore::open(&path).unwrap().unwrap();
+  // The discarded assistant reports the aggregate (150/15/5, $0.165),
+  // never the raw row (100/10/5, $0.11) and never raw-plus-child.
+  let stats = store.older_path_stats();
+  assert_eq!(stats.assistant_messages, 1);
+  assert_eq!(stats.user_messages, 210);
+  assert_eq!(
+    (
+      stats.input,
+      stats.output,
+      stats.cache_read,
+      stats.cache_write
+    ),
+    (150, 15, 5, 0)
+  );
+  assert!((stats.cost - 0.165).abs() < 1e-9);
 }
 
 /// The walk keeps a target's LAST cumulative aggregate for the fold
@@ -82,40 +82,40 @@ fn older_path_stats_fold_child_usage_attributions() {
 /// one written — the cumulative aggregate the TS fold ends with.
 #[test]
 fn older_path_stats_keep_a_targets_last_aggregate() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("older-attribution-batches.jsonl");
-    let mut rows = vec![
-        json!({"type":"session","id":"s","version":3,"cwd":"/tmp","timestamp":"2026-01-01T00:00:00Z"}),
-        json!({"type":"message","id":"old-a","parentId":null,"message":{"role":"assistant","provider":"p","model":"m",
+  let dir = tempfile::tempdir().unwrap();
+  let path = dir.path().join("older-attribution-batches.jsonl");
+  let mut rows = vec![
+    json!({"type":"session","id":"s","version":3,"cwd":"/tmp","timestamp":"2026-01-01T00:00:00Z"}),
+    json!({"type":"message","id":"old-a","parentId":null,"message":{"role":"assistant","provider":"p","model":"m",
             "content":[{"type":"text","text":"old"}],"timestamp":0,
             "usage":{"input":100,"output":10,"cacheRead":5,"cacheWrite":0,"totalTokens":115,
             "cost":{"input":0.1,"output":0.01,"cacheRead":0.0,"cacheWrite":0.0,"total":0.11}}}}),
-    ];
-    let mut parent = "old-a".to_owned();
-    for i in 0..220 {
-        let id = format!("u{i}");
-        rows.push(json!({"type":"message","id":id,"parentId":parent,"message":{"role":"user","content":format!("hello {i}"),"timestamp":0}}));
-        parent = id;
-    }
-    rows.push(json!({"type":"compaction","id":"compact","parentId":parent,"summary":"summary","firstKeptEntryId":"u210","tokensBefore":999}));
-    rows.push(json!({"type":"child_usage_attributed","id":"attr1","parentId":"compact","targetId":"old-a","origin":"spawn_task",
+  ];
+  let mut parent = "old-a".to_owned();
+  for i in 0..220 {
+    let id = format!("u{i}");
+    rows.push(json!({"type":"message","id":id,"parentId":parent,"message":{"role":"user","content":format!("hello {i}"),"timestamp":0}}));
+    parent = id;
+  }
+  rows.push(json!({"type":"compaction","id":"compact","parentId":parent,"summary":"summary","firstKeptEntryId":"u210","tokensBefore":999}));
+  rows.push(json!({"type":"child_usage_attributed","id":"attr1","parentId":"compact","targetId":"old-a","origin":"spawn_task",
         "childUsage":{"input":50,"output":5,"cacheRead":0,"cacheWrite":0,"totalTokens":55,
         "cost":{"input":0.05,"output":0.005,"cacheRead":0,"cacheWrite":0,"total":0.055}},
         "aggregateUsage":{"input":150,"output":15,"cacheRead":5,"cacheWrite":0,"totalTokens":115,
         "cost":{"input":0.15,"output":0.015,"cacheRead":0,"cacheWrite":0,"total":0.165}}}));
-    rows.push(json!({"type":"child_usage_attributed","id":"attr2","parentId":"attr1","targetId":"old-a","origin":"agent_message",
+  rows.push(json!({"type":"child_usage_attributed","id":"attr2","parentId":"attr1","targetId":"old-a","origin":"agent_message",
         "childUsage":{"input":30,"output":3,"cacheRead":0,"cacheWrite":0,"totalTokens":33,
         "cost":{"input":0.03,"output":0.003,"cacheRead":0,"cacheWrite":0,"total":0.033}},
         "aggregateUsage":{"input":180,"output":18,"cacheRead":5,"cacheWrite":0,"totalTokens":115,
         "cost":{"input":0.18,"output":0.018,"cacheRead":0,"cacheWrite":0,"total":0.198}}}));
-    rows.push(json!({"type":"message","id":"leaf","parentId":"attr2","message":{"role":"user","content":"latest","timestamp":0}}));
-    let body: String = rows.into_iter().map(|row| row.to_string() + "\n").collect();
-    std::fs::write(&path, &body).unwrap();
-    let store = WindowedSessionStore::open(&path).unwrap().unwrap();
-    let stats = store.older_path_stats();
-    // The LAST aggregate (the walk keeps the newest-first first-seen)
-    // folds the row.
-    assert!((stats.cost - 0.198).abs() < 1e-9);
+  rows.push(json!({"type":"message","id":"leaf","parentId":"attr2","message":{"role":"user","content":"latest","timestamp":0}}));
+  let body: String = rows.into_iter().map(|row| row.to_string() + "\n").collect();
+  std::fs::write(&path, &body).unwrap();
+  let store = WindowedSessionStore::open(&path).unwrap().unwrap();
+  let stats = store.older_path_stats();
+  // The LAST aggregate (the walk keeps the newest-first first-seen)
+  // folds the row.
+  assert!((stats.cost - 0.198).abs() < 1e-9);
 }
 
 /// A MALFORMED aggregate (null, a scalar) must not replace a valid row
@@ -124,34 +124,34 @@ fn older_path_stats_keep_a_targets_last_aggregate() {
 /// applies to a non-object aggregate.
 #[test]
 fn older_path_stats_skip_malformed_aggregates() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("older-attribution-malformed.jsonl");
-    let mut rows = vec![
-        json!({"type":"session","id":"s","version":3,"cwd":"/tmp","timestamp":"2026-01-01T00:00:00Z"}),
-        json!({"type":"message","id":"old-a","parentId":null,"message":{"role":"assistant","provider":"p","model":"m",
+  let dir = tempfile::tempdir().unwrap();
+  let path = dir.path().join("older-attribution-malformed.jsonl");
+  let mut rows = vec![
+    json!({"type":"session","id":"s","version":3,"cwd":"/tmp","timestamp":"2026-01-01T00:00:00Z"}),
+    json!({"type":"message","id":"old-a","parentId":null,"message":{"role":"assistant","provider":"p","model":"m",
             "content":[{"type":"text","text":"old"}],"timestamp":0,
             "usage":{"input":100,"output":10,"cacheRead":5,"cacheWrite":0,"totalTokens":115,
             "cost":{"input":0.1,"output":0.01,"cacheRead":0.0,"cacheWrite":0.0,"total":0.125}}}}),
-    ];
-    let mut parent = "old-a".to_owned();
-    for i in 0..220 {
-        let id = format!("u{i}");
-        rows.push(json!({"type":"message","id":id,"parentId":parent,"message":{"role":"user","content":format!("hello {i}"),"timestamp":0}}));
-        parent = id;
-    }
-    rows.push(json!({"type":"compaction","id":"compact","parentId":parent,"summary":"summary","firstKeptEntryId":"u210","tokensBefore":999}));
-    rows.push(json!({"type":"child_usage_attributed","id":"attr","parentId":"compact","targetId":"old-a","origin":"spawn_task",
+  ];
+  let mut parent = "old-a".to_owned();
+  for i in 0..220 {
+    let id = format!("u{i}");
+    rows.push(json!({"type":"message","id":id,"parentId":parent,"message":{"role":"user","content":format!("hello {i}"),"timestamp":0}}));
+    parent = id;
+  }
+  rows.push(json!({"type":"compaction","id":"compact","parentId":parent,"summary":"summary","firstKeptEntryId":"u210","tokensBefore":999}));
+  rows.push(json!({"type":"child_usage_attributed","id":"attr","parentId":"compact","targetId":"old-a","origin":"spawn_task",
         "childUsage":{"input":50,"output":5,"cacheRead":0,"cacheWrite":0,"totalTokens":55,
         "cost":{"input":0.05,"output":0.005,"cacheRead":0,"cacheWrite":0,"total":0.0625}},
         "aggregateUsage":null}));
-    rows.push(json!({"type":"message","id":"leaf","parentId":"attr","message":{"role":"user","content":"latest","timestamp":0}}));
-    let body: String = rows.into_iter().map(|row| row.to_string() + "\n").collect();
-    std::fs::write(&path, &body).unwrap();
-    let store = WindowedSessionStore::open(&path).unwrap().unwrap();
-    let stats = store.older_path_stats();
-    // The malformed aggregate never folds (the raw row's $0.125 stays
-    // the counted bill).
-    assert!((stats.cost - 0.125).abs() < 1e-9);
+  rows.push(json!({"type":"message","id":"leaf","parentId":"attr","message":{"role":"user","content":"latest","timestamp":0}}));
+  let body: String = rows.into_iter().map(|row| row.to_string() + "\n").collect();
+  std::fs::write(&path, &body).unwrap();
+  let store = WindowedSessionStore::open(&path).unwrap().unwrap();
+  let stats = store.older_path_stats();
+  // The malformed aggregate never folds (the raw row's $0.125 stays
+  // the counted bill).
+  assert!((stats.cost - 0.125).abs() < 1e-9);
 }
 
 /// The boundary model the per-model usage fold seeds its timeline with:
@@ -162,88 +162,88 @@ fn older_path_stats_skip_malformed_aggregates() {
 /// rows on the wrong side of the switch).
 #[test]
 fn boundary_model_is_the_prefixs_newest_model_change_not_the_leafs() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("boundary-model.jsonl");
-    let mut rows = vec![
-        json!({"type":"session","id":"s","version":3,"cwd":"/tmp","timestamp":"2026-01-01T00:00:00Z"}),
-        json!({"type":"model_change","id":"m-a","parentId":null,"provider":"openai","modelId":"gpt-a"}),
-    ];
-    let mut parent = "m-a".to_owned();
-    for i in 0..220 {
-        let id = format!("u{i}");
-        rows.push(json!({"type":"message","id":id,"parentId":parent,"message":{"role":"user","content":format!("hello {i}"),"timestamp":0}}));
-        parent = id;
-    }
-    rows.push(json!({"type":"compaction","id":"compact","parentId":parent,"summary":"summary","firstKeptEntryId":"u210","tokensBefore":999}));
-    // A switch AFTER the boundary: the retained window runs on gpt-b, the
-    // boundary itself still billed on gpt-a.
-    rows.push(json!({"type":"model_change","id":"m-b","parentId":"compact","provider":"anthropic","modelId":"gpt-b"}));
-    rows.push(json!({"type":"message","id":"leaf","parentId":"m-b","message":{"role":"user","content":"latest","timestamp":0}}));
-    let body: String = rows.into_iter().map(|row| row.to_string() + "\n").collect();
-    std::fs::write(&path, &body).unwrap();
-    let store = WindowedSessionStore::open(&path).unwrap().unwrap();
-    assert_eq!(
-        store.boundary_model(),
-        Some(&("openai".to_string(), "gpt-a".to_string())),
-        "the seed is the prefix's newest model_change, not the leaf's"
-    );
-    // The leaf model stays what it is (the context's own semantics are
-    // unchanged): the latest model identity on the active path.
-    assert_eq!(
-        store.context().model,
-        Some(("anthropic".to_string(), "gpt-b".to_string()))
-    );
+  let dir = tempfile::tempdir().unwrap();
+  let path = dir.path().join("boundary-model.jsonl");
+  let mut rows = vec![
+    json!({"type":"session","id":"s","version":3,"cwd":"/tmp","timestamp":"2026-01-01T00:00:00Z"}),
+    json!({"type":"model_change","id":"m-a","parentId":null,"provider":"openai","modelId":"gpt-a"}),
+  ];
+  let mut parent = "m-a".to_owned();
+  for i in 0..220 {
+    let id = format!("u{i}");
+    rows.push(json!({"type":"message","id":id,"parentId":parent,"message":{"role":"user","content":format!("hello {i}"),"timestamp":0}}));
+    parent = id;
+  }
+  rows.push(json!({"type":"compaction","id":"compact","parentId":parent,"summary":"summary","firstKeptEntryId":"u210","tokensBefore":999}));
+  // A switch AFTER the boundary: the retained window runs on gpt-b, the
+  // boundary itself still billed on gpt-a.
+  rows.push(json!({"type":"model_change","id":"m-b","parentId":"compact","provider":"anthropic","modelId":"gpt-b"}));
+  rows.push(json!({"type":"message","id":"leaf","parentId":"m-b","message":{"role":"user","content":"latest","timestamp":0}}));
+  let body: String = rows.into_iter().map(|row| row.to_string() + "\n").collect();
+  std::fs::write(&path, &body).unwrap();
+  let store = WindowedSessionStore::open(&path).unwrap().unwrap();
+  assert_eq!(
+    store.boundary_model(),
+    Some(&("openai".to_string(), "gpt-a".to_string())),
+    "the seed is the prefix's newest model_change, not the leaf's"
+  );
+  // The leaf model stays what it is (the context's own semantics are
+  // unchanged): the latest model identity on the active path.
+  assert_eq!(
+    store.context().model,
+    Some(("anthropic".to_string(), "gpt-b".to_string()))
+  );
 }
 
 #[test]
 fn warm_cache_reads_only_header_and_suffix() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("warm.jsonl");
-    let body = fixture();
-    std::fs::write(&path, &body).unwrap();
-    let cold = WindowedSessionStore::open(&path).unwrap().unwrap();
-    assert!(!cold.read_stats().cache_hit);
-    let warm = WindowedSessionStore::open(&path).unwrap().unwrap();
-    assert!(warm.read_stats().cache_hit);
-    assert!(warm.read_stats().jsonl_bytes < body.len() as u64 / 2);
-    assert_eq!(
-        serde_json::to_value(warm.context().messages).unwrap(),
-        serde_json::to_value(cold.context().messages).unwrap()
-    );
+  let dir = tempfile::tempdir().unwrap();
+  let path = dir.path().join("warm.jsonl");
+  let body = fixture();
+  std::fs::write(&path, &body).unwrap();
+  let cold = WindowedSessionStore::open(&path).unwrap().unwrap();
+  assert!(!cold.read_stats().cache_hit);
+  let warm = WindowedSessionStore::open(&path).unwrap().unwrap();
+  assert!(warm.read_stats().cache_hit);
+  assert!(warm.read_stats().jsonl_bytes < body.len() as u64 / 2);
+  assert_eq!(
+    serde_json::to_value(warm.context().messages).unwrap(),
+    serde_json::to_value(cold.context().messages).unwrap()
+  );
 }
 
 #[tokio::test]
 async fn historical_refinement_is_read_only_on_trigger_not_in_hot_cache() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("audit.jsonl");
-    let marker = "historical-audit-payload-".to_owned() + &"z".repeat(32_000);
-    let mut rows: Vec<serde_json::Value> = fixture()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
-    let position = rows.iter().position(|row| row["id"] == "u0").unwrap();
-    let parent = rows[position]["parentId"].clone();
-    rows.insert(position, json!({"type":"custom","id":"audit","parentId":parent,"customType":"eukhe.refinement","data":{"summary":marker}}));
-    rows[position + 1]["parentId"] = json!("audit");
-    let body: String = rows.into_iter().map(|row| row.to_string() + "\n").collect();
-    std::fs::write(&path, &body).unwrap();
-    let cold = WindowedSessionStore::open(&path).unwrap().unwrap();
-    let warm = WindowedSessionStore::open(&path).unwrap().unwrap();
-    assert!(warm.read_stats().cache_hit);
-    let sidecar = std::fs::read(path.with_extension("window-cache.json")).unwrap();
-    assert!(!String::from_utf8_lossy(&sidecar).contains(&marker));
-    let manager = super::super::manager::SessionManager::open_windowed(dir.path(), &path)
-        .await
-        .unwrap();
-    let historical = manager.history_snapshot().await.unwrap();
-    assert!(historical.iter().any(|entry| matches!(entry, FileEntry::Custom { payload, .. } if payload.custom_type == "eukhe.refinement" && payload.data.as_ref().is_some_and(|data| data["summary"] == marker))));
-    assert_eq!(cold.context().messages, warm.context().messages);
+  let dir = tempfile::tempdir().unwrap();
+  let path = dir.path().join("audit.jsonl");
+  let marker = "historical-audit-payload-".to_owned() + &"z".repeat(32_000);
+  let mut rows: Vec<serde_json::Value> = fixture()
+    .lines()
+    .map(|line| serde_json::from_str(line).unwrap())
+    .collect();
+  let position = rows.iter().position(|row| row["id"] == "u0").unwrap();
+  let parent = rows[position]["parentId"].clone();
+  rows.insert(position, json!({"type":"custom","id":"audit","parentId":parent,"customType":"eukhe.refinement","data":{"summary":marker}}));
+  rows[position + 1]["parentId"] = json!("audit");
+  let body: String = rows.into_iter().map(|row| row.to_string() + "\n").collect();
+  std::fs::write(&path, &body).unwrap();
+  let cold = WindowedSessionStore::open(&path).unwrap().unwrap();
+  let warm = WindowedSessionStore::open(&path).unwrap().unwrap();
+  assert!(warm.read_stats().cache_hit);
+  let sidecar = std::fs::read(path.with_extension("window-cache.json")).unwrap();
+  assert!(!String::from_utf8_lossy(&sidecar).contains(&marker));
+  let manager = super::super::manager::SessionManager::open_windowed(dir.path(), &path)
+    .await
+    .unwrap();
+  let historical = manager.history_snapshot().await.unwrap();
+  assert!(historical.iter().any(|entry| matches!(entry, FileEntry::Custom { payload, .. } if payload.custom_type == "eukhe.refinement" && payload.data.as_ref().is_some_and(|data| data["summary"] == marker))));
+  assert_eq!(cold.context().messages, warm.context().messages);
 }
 
 #[test]
 fn blank_rows_and_uncompacted_context_are_warm() {
-    let dir = tempfile::tempdir().unwrap();
-    for (name, body) in [("blank", fixture().replace('\n', "\n\n")), ("plain", r#"{"type":"session","version":3,"id":"s","cwd":"/tmp","timestamp":"now"}\n{"type":"message","id":"m","parentId":null,"message":{"role":"user","content":"hi","timestamp":0}}\n"#.replace("\\n", "\n"))] {
+  let dir = tempfile::tempdir().unwrap();
+  for (name, body) in [("blank", fixture().replace('\n', "\n\n")), ("plain", r#"{"type":"session","version":3,"id":"s","cwd":"/tmp","timestamp":"now"}\n{"type":"message","id":"m","parentId":null,"message":{"role":"user","content":"hi","timestamp":0}}\n"#.replace("\\n", "\n"))] {
         let path = dir.path().join(name);
         std::fs::write(&path, &body).unwrap();
         WindowedSessionStore::open(&path).unwrap().unwrap();
@@ -259,23 +259,23 @@ fn blank_rows_and_uncompacted_context_are_warm() {
 /// and the settings hydrate; nothing reads the rows.
 #[test]
 fn legacy_goal_rows_leave_the_window_and_its_physical_metadata() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("goal.jsonl");
-    let mut rows: Vec<serde_json::Value> = fixture()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
-    rows[1]["parentId"] = json!("valid-goal");
-    rows.insert(1, json!({"type":"custom","id":"valid-goal","parentId":null,"customType":"thread_goal_state","data":{"active":true,"status":"active","objective":"work","goalId":"goal","tokensUsed":9,"timeUsedSeconds":0,"continuationsUsed":0}}));
-    rows.push(json!({"type":"session_info","id":"offpath","parentId":null,"name":"physical"}));
-    rows.push(json!({"type":"custom","id":"invalid-goal","parentId":"leaf","customType":"thread_goal_state","data":{"bad":true}}));
-    let body: String = rows.into_iter().map(|row| row.to_string() + "\n").collect();
-    std::fs::write(&path, body).unwrap();
-    for _ in 0..2 {
-        let store = WindowedSessionStore::open(&path).unwrap().unwrap();
-        assert_eq!(store.compaction_count(), 2);
-        assert_eq!(store.context().thinking_level, "high");
-    }
+  let dir = tempfile::tempdir().unwrap();
+  let path = dir.path().join("goal.jsonl");
+  let mut rows: Vec<serde_json::Value> = fixture()
+    .lines()
+    .map(|line| serde_json::from_str(line).unwrap())
+    .collect();
+  rows[1]["parentId"] = json!("valid-goal");
+  rows.insert(1, json!({"type":"custom","id":"valid-goal","parentId":null,"customType":"thread_goal_state","data":{"active":true,"status":"active","objective":"work","goalId":"goal","tokensUsed":9,"timeUsedSeconds":0,"continuationsUsed":0}}));
+  rows.push(json!({"type":"session_info","id":"offpath","parentId":null,"name":"physical"}));
+  rows.push(json!({"type":"custom","id":"invalid-goal","parentId":"leaf","customType":"thread_goal_state","data":{"bad":true}}));
+  let body: String = rows.into_iter().map(|row| row.to_string() + "\n").collect();
+  std::fs::write(&path, body).unwrap();
+  for _ in 0..2 {
+    let store = WindowedSessionStore::open(&path).unwrap().unwrap();
+    assert_eq!(store.compaction_count(), 2);
+    assert_eq!(store.context().thinking_level, "high");
+  }
 }
 
 /// The Anthropic subscription warning's once-per-session-lifecycle marker
@@ -287,37 +287,37 @@ fn legacy_goal_rows_leave_the_window_and_its_physical_metadata() {
 /// not a marker.
 #[test]
 fn anthropic_warning_marker_hydrates_from_before_the_boundary() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("warning.jsonl");
-    let mut rows: Vec<serde_json::Value> = fixture()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
-    // Put the marker deep in the discarded prefix, on the active chain
-    // (u0 parents to the marker,
-    // the marker parents to the settings row).
-    rows[2]["parentId"] = json!("marked");
-    rows.insert(
+  let dir = tempfile::tempdir().unwrap();
+  let path = dir.path().join("warning.jsonl");
+  let mut rows: Vec<serde_json::Value> = fixture()
+    .lines()
+    .map(|line| serde_json::from_str(line).unwrap())
+    .collect();
+  // Put the marker deep in the discarded prefix, on the active chain
+  // (u0 parents to the marker,
+  // the marker parents to the settings row).
+  rows[2]["parentId"] = json!("marked");
+  rows.insert(
         2,
         json!({"type":"custom","id":"marked","parentId":"settings","customType":crate::session::ANTHROPIC_WARNING_SHOWN_CUSTOM_TYPE,"data":{"shown":true}}),
     );
-    let body: String = rows.into_iter().map(|row| row.to_string() + "\n").collect();
-    std::fs::write(&path, body).unwrap();
-    // Twice: the cold walk, then the warm sidecar reload — both must
-    // serve the hydrated gate.
-    for _ in 0..2 {
-        let store = WindowedSessionStore::open(&path).unwrap().unwrap();
-        assert!(
-            store.anthropic_warning_shown(),
-            "the marker beyond the retained window hydrates the gate"
-        );
-        assert_eq!(store.compaction_count(), 2);
-    }
-    // The plain fixture never hydrates the gate.
-    let plain = dir.path().join("plain.jsonl");
-    std::fs::write(&plain, fixture()).unwrap();
-    let store = WindowedSessionStore::open(&plain).unwrap().unwrap();
-    assert!(!store.anthropic_warning_shown());
+  let body: String = rows.into_iter().map(|row| row.to_string() + "\n").collect();
+  std::fs::write(&path, body).unwrap();
+  // Twice: the cold walk, then the warm sidecar reload — both must
+  // serve the hydrated gate.
+  for _ in 0..2 {
+    let store = WindowedSessionStore::open(&path).unwrap().unwrap();
+    assert!(
+      store.anthropic_warning_shown(),
+      "the marker beyond the retained window hydrates the gate"
+    );
+    assert_eq!(store.compaction_count(), 2);
+  }
+  // The plain fixture never hydrates the gate.
+  let plain = dir.path().join("plain.jsonl");
+  std::fs::write(&plain, fixture()).unwrap();
+  let store = WindowedSessionStore::open(&plain).unwrap().unwrap();
+  assert!(!store.anthropic_warning_shown());
 }
 
 /// A `custom` row with the marker's type but `data.shown` false is not the
@@ -325,199 +325,202 @@ fn anthropic_warning_marker_hydrates_from_before_the_boundary() {
 /// foreign row borrowing the type) from suppressing the warning.
 #[test]
 fn an_unshown_marker_row_never_hydrates_the_gate() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("unshown.jsonl");
-    let mut rows: Vec<serde_json::Value> = fixture()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
-    rows[2]["parentId"] = json!("unshown");
-    rows.insert(
+  let dir = tempfile::tempdir().unwrap();
+  let path = dir.path().join("unshown.jsonl");
+  let mut rows: Vec<serde_json::Value> = fixture()
+    .lines()
+    .map(|line| serde_json::from_str(line).unwrap())
+    .collect();
+  rows[2]["parentId"] = json!("unshown");
+  rows.insert(
         2,
         json!({"type":"custom","id":"unshown","parentId":"settings","customType":crate::session::ANTHROPIC_WARNING_SHOWN_CUSTOM_TYPE,"data":{"shown":false}}),
     );
-    let body: String = rows.into_iter().map(|row| row.to_string() + "\n").collect();
-    std::fs::write(&path, body).unwrap();
-    let store = WindowedSessionStore::open(&path).unwrap().unwrap();
-    assert!(!store.anthropic_warning_shown());
+  let body: String = rows.into_iter().map(|row| row.to_string() + "\n").collect();
+  std::fs::write(&path, body).unwrap();
+  let store = WindowedSessionStore::open(&path).unwrap().unwrap();
+  assert!(!store.anthropic_warning_shown());
 }
 
 #[test]
 fn cached_accounting_preserves_subtotal_bits() {
-    let stats = WindowStats {
-        cost: f64::from_bits(0x4077_f98b_7a3a_c6b1),
-        ..WindowStats::default()
-    };
-    let bytes = serde_json::to_vec(&stats).unwrap();
-    let restored: WindowStats = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(restored.cost.to_bits(), stats.cost.to_bits());
+  let stats = WindowStats {
+    cost: f64::from_bits(0x4077_f98b_7a3a_c6b1),
+    ..WindowStats::default()
+  };
+  let bytes = serde_json::to_vec(&stats).unwrap();
+  let restored: WindowStats = serde_json::from_slice(&bytes).unwrap();
+  assert_eq!(restored.cost.to_bits(), stats.cost.to_bits());
 }
 
 #[test]
 fn stale_corrupt_and_replaced_cache_rebuild() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("stale.jsonl");
-    std::fs::write(&path, fixture()).unwrap();
-    WindowedSessionStore::open(&path).unwrap().unwrap();
-    let changed = fixture().replace("high", "low ");
-    std::fs::write(&path, changed).unwrap();
-    let stale = WindowedSessionStore::open(&path).unwrap().unwrap();
-    assert!(!stale.read_stats().cache_hit);
-    assert_eq!(stale.context().thinking_level, "low ");
-    std::fs::write(path.with_extension("window-cache.json"), "broken").unwrap();
-    // The live snapshot is still valid for the unchanged file; drop it so
-    // this open really exercises the corrupt on-disk sidecar.
-    super::super::window_cache::evict_live_snapshot(&path);
-    assert!(
-        !WindowedSessionStore::open(&path)
-            .unwrap()
-            .unwrap()
-            .read_stats()
-            .cache_hit
-    );
-    let replacement = dir.path().join("replacement");
-    std::fs::write(&replacement, fixture()).unwrap();
-    std::fs::rename(replacement, &path).unwrap();
-    assert!(
-        !WindowedSessionStore::open(&path)
-            .unwrap()
-            .unwrap()
-            .read_stats()
-            .cache_hit
-    );
+  let dir = tempfile::tempdir().unwrap();
+  let path = dir.path().join("stale.jsonl");
+  std::fs::write(&path, fixture()).unwrap();
+  WindowedSessionStore::open(&path).unwrap().unwrap();
+  let changed = fixture().replace("high", "low ");
+  std::fs::write(&path, changed).unwrap();
+  let stale = WindowedSessionStore::open(&path).unwrap().unwrap();
+  assert!(!stale.read_stats().cache_hit);
+  assert_eq!(stale.context().thinking_level, "low ");
+  std::fs::write(path.with_extension("window-cache.json"), "broken").unwrap();
+  // The live snapshot is still valid for the unchanged file; drop it so
+  // this open really exercises the corrupt on-disk sidecar.
+  super::super::window_cache::evict_live_snapshot(&path);
+  assert!(
+    !WindowedSessionStore::open(&path)
+      .unwrap()
+      .unwrap()
+      .read_stats()
+      .cache_hit
+  );
+  let replacement = dir.path().join("replacement");
+  std::fs::write(&replacement, fixture()).unwrap();
+  std::fs::rename(replacement, &path).unwrap();
+  assert!(
+    !WindowedSessionStore::open(&path)
+      .unwrap()
+      .unwrap()
+      .read_stats()
+      .cache_hit
+  );
 }
 
 #[tokio::test]
 async fn context_and_hydration_match_full_reader() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("session.jsonl");
-    let body = fixture();
-    std::fs::write(&path, &body).unwrap();
-    let full = super::super::parse_session_entries(&body);
-    let expected = build_session_context(&full, Some("leaf"));
-    let mut window = WindowedSessionStore::open(&path).unwrap().unwrap();
-    assert!(window.entries().len() < full.len());
-    let actual = window.context();
-    assert_eq!(
-        serde_json::to_vec(&actual.messages).unwrap(),
-        serde_json::to_vec(&expected.messages).unwrap()
-    );
-    assert_eq!(
-        (actual.thinking_level, actual.service_tier, actual.model),
-        (
-            expected.thinking_level,
-            expected.service_tier,
-            expected.model
-        )
-    );
-    window.ensure_full_history().await.unwrap();
-    assert_eq!(
-        serde_json::to_vec(window.entries()).unwrap(),
-        serde_json::to_vec(&full).unwrap()
-    );
-    assert_eq!(std::fs::read_to_string(path).unwrap(), body);
+  let dir = tempfile::tempdir().unwrap();
+  let path = dir.path().join("session.jsonl");
+  let body = fixture();
+  std::fs::write(&path, &body).unwrap();
+  let full = super::super::parse_session_entries(&body);
+  let expected = build_session_context(&full, Some("leaf"));
+  let mut window = WindowedSessionStore::open(&path).unwrap().unwrap();
+  assert!(window.entries().len() < full.len());
+  let actual = window.context();
+  assert_eq!(
+    serde_json::to_vec(&actual.messages).unwrap(),
+    serde_json::to_vec(&expected.messages).unwrap()
+  );
+  assert_eq!(
+    (actual.thinking_level, actual.service_tier, actual.model),
+    (
+      expected.thinking_level,
+      expected.service_tier,
+      expected.model
+    )
+  );
+  window.ensure_full_history().await.unwrap();
+  assert_eq!(
+    serde_json::to_vec(window.entries()).unwrap(),
+    serde_json::to_vec(&full).unwrap()
+  );
+  assert_eq!(std::fs::read_to_string(path).unwrap(), body);
 }
 
 #[tokio::test]
 async fn metadata_and_concurrent_disk_append_survive_hydration() {
-    use std::io::Write;
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("metadata.jsonl");
-    let body = fixture();
-    std::fs::write(&path, &body).unwrap();
-    let mut store = WindowedSessionStore::open(&path).unwrap().unwrap();
-    assert_eq!(store.message_count(), 221);
-    assert_eq!(store.older_path_stats().user_messages, 210);
-    assert_eq!(
-        store.first_user_message().unwrap()["content"],
-        "x".repeat(CHUNK_BYTES * 3)
-    );
-    assert_eq!(store.metadata_entries().len(), 0);
-    let mut file = std::fs::OpenOptions::new()
-        .append(true)
-        .open(&path)
-        .unwrap();
-    writeln!(file, "{}", json!({"type":"message","id":"appended","parentId":"leaf","message":{"role":"user","content":"new","timestamp":0}})).unwrap();
-    store.ensure_full_history().await.unwrap();
-    assert_eq!(store.leaf_id(), "leaf");
-    assert_eq!(store.entries().last().unwrap().id(), Some("appended"));
-    let expected = super::super::parse_session_entries(&std::fs::read_to_string(&path).unwrap());
-    assert_eq!(
-        serde_json::to_vec(store.entries()).unwrap(),
-        serde_json::to_vec(&expected).unwrap()
-    );
+  use std::io::Write;
+  let dir = tempfile::tempdir().unwrap();
+  let path = dir.path().join("metadata.jsonl");
+  let body = fixture();
+  std::fs::write(&path, &body).unwrap();
+  let mut store = WindowedSessionStore::open(&path).unwrap().unwrap();
+  assert_eq!(store.message_count(), 221);
+  assert_eq!(store.older_path_stats().user_messages, 210);
+  assert_eq!(
+    store.first_user_message().unwrap()["content"],
+    "x".repeat(CHUNK_BYTES * 3)
+  );
+  assert_eq!(store.metadata_entries().len(), 0);
+  let mut file = std::fs::OpenOptions::new()
+    .append(true)
+    .open(&path)
+    .unwrap();
+  writeln!(file, "{}", json!({"type":"message","id":"appended","parentId":"leaf","message":{"role":"user","content":"new","timestamp":0}})).unwrap();
+  store.ensure_full_history().await.unwrap();
+  assert_eq!(store.leaf_id(), "leaf");
+  assert_eq!(store.entries().last().unwrap().id(), Some("appended"));
+  let expected = super::super::parse_session_entries(&std::fs::read_to_string(&path).unwrap());
+  assert_eq!(
+    serde_json::to_vec(store.entries()).unwrap(),
+    serde_json::to_vec(&expected).unwrap()
+  );
 }
 
 #[test]
 fn sparse_settings_and_sibling_changes_match_full_context() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("settings.jsonl");
-    let mut rows: Vec<serde_json::Value> = fixture()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
-    rows[1]["parentId"] = json!("tier");
-    rows.insert(1, json!({"type":"model_change","id":"model","parentId":null,"provider":"openai","modelId":"gpt-test"}));
-    rows.insert(2, json!({"type":"service_tier_change","id":"tier","parentId":"model","serviceTier":"default"}));
-    rows.insert(rows.len() - 1, json!({"type":"thinking_level_change","id":"other-settings","parentId":"sibling","thinkingLevel":"low"}));
-    let body: String = rows.into_iter().map(|row| row.to_string() + "\n").collect();
-    std::fs::write(&path, &body).unwrap();
-    let expected = build_session_context(&super::super::parse_session_entries(&body), Some("leaf"));
-    let actual = WindowedSessionStore::open(&path)
-        .unwrap()
-        .unwrap()
-        .context();
-    assert_eq!(
-        serde_json::to_vec(&actual.messages).unwrap(),
-        serde_json::to_vec(&expected.messages).unwrap()
-    );
-    assert_eq!(
-        (actual.thinking_level, actual.service_tier, actual.model),
-        (
-            expected.thinking_level,
-            expected.service_tier,
-            expected.model
-        )
-    );
+  let dir = tempfile::tempdir().unwrap();
+  let path = dir.path().join("settings.jsonl");
+  let mut rows: Vec<serde_json::Value> = fixture()
+    .lines()
+    .map(|line| serde_json::from_str(line).unwrap())
+    .collect();
+  rows[1]["parentId"] = json!("tier");
+  rows.insert(1, json!({"type":"model_change","id":"model","parentId":null,"provider":"openai","modelId":"gpt-test"}));
+  rows.insert(
+    2,
+    json!({"type":"service_tier_change","id":"tier","parentId":"model","serviceTier":"default"}),
+  );
+  rows.insert(rows.len() - 1, json!({"type":"thinking_level_change","id":"other-settings","parentId":"sibling","thinkingLevel":"low"}));
+  let body: String = rows.into_iter().map(|row| row.to_string() + "\n").collect();
+  std::fs::write(&path, &body).unwrap();
+  let expected = build_session_context(&super::super::parse_session_entries(&body), Some("leaf"));
+  let actual = WindowedSessionStore::open(&path)
+    .unwrap()
+    .unwrap()
+    .context();
+  assert_eq!(
+    serde_json::to_vec(&actual.messages).unwrap(),
+    serde_json::to_vec(&expected.messages).unwrap()
+  );
+  assert_eq!(
+    (actual.thinking_level, actual.service_tier, actual.model),
+    (
+      expected.thinking_level,
+      expected.service_tier,
+      expected.model
+    )
+  );
 }
 
 #[test]
 fn unterminated_session_uses_repair_fallback() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("torn.jsonl");
-    std::fs::write(&path, fixture().trim_end()).unwrap();
-    assert!(WindowedSessionStore::open(&path).unwrap().is_none());
+  let dir = tempfile::tempdir().unwrap();
+  let path = dir.path().join("torn.jsonl");
+  std::fs::write(&path, fixture().trim_end()).unwrap();
+  assert!(WindowedSessionStore::open(&path).unwrap().is_none());
 }
 
 #[test]
 fn reverse_reader_preserves_long_lines_and_unterminated_tail() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("lines");
-    let long = "é".repeat(CHUNK_BYTES * 2);
-    let body = format!("first\n{long}\nlast");
-    std::fs::write(&path, &body).unwrap();
-    let mut reader = ReverseLines {
-        file: std::fs::File::open(path).unwrap(),
-        position: body.len() as u64,
-        pending: Vec::new(),
-        line_start: 0,
-        reads: WindowReadStats::default(),
-    };
-    let mut lines = Vec::new();
-    while let Some(line) = reader.next().unwrap() {
-        lines.push(String::from_utf8(line).unwrap());
-    }
-    assert_eq!(lines, vec!["last".to_owned(), long, "first".to_owned()]);
+  let dir = tempfile::tempdir().unwrap();
+  let path = dir.path().join("lines");
+  let long = "é".repeat(CHUNK_BYTES * 2);
+  let body = format!("first\n{long}\nlast");
+  std::fs::write(&path, &body).unwrap();
+  let mut reader = ReverseLines {
+    file: std::fs::File::open(path).unwrap(),
+    position: body.len() as u64,
+    pending: Vec::new(),
+    line_start: 0,
+    reads: WindowReadStats::default(),
+  };
+  let mut lines = Vec::new();
+  while let Some(line) = reader.next().unwrap() {
+    lines.push(String::from_utf8(line).unwrap());
+  }
+  assert_eq!(lines, vec!["last".to_owned(), long, "first".to_owned()]);
 }
 
 #[test]
 fn windowed_context_is_byte_identical_to_the_cold_parse() {
-    // The resumed worker's first model request is built from this context:
-    // the windowed open (cold scan and sidecar-warm alike) must reproduce
-    // the full parse byte for byte.
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("byte-parity.jsonl");
-    let body: String = fixture()
+  // The resumed worker's first model request is built from this context:
+  // the windowed open (cold scan and sidecar-warm alike) must reproduce
+  // the full parse byte for byte.
+  let dir = tempfile::tempdir().unwrap();
+  let path = dir.path().join("byte-parity.jsonl");
+  let body: String = fixture()
         .lines()
         .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
         .chain([
@@ -526,31 +529,31 @@ fn windowed_context_is_byte_identical_to_the_cold_parse() {
         ])
         .map(|row| row.to_string() + "\n")
         .collect();
-    std::fs::write(&path, &body).unwrap();
-    let reference = build_session_context(&super::super::parse_session_entries(&body), None);
-    let reference_bytes = serde_json::to_vec(&(
-        &reference.messages,
-        &reference.thinking_level,
-        &reference.service_tier,
-        &reference.model,
+  std::fs::write(&path, &body).unwrap();
+  let reference = build_session_context(&super::super::parse_session_entries(&body), None);
+  let reference_bytes = serde_json::to_vec(&(
+    &reference.messages,
+    &reference.thinking_level,
+    &reference.service_tier,
+    &reference.model,
+  ))
+  .unwrap();
+  for phase in ["cold", "warm"] {
+    let store = WindowedSessionStore::open(&path).unwrap().unwrap();
+    assert_eq!(store.read_stats().cache_hit, phase == "warm");
+    let context = store.context();
+    let bytes = serde_json::to_vec(&(
+      &context.messages,
+      &context.thinking_level,
+      &context.service_tier,
+      &context.model,
     ))
     .unwrap();
-    for phase in ["cold", "warm"] {
-        let store = WindowedSessionStore::open(&path).unwrap().unwrap();
-        assert_eq!(store.read_stats().cache_hit, phase == "warm");
-        let context = store.context();
-        let bytes = serde_json::to_vec(&(
-            &context.messages,
-            &context.thinking_level,
-            &context.service_tier,
-            &context.model,
-        ))
-        .unwrap();
-        assert_eq!(
-            bytes, reference_bytes,
-            "{phase} open diverged from the full parse"
-        );
-    }
+    assert_eq!(
+      bytes, reference_bytes,
+      "{phase} open diverged from the full parse"
+    );
+  }
 }
 
 /// One-copy adoption oracle: after `adopt_window`, the manager's
@@ -560,9 +563,9 @@ fn windowed_context_is_byte_identical_to_the_cold_parse() {
 /// served context is.
 #[test]
 fn adopted_context_matches_unadopted_window_byte_for_byte() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("adopt-parity.jsonl");
-    let body: String = fixture()
+  let dir = tempfile::tempdir().unwrap();
+  let path = dir.path().join("adopt-parity.jsonl");
+  let body: String = fixture()
         .lines()
         .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
         .chain([
@@ -571,43 +574,43 @@ fn adopted_context_matches_unadopted_window_byte_for_byte() {
         ])
         .map(|row| row.to_string() + "\n")
         .collect();
-    std::fs::write(&path, &body).unwrap();
-    for phase in ["cold", "warm"] {
-        // The reference opens FIRST in the cold pass (the adopted open in
-        // the same pass warms the sidecar, which is fine — the parity is
-        // about WHO holds the rows, not which side hit the cache).
-        let reference = WindowedSessionStore::open(&path).unwrap().unwrap();
-        assert_eq!(
-            reference.read_stats().cache_hit,
-            phase == "warm",
-            "{phase} reference open cache state"
-        );
-        assert_ne!(reference.entries().len(), 0);
-        assert_ne!(reference.raw_entries().len(), 0);
-        let adopted = WindowedSessionStore::open(&path).unwrap().unwrap();
-        let mut manager = super::super::manager::SessionManager::in_memory(dir.path());
-        manager.adopt_window(adopted);
-        let expected = reference.context();
-        let actual = manager.active_context();
-        let expected_bytes = serde_json::to_vec(&(
-            &expected.messages,
-            &expected.thinking_level,
-            &expected.service_tier,
-            &expected.model,
-        ))
-        .unwrap();
-        let actual_bytes = serde_json::to_vec(&(
-            &actual.messages,
-            &actual.thinking_level,
-            &actual.service_tier,
-            &actual.model,
-        ))
-        .unwrap();
-        assert_eq!(
-            actual_bytes, expected_bytes,
-            "{phase} adopted context diverged from the un-adopted window"
-        );
-    }
+  std::fs::write(&path, &body).unwrap();
+  for phase in ["cold", "warm"] {
+    // The reference opens FIRST in the cold pass (the adopted open in
+    // the same pass warms the sidecar, which is fine — the parity is
+    // about WHO holds the rows, not which side hit the cache).
+    let reference = WindowedSessionStore::open(&path).unwrap().unwrap();
+    assert_eq!(
+      reference.read_stats().cache_hit,
+      phase == "warm",
+      "{phase} reference open cache state"
+    );
+    assert_ne!(reference.entries().len(), 0);
+    assert_ne!(reference.raw_entries().len(), 0);
+    let adopted = WindowedSessionStore::open(&path).unwrap().unwrap();
+    let mut manager = super::super::manager::SessionManager::in_memory(dir.path());
+    manager.adopt_window(adopted);
+    let expected = reference.context();
+    let actual = manager.active_context();
+    let expected_bytes = serde_json::to_vec(&(
+      &expected.messages,
+      &expected.thinking_level,
+      &expected.service_tier,
+      &expected.model,
+    ))
+    .unwrap();
+    let actual_bytes = serde_json::to_vec(&(
+      &actual.messages,
+      &actual.thinking_level,
+      &actual.service_tier,
+      &actual.model,
+    ))
+    .unwrap();
+    assert_eq!(
+      actual_bytes, expected_bytes,
+      "{phase} adopted context diverged from the un-adopted window"
+    );
+  }
 }
 
 /// The detached window keeps its snapshot/settings/metadata surfaces,
@@ -616,26 +619,26 @@ fn adopted_context_matches_unadopted_window_byte_for_byte() {
 #[test]
 #[should_panic(expected = "detached window's transcript context")]
 fn detached_window_serves_lookups_but_not_its_own_context() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("detached.jsonl");
-    std::fs::write(&path, fixture()).unwrap();
-    let mut window = WindowedSessionStore::open(&path).unwrap().unwrap();
-    let (bodies, raw) = window.take_retained();
-    assert_ne!(bodies.len(), 0);
-    assert_ne!(raw.len(), 0);
-    assert!(window.retained_detached());
-    assert_eq!(window.entries().len(), 0);
-    assert_eq!(window.raw_entries().len(), 0);
-    assert_eq!(window.message_count(), 221);
-    assert!(window.has_non_bootstrap_entries());
-    assert!(window.has_thinking_level());
-    assert_eq!(window.settings().thinking_level, "high");
-    // The fixture's on-path compaction AND its off-path sibling both
-    // count (compaction_count is a file-level tally of the walk).
-    assert_eq!(window.compaction_count(), 2);
-    assert_eq!(window.leaf_id(), "leaf");
-    // The compile-checked no-op: the detached context is the manager's.
-    let _ = window.context();
+  let dir = tempfile::tempdir().unwrap();
+  let path = dir.path().join("detached.jsonl");
+  std::fs::write(&path, fixture()).unwrap();
+  let mut window = WindowedSessionStore::open(&path).unwrap().unwrap();
+  let (bodies, raw) = window.take_retained();
+  assert_ne!(bodies.len(), 0);
+  assert_ne!(raw.len(), 0);
+  assert!(window.retained_detached());
+  assert_eq!(window.entries().len(), 0);
+  assert_eq!(window.raw_entries().len(), 0);
+  assert_eq!(window.message_count(), 221);
+  assert!(window.has_non_bootstrap_entries());
+  assert!(window.has_thinking_level());
+  assert_eq!(window.settings().thinking_level, "high");
+  // The fixture's on-path compaction AND its off-path sibling both
+  // count (compaction_count is a file-level tally of the walk).
+  assert_eq!(window.compaction_count(), 2);
+  assert_eq!(window.leaf_id(), "leaf");
+  // The compile-checked no-op: the detached context is the manager's.
+  let _ = window.context();
 }
 
 /// Post-adoption mutations keep the served context current: a live
@@ -644,90 +647,90 @@ fn detached_window_serves_lookups_but_not_its_own_context() {
 /// window's bodies are detached).
 #[tokio::test]
 async fn adopted_manager_live_attribution_reaches_the_served_context() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("adopt-append.jsonl");
-    let mut rows: Vec<serde_json::Value> = vec![
-        json!({"type":"session","id":"s","version":3,"cwd":"/tmp","timestamp":"2026-01-01T00:00:00Z"}),
-        json!({"type":"thinking_level_change","id":"settings","parentId":null,"thinkingLevel":"high"}),
-    ];
-    let mut parent = "settings".to_owned();
-    for i in 0..220 {
-        let id = format!("u{i}");
-        rows.push(json!({"type":"message","id":id,"parentId":parent,"message":{"role":"user","content":format!("hello {i}"),"timestamp":0}}));
-        parent = id;
-    }
-    rows.push(json!({"type":"compaction","id":"compact","parentId":parent,"summary":"summary","firstKeptEntryId":"u210","tokensBefore":999}));
-    rows.push(json!({"type":"message","id":"a1","parentId":"compact","message":{"role":"assistant","provider":"p","model":"m",
+  let dir = tempfile::tempdir().unwrap();
+  let path = dir.path().join("adopt-append.jsonl");
+  let mut rows: Vec<serde_json::Value> = vec![
+    json!({"type":"session","id":"s","version":3,"cwd":"/tmp","timestamp":"2026-01-01T00:00:00Z"}),
+    json!({"type":"thinking_level_change","id":"settings","parentId":null,"thinkingLevel":"high"}),
+  ];
+  let mut parent = "settings".to_owned();
+  for i in 0..220 {
+    let id = format!("u{i}");
+    rows.push(json!({"type":"message","id":id,"parentId":parent,"message":{"role":"user","content":format!("hello {i}"),"timestamp":0}}));
+    parent = id;
+  }
+  rows.push(json!({"type":"compaction","id":"compact","parentId":parent,"summary":"summary","firstKeptEntryId":"u210","tokensBefore":999}));
+  rows.push(json!({"type":"message","id":"a1","parentId":"compact","message":{"role":"assistant","provider":"p","model":"m",
         "api":"openai-completions","stopReason":"stop",
         "content":[{"type":"text","text":"in-window assistant"}],"timestamp":0,
         "usage":{"input":10,"output":2,"cacheRead":0,"cacheWrite":0,"totalTokens":12,
         "cost":{"input":0.01,"output":0.002,"cacheRead":0.0,"cacheWrite":0.0,"total":0.012}}}}));
-    rows.push(json!({"type":"message","id":"leaf","parentId":"a1","message":{"role":"user","content":"latest","timestamp":0}}));
-    let body: String = rows.into_iter().map(|row| row.to_string() + "\n").collect();
-    std::fs::write(&path, &body).unwrap();
+  rows.push(json!({"type":"message","id":"leaf","parentId":"a1","message":{"role":"user","content":"latest","timestamp":0}}));
+  let body: String = rows.into_iter().map(|row| row.to_string() + "\n").collect();
+  std::fs::write(&path, &body).unwrap();
 
-    let mut manager = super::super::manager::SessionManager::open_windowed(dir.path(), &path)
-        .await
-        .unwrap();
-    manager.append_model_change("live", "m2");
-    manager.append_message(eukhe_types::session::AgentMessage::User(
-        eukhe_types::ai::UserMessage {
-            content: eukhe_types::ai::UserContent::Text("live prompt".to_owned()),
-            timestamp: 5,
-            rest: eukhe_types::JsonMap::default(),
-        },
-    ));
-    // A live attribution whose target sits INSIDE the retained window:
-    // the manager folds its own copy (the detached window has none).
-    manager
-        .append_child_usage_attribution(
-            "a1",
-            eukhe_types::ai::Usage {
-                input: 5,
-                output: 1,
-                cache_read: 0,
-                cache_write: 0,
-                total_tokens: 6,
-                cost: eukhe_types::ai::UsageCost::default(),
-            },
-            eukhe_types::ai::Usage {
-                input: 15,
-                output: 3,
-                cache_read: 0,
-                cache_write: 0,
-                total_tokens: 18,
-                cost: eukhe_types::ai::UsageCost::default(),
-            },
-            None,
-        )
-        .unwrap();
-    let live = manager.active_context();
-    // The folded aggregate is visible in the served context (assignment,
-    // not merge).
-    assert!(
-        live.messages.iter().any(|m| matches!(m,
+  let mut manager = super::super::manager::SessionManager::open_windowed(dir.path(), &path)
+    .await
+    .unwrap();
+  manager.append_model_change("live", "m2");
+  manager.append_message(eukhe_types::session::AgentMessage::User(
+    eukhe_types::ai::UserMessage {
+      content: eukhe_types::ai::UserContent::Text("live prompt".to_owned()),
+      timestamp: 5,
+      rest: eukhe_types::JsonMap::default(),
+    },
+  ));
+  // A live attribution whose target sits INSIDE the retained window:
+  // the manager folds its own copy (the detached window has none).
+  manager
+    .append_child_usage_attribution(
+      "a1",
+      eukhe_types::ai::Usage {
+        input: 5,
+        output: 1,
+        cache_read: 0,
+        cache_write: 0,
+        total_tokens: 6,
+        cost: eukhe_types::ai::UsageCost::default(),
+      },
+      eukhe_types::ai::Usage {
+        input: 15,
+        output: 3,
+        cache_read: 0,
+        cache_write: 0,
+        total_tokens: 18,
+        cost: eukhe_types::ai::UsageCost::default(),
+      },
+      None,
+    )
+    .unwrap();
+  let live = manager.active_context();
+  // The folded aggregate is visible in the served context (assignment,
+  // not merge).
+  assert!(
+    live.messages.iter().any(|m| matches!(m,
             eukhe_types::session::AgentMessage::Assistant(a)
                 if a.usage.input == 15 && a.usage.output == 3)),
-        "the live attribution fold did not reach the served context"
-    );
+    "the live attribution fold did not reach the served context"
+  );
 }
 
 /// A no-compaction fixture: the walk retains every row, so the window
 /// covers the whole file (`retained_whole_file`).
 fn full_history_fixture() -> String {
-    let mut rows = vec![
-        json!({"type":"session","id":"s","version":3,"cwd":"/tmp","timestamp":"2026-01-01T00:00:00Z"}),
-    ];
-    let mut parent: Option<String> = None;
-    for i in 0..5 {
-        let id = format!("u{i}");
-        rows.push(json!({"type":"message","id":id,"parentId":parent,"message":{"role":"user","content":format!("hello {i}"),"timestamp":0}}));
-        parent = Some(id);
-    }
-    // One refinement audit row: the in-session history class the refine
-    // transcript's audit scan reads through this snapshot.
-    rows.push(json!({"type":"custom","id":"audit","parentId":parent,"customType":"eukhe.refinement","data":{"id":"refine_0","summary":"seed","rationale":"r","expectedOutcome":"o","appliedEdits":[]}}));
-    rows.into_iter().map(|row| row.to_string() + "\n").collect()
+  let mut rows = vec![
+    json!({"type":"session","id":"s","version":3,"cwd":"/tmp","timestamp":"2026-01-01T00:00:00Z"}),
+  ];
+  let mut parent: Option<String> = None;
+  for i in 0..5 {
+    let id = format!("u{i}");
+    rows.push(json!({"type":"message","id":id,"parentId":parent,"message":{"role":"user","content":format!("hello {i}"),"timestamp":0}}));
+    parent = Some(id);
+  }
+  // One refinement audit row: the in-session history class the refine
+  // transcript's audit scan reads through this snapshot.
+  rows.push(json!({"type":"custom","id":"audit","parentId":parent,"customType":"eukhe.refinement","data":{"id":"refine_0","summary":"seed","rationale":"r","expectedOutcome":"o","appliedEdits":[]}}));
+  rows.into_iter().map(|row| row.to_string() + "\n").collect()
 }
 
 /// The historical snapshot over a full-history window serves the retained
@@ -736,41 +739,41 @@ fn full_history_fixture() -> String {
 /// path), and the served entries are the historical read's exact result.
 #[tokio::test]
 async fn full_history_snapshot_serves_retained_rows_without_the_file() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("full.jsonl");
-    let body = full_history_fixture();
-    std::fs::write(&path, &body).unwrap();
-    let store = WindowedSessionStore::open(&path).unwrap().unwrap();
-    assert!(
-        store.retained_whole_file(),
-        "no compaction boundary: the walk covered the file"
-    );
-    drop(store);
-    // The flag survives the sidecar round-trip (the cache-warm open).
-    let warm = WindowedSessionStore::open(&path).unwrap().unwrap();
-    assert!(
-        warm.read_stats().cache_hit,
-        "the second open served the sidecar"
-    );
-    assert!(
-        warm.retained_whole_file(),
-        "the covered flag must round-trip through the snapshot cache"
-    );
-    drop(warm);
-    let expected = super::super::parse_session_entries(&body);
-    let mut manager = super::super::manager::SessionManager::open_windowed(dir.path(), &path)
-        .await
-        .unwrap();
-    manager.set_append_ownership(AppendOwnership::SessionLeaseHeld);
-    // The served-path assertion: a hidden fallback to the historical
-    // read would fail on the missing file.
-    std::fs::remove_file(&path).unwrap();
-    let snapshot = manager.history_snapshot().await.unwrap();
-    assert_eq!(
-        serde_json::to_value(&snapshot).unwrap(),
-        serde_json::to_value(&expected).unwrap(),
-        "the memory-served snapshot must be the historical read's exact result"
-    );
+  let dir = tempfile::tempdir().unwrap();
+  let path = dir.path().join("full.jsonl");
+  let body = full_history_fixture();
+  std::fs::write(&path, &body).unwrap();
+  let store = WindowedSessionStore::open(&path).unwrap().unwrap();
+  assert!(
+    store.retained_whole_file(),
+    "no compaction boundary: the walk covered the file"
+  );
+  drop(store);
+  // The flag survives the sidecar round-trip (the cache-warm open).
+  let warm = WindowedSessionStore::open(&path).unwrap().unwrap();
+  assert!(
+    warm.read_stats().cache_hit,
+    "the second open served the sidecar"
+  );
+  assert!(
+    warm.retained_whole_file(),
+    "the covered flag must round-trip through the snapshot cache"
+  );
+  drop(warm);
+  let expected = super::super::parse_session_entries(&body);
+  let mut manager = super::super::manager::SessionManager::open_windowed(dir.path(), &path)
+    .await
+    .unwrap();
+  manager.set_append_ownership(AppendOwnership::SessionLeaseHeld);
+  // The served-path assertion: a hidden fallback to the historical
+  // read would fail on the missing file.
+  std::fs::remove_file(&path).unwrap();
+  let snapshot = manager.history_snapshot().await.unwrap();
+  assert_eq!(
+    serde_json::to_value(&snapshot).unwrap(),
+    serde_json::to_value(&expected).unwrap(),
+    "the memory-served snapshot must be the historical read's exact result"
+  );
 }
 
 /// Without the sole-writer lease another writer may have appended out of
@@ -778,25 +781,25 @@ async fn full_history_snapshot_serves_retained_rows_without_the_file() {
 /// whatever the file gained.
 #[tokio::test]
 async fn full_history_snapshot_without_lease_keeps_the_historical_read() {
-    use std::io::Write as _;
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("unleased-full.jsonl");
-    std::fs::write(&path, full_history_fixture()).unwrap();
-    let manager = super::super::manager::SessionManager::open_windowed(dir.path(), &path)
-        .await
-        .unwrap();
-    // An out-of-band append (the unleased world's other writer).
-    let mut file = std::fs::OpenOptions::new()
-        .append(true)
-        .open(&path)
-        .unwrap();
-    file.write_all(b"{\"type\":\"message\",\"id\":\"oob\",\"parentId\":\"audit\",\"message\":{\"role\":\"user\",\"content\":\"external\",\"timestamp\":0}}\n").unwrap();
-    drop(file);
-    let snapshot = manager.history_snapshot().await.unwrap();
-    assert!(
-        snapshot.iter().any(|entry| entry.id() == Some("oob")),
-        "the unleased manager must keep re-reading the file"
-    );
+  use std::io::Write as _;
+  let dir = tempfile::tempdir().unwrap();
+  let path = dir.path().join("unleased-full.jsonl");
+  std::fs::write(&path, full_history_fixture()).unwrap();
+  let manager = super::super::manager::SessionManager::open_windowed(dir.path(), &path)
+    .await
+    .unwrap();
+  // An out-of-band append (the unleased world's other writer).
+  let mut file = std::fs::OpenOptions::new()
+    .append(true)
+    .open(&path)
+    .unwrap();
+  file.write_all(b"{\"type\":\"message\",\"id\":\"oob\",\"parentId\":\"audit\",\"message\":{\"role\":\"user\",\"content\":\"external\",\"timestamp\":0}}\n").unwrap();
+  drop(file);
+  let snapshot = manager.history_snapshot().await.unwrap();
+  assert!(
+    snapshot.iter().any(|entry| entry.id() == Some("oob")),
+    "the unleased manager must keep re-reading the file"
+  );
 }
 
 /// A compaction boundary window discards a prefix by design: the fast
@@ -804,32 +807,32 @@ async fn full_history_snapshot_without_lease_keeps_the_historical_read() {
 /// serving the pre-window rows even under the lease.
 #[tokio::test]
 async fn boundary_window_snapshot_keeps_the_historical_read() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("boundary.jsonl");
-    std::fs::write(&path, fixture()).unwrap();
-    let store = WindowedSessionStore::open(&path).unwrap().unwrap();
-    assert!(
-        !store.retained_whole_file(),
-        "the boundary discarded a prefix"
-    );
-    drop(store);
-    let warm = WindowedSessionStore::open(&path).unwrap().unwrap();
-    assert!(
-        warm.read_stats().cache_hit,
-        "the second open served the sidecar"
-    );
-    assert!(
-        !warm.retained_whole_file(),
-        "the partial flag must round-trip through the snapshot cache"
-    );
-    drop(warm);
-    let mut manager = super::super::manager::SessionManager::open_windowed(dir.path(), &path)
-        .await
-        .unwrap();
-    manager.set_append_ownership(AppendOwnership::SessionLeaseHeld);
-    let snapshot = manager.history_snapshot().await.unwrap();
-    assert!(
-        snapshot.iter().any(|entry| entry.id() == Some("u0")),
-        "the pre-window row must stay served through the historical read"
-    );
+  let dir = tempfile::tempdir().unwrap();
+  let path = dir.path().join("boundary.jsonl");
+  std::fs::write(&path, fixture()).unwrap();
+  let store = WindowedSessionStore::open(&path).unwrap().unwrap();
+  assert!(
+    !store.retained_whole_file(),
+    "the boundary discarded a prefix"
+  );
+  drop(store);
+  let warm = WindowedSessionStore::open(&path).unwrap().unwrap();
+  assert!(
+    warm.read_stats().cache_hit,
+    "the second open served the sidecar"
+  );
+  assert!(
+    !warm.retained_whole_file(),
+    "the partial flag must round-trip through the snapshot cache"
+  );
+  drop(warm);
+  let mut manager = super::super::manager::SessionManager::open_windowed(dir.path(), &path)
+    .await
+    .unwrap();
+  manager.set_append_ownership(AppendOwnership::SessionLeaseHeld);
+  let snapshot = manager.history_snapshot().await.unwrap();
+  assert!(
+    snapshot.iter().any(|entry| entry.id() == Some("u0")),
+    "the pre-window row must stay served through the historical read"
+  );
 }

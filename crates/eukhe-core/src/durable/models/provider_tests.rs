@@ -6,214 +6,212 @@ use crate::durable::deps::{ResolvedServices, SessionConfig, SessionStorage};
 use crate::durable::EukheSettings;
 use crate::resources::LoadedResources;
 use eukhe_ai::models::{
-    create_models as create_pi_models, CreateModelsOptions, ModelsSimpleStreamOptions,
+  create_models as create_pi_models, CreateModelsOptions, ModelsSimpleStreamOptions,
 };
 use eukhe_ai::providers::faux::{
-    faux_assistant_message, faux_provider, FauxAssistantMessageOptions, FauxModelDefinition,
-    FauxProviderHandle, FauxResponseStep, RegisterFauxProviderOptions,
+  faux_assistant_message, faux_provider, FauxAssistantMessageOptions, FauxModelDefinition,
+  FauxProviderHandle, FauxResponseStep, RegisterFauxProviderOptions,
 };
 use eukhe_types::pi_ai::{
-    Context as PiContext, DoneReason, ImageContent, JsonObject, Modality, ProviderId, StopReason,
-    TextContent, Usage, UserMessage,
+  Context as PiContext, DoneReason, ImageContent, JsonObject, Modality, ProviderId, StopReason,
+  TextContent, Usage, UserMessage,
 };
 use futures::StreamExt;
 
 /// A session-shaped `HostDeps` over temp dirs (no Harness attached:
 /// the stream wrapper alone is under test).
 struct Fixture {
-    dir: tempfile::TempDir,
-    models: Models,
-    runtime: Arc<ProviderRuntime>,
-    faux_a: FauxProviderHandle,
-    faux_b: FauxProviderHandle,
+  dir: tempfile::TempDir,
+  models: Models,
+  runtime: Arc<ProviderRuntime>,
+  faux_a: FauxProviderHandle,
+  faux_b: FauxProviderHandle,
 }
 
 /// `faux-a` serves `shared-1`; `faux-b` serves `second_model_id` (the
 /// same id makes it a failover sibling). `text_only` pins the serving
 /// model's input to text (image routing).
 fn fixture_with(text_only: bool, second_model_id: &str) -> Fixture {
-    fixture_set(text_only, second_model_id, &serde_json::json!({}))
+  fixture_set(text_only, second_model_id, &serde_json::json!({}))
 }
 
 /// [`fixture_with`] whose global `settings.json` holds `settings`.
 fn fixture_set(text_only: bool, second_model_id: &str, settings: &serde_json::Value) -> Fixture {
-    fixture_wired(text_only, "faux-b", second_model_id, settings, None)
+  fixture_wired(text_only, "faux-b", second_model_id, settings, None)
 }
 
 /// [`fixture_set`] whose second provider (`faux_b`) is `second_provider`.
 fn fixture_second(
-    second_provider: &str,
-    second_model_id: &str,
-    settings: &serde_json::Value,
+  second_provider: &str,
+  second_model_id: &str,
+  settings: &serde_json::Value,
 ) -> Fixture {
-    fixture_wired(
-        /*text_only*/ false,
-        second_provider,
-        second_model_id,
-        settings,
-        None,
-    )
+  fixture_wired(
+    /*text_only*/ false,
+    second_provider,
+    second_model_id,
+    settings,
+    None,
+  )
 }
 
 /// [`fixture_set`] whose second provider is `second_provider` and whose
 /// session carries the embedding's `cron` wiring.
 fn fixture_wired(
-    text_only: bool,
-    second_provider: &str,
-    second_model_id: &str,
-    settings: &serde_json::Value,
-    cron: Option<crate::cron::rlm_heartbeat::KernelCronWiring>,
+  text_only: bool,
+  second_provider: &str,
+  second_model_id: &str,
+  settings: &serde_json::Value,
+  cron: Option<crate::cron::rlm_heartbeat::KernelCronWiring>,
 ) -> Fixture {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let agent_dir = dir.path().join("agent");
-    let cwd = dir.path().join("cwd");
-    std::fs::create_dir_all(&agent_dir).expect("agent dir");
-    std::fs::create_dir_all(&cwd).expect("cwd");
-    std::fs::write(agent_dir.join("settings.json"), settings.to_string()).expect("settings.json");
-    let mut definition = FauxModelDefinition::new("shared-1");
-    if text_only {
-        definition.input = Some(vec![Modality::Text]);
-    }
-    let faux_a = faux_provider(RegisterFauxProviderOptions {
-        provider: Some("faux-a".to_owned()),
-        models: Some(vec![definition]),
-        ..RegisterFauxProviderOptions::default()
-    });
-    let faux_b = faux_provider(RegisterFauxProviderOptions {
-        provider: Some(second_provider.to_owned()),
-        models: Some(vec![FauxModelDefinition::new(second_model_id)]),
-        ..RegisterFauxProviderOptions::default()
-    });
-    let models = create_pi_models(CreateModelsOptions::default());
-    models.set_provider(faux_a.provider.clone());
-    models.set_provider(faux_b.provider.clone());
-    let settings = Arc::new(EukheSettings::new(&cwd, &agent_dir));
-    let mut config = SessionConfig::new(&agent_dir, &cwd, "session-test", SessionStorage::Memory);
-    config.cron = cron;
-    let deps = Arc::new(HostDeps::new(
-        &config,
-        ResolvedServices {
-            storage_dir: None,
-            budget: crate::durable::budget::BudgetGate::open(&agent_dir, "session-test", None),
-            settings,
-            models: models.clone(),
-            resources: Arc::new(LoadedResources::default()),
-            generic_mcp_servers: Vec::new(),
-            mcp: Arc::new(Mutex::new(crate::mcp::McpManager::new(
-                crate::mcp::McpManagerOptions {
-                    auth_storage: crate::auth::AuthStorage::create(&agent_dir),
-                    get_user_servers: Box::new(|| None),
-                    agent_dir: None,
-                    get_catalog_sources: None,
-                    probe_override: None,
-                },
-            ))),
-            python_skills: Vec::new(),
-            semantic_edges: Arc::new(
-                crate::durable::observe::semantic_edges::SemanticEdgeRecorder::open(
-                    crate::durable::observe::semantic_edges::SemanticEdgeIdentity {
-                        session_id: "session-test".to_owned(),
-                        ledger_path: None,
-                        parent_session_id: None,
-                        spawned_by_request_id: None,
-                    },
-                ),
-            ),
-            kernel_unavailable: None,
+  let dir = tempfile::tempdir().expect("tempdir");
+  let agent_dir = dir.path().join("agent");
+  let cwd = dir.path().join("cwd");
+  std::fs::create_dir_all(&agent_dir).expect("agent dir");
+  std::fs::create_dir_all(&cwd).expect("cwd");
+  std::fs::write(agent_dir.join("settings.json"), settings.to_string()).expect("settings.json");
+  let mut definition = FauxModelDefinition::new("shared-1");
+  if text_only {
+    definition.input = Some(vec![Modality::Text]);
+  }
+  let faux_a = faux_provider(RegisterFauxProviderOptions {
+    provider: Some("faux-a".to_owned()),
+    models: Some(vec![definition]),
+    ..RegisterFauxProviderOptions::default()
+  });
+  let faux_b = faux_provider(RegisterFauxProviderOptions {
+    provider: Some(second_provider.to_owned()),
+    models: Some(vec![FauxModelDefinition::new(second_model_id)]),
+    ..RegisterFauxProviderOptions::default()
+  });
+  let models = create_pi_models(CreateModelsOptions::default());
+  models.set_provider(faux_a.provider.clone());
+  models.set_provider(faux_b.provider.clone());
+  let settings = Arc::new(EukheSettings::new(&cwd, &agent_dir));
+  let mut config = SessionConfig::new(&agent_dir, &cwd, "session-test", SessionStorage::Memory);
+  config.cron = cron;
+  let deps = Arc::new(HostDeps::new(
+    &config,
+    ResolvedServices {
+      storage_dir: None,
+      budget: crate::durable::budget::BudgetGate::open(&agent_dir, "session-test", None),
+      settings,
+      models: models.clone(),
+      resources: Arc::new(LoadedResources::default()),
+      generic_mcp_servers: Vec::new(),
+      mcp: Arc::new(Mutex::new(crate::mcp::McpManager::new(
+        crate::mcp::McpManagerOptions {
+          auth_storage: crate::auth::AuthStorage::create(&agent_dir),
+          get_user_servers: Box::new(|| None),
+          agent_dir: None,
+          get_catalog_sources: None,
+          probe_override: None,
         },
-    ));
-    let accounts = Arc::new(crate::durable::AccountBook::new(
-        agent_dir.join(crate::auth::AUTH_FILE_NAME),
-    ));
-    let runtime = ProviderRuntime::install(&models, &deps, accounts);
-    Fixture {
-        dir,
-        models,
-        runtime,
-        faux_a,
-        faux_b,
-    }
+      ))),
+      python_skills: Vec::new(),
+      semantic_edges: Arc::new(
+        crate::durable::observe::semantic_edges::SemanticEdgeRecorder::open(
+          crate::durable::observe::semantic_edges::SemanticEdgeIdentity {
+            session_id: "session-test".to_owned(),
+            ledger_path: None,
+            parent_session_id: None,
+            spawned_by_request_id: None,
+          },
+        ),
+      ),
+      kernel_unavailable: None,
+    },
+  ));
+  let accounts = Arc::new(crate::durable::AccountBook::new(
+    agent_dir.join(crate::auth::AUTH_FILE_NAME),
+  ));
+  let runtime = ProviderRuntime::install(&models, &deps, accounts);
+  Fixture {
+    dir,
+    models,
+    runtime,
+    faux_a,
+    faux_b,
+  }
 }
 
 fn fixture(text_only: bool) -> Fixture {
-    fixture_with(text_only, "shared-1")
+  fixture_with(text_only, "shared-1")
 }
 
 fn user_message(content: UserContent) -> Message {
-    Message::User(UserMessage {
-        content,
-        timestamp: 0,
-    })
+  Message::User(UserMessage {
+    content,
+    timestamp: 0,
+  })
 }
 
 async fn drive(models: &Models, model: &Model, messages: Vec<Message>) -> AssistantMessage {
-    models
-        .stream_simple(
-            model,
-            PiContext {
-                system_prompt: None,
-                messages,
-                tools: None,
-            },
-            ModelsSimpleStreamOptions::default(),
-        )
-        .result()
-        .await
+  models
+    .stream_simple(
+      model,
+      PiContext {
+        system_prompt: None,
+        messages,
+        tools: None,
+      },
+      ModelsSimpleStreamOptions::default(),
+    )
+    .result()
+    .await
 }
 
 fn error_step(text: &str) -> FauxResponseStep {
-    let mut message = faux_assistant_message(text, FauxAssistantMessageOptions::default());
-    message.stop_reason = StopReason::Error;
-    message.error_message = Some(text.to_owned());
-    message.into()
+  let mut message = faux_assistant_message(text, FauxAssistantMessageOptions::default());
+  message.stop_reason = StopReason::Error;
+  message.error_message = Some(text.to_owned());
+  message.into()
 }
 
 /// A faux step that answers with the text of the last user message it
 /// received, recording that text in `seen`.
 fn echo(seen: &Arc<Mutex<Vec<String>>>) -> FauxResponseStep {
-    let seen = Arc::clone(seen);
-    FauxResponseStep::factory(
-        move |context: &TranscriptContext,
-              _options: Option<&SimpleStreamOptions>,
-              _state: &eukhe_ai::providers::faux::FauxProviderState,
-              _model: &Model| {
-            let text = context
-                .messages()
-                .iter()
-                .rev()
-                .find_map(|message| match message {
-                    Message::User(user) => match &user.content {
-                        UserContent::Text(text) => Some(text.clone()),
-                        UserContent::Blocks(blocks) => {
-                            blocks.iter().find_map(|block| match block {
-                                UserContentBlock::Text(text) => Some(text.text.to_string()),
-                                UserContentBlock::Image(_) => None,
-                            })
-                        }
-                    },
-                    _ => None,
-                })
-                .unwrap_or_default();
-            seen.lock().unwrap_or_else(poisoned).push(text.clone());
-            Ok(faux_assistant_message(
-                text,
-                FauxAssistantMessageOptions::default(),
-            ))
-        },
-    )
+  let seen = Arc::clone(seen);
+  FauxResponseStep::factory(
+    move |context: &TranscriptContext,
+          _options: Option<&SimpleStreamOptions>,
+          _state: &eukhe_ai::providers::faux::FauxProviderState,
+          _model: &Model| {
+      let text = context
+        .messages()
+        .iter()
+        .rev()
+        .find_map(|message| match message {
+          Message::User(user) => match &user.content {
+            UserContent::Text(text) => Some(text.clone()),
+            UserContent::Blocks(blocks) => blocks.iter().find_map(|block| match block {
+              UserContentBlock::Text(text) => Some(text.text.to_string()),
+              UserContentBlock::Image(_) => None,
+            }),
+          },
+          _ => None,
+        })
+        .unwrap_or_default();
+      seen.lock().unwrap_or_else(poisoned).push(text.clone());
+      Ok(faux_assistant_message(
+        text,
+        FauxAssistantMessageOptions::default(),
+      ))
+    },
+  )
 }
 
 /// The text of an answer's text blocks.
 fn answer_text(message: &AssistantMessage) -> String {
-    message
-        .content
-        .iter()
-        .filter_map(|block| match block {
-            eukhe_types::pi_ai::AssistantContentBlock::Text(text) => Some(text.text.as_ref()),
-            eukhe_types::pi_ai::AssistantContentBlock::Thinking(_)
-            | eukhe_types::pi_ai::AssistantContentBlock::ToolCall(_) => None,
-        })
-        .collect()
+  message
+    .content
+    .iter()
+    .filter_map(|block| match block {
+      eukhe_types::pi_ai::AssistantContentBlock::Text(text) => Some(text.text.as_ref()),
+      eukhe_types::pi_ai::AssistantContentBlock::Thinking(_)
+      | eukhe_types::pi_ai::AssistantContentBlock::ToolCall(_) => None,
+    })
+    .collect()
 }
 
 /// What the provider receives and what the caller gets back: a remote
@@ -222,41 +220,47 @@ fn answer_text(message: &AssistantMessage) -> String {
 /// tokens, comes back restored; a loopback model sees the raw text.
 #[tokio::test]
 async fn remote_models_receive_tokens_and_their_answers_come_back_restored() {
-    let fixture = fixture_set(
-        /*text_only*/ true,
-        "shared-1",
-        &serde_json::json!({ "privacy": { "anonymizeRemote": true, "terms": ["Ada Lovelace"] } }),
-    );
-    let said = |text: &str| {
-        user_message(UserContent::Blocks(vec![UserContentBlock::Text(
-            TextContent::new(text),
-        )]))
-    };
-    let text = "Ada Lovelace works at /home/ada/x, mail dev@example.net, host 10.0.0.7: a::before { } and std::fmt";
-    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+  let fixture = fixture_set(
+    /*text_only*/ true,
+    "shared-1",
+    &serde_json::json!({ "privacy": { "anonymizeRemote": true, "terms": ["Ada Lovelace"] } }),
+  );
+  let said = |text: &str| {
+    user_message(UserContent::Blocks(vec![UserContentBlock::Text(
+      TextContent::new(text),
+    )]))
+  };
+  let text = "Ada Lovelace works at /home/ada/x, mail dev@example.net, host 10.0.0.7: a::before { } and std::fmt";
+  let seen: Arc<Mutex<Vec<String>>> = Arc::default();
 
-    let mut remote = fixture.faux_a.get_model();
-    remote.base_url = "https://api.anthropic.com".to_owned();
-    fixture.faux_a.set_responses(vec![echo(&seen)]);
-    let reply = drive(&fixture.models, &remote, vec![said(text)]).await;
-    assert_eq!(
-            (seen.lock().unwrap_or_else(poisoned).clone(), answer_text(&reply)),
-            (
-                vec!["PERSON_1 works at /home/ada/x, mail EMAIL_1, host IP_1: a::before { } and std::fmt".to_owned()],
-                text.to_owned()
-            )
-        );
+  let mut remote = fixture.faux_a.get_model();
+  remote.base_url = "https://api.anthropic.com".to_owned();
+  fixture.faux_a.set_responses(vec![echo(&seen)]);
+  let reply = drive(&fixture.models, &remote, vec![said(text)]).await;
+  assert_eq!(
+    (
+      seen.lock().unwrap_or_else(poisoned).clone(),
+      answer_text(&reply)
+    ),
+    (
+      vec![
+        "PERSON_1 works at /home/ada/x, mail EMAIL_1, host IP_1: a::before { } and std::fmt"
+          .to_owned()
+      ],
+      text.to_owned()
+    )
+  );
 
-    let local = fixture.faux_a.get_model();
-    fixture.faux_a.set_responses(vec![echo(&seen)]);
-    let reply = drive(&fixture.models, &local, vec![said(text)]).await;
-    assert_eq!(
-        (
-            seen.lock().unwrap_or_else(poisoned)[1].clone(),
-            answer_text(&reply)
-        ),
-        (text.to_owned(), text.to_owned())
-    );
+  let local = fixture.faux_a.get_model();
+  fixture.faux_a.set_responses(vec![echo(&seen)]);
+  let reply = drive(&fixture.models, &local, vec![said(text)]).await;
+  assert_eq!(
+    (
+      seen.lock().unwrap_or_else(poisoned)[1].clone(),
+      answer_text(&reply)
+    ),
+    (text.to_owned(), text.to_owned())
+  );
 }
 
 /// Regression: the failover re-dispatch scrubbed the already scrubbed
@@ -264,87 +268,87 @@ async fn remote_models_receive_tokens_and_their_answers_come_back_restored() {
 /// dispatch now scrubs the raw context against the model it reaches.
 #[tokio::test]
 async fn a_loopback_sibling_of_a_remote_primary_reads_the_raw_text() {
-    let fixture = fixture_set(
-        /*text_only*/ false,
-        "shared-1",
-        &serde_json::json!({ "privacy": { "anonymizeRemote": true, "terms": ["Ada Lovelace"] } }),
-    );
-    let mut remote = fixture.faux_a.get_model();
-    remote.base_url = "https://api.anthropic.com".to_owned();
-    fixture
-        .faux_a
-        .set_responses(vec![error_step("503 Service Unavailable")]);
-    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
-    fixture.faux_b.set_responses(vec![echo(&seen)]);
-    let text = "Ada Lovelace at dev@example.net";
-    let reply = drive(
-        &fixture.models,
-        &remote,
-        vec![user_message(UserContent::Text(text.to_owned()))],
-    )
-    .await;
-    assert_eq!(
-        (
-            seen.lock().unwrap_or_else(poisoned).clone(),
-            answer_text(&reply)
-        ),
-        (vec![text.to_owned()], text.to_owned())
-    );
+  let fixture = fixture_set(
+    /*text_only*/ false,
+    "shared-1",
+    &serde_json::json!({ "privacy": { "anonymizeRemote": true, "terms": ["Ada Lovelace"] } }),
+  );
+  let mut remote = fixture.faux_a.get_model();
+  remote.base_url = "https://api.anthropic.com".to_owned();
+  fixture
+    .faux_a
+    .set_responses(vec![error_step("503 Service Unavailable")]);
+  let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+  fixture.faux_b.set_responses(vec![echo(&seen)]);
+  let text = "Ada Lovelace at dev@example.net";
+  let reply = drive(
+    &fixture.models,
+    &remote,
+    vec![user_message(UserContent::Text(text.to_owned()))],
+  )
+  .await;
+  assert_eq!(
+    (
+      seen.lock().unwrap_or_else(poisoned).clone(),
+      answer_text(&reply)
+    ),
+    (vec![text.to_owned()], text.to_owned())
+  );
 }
 
 #[tokio::test]
 async fn failover_switches_to_the_sibling_provider_and_restores_the_primary() {
-    let fixture = fixture(/*text_only*/ false);
-    let model = fixture.faux_a.get_model();
-    fixture
-        .faux_a
-        .set_responses(vec![error_step("503 Service Unavailable")]);
-    fixture
-        .faux_b
-        .set_responses(vec![FauxResponseStep::Message(Box::new(
-            faux_assistant_message("backup answer", FauxAssistantMessageOptions::default()),
-        ))]);
-    let mut events = fixture.runtime.subscribe();
-    let message = drive(
-        &fixture.models,
-        &model,
-        vec![user_message(UserContent::Text("hello".to_owned()))],
-    )
-    .await;
-    assert_eq!(message.stop_reason, StopReason::Stop);
-    assert!(
+  let fixture = fixture(/*text_only*/ false);
+  let model = fixture.faux_a.get_model();
+  fixture
+    .faux_a
+    .set_responses(vec![error_step("503 Service Unavailable")]);
+  fixture
+    .faux_b
+    .set_responses(vec![FauxResponseStep::Message(Box::new(
+      faux_assistant_message("backup answer", FauxAssistantMessageOptions::default()),
+    ))]);
+  let mut events = fixture.runtime.subscribe();
+  let message = drive(
+    &fixture.models,
+    &model,
+    vec![user_message(UserContent::Text("hello".to_owned()))],
+  )
+  .await;
+  assert_eq!(message.stop_reason, StopReason::Stop);
+  assert!(
             message
                 .content
                 .iter()
                 .any(|block| matches!(block, eukhe_types::pi_ai::AssistantContentBlock::Text(text) if &*text.text == "backup answer")),
             "the sibling provider served the turn: {message:?}"
         );
-    let start = events.try_recv().expect("the switch event");
-    assert!(
-        matches!(
-            &start,
-            ProviderWireEvent::AutoRetryStart {
-                attempt: 1,
-                delay_ms: 0,
-                backup_model,
-                ..
-            } if backup_model == "faux-b/shared-1"
-        ),
-        "{start:?}"
-    );
-    let end = events.try_recv().expect("the restore event");
-    assert!(
-        matches!(
-            &end,
-            ProviderWireEvent::AutoRetryEnd {
-                success: true,
-                attempt: 1,
-                restored_model: Some(restored),
-                ..
-            } if restored == "faux-a/shared-1"
-        ),
-        "{end:?}"
-    );
+  let start = events.try_recv().expect("the switch event");
+  assert!(
+    matches!(
+        &start,
+        ProviderWireEvent::AutoRetryStart {
+            attempt: 1,
+            delay_ms: 0,
+            backup_model,
+            ..
+        } if backup_model == "faux-b/shared-1"
+    ),
+    "{start:?}"
+  );
+  let end = events.try_recv().expect("the restore event");
+  assert!(
+    matches!(
+        &end,
+        ProviderWireEvent::AutoRetryEnd {
+            success: true,
+            attempt: 1,
+            restored_model: Some(restored),
+            ..
+        } if restored == "faux-a/shared-1"
+    ),
+    "{end:?}"
+  );
 }
 
 /// Regression: the sibling attempt dispatched with fresh options, so a
@@ -352,63 +356,63 @@ async fn failover_switches_to_the_sibling_provider_and_restores_the_primary() {
 /// queued fallback read as a stalled stream) and ignored its abort.
 #[tokio::test]
 async fn failover_attempts_keep_the_abort_signal_and_stream_clock() {
-    let fixture = fixture(/*text_only*/ false);
-    let model = fixture.faux_a.get_model();
-    fixture
-        .faux_a
-        .set_responses(vec![error_step("503 Service Unavailable")]);
-    let seen = Arc::new(Mutex::new(None));
-    let record = Arc::clone(&seen);
-    fixture.faux_b.set_responses(vec![FauxResponseStep::factory(
-        move |_context, options, _state, _model| {
-            let request = options.map(|options| &options.stream.request);
-            *record.lock().unwrap_or_else(poisoned) = Some((
-                request.is_some_and(|request| request.signal.is_some()),
-                request.is_some_and(|request| request.stream_clock.is_some()),
-            ));
-            Ok(faux_assistant_message(
-                "backup answer",
-                FauxAssistantMessageOptions::default(),
-            ))
-        },
-    )]);
-    let message = drive(
-        &fixture.models,
-        &model,
-        vec![user_message(UserContent::Text("hello".to_owned()))],
-    )
-    .await;
-    assert_eq!(message.stop_reason, StopReason::Stop, "{message:?}");
-    assert_eq!(
-        *seen.lock().unwrap_or_else(poisoned),
-        Some((true, true)),
-        "the sibling attempt carries the signal and the stream clock"
-    );
+  let fixture = fixture(/*text_only*/ false);
+  let model = fixture.faux_a.get_model();
+  fixture
+    .faux_a
+    .set_responses(vec![error_step("503 Service Unavailable")]);
+  let seen = Arc::new(Mutex::new(None));
+  let record = Arc::clone(&seen);
+  fixture.faux_b.set_responses(vec![FauxResponseStep::factory(
+    move |_context, options, _state, _model| {
+      let request = options.map(|options| &options.stream.request);
+      *record.lock().unwrap_or_else(poisoned) = Some((
+        request.is_some_and(|request| request.signal.is_some()),
+        request.is_some_and(|request| request.stream_clock.is_some()),
+      ));
+      Ok(faux_assistant_message(
+        "backup answer",
+        FauxAssistantMessageOptions::default(),
+      ))
+    },
+  )]);
+  let message = drive(
+    &fixture.models,
+    &model,
+    vec![user_message(UserContent::Text("hello".to_owned()))],
+  )
+  .await;
+  assert_eq!(message.stop_reason, StopReason::Stop, "{message:?}");
+  assert_eq!(
+    *seen.lock().unwrap_or_else(poisoned),
+    Some((true, true)),
+    "the sibling attempt carries the signal and the stream clock"
+  );
 }
 
 #[tokio::test]
 async fn a_provider_outage_without_candidates_surfaces_the_failure() {
-    // faux_b serves a different model id, so the outage has no failover
-    // candidate and the primary's failure surfaces.
-    let fixture = fixture_with(/*text_only*/ false, "solo-1");
-    let model = fixture.faux_a.get_model();
-    fixture
-        .faux_a
-        .set_responses(vec![error_step("503 Service Unavailable")]);
-    let mut events = fixture.runtime.subscribe();
-    let message = drive(
-        &fixture.models,
-        &model,
-        vec![user_message(UserContent::Text("hello".to_owned()))],
-    )
-    .await;
-    assert_eq!(message.stop_reason, StopReason::Error);
-    assert_eq!(
-        message.error_message.as_deref(),
-        Some("503 Service Unavailable")
-    );
-    assert!(events.try_recv().is_err(), "no switch event: {message:?}");
-    assert_eq!(fixture.runtime.quota_park(), None);
+  // faux_b serves a different model id, so the outage has no failover
+  // candidate and the primary's failure surfaces.
+  let fixture = fixture_with(/*text_only*/ false, "solo-1");
+  let model = fixture.faux_a.get_model();
+  fixture
+    .faux_a
+    .set_responses(vec![error_step("503 Service Unavailable")]);
+  let mut events = fixture.runtime.subscribe();
+  let message = drive(
+    &fixture.models,
+    &model,
+    vec![user_message(UserContent::Text("hello".to_owned()))],
+  )
+  .await;
+  assert_eq!(message.stop_reason, StopReason::Error);
+  assert_eq!(
+    message.error_message.as_deref(),
+    Some("503 Service Unavailable")
+  );
+  assert!(events.try_recv().is_err(), "no switch event: {message:?}");
+  assert_eq!(fixture.runtime.quota_park(), None);
 }
 
 /// The settings of a user who configured `faux-a/shared-1` and
@@ -416,10 +420,10 @@ async fn a_provider_outage_without_candidates_surfaces_the_failure() {
 /// run's own retries off: the first failure of a model ends its turn on
 /// it.
 fn two_configured_models() -> serde_json::Value {
-    serde_json::json!({
-        "enabledModels": ["faux-a/shared-1", "faux-b/solo-1"],
-        "retry": { "maxRetries": 0 },
-    })
+  serde_json::json!({
+      "enabledModels": ["faux-a/shared-1", "faux-b/solo-1"],
+      "retry": { "maxRetries": 0 },
+  })
 }
 
 /// Owner decision 2026-11-17: a model that cannot go on hands the run to
@@ -427,49 +431,49 @@ fn two_configured_models() -> serde_json::Value {
 /// wire as a backup switch, and in the session's model moves.
 #[tokio::test]
 async fn a_failed_model_hands_the_request_to_the_next_configured_model() {
-    check_handoff("503 Service Unavailable", 0).await;
-    check_handoff(
-        "The 'gpt-6.3-astra' model is not supported when using Codex with a ChatGPT account.",
-        3,
-    )
-    .await;
+  check_handoff("503 Service Unavailable", 0).await;
+  check_handoff(
+    "The 'gpt-6.3-astra' model is not supported when using Codex with a ChatGPT account.",
+    3,
+  )
+  .await;
 }
 
 async fn check_handoff(error: &str, retries: u32) {
-    let mut settings = two_configured_models();
-    settings["retry"]["maxRetries"] = retries.into();
-    let fixture = fixture_set(/*text_only*/ false, "solo-1", &settings);
-    let model = fixture.faux_a.get_model();
-    fixture.faux_a.set_responses(vec![error_step(error)]);
-    fixture
-        .faux_b
-        .set_responses(vec![FauxResponseStep::Message(Box::new(
-            faux_assistant_message("second answer", FauxAssistantMessageOptions::default()),
-        ))]);
-    let mut events = fixture.runtime.subscribe();
-    let message = drive(
-        &fixture.models,
-        &model,
-        vec![user_message(UserContent::Text("hello".to_owned()))],
-    )
-    .await;
-    assert_eq!(
-        (
-            message.provider.as_str(),
-            message.stop_reason,
-            answer_text(&message)
-        ),
-        ("faux-b", StopReason::Stop, "second answer".to_owned())
-    );
-    assert_eq!(switches(&mut events), vec![("faux-b/solo-1".to_owned(), 0)]);
-    assert_eq!(
-        fixture.runtime.model_moves(),
-        vec![ModelMove {
-            from: "faux-a/shared-1".to_owned(),
-            to: "faux-b/solo-1".to_owned(),
-            reason: format!("faux-a/shared-1 failed 1 time in a row ({error})"),
-        }]
-    );
+  let mut settings = two_configured_models();
+  settings["retry"]["maxRetries"] = retries.into();
+  let fixture = fixture_set(/*text_only*/ false, "solo-1", &settings);
+  let model = fixture.faux_a.get_model();
+  fixture.faux_a.set_responses(vec![error_step(error)]);
+  fixture
+    .faux_b
+    .set_responses(vec![FauxResponseStep::Message(Box::new(
+      faux_assistant_message("second answer", FauxAssistantMessageOptions::default()),
+    ))]);
+  let mut events = fixture.runtime.subscribe();
+  let message = drive(
+    &fixture.models,
+    &model,
+    vec![user_message(UserContent::Text("hello".to_owned()))],
+  )
+  .await;
+  assert_eq!(
+    (
+      message.provider.as_str(),
+      message.stop_reason,
+      answer_text(&message)
+    ),
+    ("faux-b", StopReason::Stop, "second answer".to_owned())
+  );
+  assert_eq!(switches(&mut events), vec![("faux-b/solo-1".to_owned(), 0)]);
+  assert_eq!(
+    fixture.runtime.model_moves(),
+    vec![ModelMove {
+      from: "faux-a/shared-1".to_owned(),
+      to: "faux-b/solo-1".to_owned(),
+      reason: format!("faux-a/shared-1 failed 1 time in a row ({error})"),
+    }]
+  );
 }
 
 /// A provider whose login expired and could not be refreshed gets no
@@ -477,70 +481,69 @@ async fn check_handoff(error: &str, retries: u32) {
 /// provider is signed in, and the move says why.
 #[tokio::test]
 async fn an_expired_login_hands_the_request_to_a_signed_in_model() {
-    let fixture = fixture_set(/*text_only*/ false, "solo-1", &two_configured_models());
-    let model = fixture.faux_a.get_model();
-    fixture.faux_a.set_responses(vec![error_step("never sent")]);
-    fixture
-        .faux_b
-        .set_responses(vec![FauxResponseStep::Message(Box::new(
-            faux_assistant_message("second answer", FauxAssistantMessageOptions::default()),
-        ))]);
-    fixture
-        .runtime
-        .inner
-        .logins
-        .lock()
-        .unwrap_or_else(poisoned)
-        .insert(
-            "faux-a".to_owned(),
-            "OAuth refresh failed for faux-a: invalid_grant".to_owned(),
-        );
-    let message = drive(
-        &fixture.models,
-        &model,
-        vec![user_message(UserContent::Text("hello".to_owned()))],
-    )
-    .await;
-    assert_eq!(
-        (
-            message.provider.as_str(),
-            answer_text(&message),
-            fixture.faux_a.get_pending_response_count(),
-            fixture.runtime.model_moves(),
-        ),
-        (
-            "faux-b",
-            "second answer".to_owned(),
-            1,
-            vec![ModelMove {
-                from: "faux-a/shared-1".to_owned(),
-                to: "faux-b/solo-1".to_owned(),
-                reason:
-                    "faux-a has no usable login (OAuth refresh failed for faux-a: invalid_grant)"
-                        .to_owned(),
-            }]
-        )
+  let fixture = fixture_set(/*text_only*/ false, "solo-1", &two_configured_models());
+  let model = fixture.faux_a.get_model();
+  fixture.faux_a.set_responses(vec![error_step("never sent")]);
+  fixture
+    .faux_b
+    .set_responses(vec![FauxResponseStep::Message(Box::new(
+      faux_assistant_message("second answer", FauxAssistantMessageOptions::default()),
+    ))]);
+  fixture
+    .runtime
+    .inner
+    .logins
+    .lock()
+    .unwrap_or_else(poisoned)
+    .insert(
+      "faux-a".to_owned(),
+      "OAuth refresh failed for faux-a: invalid_grant".to_owned(),
     );
+  let message = drive(
+    &fixture.models,
+    &model,
+    vec![user_message(UserContent::Text("hello".to_owned()))],
+  )
+  .await;
+  assert_eq!(
+    (
+      message.provider.as_str(),
+      answer_text(&message),
+      fixture.faux_a.get_pending_response_count(),
+      fixture.runtime.model_moves(),
+    ),
+    (
+      "faux-b",
+      "second answer".to_owned(),
+      1,
+      vec![ModelMove {
+        from: "faux-a/shared-1".to_owned(),
+        to: "faux-b/solo-1".to_owned(),
+        reason: "faux-a has no usable login (OAuth refresh failed for faux-a: invalid_grant)"
+          .to_owned(),
+      }]
+    )
+  );
 }
 
 /// The default model of the second provider, `openai-codex`: a provider
 /// with a default in the shipped table.
 fn codex_default() -> &'static str {
-    eukhe_ai::quirks::provider_default_model("openai-codex").expect("openai-codex default")
+  eukhe_ai::quirks::provider_default_model("openai-codex").expect("openai-codex default")
 }
 
 /// The expired login of `faux-a`, its refresh failed.
 fn expire_faux_a(fixture: &Fixture) {
-    fixture
-        .runtime
-        .inner
-        .logins
-        .lock()
-        .unwrap_or_else(poisoned)
-        .insert(
-            "faux-a".to_owned(),
-            "OAuth refresh failed for faux-a: invalid_grant".to_owned(),
-        );
+  fixture
+    .runtime
+    .inner
+    .logins
+    .lock()
+    .unwrap_or_else(poisoned)
+    .insert(
+      "faux-a".to_owned(),
+      "OAuth refresh failed for faux-a: invalid_grant".to_owned(),
+    );
 }
 
 /// Regression (`AttentionMeasure`, expired login with no second model
@@ -549,54 +552,53 @@ fn expire_faux_a(fixture: &Fixture) {
 /// another provider the user is signed in to, and the move names it.
 #[tokio::test]
 async fn an_expired_login_goes_on_with_a_signed_in_providers_default() {
-    let codex = format!("openai-codex/{}", codex_default());
-    let fixture = fixture_second(
-        "openai-codex",
-        codex_default(),
-        &serde_json::json!({
-            "allowedModels": ["faux-a/shared-1", codex],
-            "retry": { "maxRetries": 0 },
-        }),
-    );
-    let model = fixture.faux_a.get_model();
-    fixture.faux_a.set_responses(vec![error_step("never sent")]);
-    fixture
-        .faux_b
-        .set_responses(vec![FauxResponseStep::Message(Box::new(
-            faux_assistant_message("default answer", FauxAssistantMessageOptions::default()),
-        ))]);
-    expire_faux_a(&fixture);
-    let mut events = fixture.runtime.subscribe();
-    let message = drive(
-        &fixture.models,
-        &model,
-        vec![user_message(UserContent::Text("hello".to_owned()))],
+  let codex = format!("openai-codex/{}", codex_default());
+  let fixture = fixture_second(
+    "openai-codex",
+    codex_default(),
+    &serde_json::json!({
+        "allowedModels": ["faux-a/shared-1", codex],
+        "retry": { "maxRetries": 0 },
+    }),
+  );
+  let model = fixture.faux_a.get_model();
+  fixture.faux_a.set_responses(vec![error_step("never sent")]);
+  fixture
+    .faux_b
+    .set_responses(vec![FauxResponseStep::Message(Box::new(
+      faux_assistant_message("default answer", FauxAssistantMessageOptions::default()),
+    ))]);
+  expire_faux_a(&fixture);
+  let mut events = fixture.runtime.subscribe();
+  let message = drive(
+    &fixture.models,
+    &model,
+    vec![user_message(UserContent::Text("hello".to_owned()))],
+  )
+  .await;
+  assert_eq!(
+    (
+      message.provider.as_str(),
+      message.stop_reason,
+      answer_text(&message),
+      switches(&mut events),
+      fixture.runtime.model_moves(),
+      fixture.faux_a.get_pending_response_count(),
+    ),
+    (
+      "openai-codex",
+      StopReason::Stop,
+      "default answer".to_owned(),
+      vec![(codex.clone(), 0)],
+      vec![ModelMove {
+        from: "faux-a/shared-1".to_owned(),
+        to: codex,
+        reason: "faux-a has no usable login (OAuth refresh failed for faux-a: invalid_grant)"
+          .to_owned(),
+      }],
+      1,
     )
-    .await;
-    assert_eq!(
-        (
-            message.provider.as_str(),
-            message.stop_reason,
-            answer_text(&message),
-            switches(&mut events),
-            fixture.runtime.model_moves(),
-            fixture.faux_a.get_pending_response_count(),
-        ),
-        (
-            "openai-codex",
-            StopReason::Stop,
-            "default answer".to_owned(),
-            vec![(codex.clone(), 0)],
-            vec![ModelMove {
-                from: "faux-a/shared-1".to_owned(),
-                to: codex,
-                reason:
-                    "faux-a has no usable login (OAuth refresh failed for faux-a: invalid_grant)"
-                        .to_owned(),
-            }],
-            1,
-        )
-    );
+  );
 }
 
 /// Regression (`AttentionMeasure` re-measure, six runs on one auth.json):
@@ -606,50 +608,50 @@ async fn an_expired_login_goes_on_with_a_signed_in_providers_default() {
 /// request: the run goes on with the signed-in provider's default.
 #[tokio::test]
 async fn a_failed_credential_store_goes_on_with_a_signed_in_providers_default() {
-    let codex = format!("openai-codex/{}", codex_default());
-    let fixture = fixture_second(
-        "openai-codex",
-        codex_default(),
-        &serde_json::json!({
-            "allowedModels": ["faux-a/shared-1", codex],
-            "retry": { "maxRetries": 0 },
-        }),
-    );
-    let model = fixture.faux_a.get_model();
-    let held = "Credential store modify failed for faux-a: auth.json: Failed to acquire auth storage lock: Lock file is already being held: /agent/auth.json.refresh.lock";
-    fixture.faux_a.set_responses(vec![error_step(held)]);
-    fixture
-        .faux_b
-        .set_responses(vec![FauxResponseStep::Message(Box::new(
-            faux_assistant_message("default answer", FauxAssistantMessageOptions::default()),
-        ))]);
-    let mut events = fixture.runtime.subscribe();
-    let message = drive(
-        &fixture.models,
-        &model,
-        vec![user_message(UserContent::Text("hello".to_owned()))],
+  let codex = format!("openai-codex/{}", codex_default());
+  let fixture = fixture_second(
+    "openai-codex",
+    codex_default(),
+    &serde_json::json!({
+        "allowedModels": ["faux-a/shared-1", codex],
+        "retry": { "maxRetries": 0 },
+    }),
+  );
+  let model = fixture.faux_a.get_model();
+  let held = "Credential store modify failed for faux-a: auth.json: Failed to acquire auth storage lock: Lock file is already being held: /agent/auth.json.refresh.lock";
+  fixture.faux_a.set_responses(vec![error_step(held)]);
+  fixture
+    .faux_b
+    .set_responses(vec![FauxResponseStep::Message(Box::new(
+      faux_assistant_message("default answer", FauxAssistantMessageOptions::default()),
+    ))]);
+  let mut events = fixture.runtime.subscribe();
+  let message = drive(
+    &fixture.models,
+    &model,
+    vec![user_message(UserContent::Text("hello".to_owned()))],
+  )
+  .await;
+  assert_eq!(
+    (
+      message.provider.as_str(),
+      message.stop_reason,
+      answer_text(&message),
+      switches(&mut events),
+      fixture.runtime.model_moves(),
+    ),
+    (
+      "openai-codex",
+      StopReason::Stop,
+      "default answer".to_owned(),
+      vec![(codex.clone(), 0)],
+      vec![ModelMove {
+        from: "faux-a/shared-1".to_owned(),
+        to: codex,
+        reason: format!("faux-a has no usable login ({held})"),
+      }],
     )
-    .await;
-    assert_eq!(
-        (
-            message.provider.as_str(),
-            message.stop_reason,
-            answer_text(&message),
-            switches(&mut events),
-            fixture.runtime.model_moves(),
-        ),
-        (
-            "openai-codex",
-            StopReason::Stop,
-            "default answer".to_owned(),
-            vec![(codex.clone(), 0)],
-            vec![ModelMove {
-                from: "faux-a/shared-1".to_owned(),
-                to: codex,
-                reason: format!("faux-a has no usable login ({held})"),
-            }],
-        )
-    );
+  );
 }
 
 /// Regression (the nightly of 2026-11-22: a run whose model gave up went
@@ -659,54 +661,54 @@ async fn a_failed_credential_store_goes_on_with_a_signed_in_providers_default() 
 /// signed-in provider's default, and `memory.model` receives nothing.
 #[tokio::test]
 async fn an_expired_login_goes_on_with_a_default_never_the_memory_model() {
-    let codex = format!("openai-codex/{}", codex_default());
-    let fixture = fixture_second(
-        "openai-codex",
-        codex_default(),
-        &serde_json::json!({
-            "allowedModels": ["faux-a/shared-1", codex, "faux-memory/summarizer"],
-            "memory": { "model": "faux-memory/summarizer" },
-            "retry": { "maxRetries": 0 },
-        }),
-    );
-    let memory = faux_provider(RegisterFauxProviderOptions {
-        provider: Some("faux-memory".to_owned()),
-        models: Some(vec![FauxModelDefinition::new("summarizer")]),
-        ..RegisterFauxProviderOptions::default()
-    });
-    fixture.models.set_provider(memory.provider.clone());
-    memory.set_responses(vec![FauxResponseStep::Message(Box::new(
-        faux_assistant_message("memory answer", FauxAssistantMessageOptions::default()),
+  let codex = format!("openai-codex/{}", codex_default());
+  let fixture = fixture_second(
+    "openai-codex",
+    codex_default(),
+    &serde_json::json!({
+        "allowedModels": ["faux-a/shared-1", codex, "faux-memory/summarizer"],
+        "memory": { "model": "faux-memory/summarizer" },
+        "retry": { "maxRetries": 0 },
+    }),
+  );
+  let memory = faux_provider(RegisterFauxProviderOptions {
+    provider: Some("faux-memory".to_owned()),
+    models: Some(vec![FauxModelDefinition::new("summarizer")]),
+    ..RegisterFauxProviderOptions::default()
+  });
+  fixture.models.set_provider(memory.provider.clone());
+  memory.set_responses(vec![FauxResponseStep::Message(Box::new(
+    faux_assistant_message("memory answer", FauxAssistantMessageOptions::default()),
+  ))]);
+  let model = fixture.faux_a.get_model();
+  fixture.faux_a.set_responses(vec![error_step("never sent")]);
+  fixture
+    .faux_b
+    .set_responses(vec![FauxResponseStep::Message(Box::new(
+      faux_assistant_message("default answer", FauxAssistantMessageOptions::default()),
     ))]);
-    let model = fixture.faux_a.get_model();
-    fixture.faux_a.set_responses(vec![error_step("never sent")]);
-    fixture
-        .faux_b
-        .set_responses(vec![FauxResponseStep::Message(Box::new(
-            faux_assistant_message("default answer", FauxAssistantMessageOptions::default()),
-        ))]);
-    expire_faux_a(&fixture);
-    let mut events = fixture.runtime.subscribe();
-    let message = drive(
-        &fixture.models,
-        &model,
-        vec![user_message(UserContent::Text("hello".to_owned()))],
+  expire_faux_a(&fixture);
+  let mut events = fixture.runtime.subscribe();
+  let message = drive(
+    &fixture.models,
+    &model,
+    vec![user_message(UserContent::Text("hello".to_owned()))],
+  )
+  .await;
+  assert_eq!(
+    (
+      message.provider.as_str(),
+      answer_text(&message),
+      switches(&mut events),
+      memory.get_pending_response_count(),
+    ),
+    (
+      "openai-codex",
+      "default answer".to_owned(),
+      vec![(codex, 0)],
+      1,
     )
-    .await;
-    assert_eq!(
-        (
-            message.provider.as_str(),
-            answer_text(&message),
-            switches(&mut events),
-            memory.get_pending_response_count(),
-        ),
-        (
-            "openai-codex",
-            "default answer".to_owned(),
-            vec![(codex, 0)],
-            1,
-        )
-    );
+  );
 }
 
 /// Regression (`AttentionMeasure` re-measure: every request of a run whose
@@ -716,98 +718,99 @@ async fn an_expired_login_goes_on_with_a_default_never_the_memory_model() {
 /// login's provider receives nothing, and no second switch is reported.
 #[tokio::test]
 async fn a_dead_login_is_not_tried_again_in_the_run() {
-    let fixture = fixture_set(/*text_only*/ false, "solo-1", &two_configured_models());
-    let model = fixture.faux_a.get_model();
-    fixture
-        .faux_a
-        .set_responses(vec![error_step("sent on the dead login")]);
-    let answer = |text: &str| {
-        FauxResponseStep::Message(Box::new(faux_assistant_message(
-            text,
-            FauxAssistantMessageOptions::default(),
-        )))
-    };
-    fixture
-        .faux_b
-        .set_responses(vec![answer("first answer"), answer("second answer")]);
-    expire_faux_a(&fixture);
-    let hello = || vec![user_message(UserContent::Text("hello".to_owned()))];
-    let first = drive(&fixture.models, &model, hello()).await;
-    let mut events = fixture.runtime.subscribe();
-    let second = drive(&fixture.models, &model, hello()).await;
-    assert_eq!(
-        (
-            answer_text(&first),
-            second.provider.as_str(),
-            answer_text(&second),
-            switches(&mut events),
-            fixture.faux_a.get_pending_response_count(),
-            fixture.runtime.model_moves().len(),
-        ),
-        (
-            "first answer".to_owned(),
-            "faux-b",
-            "second answer".to_owned(),
-            Vec::new(),
-            1,
-            1,
-        )
-    );
+  let fixture = fixture_set(/*text_only*/ false, "solo-1", &two_configured_models());
+  let model = fixture.faux_a.get_model();
+  fixture
+    .faux_a
+    .set_responses(vec![error_step("sent on the dead login")]);
+  let answer = |text: &str| {
+    FauxResponseStep::Message(Box::new(faux_assistant_message(
+      text,
+      FauxAssistantMessageOptions::default(),
+    )))
+  };
+  fixture
+    .faux_b
+    .set_responses(vec![answer("first answer"), answer("second answer")]);
+  expire_faux_a(&fixture);
+  let hello = || vec![user_message(UserContent::Text("hello".to_owned()))];
+  let first = drive(&fixture.models, &model, hello()).await;
+  let mut events = fixture.runtime.subscribe();
+  let second = drive(&fixture.models, &model, hello()).await;
+  assert_eq!(
+    (
+      answer_text(&first),
+      second.provider.as_str(),
+      answer_text(&second),
+      switches(&mut events),
+      fixture.faux_a.get_pending_response_count(),
+      fixture.runtime.model_moves().len(),
+    ),
+    (
+      "first answer".to_owned(),
+      "faux-b",
+      "second answer".to_owned(),
+      Vec::new(),
+      1,
+      1,
+    )
+  );
 }
 
 /// An OAuth whose refreshes are counted; its login answers `credential`.
 struct CountingOAuth {
-    refreshes: std::sync::atomic::AtomicUsize,
-    credential: OAuthCredential,
+  refreshes: std::sync::atomic::AtomicUsize,
+  credential: OAuthCredential,
 }
 
 impl OAuthAuth for CountingOAuth {
-    // The trait returns a borrowed name; this one is a literal.
-    #[allow(clippy::unnecessary_literal_bound)]
-    fn name(&self) -> &str {
-        "Counting"
-    }
+  // The trait returns a borrowed name; this one is a literal.
+  #[allow(clippy::unnecessary_literal_bound)]
+  fn name(&self) -> &str {
+    "Counting"
+  }
 
-    fn login(
-        &self,
-        _interaction: ProviderAuthInteraction,
-        _options: Option<LoginOptions>,
-    ) -> BoxFuture<'_, Result<OAuthCredential, Thrown>> {
-        let credential = self.credential.clone();
-        Box::pin(async move { Ok(credential) })
-    }
+  fn login(
+    &self,
+    _interaction: ProviderAuthInteraction,
+    _options: Option<LoginOptions>,
+  ) -> BoxFuture<'_, Result<OAuthCredential, Thrown>> {
+    let credential = self.credential.clone();
+    Box::pin(async move { Ok(credential) })
+  }
 
-    fn refresh(
-        &self,
-        credential: OAuthCredential,
-        _signal: AbortSignal,
-    ) -> BoxFuture<'_, Result<OAuthCredential, Thrown>> {
-        self.refreshes
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Box::pin(async move { Ok(credential) })
-    }
+  fn refresh(
+    &self,
+    credential: OAuthCredential,
+    _signal: AbortSignal,
+  ) -> BoxFuture<'_, Result<OAuthCredential, Thrown>> {
+    self
+      .refreshes
+      .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    Box::pin(async move { Ok(credential) })
+  }
 
-    fn to_auth<'a>(
-        &'a self,
-        _credential: &'a OAuthCredential,
-    ) -> BoxFuture<'a, Result<ModelAuth, Thrown>> {
-        Box::pin(async { Ok(ModelAuth::default()) })
-    }
+  fn to_auth<'a>(
+    &'a self,
+    _credential: &'a OAuthCredential,
+  ) -> BoxFuture<'a, Result<ModelAuth, Thrown>> {
+    Box::pin(async { Ok(ModelAuth::default()) })
+  }
 }
 
 /// A login interaction that is never asked anything.
 struct Unasked;
 
 impl eukhe_ai::auth::AuthInteraction for Unasked {
-    fn signal(&self) -> Option<AbortSignal> {
-        None
-    }
+  fn signal(&self) -> Option<AbortSignal> {
+    None
+  }
 
-    fn prompt(&self, _prompt: eukhe_ai::auth::AuthPrompt) -> BoxFuture<'_, Result<String, Thrown>> {
-        Box::pin(async { Ok(String::new()) })
-    }
+  fn prompt(&self, _prompt: eukhe_ai::auth::AuthPrompt) -> BoxFuture<'_, Result<String, Thrown>> {
+    Box::pin(async { Ok(String::new()) })
+  }
 
-    fn notify(&self, _event: eukhe_ai::auth::AuthEvent) {}
+  fn notify(&self, _event: eukhe_ai::auth::AuthEvent) {}
 }
 
 /// A login the run found unusable is not refreshed again: its refresh
@@ -816,72 +819,72 @@ impl eukhe_ai::auth::AuthInteraction for Unasked {
 /// provider's own.
 #[tokio::test]
 async fn a_dead_login_is_never_refreshed_until_a_new_login() {
-    let fixture = fixture(/*text_only*/ false);
-    let inner = &fixture.runtime.inner;
-    let fresh = OAuthCredential::new("rt-new", "at-new", 4_102_444_800_000.0);
-    let oauth = Arc::new(CountingOAuth {
-        refreshes: std::sync::atomic::AtomicUsize::new(0),
-        credential: fresh.clone(),
-    });
-    let watch = login_watch(inner, &oauth);
-    let error = "OAuth refresh failed for faux-a: invalid_grant";
-    inner.dead_logins.lock().unwrap_or_else(poisoned).insert(
-        ("faux-a".to_owned(), String::new()),
-        DeadLogin {
-            error: error.to_owned(),
-            moved_to: fixture.faux_b.get_model(),
-        },
-    );
-    let stale = OAuthCredential::new("rt-old", "at-old", 0.0);
-    let signal = || eukhe_chord::context::AbortController::new().signal();
-    let refreshes = || oauth.refreshes.load(std::sync::atomic::Ordering::SeqCst);
-    let kept = watch.refresh(stale.clone(), signal()).await.unwrap();
-    let dead_refresh = (
-        kept == stale,
-        take_login_failure(&inner.logins, &ProviderId::parse("faux-a")),
-        refreshes(),
-    );
-    let login = ProviderAuthInteraction::new(Arc::new(Unasked), signal());
-    let logged_in = watch.login(login, None).await.unwrap();
-    let after_login = watch.refresh(logged_in.clone(), signal()).await.unwrap();
-    assert_eq!(
-        (
-            dead_refresh,
-            logged_in == fresh,
-            after_login == fresh,
-            inner
-                .dead_logins
-                .lock()
-                .unwrap_or_else(poisoned)
-                .contains_key(&("faux-a".to_owned(), String::new())),
-            refreshes(),
-        ),
-        ((true, Some(error.to_owned()), 0), true, true, false, 1)
-    );
+  let fixture = fixture(/*text_only*/ false);
+  let inner = &fixture.runtime.inner;
+  let fresh = OAuthCredential::new("rt-new", "at-new", 4_102_444_800_000.0);
+  let oauth = Arc::new(CountingOAuth {
+    refreshes: std::sync::atomic::AtomicUsize::new(0),
+    credential: fresh.clone(),
+  });
+  let watch = login_watch(inner, &oauth);
+  let error = "OAuth refresh failed for faux-a: invalid_grant";
+  inner.dead_logins.lock().unwrap_or_else(poisoned).insert(
+    ("faux-a".to_owned(), String::new()),
+    DeadLogin {
+      error: error.to_owned(),
+      moved_to: fixture.faux_b.get_model(),
+    },
+  );
+  let stale = OAuthCredential::new("rt-old", "at-old", 0.0);
+  let signal = || eukhe_chord::context::AbortController::new().signal();
+  let refreshes = || oauth.refreshes.load(std::sync::atomic::Ordering::SeqCst);
+  let kept = watch.refresh(stale.clone(), signal()).await.unwrap();
+  let dead_refresh = (
+    kept == stale,
+    take_login_failure(&inner.logins, &ProviderId::parse("faux-a")),
+    refreshes(),
+  );
+  let login = ProviderAuthInteraction::new(Arc::new(Unasked), signal());
+  let logged_in = watch.login(login, None).await.unwrap();
+  let after_login = watch.refresh(logged_in.clone(), signal()).await.unwrap();
+  assert_eq!(
+    (
+      dead_refresh,
+      logged_in == fresh,
+      after_login == fresh,
+      inner
+        .dead_logins
+        .lock()
+        .unwrap_or_else(poisoned)
+        .contains_key(&("faux-a".to_owned(), String::new())),
+      refreshes(),
+    ),
+    ((true, Some(error.to_owned()), 0), true, true, false, 1)
+  );
 }
 
 /// The `faux-a` [`LoginWatch`] of the fixture's runtime over `oauth`.
 fn login_watch(inner: &Inner, oauth: &Arc<CountingOAuth>) -> LoginWatch {
-    LoginWatch {
-        oauth: Arc::clone(oauth) as Arc<dyn OAuthAuth>,
-        provider: "faux-a".to_owned(),
-        logins: Arc::clone(&inner.logins),
-        dead: Arc::clone(&inner.dead_logins),
-        accounts: Arc::clone(&inner.accounts),
-    }
+  LoginWatch {
+    oauth: Arc::clone(oauth) as Arc<dyn OAuthAuth>,
+    provider: "faux-a".to_owned(),
+    logins: Arc::clone(&inner.logins),
+    dead: Arc::clone(&inner.dead_logins),
+    accounts: Arc::clone(&inner.accounts),
+  }
 }
 
 /// A subscription login of `faux-a` that signs in as `email`.
 fn oauth_login(email: &str) -> OAuthCredential {
-    OAuthCredential::new(
-        format!("rt-{email}"),
-        format!("at-{email}"),
-        4_102_444_800_000.0,
-    )
-    .with_extra(
-        eukhe_ai::auth::oauth::EMAIL_EXTRA,
-        serde_json::Value::String(email.to_owned()),
-    )
+  OAuthCredential::new(
+    format!("rt-{email}"),
+    format!("at-{email}"),
+    4_102_444_800_000.0,
+  )
+  .with_extra(
+    eukhe_ai::auth::oauth::EMAIL_EXTRA,
+    serde_json::Value::String(email.to_owned()),
+  )
 }
 
 /// Multi-account: a dead login is its account's. A new login clears the
@@ -890,70 +893,70 @@ fn oauth_login(email: &str) -> OAuthCredential {
 /// the provider's own, and the other account stays dead.
 #[tokio::test]
 async fn a_new_login_clears_the_dead_login_of_its_account() {
-    let fixture = fixture(/*text_only*/ false);
-    let inner = &fixture.runtime.inner;
-    let (first, second) = (oauth_login("a@x.com"), oauth_login("b@x.com"));
-    std::fs::write(
-        fixture
-            .dir
-            .path()
-            .join("agent")
-            .join(crate::auth::AUTH_FILE_NAME),
-        serde_json::json!({ "faux-a": { "accounts": [first, second] } }).to_string(),
+  let fixture = fixture(/*text_only*/ false);
+  let inner = &fixture.runtime.inner;
+  let (first, second) = (oauth_login("a@x.com"), oauth_login("b@x.com"));
+  std::fs::write(
+    fixture
+      .dir
+      .path()
+      .join("agent")
+      .join(crate::auth::AUTH_FILE_NAME),
+    serde_json::json!({ "faux-a": { "accounts": [first, second] } }).to_string(),
+  )
+  .expect("auth.json");
+  let identity =
+    |credential: &OAuthCredential| eukhe_ai::auth::oauth::oauth_identity("faux-a", credential);
+  let oauth = Arc::new(CountingOAuth {
+    refreshes: std::sync::atomic::AtomicUsize::new(0),
+    credential: first.clone(),
+  });
+  let watch = login_watch(inner, &oauth);
+  let error = "OAuth refresh failed for faux-a: invalid_grant";
+  for credential in [&first, &second] {
+    inner.dead_logins.lock().unwrap_or_else(poisoned).insert(
+      ("faux-a".to_owned(), identity(credential)),
+      DeadLogin {
+        error: error.to_owned(),
+        moved_to: fixture.faux_b.get_model(),
+      },
+    );
+  }
+  // The account rotation found the first account's login dead.
+  let _step = inner
+    .accounts
+    .step("faux-a", AccountFailure::Login, now_millis(), 0, 0);
+  let signal = || eukhe_chord::context::AbortController::new().signal();
+  let refreshes = || oauth.refreshes.load(std::sync::atomic::Ordering::SeqCst);
+  let dead = |credential: &OAuthCredential| {
+    (
+      inner
+        .dead_logins
+        .lock()
+        .unwrap_or_else(poisoned)
+        .contains_key(&("faux-a".to_owned(), identity(credential))),
+      inner.accounts.is_dead("faux-a", &identity(credential)),
     )
-    .expect("auth.json");
-    let identity =
-        |credential: &OAuthCredential| eukhe_ai::auth::oauth::oauth_identity("faux-a", credential);
-    let oauth = Arc::new(CountingOAuth {
-        refreshes: std::sync::atomic::AtomicUsize::new(0),
-        credential: first.clone(),
-    });
-    let watch = login_watch(inner, &oauth);
-    let error = "OAuth refresh failed for faux-a: invalid_grant";
-    for credential in [&first, &second] {
-        inner.dead_logins.lock().unwrap_or_else(poisoned).insert(
-            ("faux-a".to_owned(), identity(credential)),
-            DeadLogin {
-                error: error.to_owned(),
-                moved_to: fixture.faux_b.get_model(),
-            },
-        );
-    }
-    // The account rotation found the first account's login dead.
-    let _step = inner
-        .accounts
-        .step("faux-a", AccountFailure::Login, now_millis(), 0, 0);
-    let signal = || eukhe_chord::context::AbortController::new().signal();
-    let refreshes = || oauth.refreshes.load(std::sync::atomic::Ordering::SeqCst);
-    let dead = |credential: &OAuthCredential| {
-        (
-            inner
-                .dead_logins
-                .lock()
-                .unwrap_or_else(poisoned)
-                .contains_key(&("faux-a".to_owned(), identity(credential))),
-            inner.accounts.is_dead("faux-a", &identity(credential)),
-        )
-    };
-    let before = (dead(&first), dead(&second));
-    let _kept = watch.refresh(first.clone(), signal()).await.unwrap();
-    let dead_refresh = (
-        take_login_failure(&inner.logins, &ProviderId::parse("faux-a")),
-        refreshes(),
-    );
-    let login = ProviderAuthInteraction::new(Arc::new(Unasked), signal());
-    let _logged_in = watch.login(login, None).await.unwrap();
-    let after = (dead(&first), dead(&second));
-    let _refreshed = watch.refresh(first.clone(), signal()).await.unwrap();
-    assert_eq!(
-        (before, dead_refresh, after, refreshes()),
-        (
-            ((true, true), (true, false)),
-            (Some(error.to_owned()), 0),
-            ((false, false), (true, false)),
-            1
-        )
-    );
+  };
+  let before = (dead(&first), dead(&second));
+  let _kept = watch.refresh(first.clone(), signal()).await.unwrap();
+  let dead_refresh = (
+    take_login_failure(&inner.logins, &ProviderId::parse("faux-a")),
+    refreshes(),
+  );
+  let login = ProviderAuthInteraction::new(Arc::new(Unasked), signal());
+  let _logged_in = watch.login(login, None).await.unwrap();
+  let after = (dead(&first), dead(&second));
+  let _refreshed = watch.refresh(first.clone(), signal()).await.unwrap();
+  assert_eq!(
+    (before, dead_refresh, after, refreshes()),
+    (
+      ((true, true), (true, false)),
+      (Some(error.to_owned()), 0),
+      ((false, false), (true, false)),
+      1
+    )
+  );
 }
 
 /// Multi-account: a dead login is its account's, not its provider's. With
@@ -962,62 +965,62 @@ async fn a_new_login_clears_the_dead_login_of_its_account() {
 /// model, and the run stays on it.
 #[tokio::test]
 async fn a_dead_login_of_one_account_goes_on_with_the_next_account() {
-    let fixture = fixture_set(/*text_only*/ false, "solo-1", &two_configured_models());
-    two_faux_a_accounts(&fixture);
-    let model = fixture.faux_a.get_model();
-    let answer = |text: &str| {
-        FauxResponseStep::Message(Box::new(faux_assistant_message(
-            text,
-            FauxAssistantMessageOptions::default(),
-        )))
-    };
-    fixture
-        .faux_a
-        .set_responses(vec![answer("second account"), answer("still second")]);
-    fixture.faux_b.set_responses(vec![answer("other model")]);
-    fixture
-        .runtime
-        .inner
-        .dead_logins
-        .lock()
-        .unwrap_or_else(poisoned)
-        .insert(
-            ("faux-a".to_owned(), "key ...111111".to_owned()),
-            DeadLogin {
-                error: "OAuth refresh failed for faux-a: invalid_grant".to_owned(),
-                moved_to: fixture.faux_b.get_model(),
-            },
-        );
-    // The dead login's refresh records its failure at once (`LoginWatch`).
-    expire_faux_a(&fixture);
-    let hello = || vec![user_message(UserContent::Text("hello".to_owned()))];
-    let first = drive(&fixture.models, &model, hello()).await;
-    let second = drive(&fixture.models, &model, hello()).await;
-    let account_switches: Vec<(String, String, bool)> = account_switches_cut(&fixture)
-        .into_iter()
-        .map(|(provider, to, cause)| {
-            let login = cause.starts_with("key ...111111 has no usable login");
-            (provider, to, login)
-        })
-        .collect();
-    assert_eq!(
-        (
-            (first.provider.as_str(), answer_text(&first)),
-            (second.provider.as_str(), answer_text(&second)),
-            account_switches,
-            fixture.runtime.model_moves(),
-            fixture.runtime.pinned_accounts().get("faux-a").cloned(),
-            fixture.faux_b.get_pending_response_count(),
-        ),
-        (
-            ("faux-a", "second account".to_owned()),
-            ("faux-a", "still second".to_owned()),
-            vec![("faux-a".to_owned(), "key ...222222".to_owned(), true)],
-            Vec::new(),
-            Some("key ...222222".to_owned()),
-            1,
-        )
+  let fixture = fixture_set(/*text_only*/ false, "solo-1", &two_configured_models());
+  two_faux_a_accounts(&fixture);
+  let model = fixture.faux_a.get_model();
+  let answer = |text: &str| {
+    FauxResponseStep::Message(Box::new(faux_assistant_message(
+      text,
+      FauxAssistantMessageOptions::default(),
+    )))
+  };
+  fixture
+    .faux_a
+    .set_responses(vec![answer("second account"), answer("still second")]);
+  fixture.faux_b.set_responses(vec![answer("other model")]);
+  fixture
+    .runtime
+    .inner
+    .dead_logins
+    .lock()
+    .unwrap_or_else(poisoned)
+    .insert(
+      ("faux-a".to_owned(), "key ...111111".to_owned()),
+      DeadLogin {
+        error: "OAuth refresh failed for faux-a: invalid_grant".to_owned(),
+        moved_to: fixture.faux_b.get_model(),
+      },
     );
+  // The dead login's refresh records its failure at once (`LoginWatch`).
+  expire_faux_a(&fixture);
+  let hello = || vec![user_message(UserContent::Text("hello".to_owned()))];
+  let first = drive(&fixture.models, &model, hello()).await;
+  let second = drive(&fixture.models, &model, hello()).await;
+  let account_switches: Vec<(String, String, bool)> = account_switches_cut(&fixture)
+    .into_iter()
+    .map(|(provider, to, cause)| {
+      let login = cause.starts_with("key ...111111 has no usable login");
+      (provider, to, login)
+    })
+    .collect();
+  assert_eq!(
+    (
+      (first.provider.as_str(), answer_text(&first)),
+      (second.provider.as_str(), answer_text(&second)),
+      account_switches,
+      fixture.runtime.model_moves(),
+      fixture.runtime.pinned_accounts().get("faux-a").cloned(),
+      fixture.faux_b.get_pending_response_count(),
+    ),
+    (
+      ("faux-a", "second account".to_owned()),
+      ("faux-a", "still second".to_owned()),
+      vec![("faux-a".to_owned(), "key ...222222".to_owned(), true)],
+      Vec::new(),
+      Some("key ...222222".to_owned()),
+      1,
+    )
+  );
 }
 
 /// Regression (`AttentionMeasure`, expired login with no second model
@@ -1028,30 +1031,30 @@ async fn a_dead_login_of_one_account_goes_on_with_the_next_account() {
 /// failure: no switch, no move, and the stale login sends nothing.
 #[tokio::test]
 async fn an_expired_login_with_no_model_left_ends_with_the_login_report() {
-    let fixture = fixture_second(
-        "openai-codex",
-        codex_default(),
-        &serde_json::json!({
-            "allowedModels": ["faux-a/shared-1"],
-            "retry": { "maxRetries": 0 },
-        }),
-    );
-    let model = fixture.faux_a.get_model();
-    fixture.faux_a.set_responses(vec![error_step("never sent")]);
-    fixture
-        .faux_b
-        .set_responses(vec![FauxResponseStep::Message(Box::new(
-            faux_assistant_message("default answer", FauxAssistantMessageOptions::default()),
-        ))]);
-    expire_faux_a(&fixture);
-    let mut events = fixture.runtime.subscribe();
-    let message = drive(
-        &fixture.models,
-        &model,
-        vec![user_message(UserContent::Text("hello".to_owned()))],
-    )
-    .await;
-    assert_eq!(
+  let fixture = fixture_second(
+    "openai-codex",
+    codex_default(),
+    &serde_json::json!({
+        "allowedModels": ["faux-a/shared-1"],
+        "retry": { "maxRetries": 0 },
+    }),
+  );
+  let model = fixture.faux_a.get_model();
+  fixture.faux_a.set_responses(vec![error_step("never sent")]);
+  fixture
+    .faux_b
+    .set_responses(vec![FauxResponseStep::Message(Box::new(
+      faux_assistant_message("default answer", FauxAssistantMessageOptions::default()),
+    ))]);
+  expire_faux_a(&fixture);
+  let mut events = fixture.runtime.subscribe();
+  let message = drive(
+    &fixture.models,
+    &model,
+    vec![user_message(UserContent::Text("hello".to_owned()))],
+  )
+  .await;
+  assert_eq!(
         (
             message.provider.as_str(),
             message.stop_reason,
@@ -1080,28 +1083,28 @@ async fn an_expired_login_with_no_model_left_ends_with_the_login_report() {
 /// fix and the failed default, never the raw login failure.
 #[tokio::test]
 async fn an_expired_login_whose_default_fails_ends_with_the_login_report() {
-    let codex = format!("openai-codex/{}", codex_default());
-    let fixture = fixture_second(
-        "openai-codex",
-        codex_default(),
-        &serde_json::json!({
-            "allowedModels": ["faux-a/shared-1", codex],
-            "retry": { "maxRetries": 0 },
-        }),
-    );
-    let model = fixture.faux_a.get_model();
-    fixture.faux_a.set_responses(vec![error_step("never sent")]);
-    fixture
-        .faux_b
-        .set_responses(vec![error_step("model not supported")]);
-    expire_faux_a(&fixture);
-    let message = drive(
-        &fixture.models,
-        &model,
-        vec![user_message(UserContent::Text("hello".to_owned()))],
-    )
-    .await;
-    assert_eq!(
+  let codex = format!("openai-codex/{}", codex_default());
+  let fixture = fixture_second(
+    "openai-codex",
+    codex_default(),
+    &serde_json::json!({
+        "allowedModels": ["faux-a/shared-1", codex],
+        "retry": { "maxRetries": 0 },
+    }),
+  );
+  let model = fixture.faux_a.get_model();
+  fixture.faux_a.set_responses(vec![error_step("never sent")]);
+  fixture
+    .faux_b
+    .set_responses(vec![error_step("model not supported")]);
+  expire_faux_a(&fixture);
+  let message = drive(
+    &fixture.models,
+    &model,
+    vec![user_message(UserContent::Text("hello".to_owned()))],
+  )
+  .await;
+  assert_eq!(
         (message.stop_reason, message.error_message),
         (
             StopReason::Error,
@@ -1118,21 +1121,21 @@ async fn an_expired_login_whose_default_fails_ends_with_the_login_report() {
 struct Unconfigured;
 
 impl eukhe_ai::auth::ApiKeyAuth for Unconfigured {
-    // The trait returns a borrowed name; this one is a literal.
-    #[allow(clippy::unnecessary_literal_bound)]
-    fn name(&self) -> &str {
-        "Unconfigured"
-    }
+  // The trait returns a borrowed name; this one is a literal.
+  #[allow(clippy::unnecessary_literal_bound)]
+  fn name(&self) -> &str {
+    "Unconfigured"
+  }
 
-    fn resolve(
-        &self,
-        _input: eukhe_ai::auth::ApiKeyResolveInput,
-    ) -> futures::future::BoxFuture<
-        '_,
-        Result<Option<eukhe_ai::auth::AuthResult>, eukhe_ai::utils::diagnostics::Thrown>,
-    > {
-        Box::pin(async { Ok(None) })
-    }
+  fn resolve(
+    &self,
+    _input: eukhe_ai::auth::ApiKeyResolveInput,
+  ) -> futures::future::BoxFuture<
+    '_,
+    Result<Option<eukhe_ai::auth::AuthResult>, eukhe_ai::utils::diagnostics::Thrown>,
+  > {
+    Box::pin(async { Ok(None) })
+  }
 }
 
 /// Regression: the failover chain took every provider that declares an
@@ -1144,39 +1147,39 @@ impl eukhe_ai::auth::ApiKeyAuth for Unconfigured {
 /// credentials is no failover candidate.
 #[tokio::test]
 async fn a_sibling_without_credentials_never_receives_the_request() {
-    let fixture = fixture(/*text_only*/ false);
-    let mut sibling = (*fixture.models.get_provider("faux-b").expect("faux-b")).clone();
-    sibling.auth = eukhe_ai::auth::ProviderAuth {
-        api_key: Some(Arc::new(Unconfigured)),
-        oauth: None,
-    };
-    fixture.models.set_provider(sibling);
-    let model = fixture.faux_a.get_model();
-    fixture
-        .faux_a
-        .set_responses(vec![error_step("503 Service Unavailable")]);
-    fixture
-        .faux_b
-        .set_responses(vec![FauxResponseStep::Message(Box::new(
-            faux_assistant_message("backup answer", FauxAssistantMessageOptions::default()),
-        ))]);
-    let mut events = fixture.runtime.subscribe();
-    let message = drive(
-        &fixture.models,
-        &model,
-        vec![user_message(UserContent::Text("hello".to_owned()))],
-    )
-    .await;
-    assert_eq!(
-        (
-            message.provider.as_str(),
-            message.stop_reason,
-            message.error_message.as_deref()
-        ),
-        ("faux-a", StopReason::Error, Some("503 Service Unavailable"))
-    );
-    assert_eq!(switches(&mut events), Vec::<(String, u64)>::new());
-    assert_eq!(fixture.faux_b.get_pending_response_count(), 1);
+  let fixture = fixture(/*text_only*/ false);
+  let mut sibling = (*fixture.models.get_provider("faux-b").expect("faux-b")).clone();
+  sibling.auth = eukhe_ai::auth::ProviderAuth {
+    api_key: Some(Arc::new(Unconfigured)),
+    oauth: None,
+  };
+  fixture.models.set_provider(sibling);
+  let model = fixture.faux_a.get_model();
+  fixture
+    .faux_a
+    .set_responses(vec![error_step("503 Service Unavailable")]);
+  fixture
+    .faux_b
+    .set_responses(vec![FauxResponseStep::Message(Box::new(
+      faux_assistant_message("backup answer", FauxAssistantMessageOptions::default()),
+    ))]);
+  let mut events = fixture.runtime.subscribe();
+  let message = drive(
+    &fixture.models,
+    &model,
+    vec![user_message(UserContent::Text("hello".to_owned()))],
+  )
+  .await;
+  assert_eq!(
+    (
+      message.provider.as_str(),
+      message.stop_reason,
+      message.error_message.as_deref()
+    ),
+    ("faux-a", StopReason::Error, Some("503 Service Unavailable"))
+  );
+  assert_eq!(switches(&mut events), Vec::<(String, u64)>::new());
+  assert_eq!(fixture.faux_b.get_pending_response_count(), 1);
 }
 
 /// Regression (user decision Q1/Q2, 2026-10-22): the primary fails, the
@@ -1185,34 +1188,34 @@ async fn a_sibling_without_credentials_never_receives_the_request() {
 /// tried with its error; before, the backup's error replaced it.
 #[tokio::test]
 async fn a_failed_failover_surfaces_the_primary_error_and_names_the_backup() {
-    let fixture = fixture(/*text_only*/ false);
-    let model = fixture.faux_a.get_model();
-    fixture
-        .faux_a
-        .set_responses(vec![error_step("503 Service Unavailable")]);
-    fixture
-        .faux_b
-        .set_responses(vec![error_step("401 invalid x-api-key")]);
-    let message = drive(
-        &fixture.models,
-        &model,
-        vec![user_message(UserContent::Text("hello".to_owned()))],
+  let fixture = fixture(/*text_only*/ false);
+  let model = fixture.faux_a.get_model();
+  fixture
+    .faux_a
+    .set_responses(vec![error_step("503 Service Unavailable")]);
+  fixture
+    .faux_b
+    .set_responses(vec![error_step("401 invalid x-api-key")]);
+  let message = drive(
+    &fixture.models,
+    &model,
+    vec![user_message(UserContent::Text("hello".to_owned()))],
+  )
+  .await;
+  assert_eq!(
+    (
+      message.stop_reason,
+      message.provider.as_str(),
+      message.error_message.as_deref()
+    ),
+    (
+      StopReason::Error,
+      "faux-a",
+      Some(
+        "503 Service Unavailable (failover to faux-b/shared-1 failed too: 401 invalid x-api-key)"
+      )
     )
-    .await;
-    assert_eq!(
-            (
-                message.stop_reason,
-                message.provider.as_str(),
-                message.error_message.as_deref()
-            ),
-            (
-                StopReason::Error,
-                "faux-a",
-                Some(
-                    "503 Service Unavailable (failover to faux-b/shared-1 failed too: 401 invalid x-api-key)"
-                )
-            )
-        );
+  );
 }
 
 /// The primary's far-reset quota block survives a backup's own failure:
@@ -1220,25 +1223,25 @@ async fn a_failed_failover_surfaces_the_primary_error_and_names_the_backup() {
 /// the credentials fixed), and the backup is named.
 #[tokio::test]
 async fn a_failed_failover_parks_on_the_primary_quota() {
-    let fixture = fixture(/*text_only*/ false);
-    let model = fixture.faux_a.get_model();
-    fixture.faux_a.set_responses(vec![quota_step(3_600_000)]);
-    fixture
-        .faux_b
-        .set_responses(vec![error_step("401 invalid x-api-key")]);
-    let message = drive(
-        &fixture.models,
-        &model,
-        vec![user_message(UserContent::Text("hello".to_owned()))],
-    )
-    .await;
-    let text = message.error_message.as_deref().unwrap_or_default();
-    assert!(
-        fixture.runtime.quota_park().is_some()
-            && text.contains("429 rate limit")
-            && text.ends_with("(failover to faux-b/shared-1 failed too: 401 invalid x-api-key)"),
-        "{text}"
-    );
+  let fixture = fixture(/*text_only*/ false);
+  let model = fixture.faux_a.get_model();
+  fixture.faux_a.set_responses(vec![quota_step(3_600_000)]);
+  fixture
+    .faux_b
+    .set_responses(vec![error_step("401 invalid x-api-key")]);
+  let message = drive(
+    &fixture.models,
+    &model,
+    vec![user_message(UserContent::Text("hello".to_owned()))],
+  )
+  .await;
+  let text = message.error_message.as_deref().unwrap_or_default();
+  assert!(
+    fixture.runtime.quota_park().is_some()
+      && text.contains("429 rate limit")
+      && text.ends_with("(failover to faux-b/shared-1 failed too: 401 invalid x-api-key)"),
+    "{text}"
+  );
 }
 
 /// User decision Q3: a backup's own quota block never parks the
@@ -1246,32 +1249,32 @@ async fn a_failed_failover_parks_on_the_primary_quota() {
 /// primary's LATEST failure surfaces (Q1) and names the backup.
 #[tokio::test]
 async fn a_backup_quota_block_never_parks() {
-    let settings = serde_json::json!({
-        "retry": { "failover": { "baseDelayMs": 1, "maxDelayMs": 4 } }
-    });
-    let fixture = fixture_set(/*text_only*/ false, "shared-1", &settings);
-    let model = fixture.faux_a.get_model();
-    fixture.faux_a.set_responses(vec![
-        error_step("503 Service Unavailable"),
-        error_step("503 still down"),
-    ]);
-    fixture.faux_b.set_responses(vec![quota_step(3_600_000)]);
-    let message = drive(
-        &fixture.models,
-        &model,
-        vec![user_message(UserContent::Text("hello".to_owned()))],
+  let settings = serde_json::json!({
+      "retry": { "failover": { "baseDelayMs": 1, "maxDelayMs": 4 } }
+  });
+  let fixture = fixture_set(/*text_only*/ false, "shared-1", &settings);
+  let model = fixture.faux_a.get_model();
+  fixture.faux_a.set_responses(vec![
+    error_step("503 Service Unavailable"),
+    error_step("503 still down"),
+  ]);
+  fixture.faux_b.set_responses(vec![quota_step(3_600_000)]);
+  let message = drive(
+    &fixture.models,
+    &model,
+    vec![user_message(UserContent::Text("hello".to_owned()))],
+  )
+  .await;
+  assert_eq!(
+    (
+      fixture.runtime.quota_park().is_none(),
+      message.error_message.as_deref()
+    ),
+    (
+      true,
+      Some("503 still down (failover to faux-b/shared-1 failed too: 429 rate limit)")
     )
-    .await;
-    assert_eq!(
-        (
-            fixture.runtime.quota_park().is_none(),
-            message.error_message.as_deref()
-        ),
-        (
-            true,
-            Some("503 still down (failover to faux-b/shared-1 failed too: 429 rate limit)")
-        )
-    );
+  );
 }
 
 /// Regression (FLOW's law drill on a1a682254): the primary's quota
@@ -1282,152 +1285,152 @@ async fn a_backup_quota_block_never_parks() {
 /// backup is named, and no recovery is reported.
 #[tokio::test]
 async fn a_pending_backup_after_a_switch_parks_on_the_primary_quota() {
-    let fixture = fixture(/*text_only*/ false);
-    let model = fixture.faux_a.get_model();
-    fixture.faux_a.set_responses(vec![quota_step(3_600_000)]);
-    let mut pending = faux_assistant_message("", FauxAssistantMessageOptions::default());
-    pending.stop_reason = StopReason::Pending;
-    fixture
-        .faux_b
-        .set_responses(vec![FauxResponseStep::Message(Box::new(pending))]);
-    let mut events = fixture.runtime.subscribe();
-    let message = drive(
-        &fixture.models,
-        &model,
-        vec![user_message(UserContent::Text("hello".to_owned()))],
-    )
-    .await;
-    let mut recovered = false;
-    while let Ok(event) = events.try_recv() {
-        if let ProviderWireEvent::AutoRetryEnd { success: true, .. } = event {
-            recovered = true;
-        }
+  let fixture = fixture(/*text_only*/ false);
+  let model = fixture.faux_a.get_model();
+  fixture.faux_a.set_responses(vec![quota_step(3_600_000)]);
+  let mut pending = faux_assistant_message("", FauxAssistantMessageOptions::default());
+  pending.stop_reason = StopReason::Pending;
+  fixture
+    .faux_b
+    .set_responses(vec![FauxResponseStep::Message(Box::new(pending))]);
+  let mut events = fixture.runtime.subscribe();
+  let message = drive(
+    &fixture.models,
+    &model,
+    vec![user_message(UserContent::Text("hello".to_owned()))],
+  )
+  .await;
+  let mut recovered = false;
+  while let Ok(event) = events.try_recv() {
+    if let ProviderWireEvent::AutoRetryEnd { success: true, .. } = event {
+      recovered = true;
     }
-    let text = message.error_message.as_deref().unwrap_or_default();
-    assert!(
-        fixture.runtime.quota_park().is_some()
-            && !recovered
-            && text.contains("429 rate limit")
-            && text.contains(" (failover to faux-b/shared-1 failed too: ")
-            && text.ends_with(')'),
-        "parked {:?}, recovered {recovered}: {text}",
-        fixture.runtime.quota_park().is_some()
-    );
+  }
+  let text = message.error_message.as_deref().unwrap_or_default();
+  assert!(
+    fixture.runtime.quota_park().is_some()
+      && !recovered
+      && text.contains("429 rate limit")
+      && text.contains(" (failover to faux-b/shared-1 failed too: ")
+      && text.ends_with(')'),
+    "parked {:?}, recovered {recovered}: {text}",
+    fixture.runtime.quota_park().is_some()
+  );
 }
 
 #[tokio::test]
 async fn a_raw_pending_sibling_keeps_the_primary_quota_and_names_the_failed_sibling() {
-    let fixture = fixture(/*text_only*/ false);
-    fixture.faux_a.set_responses(vec![quota_step(3_600_000)]);
-    // Bypass the faux provider's conversion of Pending to its own error.
-    fixture
-        .runtime
-        .inner
-        .originals
-        .lock()
-        .unwrap_or_else(poisoned)
-        .get_mut("faux-b")
-        .expect("sibling streams")
-        .1 = Arc::new(|_, _, _| raw_pending_stream());
-    let message = drive(&fixture.models, &fixture.faux_a.get_model(), Vec::new()).await;
-    assert_eq!(
-        (
-            message.stop_reason,
-            message.provider.as_str(),
-            fixture.runtime.quota_park().is_some()
-        ),
-        (StopReason::Error, "faux-a", true)
-    );
-    let error = message
-        .error_message
-        .expect("park reason and sibling error");
-    assert!(
-        error.ends_with("429 rate limit (failover to faux-b/shared-1 failed too: Unknown error)"),
-        "{error}"
-    );
+  let fixture = fixture(/*text_only*/ false);
+  fixture.faux_a.set_responses(vec![quota_step(3_600_000)]);
+  // Bypass the faux provider's conversion of Pending to its own error.
+  fixture
+    .runtime
+    .inner
+    .originals
+    .lock()
+    .unwrap_or_else(poisoned)
+    .get_mut("faux-b")
+    .expect("sibling streams")
+    .1 = Arc::new(|_, _, _| raw_pending_stream());
+  let message = drive(&fixture.models, &fixture.faux_a.get_model(), Vec::new()).await;
+  assert_eq!(
+    (
+      message.stop_reason,
+      message.provider.as_str(),
+      fixture.runtime.quota_park().is_some()
+    ),
+    (StopReason::Error, "faux-a", true)
+  );
+  let error = message
+    .error_message
+    .expect("park reason and sibling error");
+  assert!(
+    error.ends_with("429 rate limit (failover to faux-b/shared-1 failed too: Unknown error)"),
+    "{error}"
+  );
 }
 
 /// The switches a request made: each sibling's reference and wait.
 fn switches(events: &mut broadcast::Receiver<ProviderWireEvent>) -> Vec<(String, u64)> {
-    let mut seen = Vec::new();
-    while let Ok(event) = events.try_recv() {
-        match event {
-            ProviderWireEvent::AutoRetryStart {
-                backup_model,
-                delay_ms,
-                ..
-            } => seen.push((backup_model, delay_ms)),
-            ProviderWireEvent::AutoRetryEnd { .. } | ProviderWireEvent::PromptProgress(_) => {}
-        }
+  let mut seen = Vec::new();
+  while let Ok(event) = events.try_recv() {
+    match event {
+      ProviderWireEvent::AutoRetryStart {
+        backup_model,
+        delay_ms,
+        ..
+      } => seen.push((backup_model, delay_ms)),
+      ProviderWireEvent::AutoRetryEnd { .. } | ProviderWireEvent::PromptProgress(_) => {}
     }
-    seen
+  }
+  seen
 }
 
 #[tokio::test]
 async fn cancelling_a_return_wait_reports_the_siblings_current_failure() {
-    let fixture = fixture_set(
-        /*text_only*/ false,
-        "shared-1",
-        &serde_json::json!({
-            "retry": { "failover": { "baseDelayMs": 30000, "maxDelayMs": 30000 } }
-        }),
-    );
-    fixture
-        .faux_a
-        .set_responses(vec![error_step("503 primary")]);
-    fixture
-        .faux_b
-        .set_responses(vec![error_step("503 sibling")]);
-    let model = fixture.faux_a.get_model();
-    let inner = &fixture.runtime.inner;
-    let cancel = eukhe_chord::context::AbortController::new();
-    let carried = CarriedOptions {
-        signal: Some(cancel.signal()),
-        ..CarriedOptions::default()
-    };
-    let mut events = fixture.runtime.subscribe();
-    let dispatch = original_dispatch(inner, &model, carried.clone(), /*simple*/ true);
-    let stream = dispatch_request(
-        Arc::clone(inner),
-        model,
-        TranscriptContext::from_normalized_messages(Vec::new()),
-        dispatch,
-        carried,
-        /*simple*/ true,
-    );
-    let (first, second, message) = tokio::time::timeout(Duration::from_secs(5), async {
-        let first = events.recv().await.expect("switch to sibling");
-        let second = events.recv().await.expect("wait to return");
-        cancel.abort(None);
-        let message = stream.result().await;
-        (first, second, message)
-    })
-    .await
-    .expect("cancellation must interrupt the wait");
-    assert!(matches!(
-        first,
-        ProviderWireEvent::AutoRetryStart {
-            attempt: 1,
-            delay_ms: 0,
-            ..
-        }
-    ));
-    assert!(matches!(
-        second,
-        ProviderWireEvent::AutoRetryStart {
-            attempt: 2,
-            delay_ms: 30000,
-            ..
-        }
-    ));
-    assert_eq!(
-        (
-            message.stop_reason,
-            message.provider.as_str(),
-            message.error_message.as_deref()
-        ),
-        (StopReason::Aborted, "faux-b", Some("503 sibling"))
-    );
+  let fixture = fixture_set(
+    /*text_only*/ false,
+    "shared-1",
+    &serde_json::json!({
+        "retry": { "failover": { "baseDelayMs": 30000, "maxDelayMs": 30000 } }
+    }),
+  );
+  fixture
+    .faux_a
+    .set_responses(vec![error_step("503 primary")]);
+  fixture
+    .faux_b
+    .set_responses(vec![error_step("503 sibling")]);
+  let model = fixture.faux_a.get_model();
+  let inner = &fixture.runtime.inner;
+  let cancel = eukhe_chord::context::AbortController::new();
+  let carried = CarriedOptions {
+    signal: Some(cancel.signal()),
+    ..CarriedOptions::default()
+  };
+  let mut events = fixture.runtime.subscribe();
+  let dispatch = original_dispatch(inner, &model, carried.clone(), /*simple*/ true);
+  let stream = dispatch_request(
+    Arc::clone(inner),
+    model,
+    TranscriptContext::from_normalized_messages(Vec::new()),
+    dispatch,
+    carried,
+    /*simple*/ true,
+  );
+  let (first, second, message) = tokio::time::timeout(Duration::from_secs(5), async {
+    let first = events.recv().await.expect("switch to sibling");
+    let second = events.recv().await.expect("wait to return");
+    cancel.abort(None);
+    let message = stream.result().await;
+    (first, second, message)
+  })
+  .await
+  .expect("cancellation must interrupt the wait");
+  assert!(matches!(
+    first,
+    ProviderWireEvent::AutoRetryStart {
+      attempt: 1,
+      delay_ms: 0,
+      ..
+    }
+  ));
+  assert!(matches!(
+    second,
+    ProviderWireEvent::AutoRetryStart {
+      attempt: 2,
+      delay_ms: 30000,
+      ..
+    }
+  ));
+  assert_eq!(
+    (
+      message.stop_reason,
+      message.provider.as_str(),
+      message.error_message.as_deref()
+    ),
+    (StopReason::Aborted, "faux-b", Some("503 sibling"))
+  );
 }
 
 /// Regression (audit H3): two failing providers ping-ponged eight
@@ -1437,181 +1440,180 @@ async fn cancelling_a_return_wait_reports_the_siblings_current_failure() {
 /// `maxDelayMs`), and the switches stop at `maxRetries`.
 #[tokio::test]
 async fn failover_returns_to_a_provider_only_after_its_backoff() {
-    let settings = serde_json::json!({
-        "retry": { "failover": { "maxRetries": 6, "baseDelayMs": 1, "maxDelayMs": 4 } }
-    });
-    let fixture = fixture_set(/*text_only*/ false, "shared-1", &settings);
-    let model = fixture.faux_a.get_model();
-    let outage = || {
-        (0..8)
-            .map(|_| error_step("503 Service Unavailable"))
-            .collect()
-    };
-    fixture.faux_a.set_responses(outage());
-    fixture.faux_b.set_responses(outage());
-    let mut events = fixture.runtime.subscribe();
-    let message = drive(
-        &fixture.models,
-        &model,
-        vec![user_message(UserContent::Text("hello".to_owned()))],
-    )
-    .await;
-    assert_eq!(message.stop_reason, StopReason::Error);
-    let (a, b) = ("faux-a/shared-1".to_owned(), "faux-b/shared-1".to_owned());
-    assert_eq!(
-        switches(&mut events),
-        [
-            (b.clone(), 0),
-            (a.clone(), 1),
-            (b.clone(), 2),
-            (a.clone(), 4),
-            (b, 4),
-            (a, 4),
-        ]
-    );
+  let settings = serde_json::json!({
+      "retry": { "failover": { "maxRetries": 6, "baseDelayMs": 1, "maxDelayMs": 4 } }
+  });
+  let fixture = fixture_set(/*text_only*/ false, "shared-1", &settings);
+  let model = fixture.faux_a.get_model();
+  let outage = || {
+    (0..8)
+      .map(|_| error_step("503 Service Unavailable"))
+      .collect()
+  };
+  fixture.faux_a.set_responses(outage());
+  fixture.faux_b.set_responses(outage());
+  let mut events = fixture.runtime.subscribe();
+  let message = drive(
+    &fixture.models,
+    &model,
+    vec![user_message(UserContent::Text("hello".to_owned()))],
+  )
+  .await;
+  assert_eq!(message.stop_reason, StopReason::Error);
+  let (a, b) = ("faux-a/shared-1".to_owned(), "faux-b/shared-1".to_owned());
+  assert_eq!(
+    switches(&mut events),
+    [
+      (b.clone(), 0),
+      (a.clone(), 1),
+      (b.clone(), 2),
+      (a.clone(), 4),
+      (b, 4),
+      (a, 4),
+    ]
+  );
 }
 
 /// With no return backoff, a request that tried every provider of its
 /// chain gives up instead of sending it again at once (audit H3).
 #[tokio::test]
 async fn failover_never_returns_at_once() {
-    let settings = serde_json::json!({ "retry": { "failover": { "baseDelayMs": 0 } } });
-    let fixture = fixture_set(/*text_only*/ false, "shared-1", &settings);
-    let model = fixture.faux_a.get_model();
-    let outage = || {
-        (0..8)
-            .map(|_| error_step("503 Service Unavailable"))
-            .collect()
-    };
-    fixture.faux_a.set_responses(outage());
-    fixture.faux_b.set_responses(outage());
-    let mut events = fixture.runtime.subscribe();
-    let message = drive(
-        &fixture.models,
-        &model,
-        vec![user_message(UserContent::Text("hello".to_owned()))],
+  let settings = serde_json::json!({ "retry": { "failover": { "baseDelayMs": 0 } } });
+  let fixture = fixture_set(/*text_only*/ false, "shared-1", &settings);
+  let model = fixture.faux_a.get_model();
+  let outage = || {
+    (0..8)
+      .map(|_| error_step("503 Service Unavailable"))
+      .collect()
+  };
+  fixture.faux_a.set_responses(outage());
+  fixture.faux_b.set_responses(outage());
+  let mut events = fixture.runtime.subscribe();
+  let message = drive(
+    &fixture.models,
+    &model,
+    vec![user_message(UserContent::Text("hello".to_owned()))],
+  )
+  .await;
+  assert_eq!(
+    (
+      message.stop_reason,
+      switches(&mut events),
+      fixture.faux_a.get_pending_response_count(),
+      fixture.faux_b.get_pending_response_count(),
+    ),
+    (
+      StopReason::Error,
+      vec![("faux-b/shared-1".to_owned(), 0)],
+      7,
+      7
     )
-    .await;
-    assert_eq!(
-        (
-            message.stop_reason,
-            switches(&mut events),
-            fixture.faux_a.get_pending_response_count(),
-            fixture.faux_b.get_pending_response_count(),
-        ),
-        (
-            StopReason::Error,
-            vec![("faux-b/shared-1".to_owned(), 0)],
-            7,
-            7
-        )
-    );
+  );
 }
 
 /// A quota failure (the stream-failure diagnostic's `rate_limit` kind)
 /// with a provider-reported reset beyond the bounded wait.
 fn quota_step(reset_ms: u64) -> FauxResponseStep {
-    FauxResponseStep::factory(move |_, _, _, _| {
-        let mut details = JsonObject::new();
-        details.insert("kind".to_owned(), serde_json::json!("rate_limit"));
-        details.insert("retryAfterMs".to_owned(), serde_json::json!(reset_ms));
-        let mut message: AssistantMessage =
-            faux_assistant_message("", FauxAssistantMessageOptions::default());
-        message.stop_reason = StopReason::Error;
-        message.error_message = Some("429 rate limit".to_owned());
-        message.diagnostics = Some(vec![eukhe_types::pi_ai::AssistantMessageDiagnostic {
-            kind: eukhe_types::pi_ai::DiagnosticKind::ProviderStreamFailure,
-            error: None,
-            details: Some(details),
-        }]);
-        message.usage = Usage::default();
-        Ok(message)
-    })
+  FauxResponseStep::factory(move |_, _, _, _| {
+    let mut details = JsonObject::new();
+    details.insert("kind".to_owned(), serde_json::json!("rate_limit"));
+    details.insert("retryAfterMs".to_owned(), serde_json::json!(reset_ms));
+    let mut message: AssistantMessage =
+      faux_assistant_message("", FauxAssistantMessageOptions::default());
+    message.stop_reason = StopReason::Error;
+    message.error_message = Some("429 rate limit".to_owned());
+    message.diagnostics = Some(vec![eukhe_types::pi_ai::AssistantMessageDiagnostic {
+      kind: eukhe_types::pi_ai::DiagnosticKind::ProviderStreamFailure,
+      error: None,
+      details: Some(details),
+    }]);
+    message.usage = Usage::default();
+    Ok(message)
+  })
 }
 
 #[tokio::test]
 async fn a_quota_failure_with_a_far_reset_parks_until_the_reset() {
-    // No sibling provider: the quota failure reaches the park seam.
-    let fixture = fixture_with(/*text_only*/ false, "other-1");
-    let model = fixture.faux_a.get_model();
-    // A reset one hour out exceeds the default bounded wait (60s).
-    fixture.faux_a.set_responses(vec![quota_step(3_600_000)]);
-    let message = drive(
-        &fixture.models,
-        &model,
-        vec![user_message(UserContent::Text("hello".to_owned()))],
-    )
-    .await;
-    let parked = message.error_message.as_deref().unwrap_or_default();
-    assert!(
+  // No sibling provider: the quota failure reaches the park seam.
+  let fixture = fixture_with(/*text_only*/ false, "other-1");
+  let model = fixture.faux_a.get_model();
+  // A reset one hour out exceeds the default bounded wait (60s).
+  fixture.faux_a.set_responses(vec![quota_step(3_600_000)]);
+  let message = drive(
+    &fixture.models,
+    &model,
+    vec![user_message(UserContent::Text("hello".to_owned()))],
+  )
+  .await;
+  let parked = message.error_message.as_deref().unwrap_or_default();
+  assert!(
             parked.contains("Session parked until")
                 && parked.contains("and stays parked: no scheduler runs here to wake it, and the session is not saved (retry.provider.waitForUsage.pauseUntilReset): 429 rate limit"),
             "{parked}"
         );
-    assert!(fixture.runtime.quota_park().is_some());
-    // The wake job is armed in the session's scheduled-jobs store.
-    let store = AgentCronJobStore::new(fixture.dir.path().join("agent").join("cron-jobs.json"));
-    let wakes = store
-        .list()
-        .into_iter()
-        .filter(|job| job.label.as_deref() == Some(QUOTA_RESUME_CRON_LABEL))
-        .collect::<Vec<_>>();
-    assert_eq!(wakes.len(), 1, "{:?}", store.list());
-    assert_eq!(wakes[0].status, JobStatus::Active);
-    assert_eq!(wakes[0].prompt, QUOTA_RESUME_MARKER_TEXT);
-    // Regression (audit H4): the park dropped the failure's diagnostics,
-    // so its text ("429 rate limit") read as retryable and the harness
-    // resent the request to the blocked provider. The server's wait
-    // survives, the park adds its own, and no retry follows.
-    let kinds: Vec<&str> = message
-        .diagnostics
-        .iter()
-        .flatten()
-        .map(|diagnostic| diagnostic.kind.as_str())
-        .collect();
-    assert_eq!(
-        (
-            kinds,
-            eukhe_ai::utils::retry::server_retry_after_ms(&message),
-            is_retryable_assistant_error(&message),
-        ),
-        (
-            vec!["provider_stream_failure", QUOTA_PARK_DIAGNOSTIC],
-            Some(3_600_000.0),
-            false
-        )
-    );
+  assert!(fixture.runtime.quota_park().is_some());
+  // The wake job is armed in the session's scheduled-jobs store.
+  let store = AgentCronJobStore::new(fixture.dir.path().join("agent").join("cron-jobs.json"));
+  let wakes = store
+    .list()
+    .into_iter()
+    .filter(|job| job.label.as_deref() == Some(QUOTA_RESUME_CRON_LABEL))
+    .collect::<Vec<_>>();
+  assert_eq!(wakes.len(), 1, "{:?}", store.list());
+  assert_eq!(wakes[0].status, JobStatus::Active);
+  assert_eq!(wakes[0].prompt, QUOTA_RESUME_MARKER_TEXT);
+  // Regression (audit H4): the park dropped the failure's diagnostics,
+  // so its text ("429 rate limit") read as retryable and the harness
+  // resent the request to the blocked provider. The server's wait
+  // survives, the park adds its own, and no retry follows.
+  let kinds: Vec<&str> = message
+    .diagnostics
+    .iter()
+    .flatten()
+    .map(|diagnostic| diagnostic.kind.as_str())
+    .collect();
+  assert_eq!(
+    (
+      kinds,
+      eukhe_ai::utils::retry::server_retry_after_ms(&message),
+      is_retryable_assistant_error(&message),
+    ),
+    (
+      vec!["provider_stream_failure", QUOTA_PARK_DIAGNOSTIC],
+      Some(3_600_000.0),
+      false
+    )
+  );
 }
 
 /// A session whose embedding wired a scheduler (the daemon worker's hook
 /// arms the wake job's timer) says the park resumes on its own.
 #[tokio::test]
 async fn a_park_a_scheduler_wakes_will_resume_automatically() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let hook: crate::cron::rlm_heartbeat::RlmHeartbeatMutationHook =
-        Arc::new(|_| Box::pin(async {}));
-    let cron = crate::cron::rlm_heartbeat::KernelCronWiring {
-        store: Arc::new(AgentCronJobStore::new(dir.path().join("cron-jobs.json"))),
-        binding: None,
-        mutation_hook: Some(hook),
-    };
-    let fixture = fixture_wired(
-        false,
-        "faux-b",
-        "other-1",
-        &serde_json::json!({}),
-        Some(cron),
-    );
-    let model = fixture.faux_a.get_model();
-    fixture.faux_a.set_responses(vec![quota_step(3_600_000)]);
-    let message = drive(
-        &fixture.models,
-        &model,
-        vec![user_message(UserContent::Text("hello".to_owned()))],
-    )
-    .await;
-    let parked = message.error_message.as_deref().unwrap_or_default();
-    assert!(
+  let dir = tempfile::tempdir().expect("tempdir");
+  let hook: crate::cron::rlm_heartbeat::RlmHeartbeatMutationHook = Arc::new(|_| Box::pin(async {}));
+  let cron = crate::cron::rlm_heartbeat::KernelCronWiring {
+    store: Arc::new(AgentCronJobStore::new(dir.path().join("cron-jobs.json"))),
+    binding: None,
+    mutation_hook: Some(hook),
+  };
+  let fixture = fixture_wired(
+    false,
+    "faux-b",
+    "other-1",
+    &serde_json::json!({}),
+    Some(cron),
+  );
+  let model = fixture.faux_a.get_model();
+  fixture.faux_a.set_responses(vec![quota_step(3_600_000)]);
+  let message = drive(
+    &fixture.models,
+    &model,
+    vec![user_message(UserContent::Text("hello".to_owned()))],
+  )
+  .await;
+  let parked = message.error_message.as_deref().unwrap_or_default();
+  assert!(
         parked.contains(
             "(the reset plus 30 s) and will resume automatically (retry.provider.waitForUsage.pauseUntilReset): 429 rate limit"
         ),
@@ -1621,95 +1623,95 @@ async fn a_park_a_scheduler_wakes_will_resume_automatically() {
 
 #[tokio::test]
 async fn a_quota_reset_inside_the_bounded_wait_keeps_the_failure() {
-    let fixture = fixture_with(/*text_only*/ false, "other-1");
-    let model = fixture.faux_a.get_model();
-    fixture.faux_a.set_responses(vec![quota_step(1_000)]);
-    let message = drive(
-        &fixture.models,
-        &model,
-        vec![user_message(UserContent::Text("hello".to_owned()))],
-    )
-    .await;
-    assert_eq!(message.error_message.as_deref(), Some("429 rate limit"));
-    assert_eq!(fixture.runtime.quota_park(), None);
+  let fixture = fixture_with(/*text_only*/ false, "other-1");
+  let model = fixture.faux_a.get_model();
+  fixture.faux_a.set_responses(vec![quota_step(1_000)]);
+  let message = drive(
+    &fixture.models,
+    &model,
+    vec![user_message(UserContent::Text("hello".to_owned()))],
+  )
+  .await;
+  assert_eq!(message.error_message.as_deref(), Some("429 rate limit"));
+  assert_eq!(fixture.runtime.quota_park(), None);
 }
 
 #[tokio::test]
 async fn images_on_a_text_only_model_fail_with_the_image_model_refusal() {
-    let fixture = fixture(/*text_only*/ true);
-    let model = fixture.faux_a.get_model();
-    fixture
-        .faux_a
-        .set_responses(vec![FauxResponseStep::Message(Box::new(
-            faux_assistant_message("never reached", FauxAssistantMessageOptions::default()),
-        ))]);
-    let message = drive(
-        &fixture.models,
-        &model,
-        vec![user_message(UserContent::Blocks(vec![
-            eukhe_types::pi_ai::UserContentBlock::Text(TextContent::new("look")),
-            eukhe_types::pi_ai::UserContentBlock::Image(ImageContent {
-                data: "aGk=".to_owned(),
-                mime_type: "image/png".to_owned(),
-            }),
-        ]))],
-    )
-    .await;
-    assert_eq!(message.stop_reason, StopReason::Error);
-    let refusal = message.error_message.as_deref().unwrap_or_default();
-    assert!(
+  let fixture = fixture(/*text_only*/ true);
+  let model = fixture.faux_a.get_model();
+  fixture
+    .faux_a
+    .set_responses(vec![FauxResponseStep::Message(Box::new(
+      faux_assistant_message("never reached", FauxAssistantMessageOptions::default()),
+    ))]);
+  let message = drive(
+    &fixture.models,
+    &model,
+    vec![user_message(UserContent::Blocks(vec![
+      eukhe_types::pi_ai::UserContentBlock::Text(TextContent::new("look")),
+      eukhe_types::pi_ai::UserContentBlock::Image(ImageContent {
+        data: "aGk=".to_owned(),
+        mime_type: "image/png".to_owned(),
+      }),
+    ]))],
+  )
+  .await;
+  assert_eq!(message.stop_reason, StopReason::Error);
+  let refusal = message.error_message.as_deref().unwrap_or_default();
+  assert!(
             refusal.starts_with("This turn attaches images, but the selected model (faux-a/shared-1) does not accept image input.")
                 && refusal.contains("Set imageModel in settings.json"),
             "{refusal}"
         );
-    assert_eq!(fixture.faux_a.get_pending_response_count(), 1);
+  assert_eq!(fixture.faux_a.get_pending_response_count(), 1);
 }
 
 #[tokio::test]
 async fn a_successful_call_resumes_a_parked_session() {
-    let fixture = fixture_with(/*text_only*/ false, "other-1");
-    let model = fixture.faux_a.get_model();
-    // No harness is attached: the early-resume marker submission is
-    // skipped, but the park clears and the resume row path runs.
-    fixture
-        .runtime
-        .inner
-        .park
-        .lock()
-        .unwrap_or_else(poisoned)
-        .clone_from(&Some(ParkDocState {
-            resume_at_ms: now_millis() + 3_600_000,
-            park_count: 1,
-            job_id: None,
-            provider: Some("faux-a".to_owned()),
-            wake_retries: 0,
-        }));
-    assert!(fixture.runtime.quota_park().is_some());
-    fixture
-        .faux_a
-        .set_responses(vec![FauxResponseStep::Message(Box::new(
-            faux_assistant_message("back", FauxAssistantMessageOptions::default()),
-        ))]);
-    let message = drive(
-        &fixture.models,
-        &model,
-        vec![user_message(UserContent::Text("hello".to_owned()))],
-    )
-    .await;
-    assert_eq!(message.stop_reason, StopReason::Stop);
-    assert_eq!(fixture.runtime.quota_park(), None);
+  let fixture = fixture_with(/*text_only*/ false, "other-1");
+  let model = fixture.faux_a.get_model();
+  // No harness is attached: the early-resume marker submission is
+  // skipped, but the park clears and the resume row path runs.
+  fixture
+    .runtime
+    .inner
+    .park
+    .lock()
+    .unwrap_or_else(poisoned)
+    .clone_from(&Some(ParkDocState {
+      resume_at_ms: now_millis() + 3_600_000,
+      park_count: 1,
+      job_id: None,
+      provider: Some("faux-a".to_owned()),
+      wake_retries: 0,
+    }));
+  assert!(fixture.runtime.quota_park().is_some());
+  fixture
+    .faux_a
+    .set_responses(vec![FauxResponseStep::Message(Box::new(
+      faux_assistant_message("back", FauxAssistantMessageOptions::default()),
+    ))]);
+  let message = drive(
+    &fixture.models,
+    &model,
+    vec![user_message(UserContent::Text("hello".to_owned()))],
+  )
+  .await;
+  assert_eq!(message.stop_reason, StopReason::Stop);
+  assert_eq!(fixture.runtime.quota_park(), None);
 }
 
 fn raw_pending_stream() -> AssistantMessageEventStream {
-    let stream = create_assistant_message_event_stream();
-    let mut pending = faux_assistant_message("", FauxAssistantMessageOptions::default());
-    pending.stop_reason = StopReason::Pending;
-    stream.push(AssistantMessageEvent::Error {
-        reason: ErrorReason::Error,
-        error: pending,
-    });
-    stream.end(None);
-    stream
+  let stream = create_assistant_message_event_stream();
+  let mut pending = faux_assistant_message("", FauxAssistantMessageOptions::default());
+  pending.stop_reason = StopReason::Pending;
+  stream.push(AssistantMessageEvent::Error {
+    reason: ErrorReason::Error,
+    error: pending,
+  });
+  stream.end(None);
+  stream
 }
 
 /// The faux provider turns `pending` into its own missing-stop error.
@@ -1717,120 +1719,120 @@ fn raw_pending_stream() -> AssistantMessageEventStream {
 /// reach the caller as a successful answer.
 #[tokio::test]
 async fn a_raw_pending_terminal_surfaces_as_a_failure() {
-    let fixture = fixture(/*text_only*/ false);
-    let dispatch: OriginalDispatch = Arc::new(|_, _| raw_pending_stream());
-    let events = dispatch_request(
-        Arc::clone(&fixture.runtime.inner),
-        fixture.faux_a.get_model(),
-        TranscriptContext::from_normalized_messages(Vec::new()),
-        dispatch,
-        CarriedOptions::default(),
-        /*simple*/ true,
-    )
-    .events()
-    .collect::<Vec<_>>()
-    .await;
-    assert!(
-        matches!(
-            events.as_slice(),
-            [AssistantMessageEvent::Error {
-                reason: ErrorReason::Error,
-                error: AssistantMessage {
-                    stop_reason: StopReason::Pending,
-                    ..
-                },
-            }]
-        ),
-        "{events:?}"
-    );
+  let fixture = fixture(/*text_only*/ false);
+  let dispatch: OriginalDispatch = Arc::new(|_, _| raw_pending_stream());
+  let events = dispatch_request(
+    Arc::clone(&fixture.runtime.inner),
+    fixture.faux_a.get_model(),
+    TranscriptContext::from_normalized_messages(Vec::new()),
+    dispatch,
+    CarriedOptions::default(),
+    /*simple*/ true,
+  )
+  .events()
+  .collect::<Vec<_>>()
+  .await;
+  assert!(
+    matches!(
+      events.as_slice(),
+      [AssistantMessageEvent::Error {
+        reason: ErrorReason::Error,
+        error: AssistantMessage {
+          stop_reason: StopReason::Pending,
+          ..
+        },
+      }]
+    ),
+    "{events:?}"
+  );
 }
 
 /// The serving stream's prompt progress reaches the runtime's wire
 /// subscribers and still streams out to the caller.
 #[tokio::test]
 async fn prompt_progress_goes_to_the_wire_and_the_caller() {
-    let fixture = fixture(/*text_only*/ false);
-    let model = fixture.faux_a.get_model();
-    let progress = PromptProgress {
-        total: 4_096,
-        cache: 1_024,
-        processed: 2_048,
-        time_ms: 350,
-    };
-    let dispatch: OriginalDispatch = Arc::new(move |_model, _context| {
-        let stream = create_assistant_message_event_stream();
-        let message = faux_assistant_message("ok", FauxAssistantMessageOptions::default());
-        stream.push(AssistantMessageEvent::Start {
-            partial: message.clone().into(),
-        });
-        stream.push(AssistantMessageEvent::PromptProgress {
-            progress,
-            partial: message.clone().into(),
-        });
-        stream.push(AssistantMessageEvent::Done {
-            reason: DoneReason::Stop,
-            message: message.clone(),
-        });
-        stream.end(Some(message));
-        stream
+  let fixture = fixture(/*text_only*/ false);
+  let model = fixture.faux_a.get_model();
+  let progress = PromptProgress {
+    total: 4_096,
+    cache: 1_024,
+    processed: 2_048,
+    time_ms: 350,
+  };
+  let dispatch: OriginalDispatch = Arc::new(move |_model, _context| {
+    let stream = create_assistant_message_event_stream();
+    let message = faux_assistant_message("ok", FauxAssistantMessageOptions::default());
+    stream.push(AssistantMessageEvent::Start {
+      partial: message.clone().into(),
     });
-    let mut events = fixture.runtime.subscribe();
-    let kinds: Vec<&str> = dispatch_request(
-        Arc::clone(&fixture.runtime.inner),
-        model,
-        TranscriptContext::from_normalized_messages(vec![user_message(UserContent::Text(
-            "hello".to_owned(),
-        ))]),
-        dispatch,
-        CarriedOptions::default(),
-        /*simple*/ true,
-    )
-    .events()
-    .map(|event| event.type_name())
-    .collect()
-    .await;
-    assert_eq!(kinds, ["start", "prompt_progress", "done"]);
-    assert_eq!(
-        events.try_recv().expect("the progress event"),
-        ProviderWireEvent::PromptProgress(progress)
-    );
-    assert!(events.try_recv().is_err());
+    stream.push(AssistantMessageEvent::PromptProgress {
+      progress,
+      partial: message.clone().into(),
+    });
+    stream.push(AssistantMessageEvent::Done {
+      reason: DoneReason::Stop,
+      message: message.clone(),
+    });
+    stream.end(Some(message));
+    stream
+  });
+  let mut events = fixture.runtime.subscribe();
+  let kinds: Vec<&str> = dispatch_request(
+    Arc::clone(&fixture.runtime.inner),
+    model,
+    TranscriptContext::from_normalized_messages(vec![user_message(UserContent::Text(
+      "hello".to_owned(),
+    ))]),
+    dispatch,
+    CarriedOptions::default(),
+    /*simple*/ true,
+  )
+  .events()
+  .map(|event| event.type_name())
+  .collect()
+  .await;
+  assert_eq!(kinds, ["start", "prompt_progress", "done"]);
+  assert_eq!(
+    events.try_recv().expect("the progress event"),
+    ProviderWireEvent::PromptProgress(progress)
+  );
+  assert!(events.try_recv().is_err());
 }
 
 /// `faux-a` with two stored API-key accounts (`key ...111111` first).
 fn two_faux_a_accounts(fixture: &Fixture) {
-    std::fs::write(
-        fixture
-            .dir
-            .path()
-            .join("agent")
-            .join(crate::auth::AUTH_FILE_NAME),
-        serde_json::json!({ "faux-a": { "accounts": [
+  std::fs::write(
+    fixture
+      .dir
+      .path()
+      .join("agent")
+      .join(crate::auth::AUTH_FILE_NAME),
+    serde_json::json!({ "faux-a": { "accounts": [
             { "type": "api_key", "key": "sk-aaaa-111111", "identity": "key ...111111" },
             { "type": "api_key", "key": "sk-bbbb-222222", "identity": "key ...222222" },
         ] } })
-        .to_string(),
-    )
-    .expect("auth.json");
+    .to_string(),
+  )
+  .expect("auth.json");
 }
 
 /// The switches recorded, with each cause cut at the reset time it names
 /// (the clock's).
 fn account_switches_cut(fixture: &Fixture) -> Vec<(String, String, String)> {
-    fixture
-        .runtime
-        .account_switches()
-        .into_iter()
-        .map(|switch| {
-            let cause = switch
-                .cause
-                .split(" holds until ")
-                .next()
-                .unwrap_or_default()
-                .to_owned();
-            (switch.provider, switch.to, cause)
-        })
-        .collect()
+  fixture
+    .runtime
+    .account_switches()
+    .into_iter()
+    .map(|switch| {
+      let cause = switch
+        .cause
+        .split(" holds until ")
+        .next()
+        .unwrap_or_default()
+        .to_owned();
+      (switch.provider, switch.to, cause)
+    })
+    .collect()
 }
 
 /// Owner decision 2026-11-21: a limited account hands the request to
@@ -1839,101 +1841,101 @@ fn account_switches_cut(fixture: &Fixture) -> Vec<(String, String, String)> {
 /// switch is in the run's report.
 #[tokio::test]
 async fn a_limited_account_hands_the_request_to_its_sibling() {
-    let fixture = fixture_set(/*text_only*/ false, "solo-1", &two_configured_models());
-    two_faux_a_accounts(&fixture);
-    let model = fixture.faux_a.get_model();
-    fixture.faux_a.set_responses(vec![
-        quota_step(3_600_000),
-        FauxResponseStep::Message(Box::new(faux_assistant_message(
-            "sibling answer",
-            FauxAssistantMessageOptions::default(),
-        ))),
-    ]);
-    fixture
-        .faux_b
-        .set_responses(vec![FauxResponseStep::Message(Box::new(
-            faux_assistant_message("other model", FauxAssistantMessageOptions::default()),
-        ))]);
-    let message = drive(
-        &fixture.models,
-        &model,
-        vec![user_message(UserContent::Text("hello".to_owned()))],
+  let fixture = fixture_set(/*text_only*/ false, "solo-1", &two_configured_models());
+  two_faux_a_accounts(&fixture);
+  let model = fixture.faux_a.get_model();
+  fixture.faux_a.set_responses(vec![
+    quota_step(3_600_000),
+    FauxResponseStep::Message(Box::new(faux_assistant_message(
+      "sibling answer",
+      FauxAssistantMessageOptions::default(),
+    ))),
+  ]);
+  fixture
+    .faux_b
+    .set_responses(vec![FauxResponseStep::Message(Box::new(
+      faux_assistant_message("other model", FauxAssistantMessageOptions::default()),
+    ))]);
+  let message = drive(
+    &fixture.models,
+    &model,
+    vec![user_message(UserContent::Text("hello".to_owned()))],
+  )
+  .await;
+  assert_eq!(
+    (
+      message.provider.as_str(),
+      answer_text(&message),
+      account_switches_cut(&fixture),
+      fixture.runtime.model_moves(),
+      fixture.runtime.pinned_accounts().get("faux-a").cloned(),
+    ),
+    (
+      "faux-a",
+      "sibling answer".to_owned(),
+      vec![(
+        "faux-a".to_owned(),
+        "key ...222222".to_owned(),
+        "the usage limit of key ...111111".to_owned()
+      )],
+      Vec::new(),
+      Some("key ...222222".to_owned()),
     )
-    .await;
-    assert_eq!(
-        (
-            message.provider.as_str(),
-            answer_text(&message),
-            account_switches_cut(&fixture),
-            fixture.runtime.model_moves(),
-            fixture.runtime.pinned_accounts().get("faux-a").cloned(),
-        ),
-        (
-            "faux-a",
-            "sibling answer".to_owned(),
-            vec![(
-                "faux-a".to_owned(),
-                "key ...222222".to_owned(),
-                "the usage limit of key ...111111".to_owned()
-            )],
-            Vec::new(),
-            Some("key ...222222".to_owned()),
-        )
-    );
+  );
 }
 
 /// Every account limited past the wait: the request goes to the model
 /// fallback with the earliest reset, after the account switch.
 #[tokio::test]
 async fn every_account_limited_hands_the_request_to_the_model_fallback() {
-    let fixture = fixture_set(/*text_only*/ false, "solo-1", &two_configured_models());
-    two_faux_a_accounts(&fixture);
-    let model = fixture.faux_a.get_model();
-    fixture
-        .faux_a
-        .set_responses(vec![quota_step(3_600_000), quota_step(7_200_000)]);
-    fixture
-        .faux_b
-        .set_responses(vec![FauxResponseStep::Message(Box::new(
-            faux_assistant_message("fallback answer", FauxAssistantMessageOptions::default()),
-        ))]);
-    let message = drive(
-        &fixture.models,
-        &model,
-        vec![user_message(UserContent::Text("hello".to_owned()))],
+  let fixture = fixture_set(/*text_only*/ false, "solo-1", &two_configured_models());
+  two_faux_a_accounts(&fixture);
+  let model = fixture.faux_a.get_model();
+  fixture
+    .faux_a
+    .set_responses(vec![quota_step(3_600_000), quota_step(7_200_000)]);
+  fixture
+    .faux_b
+    .set_responses(vec![FauxResponseStep::Message(Box::new(
+      faux_assistant_message("fallback answer", FauxAssistantMessageOptions::default()),
+    ))]);
+  let message = drive(
+    &fixture.models,
+    &model,
+    vec![user_message(UserContent::Text("hello".to_owned()))],
+  )
+  .await;
+  let moves: Vec<(String, String, bool)> = fixture
+    .runtime
+    .model_moves()
+    .into_iter()
+    .map(|moved| {
+      let quota = moved
+        .reason
+        .starts_with("the usage limit of faux-a holds until ");
+      (moved.from, moved.to, quota)
+    })
+    .collect();
+  assert_eq!(
+    (
+      message.provider.as_str(),
+      answer_text(&message),
+      account_switches_cut(&fixture),
+      moves,
+    ),
+    (
+      "faux-b",
+      "fallback answer".to_owned(),
+      vec![(
+        "faux-a".to_owned(),
+        "key ...222222".to_owned(),
+        "the usage limit of key ...111111".to_owned()
+      )],
+      vec![(
+        "faux-a/shared-1".to_owned(),
+        "faux-b/solo-1".to_owned(),
+        true
+      )],
     )
-    .await;
-    let moves: Vec<(String, String, bool)> = fixture
-        .runtime
-        .model_moves()
-        .into_iter()
-        .map(|moved| {
-            let quota = moved
-                .reason
-                .starts_with("the usage limit of faux-a holds until ");
-            (moved.from, moved.to, quota)
-        })
-        .collect();
-    assert_eq!(
-        (
-            message.provider.as_str(),
-            answer_text(&message),
-            account_switches_cut(&fixture),
-            moves,
-        ),
-        (
-            "faux-b",
-            "fallback answer".to_owned(),
-            vec![(
-                "faux-a".to_owned(),
-                "key ...222222".to_owned(),
-                "the usage limit of key ...111111".to_owned()
-            )],
-            vec![(
-                "faux-a/shared-1".to_owned(),
-                "faux-b/solo-1".to_owned(),
-                true
-            )],
-        )
-    );
+  );
 }

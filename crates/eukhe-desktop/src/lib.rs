@@ -35,18 +35,18 @@ use linux as platform;
 use macos as platform;
 
 pub use applications::{
-    Activation, AppError, AppQuery, AppScope, AppState, Application, DocumentRoute, OpenRequest,
-    Opened,
+  Activation, AppError, AppQuery, AppScope, AppState, Application, DocumentRoute, OpenRequest,
+  Opened,
 };
 pub use ax::{
-    Availability, ElementRef, FindQuery, FoundNode, RefSyntax, Role, Selection, TextLines, Tree,
-    TreeOptions, TreeScope, Truncation,
+  Availability, ElementRef, FindQuery, FoundNode, RefSyntax, Role, Selection, TextLines, Tree,
+  TreeOptions, TreeScope, Truncation,
 };
 pub use backend::{ClickCount, ClickCountRange, MouseButton};
 pub use control::default_input_lock;
 pub use error::{
-    Detail, Done, Effect, ElementError, Error, Feature, FieldReads, Holder, Interruption,
-    Intervention, Permission, Readback, Refusal, StaleCause, StaleRef, Unverified, WindowError,
+  Detail, Done, Effect, ElementError, Error, Feature, FieldReads, Holder, Interruption,
+  Intervention, Permission, Readback, Refusal, StaleCause, StaleRef, Unverified, WindowError,
 };
 pub use frame::{FrameError, Screenshot};
 pub use geometry::{ElementBounds, FramePoint, GlobalPoint, GlobalRect, PixelSize, ScrollDelta};
@@ -54,11 +54,11 @@ pub use keys::{Chord, FunctionKey, Key, KeyError, Modifier, Modifiers};
 pub use menus::{Check, MenuError, MenuItem, MenuPath, Offered, OfferedItem, Submenu, Tier};
 pub use roster::{Listing, RosterWindow};
 pub use session::{
-    ActReport, Desktop, Executor, KeyTarget, Observation, ObserveOptions, PointTarget, Reader,
-    SessionOptions, Step,
+  ActReport, Desktop, Executor, KeyTarget, Observation, ObserveOptions, PointTarget, Reader,
+  SessionOptions, Step,
 };
 pub use text_range::{Context, SelectPart, TextRangeError, TextSelectRequest, TextSelection};
 pub use types::{
-    Access, BackendKind, Capabilities, DisplayPower, Focus, ImageCaps, Lock, Pid, ScreenState,
-    SecureInput, Support, Takeover, Window, WindowFilter, WindowId, WindowSelector, WindowSummary,
+  Access, BackendKind, Capabilities, DisplayPower, Focus, ImageCaps, Lock, Pid, ScreenState,
+  SecureInput, Support, Takeover, Window, WindowFilter, WindowId, WindowSelector, WindowSummary,
 };

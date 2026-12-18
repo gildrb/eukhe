@@ -21,16 +21,16 @@ use daemon::supervisor_command;
 use process::Daemon;
 
 fn spawn_daemon(socket: &Path, agent_dir: &Path, (key, value): (&str, &str)) -> Daemon {
-    Daemon::spawn_bound(
-        supervisor_command(socket, agent_dir)
-            .env(
-                eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
-                "15000",
-            )
-            .env(key, value),
-        socket,
-        Duration::from_secs(10),
-    )
+  Daemon::spawn_bound(
+    supervisor_command(socket, agent_dir)
+      .env(
+        eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
+        "15000",
+      )
+      .env(key, value),
+    socket,
+    Duration::from_secs(10),
+  )
 }
 
 #[path = "support/command_client.rs"]
@@ -40,167 +40,166 @@ type Client = command_client::Client<20, 20, 5>;
 /// The active session id a create response answered (the summary's `id`,
 /// the same id that names the worker's stderr log).
 fn create_session(client: &mut Client, request_id: &str, config: &Value) -> String {
-    client.send_command(request_id, &json!({ "type": "create", "config": config }));
-    let created = client.read_response(request_id);
-    assert_eq!(created["success"], true, "create failed: {created}");
-    created["data"]["id"]
-        .as_str()
-        .or_else(|| created["data"]["sessionId"].as_str())
-        .expect("session id in create response")
-        .to_string()
+  client.send_command(request_id, &json!({ "type": "create", "config": config }));
+  let created = client.read_response(request_id);
+  assert_eq!(created["success"], true, "create failed: {created}");
+  created["data"]["id"]
+    .as_str()
+    .or_else(|| created["data"]["sessionId"].as_str())
+    .expect("session id in create response")
+    .to_string()
 }
 
 fn write_script(dir: &Path, responses: &[&str]) -> PathBuf {
-    let script_path = dir.join("engine-script.json");
-    let scripted: Vec<Value> = responses
-        .iter()
-        .map(|text| json!({ "text": text }))
-        .collect();
-    std::fs::write(&script_path, json!({ "responses": scripted }).to_string())
-        .expect("write script");
-    script_path
+  let script_path = dir.join("engine-script.json");
+  let scripted: Vec<Value> = responses
+    .iter()
+    .map(|text| json!({ "text": text }))
+    .collect();
+  std::fs::write(&script_path, json!({ "responses": scripted }).to_string()).expect("write script");
+  script_path
 }
 
 /// The worker stderr logs currently in the daemon's logs dir.
 fn worker_stderr_logs(agent_dir: &Path) -> Vec<String> {
-    std::fs::read_dir(agent_dir.join("logs"))
-        .expect("logs dir exists")
-        .filter_map(std::result::Result::ok)
-        .map(|entry| entry.file_name().to_string_lossy().to_string())
-        .filter(|name| name.starts_with("worker-") && name.ends_with(".stderr.log"))
-        .collect()
+  std::fs::read_dir(agent_dir.join("logs"))
+    .expect("logs dir exists")
+    .filter_map(std::result::Result::ok)
+    .map(|entry| entry.file_name().to_string_lossy().to_string())
+    .filter(|name| name.starts_with("worker-") && name.ends_with(".stderr.log"))
+    .collect()
 }
 
 #[test]
 fn worker_stderr_lands_in_the_per_worker_log_and_prunes_retention() {
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let socket = dir.path().join("daemon.sock");
-    let agent_dir = dir.path().join("agent");
-    std::fs::create_dir_all(agent_dir.join("logs")).expect("logs dir");
-    // Retention pressure: more leftover logs than the daemon keeps, each
-    // older than anything this run writes (backdated mtimes, the
-    // session-archive test convention).
-    for index in 0..70 {
-        let path = agent_dir
-            .join("logs")
-            .join(format!("worker-old{index:03}.stderr.log"));
-        std::fs::write(&path, "leftover from an earlier daemon run\n").expect("leftover log");
-        let mtime = filetime::FileTime::from_unix_time(i64::from(index), 0);
-        filetime::set_file_mtime(&path, mtime).expect("set mtime");
-    }
-    // EUKHE_DAEMON_DEBUG makes the real worker narrate its boot on stderr
-    // (accepted connection, auth ok): the capture's observable content.
-    let _daemon = spawn_daemon(&socket, &agent_dir, ("EUKHE_DAEMON_DEBUG", "1"));
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let socket = dir.path().join("daemon.sock");
+  let agent_dir = dir.path().join("agent");
+  std::fs::create_dir_all(agent_dir.join("logs")).expect("logs dir");
+  // Retention pressure: more leftover logs than the daemon keeps, each
+  // older than anything this run writes (backdated mtimes, the
+  // session-archive test convention).
+  for index in 0..70 {
+    let path = agent_dir
+      .join("logs")
+      .join(format!("worker-old{index:03}.stderr.log"));
+    std::fs::write(&path, "leftover from an earlier daemon run\n").expect("leftover log");
+    let mtime = filetime::FileTime::from_unix_time(i64::from(index), 0);
+    filetime::set_file_mtime(&path, mtime).expect("set mtime");
+  }
+  // EUKHE_DAEMON_DEBUG makes the real worker narrate its boot on stderr
+  // (accepted connection, auth ok): the capture's observable content.
+  let _daemon = spawn_daemon(&socket, &agent_dir, ("EUKHE_DAEMON_DEBUG", "1"));
 
-    let script_path = write_script(dir.path(), &["first scripted"]);
-    let create_config = json!({
-        "cwd": dir.path().to_string_lossy(),
-        "sessionDir": agent_dir.join("sessions").to_string_lossy(),
-        "script": script_path.to_string_lossy(),
-    });
-    let mut client = Client::connect_checked(&socket);
-    let session_id = create_session(&mut client, "c1", &create_config);
+  let script_path = write_script(dir.path(), &["first scripted"]);
+  let create_config = json!({
+      "cwd": dir.path().to_string_lossy(),
+      "sessionDir": agent_dir.join("sessions").to_string_lossy(),
+      "script": script_path.to_string_lossy(),
+  });
+  let mut client = Client::connect_checked(&socket);
+  let session_id = create_session(&mut client, "c1", &create_config);
 
-    let log_path = agent_dir
-        .join("logs")
-        .join(format!("worker-{session_id}.stderr.log"));
-    let contents =
-        std::fs::read_to_string(&log_path).expect("worker stderr log for the created session");
-    assert!(
-        contents.contains("auth ok"),
-        "the worker's stderr output is in its per-worker log: {contents}"
-    );
+  let log_path = agent_dir
+    .join("logs")
+    .join(format!("worker-{session_id}.stderr.log"));
+  let contents =
+    std::fs::read_to_string(&log_path).expect("worker stderr log for the created session");
+  assert!(
+    contents.contains("auth ok"),
+    "the worker's stderr output is in its per-worker log: {contents}"
+  );
 
-    // The spawn-time prune kept the newest logs only: the aged leftovers
-    // collapse to the retention cap, and this run's fresh log rides above
-    // it inside the prune-protection window (never a prune target while
-    // its launch could still be settling).
-    let remaining = worker_stderr_logs(&agent_dir);
-    assert!(remaining.len() <= 65, "retention is bounded: {remaining:?}");
-    assert!(remaining.contains(&format!("worker-{session_id}.stderr.log")));
-    assert!(
-        remaining.iter().any(|name| name.starts_with("worker-old")),
-        "the retention cap keeps room for the fresh log without wiping recent history"
-    );
-    assert!(
-        !remaining.contains(&"worker-old000.stderr.log".to_string()),
-        "the oldest leftover was pruned: {remaining:?}"
-    );
+  // The spawn-time prune kept the newest logs only: the aged leftovers
+  // collapse to the retention cap, and this run's fresh log rides above
+  // it inside the prune-protection window (never a prune target while
+  // its launch could still be settling).
+  let remaining = worker_stderr_logs(&agent_dir);
+  assert!(remaining.len() <= 65, "retention is bounded: {remaining:?}");
+  assert!(remaining.contains(&format!("worker-{session_id}.stderr.log")));
+  assert!(
+    remaining.iter().any(|name| name.starts_with("worker-old")),
+    "the retention cap keeps room for the fresh log without wiping recent history"
+  );
+  assert!(
+    !remaining.contains(&"worker-old000.stderr.log".to_string()),
+    "the oldest leftover was pruned: {remaining:?}"
+  );
 }
 
 #[test]
 fn never_ready_worker_failure_carries_the_captured_stderr_tail() {
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let socket_dir = dir.path().join("sockets");
-    let socket = socket_dir.join("daemon.sock");
-    let agent_dir = dir.path().join("agent");
-    std::fs::create_dir_all(&agent_dir).expect("agent dir");
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let socket_dir = dir.path().join("sockets");
+  let socket = socket_dir.join("daemon.sock");
+  let agent_dir = dir.path().join("agent");
+  std::fs::create_dir_all(&agent_dir).expect("agent dir");
 
-    // The supervisor reads this override at launch time
-    // (`WORKER_CONNECT_TIMEOUT_ENV`, crate-private): a short probe budget
-    // turns the dead worker into the not-ready failure in seconds instead
-    // of the default launch window.
-    let _daemon = spawn_daemon(
-        &socket,
-        &agent_dir,
-        ("EUKHE_DAEMON_WORKER_CONNECT_TIMEOUT_MS", "2000"),
-    );
-    // Worker sockets live beside the supervisor's: once the supervisor is
-    // bound, its socket dir moves aside (a socket file's listener keeps
-    // serving through the moved path; a Linux abstract name stays the
-    // original path) and a plain file takes the dir's place, so the
-    // worker's socket dir is un-creatable (ENOTDIR, even for root) and
-    // the real worker dies at its socket-path preparation with the
-    // failure on stderr — the exact silent death the capture exists for.
-    let served_dir = dir.path().join("served");
-    std::fs::rename(&socket_dir, &served_dir).expect("move the socket dir aside");
-    std::fs::write(&socket_dir, "the worker's socket dir would live here\n")
-        .expect("write socket dir file");
+  // The supervisor reads this override at launch time
+  // (`WORKER_CONNECT_TIMEOUT_ENV`, crate-private): a short probe budget
+  // turns the dead worker into the not-ready failure in seconds instead
+  // of the default launch window.
+  let _daemon = spawn_daemon(
+    &socket,
+    &agent_dir,
+    ("EUKHE_DAEMON_WORKER_CONNECT_TIMEOUT_MS", "2000"),
+  );
+  // Worker sockets live beside the supervisor's: once the supervisor is
+  // bound, its socket dir moves aside (a socket file's listener keeps
+  // serving through the moved path; a Linux abstract name stays the
+  // original path) and a plain file takes the dir's place, so the
+  // worker's socket dir is un-creatable (ENOTDIR, even for root) and
+  // the real worker dies at its socket-path preparation with the
+  // failure on stderr — the exact silent death the capture exists for.
+  let served_dir = dir.path().join("served");
+  std::fs::rename(&socket_dir, &served_dir).expect("move the socket dir aside");
+  std::fs::write(&socket_dir, "the worker's socket dir would live here\n")
+    .expect("write socket dir file");
 
-    let script_path = write_script(dir.path(), &["never reached"]);
-    let create_config = json!({
-        "cwd": dir.path().to_string_lossy(),
-        "sessionDir": agent_dir.join("sessions").to_string_lossy(),
-        "script": script_path.to_string_lossy(),
-    });
-    let served_socket = if eukhe_types::platform::transport::ENDPOINTS_ARE_FILES {
-        served_dir.join("daemon.sock")
-    } else {
-        socket
-    };
-    let mut client = Client::connect_checked(&served_socket);
-    client.send_command("c1", &json!({ "type": "create", "config": create_config }));
-    let failed = client.read_response("c1");
-    assert_eq!(failed["success"], false, "create must fail: {failed}");
-    let message = failed["error"].as_str().expect("error message");
-    assert!(
-        message.starts_with("session worker "),
-        "names the worker first: {message}"
-    );
-    assert!(
-        message.contains("did not come up in time"),
-        "the not-ready headline: {message}"
-    );
-    assert!(
-        message.contains("session worker stderr ("),
-        "carries the captured stderr tail block: {message}"
-    );
-    assert!(
-        message.contains("Error:"),
-        "the tail holds the worker's dying stderr: {message}"
-    );
+  let script_path = write_script(dir.path(), &["never reached"]);
+  let create_config = json!({
+      "cwd": dir.path().to_string_lossy(),
+      "sessionDir": agent_dir.join("sessions").to_string_lossy(),
+      "script": script_path.to_string_lossy(),
+  });
+  let served_socket = if eukhe_types::platform::transport::ENDPOINTS_ARE_FILES {
+    served_dir.join("daemon.sock")
+  } else {
+    socket
+  };
+  let mut client = Client::connect_checked(&served_socket);
+  client.send_command("c1", &json!({ "type": "create", "config": create_config }));
+  let failed = client.read_response("c1");
+  assert_eq!(failed["success"], false, "create must fail: {failed}");
+  let message = failed["error"].as_str().expect("error message");
+  assert!(
+    message.starts_with("session worker "),
+    "names the worker first: {message}"
+  );
+  assert!(
+    message.contains("did not come up in time"),
+    "the not-ready headline: {message}"
+  );
+  assert!(
+    message.contains("session worker stderr ("),
+    "carries the captured stderr tail block: {message}"
+  );
+  assert!(
+    message.contains("Error:"),
+    "the tail holds the worker's dying stderr: {message}"
+  );
 
-    // The same evidence stays on disk in the per-worker log.
-    let logs = worker_stderr_logs(&agent_dir);
-    assert_eq!(logs.len(), 1, "one launch, one captured log: {logs:?}");
-    let contents = std::fs::read_to_string(agent_dir.join("logs").join(&logs[0]))
-        .expect("read worker stderr log");
-    assert!(
-        contents.contains("Error:"),
-        "the worker's stderr landed in the file: {contents}"
-    );
-    assert!(
-        message.contains(&logs[0]),
-        "the tail names the log it read: {message}"
-    );
+  // The same evidence stays on disk in the per-worker log.
+  let logs = worker_stderr_logs(&agent_dir);
+  assert_eq!(logs.len(), 1, "one launch, one captured log: {logs:?}");
+  let contents =
+    std::fs::read_to_string(agent_dir.join("logs").join(&logs[0])).expect("read worker stderr log");
+  assert!(
+    contents.contains("Error:"),
+    "the worker's stderr landed in the file: {contents}"
+  );
+  assert!(
+    message.contains(&logs[0]),
+    "the tail names the log it read: {message}"
+  );
 }

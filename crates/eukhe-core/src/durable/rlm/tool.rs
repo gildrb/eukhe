@@ -34,9 +34,9 @@ use eukhe_chord::context::Context;
 use eukhe_chord::json::JsonValue;
 use eukhe_durable::harness::define::define_tool;
 use eukhe_durable::harness::types::{
-    OmittedAt, OmittedOutput, OutputRetain, ToolDiagnostic, ToolDiagnosticSeverity,
-    ToolExecutionApi, ToolExecutionApiExt, ToolExecutionMode, ToolExecutionResult, ToolOutputChunk,
-    ToolRegistration, ToolReplay,
+  OmittedAt, OmittedOutput, OutputRetain, ToolDiagnostic, ToolDiagnosticSeverity, ToolExecutionApi,
+  ToolExecutionApiExt, ToolExecutionMode, ToolExecutionResult, ToolOutputChunk, ToolRegistration,
+  ToolReplay,
 };
 use eukhe_durable::harness::{OutputLimits, Truncation};
 use eukhe_durable::session::{SessionError, SessionResult};
@@ -55,9 +55,8 @@ use crate::durable::jobs::{self, Job, JobEvent, JobKind, JobSpec, Wait};
 use crate::durable::runner::{Gate, Runner};
 use crate::kernel::cancellation::AbortSignal as KernelAbortSignal;
 use crate::kernel::shared::{
-    CellJob, ExecuteOptions, ExecuteResult, ExecuteStatus, KernelAttachment,
-    KernelSentAgentMessage, LateSentAgentMessageCallback, OutputSink, StreamCallback, StreamName,
-    KERNEL_ABORT_GRACE_MS,
+  CellJob, ExecuteOptions, ExecuteResult, ExecuteStatus, KernelAttachment, KernelSentAgentMessage,
+  LateSentAgentMessageCallback, OutputSink, StreamCallback, StreamName, KERNEL_ABORT_GRACE_MS,
 };
 use crate::kernel::state_snapshot::snapshot_path_in;
 use crate::kernel::KernelBootstrapProgressHandler;
@@ -78,354 +77,354 @@ const PYTHON_VERSION: &str = "python@1";
 /// The `python` tool schema: the shared `i`, then `code`.
 #[must_use]
 pub fn python_parameters() -> TSchema {
-    crate::durable::tool_contract::parameters(1, [("code", Type::string())])
+  crate::durable::tool_contract::parameters(1, [("code", Type::string())])
 }
 
 /// The `python` registration: sequential (the kernel is single-threaded),
 /// never replayed after a crash (a cell may have partially run), and a
 /// [`Runner`] of `exec`.
 pub(crate) fn python_tool(runtime: &Arc<RlmRuntime>) -> Arc<ToolRegistration> {
-    let runtime = Arc::clone(runtime);
-    let runner = Runner {
-        caps: ShellEffects::of(&[ShellEffect::Exec]),
-        gate: Gate::EachCall,
-    };
-    let mut registration = ToolRegistration::new(
-        PYTHON_TOOL_NAME,
-        PYTHON_TOOL_DESCRIPTION,
-        python_parameters(),
-        move |args: PiJsonValue, api: Arc<dyn ToolExecutionApi>, cx: Context| {
-            let runtime = Arc::clone(&runtime);
-            async move { execute(&runtime, &args, api, &cx).await }
-        },
-    );
-    registration.execution_mode = Some(ToolExecutionMode::Sequential);
-    // The settled text is bounded once, here (`bounded_output`), to the
-    // call's truncation. The running output's live copy keeps its end, so
-    // the live view shows where errors are.
-    registration.truncation = Truncation::On(OutputLimits {
-        retain: OutputRetain::Tail,
-        ..OutputLimits::default()
-    });
-    registration.replay = Some(ToolReplay::Unsafe);
-    registration.extra = Some(Arc::new(runner));
-    define_tool(registration)
+  let runtime = Arc::clone(runtime);
+  let runner = Runner {
+    caps: ShellEffects::of(&[ShellEffect::Exec]),
+    gate: Gate::EachCall,
+  };
+  let mut registration = ToolRegistration::new(
+    PYTHON_TOOL_NAME,
+    PYTHON_TOOL_DESCRIPTION,
+    python_parameters(),
+    move |args: PiJsonValue, api: Arc<dyn ToolExecutionApi>, cx: Context| {
+      let runtime = Arc::clone(&runtime);
+      async move { execute(&runtime, &args, api, &cx).await }
+    },
+  );
+  registration.execution_mode = Some(ToolExecutionMode::Sequential);
+  // The settled text is bounded once, here (`bounded_output`), to the
+  // call's truncation. The running output's live copy keeps its end, so
+  // the live view shows where errors are.
+  registration.truncation = Truncation::On(OutputLimits {
+    retain: OutputRetain::Tail,
+    ..OutputLimits::default()
+  });
+  registration.replay = Some(ToolReplay::Unsafe);
+  registration.extra = Some(Arc::new(runner));
+  define_tool(registration)
 }
 
 fn session_error(error: &anyhow::Error) -> SessionError {
-    SessionError::error(format!("{error:#}"))
+  SessionError::error(format!("{error:#}"))
 }
 
 /// The call's abort as the error the Harness treats as an abort.
 pub(crate) fn aborted(cx: &Context) -> Option<SessionError> {
-    cx.abort_signal()
-        .and_then(|signal| signal.reason())
-        .map(SessionError::Aborted)
+  cx.abort_signal()
+    .and_then(|signal| signal.reason())
+    .map(SessionError::Aborted)
 }
 
 /// A model-facing error result (the old agent loop's `AgentToolResult::error`).
 fn error_result(message: String) -> ToolExecutionResult {
-    ToolExecutionResult {
-        output: Some(vec![UserContentBlock::Text(TextContent::new(message))]),
-        is_error: Some(true),
-        ..ToolExecutionResult::default()
-    }
+  ToolExecutionResult {
+    output: Some(vec![UserContentBlock::Text(TextContent::new(message))]),
+    is_error: Some(true),
+    ..ToolExecutionResult::default()
+  }
 }
 
 /// A failed boot and a failed execution both defer to the call's abort.
 fn kernel_failure(cx: &Context, error: &anyhow::Error) -> SessionResult<ToolExecutionResult> {
-    match aborted(cx) {
-        Some(abort) => Err(abort),
-        None => Ok(error_result(format!("{error:#}"))),
-    }
+  match aborted(cx) {
+    Some(abort) => Err(abort),
+    None => Ok(error_result(format!("{error:#}"))),
+  }
 }
 
 /// Resolves when the call aborts; never for a call without an abort signal.
 pub(crate) async fn call_aborted(cx: &Context) {
-    match cx.abort_signal() {
-        Some(signal) => {
-            signal.cancelled().await;
-        }
-        None => std::future::pending().await,
+  match cx.abort_signal() {
+    Some(signal) => {
+      signal.cancelled().await;
     }
+    None => std::future::pending().await,
+  }
 }
 
 /// What a detached cell's job is called where it is listed (`jobs.list`,
 /// the pending work the TUI shows): the call's intent, else the cell's
 /// first code line.
 fn cell_label(args: &PiJsonValue, code: &str) -> String {
-    args.get("i")
-        .and_then(PiJsonValue::as_str)
-        .map(str::trim)
-        .filter(|intent| !intent.is_empty())
-        .or_else(|| code.lines().map(str::trim).find(|line| !line.is_empty()))
-        .unwrap_or(PYTHON_TOOL_NAME)
-        .to_owned()
+  args
+    .get("i")
+    .and_then(PiJsonValue::as_str)
+    .map(str::trim)
+    .filter(|intent| !intent.is_empty())
+    .or_else(|| code.lines().map(str::trim).find(|line| !line.is_empty()))
+    .unwrap_or(PYTHON_TOOL_NAME)
+    .to_owned()
 }
 
 #[tracing::instrument(skip_all, fields(call = api.call_id()))]
 async fn execute(
-    runtime: &RlmRuntime,
-    args: &PiJsonValue,
-    api: Arc<dyn ToolExecutionApi>,
-    cx: &Context,
+  runtime: &RlmRuntime,
+  args: &PiJsonValue,
+  api: Arc<dyn ToolExecutionApi>,
+  cx: &Context,
 ) -> SessionResult<ToolExecutionResult> {
-    let code = args
-        .get("code")
-        .and_then(PiJsonValue::as_str)
-        .ok_or_else(|| SessionError::error("python tool requires a code string"))?
-        .to_owned();
-    let label = cell_label(args, &code);
-    // The runtime's one blocking budget bounds this call's wait on its cell
-    // (ADR 0010), the one blocking wait on a job ([`jobs::wait_until`]).
-    // Booting the kernel is the provisioner's, bounded by its own startup
-    // deadlines, so its time extends the deadline.
-    let budget = runtime.deps.blocking_budget();
-    let mut deadline = tokio::time::Instant::now() + budget;
-    let conversation_id = api.conversation_id();
-    let cwd = api
-        .agent(cx)
-        .await?
-        .cwd
-        .clone()
-        .map_or_else(|| runtime.deps.cwd.clone(), PathBuf::from);
-    let kernel = runtime
-        .kernels
-        .kernel(conversation_id, cwd)
-        .map_err(|error| session_error(&error))?;
+  let code = args
+    .get("code")
+    .and_then(PiJsonValue::as_str)
+    .ok_or_else(|| SessionError::error("python tool requires a code string"))?
+    .to_owned();
+  let label = cell_label(args, &code);
+  // The runtime's one blocking budget bounds this call's wait on its cell
+  // (ADR 0010), the one blocking wait on a job ([`jobs::wait_until`]).
+  // Booting the kernel is the provisioner's, bounded by its own startup
+  // deadlines, so its time extends the deadline.
+  let budget = runtime.deps.blocking_budget();
+  let mut deadline = tokio::time::Instant::now() + budget;
+  let conversation_id = api.conversation_id();
+  let cwd = api
+    .agent(cx)
+    .await?
+    .cwd
+    .clone()
+    .map_or_else(|| runtime.deps.cwd.clone(), PathBuf::from);
+  let kernel = runtime
+    .kernels
+    .kernel(conversation_id, cwd)
+    .map_err(|error| session_error(&error))?;
 
-    // A detached cell still holds the kernel. A cell that only waits on
-    // the agent's work runs without the kernel; any other is answered at
-    // once with the job holding it: the agent's turn never stalls behind a
-    // job, whose result arrives on its own.
-    if let Some(running) = kernel.jobs.running() {
-        return match wait::served(&code) {
-            Some(ask) => serve_wait(runtime, &running, ask, conversation_id, &api, cx).await,
-            None => Ok(busy_result(&running)),
-        };
-    }
+  // A detached cell still holds the kernel. A cell that only waits on
+  // the agent's work runs without the kernel; any other is answered at
+  // once with the job holding it: the agent's turn never stalls behind a
+  // job, whose result arrives on its own.
+  if let Some(running) = kernel.jobs.running() {
+    return match wait::served(&code) {
+      Some(ask) => serve_wait(runtime, &running, ask, conversation_id, &api, cx).await,
+      None => Ok(busy_result(&running)),
+    };
+  }
 
-    let signal = cx
-        .abort_signal()
-        .map(|signal| KernelAbortSignal::from_token(signal.cancellation_token()));
-    let boot_started = tokio::time::Instant::now();
-    let manager = match ensure_kernel(&kernel, &api, signal, cx).await {
-        Ok(manager) => manager,
-        Err(error) => return kernel_failure(cx, &error),
-    };
-    deliver_boot_notices(&kernel, &api, cx).await?;
-    deadline += boot_started.elapsed();
+  let signal = cx
+    .abort_signal()
+    .map(|signal| KernelAbortSignal::from_token(signal.cancellation_token()));
+  let boot_started = tokio::time::Instant::now();
+  let manager = match ensure_kernel(&kernel, &api, signal, cx).await {
+    Ok(manager) => manager,
+    Err(error) => return kernel_failure(cx, &error),
+  };
+  deliver_boot_notices(&kernel, &api, cx).await?;
+  deadline += boot_started.elapsed();
 
-    let job_id = JobId::new(format!("cell-{}", uuid::Uuid::new_v4().simple()))
-        .map_err(|error| SessionError::error(error.to_string()))?;
-    let job = CellJob::new(job_id);
-    // The cell's own stop: the call's abort while it blocks the turn, a
-    // `jobs.cancel` once it detached.
-    let job_signal = KernelAbortSignal::new();
-    let cell_output = Arc::new(Mutex::new(BoundedOutput::in_session(
-        runtime.deps.storage_dir.as_deref(),
-        &api.task_id().to_string(),
-        api.truncation(),
-    )));
-    let output_failure: Arc<Mutex<Option<SessionError>>> = Arc::default();
-    // The session job of this cell, once its call detached.
-    let detached_job: Arc<OnceLock<Job>> = Arc::default();
-    let on_stream: StreamCallback = {
-        let api = Arc::clone(&api);
-        let cell_output = Arc::clone(&cell_output);
-        let failure = Arc::clone(&output_failure);
-        let detached_job = Arc::clone(&detached_job);
-        Arc::new(move |chunk: &str, _stream: StreamName| {
-            // Read under the lock the cell detaches under: every byte
-            // counts once, in the job's start or here.
-            let detached = {
-                let mut output = cell_output.lock().unwrap_or_else(PoisonError::into_inner);
-                output.push(chunk);
-                detached_job.get()
-            };
-            // A detached cell's call has settled; its output goes to the job.
-            if let Some(detached) = detached {
-                detached.record(JobEvent::Output(chunk.len() as u64));
-                return;
-            }
-            if let Err(error) = api.output(ToolOutputChunk::Text(chunk), None) {
-                failure
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .get_or_insert(error);
-            }
-        })
+  let job_id = JobId::new(format!("cell-{}", uuid::Uuid::new_v4().simple()))
+    .map_err(|error| SessionError::error(error.to_string()))?;
+  let job = CellJob::new(job_id);
+  // The cell's own stop: the call's abort while it blocks the turn, a
+  // `jobs.cancel` once it detached.
+  let job_signal = KernelAbortSignal::new();
+  let cell_output = Arc::new(Mutex::new(BoundedOutput::in_session(
+    runtime.deps.storage_dir.as_deref(),
+    &api.task_id().to_string(),
+    api.truncation(),
+  )));
+  let output_failure: Arc<Mutex<Option<SessionError>>> = Arc::default();
+  // The session job of this cell, once its call detached.
+  let detached_job: Arc<OnceLock<Job>> = Arc::default();
+  let on_stream: StreamCallback = {
+    let api = Arc::clone(&api);
+    let cell_output = Arc::clone(&cell_output);
+    let failure = Arc::clone(&output_failure);
+    let detached_job = Arc::clone(&detached_job);
+    Arc::new(move |chunk: &str, _stream: StreamName| {
+      // Read under the lock the cell detaches under: every byte
+      // counts once, in the job's start or here.
+      let detached = {
+        let mut output = cell_output.lock().unwrap_or_else(PoisonError::into_inner);
+        output.push(chunk);
+        detached_job.get()
+      };
+      // A detached cell's call has settled; its output goes to the job.
+      if let Some(detached) = detached {
+        detached.record(JobEvent::Output(chunk.len() as u64));
+        return;
+      }
+      if let Err(error) = api.output(ToolOutputChunk::Text(chunk), None) {
+        failure
+          .lock()
+          .unwrap_or_else(PoisonError::into_inner)
+          .get_or_insert(error);
+      }
+    })
+  };
+  // An agent message the kernel reports after this cell settled reaches
+  // the embedding's sink with this call's id (TS
+  // `onLateSentAgentMessage`).
+  let on_late_sent_agent_message = runtime.deps.late_agent_message.as_ref().map(|sink| {
+    let sink = Arc::clone(sink);
+    let call_id = api.call_id().to_owned();
+    Arc::new(move |message| sink(&call_id, message)) as LateSentAgentMessageCallback
+  });
+  let mut execution = {
+    let manager = manager.clone();
+    let opts = ExecuteOptions {
+      signal: Some(job_signal.clone()),
+      output: OutputSink::Forward(on_stream),
+      call: Some(Arc::clone(&api)),
+      on_late_sent_agent_message,
+      job: Some(job.clone()),
+      ..ExecuteOptions::default()
     };
-    // An agent message the kernel reports after this cell settled reaches
-    // the embedding's sink with this call's id (TS
-    // `onLateSentAgentMessage`).
-    let on_late_sent_agent_message = runtime.deps.late_agent_message.as_ref().map(|sink| {
-        let sink = Arc::clone(sink);
-        let call_id = api.call_id().to_owned();
-        Arc::new(move |message| sink(&call_id, message)) as LateSentAgentMessageCallback
-    });
-    let mut execution = {
-        let manager = manager.clone();
-        let opts = ExecuteOptions {
-            signal: Some(job_signal.clone()),
-            output: OutputSink::Forward(on_stream),
-            call: Some(Arc::clone(&api)),
-            on_late_sent_agent_message,
-            job: Some(job.clone()),
-            ..ExecuteOptions::default()
-        };
-        tokio::spawn(async move { manager.execute(&code, opts).await })
-    };
-    let mut holds = manager.blocking_waits();
-    let waited = loop {
-        let waited = tokio::select! {
-            waited = jobs::wait_until(deadline, &mut execution) => waited,
-            // The abort stops the cell (interrupt, then the kill after the
-            // grace); the call settles when the cell does.
-            () = call_aborted(cx) => {
-                job_signal.abort();
-                Wait::Settled((&mut execution).await)
-            }
-        };
-        if matches!(waited, Wait::Detached) && *holds.borrow_and_update() > 0 {
-            // The cell is in a blocking wait: the agent waits on purpose.
-            // The budget starts again once its last wait ends.
-            tokio::select! {
-                joined = &mut execution => break Wait::Settled(joined),
-                // The guard the wait answers is dropped at once: it is not Send.
-                () = holds.wait_for(|held| *held == 0).map(drop) => {
-                    deadline = tokio::time::Instant::now() + budget;
-                }
-                () = call_aborted(cx) => {
-                    job_signal.abort();
-                    break Wait::Settled((&mut execution).await);
-                }
-            }
-            continue;
-        }
-        break waited;
-    };
-    let executed = match waited {
-        Wait::Settled(joined) => joined,
-        Wait::Detached => {
-            // The job's start is durable before its detach is reported; a
-            // cell whose start cannot be recorded is stopped (the abort
-            // interrupts it, then kills its kernel after the grace).
-            let record = runtime
-                .deps
-                .jobs
-                .record_start(job.id().clone(), JobKind::Cell, label)
-                .await
-                .inspect_err(|_| job_signal.abort())?;
-            // Under the output lock: a chunk counts in the job's start or,
-            // once the cell detached, on the job.
-            let (cell_job, partial, bounded) = {
-                let mut cell_output = cell_output.lock().unwrap_or_else(PoisonError::into_inner);
-                let cell_job = runtime.deps.jobs.start(
-                    record,
-                    JobSpec {
-                        truncation: api.truncation(),
-                        written: cell_output.bytes(),
-                        kill: {
-                            let signal = job_signal.clone();
-                            Box::new(move |_| signal.abort())
-                        },
-                    },
-                );
-                let _ = detached_job.set(cell_job.clone());
-                job.detach();
-                let (partial, bounded) = cell_output.projection();
-                (cell_job, partial, bounded)
-            };
-            let settle = kernel.jobs.start(cell_job);
-            let detached = detached_result(job.id(), budget, partial, bounded);
-            let sink = runtime.deps.job_settled.clone();
-            let job_id = job.id().clone();
-            tokio::spawn(async move {
-                let joined = execution.await;
-                let (status, output) = {
-                    let mut cell_output =
-                        cell_output.lock().unwrap_or_else(PoisonError::into_inner);
-                    settle_detached(joined, &mut cell_output, &kernel)
-                };
-                tracing::debug!(job = %job_id, status = status.as_str(), "detached cell settled");
-                settle.settle(status, output, sink.as_ref());
-            });
-            return Ok(detached);
+    tokio::spawn(async move { manager.execute(&code, opts).await })
+  };
+  let mut holds = manager.blocking_waits();
+  let waited = loop {
+    let waited = tokio::select! {
+        waited = jobs::wait_until(deadline, &mut execution) => waited,
+        // The abort stops the cell (interrupt, then the kill after the
+        // grace); the call settles when the cell does.
+        () = call_aborted(cx) => {
+            job_signal.abort();
+            Wait::Settled((&mut execution).await)
         }
     };
-    let result = match executed {
-        Ok(Ok(result)) => result,
-        Ok(Err(error)) => return kernel_failure(cx, &error),
-        Err(error) => return Err(SessionError::error(task_failure(&error))),
-    };
-    if let Some(error) = output_failure
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .take()
-    {
-        return Err(aborted(cx).unwrap_or(error));
+    if matches!(waited, Wait::Detached) && *holds.borrow_and_update() > 0 {
+      // The cell is in a blocking wait: the agent waits on purpose.
+      // The budget starts again once its last wait ends.
+      tokio::select! {
+          joined = &mut execution => break Wait::Settled(joined),
+          // The guard the wait answers is dropped at once: it is not Send.
+          () = holds.wait_for(|held| *held == 0).map(drop) => {
+              deadline = tokio::time::Instant::now() + budget;
+          }
+          () = call_aborted(cx) => {
+              job_signal.abort();
+              break Wait::Settled((&mut execution).await);
+          }
+      }
+      continue;
     }
-    let (text, diagnostics) = settled_projection(
-        &result,
-        &mut cell_output.lock().unwrap_or_else(PoisonError::into_inner),
-        &kernel,
-    );
-    let mut settled = tool_result(&result, text);
-    settled.diagnostics = (!diagnostics.is_empty()).then_some(diagnostics);
-    Ok(settled)
+    break waited;
+  };
+  let executed = match waited {
+    Wait::Settled(joined) => joined,
+    Wait::Detached => {
+      // The job's start is durable before its detach is reported; a
+      // cell whose start cannot be recorded is stopped (the abort
+      // interrupts it, then kills its kernel after the grace).
+      let record = runtime
+        .deps
+        .jobs
+        .record_start(job.id().clone(), JobKind::Cell, label)
+        .await
+        .inspect_err(|_| job_signal.abort())?;
+      // Under the output lock: a chunk counts in the job's start or,
+      // once the cell detached, on the job.
+      let (cell_job, partial, bounded) = {
+        let mut cell_output = cell_output.lock().unwrap_or_else(PoisonError::into_inner);
+        let cell_job = runtime.deps.jobs.start(
+          record,
+          JobSpec {
+            truncation: api.truncation(),
+            written: cell_output.bytes(),
+            kill: {
+              let signal = job_signal.clone();
+              Box::new(move |_| signal.abort())
+            },
+          },
+        );
+        let _ = detached_job.set(cell_job.clone());
+        job.detach();
+        let (partial, bounded) = cell_output.projection();
+        (cell_job, partial, bounded)
+      };
+      let settle = kernel.jobs.start(cell_job);
+      let detached = detached_result(job.id(), budget, partial, bounded);
+      let sink = runtime.deps.job_settled.clone();
+      let job_id = job.id().clone();
+      tokio::spawn(async move {
+        let joined = execution.await;
+        let (status, output) = {
+          let mut cell_output = cell_output.lock().unwrap_or_else(PoisonError::into_inner);
+          settle_detached(joined, &mut cell_output, &kernel)
+        };
+        tracing::debug!(job = %job_id, status = status.as_str(), "detached cell settled");
+        settle.settle(status, output, sink.as_ref());
+      });
+      return Ok(detached);
+    }
+  };
+  let result = match executed {
+    Ok(Ok(result)) => result,
+    Ok(Err(error)) => return kernel_failure(cx, &error),
+    Err(error) => return Err(SessionError::error(task_failure(&error))),
+  };
+  if let Some(error) = output_failure
+    .lock()
+    .unwrap_or_else(PoisonError::into_inner)
+    .take()
+  {
+    return Err(aborted(cx).unwrap_or(error));
+  }
+  let (text, diagnostics) = settled_projection(
+    &result,
+    &mut cell_output.lock().unwrap_or_else(PoisonError::into_inner),
+    &kernel,
+  );
+  let mut settled = tool_result(&result, text);
+  settled.diagnostics = (!diagnostics.is_empty()).then_some(diagnostics);
+  Ok(settled)
 }
 
 /// The settled cell's whole projection: the streamed output, then its
 /// result value, traceback, and background output, bounded once, with the
 /// diagnostics naming what the bound and a kill dropped.
 fn settled_projection(
-    result: &ExecuteResult,
-    cell_output: &mut BoundedOutput,
-    kernel: &ConversationKernel,
+  result: &ExecuteResult,
+  cell_output: &mut BoundedOutput,
+  kernel: &ConversationKernel,
 ) -> (String, Vec<ToolDiagnostic>) {
-    let mut diagnostics = Vec::new();
-    if let Some(value) = &result.result {
-        cell_output.push_part(value);
+  let mut diagnostics = Vec::new();
+  if let Some(value) = &result.result {
+    cell_output.push_part(value);
+  }
+  if result.status == ExecuteStatus::Error {
+    if let Some(error) = &result.error {
+      cell_output.push_part(&error.traceback.join("\n"));
     }
-    if result.status == ExecuteStatus::Error {
-        if let Some(error) = &result.error {
-            cell_output.push_part(&error.traceback.join("\n"));
-        }
-    }
-    if let Some(background) = &result.background_output {
-        let lines = (!background.text.is_empty()).then(|| cell_output.push_part(&background.text));
-        let omitted = (background.dropped_bytes > 0).then_some(OmittedOutput {
-            bytes: background.dropped_bytes as u64,
-            lines: background.dropped_newlines as u64,
-            at: OmittedAt::End,
-        });
-        diagnostics.push(ToolDiagnostic {
-            severity: if omitted.is_some() {
-                ToolDiagnosticSeverity::Warn
-            } else {
-                ToolDiagnosticSeverity::Info
-            },
-            code: Some("background_output".to_owned()),
-            message: "Output from background work, not from this cell.".to_owned(),
-            omitted,
-            artifact: None,
-            lines,
-        });
-    }
-    let (text, bounded) = cell_output.projection();
-    diagnostics.extend(bounded);
-    if result.status == ExecuteStatus::Killed {
-        let snapshot_exists = kernel
-            .snapshot_dir
-            .as_deref()
-            .is_some_and(|dir| snapshot_path_in(dir).exists());
-        let revival = if snapshot_exists {
-            "The next cell starts a new kernel that revives the last namespace snapshot and lists the names it restored."
-        } else {
-            "No namespace snapshot exists, so the next cell starts a new kernel with an empty namespace."
-        };
-        diagnostics.push(ToolDiagnostic {
+  }
+  if let Some(background) = &result.background_output {
+    let lines = (!background.text.is_empty()).then(|| cell_output.push_part(&background.text));
+    let omitted = (background.dropped_bytes > 0).then_some(OmittedOutput {
+      bytes: background.dropped_bytes as u64,
+      lines: background.dropped_newlines as u64,
+      at: OmittedAt::End,
+    });
+    diagnostics.push(ToolDiagnostic {
+      severity: if omitted.is_some() {
+        ToolDiagnosticSeverity::Warn
+      } else {
+        ToolDiagnosticSeverity::Info
+      },
+      code: Some("background_output".to_owned()),
+      message: "Output from background work, not from this cell.".to_owned(),
+      omitted,
+      artifact: None,
+      lines,
+    });
+  }
+  let (text, bounded) = cell_output.projection();
+  diagnostics.extend(bounded);
+  if result.status == ExecuteStatus::Killed {
+    let snapshot_exists = kernel
+      .snapshot_dir
+      .as_deref()
+      .is_some_and(|dir| snapshot_path_in(dir).exists());
+    let revival = if snapshot_exists {
+      "The next cell starts a new kernel that revives the last namespace snapshot and lists the names it restored."
+    } else {
+      "No namespace snapshot exists, so the next cell starts a new kernel with an empty namespace."
+    };
+    diagnostics.push(ToolDiagnostic {
             severity: ToolDiagnosticSeverity::Warn,
             code: Some("kernel_killed".to_owned()),
             message: format!(
@@ -438,63 +437,63 @@ fn settled_projection(
             artifact: None,
             lines: None,
         });
-    }
-    (text, diagnostics)
+  }
+  (text, diagnostics)
 }
 
 fn task_failure(error: &tokio::task::JoinError) -> String {
-    format!("the cell's task failed: {error}")
+  format!("the cell's task failed: {error}")
 }
 
 /// A detached cell's end as its job's status and model-facing output: the
 /// same projection a foreground call settles with, its diagnostics rendered
 /// after it.
 fn settle_detached(
-    joined: Result<anyhow::Result<ExecuteResult>, tokio::task::JoinError>,
-    cell_output: &mut BoundedOutput,
-    kernel: &ConversationKernel,
+  joined: Result<anyhow::Result<ExecuteResult>, tokio::task::JoinError>,
+  cell_output: &mut BoundedOutput,
+  kernel: &ConversationKernel,
 ) -> (ExecuteStatus, String) {
-    let failure = match joined {
-        Ok(Ok(result)) => {
-            let (text, diagnostics) = settled_projection(&result, cell_output, kernel);
-            return (result.status, with_diagnostics(text, &diagnostics));
-        }
-        Ok(Err(error)) => format!("{error:#}"),
-        Err(error) => task_failure(&error),
-    };
-    cell_output.push_part(&failure);
-    let (text, bounded) = cell_output.projection();
-    (
-        ExecuteStatus::Error,
-        with_diagnostics(text, bounded.as_slice()),
-    )
+  let failure = match joined {
+    Ok(Ok(result)) => {
+      let (text, diagnostics) = settled_projection(&result, cell_output, kernel);
+      return (result.status, with_diagnostics(text, &diagnostics));
+    }
+    Ok(Err(error)) => format!("{error:#}"),
+    Err(error) => task_failure(&error),
+  };
+  cell_output.push_part(&failure);
+  let (text, bounded) = cell_output.projection();
+  (
+    ExecuteStatus::Error,
+    with_diagnostics(text, bounded.as_slice()),
+  )
 }
 
 /// `text`, then one line per diagnostic (its message and what it bounded).
 pub(crate) fn with_diagnostics(mut text: String, diagnostics: &[ToolDiagnostic]) -> String {
-    for diagnostic in diagnostics {
-        let severity = match diagnostic.severity {
-            ToolDiagnosticSeverity::Info => "info",
-            ToolDiagnosticSeverity::Warn => "warn",
-            ToolDiagnosticSeverity::Error => "error",
-        };
-        let bound = describe_bound(diagnostic.omitted.as_ref(), diagnostic.artifact.as_deref());
-        let _infallible = write!(text, "\n[{severity}] {} {bound}", diagnostic.message);
-    }
-    text
+  for diagnostic in diagnostics {
+    let severity = match diagnostic.severity {
+      ToolDiagnosticSeverity::Info => "info",
+      ToolDiagnosticSeverity::Warn => "warn",
+      ToolDiagnosticSeverity::Error => "error",
+    };
+    let bound = describe_bound(diagnostic.omitted.as_ref(), diagnostic.artifact.as_deref());
+    let _infallible = write!(text, "\n[{severity}] {} {bound}", diagnostic.message);
+  }
+  text
 }
 
 /// The call of a cell that outlived the blocking budget: the output so
 /// far, and the job its cell became.
 fn detached_result(
-    job: &JobId,
-    budget: Duration,
-    partial: String,
-    bounded: Option<ToolDiagnostic>,
+  job: &JobId,
+  budget: Duration,
+  partial: String,
+  bounded: Option<ToolDiagnostic>,
 ) -> ToolExecutionResult {
-    let budget_ms = budget.as_millis();
-    let mut diagnostics: Vec<ToolDiagnostic> = bounded.into_iter().collect();
-    diagnostics.push(ToolDiagnostic {
+  let budget_ms = budget.as_millis();
+  let mut diagnostics: Vec<ToolDiagnostic> = bounded.into_iter().collect();
+  diagnostics.push(ToolDiagnostic {
         severity: ToolDiagnosticSeverity::Info,
         code: Some("detached".to_owned()),
         message: format!(
@@ -509,42 +508,42 @@ fn detached_result(
         artifact: None,
         lines: None,
     });
-    ToolExecutionResult {
-        output: Some(vec![UserContentBlock::Text(TextContent::new(partial))]),
-        is_error: Some(false),
-        details: Some(JsonValue::from(json!({
-            "status": "detached",
-            "job": { "id": job.as_str(), "kind": "cell" },
-            "kernelRestarted": false,
-            "durationMs": u64::try_from(budget_ms).unwrap_or(u64::MAX),
-        }))),
-        diagnostics: Some(diagnostics),
-        ..ToolExecutionResult::default()
-    }
+  ToolExecutionResult {
+    output: Some(vec![UserContentBlock::Text(TextContent::new(partial))]),
+    is_error: Some(false),
+    details: Some(JsonValue::from(json!({
+        "status": "detached",
+        "job": { "id": job.as_str(), "kind": "cell" },
+        "kernelRestarted": false,
+        "durationMs": u64::try_from(budget_ms).unwrap_or(u64::MAX),
+    }))),
+    diagnostics: Some(diagnostics),
+    ..ToolExecutionResult::default()
+  }
 }
 
 /// A call that found the kernel held by a detached cell: its code did not
 /// run.
 fn busy_result(running: &Job) -> ToolExecutionResult {
-    let job = running.id();
-    let label = running.label();
-    let elapsed = running.elapsed().as_secs();
-    let (minutes, seconds) = (elapsed / 60, elapsed % 60);
-    ToolExecutionResult {
-        output: Some(vec![UserContentBlock::Text(TextContent::new(format!(
-            "Not run: job {job} holds the kernel (\"{label}\", running {minutes}m {seconds:02}s). \
+  let job = running.id();
+  let label = running.label();
+  let elapsed = running.elapsed().as_secs();
+  let (minutes, seconds) = (elapsed / 60, elapsed % 60);
+  ToolExecutionResult {
+    output: Some(vec![UserContentBlock::Text(TextContent::new(format!(
+      "Not run: job {job} holds the kernel (\"{label}\", running {minutes}m {seconds:02}s). \
              `read`, `grep`, `glob`, `edit` and the `bash` tool work without the kernel: use them \
              meanwhile. The job's result arrives on its own as [job-settled job:{job}]; \
              `await jobs.cancel(\"{job}\")` stops it."
-        )))]),
-        is_error: Some(true),
-        details: Some(JsonValue::from(json!({
-            "status": "busy",
-            "job": { "id": job.as_str(), "kind": "cell" },
-            "kernelRestarted": false,
-        }))),
-        ..ToolExecutionResult::default()
-    }
+    )))]),
+    is_error: Some(true),
+    details: Some(JsonValue::from(json!({
+        "status": "busy",
+        "job": { "id": job.as_str(), "kind": "cell" },
+        "kernelRestarted": false,
+    }))),
+    ..ToolExecutionResult::default()
+  }
 }
 
 /// A cell whose whole code is one `jobs.wait`, run without the kernel the
@@ -552,53 +551,53 @@ fn busy_result(running: &Job) -> ToolExecutionResult {
 /// call's details name the job holding the kernel (`status: "waiting"`),
 /// so live clients show what the agent waits on and since when.
 async fn serve_wait(
-    runtime: &RlmRuntime,
-    holder: &Job,
-    ask: wait::Ask,
-    conversation: eukhe_durable::types::ConversationId,
-    api: &Arc<dyn ToolExecutionApi>,
-    cx: &Context,
+  runtime: &RlmRuntime,
+  holder: &Job,
+  ask: wait::Ask,
+  conversation: eukhe_durable::types::ConversationId,
+  api: &Arc<dyn ToolExecutionApi>,
+  cx: &Context,
 ) -> SessionResult<ToolExecutionResult> {
-    let waiting = JsonValue::from(json!({
-        "status": "waiting",
-        "job": {
-            "id": holder.id().as_str(),
-            "label": holder.label(),
-            "startedAtMs": holder.started_at_ms(),
-        },
-    }));
-    publish_details(api, cx, waiting, "python waiting status not published").await;
-    match wait::wait(runtime, conversation, ask, None, call_aborted(cx)).await {
-        Ok(wait::Ended::Cancelled) => {
-            Err(aborted(cx).unwrap_or_else(|| SessionError::error("aborted")))
-        }
-        Ok(ended) => Ok(ToolExecutionResult {
-            output: Some(vec![UserContentBlock::Text(TextContent::new(
-                wait::served_text(&ended, holder),
-            ))]),
-            is_error: Some(false),
-            details: Some(JsonValue::from(json!({
-                "version": PYTHON_VERSION,
-                "status": "ok",
-                "served": { "holder": holder.id().as_str() },
-                "kernelRestarted": false,
-            }))),
-            ..ToolExecutionResult::default()
-        }),
-        Err(error) => Ok(error_result(format!("RuntimeError: {error}"))),
+  let waiting = JsonValue::from(json!({
+      "status": "waiting",
+      "job": {
+          "id": holder.id().as_str(),
+          "label": holder.label(),
+          "startedAtMs": holder.started_at_ms(),
+      },
+  }));
+  publish_details(api, cx, waiting, "python waiting status not published").await;
+  match wait::wait(runtime, conversation, ask, None, call_aborted(cx)).await {
+    Ok(wait::Ended::Cancelled) => {
+      Err(aborted(cx).unwrap_or_else(|| SessionError::error("aborted")))
     }
+    Ok(ended) => Ok(ToolExecutionResult {
+      output: Some(vec![UserContentBlock::Text(TextContent::new(
+        wait::served_text(&ended, holder),
+      ))]),
+      is_error: Some(false),
+      details: Some(JsonValue::from(json!({
+          "version": PYTHON_VERSION,
+          "status": "ok",
+          "served": { "holder": holder.id().as_str() },
+          "kernelRestarted": false,
+      }))),
+      ..ToolExecutionResult::default()
+    }),
+    Err(error) => Ok(error_result(format!("RuntimeError: {error}"))),
+  }
 }
 
 /// Progress is best effort. A client failing to observe it must not stop the cell.
 async fn publish_details(
-    api: &Arc<dyn ToolExecutionApi>,
-    cx: &Context,
-    details: JsonValue,
-    failure: &'static str,
+  api: &Arc<dyn ToolExecutionApi>,
+  cx: &Context,
+  details: JsonValue,
+  failure: &'static str,
 ) {
-    if let Err(error) = api.details(details, cx).await {
-        tracing::debug!(%error, "{failure}");
-    }
+  if let Err(error) = api.details(details, cx).await {
+    tracing::debug!(%error, "{failure}");
+  }
 }
 
 /// Start (or reuse) the kernel; startup stages reach the call's details as
@@ -607,72 +606,73 @@ async fn publish_details(
 /// details to `{status: "running"}`, so live clients show the cell's output
 /// instead of the last stage.
 async fn ensure_kernel(
-    kernel: &ConversationKernel,
-    api: &Arc<dyn ToolExecutionApi>,
-    signal: Option<KernelAbortSignal>,
-    cx: &Context,
+  kernel: &ConversationKernel,
+  api: &Arc<dyn ToolExecutionApi>,
+  signal: Option<KernelAbortSignal>,
+  cx: &Context,
 ) -> anyhow::Result<ReplKernelManager> {
-    let (progress_tx, mut progress_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
-    let on_progress: KernelBootstrapProgressHandler = Arc::new(move |message: &str| {
-        // The receiver lives until the startup settles; a stage reported
-        // after that has nobody to show it to.
-        let _unobserved = progress_tx.send(message.to_owned());
-    });
-    let ensure = kernel.provisioner.ensure(Some(on_progress), signal);
-    futures::pin_mut!(ensure);
-    let mut showed_stage = false;
-    let manager = loop {
-        tokio::select! {
-            manager = &mut ensure => break manager,
-            message = progress_rx.recv() => {
-                let Some(message) = message else {
-                    break ensure.await;
-                };
-                let details = JsonValue::from(json!({ "status": "starting", "message": message }));
-                publish_details(api, cx, details, "python startup progress not published").await;
-                showed_stage = true;
-            }
+  let (progress_tx, mut progress_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+  let on_progress: KernelBootstrapProgressHandler = Arc::new(move |message: &str| {
+    // The receiver lives until the startup settles; a stage reported
+    // after that has nobody to show it to.
+    let _unobserved = progress_tx.send(message.to_owned());
+  });
+  let ensure = kernel.provisioner.ensure(Some(on_progress), signal);
+  futures::pin_mut!(ensure);
+  let mut showed_stage = false;
+  let manager = loop {
+    tokio::select! {
+        manager = &mut ensure => break manager,
+        message = progress_rx.recv() => {
+            let Some(message) = message else {
+                break ensure.await;
+            };
+            let details = JsonValue::from(json!({ "status": "starting", "message": message }));
+            publish_details(api, cx, details, "python startup progress not published").await;
+            showed_stage = true;
         }
-    };
-    if showed_stage && manager.is_ok() {
-        let details = JsonValue::from(json!({ "status": "running" }));
-        publish_details(api, cx, details, "python running status not published").await;
     }
-    manager
+  };
+  if showed_stage && manager.is_ok() {
+    let details = JsonValue::from(json!({ "status": "running" }));
+    publish_details(api, cx, details, "python running status not published").await;
+  }
+  manager
 }
 
 /// Commit the notices the kernel boot owes the model (a revived snapshot,
 /// failed skill imports) into the conversation, in this call's commit.
 async fn deliver_boot_notices(
-    kernel: &ConversationKernel,
-    api: &Arc<dyn ToolExecutionApi>,
-    cx: &Context,
+  kernel: &ConversationKernel,
+  api: &Arc<dyn ToolExecutionApi>,
+  cx: &Context,
 ) -> SessionResult<()> {
-    let notices = kernel.take_notices();
-    if notices.is_empty() {
-        return Ok(());
-    }
-    let conversation_id = api.conversation_id();
-    let drafts = notices
-        .into_iter()
-        .map(super::CustomNotice::into_draft)
-        .collect::<Result<Vec<_>, _>>()?;
-    api.commit(
-        move |tx| super::append_drafts(tx, conversation_id, drafts),
-        cx,
+  let notices = kernel.take_notices();
+  if notices.is_empty() {
+    return Ok(());
+  }
+  let conversation_id = api.conversation_id();
+  let drafts = notices
+    .into_iter()
+    .map(super::CustomNotice::into_draft)
+    .collect::<Result<Vec<_>, _>>()?;
+  api
+    .commit(
+      move |tx| super::append_drafts(tx, conversation_id, drafts),
+      cx,
     )
     .await
 }
 
 fn image_block(attachment: &KernelAttachment) -> Option<UserContentBlock> {
-    IMAGE_MIME_TYPES
-        .contains(&attachment.mime_type.as_str())
-        .then(|| {
-            UserContentBlock::Image(ImageContent {
-                data: attachment.data.clone(),
-                mime_type: attachment.mime_type.clone(),
-            })
-        })
+  IMAGE_MIME_TYPES
+    .contains(&attachment.mime_type.as_str())
+    .then(|| {
+      UserContentBlock::Image(ImageContent {
+        data: attachment.data.clone(),
+        mime_type: attachment.mime_type.clone(),
+      })
+    })
 }
 
 /// The `python` tool result: the bounded text plus image attachments, and
@@ -681,42 +681,42 @@ fn image_block(attachment: &KernelAttachment) -> Option<UserContentBlock> {
 /// needs a UI the durable host does not have, so `kernelRestarted` is always
 /// `false` (as in every headless session).
 pub(crate) fn tool_result(result: &ExecuteResult, text: String) -> ToolExecutionResult {
-    let mut content = vec![UserContentBlock::Text(TextContent::new(text))];
-    content.extend(result.attachments.iter().flatten().filter_map(image_block));
-    let mut details = json!({
-        "version": PYTHON_VERSION,
-        "status": result.status.as_str(),
-        "kernelRestarted": false,
+  let mut content = vec![UserContentBlock::Text(TextContent::new(text))];
+  content.extend(result.attachments.iter().flatten().filter_map(image_block));
+  let mut details = json!({
+      "version": PYTHON_VERSION,
+      "status": result.status.as_str(),
+      "kernelRestarted": false,
+  });
+  details["durationMs"] = json!(result.duration_ms);
+  if let Some(bash) = &result.bash_commands {
+    details["bashCommands"] = json!({
+        "first": bash.first,
+        "count": bash.count,
+        "lines": bash.lines,
     });
-    details["durationMs"] = json!(result.duration_ms);
-    if let Some(bash) = &result.bash_commands {
-        details["bashCommands"] = json!({
-            "first": bash.first,
-            "count": bash.count,
-            "lines": bash.lines,
-        });
-    }
-    if let Some(error) = &result.error {
-        details["error"] = json!({
-            "ename": error.ename,
-            "evalue": error.evalue,
-        });
-        details["errorEname"] = json!(error.ename);
-    }
-    if let Some(sent) = result
-        .sent_agent_messages
-        .as_ref()
-        .filter(|sent| !sent.is_empty())
-    {
-        details["sentAgentMessages"] = json!(sent
-            .iter()
-            .map(KernelSentAgentMessage::to_json)
-            .collect::<Vec<_>>());
-    }
-    ToolExecutionResult {
-        output: Some(content),
-        is_error: Some(result.status != ExecuteStatus::Ok),
-        details: Some(JsonValue::from(details)),
-        ..ToolExecutionResult::default()
-    }
+  }
+  if let Some(error) = &result.error {
+    details["error"] = json!({
+        "ename": error.ename,
+        "evalue": error.evalue,
+    });
+    details["errorEname"] = json!(error.ename);
+  }
+  if let Some(sent) = result
+    .sent_agent_messages
+    .as_ref()
+    .filter(|sent| !sent.is_empty())
+  {
+    details["sentAgentMessages"] = json!(sent
+      .iter()
+      .map(KernelSentAgentMessage::to_json)
+      .collect::<Vec<_>>());
+  }
+  ToolExecutionResult {
+    output: Some(content),
+    is_error: Some(result.status != ExecuteStatus::Ok),
+    details: Some(JsonValue::from(details)),
+    ..ToolExecutionResult::default()
+  }
 }

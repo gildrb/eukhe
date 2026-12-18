@@ -17,187 +17,187 @@ use supervisor_wire::write_json;
 mod headless;
 
 use eukhe_tui::interactive::{
-    run_interactive, HeadlessPlan, HeadlessStep, InteractiveOptions, SessionSelection, UiMode,
+  run_interactive, HeadlessPlan, HeadlessStep, InteractiveOptions, SessionSelection, UiMode,
 };
 use serde_json::{json, Value};
 
 /// What the mock answers one budget command with, and the session events
 /// it sends after the answer.
 struct Reply {
-    response: Result<Value, &'static str>,
-    events: Vec<Value>,
+  response: Result<Value, &'static str>,
+  events: Vec<Value>,
 }
 
 /// A budget report of `sess-1`'s interactive run: a cost limit and a limit
 /// of 50 tool calls the principal set, 12 of them made.
 fn report(limit_micros: u64, spent_micros: u64, phase: &str) -> Value {
-    let mut report = json!({
-        "sessionId": "sess-1",
-        "limits": { "costMicros": limit_micros, "toolCalls": 50 },
-        "free": {
-            "costMicros": limit_micros - spent_micros,
-            "tokens": 0,
-            "timeMs": 0,
-            "toolCalls": 38,
-        },
-        "held": { "costMicros": 0, "tokens": 0, "timeMs": 0, "toolCalls": 0 },
-        "spent": { "costMicros": spent_micros, "tokens": 0, "timeMs": 0, "toolCalls": 12 },
-        "lent": { "costMicros": 0, "tokens": 0, "timeMs": 0, "toolCalls": 0 },
-        "over": { "costMicros": 0, "tokens": 0, "timeMs": 0, "toolCalls": 0 },
-        "phase": phase,
-        "kind": "interactive",
-        "sources": {
-            "costMicros": { "source": "set" },
-            "tokens": { "source": "until_finished" },
-            "timeMs": { "source": "until_finished" },
-            "toolCalls": { "source": "set" },
-            "requests": { "source": "until_finished" },
-        },
-    });
-    if phase != "working" {
-        report["short"] = json!("cost");
-    }
-    report
+  let mut report = json!({
+      "sessionId": "sess-1",
+      "limits": { "costMicros": limit_micros, "toolCalls": 50 },
+      "free": {
+          "costMicros": limit_micros - spent_micros,
+          "tokens": 0,
+          "timeMs": 0,
+          "toolCalls": 38,
+      },
+      "held": { "costMicros": 0, "tokens": 0, "timeMs": 0, "toolCalls": 0 },
+      "spent": { "costMicros": spent_micros, "tokens": 0, "timeMs": 0, "toolCalls": 12 },
+      "lent": { "costMicros": 0, "tokens": 0, "timeMs": 0, "toolCalls": 0 },
+      "over": { "costMicros": 0, "tokens": 0, "timeMs": 0, "toolCalls": 0 },
+      "phase": phase,
+      "kind": "interactive",
+      "sources": {
+          "costMicros": { "source": "set" },
+          "tokens": { "source": "until_finished" },
+          "timeMs": { "source": "until_finished" },
+          "toolCalls": { "source": "set" },
+          "requests": { "source": "until_finished" },
+      },
+  });
+  if phase != "working" {
+    report["short"] = json!("cost");
+  }
+  report
 }
 
 fn budget_update(budget: &Value) -> Value {
-    json!({ "type": "budget_update", "budget": budget })
+  json!({ "type": "budget_update", "budget": budget })
 }
 
 /// The mock supervisor: the hello, `attach` (the snapshot's state carries
 /// `budget`), the scripted answer to each budget command, and an empty
 /// success for everything else. Returns the budget commands it received.
 fn serve(
-    listener: &UnixListener,
-    budget: &Value,
-    answer: impl Fn(&Value) -> Option<Reply>,
+  listener: &UnixListener,
+  budget: &Value,
+  answer: impl Fn(&Value) -> Option<Reply>,
 ) -> Vec<Value> {
-    let (stream, _) = listener.accept().expect("accept");
-    let mut writer = stream.try_clone().expect("clone mock socket");
-    write_json(&mut writer, &supervisor_wire::hello(json!([])));
-    let mut received = Vec::new();
-    for request in commands::read(stream) {
-        let (id, command_type, command) = request.parts();
-        let reply = match answer(command) {
-            Some(reply) => {
-                received.push(command.clone());
-                reply
-            }
-            None => Reply {
-                response: Ok(if command_type == "attach" {
-                    attach_data(budget)
-                } else {
-                    json!({})
-                }),
-                events: Vec::new(),
-            },
-        };
-        let mut response = json!({
-            "type": "response",
-            "id": id,
-            "command": command_type,
-            "success": reply.response.is_ok(),
-        });
-        match reply.response {
-            Ok(data) => response["data"] = data,
-            Err(error) => response["error"] = json!(error),
-        }
-        write_json(&mut writer, &response);
-        for event in &reply.events {
-            write_json(
-                &mut writer,
-                &json!({
-                    "type": "session_event",
-                    "activeSessionId": "s1",
-                    "event": event,
-                }),
-            );
-        }
+  let (stream, _) = listener.accept().expect("accept");
+  let mut writer = stream.try_clone().expect("clone mock socket");
+  write_json(&mut writer, &supervisor_wire::hello(json!([])));
+  let mut received = Vec::new();
+  for request in commands::read(stream) {
+    let (id, command_type, command) = request.parts();
+    let reply = match answer(command) {
+      Some(reply) => {
+        received.push(command.clone());
+        reply
+      }
+      None => Reply {
+        response: Ok(if command_type == "attach" {
+          attach_data(budget)
+        } else {
+          json!({})
+        }),
+        events: Vec::new(),
+      },
+    };
+    let mut response = json!({
+        "type": "response",
+        "id": id,
+        "command": command_type,
+        "success": reply.response.is_ok(),
+    });
+    match reply.response {
+      Ok(data) => response["data"] = data,
+      Err(error) => response["error"] = json!(error),
     }
-    received
+    write_json(&mut writer, &response);
+    for event in &reply.events {
+      write_json(
+        &mut writer,
+        &json!({
+            "type": "session_event",
+            "activeSessionId": "s1",
+            "event": event,
+        }),
+      );
+    }
+  }
+  received
 }
 
 fn attach_data(budget: &Value) -> Value {
-    json!({
-        "protocol": { "name": "eukhe.daemon", "version": 7 },
-        "activeSessionId": "s1",
-        "snapshot": {
-            "activeSessionId": "s1",
-            "summary": { "id": "s1", "cwd": "/tmp" },
-            "state": {
-                "activeSessionId": "s1",
-                "cwd": "/tmp",
-                "sessionId": "sess-1",
-                "model": "faux-1",
-                "isStreaming": false,
-                "isCompacting": false,
-                "budget": budget,
-                "sessionActions": { "queuedCount": 0, "steering": [], "followUps": [] },
-            },
-            "messages": [],
-            "lastEventSequence": 0,
-            "lastEventCursor": null,
-        },
-        "client": { "id": "mock", "capabilities": [] },
-        "lastEventSequence": 0,
-        "lastEventCursor": null,
-    })
+  json!({
+      "protocol": { "name": "eukhe.daemon", "version": 7 },
+      "activeSessionId": "s1",
+      "snapshot": {
+          "activeSessionId": "s1",
+          "summary": { "id": "s1", "cwd": "/tmp" },
+          "state": {
+              "activeSessionId": "s1",
+              "cwd": "/tmp",
+              "sessionId": "sess-1",
+              "model": "faux-1",
+              "isStreaming": false,
+              "isCompacting": false,
+              "budget": budget,
+              "sessionActions": { "queuedCount": 0, "steering": [], "followUps": [] },
+          },
+          "messages": [],
+          "lastEventSequence": 0,
+          "lastEventCursor": null,
+      },
+      "client": { "id": "mock", "capabilities": [] },
+      "lastEventSequence": 0,
+      "lastEventCursor": null,
+  })
 }
 
 fn options(socket: PathBuf) -> InteractiveOptions {
-    InteractiveOptions {
-        session: SessionSelection::Attach("s1".to_string()),
-        ..headless::options(socket)
-    }
+  InteractiveOptions {
+    session: SessionSelection::Attach("s1".to_string()),
+    ..headless::options(socket)
+  }
 }
 
 /// Run `steps` against the mock; the captured frames and the budget
 /// commands the mock received.
 fn run(
-    budget: Value,
-    answer: impl Fn(&Value) -> Option<Reply> + Send + 'static,
-    steps: Vec<HeadlessStep>,
+  budget: Value,
+  answer: impl Fn(&Value) -> Option<Reply> + Send + 'static,
+  steps: Vec<HeadlessStep>,
 ) -> (Vec<String>, Vec<Value>) {
-    std::env::remove_var("TMUX");
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let socket = dir.path().join("tui.sock");
-    let listener = UnixListener::bind(&socket).expect("bind mock socket");
-    let handle = std::thread::spawn(move || serve(&listener, &budget, answer));
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .expect("tokio runtime");
-    let plan = HeadlessPlan {
-        steps,
-        width: 120,
-        height: 30,
-    };
-    let frames = runtime
-        .block_on(run_interactive(options(socket), UiMode::Headless(plan)))
-        .expect("interactive run")
-        .frames;
-    let received = handle.join().expect("mock supervisor finished");
-    (frames, received)
+  std::env::remove_var("TMUX");
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let socket = dir.path().join("tui.sock");
+  let listener = UnixListener::bind(&socket).expect("bind mock socket");
+  let handle = std::thread::spawn(move || serve(&listener, &budget, answer));
+  let runtime = tokio::runtime::Builder::new_multi_thread()
+    .enable_all()
+    .build()
+    .expect("tokio runtime");
+  let plan = HeadlessPlan {
+    steps,
+    width: 120,
+    height: 30,
+  };
+  let frames = runtime
+    .block_on(run_interactive(options(socket), UiMode::Headless(plan)))
+    .expect("interactive run")
+    .frames;
+  let received = handle.join().expect("mock supervisor finished");
+  (frames, received)
 }
 
 fn submit(text: &str) -> HeadlessStep {
-    HeadlessStep::Submit(text.to_string())
+  HeadlessStep::Submit(text.to_string())
 }
 
 fn wait(needle: &str) -> HeadlessStep {
-    HeadlessStep::WaitRender {
-        needle: needle.to_string(),
-        timeout_ms: 10_000,
-    }
+  HeadlessStep::WaitRender {
+    needle: needle.to_string(),
+    timeout_ms: 10_000,
+  }
 }
 
 /// The status line of each frame that has one (its row that names the
 /// model), oldest first.
 fn status_lines(frames: &[String]) -> Vec<&str> {
-    frames
-        .iter()
-        .filter_map(|frame| frame.lines().rev().find(|line| line.contains("[M] faux-1")))
-        .collect()
+  frames
+    .iter()
+    .filter_map(|frame| frame.lines().rev().find(|line| line.contains("[M] faux-1")))
+    .collect()
 }
 
 /// A session with a budget: the status line reads the snapshot's report,
@@ -208,91 +208,91 @@ fn status_lines(frames: &[String]) -> Vec<&str> {
 /// B21).
 #[test]
 fn the_status_line_follows_the_budget_and_the_command_changes_it() {
-    let answer = |command: &Value| match command["type"].as_str() {
-        Some("add_budget") if command["amounts"]["tokens"] != 0 => Some(Reply {
-            response: Err("the budget ledger call did not finish: the runtime is shutting down"),
-            events: Vec::new(),
+  let answer = |command: &Value| match command["type"].as_str() {
+    Some("add_budget") if command["amounts"]["tokens"] != 0 => Some(Reply {
+      response: Err("the budget ledger call did not finish: the runtime is shutting down"),
+      events: Vec::new(),
+    }),
+    // The answer carries the added budget; the update after it a
+    // request that settled meanwhile.
+    Some("add_budget") => Some(Reply {
+      response: Ok(json!({ "budget": report(3_000_000, 420_000, "working") })),
+      events: vec![budget_update(&report(3_000_000, 500_000, "working"))],
+    }),
+    Some("audit_budget") => Some(Reply {
+      response: Ok(json!({
+          "audit": {
+              "records": 14,
+              "settled": { "costMicros": 500_000, "tokens": 0, "timeMs": 0, "toolCalls": 12 },
+              "spent": { "costMicros": 500_000, "tokens": 0, "timeMs": 0, "toolCalls": 12 },
+              "exact": true,
+              "firstMismatch": null,
+          },
+      })),
+      events: Vec::new(),
+    }),
+    Some("set_budget") => Some(Reply {
+      response: Ok(json!({ "budget": report(500_000, 500_000, "wrap_up") })),
+      events: vec![budget_update(&report(500_000, 500_000, "wrap_up"))],
+    }),
+    Some(_) | None => None,
+  };
+  let (frames, received) = run(
+    report(2_000_000, 420_000, "working"),
+    answer,
+    vec![
+      wait("12/50 calls, $0.42/$2.00 (set)"),
+      submit("/budget add cost=1"),
+      wait("12/50 calls, $0.50/$3.00 (set)"),
+      submit("/budget audit"),
+      wait("ledger exact: 14 records, settled $0.50, 12 calls"),
+      submit("/budget add tokens=1k"),
+      wait("the budget ledger call did not finish"),
+      submit("/budget set cost=0.50"),
+      wait("12/50 calls, $0.50/$0.50 (set); wrap-up"),
+      HeadlessStep::WaitIdle { timeout_ms: 10_000 },
+    ],
+  );
+  let all = frames.join("\n---frame---\n");
+  let seen = |needle: &str| frames.iter().any(|frame| frame.contains(needle));
+  let status = status_lines(&frames);
+  assert_eq!(
+    (
+      status
+        .first()
+        .map(|line| line.contains("12/50 calls, $0.42/$2.00 (set)")),
+      // The answer of `/budget add` is its row in the transcript.
+      seen("budget: 12/50 tool calls, $0.42/$3.00 (set)"),
+      status
+        .last()
+        .map(|line| line.contains("12/50 calls, $0.50/$0.50 (set); wrap-up")),
+      received,
+    ),
+    (
+      Some(true),
+      true,
+      Some(true),
+      vec![
+        json!({
+            "type": "add_budget",
+            "activeSessionId": "s1",
+            "amounts": { "costMicros": 1_000_000, "tokens": 0, "timeMs": 0, "toolCalls": 0, "requests": 0 },
         }),
-        // The answer carries the added budget; the update after it a
-        // request that settled meanwhile.
-        Some("add_budget") => Some(Reply {
-            response: Ok(json!({ "budget": report(3_000_000, 420_000, "working") })),
-            events: vec![budget_update(&report(3_000_000, 500_000, "working"))],
+        json!({ "type": "audit_budget", "activeSessionId": "s1" }),
+        json!({
+            "type": "add_budget",
+            "activeSessionId": "s1",
+            "amounts": { "costMicros": 0, "tokens": 1_000, "timeMs": 0, "toolCalls": 0, "requests": 0 },
         }),
-        Some("audit_budget") => Some(Reply {
-            response: Ok(json!({
-                "audit": {
-                    "records": 14,
-                    "settled": { "costMicros": 500_000, "tokens": 0, "timeMs": 0, "toolCalls": 12 },
-                    "spent": { "costMicros": 500_000, "tokens": 0, "timeMs": 0, "toolCalls": 12 },
-                    "exact": true,
-                    "firstMismatch": null,
-                },
-            })),
-            events: Vec::new(),
+        json!({
+            "type": "set_budget",
+            "activeSessionId": "s1",
+            "limits": { "costMicros": 500_000 },
         }),
-        Some("set_budget") => Some(Reply {
-            response: Ok(json!({ "budget": report(500_000, 500_000, "wrap_up") })),
-            events: vec![budget_update(&report(500_000, 500_000, "wrap_up"))],
-        }),
-        Some(_) | None => None,
-    };
-    let (frames, received) = run(
-        report(2_000_000, 420_000, "working"),
-        answer,
-        vec![
-            wait("12/50 calls, $0.42/$2.00 (set)"),
-            submit("/budget add cost=1"),
-            wait("12/50 calls, $0.50/$3.00 (set)"),
-            submit("/budget audit"),
-            wait("ledger exact: 14 records, settled $0.50, 12 calls"),
-            submit("/budget add tokens=1k"),
-            wait("the budget ledger call did not finish"),
-            submit("/budget set cost=0.50"),
-            wait("12/50 calls, $0.50/$0.50 (set); wrap-up"),
-            HeadlessStep::WaitIdle { timeout_ms: 10_000 },
-        ],
-    );
-    let all = frames.join("\n---frame---\n");
-    let seen = |needle: &str| frames.iter().any(|frame| frame.contains(needle));
-    let status = status_lines(&frames);
-    assert_eq!(
-        (
-            status
-                .first()
-                .map(|line| line.contains("12/50 calls, $0.42/$2.00 (set)")),
-            // The answer of `/budget add` is its row in the transcript.
-            seen("budget: 12/50 tool calls, $0.42/$3.00 (set)"),
-            status
-                .last()
-                .map(|line| line.contains("12/50 calls, $0.50/$0.50 (set); wrap-up")),
-            received,
-        ),
-        (
-            Some(true),
-            true,
-            Some(true),
-            vec![
-                json!({
-                    "type": "add_budget",
-                    "activeSessionId": "s1",
-                    "amounts": { "costMicros": 1_000_000, "tokens": 0, "timeMs": 0, "toolCalls": 0, "requests": 0 },
-                }),
-                json!({ "type": "audit_budget", "activeSessionId": "s1" }),
-                json!({
-                    "type": "add_budget",
-                    "activeSessionId": "s1",
-                    "amounts": { "costMicros": 0, "tokens": 1_000, "timeMs": 0, "toolCalls": 0, "requests": 0 },
-                }),
-                json!({
-                    "type": "set_budget",
-                    "activeSessionId": "s1",
-                    "limits": { "costMicros": 500_000 },
-                }),
-            ],
-        ),
-        "frames:\n{all}"
-    );
+      ],
+    ),
+    "frames:\n{all}"
+  );
 }
 
 /// A session without a budget: no segment and `no budget set`; `/budget
@@ -300,69 +300,69 @@ fn the_status_line_follows_the_budget_and_the_command_changes_it() {
 /// value that does not parse is refused in the client and never sent.
 #[test]
 fn a_session_without_a_budget_gets_one_from_the_command() {
-    let answered = json!({
-        "sessionId": "sess-1",
-        "limits": { "costMicros": 2_000_000, "tokens": 200_000 },
-        "free": { "costMicros": 2_000_000, "tokens": 200_000, "timeMs": 0, "toolCalls": 0 },
-        "phase": "working",
-        "kind": "interactive",
-        "sources": {
-            "costMicros": { "source": "set" },
-            "tokens": { "source": "set" },
-            "timeMs": { "source": "until_finished" },
-            "toolCalls": { "source": "until_finished" },
-            "requests": { "source": "until_finished" },
-        },
-    });
-    let answer = move |command: &Value| match command["type"].as_str() {
-        Some("get_budget") => Some(Reply {
-            response: Ok(json!({ "budget": null })),
-            events: Vec::new(),
+  let answered = json!({
+      "sessionId": "sess-1",
+      "limits": { "costMicros": 2_000_000, "tokens": 200_000 },
+      "free": { "costMicros": 2_000_000, "tokens": 200_000, "timeMs": 0, "toolCalls": 0 },
+      "phase": "working",
+      "kind": "interactive",
+      "sources": {
+          "costMicros": { "source": "set" },
+          "tokens": { "source": "set" },
+          "timeMs": { "source": "until_finished" },
+          "toolCalls": { "source": "until_finished" },
+          "requests": { "source": "until_finished" },
+      },
+  });
+  let answer = move |command: &Value| match command["type"].as_str() {
+    Some("get_budget") => Some(Reply {
+      response: Ok(json!({ "budget": null })),
+      events: Vec::new(),
+    }),
+    Some("set_budget") => Some(Reply {
+      response: Ok(json!({ "budget": answered })),
+      events: vec![budget_update(&answered)],
+    }),
+    Some(_) | None => None,
+  };
+  let (frames, received) = run(
+    Value::Null,
+    answer,
+    vec![
+      wait("[M] faux-1"),
+      submit("/budget"),
+      wait("no budget set"),
+      submit("/budget set cost=abc"),
+      wait("cost \"abc\": expected dollars, like 1.50 or $1.50"),
+      submit("/budget set cost=2 tokens=200k"),
+      wait("$0.00/$2.00, 0/200k tok (set)"),
+      HeadlessStep::WaitIdle { timeout_ms: 10_000 },
+    ],
+  );
+  let all = frames.join("\n---frame---\n");
+  let status = status_lines(&frames);
+  assert_eq!(
+    (
+      status
+        .first()
+        .map(|line| line.trim_end().ends_with("[T] /tmp")),
+      status
+        .last()
+        .map(|line| line.contains("[T] /tmp - $0.00/$2.00, 0/200k tok (set)")),
+      received,
+    ),
+    (
+      Some(true),
+      Some(true),
+      vec![
+        json!({ "type": "get_budget", "activeSessionId": "s1" }),
+        json!({
+            "type": "set_budget",
+            "activeSessionId": "s1",
+            "limits": { "costMicros": 2_000_000, "tokens": 200_000 },
         }),
-        Some("set_budget") => Some(Reply {
-            response: Ok(json!({ "budget": answered })),
-            events: vec![budget_update(&answered)],
-        }),
-        Some(_) | None => None,
-    };
-    let (frames, received) = run(
-        Value::Null,
-        answer,
-        vec![
-            wait("[M] faux-1"),
-            submit("/budget"),
-            wait("no budget set"),
-            submit("/budget set cost=abc"),
-            wait("cost \"abc\": expected dollars, like 1.50 or $1.50"),
-            submit("/budget set cost=2 tokens=200k"),
-            wait("$0.00/$2.00, 0/200k tok (set)"),
-            HeadlessStep::WaitIdle { timeout_ms: 10_000 },
-        ],
-    );
-    let all = frames.join("\n---frame---\n");
-    let status = status_lines(&frames);
-    assert_eq!(
-        (
-            status
-                .first()
-                .map(|line| line.trim_end().ends_with("[T] /tmp")),
-            status
-                .last()
-                .map(|line| line.contains("[T] /tmp - $0.00/$2.00, 0/200k tok (set)")),
-            received,
-        ),
-        (
-            Some(true),
-            Some(true),
-            vec![
-                json!({ "type": "get_budget", "activeSessionId": "s1" }),
-                json!({
-                    "type": "set_budget",
-                    "activeSessionId": "s1",
-                    "limits": { "costMicros": 2_000_000, "tokens": 200_000 },
-                }),
-            ],
-        ),
-        "frames:\n{all}"
-    );
+      ],
+    ),
+    "frames:\n{all}"
+  );
 }

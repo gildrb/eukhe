@@ -15,10 +15,10 @@
 //   values (screen coordinates, byte counts, timestamps); guarded
 //   conversions would add panic paths the bounds guarantee away.
 #![allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss
+  clippy::cast_possible_truncation,
+  clippy::cast_possible_wrap,
+  clippy::cast_sign_loss,
+  clippy::cast_precision_loss
 )]
 // - the render routes are flat tables (one arm per route); splitting them
 //   would add indirection without changing the flow.
@@ -42,7 +42,7 @@ use supervisor_wire::write_json;
 mod headless;
 
 use eukhe_tui::interactive::{
-    run_interactive, HeadlessPlan, HeadlessStep, InteractiveOptions, UiMode,
+  run_interactive, HeadlessPlan, HeadlessStep, InteractiveOptions, UiMode,
 };
 use eukhe_types::ai::CatalogModel;
 use serde_json::{json, Value};
@@ -51,15 +51,15 @@ use serde_json::{json, Value};
 /// provider-distinct name so the picker's rows identify by name, and the
 /// levels and tiers the daemon serves for a non-reasoning model.
 fn duplicate_id_model(provider: &str, name: &str) -> CatalogModel {
-    serde_json::from_value(json!({
-        "id": "z-ai/glm-5.3", "name": name, "api": "openai-completions", "provider": provider,
-        "baseUrl": "https://example.invalid/v1", "reasoning": false,
-        "input": ["text"],
-        "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 },
-        "contextWindow": 128_000, "maxTokens": 4096,
-        "thinkingLevels": ["off"], "serviceTiers": ["default"],
-    }))
-    .expect("mock model deserializes")
+  serde_json::from_value(json!({
+      "id": "z-ai/glm-5.3", "name": name, "api": "openai-completions", "provider": provider,
+      "baseUrl": "https://example.invalid/v1", "reasoning": false,
+      "input": ["text"],
+      "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 },
+      "contextWindow": 128_000, "maxTokens": 4096,
+      "thinkingLevels": ["off"], "serviceTiers": ["default"],
+  }))
+  .expect("mock model deserializes")
 }
 
 /// The catalog the daemon serves and the run opens with: openrouter's
@@ -69,10 +69,10 @@ fn duplicate_id_model(provider: &str, name: &str) -> CatalogModel {
 /// local-inference while openrouter carries the same id signed in too),
 /// so the resolution is not a sign-in artifact.
 fn duplicate_id_catalog() -> Vec<CatalogModel> {
-    vec![
-        duplicate_id_model("openrouter", "GLM 5.3 Open"),
-        duplicate_id_model("local-inference", "GLM 5.3 Local"),
-    ]
+  vec![
+    duplicate_id_model("openrouter", "GLM 5.3 Open"),
+    duplicate_id_model("local-inference", "GLM 5.3 Local"),
+  ]
 }
 
 /// The mock supervisor: one attached session whose state reports
@@ -81,201 +81,201 @@ fn duplicate_id_catalog() -> Vec<CatalogModel> {
 /// local-inference variant), serving the duplicate-id catalog to both
 /// the startup snapshot and the `get_model_catalog` refresh.
 struct MockSupervisor {
-    listener: UnixListener,
-    catalog: Vec<CatalogModel>,
+  listener: UnixListener,
+  catalog: Vec<CatalogModel>,
 }
 
 impl MockSupervisor {
-    fn bind(socket: &std::path::Path, catalog: Vec<CatalogModel>) -> Self {
-        MockSupervisor {
-            listener: UnixListener::bind(socket).expect("bind mock socket"),
-            catalog,
-        }
+  fn bind(socket: &std::path::Path, catalog: Vec<CatalogModel>) -> Self {
+    MockSupervisor {
+      listener: UnixListener::bind(socket).expect("bind mock socket"),
+      catalog,
     }
+  }
 
-    /// Serve one connection: the attach (with the local-inference model
-    /// identity in its state), then the loop's requests.
-    fn serve(self) {
-        let (stream, _) = self.listener.accept().expect("accept");
-        let write_stream = stream.try_clone().expect("clone mock socket");
-        let mut writer = write_stream;
+  /// Serve one connection: the attach (with the local-inference model
+  /// identity in its state), then the loop's requests.
+  fn serve(self) {
+    let (stream, _) = self.listener.accept().expect("accept");
+    let write_stream = stream.try_clone().expect("clone mock socket");
+    let mut writer = write_stream;
 
-        write_json(&mut writer, &supervisor_wire::hello(json!([])));
+    write_json(&mut writer, &supervisor_wire::hello(json!([])));
 
-        for request in commands::read(stream) {
-            let (id, command_type, _) = request.parts();
-            match command_type {
-                "create" => {
-                    write_json(
-                        &mut writer,
-                        &json!({
-                            "type": "response",
-                            "id": id,
-                            "command": "create",
-                            "success": true,
-                            "data": {
-                                "activeSessionId": "s1",
-                                "id": "s1",
-                                "sessionId": "sess-1",
-                                "sessionFile": "/tmp/sess-1.jsonl",
-                            },
-                        }),
-                    );
-                }
-                "attach" => {
-                    write_json(&mut writer, &Self::attach_data(id));
-                }
-                "get_model_catalog" => {
-                    write_json(
-                        &mut writer,
-                        &json!({
-                            "type": "response",
-                            "id": id,
-                            "command": "get_model_catalog",
-                            "success": true,
-                            "data": {
-                                "models": self.catalog,
-                                "configuredProviders": ["local-inference", "openrouter"],
-                            },
-                        }),
-                    );
-                }
-                "get_state" | "get_connection_state" => {
-                    write_json(&mut writer, &Self::state_data(id, command_type));
-                }
-                "prompt" => {
-                    write_json(
-                        &mut writer,
-                        &json!({
-                            "type": "response",
-                            "id": id,
-                            "command": "prompt",
-                            "success": true,
-                        }),
-                    );
-                }
-                "detach" => {
-                    write_json(
-                        &mut writer,
-                        &json!({
-                            "type": "response",
-                            "id": id,
-                            "command": "detach",
-                            "success": true,
-                        }),
-                    );
-                }
-                _ => {
-                    write_json(
-                        &mut writer,
-                        &json!({
-                            "type": "response",
-                            "id": id,
-                            "command": command_type,
-                            "success": true,
-                            "data": {},
-                        }),
-                    );
-                }
-            }
-        }
-    }
-
-    /// The slim attach result: one empty session whose state carries the
-    /// current model identity the daemon reports — the id AND the
-    /// provider (`state.model.provider`), exactly as the onboarding's
-    /// local-inference sign-in leaves the session.
-    fn attach_data(id: &str) -> Value {
-        json!({
-            "type": "response",
-            "id": id,
-            "command": "attach",
-            "success": true,
-            "data": {
-                "protocol": { "name": "eukhe.daemon", "version": 7 },
-                "activeSessionId": "s1",
-                "snapshot": {
+    for request in commands::read(stream) {
+      let (id, command_type, _) = request.parts();
+      match command_type {
+        "create" => {
+          write_json(
+            &mut writer,
+            &json!({
+                "type": "response",
+                "id": id,
+                "command": "create",
+                "success": true,
+                "data": {
                     "activeSessionId": "s1",
-                    "summary": { "id": "s1", "cwd": "/tmp" },
-                    "state": {
-                        "activeSessionId": "s1",
-                        "cwd": "/tmp",
-                        "sessionId": "sess-1",
-                        "sessionName": "provider session",
-                        "model": { "id": "z-ai/glm-5.3", "provider": "local-inference" },
-                        "isStreaming": false,
-                        "isCompacting": false,
-                        "sessionActions": { "queuedCount": 0, "steering": [], "followUps": [] },
-                    },
-                    "messages": [],
-                    "lastEventSequence": 0,
-                    "lastEventCursor": null,
+                    "id": "s1",
+                    "sessionId": "sess-1",
+                    "sessionFile": "/tmp/sess-1.jsonl",
                 },
-                "client": { "id": "mock", "capabilities": [] },
+            }),
+          );
+        }
+        "attach" => {
+          write_json(&mut writer, &Self::attach_data(id));
+        }
+        "get_model_catalog" => {
+          write_json(
+            &mut writer,
+            &json!({
+                "type": "response",
+                "id": id,
+                "command": "get_model_catalog",
+                "success": true,
+                "data": {
+                    "models": self.catalog,
+                    "configuredProviders": ["local-inference", "openrouter"],
+                },
+            }),
+          );
+        }
+        "get_state" | "get_connection_state" => {
+          write_json(&mut writer, &Self::state_data(id, command_type));
+        }
+        "prompt" => {
+          write_json(
+            &mut writer,
+            &json!({
+                "type": "response",
+                "id": id,
+                "command": "prompt",
+                "success": true,
+            }),
+          );
+        }
+        "detach" => {
+          write_json(
+            &mut writer,
+            &json!({
+                "type": "response",
+                "id": id,
+                "command": "detach",
+                "success": true,
+            }),
+          );
+        }
+        _ => {
+          write_json(
+            &mut writer,
+            &json!({
+                "type": "response",
+                "id": id,
+                "command": command_type,
+                "success": true,
+                "data": {},
+            }),
+          );
+        }
+      }
+    }
+  }
+
+  /// The slim attach result: one empty session whose state carries the
+  /// current model identity the daemon reports — the id AND the
+  /// provider (`state.model.provider`), exactly as the onboarding's
+  /// local-inference sign-in leaves the session.
+  fn attach_data(id: &str) -> Value {
+    json!({
+        "type": "response",
+        "id": id,
+        "command": "attach",
+        "success": true,
+        "data": {
+            "protocol": { "name": "eukhe.daemon", "version": 7 },
+            "activeSessionId": "s1",
+            "snapshot": {
+                "activeSessionId": "s1",
+                "summary": { "id": "s1", "cwd": "/tmp" },
+                "state": {
+                    "activeSessionId": "s1",
+                    "cwd": "/tmp",
+                    "sessionId": "sess-1",
+                    "sessionName": "provider session",
+                    "model": { "id": "z-ai/glm-5.3", "provider": "local-inference" },
+                    "isStreaming": false,
+                    "isCompacting": false,
+                    "sessionActions": { "queuedCount": 0, "steering": [], "followUps": [] },
+                },
+                "messages": [],
                 "lastEventSequence": 0,
                 "lastEventCursor": null,
             },
-        })
-    }
+            "client": { "id": "mock", "capabilities": [] },
+            "lastEventSequence": 0,
+            "lastEventCursor": null,
+        },
+    })
+  }
 
-    /// The live session state: the same local-inference model identity.
-    fn state_data(id: &str, command: &str) -> Value {
-        json!({
-            "type": "response",
-            "id": id,
-            "command": command,
-            "success": true,
-            "data": {
-                "model": { "id": "z-ai/glm-5.3", "provider": "local-inference" },
-                "isStreaming": false,
-                "isCompacting": false,
-                "sessionActions": { "queuedCount": 0, "steering": [], "followUps": [] },
-            },
-        })
-    }
+  /// The live session state: the same local-inference model identity.
+  fn state_data(id: &str, command: &str) -> Value {
+    json!({
+        "type": "response",
+        "id": id,
+        "command": command,
+        "success": true,
+        "data": {
+            "model": { "id": "z-ai/glm-5.3", "provider": "local-inference" },
+            "isStreaming": false,
+            "isCompacting": false,
+            "sessionActions": { "queuedCount": 0, "steering": [], "followUps": [] },
+        },
+    })
+  }
 }
 
 fn options(socket: PathBuf, catalog: Vec<CatalogModel>) -> InteractiveOptions {
-    // The startup snapshot mirrors the daemon's `get_model_catalog`
-    // answer exactly (both duplicate-id models, both providers
-    // configured): the background refresh can land before or after the
-    // picker opens, and either snapshot must render the same rows.
-    let mut configured_providers = std::collections::HashSet::new();
-    configured_providers.insert("local-inference".to_string());
-    configured_providers.insert("openrouter".to_string());
-    InteractiveOptions {
-        model_catalog: catalog,
-        model_configured_providers: configured_providers,
-        ..headless::options(socket)
-    }
+  // The startup snapshot mirrors the daemon's `get_model_catalog`
+  // answer exactly (both duplicate-id models, both providers
+  // configured): the background refresh can land before or after the
+  // picker opens, and either snapshot must render the same rows.
+  let mut configured_providers = std::collections::HashSet::new();
+  configured_providers.insert("local-inference".to_string());
+  configured_providers.insert("openrouter".to_string());
+  InteractiveOptions {
+    model_catalog: catalog,
+    model_configured_providers: configured_providers,
+    ..headless::options(socket)
+  }
 }
 
 /// Run the headless plan against a fresh mock supervisor and return the
 /// captured frames.
 fn run_plan(steps: Vec<HeadlessStep>) -> Vec<String> {
-    std::env::remove_var("TMUX");
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let socket = dir.path().join("tui.sock");
-    let supervisor = MockSupervisor::bind(&socket, duplicate_id_catalog());
-    let handle = std::thread::spawn(move || supervisor.serve());
+  std::env::remove_var("TMUX");
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let socket = dir.path().join("tui.sock");
+  let supervisor = MockSupervisor::bind(&socket, duplicate_id_catalog());
+  let handle = std::thread::spawn(move || supervisor.serve());
 
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .expect("tokio runtime");
-    let plan = HeadlessPlan {
-        steps,
-        width: 100,
-        height: 30,
-    };
-    let outcome = runtime
-        .block_on(run_interactive(
-            options(socket, duplicate_id_catalog()),
-            UiMode::Headless(plan),
-        ))
-        .expect("interactive run");
-    handle.join().expect("mock supervisor finished");
-    outcome.frames
+  let runtime = tokio::runtime::Builder::new_multi_thread()
+    .enable_all()
+    .build()
+    .expect("tokio runtime");
+  let plan = HeadlessPlan {
+    steps,
+    width: 100,
+    height: 30,
+  };
+  let outcome = runtime
+    .block_on(run_interactive(
+      options(socket, duplicate_id_catalog()),
+      UiMode::Headless(plan),
+    ))
+    .expect("interactive run");
+  handle.join().expect("mock supervisor finished");
+  outcome.frames
 }
 
 /// The operator's duplicate-id repro: the session runs
@@ -285,37 +285,37 @@ fn run_plan(steps: Vec<HeadlessStep>) -> Vec<String> {
 /// the selection band, and the openrouter row must carry neither.
 #[test]
 fn the_picker_marks_the_sessions_own_provider_current() {
-    let frames = run_plan(vec![
-        HeadlessStep::Submit("/model chat".to_string()),
-        HeadlessStep::WaitRender {
-            needle: "GLM 5.3 Local".to_string(),
-            timeout_ms: 30_000,
-        },
-    ]);
-    let last = frames.last().expect("a frame with the picker open");
-    let rows: Vec<&str> = last.split('\n').collect();
-    let local_row = rows
-        .iter()
-        .find(|row| row.contains("GLM 5.3 Local"))
-        .expect("the local-inference row renders");
-    assert!(
-        local_row.contains("current") && local_row.contains("local-inference"),
-        "the session's own provider's row is the current model: {local_row}"
-    );
-    assert!(
-        local_row.starts_with('>'),
-        "the selection band lands on the session's own provider's row: {local_row}"
-    );
-    let open_row = rows
-        .iter()
-        .find(|row| row.contains("GLM 5.3 Open"))
-        .expect("the openrouter row renders");
-    assert!(
-        !open_row.contains("current"),
-        "another provider's same-id row is NOT the current model: {open_row}"
-    );
-    assert!(
-        !open_row.starts_with('>'),
-        "another provider's same-id row is NOT selected: {open_row}"
-    );
+  let frames = run_plan(vec![
+    HeadlessStep::Submit("/model chat".to_string()),
+    HeadlessStep::WaitRender {
+      needle: "GLM 5.3 Local".to_string(),
+      timeout_ms: 30_000,
+    },
+  ]);
+  let last = frames.last().expect("a frame with the picker open");
+  let rows: Vec<&str> = last.split('\n').collect();
+  let local_row = rows
+    .iter()
+    .find(|row| row.contains("GLM 5.3 Local"))
+    .expect("the local-inference row renders");
+  assert!(
+    local_row.contains("current") && local_row.contains("local-inference"),
+    "the session's own provider's row is the current model: {local_row}"
+  );
+  assert!(
+    local_row.starts_with('>'),
+    "the selection band lands on the session's own provider's row: {local_row}"
+  );
+  let open_row = rows
+    .iter()
+    .find(|row| row.contains("GLM 5.3 Open"))
+    .expect("the openrouter row renders");
+  assert!(
+    !open_row.contains("current"),
+    "another provider's same-id row is NOT the current model: {open_row}"
+  );
+  assert!(
+    !open_row.starts_with('>'),
+    "another provider's same-id row is NOT selected: {open_row}"
+  );
 }

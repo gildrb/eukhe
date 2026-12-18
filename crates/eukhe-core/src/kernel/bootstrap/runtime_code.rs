@@ -24,23 +24,23 @@ pub type UnavailablePythonSkills = Vec<(String, String)>;
 /// value (TS `parseUnavailablePythonSkills`).
 #[must_use]
 pub fn parse_unavailable_python_skills(stdout: &str) -> Option<UnavailablePythonSkills> {
-    let at = stdout.find(PYTHON_SKILL_IMPORT_ERROR_REPORT_MARKER)?;
-    let raw = stdout[at + PYTHON_SKILL_IMPORT_ERROR_REPORT_MARKER.len()..].trim();
-    let parsed = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(raw).ok()?;
-    let errors = parsed
-        .into_iter()
-        .filter_map(|(name, error)| {
-            let serde_json::Value::String(error) = error else {
-                return None;
-            };
-            (!error.is_empty()).then_some((name, error))
-        })
-        .collect::<UnavailablePythonSkills>();
-    (!errors.is_empty()).then_some(errors)
+  let at = stdout.find(PYTHON_SKILL_IMPORT_ERROR_REPORT_MARKER)?;
+  let raw = stdout[at + PYTHON_SKILL_IMPORT_ERROR_REPORT_MARKER.len()..].trim();
+  let parsed = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(raw).ok()?;
+  let errors = parsed
+    .into_iter()
+    .filter_map(|(name, error)| {
+      let serde_json::Value::String(error) = error else {
+        return None;
+      };
+      (!error.is_empty()).then_some((name, error))
+    })
+    .collect::<UnavailablePythonSkills>();
+  (!errors.is_empty()).then_some(errors)
 }
 
 const RLM_BOOTSTRAP_HEADER_CODE: &str =
-    "import asyncio\nimport os as _eukhe_os\n\n_eukhe_os.environ[\"NO_COLOR\"] = \"1\"";
+  "import asyncio\nimport os as _eukhe_os\n\n_eukhe_os.environ[\"NO_COLOR\"] = \"1\"";
 
 const RLM_BOOTSTRAP_RUNTIME_CODE: &str = r#"
 try:
@@ -144,23 +144,23 @@ _EUKHE_BOOTSTRAP_NAMES = frozenset({"budget"})
 /// the host can tell the model, matching the TS `buildRlmBootstrapCode`.
 #[must_use]
 pub fn build_rlm_bootstrap_code(python_skills: &[KernelPythonSkill]) -> String {
-    let base_code = format!("{RLM_BOOTSTRAP_HEADER_CODE}\n\n{RLM_BOOTSTRAP_RUNTIME_CODE}");
-    // TS: `[...new Set(pythonSkills.map(...))]` — first-seen order, so the
-    // pre-import loop (and the unavailable-skills report it prints) follows
-    // the session's skill discovery order.
-    let mut import_names: Vec<&str> = Vec::new();
-    for skill in python_skills {
-        let import_name = skill.import_name.as_str();
-        if !import_names.contains(&import_name) {
-            import_names.push(import_name);
-        }
+  let base_code = format!("{RLM_BOOTSTRAP_HEADER_CODE}\n\n{RLM_BOOTSTRAP_RUNTIME_CODE}");
+  // TS: `[...new Set(pythonSkills.map(...))]` — first-seen order, so the
+  // pre-import loop (and the unavailable-skills report it prints) follows
+  // the session's skill discovery order.
+  let mut import_names: Vec<&str> = Vec::new();
+  for skill in python_skills {
+    let import_name = skill.import_name.as_str();
+    if !import_names.contains(&import_name) {
+      import_names.push(import_name);
     }
-    if import_names.is_empty() {
-        return base_code;
-    }
-    let imports_json = serde_json::to_string(&import_names).unwrap_or_else(|_| "[]".to_string());
-    format!(
-        r#"
+  }
+  if import_names.is_empty() {
+    return base_code;
+  }
+  let imports_json = serde_json::to_string(&import_names).unwrap_or_else(|_| "[]".to_string());
+  format!(
+    r#"
 {base_code}
 
 import importlib as _eukhe_importlib
@@ -238,81 +238,87 @@ if _EUKHE_SKILL_IMPORT_ERRORS:
         + _eukhe_json.dumps(_EUKHE_SKILL_IMPORT_ERRORS)
     )
 "#
-    )
-    .trim()
-    .to_string()
+  )
+  .trim()
+  .to_string()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use std::path::PathBuf;
+  use super::*;
+  use std::path::PathBuf;
 
-    #[test]
-    fn bootstrap_code_without_skills_binds_rlm() {
-        let code = build_rlm_bootstrap_code(&[]);
-        assert!(code.contains("import rlm as _eukhe_rlm_module"));
-        assert!(!code.contains("_EukheUnavailableSkill"));
+  #[test]
+  fn bootstrap_code_without_skills_binds_rlm() {
+    let code = build_rlm_bootstrap_code(&[]);
+    assert!(code.contains("import rlm as _eukhe_rlm_module"));
+    assert!(!code.contains("_EukheUnavailableSkill"));
+  }
+
+  #[test]
+  fn bootstrap_code_imports_skills() {
+    let skills = vec![KernelPythonSkill {
+      name: "edit".into(),
+      import_name: "edit".into(),
+      package_path: PathBuf::from("/pkg/edit"),
+      pyproject_path: PathBuf::from("/pkg/edit/pyproject.toml"),
+    }];
+    let code = build_rlm_bootstrap_code(&skills);
+    assert!(code.contains(r#"for _eukhe_skill_name in ["edit"]"#));
+    assert!(code.contains("_EukheUnavailableSkill"));
+  }
+
+  /// The TS #2381 parser table: marker+JSON, noise-prefixed marker,
+  /// no marker, non-JSON payload, and the empty dict all land where the
+  /// host-side report decides notice vs silence.
+  #[test]
+  fn parse_unavailable_python_skills_table() {
+    let cases: Vec<(String, Option<UnavailablePythonSkills>)> = vec![
+      (
+        format!(
+          "{PYTHON_SKILL_IMPORT_ERROR_REPORT_MARKER}{{\"lookup\":\"No module named 'lookup'\"}}\n"
+        ),
+        Some(vec![("lookup".into(), "No module named 'lookup'".into())]),
+      ),
+      (
+        format!("noise\n{PYTHON_SKILL_IMPORT_ERROR_REPORT_MARKER}{{\"edit\":\"boom\"}}"),
+        Some(vec![("edit".into(), "boom".into())]),
+      ),
+      ("some unrelated kernel output".to_string(), None),
+      (
+        format!("{PYTHON_SKILL_IMPORT_ERROR_REPORT_MARKER}not json"),
+        None,
+      ),
+      (
+        format!("{PYTHON_SKILL_IMPORT_ERROR_REPORT_MARKER}{{}}"),
+        None,
+      ),
+    ];
+    for (stdout, expected) in cases {
+      assert_eq!(
+        parse_unavailable_python_skills(&stdout),
+        expected,
+        "{stdout}"
+      );
     }
+  }
 
-    #[test]
-    fn bootstrap_code_imports_skills() {
-        let skills = vec![KernelPythonSkill {
-            name: "edit".into(),
-            import_name: "edit".into(),
-            package_path: PathBuf::from("/pkg/edit"),
-            pyproject_path: PathBuf::from("/pkg/edit/pyproject.toml"),
-        }];
-        let code = build_rlm_bootstrap_code(&skills);
-        assert!(code.contains(r#"for _eukhe_skill_name in ["edit"]"#));
-        assert!(code.contains("_EukheUnavailableSkill"));
-    }
-
-    /// The TS #2381 parser table: marker+JSON, noise-prefixed marker,
-    /// no marker, non-JSON payload, and the empty dict all land where the
-    /// host-side report decides notice vs silence.
-    #[test]
-    fn parse_unavailable_python_skills_table() {
-        let cases: Vec<(String, Option<UnavailablePythonSkills>)> = vec![
-            (
-                format!(
-                    "{PYTHON_SKILL_IMPORT_ERROR_REPORT_MARKER}{{\"lookup\":\"No module named 'lookup'\"}}\n"
-                ),
-                Some(vec![("lookup".into(), "No module named 'lookup'".into())]),
-            ),
-            (
-                format!("noise\n{PYTHON_SKILL_IMPORT_ERROR_REPORT_MARKER}{{\"edit\":\"boom\"}}"),
-                Some(vec![("edit".into(), "boom".into())]),
-            ),
-            ("some unrelated kernel output".to_string(), None),
-            (format!("{PYTHON_SKILL_IMPORT_ERROR_REPORT_MARKER}not json"), None),
-            (format!("{PYTHON_SKILL_IMPORT_ERROR_REPORT_MARKER}{{}}"), None),
-        ];
-        for (stdout, expected) in cases {
-            assert_eq!(
-                parse_unavailable_python_skills(&stdout),
-                expected,
-                "{stdout}"
-            );
-        }
-    }
-
-    #[test]
-    fn parse_unavailable_python_skills_drops_non_string_and_empty_values() {
-        // Non-string values and empty messages drop (TS keeps only
-        // non-empty string entries); ordering follows the marker's JSON.
-        let stdout = format!(
+  #[test]
+  fn parse_unavailable_python_skills_drops_non_string_and_empty_values() {
+    // Non-string values and empty messages drop (TS keeps only
+    // non-empty string entries); ordering follows the marker's JSON.
+    let stdout = format!(
             "{PYTHON_SKILL_IMPORT_ERROR_REPORT_MARKER}{{\"edit\":\"boom\",\"null_skill\":null,\"list_skill\":[1],\"empty_skill\":\"\",\"lookup\":\"No module named 'lookup'\"}}"
         );
-        assert_eq!(
-            parse_unavailable_python_skills(&stdout),
-            Some(vec![
-                ("edit".into(), "boom".into()),
-                ("lookup".into(), "No module named 'lookup'".into()),
-            ])
-        );
-        // A report whose every value drops stays silent.
-        let stdout = format!("{PYTHON_SKILL_IMPORT_ERROR_REPORT_MARKER}{{\"empty_skill\":\"\"}}");
-        assert_eq!(parse_unavailable_python_skills(&stdout), None);
-    }
+    assert_eq!(
+      parse_unavailable_python_skills(&stdout),
+      Some(vec![
+        ("edit".into(), "boom".into()),
+        ("lookup".into(), "No module named 'lookup'".into()),
+      ])
+    );
+    // A report whose every value drops stays silent.
+    let stdout = format!("{PYTHON_SKILL_IMPORT_ERROR_REPORT_MARKER}{{\"empty_skill\":\"\"}}");
+    assert_eq!(parse_unavailable_python_skills(&stdout), None);
+  }
 }

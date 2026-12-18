@@ -10,7 +10,7 @@
 mod headless;
 
 use eukhe_tui::interactive::{
-    run_interactive, HeadlessPlan, HeadlessStep, InteractiveOptions, UiMode,
+  run_interactive, HeadlessPlan, HeadlessStep, InteractiveOptions, UiMode,
 };
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
@@ -23,141 +23,142 @@ use std::path::PathBuf;
 const PLAN_HEIGHT: u16 = 40;
 
 struct MockBoot {
-    listener: UnixListener,
+  listener: UnixListener,
 }
 
 impl MockBoot {
-    fn bind(socket: &std::path::Path) -> Self {
-        MockBoot {
-            listener: UnixListener::bind(socket).expect("bind mock socket"),
-        }
+  fn bind(socket: &std::path::Path) -> Self {
+    MockBoot {
+      listener: UnixListener::bind(socket).expect("bind mock socket"),
     }
+  }
 
-    fn serve(self) {
-        self.listener
-            .set_nonblocking(true)
-            .expect("nonblocking mock listener");
-        let idle_until = std::time::Instant::now() + std::time::Duration::from_millis(1500);
-        let (stream, _) = loop {
-            match self.listener.accept() {
-                Ok(accepted) => break accepted,
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    if std::time::Instant::now() >= idle_until {
-                        return;
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(10));
-                }
-                Err(_) => return,
-            }
-        };
-        // macOS accept(2) hands the connection the listener's O_NONBLOCK
-        // (Linux does not); the serve below reads blocking.
-        stream
-            .set_nonblocking(false)
-            .expect("blocking mock connection");
-        let write_stream = stream.try_clone().expect("clone mock socket");
-        let mut writer = write_stream;
-        let mut reader = BufReader::new(stream);
-        let hello = json!({
-            "type": "daemon_hello",
-            "protocol": {"name": "eukhe.daemon", "version": 7},
-            "serverCapabilities": [],
-            "clientId": "mock"
-        });
-        let _ = writeln!(writer, "{hello}");
-        // Serve the boot handshake and then hold the link open without
-        // ever sending another frame: the surface is fully quiet after
-        // the open, which is the state the inventory members must wake.
-        let mut line = String::new();
-        loop {
-            line.clear();
-            match reader.read_line(&mut line) {
-                Ok(0) | Err(_) => return,
-                Ok(_) => {
-                    let Ok(value) = serde_json::from_str::<Value>(line.trim()) else {
-                        continue;
-                    };
-                    match value
-                        .get("command")
-                        .and_then(|c| c.get("type"))
-                        .and_then(Value::as_str)
-                    {
-                        Some("create") => {
-                            let _ = writeln!(
-                                writer,
-                                "{}",
-                                json!({
-                                    "type": "response", "id": value["id"], "command": "create",
-                                    "success": true,
-                                    "data": {"activeSessionId": "s1", "id": "s1", "sessionId": "sess-1",
-                                             "sessionFile": "/tmp/sess-1.jsonl"}
-                                })
-                            );
-                        }
-                        Some("attach") => {
-                            let _ = writeln!(
-                                writer,
-                                "{}",
-                                json!({
-                                    "type": "response", "id": value["id"], "command": "attach",
-                                    "success": true,
-                                    "data": {"protocol": {"name": "eukhe.daemon", "version": 7},
-                                             "activeSessionId": "s1",
-                                             "snapshot": {"activeSessionId": "s1",
-                                                          "summary": {"id": "s1", "cwd": "/tmp"},
-                                                          "state": {"activeSessionId": "s1", "cwd": "/tmp",
-                                                                    "sessionId": "sess-1"},
-                                                          "messages": [],
-                                                          "lastEventSequence": 0}}
-                                })
-                            );
-                        }
-                        _ => {
-                            let _ = writeln!(
-                                writer,
-                                "{}",
-                                json!({
-                                    "type": "response", "id": value["id"], "command": value["command"]["type"],
-                                    "success": true, "data": {}
-                                })
-                            );
-                        }
-                    }
-                }
-            }
+  fn serve(self) {
+    self
+      .listener
+      .set_nonblocking(true)
+      .expect("nonblocking mock listener");
+    let idle_until = std::time::Instant::now() + std::time::Duration::from_millis(1500);
+    let (stream, _) = loop {
+      match self.listener.accept() {
+        Ok(accepted) => break accepted,
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+          if std::time::Instant::now() >= idle_until {
+            return;
+          }
+          std::thread::sleep(std::time::Duration::from_millis(10));
         }
+        Err(_) => return,
+      }
+    };
+    // macOS accept(2) hands the connection the listener's O_NONBLOCK
+    // (Linux does not); the serve below reads blocking.
+    stream
+      .set_nonblocking(false)
+      .expect("blocking mock connection");
+    let write_stream = stream.try_clone().expect("clone mock socket");
+    let mut writer = write_stream;
+    let mut reader = BufReader::new(stream);
+    let hello = json!({
+        "type": "daemon_hello",
+        "protocol": {"name": "eukhe.daemon", "version": 7},
+        "serverCapabilities": [],
+        "clientId": "mock"
+    });
+    let _ = writeln!(writer, "{hello}");
+    // Serve the boot handshake and then hold the link open without
+    // ever sending another frame: the surface is fully quiet after
+    // the open, which is the state the inventory members must wake.
+    let mut line = String::new();
+    loop {
+      line.clear();
+      match reader.read_line(&mut line) {
+        Ok(0) | Err(_) => return,
+        Ok(_) => {
+          let Ok(value) = serde_json::from_str::<Value>(line.trim()) else {
+            continue;
+          };
+          match value
+            .get("command")
+            .and_then(|c| c.get("type"))
+            .and_then(Value::as_str)
+          {
+            Some("create") => {
+              let _ = writeln!(
+                writer,
+                "{}",
+                json!({
+                    "type": "response", "id": value["id"], "command": "create",
+                    "success": true,
+                    "data": {"activeSessionId": "s1", "id": "s1", "sessionId": "sess-1",
+                             "sessionFile": "/tmp/sess-1.jsonl"}
+                })
+              );
+            }
+            Some("attach") => {
+              let _ = writeln!(
+                writer,
+                "{}",
+                json!({
+                    "type": "response", "id": value["id"], "command": "attach",
+                    "success": true,
+                    "data": {"protocol": {"name": "eukhe.daemon", "version": 7},
+                             "activeSessionId": "s1",
+                             "snapshot": {"activeSessionId": "s1",
+                                          "summary": {"id": "s1", "cwd": "/tmp"},
+                                          "state": {"activeSessionId": "s1", "cwd": "/tmp",
+                                                    "sessionId": "sess-1"},
+                                          "messages": [],
+                                          "lastEventSequence": 0}}
+                })
+              );
+            }
+            _ => {
+              let _ = writeln!(
+                writer,
+                "{}",
+                json!({
+                    "type": "response", "id": value["id"], "command": value["command"]["type"],
+                    "success": true, "data": {}
+                })
+              );
+            }
+          }
+        }
+      }
     }
+  }
 }
 
 fn run_boot_plan(steps: Vec<HeadlessStep>) -> eukhe_tui::interactive::InteractiveOutcome {
-    std::env::remove_var("TMUX");
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let socket: PathBuf = dir.path().join("tui.sock");
-    let supervisor = MockBoot::bind(&socket);
-    let handle = std::thread::spawn(move || supervisor.serve());
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .expect("tokio runtime");
-    let outcome = runtime
-        .block_on(run_interactive(
-            options(socket),
-            UiMode::Headless(HeadlessPlan {
-                steps,
-                width: 100,
-                height: PLAN_HEIGHT,
-            }),
-        ))
-        .expect("interactive run");
-    let _ = handle.join();
-    outcome
+  std::env::remove_var("TMUX");
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let socket: PathBuf = dir.path().join("tui.sock");
+  let supervisor = MockBoot::bind(&socket);
+  let handle = std::thread::spawn(move || supervisor.serve());
+  let runtime = tokio::runtime::Builder::new_multi_thread()
+    .enable_all()
+    .build()
+    .expect("tokio runtime");
+  let outcome = runtime
+    .block_on(run_interactive(
+      options(socket),
+      UiMode::Headless(HeadlessPlan {
+        steps,
+        width: 100,
+        height: PLAN_HEIGHT,
+      }),
+    ))
+    .expect("interactive run");
+  let _ = handle.join();
+  outcome
 }
 
 fn options(socket: PathBuf) -> InteractiveOptions {
-    InteractiveOptions {
-        show_images: false,
-        ..headless::options(socket)
-    }
+  InteractiveOptions {
+    show_images: false,
+    ..headless::options(socket)
+  }
 }
 
 /// The first frame paints without any input after the open: the open's
@@ -165,12 +166,12 @@ fn options(socket: PathBuf) -> InteractiveOptions {
 /// wake is the dirty frame's own deadline on the frame arm.
 #[test]
 fn the_first_frame_paints_on_a_fully_quiet_link() {
-    let outcome = run_boot_plan(vec![]);
-    assert!(
-        !outcome.frames.is_empty(),
-        "the open's first frame rendered with no other wake:\n{}",
-        outcome.frames.join("\n")
-    );
+  let outcome = run_boot_plan(vec![]);
+  assert!(
+    !outcome.frames.is_empty(),
+    "the open's first frame rendered with no other wake:\n{}",
+    outcome.frames.join("\n")
+  );
 }
 
 /// A `WaitRender` barrier whose needle never arrives pops on its deadline:
@@ -178,13 +179,13 @@ fn the_first_frame_paints_on_a_fully_quiet_link() {
 /// the only thing that observes it on a quiet surface.
 #[test]
 fn a_wait_render_barrier_times_out_on_a_quiet_surface() {
-    let outcome = run_boot_plan(vec![HeadlessStep::WaitRender {
-        needle: "this text never arrives".to_string(),
-        timeout_ms: 400,
-    }]);
-    let all = outcome.frames.join("\n");
-    assert!(
-        all.contains("timed out waiting"),
-        "the barrier's deadline fired the timeout note:\n{all}"
-    );
+  let outcome = run_boot_plan(vec![HeadlessStep::WaitRender {
+    needle: "this text never arrives".to_string(),
+    timeout_ms: 400,
+  }]);
+  let all = outcome.frames.join("\n");
+  assert!(
+    all.contains("timed out waiting"),
+    "the barrier's deadline fired the timeout note:\n{all}"
+  );
 }

@@ -25,140 +25,140 @@ const BARRIER_TIMEOUT_MS: u64 = 1200;
 /// Serve one client: attach answers with the empty-session snapshot and spawns the streaming
 /// reply; every other command gets one success response.
 fn serve(listener: &UnixListener) {
-    let (stream, _) = listener.accept().expect("accept");
-    let mut writer = stream.try_clone().expect("clone mock socket");
-    let mut reader = BufReader::new(stream);
+  let (stream, _) = listener.accept().expect("accept");
+  let mut writer = stream.try_clone().expect("clone mock socket");
+  let mut reader = BufReader::new(stream);
 
-    write_json(&mut writer, &supervisor_wire::hello(json!([])));
+  write_json(&mut writer, &supervisor_wire::hello(json!([])));
 
-    let mut line = String::new();
-    loop {
-        line.clear();
-        match reader.read_line(&mut line) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {}
-        }
-        let Ok(envelope) = serde_json::from_str::<Value>(line.trim()) else {
-            continue;
-        };
-        let id = envelope.get("id").and_then(Value::as_str).unwrap_or("");
-        let command_type = envelope
-            .get("command")
-            .and_then(|command| command.get("type"))
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
-        match command_type.as_str() {
-            "attach" => {
-                write_json(&mut writer, &attach_data(id));
-                // The reply streams on its own handle while this loop keeps answering.
-                let stream_writer = writer.try_clone().expect("clone stream socket");
-                std::thread::spawn(move || stream_reply(stream_writer));
-            }
-            // create, get_commands, get_session_stats, detach: one success covers all.
-            _ => {
-                write_json(
-                    &mut writer,
-                    &json!({
-                        "type": "response",
-                        "id": id,
-                        "command": command_type,
-                        "success": true,
-                        "data": {
-                            "activeSessionId": "s1",
-                            "id": "s1",
-                            "sessionId": "sess-1",
-                            "sessionFile": "/tmp/sess-1.jsonl",
-                        },
-                    }),
-                );
-            }
-        }
+  let mut line = String::new();
+  loop {
+    line.clear();
+    match reader.read_line(&mut line) {
+      Ok(0) | Err(_) => break,
+      Ok(_) => {}
     }
+    let Ok(envelope) = serde_json::from_str::<Value>(line.trim()) else {
+      continue;
+    };
+    let id = envelope.get("id").and_then(Value::as_str).unwrap_or("");
+    let command_type = envelope
+      .get("command")
+      .and_then(|command| command.get("type"))
+      .and_then(Value::as_str)
+      .unwrap_or_default()
+      .to_string();
+    match command_type.as_str() {
+      "attach" => {
+        write_json(&mut writer, &attach_data(id));
+        // The reply streams on its own handle while this loop keeps answering.
+        let stream_writer = writer.try_clone().expect("clone stream socket");
+        std::thread::spawn(move || stream_reply(stream_writer));
+      }
+      // create, get_commands, get_session_stats, detach: one success covers all.
+      _ => {
+        write_json(
+          &mut writer,
+          &json!({
+              "type": "response",
+              "id": id,
+              "command": command_type,
+              "success": true,
+              "data": {
+                  "activeSessionId": "s1",
+                  "id": "s1",
+                  "sessionId": "sess-1",
+                  "sessionFile": "/tmp/sess-1.jsonl",
+              },
+          }),
+        );
+      }
+    }
+  }
 }
 
 /// Stream one reply: a turn start, assistant deltas at the stream cadence, then the turn end.
 fn stream_reply(mut writer: UnixStream) {
-    let event = |payload: Value| {
-        json!({
-            "type": "session_event",
-            "activeSessionId": "s1",
-            "event": payload,
-        })
-    };
-    write_json(&mut writer, &event(json!({ "type": "turn_start" })));
-    for delta in 0..STREAM_DELTAS {
-        std::thread::sleep(Duration::from_millis(STREAM_INTERVAL_MS));
-        write_json(
-            &mut writer,
-            &event(json!({
-                "type": "message_update",
-                "message": {
-                    "role": "assistant",
-                    "content": [{ "type": "text", "text": format!("reply delta {delta}") }],
-                    "api": "scripted",
-                    "provider": "scripted",
-                    "model": "faux-1",
-                    "usage": {
-                        "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 0,
-                        "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0 },
-                    },
-                    "stopReason": "stop",
-                    "timestamp": 1,
-                },
-                "assistantMessageEvent": { "type": "text_delta", "delta": " more text" },
-            })),
-        );
-    }
-    write_json(&mut writer, &event(json!({ "type": "turn_end" })));
+  let event = |payload: Value| {
+    json!({
+        "type": "session_event",
+        "activeSessionId": "s1",
+        "event": payload,
+    })
+  };
+  write_json(&mut writer, &event(json!({ "type": "turn_start" })));
+  for delta in 0..STREAM_DELTAS {
+    std::thread::sleep(Duration::from_millis(STREAM_INTERVAL_MS));
+    write_json(
+      &mut writer,
+      &event(json!({
+          "type": "message_update",
+          "message": {
+              "role": "assistant",
+              "content": [{ "type": "text", "text": format!("reply delta {delta}") }],
+              "api": "scripted",
+              "provider": "scripted",
+              "model": "faux-1",
+              "usage": {
+                  "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 0,
+                  "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0 },
+              },
+              "stopReason": "stop",
+              "timestamp": 1,
+          },
+          "assistantMessageEvent": { "type": "text_delta", "delta": " more text" },
+      })),
+    );
+  }
+  write_json(&mut writer, &event(json!({ "type": "turn_end" })));
 }
 
 /// The attach result: one empty, quiet session.
 fn attach_data(id: &str) -> Value {
-    json!({
-        "type": "response",
-        "id": id,
-        "command": "attach",
-        "success": true,
-        "data": {
-            "activeSessionId": "s1",
-            "snapshot": {
-                "activeSessionId": "s1",
-                "summary": { "id": "s1", "cwd": "/tmp" },
-                "state": {
-                    "sessionId": "sess-1",
-                    "sessionName": "busy stream session",
-                    "isStreaming": false,
-                },
-                "messages": [],
-                "lastEventSequence": 0,
-            },
-        },
-    })
+  json!({
+      "type": "response",
+      "id": id,
+      "command": "attach",
+      "success": true,
+      "data": {
+          "activeSessionId": "s1",
+          "snapshot": {
+              "activeSessionId": "s1",
+              "summary": { "id": "s1", "cwd": "/tmp" },
+              "state": {
+                  "sessionId": "sess-1",
+                  "sessionName": "busy stream session",
+                  "isStreaming": false,
+              },
+              "messages": [],
+              "lastEventSequence": 0,
+          },
+      },
+  })
 }
 
 /// Run one plan against the mock and return the rendered frames.
 fn run_plan(steps: Vec<HeadlessStep>) -> Vec<String> {
-    // Scrub the ambient TMUX variable: its startup notice must not reach the frames.
-    std::env::remove_var("TMUX");
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let socket = dir.path().join("tui.sock");
-    let listener = UnixListener::bind(&socket).expect("bind mock socket");
-    let handle = std::thread::spawn(move || serve(&listener));
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .expect("tokio runtime");
-    let plan = HeadlessPlan {
-        steps,
-        width: 100,
-        height: 30,
-    };
-    let outcome = runtime
-        .block_on(run_interactive(options(socket), UiMode::Headless(plan)))
-        .expect("interactive run");
-    handle.join().expect("mock supervisor finished");
-    outcome.frames
+  // Scrub the ambient TMUX variable: its startup notice must not reach the frames.
+  std::env::remove_var("TMUX");
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let socket = dir.path().join("tui.sock");
+  let listener = UnixListener::bind(&socket).expect("bind mock socket");
+  let handle = std::thread::spawn(move || serve(&listener));
+  let runtime = tokio::runtime::Builder::new_multi_thread()
+    .enable_all()
+    .build()
+    .expect("tokio runtime");
+  let plan = HeadlessPlan {
+    steps,
+    width: 100,
+    height: 30,
+  };
+  let outcome = runtime
+    .block_on(run_interactive(options(socket), UiMode::Headless(plan)))
+    .expect("interactive run");
+  handle.join().expect("mock supervisor finished");
+  outcome.frames
 }
 
 /// A parked autocomplete request materializes while the reply streams: the second barrier
@@ -166,51 +166,51 @@ fn run_plan(steps: Vec<HeadlessStep>) -> Vec<String> {
 /// so a tick that waits for the stream to pause times the barrier out instead.
 #[test]
 fn the_quiet_tick_materializes_autocomplete_while_a_reply_streams() {
-    let frames = run_plan(vec![
-        // The `/` must land mid-stream: the barrier waits for a rendered delta first.
-        HeadlessStep::WaitRender {
-            needle: "reply delta".to_string(),
-            timeout_ms: BARRIER_TIMEOUT_MS,
-        },
-        HeadlessStep::Type("/".to_string()),
-        HeadlessStep::WaitRender {
-            needle: "> settings".to_string(),
-            timeout_ms: BARRIER_TIMEOUT_MS,
-        },
-    ]);
-    let all = frames.join("\n");
-    assert!(
-        !all.contains("timed out waiting"),
-        "a render barrier timed out: the tick starved while the stream ran:\n{all}"
-    );
+  let frames = run_plan(vec![
+    // The `/` must land mid-stream: the barrier waits for a rendered delta first.
+    HeadlessStep::WaitRender {
+      needle: "reply delta".to_string(),
+      timeout_ms: BARRIER_TIMEOUT_MS,
+    },
+    HeadlessStep::Type("/".to_string()),
+    HeadlessStep::WaitRender {
+      needle: "> settings".to_string(),
+      timeout_ms: BARRIER_TIMEOUT_MS,
+    },
+  ]);
+  let all = frames.join("\n");
+  assert!(
+    !all.contains("timed out waiting"),
+    "a render barrier timed out: the tick starved while the stream ran:\n{all}"
+  );
 }
 
 /// A keystroke restarts the window: a typed command plus its Enter in one burst submits as
 /// typed, instead of a mid-burst dropdown's Enter completing the command into its args.
 #[test]
 fn a_typed_command_burst_submits_as_typed() {
-    let mut steps = vec![
-        // The burst lands mid-stream, like a fast typist over a busy turn.
-        HeadlessStep::WaitRender {
-            needle: "reply delta".to_string(),
-            timeout_ms: BARRIER_TIMEOUT_MS,
-        },
-    ];
-    // The keys land 15ms apart: each gap stays far inside the 50ms window, their sum
-    // crosses it, so a window anchored at the first key closes mid-burst.
-    for key in ["/", "n", "a", "m", "e"] {
-        steps.push(HeadlessStep::Type(key.to_string()));
-        steps.push(HeadlessStep::WaitMs(15));
-    }
-    // The Enter rides with the burst's tail, the typed-ahead submit path.
-    steps.push(HeadlessStep::Type("\r".to_string()));
-    steps.push(HeadlessStep::WaitRender {
-        needle: "Session name: busy stream session".to_string(),
-        timeout_ms: BARRIER_TIMEOUT_MS,
-    });
-    let all = run_plan(steps).join("\n");
-    assert!(
-        all.contains("Session name: busy stream session"),
-        "the burst's Enter completed a mid-burst dropdown instead of submitting /name:\n{all}"
-    );
+  let mut steps = vec![
+    // The burst lands mid-stream, like a fast typist over a busy turn.
+    HeadlessStep::WaitRender {
+      needle: "reply delta".to_string(),
+      timeout_ms: BARRIER_TIMEOUT_MS,
+    },
+  ];
+  // The keys land 15ms apart: each gap stays far inside the 50ms window, their sum
+  // crosses it, so a window anchored at the first key closes mid-burst.
+  for key in ["/", "n", "a", "m", "e"] {
+    steps.push(HeadlessStep::Type(key.to_string()));
+    steps.push(HeadlessStep::WaitMs(15));
+  }
+  // The Enter rides with the burst's tail, the typed-ahead submit path.
+  steps.push(HeadlessStep::Type("\r".to_string()));
+  steps.push(HeadlessStep::WaitRender {
+    needle: "Session name: busy stream session".to_string(),
+    timeout_ms: BARRIER_TIMEOUT_MS,
+  });
+  let all = run_plan(steps).join("\n");
+  assert!(
+    all.contains("Session name: busy stream session"),
+    "the burst's Enter completed a mid-burst dropdown instead of submitting /name:\n{all}"
+  );
 }

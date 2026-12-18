@@ -73,116 +73,115 @@ const POLL: Duration = Duration::from_millis(25);
 /// One reap target discovered on this socket.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReapTarget {
-    /// The target's pid.
-    pub(crate) pid: u32,
-    /// The process start id at discovery (the identity gate).
-    pub(crate) start_id: Option<String>,
-    /// The target's own worker socket file, when known (a worker): removed
-    /// with the process so the socket dir keeps no stale endpoint.
-    pub(crate) worker_socket: Option<PathBuf>,
-    /// What the process is (the log line names it).
-    pub(crate) kind: ReapKind,
+  /// The target's pid.
+  pub(crate) pid: u32,
+  /// The process start id at discovery (the identity gate).
+  pub(crate) start_id: Option<String>,
+  /// The target's own worker socket file, when known (a worker): removed
+  /// with the process so the socket dir keeps no stale endpoint.
+  pub(crate) worker_socket: Option<PathBuf>,
+  /// What the process is (the log line names it).
+  pub(crate) kind: ReapKind,
 }
 
 /// The kind of same-socket predecessor a target is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ReapKind {
-    /// A leftover session worker of a previous daemon on this socket.
-    Worker,
-    /// A wedged supervisor process bound to this socket path. Constructed
-    /// only by the linux supervisor census.
-    #[cfg(target_os = "linux")]
-    Supervisor,
+  /// A leftover session worker of a previous daemon on this socket.
+  Worker,
+  /// A wedged supervisor process bound to this socket path. Constructed
+  /// only by the linux supervisor census.
+  #[cfg(target_os = "linux")]
+  Supervisor,
 }
 
 /// The per-target outcome (the boot log line's evidence).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ReapOutcome {
-    /// The process was gone before any signal.
-    AlreadyGone,
-    /// The process exited inside the SIGTERM grace.
-    Term,
-    /// The process died to SIGKILL.
-    Kill,
-    /// The process outlived SIGKILL (a D-state wedged task): reported,
-    /// never hidden - its lease stays held; the operator-facing refusal
-    /// keeps naming the holder.
-    Survived,
+  /// The process was gone before any signal.
+  AlreadyGone,
+  /// The process exited inside the SIGTERM grace.
+  Term,
+  /// The process died to SIGKILL.
+  Kill,
+  /// The process outlived SIGKILL (a D-state wedged task): reported,
+  /// never hidden - its lease stays held; the operator-facing refusal
+  /// keeps naming the holder.
+  Survived,
 }
 
 /// Reap the same-socket predecessors before the first client or adoption
 /// pass can race the reap (a create that lands mid-reap against a leftover
 /// holder answers the lease refusal; after the reap it succeeds).
 pub(crate) async fn reap_predecessors(supervisor: &Arc<Supervisor>) {
-    let socket_path = &supervisor.options.socket_path;
-    // The adoption pass's business, never the reap's: the pids of the
-    // descriptors this SOCKET identity owns, protected while the identity
-    // still matches. Equivalent socket spellings resolve to the same
-    // identity (`/tmp/x/y/../daemon.sock` and `/tmp/x/daemon.sock` are
-    // ONE socket), but the on-disk descriptor directories are keyed by
-    // the RAW spelling each daemon started with - so the protected set
-    // loads EVERY spelling directory and keeps the descriptors whose
-    // supervisorSocketPath normalizes to THIS daemon's socket (the same
-    // identity the worker discovery matches; a live crash-restart worker
-    // under a predecessor's spelling stays protected either way).
-    // A RECORDED identity must match the live one (a recycled pid is a
-    // different process and never shields a leftover); a descriptor with
-    // NO identity recorded stays protected - the adoption pass owns it
-    // either way, and a conservative skip never kills a live
-    // descriptor-backed worker (a missed reap is recoverable, a wrong
-    // one is not).
-    let protected = protected_worker_pids(&supervisor.options.agent_dir, socket_path);
-    let targets = same_socket_predecessors(socket_path, &protected);
-    if targets.is_empty() {
-        return;
-    }
+  let socket_path = &supervisor.options.socket_path;
+  // The adoption pass's business, never the reap's: the pids of the
+  // descriptors this SOCKET identity owns, protected while the identity
+  // still matches. Equivalent socket spellings resolve to the same
+  // identity (`/tmp/x/y/../daemon.sock` and `/tmp/x/daemon.sock` are
+  // ONE socket), but the on-disk descriptor directories are keyed by
+  // the RAW spelling each daemon started with - so the protected set
+  // loads EVERY spelling directory and keeps the descriptors whose
+  // supervisorSocketPath normalizes to THIS daemon's socket (the same
+  // identity the worker discovery matches; a live crash-restart worker
+  // under a predecessor's spelling stays protected either way).
+  // A RECORDED identity must match the live one (a recycled pid is a
+  // different process and never shields a leftover); a descriptor with
+  // NO identity recorded stays protected - the adoption pass owns it
+  // either way, and a conservative skip never kills a live
+  // descriptor-backed worker (a missed reap is recoverable, a wrong
+  // one is not).
+  let protected = protected_worker_pids(&supervisor.options.agent_dir, socket_path);
+  let targets = same_socket_predecessors(socket_path, &protected);
+  if targets.is_empty() {
+    return;
+  }
+  supervisor.log_line(&format!(
+    "boot reap: {} same-socket predecessor process(es) to clear",
+    targets.len()
+  ));
+  reap_targets(targets, |target, outcome| {
     supervisor.log_line(&format!(
-        "boot reap: {} same-socket predecessor process(es) to clear",
-        targets.len()
+      "boot reap: {} pid {} (start id {:?}) - {:?}",
+      match target.kind {
+        ReapKind::Worker => "leftover worker",
+        #[cfg(target_os = "linux")]
+        ReapKind::Supervisor => "wedged supervisor",
+      },
+      target.pid,
+      target.start_id,
+      outcome
     ));
-    reap_targets(targets, |target, outcome| {
-        supervisor.log_line(&format!(
-            "boot reap: {} pid {} (start id {:?}) - {:?}",
-            match target.kind {
-                ReapKind::Worker => "leftover worker",
-                #[cfg(target_os = "linux")]
-                ReapKind::Supervisor => "wedged supervisor",
-            },
-            target.pid,
-            target.start_id,
-            outcome
-        ));
-    })
-    .await;
+  })
+  .await;
 }
 
 /// Concurrent: a stuck target's bounded escalation must not serialize
 /// the reap (a box of leftovers still boots in one escalation window).
 /// Log each completion immediately; unlink in census order after all stop.
 async fn reap_targets(targets: Vec<ReapTarget>, report: impl Fn(&ReapTarget, ReapOutcome)) {
-    let report = &report;
-    let outcomes = futures::future::join_all(targets.into_iter().map(|target| async move {
-        let outcome = stop_target(&target).await;
-        report(&target, outcome);
-        (target, outcome)
-    }))
-    .await;
-    // The dead workers' socket files leave with them (a killed process
-    // cannot clean up after itself; the ids never repeat, so a stale
-    // endpoint would linger past every spawn). The unlink stays inside the
-    // product's endpoint namespace: the path was validated as one of this
-    // supervisor's own worker sockets at discovery, and the last check
-    // re-verifies the socket-ness before the remove - a regular file at a
-    // matching name is never unlinked.
-    for (target, outcome) in outcomes {
-        if let (Some(socket), ReapOutcome::Term | ReapOutcome::Kill) =
-            (&target.worker_socket, outcome)
-        {
-            if is_unix_socket_file(socket) {
-                let _ = std::fs::remove_file(socket);
-            }
-        }
+  let report = &report;
+  let outcomes = futures::future::join_all(targets.into_iter().map(|target| async move {
+    let outcome = stop_target(&target).await;
+    report(&target, outcome);
+    (target, outcome)
+  }))
+  .await;
+  // The dead workers' socket files leave with them (a killed process
+  // cannot clean up after itself; the ids never repeat, so a stale
+  // endpoint would linger past every spawn). The unlink stays inside the
+  // product's endpoint namespace: the path was validated as one of this
+  // supervisor's own worker sockets at discovery, and the last check
+  // re-verifies the socket-ness before the remove - a regular file at a
+  // matching name is never unlinked.
+  for (target, outcome) in outcomes {
+    if let (Some(socket), ReapOutcome::Term | ReapOutcome::Kill) = (&target.worker_socket, outcome)
+    {
+      if is_unix_socket_file(socket) {
+        let _ = std::fs::remove_file(socket);
+      }
     }
+  }
 }
 
 /// Stop one worker process by identity: the supervisor's terminal-stop
@@ -196,17 +195,17 @@ async fn reap_targets(targets: Vec<ReapTarget>, report: impl Fn(&ReapTarget, Rea
 /// without a recorded start id is unverifiable: it is reported `Survived`
 /// and never signaled.
 pub(crate) async fn stop_process(pid: u32, start_id: Option<String>) -> ReapOutcome {
-    stop_target_within(
-        &ReapTarget {
-            pid,
-            start_id,
-            worker_socket: None,
-            kind: ReapKind::Worker,
-        },
-        TERM_GRACE,
-        STOP_FORCE_TIMEOUT,
-    )
-    .await
+  stop_target_within(
+    &ReapTarget {
+      pid,
+      start_id,
+      worker_socket: None,
+      kind: ReapKind::Worker,
+    },
+    TERM_GRACE,
+    STOP_FORCE_TIMEOUT,
+  )
+  .await
 }
 
 /// The give-up belt: when the supervisor abandons a worker id (the
@@ -230,34 +229,33 @@ pub(crate) async fn stop_process(pid: u32, start_id: Option<String>) -> ReapOutc
 /// live resident still owns. Non-Linux platforms have no /proc census
 /// here - the same limitation the boot reap documents.
 pub(crate) async fn reap_abandoned_workers(supervisor: &Arc<Supervisor>, worker_id: &str) {
-    // Belt over the env filter: a pid a LIVE resident still owns is never
-    // signaled, whatever its environment says (a wrong signal is
-    // unrecoverable; a missed sweep is).
-    let mut protected = HashSet::new();
-    for resident in supervisor.registry.list().await {
-        let pid = resident.descriptor.lock().await.pid as u32;
-        if pid != 0 {
-            protected.insert(pid);
-        }
+  // Belt over the env filter: a pid a LIVE resident still owns is never
+  // signaled, whatever its environment says (a wrong signal is
+  // unrecoverable; a missed sweep is).
+  let mut protected = HashSet::new();
+  for resident in supervisor.registry.list().await {
+    let pid = resident.descriptor.lock().await.pid as u32;
+    if pid != 0 {
+      protected.insert(pid);
     }
-    let targets =
-        same_socket_worker_targets(&supervisor.options.socket_path, &protected, worker_id);
-    if targets.is_empty() {
-        return;
-    }
+  }
+  let targets = same_socket_worker_targets(&supervisor.options.socket_path, &protected, worker_id);
+  if targets.is_empty() {
+    return;
+  }
+  supervisor.log_line(&format!(
+    "give-up sweep: {} leftover process(es) of session worker {worker_id}",
+    targets.len()
+  ));
+  // The reaped leftovers' endpoint files leave with them (the same
+  // deterministic-name gate the boot reap applies).
+  reap_targets(targets, |target, outcome| {
     supervisor.log_line(&format!(
-        "give-up sweep: {} leftover process(es) of session worker {worker_id}",
-        targets.len()
+      "give-up sweep: leftover worker pid {} (start id {:?}) of {worker_id} - {:?}",
+      target.pid, target.start_id, outcome
     ));
-    // The reaped leftovers' endpoint files leave with them (the same
-    // deterministic-name gate the boot reap applies).
-    reap_targets(targets, |target, outcome| {
-        supervisor.log_line(&format!(
-            "give-up sweep: leftover worker pid {} (start id {:?}) of {worker_id} - {:?}",
-            target.pid, target.start_id, outcome
-        ));
-    })
-    .await;
+  })
+  .await;
 }
 
 /// Whether the pid still names the discovered process (the identity gate: a
@@ -267,9 +265,9 @@ pub(crate) async fn reap_abandoned_workers(supervisor: &Arc<Supervisor>, worker_
 /// retention, not for termination - a pid whose identity cannot be proven
 // must not receive SIGTERM or SIGKILL on liveness alone.
 fn identity_current(target: &ReapTarget) -> bool {
-    target.start_id.as_deref().is_some_and(|expected| {
-        crate::lease::get_process_start_id(target.pid).as_deref() == Some(expected)
-    })
+  target.start_id.as_deref().is_some_and(|expected| {
+    crate::lease::get_process_start_id(target.pid).as_deref() == Some(expected)
+  })
 }
 
 /// What the process probes prove about a target. Only `Gone` is positive
@@ -277,30 +275,30 @@ fn identity_current(target: &ReapTarget) -> bool {
 /// signals and never reports the target gone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TargetState {
-    Alive,
-    Gone,
-    Unverifiable,
+  Alive,
+  Gone,
+  Unverifiable,
 }
 
 fn target_state(target: &ReapTarget) -> TargetState {
-    let identity_matches = match target.start_id.as_deref() {
-        Some(expected) => {
-            crate::lease::get_process_start_id(target.pid).map(|observed| observed == expected)
-        }
-        None => None,
-    };
-    match (identity_matches, crate::lease::is_process_alive(target.pid)) {
-        (Some(false), _) | (_, Ok(false)) => TargetState::Gone,
-        (Some(true), Ok(true)) => TargetState::Alive,
-        _ => TargetState::Unverifiable,
+  let identity_matches = match target.start_id.as_deref() {
+    Some(expected) => {
+      crate::lease::get_process_start_id(target.pid).map(|observed| observed == expected)
     }
+    None => None,
+  };
+  match (identity_matches, crate::lease::is_process_alive(target.pid)) {
+    (Some(false), _) | (_, Ok(false)) => TargetState::Gone,
+    (Some(true), Ok(true)) => TargetState::Alive,
+    _ => TargetState::Unverifiable,
+  }
 }
 
 /// Stop one target on the boot reap's budgets (the TS
 /// `stopWorkerUntracked` force shapes: a two-second TERM grace, a
 /// one-second kill verify — the boot's predecessor cleanup stays fast).
 async fn stop_target(target: &ReapTarget) -> ReapOutcome {
-    stop_target_within(target, TERM_GRACE, KILL_VERIFY).await
+  stop_target_within(target, TERM_GRACE, KILL_VERIFY).await
 }
 
 /// Stop one target with explicit escalation budgets: gone check, SIGTERM,
@@ -314,57 +312,57 @@ async fn stop_target(target: &ReapTarget) -> ReapOutcome {
 /// while its leader is identity-verified alive, so the group id cannot
 /// name a recycled one.
 async fn stop_target_within(
-    target: &ReapTarget,
-    term_grace: Duration,
-    kill_verify: Duration,
+  target: &ReapTarget,
+  term_grace: Duration,
+  kill_verify: Duration,
 ) -> ReapOutcome {
-    // The handle opens BEFORE the identity check and the check runs WHILE
-    // it is held: a target that dies and has its pid recycled in between
-    // would otherwise leave the handle pinning the REPLACEMENT - open
-    // first, then verify the pid still names our process, and only then
-    // does any signal ride the held fd (a signal through this fd can
-    // reach the pinned process and nothing else, ever).
-    let pidfd = eukhe_core::platform::process::open_pidfd(target.pid);
-    match target_state(target) {
-        TargetState::Gone => return ReapOutcome::AlreadyGone,
-        TargetState::Unverifiable => return ReapOutcome::Survived,
-        TargetState::Alive => {}
-    }
-    let Ok(pidfd) = pidfd else {
-        // The kernel-held handle is unavailable (an unsupported platform,
-        // an old kernel, or a process that just exited): the conservative
-        // default never signals - a missed reap is recoverable, a wrong
-        // one is not. A LIVE process behind an unobtainable handle is NOT
-        // gone: the terminal stop keeps its tombstoned descriptor (the
-        // next boot retries), never deletes it behind a false AlreadyGone.
-        return ReapOutcome::Survived;
-    };
-    // The session owns every process tree it started (ADR 0011): the
-    // kernel and the `bash()` jobs lead process groups of their own, so
-    // the worker's group kill misses them. Their groups are read while
-    // the worker still lives (its death reparents them and the ancestry
-    // is lost) and killed once it is gone.
-    let trees = match target.kind {
-        ReapKind::Worker => descendant_process_groups(target.pid),
-        #[cfg(target_os = "linux")]
-        ReapKind::Supervisor => Vec::new(),
-    };
-    let outcome = signal_pinned(target, &pidfd, term_grace, kill_verify).await;
-    drop(pidfd);
-    match outcome {
-        ReapOutcome::AlreadyGone | ReapOutcome::Term | ReapOutcome::Kill => {
-            for tree in &trees {
-                if identity_current(tree) {
-                    let _ = eukhe_core::platform::process::signal_process_group(
-                        i32::try_from(tree.pid).unwrap_or(0),
-                        eukhe_core::platform::process::Signal::Kill,
-                    );
-                }
-            }
+  // The handle opens BEFORE the identity check and the check runs WHILE
+  // it is held: a target that dies and has its pid recycled in between
+  // would otherwise leave the handle pinning the REPLACEMENT - open
+  // first, then verify the pid still names our process, and only then
+  // does any signal ride the held fd (a signal through this fd can
+  // reach the pinned process and nothing else, ever).
+  let pidfd = eukhe_core::platform::process::open_pidfd(target.pid);
+  match target_state(target) {
+    TargetState::Gone => return ReapOutcome::AlreadyGone,
+    TargetState::Unverifiable => return ReapOutcome::Survived,
+    TargetState::Alive => {}
+  }
+  let Ok(pidfd) = pidfd else {
+    // The kernel-held handle is unavailable (an unsupported platform,
+    // an old kernel, or a process that just exited): the conservative
+    // default never signals - a missed reap is recoverable, a wrong
+    // one is not. A LIVE process behind an unobtainable handle is NOT
+    // gone: the terminal stop keeps its tombstoned descriptor (the
+    // next boot retries), never deletes it behind a false AlreadyGone.
+    return ReapOutcome::Survived;
+  };
+  // The session owns every process tree it started (ADR 0011): the
+  // kernel and the `bash()` jobs lead process groups of their own, so
+  // the worker's group kill misses them. Their groups are read while
+  // the worker still lives (its death reparents them and the ancestry
+  // is lost) and killed once it is gone.
+  let trees = match target.kind {
+    ReapKind::Worker => descendant_process_groups(target.pid),
+    #[cfg(target_os = "linux")]
+    ReapKind::Supervisor => Vec::new(),
+  };
+  let outcome = signal_pinned(target, &pidfd, term_grace, kill_verify).await;
+  drop(pidfd);
+  match outcome {
+    ReapOutcome::AlreadyGone | ReapOutcome::Term | ReapOutcome::Kill => {
+      for tree in &trees {
+        if identity_current(tree) {
+          let _ = eukhe_core::platform::process::signal_process_group(
+            i32::try_from(tree.pid).unwrap_or(0),
+            eukhe_core::platform::process::Signal::Kill,
+          );
         }
-        ReapOutcome::Survived => {}
+      }
     }
-    outcome
+    ReapOutcome::Survived => {}
+  }
+  outcome
 }
 
 /// The signal ladder on the pinned process `pidfd` holds: SIGTERM, the
@@ -375,35 +373,35 @@ async fn stop_target_within(
 /// that is proof it is gone, never a survivor - a false survivor keeps
 /// the stopped session's descriptor and fails the stop.
 async fn signal_pinned(
-    target: &ReapTarget,
-    pidfd: &std::os::fd::OwnedFd,
-    term_grace: Duration,
-    kill_verify: Duration,
+  target: &ReapTarget,
+  pidfd: &std::os::fd::OwnedFd,
+  term_grace: Duration,
+  kill_verify: Duration,
 ) -> ReapOutcome {
-    use eukhe_core::platform::process::{pidfd_signal, PidfdSignal, Signal};
-    match pidfd_signal(pidfd, Signal::Term) {
-        PidfdSignal::Delivered => {}
-        PidfdSignal::Exited => return ReapOutcome::AlreadyGone,
-        PidfdSignal::Failed => return ReapOutcome::Survived,
-    }
-    if await_gone(target, term_grace).await {
-        return ReapOutcome::Term;
-    }
-    let leads_group = matches!(target.kind, ReapKind::Worker)
-        && target_state(target) == TargetState::Alive
-        && eukhe_core::platform::process::process_group_id(target.pid)
-            == i32::try_from(target.pid).ok();
-    if leads_group {
-        let _ = eukhe_core::platform::process::signal_process_group(
-            i32::try_from(target.pid).unwrap_or(0),
-            Signal::Kill,
-        );
-    }
-    match pidfd_signal(pidfd, Signal::Kill) {
-        PidfdSignal::Delivered if await_gone(target, kill_verify).await => ReapOutcome::Kill,
-        PidfdSignal::Exited => ReapOutcome::Kill,
-        PidfdSignal::Delivered | PidfdSignal::Failed => ReapOutcome::Survived,
-    }
+  use eukhe_core::platform::process::{pidfd_signal, PidfdSignal, Signal};
+  match pidfd_signal(pidfd, Signal::Term) {
+    PidfdSignal::Delivered => {}
+    PidfdSignal::Exited => return ReapOutcome::AlreadyGone,
+    PidfdSignal::Failed => return ReapOutcome::Survived,
+  }
+  if await_gone(target, term_grace).await {
+    return ReapOutcome::Term;
+  }
+  let leads_group = matches!(target.kind, ReapKind::Worker)
+    && target_state(target) == TargetState::Alive
+    && eukhe_core::platform::process::process_group_id(target.pid)
+      == i32::try_from(target.pid).ok();
+  if leads_group {
+    let _ = eukhe_core::platform::process::signal_process_group(
+      i32::try_from(target.pid).unwrap_or(0),
+      Signal::Kill,
+    );
+  }
+  match pidfd_signal(pidfd, Signal::Kill) {
+    PidfdSignal::Delivered if await_gone(target, kill_verify).await => ReapOutcome::Kill,
+    PidfdSignal::Exited => ReapOutcome::Kill,
+    PidfdSignal::Delivered | PidfdSignal::Failed => ReapOutcome::Survived,
+  }
 }
 
 /// The process groups led by descendants of `root` other than `root`'s
@@ -412,74 +410,75 @@ async fn signal_pinned(
 /// (the /proc census); other platforms answer nothing.
 #[cfg(target_os = "linux")]
 fn descendant_process_groups(root: u32) -> Vec<ReapTarget> {
-    let mut parent_and_group = std::collections::HashMap::new();
-    for pid in numeric_proc_entries() {
-        let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
-            continue;
-        };
-        // `pid (comm) state ppid pgrp ...`; comm may hold spaces.
-        let Some((_, rest)) = stat.rsplit_once(')') else {
-            continue;
-        };
-        let mut fields = rest.split_whitespace().skip(1);
-        if let (Some(Ok(ppid)), Some(Ok(pgrp))) = (
-            fields.next().map(str::parse::<u32>),
-            fields.next().map(str::parse::<u32>),
-        ) {
-            parent_and_group.insert(pid, (ppid, pgrp));
-        }
+  let mut parent_and_group = std::collections::HashMap::new();
+  for pid in numeric_proc_entries() {
+    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+      continue;
+    };
+    // `pid (comm) state ppid pgrp ...`; comm may hold spaces.
+    let Some((_, rest)) = stat.rsplit_once(')') else {
+      continue;
+    };
+    let mut fields = rest.split_whitespace().skip(1);
+    if let (Some(Ok(ppid)), Some(Ok(pgrp))) = (
+      fields.next().map(str::parse::<u32>),
+      fields.next().map(str::parse::<u32>),
+    ) {
+      parent_and_group.insert(pid, (ppid, pgrp));
     }
-    let root_group = parent_and_group.get(&root).map(|(_, group)| *group);
-    let mut tree = HashSet::from([root]);
-    let mut grew = true;
-    while grew {
-        grew = false;
-        for (pid, (ppid, _)) in &parent_and_group {
-            if tree.contains(ppid) && tree.insert(*pid) {
-                grew = true;
-            }
-        }
+  }
+  let root_group = parent_and_group.get(&root).map(|(_, group)| *group);
+  let mut tree = HashSet::from([root]);
+  let mut grew = true;
+  while grew {
+    grew = false;
+    for (pid, (ppid, _)) in &parent_and_group {
+      if tree.contains(ppid) && tree.insert(*pid) {
+        grew = true;
+      }
     }
-    tree.iter()
-        .filter_map(|pid| parent_and_group.get(pid).map(|(_, group)| *group))
-        .filter(|group| Some(*group) != root_group && tree.contains(group))
-        .collect::<HashSet<u32>>()
-        .into_iter()
-        .map(|leader| ReapTarget {
-            pid: leader,
-            start_id: crate::lease::get_process_start_id(leader),
-            worker_socket: None,
-            kind: ReapKind::Worker,
-        })
-        .collect()
+  }
+  tree
+    .iter()
+    .filter_map(|pid| parent_and_group.get(pid).map(|(_, group)| *group))
+    .filter(|group| Some(*group) != root_group && tree.contains(group))
+    .collect::<HashSet<u32>>()
+    .into_iter()
+    .map(|leader| ReapTarget {
+      pid: leader,
+      start_id: crate::lease::get_process_start_id(leader),
+      worker_socket: None,
+      kind: ReapKind::Worker,
+    })
+    .collect()
 }
 
 #[cfg(not(target_os = "linux"))]
 fn descendant_process_groups(_root: u32) -> Vec<ReapTarget> {
-    Vec::new()
+  Vec::new()
 }
 
 /// Poll until the identity-gated pid is gone or the budget runs out.
 async fn await_gone(target: &ReapTarget, budget: Duration) -> bool {
-    let deadline = tokio::time::Instant::now() + budget;
-    loop {
-        if target_state(target) == TargetState::Gone {
-            return true;
-        }
-        if tokio::time::Instant::now() >= deadline {
-            return false;
-        }
-        tokio::time::sleep(POLL).await;
+  let deadline = tokio::time::Instant::now() + budget;
+  loop {
+    if target_state(target) == TargetState::Gone {
+      return true;
     }
+    if tokio::time::Instant::now() >= deadline {
+      return false;
+    }
+    tokio::time::sleep(POLL).await;
+  }
 }
 
 /// One process of the census: a product binary by its `/proc/<pid>/exe`,
 /// with the identity captured before any other read of it.
 #[cfg(target_os = "linux")]
 struct ProductProcess {
-    pid: u32,
-    start_id: Option<String>,
-    argv: Vec<String>,
+  pid: u32,
+  start_id: Option<String>,
+  argv: Vec<String>,
 }
 
 /// The processes other than this one that run a product binary. The
@@ -495,28 +494,28 @@ struct ProductProcess {
 /// memory map lock, so only product processes pay it.
 #[cfg(target_os = "linux")]
 fn product_census() -> Vec<ProductProcess> {
-    numeric_proc_entries()
-        .into_iter()
-        .filter(|pid| *pid != std::process::id())
-        .filter_map(|pid| {
-            let start_id = crate::lease::get_process_start_id(pid);
-            if !exe_is_product_binary(pid) {
-                return None;
-            }
-            let argv = read_proc_fields(format!("/proc/{pid}/cmdline"))?;
-            Some(ProductProcess {
-                pid,
-                start_id,
-                argv,
-            })
-        })
-        .collect()
+  numeric_proc_entries()
+    .into_iter()
+    .filter(|pid| *pid != std::process::id())
+    .filter_map(|pid| {
+      let start_id = crate::lease::get_process_start_id(pid);
+      if !exe_is_product_binary(pid) {
+        return None;
+      }
+      let argv = read_proc_fields(format!("/proc/{pid}/cmdline"))?;
+      Some(ProductProcess {
+        pid,
+        start_id,
+        argv,
+      })
+    })
+    .collect()
 }
 
 /// Whether the pid still names the process the census qualified.
 #[cfg(target_os = "linux")]
 fn still_censused(process: &ProductProcess) -> bool {
-    crate::lease::get_process_start_id(process.pid).as_deref() == process.start_id.as_deref()
+  crate::lease::get_process_start_id(process.pid).as_deref() == process.start_id.as_deref()
 }
 
 /// The boot reap's targets: the same-socket leftover workers and wedged
@@ -524,15 +523,15 @@ fn still_censused(process: &ProductProcess) -> bool {
 /// platforms answer nothing.
 #[cfg(target_os = "linux")]
 fn same_socket_predecessors(socket_path: &Path, protected: &HashSet<u32>) -> Vec<ReapTarget> {
-    let census = product_census();
-    let mut targets = worker_targets(&census, socket_path, protected, None);
-    targets.extend(supervisor_targets(&census, socket_path));
-    targets
+  let census = product_census();
+  let mut targets = worker_targets(&census, socket_path, protected, None);
+  targets.extend(supervisor_targets(&census, socket_path));
+  targets
 }
 
 #[cfg(not(target_os = "linux"))]
 fn same_socket_predecessors(_socket_path: &Path, _protected: &HashSet<u32>) -> Vec<ReapTarget> {
-    Vec::new()
+  Vec::new()
 }
 
 /// The give-up sweep's targets: the same-socket workers whose
@@ -540,16 +539,16 @@ fn same_socket_predecessors(_socket_path: &Path, _protected: &HashSet<u32>) -> V
 /// census); other platforms answer nothing.
 #[cfg(target_os = "linux")]
 fn same_socket_worker_targets(
-    socket_path: &Path,
-    protected: &HashSet<u32>,
-    active_session: &str,
+  socket_path: &Path,
+  protected: &HashSet<u32>,
+  active_session: &str,
 ) -> Vec<ReapTarget> {
-    worker_targets(
-        &product_census(),
-        socket_path,
-        protected,
-        Some(active_session),
-    )
+  worker_targets(
+    &product_census(),
+    socket_path,
+    protected,
+    Some(active_session),
+  )
 }
 
 /// The same-socket leftover workers, identified by the WORKER PROCESS
@@ -567,58 +566,58 @@ fn same_socket_worker_targets(
 /// that id (the give-up belt's target class); `None` keeps every one.
 #[cfg(target_os = "linux")]
 fn worker_targets(
-    census: &[ProductProcess],
-    socket_path: &Path,
-    protected: &HashSet<u32>,
-    active_session: Option<&str>,
+  census: &[ProductProcess],
+  socket_path: &Path,
+  protected: &HashSet<u32>,
+  active_session: Option<&str>,
 ) -> Vec<ReapTarget> {
-    let socket = normalize_socket_spelling(socket_path);
-    let mut targets = Vec::new();
-    for process in census {
-        let pid = process.pid;
-        if protected.contains(&pid) {
-            continue;
-        }
-        if active_session.is_some_and(|session| !proc_environ_names_active_session(pid, session)) {
-            continue;
-        }
-        if !is_worker_argv(&process.argv) {
-            continue;
-        }
-        let Some(environ) = read_proc_fields(format!("/proc/{pid}/environ")) else {
-            continue;
-        };
-        if !environ.iter().any(|entry| {
-            entry
-                .strip_prefix(&format!("{}=", crate::worker::WORKER_SUPERVISOR_SOCKET_ENV))
-                .is_some_and(|value| socket_spelling_of(pid, value) == socket)
-        }) {
-            continue;
-        }
-        if !still_censused(process) {
-            continue;
-        }
-        // The KILL decision rests on the worker role and the same-socket
-        // identity alone - a leftover whose own endpoint file was already
-        // removed (or whose env carries a stale socket-dir path from a
-        // TMPDIR change between boots) must still be reaped: it holds its
-        // session lease regardless of its endpoint file. The endpoint path
-        // only gates the unlink: the cleanup runs only for a path that is
-        // one of THIS supervisor's deterministic worker-socket names, so
-        // a forged or foreign value never names an arbitrary file.
-        let worker_socket = environ
-            .iter()
-            .find_map(|entry| entry.strip_prefix(&format!("{}=", crate::worker::WORKER_SOCKET_ENV)))
-            .filter(|path| is_our_worker_socket(path, socket_path))
-            .map(PathBuf::from);
-        targets.push(ReapTarget {
-            pid,
-            start_id: process.start_id.clone(),
-            worker_socket,
-            kind: ReapKind::Worker,
-        });
+  let socket = normalize_socket_spelling(socket_path);
+  let mut targets = Vec::new();
+  for process in census {
+    let pid = process.pid;
+    if protected.contains(&pid) {
+      continue;
     }
-    targets
+    if active_session.is_some_and(|session| !proc_environ_names_active_session(pid, session)) {
+      continue;
+    }
+    if !is_worker_argv(&process.argv) {
+      continue;
+    }
+    let Some(environ) = read_proc_fields(format!("/proc/{pid}/environ")) else {
+      continue;
+    };
+    if !environ.iter().any(|entry| {
+      entry
+        .strip_prefix(&format!("{}=", crate::worker::WORKER_SUPERVISOR_SOCKET_ENV))
+        .is_some_and(|value| socket_spelling_of(pid, value) == socket)
+    }) {
+      continue;
+    }
+    if !still_censused(process) {
+      continue;
+    }
+    // The KILL decision rests on the worker role and the same-socket
+    // identity alone - a leftover whose own endpoint file was already
+    // removed (or whose env carries a stale socket-dir path from a
+    // TMPDIR change between boots) must still be reaped: it holds its
+    // session lease regardless of its endpoint file. The endpoint path
+    // only gates the unlink: the cleanup runs only for a path that is
+    // one of THIS supervisor's deterministic worker-socket names, so
+    // a forged or foreign value never names an arbitrary file.
+    let worker_socket = environ
+      .iter()
+      .find_map(|entry| entry.strip_prefix(&format!("{}=", crate::worker::WORKER_SOCKET_ENV)))
+      .filter(|path| is_our_worker_socket(path, socket_path))
+      .map(PathBuf::from);
+    targets.push(ReapTarget {
+      pid,
+      start_id: process.start_id.clone(),
+      worker_socket,
+      kind: ReapKind::Worker,
+    });
+  }
+  targets
 }
 
 /// One socket value's identity AS THE TARGET PROCESS SEES IT: a relative
@@ -629,12 +628,12 @@ fn worker_targets(
 /// resolves exactly where its daemon resolved it.
 #[cfg(target_os = "linux")]
 fn socket_spelling_of(pid: u32, value: &str) -> String {
-    let path = Path::new(value);
-    if path.is_absolute() {
-        return normalize_socket_spelling(path);
-    }
-    std::fs::read_link(format!("/proc/{pid}/cwd"))
-        .map_or_default(|cwd| normalize_socket_spelling(&cwd.join(path)))
+  let path = Path::new(value);
+  if path.is_absolute() {
+    return normalize_socket_spelling(path);
+  }
+  std::fs::read_link(format!("/proc/{pid}/cwd"))
+    .map_or_default(|cwd| normalize_socket_spelling(&cwd.join(path)))
 }
 
 /// The product's own binary names (the roles run from these): `eukhe`
@@ -645,10 +644,10 @@ fn socket_spelling_of(pid: u32, value: &str) -> String {
 /// Users: the linux census and the tests (see [`is_worker_argv`]).
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) fn is_product_binary(exe: &str) -> bool {
-    matches!(
-        Path::new(exe).file_name().and_then(|name| name.to_str()),
-        Some("eukhe" | "eukhe-daemon")
-    )
+  matches!(
+    Path::new(exe).file_name().and_then(|name| name.to_str()),
+    Some("eukhe" | "eukhe-daemon")
+  )
 }
 
 /// Whether a command line is the product's worker role: a product binary
@@ -660,8 +659,8 @@ pub(crate) fn is_product_binary(exe: &str) -> bool {
 /// Users: the linux census and the tests.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) fn is_worker_argv(argv: &[String]) -> bool {
-    argv.first().is_some_and(|exe| is_product_binary(exe))
-        && argv.get(1).map(String::as_str) == Some("worker")
+  argv.first().is_some_and(|exe| is_product_binary(exe))
+    && argv.get(1).map(String::as_str) == Some("worker")
 }
 
 /// Whether a path is one of THIS supervisor's worker endpoints: beside
@@ -671,22 +670,22 @@ pub(crate) fn is_worker_argv(argv: &[String]) -> bool {
 /// and the reap's endpoint unlink stays inside the product's namespace.
 #[cfg(target_os = "linux")]
 pub(crate) fn is_our_worker_socket(path: &str, supervisor_socket: &Path) -> bool {
-    let Some(name) = Path::new(path).file_name().and_then(|name| name.to_str()) else {
-        return false;
-    };
-    normalize_socket_spelling(Path::new(path).parent().unwrap_or_else(|| Path::new("")))
-        == normalize_socket_spelling(supervisor_socket.parent().unwrap_or_else(|| Path::new("")))
-        && name.starts_with(&crate::platform::worker_socket_prefix(supervisor_socket))
-        && Path::new(name).extension().is_some_and(|ext| ext == "sock")
+  let Some(name) = Path::new(path).file_name().and_then(|name| name.to_str()) else {
+    return false;
+  };
+  normalize_socket_spelling(Path::new(path).parent().unwrap_or_else(|| Path::new("")))
+    == normalize_socket_spelling(supervisor_socket.parent().unwrap_or_else(|| Path::new("")))
+    && name.starts_with(&crate::platform::worker_socket_prefix(supervisor_socket))
+    && Path::new(name).extension().is_some_and(|ext| ext == "sock")
 }
 
 #[cfg(not(target_os = "linux"))]
 fn same_socket_worker_targets(
-    _socket_path: &Path,
-    _protected: &HashSet<u32>,
-    _active_session: &str,
+  _socket_path: &Path,
+  _protected: &HashSet<u32>,
+  _active_session: &str,
 ) -> Vec<ReapTarget> {
-    Vec::new()
+  Vec::new()
 }
 
 /// Whether one process's environment names `active_session` as its worker
@@ -695,13 +694,13 @@ fn same_socket_worker_targets(
 /// environment never matches - the conservative no-signal default).
 #[cfg(target_os = "linux")]
 fn proc_environ_names_active_session(pid: u32, active_session: &str) -> bool {
-    read_proc_fields(format!("/proc/{pid}/environ")).is_some_and(|environ| {
-        environ.iter().any(|entry| {
-            entry
-                .strip_prefix(&format!("{}=", crate::worker::WORKER_ACTIVE_SESSION_ID_ENV))
-                .is_some_and(|value| value == active_session)
-        })
+  read_proc_fields(format!("/proc/{pid}/environ")).is_some_and(|environ| {
+    environ.iter().any(|entry| {
+      entry
+        .strip_prefix(&format!("{}=", crate::worker::WORKER_ACTIVE_SESSION_ID_ENV))
+        .is_some_and(|value| value == active_session)
     })
+  })
 }
 
 /// The wedged supervisors of this socket path: a supervisor-shaped process
@@ -711,26 +710,26 @@ fn proc_environ_names_active_session(pid: u32, active_session: &str) -> bool {
 /// be here: its listener would have refused this daemon's bind.
 #[cfg(target_os = "linux")]
 fn supervisor_targets(census: &[ProductProcess], socket_path: &Path) -> Vec<ReapTarget> {
-    let socket = normalize_socket_spelling(socket_path);
-    census
-        .iter()
-        .filter(|process| {
-            // A RELATIVE socket token resolves against the PROCESS's own
-            // working directory (never this daemon's): two daemons started
-            // from different directories with the same relative argument
-            // are different sockets.
-            let mut argv = process.argv.clone();
-            resolve_relative_socket_tokens(process.pid, &mut argv);
-            supervisor_argv_names_socket(&argv, &socket)
-        })
-        .filter(|process| still_censused(process))
-        .map(|process| ReapTarget {
-            pid: process.pid,
-            start_id: process.start_id.clone(),
-            worker_socket: None,
-            kind: ReapKind::Supervisor,
-        })
-        .collect()
+  let socket = normalize_socket_spelling(socket_path);
+  census
+    .iter()
+    .filter(|process| {
+      // A RELATIVE socket token resolves against the PROCESS's own
+      // working directory (never this daemon's): two daemons started
+      // from different directories with the same relative argument
+      // are different sockets.
+      let mut argv = process.argv.clone();
+      resolve_relative_socket_tokens(process.pid, &mut argv);
+      supervisor_argv_names_socket(&argv, &socket)
+    })
+    .filter(|process| still_censused(process))
+    .map(|process| ReapTarget {
+      pid: process.pid,
+      start_id: process.start_id.clone(),
+      worker_socket: None,
+      kind: ReapKind::Supervisor,
+    })
+    .collect()
 }
 
 /// Resolve the socket-flag tokens that are RELATIVE against the target
@@ -739,16 +738,16 @@ fn supervisor_targets(census: &[ProductProcess], socket_path: &Path) -> Vec<Reap
 /// the TARGET resolved it to mean, not what this daemon's cwd would.
 #[cfg(target_os = "linux")]
 fn resolve_relative_socket_tokens(pid: u32, argv: &mut [String]) {
-    let Ok(cwd) = std::fs::read_link(format!("/proc/{pid}/cwd")) else {
-        return;
-    };
-    for flag in ["--daemon-socket", "--socket"] {
-        for index in 0..argv.len().saturating_sub(1) {
-            if argv[index] == flag && !Path::new(&argv[index + 1]).is_absolute() {
-                argv[index + 1] = cwd.join(&argv[index + 1]).to_string_lossy().to_string();
-            }
-        }
+  let Ok(cwd) = std::fs::read_link(format!("/proc/{pid}/cwd")) else {
+    return;
+  };
+  for flag in ["--daemon-socket", "--socket"] {
+    for index in 0..argv.len().saturating_sub(1) {
+      if argv[index] == flag && !Path::new(&argv[index + 1]).is_absolute() {
+        argv[index + 1] = cwd.join(&argv[index + 1]).to_string_lossy().to_string();
+      }
     }
+  }
 }
 
 /// Whether a command line is a supervisor of `socket`: a product binary
@@ -760,29 +759,30 @@ fn resolve_relative_socket_tokens(pid: u32, argv: &mut [String]) {
 /// and the tests.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) fn supervisor_argv_names_socket(argv: &[String], socket: &str) -> bool {
-    if !argv.first().is_some_and(|exe| is_product_binary(exe)) {
-        return false;
-    }
-    let after_flag = |flag: &str| {
-        argv.windows(2)
-            .find(|pair| pair[0] == flag)
-            .map(|pair| pair[1].as_str())
-    };
-    // Both spellings normalize: the caller passes this daemon's socket in
-    // its normalized form, and a predecessor's argv token may carry the
-    // symlink or `..` spelling of the very same socket. A RELATIVE token
-    // stays unmatched here (the argv-only view cannot know the
-    // predecessor's working directory); the scan resolves it against the
-    // process's /proc/<pid>/cwd before calling.
-    // The product flag takes precedence even if its value does not match.
-    let (named, role) = match after_flag("--daemon-socket") {
-        Some(named) => (Some(named), "daemon"),
-        None => (after_flag("--socket"), "supervisor"),
-    };
-    named.is_some_and(|name| {
-        let path = Path::new(name);
-        path.is_absolute() && normalize_socket_spelling(path) == socket
-    }) && argv.iter().any(|arg| arg == role)
+  if !argv.first().is_some_and(|exe| is_product_binary(exe)) {
+    return false;
+  }
+  let after_flag = |flag: &str| {
+    argv
+      .windows(2)
+      .find(|pair| pair[0] == flag)
+      .map(|pair| pair[1].as_str())
+  };
+  // Both spellings normalize: the caller passes this daemon's socket in
+  // its normalized form, and a predecessor's argv token may carry the
+  // symlink or `..` spelling of the very same socket. A RELATIVE token
+  // stays unmatched here (the argv-only view cannot know the
+  // predecessor's working directory); the scan resolves it against the
+  // process's /proc/<pid>/cwd before calling.
+  // The product flag takes precedence even if its value does not match.
+  let (named, role) = match after_flag("--daemon-socket") {
+    Some(named) => (Some(named), "daemon"),
+    None => (after_flag("--socket"), "supervisor"),
+  };
+  named.is_some_and(|name| {
+    let path = Path::new(name);
+    path.is_absolute() && normalize_socket_spelling(path) == socket
+  }) && argv.iter().any(|arg| arg == role)
 }
 
 /// Whether the path is a unix socket file (the reap's endpoint unlink
@@ -790,8 +790,8 @@ pub(crate) fn supervisor_argv_names_socket(argv: &[String], socket: &str) -> boo
 /// touched). Unconditional on purpose: the std `os::unix` socket-file
 /// probe compiles on linux and macOS alike.
 pub(crate) fn is_unix_socket_file(path: &Path) -> bool {
-    use std::os::unix::fs::FileTypeExt;
-    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_socket())
+  use std::os::unix::fs::FileTypeExt;
+  std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_socket())
 }
 
 /// The pids the reap must never touch: the live-worker descriptors this
@@ -802,69 +802,67 @@ pub(crate) fn is_unix_socket_file(path: &Path) -> bool {
 /// protected.)
 #[cfg(target_os = "linux")]
 fn protected_worker_pids(agent_dir: &Path, socket_path: &Path) -> HashSet<u32> {
-    let ours = normalize_socket_spelling(socket_path);
-    let mut protected = HashSet::new();
-    let Ok(spellings) = std::fs::read_dir(agent_dir.join("daemon-workers")) else {
-        return protected;
+  let ours = normalize_socket_spelling(socket_path);
+  let mut protected = HashSet::new();
+  let Ok(spellings) = std::fs::read_dir(agent_dir.join("daemon-workers")) else {
+    return protected;
+  };
+  for spelling in spellings.flatten() {
+    let dir = spelling.path();
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+      continue;
     };
-    for spelling in spellings.flatten() {
-        let dir = spelling.path();
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("json") {
-                continue;
-            }
-            let Ok(content) = std::fs::read_to_string(&path) else {
-                continue;
-            };
-            let Ok(descriptor) =
-                serde_json::from_str::<crate::descriptor::WorkerDescriptor>(&content)
-            else {
-                continue;
-            };
-            if descriptor.version != 2 || descriptor.pid == 0 {
-                continue;
-            }
-            // The same normalized-socket identity the worker discovery
-            // matches (the descriptor's supervisor socket path) - a
-            // RELATIVE spelling resolves against the WORKER's own working
-            // directory (/proc/<pid>/cwd), exactly as discovery resolves
-            // the inherited env value: a relative spelling is what the
-            // daemon that wrote the descriptor resolved it to mean, never
-            // what this daemon's cwd would.
-            let pid = descriptor.pid as u32;
-            let spelling = socket_spelling_of(pid, &descriptor.supervisor_socket_path);
-            if spelling.is_empty() || spelling != ours {
-                continue;
-            }
-            // A tombstoned descriptor is DURABLE STOP INTENT: its worker
-            // is something to finish stopping, never to adopt - the reap
-            // is the executor.
-            if descriptor.stop_requested_at.is_some() {
-                continue;
-            }
-            let identity_holds = descriptor
-                .process_start_id
-                .as_deref()
-                .is_none_or(|expected| {
-                    crate::lease::get_process_start_id(pid)
-                        .is_none_or(|observed| observed == expected)
-                });
-            if identity_holds {
-                protected.insert(pid);
-            }
-        }
+    for entry in entries.flatten() {
+      let path = entry.path();
+      if path.extension().and_then(|e| e.to_str()) != Some("json") {
+        continue;
+      }
+      let Ok(content) = std::fs::read_to_string(&path) else {
+        continue;
+      };
+      let Ok(descriptor) = serde_json::from_str::<crate::descriptor::WorkerDescriptor>(&content)
+      else {
+        continue;
+      };
+      if descriptor.version != 2 || descriptor.pid == 0 {
+        continue;
+      }
+      // The same normalized-socket identity the worker discovery
+      // matches (the descriptor's supervisor socket path) - a
+      // RELATIVE spelling resolves against the WORKER's own working
+      // directory (/proc/<pid>/cwd), exactly as discovery resolves
+      // the inherited env value: a relative spelling is what the
+      // daemon that wrote the descriptor resolved it to mean, never
+      // what this daemon's cwd would.
+      let pid = descriptor.pid as u32;
+      let spelling = socket_spelling_of(pid, &descriptor.supervisor_socket_path);
+      if spelling.is_empty() || spelling != ours {
+        continue;
+      }
+      // A tombstoned descriptor is DURABLE STOP INTENT: its worker
+      // is something to finish stopping, never to adopt - the reap
+      // is the executor.
+      if descriptor.stop_requested_at.is_some() {
+        continue;
+      }
+      let identity_holds = descriptor
+        .process_start_id
+        .as_deref()
+        .is_none_or(|expected| {
+          crate::lease::get_process_start_id(pid).is_none_or(|observed| observed == expected)
+        });
+      if identity_holds {
+        protected.insert(pid);
+      }
     }
-    protected
+  }
+  protected
 }
 
 #[cfg(not(target_os = "linux"))]
 fn protected_worker_pids(agent_dir: &Path, socket_path: &Path) -> HashSet<u32> {
-    let _ = (agent_dir, socket_path);
-    HashSet::new()
+  let _ = (agent_dir, socket_path);
+  HashSet::new()
 }
 
 /// One socket path's NORMALIZED spelling: the canonicalized form when the
@@ -879,36 +877,37 @@ fn protected_worker_pids(agent_dir: &Path, socket_path: &Path) -> HashSet<u32> {
 /// supervisor census normalizes with) requires.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) fn normalize_socket_spelling(path: &Path) -> String {
-    path.canonicalize()
-        .unwrap_or_else(|_| eukhe_docs::lexical_normalize(path))
-        .to_string_lossy()
-        .into_owned()
+  path
+    .canonicalize()
+    .unwrap_or_else(|_| eukhe_docs::lexical_normalize(path))
+    .to_string_lossy()
+    .into_owned()
 }
 
 /// The numeric /proc entry names (the process census).
 #[cfg(target_os = "linux")]
 fn numeric_proc_entries() -> Vec<u32> {
-    let Ok(entries) = std::fs::read_dir("/proc") else {
-        return Vec::new();
-    };
-    entries
-        .flatten()
-        .filter_map(|entry| entry.file_name().to_string_lossy().parse::<u32>().ok())
-        .collect()
+  let Ok(entries) = std::fs::read_dir("/proc") else {
+    return Vec::new();
+  };
+  entries
+    .flatten()
+    .filter_map(|entry| entry.file_name().to_string_lossy().parse::<u32>().ok())
+    .collect()
 }
 
 /// Both argv and the `KEY=VALUE` environment are NUL-delimited.
 /// None when unreadable: another user's process or a vanished pid is never a target.
 #[cfg(target_os = "linux")]
 fn read_proc_fields(path: String) -> Option<Vec<String>> {
-    let bytes = std::fs::read(path).ok()?;
-    Some(
-        bytes
-            .split(|byte| *byte == 0)
-            .filter(|entry| !entry.is_empty())
-            .map(|entry| String::from_utf8_lossy(entry).into_owned())
-            .collect(),
-    )
+  let bytes = std::fs::read(path).ok()?;
+  Some(
+    bytes
+      .split(|byte| *byte == 0)
+      .filter(|entry| !entry.is_empty())
+      .map(|entry| String::from_utf8_lossy(entry).into_owned())
+      .collect(),
+  )
 }
 
 /// The UNFORGEABLE executable check for one pid: /proc/<pid>/exe names the
@@ -916,496 +915,495 @@ fn read_proc_fields(path: String) -> Option<Vec<String>> {
 /// unreadable link answers false - the conservative no-signal default.
 #[cfg(target_os = "linux")]
 fn exe_is_product_binary(pid: u32) -> bool {
-    std::fs::read_link(format!("/proc/{pid}/exe"))
-        // The kernel appends " (deleted)" to a replaced binary's exe link
-        // (an in-place upgrade while the worker lives) - the product
-        // binary is still the product binary.
-        .is_ok_and(|exe| {
-            let name = exe.to_string_lossy();
-            let name = name.trim_end_matches(" (deleted)");
-            is_product_binary(name)
-        })
+  std::fs::read_link(format!("/proc/{pid}/exe"))
+    // The kernel appends " (deleted)" to a replaced binary's exe link
+    // (an in-place upgrade while the worker lives) - the product
+    // binary is still the product binary.
+    .is_ok_and(|exe| {
+      let name = exe.to_string_lossy();
+      let name = name.trim_end_matches(" (deleted)");
+      is_product_binary(name)
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+  use super::*;
 
-    fn target(pid: u32) -> ReapTarget {
-        ReapTarget {
-            pid,
-            start_id: crate::lease::get_process_start_id(pid),
-            worker_socket: None,
-            kind: ReapKind::Worker,
-        }
+  fn target(pid: u32) -> ReapTarget {
+    ReapTarget {
+      pid,
+      start_id: crate::lease::get_process_start_id(pid),
+      worker_socket: None,
+      kind: ReapKind::Worker,
     }
+  }
 
-    #[tokio::test]
-    async fn unverifiable_identity_is_never_reported_gone_or_signaled() {
-        let mut unverifiable = target(std::process::id());
-        unverifiable.start_id = None;
-        assert_eq!(target_state(&unverifiable), TargetState::Unverifiable);
-        assert_eq!(
-            stop_target(&unverifiable).await,
-            ReapOutcome::Survived,
-            "a live pid without a start identity must not read as gone"
-        );
+  #[tokio::test]
+  async fn unverifiable_identity_is_never_reported_gone_or_signaled() {
+    let mut unverifiable = target(std::process::id());
+    unverifiable.start_id = None;
+    assert_eq!(target_state(&unverifiable), TargetState::Unverifiable);
+    assert_eq!(
+      stop_target(&unverifiable).await,
+      ReapOutcome::Survived,
+      "a live pid without a start identity must not read as gone"
+    );
 
-        let mut recycled = target(std::process::id());
-        recycled.start_id = Some("another-process".to_string());
-        assert_eq!(target_state(&recycled), TargetState::Gone);
-        assert_eq!(
-            stop_target(&recycled).await,
-            ReapOutcome::AlreadyGone,
-            "an observed identity mismatch proves the discovered process gone"
-        );
-    }
+    let mut recycled = target(std::process::id());
+    recycled.start_id = Some("another-process".to_string());
+    assert_eq!(target_state(&recycled), TargetState::Gone);
+    assert_eq!(
+      stop_target(&recycled).await,
+      ReapOutcome::AlreadyGone,
+      "an observed identity mismatch proves the discovered process gone"
+    );
+  }
 
-    /// Kills and reaps the child on any exit path (a failed assertion in
-    /// between would otherwise leak the `sleep` into the test machine: the
-    /// std child kills nothing on drop). Linux only: the guard exists for
-    /// the /proc census tests, which never compile elsewhere.
-    #[cfg(target_os = "linux")]
-    struct ReapOnDrop(Option<std::process::Child>);
+  /// Kills and reaps the child on any exit path (a failed assertion in
+  /// between would otherwise leak the `sleep` into the test machine: the
+  /// std child kills nothing on drop). Linux only: the guard exists for
+  /// the /proc census tests, which never compile elsewhere.
+  #[cfg(target_os = "linux")]
+  struct ReapOnDrop(Option<std::process::Child>);
 
-    #[cfg(target_os = "linux")]
-    impl Drop for ReapOnDrop {
-        fn drop(&mut self) {
-            if let Some(mut child) = self.0.take() {
-                let _ = child.kill();
-                let _ = child.wait();
-            }
-        }
-    }
-
-    /// The abandoned-id filter (the give-up belt's target class): only a
-    /// process whose environment names the given-up id as its worker
-    /// active-session matches. A `sleep` child inherits the test's env
-    /// (never the worker var), and one stamped with the env answers true
-    /// only for its own id.
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn the_abandoned_id_filter_matches_the_stamped_env_only() {
-        let unstamped_guard = ReapOnDrop(
-            std::process::Command::new("sleep")
-                .arg("300")
-                .env_remove(crate::worker::WORKER_ACTIVE_SESSION_ID_ENV)
-                .spawn()
-                .expect("spawn unstamped sleep")
-                .into(),
-        );
-        assert!(
-            !proc_environ_names_active_session(
-                unstamped_guard
-                    .0
-                    .as_ref()
-                    .expect("guard holds the child")
-                    .id(),
-                "6b558be357e3"
-            ),
-            "an unstamped environment never matches the abandoned id"
-        );
-        let stamped_guard = ReapOnDrop(
-            std::process::Command::new("sleep")
-                .arg("300")
-                .env(crate::worker::WORKER_ACTIVE_SESSION_ID_ENV, "6b558be357e3")
-                .spawn()
-                .expect("spawn stamped sleep")
-                .into(),
-        );
-        let stamped = stamped_guard
-            .0
-            .as_ref()
-            .expect("guard holds the child")
-            .id();
-        // The stamp is readable only once execve completes: between fork
-        // and exec the child's environment area still holds the parent's
-        // (parallel-test load widens that window), so the read retries a
-        // bounded budget instead of racing the kernel.
-        let stamped_matches = {
-            let deadline = std::time::Instant::now() + Duration::from_secs(5);
-            loop {
-                if proc_environ_names_active_session(stamped, "6b558be357e3") {
-                    break true;
-                }
-                assert!(
-                    std::time::Instant::now() < deadline,
-                    "the stamped environment never matched its abandoned id"
-                );
-                std::thread::sleep(Duration::from_millis(20));
-            }
-        };
-        assert!(
-            stamped_matches,
-            "the stamped environment matches its abandoned id"
-        );
-        assert!(
-            !proc_environ_names_active_session(stamped, "other-id"),
-            "a different abandoned id never matches"
-        );
-        assert!(
-            !proc_environ_names_active_session(0, "6b558be357e3"),
-            "an unreadable pid is the conservative no-match"
-        );
-    }
-
-    /// A reaped process is provably gone after the escalation: the reap's
-    /// own child (the same contract the CLI stop test uses) dies inside the
-    /// TERM grace and reports Term. The signal rides the kernel-held pidfd
-    /// (the open itself proves the handle is available on this kernel).
-    /// LINUX ONLY: the stop is real only where the pidfd opens - elsewhere
-    /// `stop_target` is the never-signal no-op, and the live `sleep` child
-    /// would never exit for the wait.
-    #[cfg(target_os = "linux")]
-    #[tokio::test]
-    async fn a_real_process_stops_inside_the_term_grace() {
-        let mut child = std::process::Command::new("sleep")
-            .arg("300")
-            .spawn()
-            .expect("spawn sleep");
-        let pid = child.id();
-        assert!(
-            eukhe_core::platform::process::open_pidfd(pid).is_ok(),
-            "the kernel-held handle opens"
-        );
-        let outcome = stop_target(&target(pid)).await;
-        let _ = child.wait();
-        assert_eq!(outcome, ReapOutcome::Term, "sleep must exit on SIGTERM");
-    }
-
-    /// A worker that ignores the graceful stop dies to the intentional
-    /// stop's escalation: SIGTERM pends through the whole TERM grace, the
-    /// SIGKILL lands inside the post-kill hard deadline, and the stop
-    /// reports the kill. The `bash` ignores SIGTERM without spawning any
-    /// child (a leaked grandchild would outlive the guard's kill); its
-    /// marker file is the readiness barrier — a TERM that lands during
-    /// the shell's own startup kills it under the default disposition
-    /// before the trap line ever runs. LINUX ONLY: the signals ride the
-    /// pidfd, which opens only where the kernel provides it.
-    #[cfg(target_os = "linux")]
-    #[tokio::test]
-    async fn a_term_ignoring_process_dies_to_the_stop_escalation() {
-        let dir = tempfile::TempDir::new().expect("temp dir");
-        let trap_armed = dir.path().join("trap-armed");
-        let child = std::process::Command::new("bash")
-            .arg("-c")
-            .arg("trap '' TERM; : > \"$1\"; while :; do :; done")
-            .arg("bash")
-            .arg(&trap_armed)
-            .spawn()
-            .expect("spawn term-ignoring bash");
-        let guard = ReapOnDrop(Some(child));
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-        while !trap_armed.exists() && tokio::time::Instant::now() < deadline {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        assert!(trap_armed.exists(), "the trap never armed");
-        let pid = guard.0.as_ref().expect("guard holds the child").id();
-        let outcome = stop_process(pid, crate::lease::get_process_start_id(pid)).await;
-        drop(guard);
-        assert_eq!(
-            outcome,
-            ReapOutcome::Kill,
-            "the stop escalation must SIGKILL a term-ignoring worker"
-        );
-    }
-
-    /// The clean-stop race: a target alive at the liveness gate that exits
-    /// and is reaped before the first signal (a worker that answered its
-    /// routed shutdown, collected by the supervisor's child reaper while
-    /// the stop reads its process trees) is gone, never a survivor. The
-    /// handle opens while the child lives, the child is killed and reaped,
-    /// then the ladder runs on the held handle. LINUX ONLY: the handle
-    /// opens only where the kernel provides pidfds.
-    #[cfg(target_os = "linux")]
-    #[tokio::test]
-    async fn a_target_reaped_before_the_first_signal_is_gone() {
-        let mut child = std::process::Command::new("sleep")
-            .arg("300")
-            .spawn()
-            .expect("spawn sleep");
-        let reaped = target(child.id());
-        let pidfd =
-            eukhe_core::platform::process::open_pidfd(reaped.pid).expect("the handle opens");
-        child.kill().expect("kill sleep");
-        child.wait().expect("reap sleep");
-        assert_eq!(
-            signal_pinned(&reaped, &pidfd, TERM_GRACE, KILL_VERIFY).await,
-            ReapOutcome::AlreadyGone,
-            "a reaped target must never read as a survivor"
-        );
-    }
-
-    /// A SIGKILL-survivor (a stopped, unkillable task) reports Survived -
-    /// the boot log's honest line - and never claims a stop it did not
-    /// perform. A `sleep` in its own process group, stopped with SIGSTOP:
-    /// SIGTERM/`kill` cannot be delivered while it is stopped... SIGKILL
-    /// CAN (it cannot be caught, blocked, or ignored - but a STOPPED task
-    /// still answers SIGKILL immediately), so this verifies the dead-signal
-    /// path instead: an un-signaled pid (0) reports `AlreadyGone`.
-    #[tokio::test]
-    async fn a_vanished_pid_reports_already_gone() {
-        let mut child = std::process::Command::new("true")
-            .spawn()
-            .expect("spawn true");
-        let pid = child.id();
-        let _ = child.wait();
-        assert_eq!(stop_target(&target(pid)).await, ReapOutcome::AlreadyGone);
-    }
-
-    /// The identity gate: a recycled pid (a different process now holding
-    /// the number) is never signaled - the discovery's start id decides.
-    /// An UNVERIFIABLE identity never signals either: the conservative
-    /// liveness rule the lease uses is safe for lease retention, not for
-    /// termination.
-    #[tokio::test]
-    async fn a_recycled_pid_is_never_signaled() {
-        let mut child = std::process::Command::new("sleep")
-            .arg("300")
-            .spawn()
-            .expect("spawn sleep");
-        let pid = child.id();
-        let mut stale = target(pid);
-        stale.start_id = stale.start_id.map(|id| id + "recycled");
-        assert_eq!(stop_target(&stale).await, ReapOutcome::AlreadyGone);
-        assert!(
-            child.try_wait().expect("child alive").is_none(),
-            "the recycled identity must not have been signaled"
-        );
-        let mut unobservable = target(pid);
-        unobservable.start_id = None;
-        assert_eq!(
-            stop_target(&unobservable).await,
-            ReapOutcome::Survived,
-            "an unverifiable identity is never signaled or reported gone"
-        );
-        assert!(
-            child.try_wait().expect("child alive").is_none(),
-            "the unverifiable identity must not have been signaled"
-        );
+  #[cfg(target_os = "linux")]
+  impl Drop for ReapOnDrop {
+    fn drop(&mut self) {
+      if let Some(mut child) = self.0.take() {
         let _ = child.kill();
         let _ = child.wait();
+      }
     }
+  }
 
-    /// The worker argv gate (the env-propagation hazard): only the product's
-    /// worker role matches - a kernel, a bash child, or a tool server that
-    /// merely INHERITED the worker environment never does.
-    #[test]
-    fn worker_argv_shapes() {
-        let worker = ["/bin/eukhe", "worker"]
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>();
-        let eukhe_daemon_worker = ["/usr/bin/eukhe-daemon", "worker", "--flag"]
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>();
-        let kernel = ["/opt/kernel-venv/bin/python", "-m", "eukhe_runtime.kernel"]
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>();
-        let bash_child = ["/usr/bin/sleep", "300"]
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>();
-        let bare = ["/usr/local/bin/eukhe"]
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>();
-        let worker_flag_second = ["/usr/local/bin/eukhe", "--mode", "worker"]
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>();
-        assert!(is_worker_argv(&worker), "the product worker role");
+  /// The abandoned-id filter (the give-up belt's target class): only a
+  /// process whose environment names the given-up id as its worker
+  /// active-session matches. A `sleep` child inherits the test's env
+  /// (never the worker var), and one stamped with the env answers true
+  /// only for its own id.
+  #[cfg(target_os = "linux")]
+  #[test]
+  fn the_abandoned_id_filter_matches_the_stamped_env_only() {
+    let unstamped_guard = ReapOnDrop(
+      std::process::Command::new("sleep")
+        .arg("300")
+        .env_remove(crate::worker::WORKER_ACTIVE_SESSION_ID_ENV)
+        .spawn()
+        .expect("spawn unstamped sleep")
+        .into(),
+    );
+    assert!(
+      !proc_environ_names_active_session(
+        unstamped_guard
+          .0
+          .as_ref()
+          .expect("guard holds the child")
+          .id(),
+        "6b558be357e3"
+      ),
+      "an unstamped environment never matches the abandoned id"
+    );
+    let stamped_guard = ReapOnDrop(
+      std::process::Command::new("sleep")
+        .arg("300")
+        .env(crate::worker::WORKER_ACTIVE_SESSION_ID_ENV, "6b558be357e3")
+        .spawn()
+        .expect("spawn stamped sleep")
+        .into(),
+    );
+    let stamped = stamped_guard
+      .0
+      .as_ref()
+      .expect("guard holds the child")
+      .id();
+    // The stamp is readable only once execve completes: between fork
+    // and exec the child's environment area still holds the parent's
+    // (parallel-test load widens that window), so the read retries a
+    // bounded budget instead of racing the kernel.
+    let stamped_matches = {
+      let deadline = std::time::Instant::now() + Duration::from_secs(5);
+      loop {
+        if proc_environ_names_active_session(stamped, "6b558be357e3") {
+          break true;
+        }
         assert!(
-            is_worker_argv(&eukhe_daemon_worker),
-            "the eukhe-daemon worker role"
+          std::time::Instant::now() < deadline,
+          "the stamped environment never matched its abandoned id"
         );
-        assert!(!is_worker_argv(&kernel), "a session kernel never matches");
-        assert!(
-            !is_worker_argv(&bash_child),
-            "an inherited-env bash child never matches"
-        );
-        assert!(
-            !is_worker_argv(&bare),
-            "a bare product binary never matches"
-        );
-        assert!(
-            !is_worker_argv(&worker_flag_second),
-            "a flag never substitutes for the role argument"
-        );
-        let foreign_worker_arg = ["/usr/bin/python", "worker"]
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>();
-        assert!(
-            !is_worker_argv(&foreign_worker_arg),
-            "a foreign binary with a worker argument never matches"
-        );
-    }
+        std::thread::sleep(Duration::from_millis(20));
+      }
+    };
+    assert!(
+      stamped_matches,
+      "the stamped environment matches its abandoned id"
+    );
+    assert!(
+      !proc_environ_names_active_session(stamped, "other-id"),
+      "a different abandoned id never matches"
+    );
+    assert!(
+      !proc_environ_names_active_session(0, "6b558be357e3"),
+      "an unreadable pid is the conservative no-match"
+    );
+  }
 
-    /// The unforgeable-exe gate: a forged argv (`exec -a eukhe sleep
-    /// worker 300`) never passes - the kernel's /proc/<pid>/exe link names
-    /// the real binary. (The live check runs per-pid in the census; the
-    /// helper is exercised through the product-binary predicate it reads.)
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn the_exe_gate_reads_the_kernel_binary() {
-        // A sleep process's exe link is /usr/bin/sleep (or a resolved
-        // alias) - never a product binary: the gate answers false for it
-        // and true only for the product binaries.
-        let mut child = std::process::Command::new("sleep")
-            .arg("2")
-            .spawn()
-            .expect("spawn sleep");
-        assert!(
-            !exe_is_product_binary(child.id()),
-            "a foreign executable never passes the unforgeable gate"
-        );
-        let _ = child.kill();
-        let _ = child.wait();
-    }
+  /// A reaped process is provably gone after the escalation: the reap's
+  /// own child (the same contract the CLI stop test uses) dies inside the
+  /// TERM grace and reports Term. The signal rides the kernel-held pidfd
+  /// (the open itself proves the handle is available on this kernel).
+  /// LINUX ONLY: the stop is real only where the pidfd opens - elsewhere
+  /// `stop_target` is the never-signal no-op, and the live `sleep` child
+  /// would never exit for the wait.
+  #[cfg(target_os = "linux")]
+  #[tokio::test]
+  async fn a_real_process_stops_inside_the_term_grace() {
+    let mut child = std::process::Command::new("sleep")
+      .arg("300")
+      .spawn()
+      .expect("spawn sleep");
+    let pid = child.id();
+    assert!(
+      eukhe_core::platform::process::open_pidfd(pid).is_ok(),
+      "the kernel-held handle opens"
+    );
+    let outcome = stop_target(&target(pid)).await;
+    let _ = child.wait();
+    assert_eq!(outcome, ReapOutcome::Term, "sleep must exit on SIGTERM");
+  }
 
-    /// The replaced-binary gate: the kernel appends " (deleted)" to an
-    /// in-place-upgraded binary's exe link - the product binary is still
-    /// the product binary (a leftover of the replaced build is still a
-    /// leftover worker of this socket).
-    #[test]
-    fn the_exe_gate_accepts_replaced_binaries() {
-        // The predicate is the basename check the gate reads; simulate the
-        // kernel's deleted-suffix spelling.
-        let replaced = "/opt/eukhe/bin/eukhe (deleted)";
-        assert!(
-            is_product_binary(replaced.trim_end_matches(" (deleted)")),
-            "the deleted-suffix spelling still identifies the product binary"
-        );
+  /// A worker that ignores the graceful stop dies to the intentional
+  /// stop's escalation: SIGTERM pends through the whole TERM grace, the
+  /// SIGKILL lands inside the post-kill hard deadline, and the stop
+  /// reports the kill. The `bash` ignores SIGTERM without spawning any
+  /// child (a leaked grandchild would outlive the guard's kill); its
+  /// marker file is the readiness barrier — a TERM that lands during
+  /// the shell's own startup kills it under the default disposition
+  /// before the trap line ever runs. LINUX ONLY: the signals ride the
+  /// pidfd, which opens only where the kernel provides it.
+  #[cfg(target_os = "linux")]
+  #[tokio::test]
+  async fn a_term_ignoring_process_dies_to_the_stop_escalation() {
+    let dir = tempfile::TempDir::new().expect("temp dir");
+    let trap_armed = dir.path().join("trap-armed");
+    let child = std::process::Command::new("bash")
+      .arg("-c")
+      .arg("trap '' TERM; : > \"$1\"; while :; do :; done")
+      .arg("bash")
+      .arg(&trap_armed)
+      .spawn()
+      .expect("spawn term-ignoring bash");
+    let guard = ReapOnDrop(Some(child));
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !trap_armed.exists() && tokio::time::Instant::now() < deadline {
+      tokio::time::sleep(Duration::from_millis(10)).await;
     }
+    assert!(trap_armed.exists(), "the trap never armed");
+    let pid = guard.0.as_ref().expect("guard holds the child").id();
+    let outcome = stop_process(pid, crate::lease::get_process_start_id(pid)).await;
+    drop(guard);
+    assert_eq!(
+      outcome,
+      ReapOutcome::Kill,
+      "the stop escalation must SIGKILL a term-ignoring worker"
+    );
+  }
 
-    /// The supervisor socket match normalizes BOTH spellings: a
-    /// predecessor started with a `..` or symlink spelling of this very
-    /// socket is still a wedged same-socket predecessor.
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn the_supervisor_match_normalizes_both_spellings() {
-        let direct = [
-            "/usr/bin/eukhe",
-            "--mode",
-            "daemon",
-            "--daemon-socket",
-            "/tmp/x/daemon.sock",
-        ]
-        .iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>();
-        assert!(supervisor_argv_names_socket(
-            &direct,
-            &normalize_socket_spelling(Path::new("/tmp/x/daemon.sock"))
-        ));
-        let dotted = [
-            "/usr/bin/eukhe",
-            "--mode",
-            "daemon",
-            "--daemon-socket",
-            "/tmp/x/y/../daemon.sock",
-        ]
-        .iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>();
-        assert!(
-            supervisor_argv_names_socket(
-                &dotted,
-                &normalize_socket_spelling(Path::new("/tmp/x/daemon.sock"))
-            ),
-            "the .. spelling of the same socket still matches"
-        );
-    }
+  /// The clean-stop race: a target alive at the liveness gate that exits
+  /// and is reaped before the first signal (a worker that answered its
+  /// routed shutdown, collected by the supervisor's child reaper while
+  /// the stop reads its process trees) is gone, never a survivor. The
+  /// handle opens while the child lives, the child is killed and reaped,
+  /// then the ladder runs on the held handle. LINUX ONLY: the handle
+  /// opens only where the kernel provides pidfds.
+  #[cfg(target_os = "linux")]
+  #[tokio::test]
+  async fn a_target_reaped_before_the_first_signal_is_gone() {
+    let mut child = std::process::Command::new("sleep")
+      .arg("300")
+      .spawn()
+      .expect("spawn sleep");
+    let reaped = target(child.id());
+    let pidfd = eukhe_core::platform::process::open_pidfd(reaped.pid).expect("the handle opens");
+    child.kill().expect("kill sleep");
+    child.wait().expect("reap sleep");
+    assert_eq!(
+      signal_pinned(&reaped, &pidfd, TERM_GRACE, KILL_VERIFY).await,
+      ReapOutcome::AlreadyGone,
+      "a reaped target must never read as a survivor"
+    );
+  }
 
-    /// The endpoint gate: only this supervisor's deterministic worker-socket
-    /// names match - a foreign path, another socket's key, or a name
-    /// outside the supervisor socket's dir never does (the reap's unlink
-    /// stays inside the product's endpoint namespace).
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn our_worker_socket_names_only() {
-        let supervisor = Path::new("/fixture/custom/daemon.sock");
-        let key = crate::paths::hash_key(&supervisor.to_string_lossy(), 12);
-        let dir = "/fixture/custom";
-        let ours = format!("{dir}/worker-{key}-abcdef123456.sock");
-        assert!(
-            is_our_worker_socket(&ours, supervisor),
-            "the deterministic name matches"
-        );
-        assert!(
-            !is_our_worker_socket(&format!("{dir}/worker-OTHERKEY00-abcdef.sock"), supervisor),
-            "another socket's key never matches"
-        );
-        assert!(
-            !is_our_worker_socket("/etc/passwd", supervisor),
-            "an arbitrary path never matches"
-        );
-        assert!(
-            !is_our_worker_socket(
-                &format!("/tmp/elsewhere/worker-{key}-abcdef123456.sock"),
-                supervisor
-            ),
-            "a matching name outside the socket dir never matches"
-        );
-    }
+  /// A SIGKILL-survivor (a stopped, unkillable task) reports Survived -
+  /// the boot log's honest line - and never claims a stop it did not
+  /// perform. A `sleep` in its own process group, stopped with SIGSTOP:
+  /// SIGTERM/`kill` cannot be delivered while it is stopped... SIGKILL
+  /// CAN (it cannot be caught, blocked, or ignored - but a STOPPED task
+  /// still answers SIGKILL immediately), so this verifies the dead-signal
+  /// path instead: an un-signaled pid (0) reports `AlreadyGone`.
+  #[tokio::test]
+  async fn a_vanished_pid_reports_already_gone() {
+    let mut child = std::process::Command::new("true")
+      .spawn()
+      .expect("spawn true");
+    let pid = child.id();
+    let _ = child.wait();
+    assert_eq!(stop_target(&target(pid)).await, ReapOutcome::AlreadyGone);
+  }
 
-    /// The supervisor argv shape: both spawn forms name their socket, and
-    /// unrelated daemons (other sockets, plain CLIs) never match.
-    #[test]
-    fn supervisor_argv_shapes() {
-        let product = [
-            "/usr/local/bin/eukhe",
-            "--mode",
-            "daemon",
-            "--daemon-socket",
-            "/tmp/sock/daemon.sock",
-        ]
-        .iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>();
-        let direct = [
-            "/usr/bin/eukhe-daemon",
-            "supervisor",
-            "--socket",
-            "/tmp/sock/daemon.sock",
-            "--agent-dir",
-            "/agent",
-        ]
-        .iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>();
-        let other_socket = [
-            "/usr/local/bin/eukhe",
-            "--mode",
-            "daemon",
-            "--daemon-socket",
-            "/tmp/OTHER/daemon.sock",
-        ]
-        .iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>();
-        let interactive = ["/usr/local/bin/eukhe"]
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>();
-        assert!(supervisor_argv_names_socket(
-            &product,
-            "/tmp/sock/daemon.sock"
-        ));
-        assert!(supervisor_argv_names_socket(
-            &direct,
-            "/tmp/sock/daemon.sock"
-        ));
-        assert!(!supervisor_argv_names_socket(
-            &other_socket,
-            "/tmp/sock/daemon.sock"
-        ));
-        assert!(!supervisor_argv_names_socket(
-            &interactive,
-            "/tmp/sock/daemon.sock"
-        ));
-    }
+  /// The identity gate: a recycled pid (a different process now holding
+  /// the number) is never signaled - the discovery's start id decides.
+  /// An UNVERIFIABLE identity never signals either: the conservative
+  /// liveness rule the lease uses is safe for lease retention, not for
+  /// termination.
+  #[tokio::test]
+  async fn a_recycled_pid_is_never_signaled() {
+    let mut child = std::process::Command::new("sleep")
+      .arg("300")
+      .spawn()
+      .expect("spawn sleep");
+    let pid = child.id();
+    let mut stale = target(pid);
+    stale.start_id = stale.start_id.map(|id| id + "recycled");
+    assert_eq!(stop_target(&stale).await, ReapOutcome::AlreadyGone);
+    assert!(
+      child.try_wait().expect("child alive").is_none(),
+      "the recycled identity must not have been signaled"
+    );
+    let mut unobservable = target(pid);
+    unobservable.start_id = None;
+    assert_eq!(
+      stop_target(&unobservable).await,
+      ReapOutcome::Survived,
+      "an unverifiable identity is never signaled or reported gone"
+    );
+    assert!(
+      child.try_wait().expect("child alive").is_none(),
+      "the unverifiable identity must not have been signaled"
+    );
+    let _ = child.kill();
+    let _ = child.wait();
+  }
+
+  /// The worker argv gate (the env-propagation hazard): only the product's
+  /// worker role matches - a kernel, a bash child, or a tool server that
+  /// merely INHERITED the worker environment never does.
+  #[test]
+  fn worker_argv_shapes() {
+    let worker = ["/bin/eukhe", "worker"]
+      .iter()
+      .map(ToString::to_string)
+      .collect::<Vec<_>>();
+    let eukhe_daemon_worker = ["/usr/bin/eukhe-daemon", "worker", "--flag"]
+      .iter()
+      .map(ToString::to_string)
+      .collect::<Vec<_>>();
+    let kernel = ["/opt/kernel-venv/bin/python", "-m", "eukhe_runtime.kernel"]
+      .iter()
+      .map(ToString::to_string)
+      .collect::<Vec<_>>();
+    let bash_child = ["/usr/bin/sleep", "300"]
+      .iter()
+      .map(ToString::to_string)
+      .collect::<Vec<_>>();
+    let bare = ["/usr/local/bin/eukhe"]
+      .iter()
+      .map(ToString::to_string)
+      .collect::<Vec<_>>();
+    let worker_flag_second = ["/usr/local/bin/eukhe", "--mode", "worker"]
+      .iter()
+      .map(ToString::to_string)
+      .collect::<Vec<_>>();
+    assert!(is_worker_argv(&worker), "the product worker role");
+    assert!(
+      is_worker_argv(&eukhe_daemon_worker),
+      "the eukhe-daemon worker role"
+    );
+    assert!(!is_worker_argv(&kernel), "a session kernel never matches");
+    assert!(
+      !is_worker_argv(&bash_child),
+      "an inherited-env bash child never matches"
+    );
+    assert!(
+      !is_worker_argv(&bare),
+      "a bare product binary never matches"
+    );
+    assert!(
+      !is_worker_argv(&worker_flag_second),
+      "a flag never substitutes for the role argument"
+    );
+    let foreign_worker_arg = ["/usr/bin/python", "worker"]
+      .iter()
+      .map(ToString::to_string)
+      .collect::<Vec<_>>();
+    assert!(
+      !is_worker_argv(&foreign_worker_arg),
+      "a foreign binary with a worker argument never matches"
+    );
+  }
+
+  /// The unforgeable-exe gate: a forged argv (`exec -a eukhe sleep
+  /// worker 300`) never passes - the kernel's /proc/<pid>/exe link names
+  /// the real binary. (The live check runs per-pid in the census; the
+  /// helper is exercised through the product-binary predicate it reads.)
+  #[cfg(target_os = "linux")]
+  #[test]
+  fn the_exe_gate_reads_the_kernel_binary() {
+    // A sleep process's exe link is /usr/bin/sleep (or a resolved
+    // alias) - never a product binary: the gate answers false for it
+    // and true only for the product binaries.
+    let mut child = std::process::Command::new("sleep")
+      .arg("2")
+      .spawn()
+      .expect("spawn sleep");
+    assert!(
+      !exe_is_product_binary(child.id()),
+      "a foreign executable never passes the unforgeable gate"
+    );
+    let _ = child.kill();
+    let _ = child.wait();
+  }
+
+  /// The replaced-binary gate: the kernel appends " (deleted)" to an
+  /// in-place-upgraded binary's exe link - the product binary is still
+  /// the product binary (a leftover of the replaced build is still a
+  /// leftover worker of this socket).
+  #[test]
+  fn the_exe_gate_accepts_replaced_binaries() {
+    // The predicate is the basename check the gate reads; simulate the
+    // kernel's deleted-suffix spelling.
+    let replaced = "/opt/eukhe/bin/eukhe (deleted)";
+    assert!(
+      is_product_binary(replaced.trim_end_matches(" (deleted)")),
+      "the deleted-suffix spelling still identifies the product binary"
+    );
+  }
+
+  /// The supervisor socket match normalizes BOTH spellings: a
+  /// predecessor started with a `..` or symlink spelling of this very
+  /// socket is still a wedged same-socket predecessor.
+  #[cfg(target_os = "linux")]
+  #[test]
+  fn the_supervisor_match_normalizes_both_spellings() {
+    let direct = [
+      "/usr/bin/eukhe",
+      "--mode",
+      "daemon",
+      "--daemon-socket",
+      "/tmp/x/daemon.sock",
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>();
+    assert!(supervisor_argv_names_socket(
+      &direct,
+      &normalize_socket_spelling(Path::new("/tmp/x/daemon.sock"))
+    ));
+    let dotted = [
+      "/usr/bin/eukhe",
+      "--mode",
+      "daemon",
+      "--daemon-socket",
+      "/tmp/x/y/../daemon.sock",
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>();
+    assert!(
+      supervisor_argv_names_socket(
+        &dotted,
+        &normalize_socket_spelling(Path::new("/tmp/x/daemon.sock"))
+      ),
+      "the .. spelling of the same socket still matches"
+    );
+  }
+
+  /// The endpoint gate: only this supervisor's deterministic worker-socket
+  /// names match - a foreign path, another socket's key, or a name
+  /// outside the supervisor socket's dir never does (the reap's unlink
+  /// stays inside the product's endpoint namespace).
+  #[cfg(target_os = "linux")]
+  #[test]
+  fn our_worker_socket_names_only() {
+    let supervisor = Path::new("/fixture/custom/daemon.sock");
+    let key = crate::paths::hash_key(&supervisor.to_string_lossy(), 12);
+    let dir = "/fixture/custom";
+    let ours = format!("{dir}/worker-{key}-abcdef123456.sock");
+    assert!(
+      is_our_worker_socket(&ours, supervisor),
+      "the deterministic name matches"
+    );
+    assert!(
+      !is_our_worker_socket(&format!("{dir}/worker-OTHERKEY00-abcdef.sock"), supervisor),
+      "another socket's key never matches"
+    );
+    assert!(
+      !is_our_worker_socket("/etc/passwd", supervisor),
+      "an arbitrary path never matches"
+    );
+    assert!(
+      !is_our_worker_socket(
+        &format!("/tmp/elsewhere/worker-{key}-abcdef123456.sock"),
+        supervisor
+      ),
+      "a matching name outside the socket dir never matches"
+    );
+  }
+
+  /// The supervisor argv shape: both spawn forms name their socket, and
+  /// unrelated daemons (other sockets, plain CLIs) never match.
+  #[test]
+  fn supervisor_argv_shapes() {
+    let product = [
+      "/usr/local/bin/eukhe",
+      "--mode",
+      "daemon",
+      "--daemon-socket",
+      "/tmp/sock/daemon.sock",
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>();
+    let direct = [
+      "/usr/bin/eukhe-daemon",
+      "supervisor",
+      "--socket",
+      "/tmp/sock/daemon.sock",
+      "--agent-dir",
+      "/agent",
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>();
+    let other_socket = [
+      "/usr/local/bin/eukhe",
+      "--mode",
+      "daemon",
+      "--daemon-socket",
+      "/tmp/OTHER/daemon.sock",
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>();
+    let interactive = ["/usr/local/bin/eukhe"]
+      .iter()
+      .map(ToString::to_string)
+      .collect::<Vec<_>>();
+    assert!(supervisor_argv_names_socket(
+      &product,
+      "/tmp/sock/daemon.sock"
+    ));
+    assert!(supervisor_argv_names_socket(
+      &direct,
+      "/tmp/sock/daemon.sock"
+    ));
+    assert!(!supervisor_argv_names_socket(
+      &other_socket,
+      "/tmp/sock/daemon.sock"
+    ));
+    assert!(!supervisor_argv_names_socket(
+      &interactive,
+      "/tmp/sock/daemon.sock"
+    ));
+  }
 }

@@ -21,21 +21,20 @@ mod testing;
 mod worker;
 
 pub use catalog::{
-    find, install_state, installed, CatalogModel, ChatTemplate, InstallState, ModelFile, ModelKind,
-    RepoKind, CATALOG,
+  find, install_state, installed, CatalogModel, ChatTemplate, InstallState, ModelFile, ModelKind,
+  RepoKind, CATALOG,
 };
 pub use client::{TinyClient, TinyError};
 pub use download::{download, DownloadError, Downloaded, Progress, HUGGING_FACE};
 pub use engine::{Device, Engine, EngineFactory, EngineOptions};
 pub use paths::{Backend, TinyHome};
 pub use protocol::{
-    Audio, ChatMessage, ChatReply, ChatRequest, ChatRole, Reply, Request, Response, SpeakRequest,
-    StopReason, TranscribeRequest, Transcript, WorkerFailure,
+  Audio, ChatMessage, ChatReply, ChatRequest, ChatRole, Reply, Request, Response, SpeakRequest,
+  StopReason, TranscribeRequest, Transcript, WorkerFailure,
 };
 pub use roles::{chain, pick, Candidate, FallbackChain, Pick, Role, RoleSettings, LOCAL_PREFIX};
 pub use tasks::{
-    judge_request, language_name, normalize_title, parse_label, remote_reply_text, title_request,
-    translate_request, translation_text, TranslationError, JUDGE_SYSTEM_PROMPT,
-    TITLE_SYSTEM_PROMPT,
+  judge_request, language_name, normalize_title, parse_label, remote_reply_text, title_request,
+  translate_request, translation_text, TranslationError, JUDGE_SYSTEM_PROMPT, TITLE_SYSTEM_PROMPT,
 };
 pub use worker::{launch_tag, run_worker};

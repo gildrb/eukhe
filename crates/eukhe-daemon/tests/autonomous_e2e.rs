@@ -25,342 +25,345 @@ type Client = event_client::Client<120, 180>;
 /// The harness: a supervisor and a faux-scripted session over the real
 /// agent engine.
 struct Harness {
-    dir: tempfile::TempDir,
-    _supervisor: Daemon,
-    client: Client,
-    session_id: String,
+  dir: tempfile::TempDir,
+  _supervisor: Daemon,
+  client: Client,
+  session_id: String,
 }
 
 fn setup(name: &str, responses: &Value) -> Harness {
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let agent_dir = dir.path().join("agent");
-    let session_dir = agent_dir.join("sessions");
-    std::fs::create_dir_all(&session_dir).expect("session dir");
-    let script = dir.path().join("faux.json");
-    std::fs::write(
-        &script,
-        json!({ "engine": "faux", "responses": responses }).to_string(),
-    )
-    .expect("write faux script");
-    // The session works in a directory of its own: the checks fingerprint
-    // it, and the agent dir (the session's own storage) is outside it.
-    let work = dir.path().join("work");
-    std::fs::create_dir_all(&work).expect("work dir");
-    let socket = dir.path().join(format!("{name}.sock"));
-    let supervisor = spawn_supervisor(&socket, &agent_dir);
-    let mut client = Client::connect(&socket);
-    client.wire.send_command(
-        "c1",
-        &json!({
-            "type": "create",
-            "config": {
-                "cwd": work.to_string_lossy(),
-                "sessionDir": session_dir.to_string_lossy(),
-                "script": script.to_string_lossy(),
-            },
-        }),
-    );
-    let created = client.request("c1");
-    assert_eq!(created["success"], true, "create failed: {created}");
-    let session_id = created["data"]["activeSessionId"]
-        .as_str()
-        .or_else(|| created["data"]["id"].as_str())
-        .expect("active session id")
-        .to_string();
-    client.wire.send_command(
-        "a1",
-        &json!({ "type": "attach", "activeSessionId": session_id }),
-    );
-    let attached = client.request("a1");
-    assert_eq!(attached["success"], true, "attach failed: {attached}");
-    Harness {
-        dir,
-        _supervisor: supervisor,
-        client,
-        session_id,
-    }
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let agent_dir = dir.path().join("agent");
+  let session_dir = agent_dir.join("sessions");
+  std::fs::create_dir_all(&session_dir).expect("session dir");
+  let script = dir.path().join("faux.json");
+  std::fs::write(
+    &script,
+    json!({ "engine": "faux", "responses": responses }).to_string(),
+  )
+  .expect("write faux script");
+  // The session works in a directory of its own: the checks fingerprint
+  // it, and the agent dir (the session's own storage) is outside it.
+  let work = dir.path().join("work");
+  std::fs::create_dir_all(&work).expect("work dir");
+  let socket = dir.path().join(format!("{name}.sock"));
+  let supervisor = spawn_supervisor(&socket, &agent_dir);
+  let mut client = Client::connect(&socket);
+  client.wire.send_command(
+    "c1",
+    &json!({
+        "type": "create",
+        "config": {
+            "cwd": work.to_string_lossy(),
+            "sessionDir": session_dir.to_string_lossy(),
+            "script": script.to_string_lossy(),
+        },
+    }),
+  );
+  let created = client.request("c1");
+  assert_eq!(created["success"], true, "create failed: {created}");
+  let session_id = created["data"]["activeSessionId"]
+    .as_str()
+    .or_else(|| created["data"]["id"].as_str())
+    .expect("active session id")
+    .to_string();
+  client.wire.send_command(
+    "a1",
+    &json!({ "type": "attach", "activeSessionId": session_id }),
+  );
+  let attached = client.request("a1");
+  assert_eq!(attached["success"], true, "attach failed: {attached}");
+  Harness {
+    dir,
+    _supervisor: supervisor,
+    client,
+    session_id,
+  }
 }
 
 impl Harness {
-    /// Run one prompt to completion and drain its events.
-    fn prompt(&mut self, id: &str, message: &str) {
-        self.client.wire.send_command(
-            id,
-            &json!({
-                "type": "prompt_and_wait",
-                "activeSessionId": self.session_id,
-                "message": message,
-            }),
-        );
-        let done = self.client.request(id);
-        assert_eq!(done["success"], true, "prompt {id} failed: {done}");
-        self.client
-            .drain_until_quiet(Duration::from_secs(1), Duration::from_secs(30));
-    }
+  /// Run one prompt to completion and drain its events.
+  fn prompt(&mut self, id: &str, message: &str) {
+    self.client.wire.send_command(
+      id,
+      &json!({
+          "type": "prompt_and_wait",
+          "activeSessionId": self.session_id,
+          "message": message,
+      }),
+    );
+    let done = self.client.request(id);
+    assert_eq!(done["success"], true, "prompt {id} failed: {done}");
+    self
+      .client
+      .drain_until_quiet(Duration::from_secs(1), Duration::from_secs(30));
+  }
 
-    /// The session's durable main transcript (the only session in the dir).
-    fn transcript(&self) -> durable_store::Transcript {
-        let session_dir = self.dir.path().join("agent").join("sessions");
-        let dirs = durable_store::session_dirs(&session_dir);
-        assert_eq!(dirs.len(), 1, "one session storage: {dirs:?}");
-        durable_store::read_transcript(&dirs[0])
-    }
+  /// The session's durable main transcript (the only session in the dir).
+  fn transcript(&self) -> durable_store::Transcript {
+    let session_dir = self.dir.path().join("agent").join("sessions");
+    let dirs = durable_store::session_dirs(&session_dir);
+    assert_eq!(dirs.len(), 1, "one session storage: {dirs:?}");
+    durable_store::read_transcript(&dirs[0])
+  }
 
-    /// The wire events of one kind: `message_end` frames carrying the role.
-    fn message_ends(&self, role: &str) -> Vec<Value> {
-        self.client
-            .events
-            .iter()
-            .filter(|event| {
-                event.get("type").and_then(Value::as_str) == Some("message_end")
-                    && event["message"]["role"] == role
-            })
-            .map(|event| event["message"].clone())
-            .collect()
-    }
+  /// The wire events of one kind: `message_end` frames carrying the role.
+  fn message_ends(&self, role: &str) -> Vec<Value> {
+    self
+      .client
+      .events
+      .iter()
+      .filter(|event| {
+        event.get("type").and_then(Value::as_str) == Some("message_end")
+          && event["message"]["role"] == role
+      })
+      .map(|event| event["message"].clone())
+      .collect()
+  }
 
-    /// The texts of the durable `eukhe.custom` rows of one `customType`: a
-    /// model-visible row carries its content as its model message, a
-    /// display-only one in `data.content`.
-    fn custom_texts(&self, custom_type: &str) -> Vec<String> {
-        self.transcript()
-            .of_kind("eukhe.custom")
-            .into_iter()
-            .filter(|entry| entry["data"]["customType"] == custom_type)
-            .map(|entry| match entry["model"].get(0) {
-                Some(message) => text_of(message),
-                None => text_of(&entry["data"]),
-            })
-            .collect()
-    }
+  /// The texts of the durable `eukhe.custom` rows of one `customType`: a
+  /// model-visible row carries its content as its model message, a
+  /// display-only one in `data.content`.
+  fn custom_texts(&self, custom_type: &str) -> Vec<String> {
+    self
+      .transcript()
+      .of_kind("eukhe.custom")
+      .into_iter()
+      .filter(|entry| entry["data"]["customType"] == custom_type)
+      .map(|entry| match entry["model"].get(0) {
+        Some(message) => text_of(message),
+        None => text_of(&entry["data"]),
+      })
+      .collect()
+  }
 }
 
 /// The message's text: user/assistant rows carry content blocks, custom
 /// rows a plain string.
 fn text_of(message: &Value) -> String {
-    match &message["content"] {
-        Value::String(text) => text.clone(),
-        content => content
-            .as_array()
-            .and_then(|blocks| blocks.first())
-            .and_then(|block| block.get("text"))
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string(),
-    }
+  match &message["content"] {
+    Value::String(text) => text.clone(),
+    content => content
+      .as_array()
+      .and_then(|blocks| blocks.first())
+      .and_then(|block| block.get("text"))
+      .and_then(Value::as_str)
+      .unwrap_or_default()
+      .to_string(),
+  }
 }
 
 /// The durable message entries of one role (`pi.user`, `pi.assistant`), in
 /// order.
 fn durable_messages(harness: &Harness, role: &str) -> Vec<String> {
-    harness
-        .transcript()
-        .of_kind(&format!("pi.{role}"))
-        .into_iter()
-        .filter_map(|entry| entry["model"].get(0).map(text_of))
-        .collect()
+  harness
+    .transcript()
+    .of_kind(&format!("pi.{role}"))
+    .into_iter()
+    .filter_map(|entry| entry["model"].get(0).map(text_of))
+    .collect()
 }
 
 /// The durable `autonomous_status` row texts that start with `prefix`.
 fn durable_autonomous_rows(harness: &Harness, prefix: &str) -> Vec<String> {
-    harness
-        .custom_texts("autonomous_status")
-        .into_iter()
-        .filter(|text| text.starts_with(prefix))
-        .collect()
+  harness
+    .custom_texts("autonomous_status")
+    .into_iter()
+    .filter(|text| text.starts_with(prefix))
+    .collect()
 }
 
 #[test]
 fn autonomous_gate_is_a_check_whose_end_stops_the_run() {
-    let mut harness = setup(
-        "gate",
-        &json!([{ "text": "first attempt" }, { "text": "fixed it" }, { "text": "unused" }]),
-    );
-    // A gate that always fails, with one return: the claim goes back once,
-    // then the checks end it failed. The intent check is off (no judge
-    // model in the script).
-    harness.prompt("enable", "/auto on --gate false --gate-retries 1");
-    harness.prompt("intent", "/accept intent off");
-    assert_eq!(harness.message_ends("assistant"), Vec::<Value>::new());
-    assert_eq!(
-        durable_autonomous_rows(&harness, "[autonomous-status: on]").len(),
-        1,
-        "enable row durable"
-    );
+  let mut harness = setup(
+    "gate",
+    &json!([{ "text": "first attempt" }, { "text": "fixed it" }, { "text": "unused" }]),
+  );
+  // A gate that always fails, with one return: the claim goes back once,
+  // then the checks end it failed. The intent check is off (no judge
+  // model in the script).
+  harness.prompt("enable", "/auto on --gate false --gate-retries 1");
+  harness.prompt("intent", "/accept intent off");
+  assert_eq!(harness.message_ends("assistant"), Vec::<Value>::new());
+  assert_eq!(
+    durable_autonomous_rows(&harness, "[autonomous-status: on]").len(),
+    1,
+    "enable row durable"
+  );
 
-    harness.prompt("go", "build the feature");
+  harness.prompt("go", "build the feature");
 
-    let assistants: Vec<String> = harness
-        .message_ends("assistant")
-        .iter()
-        .map(text_of)
-        .collect();
-    assert_eq!(
-        assistants,
-        vec!["first attempt".to_string(), "fixed it".to_string()],
-        "events: {:?}",
-        harness.client.events
-    );
-    // The return is the checks' (a Director input with the evidence), not
-    // a continuation of the run's own.
-    let durable_users = durable_messages(&harness, "user");
-    assert_eq!(
-        durable_users.len(),
-        2,
-        "durable user rows: {durable_users:?}"
-    );
-    assert!(
-        durable_users[1].starts_with("[acceptance: not verified]")
-            && durable_users[1].contains("(return 1 of 1)")
-            && durable_users[1].contains("command `false` (expect exit 0): refuted"),
-        "the checks' return: {}",
-        durable_users[1]
-    );
-    assert!(
-        harness
-            .message_ends("custom")
-            .iter()
-            .all(|message| message["customType"] != "autonomous_continuation"),
-        "no continuation of the run's own, events: {:?}",
-        harness.client.events
-    );
-    assert!(
-        durable_autonomous_rows(&harness, "[autonomous-stop:").is_empty(),
-        "no durable stop row"
-    );
+  let assistants: Vec<String> = harness
+    .message_ends("assistant")
+    .iter()
+    .map(text_of)
+    .collect();
+  assert_eq!(
+    assistants,
+    vec!["first attempt".to_string(), "fixed it".to_string()],
+    "events: {:?}",
+    harness.client.events
+  );
+  // The return is the checks' (a Director input with the evidence), not
+  // a continuation of the run's own.
+  let durable_users = durable_messages(&harness, "user");
+  assert_eq!(
+    durable_users.len(),
+    2,
+    "durable user rows: {durable_users:?}"
+  );
+  assert!(
+    durable_users[1].starts_with("[acceptance: not verified]")
+      && durable_users[1].contains("(return 1 of 1)")
+      && durable_users[1].contains("command `false` (expect exit 0): refuted"),
+    "the checks' return: {}",
+    durable_users[1]
+  );
+  assert!(
+    harness
+      .message_ends("custom")
+      .iter()
+      .all(|message| message["customType"] != "autonomous_continuation"),
+    "no continuation of the run's own, events: {:?}",
+    harness.client.events
+  );
+  assert!(
+    durable_autonomous_rows(&harness, "[autonomous-stop:").is_empty(),
+    "no durable stop row"
+  );
 }
 
 #[test]
 fn autonomous_runs_until_its_budget_stops_it() {
-    let mut harness = setup(
-        "limit",
-        &json!([{ "text": "still working" }, { "text": "more work" }, { "text": "unused" }]),
-    );
-    // The removed `--max-turns 2` is the run's limit of two model
-    // requests; no checks: the run is continued with its prompt.
-    harness.prompt("enable", "/auto on --max-turns 2");
-    harness.prompt("clear", "/accept clear");
-    harness.prompt("go", "build the feature");
+  let mut harness = setup(
+    "limit",
+    &json!([{ "text": "still working" }, { "text": "more work" }, { "text": "unused" }]),
+  );
+  // The removed `--max-turns 2` is the run's limit of two model
+  // requests; no checks: the run is continued with its prompt.
+  harness.prompt("enable", "/auto on --max-turns 2");
+  harness.prompt("clear", "/accept clear");
+  harness.prompt("go", "build the feature");
 
-    // The first answer is continued; the second is the run's final answer
-    // from the budget's reserve, and the budget stops the run.
-    let assistants: Vec<String> = harness
-        .message_ends("assistant")
-        .iter()
-        .map(text_of)
-        .collect();
-    assert_eq!(
-        assistants,
-        vec!["still working".to_string(), "more work".to_string()],
-        "events: {:?}",
-        harness.client.events
-    );
-    // The user sees their own prompt only: the continuation reaches the
-    // wire as a hidden custom message, which no client shows.
-    let user_texts: Vec<String> = harness.message_ends("user").iter().map(text_of).collect();
-    assert_eq!(user_texts, vec!["build the feature".to_string()]);
-    let hidden: Vec<Value> = harness
-        .message_ends("custom")
-        .into_iter()
-        .filter(|message| message["customType"] == "autonomous_continuation")
-        .collect();
-    assert_eq!(hidden.len(), 1, "hidden continuations: {hidden:?}");
-    assert_eq!(hidden[0]["display"], false);
-    assert_eq!(
-        hidden[0]["details"]["origin"],
-        json!({ "kind": "autonomous", "nudge": "continuation" })
-    );
-    assert!(
-        text_of(&hidden[0]).starts_with("[autonomous-continuation]\n\nNo human input is available"),
-        "plain continuation: {}",
-        text_of(&hidden[0])
-    );
-    // The model still reads the continuation: it is a durable user row.
-    let durable_users = durable_messages(&harness, "user");
-    assert!(
-        durable_users
-            .iter()
-            .any(|text| text.starts_with("[autonomous-continuation]")),
-        "durable user rows: {durable_users:?}"
-    );
-    // The in-run ordering, as pi-durable commits it: the `onYield`
-    // continuation's user entry lands in the settled answer's own commit
-    // (`generation/round.rs` `answer`), so its pair follows the answer's
-    // `message_end` and precedes that turn's `turn_end`; the continuation
-    // turn's `turn_start` follows with no run boundary between.
-    let continuation_index = harness
-        .client
-        .events
-        .iter()
-        .position(|event| {
-            event.get("type").and_then(Value::as_str) == Some("message_end")
-                && event["message"]["customType"] == "autonomous_continuation"
-        })
-        .expect("the continuation's wire pair");
-    let around: Vec<&str> = harness.client.events[continuation_index - 2..=continuation_index + 2]
-        .iter()
-        .filter_map(|event| event.get("type").and_then(Value::as_str))
-        .collect();
-    assert_eq!(
-        around,
-        vec![
-            "message_end",
-            "message_start",
-            "message_end",
-            "turn_end",
-            "turn_start"
-        ],
-        "the answer -> the continuation row -> turn_end -> turn_start, events: {:?}",
-        harness.client.events
-    );
-    assert_eq!(
-        text_of(&harness.client.events[continuation_index - 2]["message"]),
-        "still working",
-        "the continuation follows the settled answer"
-    );
-    // The budget stop writes no row and no stream frame: the durable
-    // autonomous_status rows are the command's alone.
-    assert!(
-        durable_autonomous_rows(&harness, "[autonomous-stop:").is_empty(),
-        "no durable stop row"
-    );
-    assert!(
-        harness
-            .custom_texts("autonomous_status")
-            .iter()
-            .all(|text| text.starts_with("[autonomous-status:")),
-        "the only autonomous_status rows are the command's, events: {:?}",
-        harness.client.events
-    );
+  // The first answer is continued; the second is the run's final answer
+  // from the budget's reserve, and the budget stops the run.
+  let assistants: Vec<String> = harness
+    .message_ends("assistant")
+    .iter()
+    .map(text_of)
+    .collect();
+  assert_eq!(
+    assistants,
+    vec!["still working".to_string(), "more work".to_string()],
+    "events: {:?}",
+    harness.client.events
+  );
+  // The user sees their own prompt only: the continuation reaches the
+  // wire as a hidden custom message, which no client shows.
+  let user_texts: Vec<String> = harness.message_ends("user").iter().map(text_of).collect();
+  assert_eq!(user_texts, vec!["build the feature".to_string()]);
+  let hidden: Vec<Value> = harness
+    .message_ends("custom")
+    .into_iter()
+    .filter(|message| message["customType"] == "autonomous_continuation")
+    .collect();
+  assert_eq!(hidden.len(), 1, "hidden continuations: {hidden:?}");
+  assert_eq!(hidden[0]["display"], false);
+  assert_eq!(
+    hidden[0]["details"]["origin"],
+    json!({ "kind": "autonomous", "nudge": "continuation" })
+  );
+  assert!(
+    text_of(&hidden[0]).starts_with("[autonomous-continuation]\n\nNo human input is available"),
+    "plain continuation: {}",
+    text_of(&hidden[0])
+  );
+  // The model still reads the continuation: it is a durable user row.
+  let durable_users = durable_messages(&harness, "user");
+  assert!(
+    durable_users
+      .iter()
+      .any(|text| text.starts_with("[autonomous-continuation]")),
+    "durable user rows: {durable_users:?}"
+  );
+  // The in-run ordering, as pi-durable commits it: the `onYield`
+  // continuation's user entry lands in the settled answer's own commit
+  // (`generation/round.rs` `answer`), so its pair follows the answer's
+  // `message_end` and precedes that turn's `turn_end`; the continuation
+  // turn's `turn_start` follows with no run boundary between.
+  let continuation_index = harness
+    .client
+    .events
+    .iter()
+    .position(|event| {
+      event.get("type").and_then(Value::as_str) == Some("message_end")
+        && event["message"]["customType"] == "autonomous_continuation"
+    })
+    .expect("the continuation's wire pair");
+  let around: Vec<&str> = harness.client.events[continuation_index - 2..=continuation_index + 2]
+    .iter()
+    .filter_map(|event| event.get("type").and_then(Value::as_str))
+    .collect();
+  assert_eq!(
+    around,
+    vec![
+      "message_end",
+      "message_start",
+      "message_end",
+      "turn_end",
+      "turn_start"
+    ],
+    "the answer -> the continuation row -> turn_end -> turn_start, events: {:?}",
+    harness.client.events
+  );
+  assert_eq!(
+    text_of(&harness.client.events[continuation_index - 2]["message"]),
+    "still working",
+    "the continuation follows the settled answer"
+  );
+  // The budget stop writes no row and no stream frame: the durable
+  // autonomous_status rows are the command's alone.
+  assert!(
+    durable_autonomous_rows(&harness, "[autonomous-stop:").is_empty(),
+    "no durable stop row"
+  );
+  assert!(
+    harness
+      .custom_texts("autonomous_status")
+      .iter()
+      .all(|text| text.starts_with("[autonomous-status:")),
+    "the only autonomous_status rows are the command's, events: {:?}",
+    harness.client.events
+  );
 }
 
 /// `/goal` is removed: typed with a task it answers only its pointer to
 /// `/auto`. No run starts, no message is sent, the model is never asked.
 #[test]
 fn goal_answers_only_its_pointer() {
-    let mut harness = setup("goal-pointer", &json!([{ "text": "never asked" }]));
-    harness.prompt("goal", "/goal build the feature");
-    harness.client.wire.send_command(
-        "idle",
-        &json!({ "type": "wait_for_idle", "activeSessionId": harness.session_id }),
-    );
-    let idle = harness.client.request("idle");
-    assert_eq!(idle["success"], true, "never went idle: {idle}");
-    harness
-        .client
-        .drain_until_quiet(Duration::from_secs(1), Duration::from_secs(30));
+  let mut harness = setup("goal-pointer", &json!([{ "text": "never asked" }]));
+  harness.prompt("goal", "/goal build the feature");
+  harness.client.wire.send_command(
+    "idle",
+    &json!({ "type": "wait_for_idle", "activeSessionId": harness.session_id }),
+  );
+  let idle = harness.client.request("idle");
+  assert_eq!(idle["success"], true, "never went idle: {idle}");
+  harness
+    .client
+    .drain_until_quiet(Duration::from_secs(1), Duration::from_secs(30));
 
-    assert_eq!(
-        harness.custom_texts("session_slash_command_result"),
-        vec!["/goal is removed: use /auto".to_string()]
-    );
-    assert!(
-        durable_autonomous_rows(&harness, "[autonomous-status: on]").is_empty(),
-        "no run turned on"
-    );
-    assert!(
-        harness.message_ends("user").is_empty() && harness.message_ends("assistant").is_empty(),
-        "events: {:?}",
-        harness.client.events
-    );
+  assert_eq!(
+    harness.custom_texts("session_slash_command_result"),
+    vec!["/goal is removed: use /auto".to_string()]
+  );
+  assert!(
+    durable_autonomous_rows(&harness, "[autonomous-status: on]").is_empty(),
+    "no run turned on"
+  );
+  assert!(
+    harness.message_ends("user").is_empty() && harness.message_ends("assistant").is_empty(),
+    "events: {:?}",
+    harness.client.events
+  );
 }

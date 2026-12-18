@@ -31,31 +31,31 @@ use daemon::supervisor_command;
 use process::Daemon;
 
 fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
-    let log = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(socket.with_extension("daemon.log"))
-        .expect("daemon log");
-    Daemon::spawn(
-        supervisor_command(socket, agent_dir)
-            .env("EUKHE_CODING_AGENT_DIR", agent_dir)
-            // The kernel's bundled skills: a binary built outside the
-            // checkout (`CARGO_TARGET_DIR`) finds them through the package
-            // dir.
-            .env(
-                "EUKHE_PACKAGE_DIR",
-                Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
-            )
-            .stderr(Stdio::from(log)),
-        socket,
-    )
+  let log = std::fs::OpenOptions::new()
+    .create(true)
+    .append(true)
+    .open(socket.with_extension("daemon.log"))
+    .expect("daemon log");
+  Daemon::spawn(
+    supervisor_command(socket, agent_dir)
+      .env("EUKHE_CODING_AGENT_DIR", agent_dir)
+      // The kernel's bundled skills: a binary built outside the
+      // checkout (`CARGO_TARGET_DIR`) finds them through the package
+      // dir.
+      .env(
+        "EUKHE_PACKAGE_DIR",
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
+      )
+      .stderr(Stdio::from(log)),
+    socket,
+  )
 }
 
 /// Wait until the supervisor accepts connections.
 fn connect(socket: &Path) -> Client {
-    let (client, hello) = Client::connect(socket);
-    assert_eq!(hello["type"], "daemon_hello", "{hello}");
-    client
+  let (client, hello) = Client::connect(socket);
+  assert_eq!(hello["type"], "daemon_hello", "{hello}");
+  client
 }
 
 /// JSONL supervisor client (command envelopes, id-matched responses).
@@ -65,102 +65,102 @@ type Client = command_client::Client<120, 240, 30>;
 /// parent's workspace (apart from them, so the child's copy holds only
 /// the workspace files).
 struct Lane {
-    dir: tempfile::TempDir,
+  dir: tempfile::TempDir,
 }
 
 impl Lane {
-    fn new() -> Self {
-        let lane = Self {
-            dir: tempfile::TempDir::new().expect("temp dir"),
-        };
-        for dir in [
-            lane.agent_dir(),
-            lane.receipts(),
-            lane.sessions_dir(),
-            lane.work(),
-        ] {
-            std::fs::create_dir_all(dir).expect("lane dir");
-        }
-        lane
+  fn new() -> Self {
+    let lane = Self {
+      dir: tempfile::TempDir::new().expect("temp dir"),
+    };
+    for dir in [
+      lane.agent_dir(),
+      lane.receipts(),
+      lane.sessions_dir(),
+      lane.work(),
+    ] {
+      std::fs::create_dir_all(dir).expect("lane dir");
     }
+    lane
+  }
 
-    fn path(&self) -> &Path {
-        self.dir.path()
-    }
+  fn path(&self) -> &Path {
+    self.dir.path()
+  }
 
-    fn agent_dir(&self) -> PathBuf {
-        self.path().join("agent")
-    }
+  fn agent_dir(&self) -> PathBuf {
+    self.path().join("agent")
+  }
 
-    fn sessions_dir(&self) -> PathBuf {
-        self.path().join("sessions")
-    }
+  fn sessions_dir(&self) -> PathBuf {
+    self.path().join("sessions")
+  }
 
-    fn socket(&self) -> PathBuf {
-        self.path().join("supervisor.sock")
-    }
+  fn socket(&self) -> PathBuf {
+    self.path().join("supervisor.sock")
+  }
 
-    fn receipts(&self) -> PathBuf {
-        self.path().join("receipts")
-    }
+  fn receipts(&self) -> PathBuf {
+    self.path().join("receipts")
+  }
 
-    /// The parent's workspace.
-    fn work(&self) -> PathBuf {
-        self.path().join("work")
-    }
+  /// The parent's workspace.
+  fn work(&self) -> PathBuf {
+    self.path().join("work")
+  }
 
-    /// A faux script: the model's responses, one per model call.
-    fn script(&self, name: &str, responses: &Value) -> PathBuf {
-        let path = self.path().join(format!("{name}.json"));
-        std::fs::write(
-            &path,
-            json!({ "engine": "faux", "responses": responses }).to_string(),
-        )
-        .expect("write script");
-        path
-    }
+  /// A faux script: the model's responses, one per model call.
+  fn script(&self, name: &str, responses: &Value) -> PathBuf {
+    let path = self.path().join(format!("{name}.json"));
+    std::fs::write(
+      &path,
+      json!({ "engine": "faux", "responses": responses }).to_string(),
+    )
+    .expect("write script");
+    path
+  }
 
-    /// A kernel cell running `body` with `record(value)` writing the
-    /// receipt `name`; a failure writes `<name>.error` and re-raises.
-    fn cell(&self, name: &str, body: &str) -> String {
-        let receipt = self.receipts().join(format!("{name}.json"));
-        let error = self.receipts().join(format!("{name}.error"));
-        let body = body
-            .lines()
-            .map(|line| format!("    {line}"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        format!(
+  /// A kernel cell running `body` with `record(value)` writing the
+  /// receipt `name`; a failure writes `<name>.error` and re-raises.
+  fn cell(&self, name: &str, body: &str) -> String {
+    let receipt = self.receipts().join(format!("{name}.json"));
+    let error = self.receipts().join(format!("{name}.error"));
+    let body = body
+      .lines()
+      .map(|line| format!("    {line}"))
+      .collect::<Vec<_>>()
+      .join("\n");
+    format!(
             "import asyncio, json, os, traceback\ndef record(value):\n    open({receipt:?} + \".tmp\", \"w\").write(json.dumps(value, default=str))\n    os.replace({receipt:?} + \".tmp\", {receipt:?})\ntry:\n{body}\nexcept BaseException:\n    open({error:?}, \"w\").write(traceback.format_exc())\n    raise",
             receipt = receipt.display().to_string(),
             error = error.display().to_string(),
         )
-    }
+  }
 
-    /// The recorded receipt `name`, waiting for the cell that writes it;
-    /// a failed cell's traceback fails the test at once.
-    fn receipt(&self, name: &str) -> Value {
-        let receipt = self.receipts().join(format!("{name}.json"));
-        let error = self.receipts().join(format!("{name}.error"));
-        let deadline = Instant::now() + Duration::from_mins(2);
-        loop {
-            if let Ok(traceback) = std::fs::read_to_string(&error) {
-                panic!("cell {name} failed: {traceback}");
-            }
-            if let Ok(text) = std::fs::read_to_string(&receipt) {
-                return serde_json::from_str(&text).expect("receipt json");
-            }
-            assert!(
-                Instant::now() < deadline,
-                "timed out waiting for receipt {name}"
-            );
-            std::thread::sleep(Duration::from_millis(100));
-        }
+  /// The recorded receipt `name`, waiting for the cell that writes it;
+  /// a failed cell's traceback fails the test at once.
+  fn receipt(&self, name: &str) -> Value {
+    let receipt = self.receipts().join(format!("{name}.json"));
+    let error = self.receipts().join(format!("{name}.error"));
+    let deadline = Instant::now() + Duration::from_mins(2);
+    loop {
+      if let Ok(traceback) = std::fs::read_to_string(&error) {
+        panic!("cell {name} failed: {traceback}");
+      }
+      if let Ok(text) = std::fs::read_to_string(&receipt) {
+        return serde_json::from_str(&text).expect("receipt json");
+      }
+      assert!(
+        Instant::now() < deadline,
+        "timed out waiting for receipt {name}"
+      );
+      std::thread::sleep(Duration::from_millis(100));
     }
+  }
 }
 
 fn tool_call(code: &str) -> Value {
-    json!({ "content": [
+  json!({ "content": [
         { "type": "toolCall", "name": "python", "arguments": { "code": code } },
     ] })
 }
@@ -171,14 +171,14 @@ fn tool_call(code: &str) -> Value {
 // One scenario, read top to bottom.
 #[allow(clippy::too_many_lines)]
 fn an_isolated_subagent_hands_its_changes_back_with_conflicts() {
-    let lane = Lane::new();
-    for (name, body) in [("a.txt", "a0"), ("b.txt", "b0"), ("c.txt", "c0")] {
-        std::fs::write(lane.work().join(name), body).expect("parent workspace file");
-    }
-    // The child edits only after the parent's edits (the parent's
-    // workspace changed since the spawn, the copy's base).
-    let marker = lane.path().join("parent-edited");
-    let child_script = lane.script(
+  let lane = Lane::new();
+  for (name, body) in [("a.txt", "a0"), ("b.txt", "b0"), ("c.txt", "c0")] {
+    std::fs::write(lane.work().join(name), body).expect("parent workspace file");
+  }
+  // The child edits only after the parent's edits (the parent's
+  // workspace changed since the spawn, the copy's base).
+  let marker = lane.path().join("parent-edited");
+  let child_script = lane.script(
         "child",
         &json!([
             tool_call(&lane.cell(
@@ -191,7 +191,7 @@ fn an_isolated_subagent_hands_its_changes_back_with_conflicts() {
             { "text": "child edits done" },
         ]),
     );
-    let parent_script = lane.script(
+  let parent_script = lane.script(
         "parent",
         &json!([
             tool_call(&lane.cell(
@@ -205,80 +205,81 @@ fn an_isolated_subagent_hands_its_changes_back_with_conflicts() {
             { "text": "parent turn done" },
         ]),
     );
-    let _daemon = spawn_supervisor(&lane.socket(), &lane.agent_dir());
-    let mut client = connect(&lane.socket());
-    let created = client.request_data(
-        "create",
-        &json!({
-            "type": "create",
-            "name": "parent",
-            "config": {
-                "cwd": lane.work().to_string_lossy(),
-                "sessionDir": lane.sessions_dir().to_string_lossy(),
-                "script": parent_script.to_string_lossy(),
-                "childScript": child_script.to_string_lossy(),
-            },
-        }),
-    );
-    let parent = created["activeSessionId"]
-        .as_str()
-        .expect("parent active session id")
-        .to_owned();
-    client.request_data(
-        "prompt",
-        &json!({ "type": "prompt", "activeSessionId": parent, "message": "spawn iso" }),
-    );
+  let _daemon = spawn_supervisor(&lane.socket(), &lane.agent_dir());
+  let mut client = connect(&lane.socket());
+  let created = client.request_data(
+    "create",
+    &json!({
+        "type": "create",
+        "name": "parent",
+        "config": {
+            "cwd": lane.work().to_string_lossy(),
+            "sessionDir": lane.sessions_dir().to_string_lossy(),
+            "script": parent_script.to_string_lossy(),
+            "childScript": child_script.to_string_lossy(),
+        },
+    }),
+  );
+  let parent = created["activeSessionId"]
+    .as_str()
+    .expect("parent active session id")
+    .to_owned();
+  client.request_data(
+    "prompt",
+    &json!({ "type": "prompt", "activeSessionId": parent, "message": "spawn iso" }),
+  );
 
-    let receipt = lane.receipt("parent");
-    let child_id = receipt["id"].as_str().expect("child id").to_owned();
-    // `<work root>/workspaces/<parent session id>/<child id>`; nothing in
-    // the agent dir.
-    assert!(!lane.agent_dir().join("workspaces").exists());
-    let work_root =
-        eukhe_types::platform::dirs::work_root_of(&lane.agent_dir()).expect("a work root");
-    let parents: Vec<PathBuf> = std::fs::read_dir(work_root.join("workspaces"))
-        .expect("workspaces dir")
-        .map(|entry| entry.expect("workspaces entry").path())
-        .collect();
-    let [parent_workspaces] = parents.as_slice() else {
-        panic!("one parent's workspaces: {parents:?}");
-    };
-    let root = parent_workspaces.join(&child_id);
-    let conflicts = root.join("conflicts");
-    assert_eq!(
-        receipt,
-        json!({
-            "id": child_id,
-            "results": [{
-                "status": "done",
-                "handback": format!(
-                    "Workspace hand-back: took the child's changes to a.txt. Conflicts (both changed; the parent's content stays): c.txt. The child's versions are in {}.\nIn the child's checkout: Check: none configured or detected.\nAfter integration: Check: none configured or detected.",
-                    conflicts.display()
-                ),
-            }],
-            "files": { "a.txt": "a-child", "b.txt": "b-parent", "c.txt": "c-parent" },
-        }),
-    );
-    // `os.getcwd()` reports the resolved root (macOS temp dirs: `/var` -> `/private/var`).
-    let tree = root.canonicalize().expect("canonical root").join("tree");
-    assert_eq!(
-        lane.receipt("child"),
-        json!({ "cwd": tree.to_string_lossy() })
-    );
-    let kept: Vec<(String, String)> = std::fs::read_dir(&conflicts)
-        .expect("conflicts dir")
-        .map(|entry| {
-            let path = entry.expect("conflicts entry").path();
-            (
-                path.file_name()
-                    .expect("file name")
-                    .to_string_lossy()
-                    .into_owned(),
-                std::fs::read_to_string(&path).expect("kept version"),
-            )
-        })
-        .collect();
-    assert_eq!(kept, [("c.txt".to_owned(), "c-child".to_owned())]);
+  let receipt = lane.receipt("parent");
+  let child_id = receipt["id"].as_str().expect("child id").to_owned();
+  // `<work root>/workspaces/<parent session id>/<child id>`; nothing in
+  // the agent dir.
+  assert!(!lane.agent_dir().join("workspaces").exists());
+  let work_root =
+    eukhe_types::platform::dirs::work_root_of(&lane.agent_dir()).expect("a work root");
+  let parents: Vec<PathBuf> = std::fs::read_dir(work_root.join("workspaces"))
+    .expect("workspaces dir")
+    .map(|entry| entry.expect("workspaces entry").path())
+    .collect();
+  let [parent_workspaces] = parents.as_slice() else {
+    panic!("one parent's workspaces: {parents:?}");
+  };
+  let root = parent_workspaces.join(&child_id);
+  let conflicts = root.join("conflicts");
+  assert_eq!(
+    receipt,
+    json!({
+        "id": child_id,
+        "results": [{
+            "status": "done",
+            "handback": format!(
+                "Workspace hand-back: took the child's changes to a.txt. Conflicts (both changed; the parent's content stays): c.txt. The child's versions are in {}.\nIn the child's checkout: Check: none configured or detected.\nAfter integration: Check: none configured or detected.",
+                conflicts.display()
+            ),
+        }],
+        "files": { "a.txt": "a-child", "b.txt": "b-parent", "c.txt": "c-parent" },
+    }),
+  );
+  // `os.getcwd()` reports the resolved root (macOS temp dirs: `/var` -> `/private/var`).
+  let tree = root.canonicalize().expect("canonical root").join("tree");
+  assert_eq!(
+    lane.receipt("child"),
+    json!({ "cwd": tree.to_string_lossy() })
+  );
+  let kept: Vec<(String, String)> = std::fs::read_dir(&conflicts)
+    .expect("conflicts dir")
+    .map(|entry| {
+      let path = entry.expect("conflicts entry").path();
+      (
+        path
+          .file_name()
+          .expect("file name")
+          .to_string_lossy()
+          .into_owned(),
+        std::fs::read_to_string(&path).expect("kept version"),
+      )
+    })
+    .collect();
+  assert_eq!(kept, [("c.txt".to_owned(), "c-child".to_owned())]);
 }
 
 /// An answered child whose kernel still writes (a thread of its kernel;
@@ -287,9 +288,9 @@ fn an_isolated_subagent_hands_its_changes_back_with_conflicts() {
 /// its last write and changes no more after the hand-back.
 #[test]
 fn a_child_still_writing_at_its_end_stops_before_its_hand_back() {
-    let lane = Lane::new();
-    let attached = lane.path().join("child-attached");
-    let child_script = lane.script(
+  let lane = Lane::new();
+  let attached = lane.path().join("child-attached");
+  let child_script = lane.script(
         "child",
         &json!([
             tool_call(&lane.cell(
@@ -302,7 +303,7 @@ fn a_child_still_writing_at_its_end_stops_before_its_hand_back() {
             { "text": "child ticking" },
         ]),
     );
-    let parent_script = lane.script(
+  let parent_script = lane.script(
         "parent",
         &json!([
             tool_call(&lane.cell(
@@ -315,71 +316,71 @@ fn a_child_still_writing_at_its_end_stops_before_its_hand_back() {
             { "text": "parent turn done" },
         ]),
     );
-    let _daemon = spawn_supervisor(&lane.socket(), &lane.agent_dir());
-    let mut client = connect(&lane.socket());
-    let created = client.request_data(
-        "create",
-        &json!({
-            "type": "create",
-            "name": "parent",
-            "config": {
-                "cwd": lane.work().to_string_lossy(),
-                "sessionDir": lane.sessions_dir().to_string_lossy(),
-                "script": parent_script.to_string_lossy(),
-                "childScript": child_script.to_string_lossy(),
-            },
-        }),
-    );
-    let parent = created["activeSessionId"]
-        .as_str()
-        .expect("parent active session id")
-        .to_owned();
-    client.request_data(
-        "prompt",
-        &json!({ "type": "prompt", "activeSessionId": parent, "message": "spawn ticker" }),
-    );
+  let _daemon = spawn_supervisor(&lane.socket(), &lane.agent_dir());
+  let mut client = connect(&lane.socket());
+  let created = client.request_data(
+    "create",
+    &json!({
+        "type": "create",
+        "name": "parent",
+        "config": {
+            "cwd": lane.work().to_string_lossy(),
+            "sessionDir": lane.sessions_dir().to_string_lossy(),
+            "script": parent_script.to_string_lossy(),
+            "childScript": child_script.to_string_lossy(),
+        },
+    }),
+  );
+  let parent = created["activeSessionId"]
+    .as_str()
+    .expect("parent active session id")
+    .to_owned();
+  client.request_data(
+    "prompt",
+    &json!({ "type": "prompt", "activeSessionId": parent, "message": "spawn ticker" }),
+  );
 
-    // A client attaches to the child while it runs.
-    let deadline = Instant::now() + Duration::from_mins(1);
-    let child = loop {
-        assert!(Instant::now() < deadline, "the child never listed");
-        let listed = client.request_data("list", &json!({ "type": "list" }));
-        let found = listed["sessions"]
-            .as_array()
-            .expect("sessions array")
-            .iter()
-            .find(|row| row["sessionName"] == json!("ticker") && row["runtimeKind"] == "subagent")
-            .map(|row| {
-                row["activeSessionId"]
-                    .as_str()
-                    .expect("child active session id")
-                    .to_owned()
-            });
-        if let Some(child) = found {
-            break child;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    };
-    let mut watcher = connect(&lane.socket());
-    watcher.request_data(
-        "attach",
-        &json!({ "type": "attach", "activeSessionId": child }),
-    );
-    std::fs::write(&attached, "attached").expect("attached marker");
+  // A client attaches to the child while it runs.
+  let deadline = Instant::now() + Duration::from_mins(1);
+  let child = loop {
+    assert!(Instant::now() < deadline, "the child never listed");
+    let listed = client.request_data("list", &json!({ "type": "list" }));
+    let found = listed["sessions"]
+      .as_array()
+      .expect("sessions array")
+      .iter()
+      .find(|row| row["sessionName"] == json!("ticker") && row["runtimeKind"] == "subagent")
+      .map(|row| {
+        row["activeSessionId"]
+          .as_str()
+          .expect("child active session id")
+          .to_owned()
+      });
+    if let Some(child) = found {
+      break child;
+    }
+    std::thread::sleep(Duration::from_millis(100));
+  };
+  let mut watcher = connect(&lane.socket());
+  watcher.request_data(
+    "attach",
+    &json!({ "type": "attach", "activeSessionId": child }),
+  );
+  std::fs::write(&attached, "attached").expect("attached marker");
 
-    let receipt = lane.receipt("parent");
-    let child_id = receipt["id"].as_str().expect("child id").to_owned();
-    assert_eq!(
-        receipt,
-        json!({
-            "id": child_id,
-            "results": [{
-                "status": "done",
-                "handback": "Workspace hand-back: took the child's changes to ticks.txt.\nIn the child's checkout: Check: none configured or detected.\nAfter integration: Check: none configured or detected.",
-            }],
-            "unchanged": true,
-        }),
-    );
+  let receipt = lane.receipt("parent");
+  let child_id = receipt["id"].as_str().expect("child id").to_owned();
+  assert_eq!(
+    receipt,
+    json!({
+        "id": child_id,
+        "results": [{
+            "status": "done",
+            "handback": "Workspace hand-back: took the child's changes to ticks.txt.\nIn the child's checkout: Check: none configured or detected.\nAfter integration: Check: none configured or detected.",
+        }],
+        "unchanged": true,
+    }),
+  );
 }
 
 /// A parent working in a directory that holds the agent dir and the work
@@ -388,11 +389,11 @@ fn a_child_still_writing_at_its_end_stops_before_its_hand_back() {
 /// the work root, and neither holds Eukhe's state.
 #[test]
 fn a_split_from_a_directory_holding_eukhes_state_copies_none_of_it() {
-    let lane = Lane::new();
-    std::fs::write(lane.work().join("a.txt"), "a0").expect("parent workspace file");
-    // Each child lists its copy into a receipt named by its id (its
-    // workspace root's name; its copy is `<root>/tree`).
-    let child_script = lane.script(
+  let lane = Lane::new();
+  std::fs::write(lane.work().join("a.txt"), "a0").expect("parent workspace file");
+  // Each child lists its copy into a receipt named by its id (its
+  // workspace root's name; its copy is `<root>/tree`).
+  let child_script = lane.script(
         "child",
         &json!([
             tool_call(&format!(
@@ -402,7 +403,7 @@ fn a_split_from_a_directory_holding_eukhes_state_copies_none_of_it() {
             { "text": "copy listed" },
         ]),
     );
-    let parent_script = lane.script(
+  let parent_script = lane.script(
         "parent",
         &json!([
             tool_call(&lane.cell(
@@ -412,54 +413,55 @@ fn a_split_from_a_directory_holding_eukhes_state_copies_none_of_it() {
             { "text": "parent turn done" },
         ]),
     );
-    let _daemon = spawn_supervisor(&lane.socket(), &lane.agent_dir());
-    let mut client = connect(&lane.socket());
-    let created = client.request_data(
-        "create",
-        &json!({
-            "type": "create",
-            "name": "parent",
-            "config": {
-                // The lane holds the agent dir (`agent`) and its work root
-                // (`agent-work`), where the children's copies are staged.
-                "cwd": lane.path().to_string_lossy(),
-                "sessionDir": lane.sessions_dir().to_string_lossy(),
-                "script": parent_script.to_string_lossy(),
-                "childScript": child_script.to_string_lossy(),
-            },
-        }),
-    );
-    let parent = created["activeSessionId"]
-        .as_str()
-        .expect("parent active session id")
-        .to_owned();
-    client.request_data(
-        "prompt",
-        &json!({ "type": "prompt", "activeSessionId": parent, "message": "split" }),
-    );
+  let _daemon = spawn_supervisor(&lane.socket(), &lane.agent_dir());
+  let mut client = connect(&lane.socket());
+  let created = client.request_data(
+    "create",
+    &json!({
+        "type": "create",
+        "name": "parent",
+        "config": {
+            // The lane holds the agent dir (`agent`) and its work root
+            // (`agent-work`), where the children's copies are staged.
+            "cwd": lane.path().to_string_lossy(),
+            "sessionDir": lane.sessions_dir().to_string_lossy(),
+            "script": parent_script.to_string_lossy(),
+            "childScript": child_script.to_string_lossy(),
+        },
+    }),
+  );
+  let parent = created["activeSessionId"]
+    .as_str()
+    .expect("parent active session id")
+    .to_owned();
+  client.request_data(
+    "prompt",
+    &json!({ "type": "prompt", "activeSessionId": parent, "message": "split" }),
+  );
 
-    let receipt = lane.receipt("parent");
-    assert_eq!(receipt["statuses"], json!(["done", "done"]), "{receipt}");
-    let work_root =
-        eukhe_types::platform::dirs::work_root_of(&lane.agent_dir()).expect("a work root");
-    let state = [&lane.agent_dir(), &work_root].map(|dir| {
-        dir.file_name()
-            .expect("state dir name")
-            .to_string_lossy()
-            .into_owned()
-    });
-    for id in receipt["ids"].as_array().expect("child ids") {
-        let listing = lane.receipt(id.as_str().expect("child id"));
-        let names: Vec<&str> = listing["names"]
-            .as_array()
-            .expect("listed names")
-            .iter()
-            .map(|name| name.as_str().expect("name"))
-            .collect();
-        assert!(
-            names.contains(&"work") && !state.iter().any(|dir| names.contains(&dir.as_str())),
-            "child {id}'s copy: {names:?}"
-        );
-        assert_eq!(listing["a"], "a0", "child {id}");
-    }
+  let receipt = lane.receipt("parent");
+  assert_eq!(receipt["statuses"], json!(["done", "done"]), "{receipt}");
+  let work_root =
+    eukhe_types::platform::dirs::work_root_of(&lane.agent_dir()).expect("a work root");
+  let state = [&lane.agent_dir(), &work_root].map(|dir| {
+    dir
+      .file_name()
+      .expect("state dir name")
+      .to_string_lossy()
+      .into_owned()
+  });
+  for id in receipt["ids"].as_array().expect("child ids") {
+    let listing = lane.receipt(id.as_str().expect("child id"));
+    let names: Vec<&str> = listing["names"]
+      .as_array()
+      .expect("listed names")
+      .iter()
+      .map(|name| name.as_str().expect("name"))
+      .collect();
+    assert!(
+      names.contains(&"work") && !state.iter().any(|dir| names.contains(&dir.as_str())),
+      "child {id}'s copy: {names:?}"
+    );
+    assert_eq!(listing["a"], "a0", "child {id}");
+  }
 }

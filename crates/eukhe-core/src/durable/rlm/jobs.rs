@@ -31,132 +31,133 @@ use crate::kernel::shared::ExecuteStatus;
 
 /// The settle side of one detached cell, held by its continuation.
 pub(crate) struct CellJobSettle {
-    job: Job,
+  job: Job,
 }
 
 impl CellJobSettle {
-    /// Hand how the cell ended to its job's delivery (a watching wait, or
-    /// the notice through `sink`), then end the job: a cell that ran to
-    /// its end or raised exits (0 or 1); an aborted or killed one is
-    /// killed (a live cell is never interrupted: that status is a stale
-    /// job's at a restart).
-    pub(crate) fn settle(
-        self,
-        execution: ExecuteStatus,
-        output: String,
-        sink: Option<&JobSettledSink>,
-    ) {
-        let (status, event) = match execution {
-            ExecuteStatus::Ok => (CellStatus::Ok, JobEvent::Exited(0)),
-            ExecuteStatus::Error => (CellStatus::Error, JobEvent::Exited(1)),
-            ExecuteStatus::Aborted => (CellStatus::Aborted, JobEvent::Killed),
-            ExecuteStatus::Killed => (CellStatus::Killed, JobEvent::Killed),
-        };
-        self.job.settle(JobResult { status, output }, sink);
-        self.job.record(event);
-    }
+  /// Hand how the cell ended to its job's delivery (a watching wait, or
+  /// the notice through `sink`), then end the job: a cell that ran to
+  /// its end or raised exits (0 or 1); an aborted or killed one is
+  /// killed (a live cell is never interrupted: that status is a stale
+  /// job's at a restart).
+  pub(crate) fn settle(
+    self,
+    execution: ExecuteStatus,
+    output: String,
+    sink: Option<&JobSettledSink>,
+  ) {
+    let (status, event) = match execution {
+      ExecuteStatus::Ok => (CellStatus::Ok, JobEvent::Exited(0)),
+      ExecuteStatus::Error => (CellStatus::Error, JobEvent::Exited(1)),
+      ExecuteStatus::Aborted => (CellStatus::Aborted, JobEvent::Killed),
+      ExecuteStatus::Killed => (CellStatus::Killed, JobEvent::Killed),
+    };
+    self.job.settle(JobResult { status, output }, sink);
+    self.job.record(event);
+  }
 }
 
 /// The detached cell of one conversation's kernel: the kernel runs one
 /// cell at a time, so at most one holds it.
 #[derive(Default)]
 pub(crate) struct CellJobs {
-    latest: Mutex<Option<Job>>,
+  latest: Mutex<Option<Job>>,
 }
 
 impl CellJobs {
-    /// Enter the job of a cell whose call just detached.
-    pub(crate) fn start(&self, job: Job) -> CellJobSettle {
-        *self.latest.lock().unwrap_or_else(PoisonError::into_inner) = Some(job.clone());
-        CellJobSettle { job }
-    }
+  /// Enter the job of a cell whose call just detached.
+  pub(crate) fn start(&self, job: Job) -> CellJobSettle {
+    *self.latest.lock().unwrap_or_else(PoisonError::into_inner) = Some(job.clone());
+    CellJobSettle { job }
+  }
 
-    /// The detached cell still holding the kernel.
-    pub(crate) fn running(&self) -> Option<Job> {
-        self.latest
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_ref()
-            .filter(|job| job.is_running())
-            .cloned()
-    }
+  /// The detached cell still holding the kernel.
+  pub(crate) fn running(&self) -> Option<Job> {
+    self
+      .latest
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .as_ref()
+      .filter(|job| job.is_running())
+      .cloned()
+  }
 }
 
 /// Register `jobs.list`, `jobs.wait`, `jobs.wait_event` and `jobs.cancel`
 /// (the runtime's `jobs` API).
 pub(super) fn register(runtime: &Arc<RlmRuntime>) {
-    let registry = &runtime.deps.host_requests;
-    registry.register("jobs.list", serve(runtime, list));
-    registry.register("jobs.wait", serve(runtime, wait));
-    registry.register("jobs.wait_event", serve(runtime, wait_event));
-    registry.register("jobs.cancel", serve(runtime, cancel));
+  let registry = &runtime.deps.host_requests;
+  registry.register("jobs.list", serve(runtime, list));
+  registry.register("jobs.wait", serve(runtime, wait));
+  registry.register("jobs.wait_event", serve(runtime, wait_event));
+  registry.register("jobs.cancel", serve(runtime, cancel));
 }
 
 pub(super) fn job_id(value: &Value) -> Option<&str> {
-    value.as_str().filter(|id| !id.is_empty())
+  value.as_str().filter(|id| !id.is_empty())
 }
 
 /// Wait and cancellation see only the agent's own jobs, never user bash.
 pub(super) fn find_job(runtime: &RlmRuntime, id: &str) -> Option<Job> {
-    runtime
-        .deps
-        .jobs
-        .agent_jobs()
-        .into_iter()
-        .find(|job| job.id().as_str() == id)
+  runtime
+    .deps
+    .jobs
+    .agent_jobs()
+    .into_iter()
+    .find(|job| job.id().as_str() == id)
 }
 
 #[tracing::instrument(skip_all)]
 async fn list(runtime: Arc<RlmRuntime>, _call: HostCall) -> anyhow::Result<Value> {
-    let jobs: Vec<Value> = runtime
-        .deps
-        .jobs
-        .agent_jobs()
-        .iter()
-        .map(job_json)
-        .collect();
-    Ok(json!({ "jobs": jobs }))
+  let jobs: Vec<Value> = runtime
+    .deps
+    .jobs
+    .agent_jobs()
+    .iter()
+    .map(job_json)
+    .collect();
+  Ok(json!({ "jobs": jobs }))
 }
 
 /// `jobs.wait`: the first of the agent's work that settles
 /// ([`super::wait`]); `wait_id` names it for its `jobs.wait_event`s.
 #[tracing::instrument(skip_all)]
 async fn wait(runtime: Arc<RlmRuntime>, call: HostCall) -> anyhow::Result<Value> {
-    let ask = ask_of(&call.data)?;
-    let id = call
-        .data
-        .get("wait_id")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    let conversation = runtime
-        .target(call.call.as_ref(), &super::background())
-        .await?
-        .0;
-    let ended = wait::wait(&runtime, conversation, ask, id, std::future::pending()).await?;
-    Ok(ended_json(&ended))
+  let ask = ask_of(&call.data)?;
+  let id = call
+    .data
+    .get("wait_id")
+    .and_then(Value::as_str)
+    .map(str::to_owned);
+  let conversation = runtime
+    .target(call.call.as_ref(), &super::background())
+    .await?
+    .0;
+  let ended = wait::wait(&runtime, conversation, ask, id, std::future::pending()).await?;
+  Ok(ended_json(&ended))
 }
 
 /// `jobs.wait_event`: the kernel tells its wait `wait_id` that its
 /// `bash()` handle `local` settled, or that the wait was cancelled.
 #[tracing::instrument(skip_all)]
 async fn wait_event(runtime: Arc<RlmRuntime>, call: HostCall) -> anyhow::Result<Value> {
-    let id = call
-        .data
-        .get("wait_id")
-        .and_then(Value::as_str)
-        .ok_or_else(|| anyhow::anyhow!("jobs.wait_event: wait_id must be a string"))?;
-    let local = optional(
-        call.data.get("local"),
-        |value| value.as_u64().and_then(|index| usize::try_from(index).ok()),
-        || anyhow::anyhow!("jobs.wait_event: local must be an index"),
-    )?;
-    let cancel = call
-        .data
-        .get("cancel")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    runtime.waits.event(id, local, cancel);
-    Ok(json!({}))
+  let id = call
+    .data
+    .get("wait_id")
+    .and_then(Value::as_str)
+    .ok_or_else(|| anyhow::anyhow!("jobs.wait_event: wait_id must be a string"))?;
+  let local = optional(
+    call.data.get("local"),
+    |value| value.as_u64().and_then(|index| usize::try_from(index).ok()),
+    || anyhow::anyhow!("jobs.wait_event: local must be an index"),
+  )?;
+  let cancel = call
+    .data
+    .get("cancel")
+    .and_then(Value::as_bool)
+    .unwrap_or(false);
+  runtime.waits.event(id, local, cancel);
+  Ok(json!({}))
 }
 
 /// `jobs.cancel`: stop one job (a cell through the kernel's abort, a
@@ -169,28 +170,28 @@ async fn wait_event(runtime: Arc<RlmRuntime>, call: HostCall) -> anyhow::Result<
 /// stopper.
 #[tracing::instrument(skip_all)]
 async fn cancel(runtime: Arc<RlmRuntime>, call: HostCall) -> anyhow::Result<Value> {
-    let id = call
-        .data
-        .get("job")
-        .and_then(job_id)
-        .ok_or_else(|| anyhow::anyhow!("jobs: job must be a non-empty job id string"))?;
-    let job = find_job(&runtime, id).ok_or_else(|| anyhow::anyhow!("jobs: unknown job {id:?}"))?;
-    job.watch();
-    job.kill();
-    let settled = jobs::wait_until(
-        tokio::time::Instant::now() + runtime.deps.blocking_budget(),
-        job.ended(),
-    )
-    .await;
-    let taken = match settled {
-        jobs::Wait::Settled(_) => true,
-        jobs::Wait::Detached => false,
-    };
-    match job_notice::notice(None, taken) {
-        Notice::Drop => {
-            let _in_the_reply = job.take();
-        }
-        Notice::Wake => job.unwatch(runtime.deps.job_settled.as_ref()),
+  let id = call
+    .data
+    .get("job")
+    .and_then(job_id)
+    .ok_or_else(|| anyhow::anyhow!("jobs: job must be a non-empty job id string"))?;
+  let job = find_job(&runtime, id).ok_or_else(|| anyhow::anyhow!("jobs: unknown job {id:?}"))?;
+  job.watch();
+  job.kill();
+  let settled = jobs::wait_until(
+    tokio::time::Instant::now() + runtime.deps.blocking_budget(),
+    job.ended(),
+  )
+  .await;
+  let taken = match settled {
+    jobs::Wait::Settled(_) => true,
+    jobs::Wait::Detached => false,
+  };
+  match job_notice::notice(None, taken) {
+    Notice::Drop => {
+      let _in_the_reply = job.take();
     }
-    Ok(job_json(&job))
+    Notice::Wake => job.unwatch(runtime.deps.job_settled.as_ref()),
+  }
+  Ok(job_json(&job))
 }

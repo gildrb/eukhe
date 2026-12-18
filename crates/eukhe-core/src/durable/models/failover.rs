@@ -11,16 +11,16 @@ use eukhe_types::pi_ai::Model;
 /// return to a provider the request already left.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProviderFailoverPolicy {
-    pub enabled: bool,
-    /// Switches per request (`retry.failover.maxRetries`).
-    pub max_switches: u32,
-    /// The wait before the first return to a provider; it doubles each
-    /// return (`retry.failover.baseDelayMs`). A return never goes out at
-    /// once: with `0` it waits only for a server's wait, else not at all.
-    pub base_delay_ms: u64,
-    /// The longest wait before a return (`retry.failover.maxDelayMs`): a
-    /// provider whose server asks for longer is not returned to.
-    pub max_delay_ms: u64,
+  pub enabled: bool,
+  /// Switches per request (`retry.failover.maxRetries`).
+  pub max_switches: u32,
+  /// The wait before the first return to a provider; it doubles each
+  /// return (`retry.failover.baseDelayMs`). A return never goes out at
+  /// once: with `0` it waits only for a server's wait, else not at all.
+  pub base_delay_ms: u64,
+  /// The longest wait before a return (`retry.failover.maxDelayMs`): a
+  /// provider whose server asks for longer is not returned to.
+  pub max_delay_ms: u64,
 }
 
 /// The next attempt of a request whose chain holds `len` providers (the
@@ -40,17 +40,17 @@ pub struct ProviderFailoverPolicy {
 /// `laws/retry.bend`).
 #[must_use]
 pub fn next_switch(len: usize, tried: &[Tried], policy: &ProviderFailoverPolicy) -> Option<Switch> {
-    let policy = Policy {
-        max_switches: policy.max_switches,
-        base_delay_ms: policy.base_delay_ms,
-        max_delay_ms: policy.max_delay_ms,
-    };
-    expect_core(Entry::Retry, rules::next_switch(len, tried, policy))
+  let policy = Policy {
+    max_switches: policy.max_switches,
+    base_delay_ms: policy.base_delay_ms,
+    max_delay_ms: policy.max_delay_ms,
+  };
+  expect_core(Entry::Retry, rules::next_switch(len, tried, policy))
 }
 
 /// The `"provider/model-id"` reference of a model (the wire's `backupModel`
 /// and `restoredModel` vocabulary).
 #[must_use]
 pub fn model_reference(model: &Model) -> String {
-    format!("{}/{}", model.provider, model.id)
+  format!("{}/{}", model.provider, model.id)
 }

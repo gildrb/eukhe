@@ -14,14 +14,14 @@ use eukhe_client::daemon_build::{relation, Build, Relation};
 /// decides the backoff and the expiry row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RecoveryKind {
-    /// An unexpected connection loss with no notice: a daemon hiccup --
-    /// doubling backoff inside the reconnect window, its own expiry row.
-    Lost,
-    /// TS #2458 `reconnectAfterShutdown`: the daemon announced its
-    /// closing. The pane waits bounded for it to come back on the same
-    /// socket path and never relaunches it (an explicit stop stays
-    /// stopped); the expiry is the saved-transcript close.
-    Shutdown,
+  /// An unexpected connection loss with no notice: a daemon hiccup --
+  /// doubling backoff inside the reconnect window, its own expiry row.
+  Lost,
+  /// TS #2458 `reconnectAfterShutdown`: the daemon announced its
+  /// closing. The pane waits bounded for it to come back on the same
+  /// socket path and never relaunches it (an explicit stop stays
+  /// stopped); the expiry is the saved-transcript close.
+  Shutdown,
 }
 
 /// TS #2458 `formatDaemonReconnectBanner`: the row a recovered window
@@ -33,8 +33,8 @@ pub(crate) enum RecoveryKind {
 /// reports without the advice (restarting this window would pick up
 /// nothing).
 pub(crate) fn reconnect_banner(client: Build<'_>, daemon: Build<'_>) -> (String, StatusKind) {
-    let (client_version, daemon_version) = (client.version, daemon.version);
-    match relation(client, daemon) {
+  let (client_version, daemon_version) = (client.version, daemon.version);
+  match relation(client, daemon) {
         Relation::Same => (
             format!("Daemon restarted (v{client_version}) - reconnected"),
             StatusKind::Info,
@@ -56,26 +56,26 @@ pub(crate) fn reconnect_banner(client: Build<'_>, daemon: Build<'_>) -> (String,
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+  use super::*;
 
-    fn build<'a>(version: &'a str, id: &'a str) -> Build<'a> {
-        Build { version, id }
-    }
+  fn build<'a>(version: &'a str, id: &'a str) -> Build<'a> {
+    Build { version, id }
+  }
 
-    /// The TS #2458 banner table (interactive-update-relaunch.test.ts) on
-    /// the order of eukhe builds: the recovered window's row is
-    /// version-honest.
-    #[test]
-    fn the_banner_table_is_the_ts_table() {
-        let banners = [
-            reconnect_banner(build("1.2.3", "a"), build("1.2.3", "a")),
-            reconnect_banner(build("1.2.3", "a"), build("2.0.0", "b")),
-            reconnect_banner(build("1.2.3-beta.1", "a"), build("1.2.3", "b")),
-            reconnect_banner(build("1.2.3", "a"), build("1.2.3-beta.1", "b")),
-            reconnect_banner(build("0.10.40", "a"), build("0.9.9-main.46", "b")),
-            reconnect_banner(build("0.9.9-main.46", "a"), build("0.10.40", "b")),
-        ];
-        assert_eq!(
+  /// The TS #2458 banner table (interactive-update-relaunch.test.ts) on
+  /// the order of eukhe builds: the recovered window's row is
+  /// version-honest.
+  #[test]
+  fn the_banner_table_is_the_ts_table() {
+    let banners = [
+      reconnect_banner(build("1.2.3", "a"), build("1.2.3", "a")),
+      reconnect_banner(build("1.2.3", "a"), build("2.0.0", "b")),
+      reconnect_banner(build("1.2.3-beta.1", "a"), build("1.2.3", "b")),
+      reconnect_banner(build("1.2.3", "a"), build("1.2.3-beta.1", "b")),
+      reconnect_banner(build("0.10.40", "a"), build("0.9.9-main.46", "b")),
+      reconnect_banner(build("0.9.9-main.46", "a"), build("0.10.40", "b")),
+    ];
+    assert_eq!(
             banners,
             [
                 ("Daemon restarted (v1.2.3) - reconnected".to_string(), StatusKind::Info),
@@ -86,16 +86,16 @@ mod tests {
                 ("Daemon restarted (v0.10.40), this window still runs v0.9.9-main.46 - restart the window to pick up the update.".to_string(), StatusKind::Warning),
             ]
         );
-    }
+  }
 
-    /// A same-version daemon of another build is not this window's build:
-    /// the banner names it and advises the restart (F19).
-    #[test]
-    fn another_build_of_this_version_is_named_in_the_banner() {
-        let another_build_banner = "Daemon restarted (v1.2.3 (another build)), this window still runs v1.2.3 - restart the window to pick up the update.";
-        assert_eq!(
-            reconnect_banner(build("1.2.3", "a"), build("1.2.3", "b")),
-            (another_build_banner.to_string(), StatusKind::Warning)
-        );
-    }
+  /// A same-version daemon of another build is not this window's build:
+  /// the banner names it and advises the restart (F19).
+  #[test]
+  fn another_build_of_this_version_is_named_in_the_banner() {
+    let another_build_banner = "Daemon restarted (v1.2.3 (another build)), this window still runs v1.2.3 - restart the window to pick up the update.";
+    assert_eq!(
+      reconnect_banner(build("1.2.3", "a"), build("1.2.3", "b")),
+      (another_build_banner.to_string(), StatusKind::Warning)
+    );
+  }
 }

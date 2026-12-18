@@ -25,44 +25,44 @@ use super::{model_request_headers, SemanticEdgeRecorder, IDEMPOTENCY_KEY_HEADER}
 /// event fails too). A disabled recorder leaves the call untouched: no
 /// id, no headers, no event.
 pub(crate) fn wrap_stream_fn(recorder: Arc<SemanticEdgeRecorder>, inner: StreamFn) -> StreamFn {
-    Arc::new(move |model, context, mut options| {
-        let tail = serde_json::json!({ "extra": options.extra.clone() });
-        let fingerprint = turn_fingerprint(model, context, &options.stream, &tail);
-        let Some(request_id) = recorder.start_turn_request(fingerprint) else {
-            return inner(model, context, options);
-        };
-        merge_request_headers(&mut options.stream, &request_id);
-        observe(
-            Arc::clone(&recorder),
-            request_id,
-            inner(model, context, options),
-        )
-    })
+  Arc::new(move |model, context, mut options| {
+    let tail = serde_json::json!({ "extra": options.extra.clone() });
+    let fingerprint = turn_fingerprint(model, context, &options.stream, &tail);
+    let Some(request_id) = recorder.start_turn_request(fingerprint) else {
+      return inner(model, context, options);
+    };
+    merge_request_headers(&mut options.stream, &request_id);
+    observe(
+      Arc::clone(&recorder),
+      request_id,
+      inner(model, context, options),
+    )
+  })
 }
 
 /// Bind the provider-neutral `stream_simple` fn the same way
 /// ([`wrap_stream_fn`]); the simple options' reasoning level rides the
 /// fingerprint where the full options hash their API-specific `extra`.
 pub(crate) fn wrap_stream_simple_fn(
-    recorder: Arc<SemanticEdgeRecorder>,
-    inner: StreamSimpleFn,
+  recorder: Arc<SemanticEdgeRecorder>,
+  inner: StreamSimpleFn,
 ) -> StreamSimpleFn {
-    Arc::new(move |model, context, mut options| {
-        let tail = serde_json::json!({
-            "reasoning": options.reasoning,
-            "toolChoice": options.tool_choice,
-        });
-        let fingerprint = turn_fingerprint(model, context, &options.stream, &tail);
-        let Some(request_id) = recorder.start_turn_request(fingerprint) else {
-            return inner(model, context, options);
-        };
-        merge_request_headers(&mut options.stream, &request_id);
-        observe(
-            Arc::clone(&recorder),
-            request_id,
-            inner(model, context, options),
-        )
-    })
+  Arc::new(move |model, context, mut options| {
+    let tail = serde_json::json!({
+        "reasoning": options.reasoning,
+        "toolChoice": options.tool_choice,
+    });
+    let fingerprint = turn_fingerprint(model, context, &options.stream, &tail);
+    let Some(request_id) = recorder.start_turn_request(fingerprint) else {
+      return inner(model, context, options);
+    };
+    merge_request_headers(&mut options.stream, &request_id);
+    observe(
+      Arc::clone(&recorder),
+      request_id,
+      inner(model, context, options),
+    )
+  })
 }
 
 /// Overlay the two id-carrying headers on one call's headers (the id's
@@ -71,14 +71,14 @@ pub(crate) fn wrap_stream_simple_fn(
 /// exactly-once request (spec O7), the same on every send of that request,
 /// where a minted id is new on each.
 fn merge_request_headers(stream: &mut StreamOptions, request_id: &str) {
-    let headers = stream.request.headers.get_or_insert_with(Default::default);
-    for (header, id) in model_request_headers(request_id) {
-        let keyed =
-            header == IDEMPOTENCY_KEY_HEADER && headers.get(&header).is_some_and(Option::is_some);
-        if !keyed {
-            headers.insert(header, Some(id));
-        }
+  let headers = stream.request.headers.get_or_insert_with(Default::default);
+  for (header, id) in model_request_headers(request_id) {
+    let keyed =
+      header == IDEMPOTENCY_KEY_HEADER && headers.get(&header).is_some_and(Option::is_some);
+    if !keyed {
+      headers.insert(header, Some(id));
     }
+  }
 }
 
 /// Forward one inner stream through a fresh observed stream: the wrapper
@@ -88,42 +88,42 @@ fn merge_request_headers(stream: &mut StreamOptions, request_id: &str) {
 /// inside a tokio runtime (the provider contract runs every request on
 /// one).
 fn observe(
-    recorder: Arc<SemanticEdgeRecorder>,
-    request_id: String,
-    inner: AssistantMessageEventStream,
+  recorder: Arc<SemanticEdgeRecorder>,
+  request_id: String,
+  inner: AssistantMessageEventStream,
 ) -> AssistantMessageEventStream {
-    let outer = AssistantMessageEventStream::new();
-    let sink = outer.clone();
-    tokio::spawn(async move {
-        let mut events = inner.events();
-        while let Some(event) = events.next().await {
-            if let Some(message) = event.terminal_message() {
-                if matches!(message.stop_reason, StopReason::Error | StopReason::Aborted) {
-                    recorder.fail_request(&request_id);
-                } else {
-                    recorder.finish_request(&request_id);
-                }
-                sink.push(event);
-                return;
-            }
-            sink.push(event);
+  let outer = AssistantMessageEventStream::new();
+  let sink = outer.clone();
+  tokio::spawn(async move {
+    let mut events = inner.events();
+    while let Some(event) = events.next().await {
+      if let Some(message) = event.terminal_message() {
+        if matches!(message.stop_reason, StopReason::Error | StopReason::Aborted) {
+          recorder.fail_request(&request_id);
+        } else {
+          recorder.finish_request(&request_id);
         }
-        recorder.fail_request(&request_id);
-        sink.end(None);
-    });
-    outer
+        sink.push(event);
+        return;
+      }
+      sink.push(event);
+    }
+    recorder.fail_request(&request_id);
+    sink.end(None);
+  });
+  outer
 }
 
 fn sha256(bytes: &[u8]) -> [u8; 32] {
-    let mut hasher = Sha256::new();
-    hasher.update(bytes);
-    hasher.finalize().into()
+  let mut hasher = Sha256::new();
+  hasher.update(bytes);
+  hasher.finalize().into()
 }
 
 /// sha256 over the canonical JSON of one fingerprint input (TS
 /// `digestJson`).
 fn digest_json(value: &impl serde::Serialize) -> [u8; 32] {
-    sha256(&serde_json::to_vec(value).unwrap_or_default())
+  sha256(&serde_json::to_vec(value).unwrap_or_default())
 }
 
 /// Fingerprint of one turn call body (TS `hashTurnBody`, in-memory only —
@@ -138,35 +138,35 @@ fn digest_json(value: &impl serde::Serialize) -> [u8; 32] {
 /// re-serialized per request; the fingerprint only gates parked-retry id
 /// reuse within one retry window.
 fn turn_fingerprint(
-    model: &Model,
-    context: &TranscriptContext,
-    stream: &StreamOptions,
-    tail: &JsonValue,
+  model: &Model,
+  context: &TranscriptContext,
+  stream: &StreamOptions,
+  tail: &JsonValue,
 ) -> [u8; 32] {
-    let messages = context.messages();
-    let leading_system = messages.iter().find_map(|message| match message {
-        Message::System(system) => Some(system),
-        _ => None,
-    });
-    let tools: Vec<_> = messages
-        .iter()
-        .filter_map(|message| match message {
-            Message::System(system) => Some((&system.tools_added, &system.tools_removed)),
-            _ => None,
-        })
-        .collect();
-    let body = serde_json::json!({
-        "provider": model.provider,
-        "model": model.id,
-        "api": model.api,
-        "temperature": stream.temperature,
-        "maxTokens": stream.max_tokens,
-        "serviceTier": stream.service_tier,
-        "tail": tail,
-        "systemPromptDigest": leading_system.map(digest_json),
-        "messageCount": messages.len(),
-        "lastMessageDigest": messages.last().map(digest_json),
-        "toolsDigest": digest_json(&tools),
-    });
-    sha256(&serde_json::to_vec(&body).unwrap_or_default())
+  let messages = context.messages();
+  let leading_system = messages.iter().find_map(|message| match message {
+    Message::System(system) => Some(system),
+    _ => None,
+  });
+  let tools: Vec<_> = messages
+    .iter()
+    .filter_map(|message| match message {
+      Message::System(system) => Some((&system.tools_added, &system.tools_removed)),
+      _ => None,
+    })
+    .collect();
+  let body = serde_json::json!({
+      "provider": model.provider,
+      "model": model.id,
+      "api": model.api,
+      "temperature": stream.temperature,
+      "maxTokens": stream.max_tokens,
+      "serviceTier": stream.service_tier,
+      "tail": tail,
+      "systemPromptDigest": leading_system.map(digest_json),
+      "messageCount": messages.len(),
+      "lastMessageDigest": messages.last().map(digest_json),
+      "toolsDigest": digest_json(&tools),
+  });
+  sha256(&serde_json::to_vec(&body).unwrap_or_default())
 }

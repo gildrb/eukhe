@@ -15,14 +15,14 @@ pub(crate) mod resolver;
 pub mod roles;
 
 pub use eukhe_bend::rules::default_model::{
-    resolve_default, DefaultMiss, DefaultResolution, SavedDefaultFacts,
+  resolve_default, DefaultMiss, DefaultResolution, SavedDefaultFacts,
 };
 pub use image_model_routing::{
-    resolve_image_model_override, ImageModelRoutingInputs, ResolvedImageModel,
+  resolve_image_model_override, ImageModelRoutingInputs, ResolvedImageModel,
 };
 pub use resolver::{
-    build_fallback_model, failover_candidates, find_exact_model_reference_match,
-    find_initial_model, find_preferred_default_model, initial_model_unavailable_message,
-    model_id_alias, resolve_cli_model, resolve_model_scope_from_models, saved_default_facts,
-    saved_default_miss, InitialModelOptions, ScopedModel,
+  build_fallback_model, failover_candidates, find_exact_model_reference_match, find_initial_model,
+  find_preferred_default_model, initial_model_unavailable_message, model_id_alias,
+  resolve_cli_model, resolve_model_scope_from_models, saved_default_facts, saved_default_miss,
+  InitialModelOptions, ScopedModel,
 };

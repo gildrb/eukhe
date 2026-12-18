@@ -4,27 +4,27 @@
 
 use super::view::is_warning_shown_row;
 use super::{
-    anyhow, fs, message_text, BufRead, Context, HashMap, Map, Path, Read, Result, SessionEntry,
-    SessionFile, SessionHeader, SessionWindow, Value,
+  anyhow, fs, message_text, BufRead, Context, HashMap, Map, Path, Read, Result, SessionEntry,
+  SessionFile, SessionHeader, SessionWindow, Value,
 };
 
 #[must_use]
 pub fn session_file_name(session_id: &str) -> String {
-    format!("{session_id}.jsonl")
+  format!("{session_id}.jsonl")
 }
 
 #[must_use]
 pub fn parse_session_entries(content: &str) -> Vec<Value> {
-    content
-        .lines()
-        .filter_map(|line| {
-            let trimmed = line.trim();
-            if trimmed.is_empty() {
-                return None;
-            }
-            serde_json::from_str(trimmed).ok()
-        })
-        .collect()
+  content
+    .lines()
+    .filter_map(|line| {
+      let trimmed = line.trim();
+      if trimmed.is_empty() {
+        return None;
+      }
+      serde_json::from_str(trimmed).ok()
+    })
+    .collect()
 }
 
 /// The bounded first-line read cap for header-only judgments (TS
@@ -36,11 +36,11 @@ pub const SESSION_LIST_HEADER_READ_MAX_BYTES: usize = 512;
 /// `readSessionHeader` body): a JSON object tagged `session` that
 /// deserializes into the typed header.
 pub(crate) fn parse_session_header_line(line: &str) -> Option<SessionHeader> {
-    let value: Value = serde_json::from_str(line.trim()).ok()?;
-    if value.get("type").and_then(Value::as_str) != Some("session") {
-        return None;
-    }
-    serde_json::from_value(value).ok()
+  let value: Value = serde_json::from_str(line.trim()).ok()?;
+  if value.get("type").and_then(Value::as_str) != Some("session") {
+    return None;
+  }
+  serde_json::from_value(value).ok()
 }
 
 /// The stored first line: the typed header plus the `session` type tag.
@@ -52,13 +52,13 @@ pub(crate) fn parse_session_header_line(line: &str) -> Option<SessionHeader> {
 /// instead of appended.
 #[must_use]
 pub fn session_header_line(header: &SessionHeader) -> Value {
-    let header = serde_json::to_value(header);
-    let mut ordered = Map::new();
-    ordered.insert("type".to_string(), Value::String("session".to_string()));
-    if let Ok(Value::Object(fields)) = header {
-        ordered.extend(fields);
-    }
-    Value::Object(ordered)
+  let header = serde_json::to_value(header);
+  let mut ordered = Map::new();
+  ordered.insert("type".to_string(), Value::String("session".to_string()));
+  if let Ok(Value::Object(fields)) = header {
+    ordered.extend(fields);
+  }
+  Value::Object(ordered)
 }
 
 /// Read the file's first line when it ends within `max_bytes` bytes.
@@ -68,41 +68,41 @@ pub fn session_header_line(header: &SessionHeader) -> Value {
 /// read, never on truncated bytes. A final line without a trailing newline is
 /// still a line (`str::lines` reads one too).
 pub(crate) fn read_first_line_bounded(path: &Path, max_bytes: usize) -> Option<Vec<u8>> {
-    let mut file = fs::File::open(path).ok()?;
-    read_first_line_bounded_from(&mut file, max_bytes)
+  let mut file = fs::File::open(path).ok()?;
+  read_first_line_bounded_from(&mut file, max_bytes)
 }
 
 /// The bounded first-line read over an already-open handle (the roster
 /// gate shares one open with the fold: the fresh handle sits at byte 0,
 /// where the path-based read started).
 pub(crate) fn read_first_line_bounded_from(
-    file: &mut fs::File,
-    max_bytes: usize,
+  file: &mut fs::File,
+  max_bytes: usize,
 ) -> Option<Vec<u8>> {
-    // One byte over the cap separates "a line that fits the cap" (judgeable)
-    // from "an over-long line" (not): a newline at index `max_bytes` still
-    // bounds a complete `max_bytes`-byte line.
-    let mut buf = vec![0u8; max_bytes + 1];
-    let mut filled = 0;
-    while filled < buf.len() {
-        let read = file.read(&mut buf[filled..]).ok()?;
-        if read == 0 {
-            return (filled > 0).then(|| strip_line_return(&buf[..filled]));
-        }
-        if let Some(at) = buf[filled..filled + read]
-            .iter()
-            .position(|&byte| byte == b'\n')
-        {
-            return Some(strip_line_return(&buf[..filled + at]));
-        }
-        filled += read;
+  // One byte over the cap separates "a line that fits the cap" (judgeable)
+  // from "an over-long line" (not): a newline at index `max_bytes` still
+  // bounds a complete `max_bytes`-byte line.
+  let mut buf = vec![0u8; max_bytes + 1];
+  let mut filled = 0;
+  while filled < buf.len() {
+    let read = file.read(&mut buf[filled..]).ok()?;
+    if read == 0 {
+      return (filled > 0).then(|| strip_line_return(&buf[..filled]));
     }
-    None
+    if let Some(at) = buf[filled..filled + read]
+      .iter()
+      .position(|&byte| byte == b'\n')
+    {
+      return Some(strip_line_return(&buf[..filled + at]));
+    }
+    filled += read;
+  }
+  None
 }
 
 /// Drop one `\r\n` line return off the line's own bytes, like `str::lines`.
 fn strip_line_return(line: &[u8]) -> Vec<u8> {
-    line.strip_suffix(b"\r").unwrap_or(line).to_vec()
+  line.strip_suffix(b"\r").unwrap_or(line).to_vec()
 }
 
 /// The session file's header, read from the first line bounded to
@@ -112,172 +112,171 @@ fn strip_line_return(line: &[u8]) -> Vec<u8> {
 /// judge a truncated one.
 #[must_use]
 pub fn read_session_header_bounded(path: &Path) -> Option<SessionHeader> {
-    let line = read_first_line_bounded(path, SESSION_LIST_HEADER_READ_MAX_BYTES)?;
-    let text = std::str::from_utf8(&line).ok()?;
-    parse_session_header_line(text)
+  let line = read_first_line_bounded(path, SESSION_LIST_HEADER_READ_MAX_BYTES)?;
+  let text = std::str::from_utf8(&line).ok()?;
+  parse_session_header_line(text)
 }
 
 /// Read the first line of a session file and parse it as a header.
 #[must_use]
 pub fn read_session_header(path: &Path) -> Option<SessionHeader> {
-    let file = fs::File::open(path).ok()?;
-    let mut first = String::new();
-    std::io::BufReader::new(file).read_line(&mut first).ok()?;
-    parse_session_header_line(&first)
+  let file = fs::File::open(path).ok()?;
+  let mut first = String::new();
+  std::io::BufReader::new(file).read_line(&mut first).ok()?;
+  parse_session_header_line(&first)
 }
 
 /// A session file is valid when its first line is a `session` header, judged
 /// on the bounded header read.
 #[must_use]
 pub fn is_valid_session_file(path: &Path) -> bool {
-    read_session_header_bounded(path).is_some()
+  read_session_header_bounded(path).is_some()
 }
 
 impl SessionFile {
-    pub(super) fn from_header(path: &Path, header: SessionHeader) -> Self {
-        Self {
-            path: path.to_path_buf(),
-            header,
-            entries: Vec::new(),
-            by_id: HashMap::new(),
-            leaf_id: None,
-            window: None,
-            anthropic_warning_shown: false,
-        }
+  pub(super) fn from_header(path: &Path, header: SessionHeader) -> Self {
+    Self {
+      path: path.to_path_buf(),
+      header,
+      entries: Vec::new(),
+      by_id: HashMap::new(),
+      leaf_id: None,
+      window: None,
+      anthropic_warning_shown: false,
     }
+  }
 
-    /// Load an existing session file. Errors when the header is missing/invalid.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the file cannot be read, is empty, or its
-    /// header is missing or invalid; malformed entry lines are skipped,
-    /// matching the TS loader.
-    pub fn open(path: &Path) -> Result<Self> {
-        // Streamed line-by-line load: one line is resident at a time, so a
-        // grown session never holds the raw file bytes alongside the parsed
-        // entries (the whole-body String read was a transient copy the
-        // allocator kept resident long after `open` returned).
-        let read_context = || format!("read session file {}", path.display());
-        let file = fs::File::open(path).with_context(read_context)?;
-        let mut lines = std::io::BufReader::new(file)
-            .lines()
-            .filter(|line| !matches!(line, Ok(text) if text.trim().is_empty()));
-        let first = lines
-            .next()
-            .ok_or_else(|| anyhow!("empty session file {}", path.display()))?
-            .with_context(read_context)?;
-        let header_value: Value = serde_json::from_str(first.trim())
-            .with_context(|| format!("invalid session header in {}", path.display()))?;
-        if header_value.get("type").and_then(Value::as_str) != Some("session") {
-            return Err(anyhow!("missing session header in {}", path.display()));
-        }
-        let header: SessionHeader = serde_json::from_value(header_value)
-            .with_context(|| format!("invalid session header in {}", path.display()))?;
-        let mut file = Self::from_header(path, header);
-        for line in lines {
-            let line = line.with_context(read_context)?;
-            // Malformed lines are skipped, matching the TS loader.
-            if let Ok(entry) = serde_json::from_str::<SessionEntry>(line.trim()) {
-                file.entries.push(entry);
-            }
-        }
-        file.index_loaded();
-        file.leaf_id = file.entries.last().map(|entry| entry.id.clone());
-        let warned = file.active_rows().any(is_warning_shown_row);
-        file.anthropic_warning_shown = warned;
-        Ok(file)
+  /// Load an existing session file. Errors when the header is missing/invalid.
+  ///
+  /// # Errors
+  ///
+  /// Returns an error when the file cannot be read, is empty, or its
+  /// header is missing or invalid; malformed entry lines are skipped,
+  /// matching the TS loader.
+  pub fn open(path: &Path) -> Result<Self> {
+    // Streamed line-by-line load: one line is resident at a time, so a
+    // grown session never holds the raw file bytes alongside the parsed
+    // entries (the whole-body String read was a transient copy the
+    // allocator kept resident long after `open` returned).
+    let read_context = || format!("read session file {}", path.display());
+    let file = fs::File::open(path).with_context(read_context)?;
+    let mut lines = std::io::BufReader::new(file)
+      .lines()
+      .filter(|line| !matches!(line, Ok(text) if text.trim().is_empty()));
+    let first = lines
+      .next()
+      .ok_or_else(|| anyhow!("empty session file {}", path.display()))?
+      .with_context(read_context)?;
+    let header_value: Value = serde_json::from_str(first.trim())
+      .with_context(|| format!("invalid session header in {}", path.display()))?;
+    if header_value.get("type").and_then(Value::as_str) != Some("session") {
+      return Err(anyhow!("missing session header in {}", path.display()));
     }
+    let header: SessionHeader = serde_json::from_value(header_value)
+      .with_context(|| format!("invalid session header in {}", path.display()))?;
+    let mut file = Self::from_header(path, header);
+    for line in lines {
+      let line = line.with_context(read_context)?;
+      // Malformed lines are skipped, matching the TS loader.
+      if let Ok(entry) = serde_json::from_str::<SessionEntry>(line.trim()) {
+        file.entries.push(entry);
+      }
+    }
+    file.index_loaded();
+    file.leaf_id = file.entries.last().map(|entry| entry.id.clone());
+    let warned = file.active_rows().any(is_warning_shown_row);
+    file.anthropic_warning_shown = warned;
+    Ok(file)
+  }
 
-    /// Load the verified compacted context without decoding old message bodies.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the windowed load fails or the window holds
-    /// no session header; a malformed retained row falls back to the
-    /// full [`SessionFile::open`] load, so its errors surface here too.
-    pub fn open_windowed(path: &Path) -> Result<Self> {
-        let Some(mut window) = eukhe_core::session::window::WindowedSessionStore::open(path)?
-        else {
-            return Self::open(path);
-        };
-        let header = window
-            .entries()
-            .iter()
-            .find_map(|entry| match entry {
-                eukhe_types::session::FileEntry::Header { header } => Some(header.clone()),
-                _ => None,
-            })
-            .ok_or_else(|| anyhow!("window has no session header"))?;
-        // The window's walk already hydrated the once-per-session-lifecycle
-        // warning gate from the whole active branch (the row may sit in the
-        // discarded prefix, far outside this store's retained rows).
-        let mut file = Self::from_header(path, header);
-        file.anthropic_warning_shown = window.anthropic_warning_shown();
-        // The raw rows are consumed in place: each line String drops as
-        // soon as its parsed entry joins the store, instead of keeping the
-        // raw copy resident for the whole build.
-        let raw_count = window.raw_entries().len();
-        for line in window
-            .take_metadata_entries()
-            .into_iter()
-            .chain(window.take_raw_entries())
-        {
-            let Ok(entry) = serde_json::from_str(&line) else {
-                return Self::open(path);
-            };
-            file.entries.push(entry);
-        }
-        file.index_loaded();
-        file.leaf_id = Some(window.leaf_id().to_owned());
-        file.window = Some(SessionWindow {
-            message_count: window.message_count(),
-            first_message: window
-                .first_user_message()
-                .map(message_text)
-                .filter(|text| !text.is_empty()),
-            loaded_entries: file.entries.len(),
-            boundary_model: window.boundary_model().cloned(),
-            // The retained rows joined the store verbatim above (any
-            // unparsable row fell back to the full reader), so their ids are
-            // exactly the trailing `raw_count` store ids — no third parse
-            // pass over the retained body.
-            retained_ids: file.entries[file.entries.len() - raw_count..]
-                .iter()
-                .map(|entry| entry.id.clone())
-                .collect(),
-            older_path_stats: window.older_path_stats().clone(),
-        });
-        Ok(file)
+  /// Load the verified compacted context without decoding old message bodies.
+  ///
+  /// # Errors
+  ///
+  /// Returns an error when the windowed load fails or the window holds
+  /// no session header; a malformed retained row falls back to the
+  /// full [`SessionFile::open`] load, so its errors surface here too.
+  pub fn open_windowed(path: &Path) -> Result<Self> {
+    let Some(mut window) = eukhe_core::session::window::WindowedSessionStore::open(path)? else {
+      return Self::open(path);
+    };
+    let header = window
+      .entries()
+      .iter()
+      .find_map(|entry| match entry {
+        eukhe_types::session::FileEntry::Header { header } => Some(header.clone()),
+        _ => None,
+      })
+      .ok_or_else(|| anyhow!("window has no session header"))?;
+    // The window's walk already hydrated the once-per-session-lifecycle
+    // warning gate from the whole active branch (the row may sit in the
+    // discarded prefix, far outside this store's retained rows).
+    let mut file = Self::from_header(path, header);
+    file.anthropic_warning_shown = window.anthropic_warning_shown();
+    // The raw rows are consumed in place: each line String drops as
+    // soon as its parsed entry joins the store, instead of keeping the
+    // raw copy resident for the whole build.
+    let raw_count = window.raw_entries().len();
+    for line in window
+      .take_metadata_entries()
+      .into_iter()
+      .chain(window.take_raw_entries())
+    {
+      let Ok(entry) = serde_json::from_str(&line) else {
+        return Self::open(path);
+      };
+      file.entries.push(entry);
     }
+    file.index_loaded();
+    file.leaf_id = Some(window.leaf_id().to_owned());
+    file.window = Some(SessionWindow {
+      message_count: window.message_count(),
+      first_message: window
+        .first_user_message()
+        .map(message_text)
+        .filter(|text| !text.is_empty()),
+      loaded_entries: file.entries.len(),
+      boundary_model: window.boundary_model().cloned(),
+      // The retained rows joined the store verbatim above (any
+      // unparsable row fell back to the full reader), so their ids are
+      // exactly the trailing `raw_count` store ids — no third parse
+      // pass over the retained body.
+      retained_ids: file.entries[file.entries.len() - raw_count..]
+        .iter()
+        .map(|entry| entry.id.clone())
+        .collect(),
+      older_path_stats: window.older_path_stats().clone(),
+    });
+    Ok(file)
+  }
 
-    #[cfg(test)]
-    pub(super) fn ensure_full_history(&mut self) -> Result<()> {
-        if self.window.is_some() {
-            let full = Self::open(&self.path)?;
-            self.install_full_history(full);
-        }
-        Ok(())
+  #[cfg(test)]
+  pub(super) fn ensure_full_history(&mut self) -> Result<()> {
+    if self.window.is_some() {
+      let full = Self::open(&self.path)?;
+      self.install_full_history(full);
     }
+    Ok(())
+  }
 
-    /// Merge appends made while the disk snapshot loaded without holding the store lock.
-    #[cfg(test)]
-    fn install_full_history(&mut self, mut full: Self) {
-        let Some(window) = &self.window else {
-            return;
-        };
-        for entry in &self.entries[window.loaded_entries..] {
-            if !full.by_id.contains_key(&entry.id) {
-                full.push_index(entry.clone());
-            }
-        }
-        full.leaf_id.clone_from(&self.leaf_id);
-        // The merged store's leaf is the window's leaf: re-derive the gate
-        // from the merged ACTIVE branch — the full open's own-leaf answer
-        // can disagree, a post-snapshot marker must hydrate, and an
-        // off-path one must not (the full scan never wins here).
-        let warned = full.active_rows().any(is_warning_shown_row);
-        full.anthropic_warning_shown = warned;
-        *self = full;
+  /// Merge appends made while the disk snapshot loaded without holding the store lock.
+  #[cfg(test)]
+  fn install_full_history(&mut self, mut full: Self) {
+    let Some(window) = &self.window else {
+      return;
+    };
+    for entry in &self.entries[window.loaded_entries..] {
+      if !full.by_id.contains_key(&entry.id) {
+        full.push_index(entry.clone());
+      }
     }
+    full.leaf_id.clone_from(&self.leaf_id);
+    // The merged store's leaf is the window's leaf: re-derive the gate
+    // from the merged ACTIVE branch — the full open's own-leaf answer
+    // can disagree, a post-snapshot marker must hydrate, and an
+    // off-path one must not (the full scan never wins here).
+    let warned = full.active_rows().any(is_warning_shown_row);
+    full.anthropic_warning_shown = warned;
+    *self = full;
+  }
 }

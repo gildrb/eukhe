@@ -13,20 +13,20 @@
 // dead-guard expect()s would add panic paths where silent wrap was
 // deliberate.
 #![allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss
+  clippy::cast_possible_truncation,
+  clippy::cast_possible_wrap,
+  clippy::cast_sign_loss,
+  clippy::cast_precision_loss
 )]
 // The fn-length threshold is a style gate, not correctness; the structure
 // campaign owns the god-fn splits as a follow-up.
 #![allow(clippy::too_many_lines)]
 // API-shape opinions, not defects; the surfaces are deliberate.
 #![allow(
-    clippy::unnecessary_wraps,
-    clippy::zero_sized_map_values,
-    clippy::struct_excessive_bools,
-    clippy::struct_field_names
+  clippy::unnecessary_wraps,
+  clippy::zero_sized_map_values,
+  clippy::struct_excessive_bools,
+  clippy::struct_field_names
 )]
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -50,29 +50,29 @@ use process_table::{child_pids_of, process_alive};
 /// pid. Linux reads the `/proc/<pid>/fd` link targets.
 #[cfg(target_os = "linux")]
 fn fd_snapshot(pid: u32) -> Vec<String> {
-    let dir = PathBuf::from(format!("/proc/{pid}/fd"));
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        return Vec::new();
-    };
-    entries
-        .flatten()
-        .map(|entry| {
-            let target = std::fs::read_link(entry.path())
-                .map_or_else(|_| "?".to_string(), |t| t.to_string_lossy().to_string());
-            let class = if target.starts_with("socket:") {
-                "socket"
-            } else if target.starts_with("pipe:") {
-                "pipe"
-            } else if target.starts_with("/memfd:") {
-                "memfd"
-            } else if target.starts_with("/dev/") {
-                "device"
-            } else {
-                "file"
-            };
-            class.to_string()
-        })
-        .collect()
+  let dir = PathBuf::from(format!("/proc/{pid}/fd"));
+  let Ok(entries) = std::fs::read_dir(&dir) else {
+    return Vec::new();
+  };
+  entries
+    .flatten()
+    .map(|entry| {
+      let target = std::fs::read_link(entry.path())
+        .map_or_else(|_| "?".to_string(), |t| t.to_string_lossy().to_string());
+      let class = if target.starts_with("socket:") {
+        "socket"
+      } else if target.starts_with("pipe:") {
+        "pipe"
+      } else if target.starts_with("/memfd:") {
+        "memfd"
+      } else if target.starts_with("/dev/") {
+        "device"
+      } else {
+        "file"
+      };
+      class.to_string()
+    })
+    .collect()
 }
 
 /// Sample the open-fd set of a process: one class per fd. Without
@@ -80,61 +80,61 @@ fn fd_snapshot(pid: u32) -> Vec<String> {
 /// non-numeric fds - cwd, program text, mappings - are no descriptors).
 #[cfg(not(target_os = "linux"))]
 fn fd_snapshot(pid: u32) -> Vec<String> {
-    let output = Command::new("/usr/sbin/lsof")
-        .args(["-n", "-P", "-w", "-p", &pid.to_string(), "-F", "ft"])
-        .output()
-        .expect("run lsof");
-    let mut classes = Vec::new();
-    let mut descriptor = false;
-    for line in String::from_utf8_lossy(&output.stdout).lines() {
-        if let Some(fd) = line.strip_prefix('f') {
-            descriptor = fd.parse::<u32>().is_ok();
-        } else if let Some(kind) = line.strip_prefix('t') {
-            if descriptor {
-                classes.push(
-                    match kind {
-                        "unix" | "IPv4" | "IPv6" | "systm" => "socket",
-                        "PIPE" | "FIFO" => "pipe",
-                        "CHR" => "device",
-                        "REG" | "DIR" => "file",
-                        other => other,
-                    }
-                    .to_string(),
-                );
-            }
-            descriptor = false;
-        }
+  let output = Command::new("/usr/sbin/lsof")
+    .args(["-n", "-P", "-w", "-p", &pid.to_string(), "-F", "ft"])
+    .output()
+    .expect("run lsof");
+  let mut classes = Vec::new();
+  let mut descriptor = false;
+  for line in String::from_utf8_lossy(&output.stdout).lines() {
+    if let Some(fd) = line.strip_prefix('f') {
+      descriptor = fd.parse::<u32>().is_ok();
+    } else if let Some(kind) = line.strip_prefix('t') {
+      if descriptor {
+        classes.push(
+          match kind {
+            "unix" | "IPv4" | "IPv6" | "systm" => "socket",
+            "PIPE" | "FIFO" => "pipe",
+            "CHR" => "device",
+            "REG" | "DIR" => "file",
+            other => other,
+          }
+          .to_string(),
+        );
+      }
+      descriptor = false;
     }
-    classes
+  }
+  classes
 }
 
 /// Histogram of the fd classes.
 fn fd_classes(classes: &[String]) -> Vec<(String, usize)> {
-    let mut counts: HashMap<String, usize> = HashMap::new();
-    for class in classes {
-        *counts.entry(class.clone()).or_default() += 1;
-    }
-    let mut rows: Vec<(String, usize)> = counts.into_iter().collect();
-    rows.sort();
-    rows
+  let mut counts: HashMap<String, usize> = HashMap::new();
+  for class in classes {
+    *counts.entry(class.clone()).or_default() += 1;
+  }
+  let mut rows: Vec<(String, usize)> = counts.into_iter().collect();
+  rows.sort();
+  rows
 }
 
 const DAEMON: &str = env!("CARGO_BIN_EXE_eukhe-daemon");
 
 fn spawn_daemon(mut launcher: Command, socket: &Path, agent_dir: &Path) -> Daemon {
-    Daemon::spawn_bound(
-        supervisor_args(daemon_env(&mut launcher), socket, agent_dir)
-            // A supervisor killed at teardown must not leak its session workers
-            // into later test binaries: the worker's supervisor-lost exit (TS
-            // `exitIfSupervisorOrphanedForTooLong`) runs on this short window
-            // instead of the 5-minute default.
-            .env(
-                eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
-                "15000",
-            ),
-        socket,
-        Duration::from_secs(10),
-    )
+  Daemon::spawn_bound(
+    supervisor_args(daemon_env(&mut launcher), socket, agent_dir)
+      // A supervisor killed at teardown must not leak its session workers
+      // into later test binaries: the worker's supervisor-lost exit (TS
+      // `exitIfSupervisorOrphanedForTooLong`) runs on this short window
+      // instead of the 5-minute default.
+      .env(
+        eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
+        "15000",
+      ),
+    socket,
+    Duration::from_secs(10),
+  )
 }
 
 #[path = "support/command_client.rs"]
@@ -143,33 +143,33 @@ type Client = command_client::Client<15, 30, 5>;
 
 /// The worker pid for a session, from the supervisor's persisted descriptor.
 fn worker_pid(agent_dir: &Path, socket_path: &Path, worker_id: &str) -> Option<u32> {
-    use sha2::Digest as _;
-    let digest = sha2::Sha256::digest(socket_path.to_string_lossy().as_bytes());
-    let mut hex = String::new();
-    for byte in &digest {
-        write!(hex, "{byte:02x}").expect("write to String");
-    }
-    let descriptor_dir = agent_dir.join("daemon-workers").join(&hex[..12]);
-    let descriptor: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(descriptor_dir.join(format!("{worker_id}.json"))).ok()?,
-    )
-    .ok()?;
-    descriptor
-        .get("pid")
-        .and_then(serde_json::Value::as_u64)
-        .map(|p| p as u32)
+  use sha2::Digest as _;
+  let digest = sha2::Sha256::digest(socket_path.to_string_lossy().as_bytes());
+  let mut hex = String::new();
+  for byte in &digest {
+    write!(hex, "{byte:02x}").expect("write to String");
+  }
+  let descriptor_dir = agent_dir.join("daemon-workers").join(&hex[..12]);
+  let descriptor: serde_json::Value = serde_json::from_str(
+    &std::fs::read_to_string(descriptor_dir.join(format!("{worker_id}.json"))).ok()?,
+  )
+  .ok()?;
+  descriptor
+    .get("pid")
+    .and_then(serde_json::Value::as_u64)
+    .map(|p| p as u32)
 }
 
 #[track_caller]
 fn wait_until(deadline: Duration, mut probe: impl FnMut() -> bool) {
-    let end = Instant::now() + deadline;
-    while Instant::now() < end {
-        if probe() {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(50));
+  let end = Instant::now() + deadline;
+  while Instant::now() < end {
+    if probe() {
+      return;
     }
-    panic!("condition not reached within {deadline:?}");
+    std::thread::sleep(Duration::from_millis(50));
+  }
+  panic!("condition not reached within {deadline:?}");
 }
 
 const CYCLES: usize = 20;
@@ -184,126 +184,126 @@ const FD_SLACK: usize = 6;
 /// supervisor's restart loops.
 #[test]
 fn supervisor_fd_count_stable_across_session_cycles() {
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let socket = dir.path().join("daemon.sock");
-    let agent_dir = dir.path().join("agent");
-    std::fs::create_dir_all(&agent_dir).expect("agent dir");
-    let daemon = spawn_daemon(Command::new(DAEMON), &socket, &agent_dir);
-    let supervisor_pid = daemon.child.id();
-    let (mut client, hello) = Client::connect(&socket);
-    assert_eq!(hello["type"], "daemon_hello");
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let socket = dir.path().join("daemon.sock");
+  let agent_dir = dir.path().join("agent");
+  std::fs::create_dir_all(&agent_dir).expect("agent dir");
+  let daemon = spawn_daemon(Command::new(DAEMON), &socket, &agent_dir);
+  let supervisor_pid = daemon.child.id();
+  let (mut client, hello) = Client::connect(&socket);
+  assert_eq!(hello["type"], "daemon_hello");
 
-    let script_path = dir.path().join("script.json");
-    std::fs::write(
-        &script_path,
-        serde_json::json!({ "responses": [ { "text": "cycled" } ] }).to_string(),
-    )
-    .expect("write script");
+  let script_path = dir.path().join("script.json");
+  std::fs::write(
+    &script_path,
+    serde_json::json!({ "responses": [ { "text": "cycled" } ] }).to_string(),
+  )
+  .expect("write script");
 
-    // Warm-up cycle: the first launch may populate lazy caches (provider
-    // registries, journal files); the steady-state baseline is what the
-    // cycle set must hold.
-    let mut counts: Vec<usize> = Vec::new();
-    for cycle in 0..=CYCLES {
-        let create_id = format!("c{cycle}");
-        client.send_command(
-            &create_id,
-            &serde_json::json!({
-                "type": "create",
-                "config": {
-                    "cwd": dir.path().to_string_lossy(),
-                    "sessionDir": agent_dir.join("sessions").to_string_lossy(),
-                    "script": script_path.to_string_lossy(),
-                },
-            }),
-        );
-        let created = client.read_response(&create_id);
-        assert_eq!(created["success"], true, "create failed: {created}");
-        let session_id = created["data"]["id"]
-            .as_str()
-            .or_else(|| created["data"]["sessionId"].as_str())
-            .expect("session id")
-            .to_string();
-        let pid = worker_pid(&agent_dir, &socket, &session_id).expect("worker pid from descriptor");
-        assert_ne!(pid, supervisor_pid);
-
-        client.send_command(
-            &format!("a{cycle}"),
-            &serde_json::json!({ "type": "attach", "activeSessionId": session_id }),
-        );
-        assert_eq!(
-            client.read_response(&format!("a{cycle}"))["success"],
-            true,
-            "attach failed"
-        );
-        client.send_command(
-            &format!("p{cycle}"),
-            &serde_json::json!({
-                "type": "prompt_and_wait",
-                "activeSessionId": session_id,
-                "message": "cycle",
-            }),
-        );
-        let prompt = client.read_response(&format!("p{cycle}"));
-        assert_eq!(prompt["success"], true, "prompt failed: {prompt}");
-
-        // While the worker is alive, record its own fd count too: a
-        // per-session worker leak shows up here before the supervisor's.
-        let worker_fds = fd_snapshot(pid);
-        if cycle % 5 == 0 {
-            println!(
-                "cycle {cycle}: worker pid {pid} open fds {} ({:?})",
-                worker_fds.len(),
-                fd_classes(&worker_fds)
-            );
-        }
-
-        client.send_command(
-            &format!("k{cycle}"),
-            &serde_json::json!({ "type": "kill", "activeSessionId": session_id }),
-        );
-        let killed = client.read_response(&format!("k{cycle}"));
-        assert_eq!(killed["success"], true, "kill failed: {killed}");
-
-        // The kill settles asynchronously: the worker process exits and the
-        // roster/list drops the row. Only sample the supervisor once both
-        // are observed, so a slow reap cannot fake stability.
-        wait_until(Duration::from_secs(10), || {
-            fd_snapshot(pid).is_empty() || worker_pid(&agent_dir, &socket, &session_id).is_none()
-        });
-        wait_until(Duration::from_secs(10), || {
-            client.send_command("l", &serde_json::json!({ "type": "list" }));
-            let list = client.read_response("l");
-            list["data"]["sessions"]
-                .as_array()
-                .is_some_and(std::vec::Vec::is_empty)
-        });
-
-        let targets = fd_snapshot(supervisor_pid);
-        println!(
-            "cycle {cycle}: supervisor open fds {} ({:?})",
-            targets.len(),
-            fd_classes(&targets)
-        );
-        if !targets.is_empty() {
-            counts.push(targets.len());
-        }
-    }
-
-    // Baseline: the steady state after the warm-up cycle.
-    let baseline = counts[0];
-    for (index, count) in counts.iter().enumerate() {
-        assert!(
-            *count <= baseline + FD_SLACK,
-            "supervisor fd count grew across cycles: baseline {baseline}, \
-             cycle {index} count {count} ({:?} at cycle {index})",
-            fd_classes(&fd_snapshot(supervisor_pid))
-        );
-    }
-    assert!(
-        counts.last().copied().unwrap_or_default() >= 3,
-        "fd sampling looked broken (no fds observed)"
+  // Warm-up cycle: the first launch may populate lazy caches (provider
+  // registries, journal files); the steady-state baseline is what the
+  // cycle set must hold.
+  let mut counts: Vec<usize> = Vec::new();
+  for cycle in 0..=CYCLES {
+    let create_id = format!("c{cycle}");
+    client.send_command(
+      &create_id,
+      &serde_json::json!({
+          "type": "create",
+          "config": {
+              "cwd": dir.path().to_string_lossy(),
+              "sessionDir": agent_dir.join("sessions").to_string_lossy(),
+              "script": script_path.to_string_lossy(),
+          },
+      }),
     );
+    let created = client.read_response(&create_id);
+    assert_eq!(created["success"], true, "create failed: {created}");
+    let session_id = created["data"]["id"]
+      .as_str()
+      .or_else(|| created["data"]["sessionId"].as_str())
+      .expect("session id")
+      .to_string();
+    let pid = worker_pid(&agent_dir, &socket, &session_id).expect("worker pid from descriptor");
+    assert_ne!(pid, supervisor_pid);
+
+    client.send_command(
+      &format!("a{cycle}"),
+      &serde_json::json!({ "type": "attach", "activeSessionId": session_id }),
+    );
+    assert_eq!(
+      client.read_response(&format!("a{cycle}"))["success"],
+      true,
+      "attach failed"
+    );
+    client.send_command(
+      &format!("p{cycle}"),
+      &serde_json::json!({
+          "type": "prompt_and_wait",
+          "activeSessionId": session_id,
+          "message": "cycle",
+      }),
+    );
+    let prompt = client.read_response(&format!("p{cycle}"));
+    assert_eq!(prompt["success"], true, "prompt failed: {prompt}");
+
+    // While the worker is alive, record its own fd count too: a
+    // per-session worker leak shows up here before the supervisor's.
+    let worker_fds = fd_snapshot(pid);
+    if cycle % 5 == 0 {
+      println!(
+        "cycle {cycle}: worker pid {pid} open fds {} ({:?})",
+        worker_fds.len(),
+        fd_classes(&worker_fds)
+      );
+    }
+
+    client.send_command(
+      &format!("k{cycle}"),
+      &serde_json::json!({ "type": "kill", "activeSessionId": session_id }),
+    );
+    let killed = client.read_response(&format!("k{cycle}"));
+    assert_eq!(killed["success"], true, "kill failed: {killed}");
+
+    // The kill settles asynchronously: the worker process exits and the
+    // roster/list drops the row. Only sample the supervisor once both
+    // are observed, so a slow reap cannot fake stability.
+    wait_until(Duration::from_secs(10), || {
+      fd_snapshot(pid).is_empty() || worker_pid(&agent_dir, &socket, &session_id).is_none()
+    });
+    wait_until(Duration::from_secs(10), || {
+      client.send_command("l", &serde_json::json!({ "type": "list" }));
+      let list = client.read_response("l");
+      list["data"]["sessions"]
+        .as_array()
+        .is_some_and(std::vec::Vec::is_empty)
+    });
+
+    let targets = fd_snapshot(supervisor_pid);
+    println!(
+      "cycle {cycle}: supervisor open fds {} ({:?})",
+      targets.len(),
+      fd_classes(&targets)
+    );
+    if !targets.is_empty() {
+      counts.push(targets.len());
+    }
+  }
+
+  // Baseline: the steady state after the warm-up cycle.
+  let baseline = counts[0];
+  for (index, count) in counts.iter().enumerate() {
+    assert!(
+      *count <= baseline + FD_SLACK,
+      "supervisor fd count grew across cycles: baseline {baseline}, \
+             cycle {index} count {count} ({:?} at cycle {index})",
+      fd_classes(&fd_snapshot(supervisor_pid))
+    );
+  }
+  assert!(
+    counts.last().copied().unwrap_or_default() >= 3,
+    "fd sampling looked broken (no fds observed)"
+  );
 }
 
 /// Per-turn fd stability inside one long-lived worker: the owner-facing
@@ -312,83 +312,83 @@ fn supervisor_fd_count_stable_across_session_cycles() {
 /// worker's fds across many prompts on the same session.
 #[test]
 fn worker_fd_count_stable_across_prompts() {
-    const PROMPTS: usize = 30;
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let socket = dir.path().join("daemon.sock");
-    let agent_dir = dir.path().join("agent");
-    std::fs::create_dir_all(&agent_dir).expect("agent dir");
-    let daemon = spawn_daemon(Command::new(DAEMON), &socket, &agent_dir);
-    let supervisor_pid = daemon.child.id();
-    let (mut client, hello) = Client::connect(&socket);
-    assert_eq!(hello["type"], "daemon_hello");
+  const PROMPTS: usize = 30;
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let socket = dir.path().join("daemon.sock");
+  let agent_dir = dir.path().join("agent");
+  std::fs::create_dir_all(&agent_dir).expect("agent dir");
+  let daemon = spawn_daemon(Command::new(DAEMON), &socket, &agent_dir);
+  let supervisor_pid = daemon.child.id();
+  let (mut client, hello) = Client::connect(&socket);
+  assert_eq!(hello["type"], "daemon_hello");
 
-    // The durable faux provider consumes one scripted response per model
-    // request and fails past the end (the old scripted engine repeated
-    // its last answer), so the script carries one answer per prompt.
-    let script_path = dir.path().join("script.json");
-    let responses = vec![serde_json::json!({ "text": "turn answer" }); PROMPTS];
-    std::fs::write(
-        &script_path,
-        serde_json::json!({ "responses": responses }).to_string(),
-    )
-    .expect("write script");
+  // The durable faux provider consumes one scripted response per model
+  // request and fails past the end (the old scripted engine repeated
+  // its last answer), so the script carries one answer per prompt.
+  let script_path = dir.path().join("script.json");
+  let responses = vec![serde_json::json!({ "text": "turn answer" }); PROMPTS];
+  std::fs::write(
+    &script_path,
+    serde_json::json!({ "responses": responses }).to_string(),
+  )
+  .expect("write script");
 
+  client.send_command(
+    "c0",
+    &serde_json::json!({
+        "type": "create",
+        "config": {
+            "cwd": dir.path().to_string_lossy(),
+            "sessionDir": agent_dir.join("sessions").to_string_lossy(),
+            "script": script_path.to_string_lossy(),
+        },
+    }),
+  );
+  let created = client.read_response("c0");
+  assert_eq!(created["success"], true, "create failed: {created}");
+  let session_id = created["data"]["id"]
+    .as_str()
+    .or_else(|| created["data"]["sessionId"].as_str())
+    .expect("session id")
+    .to_string();
+  let pid = worker_pid(&agent_dir, &socket, &session_id).expect("worker pid");
+  client.send_command(
+    "a0",
+    &serde_json::json!({ "type": "attach", "activeSessionId": session_id }),
+  );
+  assert_eq!(client.read_response("a0")["success"], true, "attach failed");
+
+  let mut baseline: Option<usize> = None;
+  for turn in 0..PROMPTS {
+    let id = format!("p{turn}");
     client.send_command(
-        "c0",
-        &serde_json::json!({
-            "type": "create",
-            "config": {
-                "cwd": dir.path().to_string_lossy(),
-                "sessionDir": agent_dir.join("sessions").to_string_lossy(),
-                "script": script_path.to_string_lossy(),
-            },
-        }),
+      &id,
+      &serde_json::json!({
+          "type": "prompt_and_wait",
+          "activeSessionId": session_id,
+          "message": format!("turn {turn}"),
+      }),
     );
-    let created = client.read_response("c0");
-    assert_eq!(created["success"], true, "create failed: {created}");
-    let session_id = created["data"]["id"]
-        .as_str()
-        .or_else(|| created["data"]["sessionId"].as_str())
-        .expect("session id")
-        .to_string();
-    let pid = worker_pid(&agent_dir, &socket, &session_id).expect("worker pid");
-    client.send_command(
-        "a0",
-        &serde_json::json!({ "type": "attach", "activeSessionId": session_id }),
-    );
-    assert_eq!(client.read_response("a0")["success"], true, "attach failed");
-
-    let mut baseline: Option<usize> = None;
-    for turn in 0..PROMPTS {
-        let id = format!("p{turn}");
-        client.send_command(
-            &id,
-            &serde_json::json!({
-                "type": "prompt_and_wait",
-                "activeSessionId": session_id,
-                "message": format!("turn {turn}"),
-            }),
-        );
-        let prompt = client.read_response(&id);
-        assert_eq!(prompt["success"], true, "prompt failed: {prompt}");
-        if turn % 5 == 0 {
-            let worker_fds = fd_snapshot(pid);
-            let supervisor_fds = fd_snapshot(supervisor_pid);
-            println!(
-                "turn {turn}: worker fds {} ({:?}), supervisor fds {}",
-                worker_fds.len(),
-                fd_classes(&worker_fds),
-                supervisor_fds.len(),
-            );
-            // The turn's roster pushes each dial their own supervisor-link
-            // socket and may still be in flight after the reply; a leaked
-            // fd never drains, a push's socket does.
-            let baseline = *baseline.get_or_insert(worker_fds.len());
-            wait_until(Duration::from_secs(10), || {
-                fd_snapshot(pid).len() <= baseline + FD_SLACK
-            });
-        }
+    let prompt = client.read_response(&id);
+    assert_eq!(prompt["success"], true, "prompt failed: {prompt}");
+    if turn % 5 == 0 {
+      let worker_fds = fd_snapshot(pid);
+      let supervisor_fds = fd_snapshot(supervisor_pid);
+      println!(
+        "turn {turn}: worker fds {} ({:?}), supervisor fds {}",
+        worker_fds.len(),
+        fd_classes(&worker_fds),
+        supervisor_fds.len(),
+      );
+      // The turn's roster pushes each dial their own supervisor-link
+      // socket and may still be in flight after the reply; a leaked
+      // fd never drains, a push's socket does.
+      let baseline = *baseline.get_or_insert(worker_fds.len());
+      wait_until(Duration::from_secs(10), || {
+        fd_snapshot(pid).len() <= baseline + FD_SLACK
+      });
     }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -396,19 +396,19 @@ fn worker_fd_count_stable_across_prompts() {
 // ---------------------------------------------------------------------------
 
 fn read_exact_timeout(stream: &mut UnixStream, buffer: &mut [u8], deadline: Instant) {
-    use std::io::Read as _;
-    let mut read = 0usize;
-    while read < buffer.len() {
-        assert!(Instant::now() < deadline, "worker frame read timed out");
-        match stream.read(&mut buffer[read..]) {
-            Ok(0) => panic!("worker closed the connection mid-frame"),
-            Ok(n) => read += n,
-            Err(error)
-                if error.kind() == std::io::ErrorKind::WouldBlock
-                    || error.kind() == std::io::ErrorKind::TimedOut => {}
-            Err(error) => panic!("worker read: {error}"),
-        }
+  use std::io::Read as _;
+  let mut read = 0usize;
+  while read < buffer.len() {
+    assert!(Instant::now() < deadline, "worker frame read timed out");
+    match stream.read(&mut buffer[read..]) {
+      Ok(0) => panic!("worker closed the connection mid-frame"),
+      Ok(n) => read += n,
+      Err(error)
+        if error.kind() == std::io::ErrorKind::WouldBlock
+          || error.kind() == std::io::ErrorKind::TimedOut => {}
+      Err(error) => panic!("worker read: {error}"),
     }
+  }
 }
 
 /// A raw private-frame probe against a worker's own socket: connect, consume
@@ -416,31 +416,31 @@ fn read_exact_timeout(stream: &mut UnixStream, buffer: &mut [u8], deadline: Inst
 /// clients (`get_direct_worker_transport`) do exactly this shape, and every
 /// peer delivery opens one.
 fn probe_worker(socket: &Path) {
-    let mut stream =
-        eukhe_types::platform::transport::connect_std(socket).expect("connect worker socket");
-    stream
-        .set_read_timeout(Some(Duration::from_millis(100)))
-        .expect("set timeout");
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let mut prefix = [0u8; 8];
-    read_exact_timeout(&mut stream, &mut prefix, deadline);
-    let header_len = u32::from_be_bytes(prefix[0..4].try_into().expect("len")) as usize;
-    let payload_len = u32::from_be_bytes(prefix[4..8].try_into().expect("len")) as usize;
-    let mut header = vec![0u8; header_len];
-    read_exact_timeout(&mut stream, &mut header, deadline);
-    let mut payload = vec![0u8; payload_len];
-    read_exact_timeout(&mut stream, &mut payload, deadline);
-    let header: serde_json::Value = serde_json::from_slice(&header).expect("frame header");
-    assert_eq!(header["outboundType"], "daemon_hello");
+  let mut stream =
+    eukhe_types::platform::transport::connect_std(socket).expect("connect worker socket");
+  stream
+    .set_read_timeout(Some(Duration::from_millis(100)))
+    .expect("set timeout");
+  let deadline = Instant::now() + Duration::from_secs(10);
+  let mut prefix = [0u8; 8];
+  read_exact_timeout(&mut stream, &mut prefix, deadline);
+  let header_len = u32::from_be_bytes(prefix[0..4].try_into().expect("len")) as usize;
+  let payload_len = u32::from_be_bytes(prefix[4..8].try_into().expect("len")) as usize;
+  let mut header = vec![0u8; header_len];
+  read_exact_timeout(&mut stream, &mut header, deadline);
+  let mut payload = vec![0u8; payload_len];
+  read_exact_timeout(&mut stream, &mut payload, deadline);
+  let header: serde_json::Value = serde_json::from_slice(&header).expect("frame header");
+  assert_eq!(header["outboundType"], "daemon_hello");
 }
 
 /// The persisted worker descriptor's socket path.
 fn worker_socket_path(agent_dir: &Path, socket: &Path, worker_id: &str) -> PathBuf {
-    let descriptor_dir = eukhe_daemon::descriptor::descriptor_dir(agent_dir, socket);
-    let content = std::fs::read_to_string(descriptor_dir.join(format!("{worker_id}.json")))
-        .expect("descriptor file");
-    let value: serde_json::Value = serde_json::from_str(&content).expect("descriptor json");
-    PathBuf::from(value["socketPath"].as_str().expect("socket path"))
+  let descriptor_dir = eukhe_daemon::descriptor::descriptor_dir(agent_dir, socket);
+  let content = std::fs::read_to_string(descriptor_dir.join(format!("{worker_id}.json")))
+    .expect("descriptor file");
+  let value: serde_json::Value = serde_json::from_str(&content).expect("descriptor json");
+  PathBuf::from(value["socketPath"].as_str().expect("socket path"))
 }
 
 /// One live worker keeps serving across open/close client connections: a
@@ -449,106 +449,106 @@ fn worker_socket_path(agent_dir: &Path, socket: &Path, worker_id: &str) -> PathB
 /// one). The per-connection event fan-out must die with the connection.
 #[test]
 fn worker_fd_table_stable_across_client_connection_churn() {
-    const PROBES: usize = 15;
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let socket = dir.path().join("daemon.sock");
-    let agent_dir = dir.path().join("agent");
-    std::fs::create_dir_all(&agent_dir).expect("agent dir");
-    let daemon = spawn_daemon(Command::new(DAEMON), &socket, &agent_dir);
-    let supervisor_pid = daemon.child.id();
-    let (mut client, hello) = Client::connect(&socket);
-    assert_eq!(hello["type"], "daemon_hello");
+  const PROBES: usize = 15;
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let socket = dir.path().join("daemon.sock");
+  let agent_dir = dir.path().join("agent");
+  std::fs::create_dir_all(&agent_dir).expect("agent dir");
+  let daemon = spawn_daemon(Command::new(DAEMON), &socket, &agent_dir);
+  let supervisor_pid = daemon.child.id();
+  let (mut client, hello) = Client::connect(&socket);
+  assert_eq!(hello["type"], "daemon_hello");
 
-    let script_path = dir.path().join("script.json");
-    std::fs::write(
-        &script_path,
-        serde_json::json!({ "responses": [ { "text": "churn" } ] }).to_string(),
-    )
-    .expect("write script");
-    client.send_command(
-        "c1",
-        &serde_json::json!({
-            "type": "create",
-            "config": {
-                "cwd": dir.path().to_string_lossy(),
-                "sessionDir": agent_dir.join("sessions").to_string_lossy(),
-                "script": script_path.to_string_lossy(),
-            },
-        }),
-    );
-    let created = client.read_response("c1");
-    assert_eq!(created["success"], true, "create failed: {created}");
-    let session_id = created["data"]["id"]
-        .as_str()
-        .or_else(|| created["data"]["sessionId"].as_str())
-        .expect("session id")
-        .to_string();
-    let pid = worker_pid(&agent_dir, &socket, &session_id).expect("worker pid");
-    let worker_socket = worker_socket_path(&agent_dir, &socket, &session_id);
-    assert!(process_alive(pid), "worker {pid} is alive");
+  let script_path = dir.path().join("script.json");
+  std::fs::write(
+    &script_path,
+    serde_json::json!({ "responses": [ { "text": "churn" } ] }).to_string(),
+  )
+  .expect("write script");
+  client.send_command(
+    "c1",
+    &serde_json::json!({
+        "type": "create",
+        "config": {
+            "cwd": dir.path().to_string_lossy(),
+            "sessionDir": agent_dir.join("sessions").to_string_lossy(),
+            "script": script_path.to_string_lossy(),
+        },
+    }),
+  );
+  let created = client.read_response("c1");
+  assert_eq!(created["success"], true, "create failed: {created}");
+  let session_id = created["data"]["id"]
+    .as_str()
+    .or_else(|| created["data"]["sessionId"].as_str())
+    .expect("session id")
+    .to_string();
+  let pid = worker_pid(&agent_dir, &socket, &session_id).expect("worker pid");
+  let worker_socket = worker_socket_path(&agent_dir, &socket, &session_id);
+  assert!(process_alive(pid), "worker {pid} is alive");
 
-    // Warm-up probes, then the baseline.
-    for _ in 0..2 {
-        probe_worker(&worker_socket);
-    }
-    std::thread::sleep(Duration::from_millis(300));
-    let baseline = fd_snapshot(pid);
-    println!(
-        "worker baseline fds {} ({:?})",
-        baseline.len(),
-        fd_classes(&baseline)
-    );
+  // Warm-up probes, then the baseline.
+  for _ in 0..2 {
+    probe_worker(&worker_socket);
+  }
+  std::thread::sleep(Duration::from_millis(300));
+  let baseline = fd_snapshot(pid);
+  println!(
+    "worker baseline fds {} ({:?})",
+    baseline.len(),
+    fd_classes(&baseline)
+  );
 
-    for _ in 0..PROBES {
-        probe_worker(&worker_socket);
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    // Let the worker's read loops observe EOF and the fan-out tasks exit.
-    std::thread::sleep(Duration::from_millis(500));
-    let final_table = fd_snapshot(pid);
-    println!(
-        "worker fds after {PROBES} connections: {} ({:?})",
-        final_table.len(),
-        fd_classes(&final_table)
-    );
-    assert!(
-        final_table.len() <= baseline.len() + 1,
-        "worker fd table grew across {PROBES} client connections: baseline {}, final {} ({:?})",
-        baseline.len(),
-        final_table.len(),
-        fd_classes(&final_table)
-    );
+  for _ in 0..PROBES {
+    probe_worker(&worker_socket);
+    std::thread::sleep(Duration::from_millis(20));
+  }
+  // Let the worker's read loops observe EOF and the fan-out tasks exit.
+  std::thread::sleep(Duration::from_millis(500));
+  let final_table = fd_snapshot(pid);
+  println!(
+    "worker fds after {PROBES} connections: {} ({:?})",
+    final_table.len(),
+    fd_classes(&final_table)
+  );
+  assert!(
+    final_table.len() <= baseline.len() + 1,
+    "worker fd table grew across {PROBES} client connections: baseline {}, final {} ({:?})",
+    baseline.len(),
+    final_table.len(),
+    fd_classes(&final_table)
+  );
 
-    // The worker still serves after the churn: a routed command round-trips.
-    client.send_command(
-        "g1",
-        &serde_json::json!({ "type": "get_last_assistant_text", "activeSessionId": session_id }),
-    );
-    let last = client.read_response("g1");
-    assert_eq!(last["success"], true, "routed command failed: {last}");
+  // The worker still serves after the churn: a routed command round-trips.
+  client.send_command(
+    "g1",
+    &serde_json::json!({ "type": "get_last_assistant_text", "activeSessionId": session_id }),
+  );
+  let last = client.read_response("g1");
+  assert_eq!(last["success"], true, "routed command failed: {last}");
 
-    // And the supervisor held its own baseline through the churn.
-    let supervisor_fds = fd_snapshot(supervisor_pid);
-    assert!(
-        supervisor_fds.len() <= 20,
-        "supervisor fd table suspiciously large: {} ({:?})",
-        supervisor_fds.len(),
-        fd_classes(&supervisor_fds)
-    );
+  // And the supervisor held its own baseline through the churn.
+  let supervisor_fds = fd_snapshot(supervisor_pid);
+  assert!(
+    supervisor_fds.len() <= 20,
+    "supervisor fd table suspiciously large: {} ({:?})",
+    supervisor_fds.len(),
+    fd_classes(&supervisor_fds)
+  );
 
-    client.send_command(
-        "k1",
-        &serde_json::json!({ "type": "kill", "activeSessionId": session_id }),
-    );
-    let killed = client.read_response("k1");
-    assert_eq!(killed["success"], true, "kill failed: {killed}");
-    wait_until(Duration::from_secs(10), || {
-        child_pids_of(supervisor_pid)
-            .into_iter()
-            .filter(|p| process_alive(*p))
-            .count()
-            == 0
-    });
+  client.send_command(
+    "k1",
+    &serde_json::json!({ "type": "kill", "activeSessionId": session_id }),
+  );
+  let killed = client.read_response("k1");
+  assert_eq!(killed["success"], true, "kill failed: {killed}");
+  wait_until(Duration::from_secs(10), || {
+    child_pids_of(supervisor_pid)
+      .into_iter()
+      .filter(|p| process_alive(*p))
+      .count()
+      == 0
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -563,98 +563,98 @@ fn worker_fd_table_stable_across_client_connection_churn() {
 /// the owner-facing EMFILE report.
 #[test]
 fn supervisor_restart_loop_leaves_no_orphan_workers() {
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let socket = dir.path().join("daemon.sock");
-    let agent_dir = dir.path().join("agent");
-    std::fs::create_dir_all(&agent_dir).expect("agent dir");
-    let daemon = spawn_daemon(Command::new(DAEMON), &socket, &agent_dir);
-    let supervisor_pid = daemon.child.id();
-    let (mut client, hello) = Client::connect(&socket);
-    assert_eq!(hello["type"], "daemon_hello");
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let socket = dir.path().join("daemon.sock");
+  let agent_dir = dir.path().join("agent");
+  std::fs::create_dir_all(&agent_dir).expect("agent dir");
+  let daemon = spawn_daemon(Command::new(DAEMON), &socket, &agent_dir);
+  let supervisor_pid = daemon.child.id();
+  let (mut client, hello) = Client::connect(&socket);
+  assert_eq!(hello["type"], "daemon_hello");
 
-    let script_path = dir.path().join("script.json");
-    std::fs::write(
-        &script_path,
-        serde_json::json!({ "responses": [ { "text": "once" } ] }).to_string(),
-    )
-    .expect("write script");
-    client.send_command(
-        "c1",
-        &serde_json::json!({
-            "type": "create",
-            "config": {
-                "cwd": dir.path().to_string_lossy(),
-                "sessionDir": agent_dir.join("sessions").to_string_lossy(),
-                "script": script_path.to_string_lossy(),
-            },
-        }),
-    );
-    let created = client.read_response("c1");
-    assert_eq!(created["success"], true, "create failed: {created}");
-    let session_id = created["data"]["id"]
-        .as_str()
-        .or_else(|| created["data"]["sessionId"].as_str())
-        .expect("session id")
-        .to_string();
-    let session_file = created["data"]["sessionFile"]
-        .as_str()
-        .expect("session file in create response")
-        .to_string();
-    let pid = worker_pid(&agent_dir, &socket, &session_id).expect("worker pid");
-    assert!(process_alive(pid), "worker {pid} is alive");
+  let script_path = dir.path().join("script.json");
+  std::fs::write(
+    &script_path,
+    serde_json::json!({ "responses": [ { "text": "once" } ] }).to_string(),
+  )
+  .expect("write script");
+  client.send_command(
+    "c1",
+    &serde_json::json!({
+        "type": "create",
+        "config": {
+            "cwd": dir.path().to_string_lossy(),
+            "sessionDir": agent_dir.join("sessions").to_string_lossy(),
+            "script": script_path.to_string_lossy(),
+        },
+    }),
+  );
+  let created = client.read_response("c1");
+  assert_eq!(created["success"], true, "create failed: {created}");
+  let session_id = created["data"]["id"]
+    .as_str()
+    .or_else(|| created["data"]["sessionId"].as_str())
+    .expect("session id")
+    .to_string();
+  let session_file = created["data"]["sessionFile"]
+    .as_str()
+    .expect("session file in create response")
+    .to_string();
+  let pid = worker_pid(&agent_dir, &socket, &session_id).expect("worker pid");
+  assert!(process_alive(pid), "worker {pid} is alive");
 
-    let baseline = fd_snapshot(supervisor_pid);
+  let baseline = fd_snapshot(supervisor_pid);
 
-    // Corrupt the durable session storage's commit log, then kill the
-    // worker: every create replay from here fails (a complete malformed
-    // line in `main.jsonl` is a storage corruption the open rejects).
-    std::fs::write(
-        std::path::Path::new(&session_file).join("main.jsonl"),
-        "not valid jsonl\n",
-    )
-    .expect("corrupt session file");
-    let _ = std::process::Command::new("kill")
-        .args(["-9", &pid.to_string()])
-        .status()
-        .expect("send SIGKILL to worker");
+  // Corrupt the durable session storage's commit log, then kill the
+  // worker: every create replay from here fails (a complete malformed
+  // line in `main.jsonl` is a storage corruption the open rejects).
+  std::fs::write(
+    std::path::Path::new(&session_file).join("main.jsonl"),
+    "not valid jsonl\n",
+  )
+  .expect("corrupt session file");
+  let _ = std::process::Command::new("kill")
+    .args(["-9", &pid.to_string()])
+    .status()
+    .expect("send SIGKILL to worker");
 
-    // The restart loop runs to its failure budget and removes the session.
-    wait_until(Duration::from_mins(1), || {
-        client.send_command("l", &serde_json::json!({ "type": "list" }));
-        let list = client.read_response("l");
-        list["data"]["sessions"]
-            .as_array()
-            .is_some_and(std::vec::Vec::is_empty)
-    });
+  // The restart loop runs to its failure budget and removes the session.
+  wait_until(Duration::from_mins(1), || {
+    client.send_command("l", &serde_json::json!({ "type": "list" }));
+    let list = client.read_response("l");
+    list["data"]["sessions"]
+      .as_array()
+      .is_some_and(std::vec::Vec::is_empty)
+  });
 
-    // No orphan worker survives the loop: every spawned worker either
-    // served or was killed with its failed relaunch.
-    std::thread::sleep(Duration::from_millis(500));
-    let orphans = child_pids_of(supervisor_pid)
-        .into_iter()
-        .filter(|p| process_alive(*p))
-        .collect::<Vec<_>>();
-    assert!(
-        orphans.is_empty(),
-        "orphan worker processes survived the restart loop: {orphans:?}"
-    );
+  // No orphan worker survives the loop: every spawned worker either
+  // served or was killed with its failed relaunch.
+  std::thread::sleep(Duration::from_millis(500));
+  let orphans = child_pids_of(supervisor_pid)
+    .into_iter()
+    .filter(|p| process_alive(*p))
+    .collect::<Vec<_>>();
+  assert!(
+    orphans.is_empty(),
+    "orphan worker processes survived the restart loop: {orphans:?}"
+  );
 
-    // The supervisor's own fd table returns to its baseline: each failed
-    // relaunch cost one routed connection while it lived, none after.
-    std::thread::sleep(Duration::from_millis(500));
-    let final_fds = fd_snapshot(supervisor_pid);
-    println!(
-        "restart loop: supervisor fds baseline {}, final {} ({:?})",
-        baseline.len(),
-        final_fds.len(),
-        fd_classes(&final_fds)
-    );
-    assert!(
-        final_fds.len() <= baseline.len() + 1,
-        "supervisor fd table grew across the restart loop: baseline {}, final {}",
-        baseline.len(),
-        final_fds.len()
-    );
+  // The supervisor's own fd table returns to its baseline: each failed
+  // relaunch cost one routed connection while it lived, none after.
+  std::thread::sleep(Duration::from_millis(500));
+  let final_fds = fd_snapshot(supervisor_pid);
+  println!(
+    "restart loop: supervisor fds baseline {}, final {} ({:?})",
+    baseline.len(),
+    final_fds.len(),
+    fd_classes(&final_fds)
+  );
+  assert!(
+    final_fds.len() <= baseline.len() + 1,
+    "supervisor fd table grew across the restart loop: baseline {}, final {}",
+    baseline.len(),
+    final_fds.len()
+  );
 }
 
 /// A supervisor started under a low soft fd limit raises it to the hard
@@ -662,22 +662,22 @@ fn supervisor_restart_loop_leaves_no_orphan_workers() {
 #[cfg(target_os = "linux")]
 #[test]
 fn supervisor_raises_a_low_soft_fd_limit_to_the_hard_limit() {
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let socket = dir.path().join("daemon.sock");
-    let agent_dir = dir.path().join("agent");
-    std::fs::create_dir_all(&agent_dir).expect("agent dir");
-    let mut launcher = Command::new("sh");
-    launcher.args(["-c", r#"ulimit -Sn 64 && exec "$0" "$@""#, DAEMON]);
-    let daemon = spawn_daemon(launcher, &socket, &agent_dir);
-    let limits = std::fs::read_to_string(format!("/proc/{}/limits", daemon.child.id()))
-        .expect("read supervisor limits");
-    let open_files: Vec<&str> = limits
-        .lines()
-        .find(|line| line.starts_with("Max open files"))
-        .expect("open files row")
-        .split_whitespace()
-        .skip(3)
-        .take(2)
-        .collect();
-    assert_eq!(open_files[0], open_files[1], "{limits}");
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let socket = dir.path().join("daemon.sock");
+  let agent_dir = dir.path().join("agent");
+  std::fs::create_dir_all(&agent_dir).expect("agent dir");
+  let mut launcher = Command::new("sh");
+  launcher.args(["-c", r#"ulimit -Sn 64 && exec "$0" "$@""#, DAEMON]);
+  let daemon = spawn_daemon(launcher, &socket, &agent_dir);
+  let limits = std::fs::read_to_string(format!("/proc/{}/limits", daemon.child.id()))
+    .expect("read supervisor limits");
+  let open_files: Vec<&str> = limits
+    .lines()
+    .find(|line| line.starts_with("Max open files"))
+    .expect("open files row")
+    .split_whitespace()
+    .skip(3)
+    .take(2)
+    .collect();
+  assert_eq!(open_files[0], open_files[1], "{limits}");
 }

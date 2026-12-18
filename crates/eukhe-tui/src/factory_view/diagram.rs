@@ -21,38 +21,38 @@ use crate::theme::ThemeColor;
 /// OSC 52). The scrub lands at this parse seam, so every diagram row
 /// paints terminal-safe text.
 fn scrubbed(text: &str) -> String {
-    crate::menu_panel::scrub_controls(text)
+  crate::menu_panel::scrub_controls(text)
 }
 
 /// One machine state's declared shape.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FactoryState {
-    pub id: String,
-    pub entry: bool,
-    pub lifecycle: String,
-    pub max_entries: u64,
-    pub subagent: Option<String>,
+  pub id: String,
+  pub entry: bool,
+  pub lifecycle: String,
+  pub max_entries: u64,
+  pub subagent: Option<String>,
 }
 
 impl FactoryState {
-    pub fn parse(value: &Value) -> Option<Self> {
-        Some(Self {
-            id: scrubbed(value.get("id")?.as_str()?),
-            entry: value.get("entry").and_then(Value::as_bool).unwrap_or(false),
-            lifecycle: value
-                .get("lifecycle")
-                .and_then(Value::as_str)
-                .map_or_else(|| "task".to_string(), scrubbed),
-            max_entries: get_either(value, "max_entries", "maxEntries")
-                .and_then(Value::as_u64)
-                .unwrap_or(1),
-            subagent: value
-                .get("subagent")
-                .and_then(Value::as_str)
-                .map(scrubbed)
-                .filter(|text| !text.is_empty()),
-        })
-    }
+  pub fn parse(value: &Value) -> Option<Self> {
+    Some(Self {
+      id: scrubbed(value.get("id")?.as_str()?),
+      entry: value.get("entry").and_then(Value::as_bool).unwrap_or(false),
+      lifecycle: value
+        .get("lifecycle")
+        .and_then(Value::as_str)
+        .map_or_else(|| "task".to_string(), scrubbed),
+      max_entries: get_either(value, "max_entries", "maxEntries")
+        .and_then(Value::as_u64)
+        .unwrap_or(1),
+      subagent: value
+        .get("subagent")
+        .and_then(Value::as_str)
+        .map(scrubbed)
+        .filter(|text| !text.is_empty()),
+    })
+  }
 }
 
 /// One declared or last-fired transition: a join carries every source in
@@ -60,55 +60,55 @@ impl FactoryState {
 /// transitions share one from+to pair.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FactoryTransition {
-    pub from: Vec<String>,
-    pub to: String,
-    pub when: Option<String>,
+  pub from: Vec<String>,
+  pub to: String,
+  pub when: Option<String>,
 }
 
 impl FactoryTransition {
-    pub fn parse(value: &Value) -> Option<Self> {
-        let from = match value.get("from") {
-            Some(Value::Array(sources)) => sources
-                .iter()
-                .filter_map(|source| source.as_str())
-                .map(scrubbed)
-                .collect::<Vec<_>>(),
-            Some(Value::String(source)) => vec![scrubbed(source)],
-            _ => return None,
-        };
-        if from.is_empty() {
-            return None;
-        }
-        Some(Self {
-            from,
-            to: scrubbed(value.get("to")?.as_str()?),
-            when: value
-                .get("when")
-                .and_then(format_guard)
-                .map(|guard| scrubbed(&guard))
-                .filter(|guard| !guard.is_empty()),
-        })
+  pub fn parse(value: &Value) -> Option<Self> {
+    let from = match value.get("from") {
+      Some(Value::Array(sources)) => sources
+        .iter()
+        .filter_map(|source| source.as_str())
+        .map(scrubbed)
+        .collect::<Vec<_>>(),
+      Some(Value::String(source)) => vec![scrubbed(source)],
+      _ => return None,
+    };
+    if from.is_empty() {
+      return None;
     }
+    Some(Self {
+      from,
+      to: scrubbed(value.get("to")?.as_str()?),
+      when: value
+        .get("when")
+        .and_then(format_guard)
+        .map(|guard| scrubbed(&guard))
+        .filter(|guard| !guard.is_empty()),
+    })
+  }
 
-    /// The compact edge label: `a + b` for a join, the source id otherwise.
-    pub fn edge_label(&self) -> String {
-        self.from.join(" + ")
-    }
+  /// The compact edge label: `a + b` for a join, the source id otherwise.
+  pub fn edge_label(&self) -> String {
+    self.from.join(" + ")
+  }
 
-    /// Whether this fired edge is the given transition (the same
-    /// sources, the same target, and the same guard -- the snapshot's
-    /// `from` may arrive in either order for a join, so the source
-    /// comparison is order-free; a shared from+to pair with different
-    /// guards never cross-marks).
-    pub fn matches(&self, transition: &Self) -> bool {
-        self.to == transition.to
-            && self.from.len() == transition.from.len()
-            && self
-                .from
-                .iter()
-                .all(|source| transition.from.contains(source))
-            && self.when == transition.when
-    }
+  /// Whether this fired edge is the given transition (the same
+  /// sources, the same target, and the same guard -- the snapshot's
+  /// `from` may arrive in either order for a join, so the source
+  /// comparison is order-free; a shared from+to pair with different
+  /// guards never cross-marks).
+  pub fn matches(&self, transition: &Self) -> bool {
+    self.to == transition.to
+      && self.from.len() == transition.from.len()
+      && self
+        .from
+        .iter()
+        .all(|source| transition.from.contains(source))
+      && self.when == transition.when
+  }
 }
 
 /// One live node's runtime state (the `status()` node shape, compact
@@ -119,197 +119,200 @@ impl FactoryTransition {
 /// accessors derive the counts from the instance rows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FactoryNodeState {
-    pub status: String,
-    pub entries_used: u64,
-    pub max_entries: u64,
-    pub entries: Vec<String>,
-    pub instances: Vec<String>,
-    pub error: Option<String>,
-    pub running: Option<u64>,
-    pub queued: Option<u64>,
+  pub status: String,
+  pub entries_used: u64,
+  pub max_entries: u64,
+  pub entries: Vec<String>,
+  pub instances: Vec<String>,
+  pub error: Option<String>,
+  pub running: Option<u64>,
+  pub queued: Option<u64>,
 }
 
 impl FactoryNodeState {
-    pub fn parse(value: &Value) -> Option<Self> {
-        let statuses = |key: &str| {
-            value
-                .get(key)
-                .and_then(Value::as_array)
-                .map_or_default(|rows| {
-                    rows.iter()
-                        .filter_map(|row| row.get("status").and_then(Value::as_str))
-                        .map(scrubbed)
-                        .collect()
-                })
-        };
-        Some(Self {
-            status: scrubbed(value.get("status")?.as_str()?),
-            entries: statuses("entries"),
-            entries_used: get_either(value, "entries_used", "entriesUsed")
-                .and_then(Value::as_u64)
-                .unwrap_or_default(),
-            max_entries: get_either(value, "max_entries", "maxEntries")
-                .and_then(Value::as_u64)
-                .unwrap_or(1),
-            instances: statuses("instances"),
-            error: value.get("error").and_then(Value::as_str).map(scrubbed),
-            running: value.get("running").and_then(Value::as_u64),
-            queued: value.get("queued").and_then(Value::as_u64),
+  pub fn parse(value: &Value) -> Option<Self> {
+    let statuses = |key: &str| {
+      value
+        .get(key)
+        .and_then(Value::as_array)
+        .map_or_default(|rows| {
+          rows
+            .iter()
+            .filter_map(|row| row.get("status").and_then(Value::as_str))
+            .map(scrubbed)
+            .collect()
         })
-    }
+    };
+    Some(Self {
+      status: scrubbed(value.get("status")?.as_str()?),
+      entries: statuses("entries"),
+      entries_used: get_either(value, "entries_used", "entriesUsed")
+        .and_then(Value::as_u64)
+        .unwrap_or_default(),
+      max_entries: get_either(value, "max_entries", "maxEntries")
+        .and_then(Value::as_u64)
+        .unwrap_or(1),
+      instances: statuses("instances"),
+      error: value.get("error").and_then(Value::as_str).map(scrubbed),
+      running: value.get("running").and_then(Value::as_u64),
+      queued: value.get("queued").and_then(Value::as_u64),
+    })
+  }
 
-    /// The hysteresis signature's node part: the status, entries, and
-    /// per-instance statuses.
-    pub fn signature(&self) -> String {
-        format!(
-            "{}/{}:{}[{}]",
-            self.status,
-            self.entries_used,
-            self.max_entries,
-            self.instances.join(",")
-        )
-    }
+  /// The hysteresis signature's node part: the status, entries, and
+  /// per-instance statuses.
+  pub fn signature(&self) -> String {
+    format!(
+      "{}/{}:{}[{}]",
+      self.status,
+      self.entries_used,
+      self.max_entries,
+      self.instances.join(",")
+    )
+  }
 
-    /// Whether the node is in flight: an entry pending (awaiting its
-    /// inputs) or running, an instance still running or queued, or -- for
-    /// snapshots without entry rows -- the derived `running` status. The
-    /// instance arm is the occupancy contract: a foreach entry that failed
-    /// permanently is terminal at the entry layer while its admitted
-    /// siblings still run, so the row stays bright exactly while its
-    /// occupancy label can be nonzero. A never-entered node (no entries)
-    /// is not active: the diagram paints it dim, not bright.
-    pub fn is_active(&self) -> bool {
-        self.status == "running"
-            || (!self.entries.is_empty()
-                && (self
-                    .entries
-                    .iter()
-                    .any(|status| status == "pending" || status == "running")
-                    || self.running_agents() > 0
-                    || self.queued_agents() > 0))
-    }
+  /// Whether the node is in flight: an entry pending (awaiting its
+  /// inputs) or running, an instance still running or queued, or -- for
+  /// snapshots without entry rows -- the derived `running` status. The
+  /// instance arm is the occupancy contract: a foreach entry that failed
+  /// permanently is terminal at the entry layer while its admitted
+  /// siblings still run, so the row stays bright exactly while its
+  /// occupancy label can be nonzero. A never-entered node (no entries)
+  /// is not active: the diagram paints it dim, not bright.
+  pub fn is_active(&self) -> bool {
+    self.status == "running"
+      || (!self.entries.is_empty()
+        && (self
+          .entries
+          .iter()
+          .any(|status| status == "pending" || status == "running")
+          || self.running_agents() > 0
+          || self.queued_agents() > 0))
+  }
 
-    /// Agents at this stage in flight (admitted children still
-    /// running): the kernel's per-stage count when the reply carries
-    /// it, else derived from the instance rows (an older kernel's
-    /// reply).
-    #[must_use]
-    pub fn running_agents(&self) -> u64 {
-        self.running
-            .unwrap_or_else(|| self.instance_count("running"))
-    }
+  /// Agents at this stage in flight (admitted children still
+  /// running): the kernel's per-stage count when the reply carries
+  /// it, else derived from the instance rows (an older kernel's
+  /// reply).
+  #[must_use]
+  pub fn running_agents(&self) -> u64 {
+    self
+      .running
+      .unwrap_or_else(|| self.instance_count("running"))
+  }
 
-    /// Agents at this stage queued (prepared, never admitted): the
-    /// kernel's per-stage count when the reply carries it, else derived
-    /// from the instance rows (an older kernel's reply).
-    #[must_use]
-    pub fn queued_agents(&self) -> u64 {
-        self.queued
-            .unwrap_or_else(|| self.instance_count("pending"))
-    }
+  /// Agents at this stage queued (prepared, never admitted): the
+  /// kernel's per-stage count when the reply carries it, else derived
+  /// from the instance rows (an older kernel's reply).
+  #[must_use]
+  pub fn queued_agents(&self) -> u64 {
+    self
+      .queued
+      .unwrap_or_else(|| self.instance_count("pending"))
+  }
 
-    fn instance_count(&self, status: &str) -> u64 {
-        self.instances.iter().filter(|row| *row == status).count() as u64
-    }
+  fn instance_count(&self, status: &str) -> u64 {
+    self.instances.iter().filter(|row| *row == status).count() as u64
+  }
 
-    /// The stage's occupancy label -- `3 run * 2 queued` -- when agents
-    /// sit at this stage; a stage at rest carries no fragment. The
-    /// ASCII row renders the stage's live headcount.
-    #[must_use]
-    pub fn occupancy_label(&self) -> String {
-        let running = self.running_agents();
-        let queued = self.queued_agents();
-        if running == 0 && queued == 0 {
-            String::new()
-        } else {
-            format!("{running} run - {queued} queued")
-        }
+  /// The stage's occupancy label -- `3 run * 2 queued` -- when agents
+  /// sit at this stage; a stage at rest carries no fragment. The
+  /// ASCII row renders the stage's live headcount.
+  #[must_use]
+  pub fn occupancy_label(&self) -> String {
+    let running = self.running_agents();
+    let queued = self.queued_agents();
+    if running == 0 && queued == 0 {
+      String::new()
+    } else {
+      format!("{running} run - {queued} queued")
     }
+  }
 
-    /// The row's status text: the status, the entry count, and the error
-    /// when one settled badly.
-    #[must_use]
-    pub fn status_line(&self, state: &FactoryState) -> String {
-        let mut text = self.status.clone();
-        if state.max_entries > 1 {
-            text.push(' ');
-            text.push_str(&self.entries_used.min(state.max_entries).to_string());
-            text.push('/');
-            text.push_str(&state.max_entries.to_string());
-        }
-        if let Some(error) = &self.error {
-            text.push_str(" (");
-            text.push_str(error);
-            text.push(')');
-        }
-        text
+  /// The row's status text: the status, the entry count, and the error
+  /// when one settled badly.
+  #[must_use]
+  pub fn status_line(&self, state: &FactoryState) -> String {
+    let mut text = self.status.clone();
+    if state.max_entries > 1 {
+      text.push(' ');
+      text.push_str(&self.entries_used.min(state.max_entries).to_string());
+      text.push('/');
+      text.push_str(&state.max_entries.to_string());
     }
+    if let Some(error) = &self.error {
+      text.push_str(" (");
+      text.push_str(error);
+      text.push(')');
+    }
+    text
+  }
 }
 
 /// The run's usage block.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FactoryUsage {
-    pub running: u64,
-    pub settled: u64,
-    pub spawns: u64,
-    pub tool_uses: u64,
-    pub max_parallel: u64,
-    pub transitions_fired: u64,
+  pub running: u64,
+  pub settled: u64,
+  pub spawns: u64,
+  pub tool_uses: u64,
+  pub max_parallel: u64,
+  pub transitions_fired: u64,
 }
 
 impl FactoryUsage {
-    pub fn parse(value: Option<&Value>) -> Option<Self> {
-        let value = value?;
-        Some(Self {
-            running: value
-                .get("running")
-                .and_then(Value::as_u64)
-                .unwrap_or_default(),
-            settled: value
-                .get("settled")
-                .and_then(Value::as_u64)
-                .unwrap_or_default(),
-            spawns: value
-                .get("spawns")
-                .and_then(Value::as_u64)
-                .unwrap_or_default(),
-            tool_uses: get_either(value, "tool_uses", "toolUses")
-                .and_then(Value::as_u64)
-                .unwrap_or_default(),
-            max_parallel: get_either(value, "max_parallel", "maxParallel")
-                .and_then(Value::as_u64)
-                .unwrap_or_default(),
-            transitions_fired: get_either(value, "transitions_fired", "transitionsFired")
-                .and_then(Value::as_u64)
-                .unwrap_or_default(),
-        })
-    }
+  pub fn parse(value: Option<&Value>) -> Option<Self> {
+    let value = value?;
+    Some(Self {
+      running: value
+        .get("running")
+        .and_then(Value::as_u64)
+        .unwrap_or_default(),
+      settled: value
+        .get("settled")
+        .and_then(Value::as_u64)
+        .unwrap_or_default(),
+      spawns: value
+        .get("spawns")
+        .and_then(Value::as_u64)
+        .unwrap_or_default(),
+      tool_uses: get_either(value, "tool_uses", "toolUses")
+        .and_then(Value::as_u64)
+        .unwrap_or_default(),
+      max_parallel: get_either(value, "max_parallel", "maxParallel")
+        .and_then(Value::as_u64)
+        .unwrap_or_default(),
+      transitions_fired: get_either(value, "transitions_fired", "transitionsFired")
+        .and_then(Value::as_u64)
+        .unwrap_or_default(),
+    })
+  }
 }
 
 /// The status glyph and color for one node row: active nodes bright,
 /// pending dim, done muted, errors red (the diagram's highlighting).
 #[must_use]
 pub fn node_glyph(status: &str) -> (&'static str, ThemeColor) {
-    match status {
-        "running" => (crate::glyphs::DOT_ON, ThemeColor::Accent),
-        "pending" => (crate::glyphs::DOT_HALF, ThemeColor::Dim),
-        "done" => (crate::glyphs::OK, ThemeColor::Muted),
-        "error" => (crate::glyphs::FAIL, ThemeColor::Error),
-        "cancelled" => (crate::glyphs::DASH, ThemeColor::Muted),
-        _ => (crate::glyphs::DOT_OFF, ThemeColor::Dim),
-    }
+  match status {
+    "running" => (crate::glyphs::DOT_ON, ThemeColor::Accent),
+    "pending" => (crate::glyphs::DOT_HALF, ThemeColor::Dim),
+    "done" => (crate::glyphs::OK, ThemeColor::Muted),
+    "error" => (crate::glyphs::FAIL, ThemeColor::Error),
+    "cancelled" => (crate::glyphs::DASH, ThemeColor::Muted),
+    _ => (crate::glyphs::DOT_OFF, ThemeColor::Dim),
+  }
 }
 
 /// The run-state color for the panel header.
 #[must_use]
 pub fn run_state_color(state: Option<&str>) -> ThemeColor {
-    match state {
-        Some("running" | "stopping") => ThemeColor::Accent,
-        Some("paused") => ThemeColor::Warning,
-        Some("done") => ThemeColor::Success,
-        Some("failed" | "stopped") => ThemeColor::Error,
-        _ => ThemeColor::Muted,
-    }
+  match state {
+    Some("running" | "stopping") => ThemeColor::Accent,
+    Some("paused") => ThemeColor::Warning,
+    Some("done") => ThemeColor::Success,
+    Some("failed" | "stopped") => ThemeColor::Error,
+    _ => ThemeColor::Muted,
+  }
 }
 
 /// The connector marker for one transition row: the last edge under a
@@ -318,48 +321,48 @@ pub fn run_state_color(state: Option<&str>) -> ThemeColor {
 /// carries the return marker (`enter`).
 #[must_use]
 pub fn edge_marker(
-    transition: &FactoryTransition,
-    order: &[&str],
-    position: impl Fn(&str) -> Option<usize>,
+  transition: &FactoryTransition,
+  order: &[&str],
+  position: impl Fn(&str) -> Option<usize>,
 ) -> (&'static str, ThemeColor) {
-    let back_edge = position(&transition.to)
-        .zip(transition.from.first().map(String::as_str))
-        .is_some_and(|(target, source)| {
-            position(source).is_some_and(|source_position| target < source_position)
-        });
-    let color = if back_edge {
-        ThemeColor::Muted
-    } else {
-        ThemeColor::BorderMuted
-    };
-    let marker = if transition.from.len() > 1 {
-        "|+"
-    } else if back_edge {
-        "|^"
-    } else if order.last().is_some_and(|last| *last == transition.from[0]) {
-        "`"
-    } else {
-        "|"
-    };
-    (marker, color)
+  let back_edge = position(&transition.to)
+    .zip(transition.from.first().map(String::as_str))
+    .is_some_and(|(target, source)| {
+      position(source).is_some_and(|source_position| target < source_position)
+    });
+  let color = if back_edge {
+    ThemeColor::Muted
+  } else {
+    ThemeColor::BorderMuted
+  };
+  let marker = if transition.from.len() > 1 {
+    "|+"
+  } else if back_edge {
+    "|^"
+  } else if order.last().is_some_and(|last| *last == transition.from[0]) {
+    "`"
+  } else {
+    "|"
+  };
+  (marker, color)
 }
 
 /// The compact guard rendering: `verdict.approved eq false`.
 #[must_use]
 pub fn format_guard(when: &Value) -> Option<String> {
-    let output = when.get("output").and_then(Value::as_str)?;
-    let path = when
-        .get("path")
-        .and_then(Value::as_str)
-        .map_or_default(|path| format!(".{path}"));
-    let op = when.get("op").and_then(Value::as_str).unwrap_or("eq");
-    // The valueless form reads `output.path op` (the same shape as the
-    // valued form minus the comparison target -- `verdict exists`, not
-    // `verdictexists`).
-    let mut guard = format!("{output}{path} {op}");
-    if let Some(value) = when.get("value") {
-        guard.push(' ');
-        guard.push_str(&serde_json::to_string(value).ok()?);
-    }
-    Some(guard)
+  let output = when.get("output").and_then(Value::as_str)?;
+  let path = when
+    .get("path")
+    .and_then(Value::as_str)
+    .map_or_default(|path| format!(".{path}"));
+  let op = when.get("op").and_then(Value::as_str).unwrap_or("eq");
+  // The valueless form reads `output.path op` (the same shape as the
+  // valued form minus the comparison target -- `verdict exists`, not
+  // `verdictexists`).
+  let mut guard = format!("{output}{path} {op}");
+  if let Some(value) = when.get("value") {
+    guard.push(' ');
+    guard.push_str(&serde_json::to_string(value).ok()?);
+  }
+  Some(guard)
 }

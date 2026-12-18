@@ -6,16 +6,16 @@ use super::*;
 use crate::keybindings::KeybindingsManager;
 
 fn kb() -> KeybindingsManager {
-    KeybindingsManager::new()
+  KeybindingsManager::new()
 }
 
 /// The copy path's captured OSC 52 channel (a headless run's sink).
 fn sink() -> crate::clipboard::OscSink {
-    crate::clipboard::OscSink::Buffer(Vec::new())
+  crate::clipboard::OscSink::Buffer(Vec::new())
 }
 
 fn theme() -> Theme {
-    Theme::builtin("forge", crate::theme::ColorMode::TrueColor)
+  Theme::builtin("forge", crate::theme::ColorMode::TrueColor)
 }
 
 /// A screen tall enough for every panel the tests mount.
@@ -24,96 +24,99 @@ const TALL: usize = 500;
 /// The rendered rows as text, OSC 8 link wrappers stripped (the URL rows
 /// always carry them; [`raw_frame_text`] keeps them).
 fn frame_text(panel: &mut AuthPanel) -> Vec<String> {
-    raw_frame_text(panel)
-        .iter()
-        .map(|row| crate::hyperlinks::strip_osc8_content(row))
-        .collect()
+  raw_frame_text(panel)
+    .iter()
+    .map(|row| crate::hyperlinks::strip_osc8_content(row))
+    .collect()
 }
 
 fn raw_frame_text(panel: &mut AuthPanel) -> Vec<String> {
-    panel
-        .render(&theme(), 90, TALL, &kb())
-        .iter()
-        .map(|line| line.iter().map(|span| span.content.as_str()).collect())
-        .collect()
+  panel
+    .render(&theme(), 90, TALL, &kb())
+    .iter()
+    .map(|line| line.iter().map(|span| span.content.as_str()).collect())
+    .collect()
 }
 
 /// A paste prompt mounted over a panel with its oneshot pair (TS
 /// `armManualInput`'s muted arm prompt).
 fn mount_paste() -> (AuthPanel, oneshot::Receiver<Option<String>>) {
-    mount_paste_tone(PastePromptTone::Muted)
+  mount_paste_tone(PastePromptTone::Muted)
 }
 
 /// A paste prompt with its own tone (TS `showManualInput` renders the
 /// prompt muted, `showPrompt` renders it as the text-coloured section
 /// title).
 fn mount_paste_tone(tone: PastePromptTone) -> (AuthPanel, oneshot::Receiver<Option<String>>) {
-    let mut panel = AuthPanel::new("Login to Anthropic");
-    let (reply, answer) = oneshot::channel();
-    panel.mount_paste(
-        "Paste an API key below:",
-        tone,
-        PasteStyle::Visible,
-        false,
-        reply,
-    );
-    (panel, answer)
+  let mut panel = AuthPanel::new("Login to Anthropic");
+  let (reply, answer) = oneshot::channel();
+  panel.mount_paste(
+    "Paste an API key below:",
+    tone,
+    PasteStyle::Visible,
+    false,
+    reply,
+  );
+  (panel, answer)
 }
 
 /// TS `dialog.showProgress`: the first line lands under the section
 /// title.
 #[test]
 fn the_first_progress_line_lands_under_the_section_title() {
-    let mut panel = AuthPanel::new("Login to Anthropic");
-    panel.push_progress("Checking existing credentials...");
-    let rows = frame_text(&mut panel);
-    assert!(rows.iter().any(|row| row.contains("Login to Anthropic")));
-    assert!(
-        rows.iter()
-            .any(|row| row.contains("Preparing authentication")),
-        "the TS section title rides the first progress: {rows:?}"
-    );
-    assert!(rows
-        .iter()
-        .any(|row| row.contains("Checking existing credentials...")));
+  let mut panel = AuthPanel::new("Login to Anthropic");
+  panel.push_progress("Checking existing credentials...");
+  let rows = frame_text(&mut panel);
+  assert!(rows.iter().any(|row| row.contains("Login to Anthropic")));
+  assert!(
+    rows
+      .iter()
+      .any(|row| row.contains("Preparing authentication")),
+    "the TS section title rides the first progress: {rows:?}"
+  );
+  assert!(rows
+    .iter()
+    .any(|row| row.contains("Checking existing credentials...")));
 }
 
 /// TS `dialog.showAuth`: the URL renders with its instructions (the
 /// default browser line without them), and the paste field unmounts.
 #[test]
 fn the_auth_url_block_replaces_the_content() {
-    let mut panel = AuthPanel::new("Login to Linear");
-    panel.mount_paste(
-        "Paste the code below:",
-        PastePromptTone::Muted,
-        PasteStyle::Visible,
-        false,
-        oneshot::channel().0,
-    );
-    panel.show_auth_url(
-        "https://fixture.example/authorize".to_string(),
-        Some("Enter the code from the browser.".to_string()),
-    );
-    let rows = frame_text(&mut panel);
-    assert!(rows
-        .iter()
-        .any(|row| row.contains("https://fixture.example/authorize")));
-    assert!(
-        rows.iter()
-            .any(|row| row.contains("Enter the code from the browser.")),
-        "the instructions render: {rows:?}"
-    );
-    assert!(
-        !rows.iter().any(|row| row.contains("Paste the code below:")),
-        "the mounted field unmounts with the content"
-    );
-    panel.show_auth_url("https://fixture.example/x".to_string(), None);
-    let rows = frame_text(&mut panel);
-    assert!(
-        rows.iter()
-            .any(|row| row.contains("Complete the sign-in in your browser.")),
-        "the TS default browser line renders: {rows:?}"
-    );
+  let mut panel = AuthPanel::new("Login to Linear");
+  panel.mount_paste(
+    "Paste the code below:",
+    PastePromptTone::Muted,
+    PasteStyle::Visible,
+    false,
+    oneshot::channel().0,
+  );
+  panel.show_auth_url(
+    "https://fixture.example/authorize".to_string(),
+    Some("Enter the code from the browser.".to_string()),
+  );
+  let rows = frame_text(&mut panel);
+  assert!(rows
+    .iter()
+    .any(|row| row.contains("https://fixture.example/authorize")));
+  assert!(
+    rows
+      .iter()
+      .any(|row| row.contains("Enter the code from the browser.")),
+    "the instructions render: {rows:?}"
+  );
+  assert!(
+    !rows.iter().any(|row| row.contains("Paste the code below:")),
+    "the mounted field unmounts with the content"
+  );
+  panel.show_auth_url("https://fixture.example/x".to_string(), None);
+  let rows = frame_text(&mut panel);
+  assert!(
+    rows
+      .iter()
+      .any(|row| row.contains("Complete the sign-in in your browser.")),
+    "the TS default browser line renders: {rows:?}"
+  );
 }
 
 /// The paste prompt renders the TS prompt row, the plain `> ` field
@@ -123,54 +126,54 @@ fn the_auth_url_block_replaces_the_content() {
 /// actions.
 #[test]
 fn the_paste_prompt_submits_the_typed_value() {
-    let (mut panel, mut answer) = mount_paste();
-    // The mounted field shows its placeholder while empty, the prompt
-    // row above it, and the actions row below.
-    let rows = frame_text(&mut panel);
-    assert!(rows
-        .iter()
-        .any(|row| row.contains("Paste an API key below:")));
-    let field = rows
-        .iter()
-        .position(|row| row.contains("Paste value"))
-        .expect("the plain field row");
-    assert!(
-        rows[field].starts_with(" > "),
-        "the field keeps its `> ` prompt: {rows:?}"
-    );
-    let rules = rows
-        .iter()
-        .filter(|row| !row.is_empty() && row.chars().all(|c| c == '-'))
-        .count();
-    assert_eq!(
-        rules, 1,
-        "the session panel's top rule alone rides; the field adds none: {rows:?}"
-    );
-    assert!(
-        rows[0].chars().all(|c| c == '-'),
-        "the rule opens the panel"
-    );
-    // The paste-only panel keeps its own hint row, rendered from the
-    // effective bindings (the MCP token surface's grammar); the
-    // auth-actions row rides only under a shown URL block (TS
-    // `getAuthActionsText` -- pinned by the URL block's tests below).
-    assert!(rows
-        .iter()
-        .any(|row| row.contains("Enter submit  Esc cancel")));
-    for character in "  sk-live  ".chars() {
-        panel.handle_key(character.to_string().as_str(), &kb(), &mut sink());
-    }
-    panel.handle_key("enter", &kb(), &mut sink());
-    assert_eq!(answer.try_recv(), Ok(Some("sk-live".to_string())));
+  let (mut panel, mut answer) = mount_paste();
+  // The mounted field shows its placeholder while empty, the prompt
+  // row above it, and the actions row below.
+  let rows = frame_text(&mut panel);
+  assert!(rows
+    .iter()
+    .any(|row| row.contains("Paste an API key below:")));
+  let field = rows
+    .iter()
+    .position(|row| row.contains("Paste value"))
+    .expect("the plain field row");
+  assert!(
+    rows[field].starts_with(" > "),
+    "the field keeps its `> ` prompt: {rows:?}"
+  );
+  let rules = rows
+    .iter()
+    .filter(|row| !row.is_empty() && row.chars().all(|c| c == '-'))
+    .count();
+  assert_eq!(
+    rules, 1,
+    "the session panel's top rule alone rides; the field adds none: {rows:?}"
+  );
+  assert!(
+    rows[0].chars().all(|c| c == '-'),
+    "the rule opens the panel"
+  );
+  // The paste-only panel keeps its own hint row, rendered from the
+  // effective bindings (the MCP token surface's grammar); the
+  // auth-actions row rides only under a shown URL block (TS
+  // `getAuthActionsText` -- pinned by the URL block's tests below).
+  assert!(rows
+    .iter()
+    .any(|row| row.contains("Enter submit  Esc cancel")));
+  for character in "  sk-live  ".chars() {
+    panel.handle_key(character.to_string().as_str(), &kb(), &mut sink());
+  }
+  panel.handle_key("enter", &kb(), &mut sink());
+  assert_eq!(answer.try_recv(), Ok(Some("sk-live".to_string())));
 }
 
 /// Esc on the paste prompt cancels the flow (`None`), TS the dialog
 /// cancel.
 #[test]
 fn escape_on_the_paste_prompt_cancels_the_flow() {
-    let (mut panel, mut answer) = mount_paste();
-    panel.handle_key("escape", &kb(), &mut sink());
-    assert_eq!(answer.try_recv(), Ok(None));
+  let (mut panel, mut answer) = mount_paste();
+  panel.handle_key("escape", &kb(), &mut sink());
+  assert_eq!(answer.try_recv(), Ok(None));
 }
 
 /// TS the token paste panel: an empty submit keeps the field mounted
@@ -179,37 +182,37 @@ fn escape_on_the_paste_prompt_cancels_the_flow() {
 /// `armManualInput`'s `while (!value)` loop never shows a notice).
 #[test]
 fn an_empty_paste_submit_shows_the_notice_only_on_the_token_panel() {
-    let mut panel = AuthPanel::new("Connect GitHub");
-    let (reply, mut answer) = oneshot::channel();
-    panel.mount_paste(
-        "Paste the token for github:",
-        PastePromptTone::Text,
-        PasteStyle::Masked,
-        false,
-        reply,
-    );
-    panel.handle_key("enter", &kb(), &mut sink());
-    let rows = frame_text(&mut panel);
-    assert!(rows
-        .iter()
-        .any(|row| row.contains("The value cannot be empty.")));
-    assert!(answer.try_recv().is_err(), "nothing answered");
-    panel.handle_key("k", &kb(), &mut sink());
-    panel.handle_key("enter", &kb(), &mut sink());
-    assert_eq!(answer.try_recv(), Ok(Some("k".to_string())));
+  let mut panel = AuthPanel::new("Connect GitHub");
+  let (reply, mut answer) = oneshot::channel();
+  panel.mount_paste(
+    "Paste the token for github:",
+    PastePromptTone::Text,
+    PasteStyle::Masked,
+    false,
+    reply,
+  );
+  panel.handle_key("enter", &kb(), &mut sink());
+  let rows = frame_text(&mut panel);
+  assert!(rows
+    .iter()
+    .any(|row| row.contains("The value cannot be empty.")));
+  assert!(answer.try_recv().is_err(), "nothing answered");
+  panel.handle_key("k", &kb(), &mut sink());
+  panel.handle_key("enter", &kb(), &mut sink());
+  assert_eq!(answer.try_recv(), Ok(Some("k".to_string())));
 
-    // The login dialog's visible field: an empty submit mounts no
-    // notice (the arm loop re-reads the field, TS keeps waiting).
-    let (mut panel, mut answer) = mount_paste();
-    panel.handle_key("enter", &kb(), &mut sink());
-    let rows = frame_text(&mut panel);
-    assert!(
-        !rows
-            .iter()
-            .any(|row| row.contains("The value cannot be empty.")),
-        "the login dialog waits silently: {rows:?}"
-    );
-    assert!(answer.try_recv().is_err(), "nothing answered");
+  // The login dialog's visible field: an empty submit mounts no
+  // notice (the arm loop re-reads the field, TS keeps waiting).
+  let (mut panel, mut answer) = mount_paste();
+  panel.handle_key("enter", &kb(), &mut sink());
+  let rows = frame_text(&mut panel);
+  assert!(
+    !rows
+      .iter()
+      .any(|row| row.contains("The value cannot be empty.")),
+    "the login dialog waits silently: {rows:?}"
+  );
+  assert!(answer.try_recv().is_err(), "nothing answered");
 }
 
 /// The cancel keys run through the effective binding (TS
@@ -220,34 +223,34 @@ fn an_empty_paste_submit_shows_the_notice_only_on_the_token_panel() {
 /// stays truthful.
 #[test]
 fn cancel_runs_through_the_effective_binding() {
-    // The stock bindings: ctrl+c is tui.select.cancel's second key.
-    let (mut panel, mut answer) = mount_paste();
-    panel.handle_key("ctrl+c", &kb(), &mut sink());
-    assert_eq!(
-        answer.try_recv(),
-        Ok(None),
-        "ctrl+c cancels through the stock binding"
-    );
-    // An emptied cancel binding drops ctrl+c with it: the input
-    // stays mounted, waiting.
-    let mut cfg = crate::keybindings::KeybindingsConfig::new();
-    cfg.insert("tui.select.cancel".to_string(), Vec::new());
-    let kb = KeybindingsManager::with_user_bindings(&cfg);
-    let (mut panel, mut answer) = mount_paste();
-    panel.handle_key("ctrl+c", &kb, &mut sink());
-    assert!(
-        answer.try_recv().is_err(),
-        "an emptied cancel binding takes ctrl+c with it"
-    );
-    // A rebound cancel binding moves the cancel key.
-    let mut cfg = crate::keybindings::KeybindingsConfig::new();
-    cfg.insert("tui.select.cancel".to_string(), vec!["ctrl+q".to_string()]);
-    let kb = KeybindingsManager::with_user_bindings(&cfg);
-    let (mut panel, mut answer) = mount_paste();
-    panel.handle_key("ctrl+c", &kb, &mut sink());
-    assert!(answer.try_recv().is_err(), "the default key went inert");
-    panel.handle_key("ctrl+q", &kb, &mut sink());
-    assert_eq!(answer.try_recv(), Ok(None), "the rebound key cancels");
+  // The stock bindings: ctrl+c is tui.select.cancel's second key.
+  let (mut panel, mut answer) = mount_paste();
+  panel.handle_key("ctrl+c", &kb(), &mut sink());
+  assert_eq!(
+    answer.try_recv(),
+    Ok(None),
+    "ctrl+c cancels through the stock binding"
+  );
+  // An emptied cancel binding drops ctrl+c with it: the input
+  // stays mounted, waiting.
+  let mut cfg = crate::keybindings::KeybindingsConfig::new();
+  cfg.insert("tui.select.cancel".to_string(), Vec::new());
+  let kb = KeybindingsManager::with_user_bindings(&cfg);
+  let (mut panel, mut answer) = mount_paste();
+  panel.handle_key("ctrl+c", &kb, &mut sink());
+  assert!(
+    answer.try_recv().is_err(),
+    "an emptied cancel binding takes ctrl+c with it"
+  );
+  // A rebound cancel binding moves the cancel key.
+  let mut cfg = crate::keybindings::KeybindingsConfig::new();
+  cfg.insert("tui.select.cancel".to_string(), vec!["ctrl+q".to_string()]);
+  let kb = KeybindingsManager::with_user_bindings(&cfg);
+  let (mut panel, mut answer) = mount_paste();
+  panel.handle_key("ctrl+c", &kb, &mut sink());
+  assert!(answer.try_recv().is_err(), "the default key went inert");
+  panel.handle_key("ctrl+q", &kb, &mut sink());
+  assert_eq!(answer.try_recv(), Ok(None), "the rebound key cancels");
 }
 
 /// TS `OAuthPrompt.allowEmpty`: a prompt that allows the blank entry
@@ -255,48 +258,48 @@ fn cancel_runs_through_the_effective_binding() {
 /// "blank for github.com"), without the notice.
 #[test]
 fn an_allow_empty_paste_prompt_submits_the_blank_answer() {
-    let mut panel = AuthPanel::new("Login to GitHub Copilot");
-    let (reply, mut answer) = oneshot::channel();
-    panel.mount_paste(
-        "GitHub Enterprise URL/domain (blank for github.com)",
-        PastePromptTone::Text,
-        PasteStyle::Visible,
-        true,
-        reply,
-    );
-    panel.handle_key("enter", &kb(), &mut sink());
-    assert_eq!(answer.try_recv(), Ok(Some(String::new())));
-    let rows = frame_text(&mut panel);
-    assert!(
-        !rows
-            .iter()
-            .any(|row| row.contains("The value cannot be empty.")),
-        "the blank entry is a valid answer, not a notice"
-    );
+  let mut panel = AuthPanel::new("Login to GitHub Copilot");
+  let (reply, mut answer) = oneshot::channel();
+  panel.mount_paste(
+    "GitHub Enterprise URL/domain (blank for github.com)",
+    PastePromptTone::Text,
+    PasteStyle::Visible,
+    true,
+    reply,
+  );
+  panel.handle_key("enter", &kb(), &mut sink());
+  assert_eq!(answer.try_recv(), Ok(Some(String::new())));
+  let rows = frame_text(&mut panel);
+  assert!(
+    !rows
+      .iter()
+      .any(|row| row.contains("The value cannot be empty.")),
+    "the blank entry is a valid answer, not a notice"
+  );
 }
 
 /// TS `McpTokenPastePanelComponent`: a masked field renders bullets,
 /// never the secret.
 #[test]
 fn the_masked_field_renders_bullets_never_the_secret() {
-    let mut panel = AuthPanel::new("Connect GitHub");
-    panel.mount_paste(
-        "Paste the token for github:",
-        PastePromptTone::Text,
-        PasteStyle::Masked,
-        false,
-        oneshot::channel().0,
-    );
-    for character in "ghp_secretvalue".chars() {
-        panel.handle_key(character.to_string().as_str(), &kb(), &mut sink());
-    }
-    let rows = frame_text(&mut panel);
-    let joined = rows.join("\n");
-    assert!(
-        !joined.contains("ghp_secretvalue"),
-        "the secret never renders: {joined:?}"
-    );
-    assert!(joined.contains("***"), "bullets render");
+  let mut panel = AuthPanel::new("Connect GitHub");
+  panel.mount_paste(
+    "Paste the token for github:",
+    PastePromptTone::Text,
+    PasteStyle::Masked,
+    false,
+    oneshot::channel().0,
+  );
+  for character in "ghp_secretvalue".chars() {
+    panel.handle_key(character.to_string().as_str(), &kb(), &mut sink());
+  }
+  let rows = frame_text(&mut panel);
+  let joined = rows.join("\n");
+  assert!(
+    !joined.contains("ghp_secretvalue"),
+    "the secret never renders: {joined:?}"
+  );
+  assert!(joined.contains("***"), "bullets render");
 }
 
 /// A request with no mounted panel is not an error path for the
@@ -304,28 +307,28 @@ fn the_masked_field_renders_bullets_never_the_secret() {
 /// input's EOF contract).
 #[tokio::test]
 async fn a_dropped_prompt_reply_cancels_the_flow() {
-    let (tx, rx) = mpsc::unbounded_channel();
-    // The receiving side is gone (the run loop's channel died with
-    // the session): the dropped request's reply cancels the flow --
-    // the paste prompt answers `None`.
-    drop(rx);
-    let handle = AuthPanelHandle::new(tx);
-    assert_eq!(
-        handle
-            .paste_prompt("Paste a key:", PastePromptTone::Muted, PasteStyle::Visible)
-            .await,
-        None
-    );
+  let (tx, rx) = mpsc::unbounded_channel();
+  // The receiving side is gone (the run loop's channel died with
+  // the session): the dropped request's reply cancels the flow --
+  // the paste prompt answers `None`.
+  drop(rx);
+  let handle = AuthPanelHandle::new(tx);
+  assert_eq!(
+    handle
+      .paste_prompt("Paste a key:", PastePromptTone::Muted, PasteStyle::Visible)
+      .await,
+    None
+  );
 }
 
 /// A paste payload lands in the mounted field (never the hidden
 /// editor): the pasted value submits through the oneshot.
 #[test]
 fn a_paste_payload_lands_in_the_mounted_field() {
-    let (mut panel, mut answer) = mount_paste();
-    panel.handle_paste("  sk-pasted-key  ");
-    panel.handle_key("enter", &kb(), &mut sink());
-    assert_eq!(answer.try_recv(), Ok(Some("sk-pasted-key".to_string())));
+  let (mut panel, mut answer) = mount_paste();
+  panel.handle_paste("  sk-pasted-key  ");
+  panel.handle_key("enter", &kb(), &mut sink());
+  assert_eq!(answer.try_recv(), Ok(Some("sk-pasted-key".to_string())));
 }
 
 /// Provider-supplied text can never execute terminal control
@@ -334,47 +337,47 @@ fn a_paste_payload_lands_in_the_mounted_field() {
 /// additionally single-line for the OSC 8 wrap).
 #[test]
 fn provider_text_is_scrubbed_never_a_terminal_sequence() {
-    let mut panel = AuthPanel::new("Login to \u{1b}]8;;https://evil.example\u{7}Evil");
-    panel.push_progress("Loading\u{1b}[2J teams...");
-    panel.show_auth_url(
-        "https://a.example/\u{1b}]8;;https://evil.example\u{7}link\u{1b}\\\u{1b}]8;;\u{1b}\\"
-            .to_string(),
-        Some("Open\r\nhttps://evil".to_string()),
-    );
-    let rows = raw_frame_text(&mut panel);
-    let joined = rows.join("\n");
-    assert!(
-        !joined.contains("\u{1b}]8;;https://evil.example"),
-        "the escape never renders: {joined:?}"
-    );
-    assert!(
-        !joined.contains("\u{1b}[2J"),
-        "the clear never renders: {joined:?}"
-    );
-    // The only escapes are the panel's own link to the scrubbed URL
-    // (every control character a space).
-    let scrubbed = "https://a.example/ ]8;;https://evil.example link \\ ]8;; \\";
-    let unlinked = joined
-        .replace(&crate::hyperlinks::osc8_open(scrubbed), "")
-        .replace(crate::hyperlinks::OSC8_CLOSE, "");
-    assert!(!unlinked.contains('\u{1b}'), "{joined:?}");
+  let mut panel = AuthPanel::new("Login to \u{1b}]8;;https://evil.example\u{7}Evil");
+  panel.push_progress("Loading\u{1b}[2J teams...");
+  panel.show_auth_url(
+    "https://a.example/\u{1b}]8;;https://evil.example\u{7}link\u{1b}\\\u{1b}]8;;\u{1b}\\"
+      .to_string(),
+    Some("Open\r\nhttps://evil".to_string()),
+  );
+  let rows = raw_frame_text(&mut panel);
+  let joined = rows.join("\n");
+  assert!(
+    !joined.contains("\u{1b}]8;;https://evil.example"),
+    "the escape never renders: {joined:?}"
+  );
+  assert!(
+    !joined.contains("\u{1b}[2J"),
+    "the clear never renders: {joined:?}"
+  );
+  // The only escapes are the panel's own link to the scrubbed URL
+  // (every control character a space).
+  let scrubbed = "https://a.example/ ]8;;https://evil.example link \\ ]8;; \\";
+  let unlinked = joined
+    .replace(&crate::hyperlinks::osc8_open(scrubbed), "")
+    .replace(crate::hyperlinks::OSC8_CLOSE, "");
+  assert!(!unlinked.contains('\u{1b}'), "{joined:?}");
 }
 
 /// The OSC 8 link carries the URL as its own display text (an empty
 /// link region would paint an empty row on hyperlink terminals).
 #[test]
 fn the_auth_url_link_carries_the_url_as_display_text() {
-    let mut panel = AuthPanel::new("Login to Linear");
-    panel.show_auth_url("https://fixture.example/authorize".to_string(), None);
-    let rows = frame_text(&mut panel);
-    let linked = rows
-        .iter()
-        .find(|row| row.contains("https://fixture.example/authorize"))
-        .expect("the URL row");
-    // The plain URL renders (hyperlinks off in the test env renders it
-    // unlinked; the hyperlink path wraps the same text inside the
-    // sequence pair).
-    assert!(linked.contains("https://fixture.example/authorize"));
+  let mut panel = AuthPanel::new("Login to Linear");
+  panel.show_auth_url("https://fixture.example/authorize".to_string(), None);
+  let rows = frame_text(&mut panel);
+  let linked = rows
+    .iter()
+    .find(|row| row.contains("https://fixture.example/authorize"))
+    .expect("the URL row");
+  // The plain URL renders (hyperlinks off in the test env renders it
+  // unlinked; the hyperlink path wraps the same text inside the
+  // sequence pair).
+  assert!(linked.contains("https://fixture.example/authorize"));
 }
 
 /// The session surface's panel chrome is TS `MenuPanel` inline: the
@@ -383,30 +386,30 @@ fn the_auth_url_link_carries_the_url_as_display_text() {
 /// the body).
 #[test]
 fn the_session_chrome_is_the_ts_inline_panel() {
-    let mut panel = AuthPanel::new("Login to Anthropic");
-    let rows = frame_text(&mut panel);
-    assert_eq!(
-        rows.len(),
-        2,
-        "the empty dialog renders its chrome alone: {rows:?}"
-    );
-    assert!(
-        rows[0].chars().all(|c| c == '-'),
-        "the rule opens the panel: {rows:?}"
-    );
-    assert_eq!(rows[1], " Login to Anthropic", "the muted 1-space title");
-    panel.push_progress("Opening the browser challenge...");
-    let rows = frame_text(&mut panel);
-    assert_eq!(rows[2], "", "the startContent blank opens the body");
-    assert!(
-        !rows.iter().any(|row| row == " Login to Anthropic  "),
-        "no 2-space raw title rides the panel"
-    );
-    // No bottom rule: the last row is the content's.
-    assert!(
-        !rows.last().is_some_and(|row| row.chars().all(|c| c == '-')),
-        "the inline panel closes on its content: {rows:?}"
-    );
+  let mut panel = AuthPanel::new("Login to Anthropic");
+  let rows = frame_text(&mut panel);
+  assert_eq!(
+    rows.len(),
+    2,
+    "the empty dialog renders its chrome alone: {rows:?}"
+  );
+  assert!(
+    rows[0].chars().all(|c| c == '-'),
+    "the rule opens the panel: {rows:?}"
+  );
+  assert_eq!(rows[1], " Login to Anthropic", "the muted 1-space title");
+  panel.push_progress("Opening the browser challenge...");
+  let rows = frame_text(&mut panel);
+  assert_eq!(rows[2], "", "the startContent blank opens the body");
+  assert!(
+    !rows.iter().any(|row| row == " Login to Anthropic  "),
+    "no 2-space raw title rides the panel"
+  );
+  // No bottom rule: the last row is the content's.
+  assert!(
+    !rows.last().is_some_and(|row| row.chars().all(|c| c == '-')),
+    "the inline panel closes on its content: {rows:?}"
+  );
 }
 
 /// TS `showAuth`'s frame under the chrome: the startContent blank, the
@@ -414,17 +417,17 @@ fn the_session_chrome_is_the_ts_inline_panel() {
 /// line, and the auth-actions row.
 #[test]
 fn the_url_block_renders_under_the_chrome() {
-    let mut panel = AuthPanel::new("Login to Linear");
-    panel.show_auth_url("https://fixture.example/authorize".to_string(), None);
-    let rows = frame_text(&mut panel);
-    assert_eq!(rows[2], "");
-    assert_eq!(rows[3], " https://fixture.example/authorize");
-    assert_eq!(rows[4], "");
-    assert_eq!(rows[5], " Complete the sign-in in your browser.");
-    assert_eq!(
-        rows[6], " C copy  Esc/Ctrl+C cancel",
-        "the TS auth-actions row: {rows:?}"
-    );
+  let mut panel = AuthPanel::new("Login to Linear");
+  panel.show_auth_url("https://fixture.example/authorize".to_string(), None);
+  let rows = frame_text(&mut panel);
+  assert_eq!(rows[2], "");
+  assert_eq!(rows[3], " https://fixture.example/authorize");
+  assert_eq!(rows[4], "");
+  assert_eq!(rows[5], " Complete the sign-in in your browser.");
+  assert_eq!(
+    rows[6], " C copy  Esc/Ctrl+C cancel",
+    "the TS auth-actions row: {rows:?}"
+  );
 }
 
 /// TS `showAuth`'s frame with provider instructions: the URL renders
@@ -434,25 +437,25 @@ fn the_url_block_renders_under_the_chrome() {
 /// blank).
 #[test]
 fn the_url_block_renders_the_ts_instruction_frames() {
-    let mut panel = AuthPanel::new("Login to Linear");
-    panel.show_auth_url(
-        "https://fixture.example/authorize".to_string(),
-        Some("Complete the OAuth flow.".to_string()),
-    );
-    let rows = frame_text(&mut panel);
-    assert_eq!(rows[3], " https://fixture.example/authorize");
-    assert_eq!(rows[5], " Complete the OAuth flow.");
-    panel.show_auth_url(
-        "https://fixture.example/authorize".to_string(),
-        Some("Enter code: 4242-9911".to_string()),
-    );
-    let rows = frame_text(&mut panel);
-    let code = rows
-        .iter()
-        .position(|row| row.contains("4242-9911"))
-        .expect("the code row");
-    assert_eq!(rows[code - 1], " Verification code");
-    assert_eq!(rows[code - 2], "", "the blank separates link and code");
+  let mut panel = AuthPanel::new("Login to Linear");
+  panel.show_auth_url(
+    "https://fixture.example/authorize".to_string(),
+    Some("Complete the OAuth flow.".to_string()),
+  );
+  let rows = frame_text(&mut panel);
+  assert_eq!(rows[3], " https://fixture.example/authorize");
+  assert_eq!(rows[5], " Complete the OAuth flow.");
+  panel.show_auth_url(
+    "https://fixture.example/authorize".to_string(),
+    Some("Enter code: 4242-9911".to_string()),
+  );
+  let rows = frame_text(&mut panel);
+  let code = rows
+    .iter()
+    .position(|row| row.contains("4242-9911"))
+    .expect("the code row");
+  assert_eq!(rows[code - 1], " Verification code");
+  assert_eq!(rows[code - 2], "", "the blank separates link and code");
 }
 
 /// TS `addInstructions`' regex (`.` stops at line terminators, `$`
@@ -462,30 +465,30 @@ fn the_url_block_renders_the_ts_instruction_frames() {
 /// block over the extra lines.
 #[test]
 fn multi_line_code_instructions_stay_provider_text() {
-    assert_eq!(
-        verification_code("Code: 4242-9911"),
-        Some("4242-9911".to_string())
-    );
-    assert_eq!(
-        verification_code("Code: 4242-9911\nMore instructions follow."),
-        None,
-        "the TS single-line regex matches no code over a newline"
-    );
-    assert_eq!(verification_code("code: a\r\nb"), None);
-    let mut panel = AuthPanel::new("Login to Linear");
-    panel.show_auth_url(
-        "https://fixture.example/authorize".to_string(),
-        Some("Code: 4242-9911\nMore instructions follow.".to_string()),
-    );
-    let rows = frame_text(&mut panel);
-    assert!(
-        !rows.iter().any(|row| row.contains("Verification code")),
-        "no code block over a multi-line payload: {rows:?}"
-    );
-    assert!(
-        rows.iter().any(|row| row.contains("Code: 4242-9911")),
-        "the whole instructions render as provider text: {rows:?}"
-    );
+  assert_eq!(
+    verification_code("Code: 4242-9911"),
+    Some("4242-9911".to_string())
+  );
+  assert_eq!(
+    verification_code("Code: 4242-9911\nMore instructions follow."),
+    None,
+    "the TS single-line regex matches no code over a newline"
+  );
+  assert_eq!(verification_code("code: a\r\nb"), None);
+  let mut panel = AuthPanel::new("Login to Linear");
+  panel.show_auth_url(
+    "https://fixture.example/authorize".to_string(),
+    Some("Code: 4242-9911\nMore instructions follow.".to_string()),
+  );
+  let rows = frame_text(&mut panel);
+  assert!(
+    !rows.iter().any(|row| row.contains("Verification code")),
+    "no code block over a multi-line payload: {rows:?}"
+  );
+  assert!(
+    rows.iter().any(|row| row.contains("Code: 4242-9911")),
+    "the whole instructions render as provider text: {rows:?}"
+  );
 }
 
 /// TS `showWaiting` (the Copilot device flow's status): the waiting
@@ -493,35 +496,35 @@ fn multi_line_code_instructions_stay_provider_text() {
 /// actions row, over the section spacer's blank.
 #[test]
 fn the_waiting_line_joins_the_url_block_in_the_accent_colour() {
-    let mut panel = AuthPanel::new("Login to GitHub Copilot");
-    panel.show_auth_url("https://fixture.example/device".to_string(), None);
-    panel.push_waiting("Waiting for browser authentication...");
-    let rows = frame_text(&mut panel);
-    let url = rows
-        .iter()
-        .position(|row| row.contains("fixture.example/device"))
-        .expect("the url row");
-    let waiting = rows
-        .iter()
-        .position(|row| row.contains("Waiting for browser authentication"))
-        .expect("the waiting row");
-    let actions = rows
-        .iter()
-        .position(|row| row.contains("cancel"))
-        .expect("the actions row");
-    assert!(waiting > url, "the waiting line rides below the URL block");
-    assert!(
-        waiting < actions,
-        "the waiting line rides above the actions row"
-    );
-    assert_eq!(rows[waiting - 1], "", "the section spacer rides above");
-    let lines = panel.render(&theme(), 90, TALL, &kb());
-    let accent = theme().fg_style(ThemeColor::Accent);
-    assert!(
-        lines[waiting].iter().any(|span| span.style == accent),
-        "the waiting line renders in the accent colour: {:?}",
-        lines[waiting]
-    );
+  let mut panel = AuthPanel::new("Login to GitHub Copilot");
+  panel.show_auth_url("https://fixture.example/device".to_string(), None);
+  panel.push_waiting("Waiting for browser authentication...");
+  let rows = frame_text(&mut panel);
+  let url = rows
+    .iter()
+    .position(|row| row.contains("fixture.example/device"))
+    .expect("the url row");
+  let waiting = rows
+    .iter()
+    .position(|row| row.contains("Waiting for browser authentication"))
+    .expect("the waiting row");
+  let actions = rows
+    .iter()
+    .position(|row| row.contains("cancel"))
+    .expect("the actions row");
+  assert!(waiting > url, "the waiting line rides below the URL block");
+  assert!(
+    waiting < actions,
+    "the waiting line rides above the actions row"
+  );
+  assert_eq!(rows[waiting - 1], "", "the section spacer rides above");
+  let lines = panel.render(&theme(), 90, TALL, &kb());
+  let accent = theme().fg_style(ThemeColor::Accent);
+  assert!(
+    lines[waiting].iter().any(|span| span.style == accent),
+    "the waiting line renders in the accent colour: {:?}",
+    lines[waiting]
+  );
 }
 
 /// TS `cancel()` on a URL screen: the actions row advertises the
@@ -529,20 +532,20 @@ fn the_waiting_line_joins_the_url_block_in_the_accent_colour() {
 /// cooperative cancel signal (never a dead hint).
 #[test]
 fn escape_on_a_url_screen_marks_the_flow_cancelled() {
-    let mut panel = AuthPanel::new("Login to Linear");
-    let handle = AuthPanelHandle::new(mpsc::unbounded_channel().0);
-    let cancel = handle.cancel_signal();
-    panel.set_cancel_signal(cancel.clone());
-    panel.show_auth_url("https://fixture.example/authorize".to_string(), None);
-    assert!(
-        !cancel.cancelled(),
-        "the flow starts live: the URL screen alone cancels nothing"
-    );
-    panel.handle_key("escape", &kb(), &mut sink());
-    assert!(
-        cancel.cancelled(),
-        "Esc on the URL screen ends the running login (TS the dialog's abort)"
-    );
+  let mut panel = AuthPanel::new("Login to Linear");
+  let handle = AuthPanelHandle::new(mpsc::unbounded_channel().0);
+  let cancel = handle.cancel_signal();
+  panel.set_cancel_signal(cancel.clone());
+  panel.show_auth_url("https://fixture.example/authorize".to_string(), None);
+  assert!(
+    !cancel.cancelled(),
+    "the flow starts live: the URL screen alone cancels nothing"
+  );
+  panel.handle_key("escape", &kb(), &mut sink());
+  assert!(
+    cancel.cancelled(),
+    "Esc on the URL screen ends the running login (TS the dialog's abort)"
+  );
 }
 
 /// TS `copyAuthUrl`: the copy binding on the mounted URL carries the
@@ -550,33 +553,33 @@ fn escape_on_a_url_screen_marks_the_flow_cancelled() {
 /// field input while the field is visible (the alt arm copies).
 #[test]
 fn the_copy_binding_copies_the_mounted_url_into_the_actions_row() {
-    let mut panel = AuthPanel::new("Login to Linear");
-    panel.show_auth_url("https://fixture.example/authorize".to_string(), None);
-    panel.handle_key("c", &kb(), &mut sink());
-    let rows = frame_text(&mut panel);
-    assert!(
-        rows.iter().any(|row| row.contains("Copied sign-in link")
-            || row.contains("Sign-in link sent to terminal clipboard (unconfirmed)")
-            || row.contains("Failed to copy sign-in link")),
-        "the copy outcome rides the actions row: {rows:?}"
-    );
-    // Without a mounted URL the copy binding does nothing: the plain
-    // `c` lands in the paste field as input (the URL guard holds).
-    let (mut panel, mut _answer) = mount_paste();
-    panel.handle_key("c", &kb(), &mut sink());
-    let rows = frame_text(&mut panel);
-    assert!(
-        !rows.iter().any(|row| row.contains("Copied sign-in link")),
-        "no URL means no copy: {rows:?}"
-    );
-    let field = rows
-        .iter()
-        .find(|row| row.contains("Paste value") || row.contains('c'))
-        .expect("the field row");
-    assert!(
-        field.contains('c'),
-        "the plain key typed into the field: {rows:?}"
-    );
+  let mut panel = AuthPanel::new("Login to Linear");
+  panel.show_auth_url("https://fixture.example/authorize".to_string(), None);
+  panel.handle_key("c", &kb(), &mut sink());
+  let rows = frame_text(&mut panel);
+  assert!(
+    rows.iter().any(|row| row.contains("Copied sign-in link")
+      || row.contains("Sign-in link sent to terminal clipboard (unconfirmed)")
+      || row.contains("Failed to copy sign-in link")),
+    "the copy outcome rides the actions row: {rows:?}"
+  );
+  // Without a mounted URL the copy binding does nothing: the plain
+  // `c` lands in the paste field as input (the URL guard holds).
+  let (mut panel, mut _answer) = mount_paste();
+  panel.handle_key("c", &kb(), &mut sink());
+  let rows = frame_text(&mut panel);
+  assert!(
+    !rows.iter().any(|row| row.contains("Copied sign-in link")),
+    "no URL means no copy: {rows:?}"
+  );
+  let field = rows
+    .iter()
+    .find(|row| row.contains("Paste value") || row.contains('c'))
+    .expect("the field row");
+  assert!(
+    field.contains('c'),
+    "the plain key typed into the field: {rows:?}"
+  );
 }
 
 /// A real Anthropic sign-in URL: far wider than any frame.
@@ -588,42 +591,42 @@ const LONG_URL: &str = "https://claude.ai/oauth/authorize?code=true&client_id=9d
 /// URL cut to the frame width is a broken link on a remote machine).
 #[test]
 fn a_url_wider_than_the_frame_renders_whole_as_one_logical_line() {
-    crate::hyperlinks::set_hyperlinks_override(Some(false));
-    let mut panel = AuthPanel::new("Login to Anthropic (Claude Pro/Max)");
-    panel.show_auth_url(LONG_URL.to_string(), None);
-    let lines = panel.render(&theme(), 100, 30, &kb());
-    crate::hyperlinks::set_hyperlinks_override(None);
-    assert!(
-        crate::soft_wrap::logical_lines(&lines).contains(&format!(" {LONG_URL}")),
-        "the URL is one logical line: {:?}",
-        crate::soft_wrap::logical_lines(&lines)
-    );
-    let _global = crate::inline_term::live_area_lock();
-    let mut out = Vec::new();
-    let painted = crate::inline_term::InlineTerminal::new(100, 30)
-        .paint(
-            &mut out,
-            crate::inline_term::InlineFrame {
-                history: &[],
-                live: &lines,
-                cursor: None,
-            },
-        )
-        .expect("paint");
-    assert_eq!(painted, crate::inline_term::Painted::Drawn);
-    let written = String::from_utf8(out).expect("utf8");
-    let shown = crate::ansi::strip_ansi(&written);
-    assert!(
-        shown.contains(LONG_URL),
-        "the written rows carry the whole URL: {shown:?}"
-    );
-    // The capability gate is off here (as over SSH): the rows still link
-    // the full URL, so a click opens it whole.
-    let open = crate::hyperlinks::osc8_open(LONG_URL);
-    assert!(
-        written.matches(open.as_str()).count() > 1,
-        "every written piece links the full URL: {written:?}"
-    );
+  crate::hyperlinks::set_hyperlinks_override(Some(false));
+  let mut panel = AuthPanel::new("Login to Anthropic (Claude Pro/Max)");
+  panel.show_auth_url(LONG_URL.to_string(), None);
+  let lines = panel.render(&theme(), 100, 30, &kb());
+  crate::hyperlinks::set_hyperlinks_override(None);
+  assert!(
+    crate::soft_wrap::logical_lines(&lines).contains(&format!(" {LONG_URL}")),
+    "the URL is one logical line: {:?}",
+    crate::soft_wrap::logical_lines(&lines)
+  );
+  let _global = crate::inline_term::live_area_lock();
+  let mut out = Vec::new();
+  let painted = crate::inline_term::InlineTerminal::new(100, 30)
+    .paint(
+      &mut out,
+      crate::inline_term::InlineFrame {
+        history: &[],
+        live: &lines,
+        cursor: None,
+      },
+    )
+    .expect("paint");
+  assert_eq!(painted, crate::inline_term::Painted::Drawn);
+  let written = String::from_utf8(out).expect("utf8");
+  let shown = crate::ansi::strip_ansi(&written);
+  assert!(
+    shown.contains(LONG_URL),
+    "the written rows carry the whole URL: {shown:?}"
+  );
+  // The capability gate is off here (as over SSH): the rows still link
+  // the full URL, so a click opens it whole.
+  let open = crate::hyperlinks::osc8_open(LONG_URL);
+  assert!(
+    written.matches(open.as_str()).count() > 1,
+    "every written piece links the full URL: {written:?}"
+  );
 }
 
 /// Every piece of the wrapped URL links the full URL, with the hyperlink
@@ -632,73 +635,73 @@ fn a_url_wider_than_the_frame_renders_whole_as_one_logical_line() {
 /// end, before `redirect_uri`).
 #[test]
 fn every_wrapped_piece_links_the_full_url() {
-    for gate in [Some(true), Some(false)] {
-        crate::hyperlinks::set_hyperlinks_override(gate);
-        let mut panel = AuthPanel::new("Login to Anthropic (Claude Pro/Max)");
-        panel.show_auth_url(LONG_URL.to_string(), None);
-        let lines = panel.render(&theme(), 100, 30, &kb());
-        crate::hyperlinks::set_hyperlinks_override(None);
-        let ranges = crate::hyperlinks::frame_link_ranges(&lines);
-        assert!(ranges.len() > 1, "the URL wraps ({gate:?}): {ranges:?}");
-        assert!(
-            ranges.iter().all(|range| range.url == LONG_URL),
-            "{gate:?}: {ranges:?}"
-        );
-    }
+  for gate in [Some(true), Some(false)] {
+    crate::hyperlinks::set_hyperlinks_override(gate);
+    let mut panel = AuthPanel::new("Login to Anthropic (Claude Pro/Max)");
+    panel.show_auth_url(LONG_URL.to_string(), None);
+    let lines = panel.render(&theme(), 100, 30, &kb());
+    crate::hyperlinks::set_hyperlinks_override(None);
+    let ranges = crate::hyperlinks::frame_link_ranges(&lines);
+    assert!(ranges.len() > 1, "the URL wraps ({gate:?}): {ranges:?}");
+    assert!(
+      ranges.iter().all(|range| range.url == LONG_URL),
+      "{gate:?}: {ranges:?}"
+    );
+  }
 }
 
 /// The copy binding copies the full URL, never the shown width.
 #[test]
 fn the_copy_binding_copies_the_full_url() {
-    use base64::Engine;
-    let mut panel = AuthPanel::new("Login to Anthropic (Claude Pro/Max)");
-    panel.show_auth_url(LONG_URL.to_string(), None);
-    let mut sink = sink();
-    panel.handle_key("c", &kb(), &mut sink);
-    let crate::clipboard::OscSink::Buffer(bytes) = sink else {
-        panic!("the buffer sink");
-    };
-    let encoded = base64::engine::general_purpose::STANDARD.encode(LONG_URL);
-    assert_eq!(
-        String::from_utf8(bytes).expect("utf8"),
-        format!("\x1b]52;c;{encoded}\x07")
-    );
+  use base64::Engine;
+  let mut panel = AuthPanel::new("Login to Anthropic (Claude Pro/Max)");
+  panel.show_auth_url(LONG_URL.to_string(), None);
+  let mut sink = sink();
+  panel.handle_key("c", &kb(), &mut sink);
+  let crate::clipboard::OscSink::Buffer(bytes) = sink else {
+    panic!("the buffer sink");
+  };
+  let encoded = base64::engine::general_purpose::STANDARD.encode(LONG_URL);
+  assert_eq!(
+    String::from_utf8(bytes).expect("utf8"),
+    format!("\x1b]52;c;{encoded}\x07")
+  );
 }
 
 /// A pasted redirect URL longer than the field submits whole: the field
 /// scrolls, it never cuts the value.
 #[test]
 fn a_long_pasted_redirect_url_submits_whole() {
-    let redirect = format!(
-        "http://localhost:53692/callback?code={}&state={}",
-        "c".repeat(120),
-        "s".repeat(43)
-    );
-    let (mut panel, mut answer) = mount_paste();
-    panel.handle_paste(&redirect);
-    let rows = frame_text(&mut panel);
-    assert!(rows.iter().all(|row| crate::width::str_width(row) <= 90));
-    panel.handle_key("enter", &kb(), &mut sink());
-    assert_eq!(answer.try_recv(), Ok(Some(redirect)));
+  let redirect = format!(
+    "http://localhost:53692/callback?code={}&state={}",
+    "c".repeat(120),
+    "s".repeat(43)
+  );
+  let (mut panel, mut answer) = mount_paste();
+  panel.handle_paste(&redirect);
+  let rows = frame_text(&mut panel);
+  assert!(rows.iter().all(|row| crate::width::str_width(row) <= 90));
+  panel.handle_key("enter", &kb(), &mut sink());
+  assert_eq!(answer.try_recv(), Ok(Some(redirect)));
 }
 
 /// Long instructions wrap at word boundaries instead of being cut.
 #[test]
 fn long_instructions_wrap_whole() {
-    let mut panel = AuthPanel::new("Login to Anthropic (Claude Pro/Max)");
-    let instructions = "Complete login in your browser. If the browser is on another machine, it ends on a page that cannot load: copy that page's address and paste it below.";
-    panel.show_auth_url(LONG_URL.to_string(), Some(instructions.to_string()));
-    let rows: Vec<String> = panel
-        .render(&theme(), 60, TALL, &kb())
-        .iter()
-        .map(crate::app::plain_row)
-        .collect();
-    let shown: Vec<&str> = rows
-        .iter()
-        .map(|row| row.trim())
-        .filter(|row| instructions.contains(*row) && !row.is_empty())
-        .collect();
-    assert_eq!(shown.join(" "), instructions);
+  let mut panel = AuthPanel::new("Login to Anthropic (Claude Pro/Max)");
+  let instructions = "Complete login in your browser. If the browser is on another machine, it ends on a page that cannot load: copy that page's address and paste it below.";
+  panel.show_auth_url(LONG_URL.to_string(), Some(instructions.to_string()));
+  let rows: Vec<String> = panel
+    .render(&theme(), 60, TALL, &kb())
+    .iter()
+    .map(crate::app::plain_row)
+    .collect();
+  let shown: Vec<&str> = rows
+    .iter()
+    .map(|row| row.trim())
+    .filter(|row| instructions.contains(*row) && !row.is_empty())
+    .collect();
+  assert_eq!(shown.join(" "), instructions);
 }
 
 /// On a narrow, short screen the panel gives up its spacers, chrome, and
@@ -706,34 +709,34 @@ fn long_instructions_wrap_whole() {
 /// actions stay on screen.
 #[test]
 fn a_narrow_short_screen_keeps_the_url_whole() {
-    crate::hyperlinks::set_hyperlinks_override(Some(false));
-    let (mut panel, _answer) = mount_paste();
-    panel.show_auth_url(
+  crate::hyperlinks::set_hyperlinks_override(Some(false));
+  let (mut panel, _answer) = mount_paste();
+  panel.show_auth_url(
         LONG_URL.to_string(),
         Some("Complete login in your browser. On another machine, the browser ends on a localhost page that fails to load: copy that page's full address and paste it below.".to_string()),
     );
-    let (reply, _answer) = oneshot::channel();
-    panel.mount_paste(
-        "Paste redirect URL below, or complete login in browser:",
-        PastePromptTone::Muted,
-        PasteStyle::Visible,
-        false,
-        reply,
-    );
-    let lines = panel.render(&theme(), 20, 30, &kb());
-    crate::hyperlinks::set_hyperlinks_override(None);
-    assert!(lines.len() <= 30, "{} rows", lines.len());
-    assert!(
-        crate::soft_wrap::logical_lines(&lines).contains(&format!(" {LONG_URL}")),
-        "{:?}",
-        crate::soft_wrap::logical_lines(&lines)
-    );
-    let plain: Vec<String> = lines.iter().map(crate::app::plain_row).collect();
-    assert!(plain.iter().any(|row| row.starts_with(" > ")), "{plain:?}");
-    assert!(
-        plain.last().is_some_and(|row| row.contains("submit")),
-        "{plain:?}"
-    );
+  let (reply, _answer) = oneshot::channel();
+  panel.mount_paste(
+    "Paste redirect URL below, or complete login in browser:",
+    PastePromptTone::Muted,
+    PasteStyle::Visible,
+    false,
+    reply,
+  );
+  let lines = panel.render(&theme(), 20, 30, &kb());
+  crate::hyperlinks::set_hyperlinks_override(None);
+  assert!(lines.len() <= 30, "{} rows", lines.len());
+  assert!(
+    crate::soft_wrap::logical_lines(&lines).contains(&format!(" {LONG_URL}")),
+    "{:?}",
+    crate::soft_wrap::logical_lines(&lines)
+  );
+  let plain: Vec<String> = lines.iter().map(crate::app::plain_row).collect();
+  assert!(plain.iter().any(|row| row.starts_with(" > ")), "{plain:?}");
+  assert!(
+    plain.last().is_some_and(|row| row.contains("submit")),
+    "{plain:?}"
+  );
 }
 
 /// A rejected paste re-prompts in the same panel: the notice replaces
@@ -741,40 +744,40 @@ fn a_narrow_short_screen_keeps_the_url_whole() {
 /// user submits again.
 #[test]
 fn a_rejection_notice_rides_the_next_paste_field_until_submit() {
-    let mut panel = AuthPanel::new("Login to Anthropic (Claude Pro/Max)");
-    panel.show_auth_url("https://fixture.example/authorize".to_string(), None);
-    panel.push_progress("Exchanging authorization code for tokens...");
-    panel.show_notice("That address is from a different login attempt.");
-    let (reply, mut answer) = oneshot::channel();
-    panel.mount_paste(
-        "Paste redirect URL below:",
-        PastePromptTone::Muted,
-        PasteStyle::Visible,
-        false,
-        reply,
-    );
-    let rows = frame_text(&mut panel);
-    assert!(
-        !rows.iter().any(|row| row.contains("Exchanging")),
-        "{rows:?}"
-    );
-    let field = rows
-        .iter()
-        .position(|row| row.contains("Paste value"))
-        .expect("the field");
-    assert_eq!(
-        rows[field + 1],
-        " That address is from a different login attempt."
-    );
-    panel.handle_paste("the-code#the-state");
-    panel.handle_key("enter", &kb(), &mut sink());
-    assert_eq!(
-        answer.try_recv(),
-        Ok(Some("the-code#the-state".to_string()))
-    );
-    let rows = frame_text(&mut panel);
-    assert!(
-        !rows.iter().any(|row| row.contains("different login")),
-        "{rows:?}"
-    );
+  let mut panel = AuthPanel::new("Login to Anthropic (Claude Pro/Max)");
+  panel.show_auth_url("https://fixture.example/authorize".to_string(), None);
+  panel.push_progress("Exchanging authorization code for tokens...");
+  panel.show_notice("That address is from a different login attempt.");
+  let (reply, mut answer) = oneshot::channel();
+  panel.mount_paste(
+    "Paste redirect URL below:",
+    PastePromptTone::Muted,
+    PasteStyle::Visible,
+    false,
+    reply,
+  );
+  let rows = frame_text(&mut panel);
+  assert!(
+    !rows.iter().any(|row| row.contains("Exchanging")),
+    "{rows:?}"
+  );
+  let field = rows
+    .iter()
+    .position(|row| row.contains("Paste value"))
+    .expect("the field");
+  assert_eq!(
+    rows[field + 1],
+    " That address is from a different login attempt."
+  );
+  panel.handle_paste("the-code#the-state");
+  panel.handle_key("enter", &kb(), &mut sink());
+  assert_eq!(
+    answer.try_recv(),
+    Ok(Some("the-code#the-state".to_string()))
+  );
+  let rows = frame_text(&mut panel);
+  assert!(
+    !rows.iter().any(|row| row.contains("different login")),
+    "{rows:?}"
+  );
 }

@@ -3,7 +3,7 @@
 //! renderers match the enum, never the string.
 
 use crate::slash_commands::{
-    SESSION_SLASH_COMMAND_CUSTOM_TYPE, SESSION_SLASH_COMMAND_RESULT_CUSTOM_TYPE,
+  SESSION_SLASH_COMMAND_CUSTOM_TYPE, SESSION_SLASH_COMMAND_RESULT_CUSTOM_TYPE,
 };
 
 /// The `customType` of the row a session shows when the supervisor ended
@@ -67,35 +67,35 @@ crate::pi_ai::open_string_enum! {
 
 #[cfg(test)]
 mod tests {
-    use super::CustomType;
+  use super::CustomType;
 
-    #[test]
-    fn every_type_parses_from_its_own_string() {
-        let types = [
-            CustomType::AgentMessage,
-            CustomType::AgentReply,
-            CustomType::HeartbeatPrompt,
-            CustomType::GoalContext,
-            CustomType::IpythonStateRestored,
-            CustomType::PythonSkillsUnavailable,
-            CustomType::RlmChildFailure,
-            CustomType::RlmChildTerminalNotice,
-            CustomType::AsyncBashCompletion,
-            CustomType::JobSettled,
-            CustomType::CompactionOutcome,
-            CustomType::RefinementOutcome,
-            CustomType::ProviderRetryOutcome,
-            CustomType::ModelPromptError,
-            CustomType::KernelUnavailable,
-            CustomType::SessionSlashCommand,
-            CustomType::SessionSlashCommandResult,
-            CustomType::WorkerRestartNotice,
-            CustomType::OutputLimitNotice,
-            CustomType::SpawnFailedNotice,
-            CustomType::Other("autonomous_status".to_owned()),
-        ];
-        for custom_type in types {
-            assert_eq!(CustomType::parse(custom_type.as_str()), custom_type);
-        }
+  #[test]
+  fn every_type_parses_from_its_own_string() {
+    let types = [
+      CustomType::AgentMessage,
+      CustomType::AgentReply,
+      CustomType::HeartbeatPrompt,
+      CustomType::GoalContext,
+      CustomType::IpythonStateRestored,
+      CustomType::PythonSkillsUnavailable,
+      CustomType::RlmChildFailure,
+      CustomType::RlmChildTerminalNotice,
+      CustomType::AsyncBashCompletion,
+      CustomType::JobSettled,
+      CustomType::CompactionOutcome,
+      CustomType::RefinementOutcome,
+      CustomType::ProviderRetryOutcome,
+      CustomType::ModelPromptError,
+      CustomType::KernelUnavailable,
+      CustomType::SessionSlashCommand,
+      CustomType::SessionSlashCommandResult,
+      CustomType::WorkerRestartNotice,
+      CustomType::OutputLimitNotice,
+      CustomType::SpawnFailedNotice,
+      CustomType::Other("autonomous_status".to_owned()),
+    ];
+    for custom_type in types {
+      assert_eq!(CustomType::parse(custom_type.as_str()), custom_type);
     }
+  }
 }

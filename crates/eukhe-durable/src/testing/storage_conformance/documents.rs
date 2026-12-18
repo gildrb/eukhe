@@ -6,55 +6,55 @@ use serde_json::json;
 
 use super::at;
 use super::{
-    assert_match_object, commit, create_root, cx, entry, id, ids, j, mint, ok, pending_task, q,
-    rejects, v, with, Cases, ROOT,
+  assert_match_object, commit, create_root, cx, entry, id, ids, j, mint, ok, pending_task, q,
+  rejects, v, with, Cases, ROOT,
 };
 use crate::types::{Storage, StoredDocument};
 
 pub(super) fn add_cases(cases: &mut Cases) {
-    add_history_cases(cases);
-    add_copy_case(cases);
-    add_current_only_case(cases);
-    add_address_case(cases);
-    add_atomic_cases(cases);
-    add_identity_case(cases);
-    add_namespace_cases(cases);
+  add_history_cases(cases);
+  add_copy_case(cases);
+  add_current_only_case(cases);
+  add_address_case(cases);
+  add_atomic_cases(cases);
+  add_identity_case(cases);
+  add_namespace_cases(cases);
 }
 
 /// `storage.document(id, at)`, `at` being `"current"` or a sequence.
 async fn document(
-    s: &dyn Storage,
-    document_id: u64,
-    at: serde_json::Value,
+  s: &dyn Storage,
+  document_id: u64,
+  at: serde_json::Value,
 ) -> Option<StoredDocument> {
-    ok(s.document(id(document_id), q(at), cx()).await)
+  ok(s.document(id(document_id), q(at), cx()).await)
 }
 
 /// `storage.document(id, at)` as JSON (`null` when absent).
 async fn document_json(s: &dyn Storage, document_id: u64, at: serde_json::Value) -> JsonValue {
-    j(&document(s, document_id, at).await)
+  j(&document(s, document_id, at).await)
 }
 
 /// `storage.findDocument(address, at)` as JSON (`null` when absent).
 async fn find_document(
-    s: &dyn Storage,
-    address: serde_json::Value,
-    at: serde_json::Value,
+  s: &dyn Storage,
+  address: serde_json::Value,
+  at: serde_json::Value,
 ) -> JsonValue {
-    j(&ok(s.find_document(&q(address), q(at), cx()).await))
+  j(&ok(s.find_document(&q(address), q(at), cx()).await))
 }
 
 /// The IDs of `storage.scanDocuments(query, limit)`.
 async fn scan_document_ids(s: &dyn Storage, query: serde_json::Value, limit: usize) -> JsonValue {
-    ids(&ok(s.scan_documents(&q(query), limit, None, cx()).await).items)
+  ids(&ok(s.scan_documents(&q(query), limit, None, cx()).await).items)
 }
 
 #[expect(
-    clippy::too_many_lines,
-    reason = "TS conformance cases, kept whole and in TS order"
+  clippy::too_many_lines,
+  reason = "TS conformance cases, kept whole and in TS order"
 )]
 fn add_history_cases(cases: &mut Cases) {
-    cases.case(
+  cases.case(
         "reconstructs rewindable documents and preserves half-open incarnations",
         |storage| async move {
             let s = &*storage;
@@ -175,7 +175,7 @@ fn add_history_cases(cases: &mut Cases) {
         },
     );
 
-    cases.case(
+  cases.case(
         "streams long document tails across root replacement deltas",
         |storage| async move {
             let s = &*storage;
@@ -254,20 +254,20 @@ fn add_history_cases(cases: &mut Cases) {
 
 /// One delta setting `rows[index].value = -revision` and `revision`.
 fn set_row_change(document_id: u64, index: i64, revision: i64) -> serde_json::Value {
-    json!([{
-        "type": "document.change",
-        "id": document_id,
-        "content": {
-            "kind": "delta",
-            "version": 1,
-            "ops": [["s", ["rows", index, "value"], -revision], ["s", ["revision"], revision]],
-        },
-    }])
+  json!([{
+      "type": "document.change",
+      "id": document_id,
+      "content": {
+          "kind": "delta",
+          "version": 1,
+          "ops": [["s", ["rows", index, "value"], -revision], ["s", ["revision"], revision]],
+      },
+  }])
 }
 
 #[expect(clippy::too_many_lines, reason = "one TS conformance case, kept whole")]
 fn add_copy_case(cases: &mut Cases) {
-    cases.case(
+  cases.case(
         "copies stored document bases independently and rejects ambiguous sources",
         |storage| async move {
             let s = &*storage;
@@ -420,7 +420,7 @@ fn add_copy_case(cases: &mut Cases) {
 }
 
 fn add_current_only_case(cases: &mut Cases) {
-    cases.case(
+  cases.case(
         "uses bases for version transitions and rejects historical reads of current-only documents",
         |storage| async move {
             let s = &*storage;
@@ -471,7 +471,7 @@ fn add_current_only_case(cases: &mut Cases) {
 }
 
 fn add_address_case(cases: &mut Cases) {
-    cases.case(
+  cases.case(
         "indexes logical addresses and exact-scope scans independently",
         |storage| async move {
             let s = &*storage;
@@ -565,11 +565,11 @@ fn add_address_case(cases: &mut Cases) {
 }
 
 #[expect(
-    clippy::too_many_lines,
-    reason = "TS conformance cases, kept whole and in TS order"
+  clippy::too_many_lines,
+  reason = "TS conformance cases, kept whole and in TS order"
 )]
 fn add_atomic_cases(cases: &mut Cases) {
-    cases.case(
+  cases.case(
         "keeps document lifecycle failures atomic and gives create-plus-retire an empty lifetime",
         |storage| async move {
             let s = &*storage;
@@ -631,7 +631,7 @@ fn add_atomic_cases(cases: &mut Cases) {
         },
     );
 
-    cases.case(
+  cases.case(
         "rolls back record tables and secondary indexes when a document command fails",
         |storage| async move {
             let s = &*storage;
@@ -702,7 +702,7 @@ fn add_atomic_cases(cases: &mut Cases) {
 /// UTF-16 forms start with those surrogates; lossless indexing must still
 /// keep them apart.
 fn add_identity_case(cases: &mut Cases) {
-    cases.case("keeps indexed string identities lossless", |storage| async move {
+  cases.case("keeps indexed string identities lossless", |storage| async move {
         let s = &*storage;
         let root_id = create_root(s).await;
         let first = "\u{10000}";
@@ -787,7 +787,7 @@ fn add_identity_case(cases: &mut Cases) {
 }
 
 fn add_namespace_cases(cases: &mut Cases) {
-    cases.case(
+  cases.case(
         "keeps one global record ID namespace and rejects exhausted ID minting",
         |storage| async move {
             let s = &*storage;
@@ -818,15 +818,15 @@ fn add_namespace_cases(cases: &mut Cases) {
         },
     );
 
-    cases.case(
-        "rejects every operation after close",
-        |storage| async move {
-            let s = &*storage;
-            create_root(s).await;
-            ok(s.close(cx()).await);
-            rejects(s.conversation(id(ROOT), cx()), "closed").await;
-            rejects(s.commit(&[], cx()), "closed").await;
-            rejects(s.mint_id(), "closed").await;
-        },
-    );
+  cases.case(
+    "rejects every operation after close",
+    |storage| async move {
+      let s = &*storage;
+      create_root(s).await;
+      ok(s.close(cx()).await);
+      rejects(s.conversation(id(ROOT), cx()), "closed").await;
+      rejects(s.commit(&[], cx()), "closed").await;
+      rejects(s.mint_id(), "closed").await;
+    },
+  );
 }

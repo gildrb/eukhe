@@ -21,17 +21,17 @@ use eukhe_types::ai::{Model, ModelInput, ModelThinkingLevel};
 /// fields clamped to what it supports (TS `AgentModelOverride`'s fields).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedImageModel {
-    pub model: Model,
-    /// Session thinking level clamped to the routed model's vocabulary.
-    pub thinking_level: ModelThinkingLevel,
-    /// Session service tier clamped for the routed model (a `priority`
-    /// request on a model without fast mode serves `default`).
-    pub service_tier: Option<ServiceTier>,
+  pub model: Model,
+  /// Session thinking level clamped to the routed model's vocabulary.
+  pub thinking_level: ModelThinkingLevel,
+  /// Session service tier clamped for the routed model (a `priority`
+  /// request on a model without fast mode serves `default`).
+  pub service_tier: Option<ServiceTier>,
 }
 
 /// Whether the model takes image input (TS `model.input.includes("image")`).
 fn takes_image_input(model: &Model) -> bool {
-    model.input.contains(&ModelInput::Image)
+  model.input.contains(&ModelInput::Image)
 }
 
 /// Why an image-attaching turn cannot be served honestly (TS
@@ -40,40 +40,40 @@ fn takes_image_input(model: &Model) -> bool {
 /// user can act immediately.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ImageModelRoutingError {
-    /// The session model cannot serve the attached images and no image
-    /// model is configured. `session_model` is `provider/model-id`.
-    #[error(
+  /// The session model cannot serve the attached images and no image
+  /// model is configured. `session_model` is `provider/model-id`.
+  #[error(
         "This turn attaches images, but the selected model ({session_model}) does not accept image input.\n\nPick one:\n- Switch the session model to an image-capable one with /model, or\n- Set imageModel in settings.json to an image-capable model (\"provider/model-id\" or a bare id), e.g. \"anthropic/claude-sonnet-4-5\"\n\nThen resend the message. Without it the request would silently drop the images."
     )]
-    ImageModelRequired { session_model: String },
-    /// The configured `imageModel` could not be resolved to an available,
-    /// image-capable, authenticated model.
-    #[error(
+  ImageModelRequired { session_model: String },
+  /// The configured `imageModel` could not be resolved to an available,
+  /// image-capable, authenticated model.
+  #[error(
         "imageModel \"{reference}\" could not be resolved to an available, image-capable, authenticated model.\n\nFix the imageModel setting (settings.json) or authenticate the provider, then resend the message."
     )]
-    ImageModelUnusable { reference: String },
+  ImageModelUnusable { reference: String },
 }
 
 /// Session state the routing decision needs when a turn batch commits (TS
 /// `ImageModelRoutingInputs`).
 pub struct ImageModelRoutingInputs<'a> {
-    /// Model selected for the session; the routed turns carry images it
-    /// cannot see.
-    pub session_model: &'a Model,
-    /// Session thinking level; clamped to what the routed model supports.
-    pub thinking_level: ModelThinkingLevel,
-    /// Session service tier; clamped to what the routed model supports.
-    pub service_tier: Option<ServiceTier>,
-    /// `settings.imageModel` reference ("provider/model-id" or a bare id).
-    pub image_model_reference: Option<&'a str>,
-    /// Registry models the reference may resolve to (available: the
-    /// reference must resolve AND be authenticated).
-    pub available_models: &'a [Model],
-    /// Whether the registry has working credentials for a model.
-    pub has_configured_auth: &'a dyn Fn(&Model) -> bool,
-    /// `settings.images.blockImages`: no image reaches any provider, so no
-    /// turn routes.
-    pub block_images: bool,
+  /// Model selected for the session; the routed turns carry images it
+  /// cannot see.
+  pub session_model: &'a Model,
+  /// Session thinking level; clamped to what the routed model supports.
+  pub thinking_level: ModelThinkingLevel,
+  /// Session service tier; clamped to what the routed model supports.
+  pub service_tier: Option<ServiceTier>,
+  /// `settings.imageModel` reference ("provider/model-id" or a bare id).
+  pub image_model_reference: Option<&'a str>,
+  /// Registry models the reference may resolve to (available: the
+  /// reference must resolve AND be authenticated).
+  pub available_models: &'a [Model],
+  /// Whether the registry has working credentials for a model.
+  pub has_configured_auth: &'a dyn Fn(&Model) -> bool,
+  /// `settings.images.blockImages`: no image reaches any provider, so no
+  /// turn routes.
+  pub block_images: bool,
 }
 
 /// Resolve the model that serves turns attaching images: the configured
@@ -88,183 +88,183 @@ pub struct ImageModelRoutingInputs<'a> {
 /// Returns the actionable refusal when the turn cannot be served honestly
 /// (a text-only session model with no usable image model).
 pub fn resolve_image_model_override(
-    inputs: &ImageModelRoutingInputs<'_>,
+  inputs: &ImageModelRoutingInputs<'_>,
 ) -> Result<Option<ResolvedImageModel>, ImageModelRoutingError> {
-    let session_model = inputs.session_model;
-    if takes_image_input(session_model) || inputs.block_images {
-        return Ok(None);
-    }
-    let Some(reference) = inputs.image_model_reference else {
-        return Err(ImageModelRoutingError::ImageModelRequired {
-            session_model: model_reference(session_model),
-        });
-    };
-    let image_model = find_exact_model_reference_match(reference, inputs.available_models)
-        .filter(|model| takes_image_input(model) && (inputs.has_configured_auth)(model))
-        .ok_or_else(|| ImageModelRoutingError::ImageModelUnusable {
-            reference: reference.to_owned(),
-        })?;
-    Ok(Some(ResolvedImageModel {
-        model: image_model.clone(),
-        thinking_level: registry_clamp_thinking_level(image_model, inputs.thinking_level),
-        service_tier: match inputs.service_tier {
-            Some(ServiceTier::Priority)
-                if !supports_service_tier(image_model.into(), ServiceTier::Priority) =>
-            {
-                Some(ServiceTier::Default)
-            }
-            other => other,
-        },
-    }))
+  let session_model = inputs.session_model;
+  if takes_image_input(session_model) || inputs.block_images {
+    return Ok(None);
+  }
+  let Some(reference) = inputs.image_model_reference else {
+    return Err(ImageModelRoutingError::ImageModelRequired {
+      session_model: model_reference(session_model),
+    });
+  };
+  let image_model = find_exact_model_reference_match(reference, inputs.available_models)
+    .filter(|model| takes_image_input(model) && (inputs.has_configured_auth)(model))
+    .ok_or_else(|| ImageModelRoutingError::ImageModelUnusable {
+      reference: reference.to_owned(),
+    })?;
+  Ok(Some(ResolvedImageModel {
+    model: image_model.clone(),
+    thinking_level: registry_clamp_thinking_level(image_model, inputs.thinking_level),
+    service_tier: match inputs.service_tier {
+      Some(ServiceTier::Priority)
+        if !supports_service_tier(image_model.into(), ServiceTier::Priority) =>
+      {
+        Some(ServiceTier::Default)
+      }
+      other => other,
+    },
+  }))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use eukhe_types::pi_ai::Api;
+  use super::*;
+  use eukhe_types::pi_ai::Api;
 
-    fn model(id: &str, image: bool) -> Model {
-        Model {
-            id: id.into(),
-            name: id.into(),
-            api: Api::parse("anthropic-messages"),
-            provider: "anthropic".to_string(),
-            base_url: "https://x".to_string(),
-            reasoning: true,
-            thinking_level_map: None,
-            input: if image {
-                vec![ModelInput::Text, ModelInput::Image]
-            } else {
-                vec![ModelInput::Text]
-            },
-            cost: eukhe_types::ai::ModelCost {
-                input: 1.0.into(),
-                output: 2.0.into(),
-                cache_read: 0.0.into(),
-                cache_write: 0.0.into(),
-            },
-            context_window: 200_000,
-            max_tokens: 8192,
-            max_tokens_explicit: false,
-            featured: None,
-            headers: None,
-            compat: None,
-            int: None,
-            tps: None,
-        }
+  fn model(id: &str, image: bool) -> Model {
+    Model {
+      id: id.into(),
+      name: id.into(),
+      api: Api::parse("anthropic-messages"),
+      provider: "anthropic".to_string(),
+      base_url: "https://x".to_string(),
+      reasoning: true,
+      thinking_level_map: None,
+      input: if image {
+        vec![ModelInput::Text, ModelInput::Image]
+      } else {
+        vec![ModelInput::Text]
+      },
+      cost: eukhe_types::ai::ModelCost {
+        input: 1.0.into(),
+        output: 2.0.into(),
+        cache_read: 0.0.into(),
+        cache_write: 0.0.into(),
+      },
+      context_window: 200_000,
+      max_tokens: 8192,
+      max_tokens_explicit: false,
+      featured: None,
+      headers: None,
+      compat: None,
+      int: None,
+      tps: None,
     }
+  }
 
-    fn inputs<'a>(
-        session_model: &'a Model,
-        reference: Option<&'a str>,
-        available: &'a [Model],
-        block_images: bool,
-    ) -> ImageModelRoutingInputs<'a> {
-        ImageModelRoutingInputs {
-            session_model,
-            thinking_level: ModelThinkingLevel::High,
-            service_tier: Some(ServiceTier::Priority),
-            image_model_reference: reference,
-            available_models: available,
-            has_configured_auth: &|_| true,
-            block_images,
-        }
+  fn inputs<'a>(
+    session_model: &'a Model,
+    reference: Option<&'a str>,
+    available: &'a [Model],
+    block_images: bool,
+  ) -> ImageModelRoutingInputs<'a> {
+    ImageModelRoutingInputs {
+      session_model,
+      thinking_level: ModelThinkingLevel::High,
+      service_tier: Some(ServiceTier::Priority),
+      image_model_reference: reference,
+      available_models: available,
+      has_configured_auth: &|_| true,
+      block_images,
     }
+  }
 
-    // The TS table (test/image-model-override.test.ts): routes image turns
-    // to imageModel; a vision session model serves image turns natively;
-    // blocked images stay on the session model; refusals name the setting.
-    #[test]
-    fn routes_image_turns_to_image_model() {
-        let session = model("claude-opus-4-7-text-only", false);
-        let image_model = model("claude-haiku-4-5", true);
-        let available = vec![session.clone(), image_model];
-        let inputs = inputs(&session, Some("claude-haiku-4-5"), &available, false);
-        let resolved = resolve_image_model_override(&inputs).unwrap().unwrap();
-        assert_eq!(resolved.model.id.as_ref(), "claude-haiku-4-5");
-        // Thinking level and tier clamp to what the routed model supports.
-        assert_eq!(resolved.thinking_level, ModelThinkingLevel::High);
-        assert_eq!(resolved.service_tier, Some(ServiceTier::Default));
-    }
+  // The TS table (test/image-model-override.test.ts): routes image turns
+  // to imageModel; a vision session model serves image turns natively;
+  // blocked images stay on the session model; refusals name the setting.
+  #[test]
+  fn routes_image_turns_to_image_model() {
+    let session = model("claude-opus-4-7-text-only", false);
+    let image_model = model("claude-haiku-4-5", true);
+    let available = vec![session.clone(), image_model];
+    let inputs = inputs(&session, Some("claude-haiku-4-5"), &available, false);
+    let resolved = resolve_image_model_override(&inputs).unwrap().unwrap();
+    assert_eq!(resolved.model.id.as_ref(), "claude-haiku-4-5");
+    // Thinking level and tier clamp to what the routed model supports.
+    assert_eq!(resolved.thinking_level, ModelThinkingLevel::High);
+    assert_eq!(resolved.service_tier, Some(ServiceTier::Default));
+  }
 
-    #[test]
-    fn vision_session_model_serves_image_turns() {
-        let session = model("claude-opus-4-7", true);
-        let available = vec![session.clone()];
-        let inputs = inputs(&session, Some("claude-opus-4-7"), &available, false);
-        assert_eq!(resolve_image_model_override(&inputs).unwrap(), None);
-    }
+  #[test]
+  fn vision_session_model_serves_image_turns() {
+    let session = model("claude-opus-4-7", true);
+    let available = vec![session.clone()];
+    let inputs = inputs(&session, Some("claude-opus-4-7"), &available, false);
+    assert_eq!(resolve_image_model_override(&inputs).unwrap(), None);
+  }
 
-    #[test]
-    fn blocked_images_stay_on_the_session_model() {
-        let session = model("claude-opus-4-7-text-only", false);
-        let available = vec![session.clone()];
-        let inputs = inputs(&session, Some("claude-haiku-4-5"), &available, true);
-        assert_eq!(resolve_image_model_override(&inputs).unwrap(), None);
-    }
+  #[test]
+  fn blocked_images_stay_on_the_session_model() {
+    let session = model("claude-opus-4-7-text-only", false);
+    let available = vec![session.clone()];
+    let inputs = inputs(&session, Some("claude-haiku-4-5"), &available, true);
+    assert_eq!(resolve_image_model_override(&inputs).unwrap(), None);
+  }
 
-    #[test]
-    fn refuses_without_image_model() {
-        let session = model("claude-opus-4-7-text-only", false);
-        let available = vec![session.clone()];
-        let inputs = inputs(&session, None, &available, false);
-        let error = resolve_image_model_override(&inputs)
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("does not accept image input"), "{error}");
-        assert!(error.contains("Set imageModel in settings.json"), "{error}");
-    }
+  #[test]
+  fn refuses_without_image_model() {
+    let session = model("claude-opus-4-7-text-only", false);
+    let available = vec![session.clone()];
+    let inputs = inputs(&session, None, &available, false);
+    let error = resolve_image_model_override(&inputs)
+      .unwrap_err()
+      .to_string();
+    assert!(error.contains("does not accept image input"), "{error}");
+    assert!(error.contains("Set imageModel in settings.json"), "{error}");
+  }
 
-    #[test]
-    fn refuses_unusable_reference() {
-        let session = model("claude-opus-4-7-text-only", false);
-        let available = vec![session.clone()];
-        let inputs = inputs(&session, Some("openai/gpt-5.4"), &available, false);
-        let error = resolve_image_model_override(&inputs)
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("could not be resolved"), "{error}");
-    }
+  #[test]
+  fn refuses_unusable_reference() {
+    let session = model("claude-opus-4-7-text-only", false);
+    let available = vec![session.clone()];
+    let inputs = inputs(&session, Some("openai/gpt-5.4"), &available, false);
+    let error = resolve_image_model_override(&inputs)
+      .unwrap_err()
+      .to_string();
+    assert!(error.contains("could not be resolved"), "{error}");
+  }
 
-    #[test]
-    fn refuses_text_only_image_model() {
-        let session = model("claude-opus-4-7-text-only", false);
-        let backup = model("deepseek-v4-pro", false);
-        let available = vec![session.clone(), backup];
-        let inputs = inputs(
-            &session,
-            Some("deepseek/deepseek-v4-pro"),
-            &available,
-            false,
-        );
-        let error = resolve_image_model_override(&inputs)
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("could not be resolved"), "{error}");
-    }
+  #[test]
+  fn refuses_text_only_image_model() {
+    let session = model("claude-opus-4-7-text-only", false);
+    let backup = model("deepseek-v4-pro", false);
+    let available = vec![session.clone(), backup];
+    let inputs = inputs(
+      &session,
+      Some("deepseek/deepseek-v4-pro"),
+      &available,
+      false,
+    );
+    let error = resolve_image_model_override(&inputs)
+      .unwrap_err()
+      .to_string();
+    assert!(error.contains("could not be resolved"), "{error}");
+  }
 
-    #[test]
-    fn refuses_unauthenticated_image_model() {
-        let session = model("claude-opus-4-7-text-only", false);
-        let image_model = model("claude-haiku-4-5", true);
-        let available = vec![session.clone(), image_model];
-        let mut inputs = inputs(&session, Some("claude-haiku-4-5"), &available, false);
-        inputs.has_configured_auth = &|model| model.id.as_ref() != "claude-haiku-4-5";
-        let error = resolve_image_model_override(&inputs)
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("could not be resolved"), "{error}");
-    }
+  #[test]
+  fn refuses_unauthenticated_image_model() {
+    let session = model("claude-opus-4-7-text-only", false);
+    let image_model = model("claude-haiku-4-5", true);
+    let available = vec![session.clone(), image_model];
+    let mut inputs = inputs(&session, Some("claude-haiku-4-5"), &available, false);
+    inputs.has_configured_auth = &|model| model.id.as_ref() != "claude-haiku-4-5";
+    let error = resolve_image_model_override(&inputs)
+      .unwrap_err()
+      .to_string();
+    assert!(error.contains("could not be resolved"), "{error}");
+  }
 
-    #[test]
-    fn priority_tier_kept_on_fast_mode_models() {
-        let session = model("claude-opus-4-7-text-only", false);
-        let mut image_model = model("gpt-5.4", true);
-        image_model.provider = "openai".to_string();
-        image_model.api = Api::parse("openai-responses");
-        let available = vec![session.clone(), image_model];
-        let inputs = inputs(&session, Some("openai/gpt-5.4"), &available, false);
-        let resolved = resolve_image_model_override(&inputs).unwrap().unwrap();
-        assert_eq!(resolved.service_tier, Some(ServiceTier::Priority));
-    }
+  #[test]
+  fn priority_tier_kept_on_fast_mode_models() {
+    let session = model("claude-opus-4-7-text-only", false);
+    let mut image_model = model("gpt-5.4", true);
+    image_model.provider = "openai".to_string();
+    image_model.api = Api::parse("openai-responses");
+    let available = vec![session.clone(), image_model];
+    let inputs = inputs(&session, Some("openai/gpt-5.4"), &available, false);
+    let resolved = resolve_image_model_override(&inputs).unwrap().unwrap();
+    assert_eq!(resolved.service_tier, Some(ServiceTier::Priority));
+  }
 }

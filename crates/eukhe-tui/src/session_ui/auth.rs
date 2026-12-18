@@ -1,8 +1,8 @@
 //! The auth concern: the provider login/logout selectors and the inline
 //! auth panel, the parked model sign-in, and the `/mcp` auth flow.
 use super::{
-    picker_viewport_rows, AgentView, AuthSelectorAction, AuthSelectorKind, DaemonCommand, Duration,
-    Map, ModelSelectionApplied, SessionUi, UI_REQUEST_TIMEOUT_MS,
+  picker_viewport_rows, AgentView, AuthSelectorAction, AuthSelectorKind, DaemonCommand, Duration,
+  Map, ModelSelectionApplied, SessionUi, UI_REQUEST_TIMEOUT_MS,
 };
 
 /// The outcome of one daemon `set_model` attempt: the switch landed, the
@@ -10,9 +10,9 @@ use super::{
 /// the retry), or the switch failed (the error row already rendered).
 #[derive(Debug)]
 pub(super) enum SetModelOutcome {
-    Switched,
-    NeedsSignIn,
-    Failed,
+  Switched,
+  NeedsSignIn,
+  Failed,
 }
 
 /// What a `set_model` switch covers: the session's model alone, or also
@@ -20,8 +20,8 @@ pub(super) enum SetModelOutcome {
 /// `modelRoles.all`, the model of every role without its own).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SwitchScope {
-    Session,
-    AllRoles,
+  Session,
+  AllRoles,
 }
 
 /// A model selection parked on the provider's sign-in (TS
@@ -31,598 +31,584 @@ pub(crate) enum SwitchScope {
 /// user-edited effort, exactly like a direct selection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct PendingModelSignIn {
-    /// The provider the sign-in serves (the login outcome must match it).
-    provider: String,
-    model_id: String,
-    /// The picked model's user-edited effort, applied after the retry.
-    effort: Option<String>,
-    /// What the retried switch covers.
-    scope: SwitchScope,
+  /// The provider the sign-in serves (the login outcome must match it).
+  provider: String,
+  model_id: String,
+  /// The picked model's user-edited effort, applied after the retry.
+  effort: Option<String>,
+  /// What the retried switch covers.
+  scope: SwitchScope,
 }
 
 impl SessionUi {
-    // ------------------------------------------------------------------
-    // Provider auth (/login, /logout)
-    // ------------------------------------------------------------------
+  // ------------------------------------------------------------------
+  // Provider auth (/login, /logout)
+  // ------------------------------------------------------------------
 
-    /// `/login` / `/logout` (TS `showConfigurationMenu("providers")` /
-    /// `showLogoutSelector`): fetch the hook's rows and mount the selector.
-    /// An empty logout store answers the TS status directly.
-    pub(crate) async fn open_provider_auth(
-        &mut self,
-        kind: AuthSelectorKind,
-        view: &mut AgentView,
-    ) {
-        let Some(auth) = self.provider_auth.clone() else {
-            let command = if kind == AuthSelectorKind::Login {
-                "/login"
-            } else {
-                "/logout"
-            };
-            self.note(
-                &format!("{command} is not available in this client yet"),
-                view,
-            );
-            return;
-        };
-        let rows = match kind {
-            AuthSelectorKind::Login => auth.0.login_options().await,
-            AuthSelectorKind::Logout => auth.0.logout_options().await,
-        };
-        if kind == AuthSelectorKind::Logout && rows.is_empty() {
-            self.note(
+  /// `/login` / `/logout` (TS `showConfigurationMenu("providers")` /
+  /// `showLogoutSelector`): fetch the hook's rows and mount the selector.
+  /// An empty logout store answers the TS status directly.
+  pub(crate) async fn open_provider_auth(&mut self, kind: AuthSelectorKind, view: &mut AgentView) {
+    let Some(auth) = self.provider_auth.clone() else {
+      let command = if kind == AuthSelectorKind::Login {
+        "/login"
+      } else {
+        "/logout"
+      };
+      self.note(
+        &format!("{command} is not available in this client yet"),
+        view,
+      );
+      return;
+    };
+    let rows = match kind {
+      AuthSelectorKind::Login => auth.0.login_options().await,
+      AuthSelectorKind::Logout => auth.0.logout_options().await,
+    };
+    if kind == AuthSelectorKind::Logout && rows.is_empty() {
+      self.note(
                 "No stored credentials to remove. /logout only removes credentials saved by /login; environment variables and models.json config are unchanged.",
                 view,
             );
-            return;
+      return;
+    }
+    view.editor.set_text("");
+    view.provider_auth = Some(crate::provider_auth::ProviderAuthSelector::new(kind, rows));
+    self.dirty = true;
+  }
+
+  /// `/login <provider>`: the provider's login started as Enter on its
+  /// row would (the API-key prompt opens, a panel flow runs); a provider
+  /// without a login row is one error row naming the known ids.
+  pub(crate) async fn login_provider(&mut self, provider_id: &str, view: &mut AgentView) {
+    let Some(auth) = self.provider_auth.clone() else {
+      self.note("/login is not available in this client yet", view);
+      return;
+    };
+    let rows = auth.0.login_options().await;
+    let mut known: Vec<String> = rows.iter().map(|row| row.id.clone()).collect();
+    known.sort();
+    known.dedup();
+    let mut selector =
+      crate::provider_auth::ProviderAuthSelector::new(AuthSelectorKind::Login, rows);
+    let Some(action) = selector.start_login(provider_id) else {
+      self.error_row(
+        &format!(
+          "Unknown provider '{provider_id}'. Known: {}",
+          known.join(", ")
+        ),
+        view,
+      );
+      return;
+    };
+    view.editor.set_text("");
+    view.provider_auth = Some(selector);
+    self.apply_provider_auth_action(action, view).await;
+  }
+
+  /// `/logout <provider> [n|identity]`: remove that one account (the
+  /// provider's only one when none is named).
+  pub(crate) async fn logout_account(&mut self, args: &str, view: &mut AgentView) {
+    let Some(auth) = self.provider_auth.clone() else {
+      self.note("/logout is not available in this client yet", view);
+      return;
+    };
+    let (provider, account) = match args.split_once(char::is_whitespace) {
+      Some((provider, account)) => (provider, Some(account.trim())),
+      None => (args, None),
+    };
+    let outcome = auth.0.logout(provider, account).await;
+    self.apply_auth_outcome(outcome, provider, view).await;
+    self.dirty = true;
+  }
+
+  /// `/accounts`: each provider's stored accounts, the one this session
+  /// uses marked, in the read-only info panel.
+  pub(crate) async fn show_accounts(&mut self, view: &mut AgentView) {
+    let Some(auth) = self.provider_auth.clone() else {
+      self.note("/accounts is not available in this client yet", view);
+      return;
+    };
+    let providers = auth.0.accounts().await;
+    let text = crate::provider_auth::accounts_text(&providers, &self.own_accounts());
+    if providers.is_empty() {
+      self.note(&text, view);
+      return;
+    }
+    let rows = text
+      .lines()
+      .map(|line| {
+        vec![crate::info_commands::ClientSpan {
+          text: line.to_string(),
+          color: None,
+        }]
+      })
+      .collect();
+    self.open_info_panel(
+      view,
+      Some("Accounts".to_string()),
+      crate::info_panel::InfoContent::Rows(rows),
+    );
+  }
+
+  /// Run one selector action: close the selector for a flow, store a
+  /// prompted key, start a panel login, or remove a logout row's
+  /// account.
+  pub(super) async fn apply_provider_auth_action(
+    &mut self,
+    action: AuthSelectorAction,
+    view: &mut AgentView,
+  ) {
+    match action {
+      AuthSelectorAction::None => {}
+      AuthSelectorAction::Cancel => {
+        view.provider_auth = None;
+        // Closing the sign-in menu abandons the parked model
+        // selection (TS: a cancelled login never applies the
+        // model).
+        self.pending_model_sign_in = None;
+      }
+      AuthSelectorAction::LoginError { message } => {
+        view.provider_auth = None;
+        // A failed key submission abandons the parked model
+        // selection too (an empty key never counts as a login).
+        self.pending_model_sign_in = None;
+        self.error_row(&message, view);
+      }
+      AuthSelectorAction::Login { provider, api_key } => {
+        view.provider_auth = None;
+        // The panel-prompted key: store it (TS
+        // `showApiKeyLoginDialog`'s save path, no panel
+        // needed).
+        if let Some(api_key) = api_key {
+          let auth = self.provider_auth.clone().expect("the selector was open");
+          let outcome = auth.0.login(&provider, Some(&api_key)).await;
+          self.apply_auth_outcome(outcome, &provider.id, view).await;
+          // TS `onLoginCompleted`: re-check the Anthropic
+          // subscription warning after credentials change -- the
+          // credential's shape decides (a plain API key never
+          // warns).
+          self
+            .maybe_warn_anthropic_subscription_auth_if_subscribed(Some(provider.id.as_str()), view)
+            .await;
+        } else {
+          let auth = self.provider_auth.clone().expect("the selector was open");
+          if provider.id.starts_with("mcp:")
+            || crate::provider_auth::SUBSCRIPTION_PROVIDER_IDS.contains(&provider.id.as_str())
+          {
+            self.start_provider_panel_login(&provider, auth, view);
+          } else {
+            // The menu marks unported subscription rows
+            // unavailable and Enter never selects them; a row
+            // reaching here answers the silent cancel -- no
+            // after-selection error wall.
+            let outcome = auth.0.login(&provider, None).await;
+            self.apply_auth_outcome(outcome, &provider.id, view).await;
+          }
         }
-        view.editor.set_text("");
-        view.provider_auth = Some(crate::provider_auth::ProviderAuthSelector::new(kind, rows));
-        self.dirty = true;
+      }
+      AuthSelectorAction::Logout { provider } => {
+        view.provider_auth = None;
+        // The settled outcome drops any parked model sign-in
+        // (`apply_auth_outcome` consumes it), so a logout never
+        // leaves a model waiting on the credential it removed.
+        let auth = self.provider_auth.clone().expect("the selector was open");
+        let outcome = auth
+          .0
+          .logout(&provider.id, provider.account.as_deref())
+          .await;
+        self.apply_auth_outcome(outcome, &provider.id, view).await;
+      }
     }
+    self.dirty = true;
+  }
 
-    /// `/login <provider>`: the provider's login started as Enter on its
-    /// row would (the API-key prompt opens, a panel flow runs); a provider
-    /// without a login row is one error row naming the known ids.
-    pub(crate) async fn login_provider(&mut self, provider_id: &str, view: &mut AgentView) {
-        let Some(auth) = self.provider_auth.clone() else {
-            self.note("/login is not available in this client yet", view);
-            return;
-        };
-        let rows = auth.0.login_options().await;
-        let mut known: Vec<String> = rows.iter().map(|row| row.id.clone()).collect();
-        known.sort();
-        known.dedup();
-        let mut selector =
-            crate::provider_auth::ProviderAuthSelector::new(AuthSelectorKind::Login, rows);
-        let Some(action) = selector.start_login(provider_id) else {
-            self.error_row(
-                &format!(
-                    "Unknown provider '{provider_id}'. Known: {}",
-                    known.join(", ")
-                ),
-                view,
-            );
-            return;
-        };
-        view.editor.set_text("");
-        view.provider_auth = Some(selector);
-        self.apply_provider_auth_action(action, view).await;
+  /// Enter on a panel-driven login row (the MCP OAuth logins, the
+  /// Codex Subscription login): mount the inline
+  /// auth panel (TS `showAuthPanel` mounts the login dialog as the
+  /// flow starts) and spawn the flow against it. The flow's requests
+  /// fold into the panel through the run loop's channel arm; the
+  /// settled outcome lands the same way (the flow never touches the
+  /// terminal). Flows that check the cooperative cancel (#2770: the
+  /// codex subscription login) arm its shared flag so Esc/ctrl+c on
+  /// the mounted panel ends the flow without writing credentials.
+  fn start_provider_panel_login(
+    &mut self,
+    provider: &crate::provider_auth::ProviderRow,
+    auth: crate::provider_auth::ProviderAuthCommandsHandle,
+    view: &mut AgentView,
+  ) {
+    let panel = crate::auth_panel::AuthPanelHandle::new(self.auth_panel_notes.clone());
+    let mut session_dialog =
+      crate::auth_panel::AuthPanel::new(format!("Login to {}", provider.name));
+    session_dialog.set_cancel_signal(panel.cancel_signal());
+    view.auth_panel = Some(session_dialog);
+    // A still-running previous flow ends before its replacement arms:
+    // its flag marks the blocking body out of the way, and its late
+    // settle is skipped below so it can never close the newer panel.
+    if let Some(previous) = self.auth_panel_cancel.take() {
+      previous.store(true, std::sync::atomic::Ordering::Relaxed);
     }
-
-    /// `/logout <provider> [n|identity]`: remove that one account (the
-    /// provider's only one when none is named).
-    pub(crate) async fn logout_account(&mut self, args: &str, view: &mut AgentView) {
-        let Some(auth) = self.provider_auth.clone() else {
-            self.note("/logout is not available in this client yet", view);
-            return;
-        };
-        let (provider, account) = match args.split_once(char::is_whitespace) {
-            Some((provider, account)) => (provider, Some(account.trim())),
-            None => (args, None),
-        };
-        let outcome = auth.0.logout(provider, account).await;
-        self.apply_auth_outcome(outcome, provider, view).await;
-        self.dirty = true;
-    }
-
-    /// `/accounts`: each provider's stored accounts, the one this session
-    /// uses marked, in the read-only info panel.
-    pub(crate) async fn show_accounts(&mut self, view: &mut AgentView) {
-        let Some(auth) = self.provider_auth.clone() else {
-            self.note("/accounts is not available in this client yet", view);
-            return;
-        };
-        let providers = auth.0.accounts().await;
-        let text = crate::provider_auth::accounts_text(&providers, &self.own_accounts());
-        if providers.is_empty() {
-            self.note(&text, view);
-            return;
-        }
-        let rows = text
-            .lines()
-            .map(|line| {
-                vec![crate::info_commands::ClientSpan {
-                    text: line.to_string(),
-                    color: None,
-                }]
-            })
-            .collect();
-        self.open_info_panel(
-            view,
-            Some("Accounts".to_string()),
-            crate::info_panel::InfoContent::Rows(rows),
-        );
-    }
-
-    /// Run one selector action: close the selector for a flow, store a
-    /// prompted key, start a panel login, or remove a logout row's
-    /// account.
-    pub(super) async fn apply_provider_auth_action(
-        &mut self,
-        action: AuthSelectorAction,
-        view: &mut AgentView,
-    ) {
-        match action {
-            AuthSelectorAction::None => {}
-            AuthSelectorAction::Cancel => {
-                view.provider_auth = None;
-                // Closing the sign-in menu abandons the parked model
-                // selection (TS: a cancelled login never applies the
-                // model).
-                self.pending_model_sign_in = None;
-            }
-            AuthSelectorAction::LoginError { message } => {
-                view.provider_auth = None;
-                // A failed key submission abandons the parked model
-                // selection too (an empty key never counts as a login).
-                self.pending_model_sign_in = None;
-                self.error_row(&message, view);
-            }
-            AuthSelectorAction::Login { provider, api_key } => {
-                view.provider_auth = None;
-                // The panel-prompted key: store it (TS
-                // `showApiKeyLoginDialog`'s save path, no panel
-                // needed).
-                if let Some(api_key) = api_key {
-                    let auth = self.provider_auth.clone().expect("the selector was open");
-                    let outcome = auth.0.login(&provider, Some(&api_key)).await;
-                    self.apply_auth_outcome(outcome, &provider.id, view).await;
-                    // TS `onLoginCompleted`: re-check the Anthropic
-                    // subscription warning after credentials change -- the
-                    // credential's shape decides (a plain API key never
-                    // warns).
-                    self.maybe_warn_anthropic_subscription_auth_if_subscribed(
-                        Some(provider.id.as_str()),
-                        view,
-                    )
-                    .await;
-                } else {
-                    let auth = self.provider_auth.clone().expect("the selector was open");
-                    if provider.id.starts_with("mcp:")
-                        || crate::provider_auth::SUBSCRIPTION_PROVIDER_IDS
-                            .contains(&provider.id.as_str())
-                    {
-                        self.start_provider_panel_login(&provider, auth, view);
-                    } else {
-                        // The menu marks unported subscription rows
-                        // unavailable and Enter never selects them; a row
-                        // reaching here answers the silent cancel -- no
-                        // after-selection error wall.
-                        let outcome = auth.0.login(&provider, None).await;
-                        self.apply_auth_outcome(outcome, &provider.id, view).await;
-                    }
-                }
-            }
-            AuthSelectorAction::Logout { provider } => {
-                view.provider_auth = None;
-                // The settled outcome drops any parked model sign-in
-                // (`apply_auth_outcome` consumes it), so a logout never
-                // leaves a model waiting on the credential it removed.
-                let auth = self.provider_auth.clone().expect("the selector was open");
-                let outcome = auth
-                    .0
-                    .logout(&provider.id, provider.account.as_deref())
-                    .await;
-                self.apply_auth_outcome(outcome, &provider.id, view).await;
-            }
-        }
-        self.dirty = true;
-    }
-
-    /// Enter on a panel-driven login row (the MCP OAuth logins, the
-    /// Codex Subscription login): mount the inline
-    /// auth panel (TS `showAuthPanel` mounts the login dialog as the
-    /// flow starts) and spawn the flow against it. The flow's requests
-    /// fold into the panel through the run loop's channel arm; the
-    /// settled outcome lands the same way (the flow never touches the
-    /// terminal). Flows that check the cooperative cancel (#2770: the
-    /// codex subscription login) arm its shared flag so Esc/ctrl+c on
-    /// the mounted panel ends the flow without writing credentials.
-    fn start_provider_panel_login(
-        &mut self,
-        provider: &crate::provider_auth::ProviderRow,
-        auth: crate::provider_auth::ProviderAuthCommandsHandle,
-        view: &mut AgentView,
-    ) {
-        let panel = crate::auth_panel::AuthPanelHandle::new(self.auth_panel_notes.clone());
-        let mut session_dialog =
-            crate::auth_panel::AuthPanel::new(format!("Login to {}", provider.name));
-        session_dialog.set_cancel_signal(panel.cancel_signal());
-        view.auth_panel = Some(session_dialog);
-        // A still-running previous flow ends before its replacement arms:
-        // its flag marks the blocking body out of the way, and its late
-        // settle is skipped below so it can never close the newer panel.
-        if let Some(previous) = self.auth_panel_cancel.take() {
-            previous.store(true, std::sync::atomic::Ordering::Relaxed);
-        }
-        self.auth_panel_cancel = crate::provider_auth::SUBSCRIPTION_PROVIDER_IDS
-            .contains(&provider.id.as_str())
-            .then(|| panel.cancel_flag());
-        let provider = provider.clone();
-        tokio::spawn(async move {
-            let outcome = auth.0.login_on_panel(&provider, panel.clone()).await;
-            // The driving surface already exited (Esc, or a newer login
-            // re-armed): the panel is unmounted, the outcome is cancelled
-            // or errored by the flow's own checks, and applying a stale
-            // settle would close the NEWER flow's panel -- so it never
-            // lands (TS the cancelled dialog's outcome is dropped with
-            // the dialog).
-            if !panel.cancelled() {
-                panel.send(crate::auth_panel::AuthPanelRequest::ProviderSettled {
-                    provider: provider.id.clone(),
-                    outcome,
-                });
-            }
+    self.auth_panel_cancel = crate::provider_auth::SUBSCRIPTION_PROVIDER_IDS
+      .contains(&provider.id.as_str())
+      .then(|| panel.cancel_flag());
+    let provider = provider.clone();
+    tokio::spawn(async move {
+      let outcome = auth.0.login_on_panel(&provider, panel.clone()).await;
+      // The driving surface already exited (Esc, or a newer login
+      // re-armed): the panel is unmounted, the outcome is cancelled
+      // or errored by the flow's own checks, and applying a stale
+      // settle would close the NEWER flow's panel -- so it never
+      // lands (TS the cancelled dialog's outcome is dropped with
+      // the dialog).
+      if !panel.cancelled() {
+        panel.send(crate::auth_panel::AuthPanelRequest::ProviderSettled {
+          provider: provider.id.clone(),
+          outcome,
         });
-    }
+      }
+    });
+  }
 
-    pub(super) fn cancel_auth_panel(&mut self, view: &mut AgentView) {
-        // A cancel key on the mounted panel ends it (TS `cancel()` closes
-        // the dialog): the armed flag marks the blocking body (#2770 -- no
-        // credential write after the exit), every flow reads its own
-        // dropped oneshot or cooperative flag as the silent cancel, and
-        // the panel unmounts immediately so a cancelled login never
-        // strands the frame.
-        // Only the binding match unmounts (the same check
-        // `AuthPanel::handle_key` marks cancellation by): a raw
-        // ctrl+c with the binding remapped away is an unhandled
-        // key, not a cancel -- unmounting without marking leaves a
-        // live flow that can persist credentials (#2845 review).
-        if let Some(cancel) = self.auth_panel_cancel.take() {
-            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+  pub(super) fn cancel_auth_panel(&mut self, view: &mut AgentView) {
+    // A cancel key on the mounted panel ends it (TS `cancel()` closes
+    // the dialog): the armed flag marks the blocking body (#2770 -- no
+    // credential write after the exit), every flow reads its own
+    // dropped oneshot or cooperative flag as the silent cancel, and
+    // the panel unmounts immediately so a cancelled login never
+    // strands the frame.
+    // Only the binding match unmounts (the same check
+    // `AuthPanel::handle_key` marks cancellation by): a raw
+    // ctrl+c with the binding remapped away is an unhandled
+    // key, not a cancel -- unmounting without marking leaves a
+    // live flow that can persist credentials (#2845 review).
+    if let Some(cancel) = self.auth_panel_cancel.take() {
+      cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    view.auth_panel = None;
+  }
+
+  /// One flow outcome (TS `completeProviderAuthentication`'s status vs
+  /// the flow's error row). The parked model sign-in is consumed by the
+  /// outcome: a successful login of its provider retries the switch;
+  /// a failed or cancelled flow -- or a settled login for a different
+  /// provider, which abandons the route the user left -- drops the park
+  /// (the outcome's own rows render as usual).
+  pub(crate) async fn apply_auth_outcome(
+    &mut self,
+    outcome: crate::provider_auth::ProviderAuthOutcome,
+    provider: &str,
+    view: &mut AgentView,
+  ) {
+    let parked = self
+      .pending_model_sign_in
+      .take()
+      .filter(|pending| pending.provider == provider);
+    match outcome {
+      crate::provider_auth::ProviderAuthOutcome::Status(message) => {
+        self.note(&message, view);
+        if let Some(pending) = parked {
+          self.finish_model_sign_in(pending, view).await;
         }
-        view.auth_panel = None;
-    }
-
-    /// One flow outcome (TS `completeProviderAuthentication`'s status vs
-    /// the flow's error row). The parked model sign-in is consumed by the
-    /// outcome: a successful login of its provider retries the switch;
-    /// a failed or cancelled flow -- or a settled login for a different
-    /// provider, which abandons the route the user left -- drops the park
-    /// (the outcome's own rows render as usual).
-    pub(crate) async fn apply_auth_outcome(
-        &mut self,
-        outcome: crate::provider_auth::ProviderAuthOutcome,
-        provider: &str,
-        view: &mut AgentView,
-    ) {
-        let parked = self
-            .pending_model_sign_in
-            .take()
-            .filter(|pending| pending.provider == provider);
-        match outcome {
-            crate::provider_auth::ProviderAuthOutcome::Status(message) => {
-                self.note(&message, view);
-                if let Some(pending) = parked {
-                    self.finish_model_sign_in(pending, view).await;
-                }
-                // A landed login or logout may change the auth scope the
-                // daemon's catalog refreshes under: re-fetch now so the
-                // next open serves the new account's view. The parked
-                // sign-in arm already fires one (both are harmless: the
-                // daemon's AuthChange detector forces the same gated,
-                // idempotent refresh).
-                self.spawn_model_catalog_refresh();
-            }
-            // The failed and cancelled flows drop the park above (the
-            // `take`); their own rows render as usual.
-            crate::provider_auth::ProviderAuthOutcome::Error(message) => {
-                self.error_row(&message, view);
-            }
-            // A cancelled flow stays silent (the TS cancelled state shows
-            // no row either).
-            crate::provider_auth::ProviderAuthOutcome::Cancelled => {}
-        }
-    }
-
-    /// One paste payload while the inline auth panel owns the frame: the
-    /// payload lands in the panel's mounted paste field -- never in the
-    /// hidden editor behind the panel, where a later Enter could submit
-    /// the secret as a prompt.
-    pub(crate) fn paste_to_auth_panel(&mut self, text: &str, view: &mut AgentView) {
-        if let Some(panel) = view.auth_panel.as_mut() {
-            panel.handle_paste(text);
-        }
-        self.dirty = true;
-    }
-
-    /// One request from a login flow driving the inline auth panel (the
-    /// run loop's channel arm folds it in): the render requests mount
-    /// into the panel (a request with no mounted panel cancels its flow
-    /// -- the dropped oneshot reply, the same contract a closed terminal
-    /// input had); the settled requests unmount the panel and apply the
-    /// outcome (a flow that never needed input -- the credential-reuse
-    /// paths -- still settles).
-    pub(crate) async fn apply_auth_panel_request(
-        &mut self,
-        request: crate::auth_panel::AuthPanelRequest,
-        view: &mut AgentView,
-    ) {
-        use crate::auth_panel::AuthPanelRequest;
-        match request {
-            AuthPanelRequest::Progress { message } => {
-                if let Some(panel) = view.auth_panel.as_mut() {
-                    panel.push_progress(&message);
-                }
-            }
-            AuthPanelRequest::Waiting { message } => {
-                if let Some(panel) = view.auth_panel.as_mut() {
-                    panel.push_waiting(&message);
-                }
-            }
-            AuthPanelRequest::AuthUrl { url, instructions } => {
-                if let Some(panel) = view.auth_panel.as_mut() {
-                    panel.show_auth_url(url, instructions);
-                }
-            }
-            AuthPanelRequest::Notice { message } => {
-                if let Some(panel) = view.auth_panel.as_mut() {
-                    panel.show_notice(&message);
-                }
-            }
-            AuthPanelRequest::PastePrompt {
-                prompt,
-                tone,
-                style,
-                allow_empty,
-                reply,
-            } => {
-                if let Some(panel) = view.auth_panel.as_mut() {
-                    panel.mount_paste(&prompt, tone, style, allow_empty, reply);
-                }
-            }
-            AuthPanelRequest::ProviderSettled { provider, outcome } => {
-                self.auth_panel_cancel = None;
-                view.auth_panel = None;
-                // TS `onLoginCompleted` fires on a COMPLETED login: a
-                // cancelled or errored flow never draws the warning (and
-                // never consumes the once-per-session gate).
-                let completed = matches!(
-                    outcome,
-                    crate::provider_auth::ProviderAuthOutcome::Status(_)
-                );
-                self.apply_auth_outcome(outcome, &provider, view).await;
-                if completed {
-                    self.maybe_warn_anthropic_subscription_auth(&provider, view);
-                }
-            }
-            AuthPanelRequest::McpSettled { note } => {
-                view.auth_panel = None;
-                self.note(&note, view);
-            }
-        }
-        self.dirty = true;
-    }
-
-    /// `/mcp` (menu-only: the bare command opens the inline connections
-    /// view; a submitted argument is the usage error; the view resolves
-    /// its own auth through the internal seam).
-    pub(crate) async fn handle_mcp_command(
-        &mut self,
-        resolved: &eukhe_types::slash_commands::ResolvedSlashCommand,
-        view: &mut AgentView,
-    ) {
-        // `/mcp` is menu-only: the TS `handleMcpCommand` typed subcommands
-        // (login/logout/...) are deliberately removed -- the connections
-        // view resolves its own auth internally, and a submitted argument
-        // is the usage error. A partial + Tab opens the view filtered.
-        if !resolved.args.trim().is_empty() {
-            view.editor
-                .set_text(&format!("/{} {}", resolved.original_name, resolved.args));
-            self.error_row("Usage: /mcp (Tab filters the menu)", view);
-            return;
-        }
-        self.open_mcp_view("/mcp", view, "").await;
-    }
-
-    /// Run one internal MCP auth request (the `/mcp` view's resolution):
-    /// mount the inline auth panel (TS the login dialog / token paste
-    /// panel mounts as the flow starts) and spawn the command against
-    /// it; the settled line folds in through the panel channel. An
-    /// unavailable auth client reports the TS note.
-    pub(crate) fn run_mcp_auth(&mut self, view: &mut AgentView) {
-        let Some(intent) = self.pending_mcp_auth.take() else {
-            return;
-        };
-        let Some(auth) = self.client_auth.clone() else {
-            self.note("/mcp is not available in this client yet", view);
-            return;
-        };
-        let panel = crate::auth_panel::AuthPanelHandle::new(self.auth_panel_notes.clone());
-        let mut mcp_dialog = crate::auth_panel::AuthPanel::new(intent.title);
-        mcp_dialog.set_cancel_signal(panel.cancel_signal());
-        view.auth_panel = Some(mcp_dialog);
-        let args = intent.args;
-        tokio::spawn(async move {
-            let note =
-                crate::client_auth::run_mcp_auth_command(auth.0.as_ref(), &args, panel.clone())
-                    .await;
-            panel.send(crate::auth_panel::AuthPanelRequest::McpSettled { note });
-        });
-    }
-
-    /// Open the inline `/mcp` connections view over the daemon's
-    /// `get_mcp_connections` roster, its filter prefilled with `search`
-    /// (the Tab-intercepted partial). The daemon answers from local state
-    /// (the roster and the resolved catalog views, no kernel round-trip),
-    /// so the open is as instant as the TS picker's and the ordinary
-    /// request deadline applies.
-    /// `command` names the entry the user ran (`/mcp` or `/plugins`), so a
-    /// failed roster load reports the command that failed.
-    pub(crate) async fn open_mcp_view(
-        &mut self,
-        command: &str,
-        view: &mut AgentView,
-        search: &str,
-    ) {
-        let data = match self
-            .bounded_request(
-                Duration::from_millis(UI_REQUEST_TIMEOUT_MS),
-                DaemonCommand::GetMcpConnections {
-                    id: None,
-                    active_session_id: self.active_session_id.clone(),
-                    rest: Map::default(),
-                },
-            )
-            .await
-        {
-            Ok(data) => data,
-            Err(error) => {
-                self.note(&format!("{command} failed: {error:#}"), view);
-                return;
-            }
-        };
-        let mut mcp_view = crate::mcp_view::McpView::from_response(
-            &data,
-            picker_viewport_rows(view.terminal_rows()),
-        );
-        if !search.trim().is_empty() {
-            mcp_view.set_search(search);
-        }
-        view.mcp_view = Some(mcp_view);
-        self.dirty = true;
-    }
-
-    /// One key press while the `/mcp` connections view is open: Esc or
-    /// Ctrl+C close it; Enter (or the paste flow) resolves the selected
-    /// connection by parking `pending_mcp_auth`, which the input loop
-    /// mounts the inline auth panel for once the key handler returns;
-    /// everything else navigates or edits the search field.
-    pub(super) fn apply_mcp_view_action(
-        &mut self,
-        action: crate::mcp_view::McpViewAction,
-        view: &mut AgentView,
-    ) {
-        use crate::mcp_view::McpViewAction;
-
-        let intent = match action {
-            McpViewAction::None => return,
-            McpViewAction::Cancel => None,
-            McpViewAction::Select { server, label } => Some(McpAuthIntent {
-                args: format!("login {server}"),
-                title: format!("Login to {label}"),
-            }),
-            McpViewAction::Paste { server, label } => Some(McpAuthIntent {
-                args: format!("paste {server}"),
-                title: format!("Connect {label}"),
-            }),
-        };
-        view.mcp_view = None;
-        self.dirty = true;
-        // Tab leaves the typed partial behind. Only resolution consumes it;
-        // cancellation and a restored queue draft both keep the editor.
-        let restored = self.picker_restored_draft;
-        self.picker_restored_draft = false;
-        if let Some(intent) = intent {
-            if !restored {
-                view.editor.set_text("");
-            }
-            self.pending_mcp_auth = Some(intent);
-        }
-    }
-
-    /// Route a picked model whose provider is not signed in to the
-    /// provider sign-in flow (TS `ensureModelProviderConfigured`): park
-    /// the selection (with the `scope` of its switch), then mount the
-    /// `/login` provider menu preselected on the provider's row -- a
-    /// successful login retries the switch automatically, a cancelled or
-    /// failed login leaves it parked off. A provider without a login row
-    /// keeps the TS external-config error.
-    pub(crate) async fn begin_model_sign_in(
-        &mut self,
-        applied: &ModelSelectionApplied,
-        scope: SwitchScope,
-        view: &mut AgentView,
-    ) {
-        let provider = &applied.provider;
-        let model_id = &applied.model_id;
-        let Some(auth) = self.provider_auth.clone() else {
-            self.error_row(
-                &format!("Authentication for {provider} must be configured externally."),
-                view,
-            );
-            return;
-        };
-        let rows = auth.0.login_options().await;
-        if !rows.iter().any(|row| row.id == applied.provider) {
-            self.error_row(
-                &format!("Authentication for {provider} must be configured externally."),
-                view,
-            );
-            return;
-        }
-        self.pending_model_sign_in = Some(PendingModelSignIn {
-            provider: provider.clone(),
-            model_id: model_id.clone(),
-            effort: applied.effort.clone(),
-            scope,
-        });
-        self.note(
-            &format!("Sign in to {provider} to use {provider}/{model_id}"),
-            view,
-        );
-        // The picker's Apply arm already settled the editor (the command
-        // partial cleared, a restored draft kept) -- the sign-in route never
-        // rewrites it.
-        let mut selector =
-            crate::provider_auth::ProviderAuthSelector::new(AuthSelectorKind::Login, rows);
-        selector.preselect_provider(provider);
-        view.provider_auth = Some(selector);
-        self.dirty = true;
-    }
-
-    /// The parked sign-in's retry (TS `completeModelSelection` after a
-    /// successful `loginProvider`): refresh the catalog (the picker's
-    /// "require sign in" marks clear), retry the switch exactly once --
-    /// a still-unavailable provider keeps TS's post-login refusal -- and
-    /// apply the parked effort only after the switch lands.
-    async fn finish_model_sign_in(&mut self, pending: PendingModelSignIn, view: &mut AgentView) {
-        let PendingModelSignIn {
-            provider,
-            model_id,
-            effort,
-            scope,
-        } = pending;
+        // A landed login or logout may change the auth scope the
+        // daemon's catalog refreshes under: re-fetch now so the
+        // next open serves the new account's view. The parked
+        // sign-in arm already fires one (both are harmless: the
+        // daemon's AuthChange detector forces the same gated,
+        // idempotent refresh).
         self.spawn_model_catalog_refresh();
-        match self.try_set_model(&provider, &model_id, scope, view).await {
-            SetModelOutcome::Switched => {
-                if let Some(level) = &effort {
-                    self.apply_thinking_level(level, view).await;
-                }
-            }
-            // The login succeeded but the provider still refuses the
-            // switch: TS's post-login re-check message (never a second
-            // sign-in route).
-            SetModelOutcome::NeedsSignIn => {
-                self.error_row(
-                    &format!("Authentication completed, but {provider} is still unavailable."),
-                    view,
-                );
-            }
-            SetModelOutcome::Failed => {}
-        }
+      }
+      // The failed and cancelled flows drop the park above (the
+      // `take`); their own rows render as usual.
+      crate::provider_auth::ProviderAuthOutcome::Error(message) => {
+        self.error_row(&message, view);
+      }
+      // A cancelled flow stays silent (the TS cancelled state shows
+      // no row either).
+      crate::provider_auth::ProviderAuthOutcome::Cancelled => {}
     }
+  }
+
+  /// One paste payload while the inline auth panel owns the frame: the
+  /// payload lands in the panel's mounted paste field -- never in the
+  /// hidden editor behind the panel, where a later Enter could submit
+  /// the secret as a prompt.
+  pub(crate) fn paste_to_auth_panel(&mut self, text: &str, view: &mut AgentView) {
+    if let Some(panel) = view.auth_panel.as_mut() {
+      panel.handle_paste(text);
+    }
+    self.dirty = true;
+  }
+
+  /// One request from a login flow driving the inline auth panel (the
+  /// run loop's channel arm folds it in): the render requests mount
+  /// into the panel (a request with no mounted panel cancels its flow
+  /// -- the dropped oneshot reply, the same contract a closed terminal
+  /// input had); the settled requests unmount the panel and apply the
+  /// outcome (a flow that never needed input -- the credential-reuse
+  /// paths -- still settles).
+  pub(crate) async fn apply_auth_panel_request(
+    &mut self,
+    request: crate::auth_panel::AuthPanelRequest,
+    view: &mut AgentView,
+  ) {
+    use crate::auth_panel::AuthPanelRequest;
+    match request {
+      AuthPanelRequest::Progress { message } => {
+        if let Some(panel) = view.auth_panel.as_mut() {
+          panel.push_progress(&message);
+        }
+      }
+      AuthPanelRequest::Waiting { message } => {
+        if let Some(panel) = view.auth_panel.as_mut() {
+          panel.push_waiting(&message);
+        }
+      }
+      AuthPanelRequest::AuthUrl { url, instructions } => {
+        if let Some(panel) = view.auth_panel.as_mut() {
+          panel.show_auth_url(url, instructions);
+        }
+      }
+      AuthPanelRequest::Notice { message } => {
+        if let Some(panel) = view.auth_panel.as_mut() {
+          panel.show_notice(&message);
+        }
+      }
+      AuthPanelRequest::PastePrompt {
+        prompt,
+        tone,
+        style,
+        allow_empty,
+        reply,
+      } => {
+        if let Some(panel) = view.auth_panel.as_mut() {
+          panel.mount_paste(&prompt, tone, style, allow_empty, reply);
+        }
+      }
+      AuthPanelRequest::ProviderSettled { provider, outcome } => {
+        self.auth_panel_cancel = None;
+        view.auth_panel = None;
+        // TS `onLoginCompleted` fires on a COMPLETED login: a
+        // cancelled or errored flow never draws the warning (and
+        // never consumes the once-per-session gate).
+        let completed = matches!(
+          outcome,
+          crate::provider_auth::ProviderAuthOutcome::Status(_)
+        );
+        self.apply_auth_outcome(outcome, &provider, view).await;
+        if completed {
+          self.maybe_warn_anthropic_subscription_auth(&provider, view);
+        }
+      }
+      AuthPanelRequest::McpSettled { note } => {
+        view.auth_panel = None;
+        self.note(&note, view);
+      }
+    }
+    self.dirty = true;
+  }
+
+  /// `/mcp` (menu-only: the bare command opens the inline connections
+  /// view; a submitted argument is the usage error; the view resolves
+  /// its own auth through the internal seam).
+  pub(crate) async fn handle_mcp_command(
+    &mut self,
+    resolved: &eukhe_types::slash_commands::ResolvedSlashCommand,
+    view: &mut AgentView,
+  ) {
+    // `/mcp` is menu-only: the TS `handleMcpCommand` typed subcommands
+    // (login/logout/...) are deliberately removed -- the connections
+    // view resolves its own auth internally, and a submitted argument
+    // is the usage error. A partial + Tab opens the view filtered.
+    if !resolved.args.trim().is_empty() {
+      view
+        .editor
+        .set_text(&format!("/{} {}", resolved.original_name, resolved.args));
+      self.error_row("Usage: /mcp (Tab filters the menu)", view);
+      return;
+    }
+    self.open_mcp_view("/mcp", view, "").await;
+  }
+
+  /// Run one internal MCP auth request (the `/mcp` view's resolution):
+  /// mount the inline auth panel (TS the login dialog / token paste
+  /// panel mounts as the flow starts) and spawn the command against
+  /// it; the settled line folds in through the panel channel. An
+  /// unavailable auth client reports the TS note.
+  pub(crate) fn run_mcp_auth(&mut self, view: &mut AgentView) {
+    let Some(intent) = self.pending_mcp_auth.take() else {
+      return;
+    };
+    let Some(auth) = self.client_auth.clone() else {
+      self.note("/mcp is not available in this client yet", view);
+      return;
+    };
+    let panel = crate::auth_panel::AuthPanelHandle::new(self.auth_panel_notes.clone());
+    let mut mcp_dialog = crate::auth_panel::AuthPanel::new(intent.title);
+    mcp_dialog.set_cancel_signal(panel.cancel_signal());
+    view.auth_panel = Some(mcp_dialog);
+    let args = intent.args;
+    tokio::spawn(async move {
+      let note =
+        crate::client_auth::run_mcp_auth_command(auth.0.as_ref(), &args, panel.clone()).await;
+      panel.send(crate::auth_panel::AuthPanelRequest::McpSettled { note });
+    });
+  }
+
+  /// Open the inline `/mcp` connections view over the daemon's
+  /// `get_mcp_connections` roster, its filter prefilled with `search`
+  /// (the Tab-intercepted partial). The daemon answers from local state
+  /// (the roster and the resolved catalog views, no kernel round-trip),
+  /// so the open is as instant as the TS picker's and the ordinary
+  /// request deadline applies.
+  /// `command` names the entry the user ran (`/mcp` or `/plugins`), so a
+  /// failed roster load reports the command that failed.
+  pub(crate) async fn open_mcp_view(&mut self, command: &str, view: &mut AgentView, search: &str) {
+    let data = match self
+      .bounded_request(
+        Duration::from_millis(UI_REQUEST_TIMEOUT_MS),
+        DaemonCommand::GetMcpConnections {
+          id: None,
+          active_session_id: self.active_session_id.clone(),
+          rest: Map::default(),
+        },
+      )
+      .await
+    {
+      Ok(data) => data,
+      Err(error) => {
+        self.note(&format!("{command} failed: {error:#}"), view);
+        return;
+      }
+    };
+    let mut mcp_view =
+      crate::mcp_view::McpView::from_response(&data, picker_viewport_rows(view.terminal_rows()));
+    if !search.trim().is_empty() {
+      mcp_view.set_search(search);
+    }
+    view.mcp_view = Some(mcp_view);
+    self.dirty = true;
+  }
+
+  /// One key press while the `/mcp` connections view is open: Esc or
+  /// Ctrl+C close it; Enter (or the paste flow) resolves the selected
+  /// connection by parking `pending_mcp_auth`, which the input loop
+  /// mounts the inline auth panel for once the key handler returns;
+  /// everything else navigates or edits the search field.
+  pub(super) fn apply_mcp_view_action(
+    &mut self,
+    action: crate::mcp_view::McpViewAction,
+    view: &mut AgentView,
+  ) {
+    use crate::mcp_view::McpViewAction;
+
+    let intent = match action {
+      McpViewAction::None => return,
+      McpViewAction::Cancel => None,
+      McpViewAction::Select { server, label } => Some(McpAuthIntent {
+        args: format!("login {server}"),
+        title: format!("Login to {label}"),
+      }),
+      McpViewAction::Paste { server, label } => Some(McpAuthIntent {
+        args: format!("paste {server}"),
+        title: format!("Connect {label}"),
+      }),
+    };
+    view.mcp_view = None;
+    self.dirty = true;
+    // Tab leaves the typed partial behind. Only resolution consumes it;
+    // cancellation and a restored queue draft both keep the editor.
+    let restored = self.picker_restored_draft;
+    self.picker_restored_draft = false;
+    if let Some(intent) = intent {
+      if !restored {
+        view.editor.set_text("");
+      }
+      self.pending_mcp_auth = Some(intent);
+    }
+  }
+
+  /// Route a picked model whose provider is not signed in to the
+  /// provider sign-in flow (TS `ensureModelProviderConfigured`): park
+  /// the selection (with the `scope` of its switch), then mount the
+  /// `/login` provider menu preselected on the provider's row -- a
+  /// successful login retries the switch automatically, a cancelled or
+  /// failed login leaves it parked off. A provider without a login row
+  /// keeps the TS external-config error.
+  pub(crate) async fn begin_model_sign_in(
+    &mut self,
+    applied: &ModelSelectionApplied,
+    scope: SwitchScope,
+    view: &mut AgentView,
+  ) {
+    let provider = &applied.provider;
+    let model_id = &applied.model_id;
+    let Some(auth) = self.provider_auth.clone() else {
+      self.error_row(
+        &format!("Authentication for {provider} must be configured externally."),
+        view,
+      );
+      return;
+    };
+    let rows = auth.0.login_options().await;
+    if !rows.iter().any(|row| row.id == applied.provider) {
+      self.error_row(
+        &format!("Authentication for {provider} must be configured externally."),
+        view,
+      );
+      return;
+    }
+    self.pending_model_sign_in = Some(PendingModelSignIn {
+      provider: provider.clone(),
+      model_id: model_id.clone(),
+      effort: applied.effort.clone(),
+      scope,
+    });
+    self.note(
+      &format!("Sign in to {provider} to use {provider}/{model_id}"),
+      view,
+    );
+    // The picker's Apply arm already settled the editor (the command
+    // partial cleared, a restored draft kept) -- the sign-in route never
+    // rewrites it.
+    let mut selector =
+      crate::provider_auth::ProviderAuthSelector::new(AuthSelectorKind::Login, rows);
+    selector.preselect_provider(provider);
+    view.provider_auth = Some(selector);
+    self.dirty = true;
+  }
+
+  /// The parked sign-in's retry (TS `completeModelSelection` after a
+  /// successful `loginProvider`): refresh the catalog (the picker's
+  /// "require sign in" marks clear), retry the switch exactly once --
+  /// a still-unavailable provider keeps TS's post-login refusal -- and
+  /// apply the parked effort only after the switch lands.
+  async fn finish_model_sign_in(&mut self, pending: PendingModelSignIn, view: &mut AgentView) {
+    let PendingModelSignIn {
+      provider,
+      model_id,
+      effort,
+      scope,
+    } = pending;
+    self.spawn_model_catalog_refresh();
+    match self.try_set_model(&provider, &model_id, scope, view).await {
+      SetModelOutcome::Switched => {
+        if let Some(level) = &effort {
+          self.apply_thinking_level(level, view).await;
+        }
+      }
+      // The login succeeded but the provider still refuses the
+      // switch: TS's post-login re-check message (never a second
+      // sign-in route).
+      SetModelOutcome::NeedsSignIn => {
+        self.error_row(
+          &format!("Authentication completed, but {provider} is still unavailable."),
+          view,
+        );
+      }
+      SetModelOutcome::Failed => {}
+    }
+  }
 }
 
 /// The `/mcp` view's parked auth request: the auth-args form (e.g.
@@ -630,6 +616,6 @@ impl SessionUi {
 /// `Login to {label}` for the login dialog, `Connect {label}` for the
 /// token paste panel).
 pub(crate) struct McpAuthIntent {
-    pub(crate) args: String,
-    pub(crate) title: String,
+  pub(crate) args: String,
+  pub(crate) title: String,
 }

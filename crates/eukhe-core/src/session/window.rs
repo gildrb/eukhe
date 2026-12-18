@@ -19,131 +19,131 @@ const CHUNK_BYTES: usize = 64 * 1024;
 /// Actual source read ranges and sidecar bytes for this open.
 #[derive(Default, Clone, Debug)]
 pub struct WindowReadStats {
-    pub jsonl_bytes: u64,
-    pub jsonl_ranges: Vec<(u64, u64)>,
-    pub cache_bytes: u64,
-    pub cache_hit: bool,
+  pub jsonl_bytes: u64,
+  pub jsonl_ranges: Vec<(u64, u64)>,
+  pub cache_bytes: u64,
+  pub cache_hit: bool,
 }
 
 struct ReverseLines {
-    file: std::fs::File,
-    position: u64,
-    pending: Vec<u8>,
-    reads: WindowReadStats,
-    line_start: u64,
+  file: std::fs::File,
+  position: u64,
+  pending: Vec<u8>,
+  reads: WindowReadStats,
+  line_start: u64,
 }
 
 impl ReverseLines {
-    fn next(&mut self) -> io::Result<Option<Vec<u8>>> {
-        let mut pieces = Vec::new();
-        loop {
-            if let Some(index) = self.pending.iter().rposition(|byte| *byte == b'\n') {
-                let mut line = self.pending.split_off(index + 1);
-                self.pending.pop();
-                self.line_start = self.position + self.pending.len() as u64 + 1;
-                line.extend(pieces.into_iter().rev().flatten());
-                if !line.is_empty() {
-                    return Ok(Some(line));
-                }
-                pieces = Vec::new();
-                continue;
-            }
-            pieces.push(std::mem::take(&mut self.pending));
-            if self.position == 0 {
-                self.line_start = 0;
-                let line: Vec<u8> = pieces.into_iter().rev().flatten().collect();
-                return Ok((!line.is_empty()).then_some(line));
-            }
-            let count = self.position.min(CHUNK_BYTES as u64) as usize;
-            self.position -= count as u64;
-            self.file.seek(SeekFrom::Start(self.position))?;
-            self.pending.resize(count, 0);
-            self.file.read_exact(&mut self.pending)?;
-            self.reads.jsonl_bytes += count as u64;
-            self.reads.jsonl_ranges.push((self.position, count as u64));
+  fn next(&mut self) -> io::Result<Option<Vec<u8>>> {
+    let mut pieces = Vec::new();
+    loop {
+      if let Some(index) = self.pending.iter().rposition(|byte| *byte == b'\n') {
+        let mut line = self.pending.split_off(index + 1);
+        self.pending.pop();
+        self.line_start = self.position + self.pending.len() as u64 + 1;
+        line.extend(pieces.into_iter().rev().flatten());
+        if !line.is_empty() {
+          return Ok(Some(line));
         }
+        pieces = Vec::new();
+        continue;
+      }
+      pieces.push(std::mem::take(&mut self.pending));
+      if self.position == 0 {
+        self.line_start = 0;
+        let line: Vec<u8> = pieces.into_iter().rev().flatten().collect();
+        return Ok((!line.is_empty()).then_some(line));
+      }
+      let count = self.position.min(CHUNK_BYTES as u64) as usize;
+      self.position -= count as u64;
+      self.file.seek(SeekFrom::Start(self.position))?;
+      self.pending.resize(count, 0);
+      self.file.read_exact(&mut self.pending)?;
+      self.reads.jsonl_bytes += count as u64;
+      self.reads.jsonl_ranges.push((self.position, count as u64));
     }
+  }
 }
 
 /// The row `type`s the walk tells apart; every other type is `Other`.
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
 enum EntryKind {
-    Session,
-    Message,
-    Compaction,
-    ModelChange,
-    ThinkingLevelChange,
-    ServiceTierChange,
-    SessionInfo,
-    SessionState,
-    AgentStatus,
-    GitState,
-    ChildUsageAttributed,
-    Custom,
-    #[serde(other)]
-    Other,
+  Session,
+  Message,
+  Compaction,
+  ModelChange,
+  ThinkingLevelChange,
+  ServiceTierChange,
+  SessionInfo,
+  SessionState,
+  AgentStatus,
+  GitState,
+  ChildUsageAttributed,
+  Custom,
+  #[serde(other)]
+  Other,
 }
 
 impl EntryKind {
-    /// Rows that only set the session's model, thinking level or tier.
-    fn is_setting(self) -> bool {
-        matches!(
-            self,
-            Self::ModelChange | Self::ThinkingLevelChange | Self::ServiceTierChange
-        )
-    }
+  /// Rows that only set the session's model, thinking level or tier.
+  fn is_setting(self) -> bool {
+    matches!(
+      self,
+      Self::ModelChange | Self::ThinkingLevelChange | Self::ServiceTierChange
+    )
+  }
 }
 
 /// The `customType`s the walk tells apart.
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 enum CustomKind {
-    ProviderQuotaPark,
-    ProviderQuotaResume,
-    /// [`crate::session::ANTHROPIC_WARNING_SHOWN_CUSTOM_TYPE`].
-    AnthropicSubscriptionWarningShown,
-    #[serde(other)]
-    Other,
+  ProviderQuotaPark,
+  ProviderQuotaResume,
+  /// [`crate::session::ANTHROPIC_WARNING_SHOWN_CUSTOM_TYPE`].
+  AnthropicSubscriptionWarningShown,
+  #[serde(other)]
+  Other,
 }
 
 impl CustomKind {
-    fn is_quota(self) -> bool {
-        matches!(self, Self::ProviderQuotaPark | Self::ProviderQuotaResume)
-    }
+  fn is_quota(self) -> bool {
+    matches!(self, Self::ProviderQuotaPark | Self::ProviderQuotaResume)
+  }
 }
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 enum Role {
-    User,
-    Assistant,
-    ToolResult,
-    #[serde(other)]
-    Other,
+  User,
+  Assistant,
+  ToolResult,
+  #[serde(other)]
+  Other,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Envelope<'a> {
-    #[serde(rename = "type")]
-    kind: EntryKind,
-    #[serde(borrow)]
-    id: Option<Cow<'a, str>>,
-    parent_id: Option<String>,
-    message: Option<MessageMetadata>,
-    custom_type: Option<CustomKind>,
+  #[serde(rename = "type")]
+  kind: EntryKind,
+  #[serde(borrow)]
+  id: Option<Cow<'a, str>>,
+  parent_id: Option<String>,
+  message: Option<MessageMetadata>,
+  custom_type: Option<CustomKind>,
 }
 
 /// A retained metadata row's fields the keep filter reads.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct MetadataRow<'a> {
-    #[serde(rename = "type")]
-    kind: EntryKind,
-    #[serde(borrow, default)]
-    target_id: Option<TextOrOther<'a>>,
-    custom_type: Option<CustomKind>,
+  #[serde(rename = "type")]
+  kind: EntryKind,
+  #[serde(borrow, default)]
+  target_id: Option<TextOrOther<'a>>,
+  custom_type: Option<CustomKind>,
 }
 
 /// A field read only when it is a string; any other JSON value is kept
@@ -151,94 +151,94 @@ struct MetadataRow<'a> {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum TextOrOther<'a> {
-    Text(#[serde(borrow)] Cow<'a, str>),
-    Other(serde::de::IgnoredAny),
+  Text(#[serde(borrow)] Cow<'a, str>),
+  Other(serde::de::IgnoredAny),
 }
 
 /// A child-usage attribution row's target and aggregate.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct AttributionRow<'a> {
-    #[serde(borrow)]
-    target_id: Option<Cow<'a, str>>,
-    aggregate_usage: Option<serde_json::Value>,
+  #[serde(borrow)]
+  target_id: Option<Cow<'a, str>>,
+  aggregate_usage: Option<serde_json::Value>,
 }
 
 /// The newest row of each kind the keep filter retains.
 #[derive(PartialEq, Eq, Hash)]
 enum LatestKey<'a> {
-    Kind(EntryKind),
-    Attribution(Cow<'a, str>),
+  Kind(EntryKind),
+  Attribution(Cow<'a, str>),
 }
 
 #[derive(Deserialize)]
 struct MessageMetadata {
-    role: Role,
-    provider: Option<String>,
-    model: Option<String>,
-    usage: Option<serde_json::Value>,
-    content: Option<MessageContentMetadata>,
+  role: Role,
+  provider: Option<String>,
+  model: Option<String>,
+  usage: Option<serde_json::Value>,
+  content: Option<MessageContentMetadata>,
 }
 
 enum MessageContentMetadata {
-    Blocks(Vec<ContentMetadata>),
-    Text,
+  Blocks(Vec<ContentMetadata>),
+  Text,
 }
 
 impl<'de> Deserialize<'de> for MessageContentMetadata {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct ContentVisitor;
-        impl<'de> serde::de::Visitor<'de> for ContentVisitor {
-            type Value = MessageContentMetadata;
-            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                formatter.write_str("message text or content blocks")
-            }
-            fn visit_str<E: serde::de::Error>(self, _: &str) -> Result<Self::Value, E> {
-                Ok(MessageContentMetadata::Text)
-            }
-            fn visit_seq<A: serde::de::SeqAccess<'de>>(
-                self,
-                mut seq: A,
-            ) -> Result<Self::Value, A::Error> {
-                let mut blocks = Vec::new();
-                while let Some(block) = seq.next_element()? {
-                    blocks.push(block);
-                }
-                Ok(MessageContentMetadata::Blocks(blocks))
-            }
+  fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    struct ContentVisitor;
+    impl<'de> serde::de::Visitor<'de> for ContentVisitor {
+      type Value = MessageContentMetadata;
+      fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("message text or content blocks")
+      }
+      fn visit_str<E: serde::de::Error>(self, _: &str) -> Result<Self::Value, E> {
+        Ok(MessageContentMetadata::Text)
+      }
+      fn visit_seq<A: serde::de::SeqAccess<'de>>(
+        self,
+        mut seq: A,
+      ) -> Result<Self::Value, A::Error> {
+        let mut blocks = Vec::new();
+        while let Some(block) = seq.next_element()? {
+          blocks.push(block);
         }
-        deserializer.deserialize_any(ContentVisitor)
+        Ok(MessageContentMetadata::Blocks(blocks))
+      }
     }
+    deserializer.deserialize_any(ContentVisitor)
+  }
 }
 
 #[derive(Deserialize)]
 struct ContentMetadata {
-    #[serde(rename = "type")]
-    kind: BlockKind,
+  #[serde(rename = "type")]
+  kind: BlockKind,
 }
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 enum BlockKind {
-    ToolCall,
-    #[serde(other)]
-    Other,
+  ToolCall,
+  #[serde(other)]
+  Other,
 }
 
 /// Whole-branch accounting older than the retained suffix.
 #[derive(Default, Clone, Debug, Serialize, Deserialize)]
 pub struct WindowStats {
-    pub total_messages: u64,
-    pub user_messages: u64,
-    pub assistant_messages: u64,
-    pub tool_results: u64,
-    pub tool_calls: u64,
-    pub input: u64,
-    pub output: u64,
-    pub cache_read: u64,
-    pub cache_write: u64,
-    #[serde(with = "super::window_cache::float_bits")]
-    pub cost: f64,
+  pub total_messages: u64,
+  pub user_messages: u64,
+  pub assistant_messages: u64,
+  pub tool_results: u64,
+  pub tool_calls: u64,
+  pub input: u64,
+  pub output: u64,
+  pub cache_read: u64,
+  pub cache_write: u64,
+  #[serde(with = "super::window_cache::float_bits")]
+  pub cost: f64,
 }
 
 /// One older-path assistant row's spend-relevant usage: the walk records
@@ -247,749 +247,744 @@ pub struct WindowStats {
 /// `applyChildUsageAttributions` over the discarded prefix).
 #[derive(Debug, Clone, Copy, Default)]
 struct OlderPathUsage {
-    input: u64,
-    output: u64,
-    cache_read: u64,
-    cache_write: u64,
-    cost: f64,
+  input: u64,
+  output: u64,
+  cache_read: u64,
+  cache_write: u64,
+  cost: f64,
 }
 
 impl OlderPathUsage {
-    fn from_usage(usage: &serde_json::Value) -> Self {
-        let field = |name: &str| {
-            usage
-                .get(name)
-                .and_then(serde_json::Value::as_u64)
-                .unwrap_or_default()
-        };
-        Self {
-            input: field("input"),
-            output: field("output"),
-            cache_read: field("cacheRead"),
-            cache_write: field("cacheWrite"),
-            cost: usage
-                .get("cost")
-                .and_then(|cost| cost.get("total"))
-                .and_then(serde_json::Value::as_f64)
-                .unwrap_or_default(),
-        }
+  fn from_usage(usage: &serde_json::Value) -> Self {
+    let field = |name: &str| {
+      usage
+        .get(name)
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or_default()
+    };
+    Self {
+      input: field("input"),
+      output: field("output"),
+      cache_read: field("cacheRead"),
+      cache_write: field("cacheWrite"),
+      cost: usage
+        .get("cost")
+        .and_then(|cost| cost.get("total"))
+        .and_then(serde_json::Value::as_f64)
+        .unwrap_or_default(),
     }
+  }
 }
 
 impl WindowStats {
-    /// Add one usage row, parsing it with the older-path usage rules.
-    pub fn record_usage(&mut self, usage: &serde_json::Value) {
-        self.add_spend(&OlderPathUsage::from_usage(usage));
-    }
+  /// Add one usage row, parsing it with the older-path usage rules.
+  pub fn record_usage(&mut self, usage: &serde_json::Value) {
+    self.add_spend(&OlderPathUsage::from_usage(usage));
+  }
 
-    fn add_spend(&mut self, usage: &OlderPathUsage) {
-        self.input = self.input.saturating_add(usage.input);
-        self.output = self.output.saturating_add(usage.output);
-        self.cache_read = self.cache_read.saturating_add(usage.cache_read);
-        self.cache_write = self.cache_write.saturating_add(usage.cache_write);
-        self.cost += usage.cost;
-    }
+  fn add_spend(&mut self, usage: &OlderPathUsage) {
+    self.input = self.input.saturating_add(usage.input);
+    self.output = self.output.saturating_add(usage.output);
+    self.cache_read = self.cache_read.saturating_add(usage.cache_read);
+    self.cache_write = self.cache_write.saturating_add(usage.cache_write);
+    self.cost += usage.cost;
+  }
 }
 
 /// An active compacted window plus verified settings from its older ancestry.
 /// The underlying JSONL is never rewritten by this reader.
 pub struct WindowedSessionStore {
-    path: PathBuf,
-    entries: Vec<FileEntry>,
-    raw_entries: Vec<String>,
-    message_count: usize,
-    settings: SessionContext,
-    full: bool,
-    snapshot: Snapshot,
-    reads: WindowReadStats,
-    /// The retained typed rows and raw lines were handed to the owning
-    /// [`super::manager::SessionManager`] ([`Self::take_retained`]): the
-    /// window still folds appends into its snapshot stats and serves its
-    /// settings/metadata lookups, but its transcript context is the
-    /// manager's `file_entries` — keeping a second resident copy of the
-    /// retained bodies here measured as ~29.5MiB of wire-equivalent
-    /// duplication on the 10MiB canonical fixture (worker-rss census,
-    /// 2026-09-26), and every retained row is re-derivable from the
-    /// JSONL file itself.
-    detached: bool,
+  path: PathBuf,
+  entries: Vec<FileEntry>,
+  raw_entries: Vec<String>,
+  message_count: usize,
+  settings: SessionContext,
+  full: bool,
+  snapshot: Snapshot,
+  reads: WindowReadStats,
+  /// The retained typed rows and raw lines were handed to the owning
+  /// [`super::manager::SessionManager`] ([`Self::take_retained`]): the
+  /// window still folds appends into its snapshot stats and serves its
+  /// settings/metadata lookups, but its transcript context is the
+  /// manager's `file_entries` — keeping a second resident copy of the
+  /// retained bodies here measured as ~29.5MiB of wire-equivalent
+  /// duplication on the 10MiB canonical fixture (worker-rss census,
+  /// 2026-09-26), and every retained row is re-derivable from the
+  /// JSONL file itself.
+  detached: bool,
 }
 
 impl WindowedSessionStore {
-    /// Return `None` for old schemas, torn rows, or ambiguous ancestry so callers
-    /// can use their ordinary full reader. No size or message-count admission cap.
-    ///
-    /// # Errors
-    ///
-    /// Returns the underlying I/O error when the session file cannot be
-    /// opened or read, or when a retained metadata row cannot be re-parsed.
-    /// Old schemas, torn rows, and ambiguous ancestry yield `Ok(None)`, not
-    /// an error.
-    ///
-    /// # Panics
-    ///
-    /// Two internal `expect`s cannot fire: retained window rows reach their
-    /// push only after a successful parse (an unparsable row returns
-    /// `Ok(None)` first), and the header `expect` runs only after the
-    /// deconstruction above proved it present.
-    pub fn open(path: &Path) -> io::Result<Option<Self>> {
-        let mut file = std::fs::File::open(path)?;
-        let generation = Generation::of(&file.metadata()?);
-        let size = file.metadata()?.len();
-        let mut reads = WindowReadStats::default();
-        if let Some(snapshot) = window_cache::load(path, &file, &mut reads) {
-            if let Some(store) = Self::from_snapshot(path, &mut file, snapshot, reads.clone())? {
-                return Ok(Some(store));
-            }
-        }
-        if size == 0 {
-            return Ok(None);
-        }
-        // Appending to an unterminated row would merge two JSON records.
-        // Let the ordinary repair/rewrite path handle this file instead.
-        file.seek(SeekFrom::End(-1))?;
-        let mut last = [0];
-        file.read_exact(&mut last)?;
-        if last[0] != b'\n' {
-            return Ok(None);
-        }
-        reads.jsonl_bytes += 1;
-        reads.jsonl_ranges.push((size - 1, 1));
-        let mut reader = ReverseLines {
-            file,
-            position: size,
-            pending: Vec::new(),
-            line_start: 0,
-            reads,
-        };
-        let mut retained = Vec::new();
-        let mut raw_entries = Vec::new();
-        let mut metadata_entries = Vec::new();
-        let mut message_count = 0;
-        let mut older_path_stats = WindowStats::default();
-        let mut older_usage: Vec<(String, OlderPathUsage)> = Vec::new();
-        let mut older_aggregates: HashMap<String, OlderPathUsage> = HashMap::new();
-        let mut first_user_line = None;
-        let mut expected: Option<String> = None;
-        let mut leaf_id = None;
-        let mut first_kept = None;
-        let mut retained_start = 0;
-        let mut compaction_count = 0;
-        let mut non_bootstrap = false;
-        // The Anthropic subscription warning's once-per-session-lifecycle
-        // gate: set when the walk meets the marked-shown custom row (any
-        // position on the active branch hydrates it).
-        let mut anthropic_warning_shown = false;
-        let mut window_done = false;
-        let mut seen = HashSet::new();
-        let mut thinking = None;
-        let mut tier = None;
-        let mut model = None;
-        // The model in effect at the retained-window boundary (the newest
-        // `model_change` in the discarded prefix): the per-model usage fold
-        // seeds its timeline with this — not `model`, which ends up as the
-        // leaf's model.
-        let mut boundary_model = None;
-        let mut header = None;
-        while let Some(line) = reader.next()? {
-            let Ok(text) = std::str::from_utf8(&line) else {
-                return Ok(None);
-            };
-            let Ok(meta) = serde_json::from_str::<Envelope>(text) else {
-                return Ok(None);
-            };
-            if meta.kind == EntryKind::Session {
-                if reader.position != 0
-                    || reader
-                        .pending
-                        .iter()
-                        .any(|byte| !byte.is_ascii_whitespace())
-                {
-                    return Ok(None);
-                }
-                header = serde_json::from_slice::<FileEntry>(&line).ok();
-                break;
-            }
-            non_bootstrap |= !meta.kind.is_setting();
-            compaction_count += usize::from(meta.kind == EntryKind::Compaction);
-            if meta.kind == EntryKind::Message {
-                message_count += 1;
-                if meta
-                    .message
-                    .as_ref()
-                    .is_some_and(|message| message.role == Role::User)
-                {
-                    first_user_line = Some(line.clone());
-                }
-            } else if window_done
-                && (matches!(
-                    meta.kind,
-                    EntryKind::SessionInfo
-                        | EntryKind::SessionState
-                        | EntryKind::AgentStatus
-                        | EntryKind::GitState
-                        | EntryKind::ChildUsageAttributed
-                ) || (meta.kind == EntryKind::Custom
-                    && meta.custom_type.is_some_and(CustomKind::is_quota)))
-            {
-                metadata_entries.push(text.to_owned());
-            }
-            if meta.kind == EntryKind::ChildUsageAttributed {
-                // Capture the aggregate wherever the row sits (retained or
-                // discarded region): an attribution targeting an older-path
-                // assistant is dropped from the retained metadata (its target
-                // never loads), and only this capture keeps the older stats
-                // from losing the attributed spend. The walk runs
-                // newest-first, so the FIRST aggregate seen per target is the
-                // last in file order — the cumulative aggregate the TS fold
-                // ends with.
-                if let Ok(AttributionRow {
-                    target_id: Some(target),
-                    // A malformed aggregate (null, a scalar) must not
-                    // replace a valid row usage with zeros — the session
-                    // store fold skips non-objects the same way.
-                    aggregate_usage: Some(aggregate @ serde_json::Value::Object(_)),
-                }) = serde_json::from_str::<AttributionRow>(text)
-                {
-                    older_aggregates
-                        .entry(target.into_owned())
-                        .or_insert_with(|| OlderPathUsage::from_usage(&aggregate));
-                }
-            }
-            let Some(id) = meta.id.as_deref() else {
-                return Ok(None);
-            };
-            if !seen.insert(id.to_owned()) {
-                return Ok(None);
-            }
-            if leaf_id.is_none() {
-                leaf_id = Some(id.to_owned());
-                expected.clone_from(&leaf_id);
-            }
-            let on_path = expected.as_deref() == Some(id);
-            if on_path {
-                if window_done && meta.kind == EntryKind::Message {
-                    if let Some(message) = &meta.message {
-                        older_path_stats.total_messages += 1;
-                        match message.role {
-                            Role::User => older_path_stats.user_messages += 1,
-                            Role::ToolResult => older_path_stats.tool_results += 1,
-                            Role::Assistant => {
-                                older_path_stats.assistant_messages += 1;
-                                if let Some(MessageContentMetadata::Blocks(blocks)) =
-                                    &message.content
-                                {
-                                    older_path_stats.tool_calls += blocks
-                                        .iter()
-                                        .filter(|block| block.kind == BlockKind::ToolCall)
-                                        .count()
-                                        as u64;
-                                }
-                                // Recorded per row, not summed inline: an
-                                // attribution targeting this older assistant
-                                // replaces its usage with the cumulative
-                                // aggregate (TS
-                                // `applyChildUsageAttributions` — assignment,
-                                // not merge: a row that never carried usage
-                                // still gets the aggregate inserted), and the
-                                // totals sum the folded rows after the walk.
-                                older_usage.push((
-                                    id.to_owned(),
-                                    message
-                                        .usage
-                                        .as_ref()
-                                        .map_or_default(OlderPathUsage::from_usage),
-                                ));
-                            }
-                            Role::Other => {}
-                        }
-                    }
-                }
-                expected = meta.parent_id;
-                if let Some(message) = meta
-                    .message
-                    .filter(|message| message.role == Role::Assistant && model.is_none())
-                {
-                    let (Some(provider), Some(name)) = (message.provider, message.model) else {
-                        return Ok(None);
-                    };
-                    model = Some((provider, name));
-                }
-            }
-            // Parse only retained bodies and sparse setting records from the
-            // older ancestry. Serde ignores old content without allocating it.
-            let entry = if !window_done
-                || (on_path
-                    && (meta.kind.is_setting()
-                        || (!anthropic_warning_shown
-                            && meta.custom_type
-                                == Some(CustomKind::AnthropicSubscriptionWarningShown))))
-            {
-                match serde_json::from_slice::<FileEntry>(&line) {
-                    Ok(entry) => Some(entry),
-                    Err(_) => return Ok(None),
-                }
-            } else {
-                None
-            };
-            if on_path {
-                anthropic_warning_shown =
-                    anthropic_warning_shown || entry.as_ref().is_some_and(valid_warning_shown);
-                match entry.as_ref() {
-                    Some(FileEntry::ThinkingLevelChange { payload, .. }) if thinking.is_none() => {
-                        thinking = Some(payload.thinking_level.clone());
-                    }
-                    Some(FileEntry::ServiceTierChange { payload, .. }) if tier.is_none() => {
-                        tier = Some(payload.service_tier);
-                    }
-                    Some(FileEntry::ModelChange { payload, .. }) => {
-                        if model.is_none() {
-                            model = Some((payload.provider.clone(), payload.model_id.clone()));
-                        }
-                        // The retained-window boundary's timeline: the newest
-                        // `model_change` in the discarded prefix (the first the
-                        // backward walk meets past the boundary) is the model the
-                        // window's early summarizer rows billed on — `model`
-                        // tracks the leaf's model, not the boundary's.
-                        if window_done && boundary_model.is_none() {
-                            boundary_model =
-                                Some((payload.provider.clone(), payload.model_id.clone()));
-                        }
-                    }
-                    Some(FileEntry::Compaction { payload, .. }) if first_kept.is_none() => {
-                        first_kept = Some(payload.first_kept_entry_id.clone());
-                    }
-                    _ => {}
-                }
-            }
-            if !window_done {
-                window_done = on_path && first_kept.as_deref() == Some(id);
-                retained_start = reader.line_start;
-                retained.push(entry.expect("window entries parsed"));
-                raw_entries.push(
-                    String::from_utf8(line)
-                        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?,
-                );
-            }
-        }
-        let Some(FileEntry::Header {
-            header: SessionHeader {
-                version: Some(3), ..
-            },
-        }) = &header
-        else {
-            return Ok(None);
-        };
-        if expected.is_some() {
-            return Ok(None);
-        }
-        retained.push(header.expect("header checked"));
-        retained.reverse();
-        raw_entries.reverse();
-        metadata_entries.reverse();
-        let retained_ids: HashSet<&str> = retained.iter().filter_map(FileEntry::id).collect();
-        let mut latest = std::collections::HashMap::new();
-        let mut keep = HashSet::new();
-        for (index, row) in metadata_entries.iter().enumerate() {
-            let row: MetadataRow = serde_json::from_str(row)?;
-            match row.kind {
-                kind @ (EntryKind::SessionInfo | EntryKind::SessionState | EntryKind::GitState) => {
-                    latest.insert(LatestKey::Kind(kind), index);
-                }
-                EntryKind::ChildUsageAttributed => {
-                    if let Some(TextOrOther::Text(target)) = row.target_id {
-                        if retained_ids.contains(target.as_ref()) {
-                            latest.insert(LatestKey::Attribution(target), index);
-                        }
-                    }
-                }
-                // The quota-park chain is scanned newest-first with resume
-                // entries ending episodes, so every park/resume row must
-                // survive the keep filter (not just the newest of a kind).
-                EntryKind::Custom => {
-                    if row.custom_type.is_some_and(CustomKind::is_quota) {
-                        keep.insert(index);
-                    }
-                }
-                EntryKind::Session
-                | EntryKind::Message
-                | EntryKind::Compaction
-                | EntryKind::ModelChange
-                | EntryKind::ThinkingLevelChange
-                | EntryKind::ServiceTierChange
-                | EntryKind::AgentStatus
-                | EntryKind::Other => {}
-            }
-        }
-        keep.extend(latest.into_values());
-        metadata_entries = metadata_entries
-            .into_iter()
-            .enumerate()
-            .filter_map(|(index, row)| keep.contains(&index).then_some(row))
-            .collect();
-        // Fold the older path before summing, oldest-first (the cost sum's
-        // float order matches the pre-fold walk): an attributed assistant
-        // reports its cumulative aggregate — the same fold the retained
-        // window applies at load — so the windowed stats carry the child
-        // spend attributed to pre-window assistants instead of losing it
-        // (`get_session_stats` sums these rows with the in-window walk).
-        for (id, usage) in older_usage.iter().rev() {
-            let folded = older_aggregates.get(id).unwrap_or(usage);
-            older_path_stats.add_spend(folded);
-        }
-        let first_user_message = first_user_line
-            .and_then(|line| serde_json::from_slice::<serde_json::Value>(&line).ok())
-            .and_then(|row| row.get("message").cloned());
-        let thinking_present = thinking.is_some();
-        let tier_present = tier.is_some();
-        let Some(leaf_id) = leaf_id else {
-            return Ok(None);
-        };
-        let snapshot = Snapshot {
-            version: window_cache::SNAPSHOT_VERSION,
-            generation,
-            header: serde_json::to_string(&retained[0])?,
-            start: retained_start,
-            leaf: leaf_id,
-            thinking: thinking.unwrap_or_else(|| "off".to_owned()),
-            thinking_present,
-            tier: tier.flatten(),
-            tier_present,
-            model,
-            boundary_model,
-            metadata: metadata_entries,
-            message_count,
-            compaction_count,
-            stats: older_path_stats,
-            first_user: first_user_message,
-            anthropic_warning_shown,
-            non_bootstrap,
-            retained_whole_file: !window_done,
-        };
-        if !snapshot.generation.valid(&reader.file, path)? {
-            return Ok(None);
-        }
-        // A disposable sidecar failure must never prevent opening the source.
-        let _ = window_cache::save(path, &snapshot);
-        Ok(Some(Self::from_retained(
-            path,
-            snapshot,
-            retained,
-            raw_entries,
-            reader.reads,
-        )))
+  /// Return `None` for old schemas, torn rows, or ambiguous ancestry so callers
+  /// can use their ordinary full reader. No size or message-count admission cap.
+  ///
+  /// # Errors
+  ///
+  /// Returns the underlying I/O error when the session file cannot be
+  /// opened or read, or when a retained metadata row cannot be re-parsed.
+  /// Old schemas, torn rows, and ambiguous ancestry yield `Ok(None)`, not
+  /// an error.
+  ///
+  /// # Panics
+  ///
+  /// Two internal `expect`s cannot fire: retained window rows reach their
+  /// push only after a successful parse (an unparsable row returns
+  /// `Ok(None)` first), and the header `expect` runs only after the
+  /// deconstruction above proved it present.
+  pub fn open(path: &Path) -> io::Result<Option<Self>> {
+    let mut file = std::fs::File::open(path)?;
+    let generation = Generation::of(&file.metadata()?);
+    let size = file.metadata()?.len();
+    let mut reads = WindowReadStats::default();
+    if let Some(snapshot) = window_cache::load(path, &file, &mut reads) {
+      if let Some(store) = Self::from_snapshot(path, &mut file, snapshot, reads.clone())? {
+        return Ok(Some(store));
+      }
     }
-
-    fn from_snapshot(
-        path: &Path,
-        file: &mut std::fs::File,
-        snapshot: Snapshot,
-        mut reads: WindowReadStats,
-    ) -> io::Result<Option<Self>> {
-        file.seek(SeekFrom::Start(0))?;
-        let mut header = Vec::new();
-        let mut byte = [0];
-        while file.read(&mut byte)? != 0 {
-            header.push(byte[0]);
-            if byte[0] == b'\n' {
-                break;
-            }
-        }
-        reads.jsonl_bytes += header.len() as u64;
-        reads.jsonl_ranges.push((0, header.len() as u64));
-        let Ok(canonical) = serde_json::from_slice::<FileEntry>(&header) else {
-            return Ok(None);
-        };
-        if serde_json::to_string(&canonical)? != snapshot.header
-            || snapshot.start < header.len() as u64
-            || snapshot.start > file.metadata()?.len()
+    if size == 0 {
+      return Ok(None);
+    }
+    // Appending to an unterminated row would merge two JSON records.
+    // Let the ordinary repair/rewrite path handle this file instead.
+    file.seek(SeekFrom::End(-1))?;
+    let mut last = [0];
+    file.read_exact(&mut last)?;
+    if last[0] != b'\n' {
+      return Ok(None);
+    }
+    reads.jsonl_bytes += 1;
+    reads.jsonl_ranges.push((size - 1, 1));
+    let mut reader = ReverseLines {
+      file,
+      position: size,
+      pending: Vec::new(),
+      line_start: 0,
+      reads,
+    };
+    let mut retained = Vec::new();
+    let mut raw_entries = Vec::new();
+    let mut metadata_entries = Vec::new();
+    let mut message_count = 0;
+    let mut older_path_stats = WindowStats::default();
+    let mut older_usage: Vec<(String, OlderPathUsage)> = Vec::new();
+    let mut older_aggregates: HashMap<String, OlderPathUsage> = HashMap::new();
+    let mut first_user_line = None;
+    let mut expected: Option<String> = None;
+    let mut leaf_id = None;
+    let mut first_kept = None;
+    let mut retained_start = 0;
+    let mut compaction_count = 0;
+    let mut non_bootstrap = false;
+    // The Anthropic subscription warning's once-per-session-lifecycle
+    // gate: set when the walk meets the marked-shown custom row (any
+    // position on the active branch hydrates it).
+    let mut anthropic_warning_shown = false;
+    let mut window_done = false;
+    let mut seen = HashSet::new();
+    let mut thinking = None;
+    let mut tier = None;
+    let mut model = None;
+    // The model in effect at the retained-window boundary (the newest
+    // `model_change` in the discarded prefix): the per-model usage fold
+    // seeds its timeline with this — not `model`, which ends up as the
+    // leaf's model.
+    let mut boundary_model = None;
+    let mut header = None;
+    while let Some(line) = reader.next()? {
+      let Ok(text) = std::str::from_utf8(&line) else {
+        return Ok(None);
+      };
+      let Ok(meta) = serde_json::from_str::<Envelope>(text) else {
+        return Ok(None);
+      };
+      if meta.kind == EntryKind::Session {
+        if reader.position != 0
+          || reader
+            .pending
+            .iter()
+            .any(|byte| !byte.is_ascii_whitespace())
         {
-            return Ok(None);
+          return Ok(None);
         }
-        file.seek(SeekFrom::Start(snapshot.start))?;
-        let mut suffix = String::new();
-        file.read_to_string(&mut suffix)?;
-        reads.jsonl_bytes += suffix.len() as u64;
-        reads
-            .jsonl_ranges
-            .push((snapshot.start, suffix.len() as u64));
-        let raw_entries: Vec<String> = suffix
-            .lines()
-            .filter(|line| !line.is_empty())
-            .map(str::to_owned)
-            .collect();
-        let Ok(entries) = std::iter::once(Ok(canonical))
-            .chain(
-                raw_entries
+        header = serde_json::from_slice::<FileEntry>(&line).ok();
+        break;
+      }
+      non_bootstrap |= !meta.kind.is_setting();
+      compaction_count += usize::from(meta.kind == EntryKind::Compaction);
+      if meta.kind == EntryKind::Message {
+        message_count += 1;
+        if meta
+          .message
+          .as_ref()
+          .is_some_and(|message| message.role == Role::User)
+        {
+          first_user_line = Some(line.clone());
+        }
+      } else if window_done
+        && (matches!(
+          meta.kind,
+          EntryKind::SessionInfo
+            | EntryKind::SessionState
+            | EntryKind::AgentStatus
+            | EntryKind::GitState
+            | EntryKind::ChildUsageAttributed
+        ) || (meta.kind == EntryKind::Custom
+          && meta.custom_type.is_some_and(CustomKind::is_quota)))
+      {
+        metadata_entries.push(text.to_owned());
+      }
+      if meta.kind == EntryKind::ChildUsageAttributed {
+        // Capture the aggregate wherever the row sits (retained or
+        // discarded region): an attribution targeting an older-path
+        // assistant is dropped from the retained metadata (its target
+        // never loads), and only this capture keeps the older stats
+        // from losing the attributed spend. The walk runs
+        // newest-first, so the FIRST aggregate seen per target is the
+        // last in file order — the cumulative aggregate the TS fold
+        // ends with.
+        if let Ok(AttributionRow {
+          target_id: Some(target),
+          // A malformed aggregate (null, a scalar) must not
+          // replace a valid row usage with zeros — the session
+          // store fold skips non-objects the same way.
+          aggregate_usage: Some(aggregate @ serde_json::Value::Object(_)),
+        }) = serde_json::from_str::<AttributionRow>(text)
+        {
+          older_aggregates
+            .entry(target.into_owned())
+            .or_insert_with(|| OlderPathUsage::from_usage(&aggregate));
+        }
+      }
+      let Some(id) = meta.id.as_deref() else {
+        return Ok(None);
+      };
+      if !seen.insert(id.to_owned()) {
+        return Ok(None);
+      }
+      if leaf_id.is_none() {
+        leaf_id = Some(id.to_owned());
+        expected.clone_from(&leaf_id);
+      }
+      let on_path = expected.as_deref() == Some(id);
+      if on_path {
+        if window_done && meta.kind == EntryKind::Message {
+          if let Some(message) = &meta.message {
+            older_path_stats.total_messages += 1;
+            match message.role {
+              Role::User => older_path_stats.user_messages += 1,
+              Role::ToolResult => older_path_stats.tool_results += 1,
+              Role::Assistant => {
+                older_path_stats.assistant_messages += 1;
+                if let Some(MessageContentMetadata::Blocks(blocks)) = &message.content {
+                  older_path_stats.tool_calls += blocks
                     .iter()
-                    .map(|line| serde_json::from_str::<FileEntry>(line)),
-            )
-            .collect::<Result<Vec<_>, _>>()
-        else {
-            return Ok(None);
-        };
-        if entries.last().and_then(FileEntry::id) != Some(snapshot.leaf.as_str())
-            || !snapshot.generation.valid(file, path)?
-        {
-            return Ok(None);
-        }
-        reads.cache_hit = true;
-        Ok(Some(Self::from_retained(
-            path,
-            snapshot,
-            entries,
-            raw_entries,
-            reads,
-        )))
-    }
-
-    fn from_retained(
-        path: &Path,
-        snapshot: Snapshot,
-        mut entries: Vec<FileEntry>,
-        raw_entries: Vec<String>,
-        reads: WindowReadStats,
-    ) -> Self {
-        // Prefix aggregates precede retained rows, so a newer retained
-        // attribution for the same assistant supersedes the prefix.
-        apply_attributions(&mut entries, &snapshot.metadata);
-        super::apply_child_usage_attributions(&mut entries);
-        Self {
-            path: path.to_owned(),
-            entries,
-            raw_entries,
-            // The public count describes the file at open, not live appends.
-            message_count: snapshot.message_count,
-            settings: SessionContext {
-                messages: Vec::new(),
-                thinking_level: snapshot.thinking.clone(),
-                service_tier: snapshot.tier,
-                model: snapshot.model.clone(),
-            },
-            full: false,
-            snapshot,
-            reads,
-            detached: false,
-        }
-    }
-    /// Move the retained raw JSONL rows out (the daemon's `SessionFile`
-    /// build consumes them once; holding both the raw lines and the parsed
-    /// store doubles the load's resident peak).
-    pub fn take_raw_entries(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.raw_entries)
-    }
-
-    /// Move the retained metadata rows out (same single-consumer contract).
-    pub fn take_metadata_entries(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.snapshot.metadata)
-    }
-
-    /// Move the retained typed rows AND raw JSONL lines out for a one-copy
-    /// adoption ([`super::manager::SessionManager::adopt_window`]): the
-    /// manager owns the parsed trees from here on, and the raw lines drop
-    /// (the JSONL file itself is the durable raw copy). The window keeps
-    /// its snapshot/settings/metadata state, so lookups and append-time
-    /// stats stay exact; a detached window's transcript context comes from
-    /// the owning manager's entries ([`Self::context`] asserts this).
-    pub fn take_retained(&mut self) -> (Vec<FileEntry>, Vec<String>) {
-        self.detached = true;
-        (
-            std::mem::take(&mut self.entries),
-            std::mem::take(&mut self.raw_entries),
-        )
-    }
-
-    /// Whether [`Self::take_retained`] handed the bodies to the manager.
-    #[must_use]
-    pub fn retained_detached(&self) -> bool {
-        self.detached
-    }
-
-    /// Whether [`Self::ensure_full_history`] rehydrated the whole file.
-    #[must_use]
-    pub fn full_history(&self) -> bool {
-        self.full
-    }
-
-    /// Whether the open's walk retained every file row (no compaction
-    /// boundary): the owning manager's entries — the retained trees the
-    /// walk handed over plus every append since — cover every persisted
-    /// row, so a historical read over the file would rebuild a subset of
-    /// what the manager already holds.
-    #[must_use]
-    pub fn retained_whole_file(&self) -> bool {
-        self.snapshot.retained_whole_file
-    }
-
-    /// The walk-resolved settings (the owning manager's context overlay
-    /// source while this window is attached).
-    #[must_use]
-    pub fn settings(&self) -> &SessionContext {
-        &self.settings
-    }
-
-    #[must_use]
-    pub fn has_non_bootstrap_entries(&self) -> bool {
-        self.snapshot.non_bootstrap
-    }
-    #[must_use]
-    pub fn read_stats(&self) -> &WindowReadStats {
-        &self.reads
-    }
-    #[must_use]
-    pub fn compaction_count(&self) -> usize {
-        self.snapshot.compaction_count
-    }
-    /// Whether the active branch already carries the Anthropic subscription
-    /// warning's shown marker (the once-per-session-lifecycle gate's
-    /// hydrated read; [`crate::session::ANTHROPIC_WARNING_SHOWN_CUSTOM_TYPE`]).
-    #[must_use]
-    pub fn anthropic_warning_shown(&self) -> bool {
-        self.snapshot.anthropic_warning_shown
-    }
-    #[must_use]
-    pub fn has_thinking_level(&self) -> bool {
-        self.snapshot.thinking_present
-    }
-    #[must_use]
-    pub fn has_service_tier(&self) -> bool {
-        self.snapshot.tier_present
-    }
-    /// Fold a newly persisted linear entry without hydrating historical bodies.
-    pub fn append_entry(&mut self, entry: FileEntry) {
-        if self.detached {
-            // The manager folds its own copy after take_retained.
-            self.record_append(&entry);
-            return;
-        }
-        if let FileEntry::ChildUsageAttributed { payload, .. } = &entry {
-            if let Some(target) = self
-                .entries
-                .iter_mut()
-                .rev()
-                .find(|row| row.id() == Some(payload.target_id.as_str()))
-            {
-                set_assistant_usage(target, payload.aggregate_usage);
+                    .filter(|block| block.kind == BlockKind::ToolCall)
+                    .count() as u64;
+                }
+                // Recorded per row, not summed inline: an
+                // attribution targeting this older assistant
+                // replaces its usage with the cumulative
+                // aggregate (TS
+                // `applyChildUsageAttributions` — assignment,
+                // not merge: a row that never carried usage
+                // still gets the aggregate inserted), and the
+                // totals sum the folded rows after the walk.
+                older_usage.push((
+                  id.to_owned(),
+                  message
+                    .usage
+                    .as_ref()
+                    .map_or_default(OlderPathUsage::from_usage),
+                ));
+              }
+              Role::Other => {}
             }
+          }
         }
-        self.record_append(&entry);
-        self.entries.push(entry);
-    }
-
-    /// Also used by the manager after adoption: it owns the bodies, so
-    /// tracking its append never requires a second copy of the entry.
-    pub(super) fn record_append(&mut self, entry: &FileEntry) {
-        self.snapshot.non_bootstrap |= super::non_bootstrap(entry);
-        self.snapshot.anthropic_warning_shown |= valid_warning_shown(entry);
-        self.snapshot.thinking_present |= matches!(entry, FileEntry::ThinkingLevelChange { .. });
-        self.snapshot.tier_present |= matches!(entry, FileEntry::ServiceTierChange { .. });
-        self.snapshot.message_count += usize::from(matches!(entry, FileEntry::Message { .. }));
-        self.settings.apply_settings(entry);
-        if let Some(id) = entry.id() {
-            id.clone_into(&mut self.snapshot.leaf);
+        expected = meta.parent_id;
+        if let Some(message) = meta
+          .message
+          .filter(|message| message.role == Role::Assistant && model.is_none())
+        {
+          let (Some(provider), Some(name)) = (message.provider, message.model) else {
+            return Ok(None);
+          };
+          model = Some((provider, name));
         }
-    }
-
-    /// Retained file-order entries, including the original header.
-    #[must_use]
-    pub fn entries(&self) -> &[FileEntry] {
-        &self.entries
-    }
-
-    /// Original retained JSONL records, excluding the header. Preserves wire
-    /// fields and map order for consumers with a separate raw entry type.
-    #[must_use]
-    pub fn raw_entries(&self) -> &[String] {
-        &self.raw_entries
-    }
-
-    /// Older non-message records, in file order, for persisted metadata
-    /// consumers. These are not a complete ancestor chain.
-    #[must_use]
-    pub fn metadata_entries(&self) -> &[String] {
-        &self.snapshot.metadata
-    }
-
-    #[must_use]
-    pub fn older_path_stats(&self) -> &WindowStats {
-        &self.snapshot.stats
-    }
-
-    #[must_use]
-    pub fn message_count(&self) -> usize {
-        self.message_count
-    }
-
-    #[must_use]
-    pub fn first_user_message(&self) -> Option<&serde_json::Value> {
-        self.snapshot.first_user.as_ref()
-    }
-
-    #[must_use]
-    pub fn leaf_id(&self) -> &str {
-        &self.snapshot.leaf
-    }
-
-    #[must_use]
-    pub fn source_path(&self) -> &Path {
-        &self.path
-    }
-
-    #[cfg(test)]
-    #[must_use]
-    pub fn is_full_history(&self) -> bool {
-        self.full
-    }
-
-    /// The model in effect at the retained-window boundary (the newest
-    /// `model_change` in the discarded prefix): the per-model usage fold
-    /// seeds its timeline with this — retained summarizer rows before the
-    /// branch's first in-window `model_change` billed on it. `None` on a
-    /// full-history load or a prefix without `model_change` rows.
-    #[must_use]
-    pub fn boundary_model(&self) -> Option<&(String, String)> {
-        self.snapshot.boundary_model.as_ref()
-    }
-
-    /// Model context with settings resolved across the entire active ancestry.
-    ///
-    /// # Panics
-    ///
-    /// Panics when this window handed its bodies to the owning manager
-    /// ([`Self::take_retained`]): a detached window serves lookups and
-    /// append-time stats only — its transcript context is the manager's
-    /// `file_entries` (the one-copy authority), never a re-walk of the
-    /// (absent) retained rows. `ensure_full_history` re-arms the bodies
-    /// and with them this constructor.
-    #[must_use]
-    pub fn context(&self) -> SessionContext {
-        assert!(
-            !self.detached,
-            "a detached window's transcript context comes from the owning manager"
+      }
+      // Parse only retained bodies and sparse setting records from the
+      // older ancestry. Serde ignores old content without allocating it.
+      let entry = if !window_done
+        || (on_path
+          && (meta.kind.is_setting()
+            || (!anthropic_warning_shown
+              && meta.custom_type == Some(CustomKind::AnthropicSubscriptionWarningShown))))
+      {
+        match serde_json::from_slice::<FileEntry>(&line) {
+          Ok(entry) => Some(entry),
+          Err(_) => return Ok(None),
+        }
+      } else {
+        None
+      };
+      if on_path {
+        anthropic_warning_shown =
+          anthropic_warning_shown || entry.as_ref().is_some_and(valid_warning_shown);
+        match entry.as_ref() {
+          Some(FileEntry::ThinkingLevelChange { payload, .. }) if thinking.is_none() => {
+            thinking = Some(payload.thinking_level.clone());
+          }
+          Some(FileEntry::ServiceTierChange { payload, .. }) if tier.is_none() => {
+            tier = Some(payload.service_tier);
+          }
+          Some(FileEntry::ModelChange { payload, .. }) => {
+            if model.is_none() {
+              model = Some((payload.provider.clone(), payload.model_id.clone()));
+            }
+            // The retained-window boundary's timeline: the newest
+            // `model_change` in the discarded prefix (the first the
+            // backward walk meets past the boundary) is the model the
+            // window's early summarizer rows billed on — `model`
+            // tracks the leaf's model, not the boundary's.
+            if window_done && boundary_model.is_none() {
+              boundary_model = Some((payload.provider.clone(), payload.model_id.clone()));
+            }
+          }
+          Some(FileEntry::Compaction { payload, .. }) if first_kept.is_none() => {
+            first_kept = Some(payload.first_kept_entry_id.clone());
+          }
+          _ => {}
+        }
+      }
+      if !window_done {
+        window_done = on_path && first_kept.as_deref() == Some(id);
+        retained_start = reader.line_start;
+        retained.push(entry.expect("window entries parsed"));
+        raw_entries.push(
+          String::from_utf8(line)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?,
         );
-        super::context_for(&self.entries, Some(self.leaf_id()), Some(self))
+      }
     }
-
-    /// Hydrate off the async executor; I/O and task failures reach the caller.
-    /// This store is read-only: disk appends are included, while the selected
-    /// leaf remains pinned. Mutable stores must merge their own pending rows
-    /// rather than replacing their state with this snapshot.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when reading the session file fails or the blocking
-    /// read task fails to join; an already-full store succeeds without
-    /// touching the disk.
-    pub async fn ensure_full_history(&mut self) -> anyhow::Result<()> {
-        if self.full {
-            return Ok(());
+    let Some(FileEntry::Header {
+      header: SessionHeader {
+        version: Some(3), ..
+      },
+    }) = &header
+    else {
+      return Ok(None);
+    };
+    if expected.is_some() {
+      return Ok(None);
+    }
+    retained.push(header.expect("header checked"));
+    retained.reverse();
+    raw_entries.reverse();
+    metadata_entries.reverse();
+    let retained_ids: HashSet<&str> = retained.iter().filter_map(FileEntry::id).collect();
+    let mut latest = std::collections::HashMap::new();
+    let mut keep = HashSet::new();
+    for (index, row) in metadata_entries.iter().enumerate() {
+      let row: MetadataRow = serde_json::from_str(row)?;
+      match row.kind {
+        kind @ (EntryKind::SessionInfo | EntryKind::SessionState | EntryKind::GitState) => {
+          latest.insert(LatestKey::Kind(kind), index);
         }
-        self.entries = super::read_history(self.path.clone()).await?;
-        self.full = true;
-        // Re-hydrated bodies re-arm the retained copies this constructor
-        // reloaded (and with them `context()`), exactly like a fresh walk.
-        self.detached = false;
-        Ok(())
+        EntryKind::ChildUsageAttributed => {
+          if let Some(TextOrOther::Text(target)) = row.target_id {
+            if retained_ids.contains(target.as_ref()) {
+              latest.insert(LatestKey::Attribution(target), index);
+            }
+          }
+        }
+        // The quota-park chain is scanned newest-first with resume
+        // entries ending episodes, so every park/resume row must
+        // survive the keep filter (not just the newest of a kind).
+        EntryKind::Custom => {
+          if row.custom_type.is_some_and(CustomKind::is_quota) {
+            keep.insert(index);
+          }
+        }
+        EntryKind::Session
+        | EntryKind::Message
+        | EntryKind::Compaction
+        | EntryKind::ModelChange
+        | EntryKind::ThinkingLevelChange
+        | EntryKind::ServiceTierChange
+        | EntryKind::AgentStatus
+        | EntryKind::Other => {}
+      }
     }
+    keep.extend(latest.into_values());
+    metadata_entries = metadata_entries
+      .into_iter()
+      .enumerate()
+      .filter_map(|(index, row)| keep.contains(&index).then_some(row))
+      .collect();
+    // Fold the older path before summing, oldest-first (the cost sum's
+    // float order matches the pre-fold walk): an attributed assistant
+    // reports its cumulative aggregate — the same fold the retained
+    // window applies at load — so the windowed stats carry the child
+    // spend attributed to pre-window assistants instead of losing it
+    // (`get_session_stats` sums these rows with the in-window walk).
+    for (id, usage) in older_usage.iter().rev() {
+      let folded = older_aggregates.get(id).unwrap_or(usage);
+      older_path_stats.add_spend(folded);
+    }
+    let first_user_message = first_user_line
+      .and_then(|line| serde_json::from_slice::<serde_json::Value>(&line).ok())
+      .and_then(|row| row.get("message").cloned());
+    let thinking_present = thinking.is_some();
+    let tier_present = tier.is_some();
+    let Some(leaf_id) = leaf_id else {
+      return Ok(None);
+    };
+    let snapshot = Snapshot {
+      version: window_cache::SNAPSHOT_VERSION,
+      generation,
+      header: serde_json::to_string(&retained[0])?,
+      start: retained_start,
+      leaf: leaf_id,
+      thinking: thinking.unwrap_or_else(|| "off".to_owned()),
+      thinking_present,
+      tier: tier.flatten(),
+      tier_present,
+      model,
+      boundary_model,
+      metadata: metadata_entries,
+      message_count,
+      compaction_count,
+      stats: older_path_stats,
+      first_user: first_user_message,
+      anthropic_warning_shown,
+      non_bootstrap,
+      retained_whole_file: !window_done,
+    };
+    if !snapshot.generation.valid(&reader.file, path)? {
+      return Ok(None);
+    }
+    // A disposable sidecar failure must never prevent opening the source.
+    let _ = window_cache::save(path, &snapshot);
+    Ok(Some(Self::from_retained(
+      path,
+      snapshot,
+      retained,
+      raw_entries,
+      reader.reads,
+    )))
+  }
+
+  fn from_snapshot(
+    path: &Path,
+    file: &mut std::fs::File,
+    snapshot: Snapshot,
+    mut reads: WindowReadStats,
+  ) -> io::Result<Option<Self>> {
+    file.seek(SeekFrom::Start(0))?;
+    let mut header = Vec::new();
+    let mut byte = [0];
+    while file.read(&mut byte)? != 0 {
+      header.push(byte[0]);
+      if byte[0] == b'\n' {
+        break;
+      }
+    }
+    reads.jsonl_bytes += header.len() as u64;
+    reads.jsonl_ranges.push((0, header.len() as u64));
+    let Ok(canonical) = serde_json::from_slice::<FileEntry>(&header) else {
+      return Ok(None);
+    };
+    if serde_json::to_string(&canonical)? != snapshot.header
+      || snapshot.start < header.len() as u64
+      || snapshot.start > file.metadata()?.len()
+    {
+      return Ok(None);
+    }
+    file.seek(SeekFrom::Start(snapshot.start))?;
+    let mut suffix = String::new();
+    file.read_to_string(&mut suffix)?;
+    reads.jsonl_bytes += suffix.len() as u64;
+    reads
+      .jsonl_ranges
+      .push((snapshot.start, suffix.len() as u64));
+    let raw_entries: Vec<String> = suffix
+      .lines()
+      .filter(|line| !line.is_empty())
+      .map(str::to_owned)
+      .collect();
+    let Ok(entries) = std::iter::once(Ok(canonical))
+      .chain(
+        raw_entries
+          .iter()
+          .map(|line| serde_json::from_str::<FileEntry>(line)),
+      )
+      .collect::<Result<Vec<_>, _>>()
+    else {
+      return Ok(None);
+    };
+    if entries.last().and_then(FileEntry::id) != Some(snapshot.leaf.as_str())
+      || !snapshot.generation.valid(file, path)?
+    {
+      return Ok(None);
+    }
+    reads.cache_hit = true;
+    Ok(Some(Self::from_retained(
+      path,
+      snapshot,
+      entries,
+      raw_entries,
+      reads,
+    )))
+  }
+
+  fn from_retained(
+    path: &Path,
+    snapshot: Snapshot,
+    mut entries: Vec<FileEntry>,
+    raw_entries: Vec<String>,
+    reads: WindowReadStats,
+  ) -> Self {
+    // Prefix aggregates precede retained rows, so a newer retained
+    // attribution for the same assistant supersedes the prefix.
+    apply_attributions(&mut entries, &snapshot.metadata);
+    super::apply_child_usage_attributions(&mut entries);
+    Self {
+      path: path.to_owned(),
+      entries,
+      raw_entries,
+      // The public count describes the file at open, not live appends.
+      message_count: snapshot.message_count,
+      settings: SessionContext {
+        messages: Vec::new(),
+        thinking_level: snapshot.thinking.clone(),
+        service_tier: snapshot.tier,
+        model: snapshot.model.clone(),
+      },
+      full: false,
+      snapshot,
+      reads,
+      detached: false,
+    }
+  }
+  /// Move the retained raw JSONL rows out (the daemon's `SessionFile`
+  /// build consumes them once; holding both the raw lines and the parsed
+  /// store doubles the load's resident peak).
+  pub fn take_raw_entries(&mut self) -> Vec<String> {
+    std::mem::take(&mut self.raw_entries)
+  }
+
+  /// Move the retained metadata rows out (same single-consumer contract).
+  pub fn take_metadata_entries(&mut self) -> Vec<String> {
+    std::mem::take(&mut self.snapshot.metadata)
+  }
+
+  /// Move the retained typed rows AND raw JSONL lines out for a one-copy
+  /// adoption ([`super::manager::SessionManager::adopt_window`]): the
+  /// manager owns the parsed trees from here on, and the raw lines drop
+  /// (the JSONL file itself is the durable raw copy). The window keeps
+  /// its snapshot/settings/metadata state, so lookups and append-time
+  /// stats stay exact; a detached window's transcript context comes from
+  /// the owning manager's entries ([`Self::context`] asserts this).
+  pub fn take_retained(&mut self) -> (Vec<FileEntry>, Vec<String>) {
+    self.detached = true;
+    (
+      std::mem::take(&mut self.entries),
+      std::mem::take(&mut self.raw_entries),
+    )
+  }
+
+  /// Whether [`Self::take_retained`] handed the bodies to the manager.
+  #[must_use]
+  pub fn retained_detached(&self) -> bool {
+    self.detached
+  }
+
+  /// Whether [`Self::ensure_full_history`] rehydrated the whole file.
+  #[must_use]
+  pub fn full_history(&self) -> bool {
+    self.full
+  }
+
+  /// Whether the open's walk retained every file row (no compaction
+  /// boundary): the owning manager's entries — the retained trees the
+  /// walk handed over plus every append since — cover every persisted
+  /// row, so a historical read over the file would rebuild a subset of
+  /// what the manager already holds.
+  #[must_use]
+  pub fn retained_whole_file(&self) -> bool {
+    self.snapshot.retained_whole_file
+  }
+
+  /// The walk-resolved settings (the owning manager's context overlay
+  /// source while this window is attached).
+  #[must_use]
+  pub fn settings(&self) -> &SessionContext {
+    &self.settings
+  }
+
+  #[must_use]
+  pub fn has_non_bootstrap_entries(&self) -> bool {
+    self.snapshot.non_bootstrap
+  }
+  #[must_use]
+  pub fn read_stats(&self) -> &WindowReadStats {
+    &self.reads
+  }
+  #[must_use]
+  pub fn compaction_count(&self) -> usize {
+    self.snapshot.compaction_count
+  }
+  /// Whether the active branch already carries the Anthropic subscription
+  /// warning's shown marker (the once-per-session-lifecycle gate's
+  /// hydrated read; [`crate::session::ANTHROPIC_WARNING_SHOWN_CUSTOM_TYPE`]).
+  #[must_use]
+  pub fn anthropic_warning_shown(&self) -> bool {
+    self.snapshot.anthropic_warning_shown
+  }
+  #[must_use]
+  pub fn has_thinking_level(&self) -> bool {
+    self.snapshot.thinking_present
+  }
+  #[must_use]
+  pub fn has_service_tier(&self) -> bool {
+    self.snapshot.tier_present
+  }
+  /// Fold a newly persisted linear entry without hydrating historical bodies.
+  pub fn append_entry(&mut self, entry: FileEntry) {
+    if self.detached {
+      // The manager folds its own copy after take_retained.
+      self.record_append(&entry);
+      return;
+    }
+    if let FileEntry::ChildUsageAttributed { payload, .. } = &entry {
+      if let Some(target) = self
+        .entries
+        .iter_mut()
+        .rev()
+        .find(|row| row.id() == Some(payload.target_id.as_str()))
+      {
+        set_assistant_usage(target, payload.aggregate_usage);
+      }
+    }
+    self.record_append(&entry);
+    self.entries.push(entry);
+  }
+
+  /// Also used by the manager after adoption: it owns the bodies, so
+  /// tracking its append never requires a second copy of the entry.
+  pub(super) fn record_append(&mut self, entry: &FileEntry) {
+    self.snapshot.non_bootstrap |= super::non_bootstrap(entry);
+    self.snapshot.anthropic_warning_shown |= valid_warning_shown(entry);
+    self.snapshot.thinking_present |= matches!(entry, FileEntry::ThinkingLevelChange { .. });
+    self.snapshot.tier_present |= matches!(entry, FileEntry::ServiceTierChange { .. });
+    self.snapshot.message_count += usize::from(matches!(entry, FileEntry::Message { .. }));
+    self.settings.apply_settings(entry);
+    if let Some(id) = entry.id() {
+      id.clone_into(&mut self.snapshot.leaf);
+    }
+  }
+
+  /// Retained file-order entries, including the original header.
+  #[must_use]
+  pub fn entries(&self) -> &[FileEntry] {
+    &self.entries
+  }
+
+  /// Original retained JSONL records, excluding the header. Preserves wire
+  /// fields and map order for consumers with a separate raw entry type.
+  #[must_use]
+  pub fn raw_entries(&self) -> &[String] {
+    &self.raw_entries
+  }
+
+  /// Older non-message records, in file order, for persisted metadata
+  /// consumers. These are not a complete ancestor chain.
+  #[must_use]
+  pub fn metadata_entries(&self) -> &[String] {
+    &self.snapshot.metadata
+  }
+
+  #[must_use]
+  pub fn older_path_stats(&self) -> &WindowStats {
+    &self.snapshot.stats
+  }
+
+  #[must_use]
+  pub fn message_count(&self) -> usize {
+    self.message_count
+  }
+
+  #[must_use]
+  pub fn first_user_message(&self) -> Option<&serde_json::Value> {
+    self.snapshot.first_user.as_ref()
+  }
+
+  #[must_use]
+  pub fn leaf_id(&self) -> &str {
+    &self.snapshot.leaf
+  }
+
+  #[must_use]
+  pub fn source_path(&self) -> &Path {
+    &self.path
+  }
+
+  #[cfg(test)]
+  #[must_use]
+  pub fn is_full_history(&self) -> bool {
+    self.full
+  }
+
+  /// The model in effect at the retained-window boundary (the newest
+  /// `model_change` in the discarded prefix): the per-model usage fold
+  /// seeds its timeline with this — retained summarizer rows before the
+  /// branch's first in-window `model_change` billed on it. `None` on a
+  /// full-history load or a prefix without `model_change` rows.
+  #[must_use]
+  pub fn boundary_model(&self) -> Option<&(String, String)> {
+    self.snapshot.boundary_model.as_ref()
+  }
+
+  /// Model context with settings resolved across the entire active ancestry.
+  ///
+  /// # Panics
+  ///
+  /// Panics when this window handed its bodies to the owning manager
+  /// ([`Self::take_retained`]): a detached window serves lookups and
+  /// append-time stats only — its transcript context is the manager's
+  /// `file_entries` (the one-copy authority), never a re-walk of the
+  /// (absent) retained rows. `ensure_full_history` re-arms the bodies
+  /// and with them this constructor.
+  #[must_use]
+  pub fn context(&self) -> SessionContext {
+    assert!(
+      !self.detached,
+      "a detached window's transcript context comes from the owning manager"
+    );
+    super::context_for(&self.entries, Some(self.leaf_id()), Some(self))
+  }
+
+  /// Hydrate off the async executor; I/O and task failures reach the caller.
+  /// This store is read-only: disk appends are included, while the selected
+  /// leaf remains pinned. Mutable stores must merge their own pending rows
+  /// rather than replacing their state with this snapshot.
+  ///
+  /// # Errors
+  ///
+  /// Returns an error when reading the session file fails or the blocking
+  /// read task fails to join; an already-full store succeeds without
+  /// touching the disk.
+  pub async fn ensure_full_history(&mut self) -> anyhow::Result<()> {
+    if self.full {
+      return Ok(());
+    }
+    self.entries = super::read_history(self.path.clone()).await?;
+    self.full = true;
+    // Re-hydrated bodies re-arm the retained copies this constructor
+    // reloaded (and with them `context()`), exactly like a fresh walk.
+    self.detached = false;
+    Ok(())
+  }
 }
 
 /// Whether `entry` is the session's Anthropic subscription warning shown
@@ -997,37 +992,37 @@ impl WindowedSessionStore {
 /// [`crate::session::ANTHROPIC_WARNING_SHOWN_CUSTOM_TYPE`] with
 /// `data.shown == true`).
 fn valid_warning_shown(entry: &FileEntry) -> bool {
-    let FileEntry::Custom { payload, .. } = entry else {
-        return false;
-    };
-    payload.custom_type == crate::session::ANTHROPIC_WARNING_SHOWN_CUSTOM_TYPE
-        && payload
-            .data
-            .as_ref()
-            .and_then(|data| data.get("shown"))
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false)
+  let FileEntry::Custom { payload, .. } = entry else {
+    return false;
+  };
+  payload.custom_type == crate::session::ANTHROPIC_WARNING_SHOWN_CUSTOM_TYPE
+    && payload
+      .data
+      .as_ref()
+      .and_then(|data| data.get("shown"))
+      .and_then(serde_json::Value::as_bool)
+      .unwrap_or(false)
 }
 
 fn apply_attributions(entries: &mut [FileEntry], metadata: &[String]) {
-    for row in metadata {
-        if let Ok(FileEntry::ChildUsageAttributed { payload, .. }) = serde_json::from_str(row) {
-            entries
-                .iter_mut()
-                .filter(|entry| entry.id() == Some(payload.target_id.as_str()))
-                .for_each(|entry| set_assistant_usage(entry, payload.aggregate_usage));
-        }
+  for row in metadata {
+    if let Ok(FileEntry::ChildUsageAttributed { payload, .. }) = serde_json::from_str(row) {
+      entries
+        .iter_mut()
+        .filter(|entry| entry.id() == Some(payload.target_id.as_str()))
+        .for_each(|entry| set_assistant_usage(entry, payload.aggregate_usage));
     }
+  }
 }
 
 fn set_assistant_usage(entry: &mut FileEntry, usage: eukhe_types::ai::Usage) {
-    if let FileEntry::Message {
-        message: eukhe_types::session::AgentMessage::Assistant(assistant),
-        ..
-    } = entry
-    {
-        assistant.usage = usage;
-    }
+  if let FileEntry::Message {
+    message: eukhe_types::session::AgentMessage::Assistant(assistant),
+    ..
+  } = entry
+  {
+    assistant.usage = usage;
+  }
 }
 
 #[cfg(test)]

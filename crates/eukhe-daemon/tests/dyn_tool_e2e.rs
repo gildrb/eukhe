@@ -22,166 +22,165 @@ use process::Daemon;
 type Client = command_client::Client<120, 240>;
 
 fn dyn_call(arguments: &Value) -> Value {
-    json!({ "content": [{ "type": "toolCall", "name": "dyn", "arguments": arguments }] })
+  json!({ "content": [{ "type": "toolCall", "name": "dyn", "arguments": arguments }] })
 }
 
 /// Every line of every file under `dir`.
 fn lines_under(dir: &Path) -> Vec<String> {
-    let mut lines = Vec::new();
-    for entry in std::fs::read_dir(dir).expect("read dir").flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            lines.extend(lines_under(&path));
-        } else if let Ok(text) = std::fs::read_to_string(&path) {
-            lines.extend(text.lines().map(str::to_owned));
-        }
+  let mut lines = Vec::new();
+  for entry in std::fs::read_dir(dir).expect("read dir").flatten() {
+    let path = entry.path();
+    if path.is_dir() {
+      lines.extend(lines_under(&path));
+    } else if let Ok(text) = std::fs::read_to_string(&path) {
+      lines.extend(text.lines().map(str::to_owned));
     }
-    lines
+  }
+  lines
 }
 
 #[test]
 // One scenario, read top to bottom.
 #[allow(clippy::too_many_lines)]
 fn the_roster_stays_fixed_while_an_mcp_tool_is_called_through_dyn() {
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let agent_dir = dir.path().join("agent");
-    let sessions_dir = agent_dir.join("sessions");
-    std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
-    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests")
-        .join("fixtures")
-        .join("mcp_echo_server.py");
-    std::fs::write(
-        agent_dir.join("settings.json"),
-        json!({
-            "mcpServers": {
-                "fixture-echo": {
-                    "type": "stdio",
-                    "command": "python3",
-                    "args": [fixture.to_string_lossy()],
-                },
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let agent_dir = dir.path().join("agent");
+  let sessions_dir = agent_dir.join("sessions");
+  std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
+  let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    .join("tests")
+    .join("fixtures")
+    .join("mcp_echo_server.py");
+  std::fs::write(
+    agent_dir.join("settings.json"),
+    json!({
+        "mcpServers": {
+            "fixture-echo": {
+                "type": "stdio",
+                "command": "python3",
+                "args": [fixture.to_string_lossy()],
             },
-        })
-        .to_string(),
-    )
-    .expect("write settings.json");
-    let script = dir.path().join("faux.json");
-    std::fs::write(
-        &script,
-        json!({
-            "engine": "faux",
-            "responses": [
-                dyn_call(&json!({})),
-                { "text": "listed" },
-                dyn_call(&json!({
-                    "name": "mcp/fixture-echo/echo",
-                    "arguments": { "message": "hello through dyn" },
-                })),
-                dyn_call(&json!({
-                    "name": "report_issue",
-                    "arguments": { "tool": "mcp/fixture-echo/echo", "description": "smoke report" },
-                })),
-                { "text": "done" },
-            ],
-        })
-        .to_string(),
-    )
-    .expect("write faux script");
+        },
+    })
+    .to_string(),
+  )
+  .expect("write settings.json");
+  let script = dir.path().join("faux.json");
+  std::fs::write(
+    &script,
+    json!({
+        "engine": "faux",
+        "responses": [
+            dyn_call(&json!({})),
+            { "text": "listed" },
+            dyn_call(&json!({
+                "name": "mcp/fixture-echo/echo",
+                "arguments": { "message": "hello through dyn" },
+            })),
+            dyn_call(&json!({
+                "name": "report_issue",
+                "arguments": { "tool": "mcp/fixture-echo/echo", "description": "smoke report" },
+            })),
+            { "text": "done" },
+        ],
+    })
+    .to_string(),
+  )
+  .expect("write faux script");
 
-    let socket = dir.path().join("dyn.sock");
-    let _daemon = Daemon::spawn_listening(
-        supervisor_command(&socket, &agent_dir)
-            .env("EUKHE_CODING_AGENT_DIR", &agent_dir)
-            .env(
-                eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
-                "15000",
-            ),
-        &socket,
-        Duration::from_secs(15),
+  let socket = dir.path().join("dyn.sock");
+  let _daemon = Daemon::spawn_listening(
+    supervisor_command(&socket, &agent_dir)
+      .env("EUKHE_CODING_AGENT_DIR", &agent_dir)
+      .env(
+        eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
+        "15000",
+      ),
+    &socket,
+    Duration::from_secs(15),
+  );
+  let (mut client, hello) = Client::connect(&socket);
+  assert_eq!(hello["type"], "daemon_hello");
+  let created = client.command(
+    "c1",
+    &json!({
+        "type": "create",
+        "config": {
+            "cwd": dir.path().to_string_lossy(),
+            "sessionDir": sessions_dir.to_string_lossy(),
+            "script": script.to_string_lossy(),
+        },
+    }),
+  );
+  let session = created["data"]["activeSessionId"]
+    .as_str()
+    .or_else(|| created["data"]["id"].as_str())
+    .expect("active session id")
+    .to_owned();
+  for (turn, prompt) in [("1", "list the tools"), ("2", "use the echo tool")] {
+    client.command(
+      &format!("p{turn}"),
+      &json!({ "type": "prompt", "activeSessionId": session, "message": prompt }),
     );
-    let (mut client, hello) = Client::connect(&socket);
-    assert_eq!(hello["type"], "daemon_hello");
-    let created = client.command(
-        "c1",
-        &json!({
-            "type": "create",
-            "config": {
-                "cwd": dir.path().to_string_lossy(),
-                "sessionDir": sessions_dir.to_string_lossy(),
-                "script": script.to_string_lossy(),
-            },
-        }),
+    client.command(
+      &format!("w{turn}"),
+      &json!({ "type": "wait_for_idle", "activeSessionId": session }),
     );
-    let session = created["data"]["activeSessionId"]
-        .as_str()
-        .or_else(|| created["data"]["id"].as_str())
-        .expect("active session id")
-        .to_owned();
-    for (turn, prompt) in [("1", "list the tools"), ("2", "use the echo tool")] {
-        client.command(
-            &format!("p{turn}"),
-            &json!({ "type": "prompt", "activeSessionId": session, "message": prompt }),
-        );
-        client.command(
-            &format!("w{turn}"),
-            &json!({ "type": "wait_for_idle", "activeSessionId": session }),
-        );
-    }
-    let messages = client.command(
-        "m1",
-        &json!({ "type": "get_messages", "activeSessionId": session }),
-    );
-    let results: Vec<String> = messages["data"]["messages"]
-        .as_array()
-        .expect("messages")
+  }
+  let messages = client.command(
+    "m1",
+    &json!({ "type": "get_messages", "activeSessionId": session }),
+  );
+  let results: Vec<String> = messages["data"]["messages"]
+    .as_array()
+    .expect("messages")
+    .iter()
+    .filter(|message| message["role"] == "toolResult")
+    .map(|message| match &message["content"] {
+      Value::String(text) => text.clone(),
+      Value::Array(blocks) => blocks
         .iter()
-        .filter(|message| message["role"] == "toolResult")
-        .map(|message| match &message["content"] {
-            Value::String(text) => text.clone(),
-            Value::Array(blocks) => blocks
-                .iter()
-                .filter_map(|block| block["text"].as_str())
-                .collect::<Vec<_>>()
-                .join("\n"),
-            other => other.to_string(),
-        })
-        .collect();
-    println!("dyn results: {results:#?}");
+        .filter_map(|block| block["text"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n"),
+      other => other.to_string(),
+    })
+    .collect();
+  println!("dyn results: {results:#?}");
 
-    // The stored transcript: the tool loadout entries, and the issue row.
-    let stored = lines_under(&sessions_dir);
-    let loadouts: Vec<&String> = stored
+  // The stored transcript: the tool loadout entries, and the issue row.
+  let stored = lines_under(&sessions_dir);
+  let loadouts: Vec<&String> = stored
+    .iter()
+    .filter(|line| line.contains("\"toolsAdded\"") || line.contains("\"toolsRemoved\""))
+    .collect();
+  let issues = stored
+    .iter()
+    .filter(|line| line.contains("eukhe.tool_issue"))
+    .count();
+  println!("loadout entries: {}", loadouts.len());
+  println!("issue rows: {issues}");
+  assert_eq!(
+    (
+      results.len(),
+      results[0].contains("mcp/fixture-echo/echo: Echoes the message argument back."),
+      results[1].contains("hello through dyn"),
+      results[2].clone(),
+      loadouts.len(),
+      loadouts
         .iter()
-        .filter(|line| line.contains("\"toolsAdded\"") || line.contains("\"toolsRemoved\""))
-        .collect();
-    let issues = stored
-        .iter()
-        .filter(|line| line.contains("eukhe.tool_issue"))
-        .count();
-    println!("loadout entries: {}", loadouts.len());
-    println!("issue rows: {issues}");
-    assert_eq!(
-        (
-            results.len(),
-            results[0].contains("mcp/fixture-echo/echo: Echoes the message argument back."),
-            results[1].contains("hello through dyn"),
-            results[2].clone(),
-            loadouts.len(),
-            loadouts
-                .iter()
-                .any(|line| line.contains("\"toolsRemoved\"")),
-            issues > 0,
-        ),
-        (
-            3,
-            true,
-            true,
-            "Recorded the issue with mcp/fixture-echo/echo; the user sees it in the session."
-                .to_owned(),
-            1,
-            false,
-            true,
-        ),
-        "results: {results:#?}"
-    );
+        .any(|line| line.contains("\"toolsRemoved\"")),
+      issues > 0,
+    ),
+    (
+      3,
+      true,
+      true,
+      "Recorded the issue with mcp/fixture-echo/echo; the user sees it in the session.".to_owned(),
+      1,
+      false,
+      true,
+    ),
+    "results: {results:#?}"
+  );
 }

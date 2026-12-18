@@ -26,10 +26,10 @@
 //   values (screen coordinates, byte counts, timestamps); guarded
 //   conversions would add panic paths the bounds guarantee away.
 #![allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss
+  clippy::cast_possible_truncation,
+  clippy::cast_possible_wrap,
+  clippy::cast_sign_loss,
+  clippy::cast_precision_loss
 )]
 // - the render routes are flat tables (one arm per route); splitting them
 //   would add indirection without changing the flow.
@@ -67,616 +67,615 @@ const TALL_PLAN_HEIGHT: u16 = 64;
 const LONG_RUN_END_DELAY_MS: u64 = 600;
 
 struct MockSupervisor {
-    listener: UnixListener,
-    /// Every recorded `execute_bash` request payload.
-    bash_requests: Arc<Mutex<Vec<Value>>>,
-    /// Every recorded `start_side_question` request payload.
-    side_question_requests: Arc<Mutex<Vec<Value>>>,
-    /// Hold each bash run's `bash_end` for this long (0 settles at once).
-    end_delay_ms: u64,
-    /// The chunks one bash run streams (default one `hi` line).
-    bash_chunks: Vec<String>,
-    /// The `bash_end` payload (None: the clean exit-0 default).
-    bash_end: Option<Value>,
-    /// Stream a model turn around a `prompt` request and hold it open
-    /// for `turn_end_delay_ms` (the pending-bash mount's window).
-    turn_end_delay_ms: u64,
-    /// After a side run settles, replay another client's main-thread `!`
-    /// run (broadcast `bash_start`/`bash_output`/`bash_end`, no runId):
-    /// the pane keeps its settled row while the transcript mounts the
-    /// foreign card.
-    foreign_main_run_after_side_run: bool,
-    /// Hold the streaming turn's end until the SECOND dispatched bash
-    /// run (the ack) arrives instead of a wall-clock delay: the client's
-    /// render barriers gate the ack behind the captured pending regime,
-    /// so the flush is written strictly after the hold was observed —
-    /// no CI-load reordering of the stream and the end can coalesce
-    /// them. Pairs with `end_delay_ms: 0` (the ack's own `bash_end`
-    /// lands on the wire before the signal below fires).
-    turn_end_after_bash_ack: bool,
-    /// Signals the delayed turn-end thread that the ack bash run
-    /// arrived (a `Mutex<bool>` + `Condvar` pair).
-    bang_ack: Arc<(Mutex<bool>, std::sync::Condvar)>,
+  listener: UnixListener,
+  /// Every recorded `execute_bash` request payload.
+  bash_requests: Arc<Mutex<Vec<Value>>>,
+  /// Every recorded `start_side_question` request payload.
+  side_question_requests: Arc<Mutex<Vec<Value>>>,
+  /// Hold each bash run's `bash_end` for this long (0 settles at once).
+  end_delay_ms: u64,
+  /// The chunks one bash run streams (default one `hi` line).
+  bash_chunks: Vec<String>,
+  /// The `bash_end` payload (None: the clean exit-0 default).
+  bash_end: Option<Value>,
+  /// Stream a model turn around a `prompt` request and hold it open
+  /// for `turn_end_delay_ms` (the pending-bash mount's window).
+  turn_end_delay_ms: u64,
+  /// After a side run settles, replay another client's main-thread `!`
+  /// run (broadcast `bash_start`/`bash_output`/`bash_end`, no runId):
+  /// the pane keeps its settled row while the transcript mounts the
+  /// foreign card.
+  foreign_main_run_after_side_run: bool,
+  /// Hold the streaming turn's end until the SECOND dispatched bash
+  /// run (the ack) arrives instead of a wall-clock delay: the client's
+  /// render barriers gate the ack behind the captured pending regime,
+  /// so the flush is written strictly after the hold was observed —
+  /// no CI-load reordering of the stream and the end can coalesce
+  /// them. Pairs with `end_delay_ms: 0` (the ack's own `bash_end`
+  /// lands on the wire before the signal below fires).
+  turn_end_after_bash_ack: bool,
+  /// Signals the delayed turn-end thread that the ack bash run
+  /// arrived (a `Mutex<bool>` + `Condvar` pair).
+  bang_ack: Arc<(Mutex<bool>, std::sync::Condvar)>,
 }
 
 impl MockSupervisor {
-    fn bind(socket: &std::path::Path) -> Self {
-        MockSupervisor {
-            listener: UnixListener::bind(socket).expect("bind mock socket"),
-            bash_requests: Arc::new(Mutex::new(Vec::new())),
-            side_question_requests: Arc::new(Mutex::new(Vec::new())),
-            end_delay_ms: 0,
-            bash_chunks: vec!["hi\n".to_string()],
-            bash_end: None,
-            turn_end_delay_ms: 0,
-            foreign_main_run_after_side_run: false,
-            turn_end_after_bash_ack: false,
-            bang_ack: Arc::new((Mutex::new(false), std::sync::Condvar::new())),
-        }
+  fn bind(socket: &std::path::Path) -> Self {
+    MockSupervisor {
+      listener: UnixListener::bind(socket).expect("bind mock socket"),
+      bash_requests: Arc::new(Mutex::new(Vec::new())),
+      side_question_requests: Arc::new(Mutex::new(Vec::new())),
+      end_delay_ms: 0,
+      bash_chunks: vec!["hi\n".to_string()],
+      bash_end: None,
+      turn_end_delay_ms: 0,
+      foreign_main_run_after_side_run: false,
+      turn_end_after_bash_ack: false,
+      bang_ack: Arc::new((Mutex::new(false), std::sync::Condvar::new())),
     }
+  }
 
-    /// Serve connections until the client stops coming back (bounded, so
-    /// the join at the end of a plan always finishes): attach a session,
-    /// answer requests, and emit the user-bash events the daemon's
-    /// user-bash slot streams.
-    fn serve(self) {
-        self.listener
-            .set_nonblocking(true)
-            .expect("nonblocking mock listener");
-        // Once a plan ends the client stops coming back and the short idle
-        // window ends the serve, so the harness join always returns.
-        let idle_window = std::time::Duration::from_millis(1500);
-        for _ in 0..5 {
-            let idle_until = std::time::Instant::now() + idle_window;
-            let (stream, _) = loop {
-                match self.listener.accept() {
-                    Ok(accepted) => break accepted,
-                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                        if std::time::Instant::now() >= idle_until {
-                            return;
-                        }
-                        std::thread::sleep(std::time::Duration::from_millis(10));
-                    }
-                    Err(_) => return,
-                }
-            };
-            // macOS accept(2) hands the connection the listener's
-            // O_NONBLOCK (Linux does not); the serve below reads blocking.
-            stream
-                .set_nonblocking(false)
-                .expect("blocking mock connection");
-            let write_stream = stream.try_clone().expect("clone mock socket");
-            let mut writer = write_stream;
-
-            write_json(&mut writer, &supervisor_wire::hello(json!([])));
-
-            for request in commands::read(stream) {
-                let (id, command_type, command) = request.parts();
-                match command_type {
-                    "create" => {
-                        write_json(
-                            &mut writer,
-                            &json!({
-                                "type": "response",
-                                "id": id,
-                                "command": "create",
-                                "success": true,
-                                "data": {
-                                    "activeSessionId": "s1",
-                                    "id": "s1",
-                                    "sessionId": "sess-1",
-                                    "sessionFile": "/tmp/sess-1.jsonl",
-                                },
-                            }),
-                        );
-                    }
-                    "attach" => {
-                        write_json(&mut writer, &attach_data(id, "bash session"));
-                    }
-                    "get_session_stats" => {
-                        write_json(
-                            &mut writer,
-                            &json!({
-                                "type": "response",
-                                "id": id,
-                                "command": "get_session_stats",
-                                "success": true,
-                                "data": {
-                                    "contextUsage": { "tokens": 1200, "contextWindow": 200_000 },
-                                    "cost": 0.01,
-                                },
-                            }),
-                        );
-                    }
-                    "prompt" => {
-                        write_json(
-                            &mut writer,
-                            &json!({
-                                "type": "response",
-                                "id": id,
-                                "command": "prompt",
-                                "success": true,
-                            }),
-                        );
-                        if self.turn_end_delay_ms > 0 || self.turn_end_after_bash_ack {
-                            // One open model turn the client streams while its
-                            // bash run mounts: the assistant message stays
-                            // open until the delayed end settles it.
-                            let question = command
-                                .get("message")
-                                .and_then(Value::as_str)
-                                .unwrap_or_default()
-                                .to_string();
-                            write_session_event(&mut writer, &json!({ "type": "turn_start" }));
-                            write_session_event(
-                                &mut writer,
-                                &json!({
-                                    "type": "message_start",
-                                    "message": { "role": "user", "content": question, "timestamp": 1 },
-                                }),
-                            );
-                            write_session_event(
-                                &mut writer,
-                                &json!({
-                                    "type": "message_start",
-                                    "message": assistant_message(""),
-                                    "assistantMessageEvent": { "type": "start" },
-                                }),
-                            );
-                            write_session_event(
-                                &mut writer,
-                                &json!({
-                                    "type": "message_update",
-                                    "message": assistant_message("Let me run the long check."),
-                                    "assistantMessageEvent": {
-                                        "type": "text_delta",
-                                        "delta": "Let me run the long check.",
-                                    },
-                                }),
-                            );
-                            let mut delayed = writer.try_clone().expect("clone delayed writer");
-                            let delay = self.turn_end_delay_ms;
-                            let waits_for_ack = self.turn_end_after_bash_ack;
-                            let bang_ack = self.bang_ack.clone();
-                            std::thread::spawn(move || {
-                                if waits_for_ack {
-                                    // The ack-gated end: hold the turn open
-                                    // until the ack bash run arrives (the
-                                    // client's barriers prove the pending
-                                    // regime was captured before it was even
-                                    // typed), with a generous backstop so a
-                                    // broken chain still settles the turn
-                                    // and the asserts run instead of a hang.
-                                    let (lock, cvar) = &*bang_ack;
-                                    let _ = cvar
-                                        .wait_timeout_while(
-                                            lock.lock().expect("ack lock"),
-                                            std::time::Duration::from_secs(60),
-                                            |arrived| !*arrived,
-                                        )
-                                        .expect("ack wait");
-                                } else {
-                                    std::thread::sleep(std::time::Duration::from_millis(delay));
-                                }
-                                write_session_event(
-                                    &mut delayed,
-                                    &json!({
-                                        "type": "message_end",
-                                        "message": assistant_message("Let me run the long check."),
-                                    }),
-                                );
-                                write_session_event(&mut delayed, &json!({ "type": "turn_end" }));
-                            });
-                        }
-                    }
-                    "start_side_question" => {
-                        self.side_question_requests
-                            .lock()
-                            .unwrap()
-                            .push(command.clone());
-                        let side_question_id = command
-                            .get("sideQuestionId")
-                            .and_then(Value::as_str)
-                            .unwrap_or("sq-1")
-                            .to_string();
-                        let question = command
-                            .get("question")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_string();
-                        write_json(
-                            &mut writer,
-                            &json!({
-                                "type": "response",
-                                "id": id,
-                                "command": "start_side_question",
-                                "success": true,
-                                "data": {},
-                            }),
-                        );
-                        write_json(
-                            &mut writer,
-                            &side_question_event(&side_question_id, &question, "running", ""),
-                        );
-                        write_json(
-                            &mut writer,
-                            &side_question_event(&side_question_id, &question, "complete", "four"),
-                        );
-                    }
-                    "execute_bash" => {
-                        let command_text = command
-                            .get("command")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_string();
-                        let run_id = command
-                            .get("runId")
-                            .and_then(Value::as_str)
-                            .map(str::to_string);
-                        let excluded = command
-                            .get("excludeFromContext")
-                            .and_then(Value::as_bool)
-                            .unwrap_or(false);
-                        let request_ordinal = {
-                            let mut requests = self.bash_requests.lock().unwrap();
-                            requests.push(command.clone());
-                            requests.len()
-                        };
-                        write_json(
-                            &mut writer,
-                            &json!({
-                                "type": "response",
-                                "id": id,
-                                "command": "execute_bash",
-                                "success": true,
-                                "data": {},
-                            }),
-                        );
-                        let mut start = json!({
-                            "type": "bash_start",
-                            "command": command_text,
-                            "excludeFromContext": excluded,
-                        });
-                        if let Some(run_id) = &run_id {
-                            start["runId"] = json!(run_id);
-                            start["transient"] = json!(true);
-                        }
-                        write_session_event(&mut writer, &start);
-                        for chunk in &self.bash_chunks {
-                            write_session_event(
-                                &mut writer,
-                                &json!({ "type": "bash_output", "chunk": chunk }),
-                            );
-                        }
-                        let mut end = self.bash_end.clone().unwrap_or(json!({
-                            "type": "bash_end",
-                            "exitCode": 0,
-                            "cancelled": false,
-                        }));
-                        // The daemon reports the run's output, bounded once;
-                        // these mock runs stay within the bound.
-                        end["output"] = json!(self.bash_chunks.concat());
-                        let end = match &run_id {
-                            Some(run_id) => {
-                                let mut end = end;
-                                end["runId"] = json!(run_id);
-                                end["transient"] = json!(true);
-                                end
-                            }
-                            None => end,
-                        };
-                        if self.foreign_main_run_after_side_run && run_id.is_some() {
-                            // The pane's run settled; another client's
-                            // main-thread `!` run now claims the slot and
-                            // the wire broadcasts it here.
-                            let mut delayed = writer.try_clone().expect("clone delayed writer");
-                            std::thread::spawn(move || {
-                                std::thread::sleep(std::time::Duration::from_millis(250));
-                                write_session_event(
-                                    &mut delayed,
-                                    &json!({
-                                        "type": "bash_start",
-                                        "command": "echo main",
-                                        "excludeFromContext": false,
-                                    }),
-                                );
-                                write_session_event(
-                                    &mut delayed,
-                                    &json!({ "type": "bash_output", "chunk": "main-out\n" }),
-                                );
-                                write_session_event(
-                                    &mut delayed,
-                                    &json!({
-                                        "type": "bash_end",
-                                        "exitCode": 0,
-                                        "cancelled": false,
-                                        "output": "main-out\n",
-                                    }),
-                                );
-                            });
-                        }
-                        if self.end_delay_ms == 0 {
-                            write_session_event(&mut writer, &end);
-                        } else {
-                            let mut delayed = writer.try_clone().expect("clone delayed writer");
-                            std::thread::spawn(move || {
-                                std::thread::sleep(std::time::Duration::from_millis(
-                                    self.end_delay_ms,
-                                ));
-                                write_session_event(&mut delayed, &end);
-                            });
-                        }
-                        // The ack of an ack-gated turn: signal the held
-                        // end thread now that this run's events (including
-                        // its `bash_end`) are on the wire, so the turn's
-                        // end always lands behind them (the one FIFO
-                        // session-event channel keeps the flush ordered
-                        // after every held card's run).
-                        if self.turn_end_after_bash_ack && request_ordinal == 2 {
-                            let (lock, cvar) = &*self.bang_ack;
-                            let mut arrived = lock.lock().expect("ack lock");
-                            *arrived = true;
-                            cvar.notify_all();
-                        }
-                    }
-                    _ => {
-                        write_json(
-                            &mut writer,
-                            &json!({
-                                "type": "response",
-                                "id": id,
-                                "command": command_type,
-                                "success": true,
-                                "data": {},
-                            }),
-                        );
-                    }
-                }
+  /// Serve connections until the client stops coming back (bounded, so
+  /// the join at the end of a plan always finishes): attach a session,
+  /// answer requests, and emit the user-bash events the daemon's
+  /// user-bash slot streams.
+  fn serve(self) {
+    self
+      .listener
+      .set_nonblocking(true)
+      .expect("nonblocking mock listener");
+    // Once a plan ends the client stops coming back and the short idle
+    // window ends the serve, so the harness join always returns.
+    let idle_window = std::time::Duration::from_millis(1500);
+    for _ in 0..5 {
+      let idle_until = std::time::Instant::now() + idle_window;
+      let (stream, _) = loop {
+        match self.listener.accept() {
+          Ok(accepted) => break accepted,
+          Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+            if std::time::Instant::now() >= idle_until {
+              return;
             }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+          }
+          Err(_) => return,
         }
+      };
+      // macOS accept(2) hands the connection the listener's
+      // O_NONBLOCK (Linux does not); the serve below reads blocking.
+      stream
+        .set_nonblocking(false)
+        .expect("blocking mock connection");
+      let write_stream = stream.try_clone().expect("clone mock socket");
+      let mut writer = write_stream;
+
+      write_json(&mut writer, &supervisor_wire::hello(json!([])));
+
+      for request in commands::read(stream) {
+        let (id, command_type, command) = request.parts();
+        match command_type {
+          "create" => {
+            write_json(
+              &mut writer,
+              &json!({
+                  "type": "response",
+                  "id": id,
+                  "command": "create",
+                  "success": true,
+                  "data": {
+                      "activeSessionId": "s1",
+                      "id": "s1",
+                      "sessionId": "sess-1",
+                      "sessionFile": "/tmp/sess-1.jsonl",
+                  },
+              }),
+            );
+          }
+          "attach" => {
+            write_json(&mut writer, &attach_data(id, "bash session"));
+          }
+          "get_session_stats" => {
+            write_json(
+              &mut writer,
+              &json!({
+                  "type": "response",
+                  "id": id,
+                  "command": "get_session_stats",
+                  "success": true,
+                  "data": {
+                      "contextUsage": { "tokens": 1200, "contextWindow": 200_000 },
+                      "cost": 0.01,
+                  },
+              }),
+            );
+          }
+          "prompt" => {
+            write_json(
+              &mut writer,
+              &json!({
+                  "type": "response",
+                  "id": id,
+                  "command": "prompt",
+                  "success": true,
+              }),
+            );
+            if self.turn_end_delay_ms > 0 || self.turn_end_after_bash_ack {
+              // One open model turn the client streams while its
+              // bash run mounts: the assistant message stays
+              // open until the delayed end settles it.
+              let question = command
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+              write_session_event(&mut writer, &json!({ "type": "turn_start" }));
+              write_session_event(
+                &mut writer,
+                &json!({
+                    "type": "message_start",
+                    "message": { "role": "user", "content": question, "timestamp": 1 },
+                }),
+              );
+              write_session_event(
+                &mut writer,
+                &json!({
+                    "type": "message_start",
+                    "message": assistant_message(""),
+                    "assistantMessageEvent": { "type": "start" },
+                }),
+              );
+              write_session_event(
+                &mut writer,
+                &json!({
+                    "type": "message_update",
+                    "message": assistant_message("Let me run the long check."),
+                    "assistantMessageEvent": {
+                        "type": "text_delta",
+                        "delta": "Let me run the long check.",
+                    },
+                }),
+              );
+              let mut delayed = writer.try_clone().expect("clone delayed writer");
+              let delay = self.turn_end_delay_ms;
+              let waits_for_ack = self.turn_end_after_bash_ack;
+              let bang_ack = self.bang_ack.clone();
+              std::thread::spawn(move || {
+                if waits_for_ack {
+                  // The ack-gated end: hold the turn open
+                  // until the ack bash run arrives (the
+                  // client's barriers prove the pending
+                  // regime was captured before it was even
+                  // typed), with a generous backstop so a
+                  // broken chain still settles the turn
+                  // and the asserts run instead of a hang.
+                  let (lock, cvar) = &*bang_ack;
+                  let _ = cvar
+                    .wait_timeout_while(
+                      lock.lock().expect("ack lock"),
+                      std::time::Duration::from_secs(60),
+                      |arrived| !*arrived,
+                    )
+                    .expect("ack wait");
+                } else {
+                  std::thread::sleep(std::time::Duration::from_millis(delay));
+                }
+                write_session_event(
+                  &mut delayed,
+                  &json!({
+                      "type": "message_end",
+                      "message": assistant_message("Let me run the long check."),
+                  }),
+                );
+                write_session_event(&mut delayed, &json!({ "type": "turn_end" }));
+              });
+            }
+          }
+          "start_side_question" => {
+            self
+              .side_question_requests
+              .lock()
+              .unwrap()
+              .push(command.clone());
+            let side_question_id = command
+              .get("sideQuestionId")
+              .and_then(Value::as_str)
+              .unwrap_or("sq-1")
+              .to_string();
+            let question = command
+              .get("question")
+              .and_then(Value::as_str)
+              .unwrap_or_default()
+              .to_string();
+            write_json(
+              &mut writer,
+              &json!({
+                  "type": "response",
+                  "id": id,
+                  "command": "start_side_question",
+                  "success": true,
+                  "data": {},
+              }),
+            );
+            write_json(
+              &mut writer,
+              &side_question_event(&side_question_id, &question, "running", ""),
+            );
+            write_json(
+              &mut writer,
+              &side_question_event(&side_question_id, &question, "complete", "four"),
+            );
+          }
+          "execute_bash" => {
+            let command_text = command
+              .get("command")
+              .and_then(Value::as_str)
+              .unwrap_or_default()
+              .to_string();
+            let run_id = command
+              .get("runId")
+              .and_then(Value::as_str)
+              .map(str::to_string);
+            let excluded = command
+              .get("excludeFromContext")
+              .and_then(Value::as_bool)
+              .unwrap_or(false);
+            let request_ordinal = {
+              let mut requests = self.bash_requests.lock().unwrap();
+              requests.push(command.clone());
+              requests.len()
+            };
+            write_json(
+              &mut writer,
+              &json!({
+                  "type": "response",
+                  "id": id,
+                  "command": "execute_bash",
+                  "success": true,
+                  "data": {},
+              }),
+            );
+            let mut start = json!({
+                "type": "bash_start",
+                "command": command_text,
+                "excludeFromContext": excluded,
+            });
+            if let Some(run_id) = &run_id {
+              start["runId"] = json!(run_id);
+              start["transient"] = json!(true);
+            }
+            write_session_event(&mut writer, &start);
+            for chunk in &self.bash_chunks {
+              write_session_event(
+                &mut writer,
+                &json!({ "type": "bash_output", "chunk": chunk }),
+              );
+            }
+            let mut end = self.bash_end.clone().unwrap_or(json!({
+                "type": "bash_end",
+                "exitCode": 0,
+                "cancelled": false,
+            }));
+            // The daemon reports the run's output, bounded once;
+            // these mock runs stay within the bound.
+            end["output"] = json!(self.bash_chunks.concat());
+            let end = match &run_id {
+              Some(run_id) => {
+                let mut end = end;
+                end["runId"] = json!(run_id);
+                end["transient"] = json!(true);
+                end
+              }
+              None => end,
+            };
+            if self.foreign_main_run_after_side_run && run_id.is_some() {
+              // The pane's run settled; another client's
+              // main-thread `!` run now claims the slot and
+              // the wire broadcasts it here.
+              let mut delayed = writer.try_clone().expect("clone delayed writer");
+              std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                write_session_event(
+                  &mut delayed,
+                  &json!({
+                      "type": "bash_start",
+                      "command": "echo main",
+                      "excludeFromContext": false,
+                  }),
+                );
+                write_session_event(
+                  &mut delayed,
+                  &json!({ "type": "bash_output", "chunk": "main-out\n" }),
+                );
+                write_session_event(
+                  &mut delayed,
+                  &json!({
+                      "type": "bash_end",
+                      "exitCode": 0,
+                      "cancelled": false,
+                      "output": "main-out\n",
+                  }),
+                );
+              });
+            }
+            if self.end_delay_ms == 0 {
+              write_session_event(&mut writer, &end);
+            } else {
+              let mut delayed = writer.try_clone().expect("clone delayed writer");
+              std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(self.end_delay_ms));
+                write_session_event(&mut delayed, &end);
+              });
+            }
+            // The ack of an ack-gated turn: signal the held
+            // end thread now that this run's events (including
+            // its `bash_end`) are on the wire, so the turn's
+            // end always lands behind them (the one FIFO
+            // session-event channel keeps the flush ordered
+            // after every held card's run).
+            if self.turn_end_after_bash_ack && request_ordinal == 2 {
+              let (lock, cvar) = &*self.bang_ack;
+              let mut arrived = lock.lock().expect("ack lock");
+              *arrived = true;
+              cvar.notify_all();
+            }
+          }
+          _ => {
+            write_json(
+              &mut writer,
+              &json!({
+                  "type": "response",
+                  "id": id,
+                  "command": command_type,
+                  "success": true,
+                  "data": {},
+              }),
+            );
+          }
+        }
+      }
     }
+  }
 }
 
 fn side_question_event(id: &str, question: &str, status: &str, answer: &str) -> Value {
-    json!({
-        "type": "side_question_event",
-        "activeSessionId": "s1",
-        "event": {
-            "id": id,
-            "question": question,
-            "answer": answer,
-            "status": status,
-        },
-    })
+  json!({
+      "type": "side_question_event",
+      "activeSessionId": "s1",
+      "event": {
+          "id": id,
+          "question": question,
+          "answer": answer,
+          "status": status,
+      },
+  })
 }
 
 /// A streamed assistant message whose one text block is `text`.
 fn assistant_message(text: &str) -> Value {
-    json!({
-        "role": "assistant",
-        "content": [{ "type": "text", "text": text }],
-        "api": "scripted",
-        "provider": "scripted",
-        "model": "faux-1",
-        "usage": {
-            "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 0,
-            "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0 },
-        },
-        "stopReason": "stop",
-        "timestamp": 1,
-    })
+  json!({
+      "role": "assistant",
+      "content": [{ "type": "text", "text": text }],
+      "api": "scripted",
+      "provider": "scripted",
+      "model": "faux-1",
+      "usage": {
+          "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 0,
+          "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0 },
+      },
+      "stopReason": "stop",
+      "timestamp": 1,
+  })
 }
 
 fn write_session_event(writer: &mut UnixStream, event: &Value) {
-    write_json(
-        writer,
-        &json!({
-            "type": "session_event",
-            "activeSessionId": "s1",
-            "event": event,
-        }),
-    );
+  write_json(
+    writer,
+    &json!({
+        "type": "session_event",
+        "activeSessionId": "s1",
+        "event": event,
+    }),
+  );
 }
 
 /// The run outcome the bash assertions need: the captured frames plus the
 /// recorded request payloads.
 #[derive(Debug)]
 struct RunOutcome {
-    frames: Vec<String>,
-    bash_requests: Vec<Value>,
-    side_question_requests: Vec<Value>,
+  frames: Vec<String>,
+  bash_requests: Vec<Value>,
+  side_question_requests: Vec<Value>,
 }
 
 /// Run the headless plan against a fresh mock supervisor. `end_delay_ms`
 /// holds each bash run open before its `bash_end` (the guard's window).
 fn run_plan(steps: Vec<HeadlessStep>, end_delay_ms: u64) -> RunOutcome {
-    run_plan_with(steps, |supervisor| {
-        supervisor.end_delay_ms = end_delay_ms;
-    })
+  run_plan_with(steps, |supervisor| {
+    supervisor.end_delay_ms = end_delay_ms;
+  })
 }
 
 /// Run the headless plan against a configured mock supervisor (the
 /// chunked-output, cancelled, and streaming-turn scenarios).
 fn run_plan_with(
-    steps: Vec<HeadlessStep>,
-    configure: impl FnOnce(&mut MockSupervisor),
+  steps: Vec<HeadlessStep>,
+  configure: impl FnOnce(&mut MockSupervisor),
 ) -> RunOutcome {
-    // The ambient TMUX variable adds a startup notice to the transcript;
-    // scrub it so the run is the same inside tmux and out.
-    std::env::remove_var("TMUX");
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let socket = dir.path().join("tui.sock");
-    let mut supervisor = MockSupervisor::bind(&socket);
-    configure(&mut supervisor);
-    let bash_requests = Arc::clone(&supervisor.bash_requests);
-    let side_question_requests = Arc::clone(&supervisor.side_question_requests);
-    let handle = std::thread::spawn(move || supervisor.serve());
+  // The ambient TMUX variable adds a startup notice to the transcript;
+  // scrub it so the run is the same inside tmux and out.
+  std::env::remove_var("TMUX");
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let socket = dir.path().join("tui.sock");
+  let mut supervisor = MockSupervisor::bind(&socket);
+  configure(&mut supervisor);
+  let bash_requests = Arc::clone(&supervisor.bash_requests);
+  let side_question_requests = Arc::clone(&supervisor.side_question_requests);
+  let handle = std::thread::spawn(move || supervisor.serve());
 
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .expect("tokio runtime");
-    let plan = HeadlessPlan {
-        steps,
-        width: 100,
-        height: TALL_PLAN_HEIGHT,
-    };
-    let outcome = runtime
-        .block_on(run_interactive(options(socket), UiMode::Headless(plan)))
-        .expect("interactive run");
-    let _ = handle.join();
-    RunOutcome {
-        frames: outcome.frames,
-        bash_requests: Arc::try_unwrap(bash_requests).map_or_else(
-            |locked| locked.lock().unwrap().clone(),
-            |locked| locked.into_inner().unwrap(),
-        ),
-        side_question_requests: Arc::try_unwrap(side_question_requests).map_or_else(
-            |locked| locked.lock().unwrap().clone(),
-            |locked| locked.into_inner().unwrap(),
-        ),
-    }
+  let runtime = tokio::runtime::Builder::new_multi_thread()
+    .enable_all()
+    .build()
+    .expect("tokio runtime");
+  let plan = HeadlessPlan {
+    steps,
+    width: 100,
+    height: TALL_PLAN_HEIGHT,
+  };
+  let outcome = runtime
+    .block_on(run_interactive(options(socket), UiMode::Headless(plan)))
+    .expect("interactive run");
+  let _ = handle.join();
+  RunOutcome {
+    frames: outcome.frames,
+    bash_requests: Arc::try_unwrap(bash_requests).map_or_else(
+      |locked| locked.lock().unwrap().clone(),
+      |locked| locked.into_inner().unwrap(),
+    ),
+    side_question_requests: Arc::try_unwrap(side_question_requests).map_or_else(
+      |locked| locked.lock().unwrap().clone(),
+      |locked| locked.into_inner().unwrap(),
+    ),
+  }
 }
 
 /// `!command` runs directly and mounts the bash transcript card; `!!command`
 /// dispatches excluded from the context.
 #[test]
 fn bang_runs_the_command_and_mounts_the_bash_card() {
-    let steps = vec![
-        HeadlessStep::Submit("!echo hi".to_string()),
-        HeadlessStep::WaitMs(300),
-        HeadlessStep::Submit("!!echo quiet".to_string()),
-        HeadlessStep::WaitMs(300),
-    ];
-    let run = run_plan(steps, 0);
-    let all = run.frames.join("\n");
-    assert!(
-        all.contains("$ echo hi"),
-        "the ! card's command row rendered:\n{all}"
-    );
-    assert!(all.contains("hi"), "the streamed output rendered:\n{all}");
-    // The BashExecutionComponent renders no status row for a clean
-    // exit-0 run (only cancelled/error runs mark themselves).
-    assert!(
-        !all.contains("bash - done"),
-        "the settled card renders no generic tool-card done row:\n{all}"
-    );
-    assert!(
-        all.contains("$ echo quiet"),
-        "the !! card's command row rendered:\n{all}"
-    );
-    assert_eq!(run.bash_requests.len(), 2, "both commands dispatched");
-    assert_eq!(
-        run.bash_requests[0].get("command").and_then(Value::as_str),
-        Some("echo hi"),
-        "the command reached the user-bash slot without the ! prefix"
-    );
-    assert_eq!(
-        run.bash_requests[0]
-            .get("excludeFromContext")
-            .and_then(Value::as_bool),
-        Some(false),
-        "! output joins the session context"
-    );
-    assert_eq!(
-        run.bash_requests[1]
-            .get("excludeFromContext")
-            .and_then(Value::as_bool),
-        Some(true),
-        "!! output stays excluded from the session context"
-    );
-    assert!(
-        run.bash_requests[0].get("transient").is_none()
-            && run.bash_requests[0].get("runId").is_none(),
-        "main-thread runs are durable (recorded into the session)"
-    );
+  let steps = vec![
+    HeadlessStep::Submit("!echo hi".to_string()),
+    HeadlessStep::WaitMs(300),
+    HeadlessStep::Submit("!!echo quiet".to_string()),
+    HeadlessStep::WaitMs(300),
+  ];
+  let run = run_plan(steps, 0);
+  let all = run.frames.join("\n");
+  assert!(
+    all.contains("$ echo hi"),
+    "the ! card's command row rendered:\n{all}"
+  );
+  assert!(all.contains("hi"), "the streamed output rendered:\n{all}");
+  // The BashExecutionComponent renders no status row for a clean
+  // exit-0 run (only cancelled/error runs mark themselves).
+  assert!(
+    !all.contains("bash - done"),
+    "the settled card renders no generic tool-card done row:\n{all}"
+  );
+  assert!(
+    all.contains("$ echo quiet"),
+    "the !! card's command row rendered:\n{all}"
+  );
+  assert_eq!(run.bash_requests.len(), 2, "both commands dispatched");
+  assert_eq!(
+    run.bash_requests[0].get("command").and_then(Value::as_str),
+    Some("echo hi"),
+    "the command reached the user-bash slot without the ! prefix"
+  );
+  assert_eq!(
+    run.bash_requests[0]
+      .get("excludeFromContext")
+      .and_then(Value::as_bool),
+    Some(false),
+    "! output joins the session context"
+  );
+  assert_eq!(
+    run.bash_requests[1]
+      .get("excludeFromContext")
+      .and_then(Value::as_bool),
+    Some(true),
+    "!! output stays excluded from the session context"
+  );
+  assert!(
+    run.bash_requests[0].get("transient").is_none() && run.bash_requests[0].get("runId").is_none(),
+    "main-thread runs are durable (recorded into the session)"
+  );
 }
 
 /// A second `!` while a run is active shows the already-running guard and
 /// never dispatches; a bare `!` is inert.
 #[test]
 fn the_running_guard_blocks_and_a_bare_bang_is_inert() {
-    let steps = vec![
-        HeadlessStep::Submit("!echo hi".to_string()),
-        HeadlessStep::WaitMs(250),
-        HeadlessStep::Submit("!echo second".to_string()),
-        HeadlessStep::WaitMs(150),
-        HeadlessStep::Submit("!".to_string()),
-        HeadlessStep::WaitMs(700),
-    ];
-    let run = run_plan(steps, LONG_RUN_END_DELAY_MS);
-    let all = run.frames.join("\n");
-    assert!(
-        all.contains("Running... ("),
-        "the held-open card owns the loader row with its cancel hint:\n{all}"
-    );
-    assert!(
-        all.contains("A bash command is already running. Press"),
-        "the guard row rendered:\n{all}"
-    );
-    assert_eq!(
-        run.bash_requests.len(),
-        1,
-        "the guarded and bare submissions never dispatched:\n{run:?}"
-    );
+  let steps = vec![
+    HeadlessStep::Submit("!echo hi".to_string()),
+    HeadlessStep::WaitMs(250),
+    HeadlessStep::Submit("!echo second".to_string()),
+    HeadlessStep::WaitMs(150),
+    HeadlessStep::Submit("!".to_string()),
+    HeadlessStep::WaitMs(700),
+  ];
+  let run = run_plan(steps, LONG_RUN_END_DELAY_MS);
+  let all = run.frames.join("\n");
+  assert!(
+    all.contains("Running... ("),
+    "the held-open card owns the loader row with its cancel hint:\n{all}"
+  );
+  assert!(
+    all.contains("A bash command is already running. Press"),
+    "the guard row rendered:\n{all}"
+  );
+  assert_eq!(
+    run.bash_requests.len(),
+    1,
+    "the guarded and bare submissions never dispatched:\n{run:?}"
+  );
 }
 
 /// Inside a side conversation the `!` run is transient (pane-rendered,
 /// context-excluded) and seeds the follow-up side question's turns.
 #[test]
 fn a_side_conversation_bash_run_mounts_in_the_pane_and_seeds_follow_ups() {
-    let steps = vec![
-        HeadlessStep::Submit("/btw what is 2+2".to_string()),
-        HeadlessStep::WaitMs(250),
-        HeadlessStep::Submit("!echo pane".to_string()),
-        HeadlessStep::WaitMs(250),
-        HeadlessStep::Submit("was it four?".to_string()),
-        HeadlessStep::WaitMs(250),
-    ];
-    let run = run_plan(steps, 0);
-    let all = run.frames.join("\n");
-    assert!(
-        all.contains("$ echo pane"),
-        "the pane-mounted bash row rendered:\n{all}"
-    );
-    assert_eq!(run.bash_requests.len(), 1, "the side bash dispatched");
-    let request = &run.bash_requests[0];
-    assert_eq!(
-        request.get("excludeFromContext").and_then(Value::as_bool),
-        Some(true),
-        "side runs stay out of the main-session context"
-    );
-    assert_eq!(
-        request.get("transient").and_then(Value::as_bool),
-        Some(true),
-        "side runs are transient (never recorded)"
-    );
-    assert!(
-        request.get("runId").and_then(Value::as_str).is_some(),
-        "the pane run carries its run identity"
-    );
-    // The follow-up side question seeded the bash run's output.
-    assert_eq!(
-        run.side_question_requests.len(),
-        2,
-        "the /btw turn and the follow-up both started"
-    );
-    let previous = run.side_question_requests[1]
-        .get("previousTurns")
-        .cloned()
-        .unwrap_or(Value::Null);
-    let turns = previous.as_array().cloned().unwrap_or_default();
-    let seeded = turns.iter().any(|turn| {
-        turn.get("question").and_then(Value::as_str) == Some("!echo pane")
-            && turn
-                .get("answer")
-                .and_then(Value::as_str)
-                .is_some_and(|answer| answer.contains("hi"))
-    });
-    assert!(
-        seeded,
-        "the bash run seeded the follow-up's previousTurns:\n{turns:?}"
-    );
+  let steps = vec![
+    HeadlessStep::Submit("/btw what is 2+2".to_string()),
+    HeadlessStep::WaitMs(250),
+    HeadlessStep::Submit("!echo pane".to_string()),
+    HeadlessStep::WaitMs(250),
+    HeadlessStep::Submit("was it four?".to_string()),
+    HeadlessStep::WaitMs(250),
+  ];
+  let run = run_plan(steps, 0);
+  let all = run.frames.join("\n");
+  assert!(
+    all.contains("$ echo pane"),
+    "the pane-mounted bash row rendered:\n{all}"
+  );
+  assert_eq!(run.bash_requests.len(), 1, "the side bash dispatched");
+  let request = &run.bash_requests[0];
+  assert_eq!(
+    request.get("excludeFromContext").and_then(Value::as_bool),
+    Some(true),
+    "side runs stay out of the main-session context"
+  );
+  assert_eq!(
+    request.get("transient").and_then(Value::as_bool),
+    Some(true),
+    "side runs are transient (never recorded)"
+  );
+  assert!(
+    request.get("runId").and_then(Value::as_str).is_some(),
+    "the pane run carries its run identity"
+  );
+  // The follow-up side question seeded the bash run's output.
+  assert_eq!(
+    run.side_question_requests.len(),
+    2,
+    "the /btw turn and the follow-up both started"
+  );
+  let previous = run.side_question_requests[1]
+    .get("previousTurns")
+    .cloned()
+    .unwrap_or(Value::Null);
+  let turns = previous.as_array().cloned().unwrap_or_default();
+  let seeded = turns.iter().any(|turn| {
+    turn.get("question").and_then(Value::as_str) == Some("!echo pane")
+      && turn
+        .get("answer")
+        .and_then(Value::as_str)
+        .is_some_and(|answer| answer.contains("hi"))
+  });
+  assert!(
+    seeded,
+    "the bash run seeded the follow-up's previousTurns:\n{turns:?}"
+  );
 }
 /// The pane keeps its settled bash row after its side run ends, but the
 /// row never receives a LATER run's output: `bash_output` carries no run
@@ -686,53 +685,53 @@ fn a_side_conversation_bash_run_mounts_in_the_pane_and_seeds_follow_ups() {
 /// streams into its own transcript card.
 #[test]
 fn a_main_run_after_a_settled_pane_run_owns_its_output() {
-    let steps = vec![
-        HeadlessStep::Submit("/btw what is 2+2".to_string()),
-        HeadlessStep::WaitMs(250),
-        HeadlessStep::Submit("!echo pane".to_string()),
-        HeadlessStep::WaitMs(1000),
-    ];
-    let run = run_plan_with(steps, |supervisor| {
-        supervisor.foreign_main_run_after_side_run = true;
-    });
-    let all = run.frames.join("\n");
-    assert_eq!(
-        run.bash_requests.len(),
-        1,
-        "only the pane's own run dispatched; the foreign run arrived on the wire:\n{all}"
-    );
-    assert!(
-        all.contains("$ echo main"),
-        "the foreign main run mounted its transcript card:\n{all}"
-    );
-    assert!(
-        all.contains("main-out"),
-        "the foreign run's output rendered:\n{all}"
-    );
-    // The streamed output belongs to the transcript card: its rows sit
-    // inside the card (the `$ echo main` header row and its output rows
-    // are adjacent), never appended to the pane's settled row.
-    let with_output = run
-        .frames
-        .iter()
-        .find(|frame| frame.contains("$ echo main") && frame.contains("main-out"))
-        .expect("a frame with the foreign card and its output");
-    let row_of = |needle: &str| -> usize {
-        with_output
-            .lines()
-            .position(|line| line.contains(needle))
-            .unwrap_or_else(|| panic!("the {needle:?} row: {with_output}"))
-    };
-    let header_row = row_of("$ echo main");
-    let output_row = row_of("main-out");
-    assert!(
-        output_row > header_row && output_row - header_row <= 3,
-        "the output renders inside the foreign card, not the pane's stale row:\n{with_output}"
-    );
-    assert!(
-        !all.contains("himain-out"),
-        "the pane's settled row did not absorb the foreign chunks:\n{all}"
-    );
+  let steps = vec![
+    HeadlessStep::Submit("/btw what is 2+2".to_string()),
+    HeadlessStep::WaitMs(250),
+    HeadlessStep::Submit("!echo pane".to_string()),
+    HeadlessStep::WaitMs(1000),
+  ];
+  let run = run_plan_with(steps, |supervisor| {
+    supervisor.foreign_main_run_after_side_run = true;
+  });
+  let all = run.frames.join("\n");
+  assert_eq!(
+    run.bash_requests.len(),
+    1,
+    "only the pane's own run dispatched; the foreign run arrived on the wire:\n{all}"
+  );
+  assert!(
+    all.contains("$ echo main"),
+    "the foreign main run mounted its transcript card:\n{all}"
+  );
+  assert!(
+    all.contains("main-out"),
+    "the foreign run's output rendered:\n{all}"
+  );
+  // The streamed output belongs to the transcript card: its rows sit
+  // inside the card (the `$ echo main` header row and its output rows
+  // are adjacent), never appended to the pane's settled row.
+  let with_output = run
+    .frames
+    .iter()
+    .find(|frame| frame.contains("$ echo main") && frame.contains("main-out"))
+    .expect("a frame with the foreign card and its output");
+  let row_of = |needle: &str| -> usize {
+    with_output
+      .lines()
+      .position(|line| line.contains(needle))
+      .unwrap_or_else(|| panic!("the {needle:?} row: {with_output}"))
+  };
+  let header_row = row_of("$ echo main");
+  let output_row = row_of("main-out");
+  assert!(
+    output_row > header_row && output_row - header_row <= 3,
+    "the output renders inside the foreign card, not the pane's stale row:\n{with_output}"
+  );
+  assert!(
+    !all.contains("himain-out"),
+    "the pane's settled row did not absorb the foreign chunks:\n{all}"
+  );
 }
 
 /// A `!` run during a streaming turn mounts above the execution
@@ -742,108 +741,106 @@ fn a_main_run_after_a_settled_pane_run_owns_its_output() {
 /// it once flushed.
 #[test]
 fn a_bang_during_a_streaming_turn_holds_then_flushes() {
-    let steps = vec![
-        HeadlessStep::Submit("run a turn".to_string()),
-        // The bang must land while the client has APPLIED the turn's
-        // admission. The streamed assistant text is the stable witness:
-        // it renders only after `turn_start` (the same FIFO session-event
-        // channel carries both, so the text's frame proves the turn is
-        // active on the client), and nothing un-renders it. The loader's
-        // "Writing" label is NOT a stable witness — the backgrounded
-        // submit's outcome note re-arms the loader to "Waiting" whenever
-        // it lands (two channels, so load can order it after the stream
-        // event), and the old fixed turn-end delay could coalesce the
-        // whole turn before any "Writing" frame rendered, starving the
-        // barrier outright. With the mock holding the turn open for the
-        // ack bang (below), the barrier's frame is provably pre-end:
-        // the flush cannot exist on the wire yet.
-        HeadlessStep::WaitRender {
-            needle: "Let me run the long check.".to_string(),
-            timeout_ms: 30_000,
-        },
-        HeadlessStep::Submit("!echo mid".to_string()),
-        // The pending regime's capture: the first frame carrying the
-        // card. The turn end is still unwritten (the mock ends the turn
-        // only after the ack bang below, which this plan dispatches only
-        // past this barrier), so this frame is necessarily the pending
-        // regime — the flush can neither land first nor coalesce with
-        // it, whatever the load does to the delivery order.
-        HeadlessStep::WaitRender {
-            needle: "$ echo mid".to_string(),
-            timeout_ms: 30_000,
-        },
-        // The settle proof for the first run before the ack: the running
-        // marker paints in every frame while the run is open and clears
-        // when its `bash_end` applies, so the pop means the ack cannot
-        // hit the already-running guard (a coalesced start+end pair
-        // never paints the marker and pops at arming with the run
-        // already settled).
-        HeadlessStep::WaitGone {
-            needle: "Running... (".to_string(),
-            timeout_ms: 30_000,
-        },
-        // The ack: the mock's own causal trigger for the turn end —
-        // dispatched only after the pending frame was captured above,
-        // so the flush lands strictly after the hold regime was
-        // observed (its own card rides the same flush).
-        HeadlessStep::Submit("!echo ack".to_string()),
-        HeadlessStep::WaitMs(400),
-        HeadlessStep::WaitMs(1000),
-    ];
-    let run = run_plan_with(steps, |supervisor| {
-        supervisor.turn_end_after_bash_ack = true;
-    });
-    let both: Vec<&String> = run
-        .frames
-        .iter()
-        .filter(|frame| {
-            frame.contains("Let me run the long check.") && frame.contains("$ echo mid")
-        })
-        .collect();
-    assert!(
-        both.len() >= 2,
-        "the run rendered frames in both the pending and flushed regimes:\n{}",
-        run.frames.join("\n=====\n")
-    );
-    let row_of = |frame: &str, needle: &str| {
-        frame
-            .lines()
-            .position(|line| line.contains(needle))
-            .expect("the needle's row")
-    };
-    // The loader row by its activity label, not its spinner glyph: the
-    // label is delivery-order-dependent (a late submit outcome re-arms
-    // the armed loader back to "Waiting" after the stream event set
-    // "Writing", and this mock emits exactly one text-bearing event, so
-    // nothing restores it) — but the pair is a closed set for this
-    // scenario, and the row it names is the execution indicator the
-    // assertion protects. The card's own running row shares the glyph
-    // and must not match.
-    let loader_row_of = |frame: &str| -> usize {
-        frame
-            .lines()
-            .position(|line| line.contains("Waiting") || line.contains("Writing"))
-            .expect("the working loader row")
-    };
-    let pending = both[0];
-    assert!(
-        row_of(pending, "Let me run the long check.") < row_of(pending, "$ echo mid")
-            && row_of(pending, "$ echo mid") < loader_row_of(pending),
-        "while the turn streams the card holds above the execution indicator:\n{pending}"
-    );
-    let flushed = both[both.len() - 1];
-    assert!(
-        !flushed.contains("Writing"),
-        "the flush frame is post-turn:\n{flushed}"
-    );
-    assert!(
-        flushed.matches("$ echo mid").count() == 1,
-        "the flushed card renders exactly once (not duplicated):\n{flushed}"
-    );
-    assert!(
-        row_of(flushed, "Let me run the long check.") < row_of(flushed, "$ echo mid"),
-        "after the turn ends the card sits in the transcript:\n{flushed}"
-    );
+  let steps = vec![
+    HeadlessStep::Submit("run a turn".to_string()),
+    // The bang must land while the client has APPLIED the turn's
+    // admission. The streamed assistant text is the stable witness:
+    // it renders only after `turn_start` (the same FIFO session-event
+    // channel carries both, so the text's frame proves the turn is
+    // active on the client), and nothing un-renders it. The loader's
+    // "Writing" label is NOT a stable witness — the backgrounded
+    // submit's outcome note re-arms the loader to "Waiting" whenever
+    // it lands (two channels, so load can order it after the stream
+    // event), and the old fixed turn-end delay could coalesce the
+    // whole turn before any "Writing" frame rendered, starving the
+    // barrier outright. With the mock holding the turn open for the
+    // ack bang (below), the barrier's frame is provably pre-end:
+    // the flush cannot exist on the wire yet.
+    HeadlessStep::WaitRender {
+      needle: "Let me run the long check.".to_string(),
+      timeout_ms: 30_000,
+    },
+    HeadlessStep::Submit("!echo mid".to_string()),
+    // The pending regime's capture: the first frame carrying the
+    // card. The turn end is still unwritten (the mock ends the turn
+    // only after the ack bang below, which this plan dispatches only
+    // past this barrier), so this frame is necessarily the pending
+    // regime — the flush can neither land first nor coalesce with
+    // it, whatever the load does to the delivery order.
+    HeadlessStep::WaitRender {
+      needle: "$ echo mid".to_string(),
+      timeout_ms: 30_000,
+    },
+    // The settle proof for the first run before the ack: the running
+    // marker paints in every frame while the run is open and clears
+    // when its `bash_end` applies, so the pop means the ack cannot
+    // hit the already-running guard (a coalesced start+end pair
+    // never paints the marker and pops at arming with the run
+    // already settled).
+    HeadlessStep::WaitGone {
+      needle: "Running... (".to_string(),
+      timeout_ms: 30_000,
+    },
+    // The ack: the mock's own causal trigger for the turn end —
+    // dispatched only after the pending frame was captured above,
+    // so the flush lands strictly after the hold regime was
+    // observed (its own card rides the same flush).
+    HeadlessStep::Submit("!echo ack".to_string()),
+    HeadlessStep::WaitMs(400),
+    HeadlessStep::WaitMs(1000),
+  ];
+  let run = run_plan_with(steps, |supervisor| {
+    supervisor.turn_end_after_bash_ack = true;
+  });
+  let both: Vec<&String> = run
+    .frames
+    .iter()
+    .filter(|frame| frame.contains("Let me run the long check.") && frame.contains("$ echo mid"))
+    .collect();
+  assert!(
+    both.len() >= 2,
+    "the run rendered frames in both the pending and flushed regimes:\n{}",
+    run.frames.join("\n=====\n")
+  );
+  let row_of = |frame: &str, needle: &str| {
+    frame
+      .lines()
+      .position(|line| line.contains(needle))
+      .expect("the needle's row")
+  };
+  // The loader row by its activity label, not its spinner glyph: the
+  // label is delivery-order-dependent (a late submit outcome re-arms
+  // the armed loader back to "Waiting" after the stream event set
+  // "Writing", and this mock emits exactly one text-bearing event, so
+  // nothing restores it) — but the pair is a closed set for this
+  // scenario, and the row it names is the execution indicator the
+  // assertion protects. The card's own running row shares the glyph
+  // and must not match.
+  let loader_row_of = |frame: &str| -> usize {
+    frame
+      .lines()
+      .position(|line| line.contains("Waiting") || line.contains("Writing"))
+      .expect("the working loader row")
+  };
+  let pending = both[0];
+  assert!(
+    row_of(pending, "Let me run the long check.") < row_of(pending, "$ echo mid")
+      && row_of(pending, "$ echo mid") < loader_row_of(pending),
+    "while the turn streams the card holds above the execution indicator:\n{pending}"
+  );
+  let flushed = both[both.len() - 1];
+  assert!(
+    !flushed.contains("Writing"),
+    "the flush frame is post-turn:\n{flushed}"
+  );
+  assert!(
+    flushed.matches("$ echo mid").count() == 1,
+    "the flushed card renders exactly once (not duplicated):\n{flushed}"
+  );
+  assert!(
+    row_of(flushed, "Let me run the long check.") < row_of(flushed, "$ echo mid"),
+    "after the turn ends the card sits in the transcript:\n{flushed}"
+  );
 }
 
 /// A long run renders the 20-line tail preview (TS
@@ -851,69 +848,67 @@ fn a_bang_during_a_streaming_turn_holds_then_flushes() {
 /// notice names the omitted lines and the artifact.
 #[test]
 fn a_long_bounded_run_previews_the_tail_and_names_the_artifact() {
-    let steps = vec![
-        HeadlessStep::Submit("!seq 40".to_string()),
-        HeadlessStep::WaitMs(500),
-    ];
-    let run = run_plan_with(steps, |supervisor| {
-        supervisor.bash_chunks = (1..=40).map(|n| format!("line-{n}\n")).collect();
-        supervisor.bash_end = Some(json!({
-            "type": "bash_end",
-            "exitCode": 0,
-            "cancelled": false,
-            "omitted": { "bytes": 70, "lines": 10, "at": { "afterLine": 10 } },
-            "artifact": "/tmp/bang-spill.log",
-        }));
-    });
-    // The settled frame (the last one that shows the run) carries the
-    // preview: the tail visible, the older half hidden — streaming
-    // frames legitimately show the partial output as it arrives.
-    let settled = run
-        .frames
-        .iter()
-        .rev()
-        .find(|frame| frame.contains("line-40"))
-        .expect("the settled preview frame");
-    assert!(settled.contains("line-40"), "the tail rendered:\n{settled}");
-    assert!(
-        settled.contains(" line-22")
-            && !settled.contains(" line-21")
-            && !settled.contains(" line-20"),
-        "the preview shows exactly the last twenty visual lines:\n{settled}"
-    );
-    assert!(
+  let steps = vec![
+    HeadlessStep::Submit("!seq 40".to_string()),
+    HeadlessStep::WaitMs(500),
+  ];
+  let run = run_plan_with(steps, |supervisor| {
+    supervisor.bash_chunks = (1..=40).map(|n| format!("line-{n}\n")).collect();
+    supervisor.bash_end = Some(json!({
+        "type": "bash_end",
+        "exitCode": 0,
+        "cancelled": false,
+        "omitted": { "bytes": 70, "lines": 10, "at": { "afterLine": 10 } },
+        "artifact": "/tmp/bang-spill.log",
+    }));
+  });
+  // The settled frame (the last one that shows the run) carries the
+  // preview: the tail visible, the older half hidden — streaming
+  // frames legitimately show the partial output as it arrives.
+  let settled = run
+    .frames
+    .iter()
+    .rev()
+    .find(|frame| frame.contains("line-40"))
+    .expect("the settled preview frame");
+  assert!(settled.contains("line-40"), "the tail rendered:\n{settled}");
+  assert!(
+    settled.contains(" line-22") && !settled.contains(" line-21") && !settled.contains(" line-20"),
+    "the preview shows exactly the last twenty visual lines:\n{settled}"
+  );
+  assert!(
         settled.contains("... 21 more lines"),
         "the hidden logical count names the cut (the trailing newline is\n its own line, TS parity):\n{settled}"
     );
-    assert!(
-        settled.contains(
-            "Output bounded. 70 bytes (10 lines) omitted after line 10. Full output: /tmp/bang-spill.log"
-        ),
-        "the bound notice names the omitted lines and the artifact:\n{settled}"
-    );
+  assert!(
+    settled.contains(
+      "Output bounded. 70 bytes (10 lines) omitted after line 10. Full output: /tmp/bang-spill.log"
+    ),
+    "the bound notice names the omitted lines and the artifact:\n{settled}"
+  );
 }
 
 /// A cancelled run marks itself `(cancelled)` (TS `setComplete`'s
 /// cancelled status outranks the exit code).
 #[test]
 fn a_cancelled_run_marks_the_card_cancelled() {
-    let steps = vec![
-        HeadlessStep::Submit("!sleep 5".to_string()),
-        HeadlessStep::WaitMs(500),
-    ];
-    let run = run_plan_with(steps, |supervisor| {
-        supervisor.bash_end = Some(json!({
-            "type": "bash_end",
-            "cancelled": true,
-        }));
-    });
-    let all = run.frames.join("\n");
-    assert!(
-        all.contains("(cancelled)"),
-        "the cancelled marker rendered:\n{all}"
-    );
-    assert!(
-        all.contains("$ sleep 5"),
-        "the card keeps its command row:\n{all}"
-    );
+  let steps = vec![
+    HeadlessStep::Submit("!sleep 5".to_string()),
+    HeadlessStep::WaitMs(500),
+  ];
+  let run = run_plan_with(steps, |supervisor| {
+    supervisor.bash_end = Some(json!({
+        "type": "bash_end",
+        "cancelled": true,
+    }));
+  });
+  let all = run.frames.join("\n");
+  assert!(
+    all.contains("(cancelled)"),
+    "the cancelled marker rendered:\n{all}"
+  );
+  assert!(
+    all.contains("$ sleep 5"),
+    "the card keeps its command row:\n{all}"
+  );
 }

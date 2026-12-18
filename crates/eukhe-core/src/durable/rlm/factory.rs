@@ -29,7 +29,7 @@ use serde_json::Value;
 use crate::kernel::shared::FACTIVITY_WATCH_TIMEOUT_MS_CAP;
 use crate::models::registry::ModelRegistry;
 use crate::models::resolver::{
-    find_exact_model_reference_match, model_key, suffix_match, unique_or_else,
+  find_exact_model_reference_match, model_key, suffix_match, unique_or_else,
 };
 use crate::refinement::{HarnessState, RefinementKind};
 use eukhe_types::ai::Model as AiModel;
@@ -38,226 +38,225 @@ use eukhe_types::ai::Model as AiModel;
 /// `create_session` (the #3184 `SystemRouterHostConfig` capture shape).
 #[derive(Clone)]
 pub struct FactoryHostConfig {
-    /// The agent directory: the model registry and auth cache resolve
-    /// against it (the `run` preflight's model resolution).
-    pub agent_dir: PathBuf,
-    /// The global harness state directory (factory spec lookup).
-    pub global_harness_dir: PathBuf,
-    /// The session's local harness state directory, when it has one
-    /// (depth-0 daemon sessions; `None` for engines without artifacts).
-    pub local_harness_dir: Option<PathBuf>,
-    /// The session model: the declared-selector preflight's stale-provider
-    /// gate and the equality fallback for a selector the catalog does not
-    /// carry (the spawn path owns the full resolution). The preflight
-    /// crosses it to the ai side field by field for the auth check (the
-    /// #3184 field mapping).
-    pub session_model: Option<eukhe_types::pi_ai::Model>,
-    /// The daemon `allowedModels` pin, enforced on every resolved model the
-    /// preflight accepts (the per-spawn enforcement stays on the
-    /// `rlm.spawn` host path).
-    pub allowed_models: Option<Vec<String>>,
+  /// The agent directory: the model registry and auth cache resolve
+  /// against it (the `run` preflight's model resolution).
+  pub agent_dir: PathBuf,
+  /// The global harness state directory (factory spec lookup).
+  pub global_harness_dir: PathBuf,
+  /// The session's local harness state directory, when it has one
+  /// (depth-0 daemon sessions; `None` for engines without artifacts).
+  pub local_harness_dir: Option<PathBuf>,
+  /// The session model: the declared-selector preflight's stale-provider
+  /// gate and the equality fallback for a selector the catalog does not
+  /// carry (the spawn path owns the full resolution). The preflight
+  /// crosses it to the ai side field by field for the auth check (the
+  /// #3184 field mapping).
+  pub session_model: Option<eukhe_types::pi_ai::Model>,
+  /// The daemon `allowedModels` pin, enforced on every resolved model the
+  /// preflight accepts (the per-spawn enforcement stays on the
+  /// `rlm.spawn` host path).
+  pub allowed_models: Option<Vec<String>>,
 }
 
 /// The factory host bridge built from [`FactoryHostConfig`]; built per
 /// request by the durable factory activity.
 #[derive(Clone)]
 pub struct FactoryHost {
-    config: FactoryHostConfig,
+  config: FactoryHostConfig,
 }
 
 impl FactoryHost {
-    #[must_use]
-    pub fn new(config: FactoryHostConfig) -> Self {
-        Self { config }
-    }
+  #[must_use]
+  pub fn new(config: FactoryHostConfig) -> Self {
+    Self { config }
+  }
 
-    /// The global harness state (factory spec lookup's fallback tier).
-    fn global_harness_state(&self) -> HarnessState {
-        crate::refinement::load_harness_state(
-            &self.config.global_harness_dir,
-            crate::refinement::HarnessScope::Global,
-        )
-    }
+  /// The global harness state (factory spec lookup's fallback tier).
+  fn global_harness_state(&self) -> HarnessState {
+    crate::refinement::load_harness_state(
+      &self.config.global_harness_dir,
+      crate::refinement::HarnessScope::Global,
+    )
+  }
 
-    /// The local harness state, when the session has one (the lookup's
-    /// first tier, exactly like the kernel harness's unprefixed `get`).
-    fn local_harness_state(&self) -> Option<HarnessState> {
-        self.config.local_harness_dir.as_ref().map(|dir| {
-            crate::refinement::load_harness_state(dir, crate::refinement::HarnessScope::Local)
-        })
-    }
+  /// The local harness state, when the session has one (the lookup's
+  /// first tier, exactly like the kernel harness's unprefixed `get`).
+  fn local_harness_state(&self) -> Option<HarnessState> {
+    self
+      .config
+      .local_harness_dir
+      .as_ref()
+      .map(|dir| crate::refinement::load_harness_state(dir, crate::refinement::HarnessScope::Local))
+  }
 
-    /// Every model selector a stored factory spec declares: an inline
-    /// subagent object's `model`, or a referenced harness subagent entry's
-    /// `metadata.model`. `None` when the spec is not readable here (the
-    /// kernel's `run()` remains the authority and reports unknown specs).
-    /// Ids carry the harness's scope prefixes (`local:`/`global:`) verbatim
-    /// — the kernel's harness `get` routes them to one store, so the
-    /// preflight resolves the exact entry the run will execute. An
-    /// unprefixed id resolves local state first, then global — broader
-    /// than the kernel's own unprefixed lookup, which reads one store
-    /// (a spec stored only globally is an unknown spec to the kernel),
-    /// so a global fall-through judges a run the kernel would refuse;
-    /// harmless, and the kernel's `run()` remains the authority.
-    fn spec_model_selectors(&self, spec_id: &str) -> Option<Vec<String>> {
-        let (spec_scope, spec_id) = split_harness_scope(spec_id);
-        let global = self.global_harness_state();
-        let local = self.local_harness_state();
-        let entry = spec_scope
-            .stores(local.as_ref(), &global)
-            .find_map(|store| store.entries.get(&RefinementKind::Factory)?.get(spec_id))?;
-        // JSON null is absent, the read every settled seam makes
-        // (`refinement::planner`'s dag/machine reads, the kernel's Python
-        // writers): a stored `"machine": null` beside a `dag` is the dag
-        // form. `Value::Null` is `Some` here without the filter, so the
-        // fall-through never reached the `dag` and the preflight read "no
-        // declared models" — exempting the dag's selectors from the
-        // allowlist and auth checks.
-        let arguments = entry
-            .arguments
-            .get("machine")
-            .filter(|value| !value.is_null())
-            .or_else(|| entry.arguments.get("dag").filter(|value| !value.is_null()))?;
-        let Some(argument_object) = arguments.as_object() else {
-            return Some(Vec::new());
+  /// Every model selector a stored factory spec declares: an inline
+  /// subagent object's `model`, or a referenced harness subagent entry's
+  /// `metadata.model`. `None` when the spec is not readable here (the
+  /// kernel's `run()` remains the authority and reports unknown specs).
+  /// Ids carry the harness's scope prefixes (`local:`/`global:`) verbatim
+  /// — the kernel's harness `get` routes them to one store, so the
+  /// preflight resolves the exact entry the run will execute. An
+  /// unprefixed id resolves local state first, then global — broader
+  /// than the kernel's own unprefixed lookup, which reads one store
+  /// (a spec stored only globally is an unknown spec to the kernel),
+  /// so a global fall-through judges a run the kernel would refuse;
+  /// harmless, and the kernel's `run()` remains the authority.
+  fn spec_model_selectors(&self, spec_id: &str) -> Option<Vec<String>> {
+    let (spec_scope, spec_id) = split_harness_scope(spec_id);
+    let global = self.global_harness_state();
+    let local = self.local_harness_state();
+    let entry = spec_scope
+      .stores(local.as_ref(), &global)
+      .find_map(|store| store.entries.get(&RefinementKind::Factory)?.get(spec_id))?;
+    // JSON null is absent, the read every settled seam makes
+    // (`refinement::planner`'s dag/machine reads, the kernel's Python
+    // writers): a stored `"machine": null` beside a `dag` is the dag
+    // form. `Value::Null` is `Some` here without the filter, so the
+    // fall-through never reached the `dag` and the preflight read "no
+    // declared models" — exempting the dag's selectors from the
+    // allowlist and auth checks.
+    let arguments = entry
+      .arguments
+      .get("machine")
+      .filter(|value| !value.is_null())
+      .or_else(|| entry.arguments.get("dag").filter(|value| !value.is_null()))?;
+    let Some(argument_object) = arguments.as_object() else {
+      return Some(Vec::new());
+    };
+    let states = argument_object
+      .get("states")
+      .or_else(|| argument_object.get("nodes"))?
+      .as_array()?;
+    let mut selectors = Vec::new();
+    for subagent in states.iter().filter_map(|state| state.get("subagent")) {
+      let model = if let Some(inline) = subagent.as_object() {
+        inline.get("model").and_then(Value::as_str)
+      } else {
+        // A harness subagent reference: the metadata carries the
+        // spawn settings (the kernel resolves the same way). An
+        // unreadable reference (a non-string value, or a name no
+        // harness entry carries) is the kernel's own `run()`
+        // error, not the preflight's (this read stays
+        // best-effort): skip the state, never the whole spec —
+        // one unresolved reference must not exempt the other
+        // states' declared models from the preflight. A scoped
+        // reference (`local:`/`global:`) resolves its own
+        // store's entry, exactly like the kernel's harness get.
+        //
+        // The match order is the kernel's own resolution, tier
+        // by tier: the id, then the title, within a tier before
+        // the next tier (its harness `get` answers the id before
+        // the title scan, and the local store is the
+        // unprefixed tier). A global id must not shadow a local
+        // title — the old id-first sweep matched the global id
+        // while the kernel spawned the local titled subagent,
+        // validating (and allowlisting) the wrong model. Among
+        // duplicate titles within a tier, the kernel's title
+        // scan reads `harness.list`, sorted by (kind, path,
+        // title, id), so it picks the (path, id)-least entry —
+        // the preflight must pick the same one, not whichever
+        // entry the store's map iteration happens to offer.
+        let Some(reference) = subagent.as_str() else {
+          continue;
         };
-        let states = argument_object
-            .get("states")
-            .or_else(|| argument_object.get("nodes"))?
-            .as_array()?;
-        let mut selectors = Vec::new();
-        for subagent in states.iter().filter_map(|state| state.get("subagent")) {
-            let model = if let Some(inline) = subagent.as_object() {
-                inline.get("model").and_then(Value::as_str)
-            } else {
-                // A harness subagent reference: the metadata carries the
-                // spawn settings (the kernel resolves the same way). An
-                // unreadable reference (a non-string value, or a name no
-                // harness entry carries) is the kernel's own `run()`
-                // error, not the preflight's (this read stays
-                // best-effort): skip the state, never the whole spec —
-                // one unresolved reference must not exempt the other
-                // states' declared models from the preflight. A scoped
-                // reference (`local:`/`global:`) resolves its own
-                // store's entry, exactly like the kernel's harness get.
-                //
-                // The match order is the kernel's own resolution, tier
-                // by tier: the id, then the title, within a tier before
-                // the next tier (its harness `get` answers the id before
-                // the title scan, and the local store is the
-                // unprefixed tier). A global id must not shadow a local
-                // title — the old id-first sweep matched the global id
-                // while the kernel spawned the local titled subagent,
-                // validating (and allowlisting) the wrong model. Among
-                // duplicate titles within a tier, the kernel's title
-                // scan reads `harness.list`, sorted by (kind, path,
-                // title, id), so it picks the (path, id)-least entry —
-                // the preflight must pick the same one, not whichever
-                // entry the store's map iteration happens to offer.
-                let Some(reference) = subagent.as_str() else {
-                    continue;
-                };
-                let (reference_scope, reference) = split_harness_scope(reference);
-                reference_scope
-                    .stores(local.as_ref(), &global)
-                    .find_map(|store| {
-                        let entries = store.entries.get(&RefinementKind::Subagent)?;
-                        entries
-                            .values()
-                            .find(|entry| entry.id == reference)
-                            .or_else(|| {
-                                entries
-                                    .values()
-                                    .filter(|entry| entry.title == reference)
-                                    .min_by_key(|entry| (&entry.path, &entry.id))
-                            })
-                    })
-                    .and_then(|entry| entry.metadata.get("model"))
-                    .and_then(Value::as_str)
-            };
-            if let Some(model) = model.map(str::trim).filter(|model| !model.is_empty()) {
-                if !selectors.iter().any(|seen| seen == model) {
-                    selectors.push(model.to_owned());
-                }
-            }
+        let (reference_scope, reference) = split_harness_scope(reference);
+        reference_scope
+          .stores(local.as_ref(), &global)
+          .find_map(|store| {
+            let entries = store.entries.get(&RefinementKind::Subagent)?;
+            entries
+              .values()
+              .find(|entry| entry.id == reference)
+              .or_else(|| {
+                entries
+                  .values()
+                  .filter(|entry| entry.title == reference)
+                  .min_by_key(|entry| (&entry.path, &entry.id))
+              })
+          })
+          .and_then(|entry| entry.metadata.get("model"))
+          .and_then(Value::as_str)
+      };
+      if let Some(model) = model.map(str::trim).filter(|model| !model.is_empty()) {
+        if !selectors.iter().any(|seen| seen == model) {
+          selectors.push(model.to_owned());
         }
-        Some(selectors)
+      }
     }
+    Some(selectors)
+  }
 
-    /// Preflight one `factory run` from the daemon/TUI lane: every model
-    /// selector the spec declares must resolve through the credential-backed
-    /// catalog, sit inside the daemon allowlist pin, and carry request auth
-    /// — a doomed run fails before any child spawns (the #3184 auth
-    /// preflight's factory analogue). States without a declared model ride
-    /// the existing spawn-path default chain (resolved per spawn); a spec
-    /// this host cannot read passes through to the kernel's own `run()`
-    /// validation.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when a declared selector is unavailable,
-    /// unauthenticated, or expired, sits outside the allowlist pin, or its
-    /// provider credentials are stale.
-    pub fn preflight_run(&self, spec_id: &str) -> anyhow::Result<()> {
-        let Some(selectors) = self.spec_model_selectors(spec_id) else {
-            return Ok(());
-        };
-        let mut registry = ModelRegistry::create(
-            crate::auth::AuthStorage::create(&self.config.agent_dir),
-            self.config.agent_dir.join("models.json"),
+  /// Preflight one `factory run` from the daemon/TUI lane: every model
+  /// selector the spec declares must resolve through the credential-backed
+  /// catalog, sit inside the daemon allowlist pin, and carry request auth
+  /// — a doomed run fails before any child spawns (the #3184 auth
+  /// preflight's factory analogue). States without a declared model ride
+  /// the existing spawn-path default chain (resolved per spawn); a spec
+  /// this host cannot read passes through to the kernel's own `run()`
+  /// validation.
+  ///
+  /// # Errors
+  ///
+  /// Returns an error when a declared selector is unavailable,
+  /// unauthenticated, or expired, sits outside the allowlist pin, or its
+  /// provider credentials are stale.
+  pub fn preflight_run(&self, spec_id: &str) -> anyhow::Result<()> {
+    let Some(selectors) = self.spec_model_selectors(spec_id) else {
+      return Ok(());
+    };
+    let mut registry = ModelRegistry::create(
+      crate::auth::AuthStorage::create(&self.config.agent_dir),
+      self.config.agent_dir.join("models.json"),
+    );
+    // Request auth can refresh the registry. Freeze only selected rows;
+    // check fallback credentials in request order after each refresh.
+    let searchable = registry.get_rlm_searchable_models();
+    let matches: Vec<Option<AiModel>> = selectors
+      .iter()
+      .map(|selector| resolve_declared_model(&searchable, selector).cloned())
+      .collect();
+    for (selector, model) in selectors.into_iter().zip(matches) {
+      let model = model
+        .or_else(|| self.session_model_fallback(&registry, &selector))
+        .ok_or_else(|| unavailable_error(&selector))?;
+      if let Some(allowlist) = &self.config.allowed_models {
+        let pinned = format!("{}/{}", model.provider, model.id).to_lowercase();
+        if !crate::models::model_allowed(&pinned, allowlist) {
+          anyhow::bail!("Requested factory model \"{pinned}\" is blocked by the model allowlist");
+        }
+      }
+      let resolved = registry.get_api_key_and_headers(&model);
+      if !resolved.ok {
+        anyhow::bail!(
+          "Model \"{}/{}\" is not authenticated: {}",
+          model.provider,
+          model.id,
+          resolved.error.as_deref().unwrap_or("no credential found")
         );
-        // Request auth can refresh the registry. Freeze only selected rows;
-        // check fallback credentials in request order after each refresh.
-        let searchable = registry.get_rlm_searchable_models();
-        let matches: Vec<Option<AiModel>> = selectors
-            .iter()
-            .map(|selector| resolve_declared_model(&searchable, selector).cloned())
-            .collect();
-        for (selector, model) in selectors.into_iter().zip(matches) {
-            let model = model
-                .or_else(|| self.session_model_fallback(&registry, &selector))
-                .ok_or_else(|| unavailable_error(&selector))?;
-            if let Some(allowlist) = &self.config.allowed_models {
-                let pinned = format!("{}/{}", model.provider, model.id).to_lowercase();
-                if !crate::models::model_allowed(&pinned, allowlist) {
-                    anyhow::bail!(
-                        "Requested factory model \"{pinned}\" is blocked by the model allowlist"
-                    );
-                }
-            }
-            let resolved = registry.get_api_key_and_headers(&model);
-            if !resolved.ok {
-                anyhow::bail!(
-                    "Model \"{}/{}\" is not authenticated: {}",
-                    model.provider,
-                    model.id,
-                    resolved.error.as_deref().unwrap_or("no credential found")
-                );
-            }
-        }
-        Ok(())
+      }
     }
+    Ok(())
+  }
 
-    /// A declared selector naming the session's own model the catalog does
-    /// not carry (a scripted or in-memory model): the spawn path resolves
-    /// it, so the preflight gates only the stale/expired provider — the
-    /// #3184 session-model fallback gate.
-    fn session_model_fallback(&self, registry: &ModelRegistry, selector: &str) -> Option<AiModel> {
-        let session_model = self.config.session_model.as_ref()?;
-        let provider = session_model.provider.as_str();
-        let matches = selector
-            .trim()
-            .eq_ignore_ascii_case(&format!("{provider}/{}", session_model.id))
-            || suffix_match(
-                (provider, &session_model.id),
-                &format!("/{}", selector.trim().to_lowercase()),
-            );
-        if !matches {
-            return None;
-        }
-        (!registry.provider_auth_expired(provider))
-            .then(|| session_model_to_ai_model(session_model))
+  /// A declared selector naming the session's own model the catalog does
+  /// not carry (a scripted or in-memory model): the spawn path resolves
+  /// it, so the preflight gates only the stale/expired provider — the
+  /// #3184 session-model fallback gate.
+  fn session_model_fallback(&self, registry: &ModelRegistry, selector: &str) -> Option<AiModel> {
+    let session_model = self.config.session_model.as_ref()?;
+    let provider = session_model.provider.as_str();
+    let matches = selector
+      .trim()
+      .eq_ignore_ascii_case(&format!("{provider}/{}", session_model.id))
+      || suffix_match(
+        (provider, &session_model.id),
+        &format!("/{}", selector.trim().to_lowercase()),
+      );
+    if !matches {
+      return None;
     }
+    (!registry.provider_auth_expired(provider)).then(|| session_model_to_ai_model(session_model))
+  }
 }
 
 /// The ai-side view of the session's pi-ai model, for the preflight's
@@ -266,50 +265,50 @@ impl FactoryHost {
 /// overrides), so full resolution stays with the catalog and the spawn path
 /// (the #3184 `provider_adapter::agent_model_to_ai_model` field mapping).
 pub(super) fn session_model_to_ai_model(model: &eukhe_types::pi_ai::Model) -> AiModel {
-    AiModel {
-        id: model.id.clone(),
-        name: model.name.clone(),
-        api: model.api.clone(),
-        provider: model.provider.as_str().to_owned(),
-        base_url: model.base_url.clone(),
-        reasoning: model.reasoning,
-        thinking_level_map: None,
-        input: Vec::new(),
-        cost: eukhe_types::ai::ModelCost {
-            input: model.cost.input.into(),
-            output: model.cost.output.into(),
-            cache_read: model.cost.cache_read.into(),
-            cache_write: model.cost.cache_write.into(),
-        },
-        context_window: model.context_window,
-        max_tokens: model.max_tokens,
-        // pi-ai models carry no explicit flag; this view never sizes a
-        // request.
-        max_tokens_explicit: false,
-        featured: None,
-        headers: None,
-        compat: None,
-        int: None,
-        tps: None,
-    }
+  AiModel {
+    id: model.id.clone(),
+    name: model.name.clone(),
+    api: model.api.clone(),
+    provider: model.provider.as_str().to_owned(),
+    base_url: model.base_url.clone(),
+    reasoning: model.reasoning,
+    thinking_level_map: None,
+    input: Vec::new(),
+    cost: eukhe_types::ai::ModelCost {
+      input: model.cost.input.into(),
+      output: model.cost.output.into(),
+      cache_read: model.cost.cache_read.into(),
+      cache_write: model.cost.cache_write.into(),
+    },
+    context_window: model.context_window,
+    max_tokens: model.max_tokens,
+    // pi-ai models carry no explicit flag; this view never sizes a
+    // request.
+    max_tokens_explicit: false,
+    featured: None,
+    headers: None,
+    compat: None,
+    int: None,
+    tps: None,
+  }
 }
 
 /// The exact catalog match over the searchable set, then the TS short form
 /// (`_resolveRlmSubagentModel`'s unique-suffix rule): a bare id resolves
 /// only while it names exactly one model.
 fn resolve_declared_model<'a>(searchable: &[&'a AiModel], selector: &str) -> Option<&'a AiModel> {
-    let models = searchable.iter().copied();
-    find_exact_model_reference_match(selector, models.clone()).or_else(|| {
-        let suffix = format!("/{}", selector.trim().to_lowercase());
-        let matches = models.filter(|model| suffix_match(model_key(model), &suffix));
-        unique_or_else(matches, || None)
-    })
+  let models = searchable.iter().copied();
+  find_exact_model_reference_match(selector, models.clone()).or_else(|| {
+    let suffix = format!("/{}", selector.trim().to_lowercase());
+    let matches = models.filter(|model| suffix_match(model_key(model), &suffix));
+    unique_or_else(matches, || None)
+  })
 }
 
 /// The unavailable-model refusal (the TS `formatRlmModelUnavailableError`
 /// base wording).
 fn unavailable_error(reference: &str) -> anyhow::Error {
-    anyhow!(
+  anyhow!(
         "Requested factory model \"{reference}\" is unavailable, unauthenticated, or expired; selectors use the form \"provider/model-id\" (e.g. \"anthropic/claude-sonnet-4-5\")"
     )
 }
@@ -318,25 +317,25 @@ fn unavailable_error(reference: &str) -> anyhow::Error {
 /// unprefixed ids resolve either, local first).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Scope {
-    Any,
-    Local,
-    Global,
+  Any,
+  Local,
+  Global,
 }
 
 impl Scope {
-    /// Both factory ids and subagent references search the selected stores in order.
-    fn stores<'a>(
-        self,
-        local: Option<&'a HarnessState>,
-        global: &'a HarnessState,
-    ) -> impl Iterator<Item = &'a HarnessState> {
-        let (first, second) = match self {
-            Self::Local => (local, None),
-            Self::Global => (None, Some(global)),
-            Self::Any => (local, Some(global)),
-        };
-        first.into_iter().chain(second)
-    }
+  /// Both factory ids and subagent references search the selected stores in order.
+  fn stores<'a>(
+    self,
+    local: Option<&'a HarnessState>,
+    global: &'a HarnessState,
+  ) -> impl Iterator<Item = &'a HarnessState> {
+    let (first, second) = match self {
+      Self::Local => (local, None),
+      Self::Global => (None, Some(global)),
+      Self::Any => (local, Some(global)),
+    };
+    first.into_iter().chain(second)
+  }
 }
 
 /// Split the harness's scope prefix off an id, mirroring the kernel
@@ -344,51 +343,51 @@ impl Scope {
 /// store (`x` must be non-empty, or the prefix stays part of the id),
 /// anything else is unprefixed.
 fn split_harness_scope(id: &str) -> (Scope, &str) {
-    for (prefix, scope) in [("local:", Scope::Local), ("global:", Scope::Global)] {
-        if let Some(rest) = id.strip_prefix(prefix).filter(|rest| !rest.is_empty()) {
-            return (scope, rest);
-        }
+  for (prefix, scope) in [("local:", Scope::Local), ("global:", Scope::Global)] {
+    if let Some(rest) = id.strip_prefix(prefix).filter(|rest| !rest.is_empty()) {
+      return (scope, rest);
     }
-    (Scope::Any, id)
+  }
+  (Scope::Any, id)
 }
 
 /// One `factory_activity` action (the kernel's `ACTIVITY_ACTIONS`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FactoryActivityAction {
-    Graph,
-    Status,
-    Watch,
-    Run,
-    Stop,
-    Resume,
+  Graph,
+  Status,
+  Watch,
+  Run,
+  Stop,
+  Resume,
 }
 
 impl FactoryActivityAction {
-    /// The action's wire name.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Graph => "graph",
-            Self::Status => "status",
-            Self::Watch => "watch",
-            Self::Run => "run",
-            Self::Stop => "stop",
-            Self::Resume => "resume",
-        }
+  /// The action's wire name.
+  #[must_use]
+  pub const fn as_str(self) -> &'static str {
+    match self {
+      Self::Graph => "graph",
+      Self::Status => "status",
+      Self::Watch => "watch",
+      Self::Run => "run",
+      Self::Stop => "stop",
+      Self::Resume => "resume",
     }
+  }
 
-    fn parse(action: &str) -> Option<Self> {
-        [
-            Self::Graph,
-            Self::Status,
-            Self::Watch,
-            Self::Run,
-            Self::Stop,
-            Self::Resume,
-        ]
-        .into_iter()
-        .find(|candidate| candidate.as_str() == action)
-    }
+  fn parse(action: &str) -> Option<Self> {
+    [
+      Self::Graph,
+      Self::Status,
+      Self::Watch,
+      Self::Run,
+      Self::Stop,
+      Self::Resume,
+    ]
+    .into_iter()
+    .find(|candidate| candidate.as_str() == action)
+  }
 }
 
 /// The out-of-band request the bridge sends into the kernel, validated
@@ -396,61 +395,61 @@ impl FactoryActivityAction {
 /// bound.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FactoryActivityRequest {
-    pub action: FactoryActivityAction,
-    pub run_id: Option<String>,
-    pub spec_id: Option<String>,
-    pub timeout_ms: Option<u64>,
+  pub action: FactoryActivityAction,
+  pub run_id: Option<String>,
+  pub spec_id: Option<String>,
+  pub timeout_ms: Option<u64>,
 }
 
 impl FactoryActivityRequest {
-    /// Parse and validate one daemon command payload. Mirrors the kernel
-    /// frame's own validation (the kernel re-validates): a known action,
-    /// string targets when present, and a bounded watch timeout.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the action is unknown, a required target is
-    /// missing, or the timeout is outside its bounds.
-    pub fn parse(
-        action: &str,
-        run_id: Option<&str>,
-        spec_id: Option<&str>,
-        timeout_ms: Option<u64>,
-    ) -> anyhow::Result<Self> {
-        let Some(action) = FactoryActivityAction::parse(action) else {
-            return Err(anyhow!("unknown factory activity action"));
-        };
-        let run_id = run_id.filter(|id| !id.trim().is_empty());
-        let spec_id = spec_id.filter(|id| !id.trim().is_empty());
-        match action {
-            FactoryActivityAction::Graph => {}
-            FactoryActivityAction::Run => {
-                if spec_id.is_none() {
-                    return Err(anyhow!("factory activity run requires specId"));
-                }
-            }
-            FactoryActivityAction::Status
-            | FactoryActivityAction::Watch
-            | FactoryActivityAction::Stop
-            | FactoryActivityAction::Resume => {
-                if run_id.is_none() {
-                    let action = action.as_str();
-                    return Err(anyhow!("factory activity {action} requires runId"));
-                }
-            }
+  /// Parse and validate one daemon command payload. Mirrors the kernel
+  /// frame's own validation (the kernel re-validates): a known action,
+  /// string targets when present, and a bounded watch timeout.
+  ///
+  /// # Errors
+  ///
+  /// Returns an error when the action is unknown, a required target is
+  /// missing, or the timeout is outside its bounds.
+  pub fn parse(
+    action: &str,
+    run_id: Option<&str>,
+    spec_id: Option<&str>,
+    timeout_ms: Option<u64>,
+  ) -> anyhow::Result<Self> {
+    let Some(action) = FactoryActivityAction::parse(action) else {
+      return Err(anyhow!("unknown factory activity action"));
+    };
+    let run_id = run_id.filter(|id| !id.trim().is_empty());
+    let spec_id = spec_id.filter(|id| !id.trim().is_empty());
+    match action {
+      FactoryActivityAction::Graph => {}
+      FactoryActivityAction::Run => {
+        if spec_id.is_none() {
+          return Err(anyhow!("factory activity run requires specId"));
         }
-        if timeout_ms.is_some_and(|timeout| timeout > FACTIVITY_WATCH_TIMEOUT_MS_CAP) {
-            return Err(anyhow!(
-                "factory activity timeoutMs must be at most {FACTIVITY_WATCH_TIMEOUT_MS_CAP}"
-            ));
+      }
+      FactoryActivityAction::Status
+      | FactoryActivityAction::Watch
+      | FactoryActivityAction::Stop
+      | FactoryActivityAction::Resume => {
+        if run_id.is_none() {
+          let action = action.as_str();
+          return Err(anyhow!("factory activity {action} requires runId"));
         }
-        Ok(Self {
-            action,
-            run_id: run_id.map(str::to_owned),
-            spec_id: spec_id.map(str::to_owned),
-            timeout_ms,
-        })
+      }
     }
+    if timeout_ms.is_some_and(|timeout| timeout > FACTIVITY_WATCH_TIMEOUT_MS_CAP) {
+      return Err(anyhow!(
+        "factory activity timeoutMs must be at most {FACTIVITY_WATCH_TIMEOUT_MS_CAP}"
+      ));
+    }
+    Ok(Self {
+      action,
+      run_id: run_id.map(str::to_owned),
+      spec_id: spec_id.map(str::to_owned),
+      timeout_ms,
+    })
+  }
 }
 
 // The unit battery lives in the child module (factory_host::tests).

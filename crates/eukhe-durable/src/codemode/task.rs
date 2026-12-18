@@ -21,9 +21,9 @@ use super::call::execute;
 use super::tool::{CodemodeToolOptions, OUTPUT_LIMITS};
 use crate::env::{ExecutionEnv, ShellOutputSkip, ShellOutputWindow};
 use crate::harness::types::{
-    Agent, ConversationHandle, ExecuteToolOptions, InvocationTaskOptions,
-    NestedToolExecutionResult, RegistrySnapshot, RetainedOutput, ToolCommitChange, ToolDiagnostic,
-    ToolExecutionApi, ToolExecutionResult, ToolOutputChunk,
+  Agent, ConversationHandle, ExecuteToolOptions, InvocationTaskOptions, NestedToolExecutionResult,
+  RegistrySnapshot, RetainedOutput, ToolCommitChange, ToolDiagnostic, ToolExecutionApi,
+  ToolExecutionResult, ToolOutputChunk,
 };
 use crate::harness::Truncation;
 use crate::session::{SessionError, SessionResult};
@@ -45,220 +45,216 @@ use crate::types::{AnyTaskRecord, ConversationId, TaskId, TaskOptions};
 /// [`SessionError::Aborted`] and commits no outcome, so the phase can run
 /// again.
 pub async fn run_codemode_task(
-    options: Arc<CodemodeToolOptions>,
-    runtime: Arc<dyn TaskRuntimeBackend>,
-    cx: Context,
-    source: &str,
+  options: Arc<CodemodeToolOptions>,
+  runtime: Arc<dyn TaskRuntimeBackend>,
+  cx: Context,
+  source: &str,
 ) -> SessionResult<ToolExecutionResult> {
-    let env = runtime.env(&cx).await?;
-    let api = Arc::new(TaskApi {
-        call_id: runtime.task_id().to_string(),
-        runtime,
-        env,
-    });
-    execute(options, api, cx, source).await
+  let env = runtime.env(&cx).await?;
+  let api = Arc::new(TaskApi {
+    call_id: runtime.task_id().to_string(),
+    runtime,
+    env,
+  });
+  execute(options, api, cx, source).await
 }
 
 /// The [`ToolExecutionApi`] of a script that runs in a task.
 struct TaskApi {
-    runtime: Arc<dyn TaskRuntimeBackend>,
-    env: Option<Arc<dyn ExecutionEnv>>,
-    /// The task id: what host requests that anchor to a call see.
-    call_id: String,
+  runtime: Arc<dyn TaskRuntimeBackend>,
+  env: Option<Arc<dyn ExecutionEnv>>,
+  /// The task id: what host requests that anchor to a call see.
+  call_id: String,
 }
 
 impl DocumentSource for TaskApi {
-    type Source = dyn TaskRuntimeBackend;
+  type Source = dyn TaskRuntimeBackend;
 
-    fn documents(&self) -> &Self::Source {
-        self.runtime.as_ref()
-    }
+  fn documents(&self) -> &Self::Source {
+    self.runtime.as_ref()
+  }
 }
 
 impl ToolExecutionApi for TaskApi {
-    fn task_id(&self) -> TaskId {
-        self.runtime.task_id()
-    }
+  fn task_id(&self) -> TaskId {
+    self.runtime.task_id()
+  }
 
-    fn conversation_id(&self) -> ConversationId {
-        self.runtime.conversation_id()
-    }
+  fn conversation_id(&self) -> ConversationId {
+    self.runtime.conversation_id()
+  }
 
-    fn call_id(&self) -> &str {
-        &self.call_id
-    }
+  fn call_id(&self) -> &str {
+    &self.call_id
+  }
 
-    fn registry(&self) -> RegistrySnapshot {
-        self.runtime.registry()
-    }
+  fn registry(&self) -> RegistrySnapshot {
+    self.runtime.registry()
+  }
 
-    fn agent(&self, cx: &Context) -> BoxFuture<'static, SessionResult<Arc<Agent>>> {
-        self.runtime.agent(cx)
-    }
+  fn agent(&self, cx: &Context) -> BoxFuture<'static, SessionResult<Arc<Agent>>> {
+    self.runtime.agent(cx)
+  }
 
-    fn models(&self) -> Models {
-        self.runtime.models()
-    }
+  fn models(&self) -> Models {
+    self.runtime.models()
+  }
 
-    fn env(&self) -> Option<Arc<dyn ExecutionEnv>> {
-        self.env.clone()
-    }
+  fn env(&self) -> Option<Arc<dyn ExecutionEnv>> {
+    self.env.clone()
+  }
 
-    /// A task has no tool output: the chunk goes nowhere.
-    fn output(
-        &self,
-        _chunk: ToolOutputChunk<'_>,
-        _skipped: Option<ShellOutputSkip>,
-    ) -> SessionResult<()> {
-        Ok(())
-    }
+  /// A task has no tool output: the chunk goes nowhere.
+  fn output(
+    &self,
+    _chunk: ToolOutputChunk<'_>,
+    _skipped: Option<ShellOutputSkip>,
+  ) -> SessionResult<()> {
+    Ok(())
+  }
 
-    fn output_window(&self) -> Option<ShellOutputWindow> {
-        None
-    }
+  fn output_window(&self) -> Option<ShellOutputWindow> {
+    None
+  }
 
-    fn truncation(&self) -> Truncation {
-        Truncation::On(OUTPUT_LIMITS)
-    }
+  fn truncation(&self) -> Truncation {
+    Truncation::On(OUTPUT_LIMITS)
+  }
 
-    fn retained_output(&self) -> SessionResult<RetainedOutput> {
-        Ok(RetainedOutput {
-            text: String::new(),
-            truncated: false,
-        })
-    }
+  fn retained_output(&self) -> SessionResult<RetainedOutput> {
+    Ok(RetainedOutput {
+      text: String::new(),
+      truncated: false,
+    })
+  }
 
-    /// A task has no tool result to carry the remark.
-    fn diagnostic(&self, _diagnostic: ToolDiagnostic) -> SessionResult<()> {
-        Ok(())
-    }
+  /// A task has no tool result to carry the remark.
+  fn diagnostic(&self, _diagnostic: ToolDiagnostic) -> SessionResult<()> {
+    Ok(())
+  }
 
-    /// A task has no tool result to carry the spend.
-    fn usage(&self, _usage: Usage) -> SessionResult<()> {
-        Ok(())
-    }
+  /// A task has no tool result to carry the spend.
+  fn usage(&self, _usage: Usage) -> SessionResult<()> {
+    Ok(())
+  }
 
-    /// A task has no tool call slot to show the details.
-    fn details(&self, _value: JsonValue, _cx: &Context) -> BoxFuture<'static, SessionResult<()>> {
-        futures::future::ready(Ok(())).boxed()
-    }
+  /// A task has no tool call slot to show the details.
+  fn details(&self, _value: JsonValue, _cx: &Context) -> BoxFuture<'static, SessionResult<()>> {
+    futures::future::ready(Ok(())).boxed()
+  }
 
-    fn commit_erased(
-        &self,
-        change: ToolCommitChange,
-        cx: &Context,
-    ) -> BoxFuture<'static, SessionResult<()>> {
-        self.runtime.commit(
-            Box::new(move |tx, _current| {
-                async move {
-                    change(tx).await?;
-                    Ok(None)
-                }
-                .boxed()
-            }),
-            cx,
-        )
-    }
-
-    fn memo(
-        &self,
-        name: &str,
-        cx: &Context,
-    ) -> BoxFuture<'static, SessionResult<Option<JsonValue>>> {
-        self.runtime.memo(name, cx)
-    }
-
-    fn memo_or_store(
-        &self,
-        name: &str,
-        candidate: JsonValue,
-        cx: &Context,
-    ) -> BoxFuture<'static, SessionResult<JsonValue>> {
-        self.runtime.memo_or_store(name, candidate, cx)
-    }
-
-    /// A task has no tool call whose recovery could read a probe record.
-    fn probe(&self, _record: JsonValue, _cx: &Context) -> BoxFuture<'static, SessionResult<()>> {
-        let error = SessionError::error(
-            "a code mode script that runs in a task has no tool call to record a probe in",
-        );
-        futures::future::ready(Err(error)).boxed()
-    }
-
-    fn create_task_erased(
-        &self,
-        task: AnyTask,
-        input: JsonValue,
-        options: InvocationTaskOptions,
-        cx: &Context,
-    ) -> BoxFuture<'static, SessionResult<TaskId>> {
-        let created = Arc::new(Mutex::new(None));
-        let slot = Arc::clone(&created);
-        let committed = self.runtime.commit(
-            Box::new(move |tx, _current| {
-                async move {
-                    let options = TaskOptions {
-                        ownership: options.ownership,
-                        conversation_id: None,
-                        background: options.background,
-                        abandon_on_restart: options.abandon_on_restart,
-                    };
-                    let id = tx
-                        .create_task(task.as_definition_ref(), input, options)
-                        .await?;
-                    *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(id);
-                    Ok(None)
-                }
-                .boxed()
-            }),
-            cx,
-        );
+  fn commit_erased(
+    &self,
+    change: ToolCommitChange,
+    cx: &Context,
+  ) -> BoxFuture<'static, SessionResult<()>> {
+    self.runtime.commit(
+      Box::new(move |tx, _current| {
         async move {
-            committed.await?;
-            let id = created
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .take();
-            id.ok_or_else(|| SessionError::error("Task creation committed without an ID"))
+          change(tx).await?;
+          Ok(None)
         }
         .boxed()
-    }
+      }),
+      cx,
+    )
+  }
 
-    fn get_task(
-        &self,
-        id: TaskId,
-        cx: &Context,
-    ) -> BoxFuture<'static, SessionResult<Option<AnyTaskRecord>>> {
-        self.runtime.get_task(id, cx)
-    }
+  fn memo(&self, name: &str, cx: &Context) -> BoxFuture<'static, SessionResult<Option<JsonValue>>> {
+    self.runtime.memo(name, cx)
+  }
 
-    fn wait_for_task(
-        &self,
-        id: TaskId,
-        cx: &Context,
-    ) -> BoxFuture<'static, SessionResult<SettledTask>> {
-        self.runtime.wait_for_task(id, cx)
-    }
+  fn memo_or_store(
+    &self,
+    name: &str,
+    candidate: JsonValue,
+    cx: &Context,
+  ) -> BoxFuture<'static, SessionResult<JsonValue>> {
+    self.runtime.memo_or_store(name, candidate, cx)
+  }
 
-    fn conversation(
-        &self,
-        id: ConversationId,
-        cx: &Context,
-    ) -> BoxFuture<'static, SessionResult<Option<Arc<dyn ConversationHandle>>>> {
-        self.runtime.conversation(id, cx)
-    }
+  /// A task has no tool call whose recovery could read a probe record.
+  fn probe(&self, _record: JsonValue, _cx: &Context) -> BoxFuture<'static, SessionResult<()>> {
+    let error = SessionError::error(
+      "a code mode script that runs in a task has no tool call to record a probe in",
+    );
+    futures::future::ready(Err(error)).boxed()
+  }
 
-    /// A task makes no nested tool calls.
-    fn execute_tool(
-        &self,
-        name: &str,
-        _args: PiJsonObject,
-        _cx: &Context,
-        _options: ExecuteToolOptions,
-    ) -> BoxFuture<'static, SessionResult<NestedToolExecutionResult>> {
-        let error = SessionError::error(format!(
-            "a code mode script that runs in a task cannot call tools (it called {name})"
-        ));
-        futures::future::ready(Err(error)).boxed()
+  fn create_task_erased(
+    &self,
+    task: AnyTask,
+    input: JsonValue,
+    options: InvocationTaskOptions,
+    cx: &Context,
+  ) -> BoxFuture<'static, SessionResult<TaskId>> {
+    let created = Arc::new(Mutex::new(None));
+    let slot = Arc::clone(&created);
+    let committed = self.runtime.commit(
+      Box::new(move |tx, _current| {
+        async move {
+          let options = TaskOptions {
+            ownership: options.ownership,
+            conversation_id: None,
+            background: options.background,
+            abandon_on_restart: options.abandon_on_restart,
+          };
+          let id = tx
+            .create_task(task.as_definition_ref(), input, options)
+            .await?;
+          *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(id);
+          Ok(None)
+        }
+        .boxed()
+      }),
+      cx,
+    );
+    async move {
+      committed.await?;
+      let id = created
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+      id.ok_or_else(|| SessionError::error("Task creation committed without an ID"))
     }
+    .boxed()
+  }
+
+  fn get_task(
+    &self,
+    id: TaskId,
+    cx: &Context,
+  ) -> BoxFuture<'static, SessionResult<Option<AnyTaskRecord>>> {
+    self.runtime.get_task(id, cx)
+  }
+
+  fn wait_for_task(
+    &self,
+    id: TaskId,
+    cx: &Context,
+  ) -> BoxFuture<'static, SessionResult<SettledTask>> {
+    self.runtime.wait_for_task(id, cx)
+  }
+
+  fn conversation(
+    &self,
+    id: ConversationId,
+    cx: &Context,
+  ) -> BoxFuture<'static, SessionResult<Option<Arc<dyn ConversationHandle>>>> {
+    self.runtime.conversation(id, cx)
+  }
+
+  /// A task makes no nested tool calls.
+  fn execute_tool(
+    &self,
+    name: &str,
+    _args: PiJsonObject,
+    _cx: &Context,
+    _options: ExecuteToolOptions,
+  ) -> BoxFuture<'static, SessionResult<NestedToolExecutionResult>> {
+    let error = SessionError::error(format!(
+      "a code mode script that runs in a task cannot call tools (it called {name})"
+    ));
+    futures::future::ready(Err(error)).boxed()
+  }
 }

@@ -13,47 +13,47 @@ use crate::path_policy::PathClass;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ShellEffect {
-    /// Reads files or shell state.
-    Read,
-    /// Changes files.
-    Write,
-    /// Runs a program the table does not know, or one a repository or a
-    /// file can choose.
-    Exec,
-    /// Talks to the network.
-    Net,
-    /// Writes outside the workspace.
-    Outside,
-    /// Writes eukhe's own configuration or credentials, or a place that
-    /// makes a later step run a program (bend/tools.bend: never auto).
-    Protected,
-    /// Reads or writes a secret (ssh keys, credential stores).
-    Secret,
+  /// Reads files or shell state.
+  Read,
+  /// Changes files.
+  Write,
+  /// Runs a program the table does not know, or one a repository or a
+  /// file can choose.
+  Exec,
+  /// Talks to the network.
+  Net,
+  /// Writes outside the workspace.
+  Outside,
+  /// Writes eukhe's own configuration or credentials, or a place that
+  /// makes a later step run a program (bend/tools.bend: never auto).
+  Protected,
+  /// Reads or writes a secret (ssh keys, credential stores).
+  Secret,
 }
 
 impl ShellEffect {
-    /// Every effect, in code order (bend/tools.bend `Eff.code`: 0 to 6).
-    pub const ALL: [Self; 7] = [
-        Self::Read,
-        Self::Write,
-        Self::Exec,
-        Self::Net,
-        Self::Outside,
-        Self::Protected,
-        Self::Secret,
-    ];
+  /// Every effect, in code order (bend/tools.bend `Eff.code`: 0 to 6).
+  pub const ALL: [Self; 7] = [
+    Self::Read,
+    Self::Write,
+    Self::Exec,
+    Self::Net,
+    Self::Outside,
+    Self::Protected,
+    Self::Secret,
+  ];
 
-    /// The effect's wire name.
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        EffectClass::of_shell_effect(self).as_str()
-    }
+  /// The effect's wire name.
+  #[must_use]
+  pub fn as_str(self) -> &'static str {
+    EffectClass::of_shell_effect(self).as_str()
+  }
 
-    /// The effect's code (bend/tools.bend `Eff.code`).
-    #[must_use]
-    pub fn code(self) -> u8 {
-        EffectClass::of_shell_effect(self).code()
-    }
+  /// The effect's code (bend/tools.bend `Eff.code`).
+  #[must_use]
+  pub fn code(self) -> u8 {
+    EffectClass::of_shell_effect(self).code()
+  }
 }
 
 /// A set of [`ShellEffect`]s: every effect of one step. On the wire, the
@@ -62,99 +62,100 @@ impl ShellEffect {
 pub struct ShellEffects(u8);
 
 impl ShellEffects {
-    /// The empty set.
-    pub const NONE: Self = Self(0);
+  /// The empty set.
+  pub const NONE: Self = Self(0);
 
-    /// The set of `effects`.
-    #[must_use]
-    pub fn of(effects: &[ShellEffect]) -> Self {
-        effects
-            .iter()
-            .fold(Self::NONE, |set, &effect| set.with(effect))
-    }
+  /// The set of `effects`.
+  #[must_use]
+  pub fn of(effects: &[ShellEffect]) -> Self {
+    effects
+      .iter()
+      .fold(Self::NONE, |set, &effect| set.with(effect))
+  }
 
-    /// This set with `effect` added.
-    #[must_use]
-    pub fn with(self, effect: ShellEffect) -> Self {
-        Self(self.0 | 1 << effect.code())
-    }
+  /// This set with `effect` added.
+  #[must_use]
+  pub fn with(self, effect: ShellEffect) -> Self {
+    Self(self.0 | 1 << effect.code())
+  }
 
-    /// Add `effect`.
-    pub fn insert(&mut self, effect: ShellEffect) {
-        *self = self.with(effect);
-    }
+  /// Add `effect`.
+  pub fn insert(&mut self, effect: ShellEffect) {
+    *self = self.with(effect);
+  }
 
-    /// The effects of both sets.
-    #[must_use]
-    pub fn union(self, other: Self) -> Self {
-        Self(self.0 | other.0)
-    }
+  /// The effects of both sets.
+  #[must_use]
+  pub fn union(self, other: Self) -> Self {
+    Self(self.0 | other.0)
+  }
 
-    #[must_use]
-    pub fn contains(self, effect: ShellEffect) -> bool {
-        self.0 & 1 << effect.code() != 0
-    }
+  #[must_use]
+  pub fn contains(self, effect: ShellEffect) -> bool {
+    self.0 & 1 << effect.code() != 0
+  }
 
-    /// The effects, in code order.
-    pub fn iter(self) -> impl Iterator<Item = ShellEffect> {
-        ShellEffect::ALL
-            .into_iter()
-            .filter(move |&effect| self.contains(effect))
-    }
+  /// The effects, in code order.
+  pub fn iter(self) -> impl Iterator<Item = ShellEffect> {
+    ShellEffect::ALL
+      .into_iter()
+      .filter(move |&effect| self.contains(effect))
+  }
 
-    /// The effects' names joined by `+`, in code order (`net+write`).
-    #[must_use]
-    pub fn names(self) -> String {
-        self.iter()
-            .map(ShellEffect::as_str)
-            .collect::<Vec<_>>()
-            .join("+")
-    }
+  /// The effects' names joined by `+`, in code order (`net+write`).
+  #[must_use]
+  pub fn names(self) -> String {
+    self
+      .iter()
+      .map(ShellEffect::as_str)
+      .collect::<Vec<_>>()
+      .join("+")
+  }
 
-    /// The effects of a write to a path of class `class`.
-    #[must_use]
-    pub fn write_to(class: PathClass) -> Self {
-        match class {
-            PathClass::Inside => Self::of(&[ShellEffect::Write]),
-            PathClass::Outside => Self::of(&[ShellEffect::Write, ShellEffect::Outside]),
-            PathClass::Protected => Self::of(&[ShellEffect::Write, ShellEffect::Protected]),
-            PathClass::Secret => Self::of(&[ShellEffect::Write, ShellEffect::Secret]),
-        }
+  /// The effects of a write to a path of class `class`.
+  #[must_use]
+  pub fn write_to(class: PathClass) -> Self {
+    match class {
+      PathClass::Inside => Self::of(&[ShellEffect::Write]),
+      PathClass::Outside => Self::of(&[ShellEffect::Write, ShellEffect::Outside]),
+      PathClass::Protected => Self::of(&[ShellEffect::Write, ShellEffect::Protected]),
+      PathClass::Secret => Self::of(&[ShellEffect::Write, ShellEffect::Secret]),
     }
+  }
 
-    /// The effects of a read of a path of class `class`.
-    #[must_use]
-    pub fn read_of(class: PathClass) -> Self {
-        match class {
-            PathClass::Secret => Self::of(&[ShellEffect::Read, ShellEffect::Secret]),
-            PathClass::Inside | PathClass::Outside | PathClass::Protected => {
-                Self::of(&[ShellEffect::Read])
-            }
-        }
+  /// The effects of a read of a path of class `class`.
+  #[must_use]
+  pub fn read_of(class: PathClass) -> Self {
+    match class {
+      PathClass::Secret => Self::of(&[ShellEffect::Read, ShellEffect::Secret]),
+      PathClass::Inside | PathClass::Outside | PathClass::Protected => {
+        Self::of(&[ShellEffect::Read])
+      }
     }
+  }
 }
 
 impl Serialize for ShellEffects {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.iter())
-    }
+  fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.collect_seq(self.iter())
+  }
 }
 
 impl<'de> Deserialize<'de> for ShellEffects {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Ok(Self::of(&Vec::<ShellEffect>::deserialize(deserializer)?))
-    }
+  fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    Ok(Self::of(&Vec::<ShellEffect>::deserialize(deserializer)?))
+  }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+  use super::*;
 
-    #[test]
-    fn effects_round_trip_as_names_in_code_order() {
-        let set = ShellEffects::of(&[ShellEffect::Secret, ShellEffect::Net, ShellEffect::Write]);
-        let json = serde_json::to_value(set).unwrap();
-        assert_eq!(json, serde_json::json!(["write", "net", "secret"]));
-        assert_eq!(serde_json::from_value::<ShellEffects>(json).unwrap(), set);
-    }
+  #[test]
+  fn effects_round_trip_as_names_in_code_order() {
+    let set = ShellEffects::of(&[ShellEffect::Secret, ShellEffect::Net, ShellEffect::Write]);
+    let json = serde_json::to_value(set).unwrap();
+    assert_eq!(json, serde_json::json!(["write", "net", "secret"]));
+    assert_eq!(serde_json::from_value::<ShellEffects>(json).unwrap(), set);
+  }
 }

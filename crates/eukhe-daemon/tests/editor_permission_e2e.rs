@@ -31,56 +31,56 @@ const SCRIPT: &str = "echo one > one.txt\nmkdir .git\necho two > .git/two\necho 
 /// JSONL supervisor client that keeps the `editor_permission` frames it
 /// reads while it waits for a response.
 struct Client {
-    wire: command_client::Client<120, 240>,
-    questions: VecDeque<Value>,
+  wire: command_client::Client<120, 240>,
+  questions: VecDeque<Value>,
 }
 
 impl Client {
-    fn connect(socket: &Path) -> Self {
-        Self {
-            wire: command_client::Client::connect_checked(socket),
-            questions: VecDeque::new(),
-        }
+  fn connect(socket: &Path) -> Self {
+    Self {
+      wire: command_client::Client::connect_checked(socket),
+      questions: VecDeque::new(),
     }
+  }
 
-    /// Send `command` and read until its response.
-    fn command(&mut self, id: &str, command: &Value) -> Value {
-        self.wire.send_command(id, command);
-        let line = self
-            .wire
-            .read_response_with(id, |line| Self::keep(&mut self.questions, line));
-        assert_eq!(line["success"], true, "{id} failed: {line}");
-        line
-    }
+  /// Send `command` and read until its response.
+  fn command(&mut self, id: &str, command: &Value) -> Value {
+    self.wire.send_command(id, command);
+    let line = self
+      .wire
+      .read_response_with(id, |line| Self::keep(&mut self.questions, line));
+    assert_eq!(line["success"], true, "{id} failed: {line}");
+    line
+  }
 
-    /// The next `editor_permission` frame.
-    fn question(&mut self) -> Value {
-        let deadline = Instant::now() + Duration::from_mins(2);
-        loop {
-            if let Some(frame) = self.questions.pop_front() {
-                return frame;
-            }
-            assert!(Instant::now() < deadline, "no editor_permission frame came");
-            Self::keep(&mut self.questions, self.wire.read_line());
-        }
+  /// The next `editor_permission` frame.
+  fn question(&mut self) -> Value {
+    let deadline = Instant::now() + Duration::from_mins(2);
+    loop {
+      if let Some(frame) = self.questions.pop_front() {
+        return frame;
+      }
+      assert!(Instant::now() < deadline, "no editor_permission frame came");
+      Self::keep(&mut self.questions, self.wire.read_line());
     }
+  }
 
-    fn keep(questions: &mut VecDeque<Value>, line: Value) {
-        if line["type"] == "editor_permission" {
-            questions.push_back(line);
-        }
+  fn keep(questions: &mut VecDeque<Value>, line: Value) {
+    if line["type"] == "editor_permission" {
+      questions.push_back(line);
     }
+  }
 }
 
 /// A daemon over `dir` whose faux model calls `bash` with [`SCRIPT`], one
 /// connected client attached to the session it created as an editor, and
 /// the session id.
 fn open_as_editor(dir: &Path) -> (Daemon, Client, String) {
-    let agent_dir = dir.join("agent");
-    let sessions_dir = agent_dir.join("sessions");
-    std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
-    let faux = dir.join("faux.json");
-    std::fs::write(
+  let agent_dir = dir.join("agent");
+  let sessions_dir = agent_dir.join("sessions");
+  std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
+  let faux = dir.join("faux.json");
+  std::fs::write(
         &faux,
         json!({
             "engine": "faux",
@@ -92,118 +92,118 @@ fn open_as_editor(dir: &Path) -> (Daemon, Client, String) {
         .to_string(),
     )
     .expect("write faux script");
-    let socket = dir.join("editor.sock");
-    let daemon = Daemon::spawn_listening(
-        supervisor_command(&socket, &agent_dir)
-            .env("EUKHE_CODING_AGENT_DIR", &agent_dir)
-            .env(
-                eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
-                "15000",
-            ),
-        &socket,
-        Duration::from_secs(15),
-    );
-    let mut client = Client::connect(&socket);
-    let created = client.command(
-        "c1",
-        &json!({
-            "type": "create",
-            "config": {
-                "cwd": dir.to_string_lossy(),
-                "sessionDir": sessions_dir.to_string_lossy(),
-                "script": faux.to_string_lossy(),
-            },
-        }),
-    );
-    let session = created["data"]["activeSessionId"]
-        .as_str()
-        .or_else(|| created["data"]["id"].as_str())
-        .expect("active session id")
-        .to_owned();
-    let attached = client.command(
-        "a1",
-        &json!({
-            "type": "attach",
-            "activeSessionId": session,
-            "clientId": "editor",
-            "capabilities": ["attach_snapshot", "event_sequence", "editor_permission"],
-        }),
-    );
-    assert_eq!(
-        attached["data"]["client"]["capabilities"],
-        json!(["attach_snapshot", "event_sequence", "editor_permission"])
-    );
-    client.command(
-        "p1",
-        &json!({ "type": "prompt", "activeSessionId": session, "message": "write the files" }),
-    );
-    (daemon, client, session)
+  let socket = dir.join("editor.sock");
+  let daemon = Daemon::spawn_listening(
+    supervisor_command(&socket, &agent_dir)
+      .env("EUKHE_CODING_AGENT_DIR", &agent_dir)
+      .env(
+        eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
+        "15000",
+      ),
+    &socket,
+    Duration::from_secs(15),
+  );
+  let mut client = Client::connect(&socket);
+  let created = client.command(
+    "c1",
+    &json!({
+        "type": "create",
+        "config": {
+            "cwd": dir.to_string_lossy(),
+            "sessionDir": sessions_dir.to_string_lossy(),
+            "script": faux.to_string_lossy(),
+        },
+    }),
+  );
+  let session = created["data"]["activeSessionId"]
+    .as_str()
+    .or_else(|| created["data"]["id"].as_str())
+    .expect("active session id")
+    .to_owned();
+  let attached = client.command(
+    "a1",
+    &json!({
+        "type": "attach",
+        "activeSessionId": session,
+        "clientId": "editor",
+        "capabilities": ["attach_snapshot", "event_sequence", "editor_permission"],
+    }),
+  );
+  assert_eq!(
+    attached["data"]["client"]["capabilities"],
+    json!(["attach_snapshot", "event_sequence", "editor_permission"])
+  );
+  client.command(
+    "p1",
+    &json!({ "type": "prompt", "activeSessionId": session, "message": "write the files" }),
+  );
+  (daemon, client, session)
 }
 
 /// Answer the next question with `verdict`: the question's command and
 /// classes.
 fn answer(client: &mut Client, session: &str, at: usize, verdict: &str) -> (Value, Value) {
-    let frame = client.question();
-    assert_eq!(frame["activeSessionId"], json!(session));
-    let request = frame["request"].clone();
-    client.command(
-        &format!("v{at}"),
-        &json!({
-            "type": "answer_editor_permission",
-            "activeSessionId": session,
-            "requestId": request["requestId"],
-            "verdict": verdict,
-        }),
-    );
-    (request["command"].clone(), request["classes"].clone())
+  let frame = client.question();
+  assert_eq!(frame["activeSessionId"], json!(session));
+  let request = frame["request"].clone();
+  client.command(
+    &format!("v{at}"),
+    &json!({
+        "type": "answer_editor_permission",
+        "activeSessionId": session,
+        "requestId": request["requestId"],
+        "verdict": verdict,
+    }),
+  );
+  (request["command"].clone(), request["classes"].clone())
 }
 
 /// Wait until the session is idle and answer the text of its one tool
 /// result.
 fn tool_result(client: &mut Client, session: &str) -> String {
-    client.command(
-        "w1",
-        &json!({ "type": "wait_for_idle", "activeSessionId": session }),
-    );
-    let messages = client.command(
-        "m1",
-        &json!({ "type": "get_messages", "activeSessionId": session }),
-    );
-    let results: Vec<String> = messages["data"]["messages"]
-        .as_array()
-        .expect("messages")
+  client.command(
+    "w1",
+    &json!({ "type": "wait_for_idle", "activeSessionId": session }),
+  );
+  let messages = client.command(
+    "m1",
+    &json!({ "type": "get_messages", "activeSessionId": session }),
+  );
+  let results: Vec<String> = messages["data"]["messages"]
+    .as_array()
+    .expect("messages")
+    .iter()
+    .filter(|message| message["role"] == "toolResult")
+    .map(|message| match &message["content"] {
+      Value::String(text) => text.clone(),
+      Value::Array(blocks) => blocks
         .iter()
-        .filter(|message| message["role"] == "toolResult")
-        .map(|message| match &message["content"] {
-            Value::String(text) => text.clone(),
-            Value::Array(blocks) => blocks
-                .iter()
-                .filter_map(|block| block["text"].as_str())
-                .collect::<Vec<_>>()
-                .join("\n"),
-            other => other.to_string(),
-        })
-        .collect();
-    assert_eq!(results.len(), 1, "{results:#?}");
-    results[0].clone()
+        .filter_map(|block| block["text"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n"),
+      other => other.to_string(),
+    })
+    .collect();
+  assert_eq!(results.len(), 1, "{results:#?}");
+  results[0].clone()
 }
 
 fn read(dir: &Path, name: &str) -> Option<String> {
-    std::fs::read_to_string(dir.join(name)).ok()
+  std::fs::read_to_string(dir.join(name)).ok()
 }
 
 /// The editor allows the first irreversible step and rejects the second:
 /// the script stops there, and the model reads that the editor refused it.
 #[test]
 fn the_editor_allows_one_irreversible_step_and_rejects_the_next() {
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let (_daemon, mut client, session) = open_as_editor(dir.path());
-    let asked = vec![
-        answer(&mut client, &session, 0, "allow"),
-        answer(&mut client, &session, 1, "reject"),
-    ];
-    let result = tool_result(&mut client, &session);
-    assert_eq!(
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let (_daemon, mut client, session) = open_as_editor(dir.path());
+  let asked = vec![
+    answer(&mut client, &session, 0, "allow"),
+    answer(&mut client, &session, 1, "reject"),
+  ];
+  let result = tool_result(&mut client, &session);
+  assert_eq!(
         (
             asked,
             result,
@@ -231,62 +231,62 @@ fn the_editor_allows_one_irreversible_step_and_rejects_the_next() {
 /// step runs, and nothing is asked again in the session.
 #[test]
 fn an_unsupported_editor_is_asked_once() {
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let (_daemon, mut client, session) = open_as_editor(dir.path());
-    let asked = answer(&mut client, &session, 0, "unsupported");
-    let result = tool_result(&mut client, &session);
-    assert_eq!(
-        (
-            asked,
-            client.questions.len(),
-            result,
-            read(dir.path(), ".git/two"),
-            read(dir.path(), ".git/three"),
-        ),
-        (
-            (json!("mkdir .git"), json!(["write", "protected"])),
-            0,
-            ran_all(),
-            Some("two\n".to_owned()),
-            Some("three\n".to_owned()),
-        )
-    );
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let (_daemon, mut client, session) = open_as_editor(dir.path());
+  let asked = answer(&mut client, &session, 0, "unsupported");
+  let result = tool_result(&mut client, &session);
+  assert_eq!(
+    (
+      asked,
+      client.questions.len(),
+      result,
+      read(dir.path(), ".git/two"),
+      read(dir.path(), ".git/three"),
+    ),
+    (
+      (json!("mkdir .git"), json!(["write", "protected"])),
+      0,
+      ran_all(),
+      Some("two\n".to_owned()),
+      Some("three\n".to_owned()),
+    )
+  );
 }
 
 /// The editor detaches with a question open: no editor is left, so the
 /// step runs, and so does every later one, unasked.
 #[test]
 fn an_editor_that_detaches_unanswered_lets_the_step_run() {
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let (_daemon, mut client, session) = open_as_editor(dir.path());
-    let frame = client.question();
-    client.command(
-        "d1",
-        &json!({ "type": "detach", "activeSessionId": session, "clientId": "editor" }),
-    );
-    let result = tool_result(&mut client, &session);
-    assert_eq!(
-        (
-            frame["request"]["command"].clone(),
-            result,
-            read(dir.path(), ".git/two"),
-            read(dir.path(), ".git/three"),
-        ),
-        (
-            json!("mkdir .git"),
-            ran_all(),
-            Some("two\n".to_owned()),
-            Some("three\n".to_owned()),
-        )
-    );
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let (_daemon, mut client, session) = open_as_editor(dir.path());
+  let frame = client.question();
+  client.command(
+    "d1",
+    &json!({ "type": "detach", "activeSessionId": session, "clientId": "editor" }),
+  );
+  let result = tool_result(&mut client, &session);
+  assert_eq!(
+    (
+      frame["request"]["command"].clone(),
+      result,
+      read(dir.path(), ".git/two"),
+      read(dir.path(), ".git/three"),
+    ),
+    (
+      json!("mkdir .git"),
+      ran_all(),
+      Some("two\n".to_owned()),
+      Some("three\n".to_owned()),
+    )
+  );
 }
 
 /// The result of the script when every step ran: its output, then the
 /// note of each irreversible step.
 fn ran_all() -> String {
-    "$ echo one >one.txt\n$ mkdir .git\n$ echo two >.git/two\n$ echo three >.git/three\n\
+  "$ echo one >one.txt\n$ mkdir .git\n$ echo two >.git/two\n$ echo three >.git/three\n\
 [irreversible: e1 mkdir .git (write+protected)]\n\
 [irreversible: e2 echo two >.git/two (read+write+protected)]\n\
 [irreversible: e3 echo three >.git/three (read+write+protected)]"
-        .to_owned()
+    .to_owned()
 }

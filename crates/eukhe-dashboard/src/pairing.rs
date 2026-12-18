@@ -37,47 +37,47 @@ const TOKEN_BYTES: usize = 32;
 pub struct PairingToken([u8; TOKEN_BYTES]);
 
 impl fmt::Debug for PairingToken {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("PairingToken(..)")
-    }
+  fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+    formatter.write_str("PairingToken(..)")
+  }
 }
 
 impl PairingToken {
-    /// A new random token.
-    fn fresh() -> anyhow::Result<Self> {
-        let mut bytes = [0; TOKEN_BYTES];
-        getrandom::fill(&mut bytes)
-            .map_err(|error| anyhow::anyhow!("get random bytes for the pairing token: {error}"))?;
-        Ok(Self(bytes))
-    }
+  /// A new random token.
+  fn fresh() -> anyhow::Result<Self> {
+    let mut bytes = [0; TOKEN_BYTES];
+    getrandom::fill(&mut bytes)
+      .map_err(|error| anyhow::anyhow!("get random bytes for the pairing token: {error}"))?;
+    Ok(Self(bytes))
+  }
 
-    /// The token as 64 lowercase hex digits: the text of the file and of
-    /// the URL fragment. Never log it.
-    #[must_use]
-    pub fn secret_hex(&self) -> String {
-        const DIGITS: &[u8; 16] = b"0123456789abcdef";
-        let mut hex = String::with_capacity(TOKEN_BYTES * 2);
-        for byte in self.0 {
-            hex.push(char::from(DIGITS[usize::from(byte >> 4)]));
-            hex.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
-        }
-        hex
+  /// The token as 64 lowercase hex digits: the text of the file and of
+  /// the URL fragment. Never log it.
+  #[must_use]
+  pub fn secret_hex(&self) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut hex = String::with_capacity(TOKEN_BYTES * 2);
+    for byte in self.0 {
+      hex.push(char::from(DIGITS[usize::from(byte >> 4)]));
+      hex.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
     }
+    hex
+  }
 
-    /// Whether `other` is this token, in constant time.
-    fn same(&self, other: &Self) -> bool {
-        bool::from(self.0.ct_eq(&other.0))
-    }
+  /// Whether `other` is this token, in constant time.
+  fn same(&self, other: &Self) -> bool {
+    bool::from(self.0.ct_eq(&other.0))
+  }
 }
 
 /// Whether `eukhe dashboard` keeps the stored token or replaces it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rotation {
-    /// Use the stored token; make one when there is none.
-    Keep,
-    /// Replace the stored token with a new one: every earlier token stops
-    /// working.
-    Rotate,
+  /// Use the stored token; make one when there is none.
+  Keep,
+  /// Replace the stored token with a new one: every earlier token stops
+  /// working.
+  Rotate,
 }
 
 /// The pairing token stored at `path`: the stored one, or a new one when
@@ -90,52 +90,50 @@ pub enum Rotation {
 /// The file cannot be read or written, or it holds no token (rotate to
 /// replace it).
 pub fn pairing_token(path: &Path, rotation: Rotation) -> anyhow::Result<PairingToken> {
-    let disk = Disk::of(path, std::fs::read_to_string(path));
-    let mode = match &disk {
-        Disk::Text(_) => std::fs::metadata(path)
-            .with_context(|| format!("read the mode of {}", path.display()))?
-            .permissions()
-            .mode(),
-        Disk::Missing | Disk::Unreadable(_) => 0,
-    };
-    let keep = decide(
-        Entry::Dash,
-        |writer| {
-            writer.tag(2).tag(match rotation {
-                Rotation::Keep => 0,
-                Rotation::Rotate => 1,
-            });
-            disk.spell(writer);
-            writer.nat(u64::from(mode));
-        },
-        |reader| reader.tag_of(5, "a start choice"),
-    );
-    match (keep, disk) {
-        (0, _) => store_fresh(path),
-        (1 | 2, disk) => {
-            let token = stored(&disk).unwrap_or_else(|| inconsistent("a stored token"));
-            if keep == 2 {
-                std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
-                    .with_context(|| format!("make {} private", path.display()))?;
-            }
-            Ok(token)
-        }
-        (3, Disk::Unreadable(error)) => {
-            Err(error).with_context(|| format!("read {}", path.display()))
-        }
-        (3, Disk::Missing | Disk::Text(_)) => inconsistent("an unreadable file"),
-        (4.., _) => Err(anyhow::anyhow!(
-            "{} holds no pairing token: run `eukhe dashboard --rotate-token` to make a new one",
-            path.display()
-        )),
+  let disk = Disk::of(path, std::fs::read_to_string(path));
+  let mode = match &disk {
+    Disk::Text(_) => std::fs::metadata(path)
+      .with_context(|| format!("read the mode of {}", path.display()))?
+      .permissions()
+      .mode(),
+    Disk::Missing | Disk::Unreadable(_) => 0,
+  };
+  let keep = decide(
+    Entry::Dash,
+    |writer| {
+      writer.tag(2).tag(match rotation {
+        Rotation::Keep => 0,
+        Rotation::Rotate => 1,
+      });
+      disk.spell(writer);
+      writer.nat(u64::from(mode));
+    },
+    |reader| reader.tag_of(5, "a start choice"),
+  );
+  match (keep, disk) {
+    (0, _) => store_fresh(path),
+    (1 | 2, disk) => {
+      let token = stored(&disk).unwrap_or_else(|| inconsistent("a stored token"));
+      if keep == 2 {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+          .with_context(|| format!("make {} private", path.display()))?;
+      }
+      Ok(token)
     }
+    (3, Disk::Unreadable(error)) => Err(error).with_context(|| format!("read {}", path.display())),
+    (3, Disk::Missing | Disk::Text(_)) => inconsistent("an unreadable file"),
+    (4.., _) => Err(anyhow::anyhow!(
+      "{} holds no pairing token: run `eukhe dashboard --rotate-token` to make a new one",
+      path.display()
+    )),
+  }
 }
 
 /// Make a new token and store it at `path`.
 fn store_fresh(path: &Path) -> anyhow::Result<PairingToken> {
-    let token = PairingToken::fresh()?;
-    write_private(path, format!("{}\n", token.secret_hex()).as_bytes())?;
-    Ok(token)
+  let token = PairingToken::fresh()?;
+  write_private(path, format!("{}\n", token.secret_hex()).as_bytes())?;
+  Ok(token)
 }
 
 /// Write `contents` to `path` with mode 0600: a new file in the same
@@ -146,34 +144,34 @@ fn store_fresh(path: &Path) -> anyhow::Result<PairingToken> {
 ///
 /// The folder cannot be made, or the file cannot be written or renamed.
 pub(crate) fn write_private(path: &Path, contents: &[u8]) -> anyhow::Result<()> {
-    let folder = path
-        .parent()
-        .with_context(|| format!("{} has no folder", path.display()))?;
-    std::fs::create_dir_all(folder).with_context(|| format!("create {}", folder.display()))?;
-    let name = path
-        .file_name()
-        .with_context(|| format!("{} has no file name", path.display()))?
-        .to_string_lossy();
-    let staging = folder.join(format!(".{name}.{}.tmp", uuid::Uuid::new_v4()));
-    let written = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&staging)
-        .and_then(|mut file| {
-            file.write_all(contents)?;
-            file.sync_all()
-        })
-        .and_then(|()| std::fs::rename(&staging, path));
-    if let Err(error) = written {
-        if let Err(cleanup) = std::fs::remove_file(&staging) {
-            if cleanup.kind() != std::io::ErrorKind::NotFound {
-                tracing::warn!(path = %staging.display(), error = %cleanup, "could not remove a staging file");
-            }
-        }
-        return Err(error).with_context(|| format!("write {}", path.display()));
+  let folder = path
+    .parent()
+    .with_context(|| format!("{} has no folder", path.display()))?;
+  std::fs::create_dir_all(folder).with_context(|| format!("create {}", folder.display()))?;
+  let name = path
+    .file_name()
+    .with_context(|| format!("{} has no file name", path.display()))?
+    .to_string_lossy();
+  let staging = folder.join(format!(".{name}.{}.tmp", uuid::Uuid::new_v4()));
+  let written = std::fs::OpenOptions::new()
+    .write(true)
+    .create_new(true)
+    .mode(0o600)
+    .open(&staging)
+    .and_then(|mut file| {
+      file.write_all(contents)?;
+      file.sync_all()
+    })
+    .and_then(|()| std::fs::rename(&staging, path));
+  if let Err(error) = written {
+    if let Err(cleanup) = std::fs::remove_file(&staging) {
+      if cleanup.kind() != std::io::ErrorKind::NotFound {
+        tracing::warn!(path = %staging.display(), error = %cleanup, "could not remove a staging file");
+      }
     }
-    Ok(())
+    return Err(error).with_context(|| format!("write {}", path.display()));
+  }
+  Ok(())
 }
 
 /// Write the page that opens `url` (which holds the token) in the
@@ -185,148 +183,148 @@ pub(crate) fn write_private(path: &Path, contents: &[u8]) -> anyhow::Result<()> 
 ///
 /// The page cannot be written.
 pub fn opener_page(path: &Path, url: &str) -> anyhow::Result<()> {
-    let url = url
-        .replace('&', "&amp;")
-        .replace('"', "&quot;")
-        .replace('<', "&lt;");
-    let page = format!(
+  let url = url
+    .replace('&', "&amp;")
+    .replace('"', "&quot;")
+    .replace('<', "&lt;");
+  let page = format!(
         "<!doctype html>\n<meta charset=\"utf-8\">\n<meta name=\"referrer\" content=\"no-referrer\">\n<meta http-equiv=\"refresh\" content=\"0;url={url}\">\n<title>eukhe dashboard</title>\n<a href=\"{url}\">Open the eukhe dashboard</a>\n"
     );
-    write_private(path, page.as_bytes())
+  write_private(path, page.as_bytes())
 }
 
 /// What reading the token file met (`Disk` in `bend/dash.bend`).
 pub(crate) enum Disk {
-    /// The file does not exist.
-    Missing,
-    /// It could not be read (or is not UTF-8).
-    Unreadable(std::io::Error),
-    /// Its text.
-    Text(String),
+  /// The file does not exist.
+  Missing,
+  /// It could not be read (or is not UTF-8).
+  Unreadable(std::io::Error),
+  /// Its text.
+  Text(String),
 }
 
 impl Disk {
-    /// What a read of the file at `path` met.
-    fn of(path: &Path, read: std::io::Result<String>) -> Disk {
-        match read {
-            Ok(text) => Disk::Text(text),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Disk::Missing,
-            Err(error) => {
-                tracing::warn!(path = %path.display(), %error, "could not read the pairing token");
-                Disk::Unreadable(error)
-            }
-        }
+  /// What a read of the file at `path` met.
+  fn of(path: &Path, read: std::io::Result<String>) -> Disk {
+    match read {
+      Ok(text) => Disk::Text(text),
+      Err(error) if error.kind() == std::io::ErrorKind::NotFound => Disk::Missing,
+      Err(error) => {
+        tracing::warn!(path = %path.display(), %error, "could not read the pairing token");
+        Disk::Unreadable(error)
+      }
     }
+  }
 
-    /// The token file at `path`, read now.
-    pub(crate) async fn read(path: &Path) -> Disk {
-        Disk::of(path, tokio::fs::read_to_string(path).await)
-    }
+  /// The token file at `path`, read now.
+  pub(crate) async fn read(path: &Path) -> Disk {
+    Disk::of(path, tokio::fs::read_to_string(path).await)
+  }
 
-    /// The file on the wire: a text longer than the wire carries is `huge`.
-    fn spell(&self, writer: &mut Writer) {
-        match self {
-            Disk::Missing => writer.tag(0),
-            Disk::Unreadable(_) => writer.tag(1),
-            Disk::Text(text) if text.chars().count() <= STR_MAX => writer.tag(2).str(text),
-            Disk::Text(_) => writer.tag(3),
-        };
-    }
+  /// The file on the wire: a text longer than the wire carries is `huge`.
+  fn spell(&self, writer: &mut Writer) {
+    match self {
+      Disk::Missing => writer.tag(0),
+      Disk::Unreadable(_) => writer.tag(1),
+      Disk::Text(text) if text.chars().count() <= STR_MAX => writer.tag(2).str(text),
+      Disk::Text(_) => writer.tag(3),
+    };
+  }
 }
 
 /// A presented text on the wire (`Said`): one longer than the wire
 /// carries is `overlong`.
 fn said(writer: &mut Writer, text: &str) {
-    if text.chars().count() <= STR_MAX {
-        writer.tag(0).str(text);
-    } else {
-        writer.tag(1);
-    }
+  if text.chars().count() <= STR_MAX {
+    writer.tag(0).str(text);
+  } else {
+    writer.tag(1);
+  }
 }
 
 /// The first frame of a socket (`First` in `bend/dash.bend`).
 pub(crate) enum First {
-    /// A binary frame, none in time, or the tab left.
-    NoText,
-    /// A text frame that is not a pairing.
-    NotPairing,
-    /// A pairing that presents this text.
-    Pair(String),
+  /// A binary frame, none in time, or the tab left.
+  NoText,
+  /// A text frame that is not a pairing.
+  NotPairing,
+  /// A pairing that presents this text.
+  Pair(String),
 }
 
 /// A reply of the compiled core that its laws rule out: only an
 /// inconsistent build answers it.
 fn inconsistent<T>(expected: &'static str) -> T {
-    expect_core(
-        Entry::Dash,
-        Err::<T, Error>(Error::Wire(WireError::Malformed { at: 0, expected })),
-    )
+  expect_core(
+    Entry::Dash,
+    Err::<T, Error>(Error::Wire(WireError::Malformed { at: 0, expected })),
+  )
 }
 
 /// A token in a reply: tag 0 and its bytes, or another of `tags` tags.
 fn read_token(reader: &mut Reader<'_>, tags: u32) -> Result<Option<PairingToken>, WireError> {
-    let bad = WireError::Malformed {
-        at: 0,
-        expected: "the 32 bytes of a token",
-    };
-    match reader.tag_of(tags, "a token")? {
-        0 => {
-            if reader.count()? != TOKEN_BYTES {
-                return Err(bad);
-            }
-            let mut bytes = [0; TOKEN_BYTES];
-            for byte in &mut bytes {
-                *byte = u8::try_from(reader.nat()?).map_err(|_| bad.clone())?;
-            }
-            Ok(Some(PairingToken(bytes)))
-        }
-        1.. => Ok(None),
+  let bad = WireError::Malformed {
+    at: 0,
+    expected: "the 32 bytes of a token",
+  };
+  match reader.tag_of(tags, "a token")? {
+    0 => {
+      if reader.count()? != TOKEN_BYTES {
+        return Err(bad);
+      }
+      let mut bytes = [0; TOKEN_BYTES];
+      for byte in &mut bytes {
+        *byte = u8::try_from(reader.nat()?).map_err(|_| bad.clone())?;
+      }
+      Ok(Some(PairingToken(bytes)))
     }
+    1.. => Ok(None),
+  }
 }
 
 /// The token a presented text spells, if any.
 fn presented(text: &str) -> Option<PairingToken> {
-    decide(
-        Entry::Dash,
-        |writer| {
-            writer.tag(0);
-            said(writer, text);
-        },
-        |reader| read_token(reader, 3),
-    )
+  decide(
+    Entry::Dash,
+    |writer| {
+      writer.tag(0);
+      said(writer, text);
+    },
+    |reader| read_token(reader, 3),
+  )
 }
 
 /// The token the file holds, if any.
 fn stored(disk: &Disk) -> Option<PairingToken> {
-    decide(
-        Entry::Dash,
-        |writer| {
-            writer.tag(1);
-            disk.spell(writer);
-        },
-        |reader| read_token(reader, 2),
-    )
+  decide(
+    Entry::Dash,
+    |writer| {
+      writer.tag(1);
+      disk.spell(writer);
+    },
+    |reader| read_token(reader, 2),
+  )
 }
 
 /// Both tokens exist and are equal (in constant time).
 fn equal(presented: Option<&PairingToken>, stored: Option<&PairingToken>) -> bool {
-    presented
-        .zip(stored)
-        .is_some_and(|(presented, stored)| presented.same(stored))
+  presented
+    .zip(stored)
+    .is_some_and(|(presented, stored)| presented.same(stored))
 }
 
 /// What the host does with a frame of a socket (`Verdict` in
 /// `bend/dash.bend`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Verdict {
-    /// The socket opens: greet the tab.
-    Paired,
-    /// The frame runs.
-    Run,
-    /// Tell the tab this text (an `unpaired` frame) and close the socket.
-    Refuse(String),
-    /// The socket is closed: nothing runs.
-    Closed,
+  /// The socket opens: greet the tab.
+  Paired,
+  /// The frame runs.
+  Run,
+  /// Tell the tab this text (an `unpaired` frame) and close the socket.
+  Refuse(String),
+  /// The socket is closed: nothing runs.
+  Closed,
 }
 
 /// One socket's pairing gate: its stepper in the compiled core
@@ -335,80 +333,80 @@ pub(crate) enum Verdict {
 /// constant-time comparison reads.
 #[derive(Debug)]
 pub(crate) struct Gate {
-    stepper: Stepper,
-    presented: Option<PairingToken>,
+  stepper: Stepper,
+  presented: Option<PairingToken>,
 }
 
 impl Gate {
-    /// The gate of a new socket: it waits for its pairing.
-    pub(crate) fn open() -> Gate {
-        let opened = Stepper::open_with(Entry::Dash, |_| {}, |_| Ok(()));
-        let (stepper, ()) = expect_core(Entry::Dash, opened);
-        Gate {
-            stepper,
-            presented: None,
+  /// The gate of a new socket: it waits for its pairing.
+  pub(crate) fn open() -> Gate {
+    let opened = Stepper::open_with(Entry::Dash, |_| {}, |_| Ok(()));
+    let (stepper, ()) = expect_core(Entry::Dash, opened);
+    Gate {
+      stepper,
+      presented: None,
+    }
+  }
+
+  /// The socket's first frame, with the token file as `disk`.
+  pub(crate) fn first(&mut self, first: &First, disk: &Disk) -> Verdict {
+    self.seal(disk, Some(first))
+  }
+
+  /// A later text frame of the socket, with the token file as `disk`.
+  pub(crate) fn frame(&mut self, disk: &Disk) -> Verdict {
+    self.seal(disk, /*first*/ None)
+  }
+
+  /// The end every event carries: the token file as spelled now, then
+  /// whether the socket's token still equals it, then the stepper's
+  /// verdict.
+  fn seal(&mut self, disk: &Disk, first: Option<&First>) -> Verdict {
+    self.stepper.decide(
+      |event| {
+        match first {
+          Some(First::NoText) => {
+            self.presented = None;
+            event.tag(0).tag(0);
+          }
+          Some(First::NotPairing) => {
+            self.presented = None;
+            event.tag(0).tag(1);
+          }
+          Some(First::Pair(text)) => {
+            self.presented = presented(text);
+            event.tag(0).tag(2);
+            said(event, text);
+          }
+          None => {
+            event.tag(1);
+          }
         }
-    }
-
-    /// The socket's first frame, with the token file as `disk`.
-    pub(crate) fn first(&mut self, first: &First, disk: &Disk) -> Verdict {
-        self.seal(disk, Some(first))
-    }
-
-    /// A later text frame of the socket, with the token file as `disk`.
-    pub(crate) fn frame(&mut self, disk: &Disk) -> Verdict {
-        self.seal(disk, /*first*/ None)
-    }
-
-    /// The end every event carries: the token file as spelled now, then
-    /// whether the socket's token still equals it, then the stepper's
-    /// verdict.
-    fn seal(&mut self, disk: &Disk, first: Option<&First>) -> Verdict {
-        self.stepper.decide(
-            |event| {
-                match first {
-                    Some(First::NoText) => {
-                        self.presented = None;
-                        event.tag(0).tag(0);
-                    }
-                    Some(First::NotPairing) => {
-                        self.presented = None;
-                        event.tag(0).tag(1);
-                    }
-                    Some(First::Pair(text)) => {
-                        self.presented = presented(text);
-                        event.tag(0).tag(2);
-                        said(event, text);
-                    }
-                    None => {
-                        event.tag(1);
-                    }
-                }
-                disk.spell(event);
-                event.bool(equal(self.presented.as_ref(), stored(disk).as_ref()));
-            },
-            |reader| {
-                Ok(match reader.tag_of(4, "a verdict")? {
-                    0 => Verdict::Paired,
-                    1 => Verdict::Run,
-                    2 => Verdict::Refuse(reader.str()?.to_owned()),
-                    3.. => Verdict::Closed,
-                })
-            },
-        )
-    }
+        disk.spell(event);
+        event.bool(equal(self.presented.as_ref(), stored(disk).as_ref()));
+      },
+      |reader| {
+        Ok(match reader.tag_of(4, "a verdict")? {
+          0 => Verdict::Paired,
+          1 => Verdict::Run,
+          2 => Verdict::Refuse(reader.str()?.to_owned()),
+          3.. => Verdict::Closed,
+        })
+      },
+    )
+  }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+  use super::*;
 
-    #[test]
-    fn the_opener_page_is_private_and_redirects() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("dashboard-open.html");
-        opener_page(&path, "http://127.0.0.1:8377/#token=ab").expect("written");
-        assert_eq!(
+  #[test]
+  fn the_opener_page_is_private_and_redirects() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("dashboard-open.html");
+    opener_page(&path, "http://127.0.0.1:8377/#token=ab").expect("written");
+    assert_eq!(
             (
                 std::fs::metadata(&path).expect("metadata").permissions().mode() & 0o777,
                 std::fs::read_to_string(&path).expect("read"),
@@ -418,122 +416,120 @@ mod tests {
                 "<!doctype html>\n<meta charset=\"utf-8\">\n<meta name=\"referrer\" content=\"no-referrer\">\n<meta http-equiv=\"refresh\" content=\"0;url=http://127.0.0.1:8377/#token=ab\">\n<title>eukhe dashboard</title>\n<a href=\"http://127.0.0.1:8377/#token=ab\">Open the eukhe dashboard</a>\n".to_string()
             )
         );
-    }
+  }
 
-    #[test]
-    fn a_token_is_kept_private_until_rotated() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("agent").join("dashboard-token");
-        let first = pairing_token(&path, Rotation::Keep).expect("made");
-        let mode = |path: &Path| {
-            std::fs::metadata(path)
-                .expect("metadata")
-                .permissions()
-                .mode()
-                & 0o777
-        };
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("chmod");
-        let kept = pairing_token(&path, Rotation::Keep).expect("kept");
-        let kept_mode = mode(&path);
-        let rotated = pairing_token(&path, Rotation::Rotate).expect("rotated");
-        let stored = std::fs::read_to_string(&path).expect("stored");
-        let leftovers: Vec<_> = std::fs::read_dir(path.parent().expect("folder"))
-            .expect("list")
-            .map(|entry| entry.expect("entry").file_name())
-            .collect();
-        assert_eq!(
-            (
-                kept == first,
-                kept_mode,
-                rotated == first,
-                mode(&path),
-                stored,
-                leftovers,
-                format!("{rotated:?}"),
-            ),
-            (
-                true,
-                0o600,
-                false,
-                0o600,
-                format!("{}\n", rotated.secret_hex()),
-                vec![std::ffi::OsString::from("dashboard-token")],
-                "PairingToken(..)".to_string(),
-            )
-        );
-    }
+  #[test]
+  fn a_token_is_kept_private_until_rotated() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("agent").join("dashboard-token");
+    let first = pairing_token(&path, Rotation::Keep).expect("made");
+    let mode = |path: &Path| {
+      std::fs::metadata(path)
+        .expect("metadata")
+        .permissions()
+        .mode()
+        & 0o777
+    };
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+    let kept = pairing_token(&path, Rotation::Keep).expect("kept");
+    let kept_mode = mode(&path);
+    let rotated = pairing_token(&path, Rotation::Rotate).expect("rotated");
+    let stored = std::fs::read_to_string(&path).expect("stored");
+    let leftovers: Vec<_> = std::fs::read_dir(path.parent().expect("folder"))
+      .expect("list")
+      .map(|entry| entry.expect("entry").file_name())
+      .collect();
+    assert_eq!(
+      (
+        kept == first,
+        kept_mode,
+        rotated == first,
+        mode(&path),
+        stored,
+        leftovers,
+        format!("{rotated:?}"),
+      ),
+      (
+        true,
+        0o600,
+        false,
+        0o600,
+        format!("{}\n", rotated.secret_hex()),
+        vec![std::ffi::OsString::from("dashboard-token")],
+        "PairingToken(..)".to_string(),
+      )
+    );
+  }
 
-    #[test]
-    fn a_damaged_file_is_an_error_without_its_text() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("dashboard-token");
-        std::fs::write(&path, "secret-but-not-a-token\n").expect("write");
-        let error = format!(
-            "{:#}",
-            pairing_token(&path, Rotation::Keep).expect_err("damaged")
-        );
-        assert_eq!(
-            error,
-            format!(
-                "{} holds no pairing token: run `eukhe dashboard --rotate-token` to make a new one",
-                path.display()
-            )
-        );
-    }
+  #[test]
+  fn a_damaged_file_is_an_error_without_its_text() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("dashboard-token");
+    std::fs::write(&path, "secret-but-not-a-token\n").expect("write");
+    let error = format!(
+      "{:#}",
+      pairing_token(&path, Rotation::Keep).expect_err("damaged")
+    );
+    assert_eq!(
+      error,
+      format!(
+        "{} holds no pairing token: run `eukhe dashboard --rotate-token` to make a new one",
+        path.display()
+      )
+    );
+  }
 
-    /// Each socket's gate pairs only on the file's token and ends at the
-    /// first frame after a rotation; nothing runs after a refusal (laws
-    /// `dash_conn_*` pin every verdict).
-    #[tokio::test]
-    async fn a_socket_runs_only_while_its_token_is_the_files() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("dashboard-token");
-        let mut unset = Gate::open();
-        let none = unset.first(
-            &First::Pair(PairingToken([1; TOKEN_BYTES]).secret_hex()),
-            &Disk::read(&path).await,
-        );
-        let first = pairing_token(&path, Rotation::Keep).expect("made");
-        let mut tab = Gate::open();
-        let mut run = vec![tab.first(&First::Pair(first.secret_hex()), &Disk::read(&path).await)];
-        run.push(tab.frame(&Disk::read(&path).await));
-        let second = pairing_token(&path, Rotation::Rotate).expect("rotated");
-        run.push(tab.frame(&Disk::read(&path).await));
-        run.push(tab.frame(&Disk::read(&path).await));
-        let mut old = Gate::open();
-        let mut junk = Gate::open();
-        let mut fresh = Gate::open();
-        let wrong =
-            "this pairing link is not valid any more: open the link that `eukhe dashboard` prints";
-        assert_eq!(
-            (
-                none,
-                run,
-                old.first(&First::Pair(first.secret_hex()), &Disk::read(&path).await),
-                junk.first(&First::Pair("x".to_owned()), &Disk::read(&path).await),
-                junk.frame(&Disk::read(&path).await),
-                fresh.first(
-                    &First::Pair(second.secret_hex().to_uppercase()),
-                    &Disk::read(&path).await
-                ),
-                fresh.frame(&Disk::read(&path).await),
-            ),
-            (
-                Verdict::Refuse(
-                    "the dashboard has no pairing token: restart `eukhe dashboard`".to_owned()
-                ),
-                vec![
-                    Verdict::Paired,
-                    Verdict::Run,
-                    Verdict::Refuse(wrong.to_owned()),
-                    Verdict::Closed
-                ],
-                Verdict::Refuse(wrong.to_owned()),
-                Verdict::Refuse(wrong.to_owned()),
-                Verdict::Closed,
-                Verdict::Paired,
-                Verdict::Run,
-            )
-        );
-    }
+  /// Each socket's gate pairs only on the file's token and ends at the
+  /// first frame after a rotation; nothing runs after a refusal (laws
+  /// `dash_conn_*` pin every verdict).
+  #[tokio::test]
+  async fn a_socket_runs_only_while_its_token_is_the_files() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("dashboard-token");
+    let mut unset = Gate::open();
+    let none = unset.first(
+      &First::Pair(PairingToken([1; TOKEN_BYTES]).secret_hex()),
+      &Disk::read(&path).await,
+    );
+    let first = pairing_token(&path, Rotation::Keep).expect("made");
+    let mut tab = Gate::open();
+    let mut run = vec![tab.first(&First::Pair(first.secret_hex()), &Disk::read(&path).await)];
+    run.push(tab.frame(&Disk::read(&path).await));
+    let second = pairing_token(&path, Rotation::Rotate).expect("rotated");
+    run.push(tab.frame(&Disk::read(&path).await));
+    run.push(tab.frame(&Disk::read(&path).await));
+    let mut old = Gate::open();
+    let mut junk = Gate::open();
+    let mut fresh = Gate::open();
+    let wrong =
+      "this pairing link is not valid any more: open the link that `eukhe dashboard` prints";
+    assert_eq!(
+      (
+        none,
+        run,
+        old.first(&First::Pair(first.secret_hex()), &Disk::read(&path).await),
+        junk.first(&First::Pair("x".to_owned()), &Disk::read(&path).await),
+        junk.frame(&Disk::read(&path).await),
+        fresh.first(
+          &First::Pair(second.secret_hex().to_uppercase()),
+          &Disk::read(&path).await
+        ),
+        fresh.frame(&Disk::read(&path).await),
+      ),
+      (
+        Verdict::Refuse("the dashboard has no pairing token: restart `eukhe dashboard`".to_owned()),
+        vec![
+          Verdict::Paired,
+          Verdict::Run,
+          Verdict::Refuse(wrong.to_owned()),
+          Verdict::Closed
+        ],
+        Verdict::Refuse(wrong.to_owned()),
+        Verdict::Refuse(wrong.to_owned()),
+        Verdict::Closed,
+        Verdict::Paired,
+        Verdict::Run,
+      )
+    );
+  }
 }

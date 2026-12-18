@@ -22,54 +22,54 @@ use crate::theme::Theme;
 /// `modelsAreEqual` key: provider plus id).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CurrentModel {
-    pub provider: String,
-    pub model_id: String,
+  pub provider: String,
+  pub model_id: String,
 }
 
 /// The model Enter applies, plus the effort the user edited (if any).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelSelectionApplied {
-    pub provider: String,
-    pub model_id: String,
-    pub effort: Option<String>,
+  pub provider: String,
+  pub model_id: String,
+  pub effort: Option<String>,
 }
 
 /// One key press while the picker is open.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ModelPickerAction {
-    /// Enter on a model: the caller applies it.
-    Apply(Box<ModelSelectionApplied>),
-    /// Esc, Ctrl+C, or back: close without applying.
-    Cancel,
-    /// Navigation, filtering, or effort editing only.
-    None,
+  /// Enter on a model: the caller applies it.
+  Apply(Box<ModelSelectionApplied>),
+  /// Esc, Ctrl+C, or back: close without applying.
+  Cancel,
+  /// Navigation, filtering, or effort editing only.
+  None,
 }
 
 /// The catalog snapshot plus the client state the picker needs (TS
 /// `ModelSelectorOptions` inline subset).
 #[derive(Debug, Default)]
 pub struct ModelPickerOptions {
-    /// The full catalog (bundled or daemon-refreshed), each entry with the
-    /// levels the daemon serves for it; the picker owns its order.
-    pub models: Vec<CatalogModel>,
-    /// The session's model, checked `current` and leading the list.
-    pub current: Option<CurrentModel>,
-    /// Providers with configured auth (the daemon catalog's
-    /// `configuredProviders`).
-    pub configured_providers: HashSet<String>,
-    /// The settings recent-model list (`provider/id` keys, newest first).
-    pub recent_models: Vec<String>,
-    /// The session's scoped models as `provider/id` keys (TS the
-    /// selector's `scopedModels` option): the picker opens on them when
-    /// non-empty; empty keeps the full catalog. The keys resolve against
-    /// the loaded catalog at open and on every refresh -- an entry missing
-    /// from the loaded catalog is not listed.
-    pub scoped_models: Vec<String>,
-    /// The effort a fresh selection starts from (TS `thinkingLevel`).
-    pub thinking_level: Option<ModelThinkingLevel>,
-    /// The viewport height the list sizes itself against (already the TS
-    /// `getRows` value: one row less than the dock's row budget).
-    pub viewport_rows: usize,
+  /// The full catalog (bundled or daemon-refreshed), each entry with the
+  /// levels the daemon serves for it; the picker owns its order.
+  pub models: Vec<CatalogModel>,
+  /// The session's model, checked `current` and leading the list.
+  pub current: Option<CurrentModel>,
+  /// Providers with configured auth (the daemon catalog's
+  /// `configuredProviders`).
+  pub configured_providers: HashSet<String>,
+  /// The settings recent-model list (`provider/id` keys, newest first).
+  pub recent_models: Vec<String>,
+  /// The session's scoped models as `provider/id` keys (TS the
+  /// selector's `scopedModels` option): the picker opens on them when
+  /// non-empty; empty keeps the full catalog. The keys resolve against
+  /// the loaded catalog at open and on every refresh -- an entry missing
+  /// from the loaded catalog is not listed.
+  pub scoped_models: Vec<String>,
+  /// The effort a fresh selection starts from (TS `thinkingLevel`).
+  pub thinking_level: Option<ModelThinkingLevel>,
+  /// The viewport height the list sizes itself against (already the TS
+  /// `getRows` value: one row less than the dock's row budget).
+  pub viewport_rows: usize,
 }
 
 mod scope;
@@ -80,7 +80,7 @@ mod sort;
 const DETAIL_WIDE_MIN_WIDTH: usize = 58;
 
 pub(super) fn detail_is_wide(width: usize) -> bool {
-    width >= DETAIL_WIDE_MIN_WIDTH
+  width >= DETAIL_WIDE_MIN_WIDTH
 }
 
 use scope::ModelScope;
@@ -93,652 +93,652 @@ mod tests;
 /// Effort-column layout for the visible window (TS `EffortLayout`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct EffortLayout {
-    name_column: usize,
-    square_slots: usize,
-    gap: usize,
-    label_width: usize,
-    show_label: bool,
-    show_cluster: bool,
-    /// The columns a row without the effort cluster gives its name: the
-    /// row less the marker and the widest trailing cluster of the window.
-    name_room: usize,
+  name_column: usize,
+  square_slots: usize,
+  gap: usize,
+  label_width: usize,
+  show_label: bool,
+  show_cluster: bool,
+  /// The columns a row without the effort cluster gives its name: the
+  /// row less the marker and the widest trailing cluster of the window.
+  name_room: usize,
 }
 
 /// The same row data drives measurement and painting. A served ladder
 /// always has a resolved effort, including after a catalog refresh.
 struct ModelRow<'a> {
-    label: &'a str,
-    trailing: Vec<MenuSegment<'a>>,
-    effort: Option<(&'a [ModelThinkingLevel], ModelThinkingLevel)>,
+  label: &'a str,
+  trailing: Vec<MenuSegment<'a>>,
+  effort: Option<(&'a [ModelThinkingLevel], ModelThinkingLevel)>,
 }
 
 /// One picker over the model catalog.
 #[derive(Debug)]
 pub struct ModelPicker {
-    /// The sorted catalog (`sortModels` order).
-    all_models: Vec<Model>,
-    /// The served thinking levels of each catalog model with a thinking
-    /// surface, keyed by `provider/id`; a model that offers "off" only
-    /// has no entry.
-    thinking_levels: HashMap<String, Vec<ModelThinkingLevel>>,
+  /// The sorted catalog (`sortModels` order).
+  all_models: Vec<Model>,
+  /// The served thinking levels of each catalog model with a thinking
+  /// surface, keyed by `provider/id`; a model that offers "off" only
+  /// has no entry.
+  thinking_levels: HashMap<String, Vec<ModelThinkingLevel>>,
+  current: Option<CurrentModel>,
+  configured_providers: HashSet<String>,
+  /// The `provider/id` keys the account is not offered (the catalog's
+  /// `account`: `notOffered`).
+  not_offered: HashSet<String>,
+  recent_rank: HashMap<String, usize>,
+  /// The effort a fresh selection starts from; `None` mirrors TS
+  /// `undefined` (resolved to "off" per model).
+  initial_thinking_level: Option<ModelThinkingLevel>,
+  /// The viewport row budget (TS `getRows`).
+  viewport_rows: usize,
+  search: SearchInput,
+  filtered: Vec<usize>,
+  selected: usize,
+  /// True once the user moves into the list; left/right then adjust the
+  /// highlighted model's effort instead of the search cursor.
+  navigated_into_list: bool,
+  /// Resolved effort per model key, seeded for every catalog entry with a
+  /// thinking surface (TS `effortLevels`).
+  effort_levels: HashMap<String, ModelThinkingLevel>,
+  /// Models whose effort the user edited (Enter passes the effort only
+  /// for these; TS `editedEffortModels`).
+  edited_effort: HashSet<String>,
+  render_width: usize,
+  /// Cached inline list layout (recomputed on render).
+  visible_items: usize,
+  /// The query the filtered view was built for (TS `searchQuery`).
+  last_query: String,
+  /// The session's scoped list as `provider/id` keys (TS
+  /// `scopedModelItems`); empty is the unscoped picker.
+  scoped_models: Vec<String>,
+  /// The scoped entries' positions in `all_models`, in the scoped
+  /// list's own order (the scoped view keeps the session's scope
+  /// order, not the catalog's sorted one).
+  scoped_positions: Vec<usize>,
+  /// The active list (TS `scope`): `Scoped` while the session holds
+  /// scoped models, else the full catalog.
+  scope: ModelScope,
+  /// The version runs parsed from each `all_models` entry's id, indexed
+  /// alike (the search sort's recency tier: the catalog carries no
+  /// release-date metadata, so the id's version stands in for release
+  /// recency).
+  version_keys: Vec<Vec<String>>,
+  /// The normalized search fields of each `all_models` entry, indexed
+  /// alike: a keystroke only scores them.
+  search_fields: Vec<SearchFields>,
+  /// The row label of each `all_models` entry, indexed alike
+  /// ([`crate::model_labels::row_labels`]).
+  labels: Vec<String>,
+}
+
+impl ModelPicker {
+  /// Build the picker: sort the catalog, resolve the per-model effort
+  /// defaults, then show everything unfiltered.
+  #[must_use]
+  pub fn new(options: ModelPickerOptions) -> Self {
+    let mut picker = ModelPicker {
+      all_models: Vec::new(),
+      thinking_levels: HashMap::new(),
+      current: options.current,
+      configured_providers: options.configured_providers,
+      not_offered: HashSet::new(),
+      recent_rank: options
+        .recent_models
+        .into_iter()
+        .enumerate()
+        .map(|(index, key)| (key, index))
+        .collect(),
+      initial_thinking_level: options.thinking_level,
+      viewport_rows: options.viewport_rows,
+      search: SearchInput::new(),
+      filtered: Vec::new(),
+      selected: 0,
+      navigated_into_list: false,
+      effort_levels: HashMap::new(),
+      edited_effort: HashSet::new(),
+      render_width: 80,
+      visible_items: 8,
+      last_query: String::new(),
+      scoped_models: options.scoped_models,
+      scoped_positions: Vec::new(),
+      scope: ModelScope::All,
+      version_keys: Vec::new(),
+      search_fields: Vec::new(),
+      labels: Vec::new(),
+    };
+    picker.load_models(options.models);
+    // TS the selector constructor (:231): the picker opens scoped
+    // while the session holds scoped models.
+    if picker.has_scoped_models() {
+      picker.scope = ModelScope::Scoped;
+    }
+    picker.filter_models();
+    // TS `loadModels` (:373-375): the current model re-selects inside
+    // the active list (the scoped view orders by the session's
+    // scope, not the catalog's sort).
+    picker.select_current_or_top();
+    picker
+  }
+
+  /// The active filter query.
+  #[must_use]
+  pub fn query(&self) -> &str {
+    self.search.value()
+  }
+
+  /// Replace the catalog snapshot (the daemon refresh landing; TS
+  /// `updateState`): re-sort, re-filter with the live query, and keep the
+  /// selection on the same model when it survived the refresh.
+  pub fn update_state(
+    &mut self,
     current: Option<CurrentModel>,
+    models: Vec<CatalogModel>,
     configured_providers: HashSet<String>,
-    /// The `provider/id` keys the account is not offered (the catalog's
-    /// `account`: `notOffered`).
-    not_offered: HashSet<String>,
-    recent_rank: HashMap<String, usize>,
-    /// The effort a fresh selection starts from; `None` mirrors TS
-    /// `undefined` (resolved to "off" per model).
-    initial_thinking_level: Option<ModelThinkingLevel>,
-    /// The viewport row budget (TS `getRows`).
-    viewport_rows: usize,
-    search: SearchInput,
-    filtered: Vec<usize>,
-    selected: usize,
-    /// True once the user moves into the list; left/right then adjust the
-    /// highlighted model's effort instead of the search cursor.
-    navigated_into_list: bool,
-    /// Resolved effort per model key, seeded for every catalog entry with a
-    /// thinking surface (TS `effortLevels`).
-    effort_levels: HashMap<String, ModelThinkingLevel>,
-    /// Models whose effort the user edited (Enter passes the effort only
-    /// for these; TS `editedEffortModels`).
-    edited_effort: HashSet<String>,
-    render_width: usize,
-    /// Cached inline list layout (recomputed on render).
-    visible_items: usize,
-    /// The query the filtered view was built for (TS `searchQuery`).
-    last_query: String,
-    /// The session's scoped list as `provider/id` keys (TS
-    /// `scopedModelItems`); empty is the unscoped picker.
-    scoped_models: Vec<String>,
-    /// The scoped entries' positions in `all_models`, in the scoped
-    /// list's own order (the scoped view keeps the session's scope
-    /// order, not the catalog's sorted one).
-    scoped_positions: Vec<usize>,
-    /// The active list (TS `scope`): `Scoped` while the session holds
-    /// scoped models, else the full catalog.
-    scope: ModelScope,
-    /// The version runs parsed from each `all_models` entry's id, indexed
-    /// alike (the search sort's recency tier: the catalog carries no
-    /// release-date metadata, so the id's version stands in for release
-    /// recency).
-    version_keys: Vec<Vec<String>>,
-    /// The normalized search fields of each `all_models` entry, indexed
-    /// alike: a keystroke only scores them.
-    search_fields: Vec<SearchFields>,
-    /// The row label of each `all_models` entry, indexed alike
-    /// ([`crate::model_labels::row_labels`]).
-    labels: Vec<String>,
-}
+  ) {
+    self.current = current;
+    self.configured_providers = configured_providers;
+    let selected_key = self
+      .selected_model()
+      .map(|model| Self::model_key_provider(&model.provider, &model.id));
+    self.load_models(models);
+    // The refresh fallback is the current model's catalog position,
+    // clamped to the new filtered list, or the previous cursor.
+    self.selected = self
+      .all_models
+      .iter()
+      .position(|model| self.is_current(model))
+      .unwrap_or(self.selected);
+    self.filter_models();
+    if let Some(position) = selected_key.and_then(|key| {
+      self
+        .filtered
+        .iter()
+        .position(|&index| self.key_at(index) == key)
+    }) {
+      self.selected = position;
+    }
+  }
 
-impl ModelPicker {
-    /// Build the picker: sort the catalog, resolve the per-model effort
-    /// defaults, then show everything unfiltered.
-    #[must_use]
-    pub fn new(options: ModelPickerOptions) -> Self {
-        let mut picker = ModelPicker {
-            all_models: Vec::new(),
-            thinking_levels: HashMap::new(),
-            current: options.current,
-            configured_providers: options.configured_providers,
-            not_offered: HashSet::new(),
-            recent_rank: options
-                .recent_models
-                .into_iter()
-                .enumerate()
-                .map(|(index, key)| (key, index))
-                .collect(),
-            initial_thinking_level: options.thinking_level,
-            viewport_rows: options.viewport_rows,
-            search: SearchInput::new(),
-            filtered: Vec::new(),
-            selected: 0,
-            navigated_into_list: false,
-            effort_levels: HashMap::new(),
-            edited_effort: HashSet::new(),
-            render_width: 80,
-            visible_items: 8,
-            last_query: String::new(),
-            scoped_models: options.scoped_models,
-            scoped_positions: Vec::new(),
-            scope: ModelScope::All,
-            version_keys: Vec::new(),
-            search_fields: Vec::new(),
-            labels: Vec::new(),
+  /// One key id. Cancel keys close without applying; Enter applies the
+  /// selection (plus the user-edited effort); everything else navigates,
+  /// edits the filter, or adjusts effort.
+  pub fn handle_key(&mut self, key: &str, kb: &KeybindingsManager) -> ModelPickerAction {
+    // The full-screen selector loop treats Ctrl+C as process exit; the
+    // in-chat overlay only cancels, like the TS model selector.
+    if key == "ctrl+c" {
+      return ModelPickerAction::Cancel;
+    }
+    // TS model-selector `handleInput` checks the scope toggle first (:704). It
+    // toggles only with scoped entries (else the key is a no-op), re-filters,
+    // and re-selects the current model, else the top (TS `setScope`).
+    let matches = kb.matcher(key);
+    if matches("app.model.toggleScope") || kb.matches_option_composed(key, "app.model.toggleScope")
+    {
+      if self.has_scoped_models() {
+        self.scope = match self.scope {
+          ModelScope::All => ModelScope::Scoped,
+          ModelScope::Scoped => ModelScope::All,
         };
-        picker.load_models(options.models);
-        // TS the selector constructor (:231): the picker opens scoped
-        // while the session holds scoped models.
-        if picker.has_scoped_models() {
-            picker.scope = ModelScope::Scoped;
-        }
-        picker.filter_models();
-        // TS `loadModels` (:373-375): the current model re-selects inside
-        // the active list (the scoped view orders by the session's
-        // scope, not the catalog's sort).
-        picker.select_current_or_top();
-        picker
-    }
-
-    /// The active filter query.
-    #[must_use]
-    pub fn query(&self) -> &str {
-        self.search.value()
-    }
-
-    /// Replace the catalog snapshot (the daemon refresh landing; TS
-    /// `updateState`): re-sort, re-filter with the live query, and keep the
-    /// selection on the same model when it survived the refresh.
-    pub fn update_state(
-        &mut self,
-        current: Option<CurrentModel>,
-        models: Vec<CatalogModel>,
-        configured_providers: HashSet<String>,
-    ) {
-        self.current = current;
-        self.configured_providers = configured_providers;
-        let selected_key = self
-            .selected_model()
-            .map(|model| Self::model_key_provider(&model.provider, &model.id));
-        self.load_models(models);
-        // The refresh fallback is the current model's catalog position,
-        // clamped to the new filtered list, or the previous cursor.
-        self.selected = self
-            .all_models
-            .iter()
-            .position(|model| self.is_current(model))
-            .unwrap_or(self.selected);
         self.filter_models();
-        if let Some(position) = selected_key.and_then(|key| {
-            self.filtered
-                .iter()
-                .position(|&index| self.key_at(index) == key)
-        }) {
-            self.selected = position;
-        }
+        self.select_current_or_top();
+      }
+      return ModelPickerAction::None;
     }
-
-    /// One key id. Cancel keys close without applying; Enter applies the
-    /// selection (plus the user-edited effort); everything else navigates,
-    /// edits the filter, or adjusts effort.
-    pub fn handle_key(&mut self, key: &str, kb: &KeybindingsManager) -> ModelPickerAction {
-        // The full-screen selector loop treats Ctrl+C as process exit; the
-        // in-chat overlay only cancels, like the TS model selector.
-        if key == "ctrl+c" {
-            return ModelPickerAction::Cancel;
+    // Keep arrows available for editing a filter; an empty filter or an
+    // explicit move into the list controls effort.
+    if self.search.value().is_empty() || self.navigated_into_list {
+      for (binding, direction) in [("tui.editor.cursorLeft", -1), ("tui.editor.cursorRight", 1)] {
+        if matches(binding) && self.adjust_effort(direction) {
+          return ModelPickerAction::None;
         }
-        // TS model-selector `handleInput` checks the scope toggle first (:704). It
-        // toggles only with scoped entries (else the key is a no-op), re-filters,
-        // and re-selects the current model, else the top (TS `setScope`).
-        let matches = kb.matcher(key);
-        if matches("app.model.toggleScope")
-            || kb.matches_option_composed(key, "app.model.toggleScope")
-        {
-            if self.has_scoped_models() {
-                self.scope = match self.scope {
-                    ModelScope::All => ModelScope::Scoped,
-                    ModelScope::Scoped => ModelScope::All,
-                };
-                self.filter_models();
-                self.select_current_or_top();
-            }
-            return ModelPickerAction::None;
-        }
-        // Keep arrows available for editing a filter; an empty filter or an
-        // explicit move into the list controls effort.
-        if self.search.value().is_empty() || self.navigated_into_list {
-            for (binding, direction) in
-                [("tui.editor.cursorLeft", -1), ("tui.editor.cursorRight", 1)]
-            {
-                if matches(binding) && self.adjust_effort(direction) {
-                    return ModelPickerAction::None;
-                }
-            }
-        }
-        if let Some(step) = selection_step(kb, key) {
-            if !self.filtered.is_empty() {
-                self.navigated_into_list = true;
-                self.selected = wrapped_index(self.selected, step, self.filtered.len());
-            }
-            return ModelPickerAction::None;
-        }
-        if matches("tui.select.pageUp") {
-            self.navigated_into_list = true;
-            self.selected = self.selected.saturating_sub(self.visible_items);
-            return ModelPickerAction::None;
-        }
-        if matches("tui.select.pageDown") {
-            self.navigated_into_list = true;
-            self.selected =
-                (self.selected + self.visible_items).min(self.filtered.len().saturating_sub(1));
-            return ModelPickerAction::None;
-        }
-        if matches("tui.select.confirm") {
-            return self.confirm();
-        }
-        if matches("tui.select.cancel") || self.should_treat_as_back(kb, key) {
-            return ModelPickerAction::Cancel;
-        }
-        // Everything else edits the search field.
-        self.search.handle_key(key, kb);
-        self.refresh_search();
-        ModelPickerAction::None
+      }
     }
-
-    /// The picked frame (the inline panel: bordered search field, rows,
-    /// scroll indicator, selection detail, hint).
-    pub fn render(
-        &mut self,
-        theme: &Theme,
-        width: usize,
-        kb: &KeybindingsManager,
-    ) -> Vec<crate::Line> {
-        render::render(self, theme, width, kb)
+    if let Some(step) = selection_step(kb, key) {
+      if !self.filtered.is_empty() {
+        self.navigated_into_list = true;
+        self.selected = wrapped_index(self.selected, step, self.filtered.len());
+      }
+      return ModelPickerAction::None;
     }
-
-    /// The inline list layout for the current width (TS
-    /// `updateResponsiveLayout`, inline shape). The frame's trailing
-    /// blank row (the operator's 2026-09-24 spacing directive) rides the
-    /// reserved rows: the list shrinks first on a height-limited
-    /// terminal, never the frame's own head (a front-crop would hide the
-    /// bordered search field).
-    pub(crate) fn list_layout(&self) -> usize {
-        let detail_rows = self.detail_rows();
-        crate::menu_panel::menu_list_layout(
-            Some(self.viewport_rows),
-            8,
-            self.filtered.len(),
-            // The frame's fixed rows plus the scope row when the session
-            // has scoped models (TS `reservedRows` counts `scopeRows`,
-            // model-selector.ts:807).
-            4 + usize::from(self.has_scoped_models()) + detail_rows,
-            1,
-        )
+    if matches("tui.select.pageUp") {
+      self.navigated_into_list = true;
+      self.selected = self.selected.saturating_sub(self.visible_items);
+      return ModelPickerAction::None;
     }
+    if matches("tui.select.pageDown") {
+      self.navigated_into_list = true;
+      self.selected =
+        (self.selected + self.visible_items).min(self.filtered.len().saturating_sub(1));
+      return ModelPickerAction::None;
+    }
+    if matches("tui.select.confirm") {
+      return self.confirm();
+    }
+    if matches("tui.select.cancel") || self.should_treat_as_back(kb, key) {
+      return ModelPickerAction::Cancel;
+    }
+    // Everything else edits the search field.
+    self.search.handle_key(key, kb);
+    self.refresh_search();
+    ModelPickerAction::None
+  }
 
-    pub(crate) fn detail_rows(&self) -> usize {
-        let metric_rows = self
-            .selected_model()
-            .map_or(0, |model| render::MetricFacts::from_model(model).rows());
-        let base_rows = if detail_is_wide(self.render_width) {
-            4
-        } else {
-            5
-        };
-        let detail_rows = base_rows + metric_rows;
-        // The fixed floor is the search field (3), the scroll row (1),
-        // the hint (1), and the trailing blank (1): the detail block
-        // needs that plus its own rows to render at all.
-        if self.viewport_rows >= 6 + detail_rows {
-            detail_rows
-        } else {
-            0
+  /// The picked frame (the inline panel: bordered search field, rows,
+  /// scroll indicator, selection detail, hint).
+  pub fn render(
+    &mut self,
+    theme: &Theme,
+    width: usize,
+    kb: &KeybindingsManager,
+  ) -> Vec<crate::Line> {
+    render::render(self, theme, width, kb)
+  }
+
+  /// The inline list layout for the current width (TS
+  /// `updateResponsiveLayout`, inline shape). The frame's trailing
+  /// blank row (the operator's 2026-09-24 spacing directive) rides the
+  /// reserved rows: the list shrinks first on a height-limited
+  /// terminal, never the frame's own head (a front-crop would hide the
+  /// bordered search field).
+  pub(crate) fn list_layout(&self) -> usize {
+    let detail_rows = self.detail_rows();
+    crate::menu_panel::menu_list_layout(
+      Some(self.viewport_rows),
+      8,
+      self.filtered.len(),
+      // The frame's fixed rows plus the scope row when the session
+      // has scoped models (TS `reservedRows` counts `scopeRows`,
+      // model-selector.ts:807).
+      4 + usize::from(self.has_scoped_models()) + detail_rows,
+      1,
+    )
+  }
+
+  pub(crate) fn detail_rows(&self) -> usize {
+    let metric_rows = self
+      .selected_model()
+      .map_or(0, |model| render::MetricFacts::from_model(model).rows());
+    let base_rows = if detail_is_wide(self.render_width) {
+      4
+    } else {
+      5
+    };
+    let detail_rows = base_rows + metric_rows;
+    // The fixed floor is the search field (3), the scroll row (1),
+    // the hint (1), and the trailing blank (1): the detail block
+    // needs that plus its own rows to render at all.
+    if self.viewport_rows >= 6 + detail_rows {
+      detail_rows
+    } else {
+      0
+    }
+  }
+
+  /// The list's visible-row budget at the current width.
+  #[must_use]
+  pub fn visible_items(&self) -> usize {
+    self.visible_items
+  }
+
+  pub(crate) fn selected_model(&self) -> Option<&Model> {
+    self
+      .filtered
+      .get(self.selected)
+      .map(|&index| &self.all_models[index])
+  }
+
+  pub(crate) fn filtered_len(&self) -> usize {
+    self.filtered.len()
+  }
+
+  pub(crate) fn filtered_window(&self) -> (usize, usize) {
+    list_window(self.selected, self.filtered.len(), self.visible_items)
+  }
+
+  /// The provider-sorted catalog (TS `sortModels`): configured providers
+  /// first, the current model leading, then the recent-use rank, the
+  /// provider name, `featured`, and the numeric id compare. The served
+  /// levels of each model go to `thinking_levels`, the models the
+  /// account is not offered to `not_offered`.
+  fn load_models(&mut self, entries: Vec<CatalogModel>) {
+    self.thinking_levels.clear();
+    self.not_offered.clear();
+    let mut models = Vec::with_capacity(entries.len());
+    for entry in entries {
+      let key = || Self::model_key_provider(&entry.model.provider, &entry.model.id);
+      match entry.account {
+        AccountOffer::NotOffered => {
+          self.not_offered.insert(key());
         }
+        AccountOffer::Offered | AccountOffer::NotRefreshed => {}
+      }
+      // TS `getSelectableLevels`: an off-only model has no thinking
+      // surface.
+      if !entry.thinking_levels.is_empty() && entry.thinking_levels != [ModelThinkingLevel::Off] {
+        self.thinking_levels.insert(key(), entry.thinking_levels);
+      }
+      models.push(entry.model);
     }
+    models.sort_by(|a, b| self.compare(a, b));
+    self.all_models = models;
+    self.version_keys = self
+      .all_models
+      .iter()
+      .map(|model| version_key(&model.id))
+      .collect();
+    self.search_fields = self.all_models.iter().map(SearchFields::new).collect();
+    self.labels = crate::model_labels::row_labels(&self.all_models);
+    self.resolve_effort_defaults();
+    // Re-resolve the scoped keys on every load: a refresh may lose
+    // a previously listed model or bring a missing one into view.
+    self.resolve_scope_positions();
+  }
 
-    /// The list's visible-row budget at the current width.
-    #[must_use]
-    pub fn visible_items(&self) -> usize {
-        self.visible_items
-    }
+  fn compare(&self, a: &Model, b: &Model) -> std::cmp::Ordering {
+    // Configured providers first, then current model, recent-use rank,
+    // provider name, featured models and finally numeric-aware id.
+    let rank = |model: &Model| {
+      self
+        .recent_rank
+        .get(&Self::model_key_provider(&model.provider, &model.id))
+        .copied()
+        .unwrap_or(usize::MAX)
+    };
+    let featured = |model: &Model| model.featured == Some(true);
+    self
+      .is_configured(b)
+      .cmp(&self.is_configured(a))
+      .then_with(|| self.is_current(b).cmp(&self.is_current(a)))
+      .then_with(|| rank(a).cmp(&rank(b)))
+      .then_with(|| a.provider.cmp(&b.provider))
+      .then_with(|| featured(b).cmp(&featured(a)))
+      .then_with(|| natural_cmp(&a.id, &b.id))
+  }
 
-    pub(crate) fn selected_model(&self) -> Option<&Model> {
-        self.filtered
-            .get(self.selected)
-            .map(|&index| &self.all_models[index])
-    }
-
-    pub(crate) fn filtered_len(&self) -> usize {
-        self.filtered.len()
-    }
-
-    pub(crate) fn filtered_window(&self) -> (usize, usize) {
-        list_window(self.selected, self.filtered.len(), self.visible_items)
-    }
-
-    /// The provider-sorted catalog (TS `sortModels`): configured providers
-    /// first, the current model leading, then the recent-use rank, the
-    /// provider name, `featured`, and the numeric id compare. The served
-    /// levels of each model go to `thinking_levels`, the models the
-    /// account is not offered to `not_offered`.
-    fn load_models(&mut self, entries: Vec<CatalogModel>) {
-        self.thinking_levels.clear();
-        self.not_offered.clear();
-        let mut models = Vec::with_capacity(entries.len());
-        for entry in entries {
-            let key = || Self::model_key_provider(&entry.model.provider, &entry.model.id);
-            match entry.account {
-                AccountOffer::NotOffered => {
-                    self.not_offered.insert(key());
-                }
-                AccountOffer::Offered | AccountOffer::NotRefreshed => {}
-            }
-            // TS `getSelectableLevels`: an off-only model has no thinking
-            // surface.
-            if !entry.thinking_levels.is_empty()
-                && entry.thinking_levels != [ModelThinkingLevel::Off]
-            {
-                self.thinking_levels.insert(key(), entry.thinking_levels);
-            }
-            models.push(entry.model);
-        }
-        models.sort_by(|a, b| self.compare(a, b));
-        self.all_models = models;
-        self.version_keys = self
-            .all_models
-            .iter()
-            .map(|model| version_key(&model.id))
-            .collect();
-        self.search_fields = self.all_models.iter().map(SearchFields::new).collect();
-        self.labels = crate::model_labels::row_labels(&self.all_models);
-        self.resolve_effort_defaults();
-        // Re-resolve the scoped keys on every load: a refresh may lose
-        // a previously listed model or bring a missing one into view.
-        self.resolve_scope_positions();
-    }
-
-    fn compare(&self, a: &Model, b: &Model) -> std::cmp::Ordering {
-        // Configured providers first, then current model, recent-use rank,
-        // provider name, featured models and finally numeric-aware id.
-        let rank = |model: &Model| {
-            self.recent_rank
-                .get(&Self::model_key_provider(&model.provider, &model.id))
-                .copied()
-                .unwrap_or(usize::MAX)
-        };
-        let featured = |model: &Model| model.featured == Some(true);
-        self.is_configured(b)
+  /// Rebuild the filtered view (TS `filterModels`): a non-empty query
+  /// scores every model and orders the matches by configured provider,
+  /// match quality, score, version descending, currency, recent
+  /// rank, and key. The selection resets to the top only when the query
+  /// changed.
+  fn filter_models(&mut self) {
+    let query = self.search.value();
+    let query_changed = query != self.last_query;
+    query.clone_into(&mut self.last_query);
+    if query.trim().is_empty() {
+      self.filtered = self.active_indices();
+    } else {
+      let search = SearchQuery::new(query);
+      // Each match carries its `provider/id` key and recent rank, so
+      // the sort's late tiers compare without re-formatting keys.
+      let mut matches: Vec<(usize, SearchMatch, usize, String)> = search.map_or_default(|search| {
+        self
+          .active_indices()
+          .into_iter()
+          .filter_map(|index| {
+            let match_ = score_model_search(&self.search_fields[index], &search)?;
+            let key = self.key_at(index);
+            let rank = self.recent_rank.get(&key).copied().unwrap_or(usize::MAX);
+            Some((index, match_, rank, key))
+          })
+          .collect()
+      });
+      matches.sort_by(
+        |(a_index, a_match, a_rank, a_key), (b_index, b_match, b_rank, b_key)| {
+          use std::cmp::Ordering;
+          let a = &self.all_models[*a_index];
+          let b = &self.all_models[*b_index];
+          self
+            .is_configured(b)
             .cmp(&self.is_configured(a))
+            .then_with(|| a_match.quality.cmp(&b_match.quality))
+            .then_with(|| {
+              a_match
+                .score
+                .partial_cmp(&b_match.score)
+                .unwrap_or(Ordering::Equal)
+            })
+            // The catalog has no release dates: compare version
+            // runs in the ids, newer releases first.
+            .then_with(|| version_desc(&self.version_keys[*a_index], &self.version_keys[*b_index]))
             .then_with(|| self.is_current(b).cmp(&self.is_current(a)))
-            .then_with(|| rank(a).cmp(&rank(b)))
-            .then_with(|| a.provider.cmp(&b.provider))
-            .then_with(|| featured(b).cmp(&featured(a)))
-            .then_with(|| natural_cmp(&a.id, &b.id))
+            .then_with(|| a_rank.cmp(b_rank))
+            .then_with(|| natural_cmp(a_key, b_key))
+        },
+      );
+      self.filtered = matches.into_iter().map(|(index, ..)| index).collect();
     }
+    self.selected = if query_changed {
+      0
+    } else {
+      self.selected.min(self.filtered.len().saturating_sub(1))
+    };
+    self.visible_items = self.list_layout();
+  }
 
-    /// Rebuild the filtered view (TS `filterModels`): a non-empty query
-    /// scores every model and orders the matches by configured provider,
-    /// match quality, score, version descending, currency, recent
-    /// rank, and key. The selection resets to the top only when the query
-    /// changed.
-    fn filter_models(&mut self) {
-        let query = self.search.value();
-        let query_changed = query != self.last_query;
-        query.clone_into(&mut self.last_query);
-        if query.trim().is_empty() {
-            self.filtered = self.active_indices();
-        } else {
-            let search = SearchQuery::new(query);
-            // Each match carries its `provider/id` key and recent rank, so
-            // the sort's late tiers compare without re-formatting keys.
-            let mut matches: Vec<(usize, SearchMatch, usize, String)> =
-                search.map_or_default(|search| {
-                    self.active_indices()
-                        .into_iter()
-                        .filter_map(|index| {
-                            let match_ = score_model_search(&self.search_fields[index], &search)?;
-                            let key = self.key_at(index);
-                            let rank = self.recent_rank.get(&key).copied().unwrap_or(usize::MAX);
-                            Some((index, match_, rank, key))
-                        })
-                        .collect()
-                });
-            matches.sort_by(
-                |(a_index, a_match, a_rank, a_key), (b_index, b_match, b_rank, b_key)| {
-                    use std::cmp::Ordering;
-                    let a = &self.all_models[*a_index];
-                    let b = &self.all_models[*b_index];
-                    self.is_configured(b)
-                        .cmp(&self.is_configured(a))
-                        .then_with(|| a_match.quality.cmp(&b_match.quality))
-                        .then_with(|| {
-                            a_match
-                                .score
-                                .partial_cmp(&b_match.score)
-                                .unwrap_or(Ordering::Equal)
-                        })
-                        // The catalog has no release dates: compare version
-                        // runs in the ids, newer releases first.
-                        .then_with(|| {
-                            version_desc(&self.version_keys[*a_index], &self.version_keys[*b_index])
-                        })
-                        .then_with(|| self.is_current(b).cmp(&self.is_current(a)))
-                        .then_with(|| a_rank.cmp(b_rank))
-                        .then_with(|| natural_cmp(a_key, b_key))
-                },
-            );
-            self.filtered = matches.into_iter().map(|(index, ..)| index).collect();
-        }
-        self.selected = if query_changed {
-            0
-        } else {
-            self.selected.min(self.filtered.len().saturating_sub(1))
-        };
-        self.visible_items = self.list_layout();
+  fn should_treat_as_back(&self, kb: &KeybindingsManager, key: &str) -> bool {
+    // Left arrow acts like Esc only when the search cursor sits at the
+    // start of the field (TS `shouldTreatAsBack`).
+    kb.matches(key, "app.modal.back") && self.search.cursor() == 0
+  }
+
+  fn confirm(&self) -> ModelPickerAction {
+    let Some(model) = self.selected_model() else {
+      return ModelPickerAction::None;
+    };
+    let key = Self::model_key_provider(&model.provider, &model.id);
+    let effort = if self.edited_effort.contains(&key) {
+      self
+        .effort_levels
+        .get(&key)
+        .map(|level| level.wire_name().to_string())
+    } else {
+      None
+    };
+    ModelPickerAction::Apply(Box::new(ModelSelectionApplied {
+      provider: model.provider.clone(),
+      model_id: model.id.to_string(),
+      effort,
+    }))
+  }
+
+  /// Seed the default effort for every model with a thinking surface (TS
+  /// `getEffort`, resolved eagerly so rendering stays pure). The seed is
+  /// the initial level when the model offers it, else the nearest served
+  /// level: the next higher one, else the next lower one.
+  fn resolve_effort_defaults(&mut self) {
+    let initial = self
+      .initial_thinking_level
+      .unwrap_or(ModelThinkingLevel::Off);
+    for (key, levels) in &self.thinking_levels {
+      if self.effort_levels.contains_key(key) {
+        continue;
+      }
+      let level = levels
+        .iter()
+        .copied()
+        .filter(|level| *level >= initial)
+        .min()
+        .or_else(|| levels.iter().copied().max())
+        .unwrap_or(ModelThinkingLevel::Off);
+      self.effort_levels.insert(key.clone(), level);
     }
+  }
 
-    fn should_treat_as_back(&self, kb: &KeybindingsManager, key: &str) -> bool {
-        // Left arrow acts like Esc only when the search cursor sits at the
-        // start of the field (TS `shouldTreatAsBack`).
-        kb.matches(key, "app.modal.back") && self.search.cursor() == 0
+  /// Move the model's effort one level (`direction` +/-1, wrapping; TS
+  /// `adjustEffort`). Returns whether the effort changed.
+  fn adjust_effort(&mut self, direction: isize) -> bool {
+    let Some(model) = self.selected_model() else {
+      return false;
+    };
+    let key = Self::model_key_provider(&model.provider, &model.id);
+    let Some(levels) = self.thinking_levels.get(&key) else {
+      return false;
+    };
+    let current = self.effort_levels.get(&key).copied().unwrap_or(levels[0]);
+    let index = levels
+      .iter()
+      .position(|level| *level == current)
+      .unwrap_or(0);
+    let next_level = levels[wrapped_index(index, direction, levels.len())];
+    self.effort_levels.insert(key.clone(), next_level);
+    self.edited_effort.insert(key);
+    true
+  }
+
+  fn is_current(&self, model: &Model) -> bool {
+    self
+      .current
+      .as_ref()
+      .is_some_and(|current| current.provider == model.provider && current.model_id == *model.id)
+  }
+
+  pub(crate) fn is_configured(&self, model: &Model) -> bool {
+    self.configured_providers.contains(&model.provider)
+  }
+
+  fn key_at(&self, index: usize) -> String {
+    let model = &self.all_models[index];
+    Self::model_key_provider(&model.provider, &model.id)
+  }
+
+  /// The `provider/id` key (TS `modelsAreEqual`'s format).
+  pub(crate) fn model_key_provider(provider: &str, id: &str) -> String {
+    format!("{provider}/{id}")
+  }
+
+  pub(crate) fn search_cursor(&self) -> usize {
+    self.search.cursor()
+  }
+
+  /// The window's columns: the name column and the effort cluster of
+  /// rows with a thinking surface, and the name room of rows without
+  /// one. The name column is as wide as the window's longest label
+  /// needs, up to the room the cluster and the trailing column leave.
+  fn effort_layout(&self, window: &[ModelRow<'_>]) -> EffortLayout {
+    const EFFORT_NAME_COLUMN_MIN: usize = 12;
+    /// Arrow slots and the spaces around the squares and label.
+    const ARROWS_AND_GAPS: usize = 6;
+
+    let width = self.render_width;
+    let max_trailing_width = window
+      .iter()
+      .map(|row| crate::menu_panel::trailing_width(&row.trailing, width))
+      .max()
+      .unwrap_or(0);
+    let available = width.saturating_sub(2 + max_trailing_width + 2).max(1);
+    let empty = EffortLayout {
+      name_column: 0,
+      square_slots: 0,
+      gap: 0,
+      label_width: 0,
+      show_label: false,
+      show_cluster: false,
+      name_room: available,
+    };
+    let mut max_name_column = 0;
+    let mut square_slots = 0;
+    let mut label_width = 0;
+    for row in window {
+      let Some((levels, _)) = row.effort else {
+        continue;
+      };
+      max_name_column = max_name_column.max(crate::width::str_width(row.label));
+      let on = levels
+        .iter()
+        .filter(|&&level| level != ModelThinkingLevel::Off)
+        .count();
+      square_slots = square_slots.max(on);
+      // Size the label to the longest supported level, so changing
+      // the selected level never changes the cluster span.
+      for level in levels {
+        label_width = label_width.max(crate::width::str_width(level.wire_name()));
+      }
     }
-
-    fn confirm(&self) -> ModelPickerAction {
-        let Some(model) = self.selected_model() else {
-            return ModelPickerAction::None;
-        };
-        let key = Self::model_key_provider(&model.provider, &model.id);
-        let effort = if self.edited_effort.contains(&key) {
-            self.effort_levels
-                .get(&key)
-                .map(|level| level.wire_name().to_string())
-        } else {
-            None
-        };
-        ModelPickerAction::Apply(Box::new(ModelSelectionApplied {
-            provider: model.provider.clone(),
-            model_id: model.id.to_string(),
-            effort,
-        }))
+    if label_width == 0 {
+      return empty;
     }
-
-    /// Seed the default effort for every model with a thinking surface (TS
-    /// `getEffort`, resolved eagerly so rendering stays pure). The seed is
-    /// the initial level when the model offers it, else the nearest served
-    /// level: the next higher one, else the next lower one.
-    fn resolve_effort_defaults(&mut self) {
-        let initial = self
-            .initial_thinking_level
-            .unwrap_or(ModelThinkingLevel::Off);
-        for (key, levels) in &self.thinking_levels {
-            if self.effort_levels.contains_key(key) {
-                continue;
-            }
-            let level = levels
-                .iter()
-                .copied()
-                .filter(|level| *level >= initial)
-                .min()
-                .or_else(|| levels.iter().copied().max())
-                .unwrap_or(ModelThinkingLevel::Off);
-            self.effort_levels.insert(key.clone(), level);
-        }
+    // Sit the cluster near the row's horizontal center, clamped between
+    // the name column and the trailing zone.
+    let place = |name_column: usize, show_label: bool| {
+      let span = square_slots + if show_label { label_width + 5 } else { 4 };
+      let desired = (width / 2)
+        .saturating_sub(span / 2)
+        .saturating_sub(2 + name_column);
+      let gap = desired
+        .min(available.saturating_sub(name_column + span))
+        .max(1);
+      EffortLayout {
+        name_column,
+        square_slots,
+        gap,
+        label_width,
+        show_label,
+        show_cluster: true,
+        name_room: available,
+      }
+    };
+    // Prefer a label, then squares alone. Each shape may shorten a
+    // long name to the same floor, but never widen a shorter one.
+    let minimum_name = max_name_column.min(EFFORT_NAME_COLUMN_MIN);
+    for (show_label, label_columns) in [(true, label_width), (false, 0)] {
+      let required = square_slots + label_columns + ARROWS_AND_GAPS;
+      if minimum_name + required <= available {
+        return place(max_name_column.min(available - required), show_label);
+      }
     }
+    empty
+  }
 
-    /// Move the model's effort one level (`direction` +/-1, wrapping; TS
-    /// `adjustEffort`). Returns whether the effort changed.
-    fn adjust_effort(&mut self, direction: isize) -> bool {
-        let Some(model) = self.selected_model() else {
-            return false;
-        };
-        let key = Self::model_key_provider(&model.provider, &model.id);
-        let Some(levels) = self.thinking_levels.get(&key) else {
-            return false;
-        };
-        let current = self.effort_levels.get(&key).copied().unwrap_or(levels[0]);
-        let index = levels
-            .iter()
-            .position(|level| *level == current)
-            .unwrap_or(0);
-        let next_level = levels[wrapped_index(index, direction, levels.len())];
-        self.effort_levels.insert(key.clone(), next_level);
-        self.edited_effort.insert(key);
-        true
+  /// The trailing segments of one row (TS `getTrailingSegments`):
+  /// `current`, `require sign in`, `unavailable` (the account is not
+  /// offered the model), then the provider. Borrowed text: the static
+  /// markers and the model's own provider, rebuilt per frame.
+  fn row_at(&self, index: usize) -> ModelRow<'_> {
+    let model = &self.all_models[index];
+    let key = self.key_at(index);
+    let mut trailing = Vec::with_capacity(4);
+    if self.is_current(model) {
+      trailing.push(MenuSegment::muted("current"));
     }
-
-    fn is_current(&self, model: &Model) -> bool {
-        self.current.as_ref().is_some_and(|current| {
-            current.provider == model.provider && current.model_id == *model.id
-        })
+    if !self.is_configured(model) {
+      trailing.push(MenuSegment::muted("require sign in"));
     }
-
-    pub(crate) fn is_configured(&self, model: &Model) -> bool {
-        self.configured_providers.contains(&model.provider)
+    if self.not_offered.contains(&key) {
+      trailing.push(MenuSegment::muted("unavailable"));
     }
-
-    fn key_at(&self, index: usize) -> String {
-        let model = &self.all_models[index];
-        Self::model_key_provider(&model.provider, &model.id)
+    trailing.push(MenuSegment::muted(&model.provider));
+    ModelRow {
+      label: &self.labels[index],
+      trailing,
+      effort: self
+        .thinking_levels
+        .get(&key)
+        .map(|levels| (levels.as_slice(), self.effort_levels[&key])),
     }
-
-    /// The `provider/id` key (TS `modelsAreEqual`'s format).
-    pub(crate) fn model_key_provider(provider: &str, id: &str) -> String {
-        format!("{provider}/{id}")
-    }
-
-    pub(crate) fn search_cursor(&self) -> usize {
-        self.search.cursor()
-    }
-
-    /// The window's columns: the name column and the effort cluster of
-    /// rows with a thinking surface, and the name room of rows without
-    /// one. The name column is as wide as the window's longest label
-    /// needs, up to the room the cluster and the trailing column leave.
-    fn effort_layout(&self, window: &[ModelRow<'_>]) -> EffortLayout {
-        const EFFORT_NAME_COLUMN_MIN: usize = 12;
-        /// Arrow slots and the spaces around the squares and label.
-        const ARROWS_AND_GAPS: usize = 6;
-
-        let width = self.render_width;
-        let max_trailing_width = window
-            .iter()
-            .map(|row| crate::menu_panel::trailing_width(&row.trailing, width))
-            .max()
-            .unwrap_or(0);
-        let available = width.saturating_sub(2 + max_trailing_width + 2).max(1);
-        let empty = EffortLayout {
-            name_column: 0,
-            square_slots: 0,
-            gap: 0,
-            label_width: 0,
-            show_label: false,
-            show_cluster: false,
-            name_room: available,
-        };
-        let mut max_name_column = 0;
-        let mut square_slots = 0;
-        let mut label_width = 0;
-        for row in window {
-            let Some((levels, _)) = row.effort else {
-                continue;
-            };
-            max_name_column = max_name_column.max(crate::width::str_width(row.label));
-            let on = levels
-                .iter()
-                .filter(|&&level| level != ModelThinkingLevel::Off)
-                .count();
-            square_slots = square_slots.max(on);
-            // Size the label to the longest supported level, so changing
-            // the selected level never changes the cluster span.
-            for level in levels {
-                label_width = label_width.max(crate::width::str_width(level.wire_name()));
-            }
-        }
-        if label_width == 0 {
-            return empty;
-        }
-        // Sit the cluster near the row's horizontal center, clamped between
-        // the name column and the trailing zone.
-        let place = |name_column: usize, show_label: bool| {
-            let span = square_slots + if show_label { label_width + 5 } else { 4 };
-            let desired = (width / 2)
-                .saturating_sub(span / 2)
-                .saturating_sub(2 + name_column);
-            let gap = desired
-                .min(available.saturating_sub(name_column + span))
-                .max(1);
-            EffortLayout {
-                name_column,
-                square_slots,
-                gap,
-                label_width,
-                show_label,
-                show_cluster: true,
-                name_room: available,
-            }
-        };
-        // Prefer a label, then squares alone. Each shape may shorten a
-        // long name to the same floor, but never widen a shorter one.
-        let minimum_name = max_name_column.min(EFFORT_NAME_COLUMN_MIN);
-        for (show_label, label_columns) in [(true, label_width), (false, 0)] {
-            let required = square_slots + label_columns + ARROWS_AND_GAPS;
-            if minimum_name + required <= available {
-                return place(max_name_column.min(available - required), show_label);
-            }
-        }
-        empty
-    }
-
-    /// The trailing segments of one row (TS `getTrailingSegments`):
-    /// `current`, `require sign in`, `unavailable` (the account is not
-    /// offered the model), then the provider. Borrowed text: the static
-    /// markers and the model's own provider, rebuilt per frame.
-    fn row_at(&self, index: usize) -> ModelRow<'_> {
-        let model = &self.all_models[index];
-        let key = self.key_at(index);
-        let mut trailing = Vec::with_capacity(4);
-        if self.is_current(model) {
-            trailing.push(MenuSegment::muted("current"));
-        }
-        if !self.is_configured(model) {
-            trailing.push(MenuSegment::muted("require sign in"));
-        }
-        if self.not_offered.contains(&key) {
-            trailing.push(MenuSegment::muted("unavailable"));
-        }
-        trailing.push(MenuSegment::muted(&model.provider));
-        ModelRow {
-            label: &self.labels[index],
-            trailing,
-            effort: self
-                .thinking_levels
-                .get(&key)
-                .map(|levels| (levels.as_slice(), self.effort_levels[&key])),
-        }
-    }
+  }
 }
 
 impl ModelPicker {
-    /// A bracketed paste into the search field (TS `Input.handleInput`
-    /// paste branch: newlines stripped, tabs expanded).
-    pub fn paste(&mut self, text: &str) {
-        self.search.paste(text);
-        self.refresh_search();
-    }
+  /// A bracketed paste into the search field (TS `Input.handleInput`
+  /// paste branch: newlines stripped, tabs expanded).
+  pub fn paste(&mut self, text: &str) {
+    self.search.paste(text);
+    self.refresh_search();
+  }
 
-    fn refresh_search(&mut self) {
-        if self.search.value() != self.last_query {
-            self.navigated_into_list = false;
-            self.filter_models();
-        }
+  fn refresh_search(&mut self) {
+    if self.search.value() != self.last_query {
+      self.navigated_into_list = false;
+      self.filter_models();
     }
+  }
 
-    /// Prefill the filter (`/model <search>`; TS opens the selector with
-    /// the search term applied), the caret at the search's end so typing
-    /// extends it.
-    pub fn set_query(&mut self, query: &str) {
-        self.search.prefill(query);
-        self.filter_models();
-    }
+  /// Prefill the filter (`/model <search>`; TS opens the selector with
+  /// the search term applied), the caret at the search's end so typing
+  /// extends it.
+  pub fn set_query(&mut self, query: &str) {
+    self.search.prefill(query);
+    self.filter_models();
+  }
 }
