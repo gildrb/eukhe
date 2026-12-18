@@ -65,8 +65,6 @@ from rlm.factory import (
   ANSWER_CAPTURE_CAP,
   BACKOFF_MAX_ATTEMPTS,
   EVENT_WINDOW,
-  MACHINE_FILE_NAME,
-  MACHINE_SPEC_FENCE,
   POLL_TIMEOUT_MS,
   RUN_MAX_CHILDREN_DEFAULT,
   RUN_MAX_PARALLEL_DEFAULT,
@@ -1182,7 +1180,7 @@ class ValidateFactoryMachineTest(unittest.TestCase):
     over_cap["states"][0]["entry"] = True
     self.assertEqual(
       validate_factory_machine(over_cap),
-      [f"factory machine must declare between 1 and 1024 states, got 1025"],
+      ["factory machine must declare between 1 and 1024 states, got 1025"],
     )
     empty = {"states": [], "transitions": []}
     self.assertEqual(
@@ -2962,7 +2960,7 @@ class FactoryHelpTest(unittest.TestCase):
     # guide advertised watch()/graph() that the namespace did not carry;
     # they arrive with the stacked live-view PR).
     doc = rlm_module.rlm.factory.help()
-    flat = " ".join(doc.split())
+    _ = " ".join(doc.split())
     advertised = sorted(set(re.findall(r"rlm\.factory\.(\w+)\(", doc)))
     namespace = rlm_module.rlm.factory
     missing = [name for name in advertised if not hasattr(namespace, name)]
@@ -8161,7 +8159,7 @@ class MachineLibraryResolutionTest(unittest.TestCase):
 
   def test_repo_dir_wins_over_user_dir(self) -> None:
     repo_path = self.store(self.repo, "sweep", "The repo machine.")
-    user_path = self.store(self.user, "sweep", "The user machine.")
+    _ = self.store(self.user, "sweep", "The user machine.")
     machine, path = resolve_machine("sweep", repo_dir=self.repo, user_dir=self.user)
     self.assertEqual(path, repo_path)
     self.assertEqual(machine.description, "The repo machine.")
@@ -8246,7 +8244,7 @@ class MachineLibraryResolutionTest(unittest.TestCase):
     self.assertEqual(listed[0]["source"], "user")
 
   def test_list_machines_skips_broken_files(self) -> None:
-    good = self.store(self.user, "good", "Good machine.")
+    _ = self.store(self.user, "good", "Good machine.")
     broken = self.user / "broken" / "MACHINE.md"
     broken.parent.mkdir(parents=True, exist_ok=True)
     broken.write_text("no frontmatter", encoding="utf-8")

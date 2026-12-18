@@ -15,7 +15,10 @@ export default defineConfig({
   publicDir: "public",
   // public/theme.js and public/sw.js are generated from public-src/ (scripts/embedded-js.ts,
   // which also checks the sources): the formatter leaves the sources as they are written.
-  fmt: { ignorePatterns: ["public/**", "public-src/**"] },
+  fmt: {
+    ignorePatterns: ["public/**", "public-src/**"],
+    tabWidth: 2,
+  },
   lint: {
     ignorePatterns: ["public/**", "public-src/**"],
     plugins: ["typescript", "unicorn", "oxc", "import"],

@@ -140,9 +140,9 @@ class Src:
     lines = path.read_text().split("\n")
     if lines and lines[-1] == "":
       lines.pop()
-    starts = [i for i, l in enumerate(lines) if START.match(l)]
+    starts = [i for i, line in enumerate(lines) if START.match(line)]
     first = starts[0] if starts else len(lines)
-    imps = [i for i, l in enumerate(lines[:first]) if l.startswith("import ")]
+    imps = [i for i, line in enumerate(lines[:first]) if line.startswith("import ")]
     last_imp = imps[-1] if imps else -1
     head = lines[: imps[0]] if imps else []
     while head and head[-1].strip() == "":
@@ -186,7 +186,9 @@ class Block:
     self.lines = lines
     self.ctors = []
     if kind == "type":
-      self.ctors = [m.group(1) for l in lines[start + 1 :] if (m := CTOR.match(l))]
+      self.ctors = [
+        m.group(1) for line in lines[start + 1 :] if (m := CTOR.match(line))
+      ]
     self.occ = []  # (line index, start, end, symbol)
 
 
@@ -325,7 +327,9 @@ class Laws:
       cands = [
         n
         for n in self.area
-        if any(l.strip().startswith("for") and claim in l for l in blocks[n].lines)
+        if any(
+          line.strip().startswith("for") and claim in line for line in blocks[n].lines
+        )
       ]
       if not cands:
         hs = helper_set(law)
@@ -360,7 +364,9 @@ def split_pre(b):
   while k > 0 and pre[k - 1].startswith("#"):
     k -= 1
   detached = pre[:k]
-  head = next((i for i, l in enumerate(detached) if l.startswith("# ---- ")), None)
+  head = next(
+    (i for i, line in enumerate(detached) if line.startswith("# ---- ")), None
+  )
   if head is None:
     return [], trim(detached), pre[k:]
   return trim(detached[:head]), trim(detached[head:]), pre[k:]
@@ -401,7 +407,7 @@ def layout_laws(laws):
         raise SystemExit(f"{s.rel}: alias {alias} is {q}, elsewhere {mod_alias[alias]}")
       mod_alias[alias] = q
     for b in s.blocks:
-      code = [mask(l) for l in b.lines]
+      code = [mask(line) for line in b.lines]
       local = binders(code)
       for i, c in enumerate(code):
         for m in TOK.finditer(c):
@@ -843,7 +849,7 @@ def resolve(srcs, laws):
         errors.append(f"{s.rel}: alias {alias} is {p}, elsewhere {mod_alias[alias]}")
       mod_alias[alias] = p
     for b in s.blocks:
-      code = [mask(l) for l in b.lines]
+      code = [mask(line) for line in b.lines]
       local = binders(code)
       fill = None
       for i, c in enumerate(code):
@@ -1197,7 +1203,9 @@ def index_key(q, laws):
   if q == GLOBAL:
     return (-1, 0, 0)
   area = q[1]
-  first = min((laws.order[l] for l, a in laws.area.items() if a == area), default=10**9)
+  first = min(
+    (laws.order[law] for law, a in laws.area.items() if a == area), default=10**9
+  )
   if q[0] == "area":
     return (first, 0, 0)
   return (first, 1, laws.order[q[2]])
@@ -1208,7 +1216,7 @@ def report(laws, laws_rep, blocks, place, unreached, moved, outputs, folders):
   for path in folders:
     print(f"split into a folder: {path.relative_to(ROOT)}")
   files = [p for p in outputs if p.name != "PROOF.bend"]
-  areas = Counter(laws.area[l] for l in laws.law_mod)
+  areas = Counter(laws.area[law] for law in laws.law_mod)
   print(f"files: {len(files)} under proof/ (+ PROOF.bend)")
   base = ROOT / "proof" / "base.bend"
   if base in outputs:

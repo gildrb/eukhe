@@ -3193,7 +3193,7 @@ class SnapshotTempCleanupTest(unittest.TestCase):
     with tempfile.TemporaryDirectory() as tmp:
       path = os.path.join(tmp, "kernel-state.dill")
 
-      real_dump = dill.dump
+      _ = dill.dump
 
       def interrupted_dump(value, fh):
         # Interrupt mid-dump, after partial bytes landed in the staged temp.

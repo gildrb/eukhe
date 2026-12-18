@@ -603,7 +603,7 @@ def summarize(snap):
 
 def table(results):
   rows = [
-    f"| scenario | process | n | RSS MB | PSS MB | PSS anon | PSS file |",
+    "| scenario | process | n | RSS MB | PSS MB | PSS anon | PSS file |",
     "|---|---|--:|--:|--:|--:|--:|",
   ]
   for scenario, runs in results.items():

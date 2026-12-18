@@ -4,6 +4,7 @@
 [tools]
 "github:nextest-rs/nextest" = { version = "0.9.150", version_prefix = "cargo-nextest-" }
 "aqua:mozilla/sccache" = "0.19.0"
+ruff = "0.17.7"
 # Keep the gate's exact compiler installed across `mise prune`.
 "github:bendlang/bend" = { version = '{{ read_file(path=config_root ~ "/.github/scripts/toolchain.env") | split(pat="BEND_VERSION=") | last | split(pat="\n") | first | trim }}', asset_pattern = 'bend-*-{{ os(macos="darwin") }}-{{ arch() }}.tar.gz' }
 

@@ -1,14 +1,18 @@
 # Merge gate (AGENTS.md): fmt + clippy + test + release build must pass before every merge.
 # The tests run as every gate runs them: nextest, one process per test
 # (.config/nextest.toml), then the doctests, which nextest does not run.
-check:
-	cargo fmt --all --check
+check: fmt
 	cargo clippy --workspace --all-targets --locked -- -D warnings
 	@command -v uv >/dev/null 2>&1 || { echo "uv not installed: the real-kernel tests build their venv from rlm/uv.lock"; exit 1; }
 	UV_PROJECT_ENVIRONMENT=$(CURDIR)/target/acceptance-venv uv run --no-config --locked --only-group acceptance --python 3.14 --project rlm cargo nextest run --workspace --locked
 	cargo test --workspace --doc --locked
 	$(MAKE) runtime-test
 	cargo build --release --workspace --locked
+
+fmt:
+	cargo fmt --all --check
+	git ls-files -z '*.py' | xargs -0 ruff format --check
+	git ls-files -z '*.py' | xargs -0 ruff check
 
 # The CI gates (.github/scripts/ci_local.py). GitHub runs no gate: they run only
 # here. ci-fast is the pre-commit gate (< 1 min): rustfmt, the crate
@@ -309,4 +313,4 @@ sdk-ts:
 	cd crates/eukhe-sdk/ts && npm ci --no-audit --no-fund && npm run check && \
 		EUKHE_E2E_BIN=$(CURDIR)/target/debug/eukhe EUKHE_KERNEL_PYTHON=$(SDK_TS_VENV)/bin/python npm test
 
-.PHONY: check ci-fast ci-local lock nightly release nightly-status check-status hooks runtime-test nix-test nix-check nix-vendor laws bend-core bend-core-check embedded-js embedded-js-check dashboard-tokens deny actionlint glibc-gate release-dry-run audit-build package catalog-assets models-dev-pin catalog-assets-gates runtime-lock runtime-lock-check dashboard-ui sdk-ts
+.PHONY: check fmt ci-fast ci-local lock nightly release nightly-status check-status hooks runtime-test nix-test nix-check nix-vendor laws bend-core bend-core-check embedded-js embedded-js-check dashboard-tokens deny actionlint glibc-gate release-dry-run audit-build package catalog-assets models-dev-pin catalog-assets-gates runtime-lock runtime-lock-check dashboard-ui sdk-ts

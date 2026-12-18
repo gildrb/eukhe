@@ -5,7 +5,7 @@ installs them); the nightly run (.github/scripts/ci_nightly.py) runs the full
 gate; releases are explicit via `ci_nightly.py release`.
 
   ci_local.py fast      `make ci-fast`, the pre-commit gate (< 1 min):
-                        rustfmt, the crate layering
+                        Rustfmt and Ruff formatting/lint, the crate layering
                         (.github/scripts/check_crate_layers.py), the secrets
                         scan of the staged diff, the embedded JavaScript
                         against its TypeScript sources (when the staged
@@ -13,7 +13,7 @@ gate; releases are explicit via `ci_nightly.py release`.
                         clippy on the crates the staged change touches.
   ci_local.py pre-push  the pre-push gate (< 5 min), on the pushed commits
                         (PRE_COMMIT_FROM_REF..PRE_COMMIT_TO_REF, from prek),
-                        in this worktree: rustfmt, their secrets scan, clippy
+                        in this worktree: Rustfmt and Ruff formatting/lint, their secrets scan, clippy
                         and the unit tests (nextest profile pre-push: no e2e
                         suite) of the crates they touch, the proofs their
                         Bend change can reach (.github/scripts/bend_proofs.py),
@@ -40,7 +40,7 @@ is flaky, named as `  flaky: <test>`, and does not fail the gate (the nightly
 summary keeps the names, so the timing bug gets fixed); a second failure
 fails it.
 
-The tools and the build environment (cargo-nextest, sccache) come from
+The tools and the build environment (cargo-nextest, sccache, Ruff) come from
 mise.toml: the script trusts, installs and loads it.
 
 CI_LOCAL_SECRETS_RANGE: the `git log` range that full and pre-push scan for
@@ -646,7 +646,7 @@ def full() -> int:
   )
   gate("bend version", check_bend)
   gate("lean version", check_lean)
-  gate("fmt", run, "cargo", "fmt", "--all", "--check")
+  gate("fmt", make, "fmt")
   gate("crate layers", run, "python3", ".github/scripts/check_crate_layers.py", ".")
   # The other lane runs in a forked process, its output in a log. The
   # rlm tests send SIGINT, so it takes the default SIGINT action
@@ -725,7 +725,7 @@ def pre_push() -> int:
   rows = change_rows(base, to)
   print(f"pre-push: {base[:12]}..{to[:12]}")
   gate("bend version", check_bend)
-  gate("fmt", run, "cargo", "fmt", "--all", "--check")
+  gate("fmt", make, "fmt")
   gate("secrets", secrets_range, f"{base}..{to}")
   # A push to a branch other than main (an integration branch) stops here:
   # main's push runs the rest once, when the branch merges.
@@ -748,7 +748,7 @@ def pre_push() -> int:
 def fast() -> int:
   rows = change_rows("--cached")
   gate("bend version", check_bend)
-  gate("fmt", run, "cargo", "fmt", "--all", "--check")
+  gate("fmt", make, "fmt")
   gate("crate layers", run, "python3", ".github/scripts/check_crate_layers.py", ".")
   gate("secrets", secrets_staged)
   gate("embedded js", embedded_js, rows)
