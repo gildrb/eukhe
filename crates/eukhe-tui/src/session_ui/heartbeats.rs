@@ -42,6 +42,12 @@ impl SessionUi {
             }
         };
         let active_session_id = self.active_session_id.clone();
+        let update = |action: &str| DaemonCommand::HeartbeatUpdate {
+            id: None,
+            active_session_id: active_session_id.clone(),
+            action: Value::String(action.to_string()),
+            rest: Map::default(),
+        };
         let request = match &command {
             ParsedHeartbeatCommand::Status => DaemonCommand::HeartbeatGet {
                 id: None,
@@ -61,21 +67,9 @@ impl SessionUi {
                 promote_owned_session: None,
                 rest: Map::default(),
             },
-            ParsedHeartbeatCommand::Pause
-            | ParsedHeartbeatCommand::Resume
-            | ParsedHeartbeatCommand::Clear => {
-                let action = match &command {
-                    ParsedHeartbeatCommand::Pause => "pause",
-                    ParsedHeartbeatCommand::Resume => "resume",
-                    _ => "clear",
-                };
-                DaemonCommand::HeartbeatUpdate {
-                    id: None,
-                    active_session_id,
-                    action: Value::String(action.to_string()),
-                    rest: Map::default(),
-                }
-            }
+            ParsedHeartbeatCommand::Pause => update("pause"),
+            ParsedHeartbeatCommand::Resume => update("resume"),
+            ParsedHeartbeatCommand::Clear => update("clear"),
         };
         let data = match self
             .bounded_request(Duration::from_millis(UI_REQUEST_TIMEOUT_MS), request)
