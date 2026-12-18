@@ -335,7 +335,138 @@ impl<'de> Deserialize<'de> for AnyModel {
     }
 }
 
+/// The fields every model record carries, so one read answers for all three
+/// types ([`AnyModel`] dispatches once per accessor instead of once per read).
+trait ModelRecord {
+    fn id(&self) -> &str;
+    fn name(&self) -> &str;
+    fn api(&self) -> &str;
+    fn provider(&self) -> &str;
+    fn base_url(&self) -> &str;
+    fn base_url_mut(&mut self) -> &mut String;
+    fn input(&self) -> &[Modality];
+    fn input_limits(&self) -> Option<&ModelInputLimits>;
+    fn cost(&self) -> &ModelCost;
+    fn headers(&self) -> Option<&IndexMap<String, String>>;
+}
+
+impl ModelRecord for Model {
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn name(&self) -> &str {
+        &self.name
+    }
+    fn api(&self) -> &str {
+        self.api.as_str()
+    }
+    fn provider(&self) -> &str {
+        self.provider.as_str()
+    }
+    fn base_url(&self) -> &str {
+        &self.base_url
+    }
+    fn base_url_mut(&mut self) -> &mut String {
+        &mut self.base_url
+    }
+    fn input(&self) -> &[Modality] {
+        &self.input
+    }
+    fn input_limits(&self) -> Option<&ModelInputLimits> {
+        self.input_limits.as_ref()
+    }
+    fn cost(&self) -> &ModelCost {
+        &self.cost
+    }
+    fn headers(&self) -> Option<&IndexMap<String, String>> {
+        self.headers.as_ref()
+    }
+}
+
+impl ModelRecord for ImageModel {
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn name(&self) -> &str {
+        &self.name
+    }
+    fn api(&self) -> &str {
+        self.api.as_str()
+    }
+    fn provider(&self) -> &str {
+        self.provider.as_str()
+    }
+    fn base_url(&self) -> &str {
+        &self.base_url
+    }
+    fn base_url_mut(&mut self) -> &mut String {
+        &mut self.base_url
+    }
+    fn input(&self) -> &[Modality] {
+        &self.input
+    }
+    fn input_limits(&self) -> Option<&ModelInputLimits> {
+        self.input_limits.as_ref()
+    }
+    fn cost(&self) -> &ModelCost {
+        &self.cost
+    }
+    fn headers(&self) -> Option<&IndexMap<String, String>> {
+        self.headers.as_ref()
+    }
+}
+
+impl ModelRecord for ClassifierModel {
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn name(&self) -> &str {
+        &self.name
+    }
+    fn api(&self) -> &str {
+        self.api.as_str()
+    }
+    fn provider(&self) -> &str {
+        self.provider.as_str()
+    }
+    fn base_url(&self) -> &str {
+        &self.base_url
+    }
+    fn base_url_mut(&mut self) -> &mut String {
+        &mut self.base_url
+    }
+    fn input(&self) -> &[Modality] {
+        &self.input
+    }
+    fn input_limits(&self) -> Option<&ModelInputLimits> {
+        self.input_limits.as_ref()
+    }
+    fn cost(&self) -> &ModelCost {
+        &self.cost
+    }
+    fn headers(&self) -> Option<&IndexMap<String, String>> {
+        self.headers.as_ref()
+    }
+}
+
 impl AnyModel {
+    /// The record behind the type tag: one dispatch for every field read.
+    fn record(&self) -> &dyn ModelRecord {
+        match self {
+            Self::Chat(model) => model,
+            Self::Image(model) => model,
+            Self::Classifier(model) => model,
+        }
+    }
+
+    fn record_mut(&mut self) -> &mut dyn ModelRecord {
+        match self {
+            Self::Chat(model) => model,
+            Self::Image(model) => model,
+            Self::Classifier(model) => model,
+        }
+    }
+
     /// The model's [`ModelType`].
     #[must_use]
     pub const fn model_type(&self) -> ModelType {
@@ -348,92 +479,52 @@ impl AnyModel {
 
     #[must_use]
     pub fn id(&self) -> &str {
-        match self {
-            Self::Chat(model) => &model.id,
-            Self::Image(model) => &model.id,
-            Self::Classifier(model) => &model.id,
-        }
+        self.record().id()
     }
 
     #[must_use]
     pub fn name(&self) -> &str {
-        match self {
-            Self::Chat(model) => &model.name,
-            Self::Image(model) => &model.name,
-            Self::Classifier(model) => &model.name,
-        }
+        self.record().name()
     }
 
     #[must_use]
     pub fn api(&self) -> &str {
-        match self {
-            Self::Chat(model) => model.api.as_str(),
-            Self::Image(model) => model.api.as_str(),
-            Self::Classifier(model) => model.api.as_str(),
-        }
+        self.record().api()
     }
 
     #[must_use]
     pub fn provider(&self) -> &str {
-        match self {
-            Self::Chat(model) => model.provider.as_str(),
-            Self::Image(model) => model.provider.as_str(),
-            Self::Classifier(model) => model.provider.as_str(),
-        }
+        self.record().provider()
     }
 
     #[must_use]
     pub fn base_url(&self) -> &str {
-        match self {
-            Self::Chat(model) => &model.base_url,
-            Self::Image(model) => &model.base_url,
-            Self::Classifier(model) => &model.base_url,
-        }
+        self.record().base_url()
     }
 
     /// Replace the base URL.
     pub fn set_base_url(&mut self, base_url: String) {
-        match self {
-            Self::Chat(model) => model.base_url = base_url,
-            Self::Image(model) => model.base_url = base_url,
-            Self::Classifier(model) => model.base_url = base_url,
-        }
+        *self.record_mut().base_url_mut() = base_url;
     }
 
     #[must_use]
     pub fn input(&self) -> &[Modality] {
-        match self {
-            Self::Chat(model) => &model.input,
-            Self::Image(model) => &model.input,
-            Self::Classifier(model) => &model.input,
-        }
+        self.record().input()
     }
 
     #[must_use]
-    pub const fn input_limits(&self) -> Option<&ModelInputLimits> {
-        match self {
-            Self::Chat(model) => model.input_limits.as_ref(),
-            Self::Image(model) => model.input_limits.as_ref(),
-            Self::Classifier(model) => model.input_limits.as_ref(),
-        }
+    pub fn input_limits(&self) -> Option<&ModelInputLimits> {
+        self.record().input_limits()
     }
 
     #[must_use]
-    pub const fn cost(&self) -> &ModelCost {
-        match self {
-            Self::Chat(model) => &model.cost,
-            Self::Image(model) => &model.cost,
-            Self::Classifier(model) => &model.cost,
-        }
+    pub fn cost(&self) -> &ModelCost {
+        self.record().cost()
     }
 
     #[must_use]
-    pub const fn headers(&self) -> Option<&IndexMap<String, String>> {
-        match self {
-            Self::Chat(model) => model.headers.as_ref(),
-            Self::Image(model) => model.headers.as_ref(),
-            Self::Classifier(model) => model.headers.as_ref(),
-        }
+    pub fn headers(&self) -> Option<&IndexMap<String, String>> {
+        self.record().headers()
     }
 }
 
