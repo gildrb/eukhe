@@ -653,28 +653,26 @@ impl SessionUi {
         // run mounted -- the pending hold keeps its place until the turn
         // flushes (TS `bash_end` does not flush the pending container).
         if let Some(card_id) = self.user_bash_card.take() {
-            let mut settled = false;
-            if let Some(index) = view.chat.iter().position(
+            // The run's card: the transcript entry when the turn streamed
+            // it, else the hold above the indicator.
+            let mounted = view.chat.iter().position(
                 |entry| matches!(entry, ChatEntry::BashExecution(card) if card.id == card_id),
-            ) {
-                if let Some(ChatEntry::BashExecution(card)) = view.chat.get_mut(index) {
-                    match &error_message {
-                        Some(message) => card.set_failed(message),
-                        None => card.set_complete(exit_code, cancelled, omitted, artifact.clone()),
-                    }
+            );
+            let card = match mounted {
+                Some(index) => match view.chat.get_mut(index) {
+                    Some(ChatEntry::BashExecution(card)) => Some(&mut **card),
+                    _ => None,
+                },
+                None => view.pending_bash.iter_mut().find(|card| card.id == card_id),
+            };
+            if let Some(card) = card {
+                match &error_message {
+                    Some(message) => card.set_failed(message),
+                    None => card.set_complete(exit_code, cancelled, omitted, artifact),
                 }
-                view.mark_entry_stale(index);
-                settled = true;
             }
-            if !settled {
-                if let Some(card) = view.pending_bash.iter_mut().find(|card| card.id == card_id) {
-                    match &error_message {
-                        Some(message) => card.set_failed(message),
-                        None => {
-                            card.set_complete(exit_code, cancelled, omitted, artifact);
-                        }
-                    }
-                }
+            if let Some(index) = mounted {
+                view.mark_entry_stale(index);
             }
         } else if let Some(message) = error_message {
             // Transient failures surface in the owning client's pane,
