@@ -157,20 +157,6 @@ const STATUSES: [Status; 4] = [
   Status::Preempted,
 ];
 
-/// The value whose wire tag comes next, of the values `all` in tag order.
-fn read_tag<T: Copy>(
-  reader: &mut Reader<'_>,
-  all: &[T],
-  expected: &'static str,
-) -> Result<T, WireError> {
-  let tags = u32::try_from(all.len()).unwrap_or(u32::MAX);
-  let tag = reader.tag_of(tags, expected)?;
-  usize::try_from(tag)
-    .ok()
-    .and_then(|at| all.get(at).copied())
-    .ok_or(WireError::Malformed { at: 0, expected })
-}
-
 fn read_live(reader: &mut Reader<'_>) -> Result<Live, WireError> {
   // The limit comes back as it went out; the controller keeps its own.
   if reader.tag_of(2, "a limit")? == 1 {
@@ -181,8 +167,8 @@ fn read_live(reader: &mut Reader<'_>) -> Result<Live, WireError> {
   let mut tickets = Vec::with_capacity(count);
   for _ in 0..count {
     let number = reader.nat()?;
-    let class = read_tag(reader, &CLASSES, "a request class")?;
-    let status = read_tag(reader, &STATUSES, "a live ticket's status")?;
+    let class = reader.choice("a request class", &CLASSES)?;
+    let status = reader.choice("a live ticket's status", &STATUSES)?;
     tickets.push(Ticket {
       number,
       class,
