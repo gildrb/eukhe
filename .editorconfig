@@ -1,8 +1,6 @@
-# The indentation standard for every repository. Copied byte for byte by
-# scripts/tsfmt.py; edit it here, then reinstall.
-#
-# oxfmt and prettier read these keys; biome ignores this file and restates
-# indentStyle and indentWidth in biome.json; editors read it directly.
+# EditorConfig: https://editorconfig.org
+# 2-space indentation, LF, a final newline. Formatter-specific settings live
+# beside this file (.rustfmt.toml, biome.json, .clang-format).
 root = true
 
 [*]
@@ -20,8 +18,8 @@ trim_trailing_whitespace = false
 [Makefile]
 indent_style = tab
 
-# Languages whose own style is four spaces or a tab.
-[*.{rs,py,lean,agda}]
+# Python follows PEP 8.
+[*.py]
 indent_size = 4
 
 [*.go]
