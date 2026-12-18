@@ -280,9 +280,10 @@ fn user_display_text(content: &eukhe_types::ai::UserContent) -> String {
         return text;
     }
     match content {
-        eukhe_types::ai::UserContent::Text(text) if !text.is_empty() => "[image]".to_string(),
         eukhe_types::ai::UserContent::Blocks(blocks) if !blocks.is_empty() => "[image]".to_string(),
-        _ => String::new(),
+        eukhe_types::ai::UserContent::Blocks(_) | eukhe_types::ai::UserContent::Text(_) => {
+            String::new()
+        }
     }
 }
 
