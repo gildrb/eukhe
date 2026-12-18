@@ -6,442 +6,442 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u32)]
 pub enum Entry {
-    /// `bend/ffi_echo.bend`: a call and a stepper.
-    Echo = 0,
-    /// `bend/ffi_wire.bend`: a call.
-    Wire = 1,
-    /// `bend/ffi_admission.bend`: a stepper.
-    Admission = 2,
-    /// `bend/ffi_aux_fallback.bend`: a call.
-    AuxFallback = 3,
-    /// `bend/ffi_child.bend`: a call.
-    Child = 4,
-    /// `bend/ffi_child_env.bend`: a call.
-    ChildEnv = 5,
-    /// `bend/ffi_cvar.bend`: a call and a stepper.
-    Cvar = 6,
-    /// `bend/ffi_default_model.bend`: a call.
-    DefaultModel = 7,
-    /// `bend/ffi_director.bend`: a call.
-    Director = 8,
-    /// `bend/ffi_doc_lines.bend`: a call.
-    DocLines = 9,
-    /// `bend/ffi_doc_seen.bend`: a call.
-    DocSeen = 10,
-    /// `bend/ffi_effort.bend`: a call.
-    Effort = 11,
-    /// `bend/ffi_facts.bend`: a call.
-    Facts = 12,
-    /// `bend/ffi_infer.bend`: a call.
-    Infer = 13,
-    /// `bend/ffi_job.bend`: a call.
-    Job = 14,
-    /// `bend/ffi_progress.bend`: a call.
-    Progress = 15,
-    /// `bend/ffi_retry.bend`: a call.
-    Retry = 16,
-    /// `bend/ffi_sandbox.bend`: a call.
-    Sandbox = 17,
-    /// `bend/ffi_workflow.bend`: a call.
-    Workflow = 18,
-    /// `bend/ffi_run.bend`: a call.
-    Run = 19,
-    /// `bend/ffi_tree.bend`: a stepper.
-    Tree = 20,
-    /// `bend/ffi_orphan.bend`: a call.
-    Orphan = 21,
-    /// `bend/ffi_supervise.bend`: a call.
-    Supervise = 22,
-    /// `bend/ffi_replace.bend`: a call.
-    Replace = 23,
-    /// `bend/ffi_screen.bend`: a call.
-    Screen = 24,
-    /// `bend/ffi_tools.bend`: a call.
-    Tools = 25,
-    /// `bend/ffi_tiny.bend`: a call.
-    Tiny = 26,
-    /// `bend/ffi_catalog_union.bend`: a call.
-    CatalogUnion = 27,
-    /// `bend/ffi_gateway_width.bend`: a call.
-    GatewayWidth = 28,
-    /// `bend/ffi_path_policy.bend`: a call.
-    PathPolicy = 29,
-    /// `bend/ffi_command.bend`: a call.
-    Command = 30,
-    /// `bend/ffi_semver.bend`: a call.
-    Semver = 31,
-    /// `bend/ffi_notice.bend`: a stepper.
-    Notice = 32,
-    /// `bend/ffi_log.bend`: a call and a stepper.
-    Log = 33,
-    /// `bend/ffi_staging.bend`: a call.
-    Staging = 34,
-    /// `bend/ffi_kernel_local.bend`: a call.
-    KernelLocal = 35,
-    /// `bend/ffi_launcher.bend`: a call.
-    Launcher = 36,
-    /// `bend/ffi_fsmode.bend`: a call.
-    Fsmode = 37,
-    /// `bend/ffi_skill_load.bend`: a call.
-    SkillLoad = 38,
-    /// `bend/ffi_selection.bend`: a stepper.
-    Selection = 39,
-    /// `bend/ffi_doc_search.bend`: a call and a stepper.
-    DocSearch = 40,
-    /// `bend/ffi_doc_rows.bend`: a call.
-    DocRows = 41,
-    /// `bend/ffi_doc_glob.bend`: a stepper.
-    DocGlob = 42,
-    /// `bend/ffi_shell.bend`: a call.
-    Shell = 50,
-    /// `bend/ffi_tool_surface.bend`: a call.
-    ToolSurface = 51,
-    /// `bend/ffi_runners.bend`: a call.
-    Runners = 52,
-    /// `bend/ffi_frames.bend`: a call.
-    Frames = 54,
-    /// `bend/ffi_config.bend`: a call.
-    Config = 60,
-    /// `bend/ffi_quirks.bend`: a stepper.
-    Quirks = 61,
-    /// `bend/ffi_theme.bend`: a call.
-    Theme = 62,
-    /// `bend/ffi_tui_color.bend`: a call.
-    TuiColor = 63,
-    /// `bend/ffi_cvar_layers.bend`: a call.
-    CvarLayers = 64,
-    /// `bend/ffi_color.bend`: a call.
-    Color = 67,
-    /// `bend/ffi_compactor.bend`: a call.
-    Compactor = 70,
-    /// `bend/ffi_model_facts.bend`: a call.
-    ModelFacts = 71,
-    /// `bend/ffi_infer_force.bend`: a call.
-    InferForce = 73,
-    /// `bend/ffi_infer_guard.bend`: a stepper.
-    InferGuard = 74,
-    /// `bend/ffi_infer_threshold.bend`: a call.
-    InferThreshold = 75,
-    /// `bend/ffi_bound.bend`: a call and a stepper.
-    Bound = 76,
-    /// `bend/ffi_tokens.bend`: a call.
-    Tokens = 78,
-    /// `bend/ffi_job_rewind.bend`: a call.
-    JobRewind = 80,
-    /// `bend/ffi_job_wait.bend`: a stepper.
-    JobWait = 81,
-    /// `bend/ffi_cron.bend`: a call.
-    Cron = 82,
-    /// `bend/ffi_work.bend`: a call and a stepper.
-    Work = 83,
-    /// `bend/ffi_retry_idle.bend`: a stepper.
-    RetryIdle = 84,
-    /// `bend/ffi_cron_file.bend`: a call.
-    CronFile = 85,
-    /// `bend/ffi_timeouts.bend`: a call.
-    Timeouts = 90,
-    /// `bend/ffi_revive.bend`: a call.
-    Revive = 91,
-    /// `bend/ffi_auth_flight.bend`: a stepper.
-    AuthFlight = 92,
-    /// `bend/ffi_auth_read.bend`: a call.
-    AuthRead = 93,
-    /// `bend/ffi_dash.bend`: a call and a stepper.
-    Dash = 101,
-    /// `bend/ffi_doc_tags.bend`: a call.
-    DocTags = 102,
-    /// `bend/ffi_doc_commit.bend`: a call.
-    DocCommit = 103,
-    /// `bend/ffi_dash_policy.bend`: a call.
-    DashPolicy = 200,
-    /// `bend/ffi_dash_access.bend`: a call.
-    DashAccess = 201,
-    /// `bend/ffi_gateway_answer.bend`: a call.
-    GatewayAnswer = 202,
-    /// `bend/ffi_gateway_backoff.bend`: a call.
-    GatewayBackoff = 203,
-    /// `bend/ffi_slash_suggest.bend`: a call.
-    SlashSuggest = 204,
-    /// `bend/ffi_gateway_commands.bend`: a call.
-    GatewayCommands = 205,
-    /// `bend/ffi_cache_marks.bend`: a call.
-    CacheMarks = 230,
-    /// `bend/ffi_overflow.bend`: a call.
-    Overflow = 231,
-    /// `bend/ffi_stream_failure.bend`: a call.
-    StreamFailure = 232,
-    /// `bend/ffi_error_body.bend`: a call.
-    ErrorBody = 233,
-    /// `bend/ffi_codemode_id.bend`: a call.
-    CodemodeId = 260,
-    /// `bend/ffi_submission.bend`: a call.
-    Submission = 261,
-    /// `bend/ffi_scan.bend`: a call.
-    Scan = 262,
-    /// `bend/ffi_retry_note.bend`: a call.
-    RetryNote = 263,
-    /// `bend/ffi_doc_plan.bend`: a call.
-    DocPlan = 264,
-    /// `bend/ffi_mcp_url.bend`: a call.
-    McpUrl = 290,
-    /// `bend/ffi_slash_args.bend`: a call.
-    SlashArgs = 291,
-    /// `bend/ffi_redirect_input.bend`: a call.
-    RedirectInput = 293,
-    /// `bend/ffi_package_source.bend`: a call.
-    PackageSource = 294,
-    /// `bend/ffi_refine_plan.bend`: a call.
-    RefinePlan = 295,
-    /// `bend/ffi_glob.bend`: a call.
-    Glob = 380,
-    /// `bend/ffi_err_text.bend`: a call.
-    ErrText = 381,
-    /// `bend/ffi_model_name.bend`: a call.
-    ModelName = 382,
-    /// `bend/ffi_aws_text.bend`: a call.
-    AwsText = 383,
-    /// `bend/ffi_ai_text.bend`: a call.
-    AiText = 384,
-    /// `bend/ffi_shape.bend`: a call.
-    Shape = 385,
-    /// `bend/ffi_tiny_run.bend`: a stepper.
-    TinyRun = 400,
-    /// `bend/ffi_wait_race.bend`: a stepper.
-    WaitRace = 420,
-    /// `bend/ffi_tool_call.bend`: a call and a stepper.
-    ToolCall = 421,
-    /// `bend/ffi_optchat.bend`: a stepper.
-    Optchat = 422,
-    /// `bend/ffi_autoresearch.bend`: a stepper.
-    Autoresearch = 430,
-    /// `bend/ffi_task_life.bend`: a call.
-    TaskLife = 432,
-    /// `bend/ffi_rlm_query.bend`: a call.
-    RlmQuery = 433,
-    /// `bend/ffi_arg_repair.bend`: a call.
-    ArgRepair = 434,
-    /// `bend/ffi_call_lift.bend`: a call.
-    CallLift = 435,
-    /// `bend/ffi_rebase.bend`: a call.
-    Rebase = 436,
-    /// `bend/ffi_wait_any.bend`: a call.
-    WaitAny = 437,
-    /// `bend/ffi_headless_settle.bend`: a call.
-    HeadlessSettle = 438,
-    /// `bend/ffi_headless_exit.bend`: a call.
-    HeadlessExit = 439,
-    /// `bend/ffi_stop.bend`: a call.
-    Stop = 440,
-    /// `bend/ffi_model_roles.bend`: a call.
-    ModelRoles = 441,
-    /// `bend/ffi_kin.bend`: a call.
-    Kin = 442,
-    /// `bend/ffi_thread.bend`: a call.
-    Thread = 443,
-    /// `bend/ffi_doc_publish.bend`: a call.
-    DocPublish = 444,
-    /// `bend/ffi_job_notice.bend`: a call.
-    JobNotice = 450,
-    /// `bend/ffi_privacy.bend`: a call and a stepper.
-    Privacy = 451,
-    /// `bend/ffi_tool_result.bend`: a call.
-    ToolResult = 452,
-    /// `bend/ffi_worker.bend`: a call.
-    Worker = 453,
-    /// `bend/ffi_once.bend`: a call and a stepper.
-    Once = 454,
-    /// `bend/ffi_loop.bend`: a call.
-    Loop = 456,
-    /// `bend/ffi_budget.bend`: a call.
-    Budget = 457,
-    /// `bend/ffi_verify.bend`: a call.
-    Verify = 458,
-    /// `bend/ffi_budget_share.bend`: a call.
-    BudgetShare = 459,
-    /// `bend/ffi_server_peer.bend`: a call.
-    ServerPeer = 460,
-    /// `bend/ffi_agent_tree.bend`: a call.
-    AgentTree = 461,
-    /// `bend/ffi_limits.bend`: a call.
-    Limits = 462,
-    /// `bend/ffi_work_list.bend`: a call.
-    WorkList = 463,
-    /// `bend/ffi_headless_task.bend`: a call.
-    HeadlessTask = 464,
-    /// `bend/ffi_strength.bend`: a call.
-    Strength = 465,
-    /// `bend/ffi_attack.bend`: a call.
-    Attack = 466,
-    /// `bend/ffi_undo.bend`: a call.
-    Undo = 467,
-    /// `bend/ffi_restart_turn.bend`: a call.
-    RestartTurn = 468,
-    /// `bend/ffi_irreversible.bend`: a call.
-    Irreversible = 469,
-    /// `bend/ffi_work_left.bend`: a call.
-    WorkLeft = 470,
-    /// `bend/ffi_gateway_report.bend`: a call.
-    GatewayReport = 471,
-    /// `bend/ffi_fallback.bend`: a call.
-    Fallback = 472,
-    /// `bend/ffi_path_own.bend`: a call.
-    PathOwn = 473,
-    /// `bend/ffi_autonomous.bend`: a call.
-    Autonomous = 474,
-    /// `bend/ffi_account.bend`: a call.
-    Account = 481,
+  /// `bend/ffi_echo.bend`: a call and a stepper.
+  Echo = 0,
+  /// `bend/ffi_wire.bend`: a call.
+  Wire = 1,
+  /// `bend/ffi_admission.bend`: a stepper.
+  Admission = 2,
+  /// `bend/ffi_aux_fallback.bend`: a call.
+  AuxFallback = 3,
+  /// `bend/ffi_child.bend`: a call.
+  Child = 4,
+  /// `bend/ffi_child_env.bend`: a call.
+  ChildEnv = 5,
+  /// `bend/ffi_cvar.bend`: a call and a stepper.
+  Cvar = 6,
+  /// `bend/ffi_default_model.bend`: a call.
+  DefaultModel = 7,
+  /// `bend/ffi_director.bend`: a call.
+  Director = 8,
+  /// `bend/ffi_doc_lines.bend`: a call.
+  DocLines = 9,
+  /// `bend/ffi_doc_seen.bend`: a call.
+  DocSeen = 10,
+  /// `bend/ffi_effort.bend`: a call.
+  Effort = 11,
+  /// `bend/ffi_facts.bend`: a call.
+  Facts = 12,
+  /// `bend/ffi_infer.bend`: a call.
+  Infer = 13,
+  /// `bend/ffi_job.bend`: a call.
+  Job = 14,
+  /// `bend/ffi_progress.bend`: a call.
+  Progress = 15,
+  /// `bend/ffi_retry.bend`: a call.
+  Retry = 16,
+  /// `bend/ffi_sandbox.bend`: a call.
+  Sandbox = 17,
+  /// `bend/ffi_workflow.bend`: a call.
+  Workflow = 18,
+  /// `bend/ffi_run.bend`: a call.
+  Run = 19,
+  /// `bend/ffi_tree.bend`: a stepper.
+  Tree = 20,
+  /// `bend/ffi_orphan.bend`: a call.
+  Orphan = 21,
+  /// `bend/ffi_supervise.bend`: a call.
+  Supervise = 22,
+  /// `bend/ffi_replace.bend`: a call.
+  Replace = 23,
+  /// `bend/ffi_screen.bend`: a call.
+  Screen = 24,
+  /// `bend/ffi_tools.bend`: a call.
+  Tools = 25,
+  /// `bend/ffi_tiny.bend`: a call.
+  Tiny = 26,
+  /// `bend/ffi_catalog_union.bend`: a call.
+  CatalogUnion = 27,
+  /// `bend/ffi_gateway_width.bend`: a call.
+  GatewayWidth = 28,
+  /// `bend/ffi_path_policy.bend`: a call.
+  PathPolicy = 29,
+  /// `bend/ffi_command.bend`: a call.
+  Command = 30,
+  /// `bend/ffi_semver.bend`: a call.
+  Semver = 31,
+  /// `bend/ffi_notice.bend`: a stepper.
+  Notice = 32,
+  /// `bend/ffi_log.bend`: a call and a stepper.
+  Log = 33,
+  /// `bend/ffi_staging.bend`: a call.
+  Staging = 34,
+  /// `bend/ffi_kernel_local.bend`: a call.
+  KernelLocal = 35,
+  /// `bend/ffi_launcher.bend`: a call.
+  Launcher = 36,
+  /// `bend/ffi_fsmode.bend`: a call.
+  Fsmode = 37,
+  /// `bend/ffi_skill_load.bend`: a call.
+  SkillLoad = 38,
+  /// `bend/ffi_selection.bend`: a stepper.
+  Selection = 39,
+  /// `bend/ffi_doc_search.bend`: a call and a stepper.
+  DocSearch = 40,
+  /// `bend/ffi_doc_rows.bend`: a call.
+  DocRows = 41,
+  /// `bend/ffi_doc_glob.bend`: a stepper.
+  DocGlob = 42,
+  /// `bend/ffi_shell.bend`: a call.
+  Shell = 50,
+  /// `bend/ffi_tool_surface.bend`: a call.
+  ToolSurface = 51,
+  /// `bend/ffi_runners.bend`: a call.
+  Runners = 52,
+  /// `bend/ffi_frames.bend`: a call.
+  Frames = 54,
+  /// `bend/ffi_config.bend`: a call.
+  Config = 60,
+  /// `bend/ffi_quirks.bend`: a stepper.
+  Quirks = 61,
+  /// `bend/ffi_theme.bend`: a call.
+  Theme = 62,
+  /// `bend/ffi_tui_color.bend`: a call.
+  TuiColor = 63,
+  /// `bend/ffi_cvar_layers.bend`: a call.
+  CvarLayers = 64,
+  /// `bend/ffi_color.bend`: a call.
+  Color = 67,
+  /// `bend/ffi_compactor.bend`: a call.
+  Compactor = 70,
+  /// `bend/ffi_model_facts.bend`: a call.
+  ModelFacts = 71,
+  /// `bend/ffi_infer_force.bend`: a call.
+  InferForce = 73,
+  /// `bend/ffi_infer_guard.bend`: a stepper.
+  InferGuard = 74,
+  /// `bend/ffi_infer_threshold.bend`: a call.
+  InferThreshold = 75,
+  /// `bend/ffi_bound.bend`: a call and a stepper.
+  Bound = 76,
+  /// `bend/ffi_tokens.bend`: a call.
+  Tokens = 78,
+  /// `bend/ffi_job_rewind.bend`: a call.
+  JobRewind = 80,
+  /// `bend/ffi_job_wait.bend`: a stepper.
+  JobWait = 81,
+  /// `bend/ffi_cron.bend`: a call.
+  Cron = 82,
+  /// `bend/ffi_work.bend`: a call and a stepper.
+  Work = 83,
+  /// `bend/ffi_retry_idle.bend`: a stepper.
+  RetryIdle = 84,
+  /// `bend/ffi_cron_file.bend`: a call.
+  CronFile = 85,
+  /// `bend/ffi_timeouts.bend`: a call.
+  Timeouts = 90,
+  /// `bend/ffi_revive.bend`: a call.
+  Revive = 91,
+  /// `bend/ffi_auth_flight.bend`: a stepper.
+  AuthFlight = 92,
+  /// `bend/ffi_auth_read.bend`: a call.
+  AuthRead = 93,
+  /// `bend/ffi_dash.bend`: a call and a stepper.
+  Dash = 101,
+  /// `bend/ffi_doc_tags.bend`: a call.
+  DocTags = 102,
+  /// `bend/ffi_doc_commit.bend`: a call.
+  DocCommit = 103,
+  /// `bend/ffi_dash_policy.bend`: a call.
+  DashPolicy = 200,
+  /// `bend/ffi_dash_access.bend`: a call.
+  DashAccess = 201,
+  /// `bend/ffi_gateway_answer.bend`: a call.
+  GatewayAnswer = 202,
+  /// `bend/ffi_gateway_backoff.bend`: a call.
+  GatewayBackoff = 203,
+  /// `bend/ffi_slash_suggest.bend`: a call.
+  SlashSuggest = 204,
+  /// `bend/ffi_gateway_commands.bend`: a call.
+  GatewayCommands = 205,
+  /// `bend/ffi_cache_marks.bend`: a call.
+  CacheMarks = 230,
+  /// `bend/ffi_overflow.bend`: a call.
+  Overflow = 231,
+  /// `bend/ffi_stream_failure.bend`: a call.
+  StreamFailure = 232,
+  /// `bend/ffi_error_body.bend`: a call.
+  ErrorBody = 233,
+  /// `bend/ffi_codemode_id.bend`: a call.
+  CodemodeId = 260,
+  /// `bend/ffi_submission.bend`: a call.
+  Submission = 261,
+  /// `bend/ffi_scan.bend`: a call.
+  Scan = 262,
+  /// `bend/ffi_retry_note.bend`: a call.
+  RetryNote = 263,
+  /// `bend/ffi_doc_plan.bend`: a call.
+  DocPlan = 264,
+  /// `bend/ffi_mcp_url.bend`: a call.
+  McpUrl = 290,
+  /// `bend/ffi_slash_args.bend`: a call.
+  SlashArgs = 291,
+  /// `bend/ffi_redirect_input.bend`: a call.
+  RedirectInput = 293,
+  /// `bend/ffi_package_source.bend`: a call.
+  PackageSource = 294,
+  /// `bend/ffi_refine_plan.bend`: a call.
+  RefinePlan = 295,
+  /// `bend/ffi_glob.bend`: a call.
+  Glob = 380,
+  /// `bend/ffi_err_text.bend`: a call.
+  ErrText = 381,
+  /// `bend/ffi_model_name.bend`: a call.
+  ModelName = 382,
+  /// `bend/ffi_aws_text.bend`: a call.
+  AwsText = 383,
+  /// `bend/ffi_ai_text.bend`: a call.
+  AiText = 384,
+  /// `bend/ffi_shape.bend`: a call.
+  Shape = 385,
+  /// `bend/ffi_tiny_run.bend`: a stepper.
+  TinyRun = 400,
+  /// `bend/ffi_wait_race.bend`: a stepper.
+  WaitRace = 420,
+  /// `bend/ffi_tool_call.bend`: a call and a stepper.
+  ToolCall = 421,
+  /// `bend/ffi_optchat.bend`: a stepper.
+  Optchat = 422,
+  /// `bend/ffi_autoresearch.bend`: a stepper.
+  Autoresearch = 430,
+  /// `bend/ffi_task_life.bend`: a call.
+  TaskLife = 432,
+  /// `bend/ffi_rlm_query.bend`: a call.
+  RlmQuery = 433,
+  /// `bend/ffi_arg_repair.bend`: a call.
+  ArgRepair = 434,
+  /// `bend/ffi_call_lift.bend`: a call.
+  CallLift = 435,
+  /// `bend/ffi_rebase.bend`: a call.
+  Rebase = 436,
+  /// `bend/ffi_wait_any.bend`: a call.
+  WaitAny = 437,
+  /// `bend/ffi_headless_settle.bend`: a call.
+  HeadlessSettle = 438,
+  /// `bend/ffi_headless_exit.bend`: a call.
+  HeadlessExit = 439,
+  /// `bend/ffi_stop.bend`: a call.
+  Stop = 440,
+  /// `bend/ffi_model_roles.bend`: a call.
+  ModelRoles = 441,
+  /// `bend/ffi_kin.bend`: a call.
+  Kin = 442,
+  /// `bend/ffi_thread.bend`: a call.
+  Thread = 443,
+  /// `bend/ffi_doc_publish.bend`: a call.
+  DocPublish = 444,
+  /// `bend/ffi_job_notice.bend`: a call.
+  JobNotice = 450,
+  /// `bend/ffi_privacy.bend`: a call and a stepper.
+  Privacy = 451,
+  /// `bend/ffi_tool_result.bend`: a call.
+  ToolResult = 452,
+  /// `bend/ffi_worker.bend`: a call.
+  Worker = 453,
+  /// `bend/ffi_once.bend`: a call and a stepper.
+  Once = 454,
+  /// `bend/ffi_loop.bend`: a call.
+  Loop = 456,
+  /// `bend/ffi_budget.bend`: a call.
+  Budget = 457,
+  /// `bend/ffi_verify.bend`: a call.
+  Verify = 458,
+  /// `bend/ffi_budget_share.bend`: a call.
+  BudgetShare = 459,
+  /// `bend/ffi_server_peer.bend`: a call.
+  ServerPeer = 460,
+  /// `bend/ffi_agent_tree.bend`: a call.
+  AgentTree = 461,
+  /// `bend/ffi_limits.bend`: a call.
+  Limits = 462,
+  /// `bend/ffi_work_list.bend`: a call.
+  WorkList = 463,
+  /// `bend/ffi_headless_task.bend`: a call.
+  HeadlessTask = 464,
+  /// `bend/ffi_strength.bend`: a call.
+  Strength = 465,
+  /// `bend/ffi_attack.bend`: a call.
+  Attack = 466,
+  /// `bend/ffi_undo.bend`: a call.
+  Undo = 467,
+  /// `bend/ffi_restart_turn.bend`: a call.
+  RestartTurn = 468,
+  /// `bend/ffi_irreversible.bend`: a call.
+  Irreversible = 469,
+  /// `bend/ffi_work_left.bend`: a call.
+  WorkLeft = 470,
+  /// `bend/ffi_gateway_report.bend`: a call.
+  GatewayReport = 471,
+  /// `bend/ffi_fallback.bend`: a call.
+  Fallback = 472,
+  /// `bend/ffi_path_own.bend`: a call.
+  PathOwn = 473,
+  /// `bend/ffi_autonomous.bend`: a call.
+  Autonomous = 474,
+  /// `bend/ffi_account.bend`: a call.
+  Account = 481,
 }
 
 impl Entry {
-    /// Every entry, in id order.
-    pub const ALL: &[Entry] = &[
-        Entry::Echo,
-        Entry::Wire,
-        Entry::Admission,
-        Entry::AuxFallback,
-        Entry::Child,
-        Entry::ChildEnv,
-        Entry::Cvar,
-        Entry::DefaultModel,
-        Entry::Director,
-        Entry::DocLines,
-        Entry::DocSeen,
-        Entry::Effort,
-        Entry::Facts,
-        Entry::Infer,
-        Entry::Job,
-        Entry::Progress,
-        Entry::Retry,
-        Entry::Sandbox,
-        Entry::Workflow,
-        Entry::Run,
-        Entry::Tree,
-        Entry::Orphan,
-        Entry::Supervise,
-        Entry::Replace,
-        Entry::Screen,
-        Entry::Tools,
-        Entry::Tiny,
-        Entry::CatalogUnion,
-        Entry::GatewayWidth,
-        Entry::PathPolicy,
-        Entry::Command,
-        Entry::Semver,
-        Entry::Notice,
-        Entry::Log,
-        Entry::Staging,
-        Entry::KernelLocal,
-        Entry::Launcher,
-        Entry::Fsmode,
-        Entry::SkillLoad,
-        Entry::Selection,
-        Entry::DocSearch,
-        Entry::DocRows,
-        Entry::DocGlob,
-        Entry::Shell,
-        Entry::ToolSurface,
-        Entry::Runners,
-        Entry::Frames,
-        Entry::Config,
-        Entry::Quirks,
-        Entry::Theme,
-        Entry::TuiColor,
-        Entry::CvarLayers,
-        Entry::Color,
-        Entry::Compactor,
-        Entry::ModelFacts,
-        Entry::InferForce,
-        Entry::InferGuard,
-        Entry::InferThreshold,
-        Entry::Bound,
-        Entry::Tokens,
-        Entry::JobRewind,
-        Entry::JobWait,
-        Entry::Cron,
-        Entry::Work,
-        Entry::RetryIdle,
-        Entry::CronFile,
-        Entry::Timeouts,
-        Entry::Revive,
-        Entry::AuthFlight,
-        Entry::AuthRead,
-        Entry::Dash,
-        Entry::DocTags,
-        Entry::DocCommit,
-        Entry::DashPolicy,
-        Entry::DashAccess,
-        Entry::GatewayAnswer,
-        Entry::GatewayBackoff,
-        Entry::SlashSuggest,
-        Entry::GatewayCommands,
-        Entry::CacheMarks,
-        Entry::Overflow,
-        Entry::StreamFailure,
-        Entry::ErrorBody,
-        Entry::CodemodeId,
-        Entry::Submission,
-        Entry::Scan,
-        Entry::RetryNote,
-        Entry::DocPlan,
-        Entry::McpUrl,
-        Entry::SlashArgs,
-        Entry::RedirectInput,
-        Entry::PackageSource,
-        Entry::RefinePlan,
-        Entry::Glob,
-        Entry::ErrText,
-        Entry::ModelName,
-        Entry::AwsText,
-        Entry::AiText,
-        Entry::Shape,
-        Entry::TinyRun,
-        Entry::WaitRace,
-        Entry::ToolCall,
-        Entry::Optchat,
-        Entry::Autoresearch,
-        Entry::TaskLife,
-        Entry::RlmQuery,
-        Entry::ArgRepair,
-        Entry::CallLift,
-        Entry::Rebase,
-        Entry::WaitAny,
-        Entry::HeadlessSettle,
-        Entry::HeadlessExit,
-        Entry::Stop,
-        Entry::ModelRoles,
-        Entry::Kin,
-        Entry::Thread,
-        Entry::DocPublish,
-        Entry::JobNotice,
-        Entry::Privacy,
-        Entry::ToolResult,
-        Entry::Worker,
-        Entry::Once,
-        Entry::Loop,
-        Entry::Budget,
-        Entry::Verify,
-        Entry::BudgetShare,
-        Entry::ServerPeer,
-        Entry::AgentTree,
-        Entry::Limits,
-        Entry::WorkList,
-        Entry::HeadlessTask,
-        Entry::Strength,
-        Entry::Attack,
-        Entry::Undo,
-        Entry::RestartTurn,
-        Entry::Irreversible,
-        Entry::WorkLeft,
-        Entry::GatewayReport,
-        Entry::Fallback,
-        Entry::PathOwn,
-        Entry::Autonomous,
-        Entry::Account,
-    ];
+  /// Every entry, in id order.
+  pub const ALL: &[Entry] = &[
+    Entry::Echo,
+    Entry::Wire,
+    Entry::Admission,
+    Entry::AuxFallback,
+    Entry::Child,
+    Entry::ChildEnv,
+    Entry::Cvar,
+    Entry::DefaultModel,
+    Entry::Director,
+    Entry::DocLines,
+    Entry::DocSeen,
+    Entry::Effort,
+    Entry::Facts,
+    Entry::Infer,
+    Entry::Job,
+    Entry::Progress,
+    Entry::Retry,
+    Entry::Sandbox,
+    Entry::Workflow,
+    Entry::Run,
+    Entry::Tree,
+    Entry::Orphan,
+    Entry::Supervise,
+    Entry::Replace,
+    Entry::Screen,
+    Entry::Tools,
+    Entry::Tiny,
+    Entry::CatalogUnion,
+    Entry::GatewayWidth,
+    Entry::PathPolicy,
+    Entry::Command,
+    Entry::Semver,
+    Entry::Notice,
+    Entry::Log,
+    Entry::Staging,
+    Entry::KernelLocal,
+    Entry::Launcher,
+    Entry::Fsmode,
+    Entry::SkillLoad,
+    Entry::Selection,
+    Entry::DocSearch,
+    Entry::DocRows,
+    Entry::DocGlob,
+    Entry::Shell,
+    Entry::ToolSurface,
+    Entry::Runners,
+    Entry::Frames,
+    Entry::Config,
+    Entry::Quirks,
+    Entry::Theme,
+    Entry::TuiColor,
+    Entry::CvarLayers,
+    Entry::Color,
+    Entry::Compactor,
+    Entry::ModelFacts,
+    Entry::InferForce,
+    Entry::InferGuard,
+    Entry::InferThreshold,
+    Entry::Bound,
+    Entry::Tokens,
+    Entry::JobRewind,
+    Entry::JobWait,
+    Entry::Cron,
+    Entry::Work,
+    Entry::RetryIdle,
+    Entry::CronFile,
+    Entry::Timeouts,
+    Entry::Revive,
+    Entry::AuthFlight,
+    Entry::AuthRead,
+    Entry::Dash,
+    Entry::DocTags,
+    Entry::DocCommit,
+    Entry::DashPolicy,
+    Entry::DashAccess,
+    Entry::GatewayAnswer,
+    Entry::GatewayBackoff,
+    Entry::SlashSuggest,
+    Entry::GatewayCommands,
+    Entry::CacheMarks,
+    Entry::Overflow,
+    Entry::StreamFailure,
+    Entry::ErrorBody,
+    Entry::CodemodeId,
+    Entry::Submission,
+    Entry::Scan,
+    Entry::RetryNote,
+    Entry::DocPlan,
+    Entry::McpUrl,
+    Entry::SlashArgs,
+    Entry::RedirectInput,
+    Entry::PackageSource,
+    Entry::RefinePlan,
+    Entry::Glob,
+    Entry::ErrText,
+    Entry::ModelName,
+    Entry::AwsText,
+    Entry::AiText,
+    Entry::Shape,
+    Entry::TinyRun,
+    Entry::WaitRace,
+    Entry::ToolCall,
+    Entry::Optchat,
+    Entry::Autoresearch,
+    Entry::TaskLife,
+    Entry::RlmQuery,
+    Entry::ArgRepair,
+    Entry::CallLift,
+    Entry::Rebase,
+    Entry::WaitAny,
+    Entry::HeadlessSettle,
+    Entry::HeadlessExit,
+    Entry::Stop,
+    Entry::ModelRoles,
+    Entry::Kin,
+    Entry::Thread,
+    Entry::DocPublish,
+    Entry::JobNotice,
+    Entry::Privacy,
+    Entry::ToolResult,
+    Entry::Worker,
+    Entry::Once,
+    Entry::Loop,
+    Entry::Budget,
+    Entry::Verify,
+    Entry::BudgetShare,
+    Entry::ServerPeer,
+    Entry::AgentTree,
+    Entry::Limits,
+    Entry::WorkList,
+    Entry::HeadlessTask,
+    Entry::Strength,
+    Entry::Attack,
+    Entry::Undo,
+    Entry::RestartTurn,
+    Entry::Irreversible,
+    Entry::WorkLeft,
+    Entry::GatewayReport,
+    Entry::Fallback,
+    Entry::PathOwn,
+    Entry::Autonomous,
+    Entry::Account,
+  ];
 
-    /// The id `bend/core.bend` dispatches on.
-    #[must_use]
-    pub const fn id(self) -> u32 {
-        self as u32
-    }
+  /// The id `bend/core.bend` dispatches on.
+  #[must_use]
+  pub const fn id(self) -> u32 {
+    self as u32
+  }
 }

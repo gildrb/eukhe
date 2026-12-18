@@ -12,152 +12,152 @@ use crate::Entry;
 /// An edit: the lines `[start, end)` (0-based) become `lines`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LineEdit {
-    /// The first replaced line.
-    pub start: usize,
-    /// One past the last replaced line.
-    pub end: usize,
-    /// The ids of the lines put there.
-    pub lines: Vec<u64>,
+  /// The first replaced line.
+  pub start: usize,
+  /// One past the last replaced line.
+  pub end: usize,
+  /// The ids of the lines put there.
+  pub lines: Vec<u64>,
 }
 
 /// Why the core refused a rebase (`edit`: the index of the edit, from 0).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
-    /// The edits are not sorted and apart within the base.
-    Invalid { edit: usize },
-    /// The head no longer holds the edit's lines with the context they
-    /// were found by: the head changed what the edit touches.
-    Moved { edit: usize },
-    /// The edit's lines match more than once in the base or the head with
-    /// every context up to the bound: refused, never guessed.
-    Ambiguous { edit: usize },
-    /// The edit lands before or over the one before it in the head.
-    Crossed { edit: usize },
-    /// The edits times the lines pass the core's work bound.
-    TooLarge,
+  /// The edits are not sorted and apart within the base.
+  Invalid { edit: usize },
+  /// The head no longer holds the edit's lines with the context they
+  /// were found by: the head changed what the edit touches.
+  Moved { edit: usize },
+  /// The edit's lines match more than once in the base or the head with
+  /// every context up to the bound: refused, never guessed.
+  Ambiguous { edit: usize },
+  /// The edit lands before or over the one before it in the head.
+  Crossed { edit: usize },
+  /// The edits times the lines pass the core's work bound.
+  TooLarge,
 }
 
 /// The core's answer to a rebase.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
-    /// The edits against the head, in order: each keeps its lines, sorted
-    /// and apart within the head.
-    Rebased(Vec<LineEdit>),
-    /// The rebase is refused whole: no edit lands.
-    Conflict(Refusal),
+  /// The edits against the head, in order: each keeps its lines, sorted
+  /// and apart within the head.
+  Rebased(Vec<LineEdit>),
+  /// The rebase is refused whole: no edit lands.
+  Conflict(Refusal),
 }
 
 /// The edits `edits` against `base`, carried onto `head` by the compiled
 /// core.
 #[must_use]
 pub fn rebase(base: &[u64], head: &[u64], edits: &[LineEdit]) -> Outcome {
-    let mut writer = Writer::new();
-    put_ids(&mut writer, base);
-    put_ids(&mut writer, head);
-    let flat: usize = edits.iter().map(|edit| 3 + edit.lines.len()).sum();
-    writer.count(flat);
-    for edit in edits {
-        writer
-            .count(edit.start)
-            .count(edit.end)
-            .count(edit.lines.len());
-        for &line in &edit.lines {
-            writer.nat(line);
-        }
+  let mut writer = Writer::new();
+  put_ids(&mut writer, base);
+  put_ids(&mut writer, head);
+  let flat: usize = edits.iter().map(|edit| 3 + edit.lines.len()).sum();
+  writer.count(flat);
+  for edit in edits {
+    writer
+      .count(edit.start)
+      .count(edit.end)
+      .count(edit.lines.len());
+    for &line in &edit.lines {
+      writer.nat(line);
     }
-    Entry::Rebase.evaluate(&mut writer, |reader| {
-        if reader.tag_of(2, "a rebase outcome")? == 0 {
-            landed(reader, head.len(), edits.len()).map(Outcome::Rebased)
-        } else {
-            refusal(reader).map(Outcome::Conflict)
-        }
-    })
+  }
+  Entry::Rebase.evaluate(&mut writer, |reader| {
+    if reader.tag_of(2, "a rebase outcome")? == 0 {
+      landed(reader, head.len(), edits.len()).map(Outcome::Rebased)
+    } else {
+      refusal(reader).map(Outcome::Conflict)
+    }
+  })
 }
 
 fn put_ids(writer: &mut Writer, ids: &[u64]) {
-    writer.count(ids.len());
-    for &id in ids {
-        writer.nat(id);
-    }
+  writer.count(ids.len());
+  for &id in ids {
+    writer.nat(id);
+  }
 }
 
 /// The flat edits of a `Rebased` reply. Checked to be one per edit sent,
 /// sorted and within the head: the caller splices with them.
 fn landed(reader: &mut Reader<'_>, head: usize, edits: usize) -> Result<Vec<LineEdit>, WireError> {
-    let malformed = WireError::malformed("one edit per edit sent, sorted and within the head");
-    let mut left = reader.count()?;
-    let mut out = Vec::with_capacity(edits);
-    let mut floor = 0;
-    while left > 0 {
-        let start = reader.count()?;
-        let end = reader.count()?;
-        let lines = reader.list(Reader::nat)?;
-        left = left
-            .checked_sub(3 + lines.len())
-            .ok_or_else(|| malformed.clone())?;
-        if start < floor || end < start || end > head {
-            return Err(malformed);
-        }
-        floor = end;
-        out.push(LineEdit { start, end, lines });
+  let malformed = WireError::malformed("one edit per edit sent, sorted and within the head");
+  let mut left = reader.count()?;
+  let mut out = Vec::with_capacity(edits);
+  let mut floor = 0;
+  while left > 0 {
+    let start = reader.count()?;
+    let end = reader.count()?;
+    let lines = reader.list(Reader::nat)?;
+    left = left
+      .checked_sub(3 + lines.len())
+      .ok_or_else(|| malformed.clone())?;
+    if start < floor || end < start || end > head {
+      return Err(malformed);
     }
-    if out.len() == edits {
-        Ok(out)
-    } else {
-        Err(malformed)
-    }
+    floor = end;
+    out.push(LineEdit { start, end, lines });
+  }
+  if out.len() == edits {
+    Ok(out)
+  } else {
+    Err(malformed)
+  }
 }
 
 fn refusal(reader: &mut Reader<'_>) -> Result<Refusal, WireError> {
-    Ok(match reader.tag_of(5, "a rebase refusal")? {
-        0 => Refusal::Invalid {
-            edit: reader.count()?,
-        },
-        1 => Refusal::Moved {
-            edit: reader.count()?,
-        },
-        2 => Refusal::Ambiguous {
-            edit: reader.count()?,
-        },
-        3 => Refusal::Crossed {
-            edit: reader.count()?,
-        },
-        // `tag_of` answers a tag below 5: this is 4.
-        _ => Refusal::TooLarge,
-    })
+  Ok(match reader.tag_of(5, "a rebase refusal")? {
+    0 => Refusal::Invalid {
+      edit: reader.count()?,
+    },
+    1 => Refusal::Moved {
+      edit: reader.count()?,
+    },
+    2 => Refusal::Ambiguous {
+      edit: reader.count()?,
+    },
+    3 => Refusal::Crossed {
+      edit: reader.count()?,
+    },
+    // `tag_of` answers a tag below 5: this is 4.
+    _ => Refusal::TooLarge,
+  })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+  use super::*;
 
-    fn edit(start: usize, end: usize, lines: &[u64]) -> LineEdit {
-        LineEdit {
-            start,
-            end,
-            lines: lines.to_vec(),
-        }
+  fn edit(start: usize, end: usize, lines: &[u64]) -> LineEdit {
+    LineEdit {
+      start,
+      end,
+      lines: lines.to_vec(),
     }
+  }
 
-    /// The core carries a stale edit past a head change, refuses an edit
-    /// whose lines the head changed, and refuses a repeated alignment.
-    #[test]
-    fn the_core_rebases_line_edits() {
-        assert_eq!(
-            [
-                rebase(
-                    &[1, 2, 3, 4, 5, 6],
-                    &[1, 2, 3, 4, 7, 5, 6],
-                    &[edit(1, 2, &[8]), edit(5, 6, &[9])]
-                ),
-                rebase(&[1, 2, 3], &[1, 6, 3], &[edit(1, 2, &[7])]),
-                rebase(&[1, 1, 1, 1], &[1, 1, 1, 1, 1], &[edit(1, 2, &[9])]),
-            ],
-            [
-                Outcome::Rebased(vec![edit(1, 2, &[8]), edit(6, 7, &[9])]),
-                Outcome::Conflict(Refusal::Moved { edit: 0 }),
-                Outcome::Conflict(Refusal::Ambiguous { edit: 0 }),
-            ]
-        );
-    }
+  /// The core carries a stale edit past a head change, refuses an edit
+  /// whose lines the head changed, and refuses a repeated alignment.
+  #[test]
+  fn the_core_rebases_line_edits() {
+    assert_eq!(
+      [
+        rebase(
+          &[1, 2, 3, 4, 5, 6],
+          &[1, 2, 3, 4, 7, 5, 6],
+          &[edit(1, 2, &[8]), edit(5, 6, &[9])]
+        ),
+        rebase(&[1, 2, 3], &[1, 6, 3], &[edit(1, 2, &[7])]),
+        rebase(&[1, 1, 1, 1], &[1, 1, 1, 1, 1], &[edit(1, 2, &[9])]),
+      ],
+      [
+        Outcome::Rebased(vec![edit(1, 2, &[8]), edit(6, 7, &[9])]),
+        Outcome::Conflict(Refusal::Moved { edit: 0 }),
+        Outcome::Conflict(Refusal::Ambiguous { edit: 0 }),
+      ]
+    );
+  }
 }

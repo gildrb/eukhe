@@ -18,132 +18,134 @@ use super::AgentCronDispatch;
 /// dead pids. A process that cannot be judged counts as alive: to take over
 /// a live claim is worse than to wait.
 pub(crate) enum Liveness {
-    Platform,
-    /// A process is dead once its pid is in the shared set.
-    #[cfg(test)]
-    Simulated(Arc<Mutex<HashSet<u32>>>),
+  Platform,
+  /// A process is dead once its pid is in the shared set.
+  #[cfg(test)]
+  Simulated(Arc<Mutex<HashSet<u32>>>),
 }
 
 impl Liveness {
-    fn is_alive(&self, owner: &ProcessIdentity) -> bool {
-        match self {
-            Self::Platform => owner.is_alive(),
-            #[cfg(test)]
-            Self::Simulated(dead) => !dead
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .contains(&owner.pid),
-        }
+  fn is_alive(&self, owner: &ProcessIdentity) -> bool {
+    match self {
+      Self::Platform => owner.is_alive(),
+      #[cfg(test)]
+      Self::Simulated(dead) => !dead
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .contains(&owner.pid),
     }
+  }
 }
 
 /// This process as the owner of cron dispatch claims.
 pub(crate) struct ClaimOwner {
-    identity: ProcessIdentity,
-    /// The ids of the dispatches this process runs now.
-    running: Mutex<HashSet<String>>,
-    liveness: Liveness,
+  identity: ProcessIdentity,
+  /// The ids of the dispatches this process runs now.
+  running: Mutex<HashSet<String>>,
+  liveness: Liveness,
 }
 
 /// The one owner of every store of this process: stores of one process
 /// share their running dispatches, so one store never clears the live
 /// claim of another.
 static THIS_PROCESS: LazyLock<Arc<ClaimOwner>> = LazyLock::new(|| {
-    Arc::new(ClaimOwner::new(
-        ProcessIdentity::current(),
-        Liveness::Platform,
-    ))
+  Arc::new(ClaimOwner::new(
+    ProcessIdentity::current(),
+    Liveness::Platform,
+  ))
 });
 
 impl ClaimOwner {
-    /// An owner with this identity that judges other owners with `liveness`.
-    #[must_use]
-    pub(crate) fn new(identity: ProcessIdentity, liveness: Liveness) -> Self {
-        Self {
-            identity,
-            running: Mutex::new(HashSet::new()),
-            liveness,
-        }
+  /// An owner with this identity that judges other owners with `liveness`.
+  #[must_use]
+  pub(crate) fn new(identity: ProcessIdentity, liveness: Liveness) -> Self {
+    Self {
+      identity,
+      running: Mutex::new(HashSet::new()),
+      liveness,
     }
+  }
 
-    /// The owner of this process.
-    pub(crate) fn this_process() -> Arc<Self> {
-        Arc::clone(&THIS_PROCESS)
-    }
+  /// The owner of this process.
+  pub(crate) fn this_process() -> Arc<Self> {
+    Arc::clone(&THIS_PROCESS)
+  }
 
-    pub(crate) fn identity(&self) -> &ProcessIdentity {
-        &self.identity
-    }
+  pub(crate) fn identity(&self) -> &ProcessIdentity {
+    &self.identity
+  }
 
-    pub(crate) fn start_running(&self, dispatch_id: &str) {
-        self.running
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(dispatch_id.to_string());
-    }
+  pub(crate) fn start_running(&self, dispatch_id: &str) {
+    self
+      .running
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .insert(dispatch_id.to_string());
+  }
 
-    pub(crate) fn stop_running(&self, dispatch_id: &str) {
-        self.running
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(dispatch_id);
-    }
+  pub(crate) fn stop_running(&self, dispatch_id: &str) {
+    self
+      .running
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .remove(dispatch_id);
+  }
 
-    /// Whose the claim `dispatch_id` of `owner` is: this owner's (and
-    /// whether its run is live here), or another's (and whether that
-    /// process is dead). Only another's claim asks the liveness probe.
-    pub(crate) fn who(&self, owner: &ProcessIdentity, dispatch_id: &str) -> Who {
-        if *owner == self.identity {
-            return Who::Mine {
-                running: self
-                    .running
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .contains(dispatch_id),
-            };
-        }
-        Who::Theirs {
-            dead: !self.liveness.is_alive(owner),
-        }
+  /// Whose the claim `dispatch_id` of `owner` is: this owner's (and
+  /// whether its run is live here), or another's (and whether that
+  /// process is dead). Only another's claim asks the liveness probe.
+  pub(crate) fn who(&self, owner: &ProcessIdentity, dispatch_id: &str) -> Who {
+    if *owner == self.identity {
+      return Who::Mine {
+        running: self
+          .running
+          .lock()
+          .unwrap_or_else(PoisonError::into_inner)
+          .contains(dispatch_id),
+      };
     }
+    Who::Theirs {
+      dead: !self.liveness.is_alive(owner),
+    }
+  }
 }
 
 /// A claimed dispatch this process runs. Its run is live until it drops:
 /// after the result is recorded, or when the pass that runs it unwinds.
 /// Then a recovery of this process may clear a claim left on record.
 pub struct RunningDispatch {
-    dispatch: AgentCronDispatch,
-    owner: Arc<ClaimOwner>,
+  dispatch: AgentCronDispatch,
+  owner: Arc<ClaimOwner>,
 }
 
 impl RunningDispatch {
-    pub(crate) fn new(dispatch: AgentCronDispatch, owner: Arc<ClaimOwner>) -> Self {
-        Self { dispatch, owner }
-    }
+  pub(crate) fn new(dispatch: AgentCronDispatch, owner: Arc<ClaimOwner>) -> Self {
+    Self { dispatch, owner }
+  }
 
-    #[must_use]
-    pub fn dispatch(&self) -> &AgentCronDispatch {
-        &self.dispatch
-    }
+  #[must_use]
+  pub fn dispatch(&self) -> &AgentCronDispatch {
+    &self.dispatch
+  }
 }
 
 impl Drop for RunningDispatch {
-    fn drop(&mut self) {
-        self.owner.stop_running(&self.dispatch.id);
-    }
+  fn drop(&mut self) {
+    self.owner.stop_running(&self.dispatch.id);
+  }
 }
 
 #[cfg(test)]
 impl ClaimOwner {
-    /// The simulated process `pid`, which sees the processes in `dead` as
-    /// dead.
-    pub(crate) fn simulated(pid: u32, dead: &Arc<Mutex<HashSet<u32>>>) -> Arc<Self> {
-        Arc::new(Self::new(
-            ProcessIdentity {
-                pid,
-                process_start_id: Some(format!("sim:{pid}")),
-            },
-            Liveness::Simulated(Arc::clone(dead)),
-        ))
-    }
+  /// The simulated process `pid`, which sees the processes in `dead` as
+  /// dead.
+  pub(crate) fn simulated(pid: u32, dead: &Arc<Mutex<HashSet<u32>>>) -> Arc<Self> {
+    Arc::new(Self::new(
+      ProcessIdentity {
+        pid,
+        process_start_id: Some(format!("sim:{pid}")),
+      },
+      Liveness::Simulated(Arc::clone(dead)),
+    ))
+  }
 }

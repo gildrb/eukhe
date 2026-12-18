@@ -12,10 +12,10 @@ use crate::quirks::Quirks;
 /// (decided by the compiled core, `eukhe_bend::rules::model_facts`).
 #[must_use]
 pub fn adaptive_thinking(model: &Model) -> bool {
-    let compat = model
-        .compat
-        .as_ref()
-        .and_then(|compat| compat.as_anthropic_messages())
-        .and_then(|compat| compat.force_adaptive_thinking);
-    model_facts::adaptive(compat, Quirks::of(model).adaptive_thinking())
+  let compat = model
+    .compat
+    .as_ref()
+    .and_then(|compat| compat.as_anthropic_messages())
+    .and_then(|compat| compat.force_adaptive_thinking);
+  model_facts::adaptive(compat, Quirks::of(model).adaptive_thinking())
 }

@@ -16,15 +16,15 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct MaxDepthState {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) max_depth: Option<u32>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub(crate) max_depth: Option<u32>,
 }
 
 pub(crate) static MAX_DEPTH_DOC: ConversationDoc<MaxDepthState> = v1_doc(
-    "eukhe.rlm.max-depth",
-    // A fork starts from the session's configured bound.
-    LatestFork::Initial,
-    Checkpoint::Default,
+  "eukhe.rlm.max-depth",
+  // A fork starts from the session's configured bound.
+  LatestFork::Initial,
+  Checkpoint::Default,
 );
 
 /// The runtime depth bound of `conversation_id`, when one was set.
@@ -33,13 +33,15 @@ pub(crate) static MAX_DEPTH_DOC: ConversationDoc<MaxDepthState> = v1_doc(
 ///
 /// Document read failures.
 pub async fn read_max_depth_override(
-    reader: &(impl DocumentReader + ?Sized),
-    conversation_id: ConversationId,
-    cx: &Context,
+  reader: &(impl DocumentReader + ?Sized),
+  conversation_id: ConversationId,
+  cx: &Context,
 ) -> SessionResult<Option<u32>> {
-    Ok(read_doc(reader, &MAX_DEPTH_DOC, conversation_id, cx)
-        .await?
-        .and_then(|state| state.max_depth))
+  Ok(
+    read_doc(reader, &MAX_DEPTH_DOC, conversation_id, cx)
+      .await?
+      .and_then(|state| state.max_depth),
+  )
 }
 
 /// Set (or, with `None`, clear) the runtime depth bound of
@@ -49,23 +51,23 @@ pub async fn read_max_depth_override(
 ///
 /// A missing conversation or a failed commit.
 pub async fn set_max_depth_override(
-    harness: &Harness,
-    conversation_id: ConversationId,
-    max_depth: Option<u32>,
-    cx: &Context,
+  harness: &Harness,
+  conversation_id: ConversationId,
+  max_depth: Option<u32>,
+  cx: &Context,
 ) -> SessionResult<()> {
-    let conversation = conversation_of(harness, conversation_id, cx).await?;
-    conversation
-        .commit(
-            move |tx| async move {
-                let draft = tx.doc(&MAX_DEPTH_DOC, conversation_id).await?;
-                match max_depth {
-                    Some(max_depth) => draft.set("maxDepth", to_json(&max_depth)?)?,
-                    None => draft.delete("maxDepth")?,
-                }
-                Ok(())
-            },
-            cx,
-        )
-        .await
+  let conversation = conversation_of(harness, conversation_id, cx).await?;
+  conversation
+    .commit(
+      move |tx| async move {
+        let draft = tx.doc(&MAX_DEPTH_DOC, conversation_id).await?;
+        match max_depth {
+          Some(max_depth) => draft.set("maxDepth", to_json(&max_depth)?)?,
+          None => draft.delete("maxDepth")?,
+        }
+        Ok(())
+      },
+      cx,
+    )
+    .await
 }

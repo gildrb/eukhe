@@ -37,155 +37,155 @@ pub const DEFAULT_STREAM_IDLE_TIMEOUT_MS: f64 = 300_000.0;
 /// it comes.
 #[derive(Clone, Debug)]
 pub struct StreamClock {
-    deadline: Arc<Mutex<Deadline>>,
+  deadline: Arc<Mutex<Deadline>>,
 }
 
 #[derive(Debug)]
 struct Deadline {
-    idle: Idle,
-    armed: Instant,
+  idle: Idle,
+  armed: Instant,
 }
 
 impl Deadline {
-    fn now_us(&self) -> u64 {
-        u64::try_from(self.armed.elapsed().as_micros()).unwrap_or(u64::MAX)
-    }
+  fn now_us(&self) -> u64 {
+    u64::try_from(self.armed.elapsed().as_micros()).unwrap_or(u64::MAX)
+  }
 }
 
 impl StreamClock {
-    fn deadline(&self) -> MutexGuard<'_, Deadline> {
-        self.deadline.lock().unwrap_or_else(PoisonError::into_inner)
-    }
+  fn deadline(&self) -> MutexGuard<'_, Deadline> {
+    self.deadline.lock().unwrap_or_else(PoisonError::into_inner)
+  }
 
-    fn touch(&self) {
-        let mut deadline = self.deadline();
-        let now = deadline.now_us();
-        deadline.idle.life(now);
-    }
+  fn touch(&self) {
+    let mut deadline = self.deadline();
+    let now = deadline.now_us();
+    deadline.idle.life(now);
+  }
 
-    /// Stop the clock until the hold drops; it then runs again from that
-    /// moment.
-    #[must_use = "the clock runs again when the hold drops"]
-    pub fn hold(&self) -> ClockHold {
-        self.deadline().idle.hold();
-        ClockHold {
-            clock: self.clone(),
-        }
+  /// Stop the clock until the hold drops; it then runs again from that
+  /// moment.
+  #[must_use = "the clock runs again when the hold drops"]
+  pub fn hold(&self) -> ClockHold {
+    self.deadline().idle.hold();
+    ClockHold {
+      clock: self.clone(),
     }
+  }
 
-    /// The deadline's timer fired: what the core says it does now.
-    fn fire(&self) -> Option<Wake> {
-        let mut deadline = self.deadline();
-        let now = deadline.now_us();
-        deadline.idle.fire(now)
-    }
+  /// The deadline's timer fired: what the core says it does now.
+  fn fire(&self) -> Option<Wake> {
+    let mut deadline = self.deadline();
+    let now = deadline.now_us();
+    deadline.idle.fire(now)
+  }
 }
 
 /// A [`StreamClock::hold`].
 #[derive(Debug)]
 pub struct ClockHold {
-    clock: StreamClock,
+  clock: StreamClock,
 }
 
 impl Drop for ClockHold {
-    fn drop(&mut self) {
-        let mut deadline = self.clock.deadline();
-        let now = deadline.now_us();
-        deadline.idle.free(now);
-    }
+  fn drop(&mut self) {
+    let mut deadline = self.clock.deadline();
+    let now = deadline.now_us();
+    deadline.idle.free(now);
+  }
 }
 
 /// The deadline of one stream: its clock, the timer's first decision, and
 /// the abort of its request.
 #[derive(Debug)]
 pub(crate) struct StreamIdle {
-    timeout_ms: f64,
-    first: Wake,
-    clock: StreamClock,
-    stall: AbortController,
+  timeout_ms: f64,
+  first: Wake,
+  clock: StreamClock,
+  stall: AbortController,
 }
 
 impl StreamIdle {
-    /// Arm the deadline `request.stream_idle_timeout_ms` selects, from now;
-    /// `None` when the compiled core arms none (`R.idle.arm`: `0`, a
-    /// negative value and NaN disable it). The request's signal becomes one
-    /// that also aborts on a stall, its `stream_clock` this stream's clock,
-    /// and `observer` (the stream's provider-event observer, when the
-    /// options have one) is wrapped so every event the codec parses counts
-    /// as life, including events without content.
-    #[tracing::instrument(level = "trace", skip_all)]
-    pub(crate) fn arm<M>(
-        request: &mut ProviderRequestOptions<M>,
-        observer: Option<&mut Option<OnProviderStreamEvent>>,
-    ) -> Option<Self> {
-        let timeout_ms = request
-            .stream_idle_timeout_ms
-            .unwrap_or(DEFAULT_STREAM_IDLE_TIMEOUT_MS);
-        let deadline_us = u64::try_from(timer_duration(timeout_ms).as_micros()).unwrap_or(u64::MAX);
-        let armed = Instant::now();
-        let (idle, first) = Idle::arm(timeout_ms, deadline_us)?;
-        let stall = AbortController::new();
-        request.signal = Some(match request.signal.take() {
-            Some(caller) => AbortSignal::any(&[caller, stall.signal()]),
-            None => stall.signal(),
-        });
-        let clock = StreamClock {
-            deadline: Arc::new(Mutex::new(Deadline { idle, armed })),
-        };
-        request.stream_clock = Some(clock.clone());
-        if let Some(observer) = observer {
-            let caller = observer.take();
-            let seen = clock.clone();
-            let watched: OnProviderStreamEvent = Arc::new(move |event, model| {
-                seen.touch();
-                match &caller {
-                    Some(caller) => caller(event, model),
-                    None => Box::pin(async { Ok(()) }),
-                }
-            });
-            *observer = Some(watched);
+  /// Arm the deadline `request.stream_idle_timeout_ms` selects, from now;
+  /// `None` when the compiled core arms none (`R.idle.arm`: `0`, a
+  /// negative value and NaN disable it). The request's signal becomes one
+  /// that also aborts on a stall, its `stream_clock` this stream's clock,
+  /// and `observer` (the stream's provider-event observer, when the
+  /// options have one) is wrapped so every event the codec parses counts
+  /// as life, including events without content.
+  #[tracing::instrument(level = "trace", skip_all)]
+  pub(crate) fn arm<M>(
+    request: &mut ProviderRequestOptions<M>,
+    observer: Option<&mut Option<OnProviderStreamEvent>>,
+  ) -> Option<Self> {
+    let timeout_ms = request
+      .stream_idle_timeout_ms
+      .unwrap_or(DEFAULT_STREAM_IDLE_TIMEOUT_MS);
+    let deadline_us = u64::try_from(timer_duration(timeout_ms).as_micros()).unwrap_or(u64::MAX);
+    let armed = Instant::now();
+    let (idle, first) = Idle::arm(timeout_ms, deadline_us)?;
+    let stall = AbortController::new();
+    request.signal = Some(match request.signal.take() {
+      Some(caller) => AbortSignal::any(&[caller, stall.signal()]),
+      None => stall.signal(),
+    });
+    let clock = StreamClock {
+      deadline: Arc::new(Mutex::new(Deadline { idle, armed })),
+    };
+    request.stream_clock = Some(clock.clone());
+    if let Some(observer) = observer {
+      let caller = observer.take();
+      let seen = clock.clone();
+      let watched: OnProviderStreamEvent = Arc::new(move |event, model| {
+        seen.touch();
+        match &caller {
+          Some(caller) => caller(event, model),
+          None => Box::pin(async { Ok(()) }),
         }
-        Some(Self {
-            timeout_ms,
-            first,
-            clock,
-            stall,
-        })
+      });
+      *observer = Some(watched);
     }
+    Some(Self {
+      timeout_ms,
+      first,
+      clock,
+      stall,
+    })
+  }
 
-    /// Record a stream event.
-    pub(crate) fn touch(&self) {
-        self.clock.touch();
-    }
+  /// Record a stream event.
+  pub(crate) fn touch(&self) {
+    self.clock.touch();
+  }
 
-    /// Run `work` unless the stream stays silent past the deadline first
-    /// (`None`; `work` is dropped). The timer sleeps as the compiled core
-    /// answered (first at the arming, then at each fire); a stall, or no
-    /// answer (the deadline had stalled), ends the wait.
-    pub(crate) async fn within<T>(&self, work: impl Future<Output = T>) -> Option<T> {
-        tokio::pin!(work);
-        let mut wake = Some(self.first);
-        loop {
-            let pause = match wake {
-                Some(Wake::Sleep(us)) => Duration::from_micros(us),
-                Some(Wake::Stall) | None => return None,
-            };
-            tokio::select! {
-                biased;
-                value = &mut work => return Some(value),
-                () = sleep(pause) => {}
-            }
-            wake = self.clock.fire();
-        }
+  /// Run `work` unless the stream stays silent past the deadline first
+  /// (`None`; `work` is dropped). The timer sleeps as the compiled core
+  /// answered (first at the arming, then at each fire); a stall, or no
+  /// answer (the deadline had stalled), ends the wait.
+  pub(crate) async fn within<T>(&self, work: impl Future<Output = T>) -> Option<T> {
+    tokio::pin!(work);
+    let mut wake = Some(self.first);
+    loop {
+      let pause = match wake {
+        Some(Wake::Sleep(us)) => Duration::from_micros(us),
+        Some(Wake::Stall) | None => return None,
+      };
+      tokio::select! {
+          biased;
+          value = &mut work => return Some(value),
+          () = sleep(pause) => {}
+      }
+      wake = self.clock.fire();
     }
+  }
 
-    /// Abort the stalled request and return its failure.
-    #[tracing::instrument(level = "debug", skip_all, fields(timeout_ms = self.timeout_ms))]
-    pub(crate) fn stall(&self) -> ProviderError {
-        let failure = stream_stalled_failure(self.timeout_ms);
-        self.stall.abort(None);
-        ProviderError::StreamFailure(failure)
-    }
+  /// Abort the stalled request and return its failure.
+  #[tracing::instrument(level = "debug", skip_all, fields(timeout_ms = self.timeout_ms))]
+  pub(crate) fn stall(&self) -> ProviderError {
+    let failure = stream_stalled_failure(self.timeout_ms);
+    self.stall.abort(None);
+    ProviderError::StreamFailure(failure)
+  }
 }
 
 #[cfg(test)]

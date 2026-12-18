@@ -49,87 +49,105 @@ from assemble_artifacts import TARGET_ALIASES, debug_sections
 
 
 def fail(message: str) -> None:
-    print(f"error: {message}", file=sys.stderr)
-    sys.exit(1)
+  print(f"error: {message}", file=sys.stderr)
+  sys.exit(1)
 
 
 def run(args: list[str]) -> None:
-    result = subprocess.run(args, capture_output=True, text=True)
-    if result.returncode != 0:
-        fail(f"{' '.join(args)} failed: {result.stderr.strip() or result.returncode}")
+  result = subprocess.run(args, capture_output=True, text=True)
+  if result.returncode != 0:
+    fail(f"{' '.join(args)} failed: {result.stderr.strip() or result.returncode}")
 
 
 def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+  digest = hashlib.sha256()
+  with path.open("rb") as handle:
+    for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+      digest.update(chunk)
+  return digest.hexdigest()
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", required=True, type=Path)
-    parser.add_argument("--shipped", required=True, type=Path,
-                        help="separate stripped ELF; never overwrite Cargo output")
-    parser.add_argument("--out", required=True, type=Path)
-    parser.add_argument("--version", required=True,
-                        help="bare release version, e.g. 0.1.0")
-    parser.add_argument("--target", required=True,
-                        help="rust target triple (must be a known alias)")
-    args = parser.parse_args()
-    if args.target not in TARGET_ALIASES:
-        fail(f"unknown release target {args.target!r} (known: {', '.join(TARGET_ALIASES)})")
-    decoder_name = f"eukhe-{args.version}-{TARGET_ALIASES[args.target]}.debug.gz"
+  parser = argparse.ArgumentParser(description=__doc__)
+  parser.add_argument("--binary", required=True, type=Path)
+  parser.add_argument(
+    "--shipped",
+    required=True,
+    type=Path,
+    help="separate stripped ELF; never overwrite Cargo output",
+  )
+  parser.add_argument("--out", required=True, type=Path)
+  parser.add_argument(
+    "--version", required=True, help="bare release version, e.g. 0.1.0"
+  )
+  parser.add_argument(
+    "--target", required=True, help="rust target triple (must be a known alias)"
+  )
+  args = parser.parse_args()
+  if args.target not in TARGET_ALIASES:
+    fail(f"unknown release target {args.target!r} (known: {', '.join(TARGET_ALIASES)})")
+  decoder_name = f"eukhe-{args.version}-{TARGET_ALIASES[args.target]}.debug.gz"
 
-    binary = args.binary
-    if not binary.is_file() or not os.access(binary, os.X_OK):
-        fail(f"no executable binary at {binary}")
-    before = debug_sections(binary)
-    if not before:
-        fail(f"{binary} carries no .debug_* sections - build it with the "
-             "line-tables profile before splitting (a stripped-at-link build "
-             "has no DWARF to keep)")
+  binary = args.binary
+  if not binary.is_file() or not os.access(binary, os.X_OK):
+    fail(f"no executable binary at {binary}")
+  before = debug_sections(binary)
+  if not before:
+    fail(
+      f"{binary} carries no .debug_* sections - build it with the "
+      "line-tables profile before splitting (a stripped-at-link build "
+      "has no DWARF to keep)"
+    )
 
-    args.out.mkdir(parents=True, exist_ok=True)
-    shipped = args.shipped
-    if shipped.resolve() == binary.resolve():
-        fail("--shipped must not overwrite the Cargo --binary input")
-    shipped.parent.mkdir(parents=True, exist_ok=True)
-    decoder = args.out / decoder_name
-    with tempfile.TemporaryDirectory(prefix="split-debug-") as tmp:
-        keep = Path(tmp) / "keep-debug"
-        # only-keep-debug keeps section headers and every DWARF section and
-        # drops the loaded contents — the decoder file, symbolization-wise
-        # equivalent to the original for addr2line/llvm-symbolizer.
-        run(["objcopy", "--only-keep-debug", str(binary), str(keep)])
-        if not keep.is_file() or keep.stat().st_size == 0:
-            fail("objcopy --only-keep-debug produced no decoder file")
-        # gzip -n: no timestamp, deterministic asset bytes
-        with keep.open("rb") as src, gzip.GzipFile(filename="", mode="wb",
-                                                  fileobj=decoder.open("wb"),
-                                                  mtime=0) as gz:
-            shutil.copyfileobj(src, gz)
+  args.out.mkdir(parents=True, exist_ok=True)
+  shipped = args.shipped
+  if shipped.resolve() == binary.resolve():
+    fail("--shipped must not overwrite the Cargo --binary input")
+  shipped.parent.mkdir(parents=True, exist_ok=True)
+  decoder = args.out / decoder_name
+  with tempfile.TemporaryDirectory(prefix="split-debug-") as tmp:
+    keep = Path(tmp) / "keep-debug"
+    # only-keep-debug keeps section headers and every DWARF section and
+    # drops the loaded contents — the decoder file, symbolization-wise
+    # equivalent to the original for addr2line/llvm-symbolizer.
+    run(["objcopy", "--only-keep-debug", str(binary), str(keep)])
+    if not keep.is_file() or keep.stat().st_size == 0:
+      fail("objcopy --only-keep-debug produced no decoder file")
+    # gzip -n: no timestamp, deterministic asset bytes
+    with (
+      keep.open("rb") as src,
+      gzip.GzipFile(filename="", mode="wb", fileobj=decoder.open("wb"), mtime=0) as gz,
+    ):
+      shutil.copyfileobj(src, gz)
 
-    stripped_tmp = shipped.with_suffix(shipped.suffix + ".stripped")
-    # --strip-debug drops the .debug_* DWARF sections but leaves the
-    # binutils-emitted .debug_gdb_scripts auto-load marker (34 bytes); it
-    # is removed explicitly so the shipped image carries NO .debug_*
-    # section at all (--remove-section is a no-op when absent).
-    run(["objcopy", "--strip-debug",
-         "--remove-section=.debug_gdb_scripts", str(binary), str(stripped_tmp)])
-    after = debug_sections(stripped_tmp)
-    if after:
-        fail(f"--strip-debug left .debug_* sections behind: {after}")
-    shipped_sha = sha256_file(stripped_tmp)
-    os.replace(stripped_tmp, shipped)
-    shipped.chmod(binary.stat().st_mode)
+  stripped_tmp = shipped.with_suffix(shipped.suffix + ".stripped")
+  # --strip-debug drops the .debug_* DWARF sections but leaves the
+  # binutils-emitted .debug_gdb_scripts auto-load marker (34 bytes); it
+  # is removed explicitly so the shipped image carries NO .debug_*
+  # section at all (--remove-section is a no-op when absent).
+  run(
+    [
+      "objcopy",
+      "--strip-debug",
+      "--remove-section=.debug_gdb_scripts",
+      str(binary),
+      str(stripped_tmp),
+    ]
+  )
+  after = debug_sections(stripped_tmp)
+  if after:
+    fail(f"--strip-debug left .debug_* sections behind: {after}")
+  shipped_sha = sha256_file(stripped_tmp)
+  os.replace(stripped_tmp, shipped)
+  shipped.chmod(binary.stat().st_mode)
 
-    print("split_debug:")
-    print(f"  shipped:  {shipped} {shipped.stat().st_size} bytes sha256 {shipped_sha}")
-    print(f"  decoder:  {decoder} {decoder.stat().st_size} bytes sha256 {sha256_file(decoder)}")
-    return 0
+  print("split_debug:")
+  print(f"  shipped:  {shipped} {shipped.stat().st_size} bytes sha256 {shipped_sha}")
+  print(
+    f"  decoder:  {decoder} {decoder.stat().st_size} bytes sha256 {sha256_file(decoder)}"
+  )
+  return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+  raise SystemExit(main())

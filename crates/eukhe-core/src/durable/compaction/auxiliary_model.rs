@@ -39,78 +39,78 @@ pub const AUXILIARY_MODEL_NOTICE_CUSTOM_TYPE: &str = "eukhe.auxiliary_model";
 /// model registry (`models.json`, auth storage) resolve against.
 #[derive(Debug, Clone)]
 pub struct AuxiliaryModelContext {
-    pub cwd: PathBuf,
-    pub agent_dir: PathBuf,
+  pub cwd: PathBuf,
+  pub agent_dir: PathBuf,
 }
 
 /// What the auxiliary role's model names, next to the session model.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuxiliarySelector {
-    /// Unset, blank, or malformed (TS `getAuxiliaryModel`).
-    Unset,
-    /// The session model itself.
-    SessionModel,
-    /// Another model: `provider/model-id`, in lower case.
-    Other(String),
+  /// Unset, blank, or malformed (TS `getAuxiliaryModel`).
+  Unset,
+  /// The session model itself.
+  SessionModel,
+  /// Another model: `provider/model-id`, in lower case.
+  Other(String),
 }
 
 impl AuxiliarySelector {
-    /// The selector of the `setting` value for a session on
-    /// `session_provider`/`session_model_id`.
-    #[must_use]
-    pub fn of(setting: Option<&str>, session_provider: &str, session_model_id: &str) -> Self {
-        let Some(selector) = setting
-            .map(|selector| selector.trim().to_lowercase())
-            .filter(|selector| !selector.is_empty())
-        else {
-            return Self::Unset;
-        };
-        if canonical_match((session_provider, session_model_id), &selector) {
-            Self::SessionModel
-        } else {
-            Self::Other(selector)
-        }
+  /// The selector of the `setting` value for a session on
+  /// `session_provider`/`session_model_id`.
+  #[must_use]
+  pub fn of(setting: Option<&str>, session_provider: &str, session_model_id: &str) -> Self {
+    let Some(selector) = setting
+      .map(|selector| selector.trim().to_lowercase())
+      .filter(|selector| !selector.is_empty())
+    else {
+      return Self::Unset;
+    };
+    if canonical_match((session_provider, session_model_id), &selector) {
+      Self::SessionModel
+    } else {
+      Self::Other(selector)
     }
+  }
 }
 
 /// Why a set, different selector was not used.
 /// Discriminants are the fallback reason numbers in `bend/aux_fallback.bend`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FallbackReason {
-    /// `allowedModels` does not admit it (the daemon's guardrail).
-    NotAllowed = 0,
-    /// The list of available models could not be read.
-    ModelListFailed = 1,
-    /// No authenticated catalog model has this selector.
-    NotFound = 2,
-    /// The model's API key or headers did not resolve.
-    NoKey = 3,
-    /// The session's model collection does not serve it.
-    NotInSession = 4,
-    /// Its known context window is smaller than the request.
-    WindowTooSmall = 5,
+  /// `allowedModels` does not admit it (the daemon's guardrail).
+  NotAllowed = 0,
+  /// The list of available models could not be read.
+  ModelListFailed = 1,
+  /// No authenticated catalog model has this selector.
+  NotFound = 2,
+  /// The model's API key or headers did not resolve.
+  NoKey = 3,
+  /// The session's model collection does not serve it.
+  NotInSession = 4,
+  /// Its known context window is smaller than the request.
+  WindowTooSmall = 5,
 }
 
 /// A model the selector found, with its context window (`0`: unknown).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Found<T> {
-    pub model: T,
-    pub context_window: u64,
+  pub model: T,
+  pub context_window: u64,
 }
 
 /// Where a summarizer pass runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuxiliaryRoute<T> {
-    /// The selector is unset or names the session model: the session
-    /// model, with nothing to say.
-    Session,
-    /// The selector's model.
-    Routed(T),
-    /// The session model in place of the set selector, and why.
-    Fallback {
-        selector: String,
-        reason: FallbackReason,
-    },
+  /// The selector is unset or names the session model: the session
+  /// model, with nothing to say.
+  Session,
+  /// The selector's model.
+  Routed(T),
+  /// The session model in place of the set selector, and why.
+  Fallback {
+    selector: String,
+    reason: FallbackReason,
+  },
 }
 
 /// What the decision knows before the resolver's lookups
@@ -118,32 +118,32 @@ pub enum AuxiliaryRoute<T> {
 /// the named selector must run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Gate<'a> {
-    /// The session model runs, with nothing to say.
-    Session,
-    /// The session model runs in place of the named selector.
-    Fallback(&'a str, FallbackReason),
-    /// The lookups of the named selector decide.
-    Lookup(&'a str),
+  /// The session model runs, with nothing to say.
+  Session,
+  /// The session model runs in place of the named selector.
+  Fallback(&'a str, FallbackReason),
+  /// The lookups of the named selector decide.
+  Lookup(&'a str),
 }
 
 /// The fallback key of a reply (`p`, `s`, `r`); the purpose and the
 /// selector are the opaque 0 the requests send.
 fn read_reason(reader: &mut Reader<'_>) -> Result<FallbackReason, WireError> {
-    reader.nat()?;
-    reader.nat()?;
-    let at = 0;
-    match reader.nat()? {
-        0 => Ok(FallbackReason::NotAllowed),
-        1 => Ok(FallbackReason::ModelListFailed),
-        2 => Ok(FallbackReason::NotFound),
-        3 => Ok(FallbackReason::NoKey),
-        4 => Ok(FallbackReason::NotInSession),
-        5 => Ok(FallbackReason::WindowTooSmall),
-        _reason => Err(WireError::Malformed {
-            at,
-            expected: "a fallback reason",
-        }),
-    }
+  reader.nat()?;
+  reader.nat()?;
+  let at = 0;
+  match reader.nat()? {
+    0 => Ok(FallbackReason::NotAllowed),
+    1 => Ok(FallbackReason::ModelListFailed),
+    2 => Ok(FallbackReason::NotFound),
+    3 => Ok(FallbackReason::NoKey),
+    4 => Ok(FallbackReason::NotInSession),
+    5 => Ok(FallbackReason::WindowTooSmall),
+    _reason => Err(WireError::Malformed {
+      at,
+      expected: "a fallback reason",
+    }),
+  }
 }
 
 /// Check `allowedModels` only for another model, while encoding the
@@ -154,43 +154,43 @@ fn read_reason(reader: &mut Reader<'_>) -> Result<FallbackReason, WireError> {
 /// When the compiled core fails or answers out of shape: an inconsistent
 /// build ([`eukhe_bend::expect_core`]).
 fn gate<'a>(selector: &'a AuxiliarySelector, allowlist: Option<&[String]>) -> Gate<'a> {
-    let mut request = Writer::new();
-    request.tag(0).nat(0);
-    let name = match selector {
-        AuxiliarySelector::Unset => {
-            request.tag(0).bool(true);
-            None
-        }
-        AuxiliarySelector::SessionModel => {
-            request.tag(1).bool(true);
-            None
-        }
-        AuxiliarySelector::Other(name) => {
-            let allowed = allowlist.is_none_or(|list| crate::models::model_allowed(name, list));
-            request.tag(2).nat(0).bool(allowed);
-            Some(name.as_str())
-        }
+  let mut request = Writer::new();
+  request.tag(0).nat(0);
+  let name = match selector {
+    AuxiliarySelector::Unset => {
+      request.tag(0).bool(true);
+      None
+    }
+    AuxiliarySelector::SessionModel => {
+      request.tag(1).bool(true);
+      None
+    }
+    AuxiliarySelector::Other(name) => {
+      let allowed = allowlist.is_none_or(|list| crate::models::model_allowed(name, list));
+      request.tag(2).nat(0).bool(allowed);
+      Some(name.as_str())
+    }
+  };
+  Entry::AuxFallback.evaluate(&mut request, |reader| {
+    let out_of_shape = || WireError::Malformed {
+      at: 0,
+      expected: "a gate of the selector",
     };
-    Entry::AuxFallback.evaluate(&mut request, |reader| {
-        let out_of_shape = || WireError::Malformed {
-            at: 0,
-            expected: "a gate of the selector",
-        };
-        let decided = match (reader.tag_of(2, "a gate")?, name) {
-            (0, name) => match (reader.tag_of(3, "a route")?, name) {
-                (0, None) => Gate::Session,
-                (2, Some(name)) => Gate::Fallback(name, read_reason(reader)?),
-                (_route, _) => return Err(out_of_shape()),
-            },
-            (1, Some(name)) => {
-                reader.nat()?;
-                reader.nat()?;
-                Gate::Lookup(name)
-            }
-            (_gate, _) => return Err(out_of_shape()),
-        };
-        Ok(decided)
-    })
+    let decided = match (reader.tag_of(2, "a gate")?, name) {
+      (0, name) => match (reader.tag_of(3, "a route")?, name) {
+        (0, None) => Gate::Session,
+        (2, Some(name)) => Gate::Fallback(name, read_reason(reader)?),
+        (_route, _) => return Err(out_of_shape()),
+      },
+      (1, Some(name)) => {
+        reader.nat()?;
+        reader.nat()?;
+        Gate::Lookup(name)
+      }
+      (_gate, _) => return Err(out_of_shape()),
+    };
+    Ok(decided)
+  })
 }
 
 /// The route of an admitted selector once its lookups ran: `found` is the
@@ -205,26 +205,26 @@ fn gate<'a>(selector: &'a AuxiliarySelector, allowlist: Option<&[String]>) -> Ga
 /// When the compiled core fails or answers out of shape: an inconsistent
 /// build ([`eukhe_bend::expect_core`]).
 pub(crate) fn settle<T>(
-    found: Result<Found<T>, FallbackReason>,
-    required_context_tokens: Option<u64>,
+  found: Result<Found<T>, FallbackReason>,
+  required_context_tokens: Option<u64>,
 ) -> Result<T, FallbackReason> {
-    let mut request = Writer::new();
-    request.tag(1).tag(1).nat(0).nat(0);
-    match &found {
-        Err(reason) => request.tag(0).nat(*reason as u64),
-        Ok(found) => request.tag(1).nat(found.context_window.min(NAT_MAX)),
-    };
-    request.nat(required_context_tokens.unwrap_or(0).min(NAT_MAX));
-    Entry::AuxFallback.evaluate(&mut request, |reader| {
-        match (reader.tag_of(3, "a route")?, found) {
-            (1, Ok(found)) => Ok(Ok(found.model)),
-            (2, _) => Ok(Err(read_reason(reader)?)),
-            (_route, _) => Err(WireError::Malformed {
-                at: 0,
-                expected: "the route of a looked-up selector",
-            }),
-        }
-    })
+  let mut request = Writer::new();
+  request.tag(1).tag(1).nat(0).nat(0);
+  match &found {
+    Err(reason) => request.tag(0).nat(*reason as u64),
+    Ok(found) => request.tag(1).nat(found.context_window.min(NAT_MAX)),
+  };
+  request.nat(required_context_tokens.unwrap_or(0).min(NAT_MAX));
+  Entry::AuxFallback.evaluate(&mut request, |reader| {
+    match (reader.tag_of(3, "a route")?, found) {
+      (1, Ok(found)) => Ok(Ok(found.model)),
+      (2, _) => Ok(Err(read_reason(reader)?)),
+      (_route, _) => Err(WireError::Malformed {
+        at: 0,
+        expected: "the route of a looked-up selector",
+      }),
+    }
+  })
 }
 
 /// Decide where a summarizer pass runs, with the checks in their order:
@@ -237,30 +237,30 @@ pub(crate) fn settle<T>(
 /// `find` runs only when the gate asks for the lookups, and the request
 /// is counted only for a found model.
 pub fn decide_auxiliary_route<T>(
-    selector: &AuxiliarySelector,
-    allowlist: Option<&[String]>,
-    required_context_tokens: impl FnOnce(&T) -> Option<u64>,
-    find: impl FnOnce(&str) -> Result<Found<T>, FallbackReason>,
+  selector: &AuxiliarySelector,
+  allowlist: Option<&[String]>,
+  required_context_tokens: impl FnOnce(&T) -> Option<u64>,
+  find: impl FnOnce(&str) -> Result<Found<T>, FallbackReason>,
 ) -> AuxiliaryRoute<T> {
-    let (name, reason) = match gate(selector, allowlist) {
-        Gate::Session => return AuxiliaryRoute::Session,
-        Gate::Fallback(name, reason) => (name, reason),
-        Gate::Lookup(name) => {
-            let found = find(name);
-            let required = found
-                .as_ref()
-                .ok()
-                .and_then(|found| required_context_tokens(&found.model));
-            match settle(found, required) {
-                Ok(model) => return AuxiliaryRoute::Routed(model),
-                Err(reason) => (name, reason),
-            }
-        }
-    };
-    AuxiliaryRoute::Fallback {
-        selector: name.to_owned(),
-        reason,
+  let (name, reason) = match gate(selector, allowlist) {
+    Gate::Session => return AuxiliaryRoute::Session,
+    Gate::Fallback(name, reason) => (name, reason),
+    Gate::Lookup(name) => {
+      let found = find(name);
+      let required = found
+        .as_ref()
+        .ok()
+        .and_then(|found| required_context_tokens(&found.model));
+      match settle(found, required) {
+        Ok(model) => return AuxiliaryRoute::Routed(model),
+        Err(reason) => (name, reason),
+      }
     }
+  };
+  AuxiliaryRoute::Fallback {
+    selector: name.to_owned(),
+    reason,
+  }
 }
 
 /// The fallbacks one session has shown. Each distinct purpose, selector
@@ -271,55 +271,55 @@ pub fn decide_auxiliary_route<T>(
 /// again once.
 #[derive(Debug, Default)]
 pub struct AuxiliaryNotices {
-    shown: Mutex<HashSet<(String, String, FallbackReason)>>,
+  shown: Mutex<HashSet<(String, String, FallbackReason)>>,
 }
 
 impl AuxiliaryNotices {
-    /// The notice text of `route` for `purpose` (e.g. "compaction summary")
-    /// when it is a fallback this session has not shown yet; `None`
-    /// otherwise. `session_model` is the `provider/model-id` that ran the
-    /// pass; `source` is where the auxiliary role's selector came from
-    /// (`auxiliaryModel`, or `modelRoles.all`), which the text names. The
-    /// text names the selector and the reason, never auth details: those
-    /// can hold credential material (TS `CodeQL` `js/clear-text-logging`).
-    pub fn take<T>(
-        &self,
-        purpose: &str,
-        route: &AuxiliaryRoute<T>,
-        session_model: &str,
-        source: RoleSource,
-    ) -> Option<String> {
-        let AuxiliaryRoute::Fallback { selector, reason } = route else {
-            return None;
-        };
-        let fresh = self
-            .shown
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert((purpose.to_owned(), selector.clone(), *reason));
-        if !fresh {
-            return None;
-        }
-        let why = match reason {
-            FallbackReason::NotAllowed => "allowedModels does not include it",
-            FallbackReason::ModelListFailed => "the list of available models could not be read",
-            FallbackReason::NotFound => "no model with a configured key has this name",
-            FallbackReason::NoKey => "its API key could not be found",
-            FallbackReason::NotInSession => "the session's model list does not include it",
-            FallbackReason::WindowTooSmall => "its context window is too small for the request",
-        };
-        // A fallback needs a selector, so `Default` (no selector) never
-        // reaches here; it reads as the role's own setting.
-        let named = match source {
-            RoleSource::All => format!("The all-roles model \"{selector}\" (modelRoles.all)"),
-            RoleSource::Own | RoleSource::Default => {
-                format!("The auxiliaryModel setting \"{selector}\"")
-            }
-        };
-        Some(format!(
-            "{named} was not used for the {purpose}: {why}. The session model {session_model} ran it."
-        ))
+  /// The notice text of `route` for `purpose` (e.g. "compaction summary")
+  /// when it is a fallback this session has not shown yet; `None`
+  /// otherwise. `session_model` is the `provider/model-id` that ran the
+  /// pass; `source` is where the auxiliary role's selector came from
+  /// (`auxiliaryModel`, or `modelRoles.all`), which the text names. The
+  /// text names the selector and the reason, never auth details: those
+  /// can hold credential material (TS `CodeQL` `js/clear-text-logging`).
+  pub fn take<T>(
+    &self,
+    purpose: &str,
+    route: &AuxiliaryRoute<T>,
+    session_model: &str,
+    source: RoleSource,
+  ) -> Option<String> {
+    let AuxiliaryRoute::Fallback { selector, reason } = route else {
+      return None;
+    };
+    let fresh = self
+      .shown
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .insert((purpose.to_owned(), selector.clone(), *reason));
+    if !fresh {
+      return None;
     }
+    let why = match reason {
+      FallbackReason::NotAllowed => "allowedModels does not include it",
+      FallbackReason::ModelListFailed => "the list of available models could not be read",
+      FallbackReason::NotFound => "no model with a configured key has this name",
+      FallbackReason::NoKey => "its API key could not be found",
+      FallbackReason::NotInSession => "the session's model list does not include it",
+      FallbackReason::WindowTooSmall => "its context window is too small for the request",
+    };
+    // A fallback needs a selector, so `Default` (no selector) never
+    // reaches here; it reads as the role's own setting.
+    let named = match source {
+      RoleSource::All => format!("The all-roles model \"{selector}\" (modelRoles.all)"),
+      RoleSource::Own | RoleSource::Default => {
+        format!("The auxiliaryModel setting \"{selector}\"")
+      }
+    };
+    Some(format!(
+      "{named} was not used for the {purpose}: {why}. The session model {session_model} ran it."
+    ))
+  }
 }
 
 /// Show the notice `text` as a display-only row of `conversation`. It is a
@@ -328,7 +328,7 @@ impl AuxiliaryNotices {
 /// conversation). A row that cannot be submitted is logged: it has no
 /// other place to go.
 pub async fn show_auxiliary_notice(conversation: &Conversation, text: String, cx: &Context) {
-    show_notice_row(conversation, AUXILIARY_MODEL_NOTICE_CUSTOM_TYPE, text, cx).await;
+  show_notice_row(conversation, AUXILIARY_MODEL_NOTICE_CUSTOM_TYPE, text, cx).await;
 }
 
 /// Show the notice `text` as a display-only row of `custom_type` (one of
@@ -336,15 +336,15 @@ pub async fn show_auxiliary_notice(conversation: &Conversation, text: String, cx
 /// `conversation`, as [`show_auxiliary_notice`] does.
 #[tracing::instrument(skip_all, fields(custom_type = %custom_type))]
 pub(crate) async fn show_notice_row(
-    conversation: &Conversation,
-    custom_type: &str,
-    text: String,
-    cx: &Context,
+  conversation: &Conversation,
+  custom_type: &str,
+  text: String,
+  cx: &Context,
 ) {
-    let notice = crate::durable::rlm::CustomNotice::new(custom_type, text, true, None);
-    if let Err(error) = notice.submit(conversation, cx).await {
-        tracing::warn!(%error, custom_type, "notice row not delivered");
-    }
+  let notice = crate::durable::rlm::CustomNotice::new(custom_type, text, true, None);
+  if let Err(error) = notice.submit(conversation, cx).await {
+    tracing::warn!(%error, custom_type, "notice row not delivered");
+  }
 }
 
 /// Where a compaction summary runs: the model, the key it sends (the
@@ -353,10 +353,10 @@ pub(crate) async fn show_notice_row(
 /// apiKey, headers }`), and the notice text to show, if any.
 #[derive(Debug, Clone)]
 pub struct AuxiliaryResolution {
-    pub model: Model,
-    pub api_key: Option<String>,
-    pub headers: Option<BTreeMap<String, String>>,
-    pub notice: Option<String>,
+  pub model: Model,
+  pub api_key: Option<String>,
+  pub headers: Option<BTreeMap<String, String>>,
+  pub notice: Option<String>,
 }
 
 /// Resolve a compaction summary's model through the auxiliary role's model
@@ -373,72 +373,72 @@ pub struct AuxiliaryResolution {
 /// headers exactly like them.
 #[must_use]
 pub fn resolve_auxiliary_model(
-    context: &AuxiliaryModelContext,
-    models: &Models,
-    notices: &AuxiliaryNotices,
-    purpose: &str,
-    session_model: &Model,
-    required_context_tokens: impl FnOnce(&Model) -> Option<u64>,
+  context: &AuxiliaryModelContext,
+  models: &Models,
+  notices: &AuxiliaryNotices,
+  purpose: &str,
+  session_model: &Model,
+  required_context_tokens: impl FnOnce(&Model) -> Option<u64>,
 ) -> AuxiliaryResolution {
-    let settings = crate::settings::SettingsManager::create(&context.cwd, &context.agent_dir);
-    let role = role_model(settings.cvars(), ModelRole::Auxiliary);
-    let selector = AuxiliarySelector::of(
-        role.selector.as_deref(),
-        session_model.provider.as_str(),
-        &session_model.id,
-    );
-    let auth = crate::auth::AuthStorage::create(&context.agent_dir);
-    let mut registry =
-        crate::models::ModelRegistry::create(auth, context.agent_dir.join("models.json"));
-    let route = decide_auxiliary_route(
-        &selector,
-        settings.get_allowed_models().as_deref(),
-        |(model, _, _): &(Model, Option<String>, Option<BTreeMap<String, String>>)| {
-            required_context_tokens(model)
-        },
-        |selector| {
-            let model = registry
-                .get_rlm_searchable_models()
-                .into_iter()
-                .find(|model| canonical_match(model_key(model), selector))
-                .cloned()
-                .ok_or(FallbackReason::NotFound)?;
-            let resolved = registry.get_api_key_and_headers(&model);
-            if !resolved.ok {
-                return Err(FallbackReason::NoKey);
-            }
-            let served = models
-                .get_model(&model.provider, &model.id)
-                .ok_or(FallbackReason::NotInSession)?;
-            Ok(Found {
-                context_window: model.context_window,
-                model: (served, resolved.api_key, resolved.headers),
-            })
-        },
-    );
-    let notice = notices.take(
-        purpose,
-        &route,
-        &format!("{}/{}", session_model.provider, session_model.id),
-        role.source,
-    );
-    match route {
-        AuxiliaryRoute::Routed((model, api_key, headers)) => AuxiliaryResolution {
-            model,
-            api_key,
-            headers,
-            notice,
-        },
-        AuxiliaryRoute::Session | AuxiliaryRoute::Fallback { .. } => {
-            let legacy = crate::durable::rlm::refine::legacy_model(session_model);
-            AuxiliaryResolution {
-                model: session_model.clone(),
-                api_key: None,
-                headers: registry.get_api_key_and_headers(&legacy).headers,
-                notice,
-            }
-        }
+  let settings = crate::settings::SettingsManager::create(&context.cwd, &context.agent_dir);
+  let role = role_model(settings.cvars(), ModelRole::Auxiliary);
+  let selector = AuxiliarySelector::of(
+    role.selector.as_deref(),
+    session_model.provider.as_str(),
+    &session_model.id,
+  );
+  let auth = crate::auth::AuthStorage::create(&context.agent_dir);
+  let mut registry =
+    crate::models::ModelRegistry::create(auth, context.agent_dir.join("models.json"));
+  let route = decide_auxiliary_route(
+    &selector,
+    settings.get_allowed_models().as_deref(),
+    |(model, _, _): &(Model, Option<String>, Option<BTreeMap<String, String>>)| {
+      required_context_tokens(model)
+    },
+    |selector| {
+      let model = registry
+        .get_rlm_searchable_models()
+        .into_iter()
+        .find(|model| canonical_match(model_key(model), selector))
+        .cloned()
+        .ok_or(FallbackReason::NotFound)?;
+      let resolved = registry.get_api_key_and_headers(&model);
+      if !resolved.ok {
+        return Err(FallbackReason::NoKey);
+      }
+      let served = models
+        .get_model(&model.provider, &model.id)
+        .ok_or(FallbackReason::NotInSession)?;
+      Ok(Found {
+        context_window: model.context_window,
+        model: (served, resolved.api_key, resolved.headers),
+      })
+    },
+  );
+  let notice = notices.take(
+    purpose,
+    &route,
+    &format!("{}/{}", session_model.provider, session_model.id),
+    role.source,
+  );
+  match route {
+    AuxiliaryRoute::Routed((model, api_key, headers)) => AuxiliaryResolution {
+      model,
+      api_key,
+      headers,
+      notice,
+    },
+    AuxiliaryRoute::Session | AuxiliaryRoute::Fallback { .. } => {
+      let legacy = crate::durable::rlm::refine::legacy_model(session_model);
+      AuxiliaryResolution {
+        model: session_model.clone(),
+        api_key: None,
+        headers: registry.get_api_key_and_headers(&legacy).headers,
+        notice,
+      }
     }
+  }
 }
 
 #[cfg(test)]

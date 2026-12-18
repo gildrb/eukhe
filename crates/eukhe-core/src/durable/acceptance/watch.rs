@@ -12,11 +12,11 @@ use super::ops::acceptance_state;
 pub type AcceptanceUpdates = DocumentUpdates<AcceptanceState>;
 
 impl Snapshot for AcceptanceState {
-    const KIND: &'static str = ACCEPTANCE_DOC_KIND;
+  const KIND: &'static str = ACCEPTANCE_DOC_KIND;
 
-    async fn read(harness: &Harness, id: ConversationId, cx: &Context) -> SessionResult<Self> {
-        acceptance_state(harness, id, cx).await
-    }
+  async fn read(harness: &Harness, id: ConversationId, cx: &Context) -> SessionResult<Self> {
+    acceptance_state(harness, id, cx).await
+  }
 }
 
 /// Watch the acceptance of `conversation_id`: the current state first,
@@ -26,9 +26,9 @@ impl Snapshot for AcceptanceState {
 ///
 /// The Session is closed.
 pub fn watch_acceptance_updates(
-    harness: &Harness,
-    conversation_id: ConversationId,
-    cx: &Context,
+  harness: &Harness,
+  conversation_id: ConversationId,
+  cx: &Context,
 ) -> SessionResult<AcceptanceUpdates> {
-    watch(harness, conversation_id, cx)
+  watch(harness, conversation_id, cx)
 }

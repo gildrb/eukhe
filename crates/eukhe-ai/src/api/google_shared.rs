@@ -23,7 +23,7 @@ use std::sync::Arc;
 
 use eukhe_chord::context::AbortSignal;
 use eukhe_types::pi_ai::{
-    JsonObject, JsonValue, Model, ModelThinkingLevel, StopReason, ThinkingLevel, Tool,
+  JsonObject, JsonValue, Model, ModelThinkingLevel, StopReason, ThinkingLevel, Tool,
 };
 use serde_json::json;
 
@@ -42,53 +42,53 @@ pub(crate) use stream::{run_google_stream, GENERATIVE_AI, VERTEX};
 /// enum values (TS `GoogleApiThinkingLevel`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum GoogleApiThinkingLevel {
-    #[serde(rename = "THINKING_LEVEL_UNSPECIFIED")]
-    ThinkingLevelUnspecified,
-    #[serde(rename = "MINIMAL")]
-    Minimal,
-    #[serde(rename = "LOW")]
-    Low,
-    #[serde(rename = "MEDIUM")]
-    Medium,
-    #[serde(rename = "HIGH")]
-    High,
+  #[serde(rename = "THINKING_LEVEL_UNSPECIFIED")]
+  ThinkingLevelUnspecified,
+  #[serde(rename = "MINIMAL")]
+  Minimal,
+  #[serde(rename = "LOW")]
+  Low,
+  #[serde(rename = "MEDIUM")]
+  Medium,
+  #[serde(rename = "HIGH")]
+  High,
 }
 
 impl GoogleApiThinkingLevel {
-    /// The wire value.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::ThinkingLevelUnspecified => "THINKING_LEVEL_UNSPECIFIED",
-            Self::Minimal => "MINIMAL",
-            Self::Low => "LOW",
-            Self::Medium => "MEDIUM",
-            Self::High => "HIGH",
-        }
+  /// The wire value.
+  #[must_use]
+  pub const fn as_str(self) -> &'static str {
+    match self {
+      Self::ThinkingLevelUnspecified => "THINKING_LEVEL_UNSPECIFIED",
+      Self::Minimal => "MINIMAL",
+      Self::Low => "LOW",
+      Self::Medium => "MEDIUM",
+      Self::High => "HIGH",
     }
+  }
 }
 
 /// TS `ResolvedGoogleThinkingLevel = Exclude<ThinkingLevel, "xhigh" | "max">`.
 /// Discriminants are the four level tags of the compiled Google budget rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResolvedGoogleThinkingLevel {
-    Minimal = 0,
-    Low = 1,
-    Medium = 2,
-    High = 3,
+  Minimal = 0,
+  Low = 1,
+  Medium = 2,
+  High = 3,
 }
 
 impl ResolvedGoogleThinkingLevel {
-    /// The pi level name.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Minimal => "minimal",
-            Self::Low => "low",
-            Self::Medium => "medium",
-            Self::High => "high",
-        }
+  /// The pi level name.
+  #[must_use]
+  pub const fn as_str(self) -> &'static str {
+    match self {
+      Self::Minimal => "minimal",
+      Self::Low => "low",
+      Self::Medium => "medium",
+      Self::High => "high",
     }
+  }
 }
 
 /// Resolve a supported pi level or model-specific Google mapping to a
@@ -98,32 +98,34 @@ impl ResolvedGoogleThinkingLevel {
 ///
 /// When the model maps `level` to a value that is not a standard Google level.
 pub fn resolve_google_thinking_level(
-    model: &Model,
-    level: ThinkingLevel,
+  model: &Model,
+  level: ThinkingLevel,
 ) -> Result<ResolvedGoogleThinkingLevel, Thrown> {
-    // `undefined` when the key is absent, `null` when mapped to null.
-    let default = Cow::Borrowed(level.as_str());
-    let (resolved, mapped) = match thinking_level_map(model)
-        .and_then(|map| map.get(&ModelThinkingLevel::from(level)))
-        .map(Option::as_deref)
-    {
-        Some(Some(value)) => (Cow::Owned(value.to_lowercase()), value),
-        Some(None) => (default, "null"),
-        None => (default, "undefined"),
-    };
-    match resolved.as_ref() {
-        "minimal" => Ok(ResolvedGoogleThinkingLevel::Minimal),
-        "low" => Ok(ResolvedGoogleThinkingLevel::Low),
-        "medium" => Ok(ResolvedGoogleThinkingLevel::Medium),
-        "high" => Ok(ResolvedGoogleThinkingLevel::High),
-        _ => Err(ErrorObject::new(format!(
-            "Unsupported Google thinking level mapping for {}/{}: {} -> {mapped}",
-            model.provider,
-            model.id,
-            level.as_str()
-        ))
-        .thrown()),
-    }
+  // `undefined` when the key is absent, `null` when mapped to null.
+  let default = Cow::Borrowed(level.as_str());
+  let (resolved, mapped) = match thinking_level_map(model)
+    .and_then(|map| map.get(&ModelThinkingLevel::from(level)))
+    .map(Option::as_deref)
+  {
+    Some(Some(value)) => (Cow::Owned(value.to_lowercase()), value),
+    Some(None) => (default, "null"),
+    None => (default, "undefined"),
+  };
+  match resolved.as_ref() {
+    "minimal" => Ok(ResolvedGoogleThinkingLevel::Minimal),
+    "low" => Ok(ResolvedGoogleThinkingLevel::Low),
+    "medium" => Ok(ResolvedGoogleThinkingLevel::Medium),
+    "high" => Ok(ResolvedGoogleThinkingLevel::High),
+    _ => Err(
+      ErrorObject::new(format!(
+        "Unsupported Google thinking level mapping for {}/{}: {} -> {mapped}",
+        model.provider,
+        model.id,
+        level.as_str()
+      ))
+      .thrown(),
+    ),
+  }
 }
 
 /// Whether this model uses Gemini's discrete `thinkingLevel` control instead
@@ -133,20 +135,20 @@ pub fn resolve_google_thinking_level(
 /// `thinkingLevelMap`; this only selects the Google wire format.
 #[must_use]
 pub fn uses_google_thinking_level(model: &Model) -> bool {
-    eukhe_bend::rules::model_facts::flag(Quirks::of(model).google_thinking_level(), false)
+  eukhe_bend::rules::model_facts::flag(Quirks::of(model).google_thinking_level(), false)
 }
 
 /// TS `toGoogleThinkingLevel`.
 #[must_use]
 pub const fn to_google_thinking_level(
-    level: ResolvedGoogleThinkingLevel,
+  level: ResolvedGoogleThinkingLevel,
 ) -> GoogleApiThinkingLevel {
-    match level {
-        ResolvedGoogleThinkingLevel::Minimal => GoogleApiThinkingLevel::Minimal,
-        ResolvedGoogleThinkingLevel::Low => GoogleApiThinkingLevel::Low,
-        ResolvedGoogleThinkingLevel::Medium => GoogleApiThinkingLevel::Medium,
-        ResolvedGoogleThinkingLevel::High => GoogleApiThinkingLevel::High,
-    }
+  match level {
+    ResolvedGoogleThinkingLevel::Minimal => GoogleApiThinkingLevel::Minimal,
+    ResolvedGoogleThinkingLevel::Low => GoogleApiThinkingLevel::Low,
+    ResolvedGoogleThinkingLevel::Medium => GoogleApiThinkingLevel::Medium,
+    ResolvedGoogleThinkingLevel::High => GoogleApiThinkingLevel::High,
+  }
 }
 
 /// TS `getDisabledGoogleThinkingConfig`: the `ThinkingConfig` that turns
@@ -157,14 +159,14 @@ pub const fn to_google_thinking_level(
 ///
 /// When the fallback level has an unsupported mapping.
 pub fn get_disabled_google_thinking_config(model: &Model) -> Result<JsonValue, Thrown> {
-    if let Some(fallback) = uses_google_thinking_level(model)
-        .then(|| clamp_thinking_level(model, ModelThinkingLevel::Off).reasoning())
-        .flatten()
-    {
-        let resolved = resolve_google_thinking_level(model, fallback)?;
-        return Ok(json!({ "thinkingLevel": to_google_thinking_level(resolved) }));
-    }
-    Ok(json!({ "includeThoughts": false, "thinkingBudget": 0 }))
+  if let Some(fallback) = uses_google_thinking_level(model)
+    .then(|| clamp_thinking_level(model, ModelThinkingLevel::Off).reasoning())
+    .flatten()
+  {
+    let resolved = resolve_google_thinking_level(model, fallback)?;
+    return Ok(json!({ "thinkingLevel": to_google_thinking_level(resolved) }));
+  }
+  Ok(json!({ "includeThoughts": false, "thinkingBudget": 0 }))
 }
 
 /// Determines whether a streamed Gemini `Part` should be treated as
@@ -185,7 +187,7 @@ pub fn get_disabled_google_thinking_config(model: &Model) -> Result<JsonValue, T
 /// See: <https://ai.google.dev/gemini-api/docs/thought-signatures>
 #[must_use]
 pub fn is_thinking_part(thought: Option<&JsonValue>, _thought_signature: Option<&str>) -> bool {
-    thought == Some(&JsonValue::Bool(true))
+  thought == Some(&JsonValue::Bool(true))
 }
 
 /// Retain thought signatures during streaming.
@@ -196,26 +198,26 @@ pub fn is_thinking_part(thought: Option<&JsonValue>, _thought_signature: Option<
 /// across distinct response parts.
 #[must_use]
 pub fn retain_thought_signature(
-    existing: Option<String>,
-    incoming: Option<&str>,
+  existing: Option<String>,
+  incoming: Option<&str>,
 ) -> Option<String> {
-    incoming
-        .filter(|value| !value.is_empty())
-        .map(str::to_owned)
-        .or(existing)
+  incoming
+    .filter(|value| !value.is_empty())
+    .map(str::to_owned)
+    .or(existing)
 }
 
 /// Thought signatures must be base64 for Google APIs (`TYPE_BYTES`).
 fn is_valid_thought_signature(signature: &str) -> bool {
-    // /^[A-Za-z0-9+/]+={0,2}$/
-    let body = signature.trim_end_matches('=');
-    let padding = signature.len() - body.len();
-    !body.is_empty()
-        && signature.len().is_multiple_of(4)
-        && padding <= 2
-        && body
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'+' || byte == b'/')
+  // /^[A-Za-z0-9+/]+={0,2}$/
+  let body = signature.trim_end_matches('=');
+  let padding = signature.len() - body.len();
+  !body.is_empty()
+    && signature.len().is_multiple_of(4)
+    && padding <= 2
+    && body
+      .bytes()
+      .all(|byte| byte.is_ascii_alphanumeric() || byte == b'+' || byte == b'/')
 }
 
 /// Whether a model behind a Google API carries the tool-call id in its
@@ -224,7 +226,7 @@ fn is_valid_thought_signature(signature: &str) -> bool {
 /// a model the rulebook does not name carries none.
 #[must_use]
 pub fn requires_tool_call_id(model: &Model) -> bool {
-    eukhe_bend::rules::model_facts::flag(Quirks::of(model).google_tool_call_ids(), false)
+  eukhe_bend::rules::model_facts::flag(Quirks::of(model).google_tool_call_ids(), false)
 }
 
 /// Whether a tool result's images go inside `functionResponse.parts`: the
@@ -232,48 +234,48 @@ pub fn requires_tool_call_id(model: &Model) -> bool {
 /// says no: its images go into a separate user turn); a model the rulebook
 /// does not name takes them inside.
 fn supports_multimodal_function_response(model: &Model) -> bool {
-    eukhe_bend::rules::model_facts::flag(
-        Quirks::of(model).google_multimodal_function_response(),
-        true,
-    )
+  eukhe_bend::rules::model_facts::flag(
+    Quirks::of(model).google_multimodal_function_response(),
+    true,
+  )
 }
 
 const JSON_SCHEMA_META_DECLARATIONS: [&str; 8] = [
-    "$schema",
-    "$id",
-    "$anchor",
-    "$dynamicAnchor",
-    "$vocabulary",
-    "$comment",
-    "$defs",
-    // pre-draft-2019-09 equivalent of $defs
-    "definitions",
+  "$schema",
+  "$id",
+  "$anchor",
+  "$dynamicAnchor",
+  "$vocabulary",
+  "$comment",
+  "$defs",
+  // pre-draft-2019-09 equivalent of $defs
+  "definitions",
 ];
 
 /// Strip meta-declarations from a schema object. Arrays and primitives are
 /// returned unchanged (objects nested inside arrays are not visited).
 fn sanitize_for_open_api(schema: &JsonValue) -> JsonValue {
-    let JsonValue::Object(object) = schema else {
-        return schema.clone();
-    };
-    JsonValue::Object(
-        object
-            .iter()
-            .filter(|(key, _)| !JSON_SCHEMA_META_DECLARATIONS.contains(&key.as_str()))
-            .map(|(key, value)| (key.clone(), sanitize_for_open_api(value)))
-            .collect(),
-    )
+  let JsonValue::Object(object) = schema else {
+    return schema.clone();
+  };
+  JsonValue::Object(
+    object
+      .iter()
+      .filter(|(key, _)| !JSON_SCHEMA_META_DECLARATIONS.contains(&key.as_str()))
+      .map(|(key, value)| (key.clone(), sanitize_for_open_api(value)))
+      .collect(),
+  )
 }
 
 /// Which schema field `convert_tools` fills (TS `useParameters`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolSchemaField {
-    /// `parametersJsonSchema`: full JSON Schema (anyOf, oneOf, const, ...).
-    ParametersJsonSchema,
-    /// Legacy `parameters` (`OpenAPI` 3.03 Schema), meta keys stripped. Needed
-    /// for Cloud Code Assist with Claude models, where the API translates
-    /// `parameters` into Anthropic's `input_schema`.
-    Parameters,
+  /// `parametersJsonSchema`: full JSON Schema (anyOf, oneOf, const, ...).
+  ParametersJsonSchema,
+  /// Legacy `parameters` (`OpenAPI` 3.03 Schema), meta keys stripped. Needed
+  /// for Cloud Code Assist with Claude models, where the API translates
+  /// `parameters` into Anthropic's `input_schema`.
+  Parameters,
 }
 
 /// Convert tools to Gemini function declarations format. `None` for an
@@ -283,79 +285,79 @@ pub enum ToolSchemaField {
 ///
 /// When a tool requires strict sampling that cannot be provided.
 pub fn convert_tools(
-    tools: &[Tool],
-    field: ToolSchemaField,
-    strict_plan: &StrictPlan,
+  tools: &[Tool],
+  field: ToolSchemaField,
+  strict_plan: &StrictPlan,
 ) -> Result<Option<Vec<JsonValue>>, Thrown> {
-    Ok(google_tools(tools, field, strict_plan)?.map(|(tools, _)| tools))
+  Ok(google_tools(tools, field, strict_plan)?.map(|(tools, _)| tools))
 }
 
 /// The request needs both the declarations and whether any declaration
 /// actually used strict sampling after the provider's cap.
 fn google_tools(
-    tools: &[Tool],
-    field: ToolSchemaField,
-    strict_plan: &StrictPlan,
+  tools: &[Tool],
+  field: ToolSchemaField,
+  strict_plan: &StrictPlan,
 ) -> Result<Option<(Vec<JsonValue>, bool)>, Thrown> {
-    if tools.is_empty() {
-        return Ok(None);
+  if tools.is_empty() {
+    return Ok(None);
+  }
+  let mut any_strict = false;
+  let mut declarations = Vec::with_capacity(tools.len());
+  for tool in tools {
+    let (strict, parameters) = strict_plan.parameters(tool)?;
+    any_strict |= strict;
+    let mut declaration = JsonObject::new();
+    declaration.insert("name".into(), tool.name.clone().into());
+    declaration.insert("description".into(), tool.description.clone().into());
+    match field {
+      ToolSchemaField::Parameters => {
+        declaration.insert("parameters".into(), sanitize_for_open_api(&parameters));
+      }
+      ToolSchemaField::ParametersJsonSchema => {
+        declaration.insert("parametersJsonSchema".into(), parameters);
+      }
     }
-    let mut any_strict = false;
-    let mut declarations = Vec::with_capacity(tools.len());
-    for tool in tools {
-        let (strict, parameters) = strict_plan.parameters(tool)?;
-        any_strict |= strict;
-        let mut declaration = JsonObject::new();
-        declaration.insert("name".into(), tool.name.clone().into());
-        declaration.insert("description".into(), tool.description.clone().into());
-        match field {
-            ToolSchemaField::Parameters => {
-                declaration.insert("parameters".into(), sanitize_for_open_api(&parameters));
-            }
-            ToolSchemaField::ParametersJsonSchema => {
-                declaration.insert("parametersJsonSchema".into(), parameters);
-            }
-        }
-        declarations.push(JsonValue::Object(declaration));
-    }
-    let mut group = JsonObject::new();
-    group.insert(
-        "functionDeclarations".into(),
-        JsonValue::Array(declarations),
-    );
-    Ok(Some((vec![JsonValue::Object(group)], any_strict)))
+    declarations.push(JsonValue::Object(declaration));
+  }
+  let mut group = JsonObject::new();
+  group.insert(
+    "functionDeclarations".into(),
+    JsonValue::Array(declarations),
+  );
+  Ok(Some((vec![JsonValue::Object(group)], any_strict)))
 }
 
 /// The SDK `FunctionCallingConfigMode` values pi-ai sends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FunctionCallingConfigMode {
-    Auto,
-    None,
-    Any,
-    Validated,
+  Auto,
+  None,
+  Any,
+  Validated,
 }
 
 impl FunctionCallingConfigMode {
-    /// The wire value.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Auto => "AUTO",
-            Self::None => "NONE",
-            Self::Any => "ANY",
-            Self::Validated => "VALIDATED",
-        }
+  /// The wire value.
+  #[must_use]
+  pub const fn as_str(self) -> &'static str {
+    match self {
+      Self::Auto => "AUTO",
+      Self::None => "NONE",
+      Self::Any => "ANY",
+      Self::Validated => "VALIDATED",
     }
+  }
 }
 
 /// Map a tool choice string to Gemini `FunctionCallingConfigMode`.
 #[must_use]
 pub fn map_tool_choice(choice: &str) -> FunctionCallingConfigMode {
-    match choice {
-        "none" => FunctionCallingConfigMode::None,
-        "any" => FunctionCallingConfigMode::Any,
-        _ => FunctionCallingConfigMode::Auto,
-    }
+  match choice {
+    "none" => FunctionCallingConfigMode::None,
+    "any" => FunctionCallingConfigMode::Any,
+    _ => FunctionCallingConfigMode::Auto,
+  }
 }
 
 /// TS `resolveGoogleFunctionCallingMode`.
@@ -364,33 +366,33 @@ pub fn map_tool_choice(choice: &str) -> FunctionCallingConfigMode {
 ///
 /// When a tool requires strict sampling that cannot be provided.
 pub fn resolve_google_function_calling_mode(
-    tools: &[Tool],
-    tool_choice: Option<&str>,
-    strict_plan: &StrictPlan,
+  tools: &[Tool],
+  tool_choice: Option<&str>,
+  strict_plan: &StrictPlan,
 ) -> Result<Option<FunctionCallingConfigMode>, Thrown> {
-    let mut use_strict_mode = false;
-    for tool in tools {
-        if strict_plan.resolve(tool, None)? == Some(true) {
-            use_strict_mode = true;
-            break;
-        }
+  let mut use_strict_mode = false;
+  for tool in tools {
+    if strict_plan.resolve(tool, None)? == Some(true) {
+      use_strict_mode = true;
+      break;
     }
-    Ok(function_calling_mode(tool_choice, use_strict_mode))
+  }
+  Ok(function_calling_mode(tool_choice, use_strict_mode))
 }
 
 fn function_calling_mode(
-    tool_choice: Option<&str>,
-    use_strict_mode: bool,
+  tool_choice: Option<&str>,
+  use_strict_mode: bool,
 ) -> Option<FunctionCallingConfigMode> {
-    // JS truthiness: an empty string means no choice. Explicit none/any
-    // take precedence over strict mode; auto and no choice do not.
-    let choice = tool_choice
-        .filter(|choice| !choice.is_empty())
-        .map(map_tool_choice);
-    if use_strict_mode && matches!(choice, None | Some(FunctionCallingConfigMode::Auto)) {
-        return Some(FunctionCallingConfigMode::Validated);
-    }
-    choice
+  // JS truthiness: an empty string means no choice. Explicit none/any
+  // take precedence over strict mode; auto and no choice do not.
+  let choice = tool_choice
+    .filter(|choice| !choice.is_empty())
+    .map(map_tool_choice);
+  if use_strict_mode && matches!(choice, None | Some(FunctionCallingConfigMode::Auto)) {
+    return Some(FunctionCallingConfigMode::Validated);
+  }
+  choice
 }
 
 /// Map a Gemini `FinishReason` to a stop reason.
@@ -399,35 +401,35 @@ fn function_calling_mode(
 ///
 /// `Unhandled stop reason: <reason>` for a value outside the SDK enum.
 pub fn map_stop_reason(reason: &str) -> Result<StopReason, Thrown> {
-    match reason {
-        "STOP" => Ok(StopReason::Stop),
-        "MAX_TOKENS" => Ok(StopReason::Length),
-        "BLOCKLIST"
-        | "PROHIBITED_CONTENT"
-        | "SPII"
-        | "SAFETY"
-        | "IMAGE_SAFETY"
-        | "IMAGE_PROHIBITED_CONTENT"
-        | "IMAGE_RECITATION"
-        | "IMAGE_OTHER"
-        | "RECITATION"
-        | "FINISH_REASON_UNSPECIFIED"
-        | "OTHER"
-        | "LANGUAGE"
-        | "MALFORMED_FUNCTION_CALL"
-        | "UNEXPECTED_TOOL_CALL"
-        | "TOO_MANY_TOOL_CALLS"
-        | "NO_IMAGE" => Ok(StopReason::Error),
-        other => Err(ErrorObject::new(format!("Unhandled stop reason: {other}")).thrown()),
-    }
+  match reason {
+    "STOP" => Ok(StopReason::Stop),
+    "MAX_TOKENS" => Ok(StopReason::Length),
+    "BLOCKLIST"
+    | "PROHIBITED_CONTENT"
+    | "SPII"
+    | "SAFETY"
+    | "IMAGE_SAFETY"
+    | "IMAGE_PROHIBITED_CONTENT"
+    | "IMAGE_RECITATION"
+    | "IMAGE_OTHER"
+    | "RECITATION"
+    | "FINISH_REASON_UNSPECIFIED"
+    | "OTHER"
+    | "LANGUAGE"
+    | "MALFORMED_FUNCTION_CALL"
+    | "UNEXPECTED_TOOL_CALL"
+    | "TOO_MANY_TOOL_CALLS"
+    | "NO_IMAGE" => Ok(StopReason::Error),
+    other => Err(ErrorObject::new(format!("Unhandled stop reason: {other}")).thrown()),
+  }
 }
 
 /// TS `Pick<StreamOptions, "maxRetries" | "maxRetryDelayMs" | "signal">`.
 #[derive(Debug, Clone, Default)]
 pub struct GoogleRetryOptions {
-    pub max_retries: Option<u32>,
-    pub max_retry_delay_ms: Option<f64>,
-    pub signal: Option<AbortSignal>,
+  pub max_retries: Option<u32>,
+  pub max_retry_delay_ms: Option<f64>,
+  pub signal: Option<AbortSignal>,
 }
 
 /// Run a Google request with the shared provider retry policy
@@ -440,38 +442,38 @@ pub struct GoogleRetryOptions {
 ///
 /// The last request error, or the retry policy's abort/cap errors.
 pub async fn retry_google_request<T, F, Fut>(
-    mut request: F,
-    options: Option<&GoogleRetryOptions>,
+  mut request: F,
+  options: Option<&GoogleRetryOptions>,
 ) -> Result<T, Thrown>
 where
-    F: FnMut() -> Fut,
-    Fut: Future<Output = Result<T, Thrown>>,
+  F: FnMut() -> Fut,
+  Fut: Future<Output = Result<T, Thrown>>,
 {
-    let retry_options = ProviderRetryOptions {
-        max_retries: options.and_then(|options| options.max_retries),
-        max_retry_delay_ms: options.and_then(|options| options.max_retry_delay_ms),
-        signal: options.and_then(|options| options.signal.clone()),
-        no_retry_statuses: Vec::new(),
-    };
-    retry_provider_request(
-        || {
-            let attempt = request();
-            async move { attempt.await.map_err(add_missing_headers) }
-        },
-        &retry_options,
-    )
-    .await
+  let retry_options = ProviderRetryOptions {
+    max_retries: options.and_then(|options| options.max_retries),
+    max_retry_delay_ms: options.and_then(|options| options.max_retry_delay_ms),
+    signal: options.and_then(|options| options.signal.clone()),
+    no_retry_statuses: Vec::new(),
+  };
+  retry_provider_request(
+    || {
+      let attempt = request();
+      async move { attempt.await.map_err(add_missing_headers) }
+    },
+    &retry_options,
+  )
+  .await
 }
 
 /// `if (error instanceof Error && "status" in error && !("headers" in error))
 /// error.headers = undefined`.
 fn add_missing_headers(error: Thrown) -> Thrown {
-    match error.downcast_ref::<ErrorObject>() {
-        Some(object) if object.status.is_some() && object.headers.is_none() => {
-            let mut object = object.clone();
-            object.headers = Some(None);
-            Arc::new(object)
-        }
-        Some(_) | None => error,
+  match error.downcast_ref::<ErrorObject>() {
+    Some(object) if object.status.is_some() && object.headers.is_none() => {
+      let mut object = object.clone();
+      object.headers = Some(None);
+      Arc::new(object)
     }
+    Some(_) | None => error,
+  }
 }

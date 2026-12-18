@@ -14,15 +14,15 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 use super::callback_server::{
-    callback_host, query_param, read_request_head, send_html, ClosableListener,
+  callback_host, query_param, read_request_head, send_html, ClosableListener,
 };
 use super::http::{fetch, form_urlencode, FetchRequest};
 use super::pkce::{base64url_encode, generate_pkce, random_bytes};
 use super::shared;
 use crate::auth::errors::{date_now, js_error};
 use crate::auth::types::{
-    AuthEvent, AuthPrompt, AuthPromptKind, LoginOptions, OAuthAuth, OAuthCredential,
-    ProviderAuthInteraction,
+  AuthEvent, AuthPrompt, AuthPromptKind, LoginOptions, OAuthAuth, OAuthCredential,
+  ProviderAuthInteraction,
 };
 use crate::utils::diagnostics::Thrown;
 use crate::utils::oauth_page::{oauth_error_html, oauth_success_html};
@@ -45,365 +45,365 @@ const EXPIRY_MARGIN_MS: f64 = 3.0 * 60.0 * 1000.0;
 
 #[derive(Debug, Clone)]
 struct AuthorizationResult {
-    code: String,
-    client_id: String,
+  code: String,
+  client_id: String,
 }
 
 type CallbackResult = Option<Result<AuthorizationResult, Thrown>>;
 
 struct CallbackServer {
-    result: watch::Receiver<CallbackResult>,
-    /// Drops every open connection (`closeAllConnections()`).
-    shutdown: CancellationToken,
-    listener: Arc<ClosableListener>,
+  result: watch::Receiver<CallbackResult>,
+  /// Drops every open connection (`closeAllConnections()`).
+  shutdown: CancellationToken,
+  listener: Arc<ClosableListener>,
 }
 
 impl CallbackServer {
-    async fn result(&mut self) -> Result<AuthorizationResult, Thrown> {
-        loop {
-            if let Some(result) = self.result.borrow_and_update().clone() {
-                return result;
-            }
-            if self.result.changed().await.is_err() {
-                return Err(js_error("OAuth callback server closed"));
-            }
-        }
+  async fn result(&mut self) -> Result<AuthorizationResult, Thrown> {
+    loop {
+      if let Some(result) = self.result.borrow_and_update().clone() {
+        return result;
+      }
+      if self.result.changed().await.is_err() {
+        return Err(js_error("OAuth callback server closed"));
+      }
     }
+  }
 }
 
 fn random_value() -> Result<String, Thrown> {
-    Ok(base64url_encode(&random_bytes::<32>()?))
+  Ok(base64url_encode(&random_bytes::<32>()?))
 }
 
 fn authorization_result_from_callback(
-    url: &url::Url,
-    expected_state: &str,
+  url: &url::Url,
+  expected_state: &str,
 ) -> Result<AuthorizationResult, Thrown> {
-    let Some(code) = query_param(url, "code").filter(|code| !code.is_empty()) else {
-        return Err(js_error("Missing authorization code"));
-    };
-    let Some(state) = query_param(url, "state").filter(|state| !state.is_empty()) else {
-        return Err(js_error("Missing OAuth state"));
-    };
-    if state != expected_state {
-        return Err(js_error("OAuth state mismatch"));
-    }
-    let client_id = query_param(url, "client_id")
-        .map(|client_id| client_id.trim().to_owned())
-        .filter(|client_id| !client_id.is_empty())
-        .ok_or_else(|| {
-            js_error("OpenAI OAuth registration callback did not contain an issued client ID")
-        })?;
-    Ok(AuthorizationResult { code, client_id })
+  let Some(code) = query_param(url, "code").filter(|code| !code.is_empty()) else {
+    return Err(js_error("Missing authorization code"));
+  };
+  let Some(state) = query_param(url, "state").filter(|state| !state.is_empty()) else {
+    return Err(js_error("Missing OAuth state"));
+  };
+  if state != expected_state {
+    return Err(js_error("OAuth state mismatch"));
+  }
+  let client_id = query_param(url, "client_id")
+    .map(|client_id| client_id.trim().to_owned())
+    .filter(|client_id| !client_id.is_empty())
+    .ok_or_else(|| {
+      js_error("OpenAI OAuth registration callback did not contain an issued client ID")
+    })?;
+  Ok(AuthorizationResult { code, client_id })
 }
 
 fn authorization_result_from_manual_input(
-    input: &str,
-    expected_state: &str,
+  input: &str,
+  expected_state: &str,
 ) -> Result<AuthorizationResult, Thrown> {
-    let url = url::Url::parse(input.trim())
-        .map_err(|_| js_error("Paste the full callback URL from the browser"))?;
-    let expected = url::Url::parse(REDIRECT_URI).map_err(|error| js_error(error.to_string()))?;
-    if url.origin() != expected.origin() || url.path() != expected.path() {
-        return Err(js_error(format!(
-            "The pasted callback URL must start with {REDIRECT_URI}"
-        )));
-    }
-    if let Some(error) = query_param(&url, "error").filter(|error| !error.is_empty()) {
-        return Err(js_error(format!("ChatGPT authorization failed: {error}")));
-    }
-    authorization_result_from_callback(&url, expected_state)
+  let url = url::Url::parse(input.trim())
+    .map_err(|_| js_error("Paste the full callback URL from the browser"))?;
+  let expected = url::Url::parse(REDIRECT_URI).map_err(|error| js_error(error.to_string()))?;
+  if url.origin() != expected.origin() || url.path() != expected.path() {
+    return Err(js_error(format!(
+      "The pasted callback URL must start with {REDIRECT_URI}"
+    )));
+  }
+  if let Some(error) = query_param(&url, "error").filter(|error| !error.is_empty()) {
+    return Err(js_error(format!("ChatGPT authorization failed: {error}")));
+  }
+  authorization_result_from_callback(&url, expected_state)
 }
 
 async fn send_page(stream: &mut TcpStream, status: u16, body: &str) {
-    send_html(
-        stream,
-        status,
-        &[("Content-Type", "text/html; charset=utf-8")],
-        body,
-    )
-    .await;
+  send_html(
+    stream,
+    status,
+    &[("Content-Type", "text/html; charset=utf-8")],
+    body,
+  )
+  .await;
 }
 
 fn settle(sender: &watch::Sender<CallbackResult>, result: Result<AuthorizationResult, Thrown>) {
-    sender.send_if_modified(|current| {
-        if current.is_some() {
-            return false;
-        }
-        *current = Some(result);
-        true
-    });
+  sender.send_if_modified(|current| {
+    if current.is_some() {
+      return false;
+    }
+    *current = Some(result);
+    true
+  });
 }
 
 async fn handle_connection(
-    mut stream: TcpStream,
-    expected_state: Arc<str>,
-    sender: watch::Sender<CallbackResult>,
+  mut stream: TcpStream,
+  expected_state: Arc<str>,
+  sender: watch::Sender<CallbackResult>,
 ) {
-    let Some(head) = read_request_head(&mut stream).await else {
-        return;
-    };
-    let Ok(url) = url::Url::parse(REDIRECT_URI).and_then(|base| base.join(&head.target)) else {
-        send_page(
-            &mut stream,
-            500,
-            &oauth_error_html("Internal error while processing the callback.", None),
-        )
-        .await;
-        return;
-    };
-    if url.path() != CALLBACK_PATH {
-        send_page(
-            &mut stream,
-            404,
-            &oauth_error_html("Callback route not found.", None),
-        )
-        .await;
-        return;
-    }
+  let Some(head) = read_request_head(&mut stream).await else {
+    return;
+  };
+  let Ok(url) = url::Url::parse(REDIRECT_URI).and_then(|base| base.join(&head.target)) else {
+    send_page(
+      &mut stream,
+      500,
+      &oauth_error_html("Internal error while processing the callback.", None),
+    )
+    .await;
+    return;
+  };
+  if url.path() != CALLBACK_PATH {
+    send_page(
+      &mut stream,
+      404,
+      &oauth_error_html("Callback route not found.", None),
+    )
+    .await;
+    return;
+  }
 
-    if let Some(error) = query_param(&url, "error").filter(|error| !error.is_empty()) {
-        send_page(
-            &mut stream,
-            400,
-            &oauth_error_html(
-                "ChatGPT was not connected.",
-                Some(&format!("Error: {error}")),
-            ),
-        )
-        .await;
-        settle(
-            &sender,
-            Err(js_error(format!("ChatGPT authorization failed: {error}"))),
-        );
-        return;
-    }
+  if let Some(error) = query_param(&url, "error").filter(|error| !error.is_empty()) {
+    send_page(
+      &mut stream,
+      400,
+      &oauth_error_html(
+        "ChatGPT was not connected.",
+        Some(&format!("Error: {error}")),
+      ),
+    )
+    .await;
+    settle(
+      &sender,
+      Err(js_error(format!("ChatGPT authorization failed: {error}"))),
+    );
+    return;
+  }
 
-    match authorization_result_from_callback(&url, &expected_state) {
-        Ok(result) => {
-            send_page(
-                &mut stream,
-                200,
-                &oauth_success_html("ChatGPT authentication completed. You can close this window."),
-            )
-            .await;
-            settle(&sender, Ok(result));
-        }
-        Err(error) => {
-            send_page(
-                &mut stream,
-                400,
-                &oauth_error_html(&error.to_string(), None),
-            )
-            .await;
-        }
+  match authorization_result_from_callback(&url, &expected_state) {
+    Ok(result) => {
+      send_page(
+        &mut stream,
+        200,
+        &oauth_success_html("ChatGPT authentication completed. You can close this window."),
+      )
+      .await;
+      settle(&sender, Ok(result));
     }
+    Err(error) => {
+      send_page(
+        &mut stream,
+        400,
+        &oauth_error_html(&error.to_string(), None),
+      )
+      .await;
+    }
+  }
 }
 
 async fn start_callback_server(expected_state: &str) -> Result<CallbackServer, Thrown> {
-    let host = callback_host();
-    let listener = TcpListener::bind((host.as_str(), CALLBACK_PORT))
-        .await
-        .map_err(|error| -> Thrown { Arc::new(error) })?;
-    let listener = Arc::new(ClosableListener::new(listener));
-    let (sender, result) = watch::channel(None);
-    let shutdown = CancellationToken::new();
-    let accept_listener = Arc::clone(&listener);
-    let expected_state: Arc<str> = Arc::from(expected_state);
-    let accept_shutdown = shutdown.clone();
-    tokio::spawn(async move {
-        loop {
-            tokio::select! {
-                () = accept_shutdown.cancelled() => return,
-                accepted = accept_listener.accept() => match accepted {
-                    None => return,
-                    Some(Ok(stream)) => {
-                        let connection_shutdown = accept_shutdown.clone();
-                        let state = Arc::clone(&expected_state);
-                        let sender = sender.clone();
-                        tokio::spawn(async move {
-                            tokio::select! {
-                                () = connection_shutdown.cancelled() => {}
-                                () = handle_connection(stream, state, sender) => {}
-                            }
-                        });
-                    }
-                    Some(Err(error)) => settle(&sender, Err(Arc::new(error))),
-                },
-            }
-        }
-    });
-    Ok(CallbackServer {
-        result,
-        shutdown,
-        listener,
-    })
+  let host = callback_host();
+  let listener = TcpListener::bind((host.as_str(), CALLBACK_PORT))
+    .await
+    .map_err(|error| -> Thrown { Arc::new(error) })?;
+  let listener = Arc::new(ClosableListener::new(listener));
+  let (sender, result) = watch::channel(None);
+  let shutdown = CancellationToken::new();
+  let accept_listener = Arc::clone(&listener);
+  let expected_state: Arc<str> = Arc::from(expected_state);
+  let accept_shutdown = shutdown.clone();
+  tokio::spawn(async move {
+    loop {
+      tokio::select! {
+          () = accept_shutdown.cancelled() => return,
+          accepted = accept_listener.accept() => match accepted {
+              None => return,
+              Some(Ok(stream)) => {
+                  let connection_shutdown = accept_shutdown.clone();
+                  let state = Arc::clone(&expected_state);
+                  let sender = sender.clone();
+                  tokio::spawn(async move {
+                      tokio::select! {
+                          () = connection_shutdown.cancelled() => {}
+                          () = handle_connection(stream, state, sender) => {}
+                      }
+                  });
+              }
+              Some(Err(error)) => settle(&sender, Err(Arc::new(error))),
+          },
+      }
+    }
+  });
+  Ok(CallbackServer {
+    result,
+    shutdown,
+    listener,
+  })
 }
 
 async fn request_token(fields: &[(&str, &str)], signal: &AbortSignal) -> Result<Value, Thrown> {
-    let response = fetch(
-        FetchRequest::post(TOKEN_URL)
-            .header("accept", "application/json")
-            .header("content-type", "application/x-www-form-urlencoded")
-            .form(fields),
-        Some(signal),
-    )
-    .await?;
-    if !response.ok() {
-        let text = if response.body.is_empty() {
-            &response.status_text
-        } else {
-            &response.body
-        };
-        return Err(js_error(format!(
-            "OpenAI OAuth token request failed ({}): {text}",
-            response.status
-        )));
-    }
-    let data = response.json()?;
-    if !data.is_object() {
-        return Err(js_error("OpenAI OAuth token response must be an object"));
-    }
-    Ok(data)
+  let response = fetch(
+    FetchRequest::post(TOKEN_URL)
+      .header("accept", "application/json")
+      .header("content-type", "application/x-www-form-urlencoded")
+      .form(fields),
+    Some(signal),
+  )
+  .await?;
+  if !response.ok() {
+    let text = if response.body.is_empty() {
+      &response.status_text
+    } else {
+      &response.body
+    };
+    return Err(js_error(format!(
+      "OpenAI OAuth token request failed ({}): {text}",
+      response.status
+    )));
+  }
+  let data = response.json()?;
+  if !data.is_object() {
+    return Err(js_error("OpenAI OAuth token response must be an object"));
+  }
+  Ok(data)
 }
 
 fn require_token_string<'a>(token: &'a Value, field: &str) -> Result<&'a str, Thrown> {
-    token
-        .get(field)
-        .and_then(Value::as_str)
-        .filter(|value| !value.trim().is_empty())
-        .ok_or_else(|| js_error(format!("OpenAI OAuth token response has invalid {field}")))
+  token
+    .get(field)
+    .and_then(Value::as_str)
+    .filter(|value| !value.trim().is_empty())
+    .ok_or_else(|| js_error(format!("OpenAI OAuth token response has invalid {field}")))
 }
 
 fn credential_from_token_response(
-    token: &Value,
-    client_id: &str,
+  token: &Value,
+  client_id: &str,
 ) -> Result<OAuthCredential, Thrown> {
-    let access = require_token_string(token, "access_token")?;
-    let refresh = require_token_string(token, "refresh_token")?;
-    let scope = require_token_string(token, "scope")?;
-    let expires_in = token
-        .get("expires_in")
-        .and_then(Value::as_f64)
-        .filter(|value| value.is_finite() && *value > 0.0)
-        .ok_or_else(|| js_error("OpenAI OAuth token response has invalid expires_in"))?;
-    let scopes: Vec<Value> = scope
-        .split_whitespace()
-        .map(|scope| Value::String(scope.to_owned()))
-        .collect();
-    scopes
-        .iter()
-        .any(|scope| scope == DIRECT_TOKEN_SCOPE)
-        .then_some(())
-        .ok_or_else(|| {
-            js_error(format!(
-                "OpenAI OAuth grant did not include {DIRECT_TOKEN_SCOPE}"
-            ))
-        })?;
-    Ok(OAuthCredential::new(
-        refresh,
-        access,
-        date_now() + expires_in * 1000.0 - EXPIRY_MARGIN_MS,
+  let access = require_token_string(token, "access_token")?;
+  let refresh = require_token_string(token, "refresh_token")?;
+  let scope = require_token_string(token, "scope")?;
+  let expires_in = token
+    .get("expires_in")
+    .and_then(Value::as_f64)
+    .filter(|value| value.is_finite() && *value > 0.0)
+    .ok_or_else(|| js_error("OpenAI OAuth token response has invalid expires_in"))?;
+  let scopes: Vec<Value> = scope
+    .split_whitespace()
+    .map(|scope| Value::String(scope.to_owned()))
+    .collect();
+  scopes
+    .iter()
+    .any(|scope| scope == DIRECT_TOKEN_SCOPE)
+    .then_some(())
+    .ok_or_else(|| {
+      js_error(format!(
+        "OpenAI OAuth grant did not include {DIRECT_TOKEN_SCOPE}"
+      ))
+    })?;
+  Ok(
+    OAuthCredential::new(
+      refresh,
+      access,
+      date_now() + expires_in * 1000.0 - EXPIRY_MARGIN_MS,
     )
     .with_extra("clientId", Value::String(client_id.to_owned()))
-    .with_extra("scopes", Value::Array(scopes)))
+    .with_extra("scopes", Value::Array(scopes)),
+  )
 }
 
 async fn exchange_authorization_code(
-    code: &str,
-    verifier: &str,
-    client_id: &str,
-    signal: &AbortSignal,
+  code: &str,
+  verifier: &str,
+  client_id: &str,
+  signal: &AbortSignal,
 ) -> Result<OAuthCredential, Thrown> {
-    let token = request_token(
-        &[
-            ("grant_type", "authorization_code"),
-            ("client_id", client_id),
-            ("code", code),
-            ("code_verifier", verifier),
-            ("redirect_uri", REDIRECT_URI),
-            ("resource", RESOURCE),
-        ],
-        signal,
-    )
-    .await?;
-    // Pi does not use the ID token to identify the user or read profile data.
-    // Keep the presence check as part of the token-response contract.
-    let has_id_token = token
-        .get("id_token")
-        .and_then(Value::as_str)
-        .is_some_and(|id_token| !id_token.trim().is_empty());
-    if !has_id_token {
-        return Err(js_error(
-            "OpenAI OAuth token response did not contain an ID token",
-        ));
-    }
-    credential_from_token_response(&token, client_id)
+  let token = request_token(
+    &[
+      ("grant_type", "authorization_code"),
+      ("client_id", client_id),
+      ("code", code),
+      ("code_verifier", verifier),
+      ("redirect_uri", REDIRECT_URI),
+      ("resource", RESOURCE),
+    ],
+    signal,
+  )
+  .await?;
+  // Pi does not use the ID token to identify the user or read profile data.
+  // Keep the presence check as part of the token-response contract.
+  let has_id_token = token
+    .get("id_token")
+    .and_then(Value::as_str)
+    .is_some_and(|id_token| !id_token.trim().is_empty());
+  if !has_id_token {
+    return Err(js_error(
+      "OpenAI OAuth token response did not contain an ID token",
+    ));
+  }
+  credential_from_token_response(&token, client_id)
 }
 
 async fn refresh_access_token(
-    credential: &OAuthCredential,
-    signal: &AbortSignal,
+  credential: &OAuthCredential,
+  signal: &AbortSignal,
 ) -> Result<OAuthCredential, Thrown> {
-    let client_id = credential
-        .extra_str("clientId")
-        .filter(|client_id| !client_id.trim().is_empty())
-        .ok_or_else(|| {
-            js_error(
-                "Stored OpenAI OAuth credential does not contain an issued client ID; reconnect ChatGPT",
-            )
-        })?;
-    let token = request_token(
-        &[
-            ("grant_type", "refresh_token"),
-            ("client_id", client_id),
-            ("refresh_token", &credential.refresh),
-            ("resource", RESOURCE),
-        ],
-        signal,
-    )
-    .await?;
-    credential_from_token_response(&token, client_id)
+  let client_id = credential
+    .extra_str("clientId")
+    .filter(|client_id| !client_id.trim().is_empty())
+    .ok_or_else(|| {
+      js_error(
+        "Stored OpenAI OAuth credential does not contain an issued client ID; reconnect ChatGPT",
+      )
+    })?;
+  let token = request_token(
+    &[
+      ("grant_type", "refresh_token"),
+      ("client_id", client_id),
+      ("refresh_token", &credential.refresh),
+      ("resource", RESOURCE),
+    ],
+    signal,
+  )
+  .await?;
+  credential_from_token_response(&token, client_id)
 }
 
 /// `/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i`.
 fn is_uuid(value: &str) -> bool {
-    value.len() == 36
-        && value.bytes().enumerate().all(|(index, byte)| match index {
-            8 | 13 | 18 | 23 => byte == b'-',
-            _ => byte.is_ascii_hexdigit(),
-        })
+  value.len() == 36
+    && value.bytes().enumerate().all(|(index, byte)| match index {
+      8 | 13 | 18 | 23 => byte == b'-',
+      _ => byte.is_ascii_hexdigit(),
+    })
 }
 
 /// `OpenAI` identifies each installation ("agent host") by a stable URI such as
 /// `urn:uuid:<uuid>`.
 fn agent_host_id(device_id: Option<String>) -> Result<String, Thrown> {
-    match device_id {
-        Some(device_id) if is_uuid(&device_id) => {
-            Ok(format!("urn:uuid:{}", device_id.to_lowercase()))
-        }
-        _ => Err(js_error(
-            "Sign in with ChatGPT requires a device ID (UUID) for this installation",
-        )),
-    }
+  match device_id {
+    Some(device_id) if is_uuid(&device_id) => Ok(format!("urn:uuid:{}", device_id.to_lowercase())),
+    _ => Err(js_error(
+      "Sign in with ChatGPT requires a device ID (UUID) for this installation",
+    )),
+  }
 }
 
 async fn login_openai_chatgpt(
-    interaction: &ProviderAuthInteraction,
-    options: Option<LoginOptions>,
+  interaction: &ProviderAuthInteraction,
+  options: Option<LoginOptions>,
 ) -> Result<OAuthCredential, Thrown> {
-    let options = options.unwrap_or_default();
-    let agent_name = options
-        .agent_name
-        .unwrap_or_else(|| AGENT_NAME_HINT.to_owned());
-    let device_id = options.get_device_id.map(|get_device_id| get_device_id());
-    let host_id = agent_host_id(device_id)?;
-    let pkce = generate_pkce()?;
-    let state = random_value()?;
-    let nonce = random_value()?;
-    // Without this server, the browser's callback would reach whatever else holds the port (another
-    // pending login or the Codex CLI), which rejects it as a state mismatch. Fail with a clear error instead.
-    let mut callback = start_callback_server(&state).await.map_err(|error| {
+  let options = options.unwrap_or_default();
+  let agent_name = options
+    .agent_name
+    .unwrap_or_else(|| AGENT_NAME_HINT.to_owned());
+  let device_id = options.get_device_id.map(|get_device_id| get_device_id());
+  let host_id = agent_host_id(device_id)?;
+  let pkce = generate_pkce()?;
+  let state = random_value()?;
+  let nonce = random_value()?;
+  // Without this server, the browser's callback would reach whatever else holds the port (another
+  // pending login or the Codex CLI), which rejects it as a state mismatch. Fail with a clear error instead.
+  let mut callback = start_callback_server(&state).await.map_err(|error| {
         let in_use = error
             .downcast_ref::<std::io::Error>()
             .is_some_and(|io| io.kind() == std::io::ErrorKind::AddrInUse);
@@ -414,115 +414,114 @@ async fn login_openai_chatgpt(
         }
     })?;
 
-    let manual_abort = AbortController::new();
-    let manual_abort_ref = &manual_abort;
-    let state_ref = &state;
-    let manual_code = move || async move {
-        let input = interaction
-            .prompt(AuthPrompt {
-                signal: Some(AbortSignal::any(&[
-                    manual_abort_ref.signal(),
-                    interaction.signal.clone(),
-                ])),
-                kind: AuthPromptKind::ManualCode {
-                    message:
-                        "Complete login in your browser, or paste the final redirect URL here:"
-                            .to_owned(),
-                    placeholder: Some(REDIRECT_URI.to_owned()),
-                },
-            })
-            .await?;
-        authorization_result_from_manual_input(&input, state_ref)
-    };
+  let manual_abort = AbortController::new();
+  let manual_abort_ref = &manual_abort;
+  let state_ref = &state;
+  let manual_code = move || async move {
+    let input = interaction
+      .prompt(AuthPrompt {
+        signal: Some(AbortSignal::any(&[
+          manual_abort_ref.signal(),
+          interaction.signal.clone(),
+        ])),
+        kind: AuthPromptKind::ManualCode {
+          message: "Complete login in your browser, or paste the final redirect URL here:"
+            .to_owned(),
+          placeholder: Some(REDIRECT_URI.to_owned()),
+        },
+      })
+      .await?;
+    authorization_result_from_manual_input(&input, state_ref)
+  };
 
-    let query = form_urlencode(&[
-        ("client_id", DYNAMIC_CLIENT_ID),
-        ("agent_name_hint", &agent_name),
-        ("ext_agent_host_id", &host_id),
-        ("response_type", "code"),
-        ("redirect_uri", REDIRECT_URI),
-        ("resource", RESOURCE),
-        ("scope", SCOPE),
-        ("state", &state),
-        ("code_challenge", &pkce.challenge),
-        ("code_challenge_method", "S256"),
-        ("nonce", &nonce),
-    ]);
-    interaction.notify(AuthEvent::AuthUrl {
+  let query = form_urlencode(&[
+    ("client_id", DYNAMIC_CLIENT_ID),
+    ("agent_name_hint", &agent_name),
+    ("ext_agent_host_id", &host_id),
+    ("response_type", "code"),
+    ("redirect_uri", REDIRECT_URI),
+    ("resource", RESOURCE),
+    ("scope", SCOPE),
+    ("state", &state),
+    ("code_challenge", &pkce.challenge),
+    ("code_challenge_method", "S256"),
+    ("nonce", &nonce),
+  ]);
+  interaction.notify(AuthEvent::AuthUrl {
         url: format!("{AUTHORIZE_URL}?{query}"),
         instructions: Some("Complete sign-in in your browser. If the callback does not complete, paste the final redirect URL here.".to_owned()),
     });
 
-    let result = async {
-        let result = tokio::select! {
-            result = callback.result() => result,
-            result = manual_code() => result,
-        }?;
-        interaction.notify(AuthEvent::Progress {
-            message: "Exchanging authorization code for tokens...".to_owned(),
-        });
-        exchange_authorization_code(
-            &result.code,
-            &pkce.verifier,
-            &result.client_id,
-            &interaction.signal,
-        )
-        .await
-    }
-    .await;
+  let result = async {
+    let result = tokio::select! {
+        result = callback.result() => result,
+        result = manual_code() => result,
+    }?;
+    interaction.notify(AuthEvent::Progress {
+      message: "Exchanging authorization code for tokens...".to_owned(),
+    });
+    exchange_authorization_code(
+      &result.code,
+      &pkce.verifier,
+      &result.client_id,
+      &interaction.signal,
+    )
+    .await
+  }
+  .await;
 
-    manual_abort.abort(None);
-    // Close the listener and every open connection: browsers open spare
-    // connections ahead of time, and a later login's callback could otherwise
-    // arrive on one still attached to this server and be rejected with
-    // "OAuth state mismatch".
-    callback.listener.close();
-    callback.shutdown.cancel();
-    result.map_err(|error| {
-        if interaction.signal.aborted() {
-            js_error("Login cancelled")
-        } else {
-            error
-        }
-    })
+  manual_abort.abort(None);
+  // Close the listener and every open connection: browsers open spare
+  // connections ahead of time, and a later login's callback could otherwise
+  // arrive on one still attached to this server and be rejected with
+  // "OAuth state mismatch".
+  callback.listener.close();
+  callback.shutdown.cancel();
+  result.map_err(|error| {
+    if interaction.signal.aborted() {
+      js_error("Login cancelled")
+    } else {
+      error
+    }
+  })
 }
 
 struct OpenAIChatGPTOAuth;
 
 impl OAuthAuth for OpenAIChatGPTOAuth {
-    fn name(&self) -> &'static str {
-        "OpenAI (ChatGPT subscription)"
-    }
+  fn name(&self) -> &'static str {
+    "OpenAI (ChatGPT subscription)"
+  }
 
-    fn is_subscription(&self) -> Option<bool> {
-        Some(true)
-    }
+  fn is_subscription(&self) -> Option<bool> {
+    Some(true)
+  }
 
-    fn login_label(&self) -> Option<&'static str> {
-        Some("Sign in with ChatGPT")
-    }
+  fn login_label(&self) -> Option<&'static str> {
+    Some("Sign in with ChatGPT")
+  }
 
-    fn login(
-        &self,
-        interaction: ProviderAuthInteraction,
-        options: Option<LoginOptions>,
-    ) -> BoxFuture<'_, Result<OAuthCredential, Thrown>> {
-        Box::pin(async move { login_openai_chatgpt(&interaction, options).await })
-    }
+  fn login(
+    &self,
+    interaction: ProviderAuthInteraction,
+    options: Option<LoginOptions>,
+  ) -> BoxFuture<'_, Result<OAuthCredential, Thrown>> {
+    Box::pin(async move { login_openai_chatgpt(&interaction, options).await })
+  }
 
-    fn refresh(
-        &self,
-        credential: OAuthCredential,
-        signal: AbortSignal,
-    ) -> BoxFuture<'_, Result<OAuthCredential, Thrown>> {
-        Box::pin(async move { refresh_access_token(&credential, &signal).await })
-    }
+  fn refresh(
+    &self,
+    credential: OAuthCredential,
+    signal: AbortSignal,
+  ) -> BoxFuture<'_, Result<OAuthCredential, Thrown>> {
+    Box::pin(async move { refresh_access_token(&credential, &signal).await })
+  }
 }
 
 /// The Sign in with `ChatGPT` flow (`openaiChatGPTOAuth`).
 #[must_use]
 pub fn openai_chatgpt_oauth() -> Arc<dyn OAuthAuth> {
-    shared(OpenAIChatGPTOAuth)
+  shared(OpenAIChatGPTOAuth)
 }
 
 #[cfg(test)]

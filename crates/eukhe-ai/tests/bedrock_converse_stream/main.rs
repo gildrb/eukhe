@@ -23,8 +23,8 @@ mod thinking_payload;
 /// source configured in the environment.
 #[must_use]
 pub fn has_bedrock_credentials() -> bool {
-    let set = |name: &str| std::env::var(name).is_ok_and(|value| !value.is_empty());
-    set("AWS_PROFILE")
-        || (set("AWS_ACCESS_KEY_ID") && set("AWS_SECRET_ACCESS_KEY"))
-        || set("AWS_BEARER_TOKEN_BEDROCK")
+  let set = |name: &str| std::env::var(name).is_ok_and(|value| !value.is_empty());
+  set("AWS_PROFILE")
+    || (set("AWS_ACCESS_KEY_ID") && set("AWS_SECRET_ACCESS_KEY"))
+    || set("AWS_BEARER_TOKEN_BEDROCK")
 }

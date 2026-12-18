@@ -4,12 +4,12 @@
 // the narrowing sits at OS/protocol boundaries where the values are
 // bounded (pid syscalls, epoch/elapsed milliseconds).
 #![allow(
-    clippy::large_futures,
-    clippy::too_many_lines,
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss
+  clippy::large_futures,
+  clippy::too_many_lines,
+  clippy::cast_possible_truncation,
+  clippy::cast_possible_wrap,
+  clippy::cast_sign_loss,
+  clippy::cast_precision_loss
 )]
 
 //! Real-pty e2e for the input-latency contract (the operator's
@@ -45,7 +45,7 @@ use nix::pty::{openpty, Winsize};
 use serde_json::{json, Value};
 
 use eukhe_tui::interactive::{
-    run_interactive_with, DaemonLink, InteractiveOptions, ModelSelection, SessionSelection, UiMode,
+  run_interactive_with, DaemonLink, InteractiveOptions, ModelSelection, SessionSelection, UiMode,
 };
 
 /// The child-mode socket: set (with the socket path) only when this very
@@ -79,39 +79,39 @@ const PTY_COLS: usize = 80;
 /// the real path. A failing start must end the run with its own error.
 #[test]
 fn input_live_open_child_mode() {
-    let Ok(socket) = std::env::var(CHILD_SOCKET_ENV) else {
-        return;
-    };
-    let options = child_options(PathBuf::from(socket));
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("tokio runtime");
-    let start = std::env::var(CHILD_START_ENV).ok();
-    let link = match start.as_deref() {
-        None => DaemonLink::Up,
-        Some("failing") => DaemonLink::Starting {
-            started: Box::pin(async { Err(anyhow::anyhow!(FAILED_START)) }),
-            lines: tokio::sync::mpsc::unbounded_channel().1,
-        },
-        Some(gated) => {
-            let fifo = PathBuf::from(gated.strip_prefix("gated:").expect("a gated start"));
-            DaemonLink::Starting {
-                started: Box::pin(async move {
-                    tokio::task::spawn_blocking(move || std::fs::read(fifo)).await??;
-                    Ok(())
-                }),
-                lines: tokio::sync::mpsc::unbounded_channel().1,
-            }
-        }
-    };
-    let result = runtime.block_on(run_interactive_with(options, UiMode::Terminal, link));
-    if start.as_deref() == Some("failing") {
-        assert_eq!(
-            result.err().map(|error| format!("{error:#}")),
-            Some(FAILED_START.to_string())
-        );
+  let Ok(socket) = std::env::var(CHILD_SOCKET_ENV) else {
+    return;
+  };
+  let options = child_options(PathBuf::from(socket));
+  let runtime = tokio::runtime::Builder::new_current_thread()
+    .enable_all()
+    .build()
+    .expect("tokio runtime");
+  let start = std::env::var(CHILD_START_ENV).ok();
+  let link = match start.as_deref() {
+    None => DaemonLink::Up,
+    Some("failing") => DaemonLink::Starting {
+      started: Box::pin(async { Err(anyhow::anyhow!(FAILED_START)) }),
+      lines: tokio::sync::mpsc::unbounded_channel().1,
+    },
+    Some(gated) => {
+      let fifo = PathBuf::from(gated.strip_prefix("gated:").expect("a gated start"));
+      DaemonLink::Starting {
+        started: Box::pin(async move {
+          tokio::task::spawn_blocking(move || std::fs::read(fifo)).await??;
+          Ok(())
+        }),
+        lines: tokio::sync::mpsc::unbounded_channel().1,
+      }
     }
+  };
+  let result = runtime.block_on(run_interactive_with(options, UiMode::Terminal, link));
+  if start.as_deref() == Some("failing") {
+    assert_eq!(
+      result.err().map(|error| format!("{error:#}")),
+      Some(FAILED_START.to_string())
+    );
+  }
 }
 
 /// The pty harnesses serialize: each drives a raw pty; concurrent
@@ -123,47 +123,47 @@ static HARNESS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// typed-ahead text plus the queued Enter submit once the open lands.
 #[test]
 fn typing_echoes_while_the_session_open_is_stalled() {
-    let Some(_lock) = harness_session() else {
-        return;
-    };
-    let commands = Arc::new(Mutex::new(Vec::new()));
-    let mut harness = InputLiveHarness::start(Arc::clone(&commands), ChildStart::Up);
+  let Some(_lock) = harness_session() else {
+    return;
+  };
+  let commands = Arc::new(Mutex::new(Vec::new()));
+  let mut harness = InputLiveHarness::start(Arc::clone(&commands), ChildStart::Up);
 
-    // The startup chrome (the new chat's brand splash) paints first: the
-    // surface is mounted and in raw mode by then.
-    harness.wait_from_start("eukhe", "the startup chrome painted");
+  // The startup chrome (the new chat's brand splash) paints first: the
+  // surface is mounted and in raw mode by then.
+  harness.wait_from_start("eukhe", "the startup chrome painted");
 
-    // Type while the open is still stalled. The echo must land inside the
-    // echo deadline — far inside the attach's stall window.
-    harness.type_text("zzq");
-    let echo_at = harness.wait_from_start("zzq", "the keystroke echoed while the open was stalled");
+  // Type while the open is still stalled. The echo must land inside the
+  // echo deadline — far inside the attach's stall window.
+  harness.type_text("zzq");
+  let echo_at = harness.wait_from_start("zzq", "the keystroke echoed while the open was stalled");
 
-    // The queued submit: the typed-ahead text plus Enter ride the opening
-    // phase's queue and dispatch once the session lands.
-    harness.type_text("\r");
+  // The queued submit: the typed-ahead text plus Enter ride the opening
+  // phase's queue and dispatch once the session lands.
+  harness.type_text("\r");
 
-    // Let the stalled attach land and the fold run.
-    let content_at = harness.wait_from_start(
-        "openprobe settled answer",
-        "the attach's content frame painted",
-    );
+  // Let the stalled attach land and the fold run.
+  let content_at = harness.wait_from_start(
+    "openprobe settled answer",
+    "the attach's content frame painted",
+  );
 
-    // The red-first oracle, ordering-based (load-robust where a wall
-    // clock is not): the keystroke echo must have painted while the
-    // attach was still stalled, so it became visible strictly BEFORE the
-    // attach's content frame in the byte stream. An open-gated input path
-    // cannot fake this — its first echo frame can only follow the
-    // stalled open, the same event that paints the content frame.
-    assert!(
+  // The red-first oracle, ordering-based (load-robust where a wall
+  // clock is not): the keystroke echo must have painted while the
+  // attach was still stalled, so it became visible strictly BEFORE the
+  // attach's content frame in the byte stream. An open-gated input path
+  // cannot fake this — its first echo frame can only follow the
+  // stalled open, the same event that paints the content frame.
+  assert!(
         echo_at < content_at,
         "the keystroke echo (byte {echo_at}) painted only after the          attach's content frame (byte {content_at}): the input path was          open-gated"
     );
 
-    // The typed-ahead submit was delivered: the mock supervisor saw the
-    // prompt carrying the typed text.
-    wait_for_prompt(&commands, "zzq");
+  // The typed-ahead submit was delivered: the mock supervisor saw the
+  // prompt carrying the typed text.
+  wait_for_prompt(&commands, "zzq");
 
-    // The harness drops here: the child dies with the test on every path.
+  // The harness drops here: the child dies with the test on every path.
 }
 
 /// A daemon still starting: the startup chrome paints and a keystroke
@@ -172,27 +172,27 @@ fn typing_echoes_while_the_session_open_is_stalled() {
 /// daemon once it starts and the open lands.
 #[test]
 fn the_frame_paints_and_echoes_before_the_daemon_starts() {
-    let Some(_lock) = harness_session() else {
-        return;
-    };
-    let commands = Arc::new(Mutex::new(Vec::new()));
-    let mut harness = InputLiveHarness::start(Arc::clone(&commands), ChildStart::Gated);
+  let Some(_lock) = harness_session() else {
+    return;
+  };
+  let commands = Arc::new(Mutex::new(Vec::new()));
+  let mut harness = InputLiveHarness::start(Arc::clone(&commands), ChildStart::Gated);
 
-    harness.wait_from_start("eukhe", "the startup chrome painted");
-    harness.type_text("zzq");
-    harness.wait_from_start("zzq", "the keystroke echoed while the daemon was starting");
-    harness.type_text("\r");
-    assert!(
-        !harness.connected(),
-        "the run connected before its daemon started"
-    );
+  harness.wait_from_start("eukhe", "the startup chrome painted");
+  harness.type_text("zzq");
+  harness.wait_from_start("zzq", "the keystroke echoed while the daemon was starting");
+  harness.type_text("\r");
+  assert!(
+    !harness.connected(),
+    "the run connected before its daemon started"
+  );
 
-    harness.open_gate();
-    harness.wait_from_start(
-        "openprobe settled answer",
-        "the attach's content frame painted",
-    );
-    wait_for_prompt(&commands, "zzq");
+  harness.open_gate();
+  harness.wait_from_start(
+    "openprobe settled answer",
+    "the attach's content frame painted",
+  );
+  wait_for_prompt(&commands, "zzq");
 }
 
 /// A daemon that never starts: its error shows in the painted frame with
@@ -200,196 +200,197 @@ fn the_frame_paints_and_echoes_before_the_daemon_starts() {
 /// with that error (the child asserts the error it returned).
 #[test]
 fn a_daemon_that_never_starts_shows_its_error_in_the_frame() {
-    let Some(_lock) = harness_session() else {
-        return;
-    };
-    let commands = Arc::new(Mutex::new(Vec::new()));
-    let mut harness = InputLiveHarness::start(Arc::clone(&commands), ChildStart::Failing);
+  let Some(_lock) = harness_session() else {
+    return;
+  };
+  let commands = Arc::new(Mutex::new(Vec::new()));
+  let mut harness = InputLiveHarness::start(Arc::clone(&commands), ChildStart::Failing);
 
-    harness.wait_from_start(
-        &format!("Error: {FAILED_START}"),
-        "the start's error in the frame",
-    );
-    harness.wait_from_start("Press any key to exit.", "the exit hint in the frame");
-    harness.type_text("x");
-    let status = harness.wait_exit();
-    assert_eq!(
-        (status.success(), harness.connected()),
-        (true, false),
-        "the run must end on the key with the start's error, never connected"
-    );
+  harness.wait_from_start(
+    &format!("Error: {FAILED_START}"),
+    "the start's error in the frame",
+  );
+  harness.wait_from_start("Press any key to exit.", "the exit hint in the frame");
+  harness.type_text("x");
+  let status = harness.wait_exit();
+  assert_eq!(
+    (status.success(), harness.connected()),
+    (true, false),
+    "the run must end on the key with the start's error, never connected"
+  );
 }
 
 /// The pty harness's session: a fresh session on a runner with a
 /// controlling terminal, holding the harness lock; `None` skips the test.
 fn harness_session() -> Option<std::sync::MutexGuard<'static, ()>> {
-    if !session_runner() {
-        return None;
-    }
-    match nix::unistd::setsid() {
-        Ok(_) => {}
-        Err(error) => panic!("the harness could not start a fresh session: {error}"),
-    }
-    Some(match HARNESS_LOCK.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    })
+  if !session_runner() {
+    return None;
+  }
+  match nix::unistd::setsid() {
+    Ok(_) => {}
+    Err(error) => panic!("the harness could not start a fresh session: {error}"),
+  }
+  Some(match HARNESS_LOCK.lock() {
+    Ok(guard) => guard,
+    Err(poisoned) => poisoned.into_inner(),
+  })
 }
 
 /// Wait until the mock supervisor saw a prompt carrying `text`.
 fn wait_for_prompt(commands: &Arc<Mutex<Vec<String>>>, text: &str) {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while find_prompt_with(commands, text).is_none() {
-        if Instant::now() > deadline {
-            let seen = commands.lock().expect("commands").clone();
-            panic!("the typed-ahead submit never reached the daemon; commands seen: {seen:?}");
-        }
-        std::thread::sleep(Duration::from_millis(50));
+  let deadline = Instant::now() + Duration::from_secs(10);
+  while find_prompt_with(commands, text).is_none() {
+    if Instant::now() > deadline {
+      let seen = commands.lock().expect("commands").clone();
+      panic!("the typed-ahead submit never reached the daemon; commands seen: {seen:?}");
     }
+    std::thread::sleep(Duration::from_millis(50));
+  }
 }
 
 /// Whether this runner is attached to a controlling-terminal session (the
 /// child re-exec needs a session it can leave and re-enter safely).
 fn session_runner() -> bool {
-    if nix::unistd::tcgetpgrp(std::io::stdin()).is_err() {
-        eprintln!(
-            "no controlling-terminal session on the runner (tcgetpgrp(fd 0) \
+  if nix::unistd::tcgetpgrp(std::io::stdin()).is_err() {
+    eprintln!(
+      "no controlling-terminal session on the runner (tcgetpgrp(fd 0) \
              failed); skipping the input-live open e2e — it needs a \
              controlling-terminal session to drive the pty child"
-        );
-        return false;
-    }
-    true
+    );
+    return false;
+  }
+  true
 }
 
 /// How the child's daemon comes up.
 #[derive(Clone, Copy)]
 enum ChildStart {
-    /// Listening before the run starts.
-    Up,
-    /// Starting until the parent opens the gate.
-    Gated,
-    /// Never starting: the start fails with [`FAILED_START`].
-    Failing,
+  /// Listening before the run starts.
+  Up,
+  /// Starting until the parent opens the gate.
+  Gated,
+  /// Never starting: the start fails with [`FAILED_START`].
+  Failing,
 }
 
 /// One pty-backed product child plus the mock supervisor it opens against.
 struct InputLiveHarness {
-    child: Child,
-    server: Option<std::thread::JoinHandle<()>>,
-    /// Whether the mock's `accept` landed: `Drop` joins the serve thread
-    /// only then, so a child that dies before connecting cannot hang the
-    /// teardown on the still-accepting listener.
-    connected: Arc<std::sync::atomic::AtomicBool>,
-    /// The FIFO a gated start reads: writing it starts the daemon.
-    gate: Option<PathBuf>,
-    master: PtyReader,
+  child: Child,
+  server: Option<std::thread::JoinHandle<()>>,
+  /// Whether the mock's `accept` landed: `Drop` joins the serve thread
+  /// only then, so a child that dies before connecting cannot hang the
+  /// teardown on the still-accepting listener.
+  connected: Arc<std::sync::atomic::AtomicBool>,
+  /// The FIFO a gated start reads: writing it starts the daemon.
+  gate: Option<PathBuf>,
+  master: PtyReader,
 }
 
 impl InputLiveHarness {
-    fn start(commands: Arc<Mutex<Vec<String>>>, start: ChildStart) -> InputLiveHarness {
-        let dir = tempfile::TempDir::new().expect("temp dir");
-        let socket = dir.path().join("tui.sock");
-        let connected = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let supervisor = MockSupervisor::bind(&socket);
-        let server = {
-            let connected = Arc::clone(&connected);
-            Some(std::thread::spawn(move || {
-                supervisor.serve(&commands, &connected);
-            }))
-        };
-        let (gate, start_env) = match start {
-            ChildStart::Up => (None, None),
-            ChildStart::Failing => (None, Some("failing".to_string())),
-            ChildStart::Gated => {
-                let fifo = dir.path().join("start.fifo");
-                nix::unistd::mkfifo(&fifo, nix::sys::stat::Mode::S_IRWXU).expect("start fifo");
-                let env = format!("gated:{}", fifo.display());
-                (Some(fifo), Some(env))
-            }
-        };
-        let pty = openpty(
-            Some(&Winsize {
-                ws_row: 24,
-                ws_col: 80,
-                ws_xpixel: 0,
-                ws_ypixel: 0,
-            }),
-            None,
-        )
-        .expect("open pty");
-        let child = spawn_child(&socket, start_env.as_deref(), &pty.slave);
-        // Leak the temp dir's socket path on purpose: the child needs the
-        // socket for the lifetime of the test, and the whole tree dies
-        // with the child at teardown.
-        std::mem::forget(dir);
-        InputLiveHarness {
-            child,
-            server,
-            connected,
-            gate,
-            master: PtyReader::new(pty.master),
-        }
+  fn start(commands: Arc<Mutex<Vec<String>>>, start: ChildStart) -> InputLiveHarness {
+    let dir = tempfile::TempDir::new().expect("temp dir");
+    let socket = dir.path().join("tui.sock");
+    let connected = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let supervisor = MockSupervisor::bind(&socket);
+    let server = {
+      let connected = Arc::clone(&connected);
+      Some(std::thread::spawn(move || {
+        supervisor.serve(&commands, &connected);
+      }))
+    };
+    let (gate, start_env) = match start {
+      ChildStart::Up => (None, None),
+      ChildStart::Failing => (None, Some("failing".to_string())),
+      ChildStart::Gated => {
+        let fifo = dir.path().join("start.fifo");
+        nix::unistd::mkfifo(&fifo, nix::sys::stat::Mode::S_IRWXU).expect("start fifo");
+        let env = format!("gated:{}", fifo.display());
+        (Some(fifo), Some(env))
+      }
+    };
+    let pty = openpty(
+      Some(&Winsize {
+        ws_row: 24,
+        ws_col: 80,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+      }),
+      None,
+    )
+    .expect("open pty");
+    let child = spawn_child(&socket, start_env.as_deref(), &pty.slave);
+    // Leak the temp dir's socket path on purpose: the child needs the
+    // socket for the lifetime of the test, and the whole tree dies
+    // with the child at teardown.
+    std::mem::forget(dir);
+    InputLiveHarness {
+      child,
+      server,
+      connected,
+      gate,
+      master: PtyReader::new(pty.master),
     }
+  }
 
-    fn type_text(&mut self, text: &str) {
-        // The typed bytes must land on the child's stdin (the pty slave):
-        // write to the master.
-        self.master.write_typed(text);
-    }
+  fn type_text(&mut self, text: &str) {
+    // The typed bytes must land on the child's stdin (the pty slave):
+    // write to the master.
+    self.master.write_typed(text);
+  }
 
-    /// Wait for a needle in the rendered grid; returns the raw byte
-    /// offset at which it first became visible (the ordering oracle).
-    fn wait_from_start(&mut self, needle: &str, what: &str) -> usize {
-        self.master
-            .wait_for(needle, what, ECHO_DEADLINE_MS * 3 + OPEN_STALL_MS * 2)
-    }
+  /// Wait for a needle in the rendered grid; returns the raw byte
+  /// offset at which it first became visible (the ordering oracle).
+  fn wait_from_start(&mut self, needle: &str, what: &str) -> usize {
+    self
+      .master
+      .wait_for(needle, what, ECHO_DEADLINE_MS * 3 + OPEN_STALL_MS * 2)
+  }
 
-    /// Whether the child has connected to the mock supervisor.
-    fn connected(&self) -> bool {
-        self.connected.load(std::sync::atomic::Ordering::SeqCst)
-    }
+  /// Whether the child has connected to the mock supervisor.
+  fn connected(&self) -> bool {
+    self.connected.load(std::sync::atomic::Ordering::SeqCst)
+  }
 
-    /// Start the gated daemon: the child's start reads the FIFO to its end.
-    fn open_gate(&self) {
-        let gate = self.gate.as_ref().expect("a gated start");
-        std::fs::write(gate, b"start").expect("open the start gate");
-    }
+  /// Start the gated daemon: the child's start reads the FIFO to its end.
+  fn open_gate(&self) {
+    let gate = self.gate.as_ref().expect("a gated start");
+    std::fs::write(gate, b"start").expect("open the start gate");
+  }
 
-    /// Wait for the child to exit, draining its output meanwhile.
-    fn wait_exit(&mut self) -> std::process::ExitStatus {
-        let deadline = Instant::now() + Duration::from_millis(ECHO_DEADLINE_MS * 3);
-        loop {
-            self.master.drain();
-            if let Some(status) = self.child.try_wait().expect("child status") {
-                return status;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "the child did not exit; rendered screen:\n{}",
-                self.master.rendered()
-            );
-            std::thread::sleep(Duration::from_millis(20));
-        }
+  /// Wait for the child to exit, draining its output meanwhile.
+  fn wait_exit(&mut self) -> std::process::ExitStatus {
+    let deadline = Instant::now() + Duration::from_millis(ECHO_DEADLINE_MS * 3);
+    loop {
+      self.master.drain();
+      if let Some(status) = self.child.try_wait().expect("child status") {
+        return status;
+      }
+      assert!(
+        Instant::now() < deadline,
+        "the child did not exit; rendered screen:\n{}",
+        self.master.rendered()
+      );
+      std::thread::sleep(Duration::from_millis(20));
     }
+  }
 }
 
 impl Drop for InputLiveHarness {
-    fn drop(&mut self) {
-        // The teardown runs on every exit path — including the panic
-        // unwinds the oracles below produce — so no product child ever
-        // outlives the test that spawned it. The child's death ends the
-        // mock's read loop (the serve thread joins only when its accept
-        // landed; a child that died pre-connect leaves the listener
-        // thread to the process exit instead of hanging the drop).
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        if self.connected.load(std::sync::atomic::Ordering::SeqCst) {
-            if let Some(server) = self.server.take() {
-                let _ = server.join();
-            }
-        }
+  fn drop(&mut self) {
+    // The teardown runs on every exit path — including the panic
+    // unwinds the oracles below produce — so no product child ever
+    // outlives the test that spawned it. The child's death ends the
+    // mock's read loop (the serve thread joins only when its accept
+    // landed; a child that died pre-connect leaves the listener
+    // thread to the process exit instead of hanging the drop).
+    let _ = self.child.kill();
+    let _ = self.child.wait();
+    if self.connected.load(std::sync::atomic::Ordering::SeqCst) {
+      if let Some(server) = self.server.take() {
+        let _ = server.join();
+      }
     }
+  }
 }
 
 /// The rendered screen (a minimal ANSI grid renderer, the probe doc's
@@ -398,277 +399,278 @@ impl Drop for InputLiveHarness {
 /// false-negatives whenever the wordmark, a name, or an editor echo is
 /// painted glyph-by-glyph with cursor hops between them.
 struct PtyReader {
-    file: std::fs::File,
-    /// The raw byte stream (kept for the panic dump).
-    output: Vec<u8>,
-    rows: usize,
-    cols: usize,
-    grid: Vec<Vec<char>>,
-    row: usize,
-    col: usize,
+  file: std::fs::File,
+  /// The raw byte stream (kept for the panic dump).
+  output: Vec<u8>,
+  rows: usize,
+  cols: usize,
+  grid: Vec<Vec<char>>,
+  row: usize,
+  col: usize,
 }
 
 impl PtyReader {
-    fn new(master: OwnedFd) -> PtyReader {
-        let fd = master.as_raw_fd();
-        fcntl(fd, F_SETFL(OFlag::O_NONBLOCK)).expect("pty master non-blocking");
-        PtyReader {
-            file: master.into(),
-            output: Vec::new(),
-            rows: PTY_ROWS,
-            cols: PTY_COLS,
-            grid: vec![vec![' '; PTY_COLS]; PTY_ROWS],
-            row: 0,
-            col: 0,
+  fn new(master: OwnedFd) -> PtyReader {
+    let fd = master.as_raw_fd();
+    fcntl(fd, F_SETFL(OFlag::O_NONBLOCK)).expect("pty master non-blocking");
+    PtyReader {
+      file: master.into(),
+      output: Vec::new(),
+      rows: PTY_ROWS,
+      cols: PTY_COLS,
+      grid: vec![vec![' '; PTY_COLS]; PTY_ROWS],
+      row: 0,
+      col: 0,
+    }
+  }
+
+  fn write_typed(&mut self, text: &str) {
+    self.file.write_all(text.as_bytes()).expect("type text");
+  }
+
+  fn put(&mut self, ch: char) {
+    if self.row < self.rows && self.col < self.cols {
+      self.grid[self.row][self.col] = ch;
+    }
+    self.col = (self.col + 1).min(self.cols - 1);
+  }
+
+  /// Feed the raw bytes through the grid: text lands at the cursor, CSI
+  /// cursor/erase sequences move or clear it, and every other escape
+  /// (SGR, private modes, OSC) is consumed.
+  fn feed(&mut self, data: &[u8]) {
+    let bytes = data;
+    let mut i = 0;
+    while i < bytes.len() {
+      let byte = bytes[i];
+      if byte == 0x1b {
+        match bytes.get(i + 1) {
+          Some(b'[') => {
+            // CSI: consume the parameter bytes, then the final.
+            let mut j = i + 2;
+            let start = j;
+            while j < bytes.len() && !(0x40..=0x7e).contains(&bytes[j]) {
+              j += 1;
+            }
+            if j >= bytes.len() {
+              break;
+            }
+            self.csi(&String::from_utf8_lossy(&bytes[start..j]), bytes[j]);
+            i = j + 1;
+          }
+          Some(b']') => {
+            // OSC: consumed through its BEL or ST terminator
+            // (a fresh ESC starts a new sequence instead).
+            let mut j = i + 2;
+            let mut consumed = false;
+            while j < bytes.len() {
+              if bytes[j] == 0x07 {
+                i = j + 1;
+                consumed = true;
+                break;
+              }
+              if bytes[j] == 0x1b {
+                let terminator = bytes.get(j + 1) == Some(&b'\\');
+                i = if terminator { j + 2 } else { j };
+                consumed = true;
+                break;
+              }
+              j += 1;
+            }
+            if !consumed {
+              i = j;
+            }
+          }
+          // A two-byte escape the grid does not model (ESC (, ESC =,
+          // ...): skip the pair.
+          Some(_) => i += 2,
+          None => break,
         }
-    }
-
-    fn write_typed(&mut self, text: &str) {
-        self.file.write_all(text.as_bytes()).expect("type text");
-    }
-
-    fn put(&mut self, ch: char) {
-        if self.row < self.rows && self.col < self.cols {
-            self.grid[self.row][self.col] = ch;
+        continue;
+      }
+      match byte {
+        b'\n' => {
+          self.row = (self.row + 1).min(self.rows - 1);
+          i += 1;
         }
-        self.col = (self.col + 1).min(self.cols - 1);
-    }
-
-    /// Feed the raw bytes through the grid: text lands at the cursor, CSI
-    /// cursor/erase sequences move or clear it, and every other escape
-    /// (SGR, private modes, OSC) is consumed.
-    fn feed(&mut self, data: &[u8]) {
-        let bytes = data;
-        let mut i = 0;
-        while i < bytes.len() {
-            let byte = bytes[i];
-            if byte == 0x1b {
-                match bytes.get(i + 1) {
-                    Some(b'[') => {
-                        // CSI: consume the parameter bytes, then the final.
-                        let mut j = i + 2;
-                        let start = j;
-                        while j < bytes.len() && !(0x40..=0x7e).contains(&bytes[j]) {
-                            j += 1;
-                        }
-                        if j >= bytes.len() {
-                            break;
-                        }
-                        self.csi(&String::from_utf8_lossy(&bytes[start..j]), bytes[j]);
-                        i = j + 1;
-                    }
-                    Some(b']') => {
-                        // OSC: consumed through its BEL or ST terminator
-                        // (a fresh ESC starts a new sequence instead).
-                        let mut j = i + 2;
-                        let mut consumed = false;
-                        while j < bytes.len() {
-                            if bytes[j] == 0x07 {
-                                i = j + 1;
-                                consumed = true;
-                                break;
-                            }
-                            if bytes[j] == 0x1b {
-                                let terminator = bytes.get(j + 1) == Some(&b'\\');
-                                i = if terminator { j + 2 } else { j };
-                                consumed = true;
-                                break;
-                            }
-                            j += 1;
-                        }
-                        if !consumed {
-                            i = j;
-                        }
-                    }
-                    // A two-byte escape the grid does not model (ESC (, ESC =,
-                    // ...): skip the pair.
-                    Some(_) => i += 2,
-                    None => break,
-                }
-                continue;
-            }
-            match byte {
-                b'\n' => {
-                    self.row = (self.row + 1).min(self.rows - 1);
-                    i += 1;
-                }
-                b'\r' => {
-                    self.col = 0;
-                    i += 1;
-                }
-                byte if byte < 0x20 => i += 1,
-                byte if byte < 0x80 => {
-                    self.put(byte as char);
-                    i += 1;
-                }
-                _ => {
-                    // Multi-byte UTF-8: decode the full code point.
-                    let len = if byte < 0xe0 {
-                        2
-                    } else if byte < 0xf0 {
-                        3
-                    } else {
-                        4
-                    };
-                    let end = (i + len).min(bytes.len());
-                    if let Ok(text) = std::str::from_utf8(&bytes[i..end]) {
-                        if let Some(ch) = text.chars().next() {
-                            self.put(ch);
-                        }
-                    }
-                    i = end;
-                }
-            }
+        b'\r' => {
+          self.col = 0;
+          i += 1;
         }
-    }
-
-    fn csi(&mut self, params: &str, final_byte: u8) {
-        let params = params.trim_start_matches(['?', '>', '<', '=']);
-        let number = |index: usize, default: usize| -> usize {
-            params
-                .split(';')
-                .nth(index)
-                .and_then(|value| value.parse::<usize>().ok())
-                .unwrap_or(default)
-        };
-        match final_byte {
-            b'H' | b'f' => {
-                self.row = number(0, 1).saturating_sub(1).min(self.rows - 1);
-                self.col = number(1, 1).saturating_sub(1).min(self.cols - 1);
-            }
-            b'A' => self.row = self.row.saturating_sub(number(0, 1)),
-            b'B' => self.row = (self.row + number(0, 1)).min(self.rows - 1),
-            b'C' => self.col = (self.col + number(0, 1)).min(self.cols - 1),
-            b'D' => self.col = self.col.saturating_sub(number(0, 1)),
-            b'G' => self.col = number(0, 1).saturating_sub(1).min(self.cols - 1),
-            b'J' => {
-                let mode = number(0, 0);
-                if mode == 2 || mode == 3 {
-                    self.grid = vec![vec![' '; self.cols]; self.rows];
-                }
-            }
-            _ => {}
+        byte if byte < 0x20 => i += 1,
+        byte if byte < 0x80 => {
+          self.put(byte as char);
+          i += 1;
         }
-    }
-
-    /// The rendered grid as text (trailing blanks trimmed per row).
-    fn rendered(&self) -> String {
-        self.grid
-            .iter()
-            .map(|row| row.iter().collect::<String>())
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
-
-    /// Read what the master holds now (non-blocking) into the grid.
-    fn drain(&mut self) {
-        let mut buffer = [0u8; 8192];
-        match self.file.read(&mut buffer) {
-            Ok(0) | Err(_) => {}
-            Ok(n) => {
-                self.output.extend_from_slice(&buffer[..n]);
-                self.feed(&buffer[..n]);
+        _ => {
+          // Multi-byte UTF-8: decode the full code point.
+          let len = if byte < 0xe0 {
+            2
+          } else if byte < 0xf0 {
+            3
+          } else {
+            4
+          };
+          let end = (i + len).min(bytes.len());
+          if let Ok(text) = std::str::from_utf8(&bytes[i..end]) {
+            if let Some(ch) = text.chars().next() {
+              self.put(ch);
             }
+          }
+          i = end;
         }
+      }
     }
+  }
 
-    /// Drain the master until the needle appears in the RENDERED grid,
-    /// bounded by the given window; returns the raw byte offset at which
-    /// the needle first became visible (the ordering oracle's evidence).
-    fn wait_for(&mut self, needle: &str, what: &str, window_ms: u64) -> usize {
-        let deadline = Instant::now() + Duration::from_millis(window_ms);
-        let mut seen_at = None;
-        loop {
-            if seen_at.is_none() && self.rendered().contains(needle) {
-                seen_at = Some(self.output.len());
-            }
-            if let Some(at) = seen_at {
-                return at;
-            }
-            self.drain();
-            if Instant::now() > deadline {
-                let screen = self.rendered();
-                let stream = String::from_utf8_lossy(&self.output);
-                panic!("timeout waiting for {what} (needle {needle:?}); rendered screen:\n{screen}\npty stream:\n{stream}");
-            }
-            std::thread::sleep(Duration::from_millis(20));
+  fn csi(&mut self, params: &str, final_byte: u8) {
+    let params = params.trim_start_matches(['?', '>', '<', '=']);
+    let number = |index: usize, default: usize| -> usize {
+      params
+        .split(';')
+        .nth(index)
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(default)
+    };
+    match final_byte {
+      b'H' | b'f' => {
+        self.row = number(0, 1).saturating_sub(1).min(self.rows - 1);
+        self.col = number(1, 1).saturating_sub(1).min(self.cols - 1);
+      }
+      b'A' => self.row = self.row.saturating_sub(number(0, 1)),
+      b'B' => self.row = (self.row + number(0, 1)).min(self.rows - 1),
+      b'C' => self.col = (self.col + number(0, 1)).min(self.cols - 1),
+      b'D' => self.col = self.col.saturating_sub(number(0, 1)),
+      b'G' => self.col = number(0, 1).saturating_sub(1).min(self.cols - 1),
+      b'J' => {
+        let mode = number(0, 0);
+        if mode == 2 || mode == 3 {
+          self.grid = vec![vec![' '; self.cols]; self.rows];
         }
+      }
+      _ => {}
     }
+  }
+
+  /// The rendered grid as text (trailing blanks trimmed per row).
+  fn rendered(&self) -> String {
+    self
+      .grid
+      .iter()
+      .map(|row| row.iter().collect::<String>())
+      .collect::<Vec<_>>()
+      .join("\n")
+  }
+
+  /// Read what the master holds now (non-blocking) into the grid.
+  fn drain(&mut self) {
+    let mut buffer = [0u8; 8192];
+    match self.file.read(&mut buffer) {
+      Ok(0) | Err(_) => {}
+      Ok(n) => {
+        self.output.extend_from_slice(&buffer[..n]);
+        self.feed(&buffer[..n]);
+      }
+    }
+  }
+
+  /// Drain the master until the needle appears in the RENDERED grid,
+  /// bounded by the given window; returns the raw byte offset at which
+  /// the needle first became visible (the ordering oracle's evidence).
+  fn wait_for(&mut self, needle: &str, what: &str, window_ms: u64) -> usize {
+    let deadline = Instant::now() + Duration::from_millis(window_ms);
+    let mut seen_at = None;
+    loop {
+      if seen_at.is_none() && self.rendered().contains(needle) {
+        seen_at = Some(self.output.len());
+      }
+      if let Some(at) = seen_at {
+        return at;
+      }
+      self.drain();
+      if Instant::now() > deadline {
+        let screen = self.rendered();
+        let stream = String::from_utf8_lossy(&self.output);
+        panic!("timeout waiting for {what} (needle {needle:?}); rendered screen:\n{screen}\npty stream:\n{stream}");
+      }
+      std::thread::sleep(Duration::from_millis(20));
+    }
+  }
 }
 
 /// The mock's recorded commands: one line per received command envelope.
 fn find_prompt_with(commands: &Arc<Mutex<Vec<String>>>, text: &str) -> Option<String> {
-    commands
-        .lock()
-        .expect("commands")
-        .iter()
-        .find(|line| line.contains("\"prompt\"") && line.contains(text))
-        .cloned()
+  commands
+    .lock()
+    .expect("commands")
+    .iter()
+    .find(|line| line.contains("\"prompt\"") && line.contains(text))
+    .cloned()
 }
 
 /// A child process group of this very binary, re-executed in child mode
 /// with the pty slave as its terminal and no tmux; `start` is its
 /// [`CHILD_START_ENV`] (none: the daemon is up).
 fn spawn_child(socket: &std::path::Path, start: Option<&str>, slave: &OwnedFd) -> Child {
-    let mut command = Command::new(std::env::current_exe().expect("test binary"));
-    command
-        .arg("--exact")
-        .arg("input_live_open_child_mode")
-        .env(CHILD_SOCKET_ENV, socket)
-        .env_remove(CHILD_START_ENV)
-        .env_remove("TMUX")
-        .stdin(slave_as_stdio(slave))
-        .stdout(slave_as_stdio(slave))
-        .stderr(slave_as_stdio(slave))
-        .process_group(0);
-    if let Some(start) = start {
-        command.env(CHILD_START_ENV, start);
-    }
-    command.spawn().expect("spawn child")
+  let mut command = Command::new(std::env::current_exe().expect("test binary"));
+  command
+    .arg("--exact")
+    .arg("input_live_open_child_mode")
+    .env(CHILD_SOCKET_ENV, socket)
+    .env_remove(CHILD_START_ENV)
+    .env_remove("TMUX")
+    .stdin(slave_as_stdio(slave))
+    .stdout(slave_as_stdio(slave))
+    .stderr(slave_as_stdio(slave))
+    .process_group(0);
+  if let Some(start) = start {
+    command.env(CHILD_START_ENV, start);
+  }
+  command.spawn().expect("spawn child")
 }
 
 fn slave_as_stdio(slave: &OwnedFd) -> Stdio {
-    slave.try_clone().expect("clone pty slave").into()
+  slave.try_clone().expect("clone pty slave").into()
 }
 
 fn child_options(socket: PathBuf) -> InteractiveOptions {
-    InteractiveOptions {
-        budget: None,
-        models: None,
-        socket_path: socket,
-        cwd: PathBuf::from("/tmp"),
-        session_dir: None,
-        script_path: None,
-        model_selection: ModelSelection::default(),
-        model_catalog: Vec::new(),
-        model_configured_providers: std::collections::HashSet::default(),
-        model_recent_models: Vec::new(),
-        default_thinking_level: None,
-        no_session: false,
-        // The fresh-launch flow: a NEW session, so the startup chrome
-        // mounts before the open (the exact surface the report measured).
-        session: SessionSelection::New,
-        initial_message: None,
-        show_images: true,
-        screen_mode: eukhe_tui::screen_mode::ScreenMode::Inline,
-        layout: eukhe_tui::studio::Layout::Terminal,
-        theme: "forge".to_string(),
-        code_block_indent: "  ".to_string(),
-        tree_filter_mode: String::new(),
-        branch_summary_skip_prompt: false,
-        version: "0.0.0".to_string(),
-        client_auth: None,
-        provider_auth: None,
-        keybindings: eukhe_tui::keybindings::KeybindingsManager::new(),
-        session_rlm_depth: None,
-        prompt_stash: std::sync::Arc::default(),
-        session_has_children: false,
-        restore_dock_focus: false,
-        client_settings: None,
-        dictation: None,
-        daemon_launcher: None,
-        restart: None,
-    }
+  InteractiveOptions {
+    budget: None,
+    models: None,
+    socket_path: socket,
+    cwd: PathBuf::from("/tmp"),
+    session_dir: None,
+    script_path: None,
+    model_selection: ModelSelection::default(),
+    model_catalog: Vec::new(),
+    model_configured_providers: std::collections::HashSet::default(),
+    model_recent_models: Vec::new(),
+    default_thinking_level: None,
+    no_session: false,
+    // The fresh-launch flow: a NEW session, so the startup chrome
+    // mounts before the open (the exact surface the report measured).
+    session: SessionSelection::New,
+    initial_message: None,
+    show_images: true,
+    screen_mode: eukhe_tui::screen_mode::ScreenMode::Inline,
+    layout: eukhe_tui::studio::Layout::Terminal,
+    theme: "forge".to_string(),
+    code_block_indent: "  ".to_string(),
+    tree_filter_mode: String::new(),
+    branch_summary_skip_prompt: false,
+    version: "0.0.0".to_string(),
+    client_auth: None,
+    provider_auth: None,
+    keybindings: eukhe_tui::keybindings::KeybindingsManager::new(),
+    session_rlm_depth: None,
+    prompt_stash: std::sync::Arc::default(),
+    session_has_children: false,
+    restore_dock_focus: false,
+    client_settings: None,
+    dictation: None,
+    daemon_launcher: None,
+    restart: None,
+  }
 }
 
 /// The supervisor stand-in: the `create` answers immediately, the
@@ -676,144 +678,144 @@ fn child_options(socket: PathBuf) -> InteractiveOptions {
 /// generically. Every received command is recorded for the typed-ahead
 /// submit assertion.
 struct MockSupervisor {
-    listener: std::os::unix::net::UnixListener,
-    socket_path: std::path::PathBuf,
+  listener: std::os::unix::net::UnixListener,
+  socket_path: std::path::PathBuf,
 }
 
 impl MockSupervisor {
-    fn bind(socket: &std::path::Path) -> MockSupervisor {
-        MockSupervisor {
-            listener: std::os::unix::net::UnixListener::bind(socket).expect("bind mock socket"),
-            socket_path: socket.to_path_buf(),
-        }
+  fn bind(socket: &std::path::Path) -> MockSupervisor {
+    MockSupervisor {
+      listener: std::os::unix::net::UnixListener::bind(socket).expect("bind mock socket"),
+      socket_path: socket.to_path_buf(),
     }
+  }
 
-    fn serve(self, commands: &Arc<Mutex<Vec<String>>>, connected: &std::sync::atomic::AtomicBool) {
-        let (stream, _) = self.listener.accept().expect("accept");
-        connected.store(true, std::sync::atomic::Ordering::SeqCst);
-        let write_stream = stream.try_clone().expect("clone mock socket");
-        let mut writer = write_stream;
-        let mut reader = BufReader::new(stream);
+  fn serve(self, commands: &Arc<Mutex<Vec<String>>>, connected: &std::sync::atomic::AtomicBool) {
+    let (stream, _) = self.listener.accept().expect("accept");
+    connected.store(true, std::sync::atomic::Ordering::SeqCst);
+    let write_stream = stream.try_clone().expect("clone mock socket");
+    let mut writer = write_stream;
+    let mut reader = BufReader::new(stream);
 
-        let hello = json!({
-            "type": "daemon_hello",
-            "socketPath": self.socket_path.display().to_string(),
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "serverCapabilities": ["kernel_bash_activity"],
-            "clientId": "mock",
-        });
-        write_json(&mut writer, &hello);
+    let hello = json!({
+        "type": "daemon_hello",
+        "socketPath": self.socket_path.display().to_string(),
+        "protocol": { "name": "eukhe.daemon", "version": 7 },
+        "serverCapabilities": ["kernel_bash_activity"],
+        "clientId": "mock",
+    });
+    write_json(&mut writer, &hello);
 
-        let mut line = String::new();
-        loop {
-            line.clear();
-            match reader.read_line(&mut line) {
-                Ok(0) | Err(_) => break,
-                Ok(_) => {}
-            }
-            let Ok(envelope) = serde_json::from_str::<Value>(line.trim()) else {
-                continue;
-            };
-            let id = envelope.get("id").and_then(Value::as_str).unwrap_or("");
-            let command = envelope.get("command").cloned().unwrap_or(Value::Null);
-            let command_type = command
-                .get("type")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            commands
-                .lock()
-                .expect("commands")
-                .push(format!("{command_type}: {command}"));
-            match command_type.as_str() {
-                "create" => {
-                    write_json(
-                        &mut writer,
-                        &json!({
-                            "type": "response",
-                            "id": id,
-                            "command": "create",
-                            "success": true,
-                            "data": { "activeSessionId": "s1", "sessionId": "sess-1" },
-                        }),
-                    );
-                }
-                "attach" => {
-                    // The stall: the open is provably in flight while the
-                    // keystrokes are expected to echo.
-                    std::thread::sleep(Duration::from_millis(OPEN_STALL_MS));
-                    write_json(&mut writer, &attach_data(id));
-                }
-                _ => {
-                    write_json(
-                        &mut writer,
-                        &json!({
-                            "type": "response",
-                            "id": id,
-                            "command": command_type,
-                            "success": true,
-                            "data": {},
-                        }),
-                    );
-                }
-            }
+    let mut line = String::new();
+    loop {
+      line.clear();
+      match reader.read_line(&mut line) {
+        Ok(0) | Err(_) => break,
+        Ok(_) => {}
+      }
+      let Ok(envelope) = serde_json::from_str::<Value>(line.trim()) else {
+        continue;
+      };
+      let id = envelope.get("id").and_then(Value::as_str).unwrap_or("");
+      let command = envelope.get("command").cloned().unwrap_or(Value::Null);
+      let command_type = command
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+      commands
+        .lock()
+        .expect("commands")
+        .push(format!("{command_type}: {command}"));
+      match command_type.as_str() {
+        "create" => {
+          write_json(
+            &mut writer,
+            &json!({
+                "type": "response",
+                "id": id,
+                "command": "create",
+                "success": true,
+                "data": { "activeSessionId": "s1", "sessionId": "sess-1" },
+            }),
+          );
         }
+        "attach" => {
+          // The stall: the open is provably in flight while the
+          // keystrokes are expected to echo.
+          std::thread::sleep(Duration::from_millis(OPEN_STALL_MS));
+          write_json(&mut writer, &attach_data(id));
+        }
+        _ => {
+          write_json(
+            &mut writer,
+            &json!({
+                "type": "response",
+                "id": id,
+                "command": command_type,
+                "success": true,
+                "data": {},
+            }),
+          );
+        }
+      }
     }
+  }
 }
 
 fn write_json(writer: &mut std::os::unix::net::UnixStream, value: &Value) {
-    let mut line = serde_json::to_string(value).expect("serialize mock frame");
-    line.push('\n');
-    writer.write_all(line.as_bytes()).expect("write mock frame");
-    writer.flush().expect("flush mock frame");
+  let mut line = serde_json::to_string(value).expect("serialize mock frame");
+  line.push('\n');
+  writer.write_all(line.as_bytes()).expect("write mock frame");
+  writer.flush().expect("flush mock frame");
 }
 
 /// The attach result: one live session whose transcript carries a marker
 /// row — the content frame the fold paints once the stall ends.
 fn attach_data(id: &str) -> Value {
-    json!({
-        "type": "response",
-        "id": id,
-        "command": "attach",
-        "success": true,
-        "data": {
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "activeSessionId": "s1",
-            "snapshot": {
-                "activeSessionId": "s1",
-                "summary": { "id": "s1", "cwd": "/tmp" },
-                "state": {
-                    "activeSessionId": "s1",
-                    "cwd": "/tmp",
-                    "sessionId": "sess-1",
-                    "sessionName": "input live probe",
-                    "model": "faux-1",
-                    "isStreaming": false,
-                    "isCompacting": false,
-                    "sessionActions": { "queuedCount": 0, "steering": [], "followUps": [] },
-                },
-                "messages": [
-                    { "role": "user", "content": "openprobe marker question", "timestamp": 1 },
-                    {
-                        "role": "assistant",
-                        "content": [{ "type": "text", "text": "openprobe settled answer" }],
-                        "api": "faux",
-                        "provider": "scripted",
-                        "model": "faux-1",
-                        "usage": {
-                            "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 0,
-                            "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0 },
-                        },
-                        "stopReason": "stop",
-                        "timestamp": 2,
-                    },
-                ],
-                "lastEventSequence": 0,
-                "lastEventCursor": null,
-            },
-            "client": { "id": "mock", "capabilities": [] },
-            "lastEventSequence": 0,
-            "lastEventCursor": null,
-        },
-    })
+  json!({
+      "type": "response",
+      "id": id,
+      "command": "attach",
+      "success": true,
+      "data": {
+          "protocol": { "name": "eukhe.daemon", "version": 7 },
+          "activeSessionId": "s1",
+          "snapshot": {
+              "activeSessionId": "s1",
+              "summary": { "id": "s1", "cwd": "/tmp" },
+              "state": {
+                  "activeSessionId": "s1",
+                  "cwd": "/tmp",
+                  "sessionId": "sess-1",
+                  "sessionName": "input live probe",
+                  "model": "faux-1",
+                  "isStreaming": false,
+                  "isCompacting": false,
+                  "sessionActions": { "queuedCount": 0, "steering": [], "followUps": [] },
+              },
+              "messages": [
+                  { "role": "user", "content": "openprobe marker question", "timestamp": 1 },
+                  {
+                      "role": "assistant",
+                      "content": [{ "type": "text", "text": "openprobe settled answer" }],
+                      "api": "faux",
+                      "provider": "scripted",
+                      "model": "faux-1",
+                      "usage": {
+                          "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 0,
+                          "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0 },
+                      },
+                      "stopReason": "stop",
+                      "timestamp": 2,
+                  },
+              ],
+              "lastEventSequence": 0,
+              "lastEventCursor": null,
+          },
+          "client": { "id": "mock", "capabilities": [] },
+          "lastEventSequence": 0,
+          "lastEventCursor": null,
+      },
+  })
 }

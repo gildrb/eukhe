@@ -40,19 +40,19 @@ pub const SESSION_SCHEDULED_JOBS_FILENAME: &str = "scheduled-jobs.json";
 /// One claimed dispatch of a due job.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AgentCronDispatch {
-    pub id: String,
-    pub job: AgentCronJob,
+  pub id: String,
+  pub job: AgentCronJob,
 }
 
 /// One claim on record: a dispatch of a job and the process that runs it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AgentCronDispatchRecord {
-    pub id: String,
-    pub job_id: String,
-    pub claimed_at: String,
-    pub scheduled_for: String,
-    pub owner: ProcessIdentity,
+  pub id: String,
+  pub job_id: String,
+  pub claimed_at: String,
+  pub scheduled_for: String,
+  pub owner: ProcessIdentity,
 }
 
 /// One jobs file. Records this build cannot read (a newer writer's, or a
@@ -60,256 +60,256 @@ pub(crate) struct AgentCronDispatchRecord {
 /// know are kept as they are and written back unchanged.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct CronJobsState {
-    pub(crate) jobs: Vec<AgentCronJob>,
-    pub(crate) dispatches: Vec<AgentCronDispatchRecord>,
-    pub(crate) unread_jobs: Vec<serde_json::Value>,
-    pub(crate) unread_dispatches: Vec<serde_json::Value>,
-    pub(crate) other_keys: serde_json::Map<String, serde_json::Value>,
+  pub(crate) jobs: Vec<AgentCronJob>,
+  pub(crate) dispatches: Vec<AgentCronDispatchRecord>,
+  pub(crate) unread_jobs: Vec<serde_json::Value>,
+  pub(crate) unread_dispatches: Vec<serde_json::Value>,
+  pub(crate) other_keys: serde_json::Map<String, serde_json::Value>,
 }
 
 /// The read jobs come first and the unread ones after them, in their order.
 struct Records<'a, T>(&'a [T], &'a [serde_json::Value]);
 
 impl<T: Serialize> Serialize for Records<'_, T> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut seq = serializer.serialize_seq(Some(self.0.len() + self.1.len()))?;
-        for record in self.0 {
-            seq.serialize_element(record)?;
-        }
-        for record in self.1 {
-            seq.serialize_element(record)?;
-        }
-        seq.end()
+  fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    let mut seq = serializer.serialize_seq(Some(self.0.len() + self.1.len()))?;
+    for record in self.0 {
+      seq.serialize_element(record)?;
     }
+    for record in self.1 {
+      seq.serialize_element(record)?;
+    }
+    seq.end()
+  }
 }
 
 impl Serialize for CronJobsState {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut map = serializer.serialize_map(Some(2 + self.other_keys.len()))?;
-        map.serialize_entry("jobs", &Records(&self.jobs, &self.unread_jobs))?;
-        map.serialize_entry(
-            "dispatches",
-            &Records(&self.dispatches, &self.unread_dispatches),
-        )?;
-        for (key, value) in &self.other_keys {
-            map.serialize_entry(key, value)?;
-        }
-        map.end()
+  fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    let mut map = serializer.serialize_map(Some(2 + self.other_keys.len()))?;
+    map.serialize_entry("jobs", &Records(&self.jobs, &self.unread_jobs))?;
+    map.serialize_entry(
+      "dispatches",
+      &Records(&self.dispatches, &self.unread_dispatches),
+    )?;
+    for (key, value) in &self.other_keys {
+      map.serialize_entry(key, value)?;
     }
+    map.end()
+  }
 }
 
 /// The file-backed job store.
 pub struct AgentCronJobStore {
-    file_path: Option<PathBuf>,
-    /// Interior-mutex so a store shared behind `Arc` (the daemon worker
-    /// keeps one store for its whole process) can register a session's
-    /// artifact partition as sessions bind.
-    session_artifact_files: std::sync::Mutex<HashMap<String, PathBuf>>,
-    heartbeat_change_listeners: Vec<Box<dyn Fn() + Send + Sync>>,
-    /// Called after any write that changed a job file (every job and claim
-    /// record, not just the heartbeat catalog).
-    job_change_listeners: Vec<Box<dyn Fn() + Send + Sync>>,
-    /// The owner of the claims this store makes: this process.
-    owner: Arc<owner::ClaimOwner>,
+  file_path: Option<PathBuf>,
+  /// Interior-mutex so a store shared behind `Arc` (the daemon worker
+  /// keeps one store for its whole process) can register a session's
+  /// artifact partition as sessions bind.
+  session_artifact_files: std::sync::Mutex<HashMap<String, PathBuf>>,
+  heartbeat_change_listeners: Vec<Box<dyn Fn() + Send + Sync>>,
+  /// Called after any write that changed a job file (every job and claim
+  /// record, not just the heartbeat catalog).
+  job_change_listeners: Vec<Box<dyn Fn() + Send + Sync>>,
+  /// The owner of the claims this store makes: this process.
+  owner: Arc<owner::ClaimOwner>,
 }
 
 pub(crate) fn now_millis() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or_default(|duration| duration.as_millis() as u64)
+  std::time::SystemTime::now()
+    .duration_since(std::time::UNIX_EPOCH)
+    .map_or_default(|duration| duration.as_millis() as u64)
 }
 
 pub(crate) fn iso_from_millis(millis: u64) -> String {
-    crate::session::manager::format_iso(millis as i64)
+  crate::session::manager::format_iso(millis as i64)
 }
 
 /// Opaque debug form (the store holds change listeners that have no debug
 /// representation); config dumps carry it as an unread marker.
 impl std::fmt::Debug for AgentCronJobStore {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("AgentCronJobStore").finish_non_exhaustive()
-    }
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.debug_struct("AgentCronJobStore").finish_non_exhaustive()
+  }
 }
 
 impl AgentCronJobStore {
-    /// Store backed by a single file.
-    #[must_use]
-    pub fn new(file_path: PathBuf) -> Self {
-        Self::with_owner(file_path, owner::ClaimOwner::this_process())
-    }
+  /// Store backed by a single file.
+  #[must_use]
+  pub fn new(file_path: PathBuf) -> Self {
+    Self::with_owner(file_path, owner::ClaimOwner::this_process())
+  }
 
-    /// Store backed by a single file whose claims belong to `owner`.
-    pub(crate) fn with_owner(file_path: PathBuf, owner: Arc<owner::ClaimOwner>) -> Self {
-        Self::with_files(Some(file_path), owner)
-    }
+  /// Store backed by a single file whose claims belong to `owner`.
+  pub(crate) fn with_owner(file_path: PathBuf, owner: Arc<owner::ClaimOwner>) -> Self {
+    Self::with_files(Some(file_path), owner)
+  }
 
-    fn with_files(file_path: Option<PathBuf>, owner: Arc<owner::ClaimOwner>) -> Self {
-        Self {
-            file_path,
-            session_artifact_files: std::sync::Mutex::new(HashMap::new()),
-            heartbeat_change_listeners: Vec::new(),
-            job_change_listeners: Vec::new(),
-            owner,
-        }
+  fn with_files(file_path: Option<PathBuf>, owner: Arc<owner::ClaimOwner>) -> Self {
+    Self {
+      file_path,
+      session_artifact_files: std::sync::Mutex::new(HashMap::new()),
+      heartbeat_change_listeners: Vec::new(),
+      job_change_listeners: Vec::new(),
+      owner,
     }
+  }
 
-    /// Store spanning per-session artifact files.
-    #[must_use]
-    pub fn for_session_artifacts() -> Self {
-        Self::with_files(/*file_path*/ None, owner::ClaimOwner::this_process())
-    }
+  /// Store spanning per-session artifact files.
+  #[must_use]
+  pub fn for_session_artifacts() -> Self {
+    Self::with_files(/*file_path*/ None, owner::ClaimOwner::this_process())
+  }
 
-    pub fn on_heartbeat_change(&mut self, listener: Box<dyn Fn() + Send + Sync>) {
-        self.heartbeat_change_listeners.push(listener);
-    }
+  pub fn on_heartbeat_change(&mut self, listener: Box<dyn Fn() + Send + Sync>) {
+    self.heartbeat_change_listeners.push(listener);
+  }
 
-    pub(crate) fn notify_heartbeat_change(&self) {
-        for listener in &self.heartbeat_change_listeners {
-            listener();
-        }
+  pub(crate) fn notify_heartbeat_change(&self) {
+    for listener in &self.heartbeat_change_listeners {
+      listener();
     }
+  }
 
-    /// Register `listener` for every write that changed a job file: a
-    /// cached copy of the job list is stale after it fires.
-    pub fn on_job_change(&mut self, listener: Box<dyn Fn() + Send + Sync>) {
-        self.job_change_listeners.push(listener);
-    }
+  /// Register `listener` for every write that changed a job file: a
+  /// cached copy of the job list is stale after it fires.
+  pub fn on_job_change(&mut self, listener: Box<dyn Fn() + Send + Sync>) {
+    self.job_change_listeners.push(listener);
+  }
 
-    pub(crate) fn notify_job_change(&self) {
-        for listener in &self.job_change_listeners {
-            listener();
-        }
+  pub(crate) fn notify_job_change(&self) {
+    for listener in &self.job_change_listeners {
+      listener();
     }
+  }
 
-    fn heartbeat_catalog_signature(states: &[CronJobsState]) -> String {
-        let mut heartbeat_jobs: Vec<&AgentCronJob> = states
-            .iter()
-            .flat_map(|state| &state.jobs)
-            .filter(|job| is_heartbeat_cron_job(job) && job.is_live())
-            .collect();
-        heartbeat_jobs.sort_by(|left, right| left.id.cmp(&right.id));
-        serde_json::to_string(
-            &heartbeat_jobs
-                .into_iter()
-                .map(|job| HeartbeatCatalogEntry {
-                    id: &job.id,
-                    status: job.status,
-                    source: job.source,
-                    runtime_kind: job.runtime_kind.as_deref(),
-                    delivery_mode: job.delivery_mode,
-                    active_session_id: &job.active_session_id,
-                    session_id: &job.session_id,
-                    session_file: &job.session_file,
-                    cwd: &job.cwd,
-                    label: job.label.as_deref(),
-                    prompt: &job.prompt,
-                    schedule: &job.schedule,
-                    created_at: &job.created_at,
-                })
-                .collect::<Vec<_>>(),
-        )
-        .unwrap_or_default()
-    }
+  fn heartbeat_catalog_signature(states: &[CronJobsState]) -> String {
+    let mut heartbeat_jobs: Vec<&AgentCronJob> = states
+      .iter()
+      .flat_map(|state| &state.jobs)
+      .filter(|job| is_heartbeat_cron_job(job) && job.is_live())
+      .collect();
+    heartbeat_jobs.sort_by(|left, right| left.id.cmp(&right.id));
+    serde_json::to_string(
+      &heartbeat_jobs
+        .into_iter()
+        .map(|job| HeartbeatCatalogEntry {
+          id: &job.id,
+          status: job.status,
+          source: job.source,
+          runtime_kind: job.runtime_kind.as_deref(),
+          delivery_mode: job.delivery_mode,
+          active_session_id: &job.active_session_id,
+          session_id: &job.session_id,
+          session_file: &job.session_file,
+          cwd: &job.cwd,
+          label: job.label.as_deref(),
+          prompt: &job.prompt,
+          schedule: &job.schedule,
+          created_at: &job.created_at,
+        })
+        .collect::<Vec<_>>(),
+    )
+    .unwrap_or_default()
+  }
 }
 
 /// Input to `create`/`create_heartbeat`/`create_rlm_heartbeat`.
 #[derive(Debug, Clone, Default)]
 pub struct CreateAgentCronJobInput {
-    pub active_session_id: String,
-    pub session_id: String,
-    pub session_file: String,
-    pub cwd: String,
-    pub label: Option<String>,
-    pub prompt: String,
-    pub schedule_text: String,
-    pub source: Option<JobSource>,
-    pub runtime_kind: Option<String>,
-    pub delivery_mode: Option<DeliveryMode>,
-    pub now: Option<u64>,
+  pub active_session_id: String,
+  pub session_id: String,
+  pub session_file: String,
+  pub cwd: String,
+  pub label: Option<String>,
+  pub prompt: String,
+  pub schedule_text: String,
+  pub source: Option<JobSource>,
+  pub runtime_kind: Option<String>,
+  pub delivery_mode: Option<DeliveryMode>,
+  pub now: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct SessionBinding {
-    pub active_session_id: String,
-    pub session_id: String,
-    pub session_file: String,
-    pub cwd: String,
+  pub active_session_id: String,
+  pub session_id: String,
+  pub session_file: String,
+  pub cwd: String,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct CancelJobsFilter {
-    pub active_session_id: Option<String>,
-    pub session_id: Option<String>,
-    pub session_file: Option<String>,
+  pub active_session_id: Option<String>,
+  pub session_id: Option<String>,
+  pub session_file: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HeartbeatManagementAction {
-    Pause,
-    Resume,
-    Stop,
+  Pause,
+  Resume,
+  Stop,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RlmHeartbeatStatusUpdate {
-    Pause,
-    Resume,
+  Pause,
+  Resume,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct RlmHeartbeatUpdate {
-    pub label: Option<String>,
-    pub prompt: Option<String>,
-    pub schedule_text: Option<String>,
-    pub status: Option<RlmHeartbeatStatusUpdate>,
-    pub delivery_mode: Option<DeliveryMode>,
-    pub now: Option<u64>,
+  pub label: Option<String>,
+  pub prompt: Option<String>,
+  pub schedule_text: Option<String>,
+  pub status: Option<RlmHeartbeatStatusUpdate>,
+  pub delivery_mode: Option<DeliveryMode>,
+  pub now: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DispatchOutcome {
-    /// The job ran (with or without an error).
-    Ran,
-    /// The job did not run (busy session, deferral).
-    Skipped,
+  /// The job ran (with or without an error).
+  Ran,
+  /// The job did not run (busy session, deferral).
+  Skipped,
 }
 
 #[derive(Debug, Clone)]
 pub struct DispatchResultOptions {
-    pub now: Option<u64>,
-    pub outcome: DispatchOutcome,
-    pub error: Option<String>,
+  pub now: Option<u64>,
+  pub outcome: DispatchOutcome,
+  pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct HeartbeatCatalogEntry<'a> {
-    id: &'a str,
-    status: JobStatus,
-    source: JobSource,
-    runtime_kind: Option<&'a str>,
-    delivery_mode: Option<DeliveryMode>,
-    active_session_id: &'a str,
-    session_id: &'a str,
-    session_file: &'a str,
-    cwd: &'a str,
-    label: Option<&'a str>,
-    prompt: &'a str,
-    schedule: &'a AgentCronSchedule,
-    created_at: &'a str,
+  id: &'a str,
+  status: JobStatus,
+  source: JobSource,
+  runtime_kind: Option<&'a str>,
+  delivery_mode: Option<DeliveryMode>,
+  active_session_id: &'a str,
+  session_id: &'a str,
+  session_file: &'a str,
+  cwd: &'a str,
+  label: Option<&'a str>,
+  prompt: &'a str,
+  schedule: &'a AgentCronSchedule,
+  created_at: &'a str,
 }
 
 /// Shared builder for [`CreateAgentCronJobInput`] used by the store's tests.
 #[cfg(test)]
 pub(crate) fn input(prompt: &str, schedule_text: &str, now: u64) -> CreateAgentCronJobInput {
-    CreateAgentCronJobInput {
-        active_session_id: "live-1".to_string(),
-        session_id: "session-1".to_string(),
-        session_file: "/w/session.jsonl".to_string(),
-        cwd: "/w".to_string(),
-        prompt: prompt.to_string(),
-        schedule_text: schedule_text.to_string(),
-        now: Some(now),
-        ..Default::default()
-    }
+  CreateAgentCronJobInput {
+    active_session_id: "live-1".to_string(),
+    session_id: "session-1".to_string(),
+    session_file: "/w/session.jsonl".to_string(),
+    cwd: "/w".to_string(),
+    prompt: prompt.to_string(),
+    schedule_text: schedule_text.to_string(),
+    now: Some(now),
+    ..Default::default()
+  }
 }

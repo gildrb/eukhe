@@ -34,8 +34,8 @@ use std::sync::Arc;
 use eukhe_chord::context::AbortSignal;
 use eukhe_types::pi_ai::IndexMap;
 use eukhe_types::pi_ai::{
-    Api, AssistantMessage, DiagnosticKind, DoneReason, JsonObject, JsonValue, Model,
-    OpenAIResponsesCompat, TranscriptContext, Transport,
+  Api, AssistantMessage, DiagnosticKind, DoneReason, JsonObject, JsonValue, Model,
+  OpenAIResponsesCompat, TranscriptContext, Transport,
 };
 
 use crate::api::constrained_sampling::create_grammar_tool_input_properties;
@@ -47,8 +47,8 @@ use crate::api::simple_options::build_base_options;
 use crate::api::ProviderStreams;
 use crate::types::{ProviderStreamOptions, SimpleStreamOptions, StreamOptions};
 use crate::utils::diagnostics::{
-    append_assistant_message_diagnostic, create_assistant_message_diagnostic, thrown, ErrorObject,
-    Thrown,
+  append_assistant_message_diagnostic, create_assistant_message_diagnostic, thrown, ErrorObject,
+  Thrown,
 };
 use crate::utils::error_body::provider_error_display;
 use crate::utils::event_stream::AssistantMessageEventStream;
@@ -57,23 +57,23 @@ use crate::utils::uuid::uuidv7;
 
 pub(crate) use request::backend_headers;
 pub use session_cache::{
-    close_openai_codex_websocket_sessions, get_openai_codex_websocket_debug_stats,
-    reset_openai_codex_websocket_debug_stats, OpenAICodexWebSocketDebugStats,
+  close_openai_codex_websocket_sessions, get_openai_codex_websocket_debug_stats,
+  reset_openai_codex_websocket_debug_stats, OpenAICodexWebSocketDebugStats,
 };
 
 use errors::{
-    is_codex_non_transport_error, is_previous_response_not_found_error,
-    is_websocket_connection_limit_reached_error, to_provider_error,
+  is_codex_non_transport_error, is_previous_response_not_found_error,
+  is_websocket_connection_limit_reached_error, to_provider_error,
 };
 use events::CodexStream;
 pub(crate) use request::extract_account_id;
 use request::{
-    build_request_body, build_sse_headers, build_websocket_headers, resolve_codex_service_tier,
-    resolve_codex_websocket_url,
+  build_request_body, build_sse_headers, build_websocket_headers, resolve_codex_service_tier,
+  resolve_codex_websocket_url,
 };
 use session_cache::{
-    is_websocket_sse_fallback_active, process_websocket_stream, record_websocket_failure,
-    record_websocket_sse_fallback, register_session_cleanup, WebSocketRequest,
+  is_websocket_sse_fallback_active, process_websocket_stream, record_websocket_failure,
+  record_websocket_sse_fallback, register_session_cleanup, WebSocketRequest,
 };
 use sse::{process_sse, SseRequest};
 
@@ -84,33 +84,33 @@ const DEFAULT_MAX_RETRY_DELAY_MS: f64 = 60_000.0;
 /// `Date.now()` as a JS number (with the test clock offset, TS
 /// `vi.setSystemTime`).
 fn clock_ms() -> f64 {
-    // Millisecond timestamps are far below 2^53.
-    #[allow(clippy::cast_precision_loss)]
-    let now = crate::utils::now_ms() as f64;
-    now + test_clock::offset_ms()
+  // Millisecond timestamps are far below 2^53.
+  #[allow(clippy::cast_precision_loss)]
+  let now = crate::utils::now_ms() as f64;
+  now + test_clock::offset_ms()
 }
 
 #[cfg(test)]
 mod test_clock {
-    use std::sync::atomic::{AtomicU64, Ordering};
+  use std::sync::atomic::{AtomicU64, Ordering};
 
-    static OFFSET_MS: AtomicU64 = AtomicU64::new(0);
+  static OFFSET_MS: AtomicU64 = AtomicU64::new(0);
 
-    /// Move `Date.now()` forward by `ms` (TS `vi.setSystemTime`).
-    pub(crate) fn set_offset_ms(ms: f64) {
-        OFFSET_MS.store(ms.to_bits(), Ordering::SeqCst);
-    }
+  /// Move `Date.now()` forward by `ms` (TS `vi.setSystemTime`).
+  pub(crate) fn set_offset_ms(ms: f64) {
+    OFFSET_MS.store(ms.to_bits(), Ordering::SeqCst);
+  }
 
-    pub(super) fn offset_ms() -> f64 {
-        f64::from_bits(OFFSET_MS.load(Ordering::SeqCst))
-    }
+  pub(super) fn offset_ms() -> f64 {
+    f64::from_bits(OFFSET_MS.load(Ordering::SeqCst))
+  }
 }
 
 #[cfg(not(test))]
 mod test_clock {
-    pub(super) const fn offset_ms() -> f64 {
-        0.0
-    }
+  pub(super) const fn offset_ms() -> f64 {
+    0.0
+  }
 }
 
 /// TS `OpenAICodexResponsesOptions`: the shared options plus the Codex keys
@@ -118,362 +118,360 @@ mod test_clock {
 /// `undefined`; values are kept as JSON like the TS passes them through.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct CodexOptions {
-    pub stream: StreamOptions,
-    pub reasoning_effort: Option<JsonValue>,
-    /// `disableReasoning`: the caller turned reasoning off.
-    pub disable_reasoning: bool,
-    pub reasoning_summary: Option<JsonValue>,
-    pub service_tier: Option<JsonValue>,
-    pub text_verbosity: Option<JsonValue>,
-    pub tool_choice: Option<JsonValue>,
-    pub temperature: Option<f64>,
+  pub stream: StreamOptions,
+  pub reasoning_effort: Option<JsonValue>,
+  /// `disableReasoning`: the caller turned reasoning off.
+  pub disable_reasoning: bool,
+  pub reasoning_summary: Option<JsonValue>,
+  pub service_tier: Option<JsonValue>,
+  pub text_verbosity: Option<JsonValue>,
+  pub tool_choice: Option<JsonValue>,
+  pub temperature: Option<f64>,
 }
 
 impl CodexOptions {
-    fn from_provider_options(options: ProviderStreamOptions) -> Self {
-        let ProviderStreamOptions { stream, extra } = options;
-        let take = |name: &str| extra.get(name).cloned();
-        let service_tier = take("serviceTier").or_else(|| {
-            // eukhe addition: the shared `service_tier` option.
-            stream
-                .service_tier
-                .map(|tier| JsonValue::String(tier.as_str().to_owned()))
-        });
-        Self {
-            temperature: stream.temperature,
-            reasoning_effort: take("reasoningEffort"),
-            disable_reasoning: extra
-                .get("disableReasoning")
-                .and_then(JsonValue::as_bool)
-                .unwrap_or(false),
-            reasoning_summary: take("reasoningSummary"),
-            service_tier,
-            text_verbosity: take("textVerbosity"),
-            tool_choice: take("toolChoice"),
-            stream,
-        }
+  fn from_provider_options(options: ProviderStreamOptions) -> Self {
+    let ProviderStreamOptions { stream, extra } = options;
+    let take = |name: &str| extra.get(name).cloned();
+    let service_tier = take("serviceTier").or_else(|| {
+      // eukhe addition: the shared `service_tier` option.
+      stream
+        .service_tier
+        .map(|tier| JsonValue::String(tier.as_str().to_owned()))
+    });
+    Self {
+      temperature: stream.temperature,
+      reasoning_effort: take("reasoningEffort"),
+      disable_reasoning: extra
+        .get("disableReasoning")
+        .and_then(JsonValue::as_bool)
+        .unwrap_or(false),
+      reasoning_summary: take("reasoningSummary"),
+      service_tier,
+      text_verbosity: take("textVerbosity"),
+      tool_choice: take("toolChoice"),
+      stream,
     }
+  }
 
-    /// The request service tier as the Responses processor reads it.
-    fn service_tier_text(&self) -> Option<String> {
-        self.service_tier
-            .as_ref()
-            .and_then(JsonValue::as_str)
-            .map(str::to_owned)
-    }
+  /// The request service tier as the Responses processor reads it.
+  fn service_tier_text(&self) -> Option<String> {
+    self
+      .service_tier
+      .as_ref()
+      .and_then(JsonValue::as_str)
+      .map(str::to_owned)
+  }
 
-    fn aborted(&self) -> bool {
-        self.stream
-            .request
-            .signal
-            .as_ref()
-            .is_some_and(AbortSignal::aborted)
-    }
+  fn aborted(&self) -> bool {
+    self
+      .stream
+      .request
+      .signal
+      .as_ref()
+      .is_some_and(AbortSignal::aborted)
+  }
 }
 
 /// The model's Responses compat block.
 fn responses_compat(model: &Model) -> Option<&OpenAIResponsesCompat> {
-    model
-        .compat
-        .as_ref()
-        .and_then(|compat| compat.as_openai_responses())
+  model
+    .compat
+    .as_ref()
+    .and_then(|compat| compat.as_openai_responses())
 }
 
 /// The processor options both transports pass (TS `{ serviceTier,
 /// grammarToolInputProperties, resolveServiceTier }`).
 fn responses_stream_options(
-    options: &CodexOptions,
-    grammar_tool_input_properties: &IndexMap<String, String>,
+  options: &CodexOptions,
+  grammar_tool_input_properties: &IndexMap<String, String>,
 ) -> OpenAIResponsesStreamOptions {
-    OpenAIResponsesStreamOptions {
-        service_tier: options.service_tier_text(),
-        grammar_tool_input_properties: Some(grammar_tool_input_properties.clone()),
-        resolve_service_tier: Some(Arc::new(resolve_codex_service_tier)),
-        ..OpenAIResponsesStreamOptions::default()
-    }
+  OpenAIResponsesStreamOptions {
+    service_tier: options.service_tier_text(),
+    grammar_tool_input_properties: Some(grammar_tool_input_properties.clone()),
+    resolve_service_tier: Some(Arc::new(resolve_codex_service_tier)),
+    ..OpenAIResponsesStreamOptions::default()
+  }
 }
 
 /// TS `normalizeTimeoutMs`.
 fn normalize_timeout_ms(value: Option<f64>) -> Result<Option<f64>, Thrown> {
-    let Some(value) = value else {
-        return Ok(None);
-    };
-    if !value.is_finite() || value < 0.0 {
-        return Err(ErrorObject::new(format!(
-            "Invalid timeoutMs: {}",
-            crate::utils::js::number_to_js_string(value)
-        ))
-        .thrown());
-    }
-    Ok(Some(value.floor()))
+  let Some(value) = value else {
+    return Ok(None);
+  };
+  if !value.is_finite() || value < 0.0 {
+    return Err(
+      ErrorObject::new(format!(
+        "Invalid timeoutMs: {}",
+        crate::utils::js::number_to_js_string(value)
+      ))
+      .thrown(),
+    );
+  }
+  Ok(Some(value.floor()))
 }
 
 /// The module's capability value.
 #[must_use]
 pub fn streams() -> ProviderStreams {
-    register_session_cleanup();
-    ProviderStreams::immediate(stream, stream_simple)
+  register_session_cleanup();
+  ProviderStreams::immediate(stream, stream_simple)
 }
 
 /// TS `stream`.
 #[must_use]
 pub fn stream(
-    model: &Model,
-    context: &TranscriptContext,
-    options: ProviderStreamOptions,
+  model: &Model,
+  context: &TranscriptContext,
+  options: ProviderStreamOptions,
 ) -> AssistantMessageEventStream {
-    let event_stream = AssistantMessageEventStream::new();
-    let compat = responses_compat(model);
-    let normalized_context = resolve_transcript(
-        context.clone(),
-        compat.and_then(|compat| compat.supports_mid_convo_system_messages),
-    );
-    let options = CodexOptions::from_provider_options(options);
-    let model = model.clone();
-    let task_stream = event_stream.clone();
-    tokio::spawn(async move {
-        let mut output = crate::api::pending_message(&model, Api::parse(API));
+  let event_stream = AssistantMessageEventStream::new();
+  let compat = responses_compat(model);
+  let normalized_context = resolve_transcript(
+    context.clone(),
+    compat.and_then(|compat| compat.supports_mid_convo_system_messages),
+  );
+  let options = CodexOptions::from_provider_options(options);
+  let model = model.clone();
+  let task_stream = event_stream.clone();
+  tokio::spawn(async move {
+    let mut output = crate::api::pending_message(&model, Api::parse(API));
 
-        let result = run(
-            &model,
-            &normalized_context,
-            &options,
-            &mut output,
-            &task_stream,
-        )
-        .await
-        .map_err(|error| {
-            super::RequestFailure::new(
-                options.aborted(),
-                provider_error_display(&error, None),
-                |_| to_provider_error(&error),
-            )
-        });
-        task_stream.settle(
-            &model,
-            model.api.as_str(),
-            output,
-            result,
-            super::StreamEnd::EventOnly,
-        );
+    let result = run(
+      &model,
+      &normalized_context,
+      &options,
+      &mut output,
+      &task_stream,
+    )
+    .await
+    .map_err(|error| {
+      super::RequestFailure::new(
+        options.aborted(),
+        provider_error_display(&error, None),
+        |_| to_provider_error(&error),
+      )
     });
-    event_stream
+    task_stream.settle(
+      &model,
+      model.api.as_str(),
+      output,
+      result,
+      super::StreamEnd::EventOnly,
+    );
+  });
+  event_stream
 }
 
 /// The `try` block of TS `stream`: returns the `done` reason.
 #[allow(clippy::too_many_lines)] // One TS function body; split only where TS splits.
 async fn run(
-    model: &Model,
-    context: &TranscriptContext,
-    options: &CodexOptions,
-    output: &mut AssistantMessage,
-    stream: &AssistantMessageEventStream,
+  model: &Model,
+  context: &TranscriptContext,
+  options: &CodexOptions,
+  output: &mut AssistantMessage,
+  stream: &AssistantMessageEventStream,
 ) -> Result<DoneReason, Thrown> {
-    let request_options = &options.stream.request;
-    let api_key = request_options
-        .api_key
-        .clone()
-        .filter(|key| !key.is_empty())
-        .ok_or_else(|| super::no_api_key_error(&model.provider))?;
+  let request_options = &options.stream.request;
+  let api_key = request_options
+    .api_key
+    .clone()
+    .filter(|key| !key.is_empty())
+    .ok_or_else(|| super::no_api_key_error(&model.provider))?;
 
-    let account_id = extract_account_id(&api_key)?;
-    let compat = responses_compat(model);
-    let declared_tools = get_declared_tools(context.messages());
-    let grammar_tool_input_properties = create_grammar_tool_input_properties(
-        Some(&declared_tools),
-        compat
-            .and_then(|compat| compat.supports_openai_grammar_tools)
-            .unwrap_or(false),
-    )?;
-    let cache_session_id = match options.stream.cache_retention {
-        Some(eukhe_types::pi_ai::CacheRetention::None) => None,
-        _ => options.stream.session_id.clone(),
-    };
-    let codex_session_id = clamp_openai_prompt_cache_key(cache_session_id.as_deref());
-    let body = build_request_body(
-        model,
-        context,
-        options,
-        codex_session_id.as_deref(),
-        &grammar_tool_input_properties,
-    )?;
-    let body = request_options.apply_payload(model, body).await?;
-    let websocket_request_id = match codex_session_id.as_deref() {
-        Some(id) if !id.is_empty() => id.to_owned(),
-        _ => uuidv7(None).map_err(thrown)?,
-    };
-    let sse_headers = build_sse_headers(
-        model.headers.as_ref(),
-        request_options.headers.as_ref(),
-        &account_id,
-        &api_key,
-        codex_session_id.as_deref(),
-    )?;
-    let websocket_headers = build_websocket_headers(
-        model.headers.as_ref(),
-        request_options.headers.as_ref(),
-        &account_id,
-        &api_key,
-        &websocket_request_id,
-    )?;
-    let body_json = crate::utils::js::json_stringify(&body);
-    let http_timeout_ms = normalize_timeout_ms(request_options.timeout_ms)?;
-    let websocket_connect_timeout_ms =
-        normalize_timeout_ms(options.stream.websocket_connect_timeout_ms)?;
-    let transport = options.stream.transport.unwrap_or(Transport::Auto);
-    let mut response_stream = CodexStream {
-        model,
-        options,
-        grammar: &grammar_tool_input_properties,
-        stream,
-        started: false,
-    };
-    let cache_session_id = cache_session_id.as_deref();
-    if transport != Transport::Sse {
-        if is_websocket_sse_fallback_active(cache_session_id) {
-            record_websocket_sse_fallback(cache_session_id);
-        } else {
-            let url = resolve_codex_websocket_url(Some(&model.base_url))?;
-            let mut retried_websocket_connection_limit = false;
-            let mut retried_missing_websocket_continuation = false;
-            loop {
-                let mut websocket_started = false;
-                let result = process_websocket_stream(
-                    &WebSocketRequest {
-                        url: &url,
-                        body: &body,
-                        headers: &websocket_headers,
-                        connect_timeout_ms: websocket_connect_timeout_ms,
-                        cache_session_id,
-                        account_id: &account_id,
-                    },
-                    output,
-                    &mut response_stream,
-                    &mut websocket_started,
-                )
-                .await
-                .and_then(|()| {
-                    super::finish_checks(
-                        output,
-                        options.aborted(),
-                        "Codex stream ended without a stop reason",
-                    )
-                });
-                let error = match result {
-                    Ok(reason) => return Ok(reason),
-                    Err(error) => error,
-                };
-                let aborted = options.aborted();
-                let connection_limit_before_start =
-                    !websocket_started && is_websocket_connection_limit_reached_error(&error);
-                let previous_response_not_found = is_previous_response_not_found_error(&error);
-                if !aborted
-                    && previous_response_not_found
-                    && !retried_missing_websocket_continuation
-                {
-                    retried_missing_websocket_continuation = true;
-                    continue;
-                }
-                if !aborted && connection_limit_before_start && !retried_websocket_connection_limit
-                {
-                    retried_websocket_connection_limit = true;
-                    continue;
-                }
-                if aborted
-                    || (is_codex_non_transport_error(&error) && !connection_limit_before_start)
-                {
-                    return Err(error);
-                }
-                let mut details = JsonObject::new();
-                details.insert(
-                    "configuredTransport".into(),
-                    JsonValue::String(transport.as_str().to_owned()),
-                );
-                if !websocket_started {
-                    details.insert(
-                        "fallbackTransport".into(),
-                        JsonValue::String("sse".to_owned()),
-                    );
-                }
-                details.insert("eventsEmitted".into(), JsonValue::Bool(websocket_started));
-                details.insert(
-                    "phase".into(),
-                    JsonValue::String(
-                        if websocket_started {
-                            "after_message_stream_start"
-                        } else {
-                            "before_message_stream_start"
-                        }
-                        .to_owned(),
-                    ),
-                );
-                details.insert("requestBytes".into(), JsonValue::from(body_json.len()));
-                append_assistant_message_diagnostic(
-                    output,
-                    create_assistant_message_diagnostic(
-                        DiagnosticKind::ProviderTransportFailure,
-                        &error,
-                        Some(details),
-                    ),
-                );
-                record_websocket_failure(cache_session_id, &error);
-                if websocket_started {
-                    return Err(error);
-                }
-                record_websocket_sse_fallback(cache_session_id);
-                break;
-            }
+  let account_id = extract_account_id(&api_key)?;
+  let compat = responses_compat(model);
+  let declared_tools = get_declared_tools(context.messages());
+  let grammar_tool_input_properties = create_grammar_tool_input_properties(
+    Some(&declared_tools),
+    compat
+      .and_then(|compat| compat.supports_openai_grammar_tools)
+      .unwrap_or(false),
+  )?;
+  let cache_session_id = match options.stream.cache_retention {
+    Some(eukhe_types::pi_ai::CacheRetention::None) => None,
+    _ => options.stream.session_id.clone(),
+  };
+  let codex_session_id = clamp_openai_prompt_cache_key(cache_session_id.as_deref());
+  let body = build_request_body(
+    model,
+    context,
+    options,
+    codex_session_id.as_deref(),
+    &grammar_tool_input_properties,
+  )?;
+  let body = request_options.apply_payload(model, body).await?;
+  let websocket_request_id = match codex_session_id.as_deref() {
+    Some(id) if !id.is_empty() => id.to_owned(),
+    _ => uuidv7(None).map_err(thrown)?,
+  };
+  let sse_headers = build_sse_headers(
+    model.headers.as_ref(),
+    request_options.headers.as_ref(),
+    &account_id,
+    &api_key,
+    codex_session_id.as_deref(),
+  )?;
+  let websocket_headers = build_websocket_headers(
+    model.headers.as_ref(),
+    request_options.headers.as_ref(),
+    &account_id,
+    &api_key,
+    &websocket_request_id,
+  )?;
+  let body_json = crate::utils::js::json_stringify(&body);
+  let http_timeout_ms = normalize_timeout_ms(request_options.timeout_ms)?;
+  let websocket_connect_timeout_ms =
+    normalize_timeout_ms(options.stream.websocket_connect_timeout_ms)?;
+  let transport = options.stream.transport.unwrap_or(Transport::Auto);
+  let mut response_stream = CodexStream {
+    model,
+    options,
+    grammar: &grammar_tool_input_properties,
+    stream,
+    started: false,
+  };
+  let cache_session_id = cache_session_id.as_deref();
+  if transport != Transport::Sse {
+    if is_websocket_sse_fallback_active(cache_session_id) {
+      record_websocket_sse_fallback(cache_session_id);
+    } else {
+      let url = resolve_codex_websocket_url(Some(&model.base_url))?;
+      let mut retried_websocket_connection_limit = false;
+      let mut retried_missing_websocket_continuation = false;
+      loop {
+        let mut websocket_started = false;
+        let result = process_websocket_stream(
+          &WebSocketRequest {
+            url: &url,
+            body: &body,
+            headers: &websocket_headers,
+            connect_timeout_ms: websocket_connect_timeout_ms,
+            cache_session_id,
+            account_id: &account_id,
+          },
+          output,
+          &mut response_stream,
+          &mut websocket_started,
+        )
+        .await
+        .and_then(|()| {
+          super::finish_checks(
+            output,
+            options.aborted(),
+            "Codex stream ended without a stop reason",
+          )
+        });
+        let error = match result {
+          Ok(reason) => return Ok(reason),
+          Err(error) => error,
+        };
+        let aborted = options.aborted();
+        let connection_limit_before_start =
+          !websocket_started && is_websocket_connection_limit_reached_error(&error);
+        let previous_response_not_found = is_previous_response_not_found_error(&error);
+        if !aborted && previous_response_not_found && !retried_missing_websocket_continuation {
+          retried_missing_websocket_continuation = true;
+          continue;
         }
+        if !aborted && connection_limit_before_start && !retried_websocket_connection_limit {
+          retried_websocket_connection_limit = true;
+          continue;
+        }
+        if aborted || (is_codex_non_transport_error(&error) && !connection_limit_before_start) {
+          return Err(error);
+        }
+        let mut details = JsonObject::new();
+        details.insert(
+          "configuredTransport".into(),
+          JsonValue::String(transport.as_str().to_owned()),
+        );
+        if !websocket_started {
+          details.insert(
+            "fallbackTransport".into(),
+            JsonValue::String("sse".to_owned()),
+          );
+        }
+        details.insert("eventsEmitted".into(), JsonValue::Bool(websocket_started));
+        details.insert(
+          "phase".into(),
+          JsonValue::String(
+            if websocket_started {
+              "after_message_stream_start"
+            } else {
+              "before_message_stream_start"
+            }
+            .to_owned(),
+          ),
+        );
+        details.insert("requestBytes".into(), JsonValue::from(body_json.len()));
+        append_assistant_message_diagnostic(
+          output,
+          create_assistant_message_diagnostic(
+            DiagnosticKind::ProviderTransportFailure,
+            &error,
+            Some(details),
+          ),
+        );
+        record_websocket_failure(cache_session_id, &error);
+        if websocket_started {
+          return Err(error);
+        }
+        record_websocket_sse_fallback(cache_session_id);
+        break;
+      }
     }
+  }
 
-    process_sse(
-        SseRequest {
-            headers: sse_headers,
-            body_json: &body_json,
-            http_timeout_ms,
-        },
-        output,
-        &mut response_stream,
-    )
-    .await?;
+  process_sse(
+    SseRequest {
+      headers: sse_headers,
+      body_json: &body_json,
+      http_timeout_ms,
+    },
+    output,
+    &mut response_stream,
+  )
+  .await?;
 
-    super::finish_checks(
-        output,
-        options.aborted(),
-        "Codex stream ended without a stop reason",
-    )
+  super::finish_checks(
+    output,
+    options.aborted(),
+    "Codex stream ended without a stop reason",
+  )
 }
 
 /// TS `streamSimple`.
 #[must_use]
 #[allow(clippy::needless_pass_by_value)] // The `StreamSimpleFn` signature takes the options by value.
 pub fn stream_simple(
-    model: &Model,
-    context: &TranscriptContext,
-    options: SimpleStreamOptions,
+  model: &Model,
+  context: &TranscriptContext,
+  options: SimpleStreamOptions,
 ) -> AssistantMessageEventStream {
-    let api_key = options
-        .stream
-        .request
-        .api_key
-        .clone()
-        .filter(|key| !key.is_empty());
-    let Some(api_key) = api_key else {
-        // TS throws synchronously; through the lazy API wrapper that becomes
-        // the setup error event.
-        let error = super::no_api_key_error(&model.provider);
-        return lazy_stream(model, async move { Err(error) });
-    };
+  let api_key = options
+    .stream
+    .request
+    .api_key
+    .clone()
+    .filter(|key| !key.is_empty());
+  let Some(api_key) = api_key else {
+    // TS throws synchronously; through the lazy API wrapper that becomes
+    // the setup error event.
+    let error = super::no_api_key_error(&model.provider);
+    return lazy_stream(model, async move { Err(error) });
+  };
 
-    let base = build_base_options(model, context, Some(&options), Some(&api_key));
-    let extra = simple_extra(model, &options);
+  let base = build_base_options(model, context, Some(&options), Some(&api_key));
+  let extra = simple_extra(model, &options);
 
-    stream(
-        model,
-        context,
-        ProviderStreamOptions {
-            stream: base,
-            extra,
-        },
-    )
+  stream(
+    model,
+    context,
+    ProviderStreamOptions {
+      stream: base,
+      extra,
+    },
+  )
 }

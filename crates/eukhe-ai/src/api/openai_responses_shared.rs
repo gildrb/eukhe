@@ -14,14 +14,14 @@ use serde_json::json;
 
 use super::cache_breakpoints::has_cache_breakpoint;
 use super::constrained_sampling::{
-    get_grammar_tool_input, get_json_schema_tool_parameters, resolve_grammar_constrained_sampling,
-    StrictPlan, StrictSupport, StrictToolParameters,
+  get_grammar_tool_input, get_json_schema_tool_parameters, resolve_grammar_constrained_sampling,
+  StrictPlan, StrictSupport, StrictToolParameters,
 };
 use super::transform_messages::{images, normalize_tool_call_id, transform_messages};
 use crate::quirks::Quirks;
 use crate::types::{
-    AssistantContentBlock, AssistantMessage, IndexMap, JsonObject, JsonValue, Message, Model,
-    ModelCompat, SystemMessage, Tool, ToolChoice, TranscriptContext, UserContent, UserContentBlock,
+  AssistantContentBlock, AssistantMessage, IndexMap, JsonObject, JsonValue, Message, Model,
+  ModelCompat, SystemMessage, Tool, ToolChoice, TranscriptContext, UserContent, UserContentBlock,
 };
 use crate::utils::diagnostics::{ErrorObject, Thrown};
 use crate::utils::hash::short_hash;
@@ -37,100 +37,99 @@ pub use stream::{process_responses_stream, OpenAIResponsesStreamOptions, Resolve
 pub type GrammarToolInputProperties = IndexMap<String, String>;
 
 struct ParsedTextSignature {
-    id: String,
-    phase: Option<TextSignaturePhase>,
+  id: String,
+  phase: Option<TextSignaturePhase>,
 }
 
 fn parse_text_signature(signature: Option<&str>) -> Option<ParsedTextSignature> {
-    let signature = signature.filter(|signature| !signature.is_empty())?;
-    if signature.starts_with('{') {
-        if let Ok(JsonValue::Object(parsed)) = json_parse(signature) {
-            if parsed.get("v").and_then(JsonValue::as_f64) == Some(1.0) {
-                if let Some(JsonValue::String(id)) = parsed.get("id") {
-                    let phase = parsed
-                        .get("phase")
-                        .and_then(JsonValue::as_str)
-                        .and_then(TextSignaturePhase::parse);
-                    return Some(ParsedTextSignature {
-                        id: id.clone(),
-                        phase,
-                    });
-                }
-            }
+  let signature = signature.filter(|signature| !signature.is_empty())?;
+  if signature.starts_with('{') {
+    if let Ok(JsonValue::Object(parsed)) = json_parse(signature) {
+      if parsed.get("v").and_then(JsonValue::as_f64) == Some(1.0) {
+        if let Some(JsonValue::String(id)) = parsed.get("id") {
+          let phase = parsed
+            .get("phase")
+            .and_then(JsonValue::as_str)
+            .and_then(TextSignaturePhase::parse);
+          return Some(ParsedTextSignature {
+            id: id.clone(),
+            phase,
+          });
         }
-        // Fall through to legacy plain-string handling.
+      }
     }
-    Some(ParsedTextSignature {
-        id: signature.to_owned(),
-        phase: None,
-    })
+    // Fall through to legacy plain-string handling.
+  }
+  Some(ParsedTextSignature {
+    id: signature.to_owned(),
+    phase: None,
+  })
 }
 
 fn convert_tool_result_output(content: &[UserContentBlock]) -> JsonValue {
-    let text = content.content_text("\n");
-    let mut images = images(content).peekable();
-    if images.peek().is_none() {
-        return JsonValue::String(if text.is_empty() {
-            "(no tool output)".to_owned()
-        } else {
-            text.into_owned()
-        });
-    }
+  let text = content.content_text("\n");
+  let mut images = images(content).peekable();
+  if images.peek().is_none() {
+    return JsonValue::String(if text.is_empty() {
+      "(no tool output)".to_owned()
+    } else {
+      text.into_owned()
+    });
+  }
 
-    let mut output = Vec::new();
-    if !text.is_empty() {
-        output.push(json!({ "type": "input_text", "text": text }));
-    }
-    output
-        .extend(images.map(|image| JsonValue::Object(input_image(&image.mime_type, &image.data))));
-    JsonValue::Array(output)
+  let mut output = Vec::new();
+  if !text.is_empty() {
+    output.push(json!({ "type": "input_text", "text": text }));
+  }
+  output.extend(images.map(|image| JsonValue::Object(input_image(&image.mime_type, &image.data))));
+  JsonValue::Array(output)
 }
 
 fn input_image(mime_type: &str, data: &str) -> JsonObject {
-    let mut object = JsonObject::new();
-    object.insert("type".to_owned(), json!("input_image"));
-    object.insert("detail".to_owned(), json!("auto"));
-    object.insert(
-        "image_url".to_owned(),
-        JsonValue::String(format!("data:{mime_type};base64,{data}")),
-    );
-    object
+  let mut object = JsonObject::new();
+  object.insert("type".to_owned(), json!("input_image"));
+  object.insert("detail".to_owned(), json!("auto"));
+  object.insert(
+    "image_url".to_owned(),
+    JsonValue::String(format!("data:{mime_type};base64,{data}")),
+  );
+  object
 }
 
 /// TS `ConvertResponsesMessagesOptions`.
 #[derive(Debug, Clone, Default)]
 pub struct ConvertResponsesMessagesOptions {
-    /// Default: true.
-    pub include_system_prompt: Option<bool>,
-    pub grammar_tool_input_properties: Option<GrammarToolInputProperties>,
-    /// Whether later system messages are sent in place; otherwise they are
-    /// folded into the leading prompt.
-    pub supports_mid_convo_system_messages: Option<bool>,
-    pub supports_additional_tools: Option<bool>,
-    pub supports_tool_search: Option<bool>,
-    pub tool_options: Option<ConvertResponsesToolsOptions>,
-    /// eukhe addition: whether marked user text blocks
-    /// ([`TextContent::cache_breakpoint`](eukhe_types::pi_ai::TextContent))
-    /// carry `prompt_cache_breakpoint: {"mode": "explicit"}` on the models
-    /// with explicit prompt-cache controls
-    /// ([`supports_explicit_cache_breakpoints`]). The API decides: not every
-    /// Responses backend is known to accept the field.
-    pub explicit_cache_breakpoints: bool,
+  /// Default: true.
+  pub include_system_prompt: Option<bool>,
+  pub grammar_tool_input_properties: Option<GrammarToolInputProperties>,
+  /// Whether later system messages are sent in place; otherwise they are
+  /// folded into the leading prompt.
+  pub supports_mid_convo_system_messages: Option<bool>,
+  pub supports_additional_tools: Option<bool>,
+  pub supports_tool_search: Option<bool>,
+  pub tool_options: Option<ConvertResponsesToolsOptions>,
+  /// eukhe addition: whether marked user text blocks
+  /// ([`TextContent::cache_breakpoint`](eukhe_types::pi_ai::TextContent))
+  /// carry `prompt_cache_breakpoint: {"mode": "explicit"}` on the models
+  /// with explicit prompt-cache controls
+  /// ([`supports_explicit_cache_breakpoints`]). The API decides: not every
+  /// Responses backend is known to accept the field.
+  pub explicit_cache_breakpoints: bool,
 }
 
 /// TS `ConvertResponsesToolsOptions`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ConvertResponsesToolsOptions {
-    /// TS `strict?: boolean | null`: `None` is undefined, `Some(None)` null.
-    pub strict: Option<Option<bool>>,
-    /// Default: true.
-    pub supports_strict_mode: Option<bool>,
-    /// Default: false.
-    pub supports_openai_grammar_tools: Option<bool>,
-    pub tool_search_result: Option<bool>,
-    /// At most this many tools of the list get strict schemas (the quirks
-    /// rulebook's `strict_cap`); `None`: no cap.
-    pub strict_cap: Option<u32>,
+  /// TS `strict?: boolean | null`: `None` is undefined, `Some(None)` null.
+  pub strict: Option<Option<bool>>,
+  /// Default: true.
+  pub supports_strict_mode: Option<bool>,
+  /// Default: false.
+  pub supports_openai_grammar_tools: Option<bool>,
+  pub tool_search_result: Option<bool>,
+  /// At most this many tools of the list get strict schemas (the quirks
+  /// rulebook's `strict_cap`); `None`: no cap.
+  pub strict_cap: Option<u32>,
 }
 
 /// eukhe addition: the Responses `tool_choice` of a provider-neutral
@@ -138,12 +137,12 @@ pub struct ConvertResponsesToolsOptions {
 /// for a named tool.
 #[must_use]
 pub fn responses_tool_choice(choice: &ToolChoice) -> JsonValue {
-    match choice {
-        ToolChoice::Auto => json!("auto"),
-        ToolChoice::None => json!("none"),
-        ToolChoice::Required => json!("required"),
-        ToolChoice::Tool(name) => json!({ "type": "function", "name": name }),
-    }
+  match choice {
+    ToolChoice::Auto => json!("auto"),
+    ToolChoice::None => json!("none"),
+    ToolChoice::Required => json!("required"),
+    ToolChoice::Tool(name) => json!({ "type": "function", "name": name }),
+  }
 }
 
 /// eukhe addition: whether `model` has the explicit prompt-cache controls:
@@ -153,7 +152,7 @@ pub fn responses_tool_choice(choice: &ToolChoice) -> JsonValue {
 /// "all_turns"`; the requests of every other model carry neither field.
 #[must_use]
 pub fn supports_explicit_cache_breakpoints(model: &Model) -> bool {
-    eukhe_bend::rules::model_facts::flag(Quirks::of(model).explicit_cache_breakpoints(), false)
+  eukhe_bend::rules::model_facts::flag(Quirks::of(model).explicit_cache_breakpoints(), false)
 }
 
 /// eukhe addition: pin `reasoning.context: "all_turns"` in the request's
@@ -163,46 +162,46 @@ pub fn supports_explicit_cache_breakpoints(model: &Model) -> bool {
 /// `current_turn` it drops the earlier reasoning and the cache misses).
 /// Other models' requests stay unchanged.
 pub fn apply_reasoning_context(model: &Model, params: &mut JsonObject) {
-    if !supports_explicit_cache_breakpoints(model) {
-        return;
-    }
-    if let Some(JsonValue::Object(reasoning)) = params.get_mut("reasoning") {
-        reasoning.insert("context".to_owned(), json!("all_turns"));
-    }
+  if !supports_explicit_cache_breakpoints(model) {
+    return;
+  }
+  if let Some(JsonValue::Object(reasoning)) = params.get_mut("reasoning") {
+    reasoning.insert("context".to_owned(), json!("all_turns"));
+  }
 }
 
 /// `part.replace(/[^a-zA-Z0-9_-]/g, "_")`, cut to 64 UTF-16 units, trailing
 /// underscores removed.
 fn normalize_id_part(part: &str) -> String {
-    let mut sanitized = normalize_tool_call_id(part);
-    sanitized.truncate(sanitized.trim_end_matches('_').len());
-    sanitized
+  let mut sanitized = normalize_tool_call_id(part);
+  sanitized.truncate(sanitized.trim_end_matches('_').len());
+  sanitized
 }
 
 fn build_foreign_responses_item_id(item_id: &str) -> String {
-    // `fc_` plus a short hash is ASCII and well under 64 characters.
-    format!("fc_{}", short_hash(item_id))
+  // `fc_` plus a short hash is ASCII and well under 64 characters.
+  format!("fc_{}", short_hash(item_id))
 }
 
 fn compat_supports_developer_role(model: &Model) -> Option<bool> {
-    match model.compat.as_ref()? {
-        ModelCompat::OpenAIResponses(compat) => compat.supports_developer_role,
-        ModelCompat::OpenAICompletions(compat) => compat.supports_developer_role,
-        ModelCompat::Other(value) => value
-            .get("supportsDeveloperRole")
-            .and_then(JsonValue::as_bool),
-        ModelCompat::AnthropicMessages(_)
-        | ModelCompat::Bedrock(_)
-        | ModelCompat::MistralConversations(_) => None,
-    }
+  match model.compat.as_ref()? {
+    ModelCompat::OpenAIResponses(compat) => compat.supports_developer_role,
+    ModelCompat::OpenAICompletions(compat) => compat.supports_developer_role,
+    ModelCompat::Other(value) => value
+      .get("supportsDeveloperRole")
+      .and_then(JsonValue::as_bool),
+    ModelCompat::AnthropicMessages(_)
+    | ModelCompat::Bedrock(_)
+    | ModelCompat::MistralConversations(_) => None,
+  }
 }
 
 /// Split `id` at the first two `|` pieces like JS `id.split("|")`
 /// destructured into `[callId, itemId]`.
 fn split_tool_call_id(id: &str) -> (&str, Option<&str>) {
-    let mut pieces = id.split('|');
-    let call_id = pieces.next().unwrap_or_default();
-    (call_id, pieces.next())
+  let mut pieces = id.split('|');
+  let call_id = pieces.next().unwrap_or_default();
+  (call_id, pieces.next())
 }
 
 /// TS `convertResponsesMessages`. The target's host keeps compound
@@ -215,302 +214,286 @@ fn split_tool_call_id(id: &str) -> (&str, Option<&str>) {
 /// constrained-sampling tool definitions.
 #[allow(clippy::too_many_lines)] // One TS function; split would scatter its shared state.
 pub fn convert_responses_messages(
-    model: &Model,
-    context: &TranscriptContext,
-    options: &ConvertResponsesMessagesOptions,
+  model: &Model,
+  context: &TranscriptContext,
+  options: &ConvertResponsesMessagesOptions,
 ) -> Result<Vec<JsonValue>, Thrown> {
-    let normalized_context =
-        resolve_transcript(context.clone(), options.supports_mid_convo_system_messages);
-    let mut messages: Vec<JsonValue> = Vec::new();
+  let normalized_context =
+    resolve_transcript(context.clone(), options.supports_mid_convo_system_messages);
+  let mut messages: Vec<JsonValue> = Vec::new();
 
-    let provider_allowed = model_facts::flag(Quirks::of(model).compound_tool_call_ids(), false);
-    let normalize_tool_call_id = |id: &str, _target: &Model, source: &AssistantMessage| -> String {
-        if !provider_allowed || !id.contains('|') {
-            return normalize_id_part(id);
-        }
-        let (call_id, item_id) = split_tool_call_id(id);
-        let item_id = item_id.unwrap_or_default();
-        let normalized_call_id = normalize_id_part(call_id);
-        let is_foreign_tool_call = source.provider != model.provider || source.api != model.api;
-        let mut normalized_item_id = if is_foreign_tool_call {
-            build_foreign_responses_item_id(item_id)
-        } else {
-            normalize_id_part(item_id)
-        };
-        // OpenAI Responses API requires item id to start with "fc"
-        if !normalized_item_id.starts_with("fc_") {
-            normalized_item_id = normalize_id_part(&format!("fc_{normalized_item_id}"));
-        }
-        format!("{normalized_call_id}|{normalized_item_id}")
-    };
-
-    let transformed_messages = transform_messages(
-        normalized_context.messages(),
-        model,
-        Some(&normalize_tool_call_id),
-    );
-    let supports_additional_tools = options.supports_additional_tools.unwrap_or(false);
-    let supports_tool_search = options.supports_tool_search.unwrap_or(false);
-    let transcript_tools = resolve_transcript_tools(
-        normalized_context.messages(),
-        supports_additional_tools || supports_tool_search,
-    );
-    let tool_options = options.tool_options.unwrap_or_default();
-    let append_system_tool_additions = |messages: &mut Vec<JsonValue>,
-                                        message: &SystemMessage,
-                                        seed: &str|
-     -> Result<(), Thrown> {
-        // Anchoring requires at least one of additional_tools and tool search.
-        let Some(tools) = message
-            .tools_added
-            .as_deref()
-            .filter(|tools| transcript_tools.anchors_additions && !tools.is_empty())
-        else {
-            return Ok(());
-        };
-        if supports_additional_tools {
-            messages.push(json!({
-                "type": "additional_tools",
-                "role": "developer",
-                "tools": convert_responses_tools(tools, &tool_options)?,
-            }));
-            return Ok(());
-        }
-        let names: Vec<&str> = tools.iter().map(|tool| tool.name.as_str()).collect();
-        let call_id = format!(
-            "pi_tool_load_{}",
-            short_hash(&format!("{seed}:{}", names.join(",")))
-        );
-        messages.push(json!({
-            "type": "tool_search_call",
-            "call_id": call_id,
-            "execution": "client",
-            "status": "completed",
-            "arguments": { "query": names.join(" "), "limit": names.len() },
-        }));
-        messages.push(json!({
-            "type": "tool_search_output",
-            "call_id": call_id,
-            "execution": "client",
-            "status": "completed",
-            "tools": convert_responses_tools(
-                tools,
-                &ConvertResponsesToolsOptions {
-                    tool_search_result: Some(true),
-                    ..tool_options
-                },
-            )?,
-        }));
-        Ok(())
-    };
-    let include_initial_system_message = options.include_system_prompt.unwrap_or(true);
-    let instruction_role =
-        if model.reasoning && compat_supports_developer_role(model) != Some(false) {
-            "developer"
-        } else {
-            "system"
-        };
-    let explicit_breakpoints =
-        options.explicit_cache_breakpoints && supports_explicit_cache_breakpoints(model);
-    let grammar = options.grammar_tool_input_properties.as_ref();
-
-    let mut msg_index: usize = 0;
-    for (source_index, msg) in transformed_messages.iter().enumerate() {
-        let is_leading_system_message = source_index == 0 && matches!(msg, Message::System(_));
-        match msg {
-            Message::System(system) => {
-                let text = if is_leading_system_message {
-                    if !include_initial_system_message {
-                        continue;
-                    }
-                    get_system_message_text(system)
-                } else {
-                    append_system_tool_additions(
-                        &mut messages,
-                        system,
-                        &format!("system:{msg_index}"),
-                    )?;
-                    render_system_message_update(system)
-                };
-                if !text.is_empty() {
-                    messages.push(json!({
-                        "role": instruction_role,
-                        "content": sanitize_surrogates(&text),
-                    }));
-                }
-            }
-            Message::User(user) => match &user.content {
-                UserContent::Text(text) => messages.push(json!({
-                    "role": "user",
-                    "content": [{ "type": "input_text", "text": sanitize_surrogates(text) }],
-                })),
-                UserContent::Blocks(blocks) => {
-                    let input_items: Vec<JsonValue> = blocks
-                        .iter()
-                        .map(|item| {
-                            let mut object = match item {
-                                UserContentBlock::Text(text) => {
-                                    let mut object = JsonObject::new();
-                                    object.insert("type".to_owned(), json!("input_text"));
-                                    object.insert(
-                                        "text".to_owned(),
-                                        json!(sanitize_surrogates(&text.text)),
-                                    );
-                                    object
-                                }
-                                UserContentBlock::Image(image) => {
-                                    input_image(&image.mime_type, &image.data)
-                                }
-                            };
-                            // eukhe addition: a marked block ends a cacheable prefix.
-                            if explicit_breakpoints && has_cache_breakpoint(item) {
-                                object.insert(
-                                    "prompt_cache_breakpoint".to_owned(),
-                                    json!({ "mode": "explicit" }),
-                                );
-                            }
-                            JsonValue::Object(object)
-                        })
-                        .collect();
-                    if input_items.is_empty() {
-                        continue;
-                    }
-                    messages.push(json!({ "role": "user", "content": input_items }));
-                }
-            },
-            Message::Assistant(assistant) => {
-                let output = convert_assistant_message(model, assistant, msg_index, grammar)?;
-                if output.is_empty() {
-                    continue;
-                }
-                messages.extend(output);
-            }
-            Message::ToolResult(result) => {
-                let (call_id, _) = split_tool_call_id(&result.tool_call_id);
-                let output = convert_tool_result_output(&result.content);
-                let kind = if grammar.is_some_and(|grammar| grammar.contains_key(&result.tool_name))
-                {
-                    "custom_tool_call_output"
-                } else {
-                    "function_call_output"
-                };
-                let mut item = JsonObject::new();
-                item.insert("type".into(), kind.into());
-                item.insert("call_id".into(), call_id.into());
-                item.insert("output".into(), output);
-                messages.push(JsonValue::Object(item));
-            }
-        }
-        if !is_leading_system_message {
-            msg_index += 1;
-        }
+  let provider_allowed = model_facts::flag(Quirks::of(model).compound_tool_call_ids(), false);
+  let normalize_tool_call_id = |id: &str, _target: &Model, source: &AssistantMessage| -> String {
+    if !provider_allowed || !id.contains('|') {
+      return normalize_id_part(id);
     }
+    let (call_id, item_id) = split_tool_call_id(id);
+    let item_id = item_id.unwrap_or_default();
+    let normalized_call_id = normalize_id_part(call_id);
+    let is_foreign_tool_call = source.provider != model.provider || source.api != model.api;
+    let mut normalized_item_id = if is_foreign_tool_call {
+      build_foreign_responses_item_id(item_id)
+    } else {
+      normalize_id_part(item_id)
+    };
+    // OpenAI Responses API requires item id to start with "fc"
+    if !normalized_item_id.starts_with("fc_") {
+      normalized_item_id = normalize_id_part(&format!("fc_{normalized_item_id}"));
+    }
+    format!("{normalized_call_id}|{normalized_item_id}")
+  };
 
-    Ok(messages)
+  let transformed_messages = transform_messages(
+    normalized_context.messages(),
+    model,
+    Some(&normalize_tool_call_id),
+  );
+  let supports_additional_tools = options.supports_additional_tools.unwrap_or(false);
+  let supports_tool_search = options.supports_tool_search.unwrap_or(false);
+  let transcript_tools = resolve_transcript_tools(
+    normalized_context.messages(),
+    supports_additional_tools || supports_tool_search,
+  );
+  let tool_options = options.tool_options.unwrap_or_default();
+  let append_system_tool_additions =
+    |messages: &mut Vec<JsonValue>, message: &SystemMessage, seed: &str| -> Result<(), Thrown> {
+      // Anchoring requires at least one of additional_tools and tool search.
+      let Some(tools) = message
+        .tools_added
+        .as_deref()
+        .filter(|tools| transcript_tools.anchors_additions && !tools.is_empty())
+      else {
+        return Ok(());
+      };
+      if supports_additional_tools {
+        messages.push(json!({
+            "type": "additional_tools",
+            "role": "developer",
+            "tools": convert_responses_tools(tools, &tool_options)?,
+        }));
+        return Ok(());
+      }
+      let names: Vec<&str> = tools.iter().map(|tool| tool.name.as_str()).collect();
+      let call_id = format!(
+        "pi_tool_load_{}",
+        short_hash(&format!("{seed}:{}", names.join(",")))
+      );
+      messages.push(json!({
+          "type": "tool_search_call",
+          "call_id": call_id,
+          "execution": "client",
+          "status": "completed",
+          "arguments": { "query": names.join(" "), "limit": names.len() },
+      }));
+      messages.push(json!({
+          "type": "tool_search_output",
+          "call_id": call_id,
+          "execution": "client",
+          "status": "completed",
+          "tools": convert_responses_tools(
+              tools,
+              &ConvertResponsesToolsOptions {
+                  tool_search_result: Some(true),
+                  ..tool_options
+              },
+          )?,
+      }));
+      Ok(())
+    };
+  let include_initial_system_message = options.include_system_prompt.unwrap_or(true);
+  let instruction_role = if model.reasoning && compat_supports_developer_role(model) != Some(false)
+  {
+    "developer"
+  } else {
+    "system"
+  };
+  let explicit_breakpoints =
+    options.explicit_cache_breakpoints && supports_explicit_cache_breakpoints(model);
+  let grammar = options.grammar_tool_input_properties.as_ref();
+
+  let mut msg_index: usize = 0;
+  for (source_index, msg) in transformed_messages.iter().enumerate() {
+    let is_leading_system_message = source_index == 0 && matches!(msg, Message::System(_));
+    match msg {
+      Message::System(system) => {
+        let text = if is_leading_system_message {
+          if !include_initial_system_message {
+            continue;
+          }
+          get_system_message_text(system)
+        } else {
+          append_system_tool_additions(&mut messages, system, &format!("system:{msg_index}"))?;
+          render_system_message_update(system)
+        };
+        if !text.is_empty() {
+          messages.push(json!({
+              "role": instruction_role,
+              "content": sanitize_surrogates(&text),
+          }));
+        }
+      }
+      Message::User(user) => match &user.content {
+        UserContent::Text(text) => messages.push(json!({
+            "role": "user",
+            "content": [{ "type": "input_text", "text": sanitize_surrogates(text) }],
+        })),
+        UserContent::Blocks(blocks) => {
+          let input_items: Vec<JsonValue> = blocks
+            .iter()
+            .map(|item| {
+              let mut object = match item {
+                UserContentBlock::Text(text) => {
+                  let mut object = JsonObject::new();
+                  object.insert("type".to_owned(), json!("input_text"));
+                  object.insert("text".to_owned(), json!(sanitize_surrogates(&text.text)));
+                  object
+                }
+                UserContentBlock::Image(image) => input_image(&image.mime_type, &image.data),
+              };
+              // eukhe addition: a marked block ends a cacheable prefix.
+              if explicit_breakpoints && has_cache_breakpoint(item) {
+                object.insert(
+                  "prompt_cache_breakpoint".to_owned(),
+                  json!({ "mode": "explicit" }),
+                );
+              }
+              JsonValue::Object(object)
+            })
+            .collect();
+          if input_items.is_empty() {
+            continue;
+          }
+          messages.push(json!({ "role": "user", "content": input_items }));
+        }
+      },
+      Message::Assistant(assistant) => {
+        let output = convert_assistant_message(model, assistant, msg_index, grammar)?;
+        if output.is_empty() {
+          continue;
+        }
+        messages.extend(output);
+      }
+      Message::ToolResult(result) => {
+        let (call_id, _) = split_tool_call_id(&result.tool_call_id);
+        let output = convert_tool_result_output(&result.content);
+        let kind = if grammar.is_some_and(|grammar| grammar.contains_key(&result.tool_name)) {
+          "custom_tool_call_output"
+        } else {
+          "function_call_output"
+        };
+        let mut item = JsonObject::new();
+        item.insert("type".into(), kind.into());
+        item.insert("call_id".into(), call_id.into());
+        item.insert("output".into(), output);
+        messages.push(JsonValue::Object(item));
+      }
+    }
+    if !is_leading_system_message {
+      msg_index += 1;
+    }
+  }
+
+  Ok(messages)
 }
 
 fn convert_assistant_message(
-    model: &Model,
-    assistant: &AssistantMessage,
-    msg_index: usize,
-    grammar: Option<&GrammarToolInputProperties>,
+  model: &Model,
+  assistant: &AssistantMessage,
+  msg_index: usize,
+  grammar: Option<&GrammarToolInputProperties>,
 ) -> Result<Vec<JsonValue>, Thrown> {
-    let mut output: Vec<JsonValue> = Vec::new();
-    let is_same_provider_and_api =
-        assistant.provider == model.provider && assistant.api == model.api;
-    let is_same_model = is_same_provider_and_api && assistant.model.as_ref() == model.id.as_ref();
-    let is_different_model = is_same_provider_and_api && !is_same_model;
-    let mut text_block_index: usize = 0;
+  let mut output: Vec<JsonValue> = Vec::new();
+  let is_same_provider_and_api = assistant.provider == model.provider && assistant.api == model.api;
+  let is_same_model = is_same_provider_and_api && assistant.model.as_ref() == model.id.as_ref();
+  let is_different_model = is_same_provider_and_api && !is_same_model;
+  let mut text_block_index: usize = 0;
 
-    for block in &assistant.content {
-        match block {
-            AssistantContentBlock::Thinking(thinking) => {
-                if let Some(signature) = thinking
-                    .thinking_signature
-                    .as_deref()
-                    .filter(|signature| !signature.is_empty())
-                {
-                    let item = json_parse(signature).map_err(|error| {
-                        ErrorObject::named("SyntaxError", error.message).thrown()
-                    })?;
-                    output.push(item);
-                }
-            }
-            AssistantContentBlock::Text(text) => {
-                let parsed_signature = parse_text_signature(text.text_signature.as_deref());
-                // OpenAI requires id to be max 64 characters
-                let msg_id = match parsed_signature.as_ref().map(|parsed| parsed.id.as_str()) {
-                    None | Some("") if text_block_index == 0 => format!("msg_pi_{msg_index}"),
-                    None | Some("") => format!("msg_pi_{msg_index}_{text_block_index}"),
-                    Some(id) if utf16_len(id) > 64 => format!("msg_{}", short_hash(id)),
-                    Some(id) => id.to_owned(),
-                };
-                text_block_index += 1;
-                let mut object = JsonObject::new();
-                object.insert("type".to_owned(), json!("message"));
-                object.insert("role".to_owned(), json!("assistant"));
-                object.insert(
-                    "content".to_owned(),
-                    json!([{
-                        "type": "output_text",
-                        "text": sanitize_surrogates(&text.text),
-                        "annotations": [],
-                    }]),
-                );
-                object.insert("status".to_owned(), json!("completed"));
-                object.insert("id".to_owned(), json!(msg_id));
-                if let Some(phase) = parsed_signature.and_then(|parsed| parsed.phase) {
-                    object.insert("phase".to_owned(), json!(phase));
-                }
-                output.push(JsonValue::Object(object));
-            }
-            AssistantContentBlock::ToolCall(tool_call) => {
-                let (call_id, item_id_raw) = split_tool_call_id(&tool_call.id);
-                let custom_input_property =
-                    grammar.and_then(|grammar| grammar.get(&tool_call.name));
-
-                // For different-model messages, omit the id to avoid pairing
-                // validation (OpenAI tracks which item ids were paired with
-                // rs_xxx reasoning items). Also drop ids that do not match the
-                // replayed item type: function_call ids must be fc_* and
-                // custom_tool_call ids must be ctc_*.
-                let (kind, item_id_prefix) = if custom_input_property.is_none() {
-                    ("function_call", "fc_")
-                } else {
-                    ("custom_tool_call", "ctc_")
-                };
-                let item_id = item_id_raw
-                    .filter(|item_id| !is_different_model && item_id.starts_with(item_id_prefix));
-
-                let mut item = JsonObject::new();
-                item.insert("type".to_owned(), json!(kind));
-                if let Some(item_id) = item_id {
-                    item.insert("id".to_owned(), json!(item_id));
-                }
-                item.insert("call_id".to_owned(), json!(call_id));
-                item.insert("name".to_owned(), json!(tool_call.name));
-                if let Some(property) = custom_input_property {
-                    let input =
-                        get_grammar_tool_input(&tool_call.name, &tool_call.arguments, property)?;
-                    item.insert("input".to_owned(), json!(sanitize_surrogates(input)));
-                } else {
-                    item.insert(
-                        "arguments".to_owned(),
-                        json!(json_stringify(&JsonValue::Object(
-                            tool_call.arguments.clone()
-                        ))),
-                    );
-                }
-                if is_same_model {
-                    if let Some(namespace) = &tool_call.namespace {
-                        item.insert("namespace".to_owned(), json!(namespace));
-                    }
-                }
-                output.push(JsonValue::Object(item));
-            }
+  for block in &assistant.content {
+    match block {
+      AssistantContentBlock::Thinking(thinking) => {
+        if let Some(signature) = thinking
+          .thinking_signature
+          .as_deref()
+          .filter(|signature| !signature.is_empty())
+        {
+          let item = json_parse(signature)
+            .map_err(|error| ErrorObject::named("SyntaxError", error.message).thrown())?;
+          output.push(item);
         }
+      }
+      AssistantContentBlock::Text(text) => {
+        let parsed_signature = parse_text_signature(text.text_signature.as_deref());
+        // OpenAI requires id to be max 64 characters
+        let msg_id = match parsed_signature.as_ref().map(|parsed| parsed.id.as_str()) {
+          None | Some("") if text_block_index == 0 => format!("msg_pi_{msg_index}"),
+          None | Some("") => format!("msg_pi_{msg_index}_{text_block_index}"),
+          Some(id) if utf16_len(id) > 64 => format!("msg_{}", short_hash(id)),
+          Some(id) => id.to_owned(),
+        };
+        text_block_index += 1;
+        let mut object = JsonObject::new();
+        object.insert("type".to_owned(), json!("message"));
+        object.insert("role".to_owned(), json!("assistant"));
+        object.insert(
+          "content".to_owned(),
+          json!([{
+              "type": "output_text",
+              "text": sanitize_surrogates(&text.text),
+              "annotations": [],
+          }]),
+        );
+        object.insert("status".to_owned(), json!("completed"));
+        object.insert("id".to_owned(), json!(msg_id));
+        if let Some(phase) = parsed_signature.and_then(|parsed| parsed.phase) {
+          object.insert("phase".to_owned(), json!(phase));
+        }
+        output.push(JsonValue::Object(object));
+      }
+      AssistantContentBlock::ToolCall(tool_call) => {
+        let (call_id, item_id_raw) = split_tool_call_id(&tool_call.id);
+        let custom_input_property = grammar.and_then(|grammar| grammar.get(&tool_call.name));
+
+        // For different-model messages, omit the id to avoid pairing
+        // validation (OpenAI tracks which item ids were paired with
+        // rs_xxx reasoning items). Also drop ids that do not match the
+        // replayed item type: function_call ids must be fc_* and
+        // custom_tool_call ids must be ctc_*.
+        let (kind, item_id_prefix) = if custom_input_property.is_none() {
+          ("function_call", "fc_")
+        } else {
+          ("custom_tool_call", "ctc_")
+        };
+        let item_id =
+          item_id_raw.filter(|item_id| !is_different_model && item_id.starts_with(item_id_prefix));
+
+        let mut item = JsonObject::new();
+        item.insert("type".to_owned(), json!(kind));
+        if let Some(item_id) = item_id {
+          item.insert("id".to_owned(), json!(item_id));
+        }
+        item.insert("call_id".to_owned(), json!(call_id));
+        item.insert("name".to_owned(), json!(tool_call.name));
+        if let Some(property) = custom_input_property {
+          let input = get_grammar_tool_input(&tool_call.name, &tool_call.arguments, property)?;
+          item.insert("input".to_owned(), json!(sanitize_surrogates(input)));
+        } else {
+          item.insert(
+            "arguments".to_owned(),
+            json!(json_stringify(&JsonValue::Object(
+              tool_call.arguments.clone()
+            ))),
+          );
+        }
+        if is_same_model {
+          if let Some(namespace) = &tool_call.namespace {
+            item.insert("namespace".to_owned(), json!(namespace));
+          }
+        }
+        output.push(JsonValue::Object(item));
+      }
     }
-    Ok(output)
+  }
+  Ok(output)
 }
 
 /// TS `convertResponsesTools`.
@@ -519,68 +502,67 @@ fn convert_assistant_message(
 ///
 /// Invalid constrained-sampling tool definitions (what TS throws).
 pub fn convert_responses_tools(
-    tools: &[Tool],
-    options: &ConvertResponsesToolsOptions,
+  tools: &[Tool],
+  options: &ConvertResponsesToolsOptions,
 ) -> Result<Vec<JsonValue>, Thrown> {
-    let default_strict = options.strict.unwrap_or(Some(false));
-    let supports_strict_mode = options.supports_strict_mode.unwrap_or(true);
-    let supports_openai_grammar_tools = options.supports_openai_grammar_tools.unwrap_or(false);
-    let defer_loading = options.tool_search_result.unwrap_or(false);
-    let strict_plan = StrictPlan::new(
-        tools,
-        StrictSupport {
-            supported: supports_strict_mode,
-            cap: options.strict_cap,
-        },
-        None,
-    )?;
+  let default_strict = options.strict.unwrap_or(Some(false));
+  let supports_strict_mode = options.supports_strict_mode.unwrap_or(true);
+  let supports_openai_grammar_tools = options.supports_openai_grammar_tools.unwrap_or(false);
+  let defer_loading = options.tool_search_result.unwrap_or(false);
+  let strict_plan = StrictPlan::new(
+    tools,
+    StrictSupport {
+      supported: supports_strict_mode,
+      cap: options.strict_cap,
+    },
+    None,
+  )?;
 
-    tools
-        .iter()
-        .map(|tool| {
-            let (kind, (field, value), strict) = if let Some(grammar) =
-                resolve_grammar_constrained_sampling(tool, supports_openai_grammar_tools)?
-            {
-                let format = json!({
-                    "type": "grammar",
-                    "syntax": grammar.format,
-                    "definition": grammar.definition,
-                });
-                ("custom", ("format", format), None)
-            } else {
-                // The plan has checked every tool. A true default forces
-                // a strict schema even for tools beyond the cap.
-                let (strict, parameters) = if default_strict == Some(true) {
-                    (
-                        Some(true),
-                        get_json_schema_tool_parameters(tool, StrictToolParameters::Strict)?,
-                    )
-                } else {
-                    let (strict, parameters) = strict_plan.parameters(tool)?;
-                    (strict.then_some(true).or(default_strict), parameters)
-                };
-                (
-                    "function",
-                    ("parameters", parameters),
-                    supports_strict_mode.then_some(strict),
-                )
-            };
-            let mut item = JsonObject::with_capacity(
-                4 + usize::from(defer_loading) + usize::from(strict.is_some()),
-            );
-            item.insert("type".to_owned(), kind.into());
-            item.insert("name".to_owned(), tool.name.clone().into());
-            item.insert("description".to_owned(), tool.description.clone().into());
-            item.insert(field.to_owned(), value);
-            if defer_loading {
-                item.insert("defer_loading".to_owned(), true.into());
-            }
-            if let Some(strict) = strict {
-                item.insert("strict".to_owned(), json!(strict));
-            }
-            Ok(JsonValue::Object(item))
-        })
-        .collect()
+  tools
+    .iter()
+    .map(|tool| {
+      let (kind, (field, value), strict) = if let Some(grammar) =
+        resolve_grammar_constrained_sampling(tool, supports_openai_grammar_tools)?
+      {
+        let format = json!({
+            "type": "grammar",
+            "syntax": grammar.format,
+            "definition": grammar.definition,
+        });
+        ("custom", ("format", format), None)
+      } else {
+        // The plan has checked every tool. A true default forces
+        // a strict schema even for tools beyond the cap.
+        let (strict, parameters) = if default_strict == Some(true) {
+          (
+            Some(true),
+            get_json_schema_tool_parameters(tool, StrictToolParameters::Strict)?,
+          )
+        } else {
+          let (strict, parameters) = strict_plan.parameters(tool)?;
+          (strict.then_some(true).or(default_strict), parameters)
+        };
+        (
+          "function",
+          ("parameters", parameters),
+          supports_strict_mode.then_some(strict),
+        )
+      };
+      let mut item =
+        JsonObject::with_capacity(4 + usize::from(defer_loading) + usize::from(strict.is_some()));
+      item.insert("type".to_owned(), kind.into());
+      item.insert("name".to_owned(), tool.name.clone().into());
+      item.insert("description".to_owned(), tool.description.clone().into());
+      item.insert(field.to_owned(), value);
+      if defer_loading {
+        item.insert("defer_loading".to_owned(), true.into());
+      }
+      if let Some(strict) = strict {
+        item.insert("strict".to_owned(), json!(strict));
+      }
+      Ok(JsonValue::Object(item))
+    })
+    .collect()
 }
 
 #[cfg(test)]

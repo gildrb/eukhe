@@ -9,12 +9,12 @@
 // parse_positive_u32 lacking its u32::MAX bound, is flagged in the lane
 // dossier for the conductor).
 #![allow(
-    clippy::large_futures,
-    clippy::too_many_lines,
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss
+  clippy::large_futures,
+  clippy::too_many_lines,
+  clippy::cast_possible_truncation,
+  clippy::cast_possible_wrap,
+  clippy::cast_sign_loss,
+  clippy::cast_precision_loss
 )]
 
 //! Lock-convention compatibility, binary level: the TS `eukhe` and the
@@ -42,272 +42,272 @@ use eukhe_core::platform::LockDir;
 /// The TS binary ground truth, located like `differential_cli.rs`
 /// (`EUKHE_TS_BINARY`; skipped when absent).
 fn ts_binary() -> Option<PathBuf> {
-    std::env::var_os("EUKHE_TS_BINARY").map(PathBuf::from)
+  std::env::var_os("EUKHE_TS_BINARY").map(PathBuf::from)
 }
 
 /// A per-test sandbox under the temp dir, removed when the returned
 /// handle drops (a pid-named fixed path outlived every run).
 fn sandbox(prefix: &str) -> tempfile::TempDir {
-    let base = tempfile::Builder::new()
-        .prefix(&format!("eukhe-cli-lock-compat-{prefix}-"))
-        .tempdir()
-        .expect("create sandbox");
-    for dir in ["home", "cwd", "agent", "tmp"] {
-        std::fs::create_dir_all(base.path().join(dir)).expect("create sandbox directory");
-    }
-    base
+  let base = tempfile::Builder::new()
+    .prefix(&format!("eukhe-cli-lock-compat-{prefix}-"))
+    .tempdir()
+    .expect("create sandbox");
+  for dir in ["home", "cwd", "agent", "tmp"] {
+    std::fs::create_dir_all(base.path().join(dir)).expect("create sandbox directory");
+  }
+  base
 }
 
 fn run(binary: &Path, args: &[&str], sandbox: &Path) -> (Option<i32>, String, String) {
-    let output = Command::new("timeout")
-        .arg("30")
-        .arg(binary)
-        .args(args)
-        // Fixture agent dir only: never the ambient installation.
-        .env("EUKHE_CODING_AGENT_DIR", sandbox.join("agent"))
-        .env("HOME", sandbox.join("home"))
-        .env("TMPDIR", sandbox.join("tmp"))
-        .env("EUKHE_OFFLINE", "1")
-        .current_dir(sandbox.join("cwd"))
-        .output()
-        .expect("failed to spawn binary under test");
-    (
-        output.status.code(),
-        String::from_utf8_lossy(&output.stdout).into_owned(),
-        String::from_utf8_lossy(&output.stderr).into_owned(),
-    )
+  let output = Command::new("timeout")
+    .arg("30")
+    .arg(binary)
+    .args(args)
+    // Fixture agent dir only: never the ambient installation.
+    .env("EUKHE_CODING_AGENT_DIR", sandbox.join("agent"))
+    .env("HOME", sandbox.join("home"))
+    .env("TMPDIR", sandbox.join("tmp"))
+    .env("EUKHE_OFFLINE", "1")
+    .current_dir(sandbox.join("cwd"))
+    .output()
+    .expect("failed to spawn binary under test");
+  (
+    output.status.code(),
+    String::from_utf8_lossy(&output.stdout).into_owned(),
+    String::from_utf8_lossy(&output.stderr).into_owned(),
+  )
 }
 
 fn settings_path(sandbox: &Path) -> PathBuf {
-    sandbox.join("agent").join("settings.json")
+  sandbox.join("agent").join("settings.json")
 }
 
 fn lock_path(sandbox: &Path) -> PathBuf {
-    settings_path(sandbox).with_extension("json.lock")
+  settings_path(sandbox).with_extension("json.lock")
 }
 
 /// Write a stale FILE artifact at the lock path (a pre-compat Rust flock
 /// lock) with an mtime past every staleness threshold in play.
 fn seed_stale_lock_file(sandbox: &Path) {
-    let path = lock_path(sandbox);
-    std::fs::write(&path, "pre-compat flock artifact").expect("seed stale lock file");
-    age(&path);
+  let path = lock_path(sandbox);
+  std::fs::write(&path, "pre-compat flock artifact").expect("seed stale lock file");
+  age(&path);
 }
 
 /// Write a stale lock DIRECTORY artifact at the lock path: exactly what a
 /// crashed TS (or Rust) holder leaves behind.
 fn seed_stale_lock_dir(sandbox: &Path) {
-    let path = lock_path(sandbox);
-    std::fs::create_dir(&path).expect("seed stale lock directory");
-    age(&path);
+  let path = lock_path(sandbox);
+  std::fs::create_dir(&path).expect("seed stale lock directory");
+  age(&path);
 }
 
 /// Set a path's mtime far past every staleness threshold in play.
 fn age(path: &Path) {
-    use nix::sys::stat::{utimensat, UtimensatFlags};
-    use nix::sys::time::TimeSpec;
-    let ancient = TimeSpec::new(1_000_000_000, 0);
-    let result = utimensat(
-        None,
-        path,
-        &ancient,
-        &ancient,
-        UtimensatFlags::FollowSymlink,
-    );
-    assert_eq!(result, Ok(()), "aging {}", path.display());
+  use nix::sys::stat::{utimensat, UtimensatFlags};
+  use nix::sys::time::TimeSpec;
+  let ancient = TimeSpec::new(1_000_000_000, 0);
+  let result = utimensat(
+    None,
+    path,
+    &ancient,
+    &ancient,
+    UtimensatFlags::FollowSymlink,
+  );
+  assert_eq!(result, Ok(()), "aging {}", path.display());
 }
 
 fn assert_server_added(output: &str, name: &str) {
-    assert!(
-        output.contains(&format!("Added MCP server \"{name}\".")),
-        "expected {name} to be added, stdout: {output:?}"
-    );
+  assert!(
+    output.contains(&format!("Added MCP server \"{name}\".")),
+    "expected {name} to be added, stdout: {output:?}"
+  );
 }
 
 fn assert_settings_has_server(sandbox: &Path, name: &str) {
-    let content = std::fs::read_to_string(settings_path(sandbox)).expect("settings.json written");
-    let value: serde_json::Value = serde_json::from_str(&content).expect("settings.json parses");
-    assert!(
-        value
-            .get("mcpServers")
-            .and_then(|servers| servers.get(name))
-            .is_some(),
-        "settings.json must contain server {name}: {content}"
-    );
+  let content = std::fs::read_to_string(settings_path(sandbox)).expect("settings.json written");
+  let value: serde_json::Value = serde_json::from_str(&content).expect("settings.json parses");
+  assert!(
+    value
+      .get("mcpServers")
+      .and_then(|servers| servers.get(name))
+      .is_some(),
+    "settings.json must contain server {name}: {content}"
+  );
 }
 
 #[test]
 fn ts_binary_fails_on_stale_lock_file_artifact() {
-    // The regression that wedged a real TS install: a pre-compat Rust flock
-    // FILE at `<file>.lock`. The TS release path rmdir()s the lock path and
-    // dies with ENOTDIR; the write is refused.
-    let Some(ts) = ts_binary() else {
-        eprintln!("SKIPPED: TS reference binary not found (set EUKHE_TS_BINARY)");
-        return;
-    };
-    let sandbox = sandbox("ts-stale-file");
-    seed_stale_lock_file(sandbox.path());
-    let (exit, stdout, stderr) = run(
-        &ts,
-        &[
-            "mcp",
-            "add",
-            "http-one",
-            "--url",
-            "https://example.invalid/mcp",
-        ],
-        sandbox.path(),
-    );
-    assert_eq!(exit, Some(1), "stdout: {stdout:?}, stderr: {stderr:?}");
-    assert!(
-        stderr.contains("ENOTDIR"),
-        "the TS binary must surface the ENOTDIR lock failure: {stderr:?}"
-    );
-    assert!(
-        lock_path(sandbox.path()).is_file(),
-        "the TS binary must leave the foreign file artifact untouched"
-    );
-    assert!(
-        !settings_path(sandbox.path()).exists(),
-        "a refused lock must mean a refused write"
-    );
+  // The regression that wedged a real TS install: a pre-compat Rust flock
+  // FILE at `<file>.lock`. The TS release path rmdir()s the lock path and
+  // dies with ENOTDIR; the write is refused.
+  let Some(ts) = ts_binary() else {
+    eprintln!("SKIPPED: TS reference binary not found (set EUKHE_TS_BINARY)");
+    return;
+  };
+  let sandbox = sandbox("ts-stale-file");
+  seed_stale_lock_file(sandbox.path());
+  let (exit, stdout, stderr) = run(
+    &ts,
+    &[
+      "mcp",
+      "add",
+      "http-one",
+      "--url",
+      "https://example.invalid/mcp",
+    ],
+    sandbox.path(),
+  );
+  assert_eq!(exit, Some(1), "stdout: {stdout:?}, stderr: {stderr:?}");
+  assert!(
+    stderr.contains("ENOTDIR"),
+    "the TS binary must surface the ENOTDIR lock failure: {stderr:?}"
+  );
+  assert!(
+    lock_path(sandbox.path()).is_file(),
+    "the TS binary must leave the foreign file artifact untouched"
+  );
+  assert!(
+    !settings_path(sandbox.path()).exists(),
+    "a refused lock must mean a refused write"
+  );
 }
 
 #[test]
 fn ts_binary_reclaims_stale_lock_directory_artifact() {
-    // A crashed TS (or Rust) holder leaves an empty lock directory. The TS
-    // product judges it stale, reclaims it, and proceeds.
-    let Some(ts) = ts_binary() else {
-        eprintln!("SKIPPED: TS reference binary not found (set EUKHE_TS_BINARY)");
-        return;
-    };
-    let sandbox = sandbox("ts-stale-dir");
-    seed_stale_lock_dir(sandbox.path());
-    let (exit, stdout, stderr) = run(
-        &ts,
-        &[
-            "mcp",
-            "add",
-            "http-two",
-            "--url",
-            "https://example.invalid/mcp",
-        ],
-        sandbox.path(),
-    );
-    assert_eq!(exit, Some(0), "stdout: {stdout:?}, stderr: {stderr:?}");
-    assert_server_added(&stdout, "http-two");
-    assert_settings_has_server(sandbox.path(), "http-two");
-    assert!(
-        !lock_path(sandbox.path()).exists(),
-        "the released lock directory must be gone"
-    );
+  // A crashed TS (or Rust) holder leaves an empty lock directory. The TS
+  // product judges it stale, reclaims it, and proceeds.
+  let Some(ts) = ts_binary() else {
+    eprintln!("SKIPPED: TS reference binary not found (set EUKHE_TS_BINARY)");
+    return;
+  };
+  let sandbox = sandbox("ts-stale-dir");
+  seed_stale_lock_dir(sandbox.path());
+  let (exit, stdout, stderr) = run(
+    &ts,
+    &[
+      "mcp",
+      "add",
+      "http-two",
+      "--url",
+      "https://example.invalid/mcp",
+    ],
+    sandbox.path(),
+  );
+  assert_eq!(exit, Some(0), "stdout: {stdout:?}, stderr: {stderr:?}");
+  assert_server_added(&stdout, "http-two");
+  assert_settings_has_server(sandbox.path(), "http-two");
+  assert!(
+    !lock_path(sandbox.path()).exists(),
+    "the released lock directory must be gone"
+  );
 }
 
 #[test]
 fn ts_binary_sees_a_rust_held_lock_as_contention() {
-    // A Rust-held lock must be indistinguishable from a TS-held lock: an
-    // empty directory at the lock path, fresh mtime, and the TS side reports
-    // plain contention (ELOCKED) and cleans up after itself.
-    let Some(ts) = ts_binary() else {
-        eprintln!("SKIPPED: TS reference binary not found (set EUKHE_TS_BINARY)");
-        return;
-    };
-    let sandbox = sandbox("interop");
-    // Hold the lock the way the Rust production code does.
-    let guard = LockDir::acquire(
-        &settings_path(sandbox.path()),
-        std::time::Duration::from_secs(10),
-    )
-    .expect("Rust acquires the lock");
-    assert!(
-        lock_path(sandbox.path()).is_dir(),
-        "the Rust lock artifact is a directory"
-    );
-    let (exit, stdout, stderr) = run(
-        &ts,
-        &[
-            "mcp",
-            "add",
-            "http-three",
-            "--url",
-            "https://example.invalid/mcp",
-        ],
-        sandbox.path(),
-    );
-    assert_eq!(exit, Some(1), "stdout: {stdout:?}, stderr: {stderr:?}");
-    assert!(
-        stderr.contains("Lock file is already being held"),
-        "the TS binary must report contention, not ENOTDIR: {stderr:?}"
-    );
-    assert!(
-        lock_path(sandbox.path()).is_dir(),
-        "the TS failure must not clobber the live Rust lock"
-    );
-    drop(guard);
-    let (exit, stdout, stderr) = run(
-        &ts,
-        &[
-            "mcp",
-            "add",
-            "http-three",
-            "--url",
-            "https://example.invalid/mcp",
-        ],
-        sandbox.path(),
-    );
-    assert_eq!(exit, Some(0), "stdout: {stdout:?}, stderr: {stderr:?}");
-    assert_server_added(&stdout, "http-three");
-    assert_settings_has_server(sandbox.path(), "http-three");
+  // A Rust-held lock must be indistinguishable from a TS-held lock: an
+  // empty directory at the lock path, fresh mtime, and the TS side reports
+  // plain contention (ELOCKED) and cleans up after itself.
+  let Some(ts) = ts_binary() else {
+    eprintln!("SKIPPED: TS reference binary not found (set EUKHE_TS_BINARY)");
+    return;
+  };
+  let sandbox = sandbox("interop");
+  // Hold the lock the way the Rust production code does.
+  let guard = LockDir::acquire(
+    &settings_path(sandbox.path()),
+    std::time::Duration::from_secs(10),
+  )
+  .expect("Rust acquires the lock");
+  assert!(
+    lock_path(sandbox.path()).is_dir(),
+    "the Rust lock artifact is a directory"
+  );
+  let (exit, stdout, stderr) = run(
+    &ts,
+    &[
+      "mcp",
+      "add",
+      "http-three",
+      "--url",
+      "https://example.invalid/mcp",
+    ],
+    sandbox.path(),
+  );
+  assert_eq!(exit, Some(1), "stdout: {stdout:?}, stderr: {stderr:?}");
+  assert!(
+    stderr.contains("Lock file is already being held"),
+    "the TS binary must report contention, not ENOTDIR: {stderr:?}"
+  );
+  assert!(
+    lock_path(sandbox.path()).is_dir(),
+    "the TS failure must not clobber the live Rust lock"
+  );
+  drop(guard);
+  let (exit, stdout, stderr) = run(
+    &ts,
+    &[
+      "mcp",
+      "add",
+      "http-three",
+      "--url",
+      "https://example.invalid/mcp",
+    ],
+    sandbox.path(),
+  );
+  assert_eq!(exit, Some(0), "stdout: {stdout:?}, stderr: {stderr:?}");
+  assert_server_added(&stdout, "http-three");
+  assert_settings_has_server(sandbox.path(), "http-three");
 }
 
 #[test]
 fn rust_binary_reclaims_stale_lock_directory_artifact() {
-    let rust = PathBuf::from(env!("CARGO_BIN_EXE_eukhe"));
-    let sandbox = sandbox("rs-stale-dir");
-    seed_stale_lock_dir(sandbox.path());
-    let (exit, stdout, stderr) = run(
-        &rust,
-        &[
-            "mcp",
-            "add",
-            "http-four",
-            "--url",
-            "https://example.invalid/mcp",
-        ],
-        sandbox.path(),
-    );
-    assert_eq!(exit, Some(0), "stdout: {stdout:?}, stderr: {stderr:?}");
-    assert_server_added(&stdout, "http-four");
-    assert_settings_has_server(sandbox.path(), "http-four");
-    assert!(
-        !lock_path(sandbox.path()).exists(),
-        "the released lock directory must be gone"
-    );
+  let rust = PathBuf::from(env!("CARGO_BIN_EXE_eukhe"));
+  let sandbox = sandbox("rs-stale-dir");
+  seed_stale_lock_dir(sandbox.path());
+  let (exit, stdout, stderr) = run(
+    &rust,
+    &[
+      "mcp",
+      "add",
+      "http-four",
+      "--url",
+      "https://example.invalid/mcp",
+    ],
+    sandbox.path(),
+  );
+  assert_eq!(exit, Some(0), "stdout: {stdout:?}, stderr: {stderr:?}");
+  assert_server_added(&stdout, "http-four");
+  assert_settings_has_server(sandbox.path(), "http-four");
+  assert!(
+    !lock_path(sandbox.path()).exists(),
+    "the released lock directory must be gone"
+  );
 }
 
 #[test]
 fn rust_binary_heals_stale_lock_file_artifact() {
-    // Pre-compat Rust builds left flock FILEs at the lock path. The Rust
-    // binary removes the foreign artifact and proceeds; the TS binary cannot.
-    let rust = PathBuf::from(env!("CARGO_BIN_EXE_eukhe"));
-    let sandbox = sandbox("rs-stale-file");
-    seed_stale_lock_file(sandbox.path());
-    let (exit, stdout, stderr) = run(
-        &rust,
-        &[
-            "mcp",
-            "add",
-            "http-five",
-            "--url",
-            "https://example.invalid/mcp",
-        ],
-        sandbox.path(),
-    );
-    assert_eq!(exit, Some(0), "stdout: {stdout:?}, stderr: {stderr:?}");
-    assert_server_added(&stdout, "http-five");
-    assert_settings_has_server(sandbox.path(), "http-five");
-    assert!(
-        !lock_path(sandbox.path()).exists(),
-        "the healed artifact must be gone; release removes the lock directory"
-    );
+  // Pre-compat Rust builds left flock FILEs at the lock path. The Rust
+  // binary removes the foreign artifact and proceeds; the TS binary cannot.
+  let rust = PathBuf::from(env!("CARGO_BIN_EXE_eukhe"));
+  let sandbox = sandbox("rs-stale-file");
+  seed_stale_lock_file(sandbox.path());
+  let (exit, stdout, stderr) = run(
+    &rust,
+    &[
+      "mcp",
+      "add",
+      "http-five",
+      "--url",
+      "https://example.invalid/mcp",
+    ],
+    sandbox.path(),
+  );
+  assert_eq!(exit, Some(0), "stdout: {stdout:?}, stderr: {stderr:?}");
+  assert_server_added(&stdout, "http-five");
+  assert_settings_has_server(sandbox.path(), "http-five");
+  assert!(
+    !lock_path(sandbox.path()).exists(),
+    "the healed artifact must be gone; release removes the lock directory"
+  );
 }

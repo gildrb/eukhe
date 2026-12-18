@@ -16,147 +16,147 @@ use crate::workspace_snapshot::git::git_command;
 pub(super) const STAGED_SUFFIX: &str = ".eukhe-handback";
 
 fn optional<T>(
-    result: io::Result<T>,
-    absent: impl Fn(&io::Error) -> bool,
+  result: io::Result<T>,
+  absent: impl Fn(&io::Error) -> bool,
 ) -> io::Result<Option<T>> {
-    match result {
-        Err(error) if absent(&error) => Ok(None),
-        other => other.map(Some),
-    }
+  match result {
+    Err(error) if absent(&error) => Ok(None),
+    other => other.map(Some),
+  }
 }
 
 /// An absent entry is fine during cleanup. A non-directory ancestor
 /// still blocks the operation and must surface as an error.
 pub(super) fn if_present<T>(result: io::Result<T>) -> io::Result<Option<T>> {
-    optional(result, |error| error.kind() == io::ErrorKind::NotFound)
+  optional(result, |error| error.kind() == io::ErrorKind::NotFound)
 }
 
 /// A listed source may disappear or lose an ancestor directory before
 /// it is copied, compared or stamped.
 pub(super) fn listed<T>(result: io::Result<T>) -> io::Result<Option<T>> {
-    optional(result, gone)
+  optional(result, gone)
 }
 
 /// The content of one path: a file (the digest of its bytes and its
 /// executable bit) or a symlink (its target). A directory is no content.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Content {
-    File { digest: [u8; 32], executable: bool },
-    Link(PathBuf),
+  File { digest: [u8; 32], executable: bool },
+  Link(PathBuf),
 }
 
 /// The content of `path`; `None` when there is no file or symlink (also
 /// when one of its directories is a file).
 pub(super) fn content(path: &Path) -> io::Result<Option<Content>> {
-    let Some(meta) = listed(fs::symlink_metadata(path))? else {
-        return Ok(None);
-    };
-    if meta.file_type().is_symlink() {
-        return Ok(Some(Content::Link(fs::read_link(path)?)));
-    }
-    if !meta.is_file() {
-        return Ok(None);
-    }
-    Ok(Some(Content::File {
-        digest: crate::workspace_snapshot::file_digest(path, 64 * 1024)?.into(),
-        executable: meta.permissions().mode() & 0o111 != 0,
-    }))
+  let Some(meta) = listed(fs::symlink_metadata(path))? else {
+    return Ok(None);
+  };
+  if meta.file_type().is_symlink() {
+    return Ok(Some(Content::Link(fs::read_link(path)?)));
+  }
+  if !meta.is_file() {
+    return Ok(None);
+  }
+  Ok(Some(Content::File {
+    digest: crate::workspace_snapshot::file_digest(path, 64 * 1024)?.into(),
+    executable: meta.permissions().mode() & 0o111 != 0,
+  }))
 }
 
 /// How [`copy_entry`] made a copy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Copied {
-    /// No data was copied: the file's extents are shared (a reflink), or
-    /// the entry is a symlink.
-    Cloned,
-    /// The bytes were copied: the filesystem cannot share extents here.
-    Plain,
-    /// Nothing to copy: no file or symlink at the source (also one gone
-    /// while it was copied: removed or renamed by another process).
-    Skipped,
+  /// No data was copied: the file's extents are shared (a reflink), or
+  /// the entry is a symlink.
+  Cloned,
+  /// The bytes were copied: the filesystem cannot share extents here.
+  Plain,
+  /// Nothing to copy: no file or symlink at the source (also one gone
+  /// while it was copied: removed or renamed by another process).
+  Skipped,
 }
 
 /// Copy the file or symlink `from` to the new path `to`, creating its
 /// directories. A file is cloned (FICLONE on Linux, clonefile on macOS)
 /// where the filesystem shares extents, else copied.
 pub(super) fn copy_entry(from: &Path, to: &Path) -> io::Result<Copied> {
-    let Some(meta) = listed(fs::symlink_metadata(from))? else {
-        return Ok(Copied::Skipped);
+  let Some(meta) = listed(fs::symlink_metadata(from))? else {
+    return Ok(Copied::Skipped);
+  };
+  if let Some(dir) = to.parent() {
+    fs::create_dir_all(dir)?;
+  }
+  if meta.file_type().is_symlink() {
+    let Some(target) = listed(fs::read_link(from))? else {
+      return Ok(Copied::Skipped);
     };
-    if let Some(dir) = to.parent() {
-        fs::create_dir_all(dir)?;
-    }
-    if meta.file_type().is_symlink() {
-        let Some(target) = listed(fs::read_link(from))? else {
-            return Ok(Copied::Skipped);
-        };
-        std::os::unix::fs::symlink(target, to)?;
-        return Ok(Copied::Cloned);
-    }
-    if !meta.is_file() {
-        return Ok(Copied::Skipped);
-    }
-    if clone_file(from, to, &meta).is_ok() {
-        return Ok(Copied::Cloned);
-    }
-    // `fs::copy` opens `from` before it creates `to`: a source gone since
-    // its metadata leaves no file behind.
-    Ok(listed(fs::copy(from, to))?.map_or(Copied::Skipped, |_| Copied::Plain))
+    std::os::unix::fs::symlink(target, to)?;
+    return Ok(Copied::Cloned);
+  }
+  if !meta.is_file() {
+    return Ok(Copied::Skipped);
+  }
+  if clone_file(from, to, &meta).is_ok() {
+    return Ok(Copied::Cloned);
+  }
+  // `fs::copy` opens `from` before it creates `to`: a source gone since
+  // its metadata leaves no file behind.
+  Ok(listed(fs::copy(from, to))?.map_or(Copied::Skipped, |_| Copied::Plain))
 }
 
 /// `error` says the path is not there (any more): no entry, or one of its
 /// directories is no directory.
 fn gone(error: &io::Error) -> bool {
-    matches!(
-        error.kind(),
-        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-    )
+  matches!(
+    error.kind(),
+    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+  )
 }
 
 /// Clone `from` into the new file `to` (its data and its mode).
 #[cfg(target_os = "linux")]
 fn clone_file(from: &Path, to: &Path, meta: &fs::Metadata) -> io::Result<()> {
-    let source = fs::File::open(from)?;
-    let target = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(to)?;
-    let cloned = rustix::fs::ioctl_ficlone(&target, &source)
-        .map_err(io::Error::from)
-        .and_then(|()| target.set_permissions(meta.permissions()));
-    if cloned.is_err() {
-        drop(target);
-        fs::remove_file(to)?;
-    }
-    cloned
+  let source = fs::File::open(from)?;
+  let target = fs::OpenOptions::new()
+    .write(true)
+    .create_new(true)
+    .open(to)?;
+  let cloned = rustix::fs::ioctl_ficlone(&target, &source)
+    .map_err(io::Error::from)
+    .and_then(|()| target.set_permissions(meta.permissions()));
+  if cloned.is_err() {
+    drop(target);
+    fs::remove_file(to)?;
+  }
+  cloned
 }
 
 fn destination(to: &Path) -> io::Result<(&Path, &OsStr)> {
-    to.parent().zip(to.file_name()).ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("no directory and name in {}", to.display()),
-        )
-    })
+  to.parent().zip(to.file_name()).ok_or_else(|| {
+    io::Error::new(
+      io::ErrorKind::InvalidInput,
+      format!("no directory and name in {}", to.display()),
+    )
+  })
 }
 
 /// Clone `from` into the new file `to` (its data and its metadata).
 #[cfg(target_os = "macos")]
 fn clone_file(from: &Path, to: &Path, _meta: &fs::Metadata) -> io::Result<()> {
-    let (dir, name) = destination(to)?;
-    let source = fs::File::open(from)?;
-    let dir = fs::File::open(dir)?;
-    rustix::fs::fclonefileat(&source, &dir, name, rustix::fs::CloneFlags::empty())
-        .map_err(io::Error::from)
+  let (dir, name) = destination(to)?;
+  let source = fs::File::open(from)?;
+  let dir = fs::File::open(dir)?;
+  rustix::fs::fclonefileat(&source, &dir, name, rustix::fs::CloneFlags::empty())
+    .map_err(io::Error::from)
 }
 
 /// No extent clone on this platform: every copy is plain.
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn clone_file(_from: &Path, _to: &Path, _meta: &fs::Metadata) -> io::Result<()> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "no extent clone on this platform",
-    ))
+  Err(io::Error::new(
+    io::ErrorKind::Unsupported,
+    "no extent clone on this platform",
+  ))
 }
 
 /// Put `from`'s content (or no file, when `from` has none) at `to` in one
@@ -164,39 +164,39 @@ fn clone_file(_from: &Path, _to: &Path, _meta: &fs::Metadata) -> io::Result<()> 
 /// `to` old or new, never half written; the copy's name is the same in
 /// every run, so the run after a crash removes the copy it left.
 pub(super) fn replace(from: &Path, to: &Path) -> io::Result<()> {
-    let (dir, name) = destination(to)?;
-    let mut staged_name = OsStr::new(".").to_os_string();
-    staged_name.push(name);
-    staged_name.push(STAGED_SUFFIX);
-    let staged = dir.join(staged_name);
-    if if_present(fs::symlink_metadata(&staged))?.is_some() {
-        fs::remove_file(&staged)?;
+  let (dir, name) = destination(to)?;
+  let mut staged_name = OsStr::new(".").to_os_string();
+  staged_name.push(name);
+  staged_name.push(STAGED_SUFFIX);
+  let staged = dir.join(staged_name);
+  if if_present(fs::symlink_metadata(&staged))?.is_some() {
+    fs::remove_file(&staged)?;
+  }
+  match copy_entry(from, &staged)? {
+    Copied::Cloned | Copied::Plain => {
+      if !fs::symlink_metadata(&staged)?.file_type().is_symlink() {
+        fs::File::open(&staged)?.sync_all()?;
+      }
+      fs::rename(&staged, to)
     }
-    match copy_entry(from, &staged)? {
-        Copied::Cloned | Copied::Plain => {
-            if !fs::symlink_metadata(&staged)?.file_type().is_symlink() {
-                fs::File::open(&staged)?.sync_all()?;
-            }
-            fs::rename(&staged, to)
-        }
-        Copied::Skipped => if_present(fs::remove_file(to)).map(drop),
-    }
+    Copied::Skipped => if_present(fs::remove_file(to)).map(drop),
+  }
 }
 
 /// Which paths a walk lists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Listing {
-    /// Every file and symlink.
-    All,
-    /// The files and symlinks the `.gitignore` files in the tree do not
-    /// ignore.
-    NotIgnored,
+  /// Every file and symlink.
+  All,
+  /// The files and symlinks the `.gitignore` files in the tree do not
+  /// ignore.
+  NotIgnored,
 }
 
 /// The files and symlinks under `dir`, relative to it; `.git` is never
 /// listed.
 pub(super) fn walk(dir: &Path, listing: Listing) -> io::Result<BTreeSet<PathBuf>> {
-    walked(dir, listing, Vec::new()).collect()
+  walked(dir, listing, Vec::new()).collect()
 }
 
 /// The files and symlinks under `dir` as the walk finds them, relative to
@@ -205,37 +205,35 @@ pub(super) fn walk(dir: &Path, listing: Listing) -> io::Result<BTreeSet<PathBuf>
 /// renamed by another process) is not listed; `dir` itself gone is an
 /// error.
 pub(super) fn walked(
-    dir: &Path,
-    listing: Listing,
-    left_out: Vec<PathBuf>,
+  dir: &Path,
+  listing: Listing,
+  left_out: Vec<PathBuf>,
 ) -> impl Iterator<Item = io::Result<PathBuf>> + '_ {
-    let mut builder = ignore::WalkBuilder::new(dir);
-    builder.standard_filters(false).follow_links(false);
-    match listing {
-        Listing::All => {}
-        Listing::NotIgnored => {
-            builder.git_ignore(true).require_git(false);
-        }
+  let mut builder = ignore::WalkBuilder::new(dir);
+  builder.standard_filters(false).follow_links(false);
+  match listing {
+    Listing::All => {}
+    Listing::NotIgnored => {
+      builder.git_ignore(true).require_git(false);
     }
-    let root = dir.to_path_buf();
-    builder.filter_entry(move |entry| {
-        entry.file_name() != ".git"
-            && !entry
-                .path()
-                .strip_prefix(&root)
-                .is_ok_and(|relative| left_out.iter().any(|out| relative == out.as_path()))
-    });
-    builder.build().filter_map(move |entry| match entry {
-        Err(error) if error.io_error().is_some_and(gone) && fs::symlink_metadata(dir).is_ok() => {
-            None
-        }
-        Err(error) => Some(Err(io::Error::other(error))),
-        Ok(entry) => entry
-            .file_type()
-            .filter(|kind| kind.is_file() || kind.is_symlink())
-            .and_then(|_| entry.path().strip_prefix(dir).ok())
-            .map(|relative| Ok(relative.to_path_buf())),
-    })
+  }
+  let root = dir.to_path_buf();
+  builder.filter_entry(move |entry| {
+    entry.file_name() != ".git"
+      && !entry
+        .path()
+        .strip_prefix(&root)
+        .is_ok_and(|relative| left_out.iter().any(|out| relative == out.as_path()))
+  });
+  builder.build().filter_map(move |entry| match entry {
+    Err(error) if error.io_error().is_some_and(gone) && fs::symlink_metadata(dir).is_ok() => None,
+    Err(error) => Some(Err(io::Error::other(error))),
+    Ok(entry) => entry
+      .file_type()
+      .filter(|kind| kind.is_file() || kind.is_symlink())
+      .and_then(|_| entry.path().strip_prefix(dir).ok())
+      .map(|relative| Ok(relative.to_path_buf())),
+  })
 }
 
 /// The paths of the parent workspace a child copies: the tracked and the
@@ -245,44 +243,46 @@ pub(super) fn walked(
 /// `dir`).
 #[tracing::instrument(level = "debug")]
 pub(super) async fn parent_paths(
-    dir: &Path,
-    left_out: Vec<PathBuf>,
+  dir: &Path,
+  left_out: Vec<PathBuf>,
 ) -> anyhow::Result<BTreeSet<PathBuf>> {
-    if let Some(mut paths) = git_paths(dir).await {
-        paths.retain(|path| !left_out.iter().any(|out| path.starts_with(out)));
-        return Ok(paths);
-    }
-    let dir = dir.to_path_buf();
-    Ok(tokio::task::spawn_blocking(move || {
-        walked(&dir, Listing::NotIgnored, left_out).collect::<io::Result<_>>()
+  if let Some(mut paths) = git_paths(dir).await {
+    paths.retain(|path| !left_out.iter().any(|out| path.starts_with(out)));
+    return Ok(paths);
+  }
+  let dir = dir.to_path_buf();
+  Ok(
+    tokio::task::spawn_blocking(move || {
+      walked(&dir, Listing::NotIgnored, left_out).collect::<io::Result<_>>()
     })
-    .await??)
+    .await??,
+  )
 }
 
 /// The tracked and the untracked, not ignored files of the git work tree
 /// under `dir` (`git ls-files`); `None` when git lists none (no work tree,
 /// or git failed).
 pub(super) async fn git_paths(dir: &Path) -> Option<BTreeSet<PathBuf>> {
-    let output = git_command(
-        &[
-            "ls-files",
-            "-z",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-        ],
-        dir,
-    )
-    .stdin(std::process::Stdio::null())
-    .output()
-    .await
-    .ok()?;
-    output.status.success().then(|| {
-        output
-            .stdout
-            .split(|&b| b == 0)
-            .filter(|path| !path.is_empty())
-            .map(|path| PathBuf::from(OsStr::from_bytes(path)))
-            .collect()
-    })
+  let output = git_command(
+    &[
+      "ls-files",
+      "-z",
+      "--cached",
+      "--others",
+      "--exclude-standard",
+    ],
+    dir,
+  )
+  .stdin(std::process::Stdio::null())
+  .output()
+  .await
+  .ok()?;
+  output.status.success().then(|| {
+    output
+      .stdout
+      .split(|&b| b == 0)
+      .filter(|path| !path.is_empty())
+      .map(|path| PathBuf::from(OsStr::from_bytes(path)))
+      .collect()
+  })
 }

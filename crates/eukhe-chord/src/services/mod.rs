@@ -17,12 +17,14 @@ use crate::types::ServiceToken;
 use errors::{RemoteServiceError, RemoteServiceErrorCode};
 
 fn assert_remotable(service: &ServiceToken) -> Result<(), ChordError> {
-    if service.local() {
-        return Err(RemoteServiceError::new(
-            RemoteServiceErrorCode::ServiceNotAllowed,
-            format!("Service {} is process-local", service.id()),
-        )
-        .into());
-    }
-    Ok(())
+  if service.local() {
+    return Err(
+      RemoteServiceError::new(
+        RemoteServiceErrorCode::ServiceNotAllowed,
+        format!("Service {} is process-local", service.id()),
+      )
+      .into(),
+    );
+  }
+  Ok(())
 }

@@ -39,8 +39,8 @@ pub(crate) mod wire_type;
 
 /// `Date.now()`: Unix time in milliseconds.
 pub(crate) fn now_ms() -> u64 {
-    let elapsed = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default();
-    u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+  let elapsed = std::time::SystemTime::now()
+    .duration_since(std::time::UNIX_EPOCH)
+    .unwrap_or_default();
+  u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
 }

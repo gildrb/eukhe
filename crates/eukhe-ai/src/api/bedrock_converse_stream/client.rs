@@ -29,7 +29,7 @@ use super::sigv4::{escape_uri, set_header, sign_request, SignableRequest, Signin
 use super::smithy_schema::STREAM_OUTPUT;
 use crate::types::OnResponse;
 use crate::utils::diagnostics::{
-    DiagnosticCode, ErrorObject, SdkResponse, SdkValue, Thrown, ThrownValue,
+  DiagnosticCode, ErrorObject, SdkResponse, SdkValue, Thrown, ThrownValue,
 };
 use crate::utils::js::js_to_string;
 use crate::utils::json_parse::json_parse;
@@ -48,174 +48,174 @@ pub(crate) const DESERIALIZATION_HINT: &str =
     "\n  Deserialization error: to see the raw response, inspect the hidden field {error}.$response on this object.";
 
 const NODEJS_TRANSIENT_CODES: [&str; 8] = [
-    "ECONNRESET",
-    "ECONNREFUSED",
-    "EPIPE",
-    "ETIMEDOUT",
-    "EHOSTUNREACH",
-    "ENETUNREACH",
-    "ENOTFOUND",
-    "EAI_AGAIN",
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "EPIPE",
+  "ETIMEDOUT",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "ENOTFOUND",
+  "EAI_AGAIN",
 ];
 
 /// `$metadata` of an SDK error.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct SdkMetadata {
-    pub(crate) http_status_code: Option<u16>,
-    pub(crate) request_id: Option<String>,
-    pub(crate) clock_skew_corrected: bool,
+  pub(crate) http_status_code: Option<u16>,
+  pub(crate) request_id: Option<String>,
+  pub(crate) clock_skew_corrected: bool,
 }
 
 /// An `Error` the AWS SDK throws out of `send()` or the event stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SdkError {
-    pub(crate) name: String,
-    pub(crate) message: String,
-    /// `instanceof BedrockRuntimeServiceException`.
-    pub(crate) service_exception: bool,
-    /// `"$metadata" in error`: `None` when the property is absent; a modeled
-    /// event-stream exception has the property with an `undefined` value
-    /// (`Some` with every field empty).
-    pub(crate) metadata: Option<SdkMetadata>,
-    /// Node's `err.code` (`ECONNREFUSED`, ...).
-    pub(crate) code: Option<String>,
-    /// The modeled `@retryable` trait (`$retryable`).
-    pub(crate) retryable: bool,
-    /// `$response` headers, when the error carries the raw response.
-    pub(crate) response_headers: Option<Vec<(String, String)>>,
+  pub(crate) name: String,
+  pub(crate) message: String,
+  /// `instanceof BedrockRuntimeServiceException`.
+  pub(crate) service_exception: bool,
+  /// `"$metadata" in error`: `None` when the property is absent; a modeled
+  /// event-stream exception has the property with an `undefined` value
+  /// (`Some` with every field empty).
+  pub(crate) metadata: Option<SdkMetadata>,
+  /// Node's `err.code` (`ECONNREFUSED`, ...).
+  pub(crate) code: Option<String>,
+  /// The modeled `@retryable` trait (`$retryable`).
+  pub(crate) retryable: bool,
+  /// `$response` headers, when the error carries the raw response.
+  pub(crate) response_headers: Option<Vec<(String, String)>>,
 }
 
 impl SdkError {
-    /// A plain `Error` with a name.
-    pub(crate) fn plain(name: impl Into<String>, message: impl Into<String>) -> Self {
-        Self {
-            name: name.into(),
-            message: message.into(),
-            service_exception: false,
-            metadata: None,
-            code: None,
-            retryable: false,
-            response_headers: None,
-        }
+  /// A plain `Error` with a name.
+  pub(crate) fn plain(name: impl Into<String>, message: impl Into<String>) -> Self {
+    Self {
+      name: name.into(),
+      message: message.into(),
+      service_exception: false,
+      metadata: None,
+      code: None,
+      retryable: false,
+      response_headers: None,
     }
+  }
 
-    fn with_code(mut self, code: &str) -> Self {
-        self.code = Some(code.to_owned());
-        self
-    }
+  fn with_code(mut self, code: &str) -> Self {
+    self.code = Some(code.to_owned());
+    self
+  }
 
-    /// The `ErrorObject` view `normalizeProviderError` probes.
-    pub(crate) fn to_error_object(&self) -> ErrorObject {
-        ErrorObject {
-            name: self.name.clone(),
-            message: self.message.clone(),
-            code: self.code.clone().map(DiagnosticCode::String),
-            metadata_http_status_code: self
-                .metadata
-                .as_ref()
-                .and_then(|metadata| metadata.http_status_code)
-                .map(JsonValue::from),
-            response: self.response_headers.as_ref().map(|_| SdkResponse {
-                status_code: None,
-                // The raw response body is an already consumed stream.
-                body: Some(SdkValue::Stream),
-            }),
-            ..ErrorObject::default()
-        }
+  /// The `ErrorObject` view `normalizeProviderError` probes.
+  pub(crate) fn to_error_object(&self) -> ErrorObject {
+    ErrorObject {
+      name: self.name.clone(),
+      message: self.message.clone(),
+      code: self.code.clone().map(DiagnosticCode::String),
+      metadata_http_status_code: self
+        .metadata
+        .as_ref()
+        .and_then(|metadata| metadata.http_status_code)
+        .map(JsonValue::from),
+      response: self.response_headers.as_ref().map(|_| SdkResponse {
+        status_code: None,
+        // The raw response body is an already consumed stream.
+        body: Some(SdkValue::Stream),
+      }),
+      ..ErrorObject::default()
     }
+  }
 }
 
 /// The plain SDK error for a codec or event failure carrying a name and message.
 fn plain_from_error(error: ErrorObject) -> SdkError {
-    SdkError::plain(error.name, error.message)
+  SdkError::plain(error.name, error.message)
 }
 
 /// What a Bedrock request or stream failed with (TS `unknown` in `catch`).
 #[derive(Debug, Clone)]
 pub(crate) enum BedrockFailure {
-    Sdk(SdkError),
-    Thrown(Thrown),
+  Sdk(SdkError),
+  Thrown(Thrown),
 }
 
 impl From<Thrown> for BedrockFailure {
-    fn from(thrown: Thrown) -> Self {
-        Self::Thrown(thrown)
-    }
+  fn from(thrown: Thrown) -> Self {
+    Self::Thrown(thrown)
+  }
 }
 
 impl From<SdkError> for BedrockFailure {
-    fn from(error: SdkError) -> Self {
-        Self::Sdk(error)
-    }
+  fn from(error: SdkError) -> Self {
+    Self::Sdk(error)
+  }
 }
 
 /// The node handler's `AbortError` for an aborted request.
 fn request_aborted() -> SdkError {
-    SdkError::plain("AbortError", "Request aborted")
+  SdkError::plain("AbortError", "Request aborted")
 }
 
 /// One unmarshalled `ConverseStreamOutput` item: `{ [member]: value }`.
 #[derive(Debug, Clone)]
 pub(crate) struct StreamItem {
-    pub(crate) member: String,
-    pub(crate) value: StreamValue,
+  pub(crate) member: String,
+  pub(crate) value: StreamValue,
 }
 
 /// The value of a stream item.
 #[derive(Debug, Clone)]
 pub(crate) enum StreamValue {
-    /// A deserialized event structure.
-    Data(JsonValue),
-    /// A modeled exception delivered as an event member.
-    Exception(SdkError, JsonObject),
+  /// A deserialized event structure.
+  Data(JsonValue),
+  /// A modeled exception delivered as an event member.
+  Exception(SdkError, JsonObject),
 }
 
 impl StreamItem {
-    /// The item as the SDK yields it (blobs as base64).
-    pub(crate) fn to_json(&self) -> JsonValue {
-        let value = match &self.value {
-            StreamValue::Data(data) => data.clone(),
-            StreamValue::Exception(error, data) => {
-                let mut object = JsonObject::new();
-                object.insert("name".to_owned(), error.name.clone().into());
-                if let Some(fault) = data.get("$fault") {
-                    object.insert("$fault".to_owned(), fault.clone());
-                }
-                object.insert("message".to_owned(), error.message.clone().into());
-                for (key, item) in data {
-                    object.insert(key.clone(), item.clone());
-                }
-                JsonValue::Object(object)
-            }
-        };
-        let mut item = JsonObject::new();
-        item.insert(self.member.clone(), value);
-        JsonValue::Object(item)
-    }
+  /// The item as the SDK yields it (blobs as base64).
+  pub(crate) fn to_json(&self) -> JsonValue {
+    let value = match &self.value {
+      StreamValue::Data(data) => data.clone(),
+      StreamValue::Exception(error, data) => {
+        let mut object = JsonObject::new();
+        object.insert("name".to_owned(), error.name.clone().into());
+        if let Some(fault) = data.get("$fault") {
+          object.insert("$fault".to_owned(), fault.clone());
+        }
+        object.insert("message".to_owned(), error.message.clone().into());
+        for (key, item) in data {
+          object.insert(key.clone(), item.clone());
+        }
+        JsonValue::Object(object)
+      }
+    };
+    let mut item = JsonObject::new();
+    item.insert(self.member.clone(), value);
+    JsonValue::Object(item)
+  }
 }
 
 /// The request `stream` sends.
 pub(crate) struct SendRequest<'a> {
-    pub(crate) model: &'a Model,
-    /// The `modelId` HTTP label (from the possibly replaced payload).
-    pub(crate) model_id: String,
-    pub(crate) config: &'a BedrockClientConfig,
-    /// The serialized `ConverseStreamRequest` body.
-    pub(crate) body: String,
-    /// The caller headers (TS `providerHeadersToRecord(options.headers)`).
-    pub(crate) custom_headers: Option<&'a IndexMap<String, String>>,
-    pub(crate) on_response: Option<&'a OnResponse<Model>>,
-    pub(crate) signal: Option<&'a AbortSignal>,
-    /// Retries after the first attempt (the request's `max_retries`);
-    /// `None`: the SDK's default, [`MAX_ATTEMPTS`] attempts in all.
-    pub(crate) max_retries: Option<u32>,
+  pub(crate) model: &'a Model,
+  /// The `modelId` HTTP label (from the possibly replaced payload).
+  pub(crate) model_id: String,
+  pub(crate) config: &'a BedrockClientConfig,
+  /// The serialized `ConverseStreamRequest` body.
+  pub(crate) body: String,
+  /// The caller headers (TS `providerHeadersToRecord(options.headers)`).
+  pub(crate) custom_headers: Option<&'a IndexMap<String, String>>,
+  pub(crate) on_response: Option<&'a OnResponse<Model>>,
+  pub(crate) signal: Option<&'a AbortSignal>,
+  /// Retries after the first attempt (the request's `max_retries`);
+  /// `None`: the SDK's default, [`MAX_ATTEMPTS`] attempts in all.
+  pub(crate) max_retries: Option<u32>,
 }
 
 /// TS `isReservedHeader`: `host`, `authorization`, and `x-amz-*` participate
 /// in signing and are never overwritten by caller headers.
 fn is_reserved_header(key: &str) -> bool {
-    let lower = key.to_lowercase();
-    lower.starts_with("x-amz-") || lower == "authorization" || lower == "host"
+  let lower = key.to_lowercase();
+  lower.starts_with("x-amz-") || lower == "authorization" || lower == "host"
 }
 
 /// The `aws.partition` outputs: `(dnsSuffix, dualStackDnsSuffix)` of the
@@ -223,681 +223,678 @@ fn is_reserved_header(key: &str) -> bool {
 /// partition whose region shape `region` has (the compiled core's
 /// [`aws_text::partition`]), else of `aws`.
 fn partition_dns_suffixes(region: &str) -> (&'static str, &'static str) {
-    /// Per partition of [`aws_text::PARTITIONS`], in its order.
-    const SUFFIXES: [(&str, &str); 8] = [
-        ("amazonaws.com", "api.aws"),
-        ("amazonaws.com.cn", "api.amazonwebservices.com.cn"),
-        ("amazonaws.eu", "api.amazonwebservices.eu"),
-        ("c2s.ic.gov", "api.aws.ic.gov"),
-        ("sc2s.sgov.gov", "api.aws.scloud"),
-        ("cloud.adc-e.uk", "api.cloud-aws.adc-e.uk"),
-        ("csp.hci.ic.gov", "api.aws.hci.ic.gov"),
-        ("amazonaws.com", "api.aws"),
-    ];
-    let global = region
-        .strip_suffix("-global")
-        .and_then(|id| aws_text::PARTITIONS.iter().position(|name| *name == id));
-    SUFFIXES[global
-        .or_else(|| aws_text::partition(region))
-        .unwrap_or_default()]
+  /// Per partition of [`aws_text::PARTITIONS`], in its order.
+  const SUFFIXES: [(&str, &str); 8] = [
+    ("amazonaws.com", "api.aws"),
+    ("amazonaws.com.cn", "api.amazonwebservices.com.cn"),
+    ("amazonaws.eu", "api.amazonwebservices.eu"),
+    ("c2s.ic.gov", "api.aws.ic.gov"),
+    ("sc2s.sgov.gov", "api.aws.scloud"),
+    ("cloud.adc-e.uk", "api.cloud-aws.adc-e.uk"),
+    ("csp.hci.ic.gov", "api.aws.hci.ic.gov"),
+    ("amazonaws.com", "api.aws"),
+  ];
+  let global = region
+    .strip_suffix("-global")
+    .and_then(|id| aws_text::PARTITIONS.iter().position(|name| *name == id));
+  SUFFIXES[global
+    .or_else(|| aws_text::partition(region))
+    .unwrap_or_default()]
 }
 
 /// The SDK's boolean env config (`booleanSelector`).
 fn boolean_env(name: &str) -> Result<bool, SdkError> {
-    match get_provider_env_value(name, None).as_deref() {
-        None | Some("false") => Ok(false),
-        Some("true") => Ok(true),
-        Some(other) => Err(SdkError::plain(
-            "Error",
-            format!("Cannot load env \"{name}\". Expected \"true\" or \"false\", got {other}."),
-        )),
-    }
+  match get_provider_env_value(name, None).as_deref() {
+    None | Some("false") => Ok(false),
+    Some("true") => Ok(true),
+    Some(other) => Err(SdkError::plain(
+      "Error",
+      format!("Cannot load env \"{name}\". Expected \"true\" or \"false\", got {other}."),
+    )),
+  }
 }
 
 /// The endpoint ruleset of `bedrock-runtime`.
 fn resolve_endpoint(config: &BedrockClientConfig, region: &str) -> Result<url::Url, SdkError> {
-    let use_fips = boolean_env("AWS_USE_FIPS_ENDPOINT")?;
-    let use_dual_stack = boolean_env("AWS_USE_DUALSTACK_ENDPOINT")?;
-    let endpoint = if let Some(endpoint) = &config.endpoint {
-        if use_fips {
-            return Err(SdkError::plain(
-                "Error",
-                "Invalid Configuration: FIPS and custom endpoint are not supported",
-            ));
-        }
-        if use_dual_stack {
-            return Err(SdkError::plain(
-                "Error",
-                "Invalid Configuration: Dualstack and custom endpoint are not supported",
-            ));
-        }
-        endpoint.clone()
+  let use_fips = boolean_env("AWS_USE_FIPS_ENDPOINT")?;
+  let use_dual_stack = boolean_env("AWS_USE_DUALSTACK_ENDPOINT")?;
+  let endpoint = if let Some(endpoint) = &config.endpoint {
+    if use_fips {
+      return Err(SdkError::plain(
+        "Error",
+        "Invalid Configuration: FIPS and custom endpoint are not supported",
+      ));
+    }
+    if use_dual_stack {
+      return Err(SdkError::plain(
+        "Error",
+        "Invalid Configuration: Dualstack and custom endpoint are not supported",
+      ));
+    }
+    endpoint.clone()
+  } else {
+    let (dns_suffix, dual_stack_suffix) = partition_dns_suffixes(region);
+    let suffix = if use_dual_stack {
+      dual_stack_suffix
     } else {
-        let (dns_suffix, dual_stack_suffix) = partition_dns_suffixes(region);
-        let suffix = if use_dual_stack {
-            dual_stack_suffix
-        } else {
-            dns_suffix
-        };
-        let host = if use_fips {
-            "bedrock-runtime-fips"
-        } else {
-            "bedrock-runtime"
-        };
-        format!("https://{host}.{region}.{suffix}")
+      dns_suffix
     };
-    url::Url::parse(&endpoint)
-        .map_err(|_| SdkError::plain("TypeError", format!("Invalid URL: {endpoint}")))
+    let host = if use_fips {
+      "bedrock-runtime-fips"
+    } else {
+      "bedrock-runtime"
+    };
+    format!("https://{host}.{region}.{suffix}")
+  };
+  url::Url::parse(&endpoint)
+    .map_err(|_| SdkError::plain("TypeError", format!("Invalid URL: {endpoint}")))
 }
 
 /// `findHeader(/^x-[\w-]+-request-?id$/, headers)` of the deserializer
 /// middleware: the value of the first request-id header (the compiled
 /// core's [`aws_text::request_id_header`]).
 fn find_request_id_header(headers: &[(String, String)]) -> Option<String> {
-    let names: Vec<&str> = headers.iter().map(|(name, _)| name.as_str()).collect();
-    aws_text::request_id_header(&names).map(|index| headers[index].1.clone())
+  let names: Vec<&str> = headers.iter().map(|(name, _)| name.as_str()).collect();
+  aws_text::request_id_header(&names).map(|index| headers[index].1.clone())
 }
 
 /// `deserializeMetadata().requestId`.
 fn metadata_request_id(headers: &[(String, String)]) -> Option<String> {
-    ["x-amzn-requestid", "x-amzn-request-id", "x-amz-request-id"]
+  ["x-amzn-requestid", "x-amzn-request-id", "x-amz-request-id"]
+    .iter()
+    .find_map(|name| {
+      headers
         .iter()
-        .find_map(|name| {
-            headers
-                .iter()
-                .find(|(key, _)| key == name)
-                .map(|(_, value)| value.clone())
-        })
+        .find(|(key, _)| key == name)
+        .map(|(_, value)| value.clone())
+    })
 }
 
 /// The response headers in arrival order, lowercased, duplicates joined
 /// with `, ` (node's `IncomingMessage.headers`).
 fn response_headers(response: &reqwest::Response) -> Vec<(String, String)> {
-    let mut headers: Vec<(String, String)> = Vec::new();
-    for (name, value) in response.headers() {
-        let value = String::from_utf8_lossy(value.as_bytes()).into_owned();
-        match headers.iter_mut().find(|(key, _)| key == name.as_str()) {
-            Some(entry) => {
-                entry.1.push_str(", ");
-                entry.1.push_str(&value);
-            }
-            None => headers.push((name.as_str().to_owned(), value)),
-        }
+  let mut headers: Vec<(String, String)> = Vec::new();
+  for (name, value) in response.headers() {
+    let value = String::from_utf8_lossy(value.as_bytes()).into_owned();
+    match headers.iter_mut().find(|(key, _)| key == name.as_str()) {
+      Some(entry) => {
+        entry.1.push_str(", ");
+        entry.1.push_str(&value);
+      }
+      None => headers.push((name.as_str().to_owned(), value)),
     }
-    headers
+  }
+  headers
 }
 
 /// RFC 7231 IMF-fixdate (`Tue, 06 Oct 2026 20:25:28 GMT`) in epoch ms.
 fn parse_http_date(value: &str) -> Option<i64> {
-    HttpDate::gmt(value)?.prefix_millis()
+  HttpDate::gmt(value)?.prefix_millis()
 }
 
 fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| {
-            i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
-        })
+  SystemTime::now()
+    .duration_since(UNIX_EPOCH)
+    .map_or(0, |elapsed| {
+      i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
+    })
 }
 
 /// The per-client mutable state the SDK keeps (`systemClockOffset`).
 #[derive(Default)]
 struct ClockSkew {
-    offset_ms: i128,
+  offset_ms: i128,
 }
 
 impl ClockSkew {
-    /// `getUpdatedSystemClockOffset`; `true` when the offset changed.
-    fn update(&mut self, headers: &[(String, String)]) -> bool {
-        let Some(server_ms) = headers
-            .iter()
-            .find(|(name, _)| name == "date")
-            .and_then(|(_, value)| parse_http_date(value))
-        else {
-            return false;
-        };
-        let local = i128::from(now_ms()) + self.offset_ms;
-        if (local - i128::from(server_ms)).abs() >= 300_000 {
-            let next = i128::from(server_ms) - i128::from(now_ms());
-            let changed = next != self.offset_ms;
-            self.offset_ms = next;
-            return changed;
-        }
-        false
+  /// `getUpdatedSystemClockOffset`; `true` when the offset changed.
+  fn update(&mut self, headers: &[(String, String)]) -> bool {
+    let Some(server_ms) = headers
+      .iter()
+      .find(|(name, _)| name == "date")
+      .and_then(|(_, value)| parse_http_date(value))
+    else {
+      return false;
+    };
+    let local = i128::from(now_ms()) + self.offset_ms;
+    if (local - i128::from(server_ms)).abs() >= 300_000 {
+      let next = i128::from(server_ms) - i128::from(now_ms());
+      let changed = next != self.offset_ms;
+      self.offset_ms = next;
+      return changed;
     }
+    false
+  }
 
-    fn signing_time(&self) -> SystemTime {
-        let ms = i128::from(now_ms()) + self.offset_ms;
-        UNIX_EPOCH + Duration::from_millis(u64::try_from(ms).unwrap_or(0))
-    }
+  fn signing_time(&self) -> SystemTime {
+    let ms = i128::from(now_ms()) + self.offset_ms;
+    UNIX_EPOCH + Duration::from_millis(u64::try_from(ms).unwrap_or(0))
+  }
 }
 
 fn retry_for(error: &SdkError) -> Option<Retry> {
-    let metadata = error.metadata.as_ref();
-    let status = metadata.and_then(|m| m.http_status_code);
-    // Runtime abort suppresses transient failures, but throttling takes priority.
-    if error.name == "AbortError" {
-        return (status == Some(429)).then_some(Retry::THROTTLING);
-    }
-    Retry::classify(&error.name, status, || {
-        error.retryable
-            || metadata.is_some_and(|m| m.clock_skew_corrected)
-            || (error.name == "InvalidSignatureException"
-                && error.message.contains("Signature expired"))
-            || error
-                .code
-                .as_deref()
-                .is_some_and(|code| NODEJS_TRANSIENT_CODES.contains(&code))
-    })
+  let metadata = error.metadata.as_ref();
+  let status = metadata.and_then(|m| m.http_status_code);
+  // Runtime abort suppresses transient failures, but throttling takes priority.
+  if error.name == "AbortError" {
+    return (status == Some(429)).then_some(Retry::THROTTLING);
+  }
+  Retry::classify(&error.name, status, || {
+    error.retryable
+      || metadata.is_some_and(|m| m.clock_skew_corrected)
+      || (error.name == "InvalidSignatureException" && error.message.contains("Signature expired"))
+      || error
+        .code
+        .as_deref()
+        .is_some_and(|code| NODEJS_TRANSIENT_CODES.contains(&code))
+  })
 }
 
 /// `parseRetryAfterHeader` of the error's raw response, in ms from now.
 // Millisecond differences are far below 2^53.
 #[allow(clippy::cast_precision_loss)]
 fn retry_after_hint_ms(error: &SdkError) -> Option<f64> {
-    for (name, value) in error.response_headers.as_ref()? {
-        if name == "retry-after" {
-            if value.ends_with("GMT") {
-                return parse_http_date(value)
-                    .map(|at| (i128::from(at) - i128::from(now_ms())) as f64);
-            }
-            return value
-                .parse::<f64>()
-                .ok()
-                .filter(|seconds| seconds.is_finite())
-                .map(|seconds| seconds * 1000.0);
-        }
-        if name == "x-amz-retry-after" {
-            return value.parse::<f64>().ok().filter(|ms| ms.is_finite());
-        }
+  for (name, value) in error.response_headers.as_ref()? {
+    if name == "retry-after" {
+      if value.ends_with("GMT") {
+        return parse_http_date(value).map(|at| (i128::from(at) - i128::from(now_ms())) as f64);
+      }
+      return value
+        .parse::<f64>()
+        .ok()
+        .filter(|seconds| seconds.is_finite())
+        .map(|seconds| seconds * 1000.0);
     }
-    None
+    if name == "x-amz-retry-after" {
+      return value.parse::<f64>().ok().filter(|ms| ms.is_finite());
+    }
+  }
+  None
 }
 
 /// `StandardRetryStrategy.refreshRetryTokenForRetry`'s delay.
 // The delay is a non-negative millisecond count far below 2^53.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn retry_delay_ms(error: &SdkError, retry: Retry, retry_count: u32) -> u64 {
-    let delay = retry.backoff_ms(retry_count, rand::random());
-    let delay =
-        retry_after_hint_ms(error).map_or(delay, |hint| delay.max(hint.min(delay + 5_000.0)));
-    delay.clamp(0.0, MAXIMUM_RETRY_DELAY_MS) as u64
+  let delay = retry.backoff_ms(retry_count, rand::random());
+  let delay = retry_after_hint_ms(error).map_or(delay, |hint| delay.max(hint.min(delay + 5_000.0)));
+  delay.clamp(0.0, MAXIMUM_RETRY_DELAY_MS) as u64
 }
 
 /// The user agent the SDK sends (`os/<platform>#<release>`).
 fn user_agent(bearer: bool) -> String {
-    let platform = match std::env::consts::OS {
-        "macos" => "darwin",
-        other => other,
-    };
-    let release = rustix::system::uname()
-        .release()
-        .to_string_lossy()
-        .into_owned();
-    let features = if bearer { "N,E" } else { "N,E,e" };
-    format!(
+  let platform = match std::env::consts::OS {
+    "macos" => "darwin",
+    other => other,
+  };
+  let release = rustix::system::uname()
+    .release()
+    .to_string_lossy()
+    .into_owned();
+  let features = if bearer { "N,E" } else { "N,E,e" };
+  format!(
         "aws-sdk-js/{SDK_VERSION} ua/2.1 os/{platform}#{release} lang/rust api/bedrock-runtime#{SDK_VERSION} m/{features}"
     )
 }
 
 /// The HTTP client of one request handler.
 fn http_client(handler: &BedrockRequestHandler) -> Result<reqwest::Client, SdkError> {
-    let builder = reqwest::Client::builder().http1_only();
-    let builder = match handler {
-        BedrockRequestHandler::Proxy(proxy) => builder.proxy(
-            reqwest::Proxy::all(proxy.as_str())
-                .map_err(|error| SdkError::plain("Error", error.to_string()))?,
-        ),
-        BedrockRequestHandler::Default | BedrockRequestHandler::Http1 => builder.no_proxy(),
-    };
-    builder
-        .build()
-        .map_err(|error| SdkError::plain("Error", error.to_string()))
+  let builder = reqwest::Client::builder().http1_only();
+  let builder = match handler {
+    BedrockRequestHandler::Proxy(proxy) => builder.proxy(
+      reqwest::Proxy::all(proxy.as_str())
+        .map_err(|error| SdkError::plain("Error", error.to_string()))?,
+    ),
+    BedrockRequestHandler::Default | BedrockRequestHandler::Http1 => builder.no_proxy(),
+  };
+  builder
+    .build()
+    .map_err(|error| SdkError::plain("Error", error.to_string()))
 }
 
 /// Node's error for a failed request (before any response).
 fn connection_error(error: &reqwest::Error, url: &url::Url) -> SdkError {
-    let host = url.host_str().unwrap_or_default().to_owned();
-    let port = url.port_or_known_default().unwrap_or(443);
-    let io_kind = std::iter::successors(
-        Some(error as &(dyn std::error::Error + 'static)),
-        |source| source.source(),
-    )
-    .find_map(|source| source.downcast_ref::<std::io::Error>())
-    .map(std::io::Error::kind);
-    let text = error.to_string().to_lowercase();
-    if !error.is_connect() {
-        return SdkError::plain("Error", "socket hang up").with_code("ECONNRESET");
-    }
-    if io_kind == Some(std::io::ErrorKind::ConnectionRefused) {
-        return SdkError::plain("Error", format!("connect ECONNREFUSED {host}:{port}"))
-            .with_code("ECONNREFUSED");
-    }
-    if io_kind == Some(std::io::ErrorKind::TimedOut) {
-        return SdkError::plain("Error", format!("connect ETIMEDOUT {host}:{port}"))
-            .with_code("ETIMEDOUT");
-    }
-    if text.contains("dns") {
-        return SdkError::plain("Error", format!("getaddrinfo ENOTFOUND {host}"))
-            .with_code("ENOTFOUND");
-    }
-    SdkError::plain("Error", error.to_string())
+  let host = url.host_str().unwrap_or_default().to_owned();
+  let port = url.port_or_known_default().unwrap_or(443);
+  let io_kind = std::iter::successors(
+    Some(error as &(dyn std::error::Error + 'static)),
+    |source| source.source(),
+  )
+  .find_map(|source| source.downcast_ref::<std::io::Error>())
+  .map(std::io::Error::kind);
+  let text = error.to_string().to_lowercase();
+  if !error.is_connect() {
+    return SdkError::plain("Error", "socket hang up").with_code("ECONNRESET");
+  }
+  if io_kind == Some(std::io::ErrorKind::ConnectionRefused) {
+    return SdkError::plain("Error", format!("connect ECONNREFUSED {host}:{port}"))
+      .with_code("ECONNREFUSED");
+  }
+  if io_kind == Some(std::io::ErrorKind::TimedOut) {
+    return SdkError::plain("Error", format!("connect ETIMEDOUT {host}:{port}"))
+      .with_code("ETIMEDOUT");
+  }
+  if text.contains("dns") {
+    return SdkError::plain("Error", format!("getaddrinfo ENOTFOUND {host}"))
+      .with_code("ENOTFOUND");
+  }
+  SdkError::plain("Error", error.to_string())
 }
 
 /// Node's error for a response body that failed mid-read.
 fn body_aborted() -> SdkError {
-    SdkError::plain("Error", "aborted").with_code("ECONNRESET")
+  SdkError::plain("Error", "aborted").with_code("ECONNRESET")
 }
 
 /// Races `future` against an abort: `None` the moment the signal aborts,
 /// the future's own outcome otherwise.
 async fn race_abort<T>(future: impl Future<Output = T>, signal: Option<&AbortSignal>) -> Option<T> {
-    let Some(signal) = signal else {
-        return Some(future.await);
-    };
-    tokio::select! {
-        _ = signal.cancelled() => None,
-        result = future => Some(result),
-    }
+  let Some(signal) = signal else {
+    return Some(future.await);
+  };
+  tokio::select! {
+      _ = signal.cancelled() => None,
+      result = future => Some(result),
+  }
 }
 
 /// A response body reader that fails like node when the signal aborts.
 struct BodyReader {
-    response: reqwest::Response,
-    signal: Option<AbortSignal>,
+  response: reqwest::Response,
+  signal: Option<AbortSignal>,
 }
 
 impl BodyReader {
-    async fn chunk(&mut self) -> Result<Option<bytes::Bytes>, SdkError> {
-        if self.signal.as_ref().is_some_and(AbortSignal::aborted) {
-            return Err(body_aborted());
-        }
-        race_abort(self.response.chunk(), self.signal.as_ref())
-            .await
-            .ok_or_else(body_aborted)?
-            .map_err(|_| body_aborted())
+  async fn chunk(&mut self) -> Result<Option<bytes::Bytes>, SdkError> {
+    if self.signal.as_ref().is_some_and(AbortSignal::aborted) {
+      return Err(body_aborted());
     }
+    race_abort(self.response.chunk(), self.signal.as_ref())
+      .await
+      .ok_or_else(body_aborted)?
+      .map_err(|_| body_aborted())
+  }
 
-    async fn text(&mut self) -> Result<String, SdkError> {
-        let mut bytes = Vec::new();
-        while let Some(chunk) = self.chunk().await? {
-            bytes.extend_from_slice(&chunk);
-        }
-        Ok(String::from_utf8_lossy(&bytes).into_owned())
+  async fn text(&mut self) -> Result<String, SdkError> {
+    let mut bytes = Vec::new();
+    while let Some(chunk) = self.chunk().await? {
+      bytes.extend_from_slice(&chunk);
     }
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+  }
 }
 
 /// `send` reads the first item under the retry policy. Only the tail is
 /// read by the consumer, and only after handling the current item.
 pub(super) struct ConverseStream {
-    pub(super) first: Option<StreamItem>,
-    pub(super) tail: StreamReader,
-    /// `response.$metadata.requestId`.
-    pub(super) request_id: Option<String>,
+  pub(super) first: Option<StreamItem>,
+  pub(super) tail: StreamReader,
+  /// `response.$metadata.requestId`.
+  pub(super) request_id: Option<String>,
 }
 
 pub(super) struct StreamReader {
-    body: BodyReader,
-    chunker: MessageChunker,
+  body: BodyReader,
+  chunker: MessageChunker,
 }
 
 /// A header value that must be present (`message.headers[name].value`).
 fn required_header(message: &EventMessage<'_>, name: &str) -> Result<String, SdkError> {
-    message
-        .headers
-        .get(name)
-        .map(HeaderValue::to_js_string)
-        .ok_or_else(|| {
-            SdkError::plain(
-                "TypeError",
-                "Cannot read properties of undefined (reading 'value')",
-            )
-        })
+  message
+    .headers
+    .get(name)
+    .map(HeaderValue::to_js_string)
+    .ok_or_else(|| {
+      SdkError::plain(
+        "TypeError",
+        "Cannot read properties of undefined (reading 'value')",
+      )
+    })
 }
 
 /// Both frame kinds carry the same modeled members. Unknown members must
 /// be identified before parsing: an exception can have a non-JSON body.
 fn read_event_member(name: &str, body: &[u8]) -> Result<Option<StreamValue>, SdkError> {
-    let Some(Shape::Struct(shape)) = STREAM_OUTPUT.member(name) else {
-        return Ok(None);
-    };
-    let value = match parse_body(body)? {
-        JsonValue::Object(object) => {
-            JsonValue::Object(deserialize_struct(shape, false, &object).map_err(plain_from_error)?)
-        }
-        other => other,
-    };
-    Ok(Some(if is_exception_shape(shape.name) {
-        let data = exception_data(value);
-        StreamValue::Exception(stream_exception(shape.name, &data), data)
-    } else {
-        StreamValue::Data(value)
-    }))
+  let Some(Shape::Struct(shape)) = STREAM_OUTPUT.member(name) else {
+    return Ok(None);
+  };
+  let value = match parse_body(body)? {
+    JsonValue::Object(object) => {
+      JsonValue::Object(deserialize_struct(shape, false, &object).map_err(plain_from_error)?)
+    }
+    other => other,
+  };
+  Ok(Some(if is_exception_shape(shape.name) {
+    let data = exception_data(value);
+    StreamValue::Exception(stream_exception(shape.name, &data), data)
+  } else {
+    StreamValue::Data(value)
+  }))
 }
 
 /// A thrown structure has no fields when its payload is not an object.
 fn exception_data(value: JsonValue) -> JsonObject {
-    match value {
-        JsonValue::Object(data) => data,
-        _ => JsonObject::new(),
-    }
+  match value {
+    JsonValue::Object(data) => data,
+    _ => JsonObject::new(),
+  }
 }
 
 /// `JSON.parse` of a response body (`{}` for an empty body).
 fn parse_body(body: &[u8]) -> Result<JsonValue, SdkError> {
-    if body.is_empty() {
-        return Ok(JsonValue::Object(JsonObject::new()));
-    }
-    json_parse(&String::from_utf8_lossy(body))
-        .map_err(|error| SdkError::plain("SyntaxError", error.message))
+  if body.is_empty() {
+    return Ok(JsonValue::Object(JsonObject::new()));
+  }
+  json_parse(&String::from_utf8_lossy(body))
+    .map_err(|error| SdkError::plain("SyntaxError", error.message))
 }
 
 /// An event-stream message's `:message-type`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum MessageType {
-    Error,
-    Exception,
-    Event,
+  Error,
+  Exception,
+  Event,
 }
 
 /// `getMessageUnmarshaller` + `deserializeEventStream` for one message:
 /// `Ok(None)` for an unknown event (skipped).
 fn unmarshal_message(message: &EventMessage<'_>) -> Result<Option<StreamItem>, BedrockFailure> {
-    let Some(message_type) = message.headers.get(":message-type") else {
-        return Err(BedrockFailure::Sdk(SdkError::plain(
+  let Some(message_type) = message.headers.get(":message-type") else {
+    return Err(BedrockFailure::Sdk(SdkError::plain(
             "TypeError",
             "Cannot destructure property 'value' of 'message.headers[\":message-type\"]' as it is undefined.",
         )));
-    };
-    let message_type = match message_type {
-        HeaderValue::String(kind) => parse_tag(kind),
-        HeaderValue::Bool(_)
-        | HeaderValue::Integer(_)
-        | HeaderValue::Binary(_)
-        | HeaderValue::Uuid(_) => None,
-    };
-    match message_type {
-        Some(MessageType::Error) => {
-            let error_message = required_header(message, ":error-message")?;
-            let code = required_header(message, ":error-code")?;
-            let error_message = if error_message.is_empty() {
-                "UnknownError".to_owned()
-            } else {
-                error_message
-            };
-            Err(BedrockFailure::Sdk(SdkError::plain(code, error_message)))
-        }
-        Some(MessageType::Exception) => {
-            let code = required_header(message, ":exception-type")?;
-            Err(match read_event_member(&code, message.body)? {
-                Some(StreamValue::Exception(error, _)) => BedrockFailure::Sdk(error),
-                // A non-error member thrown as a bare object.
-                Some(StreamValue::Data(value)) => BedrockFailure::Thrown(
-                    ThrownValue(JsonValue::Object(exception_data(value))).thrown(),
-                ),
-                None => BedrockFailure::Sdk(SdkError::plain(
-                    code,
-                    String::from_utf8_lossy(message.body).into_owned(),
-                )),
-            })
-        }
-        Some(MessageType::Event) => {
-            let member = required_header(message, ":event-type")?;
-            Ok(read_event_member(&member, message.body)?.map(|value| StreamItem { member, value }))
-        }
-        None => {
-            let event_type = message
-                .headers
-                .get(":event-type")
-                .map_or_else(|| "undefined".to_owned(), HeaderValue::to_js_string);
-            Err(BedrockFailure::Sdk(SdkError::plain(
-                "Error",
-                format!("Unrecognizable event type: {event_type}"),
-            )))
-        }
+  };
+  let message_type = match message_type {
+    HeaderValue::String(kind) => parse_tag(kind),
+    HeaderValue::Bool(_)
+    | HeaderValue::Integer(_)
+    | HeaderValue::Binary(_)
+    | HeaderValue::Uuid(_) => None,
+  };
+  match message_type {
+    Some(MessageType::Error) => {
+      let error_message = required_header(message, ":error-message")?;
+      let code = required_header(message, ":error-code")?;
+      let error_message = if error_message.is_empty() {
+        "UnknownError".to_owned()
+      } else {
+        error_message
+      };
+      Err(BedrockFailure::Sdk(SdkError::plain(code, error_message)))
     }
+    Some(MessageType::Exception) => {
+      let code = required_header(message, ":exception-type")?;
+      Err(match read_event_member(&code, message.body)? {
+        Some(StreamValue::Exception(error, _)) => BedrockFailure::Sdk(error),
+        // A non-error member thrown as a bare object.
+        Some(StreamValue::Data(value)) => {
+          BedrockFailure::Thrown(ThrownValue(JsonValue::Object(exception_data(value))).thrown())
+        }
+        None => BedrockFailure::Sdk(SdkError::plain(
+          code,
+          String::from_utf8_lossy(message.body).into_owned(),
+        )),
+      })
+    }
+    Some(MessageType::Event) => {
+      let member = required_header(message, ":event-type")?;
+      Ok(read_event_member(&member, message.body)?.map(|value| StreamItem { member, value }))
+    }
+    None => {
+      let event_type = message
+        .headers
+        .get(":event-type")
+        .map_or_else(|| "undefined".to_owned(), HeaderValue::to_js_string);
+      Err(BedrockFailure::Sdk(SdkError::plain(
+        "Error",
+        format!("Unrecognizable event type: {event_type}"),
+      )))
+    }
+  }
 }
 
 /// Whether a stream member structure is a modeled event-stream exception
 /// (it carries a `$fault`).
 fn is_exception_shape(shape_name: &str) -> bool {
-    matches!(
-        shape_name,
-        "InternalServerException"
-            | "ServiceUnavailableException"
-            | "ModelStreamErrorException"
-            | "ValidationException"
-            | "ThrottlingException"
-    )
+  matches!(
+    shape_name,
+    "InternalServerException"
+      | "ServiceUnavailableException"
+      | "ModelStreamErrorException"
+      | "ValidationException"
+      | "ThrottlingException"
+  )
 }
 
 /// `readEventMember` for an error structure: the modeled exception, whose
 /// message is `message ?? Message ?? "Unknown"`.
 fn stream_exception(name: &str, data: &JsonObject) -> SdkError {
-    let message = data
-        .get("message")
-        .or_else(|| data.get("Message"))
-        .filter(|value| !value.is_null())
-        .map_or_else(|| "Unknown".to_owned(), js_to_string);
-    SdkError {
-        name: name.to_owned(),
-        message,
-        service_exception: true,
-        metadata: Some(SdkMetadata::default()),
-        code: None,
-        retryable: false,
-        response_headers: None,
-    }
+  let message = data
+    .get("message")
+    .or_else(|| data.get("Message"))
+    .filter(|value| !value.is_null())
+    .map_or_else(|| "Unknown".to_owned(), js_to_string);
+  SdkError {
+    name: name.to_owned(),
+    message,
+    service_exception: true,
+    metadata: Some(SdkMetadata::default()),
+    code: None,
+    retryable: false,
+    response_headers: None,
+  }
 }
 
 impl StreamReader {
-    /// Drain buffered frames before polling the transport, even on abort.
-    pub(super) async fn read_item(&mut self) -> Result<Option<StreamItem>, BedrockFailure> {
-        loop {
-            while let Some(message) = self.chunker.next_message().map_err(plain_from_error)? {
-                if let Some(item) = unmarshal_message(&message)? {
-                    return Ok(Some(item));
-                }
-            }
-            let Some(chunk) = self.body.chunk().await? else {
-                self.chunker.finish().map_err(plain_from_error)?;
-                return Ok(None);
-            };
-            self.chunker.append(&chunk);
+  /// Drain buffered frames before polling the transport, even on abort.
+  pub(super) async fn read_item(&mut self) -> Result<Option<StreamItem>, BedrockFailure> {
+    loop {
+      while let Some(message) = self.chunker.next_message().map_err(plain_from_error)? {
+        if let Some(item) = unmarshal_message(&message)? {
+          return Ok(Some(item));
         }
+      }
+      let Some(chunk) = self.body.chunk().await? else {
+        self.chunker.finish().map_err(plain_from_error)?;
+        return Ok(None);
+      };
+      self.chunker.append(&chunk);
     }
+  }
 }
 
 /// How a request authenticates. The client config builder fixes it once: the
 /// bearer token when the API key resolves, else `SigV4` with the configured
 /// or default-chain credentials.
 enum Auth<'a> {
-    SigV4(AwsCredentials),
-    Bearer(&'a str),
+  SigV4(AwsCredentials),
+  Bearer(&'a str),
 }
 
 /// TS `client.send(command, { abortSignal })`.
 // Mirrors the SDK middleware stack in order; splitting it would hide that.
 #[allow(clippy::too_many_lines)]
 pub(super) async fn send(request: SendRequest<'_>) -> Result<ConverseStream, BedrockFailure> {
-    let config = request.config;
-    let region = match &config.region {
-        Some(region) => region.clone(),
-        None => resolve_default_region(config.profile.as_deref(), request.signal).await?,
-    };
-    let endpoint = resolve_endpoint(config, &region)?;
-    let auth = match (&config.token, &config.credentials) {
-        (Some(token), _) => Auth::Bearer(token.as_str()),
-        (None, Some(credentials)) => Auth::SigV4(credentials.clone()),
-        (None, None) => Auth::SigV4(
-            resolve_default_credentials(
-                config.profile.as_deref(),
-                &region,
-                &config.request_handler,
-                request.signal,
-            )
-            .await?,
-        ),
-    };
-    let client = http_client(&config.request_handler)?;
+  let config = request.config;
+  let region = match &config.region {
+    Some(region) => region.clone(),
+    None => resolve_default_region(config.profile.as_deref(), request.signal).await?,
+  };
+  let endpoint = resolve_endpoint(config, &region)?;
+  let auth = match (&config.token, &config.credentials) {
+    (Some(token), _) => Auth::Bearer(token.as_str()),
+    (None, Some(credentials)) => Auth::SigV4(credentials.clone()),
+    (None, None) => Auth::SigV4(
+      resolve_default_credentials(
+        config.profile.as_deref(),
+        &region,
+        &config.request_handler,
+        request.signal,
+      )
+      .await?,
+    ),
+  };
+  let client = http_client(&config.request_handler)?;
 
-    let path = format!(
-        "{}/model/{}/converse-stream",
-        endpoint.path().trim_end_matches('/'),
-        escape_uri(&request.model_id)
-    );
-    let mut url = endpoint;
-    url.set_path(&path);
-    let host_str = url.host_str().unwrap_or_default();
-    let host = url
-        .port()
-        .map_or_else(|| host_str.to_owned(), |port| format!("{host_str}:{port}"));
+  let path = format!(
+    "{}/model/{}/converse-stream",
+    endpoint.path().trim_end_matches('/'),
+    escape_uri(&request.model_id)
+  );
+  let mut url = endpoint;
+  url.set_path(&path);
+  let host_str = url.host_str().unwrap_or_default();
+  let host = url
+    .port()
+    .map_or_else(|| host_str.to_owned(), |port| format!("{host_str}:{port}"));
 
-    let mut base_headers: Vec<(String, String)> = vec![
-        ("content-type".to_owned(), "application/json".to_owned()),
-        ("content-length".to_owned(), request.body.len().to_string()),
-        (
-            "x-amz-user-agent".to_owned(),
-            format!("aws-sdk-js/{SDK_VERSION}"),
-        ),
-        (
-            "user-agent".to_owned(),
-            user_agent(matches!(auth, Auth::Bearer(_))),
-        ),
-        ("host".to_owned(), host),
-    ];
-    // TS `addCustomHeadersMiddleware` (build step, before signing).
-    for (key, value) in request
-        .custom_headers
-        .into_iter()
-        .flatten()
-        .filter(|(key, _)| !is_reserved_header(key))
-    {
-        set_header(&mut base_headers, key, value.clone());
-    }
+  let mut base_headers: Vec<(String, String)> = vec![
+    ("content-type".to_owned(), "application/json".to_owned()),
+    ("content-length".to_owned(), request.body.len().to_string()),
+    (
+      "x-amz-user-agent".to_owned(),
+      format!("aws-sdk-js/{SDK_VERSION}"),
+    ),
+    (
+      "user-agent".to_owned(),
+      user_agent(matches!(auth, Auth::Bearer(_))),
+    ),
+    ("host".to_owned(), host),
+  ];
+  // TS `addCustomHeadersMiddleware` (build step, before signing).
+  for (key, value) in request
+    .custom_headers
+    .into_iter()
+    .flatten()
+    .filter(|(key, _)| !is_reserved_header(key))
+  {
+    set_header(&mut base_headers, key, value.clone());
+  }
+  set_header(
+    &mut base_headers,
+    "amz-sdk-invocation-id",
+    uuid::Uuid::new_v4().to_string(),
+  );
+
+  let mut clock = ClockSkew::default();
+  let max_attempts = request
+    .max_retries
+    .map_or(MAX_ATTEMPTS, |retries| retries.saturating_add(1));
+  let mut attempts: u32 = 0;
+  loop {
+    let mut headers = base_headers.clone();
     set_header(
-        &mut base_headers,
-        "amz-sdk-invocation-id",
-        uuid::Uuid::new_v4().to_string(),
+      &mut headers,
+      "amz-sdk-request",
+      format!("attempt={}; max={max_attempts}", attempts + 1),
     );
-
-    let mut clock = ClockSkew::default();
-    let max_attempts = request
-        .max_retries
-        .map_or(MAX_ATTEMPTS, |retries| retries.saturating_add(1));
-    let mut attempts: u32 = 0;
-    loop {
-        let mut headers = base_headers.clone();
-        set_header(
-            &mut headers,
-            "amz-sdk-request",
-            format!("attempt={}; max={max_attempts}", attempts + 1),
-        );
-        let outcome = attempt(&request, &client, &url, &region, &auth, headers, &mut clock).await;
-        // Callbacks and bare thrown objects bypass SDK retries.
-        let Err(BedrockFailure::Sdk(error)) = outcome else {
-            return outcome;
-        };
-        let Some(retry) = retry_for(&error).filter(|_| attempts + 1 < max_attempts) else {
-            return Err(BedrockFailure::Sdk(error));
-        };
-        let delay = Duration::from_millis(retry_delay_ms(&error, retry, attempts));
-        race_abort(tokio::time::sleep(delay), request.signal).await;
-        attempts += 1;
-    }
+    let outcome = attempt(&request, &client, &url, &region, &auth, headers, &mut clock).await;
+    // Callbacks and bare thrown objects bypass SDK retries.
+    let Err(BedrockFailure::Sdk(error)) = outcome else {
+      return outcome;
+    };
+    let Some(retry) = retry_for(&error).filter(|_| attempts + 1 < max_attempts) else {
+      return Err(BedrockFailure::Sdk(error));
+    };
+    let delay = Duration::from_millis(retry_delay_ms(&error, retry, attempts));
+    race_abort(tokio::time::sleep(delay), request.signal).await;
+    attempts += 1;
+  }
 }
 
 /// One attempt: sign, send, `onResponse`, deserialize the error or the
 /// first event.
 async fn attempt(
-    request: &SendRequest<'_>,
-    client: &reqwest::Client,
-    url: &url::Url,
-    region: &str,
-    auth: &Auth<'_>,
-    mut headers: Vec<(String, String)>,
-    clock: &mut ClockSkew,
+  request: &SendRequest<'_>,
+  client: &reqwest::Client,
+  url: &url::Url,
+  region: &str,
+  auth: &Auth<'_>,
+  mut headers: Vec<(String, String)>,
+  clock: &mut ClockSkew,
 ) -> Result<ConverseStream, BedrockFailure> {
-    if request.signal.is_some_and(AbortSignal::aborted) {
-        return Err(request_aborted().into());
-    }
-    match auth {
-        Auth::SigV4(credentials) => sign_request(
-            &mut SignableRequest {
-                method: "POST",
-                path: url.path(),
-                headers: &mut headers,
-                body: request.body.as_bytes(),
-            },
-            &SigningScope {
-                credentials,
-                region,
-                service: "bedrock",
-                now: clock.signing_time(),
-            },
-        ),
-        Auth::Bearer(token) => set_header(&mut headers, "Authorization", format!("Bearer {token}")),
-    }
+  if request.signal.is_some_and(AbortSignal::aborted) {
+    return Err(request_aborted().into());
+  }
+  match auth {
+    Auth::SigV4(credentials) => sign_request(
+      &mut SignableRequest {
+        method: "POST",
+        path: url.path(),
+        headers: &mut headers,
+        body: request.body.as_bytes(),
+      },
+      &SigningScope {
+        credentials,
+        region,
+        service: "bedrock",
+        now: clock.signing_time(),
+      },
+    ),
+    Auth::Bearer(token) => set_header(&mut headers, "Authorization", format!("Bearer {token}")),
+  }
 
-    let mut builder = client.post(url.clone());
-    for (name, value) in &headers {
-        builder = builder.header(name.as_str(), value.as_str());
-    }
-    let send = builder.body(request.body.clone()).send();
-    let Some(response) = race_abort(send, request.signal).await else {
-        return Err(request_aborted().into());
-    };
-    let response = response.map_err(|error| connection_error(&error, url))?;
+  let mut builder = client.post(url.clone());
+  for (name, value) in &headers {
+    builder = builder.header(name.as_str(), value.as_str());
+  }
+  let send = builder.body(request.body.clone()).send();
+  let Some(response) = race_abort(send, request.signal).await else {
+    return Err(request_aborted().into());
+  };
+  let response = response.map_err(|error| connection_error(&error, url))?;
 
-    let status = response.status().as_u16();
-    let headers = response_headers(&response);
-    // TS `addResponseHeadersMiddleware`: the raw response, before the body.
-    if let Some(on_response) = request.on_response {
-        on_response(
-            ProviderResponse {
-                status,
-                headers: headers.iter().cloned().collect(),
-            },
-            request.model,
-        )
-        .await?;
-    }
-    let signed = matches!(auth, Auth::SigV4(_));
-    let mut body = BodyReader {
-        response,
-        signal: request.signal.cloned(),
-    };
+  let status = response.status().as_u16();
+  let headers = response_headers(&response);
+  // TS `addResponseHeadersMiddleware`: the raw response, before the body.
+  if let Some(on_response) = request.on_response {
+    on_response(
+      ProviderResponse {
+        status,
+        headers: headers.iter().cloned().collect(),
+      },
+      request.model,
+    )
+    .await?;
+  }
+  let signed = matches!(auth, Auth::SigV4(_));
+  let mut body = BodyReader {
+    response,
+    signal: request.signal.cloned(),
+  };
 
-    if !(200..300).contains(&status) {
-        let mut error = deserialize_http_error(status, &headers, &mut body).await;
-        if signed && clock.update(&headers) {
-            if let Some(metadata) = error.metadata.as_mut() {
-                metadata.clock_skew_corrected = true;
-            }
-        }
-        return Err(error.into());
+  if !(200..300).contains(&status) {
+    let mut error = deserialize_http_error(status, &headers, &mut body).await;
+    if signed && clock.update(&headers) {
+      if let Some(metadata) = error.metadata.as_mut() {
+        metadata.clock_skew_corrected = true;
+      }
     }
-    if signed {
-        clock.update(&headers);
-    }
+    return Err(error.into());
+  }
+  if signed {
+    clock.update(&headers);
+  }
 
-    let mut tail = StreamReader {
-        body,
-        chunker: MessageChunker::default(),
-    };
-    // Only the eager read gets deserialization metadata and can trigger a retry.
-    match tail.read_item().await {
-        Ok(first) => Ok(ConverseStream {
-            first,
-            tail,
-            request_id: metadata_request_id(&headers),
-        }),
-        Err(BedrockFailure::Sdk(error)) => {
-            Err(with_deserialization_context(error, status, &headers).into())
-        }
-        Err(failure @ BedrockFailure::Thrown(_)) => Err(failure),
+  let mut tail = StreamReader {
+    body,
+    chunker: MessageChunker::default(),
+  };
+  // Only the eager read gets deserialization metadata and can trigger a retry.
+  match tail.read_item().await {
+    Ok(first) => Ok(ConverseStream {
+      first,
+      tail,
+      request_id: metadata_request_id(&headers),
+    }),
+    Err(BedrockFailure::Sdk(error)) => {
+      Err(with_deserialization_context(error, status, &headers).into())
     }
+    Err(failure @ BedrockFailure::Thrown(_)) => Err(failure),
+  }
 }
 
 /// The deserializer middleware's decoration of a failed read: its hint,
@@ -905,140 +902,141 @@ async fn attempt(
 /// error that already carries `$metadata` (a modeled event-stream
 /// exception) only gains the raw response.
 fn with_deserialization_context(
-    mut error: SdkError,
-    status: u16,
-    headers: &[(String, String)],
+  mut error: SdkError,
+  status: u16,
+  headers: &[(String, String)],
 ) -> SdkError {
-    if error.metadata.is_none() {
-        error.message.push_str(DESERIALIZATION_HINT);
-        error.metadata = Some(SdkMetadata {
-            http_status_code: Some(status),
-            request_id: find_request_id_header(headers),
-            clock_skew_corrected: false,
-        });
-    }
-    error.response_headers = Some(headers.to_vec());
-    error
+  if error.metadata.is_none() {
+    error.message.push_str(DESERIALIZATION_HINT);
+    error.metadata = Some(SdkMetadata {
+      http_status_code: Some(status),
+      request_id: find_request_id_header(headers),
+      clock_skew_corrected: false,
+    });
+  }
+  error.response_headers = Some(headers.to_vec());
+  error
 }
 
 /// `AwsRestJsonProtocol.handleError` (behind the deserializer middleware)
 /// for a non-2xx response.
 async fn deserialize_http_error(
-    status: u16,
-    headers: &[(String, String)],
-    body: &mut BodyReader,
+  status: u16,
+  headers: &[(String, String)],
+  body: &mut BodyReader,
 ) -> SdkError {
-    let request_id = metadata_request_id(headers);
-    let text = match body.text().await {
-        Ok(text) => text,
-        Err(error) => return error,
-    };
-    let data = match parse_body(text.as_bytes()) {
-        Ok(data) => data,
-        // The deserializer middleware decorates the `SyntaxError`.
-        Err(error) => return with_deserialization_context(error, status, headers),
-    };
-    let object = data.as_object();
-    let header_code = headers
+  let request_id = metadata_request_id(headers);
+  let text = match body.text().await {
+    Ok(text) => text,
+    Err(error) => return error,
+  };
+  let data = match parse_body(text.as_bytes()) {
+    Ok(data) => data,
+    // The deserializer middleware decorates the `SyntaxError`.
+    Err(error) => return with_deserialization_context(error, status, headers),
+  };
+  let object = data.as_object();
+  let header_code = headers
+    .iter()
+    .find(|(name, _)| name.eq_ignore_ascii_case("x-amzn-errortype"))
+    .map(|(_, value)| sanitize_error_code(value));
+  let body_code = || {
+    object.and_then(|object| {
+      let code = object
         .iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case("x-amzn-errortype"))
-        .map(|(_, value)| sanitize_error_code(value));
-    let body_code = || {
-        object.and_then(|object| {
-            let code = object
-                .iter()
-                .find(|(key, _)| key.eq_ignore_ascii_case("code"))
-                .map(|(_, value)| value);
-            let type_name = object.get("__type");
-            code.or(type_name)
-                .map(|value| sanitize_error_code(&js_to_string(value)))
-        })
-    };
-    let name = header_code
-        .or_else(body_code)
-        .unwrap_or_else(|| "Unknown".to_owned());
-    if data.is_null() {
-        return with_deserialization_context(
-            SdkError::plain(
-                "TypeError",
-                "Cannot read properties of null (reading 'message')",
-            ),
-            status,
-            headers,
-        );
-    }
-    let message = object
-        .and_then(|object| {
-            object
-                .get("message")
-                .filter(|value| !value.is_null())
-                .or_else(|| object.get("Message").filter(|value| !value.is_null()))
-        })
-        .map_or_else(|| "UnknownError".to_owned(), js_to_string);
-    SdkError {
-        retryable: name == "ModelNotReadyException",
-        name,
-        message,
-        service_exception: true,
-        metadata: Some(SdkMetadata {
-            http_status_code: Some(status),
-            request_id,
-            clock_skew_corrected: false,
-        }),
-        code: None,
-        response_headers: Some(headers.to_vec()),
-    }
+        .find(|(key, _)| key.eq_ignore_ascii_case("code"))
+        .map(|(_, value)| value);
+      let type_name = object.get("__type");
+      code
+        .or(type_name)
+        .map(|value| sanitize_error_code(&js_to_string(value)))
+    })
+  };
+  let name = header_code
+    .or_else(body_code)
+    .unwrap_or_else(|| "Unknown".to_owned());
+  if data.is_null() {
+    return with_deserialization_context(
+      SdkError::plain(
+        "TypeError",
+        "Cannot read properties of null (reading 'message')",
+      ),
+      status,
+      headers,
+    );
+  }
+  let message = object
+    .and_then(|object| {
+      object
+        .get("message")
+        .filter(|value| !value.is_null())
+        .or_else(|| object.get("Message").filter(|value| !value.is_null()))
+    })
+    .map_or_else(|| "UnknownError".to_owned(), js_to_string);
+  SdkError {
+    retryable: name == "ModelNotReadyException",
+    name,
+    message,
+    service_exception: true,
+    metadata: Some(SdkMetadata {
+      http_status_code: Some(status),
+      request_id,
+      clock_skew_corrected: false,
+    }),
+    code: None,
+    response_headers: Some(headers.to_vec()),
+  }
 }
 
 /// The UTC calendar date of `ms` (for tests of the date parser).
 #[cfg(test)]
 fn civil(ms: i64) -> (i64, u32, u32, u32, u32, u32) {
-    super::sigv4::civil_from_unix(u64::try_from(ms / 1000).unwrap_or(0))
+  super::sigv4::civil_from_unix(u64::try_from(ms / 1000).unwrap_or(0))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+  use super::*;
 
-    #[test]
-    fn parses_imf_fixdates() {
-        let ms = parse_http_date("Tue, 06 Oct 2026 20:25:28 GMT").expect("parses");
-        assert_eq!(civil(ms), (2026, 10, 6, 20, 25, 28));
-        assert_eq!(parse_http_date("garbage"), None);
-        let mut skew = ClockSkew::default();
-        let date = "Sun, 1 Jan 1970 00:00:-9223372036854775 GMT";
-        assert!(skew.update(&[("date".to_owned(), date.to_owned())]));
-        assert_eq!(skew.signing_time(), UNIX_EPOCH);
-    }
+  #[test]
+  fn parses_imf_fixdates() {
+    let ms = parse_http_date("Tue, 06 Oct 2026 20:25:28 GMT").expect("parses");
+    assert_eq!(civil(ms), (2026, 10, 6, 20, 25, 28));
+    assert_eq!(parse_http_date("garbage"), None);
+    let mut skew = ClockSkew::default();
+    let date = "Sun, 1 Jan 1970 00:00:-9223372036854775 GMT";
+    assert!(skew.update(&[("date".to_owned(), date.to_owned())]));
+    assert_eq!(skew.signing_time(), UNIX_EPOCH);
+  }
 
-    #[test]
-    fn sanitizes_error_codes_like_the_sdk() {
-        assert_eq!(
-            sanitize_error_code("ValidationException:http://internal.amazon.com/coral/"),
-            "ValidationException"
-        );
-        assert_eq!(
-            sanitize_error_code("com.amazon#ThrottlingException"),
-            "ThrottlingException"
-        );
-    }
+  #[test]
+  fn sanitizes_error_codes_like_the_sdk() {
+    assert_eq!(
+      sanitize_error_code("ValidationException:http://internal.amazon.com/coral/"),
+      "ValidationException"
+    );
+    assert_eq!(
+      sanitize_error_code("com.amazon#ThrottlingException"),
+      "ThrottlingException"
+    );
+  }
 
-    #[test]
-    fn resolves_partition_dns_suffixes() {
-        assert_eq!(partition_dns_suffixes("us-east-1").0, "amazonaws.com");
-        assert_eq!(partition_dns_suffixes("cn-north-1").0, "amazonaws.com.cn");
-        assert_eq!(partition_dns_suffixes("us-iso-east-1").0, "c2s.ic.gov");
-        assert_eq!(partition_dns_suffixes("mars").0, "amazonaws.com");
-    }
+  #[test]
+  fn resolves_partition_dns_suffixes() {
+    assert_eq!(partition_dns_suffixes("us-east-1").0, "amazonaws.com");
+    assert_eq!(partition_dns_suffixes("cn-north-1").0, "amazonaws.com.cn");
+    assert_eq!(partition_dns_suffixes("us-iso-east-1").0, "c2s.ic.gov");
+    assert_eq!(partition_dns_suffixes("mars").0, "amazonaws.com");
+  }
 
-    #[test]
-    fn classifies_retryable_errors() {
-        let mut throttled = SdkError::plain("ThrottlingException", "slow");
-        throttled.service_exception = true;
-        assert_eq!(retry_for(&throttled), Some(Retry::THROTTLING));
-        let refused =
-            SdkError::plain("Error", "connect ECONNREFUSED 127.0.0.1:1").with_code("ECONNREFUSED");
-        assert_eq!(retry_for(&refused), Some(Retry::TRANSIENT));
-        assert_eq!(retry_for(&request_aborted()), None);
-    }
+  #[test]
+  fn classifies_retryable_errors() {
+    let mut throttled = SdkError::plain("ThrottlingException", "slow");
+    throttled.service_exception = true;
+    assert_eq!(retry_for(&throttled), Some(Retry::THROTTLING));
+    let refused =
+      SdkError::plain("Error", "connect ECONNREFUSED 127.0.0.1:1").with_code("ECONNREFUSED");
+    assert_eq!(retry_for(&refused), Some(Retry::TRANSIENT));
+    assert_eq!(retry_for(&request_aborted()), None);
+  }
 }

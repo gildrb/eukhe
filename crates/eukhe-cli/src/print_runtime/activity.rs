@@ -17,32 +17,32 @@ const PAGE: usize = 64;
 /// The newest entry of `conversation` before the run: the run's entries
 /// are the ones after it.
 pub(super) async fn newest_entry(
-    conversation: &Conversation,
-    cx: &Context,
+  conversation: &Conversation,
+  cx: &Context,
 ) -> Result<Option<EntryId>, SessionError> {
-    let page = conversation
-        .entries(ConversationEntryQuery::default(), 1, None, cx)
-        .await?;
-    Ok(page.items.first().map(|entry| entry.id))
+  let page = conversation
+    .entries(ConversationEntryQuery::default(), 1, None, cx)
+    .await?;
+  Ok(page.items.first().map(|entry| entry.id))
 }
 
 /// Whether the run acted: a tool result newer than `since` (none: the
 /// whole transcript) from a call with an effect.
 pub(super) async fn run_activity(
-    conversation: &Conversation,
-    since: Option<EntryId>,
-    cx: &Context,
+  conversation: &Conversation,
+  since: Option<EntryId>,
+  cx: &Context,
 ) -> Result<Activity, SessionError> {
-    let mut pages = conversation.entry_pages(ConversationEntryQuery::default(), PAGE, cx);
-    while let Some(entries) = pages.next_page().await? {
-        for entry in entries {
-            if Some(entry.id) == since {
-                return Ok(Activity::ReadOnly);
-            }
-            if entry_acted(&entry) {
-                return Ok(Activity::Acted);
-            }
-        }
+  let mut pages = conversation.entry_pages(ConversationEntryQuery::default(), PAGE, cx);
+  while let Some(entries) = pages.next_page().await? {
+    for entry in entries {
+      if Some(entry.id) == since {
+        return Ok(Activity::ReadOnly);
+      }
+      if entry_acted(&entry) {
+        return Ok(Activity::Acted);
+      }
     }
-    Ok(Activity::ReadOnly)
+  }
+  Ok(Activity::ReadOnly)
 }

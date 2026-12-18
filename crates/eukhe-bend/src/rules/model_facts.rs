@@ -14,126 +14,126 @@ use crate::Entry;
 /// only for a rule that says yes), else `default` where no rule applies.
 #[must_use]
 pub fn flag(answer: Option<bool>, default: bool) -> bool {
-    let mut request = Writer::new();
-    request.tag(0);
-    put_answer(&mut request, answer);
-    request.bool(default);
-    Entry::ModelFacts.evaluate(&mut request, crate::wire::read_bool)
+  let mut request = Writer::new();
+  request.tag(0);
+  put_answer(&mut request, answer);
+  request.bool(default);
+  Entry::ModelFacts.evaluate(&mut request, crate::wire::read_bool)
 }
 
 fn put_answer(request: &mut Writer, answer: Option<bool>) {
-    match answer {
-        Some(value) => request.tag(0).nat(u64::from(value)),
-        None => request.tag(1),
-    };
+  match answer {
+    Some(value) => request.tag(0).nat(u64::from(value)),
+    None => request.tag(1),
+  };
 }
 
 /// Adaptive thinking: the model's explicit `compat` flag, else the
 /// rulebook's `answer`, else off.
 #[must_use]
 pub fn adaptive(compat: Option<bool>, answer: Option<bool>) -> bool {
-    let mut request = Writer::new();
-    request.tag(1);
-    request.optional(compat, |request, flag| request.bool(flag));
-    put_answer(&mut request, answer);
-    Entry::ModelFacts.evaluate(&mut request, crate::wire::read_bool)
+  let mut request = Writer::new();
+  request.tag(1);
+  request.optional(compat, |request, flag| request.bool(flag));
+  put_answer(&mut request, answer);
+  Entry::ModelFacts.evaluate(&mut request, crate::wire::read_bool)
 }
 
 /// One entry of a model's thinking-level map.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MapEntry {
-    /// The map has no entry for the level.
-    Missing,
-    /// The entry is null.
-    Null,
-    /// The entry is a wire string (the caller keeps it).
-    Wire,
+  /// The map has no entry for the level.
+  Missing,
+  /// The entry is null.
+  Null,
+  /// The entry is a wire string (the caller keeps it).
+  Wire,
 }
 
 /// A request's thinking level, minimal to max.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Level {
-    Minimal,
-    Low,
-    Medium,
-    High,
-    Xhigh,
-    Max,
+  Minimal,
+  Low,
+  Medium,
+  High,
+  Xhigh,
+  Max,
 }
 
 /// The Bedrock effort a level sends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effort {
-    /// The map's own wire string for the level.
-    Mapped,
-    Low,
-    Medium,
-    High,
+  /// The map's own wire string for the level.
+  Mapped,
+  Low,
+  Medium,
+  High,
 }
 
 /// The Bedrock effort of `level` for a model whose thinking-level map has
 /// `map` (its entries for minimal, low, medium, high, xhigh and max).
 #[must_use]
 pub fn effort(map: [MapEntry; 6], level: Level) -> Effort {
-    let mut request = Writer::new();
-    request.tag(2);
-    for entry in map {
-        put_entry(&mut request, entry);
-    }
-    request.tag(level_tag(level));
-    Entry::ModelFacts.evaluate(&mut request, |reader| match reader.nat()? {
-        0 => Ok(Effort::Mapped),
-        2 => Ok(Effort::Low),
-        3 => Ok(Effort::Medium),
-        4 => Ok(Effort::High),
-        _ => Err(WireError::malformed("a Bedrock effort")),
-    })
+  let mut request = Writer::new();
+  request.tag(2);
+  for entry in map {
+    put_entry(&mut request, entry);
+  }
+  request.tag(level_tag(level));
+  Entry::ModelFacts.evaluate(&mut request, |reader| match reader.nat()? {
+    0 => Ok(Effort::Mapped),
+    2 => Ok(Effort::Low),
+    3 => Ok(Effort::Medium),
+    4 => Ok(Effort::High),
+    _ => Err(WireError::malformed("a Bedrock effort")),
+  })
 }
 
 /// A map entry as the entry reads it: the map's string is the code 0 (the
 /// defaults are 2 and up).
 fn put_entry(request: &mut Writer, entry: MapEntry) {
-    match entry {
-        MapEntry::Missing => request.tag(0),
-        MapEntry::Null => request.tag(1).tag(0),
-        MapEntry::Wire => request.tag(1).tag(1).nat(0),
-    };
+  match entry {
+    MapEntry::Missing => request.tag(0),
+    MapEntry::Null => request.tag(1).tag(0),
+    MapEntry::Wire => request.tag(1).tag(1).nat(0),
+  };
 }
 
 const fn level_tag(level: Level) -> u32 {
-    level as u32
+  level as u32
 }
 
 /// The Bedrock request shape the rulebook's `bedrock_reasoning` names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shape {
-    /// Claude's thinking fields (adaptive or budget thinking).
-    Claude,
-    /// A nested `reasoning.effort` (`OpenAI` GPT and the other effort-mode
-    /// models).
-    Gpt,
+  /// Claude's thinking fields (adaptive or budget thinking).
+  Claude,
+  /// A nested `reasoning.effort` (`OpenAI` GPT and the other effort-mode
+  /// models).
+  Gpt,
 }
 
 /// An effort the GPT reasoning fields send.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GptEffort {
-    /// The map's own wire string for the level.
-    Mapped,
-    Low,
-    Medium,
-    High,
-    Xhigh,
-    Max,
+  /// The map's own wire string for the level.
+  Mapped,
+  Low,
+  Medium,
+  High,
+  Xhigh,
+  Max,
 }
 
 /// The reasoning fields of a Bedrock request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReasoningFields {
-    /// Anthropic's thinking block (the caller builds it: adaptive or
-    /// budget thinking).
-    Thinking,
-    /// `reasoning: { effort }`.
-    Nested(GptEffort),
+  /// Anthropic's thinking block (the caller builds it: adaptive or
+  /// budget thinking).
+  Thinking,
+  /// `reasoning: { effort }`.
+  Nested(GptEffort),
 }
 
 /// The reasoning fields of a Bedrock request at `level` for a model of
@@ -141,42 +141,42 @@ pub enum ReasoningFields {
 /// whose thinking-level map has `entry` at the level.
 #[must_use]
 pub fn reasoning(shape: Option<Shape>, entry: MapEntry, level: Level) -> ReasoningFields {
-    let mut request = Writer::new();
-    request.tag(4).tag(match shape {
-        None => 0,
-        Some(Shape::Claude) => 1,
-        Some(Shape::Gpt) => 2,
-    });
-    put_entry(&mut request, entry);
-    request.tag(level_tag(level));
-    Entry::ModelFacts.evaluate(&mut request, |reader| match reader.nat()? {
-        1 => Ok(ReasoningFields::Thinking),
-        2 => gpt_effort(reader.nat()?).map(ReasoningFields::Nested),
-        _ => Err(WireError::malformed("Bedrock reasoning fields")),
-    })
+  let mut request = Writer::new();
+  request.tag(4).tag(match shape {
+    None => 0,
+    Some(Shape::Claude) => 1,
+    Some(Shape::Gpt) => 2,
+  });
+  put_entry(&mut request, entry);
+  request.tag(level_tag(level));
+  Entry::ModelFacts.evaluate(&mut request, |reader| match reader.nat()? {
+    1 => Ok(ReasoningFields::Thinking),
+    2 => gpt_effort(reader.nat()?).map(ReasoningFields::Nested),
+    _ => Err(WireError::malformed("Bedrock reasoning fields")),
+  })
 }
 
 fn gpt_effort(code: u64) -> Result<GptEffort, WireError> {
-    match code {
-        0 => Ok(GptEffort::Mapped),
-        2 => Ok(GptEffort::Low),
-        3 => Ok(GptEffort::Medium),
-        4 => Ok(GptEffort::High),
-        5 => Ok(GptEffort::Xhigh),
-        6 => Ok(GptEffort::Max),
-        _ => Err(WireError::malformed("a GPT effort")),
-    }
+  match code {
+    0 => Ok(GptEffort::Mapped),
+    2 => Ok(GptEffort::Low),
+    3 => Ok(GptEffort::Medium),
+    4 => Ok(GptEffort::High),
+    5 => Ok(GptEffort::Xhigh),
+    6 => Ok(GptEffort::Max),
+    _ => Err(WireError::malformed("a GPT effort")),
+  }
 }
 
 /// One service tier price row of the model's provider and wire API, as
 /// the rule reads it (the caller keeps the multiplier).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TierRow {
-    /// The row names a model: `Some(true)` this request's model,
-    /// `Some(false)` another one; `None` every model of the provider.
-    pub model: Option<bool>,
-    /// The row prices this request's tier.
-    pub tier: bool,
+  /// The row names a model: `Some(true)` this request's model,
+  /// `Some(false)` another one; `None` every model of the provider.
+  pub model: Option<bool>,
+  /// The row prices this request's tier.
+  pub tier: bool,
 }
 
 /// The index in `rows` of the row that prices the request: the first row
@@ -184,95 +184,95 @@ pub struct TierRow {
 /// that does; `None` when no row does.
 #[must_use]
 pub fn tier_row(rows: &[TierRow]) -> Option<usize> {
-    let mut request = Writer::new();
-    request.tag(3).count(rows.len());
-    for (index, row) in rows.iter().enumerate() {
-        request.optional(row.model.map(|this| u64::from(!this)), Writer::nat);
-        // Each row carries its index as its multiplier: the reply names it.
-        request
-            .nat(u64::from(!row.tier))
-            .nat(u64::try_from(index).unwrap_or(u64::MAX));
-    }
-    // This model and this tier are 0.
-    request.nat(0).nat(0);
-    Entry::ModelFacts.evaluate(&mut request, |reader| {
-        reader.optional(|reader| {
-            usize::try_from(reader.nat()?).map_err(|_| WireError::malformed("a row index"))
-        })
+  let mut request = Writer::new();
+  request.tag(3).count(rows.len());
+  for (index, row) in rows.iter().enumerate() {
+    request.optional(row.model.map(|this| u64::from(!this)), Writer::nat);
+    // Each row carries its index as its multiplier: the reply names it.
+    request
+      .nat(u64::from(!row.tier))
+      .nat(u64::try_from(index).unwrap_or(u64::MAX));
+  }
+  // This model and this tier are 0.
+  request.nat(0).nat(0);
+  Entry::ModelFacts.evaluate(&mut request, |reader| {
+    reader.optional(|reader| {
+      usize::try_from(reader.nat()?).map_err(|_| WireError::malformed("a row index"))
     })
+  })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+  use super::*;
 
-    /// The reasoning fields of each shape come from the compiled core:
-    /// GPT's map string first, its own xhigh; Claude and no shape the
-    /// thinking block.
-    #[test]
-    fn the_bedrock_reasoning_fields_come_from_the_compiled_core() {
-        use MapEntry::{Missing, Null, Wire};
-        assert_eq!(
-            [
-                reasoning(None, Wire, Level::High),
-                reasoning(Some(Shape::Claude), Missing, Level::Max),
-                reasoning(Some(Shape::Gpt), Wire, Level::Minimal),
-                reasoning(Some(Shape::Gpt), Null, Level::Xhigh),
-            ],
-            [
-                ReasoningFields::Thinking,
-                ReasoningFields::Thinking,
-                ReasoningFields::Nested(GptEffort::Mapped),
-                ReasoningFields::Nested(GptEffort::Xhigh),
-            ]
-        );
-    }
+  /// The reasoning fields of each shape come from the compiled core:
+  /// GPT's map string first, its own xhigh; Claude and no shape the
+  /// thinking block.
+  #[test]
+  fn the_bedrock_reasoning_fields_come_from_the_compiled_core() {
+    use MapEntry::{Missing, Null, Wire};
+    assert_eq!(
+      [
+        reasoning(None, Wire, Level::High),
+        reasoning(Some(Shape::Claude), Missing, Level::Max),
+        reasoning(Some(Shape::Gpt), Wire, Level::Minimal),
+        reasoning(Some(Shape::Gpt), Null, Level::Xhigh),
+      ],
+      [
+        ReasoningFields::Thinking,
+        ReasoningFields::Thinking,
+        ReasoningFields::Nested(GptEffort::Mapped),
+        ReasoningFields::Nested(GptEffort::Xhigh),
+      ]
+    );
+  }
 
-    /// Each decision comes from the compiled core.
-    #[test]
-    fn the_model_fact_decisions_come_from_the_compiled_core() {
-        use MapEntry::{Missing, Null, Wire};
-        assert_eq!(
-            (
-                flag(None, true),
-                flag(Some(false), true),
-                adaptive(Some(false), Some(true)),
-                adaptive(None, Some(true)),
-                effort(
-                    [Missing, Missing, Missing, Wire, Missing, Missing],
-                    Level::High
-                ),
-                effort(
-                    [Missing, Missing, Null, Missing, Missing, Missing],
-                    Level::Medium
-                ),
-                effort([Missing; 6], Level::Max),
-                tier_row(&[
-                    TierRow {
-                        model: None,
-                        tier: true
-                    },
-                    TierRow {
-                        model: Some(true),
-                        tier: true
-                    },
-                ]),
-                tier_row(&[TierRow {
-                    model: Some(false),
-                    tier: true
-                }]),
-            ),
-            (
-                true,
-                false,
-                false,
-                true,
-                Effort::Mapped,
-                Effort::Medium,
-                Effort::High,
-                Some(1),
-                None
-            )
-        );
-    }
+  /// Each decision comes from the compiled core.
+  #[test]
+  fn the_model_fact_decisions_come_from_the_compiled_core() {
+    use MapEntry::{Missing, Null, Wire};
+    assert_eq!(
+      (
+        flag(None, true),
+        flag(Some(false), true),
+        adaptive(Some(false), Some(true)),
+        adaptive(None, Some(true)),
+        effort(
+          [Missing, Missing, Missing, Wire, Missing, Missing],
+          Level::High
+        ),
+        effort(
+          [Missing, Missing, Null, Missing, Missing, Missing],
+          Level::Medium
+        ),
+        effort([Missing; 6], Level::Max),
+        tier_row(&[
+          TierRow {
+            model: None,
+            tier: true
+          },
+          TierRow {
+            model: Some(true),
+            tier: true
+          },
+        ]),
+        tier_row(&[TierRow {
+          model: Some(false),
+          tier: true
+        }]),
+      ),
+      (
+        true,
+        false,
+        false,
+        true,
+        Effort::Mapped,
+        Effort::Medium,
+        Effort::High,
+        Some(1),
+        None
+      )
+    );
+  }
 }

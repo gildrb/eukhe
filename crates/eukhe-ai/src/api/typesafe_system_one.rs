@@ -12,49 +12,49 @@ use super::ProviderClassifier;
 use crate::utils::diagnostics::Thrown;
 
 fn url(model: &ClassifierModel) -> Result<url::Url, Thrown> {
-    join_url(
-        &format!("{}/", trim_trailing_slashes(&model.base_url)),
-        "systemone",
-    )
+  join_url(
+    &format!("{}/", trim_trailing_slashes(&model.base_url)),
+    "systemone",
+  )
 }
 
 /// `{ model: model.id, ...request }`.
 fn payload(model: &ClassifierModel, request: JsonObject) -> JsonValue {
-    let mut body = JsonObject::new();
-    body.insert("model".to_owned(), JsonValue::from(model.id.as_ref()));
-    body.extend(request);
-    JsonValue::Object(body)
+  let mut body = JsonObject::new();
+  body.insert("model".to_owned(), JsonValue::from(model.id.as_ref()));
+  body.extend(request);
+  JsonValue::Object(body)
 }
 
 fn output(body: JsonValue) -> Result<JsonObject, Thrown> {
-    match body {
-        JsonValue::Object(object) => Ok(object),
-        _ => Err(error("System One API returned an unexpected response")),
-    }
+  match body {
+    JsonValue::Object(object) => Ok(object),
+    _ => Err(error("System One API returned an unexpected response")),
+  }
 }
 
 static TRANSPORT: SystemOneTransport = SystemOneTransport {
-    api: "typesafe-system-one",
-    label: "System One API",
-    url,
-    payload,
-    output,
+  api: "typesafe-system-one",
+  label: "System One API",
+  url,
+  payload,
+  output,
 };
 
 /// `TypeSafe` System One classification with public `bool` values mapped to
 /// wire-level `noul`.
 #[must_use]
 pub fn classifier() -> ProviderClassifier {
-    ProviderClassifier {
-        classify: Arc::new(|model, context, options| {
-            Box::pin(classify_system_one(
-                &TRANSPORT,
-                model.clone(),
-                context.clone(),
-                options,
-            ))
-        }),
-    }
+  ProviderClassifier {
+    classify: Arc::new(|model, context, options| {
+      Box::pin(classify_system_one(
+        &TRANSPORT,
+        model.clone(),
+        context.clone(),
+        options,
+      ))
+    }),
+  }
 }
 
 #[cfg(test)]

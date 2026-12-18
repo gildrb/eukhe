@@ -9,12 +9,12 @@
 // parse_positive_u32 lacking its u32::MAX bound, is flagged in the lane
 // dossier for the conductor).
 #![allow(
-    clippy::large_futures,
-    clippy::too_many_lines,
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss
+  clippy::large_futures,
+  clippy::too_many_lines,
+  clippy::cast_possible_truncation,
+  clippy::cast_possible_wrap,
+  clippy::cast_sign_loss,
+  clippy::cast_precision_loss
 )]
 
 //! End-to-end verifier for the subagent panel's nested counts: a
@@ -33,7 +33,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eukhe_core::durable::children::{
-    RlmChildIdentity, RlmChildPromptRequest, RlmChildSpawnRequest, RlmSubagentHost,
+  RlmChildIdentity, RlmChildPromptRequest, RlmChildSpawnRequest, RlmSubagentHost,
 };
 use eukhe_daemon::rlm_children::{ParentIdentity, SupervisorChildSessions};
 use eukhe_daemon::supervisor_link::SupervisorLink;
@@ -48,109 +48,110 @@ use eukhe::{daemon_mode_args, eukhe_command};
 use process::Daemon;
 
 fn spawn_supervisor(dir: &Path) -> Daemon {
-    let socket = dir.join("daemon.sock");
-    let agent_dir = dir.join("agent");
-    std::fs::create_dir_all(&agent_dir).expect("agent dir");
-    let mut command = eukhe_command();
-    daemon_mode_args(&mut command, &socket, &agent_dir);
-    Daemon::spawn_bound(&mut command, &socket, Duration::from_secs(15))
+  let socket = dir.join("daemon.sock");
+  let agent_dir = dir.join("agent");
+  std::fs::create_dir_all(&agent_dir).expect("agent dir");
+  let mut command = eukhe_command();
+  daemon_mode_args(&mut command, &socket, &agent_dir);
+  Daemon::spawn_bound(&mut command, &socket, Duration::from_secs(15))
 }
 
 /// Minimal JSONL supervisor client (`roster_subscribe` / list).
 struct Client {
-    reader: BufReader<UnixStream>,
-    writer: UnixStream,
+  reader: BufReader<UnixStream>,
+  writer: UnixStream,
 }
 
 impl Client {
-    fn connect(socket: &Path) -> Self {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let stream = loop {
-            match eukhe_types::platform::transport::connect_std(socket) {
-                Ok(stream) => break stream,
-                Err(_) if Instant::now() < deadline => {
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-                Err(error) => panic!("connect supervisor: {error}"),
-            }
-        };
-        let write_stream = stream.try_clone().expect("clone socket");
-        let mut client = Client {
-            reader: BufReader::new(stream),
-            writer: write_stream,
-        };
-        let mut hello = String::new();
-        let _ = client.reader.read_line(&mut hello); // daemon_hello
-        client
-    }
-
-    fn send_command(&mut self, id: &str, command: &Value) {
-        let envelope = json!({
-            "type": "command",
-            "id": id,
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "command": command,
-        });
-        let mut line = serde_json::to_string(&envelope).expect("serialize command");
-        line.push('\n');
-        self.writer.write_all(line.as_bytes()).expect("send");
-        self.writer.flush().expect("flush");
-    }
-
-    fn read_line(&mut self) -> Value {
-        let mut line = String::new();
-        let deadline = Instant::now() + Duration::from_secs(15);
-        self.reader
-            .get_mut()
-            .set_read_timeout(Some(Duration::from_millis(100)))
-            .expect("set timeout");
-        loop {
-            match self.reader.read_line(&mut line) {
-                Ok(0) => panic!("supervisor closed the connection"),
-                Ok(_) if line.trim().is_empty() => line.clear(),
-                Ok(_) => return serde_json::from_str(line.trim()).expect("parse response line"),
-                Err(error) => {
-                    assert!(
-                        Instant::now() < deadline,
-                        "timed out waiting for supervisor line: {error}"
-                    );
-                }
-            }
+  fn connect(socket: &Path) -> Self {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let stream = loop {
+      match eukhe_types::platform::transport::connect_std(socket) {
+        Ok(stream) => break stream,
+        Err(_) if Instant::now() < deadline => {
+          std::thread::sleep(Duration::from_millis(20));
         }
-    }
+        Err(error) => panic!("connect supervisor: {error}"),
+      }
+    };
+    let write_stream = stream.try_clone().expect("clone socket");
+    let mut client = Client {
+      reader: BufReader::new(stream),
+      writer: write_stream,
+    };
+    let mut hello = String::new();
+    let _ = client.reader.read_line(&mut hello); // daemon_hello
+    client
+  }
 
-    fn read_response(&mut self, id: &str) -> Value {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        loop {
-            assert!(Instant::now() < deadline, "no response for id {id}");
-            let line = self.read_line();
-            if line.get("id").and_then(|v| v.as_str()) == Some(id) {
-                return line;
-            }
+  fn send_command(&mut self, id: &str, command: &Value) {
+    let envelope = json!({
+        "type": "command",
+        "id": id,
+        "protocol": { "name": "eukhe.daemon", "version": 7 },
+        "command": command,
+    });
+    let mut line = serde_json::to_string(&envelope).expect("serialize command");
+    line.push('\n');
+    self.writer.write_all(line.as_bytes()).expect("send");
+    self.writer.flush().expect("flush");
+  }
+
+  fn read_line(&mut self) -> Value {
+    let mut line = String::new();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    self
+      .reader
+      .get_mut()
+      .set_read_timeout(Some(Duration::from_millis(100)))
+      .expect("set timeout");
+    loop {
+      match self.reader.read_line(&mut line) {
+        Ok(0) => panic!("supervisor closed the connection"),
+        Ok(_) if line.trim().is_empty() => line.clear(),
+        Ok(_) => return serde_json::from_str(line.trim()).expect("parse response line"),
+        Err(error) => {
+          assert!(
+            Instant::now() < deadline,
+            "timed out waiting for supervisor line: {error}"
+          );
         }
+      }
     }
+  }
 
-    /// The full roster snapshot (`roster_subscribe`).
-    fn roster(&mut self, id: &str) -> Vec<Value> {
-        self.send_command(id, &json!({ "type": "roster_subscribe" }));
-        let response = self.read_response(id);
-        assert!(response["success"].as_bool().unwrap_or(false), "{response}");
-        response["data"]["roster"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default()
+  fn read_response(&mut self, id: &str) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+      assert!(Instant::now() < deadline, "no response for id {id}");
+      let line = self.read_line();
+      if line.get("id").and_then(|v| v.as_str()) == Some(id) {
+        return line;
+      }
     }
+  }
+
+  /// The full roster snapshot (`roster_subscribe`).
+  fn roster(&mut self, id: &str) -> Vec<Value> {
+    self.send_command(id, &json!({ "type": "roster_subscribe" }));
+    let response = self.read_response(id);
+    assert!(response["success"].as_bool().unwrap_or(false), "{response}");
+    response["data"]["roster"]
+      .as_array()
+      .cloned()
+      .unwrap_or_default()
+  }
 }
 
 /// One scripted-response script file (the child worker's scripted engine).
 fn write_script(dir: &Path, answer: &str) -> PathBuf {
-    let script = dir.join("script.json");
-    std::fs::write(
-        &script,
-        json!({ "responses": [ { "text": answer, "delayMs": 30 } ] }).to_string(),
-    )
-    .expect("write script");
-    script
+  let script = dir.join("script.json");
+  std::fs::write(
+    &script,
+    json!({ "responses": [ { "text": answer, "delayMs": 30 } ] }).to_string(),
+  )
+  .expect("write script");
+  script
 }
 
 /// The identity of one supervisor-backed parent, keyed like the worker's
@@ -158,116 +159,117 @@ fn write_script(dir: &Path, answer: &str) -> PathBuf {
 /// persisted session id, and its session file.
 #[derive(Clone)]
 struct Parent {
-    active_session_id: String,
-    session_id: String,
-    session_file: String,
+  active_session_id: String,
+  session_id: String,
+  session_file: String,
 }
 
 fn children_host(
-    socket: &Path,
-    agent_dir: &Path,
-    script: &Path,
-    parent: &Parent,
-    depth: u32,
+  socket: &Path,
+  agent_dir: &Path,
+  script: &Path,
+  parent: &Parent,
+  depth: u32,
 ) -> SupervisorChildSessions {
-    let sessions = SupervisorChildSessions::new(
-        Arc::new(SupervisorLink::new(socket.to_path_buf())),
-        agent_dir.to_path_buf(),
-        parent.active_session_id.clone(),
-    );
-    sessions.set_identity(ParentIdentity {
-        rlm_depth: depth,
-        rlm_max_depth: 3,
-        // Off-catalog on purpose: scripted children do not resolve models.
-        model: Some("scripted/faux-1".to_string()),
-        cwd: Some(agent_dir.to_string_lossy().to_string()),
-        session_id: Some(parent.session_id.clone()),
-        session_file: Some(parent.session_file.clone()),
-        thinking: None,
-        child_script: Some(script.to_string_lossy().to_string()),
-    });
-    sessions
+  let sessions = SupervisorChildSessions::new(
+    Arc::new(SupervisorLink::new(socket.to_path_buf())),
+    agent_dir.to_path_buf(),
+    parent.active_session_id.clone(),
+  );
+  sessions.set_identity(ParentIdentity {
+    rlm_depth: depth,
+    rlm_max_depth: 3,
+    // Off-catalog on purpose: scripted children do not resolve models.
+    model: Some("scripted/faux-1".to_string()),
+    cwd: Some(agent_dir.to_string_lossy().to_string()),
+    session_id: Some(parent.session_id.clone()),
+    session_file: Some(parent.session_file.clone()),
+    thinking: None,
+    child_script: Some(script.to_string_lossy().to_string()),
+  });
+  sessions
 }
 
 /// The roster id of the `index`-th spawned child.
 fn child_id(index: u32) -> String {
-    format!("sub-0000000{index}")
+  format!("sub-0000000{index}")
 }
 
 /// Spawn one child through the durable host and admit its task (the
 /// parent's `eukhe.rlm.child` task drives exactly these keyed calls).
 async fn spawn_prompted(
-    host: &SupervisorChildSessions,
-    index: u32,
-    name: &str,
-    prompt: &str,
-    depth: u32,
+  host: &SupervisorChildSessions,
+  index: u32,
+  name: &str,
+  prompt: &str,
+  depth: u32,
 ) {
-    let child = host
-        .spawn(RlmChildSpawnRequest {
-            idempotency_key: format!("rlm:{index}:spawn"),
-            child: RlmChildIdentity {
-                rlm_child_id: child_id(index),
-                session_id: format!("0{index}000000-0000-4000-8000-00000000000{index}"),
-            },
-            name: name.to_string(),
-            prompt: prompt.to_string(),
-            model: None,
-            thinking: None,
-            depth,
-            max_depth: 3,
-            spawned_by_request_id: None,
-            parent_task_id: index.to_string(),
-            workspace: eukhe_core::child_workspace::WorkspaceMode::Shared,
-            worker: false,
-            acceptance: None,
-            tree: None,
-        })
-        .await
-        .expect("spawn child");
-    host.prompt(RlmChildPromptRequest::task(
-        format!("rlm:{index}:prompt"),
-        child.session_id,
-        child_id(index),
-        prompt.to_string(),
+  let child = host
+    .spawn(RlmChildSpawnRequest {
+      idempotency_key: format!("rlm:{index}:spawn"),
+      child: RlmChildIdentity {
+        rlm_child_id: child_id(index),
+        session_id: format!("0{index}000000-0000-4000-8000-00000000000{index}"),
+      },
+      name: name.to_string(),
+      prompt: prompt.to_string(),
+      model: None,
+      thinking: None,
+      depth,
+      max_depth: 3,
+      spawned_by_request_id: None,
+      parent_task_id: index.to_string(),
+      workspace: eukhe_core::child_workspace::WorkspaceMode::Shared,
+      worker: false,
+      acceptance: None,
+      tree: None,
+    })
+    .await
+    .expect("spawn child");
+  host
+    .prompt(RlmChildPromptRequest::task(
+      format!("rlm:{index}:prompt"),
+      child.session_id,
+      child_id(index),
+      prompt.to_string(),
     ))
     .await
     .expect("prompt child");
 }
 
 fn wait_until<T>(deadline: Duration, mut probe: impl FnMut() -> Option<T>) -> T {
-    let deadline = Instant::now() + deadline;
-    loop {
-        if let Some(value) = probe() {
-            return value;
-        }
-        assert!(Instant::now() < deadline, "condition never became true");
-        std::thread::sleep(Duration::from_millis(50));
+  let deadline = Instant::now() + deadline;
+  loop {
+    if let Some(value) = probe() {
+      return value;
     }
+    assert!(Instant::now() < deadline, "condition never became true");
+    std::thread::sleep(Duration::from_millis(50));
+  }
 }
 
 /// The summary value of one roster entry (the wire shape the TUI walks).
 fn entry_summary(entry: &Value) -> &Value {
-    entry.get("summary").unwrap_or(entry)
+  entry.get("summary").unwrap_or(entry)
 }
 
 fn entry_field<'a>(entry: &'a Value, field: &str) -> Option<&'a str> {
-    entry_summary(entry)
-        .get(field)
-        .and_then(Value::as_str)
-        .filter(|value| !value.is_empty())
+  entry_summary(entry)
+    .get(field)
+    .and_then(Value::as_str)
+    .filter(|value| !value.is_empty())
 }
 
 /// The parent keys of one roster entry (TS `getParentKeys`).
 fn entry_parent_keys(entry: &Value) -> Vec<String> {
-    [
-        entry_field(entry, "parentActiveSessionId").map(|id| format!("active:{id}")),
-        entry_field(entry, "parentSessionId").map(|id| format!("session:{id}")),
-        entry_field(entry, "parentSessionPath").map(|file| format!("file:{file}")),
-    ]
-    .into_iter()
-    .flatten()
-    .collect()
+  [
+    entry_field(entry, "parentActiveSessionId").map(|id| format!("active:{id}")),
+    entry_field(entry, "parentSessionId").map(|id| format!("session:{id}")),
+    entry_field(entry, "parentSessionPath").map(|file| format!("file:{file}")),
+  ]
+  .into_iter()
+  .flatten()
+  .collect()
 }
 
 /// A root session spawns a child, the child spawns a grandchild, and every
@@ -276,102 +278,102 @@ fn entry_parent_keys(entry: &Value) -> Vec<String> {
 /// and the grandchild's roster row links to its parent's live ids.
 #[tokio::test]
 async fn a_two_level_spawn_counts_the_whole_tree() {
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let agent_dir = dir.path().join("agent");
-    let supervisor = spawn_supervisor(dir.path());
-    let mut client = Client::connect(&supervisor.socket);
-    let script = write_script(dir.path(), "child answer");
-    let root = Parent {
-        active_session_id: "root-active-id".to_string(),
-        session_id: "root-session-uuid".to_string(),
-        session_file: agent_dir.join("root.jsonl").to_string_lossy().to_string(),
-    };
-    let root_host = children_host(&supervisor.socket, &agent_dir, &script, &root, 0);
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let agent_dir = dir.path().join("agent");
+  let supervisor = spawn_supervisor(dir.path());
+  let mut client = Client::connect(&supervisor.socket);
+  let script = write_script(dir.path(), "child answer");
+  let root = Parent {
+    active_session_id: "root-active-id".to_string(),
+    session_id: "root-session-uuid".to_string(),
+    session_file: agent_dir.join("root.jsonl").to_string_lossy().to_string(),
+  };
+  let root_host = children_host(&supervisor.socket, &agent_dir, &script, &root, 0);
 
-    // The root spawns its child (depth 1).
-    spawn_prompted(&root_host, 1, "worker-b", "ship the lane", 1).await;
+  // The root spawns its child (depth 1).
+  spawn_prompted(&root_host, 1, "worker-b", "ship the lane", 1).await;
 
-    // The child's roster row carries the live ids its own spawns key by.
-    let child_row = wait_until(Duration::from_secs(15), || {
-        let roster = client.roster("rs1");
-        roster
-            .iter()
-            .find(|entry| entry_field(entry, "rlmChildId") == Some(child_id(1).as_str()))
-            .cloned()
+  // The child's roster row carries the live ids its own spawns key by.
+  let child_row = wait_until(Duration::from_secs(15), || {
+    let roster = client.roster("rs1");
+    roster
+      .iter()
+      .find(|entry| entry_field(entry, "rlmChildId") == Some(child_id(1).as_str()))
+      .cloned()
+  });
+  let child = Parent {
+    active_session_id: entry_field(&child_row, "activeSessionId")
+      .expect("child active id")
+      .to_string(),
+    session_id: entry_field(&child_row, "sessionId")
+      .expect("child session id")
+      .to_string(),
+    session_file: entry_field(&child_row, "sessionFile")
+      .expect("child session file")
+      .to_string(),
+  };
+
+  // The child spawns its own child (the root's grandchild, depth 2),
+  // through the same supervisor-backed host bound to the child's ids.
+  let child_host = children_host(&supervisor.socket, &agent_dir, &script, &child, 1);
+  spawn_prompted(&child_host, 2, "worker-c", "audit the lane", 2).await;
+
+  // The grandchild's roster row appears with its parent linkage.
+  let grandchild_row = wait_until(Duration::from_secs(15), || {
+    let roster = client.roster("rs2");
+    roster
+      .iter()
+      .find(|entry| entry_field(entry, "rlmChildId") == Some(child_id(2).as_str()))
+      .cloned()
+  });
+  assert_eq!(
+    entry_summary(&grandchild_row)
+      .get("rlmDepth")
+      .and_then(Value::as_u64),
+    Some(2),
+    "the grandchild runs at depth 2"
+  );
+  let grandchild_parent_keys = entry_parent_keys(&grandchild_row);
+  assert!(
+    grandchild_parent_keys.contains(&format!("active:{}", child.active_session_id)),
+    "the grandchild links to its parent's live id: {grandchild_parent_keys:?}"
+  );
+  assert!(
+    grandchild_parent_keys.contains(&format!("file:{}", child.session_file)),
+    "the grandchild links to its parent's session file: {grandchild_parent_keys:?}"
+  );
+
+  // The summary-box walk over the live roster counts the whole subtree:
+  // the root sees both descendants, the child sees its own child.
+  let roster = client.roster("rs3");
+  let root_identity = SessionIdentity::new(
+    Some(root.active_session_id.clone()),
+    Some(root.session_id.clone()),
+    Some(root.session_file.clone()),
+  );
+  let root_counts = count_descendants(&roster, &root_identity);
+  assert_eq!(root_counts.total, 2, "one child and one grandchild");
+  let child_identity = SessionIdentity::new(
+    Some(child.active_session_id.clone()),
+    Some(child.session_id.clone()),
+    Some(child.session_file.clone()),
+  );
+  let child_counts = count_descendants(&roster, &child_identity);
+  assert_eq!(child_counts.total, 1, "the child sees its own child");
+
+  // Both child rows settle with their scripted answers.
+  wait_until(Duration::from_secs(20), || {
+    let roster = client.roster("rs4");
+    let child_settled = roster.iter().any(|entry| {
+      entry_field(entry, "rlmChildId") == Some(child_id(1).as_str())
+        && entry.get("status").and_then(Value::as_str) == Some("idle")
     });
-    let child = Parent {
-        active_session_id: entry_field(&child_row, "activeSessionId")
-            .expect("child active id")
-            .to_string(),
-        session_id: entry_field(&child_row, "sessionId")
-            .expect("child session id")
-            .to_string(),
-        session_file: entry_field(&child_row, "sessionFile")
-            .expect("child session file")
-            .to_string(),
-    };
-
-    // The child spawns its own child (the root's grandchild, depth 2),
-    // through the same supervisor-backed host bound to the child's ids.
-    let child_host = children_host(&supervisor.socket, &agent_dir, &script, &child, 1);
-    spawn_prompted(&child_host, 2, "worker-c", "audit the lane", 2).await;
-
-    // The grandchild's roster row appears with its parent linkage.
-    let grandchild_row = wait_until(Duration::from_secs(15), || {
-        let roster = client.roster("rs2");
-        roster
-            .iter()
-            .find(|entry| entry_field(entry, "rlmChildId") == Some(child_id(2).as_str()))
-            .cloned()
+    let grandchild_settled = roster.iter().any(|entry| {
+      entry_field(entry, "rlmChildId") == Some(child_id(2).as_str())
+        && entry.get("status").and_then(Value::as_str) == Some("idle")
     });
-    assert_eq!(
-        entry_summary(&grandchild_row)
-            .get("rlmDepth")
-            .and_then(Value::as_u64),
-        Some(2),
-        "the grandchild runs at depth 2"
-    );
-    let grandchild_parent_keys = entry_parent_keys(&grandchild_row);
-    assert!(
-        grandchild_parent_keys.contains(&format!("active:{}", child.active_session_id)),
-        "the grandchild links to its parent's live id: {grandchild_parent_keys:?}"
-    );
-    assert!(
-        grandchild_parent_keys.contains(&format!("file:{}", child.session_file)),
-        "the grandchild links to its parent's session file: {grandchild_parent_keys:?}"
-    );
-
-    // The summary-box walk over the live roster counts the whole subtree:
-    // the root sees both descendants, the child sees its own child.
-    let roster = client.roster("rs3");
-    let root_identity = SessionIdentity::new(
-        Some(root.active_session_id.clone()),
-        Some(root.session_id.clone()),
-        Some(root.session_file.clone()),
-    );
-    let root_counts = count_descendants(&roster, &root_identity);
-    assert_eq!(root_counts.total, 2, "one child and one grandchild");
-    let child_identity = SessionIdentity::new(
-        Some(child.active_session_id.clone()),
-        Some(child.session_id.clone()),
-        Some(child.session_file.clone()),
-    );
-    let child_counts = count_descendants(&roster, &child_identity);
-    assert_eq!(child_counts.total, 1, "the child sees its own child");
-
-    // Both child rows settle with their scripted answers.
-    wait_until(Duration::from_secs(20), || {
-        let roster = client.roster("rs4");
-        let child_settled = roster.iter().any(|entry| {
-            entry_field(entry, "rlmChildId") == Some(child_id(1).as_str())
-                && entry.get("status").and_then(Value::as_str) == Some("idle")
-        });
-        let grandchild_settled = roster.iter().any(|entry| {
-            entry_field(entry, "rlmChildId") == Some(child_id(2).as_str())
-                && entry.get("status").and_then(Value::as_str) == Some("idle")
-        });
-        child_settled
-            .then_some(grandchild_settled)
-            .filter(|both| *both)
-    });
+    child_settled
+      .then_some(grandchild_settled)
+      .filter(|both| *both)
+  });
 }

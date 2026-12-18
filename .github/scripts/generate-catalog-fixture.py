@@ -25,12 +25,12 @@ import models_dev  # noqa: E402
 
 
 def main() -> None:
-    text = models_dev.bundled_catalog_text()
-    models_dev.FIXTURE.write_text(text)
-    models = json.loads(text)["models"]
-    providers = {model["provider"] for model in models}
-    print(f"{models_dev.FIXTURE}: {len(models)} models, {len(providers)} providers")
+  text = models_dev.bundled_catalog_text()
+  models_dev.FIXTURE.write_text(text)
+  models = json.loads(text)["models"]
+  providers = {model["provider"] for model in models}
+  print(f"{models_dev.FIXTURE}: {len(models)} models, {len(providers)} providers")
 
 
 if __name__ == "__main__":
-    main()
+  main()

@@ -21,12 +21,12 @@ const ALL_SELECTOR: u64 = 0;
 /// Where a role's model comes from (`bend/model_roles.bend` `Src`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RoleSource {
-    /// The role's own setting.
-    Own,
-    /// The all-roles setting (`modelRoles.all`).
-    All,
-    /// The role's default (its chain, the session model, ...).
-    Default,
+  /// The role's own setting.
+  Own,
+  /// The all-roles setting (`modelRoles.all`).
+  All,
+  /// The role's default (its chain, the session model, ...).
+  Default,
 }
 
 /// The source of every role, in `ModelRole::ALL` order, from the compiled
@@ -40,94 +40,94 @@ pub enum RoleSource {
 /// role's setting, an all-roles row naming another selector than the
 /// all-roles one.
 pub fn role_sources(
-    own: impl Fn(ModelRole) -> bool,
-    all: bool,
+  own: impl Fn(ModelRole) -> bool,
+  all: bool,
 ) -> Result<Vec<(ModelRole, RoleSource)>, Error> {
-    let mut request = Writer::new();
-    for (id, role) in (1u64..).zip(ModelRole::ALL) {
-        request.optional(own(role).then_some(id), Writer::nat);
-    }
-    request.optional(all.then_some(ALL_SELECTOR), Writer::nat);
-    Entry::ModelRoles.query(&mut request, |reader| {
-        reader.exact_count(ModelRole::ALL.len(), "one row per model role")?;
-        let mut rows = Vec::with_capacity(ModelRole::ALL.len());
-        for (tag, role) in (0u32..).zip(ModelRole::ALL) {
-            if reader.tag()? != tag {
-                return Err(WireError::malformed(
-                    "the model roles in ModelRole::ALL order",
-                ));
-            }
-            let source = match reader.tag_of(3, "a model role source")? {
-                0 => {
-                    if reader.nat()? != u64::from(tag) + 1 {
-                        return Err(WireError::malformed("the role's own selector"));
-                    }
-                    RoleSource::Own
-                }
-                1 => {
-                    if reader.nat()? != ALL_SELECTOR {
-                        return Err(WireError::malformed("the all-roles selector"));
-                    }
-                    RoleSource::All
-                }
-                // `tag_of` answers a tag below 3: this is 2.
-                _ => RoleSource::Default,
-            };
-            rows.push((role, source));
+  let mut request = Writer::new();
+  for (id, role) in (1u64..).zip(ModelRole::ALL) {
+    request.optional(own(role).then_some(id), Writer::nat);
+  }
+  request.optional(all.then_some(ALL_SELECTOR), Writer::nat);
+  Entry::ModelRoles.query(&mut request, |reader| {
+    reader.exact_count(ModelRole::ALL.len(), "one row per model role")?;
+    let mut rows = Vec::with_capacity(ModelRole::ALL.len());
+    for (tag, role) in (0u32..).zip(ModelRole::ALL) {
+      if reader.tag()? != tag {
+        return Err(WireError::malformed(
+          "the model roles in ModelRole::ALL order",
+        ));
+      }
+      let source = match reader.tag_of(3, "a model role source")? {
+        0 => {
+          if reader.nat()? != u64::from(tag) + 1 {
+            return Err(WireError::malformed("the role's own selector"));
+          }
+          RoleSource::Own
         }
-        Ok(rows)
-    })
+        1 => {
+          if reader.nat()? != ALL_SELECTOR {
+            return Err(WireError::malformed("the all-roles selector"));
+          }
+          RoleSource::All
+        }
+        // `tag_of` answers a tag below 3: this is 2.
+        _ => RoleSource::Default,
+      };
+      rows.push((role, source));
+    }
+    Ok(rows)
+  })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+  use super::*;
 
-    /// The table pairs every role, in order, with `source(role)`.
-    fn table(source: impl Fn(ModelRole) -> RoleSource) -> Vec<(ModelRole, RoleSource)> {
-        ModelRole::ALL
-            .into_iter()
-            .map(|role| (role, source(role)))
-            .collect()
-    }
+  /// The table pairs every role, in order, with `source(role)`.
+  fn table(source: impl Fn(ModelRole) -> RoleSource) -> Vec<(ModelRole, RoleSource)> {
+    ModelRole::ALL
+      .into_iter()
+      .map(|role| (role, source(role)))
+      .collect()
+  }
 
-    /// The sources come from the compiled core: nothing set is every
-    /// default; the all-roles setting alone reaches every role but speech
-    /// and dictation; every own setting wins over it; a chat own setting
-    /// beside the all-roles setting keeps the chat on its own model.
-    #[test]
-    fn the_core_decides_every_role_source() {
-        let local = |role: ModelRole| matches!(role, ModelRole::Speech | ModelRole::Dictation);
-        assert_eq!(
-            [
-                role_sources(|_| false, /*all*/ false).unwrap(),
-                role_sources(|_| false, /*all*/ true).unwrap(),
-                role_sources(|_| true, /*all*/ true).unwrap(),
-                role_sources(|role| role == ModelRole::Chat, /*all*/ true).unwrap(),
-            ],
-            [
-                table(|_| RoleSource::Default),
-                table(|role| if local(role) {
-                    RoleSource::Default
-                } else {
-                    RoleSource::All
-                }),
-                table(|_| RoleSource::Own),
-                table(|role| match role {
-                    ModelRole::Chat => RoleSource::Own,
-                    ModelRole::Speech | ModelRole::Dictation => RoleSource::Default,
-                    ModelRole::Memory
-                    | ModelRole::Auxiliary
-                    | ModelRole::Image
-                    | ModelRole::Subagent
-                    | ModelRole::Worker
-                    | ModelRole::Gateway
-                    | ModelRole::Query
-                    | ModelRole::Titles
-                    | ModelRole::Judge
-                    | ModelRole::Translate => RoleSource::All,
-                }),
-            ]
-        );
-    }
+  /// The sources come from the compiled core: nothing set is every
+  /// default; the all-roles setting alone reaches every role but speech
+  /// and dictation; every own setting wins over it; a chat own setting
+  /// beside the all-roles setting keeps the chat on its own model.
+  #[test]
+  fn the_core_decides_every_role_source() {
+    let local = |role: ModelRole| matches!(role, ModelRole::Speech | ModelRole::Dictation);
+    assert_eq!(
+      [
+        role_sources(|_| false, /*all*/ false).unwrap(),
+        role_sources(|_| false, /*all*/ true).unwrap(),
+        role_sources(|_| true, /*all*/ true).unwrap(),
+        role_sources(|role| role == ModelRole::Chat, /*all*/ true).unwrap(),
+      ],
+      [
+        table(|_| RoleSource::Default),
+        table(|role| if local(role) {
+          RoleSource::Default
+        } else {
+          RoleSource::All
+        }),
+        table(|_| RoleSource::Own),
+        table(|role| match role {
+          ModelRole::Chat => RoleSource::Own,
+          ModelRole::Speech | ModelRole::Dictation => RoleSource::Default,
+          ModelRole::Memory
+          | ModelRole::Auxiliary
+          | ModelRole::Image
+          | ModelRole::Subagent
+          | ModelRole::Worker
+          | ModelRole::Gateway
+          | ModelRole::Query
+          | ModelRole::Titles
+          | ModelRole::Judge
+          | ModelRole::Translate => RoleSource::All,
+        }),
+      ]
+    );
+  }
 }

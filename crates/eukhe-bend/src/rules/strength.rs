@@ -15,32 +15,32 @@ use crate::{Entry, Error};
 /// What the owner asks of a check (`St.Bar`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Bar {
-    /// A judge or the intent check: no code to break for it.
-    Exempt,
-    /// The owner waived the check's strength (`--strength 0`).
-    Waived,
-    /// The check must catch at least `pct` percent of the breaks.
-    Needs { pct: u64 },
+  /// A judge or the intent check: no code to break for it.
+  Exempt,
+  /// The owner waived the check's strength (`--strength 0`).
+  Waived,
+  /// The check must catch at least `pct` percent of the breaks.
+  Needs { pct: u64 },
 }
 
 /// What the verifier measured for a check (`St.Mark`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mark {
-    Unmeasured,
-    /// The breaks caught, run and planned on the state `at`.
-    Measured {
-        caught: u64,
-        ran: u64,
-        planned: u64,
-        at: u64,
-    },
+  Unmeasured,
+  /// The breaks caught, run and planned on the state `at`.
+  Measured {
+    caught: u64,
+    ran: u64,
+    planned: u64,
+    at: u64,
+  },
 }
 
 /// One check: the owner's bar and the verifier's mark (`St.Gauge`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Gauge {
-    pub bar: Bar,
-    pub mark: Mark,
+  pub bar: Bar,
+  pub mark: Mark,
 }
 
 /// The largest share the compiled core is asked, in percent. A check
@@ -55,139 +55,139 @@ pub const SHARE_MAX: u64 = 101;
 pub const COUNT_MAX: u64 = 999_999_999_999;
 
 impl Mark {
-    /// The mark as the compiled core reads it: the counts at most
-    /// [`COUNT_MAX`], the state at most `NAT_MAX`.
-    #[must_use]
-    pub fn bounded(self) -> Self {
-        match self {
-            Mark::Unmeasured => Mark::Unmeasured,
-            Mark::Measured {
-                caught,
-                ran,
-                planned,
-                at,
-            } => Mark::Measured {
-                caught: caught.min(COUNT_MAX),
-                ran: ran.min(COUNT_MAX),
-                planned: planned.min(COUNT_MAX),
-                at: at.min(NAT_MAX),
-            },
-        }
+  /// The mark as the compiled core reads it: the counts at most
+  /// [`COUNT_MAX`], the state at most `NAT_MAX`.
+  #[must_use]
+  pub fn bounded(self) -> Self {
+    match self {
+      Mark::Unmeasured => Mark::Unmeasured,
+      Mark::Measured {
+        caught,
+        ran,
+        planned,
+        at,
+      } => Mark::Measured {
+        caught: caught.min(COUNT_MAX),
+        ran: ran.min(COUNT_MAX),
+        planned: planned.min(COUNT_MAX),
+        at: at.min(NAT_MAX),
+      },
     }
+  }
 
-    fn write(self, request: &mut Writer) {
-        match self.bounded() {
-            Mark::Unmeasured => request.tag(0),
-            Mark::Measured {
-                caught,
-                ran,
-                planned,
-                at,
-            } => request.tag(1).nat(caught).nat(ran).nat(planned).nat(at),
-        };
-    }
+  fn write(self, request: &mut Writer) {
+    match self.bounded() {
+      Mark::Unmeasured => request.tag(0),
+      Mark::Measured {
+        caught,
+        ran,
+        planned,
+        at,
+      } => request.tag(1).nat(caught).nat(ran).nat(planned).nat(at),
+    };
+  }
 }
 
 impl Gauge {
-    /// The gauge as the compiled core reads it and [`record`] answers it:
-    /// the share at most [`SHARE_MAX`], the mark [`Mark::bounded`]. Every
-    /// decision on it is the decision on the gauge itself.
-    #[must_use]
-    pub fn bounded(self) -> Self {
-        Gauge {
-            bar: match self.bar {
-                Bar::Needs { pct } => Bar::Needs {
-                    pct: pct.min(SHARE_MAX),
-                },
-                bar => bar,
-            },
-            mark: self.mark.bounded(),
-        }
+  /// The gauge as the compiled core reads it and [`record`] answers it:
+  /// the share at most [`SHARE_MAX`], the mark [`Mark::bounded`]. Every
+  /// decision on it is the decision on the gauge itself.
+  #[must_use]
+  pub fn bounded(self) -> Self {
+    Gauge {
+      bar: match self.bar {
+        Bar::Needs { pct } => Bar::Needs {
+          pct: pct.min(SHARE_MAX),
+        },
+        bar => bar,
+      },
+      mark: self.mark.bounded(),
     }
+  }
 
-    pub(super) fn write(self, request: &mut Writer) {
-        match self.bar {
-            Bar::Exempt => request.tag(0),
-            Bar::Waived => request.tag(1),
-            Bar::Needs { pct } => request.tag(2).nat(pct.min(SHARE_MAX)),
-        };
-        self.mark.write(request);
-    }
+  pub(super) fn write(self, request: &mut Writer) {
+    match self.bar {
+      Bar::Exempt => request.tag(0),
+      Bar::Waived => request.tag(1),
+      Bar::Needs { pct } => request.tag(2).nat(pct.min(SHARE_MAX)),
+    };
+    self.mark.write(request);
+  }
 
-    fn read(reader: &mut Reader<'_>) -> Result<Self, WireError> {
-        let bar = match reader.tag_of(3, "a bar")? {
-            0 => Bar::Exempt,
-            1 => Bar::Waived,
-            // `tag_of` answers a tag below 3: this is 2.
-            _ => Bar::Needs { pct: reader.nat()? },
-        };
-        let mark = match reader.tag_of(2, "a mark")? {
-            0 => Mark::Unmeasured,
-            // `tag_of` answers a tag below 2: this is 1.
-            _ => Mark::Measured {
-                caught: reader.nat()?,
-                ran: reader.nat()?,
-                planned: reader.nat()?,
-                at: reader.nat()?,
-            },
-        };
-        Ok(Gauge { bar, mark })
-    }
+  fn read(reader: &mut Reader<'_>) -> Result<Self, WireError> {
+    let bar = match reader.tag_of(3, "a bar")? {
+      0 => Bar::Exempt,
+      1 => Bar::Waived,
+      // `tag_of` answers a tag below 3: this is 2.
+      _ => Bar::Needs { pct: reader.nat()? },
+    };
+    let mark = match reader.tag_of(2, "a mark")? {
+      0 => Mark::Unmeasured,
+      // `tag_of` answers a tag below 2: this is 1.
+      _ => Mark::Measured {
+        caught: reader.nat()?,
+        ran: reader.nat()?,
+        planned: reader.nat()?,
+        at: reader.nat()?,
+      },
+    };
+    Ok(Gauge { bar, mark })
+  }
 }
 
 pub(super) fn write_gauges(request: &mut Writer, gauges: &[Gauge]) {
-    request.list(gauges, |w, gauge| {
-        gauge.write(w);
-    });
+  request.list(gauges, |w, gauge| {
+    gauge.write(w);
+  });
 }
 
 /// The strength of a check on a state (`St.Strength`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Strength {
-    /// Shown to catch at least the owner's share of the breaks.
-    Strong,
-    /// It caught less, or there was nothing to break.
-    Weak,
-    /// Not measured on this state, or the measurement was cut short.
-    Unshown,
-    /// Exempt or waived.
-    Free,
+  /// Shown to catch at least the owner's share of the breaks.
+  Strong,
+  /// It caught less, or there was nothing to break.
+  Weak,
+  /// Not measured on this state, or the measurement was cut short.
+  Unshown,
+  /// Exempt or waived.
+  Free,
 }
 
 /// The label of a result (`St.Label`): verify's four, and not certified.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Label {
-    Verified,
-    Failed,
-    Unverified,
-    /// Checks passed, unconfined; done certified.
-    Passed,
-    /// Every check confirmed, but not shown to catch broken code.
-    Uncertified,
+  Verified,
+  Failed,
+  Unverified,
+  /// Checks passed, unconfined; done certified.
+  Passed,
+  /// Every check confirmed, but not shown to catch broken code.
+  Uncertified,
 }
 
 impl Label {
-    pub(super) fn read(reader: &mut Reader<'_>) -> Result<Self, WireError> {
-        reader.choice(
-            "a label",
-            &[
-                Self::Verified,
-                Self::Failed,
-                Self::Unverified,
-                Self::Passed,
-                Self::Uncertified,
-            ],
-        )
-    }
+  pub(super) fn read(reader: &mut Reader<'_>) -> Result<Self, WireError> {
+    reader.choice(
+      "a label",
+      &[
+        Self::Verified,
+        Self::Failed,
+        Self::Unverified,
+        Self::Passed,
+        Self::Uncertified,
+      ],
+    )
+  }
 }
 
 /// The verifier's step after verify ended a claim (`St.Step`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
-    /// Break the code and run the check at `index` on the broken copies.
-    Measure { index: u64 },
-    /// End the claim with this label.
-    End(Label),
+  /// Break the code and run the check at `index` on the broken copies.
+  Measure { index: u64 },
+  /// End the claim with this label.
+  End(Label),
 }
 
 /// The verifier's step after verify ended a claim with `ended` on the
@@ -198,18 +198,18 @@ pub enum Step {
 ///
 /// A compiled-core failure or a malformed reply (an inconsistent build).
 pub fn settle(ended: VerifyLabel, now: u64, gauges: &[Gauge]) -> Result<Step, Error> {
-    let mut request = Writer::new();
-    request.tag(0).tag(ended.tag()).nat(now.min(NAT_MAX));
-    write_gauges(&mut request, gauges);
-    Entry::Strength.query(&mut request, |reader| {
-        Ok(match reader.tag_of(2, "a strength step")? {
-            0 => Step::Measure {
-                index: reader.nat()?,
-            },
-            // `tag_of` answers a tag below 2: this is 1.
-            _ => Step::End(Label::read(reader)?),
-        })
+  let mut request = Writer::new();
+  request.tag(0).tag(ended.tag()).nat(now.min(NAT_MAX));
+  write_gauges(&mut request, gauges);
+  Entry::Strength.query(&mut request, |reader| {
+    Ok(match reader.tag_of(2, "a strength step")? {
+      0 => Step::Measure {
+        index: reader.nat()?,
+      },
+      // `tag_of` answers a tag below 2: this is 1.
+      _ => Step::End(Label::read(reader)?),
     })
+  })
 }
 
 /// The label of a result whose verify label is `label` on the state `now`.
@@ -218,10 +218,10 @@ pub fn settle(ended: VerifyLabel, now: u64, gauges: &[Gauge]) -> Result<Step, Er
 ///
 /// A compiled-core failure or a malformed reply (an inconsistent build).
 pub fn label(label: VerifyLabel, now: u64, gauges: &[Gauge]) -> Result<Label, Error> {
-    let mut request = Writer::new();
-    request.tag(1).tag(label.tag()).nat(now.min(NAT_MAX));
-    write_gauges(&mut request, gauges);
-    Entry::Strength.query(&mut request, Label::read)
+  let mut request = Writer::new();
+  request.tag(1).tag(label.tag()).nat(now.min(NAT_MAX));
+  write_gauges(&mut request, gauges);
+  Entry::Strength.query(&mut request, Label::read)
 }
 
 /// The exit code of a headless run whose own code is `base`: verify's, and
@@ -232,11 +232,11 @@ pub fn label(label: VerifyLabel, now: u64, gauges: &[Gauge]) -> Result<Label, Er
 ///
 /// A compiled-core failure or a malformed reply (an inconsistent build).
 pub fn exit(base: u64, now: u64, slots: &[Slot], gauges: &[Gauge]) -> Result<u64, Error> {
-    let mut request = Writer::new();
-    request.tag(2).nat(base.min(NAT_MAX)).nat(now.min(NAT_MAX));
-    write_slots(&mut request, slots);
-    write_gauges(&mut request, gauges);
-    Entry::Strength.query(&mut request, crate::wire::read_nat)
+  let mut request = Writer::new();
+  request.tag(2).nat(base.min(NAT_MAX)).nat(now.min(NAT_MAX));
+  write_slots(&mut request, slots);
+  write_gauges(&mut request, gauges);
+  Entry::Strength.query(&mut request, crate::wire::read_nat)
 }
 
 /// Record `mark` for check `index` as `who`: whether it is admitted (only
@@ -246,20 +246,20 @@ pub fn exit(base: u64, now: u64, slots: &[Slot], gauges: &[Gauge]) -> Result<u64
 ///
 /// A compiled-core failure or a malformed reply (an inconsistent build).
 pub fn record(
-    who: Actor,
-    index: u64,
-    mark: Mark,
-    gauges: &[Gauge],
+  who: Actor,
+  index: u64,
+  mark: Mark,
+  gauges: &[Gauge],
 ) -> Result<(bool, Vec<Gauge>), Error> {
-    let mut request = Writer::new();
-    request.tag(3).tag(who.tag()).nat(index.min(NAT_MAX));
-    mark.write(&mut request);
-    write_gauges(&mut request, gauges);
-    Entry::Strength.query(&mut request, |reader| {
-        let admitted = reader.bool()?;
-        let after = reader.list(Gauge::read)?;
-        Ok((admitted, after))
-    })
+  let mut request = Writer::new();
+  request.tag(3).tag(who.tag()).nat(index.min(NAT_MAX));
+  mark.write(&mut request);
+  write_gauges(&mut request, gauges);
+  Entry::Strength.query(&mut request, |reader| {
+    let admitted = reader.bool()?;
+    let after = reader.list(Gauge::read)?;
+    Ok((admitted, after))
+  })
 }
 
 /// The strength of `gauge` on the state `now`.
@@ -268,143 +268,143 @@ pub fn record(
 ///
 /// A compiled-core failure or a malformed reply (an inconsistent build).
 pub fn strength(now: u64, gauge: Gauge) -> Result<Strength, Error> {
-    let mut request = Writer::new();
-    request.tag(4).nat(now.min(NAT_MAX));
-    gauge.write(&mut request);
-    Entry::Strength.query(&mut request, |reader| {
-        reader.choice(
-            "a strength",
-            &[
-                Strength::Strong,
-                Strength::Weak,
-                Strength::Unshown,
-                Strength::Free,
-            ],
-        )
-    })
+  let mut request = Writer::new();
+  request.tag(4).nat(now.min(NAT_MAX));
+  gauge.write(&mut request);
+  Entry::Strength.query(&mut request, |reader| {
+    reader.choice(
+      "a strength",
+      &[
+        Strength::Strong,
+        Strength::Weak,
+        Strength::Unshown,
+        Strength::Free,
+      ],
+    )
+  })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::verify::Verdict;
-    use super::*;
+  use super::super::verify::Verdict;
+  use super::*;
 
-    fn needs(mark: Mark) -> Gauge {
-        Gauge {
-            bar: Bar::Needs { pct: 80 },
-            mark,
-        }
+  fn needs(mark: Mark) -> Gauge {
+    Gauge {
+      bar: Bar::Needs { pct: 80 },
+      mark,
     }
+  }
 
-    fn measured(caught: u64, ran: u64, at: u64) -> Mark {
-        Mark::Measured {
-            caught,
-            ran,
-            planned: ran,
-            at,
-        }
+  fn measured(caught: u64, ran: u64, at: u64) -> Mark {
+    Mark::Measured {
+      caught,
+      ran,
+      planned: ran,
+      at,
     }
+  }
 
-    const JUDGE: Gauge = Gauge {
-        bar: Bar::Exempt,
-        mark: Mark::Unmeasured,
+  const JUDGE: Gauge = Gauge {
+    bar: Bar::Exempt,
+    mark: Mark::Unmeasured,
+  };
+
+  /// A passed claim measures its gauged checks through the compiled core,
+  /// then ends certified only when they caught their share of the breaks.
+  #[test]
+  fn a_passed_claim_is_done_only_when_its_checks_caught_the_breaks() {
+    let open = [JUDGE, needs(Mark::Unmeasured)];
+    assert_eq!(
+      settle(VerifyLabel::Passed, 7, &open).expect("settle"),
+      Step::Measure { index: 1 }
+    );
+    // The worker records nothing.
+    assert_eq!(
+      record(Actor::Worker, 1, measured(24, 24, 7), &open).expect("record"),
+      (false, open.to_vec())
+    );
+    let (admitted, strong) =
+      record(Actor::Verifier, 1, measured(23, 24, 7), &open).expect("record");
+    assert!(admitted);
+    assert_eq!(
+      settle(VerifyLabel::Passed, 7, &strong).expect("settle"),
+      Step::End(Label::Passed)
+    );
+    let weak = [JUDGE, needs(measured(0, 12, 7))];
+    assert_eq!(
+      [
+        settle(VerifyLabel::Passed, 7, &weak).expect("settle"),
+        settle(VerifyLabel::Failed, 7, &open).expect("settle"),
+        settle(VerifyLabel::Passed, 7, &[JUDGE]).expect("settle"),
+      ],
+      [
+        Step::End(Label::Uncertified),
+        Step::End(Label::Failed),
+        Step::End(Label::Uncertified),
+      ]
+    );
+    assert_eq!(
+      [
+        strength(7, needs(measured(23, 24, 7))).expect("strength"),
+        strength(7, needs(measured(0, 12, 7))).expect("strength"),
+        strength(8, needs(measured(24, 24, 7))).expect("strength"),
+        strength(7, JUDGE).expect("strength"),
+      ],
+      [
+        Strength::Strong,
+        Strength::Weak,
+        Strength::Unshown,
+        Strength::Free
+      ]
+    );
+    assert_eq!(
+      label(VerifyLabel::Passed, 7, &weak).expect("label"),
+      Label::Uncertified
+    );
+  }
+
+  /// A run whose checks passed without being shown to catch broken code
+  /// exits 3; certified it keeps its code; a failure keeps its own.
+  #[test]
+  fn an_uncertified_run_exits_three() {
+    let confirmed = [Slot::Judged {
+      verdict: Verdict::Confirmed,
+      at: 7,
+    }];
+    assert_eq!(
+      [
+        exit(0, 7, &confirmed, &[needs(measured(0, 12, 7))]).expect("exit"),
+        exit(0, 7, &confirmed, &[needs(measured(23, 24, 7))]).expect("exit"),
+        exit(0, 7, &[], &[]).expect("exit"),
+        exit(2, 7, &confirmed, &[needs(measured(0, 12, 7))]).expect("exit"),
+      ],
+      [3, 0, 0, 2]
+    );
+  }
+
+  /// The largest numbers a gauge holds are answered (the core never
+  /// stops past its 48-bit numbers) with the decisions they make: a
+  /// share above 100 is never met, every break caught meets 100.
+  #[test]
+  fn the_largest_numbers_are_answered_with_their_decisions() {
+    let all = measured(u64::MAX, u64::MAX, u64::MAX);
+    let share = |pct, mark| Gauge {
+      bar: Bar::Needs { pct },
+      mark,
     };
-
-    /// A passed claim measures its gauged checks through the compiled core,
-    /// then ends certified only when they caught their share of the breaks.
-    #[test]
-    fn a_passed_claim_is_done_only_when_its_checks_caught_the_breaks() {
-        let open = [JUDGE, needs(Mark::Unmeasured)];
-        assert_eq!(
-            settle(VerifyLabel::Passed, 7, &open).expect("settle"),
-            Step::Measure { index: 1 }
-        );
-        // The worker records nothing.
-        assert_eq!(
-            record(Actor::Worker, 1, measured(24, 24, 7), &open).expect("record"),
-            (false, open.to_vec())
-        );
-        let (admitted, strong) =
-            record(Actor::Verifier, 1, measured(23, 24, 7), &open).expect("record");
-        assert!(admitted);
-        assert_eq!(
-            settle(VerifyLabel::Passed, 7, &strong).expect("settle"),
-            Step::End(Label::Passed)
-        );
-        let weak = [JUDGE, needs(measured(0, 12, 7))];
-        assert_eq!(
-            [
-                settle(VerifyLabel::Passed, 7, &weak).expect("settle"),
-                settle(VerifyLabel::Failed, 7, &open).expect("settle"),
-                settle(VerifyLabel::Passed, 7, &[JUDGE]).expect("settle"),
-            ],
-            [
-                Step::End(Label::Uncertified),
-                Step::End(Label::Failed),
-                Step::End(Label::Uncertified),
-            ]
-        );
-        assert_eq!(
-            [
-                strength(7, needs(measured(23, 24, 7))).expect("strength"),
-                strength(7, needs(measured(0, 12, 7))).expect("strength"),
-                strength(8, needs(measured(24, 24, 7))).expect("strength"),
-                strength(7, JUDGE).expect("strength"),
-            ],
-            [
-                Strength::Strong,
-                Strength::Weak,
-                Strength::Unshown,
-                Strength::Free
-            ]
-        );
-        assert_eq!(
-            label(VerifyLabel::Passed, 7, &weak).expect("label"),
-            Label::Uncertified
-        );
-    }
-
-    /// A run whose checks passed without being shown to catch broken code
-    /// exits 3; certified it keeps its code; a failure keeps its own.
-    #[test]
-    fn an_uncertified_run_exits_three() {
-        let confirmed = [Slot::Judged {
-            verdict: Verdict::Confirmed,
-            at: 7,
-        }];
-        assert_eq!(
-            [
-                exit(0, 7, &confirmed, &[needs(measured(0, 12, 7))]).expect("exit"),
-                exit(0, 7, &confirmed, &[needs(measured(23, 24, 7))]).expect("exit"),
-                exit(0, 7, &[], &[]).expect("exit"),
-                exit(2, 7, &confirmed, &[needs(measured(0, 12, 7))]).expect("exit"),
-            ],
-            [3, 0, 0, 2]
-        );
-    }
-
-    /// The largest numbers a gauge holds are answered (the core never
-    /// stops past its 48-bit numbers) with the decisions they make: a
-    /// share above 100 is never met, every break caught meets 100.
-    #[test]
-    fn the_largest_numbers_are_answered_with_their_decisions() {
-        let all = measured(u64::MAX, u64::MAX, u64::MAX);
-        let share = |pct, mark| Gauge {
-            bar: Bar::Needs { pct },
-            mark,
-        };
-        assert_eq!(
-            [
-                strength(u64::MAX, share(u64::MAX, measured(24, 24, u64::MAX))),
-                strength(u64::MAX, share(u64::MAX, all)),
-                strength(u64::MAX, share(100, all)),
-            ]
-            .map(|s| s.expect("strength")),
-            [Strength::Weak, Strength::Weak, Strength::Strong]
-        );
-        let gauges = [share(u64::MAX, all)];
-        let (admitted, next) = record(Actor::Verifier, 0, all, &gauges).expect("record");
-        assert!(admitted);
-        assert_eq!(next, [share(SHARE_MAX, all).bounded()]);
-    }
+    assert_eq!(
+      [
+        strength(u64::MAX, share(u64::MAX, measured(24, 24, u64::MAX))),
+        strength(u64::MAX, share(u64::MAX, all)),
+        strength(u64::MAX, share(100, all)),
+      ]
+      .map(|s| s.expect("strength")),
+      [Strength::Weak, Strength::Weak, Strength::Strong]
+    );
+    let gauges = [share(u64::MAX, all)];
+    let (admitted, next) = record(Actor::Verifier, 0, all, &gauges).expect("record");
+    assert!(admitted);
+    assert_eq!(next, [share(SHARE_MAX, all).bounded()]);
+  }
 }

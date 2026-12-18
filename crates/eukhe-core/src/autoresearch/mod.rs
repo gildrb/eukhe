@@ -59,16 +59,16 @@ pub(crate) type GateSource = Arc<dyn Fn() -> RunGate + Send + Sync>;
 /// working directory, and the gate its runs pass.
 #[derive(Clone)]
 pub(crate) struct Autoresearch {
-    /// `~/.eukhe/autoresearch`.
-    home: PathBuf,
-    cwd: PathBuf,
-    gate: GateSource,
+  /// `~/.eukhe/autoresearch`.
+  home: PathBuf,
+  cwd: PathBuf,
+  gate: GateSource,
 }
 
 /// An open store and the Lab its log replays to.
 struct Opened {
-    store: Store,
-    lab: Lab,
+  store: Store,
+  lab: Lab,
 }
 
 type Slot = Arc<tokio::sync::Mutex<Option<Opened>>>;
@@ -79,73 +79,74 @@ static OPEN: LazyLock<Mutex<HashMap<PathBuf, Slot>>> = LazyLock::new(Mutex::defa
 
 /// The store of the workspace's branch, locked, with its Lab.
 struct Session {
-    workspace: Workspace,
-    slot: tokio::sync::OwnedMutexGuard<Option<Opened>>,
+  workspace: Workspace,
+  slot: tokio::sync::OwnedMutexGuard<Option<Opened>>,
 }
 
 impl Session {
-    /// The open store and Lab; gone only after a failed append.
-    fn opened(&mut self) -> anyhow::Result<&mut Opened> {
-        self.slot.as_mut().ok_or_else(|| {
-            anyhow::anyhow!("the autoresearch store closed after a failed write; try again")
-        })
-    }
+  /// The open store and Lab; gone only after a failed append.
+  fn opened(&mut self) -> anyhow::Result<&mut Opened> {
+    self.slot.as_mut().ok_or_else(|| {
+      anyhow::anyhow!("the autoresearch store closed after a failed write; try again")
+    })
+  }
 
-    fn snapshot(&mut self) -> anyhow::Result<Snapshot> {
-        Ok(self.opened()?.lab.snapshot()?)
-    }
+  fn snapshot(&mut self) -> anyhow::Result<Snapshot> {
+    Ok(self.opened()?.lab.snapshot()?)
+  }
 
-    /// Step the Lab with `event` and, when it accepts, log the event
-    /// before the caller runs its effect. A refusal is [`Refused`].
-    ///
-    /// # Errors
-    ///
-    /// [`Refused`], a core failure, or a failed append (the slot then
-    /// closes: the next operation replays the log on disk).
-    fn accept(&mut self, event: &Event, durability: Durability) -> anyhow::Result<Outcome> {
-        let opened = self.opened()?;
-        let outcome = opened
-            .lab
-            .step(event)?
-            .map_err(|refusal| Refused(refusal.text))?;
-        if let Err(error) = opened.store.append(event, durability) {
-            *self.slot = None;
-            return Err(error);
-        }
-        Ok(outcome)
+  /// Step the Lab with `event` and, when it accepts, log the event
+  /// before the caller runs its effect. A refusal is [`Refused`].
+  ///
+  /// # Errors
+  ///
+  /// [`Refused`], a core failure, or a failed append (the slot then
+  /// closes: the next operation replays the log on disk).
+  fn accept(&mut self, event: &Event, durability: Durability) -> anyhow::Result<Outcome> {
+    let opened = self.opened()?;
+    let outcome = opened
+      .lab
+      .step(event)?
+      .map_err(|refusal| Refused(refusal.text))?;
+    if let Err(error) = opened.store.append(event, durability) {
+      *self.slot = None;
+      return Err(error);
     }
+    Ok(outcome)
+  }
 }
 
 impl Autoresearch {
-    pub(crate) fn new(agent_dir: &std::path::Path, cwd: PathBuf, gate: GateSource) -> Self {
-        Self {
-            home: agent_dir.join("autoresearch"),
-            cwd,
-            gate,
-        }
+  pub(crate) fn new(agent_dir: &std::path::Path, cwd: PathBuf, gate: GateSource) -> Self {
+    Self {
+      home: agent_dir.join("autoresearch"),
+      cwd,
+      gate,
     }
+  }
 
-    /// Lock and open the store of the workspace's current branch; a store
-    /// whose log another process grew is replayed again.
-    async fn session(&self) -> anyhow::Result<Session> {
-        let workspace = Workspace::of(&self.cwd).await?;
-        let dir = Store::dir_of(
-            &self.home,
-            &workspace.root,
-            workspace.branch.as_deref(),
-            workspace.repo.is_some(),
-        );
-        let slot = Arc::clone(
-            OPEN.lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .entry(dir.clone())
-                .or_default(),
-        );
-        let mut slot = slot.lock_owned().await;
-        if !slot.as_ref().is_some_and(|opened| opened.store.current()) {
-            let (store, lab) = Store::open(dir)?;
-            *slot = Some(Opened { store, lab });
-        }
-        Ok(Session { workspace, slot })
+  /// Lock and open the store of the workspace's current branch; a store
+  /// whose log another process grew is replayed again.
+  async fn session(&self) -> anyhow::Result<Session> {
+    let workspace = Workspace::of(&self.cwd).await?;
+    let dir = Store::dir_of(
+      &self.home,
+      &workspace.root,
+      workspace.branch.as_deref(),
+      workspace.repo.is_some(),
+    );
+    let slot = Arc::clone(
+      OPEN
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .entry(dir.clone())
+        .or_default(),
+    );
+    let mut slot = slot.lock_owned().await;
+    if !slot.as_ref().is_some_and(|opened| opened.store.current()) {
+      let (store, lab) = Store::open(dir)?;
+      *slot = Some(Opened { store, lab });
     }
+    Ok(Session { workspace, slot })
+  }
 }

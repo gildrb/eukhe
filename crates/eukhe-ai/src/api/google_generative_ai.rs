@@ -12,7 +12,7 @@ use eukhe_types::pi_ai::{Model, ProviderHeaders, TranscriptContext};
 
 use super::google_shared::genai::{GoogleGenAi, GoogleGenAiOptions, HttpOptions};
 use super::google_shared::{
-    pi_headers, run_google_stream, simple_request_options, GoogleRequestOptions, GENERATIVE_AI,
+  pi_headers, run_google_stream, simple_request_options, GoogleRequestOptions, GENERATIVE_AI,
 };
 use super::lazy::lazy_stream;
 use super::ProviderStreams;
@@ -22,44 +22,44 @@ use crate::utils::event_stream::AssistantMessageEventStream;
 
 /// The request's API key; the empty string is absent.
 fn request_api_key(request: &ProviderRequestOptions) -> Option<String> {
-    request.api_key.clone().filter(|key| !key.is_empty())
+  request.api_key.clone().filter(|key| !key.is_empty())
 }
 
 /// A stream that ends with `error` before any request starts.
 fn failed_stream(model: &Model, error: Thrown) -> AssistantMessageEventStream {
-    lazy_stream(model, async move { Err(error) })
+  lazy_stream(model, async move { Err(error) })
 }
 
 /// The module's stream contract.
 #[must_use]
 pub fn streams() -> ProviderStreams {
-    ProviderStreams::immediate(stream, stream_simple)
+  ProviderStreams::immediate(stream, stream_simple)
 }
 
 /// TS `stream`.
 #[must_use]
 pub fn stream(
-    model: &Model,
-    context: &TranscriptContext,
-    options: ProviderStreamOptions,
+  model: &Model,
+  context: &TranscriptContext,
+  options: ProviderStreamOptions,
 ) -> AssistantMessageEventStream {
-    stream_with(
-        model,
-        context,
-        GoogleRequestOptions::from_provider_options(options),
-    )
+  stream_with(
+    model,
+    context,
+    GoogleRequestOptions::from_provider_options(options),
+  )
 }
 
 fn stream_with(
-    model: &Model,
-    context: &TranscriptContext,
-    options: Result<GoogleRequestOptions, Thrown>,
+  model: &Model,
+  context: &TranscriptContext,
+  options: Result<GoogleRequestOptions, Thrown>,
 ) -> AssistantMessageEventStream {
-    run_google_stream(&GENERATIVE_AI, model, context, options, |model, options| {
-        let api_key = request_api_key(&options.stream.request)
-            .ok_or_else(|| super::no_api_key_error(&model.provider))?;
-        create_client(model, api_key, options.stream.request.headers.as_ref())
-    })
+  run_google_stream(&GENERATIVE_AI, model, context, options, |model, options| {
+    let api_key = request_api_key(&options.stream.request)
+      .ok_or_else(|| super::no_api_key_error(&model.provider))?;
+    create_client(model, api_key, options.stream.request.headers.as_ref())
+  })
 }
 
 /// TS `streamSimple`. Its synchronous throws (no API key, an unsupported
@@ -67,35 +67,35 @@ fn stream_with(
 /// the lazy API wrapper reports them.
 #[must_use]
 pub fn stream_simple(
-    model: &Model,
-    context: &TranscriptContext,
-    options: SimpleStreamOptions,
+  model: &Model,
+  context: &TranscriptContext,
+  options: SimpleStreamOptions,
 ) -> AssistantMessageEventStream {
-    let Some(api_key) = request_api_key(&options.stream.request) else {
-        return failed_stream(model, super::no_api_key_error(&model.provider));
-    };
-    match simple_request_options(model, context, options, Some(&api_key)) {
-        Ok(options) => stream_with(model, context, Ok(options)),
-        Err(error) => failed_stream(model, error),
-    }
+  let Some(api_key) = request_api_key(&options.stream.request) else {
+    return failed_stream(model, super::no_api_key_error(&model.provider));
+  };
+  match simple_request_options(model, context, options, Some(&api_key)) {
+    Ok(options) => stream_with(model, context, Ok(options)),
+    Err(error) => failed_stream(model, error),
+  }
 }
 
 /// TS `createClient(model, apiKey, headers)`.
 fn create_client(
-    model: &Model,
-    api_key: String,
-    options_headers: Option<&ProviderHeaders>,
+  model: &Model,
+  api_key: String,
+  options_headers: Option<&ProviderHeaders>,
 ) -> Result<GoogleGenAi, Thrown> {
-    let mut http_options = HttpOptions::default();
-    if !model.base_url.is_empty() {
-        http_options.base_url = Some(model.base_url.clone());
-        // baseUrl already includes the version path; don't append one.
-        http_options.api_version = Some(String::new());
-    }
-    http_options.headers = pi_headers(model, options_headers);
-    GoogleGenAi::new(GoogleGenAiOptions {
-        api_key: Some(api_key),
-        http_options: (!http_options.is_empty()).then_some(http_options),
-        ..GoogleGenAiOptions::default()
-    })
+  let mut http_options = HttpOptions::default();
+  if !model.base_url.is_empty() {
+    http_options.base_url = Some(model.base_url.clone());
+    // baseUrl already includes the version path; don't append one.
+    http_options.api_version = Some(String::new());
+  }
+  http_options.headers = pi_headers(model, options_headers);
+  GoogleGenAi::new(GoogleGenAiOptions {
+    api_key: Some(api_key),
+    http_options: (!http_options.is_empty()).then_some(http_options),
+    ..GoogleGenAiOptions::default()
+  })
 }

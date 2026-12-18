@@ -18,127 +18,127 @@ use crate::error::{BoxError, ChordError};
 
 /// What a callback produced.
 pub enum Outcome {
-    /// It returned synchronously.
-    Done,
-    /// It threw synchronously.
-    Failed(ChordError),
-    /// It returned a promise. Chord awaits it on a spawned Tokio task, so
-    /// callbacks returning this must run inside a Tokio runtime.
-    Pending(BoxFuture<'static, Result<(), ChordError>>),
+  /// It returned synchronously.
+  Done,
+  /// It threw synchronously.
+  Failed(ChordError),
+  /// It returned a promise. Chord awaits it on a spawned Tokio task, so
+  /// callbacks returning this must run inside a Tokio runtime.
+  Pending(BoxFuture<'static, Result<(), ChordError>>),
 }
 
 impl Outcome {
-    /// A promise-returning callback result.
-    pub fn pending<F, E>(future: F) -> Self
-    where
-        F: Future<Output = Result<(), E>> + Send + 'static,
-        E: Into<BoxError>,
-    {
-        Self::Pending(
-            future
-                .map(|result| result.map_err(|error| ChordError::from(error.into())))
-                .boxed(),
-        )
-    }
+  /// A promise-returning callback result.
+  pub fn pending<F, E>(future: F) -> Self
+  where
+    F: Future<Output = Result<(), E>> + Send + 'static,
+    E: Into<BoxError>,
+  {
+    Self::Pending(
+      future
+        .map(|result| result.map_err(|error| ChordError::from(error.into())))
+        .boxed(),
+    )
+  }
 
-    /// A synchronous failure.
-    pub fn failed(error: impl Into<BoxError>) -> Self {
-        Self::Failed(ChordError::from(error.into()))
-    }
+  /// A synchronous failure.
+  pub fn failed(error: impl Into<BoxError>) -> Self {
+    Self::Failed(ChordError::from(error.into()))
+  }
 }
 
 impl fmt::Debug for Outcome {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Done => formatter.write_str("Done"),
-            Self::Failed(error) => formatter.debug_tuple("Failed").field(error).finish(),
-            Self::Pending(_) => formatter.write_str("Pending"),
-        }
+  fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self {
+      Self::Done => formatter.write_str("Done"),
+      Self::Failed(error) => formatter.debug_tuple("Failed").field(error).finish(),
+      Self::Pending(_) => formatter.write_str("Pending"),
     }
+  }
 }
 
 impl From<()> for Outcome {
-    fn from((): ()) -> Self {
-        Self::Done
-    }
+  fn from((): ()) -> Self {
+    Self::Done
+  }
 }
 
 impl<E: Into<BoxError>> From<Result<(), E>> for Outcome {
-    fn from(result: Result<(), E>) -> Self {
-        match result {
-            Ok(()) => Self::Done,
-            Err(error) => Self::failed(error),
-        }
+  fn from(result: Result<(), E>) -> Self {
+    match result {
+      Ok(()) => Self::Done,
+      Err(error) => Self::failed(error),
     }
+  }
 }
 
 /// A TS `() => void` returned by `subscribe`, `observe`, and `spawn`.
 /// Calling it more than once is harmless.
 #[derive(Clone)]
 pub struct Disposer {
-    dispose: Arc<dyn Fn() + Send + Sync>,
+  dispose: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl Disposer {
-    /// Wrap an idempotent disposal function.
-    pub fn new(dispose: impl Fn() + Send + Sync + 'static) -> Self {
-        Self {
-            dispose: Arc::new(dispose),
-        }
+  /// Wrap an idempotent disposal function.
+  pub fn new(dispose: impl Fn() + Send + Sync + 'static) -> Self {
+    Self {
+      dispose: Arc::new(dispose),
     }
+  }
 
-    /// Wrap a one-shot disposal function; later calls do nothing.
-    pub fn once(dispose: impl FnOnce() + Send + 'static) -> Self {
-        let slot = Mutex::new(Some(dispose));
-        Self::new(move || {
-            let dispose = crate::sync::lock(&slot).take();
-            if let Some(dispose) = dispose {
-                dispose();
-            }
-        })
-    }
+  /// Wrap a one-shot disposal function; later calls do nothing.
+  pub fn once(dispose: impl FnOnce() + Send + 'static) -> Self {
+    let slot = Mutex::new(Some(dispose));
+    Self::new(move || {
+      let dispose = crate::sync::lock(&slot).take();
+      if let Some(dispose) = dispose {
+        dispose();
+      }
+    })
+  }
 
-    /// Run the disposal.
-    pub fn dispose(&self) {
-        (self.dispose)();
-    }
+  /// Run the disposal.
+  pub fn dispose(&self) {
+    (self.dispose)();
+  }
 }
 
 impl fmt::Debug for Disposer {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("Disposer")
-    }
+  fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+    formatter.write_str("Disposer")
+  }
 }
 
 /// A TS `() => void` that may throw: the close function returned by
 /// `spawn`. Calling it more than once is harmless.
 #[derive(Clone)]
 pub struct Closer {
-    close: Arc<dyn Fn() -> Result<(), ChordError> + Send + Sync>,
+  close: Arc<dyn Fn() -> Result<(), ChordError> + Send + Sync>,
 }
 
 impl Closer {
-    /// Wrap an idempotent close function.
-    pub fn new(close: impl Fn() -> Result<(), ChordError> + Send + Sync + 'static) -> Self {
-        Self {
-            close: Arc::new(close),
-        }
+  /// Wrap an idempotent close function.
+  pub fn new(close: impl Fn() -> Result<(), ChordError> + Send + Sync + 'static) -> Self {
+    Self {
+      close: Arc::new(close),
     }
+  }
 
-    /// Close.
-    ///
-    /// # Errors
-    ///
-    /// Failures publishing the closure.
-    pub fn close(&self) -> Result<(), ChordError> {
-        (self.close)()
-    }
+  /// Close.
+  ///
+  /// # Errors
+  ///
+  /// Failures publishing the closure.
+  pub fn close(&self) -> Result<(), ChordError> {
+    (self.close)()
+  }
 }
 
 impl fmt::Debug for Closer {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("Closer")
-    }
+  fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+    formatter.write_str("Closer")
+  }
 }
 
 /// An asynchronous TS callback `() => void | Promise<void>` run at most once.
@@ -146,9 +146,9 @@ pub type AsyncCallback = Box<dyn FnOnce() -> Outcome + Send>;
 
 /// Run an [`AsyncCallback`]-style outcome to completion (TS `await callback()`).
 pub(crate) async fn settle(outcome: Outcome) -> Result<(), ChordError> {
-    match outcome {
-        Outcome::Done => Ok(()),
-        Outcome::Failed(error) => Err(error),
-        Outcome::Pending(future) => future.await,
-    }
+  match outcome {
+    Outcome::Done => Ok(()),
+    Outcome::Failed(error) => Err(error),
+    Outcome::Pending(future) => future.await,
+  }
 }

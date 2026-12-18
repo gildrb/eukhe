@@ -39,8 +39,8 @@ pub const COMPACTION_EXTENSION: &str = "eukhe.compaction";
 /// observer: the session's [`HostDeps`] and the compact-trigger auto-refine
 /// state.
 pub(crate) struct CompactionRuntime {
-    pub(crate) deps: Arc<HostDeps>,
-    pub(crate) autorefine: autorefine::AutoRefineState,
+  pub(crate) deps: Arc<HostDeps>,
+  pub(crate) autorefine: autorefine::AutoRefineState,
 }
 
 /// The `eukhe.compaction` extension of a session: the `before_compact`
@@ -48,21 +48,21 @@ pub(crate) struct CompactionRuntime {
 /// started at open.
 #[must_use]
 pub fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
-    let runtime = Arc::new(CompactionRuntime {
-        deps: Arc::clone(deps),
-        autorefine: autorefine::AutoRefineState::default(),
-    });
-    let observer_runtime = Arc::clone(&runtime);
-    deps.add_service(Box::new(move |opened| {
-        observer::start(observer_runtime, opened)
-    }));
-    define_extension(Extension {
-        hooks: vec![hook(
-            &*COMPACTION_TASK,
-            CompactionHooks {
-                before_compact: Some(summary::before_compact_hook(&runtime)),
-            },
-        )],
-        ..Extension::named(COMPACTION_EXTENSION)
-    })
+  let runtime = Arc::new(CompactionRuntime {
+    deps: Arc::clone(deps),
+    autorefine: autorefine::AutoRefineState::default(),
+  });
+  let observer_runtime = Arc::clone(&runtime);
+  deps.add_service(Box::new(move |opened| {
+    observer::start(observer_runtime, opened)
+  }));
+  define_extension(Extension {
+    hooks: vec![hook(
+      &*COMPACTION_TASK,
+      CompactionHooks {
+        before_compact: Some(summary::before_compact_hook(&runtime)),
+      },
+    )],
+    ..Extension::named(COMPACTION_EXTENSION)
+  })
 }

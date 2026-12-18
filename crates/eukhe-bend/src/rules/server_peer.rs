@@ -13,8 +13,8 @@ use crate::Entry;
 /// The rules of both ends of eukhe's sockets: the listener's peer rule
 /// (`fsmode`) and the client's server rule.
 pub const PEER_RULES: PeerRules = PeerRules {
-    peer: crate::rules::fsmode::peer_verdict,
-    server: server_verdict,
+  peer: crate::rules::fsmode::peer_verdict,
+  server: server_verdict,
 };
 
 /// The verdict on the listener of an abstract endpoint of uid `uid` and
@@ -22,46 +22,46 @@ pub const PEER_RULES: PeerRules = PeerRules {
 /// recorded for the endpoint (0: none).
 #[must_use]
 pub fn server_verdict(uid: u32, own_uid: u32, pid: u32, recorded: u32) -> ServerVerdict {
-    let mut request = Writer::new();
-    request.u32(uid).u32(own_uid).u32(pid).u32(recorded);
-    Entry::ServerPeer.evaluate(&mut request, |reader| {
-        reader.choice(
-            "a server verdict",
-            &[
-                ServerVerdict::Served,
-                ServerVerdict::OtherUid,
-                ServerVerdict::NoRecord,
-                ServerVerdict::OtherPid,
-            ],
-        )
-    })
+  let mut request = Writer::new();
+  request.u32(uid).u32(own_uid).u32(pid).u32(recorded);
+  Entry::ServerPeer.evaluate(&mut request, |reader| {
+    reader.choice(
+      "a server verdict",
+      &[
+        ServerVerdict::Served,
+        ServerVerdict::OtherUid,
+        ServerVerdict::NoRecord,
+        ServerVerdict::OtherPid,
+      ],
+    )
+  })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+  use super::*;
 
-    /// Each verdict comes from the compiled core, in its order: another
-    /// uid first, then no record, then another pid.
-    #[test]
-    fn the_server_rule_comes_from_the_compiled_core() {
-        assert_eq!(
-            [
-                server_verdict(1000, 1000, 4242, 4242),
-                server_verdict(1001, 1000, 4242, 4242),
-                server_verdict(1001, 1000, 4242, 0),
-                server_verdict(1000, 1000, 4242, 0),
-                server_verdict(1000, 1000, 0, 0),
-                server_verdict(1000, 1000, 4243, 4242),
-            ],
-            [
-                ServerVerdict::Served,
-                ServerVerdict::OtherUid,
-                ServerVerdict::OtherUid,
-                ServerVerdict::NoRecord,
-                ServerVerdict::NoRecord,
-                ServerVerdict::OtherPid,
-            ]
-        );
-    }
+  /// Each verdict comes from the compiled core, in its order: another
+  /// uid first, then no record, then another pid.
+  #[test]
+  fn the_server_rule_comes_from_the_compiled_core() {
+    assert_eq!(
+      [
+        server_verdict(1000, 1000, 4242, 4242),
+        server_verdict(1001, 1000, 4242, 4242),
+        server_verdict(1001, 1000, 4242, 0),
+        server_verdict(1000, 1000, 4242, 0),
+        server_verdict(1000, 1000, 0, 0),
+        server_verdict(1000, 1000, 4243, 4242),
+      ],
+      [
+        ServerVerdict::Served,
+        ServerVerdict::OtherUid,
+        ServerVerdict::OtherUid,
+        ServerVerdict::NoRecord,
+        ServerVerdict::NoRecord,
+        ServerVerdict::OtherPid,
+      ]
+    );
+  }
 }

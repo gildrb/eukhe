@@ -15,15 +15,15 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use eukhe_types::pi_ai::{
-    ClassifierAnswer, ClassifierContext, ClassifierModel, ClassifierQuestion, ClassifierResult,
-    ClassifierStopReason, IndexMap, JsonObject, JsonValue,
+  ClassifierAnswer, ClassifierContext, ClassifierModel, ClassifierQuestion, ClassifierResult,
+  ClassifierStopReason, IndexMap, JsonObject, JsonValue,
 };
 use serde_json::json;
 
 use super::classifier_shared::{
-    self, aborted, as_record, empty_result, error, http_error_status, join_url,
-    parse_classifier_usage, post_classifier_request, required_number, trim_trailing_slashes,
-    AnswerFormat,
+  self, aborted, as_record, empty_result, error, http_error_status, join_url,
+  parse_classifier_usage, post_classifier_request, required_number, trim_trailing_slashes,
+  AnswerFormat,
 };
 use super::ProviderClassifier;
 use crate::types::ClassifierOptions;
@@ -37,147 +37,147 @@ const LABEL: &str = "OpenAI Decisions";
 const MAX_IMAGES: usize = 128;
 
 fn predicate_instructions(instructions: &str, when_true: &str, when_false: &str) -> String {
-    let meanings: Vec<String> = [
-        (!when_true.is_empty()).then(|| format!("True means: {when_true}")),
-        (!when_false.is_empty()).then(|| format!("False means: {when_false}")),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-    if meanings.is_empty() {
-        instructions.to_owned()
-    } else {
-        format!("{instructions}\n\n{}", meanings.join("\n"))
-    }
+  let meanings: Vec<String> = [
+    (!when_true.is_empty()).then(|| format!("True means: {when_true}")),
+    (!when_false.is_empty()).then(|| format!("False means: {when_false}")),
+  ]
+  .into_iter()
+  .flatten()
+  .collect();
+  if meanings.is_empty() {
+    instructions.to_owned()
+  } else {
+    format!("{instructions}\n\n{}", meanings.join("\n"))
+  }
 }
 
 fn wire_question(name: &str, question: &ClassifierQuestion) -> JsonValue {
-    match question {
-        ClassifierQuestion::Choice {
-            instructions,
-            criteria,
-        } => {
-            let choices: Vec<JsonValue> = js_order(criteria)
-                .into_iter()
-                .map(|(value, description)| {
-                    if description.is_empty() {
-                        json!({ "value": value })
-                    } else {
-                        json!({ "value": value, "description": description })
-                    }
-                })
-                .collect();
-            json!({
-                "type": "choice",
-                "name": name,
-                "instructions": instructions,
-                "choices": choices,
-            })
-        }
-        ClassifierQuestion::Score {
-            instructions,
-            criteria,
-        } => {
-            let levels: Vec<JsonValue> = criteria
-                .iter()
-                .map(|label| json!({ "label": label }))
-                .collect();
-            json!({
-                "type": "score",
-                "name": name,
-                "instructions": instructions,
-                "levels": levels,
-            })
-        }
-        ClassifierQuestion::Bool {
-            instructions,
-            criteria,
-        } => json!({
-            "type": "predicate",
-            "name": name,
-            "instructions": predicate_instructions(
-                instructions,
-                &criteria.when_true,
-                &criteria.when_false,
-            ),
-        }),
+  match question {
+    ClassifierQuestion::Choice {
+      instructions,
+      criteria,
+    } => {
+      let choices: Vec<JsonValue> = js_order(criteria)
+        .into_iter()
+        .map(|(value, description)| {
+          if description.is_empty() {
+            json!({ "value": value })
+          } else {
+            json!({ "value": value, "description": description })
+          }
+        })
+        .collect();
+      json!({
+          "type": "choice",
+          "name": name,
+          "instructions": instructions,
+          "choices": choices,
+      })
     }
+    ClassifierQuestion::Score {
+      instructions,
+      criteria,
+    } => {
+      let levels: Vec<JsonValue> = criteria
+        .iter()
+        .map(|label| json!({ "label": label }))
+        .collect();
+      json!({
+          "type": "score",
+          "name": name,
+          "instructions": instructions,
+          "levels": levels,
+      })
+    }
+    ClassifierQuestion::Bool {
+      instructions,
+      criteria,
+    } => json!({
+        "type": "predicate",
+        "name": name,
+        "instructions": predicate_instructions(
+            instructions,
+            &criteria.when_true,
+            &criteria.when_false,
+        ),
+    }),
+  }
 }
 
 fn wire_input(context: &ClassifierContext) -> Result<JsonValue, Thrown> {
-    let state = json_stringify(&JsonValue::Object(context.state.clone()));
-    let images = context.images.as_deref().unwrap_or_default();
-    if images.is_empty() {
-        return Ok(JsonValue::String(state));
-    }
-    if images.len() > MAX_IMAGES {
-        return Err(error(format!(
-            "{LABEL} accepts at most {MAX_IMAGES} images, got {}",
-            images.len()
-        )));
-    }
-    let mut parts = vec![json!({ "type": "input_text", "text": state })];
-    parts.extend(images.iter().map(|image| {
-        json!({
-            "type": "input_image",
-            "image_url": format!("data:{};base64,{}", image.mime_type, image.data),
-        })
-    }));
-    Ok(json!([{ "role": "user", "content": parts }]))
+  let state = json_stringify(&JsonValue::Object(context.state.clone()));
+  let images = context.images.as_deref().unwrap_or_default();
+  if images.is_empty() {
+    return Ok(JsonValue::String(state));
+  }
+  if images.len() > MAX_IMAGES {
+    return Err(error(format!(
+      "{LABEL} accepts at most {MAX_IMAGES} images, got {}",
+      images.len()
+    )));
+  }
+  let mut parts = vec![json!({ "type": "input_text", "text": state })];
+  parts.extend(images.iter().map(|image| {
+    json!({
+        "type": "input_image",
+        "image_url": format!("data:{};base64,{}", image.mime_type, image.data),
+    })
+  }));
+  Ok(json!([{ "role": "user", "content": parts }]))
 }
 
 fn choice_probabilities(
-    value: Option<&JsonValue>,
-    id: &str,
+  value: Option<&JsonValue>,
+  id: &str,
 ) -> Result<IndexMap<String, f64>, Thrown> {
-    let invalid = || error(format!("{LABEL} returned invalid probabilities for {id}"));
-    let Some(JsonValue::Array(entries)) = value else {
-        return Err(invalid());
+  let invalid = || error(format!("{LABEL} returned invalid probabilities for {id}"));
+  let Some(JsonValue::Array(entries)) = value else {
+    return Err(invalid());
+  };
+  let mut probabilities = IndexMap::new();
+  for entry in entries {
+    let Some(choice) = entry
+      .as_object()
+      .and_then(|entry| entry.get("value"))
+      .and_then(JsonValue::as_str)
+    else {
+      return Err(invalid());
     };
-    let mut probabilities = IndexMap::new();
-    for entry in entries {
-        let Some(choice) = entry
-            .as_object()
-            .and_then(|entry| entry.get("value"))
-            .and_then(JsonValue::as_str)
-        else {
-            return Err(invalid());
-        };
-        let probability = required_number(
-            LABEL,
-            entry.get("probability"),
-            &format!("probability for {id}.{choice}"),
-        )?;
-        // `Object.fromEntries`: a later duplicate value overwrites in place.
-        probabilities.insert(choice.to_owned(), probability);
-    }
-    Ok(probabilities)
+    let probability = required_number(
+      LABEL,
+      entry.get("probability"),
+      &format!("probability for {id}.{choice}"),
+    )?;
+    // `Object.fromEntries`: a later duplicate value overwrites in place.
+    probabilities.insert(choice.to_owned(), probability);
+  }
+  Ok(probabilities)
 }
 
 fn parse_answers(
-    value: Option<&JsonValue>,
-    context: &ClassifierContext,
+  value: Option<&JsonValue>,
+  context: &ClassifierContext,
 ) -> Result<IndexMap<String, ClassifierAnswer>, Thrown> {
-    let Some(JsonValue::Array(answers)) = value else {
-        return Err(error(format!("{LABEL} returned an unexpected response")));
+  let Some(JsonValue::Array(answers)) = value else {
+    return Err(error(format!("{LABEL} returned an unexpected response")));
+  };
+  let mut by_name: HashMap<&str, &JsonObject> = HashMap::new();
+  for answer in answers {
+    let Some(record) = as_record(answer) else {
+      continue;
     };
-    let mut by_name: HashMap<&str, &JsonObject> = HashMap::new();
-    for answer in answers {
-        let Some(record) = as_record(answer) else {
-            continue;
-        };
-        let Some(name) = record.get("name").and_then(JsonValue::as_str) else {
-            continue;
-        };
-        by_name.insert(name, record);
-    }
-    classifier_shared::parse_answers(
-        LABEL,
-        AnswerFormat::Decisions,
-        context,
-        |id| by_name.get(id).copied(),
-        choice_probabilities,
-    )
+    let Some(name) = record.get("name").and_then(JsonValue::as_str) else {
+      continue;
+    };
+    by_name.insert(name, record);
+  }
+  classifier_shared::parse_answers(
+    LABEL,
+    AnswerFormat::Decisions,
+    context,
+    |id| by_name.get(id).copied(),
+    choice_probabilities,
+  )
 }
 
 /// Cloudflare in front of api.openai.com answers 504 with an HTML page when
@@ -187,74 +187,73 @@ fn parse_answers(
 const NO_RETRY_STATUSES: [u16; 1] = [504];
 
 fn error_message(error: &Thrown) -> String {
-    if http_error_status(error).is_some_and(|status| status.total_cmp(&504.0).is_eq()) {
-        return format!(
+  if http_error_status(error).is_some_and(|status| status.total_cmp(&504.0).is_eq()) {
+    return format!(
             "{LABEL} error (504): the request timed out at the gateway. Very large inputs (above roughly 600K tokens) currently exceed its time limit."
         );
-    }
-    provider_error_display(error, Some(&format!("{LABEL} error")))
+  }
+  provider_error_display(error, Some(&format!("{LABEL} error")))
 }
 
 /// Classification through `OpenAI`'s Decisions API.
 pub async fn classify(
-    model: ClassifierModel,
-    context: ClassifierContext,
-    options: ClassifierOptions,
+  model: ClassifierModel,
+  context: ClassifierContext,
+  options: ClassifierOptions,
 ) -> ClassifierResult {
-    let mut output = empty_result(&model);
-    if let Err(error) = run(&model, &context, &options, &mut output).await {
-        output.answers = IndexMap::new();
-        output.stop_reason = if aborted(&options) {
-            ClassifierStopReason::Aborted
-        } else {
-            ClassifierStopReason::Error
-        };
-        output.error_message = Some(error_message(&error));
-    }
-    output
+  let mut output = empty_result(&model);
+  if let Err(error) = run(&model, &context, &options, &mut output).await {
+    output.answers = IndexMap::new();
+    output.stop_reason = if aborted(&options) {
+      ClassifierStopReason::Aborted
+    } else {
+      ClassifierStopReason::Error
+    };
+    output.error_message = Some(error_message(&error));
+  }
+  output
 }
 
 async fn run(
-    model: &ClassifierModel,
-    context: &ClassifierContext,
-    options: &ClassifierOptions,
-    output: &mut ClassifierResult,
+  model: &ClassifierModel,
+  context: &ClassifierContext,
+  options: &ClassifierOptions,
+  output: &mut ClassifierResult,
 ) -> Result<(), Thrown> {
-    if model.api != "openai-decisions" {
-        return Err(error(format!("Unsupported classifier API: {}", model.api)));
-    }
-    let url = join_url(
-        &format!("{}/", trim_trailing_slashes(&model.base_url)),
-        "decisions",
-    )?;
-    let questions: Vec<JsonValue> = js_order(&context.questions)
-        .into_iter()
-        .map(|(id, question)| wire_question(id, question))
-        .collect();
-    let body = json!({
-        "model": model.id,
-        "input": wire_input(context)?,
-        "questions": questions,
-    });
-    let body =
-        post_classifier_request(LABEL, &url, model, body, options, &NO_RETRY_STATUSES).await?;
-    let Some(body) = as_record(&body) else {
-        return Err(error(format!("{LABEL} returned an unexpected response")));
-    };
-    // Set before parsing answers: a request with malformed or refused answers was still billed.
-    output.usage = parse_classifier_usage(body.get("usage"), model);
-    output.answers = parse_answers(body.get("answers"), context)?;
-    Ok(())
+  if model.api != "openai-decisions" {
+    return Err(error(format!("Unsupported classifier API: {}", model.api)));
+  }
+  let url = join_url(
+    &format!("{}/", trim_trailing_slashes(&model.base_url)),
+    "decisions",
+  )?;
+  let questions: Vec<JsonValue> = js_order(&context.questions)
+    .into_iter()
+    .map(|(id, question)| wire_question(id, question))
+    .collect();
+  let body = json!({
+      "model": model.id,
+      "input": wire_input(context)?,
+      "questions": questions,
+  });
+  let body = post_classifier_request(LABEL, &url, model, body, options, &NO_RETRY_STATUSES).await?;
+  let Some(body) = as_record(&body) else {
+    return Err(error(format!("{LABEL} returned an unexpected response")));
+  };
+  // Set before parsing answers: a request with malformed or refused answers was still billed.
+  output.usage = parse_classifier_usage(body.get("usage"), model);
+  output.answers = parse_answers(body.get("answers"), context)?;
+  Ok(())
 }
 
 /// The Decisions API as a provider classifier.
 #[must_use]
 pub fn classifier() -> ProviderClassifier {
-    ProviderClassifier {
-        classify: Arc::new(|model, context, options| {
-            Box::pin(classify(model.clone(), context.clone(), options))
-        }),
-    }
+  ProviderClassifier {
+    classify: Arc::new(|model, context, options| {
+      Box::pin(classify(model.clone(), context.clone(), options))
+    }),
+  }
 }
 
 #[cfg(test)]

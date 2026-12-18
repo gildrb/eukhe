@@ -11,25 +11,25 @@ use serde_json::Value;
 /// socket, timeout, closed connection) stay fatal.
 #[derive(Debug, PartialEq)]
 pub struct RequestRejected {
-    /// Wire `type` of the refused command, for the rendered message.
-    pub command: String,
-    /// The daemon's raw error string.
-    pub message: String,
-    /// The typed refusal info (`errorInfo`), when the daemon typed it:
-    /// `update_restarting` (the update-prepare fence, TS #2391),
-    /// `session_already_active`, `model_provider_unauthenticated`, ...
-    /// `None` for untyped refusals and older daemons.
-    pub error_info: Option<DaemonErrorInfo>,
+  /// Wire `type` of the refused command, for the rendered message.
+  pub command: String,
+  /// The daemon's raw error string.
+  pub message: String,
+  /// The typed refusal info (`errorInfo`), when the daemon typed it:
+  /// `update_restarting` (the update-prepare fence, TS #2391),
+  /// `session_already_active`, `model_provider_unauthenticated`, ...
+  /// `None` for untyped refusals and older daemons.
+  pub error_info: Option<DaemonErrorInfo>,
 }
 
 impl std::fmt::Display for RequestRejected {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "the daemon rejected the {} request: {}",
-            self.command, self.message
-        )
-    }
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    write!(
+      f,
+      "the daemon rejected the {} request: {}",
+      self.command, self.message
+    )
+  }
 }
 
 impl std::error::Error for RequestRejected {}
@@ -38,9 +38,9 @@ impl std::error::Error for RequestRejected {}
 /// failure: the daemon answered and refused the request itself.
 #[must_use]
 pub fn is_daemon_rejection(error: &anyhow::Error) -> bool {
-    error
-        .chain()
-        .any(|cause| cause.downcast_ref::<RequestRejected>().is_some())
+  error
+    .chain()
+    .any(|cause| cause.downcast_ref::<RequestRejected>().is_some())
 }
 
 /// A daemon command the agents view or an `@name` delivery sent that did
@@ -48,27 +48,27 @@ pub fn is_daemon_rejection(error: &anyhow::Error) -> bool {
 /// or the request's own failure (the connection, a timeout).
 #[derive(Debug, thiserror::Error)]
 pub enum CommandFailed {
-    #[error("{}", message.as_deref().unwrap_or("the command failed"))]
-    Refused { message: Option<String> },
-    #[error("{0:#}")]
-    Request(#[source] anyhow::Error),
+  #[error("{}", message.as_deref().unwrap_or("the command failed"))]
+  Refused { message: Option<String> },
+  #[error("{0:#}")]
+  Request(#[source] anyhow::Error),
 }
 
 impl CommandFailed {
-    /// A settled request: its successful response, or why it failed.
-    ///
-    /// # Errors
-    ///
-    /// The daemon refused the command, or the request itself failed.
-    pub fn check(settled: Result<DaemonResponse>) -> Result<DaemonResponse, Self> {
-        match settled {
-            Ok(response) if response.success => Ok(response),
-            Ok(response) => Err(Self::Refused {
-                message: response.error,
-            }),
-            Err(error) => Err(Self::Request(error)),
-        }
+  /// A settled request: its successful response, or why it failed.
+  ///
+  /// # Errors
+  ///
+  /// The daemon refused the command, or the request itself failed.
+  pub fn check(settled: Result<DaemonResponse>) -> Result<DaemonResponse, Self> {
+    match settled {
+      Ok(response) if response.success => Ok(response),
+      Ok(response) => Err(Self::Refused {
+        message: response.error,
+      }),
+      Err(error) => Err(Self::Request(error)),
     }
+  }
 }
 
 /// Something accepted the daemon socket's connection but did not greet as
@@ -78,37 +78,37 @@ impl CommandFailed {
 /// launcher must stop the holder first.
 #[derive(Debug, PartialEq)]
 pub struct ForeignDaemon {
-    pub socket_path: std::path::PathBuf,
-    pub greeting: ForeignGreeting,
+  pub socket_path: std::path::PathBuf,
+  pub greeting: ForeignGreeting,
 }
 
 /// What the socket's holder answered instead of this product's hello.
 #[derive(Debug, PartialEq)]
 pub enum ForeignGreeting {
-    /// A hello whose `protocol.name` is not this product's.
-    Protocol(String),
-    /// A first line that is not JSON (clipped for the message).
-    Unparseable(String),
+  /// A hello whose `protocol.name` is not this product's.
+  Protocol(String),
+  /// A first line that is not JSON (clipped for the message).
+  Unparseable(String),
 }
 
 impl std::fmt::Display for ForeignDaemon {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let socket = self.socket_path.display();
-        match &self.greeting {
-            ForeignGreeting::Protocol(name) => {
-                write!(
-                    f,
-                    "the daemon on {socket} speaks an unknown protocol \"{name}\""
-                )
-            }
-            ForeignGreeting::Unparseable(line) => {
-                write!(
-                    f,
-                    "the daemon on {socket} sent an unparseable handshake: {line}"
-                )
-            }
-        }
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    let socket = self.socket_path.display();
+    match &self.greeting {
+      ForeignGreeting::Protocol(name) => {
+        write!(
+          f,
+          "the daemon on {socket} speaks an unknown protocol \"{name}\""
+        )
+      }
+      ForeignGreeting::Unparseable(line) => {
+        write!(
+          f,
+          "the daemon on {socket} sent an unparseable handshake: {line}"
+        )
+      }
     }
+  }
 }
 
 impl std::error::Error for ForeignDaemon {}
@@ -117,9 +117,9 @@ impl std::error::Error for ForeignDaemon {}
 /// [`ForeignDaemon`]), as opposed to nothing listening or a slow daemon.
 #[must_use]
 pub fn is_foreign_daemon(error: &anyhow::Error) -> bool {
-    error
-        .chain()
-        .any(|cause| cause.downcast_ref::<ForeignDaemon>().is_some())
+  error
+    .chain()
+    .any(|cause| cause.downcast_ref::<ForeignDaemon>().is_some())
 }
 
 /// The transport connect failed or timed out: nothing accepted the
@@ -128,16 +128,16 @@ pub fn is_foreign_daemon(error: &anyhow::Error) -> bool {
 /// in the chain beneath it.
 #[derive(Debug, thiserror::Error)]
 pub(super) enum DaemonConnectFailed {
-    #[error(
+  #[error(
         "Timed out after {timeout_ms}ms connecting to the Eukhe daemon. Socket: {}.",
         socket_path.display()
     )]
-    TimedOut {
-        timeout_ms: u64,
-        socket_path: std::path::PathBuf,
-    },
-    #[error("Failed to connect to the Eukhe daemon. Socket: {}.", socket_path.display())]
-    Refused { socket_path: std::path::PathBuf },
+  TimedOut {
+    timeout_ms: u64,
+    socket_path: std::path::PathBuf,
+  },
+  #[error("Failed to connect to the Eukhe daemon. Socket: {}.", socket_path.display())]
+  Refused { socket_path: std::path::PathBuf },
 }
 
 /// Whether a connect failed before anything accepted the connection
@@ -145,7 +145,7 @@ pub(super) enum DaemonConnectFailed {
 /// handshake failure on a live listener.
 #[must_use]
 pub fn is_connect_failure(error: &anyhow::Error) -> bool {
-    error.downcast_ref::<DaemonConnectFailed>().is_some()
+  error.downcast_ref::<DaemonConnectFailed>().is_some()
 }
 
 /// Whether an error is a response/handshake timeout ("Timed out after
@@ -154,30 +154,30 @@ pub fn is_connect_failure(error: &anyhow::Error) -> bool {
 /// degrades (retry or surface the queued state) instead of exiting.
 #[must_use]
 pub fn is_daemon_timeout(error: &anyhow::Error) -> bool {
-    // Case-insensitive: the TUI's own bounded requests say
-    // "timed out after Nms ...", the daemon client's hello/connect paths
-    // "Timed out after Nms ...". ANCHORED at the chain link's start, the
-    // shape of TS's own transport-timeout checks: every genuine emitter
-    // begins its message with the phrase, so an error that merely
-    // QUOTES a timeout (the update-restart wait's deadline error inlines
-    // the last attempt's text) never matches and keeps its dedicated
-    // guidance handoff.
-    error.chain().any(|cause| {
-        cause
-            .to_string()
-            .to_lowercase()
-            .starts_with("timed out after")
-    })
+  // Case-insensitive: the TUI's own bounded requests say
+  // "timed out after Nms ...", the daemon client's hello/connect paths
+  // "Timed out after Nms ...". ANCHORED at the chain link's start, the
+  // shape of TS's own transport-timeout checks: every genuine emitter
+  // begins its message with the phrase, so an error that merely
+  // QUOTES a timeout (the update-restart wait's deadline error inlines
+  // the last attempt's text) never matches and keeps its dedicated
+  // guidance handoff.
+  error.chain().any(|cause| {
+    cause
+      .to_string()
+      .to_lowercase()
+      .starts_with("timed out after")
+  })
 }
 
 /// Phrases a closed-connection message carries: the supervisor reader's
 /// sweep, the direct reader pump's sweep, and the session-connection
 /// closes. One lazy pass over the table replaces a chain of `contains`.
 const UNREACHABLE_MESSAGE_PHRASES: [&str; 4] = [
-    "daemon connection",
-    "eukhe daemon closed",
-    "direct session connection closed",
-    "the session connection closed",
+  "daemon connection",
+  "eukhe daemon closed",
+  "direct session connection closed",
+  "the session connection closed",
 ];
 
 /// Whether the error means the daemon connection could not carry the
@@ -186,13 +186,13 @@ const UNREACHABLE_MESSAGE_PHRASES: [&str; 4] = [
 /// reconnect driver to restore the connection.
 #[must_use]
 pub fn is_daemon_unreachable(error: &anyhow::Error) -> bool {
-    is_daemon_timeout(error)
-        || error.chain().any(|cause| {
-            let cause = cause.to_string().to_lowercase();
-            UNREACHABLE_MESSAGE_PHRASES
-                .iter()
-                .any(|phrase| cause.contains(phrase))
-        })
+  is_daemon_timeout(error)
+    || error.chain().any(|cause| {
+      let cause = cause.to_string().to_lowercase();
+      UNREACHABLE_MESSAGE_PHRASES
+        .iter()
+        .any(|phrase| cause.contains(phrase))
+    })
 }
 
 /// Whether the error is the daemon's kernel-not-running refusal
@@ -204,27 +204,27 @@ pub fn is_daemon_unreachable(error: &anyhow::Error) -> bool {
 /// count can take zero instead of an unknown.
 #[must_use]
 pub fn is_kernel_not_running(error: &anyhow::Error) -> bool {
-    error.chain().any(|cause| {
-        cause
-            .downcast_ref::<RequestRejected>()
-            .is_some_and(|rejected| rejected.message == KERNEL_NOT_RUNNING_MESSAGE)
-    })
+  error.chain().any(|cause| {
+    cause
+      .downcast_ref::<RequestRejected>()
+      .is_some_and(|rejected| rejected.message == KERNEL_NOT_RUNNING_MESSAGE)
+  })
 }
 
 /// Unwrap a settled response into its `data`, surfacing the daemon
 /// refusal as a typed [`RequestRejected`] on failure.
 pub(super) fn response_data_or_error(name: &str, response: DaemonResponse) -> Result<Value> {
-    if !response.success {
-        let message = response
-            .error
-            .unwrap_or_else(|| "unknown error".to_string());
-        return Err(anyhow::Error::new(RequestRejected {
-            command: name.to_string(),
-            message,
-            error_info: response.error_info,
-        }));
-    }
-    Ok(response.data.unwrap_or(Value::Null))
+  if !response.success {
+    let message = response
+      .error
+      .unwrap_or_else(|| "unknown error".to_string());
+    return Err(anyhow::Error::new(RequestRejected {
+      command: name.to_string(),
+      message,
+      error_info: response.error_info,
+    }));
+  }
+  Ok(response.data.unwrap_or(Value::Null))
 }
 
 /// The typed provider-unauthenticated refusal of a rejected request (the
@@ -233,13 +233,11 @@ pub(super) fn response_data_or_error(name: &str, response: DaemonResponse) -> Re
 /// other refusal and transport failure.
 #[must_use]
 pub fn rejected_provider_unauthenticated(error: &anyhow::Error) -> Option<String> {
-    error
-        .chain()
-        .filter_map(|cause| cause.downcast_ref::<RequestRejected>())
-        .find_map(|rejected| match &rejected.error_info {
-            Some(DaemonErrorInfo::ModelProviderUnauthenticated { provider }) => {
-                Some(provider.clone())
-            }
-            _ => None,
-        })
+  error
+    .chain()
+    .filter_map(|cause| cause.downcast_ref::<RequestRejected>())
+    .find_map(|rejected| match &rejected.error_info {
+      Some(DaemonErrorInfo::ModelProviderUnauthenticated { provider }) => Some(provider.clone()),
+      _ => None,
+    })
 }

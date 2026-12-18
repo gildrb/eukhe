@@ -99,6 +99,8 @@ fn force_quit_due(now: Instant, deadline: Instant, last_progress: Option<Instant
         && !last_progress.is_some_and(|last| {
             now.duration_since(last) <= Duration::from_millis(EXIT_PROGRESS_GRACE_MS)
         })
+    && last_progress
+      .is_none_or(|last| now.duration_since(last) > Duration::from_millis(EXIT_PROGRESS_GRACE_MS))
 }
 
 /// What one Ctrl+C observation means, given the previous press.

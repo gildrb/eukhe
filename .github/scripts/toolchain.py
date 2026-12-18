@@ -12,11 +12,11 @@ ENV = Path(__file__).resolve().parent / "toolchain.env"
 
 
 def pins() -> dict[str, str]:
-    """Every NAME=value of toolchain.env (comments and blank lines skipped)."""
-    values = {}
-    for line in ENV.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if line and not line.startswith("#"):
-            name, _, value = line.partition("=")
-            values[name] = value
-    return values
+  """Every NAME=value of toolchain.env (comments and blank lines skipped)."""
+  values = {}
+  for line in ENV.read_text(encoding="utf-8").splitlines():
+    line = line.strip()
+    if line and not line.startswith("#"):
+      name, _, value = line.partition("=")
+      values[name] = value
+  return values

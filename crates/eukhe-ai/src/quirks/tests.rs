@@ -3,48 +3,48 @@ use std::time::Instant;
 use serde_json::json;
 
 use super::{
-    compile, Answer, Directive, FamilyOverlap, Layer, Lookup, Query, Quirks, QuirksError, RawRule,
-    RevisionRangeError, Rulebook, Value, ValueKind,
+  compile, Answer, Directive, FamilyOverlap, Layer, Lookup, Query, Quirks, QuirksError, RawRule,
+  RevisionRangeError, Rulebook, Value, ValueKind,
 };
 use crate::capabilities::{Capability, Dialect};
 use crate::types::{MaxTokensField, Model, SessionAffinityFormat, ThinkingFormat};
 
 fn model(api: &str, provider: &str, id: &str, base_url: &str) -> Model {
-    serde_json::from_value(json!({
-        "id": id,
-        "name": "",
-        "api": api,
-        "provider": provider,
-        "baseUrl": base_url,
-        "reasoning": true,
-        "input": ["text"],
-        "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 },
-        "contextWindow": 128_000,
-        "maxTokens": 16384,
-    }))
-    .unwrap()
+  serde_json::from_value(json!({
+      "id": id,
+      "name": "",
+      "api": api,
+      "provider": provider,
+      "baseUrl": base_url,
+      "reasoning": true,
+      "input": ["text"],
+      "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 },
+      "contextWindow": 128_000,
+      "maxTokens": 16384,
+  }))
+  .unwrap()
 }
 
 fn rule(layer: Layer, target: &str, directive: &str, value: serde_json::Value) -> RawRule {
-    RawRule {
-        layer,
-        target: target.to_owned(),
-        directive: directive.to_owned(),
-        value,
-    }
+  RawRule {
+    layer,
+    target: target.to_owned(),
+    directive: directive.to_owned(),
+    value,
+  }
 }
 
 const QUERY: Query<'static> = Query {
-    family: Some("fam"),
-    model: "mod",
-    host: Some("host"),
+  family: Some("fam"),
+  model: "mod",
+  host: Some("host"),
 };
 
 /// Every model of the compiled catalog.
 pub(super) fn catalog<'a>() -> impl Iterator<Item = &'a Model> {
-    crate::models_generated::MODELS
-        .values()
-        .flat_map(|models| models.values())
+  crate::models_generated::MODELS
+    .values()
+    .flat_map(|models| models.values())
 }
 
 /// Loading the shipped rulebook leaves the catalog check to this test:
@@ -54,25 +54,25 @@ pub(super) fn catalog<'a>() -> impl Iterator<Item = &'a Model> {
 /// part of what the check alone takes.
 #[test]
 fn the_shipped_rulebook_compiles() {
-    let started = Instant::now();
-    let shipped = Rulebook::shipped();
-    let load = started.elapsed();
-    let catalog = catalog();
-    let started = Instant::now();
-    assert_eq!(shipped.check_catalog(catalog), Ok(()));
-    let check = started.elapsed();
-    assert!(
-        load * 4 < check,
-        "loading took {load:?}, the catalog check alone {check:?}"
-    );
+  let started = Instant::now();
+  let shipped = Rulebook::shipped();
+  let load = started.elapsed();
+  let catalog = catalog();
+  let started = Instant::now();
+  assert_eq!(shipped.check_catalog(catalog), Ok(()));
+  let check = started.elapsed();
+  assert!(
+    load * 4 < check,
+    "loading took {load:?}, the catalog check alone {check:?}"
+  );
 }
 
 /// Two families that both match a model of the compiled catalog do not
 /// pass the catalog check: no family wins by its id.
 #[test]
 fn families_that_overlap_on_a_catalog_model_are_rejected() {
-    let book = Rulebook::from_json(
-        r#"{
+  let book = Rulebook::from_json(
+    r#"{
           "families": [
             { "id": "opus", "on": "names", "match": [{ "contains": ["opus-4-6"] }] },
             { "id": "claude", "on": "id", "match": [{ "is": ["claude-opus-4-6"] }] }
@@ -80,54 +80,54 @@ fn families_that_overlap_on_a_catalog_model_are_rejected() {
           "hosts": [],
           "rules": []
         }"#,
-    )
-    .unwrap();
-    let catalog = catalog().filter(|model| model.provider.as_str() == "anthropic");
-    assert_eq!(
-        book.check_catalog(catalog),
-        Err(vec![QuirksError::FamilyOverlap(FamilyOverlap {
-            model: "claude-opus-4-6".to_owned(),
-            first: "claude".to_owned(),
-            second: "opus".to_owned(),
-        })])
-    );
+  )
+  .unwrap();
+  let catalog = catalog().filter(|model| model.provider.as_str() == "anthropic");
+  assert_eq!(
+    book.check_catalog(catalog),
+    Err(vec![QuirksError::FamilyOverlap(FamilyOverlap {
+      model: "claude-opus-4-6".to_owned(),
+      first: "claude".to_owned(),
+      second: "opus".to_owned(),
+    })])
+  );
 }
 
 /// A model outside the catalog that two shipped families match names no
 /// family, so neither family's directives apply.
 #[test]
 fn a_model_two_shipped_families_match_names_no_family() {
-    let both = model(
-        "openai-completions",
-        "local",
-        "qwen3-opus-5",
-        "http://localhost:8000/v1",
-    );
-    assert_eq!(
-        Rulebook::shipped().query(&both, Lookup::Wire),
-        Err(FamilyOverlap {
-            model: "qwen3-opus-5".to_owned(),
-            first: "claude-adaptive".to_owned(),
-            second: "qwen".to_owned(),
-        })
-    );
-    let quirks = Quirks::of(&both);
-    assert_eq!(
-        (
-            quirks.query(),
-            quirks.qwen_chat_template(),
-            quirks.adaptive_thinking()
-        ),
-        (
-            Query {
-                family: None,
-                model: "qwen3-opus-5",
-                host: Some("loopback"),
-            },
-            None,
-            None
-        )
-    );
+  let both = model(
+    "openai-completions",
+    "local",
+    "qwen3-opus-5",
+    "http://localhost:8000/v1",
+  );
+  assert_eq!(
+    Rulebook::shipped().query(&both, Lookup::Wire),
+    Err(FamilyOverlap {
+      model: "qwen3-opus-5".to_owned(),
+      first: "claude-adaptive".to_owned(),
+      second: "qwen".to_owned(),
+    })
+  );
+  let quirks = Quirks::of(&both);
+  assert_eq!(
+    (
+      quirks.query(),
+      quirks.qwen_chat_template(),
+      quirks.adaptive_thinking()
+    ),
+    (
+      Query {
+        family: None,
+        model: "qwen3-opus-5",
+        host: Some("loopback"),
+      },
+      None,
+      None
+    )
+  );
 }
 
 /// The compiled core's verdicts come back as the errors of their rules:
@@ -136,134 +136,133 @@ fn a_model_two_shipped_families_match_names_no_family() {
 /// value parsed here: `20` and `20` are one value).
 #[test]
 fn the_core_names_an_unknown_directive_and_a_clash() {
-    let errors = compile(&[
-        rule(Layer::Model, "m", "strict_cap", json!(20)),
-        rule(Layer::Host, "a", "stor", json!(false)),
-        rule(Layer::Model, "m", "strict_cap", json!(20)),
-        rule(Layer::Model, "m", "strict_cap", json!(8)),
-    ])
-    .unwrap_err();
-    let clash = QuirksError::Clash {
-        layer: Layer::Model,
-        target: "m".to_owned(),
-        directive: "strict_cap".to_owned(),
-        first: json!(20),
-        second: json!(8),
-    };
-    assert_eq!(
-        errors,
-        vec![
-            clash.clone(),
-            QuirksError::UnknownDirective {
-                layer: Layer::Host,
-                target: "a".to_owned(),
-                directive: "stor".to_owned(),
-            },
-            clash,
-        ]
-    );
+  let errors = compile(&[
+    rule(Layer::Model, "m", "strict_cap", json!(20)),
+    rule(Layer::Host, "a", "stor", json!(false)),
+    rule(Layer::Model, "m", "strict_cap", json!(20)),
+    rule(Layer::Model, "m", "strict_cap", json!(8)),
+  ])
+  .unwrap_err();
+  let clash = QuirksError::Clash {
+    layer: Layer::Model,
+    target: "m".to_owned(),
+    directive: "strict_cap".to_owned(),
+    first: json!(20),
+    second: json!(8),
+  };
+  assert_eq!(
+    errors,
+    vec![
+      clash.clone(),
+      QuirksError::UnknownDirective {
+        layer: Layer::Host,
+        target: "a".to_owned(),
+        directive: "stor".to_owned(),
+      },
+      clash,
+    ]
+  );
 }
 
 #[test]
 fn a_value_of_the_wrong_type_does_not_compile() {
-    let errors =
-        compile(&[rule(Layer::Family, "f", "thinking_format", json!("nope"))]).unwrap_err();
-    assert_eq!(
-        errors,
-        vec![QuirksError::BadValue {
-            layer: Layer::Family,
-            target: "f".to_owned(),
-            directive: "thinking_format".to_owned(),
-            value: json!("nope"),
-            kind: ValueKind::ThinkingFormat,
-        }]
-    );
+  let errors = compile(&[rule(Layer::Family, "f", "thinking_format", json!("nope"))]).unwrap_err();
+  assert_eq!(
+    errors,
+    vec![QuirksError::BadValue {
+      layer: Layer::Family,
+      target: "f".to_owned(),
+      directive: "thinking_format".to_owned(),
+      value: json!("nope"),
+      kind: ValueKind::ThinkingFormat,
+    }]
+  );
 }
 
 #[test]
 fn a_capability_takes_only_a_dialect_that_implements_it_or_false() {
-    let errors = compile(&[
-        rule(Layer::Host, "h", "usage", json!("anthropic")),
-        rule(Layer::Host, "h", "embed", json!(true)),
-        rule(Layer::Host, "h", "tokenize", json!("xai")),
-        rule(Layer::Model, "m", "tokenize", json!(false)),
-    ])
-    .unwrap_err();
-    assert_eq!(
-        errors,
-        vec![
-            QuirksError::BadValue {
-                layer: Layer::Host,
-                target: "h".to_owned(),
-                directive: "usage".to_owned(),
-                value: json!("anthropic"),
-                kind: ValueKind::Endpoint(Capability::Usage),
-            },
-            QuirksError::BadValue {
-                layer: Layer::Host,
-                target: "h".to_owned(),
-                directive: "embed".to_owned(),
-                value: json!(true),
-                kind: ValueKind::Endpoint(Capability::Embed),
-            },
-        ]
-    );
-    let rules = compile(&[
-        rule(Layer::Host, "host", "tokenize", json!("xai")),
-        rule(Layer::Model, "mod", "tokenize", json!(false)),
-    ])
-    .unwrap();
-    let host_only = Query {
-        family: None,
-        model: "other",
-        ..QUERY
-    };
-    let model_only = Query {
-        family: None,
-        host: None,
-        ..QUERY
-    };
-    let tokenize = Directive::Endpoint(Capability::Tokenize);
-    let xai = Value::Endpoint(Some(Dialect::Xai));
-    assert_eq!(rules.lookup(&host_only, tokenize), Answer::Known(&xai));
-    assert_eq!(rules.lookup(&QUERY, tokenize), Answer::Known(&xai));
-    assert_eq!(
-        rules.lookup(&model_only, tokenize),
-        Answer::Known(&Value::Endpoint(None))
-    );
-    assert_eq!(
-        rules.lookup(&QUERY, Directive::Endpoint(Capability::Usage)),
-        Answer::Unknown
-    );
+  let errors = compile(&[
+    rule(Layer::Host, "h", "usage", json!("anthropic")),
+    rule(Layer::Host, "h", "embed", json!(true)),
+    rule(Layer::Host, "h", "tokenize", json!("xai")),
+    rule(Layer::Model, "m", "tokenize", json!(false)),
+  ])
+  .unwrap_err();
+  assert_eq!(
+    errors,
+    vec![
+      QuirksError::BadValue {
+        layer: Layer::Host,
+        target: "h".to_owned(),
+        directive: "usage".to_owned(),
+        value: json!("anthropic"),
+        kind: ValueKind::Endpoint(Capability::Usage),
+      },
+      QuirksError::BadValue {
+        layer: Layer::Host,
+        target: "h".to_owned(),
+        directive: "embed".to_owned(),
+        value: json!(true),
+        kind: ValueKind::Endpoint(Capability::Embed),
+      },
+    ]
+  );
+  let rules = compile(&[
+    rule(Layer::Host, "host", "tokenize", json!("xai")),
+    rule(Layer::Model, "mod", "tokenize", json!(false)),
+  ])
+  .unwrap();
+  let host_only = Query {
+    family: None,
+    model: "other",
+    ..QUERY
+  };
+  let model_only = Query {
+    family: None,
+    host: None,
+    ..QUERY
+  };
+  let tokenize = Directive::Endpoint(Capability::Tokenize);
+  let xai = Value::Endpoint(Some(Dialect::Xai));
+  assert_eq!(rules.lookup(&host_only, tokenize), Answer::Known(&xai));
+  assert_eq!(rules.lookup(&QUERY, tokenize), Answer::Known(&xai));
+  assert_eq!(
+    rules.lookup(&model_only, tokenize),
+    Answer::Known(&Value::Endpoint(None))
+  );
+  assert_eq!(
+    rules.lookup(&QUERY, Directive::Endpoint(Capability::Usage)),
+    Answer::Unknown
+  );
 }
 
 #[test]
 fn a_rulebook_with_an_unknown_field_or_target_fails_loudly() {
-    let unknown_field = Rulebook::from_json(
-        r#"{ "families": [], "hosts": [{ "id": "h", "url": ["x"] }], "rules": [] }"#,
-    )
-    .unwrap_err();
-    assert!(
-        matches!(unknown_field.as_slice(), [QuirksError::Format(message)] if message.contains("unknown field `url`")),
-        "{unknown_field:?}"
-    );
-    let undefined = Rulebook::from_json(
+  let unknown_field = Rulebook::from_json(
+    r#"{ "families": [], "hosts": [{ "id": "h", "url": ["x"] }], "rules": [] }"#,
+  )
+  .unwrap_err();
+  assert!(
+    matches!(unknown_field.as_slice(), [QuirksError::Format(message)] if message.contains("unknown field `url`")),
+    "{unknown_field:?}"
+  );
+  let undefined = Rulebook::from_json(
         r#"{ "families": [], "hosts": [], "rules": [{ "layer": "host", "target": "h", "set": { "store": false } }] }"#,
     )
     .unwrap_err();
-    assert_eq!(
-        undefined,
-        vec![QuirksError::UndefinedTarget {
-            layer: Layer::Host,
-            target: "h".to_owned(),
-        }]
-    );
+  assert_eq!(
+    undefined,
+    vec![QuirksError::UndefinedTarget {
+      layer: Layer::Host,
+      target: "h".to_owned(),
+    }]
+  );
 }
 
 #[test]
 fn a_query_names_the_host_by_api_then_provider_then_longest_url() {
-    let book = Rulebook::from_json(
-        r#"{
+  let book = Rulebook::from_json(
+    r#"{
           "families": [
             { "id": "b-family", "on": "id", "match": [{ "starts": ["gemini-2"] }] },
             { "id": "a-family", "on": "id", "match": [{ "starts": ["gemini-3"] }] },
@@ -277,59 +276,59 @@ fn a_query_names_the_host_by_api_then_provider_then_longest_url() {
           ],
           "rules": []
         }"#,
-    )
-    .unwrap();
-    let api_url = "https://api.example.com";
-    for (api, provider, id, url, family, host) in [
-        (
-            "only-api",
-            "prov",
-            "gemini-3-pro",
-            api_url,
-            Some("a-family"),
-            Some("by-api"),
-        ),
-        (
-            "chat",
-            "prov",
-            "gemini-2",
-            api_url,
-            Some("b-family"),
-            Some("by-provider"),
-        ),
-        (
-            "chat",
-            "other",
-            "x",
-            "https://API.example.com/v1",
-            None,
-            Some("long"),
-        ),
-        (
-            "chat",
-            "other",
-            "us.anthropic.claude-opus-4-6-v1:0",
-            "https://www.example.com",
-            Some("c-family"),
-            Some("short"),
-        ),
-        ("chat", "other", "x", "https://elsewhere.test", None, None),
-    ] {
-        let model = model(api, provider, id, url);
-        assert_eq!(
-            book.query(&model, Lookup::Wire),
-            Ok(Query {
-                family,
-                model: id,
-                host
-            })
-        );
-    }
+  )
+  .unwrap();
+  let api_url = "https://api.example.com";
+  for (api, provider, id, url, family, host) in [
+    (
+      "only-api",
+      "prov",
+      "gemini-3-pro",
+      api_url,
+      Some("a-family"),
+      Some("by-api"),
+    ),
+    (
+      "chat",
+      "prov",
+      "gemini-2",
+      api_url,
+      Some("b-family"),
+      Some("by-provider"),
+    ),
+    (
+      "chat",
+      "other",
+      "x",
+      "https://API.example.com/v1",
+      None,
+      Some("long"),
+    ),
+    (
+      "chat",
+      "other",
+      "us.anthropic.claude-opus-4-6-v1:0",
+      "https://www.example.com",
+      Some("c-family"),
+      Some("short"),
+    ),
+    ("chat", "other", "x", "https://elsewhere.test", None, None),
+  ] {
+    let model = model(api, provider, id, url);
+    assert_eq!(
+      book.query(&model, Lookup::Wire),
+      Ok(Query {
+        family,
+        model: id,
+        host
+      })
+    );
+  }
 }
 
 #[test]
 fn a_wire_lookup_skips_a_host_of_scope_capabilities() {
-    let book = Rulebook::from_json(
+  let book = Rulebook::from_json(
         r#"{
           "families": [],
           "hosts": [
@@ -343,27 +342,27 @@ fn a_wire_lookup_skips_a_host_of_scope_capabilities() {
         }"#,
     )
     .unwrap();
-    let at_localhost = model("chat", "prov", "m", "http://localhost:8080/v1");
-    let on_lan = model("chat", "prov", "m", "http://192.168.1.20:8080/v1");
-    let by_url = model("chat", "other", "m", "https://caps.test/v1");
-    for (model, wire) in [
-        (&at_localhost, Some("local")),
-        (&on_lan, None),
-        (&by_url, None),
-    ] {
-        assert_eq!(book.query(model, Lookup::Wire).unwrap().host, wire);
-        let query = book.query(model, Lookup::Capabilities).unwrap();
-        assert_eq!(query.host, Some("caps"));
-        assert_eq!(
-            book.lookup(&query, Directive::PromptProgress),
-            Answer::Known(&Value::Bool(true))
-        );
-    }
+  let at_localhost = model("chat", "prov", "m", "http://localhost:8080/v1");
+  let on_lan = model("chat", "prov", "m", "http://192.168.1.20:8080/v1");
+  let by_url = model("chat", "other", "m", "https://caps.test/v1");
+  for (model, wire) in [
+    (&at_localhost, Some("local")),
+    (&on_lan, None),
+    (&by_url, None),
+  ] {
+    assert_eq!(book.query(model, Lookup::Wire).unwrap().host, wire);
+    let query = book.query(model, Lookup::Capabilities).unwrap();
+    assert_eq!(query.host, Some("caps"));
+    assert_eq!(
+      book.lookup(&query, Directive::PromptProgress),
+      Answer::Known(&Value::Bool(true))
+    );
+  }
 }
 
 #[test]
 fn a_host_of_scope_capabilities_sets_only_capability_directives() {
-    let errors = Rulebook::from_json(
+  let errors = Rulebook::from_json(
         r#"{
           "families": [],
           "hosts": [{ "id": "caps", "providers": ["prov"], "scope": "capabilities" }],
@@ -373,13 +372,13 @@ fn a_host_of_scope_capabilities_sets_only_capability_directives() {
         }"#,
     )
     .unwrap_err();
-    assert_eq!(
-        errors,
-        vec![QuirksError::WireDirectiveOnCapabilityHost {
-            host: "caps".to_owned(),
-            directive: "store".to_owned(),
-        }]
-    );
+  assert_eq!(
+    errors,
+    vec![QuirksError::WireDirectiveOnCapabilityHost {
+      host: "caps".to_owned(),
+      directive: "store".to_owned(),
+    }]
+  );
 }
 
 /// The capability hosts of the shipped rulebook change no wire setting:
@@ -389,150 +388,150 @@ fn a_host_of_scope_capabilities_sets_only_capability_directives() {
 /// had them.
 #[test]
 fn the_shipped_capability_hosts_keep_the_wire_settings() {
-    let openai_local = model(
-        "openai-completions",
-        "openai",
-        "gpt-4o",
-        "http://localhost:8080/v1",
+  let openai_local = model(
+    "openai-completions",
+    "openai",
+    "gpt-4o",
+    "http://localhost:8080/v1",
+  );
+  let llama_lan = model(
+    "openai-completions",
+    "llama-cpp",
+    "gemma-3-4b",
+    "http://192.168.1.20:8080/v1",
+  );
+  let llama_local = model(
+    "openai-completions",
+    "llama.cpp",
+    "gemma-3-4b",
+    "http://127.0.0.1:8080/v1",
+  );
+  for (model, host, tokenize) in [
+    (&openai_local, Some("loopback"), None),
+    (&llama_lan, None, Some(Dialect::LlamaCpp)),
+    (&llama_local, Some("loopback"), Some(Dialect::LlamaCpp)),
+  ] {
+    let wire = Quirks::of(model);
+    let capabilities = Quirks::for_lookup(model, Lookup::Capabilities);
+    assert_eq!(
+      (
+        wire.query().host,
+        wire.store(),
+        wire.developer_role(),
+        capabilities.endpoint(Capability::Tokenize)
+      ),
+      (host, host.map(|_| false), host.map(|_| false), tokenize)
     );
-    let llama_lan = model(
-        "openai-completions",
-        "llama-cpp",
-        "gemma-3-4b",
-        "http://192.168.1.20:8080/v1",
-    );
-    let llama_local = model(
-        "openai-completions",
-        "llama.cpp",
-        "gemma-3-4b",
-        "http://127.0.0.1:8080/v1",
-    );
-    for (model, host, tokenize) in [
-        (&openai_local, Some("loopback"), None),
-        (&llama_lan, None, Some(Dialect::LlamaCpp)),
-        (&llama_local, Some("loopback"), Some(Dialect::LlamaCpp)),
-    ] {
-        let wire = Quirks::of(model);
-        let capabilities = Quirks::for_lookup(model, Lookup::Capabilities);
-        assert_eq!(
-            (
-                wire.query().host,
-                wire.store(),
-                wire.developer_role(),
-                capabilities.endpoint(Capability::Tokenize)
-            ),
-            (host, host.map(|_| false), host.map(|_| false), tokenize)
-        );
-    }
+  }
 }
 
 #[test]
 fn the_shipped_rules_give_the_former_host_and_family_checks() {
-    let zai = model(
-        "openai-completions",
-        "custom",
-        "glm-4.6",
-        "https://api.z.ai/api/paas/v4",
-    );
-    let quirks = Quirks::of(&zai);
-    assert_eq!(
-        (
-            quirks.store(),
-            quirks.developer_role(),
-            quirks.reasoning_effort(),
-            quirks.max_tokens_field(),
-            quirks.thinking_format(),
-        ),
-        (
-            Some(false),
-            Some(false),
-            Some(false),
-            Some(MaxTokensField::MaxTokens),
-            Some(ThinkingFormat::Zai),
-        )
-    );
-    let openrouter = model(
-        "anthropic-messages",
-        "openrouter",
-        "anthropic/claude-sonnet-4.5",
-        "https://openrouter.ai/api",
-    );
-    let quirks = Quirks::of(&openrouter);
-    assert_eq!(
-        (
-            quirks.session_affinity_headers(),
-            quirks.session_affinity_format(),
-            quirks.anthropic_cache_control_prefixes(),
-        ),
-        (
-            Some(true),
-            Some(SessionAffinityFormat::OpenRouter),
-            Some(["anthropic/".to_owned(), "~anthropic/".to_owned()].as_slice()),
-        )
-    );
+  let zai = model(
+    "openai-completions",
+    "custom",
+    "glm-4.6",
+    "https://api.z.ai/api/paas/v4",
+  );
+  let quirks = Quirks::of(&zai);
+  assert_eq!(
+    (
+      quirks.store(),
+      quirks.developer_role(),
+      quirks.reasoning_effort(),
+      quirks.max_tokens_field(),
+      quirks.thinking_format(),
+    ),
+    (
+      Some(false),
+      Some(false),
+      Some(false),
+      Some(MaxTokensField::MaxTokens),
+      Some(ThinkingFormat::Zai),
+    )
+  );
+  let openrouter = model(
+    "anthropic-messages",
+    "openrouter",
+    "anthropic/claude-sonnet-4.5",
+    "https://openrouter.ai/api",
+  );
+  let quirks = Quirks::of(&openrouter);
+  assert_eq!(
+    (
+      quirks.session_affinity_headers(),
+      quirks.session_affinity_format(),
+      quirks.anthropic_cache_control_prefixes(),
+    ),
+    (
+      Some(true),
+      Some(SessionAffinityFormat::OpenRouter),
+      Some(["anthropic/".to_owned(), "~anthropic/".to_owned()].as_slice()),
+    )
+  );
 }
 
 #[test]
 fn the_shipped_family_and_api_rules_give_the_former_checks() {
-    let checks = [
-        (
-            Directive::QwenChatTemplate,
-            model(
-                "openai-completions",
-                "local",
-                "org/Qwen3-32B",
-                "http://localhost:8000/v1",
-            ),
-        ),
-        (
-            Directive::GoogleValidatedTools,
-            model(
-                "google-generative-ai",
-                "google",
-                "gemini-3.1-pro-preview",
-                "",
-            ),
-        ),
-        (
-            Directive::AdaptiveThinking,
-            model(
-                "bedrock-converse-stream",
-                "amazon-bedrock",
-                "global.anthropic.claude-opus-4-6-v1",
-                "",
-            ),
-        ),
-        (
-            Directive::StrictTools,
-            model(
-                "azure-openai-responses",
-                "my-azure",
-                "gpt-5",
-                "http://127.0.0.1:1",
-            ),
-        ),
-    ];
-    for (directive, model) in checks {
-        assert_eq!(
-            Rulebook::shipped().lookup(&Quirks::of(&model).query(), directive),
-            Answer::Known(&Value::Bool(true)),
-            "{directive:?} for {}",
-            model.id
-        );
-    }
-    let gemini_2 = model("google-generative-ai", "google", "gemini-2.5-pro", "");
-    assert_eq!(Quirks::of(&gemini_2).google_validated_tools(), None);
-    let anthropic = model(
-        "anthropic-messages",
-        "anthropic",
-        "claude-opus-4-7",
-        "https://api.anthropic.com",
-    );
-    let quirks = Quirks::of(&anthropic);
+  let checks = [
+    (
+      Directive::QwenChatTemplate,
+      model(
+        "openai-completions",
+        "local",
+        "org/Qwen3-32B",
+        "http://localhost:8000/v1",
+      ),
+    ),
+    (
+      Directive::GoogleValidatedTools,
+      model(
+        "google-generative-ai",
+        "google",
+        "gemini-3.1-pro-preview",
+        "",
+      ),
+    ),
+    (
+      Directive::AdaptiveThinking,
+      model(
+        "bedrock-converse-stream",
+        "amazon-bedrock",
+        "global.anthropic.claude-opus-4-6-v1",
+        "",
+      ),
+    ),
+    (
+      Directive::StrictTools,
+      model(
+        "azure-openai-responses",
+        "my-azure",
+        "gpt-5",
+        "http://127.0.0.1:1",
+      ),
+    ),
+  ];
+  for (directive, model) in checks {
     assert_eq!(
-        (quirks.strict_cap(), quirks.tool_choice_free()),
-        (Some(20), Some(false))
+      Rulebook::shipped().lookup(&Quirks::of(&model).query(), directive),
+      Answer::Known(&Value::Bool(true)),
+      "{directive:?} for {}",
+      model.id
     );
+  }
+  let gemini_2 = model("google-generative-ai", "google", "gemini-2.5-pro", "");
+  assert_eq!(Quirks::of(&gemini_2).google_validated_tools(), None);
+  let anthropic = model(
+    "anthropic-messages",
+    "anthropic",
+    "claude-opus-4-7",
+    "https://api.anthropic.com",
+  );
+  let quirks = Quirks::of(&anthropic);
+  assert_eq!(
+    (quirks.strict_cap(), quirks.tool_choice_free()),
+    (Some(20), Some(false))
+  );
 }
 
 /// `stops_output_at_window` holds for Claude 4.5 and later on the Claude
@@ -540,38 +539,38 @@ fn the_shipped_family_and_api_rules_give_the_former_checks() {
 /// Bedrock, and not on a gateway that shares the Claude API's model ids.
 #[test]
 fn claude_4_5_and_later_stop_at_the_window_on_the_claude_api_only() {
-    let stops = |api: &str, provider: &str, id: &str, url: &str| {
-        Quirks::of(&model(api, provider, id, url)).stops_output_at_window()
-    };
-    assert_eq!(
-        [
-            stops(
-                "anthropic-messages",
-                "anthropic",
-                "claude-sonnet-4-5",
-                "https://api.anthropic.com"
-            ),
-            stops(
-                "anthropic-messages",
-                "anthropic",
-                "claude-opus-4-1",
-                "https://api.anthropic.com"
-            ),
-            stops(
-                "bedrock-converse-stream",
-                "amazon-bedrock",
-                "global.anthropic.claude-sonnet-4-5-20250929-v1:0",
-                "",
-            ),
-            stops(
-                "anthropic-messages",
-                "opencode",
-                "claude-sonnet-4-5",
-                "https://opencode.ai/zen"
-            ),
-        ],
-        [Some(true), None, None, Some(false)]
-    );
+  let stops = |api: &str, provider: &str, id: &str, url: &str| {
+    Quirks::of(&model(api, provider, id, url)).stops_output_at_window()
+  };
+  assert_eq!(
+    [
+      stops(
+        "anthropic-messages",
+        "anthropic",
+        "claude-sonnet-4-5",
+        "https://api.anthropic.com"
+      ),
+      stops(
+        "anthropic-messages",
+        "anthropic",
+        "claude-opus-4-1",
+        "https://api.anthropic.com"
+      ),
+      stops(
+        "bedrock-converse-stream",
+        "amazon-bedrock",
+        "global.anthropic.claude-sonnet-4-5-20250929-v1:0",
+        "",
+      ),
+      stops(
+        "anthropic-messages",
+        "opencode",
+        "claude-sonnet-4-5",
+        "https://opencode.ai/zen"
+      ),
+    ],
+    [Some(true), None, None, Some(false)]
+  );
 }
 
 /// The shipped Qwen families split at the revision 3.8 (omp's class
@@ -580,35 +579,35 @@ fn claude_4_5_and_later_stop_at_the_window_on_the_claude_api_only() {
 /// below 3.8.
 #[test]
 fn the_shipped_qwen_families_split_at_the_revision_3_8() {
-    let book = Rulebook::shipped();
-    let ids = [
-        "qwen3.8-27b",
-        "Qwen/Qwen3.8-2.4T-A95B",
-        "workers-ai/@cf/qwen/qwen3.8-27b",
-        "qwen3-8b",
-        "qwen3.5-122b-a10b",
-        "qwq-32b",
-        "qwen-max",
-        "gpt-5.5",
-    ];
-    assert_eq!(
-        ids.map(|id| book.family(id, "")),
-        [
-            Ok(Some("qwen-3.8")),
-            Ok(Some("qwen-3.8")),
-            Ok(Some("qwen-3.8")),
-            Ok(Some("qwen")),
-            Ok(Some("qwen")),
-            Ok(Some("qwen")),
-            Ok(Some("qwen")),
-            Ok(Some("gpt-priority")),
-        ]
-    );
+  let book = Rulebook::shipped();
+  let ids = [
+    "qwen3.8-27b",
+    "Qwen/Qwen3.8-2.4T-A95B",
+    "workers-ai/@cf/qwen/qwen3.8-27b",
+    "qwen3-8b",
+    "qwen3.5-122b-a10b",
+    "qwq-32b",
+    "qwen-max",
+    "gpt-5.5",
+  ];
+  assert_eq!(
+    ids.map(|id| book.family(id, "")),
+    [
+      Ok(Some("qwen-3.8")),
+      Ok(Some("qwen-3.8")),
+      Ok(Some("qwen-3.8")),
+      Ok(Some("qwen")),
+      Ok(Some("qwen")),
+      Ok(Some("qwen")),
+      Ok(Some("qwen")),
+      Ok(Some("gpt-priority")),
+    ]
+  );
 }
 
 #[test]
 fn a_bad_revision_range_an_undefined_tier_family_and_a_bad_ladder_do_not_compile() {
-    let errors = Rulebook::from_json(
+  let errors = Rulebook::from_json(
         r#"{
           "families": [
             { "id": "a", "on": "id", "match": [{ "starts": ["a"] }], "revision": { "prefix": "a", "range": "3.8" } }
@@ -623,27 +622,27 @@ fn a_bad_revision_range_an_undefined_tier_family_and_a_bad_ladder_do_not_compile
         }"#,
     )
     .unwrap_err();
-    assert_eq!(
-        errors,
-        vec![
-            QuirksError::BadRevision {
-                family: "a".to_owned(),
-                source: RevisionRangeError::NoComparison {
-                    term: "3.8".to_owned(),
-                },
-            },
-            QuirksError::BadValue {
-                layer: Layer::Model,
-                target: "m".to_owned(),
-                directive: "thinking_ladder".to_owned(),
-                value: json!({ "turbo": "x" }),
-                kind: ValueKind::ThinkingLadder,
-            },
-            QuirksError::UndefinedTierFamily {
-                family: "b".to_owned(),
-            },
-        ]
-    );
+  assert_eq!(
+    errors,
+    vec![
+      QuirksError::BadRevision {
+        family: "a".to_owned(),
+        source: RevisionRangeError::NoComparison {
+          term: "3.8".to_owned(),
+        },
+      },
+      QuirksError::BadValue {
+        layer: Layer::Model,
+        target: "m".to_owned(),
+        directive: "thinking_ladder".to_owned(),
+        value: json!({ "turbo": "x" }),
+        kind: ValueKind::ThinkingLadder,
+      },
+      QuirksError::UndefinedTierFamily {
+        family: "b".to_owned(),
+      },
+    ]
+  );
 }
 
 /// The provider-id checks the host rules replaced, kept here only as their
@@ -652,43 +651,43 @@ fn a_bad_revision_range_an_undefined_tier_family_and_a_bad_ladder_do_not_compile
 /// which depended on the API).
 #[test]
 fn the_shipped_host_rules_give_the_former_provider_checks() {
-    let flag = eukhe_bend::rules::model_facts::flag;
-    for model in catalog() {
-        let quirks = Quirks::of(model);
-        let provider = model.provider.as_str();
-        let api = model.api.as_str();
-        if matches!(
-            api,
-            "openai-responses" | "openai-codex-responses" | "azure-openai-responses"
-        ) {
-            let compound = matches!(provider, "openai" | "openai-codex" | "opencode")
-                || (api == "azure-openai-responses" && provider == "azure");
-            assert_eq!(
-                flag(quirks.compound_tool_call_ids(), false),
-                compound,
-                "{provider} {}",
-                model.id
-            );
-        }
-        assert_eq!(
-            (
-                quirks.tool_call_id_limit(),
-                flag(quirks.service_tier_field(), true),
-                flag(quirks.reasoning_off_field(), true),
-                flag(quirks.encrypted_reasoning(), false),
-                flag(quirks.reasoning_content_signature(), false),
-            ),
-            (
-                (provider == "openai").then_some(40),
-                provider != "github-copilot",
-                provider != "github-copilot",
-                provider == "xai",
-                provider == "opencode-go",
-            ),
-            "{provider} {}",
-            model.id
-        );
+  let flag = eukhe_bend::rules::model_facts::flag;
+  for model in catalog() {
+    let quirks = Quirks::of(model);
+    let provider = model.provider.as_str();
+    let api = model.api.as_str();
+    if matches!(
+      api,
+      "openai-responses" | "openai-codex-responses" | "azure-openai-responses"
+    ) {
+      let compound = matches!(provider, "openai" | "openai-codex" | "opencode")
+        || (api == "azure-openai-responses" && provider == "azure");
+      assert_eq!(
+        flag(quirks.compound_tool_call_ids(), false),
+        compound,
+        "{provider} {}",
+        model.id
+      );
     }
+    assert_eq!(
+      (
+        quirks.tool_call_id_limit(),
+        flag(quirks.service_tier_field(), true),
+        flag(quirks.reasoning_off_field(), true),
+        flag(quirks.encrypted_reasoning(), false),
+        flag(quirks.reasoning_content_signature(), false),
+      ),
+      (
+        (provider == "openai").then_some(40),
+        provider != "github-copilot",
+        provider != "github-copilot",
+        provider == "xai",
+        provider == "opencode-go",
+      ),
+      "{provider} {}",
+      model.id
+    );
+  }
 }
 
 /// A family takes what the families it is outside leave: a model one of
@@ -696,7 +695,7 @@ fn the_shipped_host_rules_give_the_former_provider_checks() {
 /// family that is itself outside others, does not compile.
 #[test]
 fn a_family_outside_others_takes_only_what_they_leave() {
-    let book = Rulebook::from_json(
+  let book = Rulebook::from_json(
         r#"{
           "families": [
             { "id": "gpt", "on": "names", "match": [{ "contains": ["gpt-"] }], "outside": ["gpt-5", "gpt-oss"] },
@@ -708,25 +707,25 @@ fn a_family_outside_others_takes_only_what_they_leave() {
         }"#,
     )
     .unwrap();
-    assert_eq!(
-        [
-            "openai.gpt-5.4",
-            "gpt-5.4",
-            "openai.gpt-oss-20b",
-            "gpt-4o",
-            "o3"
-        ]
-        .map(|id| book.family(id, "").unwrap()),
-        [
-            Some("gpt"),
-            Some("gpt-5"),
-            Some("gpt-oss"),
-            Some("gpt"),
-            None
-        ]
-    );
-    let errors = Rulebook::from_json(
-        r#"{
+  assert_eq!(
+    [
+      "openai.gpt-5.4",
+      "gpt-5.4",
+      "openai.gpt-oss-20b",
+      "gpt-4o",
+      "o3"
+    ]
+    .map(|id| book.family(id, "").unwrap()),
+    [
+      Some("gpt"),
+      Some("gpt-5"),
+      Some("gpt-oss"),
+      Some("gpt"),
+      None
+    ]
+  );
+  let errors = Rulebook::from_json(
+    r#"{
           "families": [
             { "id": "a", "on": "id", "match": [{ "starts": ["a"] }], "outside": ["b", "z"] },
             { "id": "b", "on": "id", "match": [{ "starts": ["b"] }], "outside": ["c"] },
@@ -735,21 +734,21 @@ fn a_family_outside_others_takes_only_what_they_leave() {
           "hosts": [],
           "rules": []
         }"#,
-    )
-    .unwrap_err();
-    assert_eq!(
-        errors,
-        vec![
-            QuirksError::NestedOutside {
-                family: "a".to_owned(),
-                outside: "b".to_owned(),
-            },
-            QuirksError::UndefinedOutside {
-                family: "a".to_owned(),
-                outside: "z".to_owned(),
-            },
-        ]
-    );
+  )
+  .unwrap_err();
+  assert_eq!(
+    errors,
+    vec![
+      QuirksError::NestedOutside {
+        family: "a".to_owned(),
+        outside: "b".to_owned(),
+      },
+      QuirksError::UndefinedOutside {
+        family: "a".to_owned(),
+        outside: "z".to_owned(),
+      },
+    ]
+  );
 }
 
 /// The Anthropic thinking forms of the shipped catalog: `thinking.display`
@@ -759,41 +758,41 @@ fn a_family_outside_others_takes_only_what_they_leave() {
 /// (`compat.supportsBetweenToolsThinking`, `compat.disabledThinking`).
 #[test]
 fn the_shipped_anthropic_thinking_forms_follow_omp() {
-    let api = "anthropic-messages";
-    let quirks = |provider: &str, id: &str| {
-        let model = model(api, provider, id, "");
-        let quirks = Quirks::of(&model);
-        [
-            quirks.thinking_display(),
-            quirks.budget_effort(),
-            quirks.between_tools_thinking(),
-            quirks.disabled_thinking(),
-        ]
-    };
-    assert_eq!(
-        [
-            quirks("anthropic", "claude-opus-4-7"),
-            quirks("github-copilot", "claude-sonnet-5.5"),
-            quirks("anthropic", "claude-opus-4-6"),
-            quirks("github-copilot", "claude-sonnet-4.6"),
-            quirks("kimi-coding", "k3"),
-            quirks("anthropic", "claude-opus-4-5"),
-            quirks("vercel-ai-gateway", "anthropic/claude-opus-4.5"),
-            quirks("anthropic", "claude-sonnet-4-5"),
-            quirks("anthropic", "claude-haiku-5-5"),
-            quirks("amazon-bedrock", "global.anthropic.claude-haiku-5-5"),
-        ],
-        [
-            [Some(true), None, None, None],
-            [Some(true), None, Some(true), None],
-            [Some(false), None, None, None],
-            [Some(false), None, None, None],
-            [None, None, None, None],
-            [None, Some(true), None, None],
-            [None, Some(true), None, None],
-            [None, None, None, None],
-            [Some(true), None, None, Some(true)],
-            [Some(true), None, None, Some(true)],
-        ]
-    );
+  let api = "anthropic-messages";
+  let quirks = |provider: &str, id: &str| {
+    let model = model(api, provider, id, "");
+    let quirks = Quirks::of(&model);
+    [
+      quirks.thinking_display(),
+      quirks.budget_effort(),
+      quirks.between_tools_thinking(),
+      quirks.disabled_thinking(),
+    ]
+  };
+  assert_eq!(
+    [
+      quirks("anthropic", "claude-opus-4-7"),
+      quirks("github-copilot", "claude-sonnet-5.5"),
+      quirks("anthropic", "claude-opus-4-6"),
+      quirks("github-copilot", "claude-sonnet-4.6"),
+      quirks("kimi-coding", "k3"),
+      quirks("anthropic", "claude-opus-4-5"),
+      quirks("vercel-ai-gateway", "anthropic/claude-opus-4.5"),
+      quirks("anthropic", "claude-sonnet-4-5"),
+      quirks("anthropic", "claude-haiku-5-5"),
+      quirks("amazon-bedrock", "global.anthropic.claude-haiku-5-5"),
+    ],
+    [
+      [Some(true), None, None, None],
+      [Some(true), None, Some(true), None],
+      [Some(false), None, None, None],
+      [Some(false), None, None, None],
+      [None, None, None, None],
+      [None, Some(true), None, None],
+      [None, Some(true), None, None],
+      [None, None, None, None],
+      [Some(true), None, None, Some(true)],
+      [Some(true), None, None, Some(true)],
+    ]
+  );
 }

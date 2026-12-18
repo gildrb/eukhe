@@ -22,55 +22,55 @@ use crate::launcher::{ask_idle_shutdown, socket_released, IdleAnswer, IdleStop};
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Identity {
-    /// The compiled version (the hello `appVersion`).
-    pub build_version: String,
-    /// The build id (the hello `runtime.buildId`).
-    pub build_id: String,
-    /// The wire protocol version (the hello `protocol.version`).
-    pub protocol_version: u64,
-    /// The wire schema (the hello `schemaId`).
-    pub schema_id: String,
+  /// The compiled version (the hello `appVersion`).
+  pub build_version: String,
+  /// The build id (the hello `runtime.buildId`).
+  pub build_id: String,
+  /// The wire protocol version (the hello `protocol.version`).
+  pub protocol_version: u64,
+  /// The wire schema (the hello `schemaId`).
+  pub schema_id: String,
 }
 
 impl Identity {
-    /// This build's identity.
-    #[must_use]
-    pub fn this() -> Self {
-        let build = Build::THIS;
-        Self {
-            build_version: build.version.to_string(),
-            build_id: build.id.to_string(),
-            protocol_version: DAEMON_PROTOCOL_VERSION,
-            schema_id: DAEMON_SCHEMA_ID.to_string(),
-        }
+  /// This build's identity.
+  #[must_use]
+  pub fn this() -> Self {
+    let build = Build::THIS;
+    Self {
+      build_version: build.version.to_string(),
+      build_id: build.id.to_string(),
+      protocol_version: DAEMON_PROTOCOL_VERSION,
+      schema_id: DAEMON_SCHEMA_ID.to_string(),
     }
+  }
 
-    fn build(&self) -> Build<'_> {
-        Build {
-            version: &self.build_version,
-            id: &self.build_id,
-        }
+  fn build(&self) -> Build<'_> {
+    Build {
+      version: &self.build_version,
+      id: &self.build_id,
     }
+  }
 
-    /// The wire this identity speaks.
-    fn wire(&self) -> crate::daemon_build::Wire<'_> {
-        crate::daemon_build::Wire {
-            protocol_version: self.protocol_version,
-            schema_id: &self.schema_id,
-        }
+  /// The wire this identity speaks.
+  fn wire(&self) -> crate::daemon_build::Wire<'_> {
+    crate::daemon_build::Wire {
+      protocol_version: self.protocol_version,
+      schema_id: &self.schema_id,
     }
+  }
 }
 
 /// The build a restart starts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
-    /// The executable the restart runs.
-    pub exe: PathBuf,
-    /// The product version it reports.
-    pub version: String,
-    /// Its identity; `None` for a build that reports none (a release
-    /// before `/restart`).
-    pub identity: Option<Identity>,
+  /// The executable the restart runs.
+  pub exe: PathBuf,
+  /// The product version it reports.
+  pub version: String,
+  /// Its identity; `None` for a build that reports none (a release
+  /// before `/restart`).
+  pub identity: Option<Identity>,
 }
 
 /// The composition root's side of `/restart`, for every client surface
@@ -80,23 +80,23 @@ pub struct Target {
 /// staged and applies it. `staged` never blocks; `prepare` may run the
 /// target build once to read its identity.
 pub trait Restarter: Send + Sync {
-    /// The version of the update staged for `/restart`, once there is one.
-    fn staged(&self) -> tokio::sync::watch::Receiver<Option<String>>;
+  /// The version of the update staged for `/restart`, once there is one.
+  fn staged(&self) -> tokio::sync::watch::Receiver<Option<String>>;
 
-    /// The staged update's notice, the first time it is asked for; `None`
-    /// before an update is staged and after the notice was taken once.
-    fn take_notice(&self) -> Option<String>;
+  /// The staged update's notice, the first time it is asked for; `None`
+  /// before an update is staged and after the notice was taken once.
+  fn take_notice(&self) -> Option<String>;
 
-    /// Applies the staged update, if any, and names the build a restart
-    /// starts.
-    ///
-    /// # Errors
-    ///
-    /// Why this client cannot restart, said to the user as it is.
-    fn prepare(&self) -> Result<Target, String>;
+  /// Applies the staged update, if any, and names the build a restart
+  /// starts.
+  ///
+  /// # Errors
+  ///
+  /// Why this client cannot restart, said to the user as it is.
+  fn prepare(&self) -> Result<Target, String>;
 
-    /// How long a daemon that agreed to stop may take to release its socket.
-    fn release_wait(&self) -> Duration;
+  /// How long a daemon that agreed to stop may take to release its socket.
+  fn release_wait(&self) -> Duration;
 }
 
 /// A shared [`Restarter`].
@@ -108,25 +108,25 @@ pub const STAGED_NOTICE: &str = "/restart to apply the downloaded update";
 /// What a restart does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Plan {
-    /// Start the target now: the daemon is its build, one it attaches to,
-    /// or it stopped.
-    Start,
-    /// Start the target now; the daemon has work and keeps running its
-    /// build until an interactive start finds it idle.
-    StartBesideBusyDaemon { daemon_version: String },
-    /// Stay: the daemon has work and the target cannot attach to it.
-    WaitForIdle { daemon_version: String },
-    /// Stay: the daemon is a build the target never replaces and cannot
-    /// attach to.
-    Blocked { daemon_version: String },
+  /// Start the target now: the daemon is its build, one it attaches to,
+  /// or it stopped.
+  Start,
+  /// Start the target now; the daemon has work and keeps running its
+  /// build until an interactive start finds it idle.
+  StartBesideBusyDaemon { daemon_version: String },
+  /// Stay: the daemon has work and the target cannot attach to it.
+  WaitForIdle { daemon_version: String },
+  /// Stay: the daemon is a build the target never replaces and cannot
+  /// attach to.
+  Blocked { daemon_version: String },
 }
 
 impl Plan {
-    /// What a client says when the plan keeps it running on `target`'s
-    /// restart; `None` when it starts the target.
-    #[must_use]
-    pub fn stay_message(&self, target: &Target) -> Option<String> {
-        match self {
+  /// What a client says when the plan keeps it running on `target`'s
+  /// restart; `None` when it starts the target.
+  #[must_use]
+  pub fn stay_message(&self, target: &Target) -> Option<String> {
+    match self {
             Plan::Start | Plan::StartBesideBusyDaemon { .. } => None,
             Plan::WaitForIdle { daemon_version } => Some(format!(
                 "eukhe {} is installed. Work is running in the background service (eukhe {daemon_version}), which it cannot attach to: /restart once the work finishes",
@@ -137,41 +137,41 @@ impl Plan {
                 target.version
             )),
         }
-    }
+  }
 }
 
 /// What a restart onto `target` does with the daemon `client` is attached
 /// to. A daemon the target would replace is asked to stop if idle (the
 /// client's connection ends when it agrees); every other daemon is kept.
 pub async fn plan(client: &DaemonClient, target: &Target, release_wait: Duration) -> Plan {
-    let daemon = client.daemon_build();
-    let daemon_version = || daemon.version.to_string();
-    let (speaks, verdict) =
-        target
-            .identity
-            .as_ref()
-            .map_or((false, Replacement::Replace), |identity| {
-                (
-                    identity.wire().speaks(client.hello()),
-                    replacement_verdict(identity.build(), daemon, Caller::Interactive),
-                )
-            });
-    match verdict {
-        Replacement::Keep(Relation::Same) => Plan::Start,
-        Replacement::Keep(_) if speaks => Plan::Start,
-        Replacement::Keep(_) => Plan::Blocked {
-            daemon_version: daemon_version(),
-        },
-        Replacement::Replace => match stop_if_idle(client, release_wait).await {
-            IdleStop::Stopped => Plan::Start,
-            IdleStop::Busy if speaks => Plan::StartBesideBusyDaemon {
-                daemon_version: daemon_version(),
-            },
-            IdleStop::Busy => Plan::WaitForIdle {
-                daemon_version: daemon_version(),
-            },
-        },
-    }
+  let daemon = client.daemon_build();
+  let daemon_version = || daemon.version.to_string();
+  let (speaks, verdict) =
+    target
+      .identity
+      .as_ref()
+      .map_or((false, Replacement::Replace), |identity| {
+        (
+          identity.wire().speaks(client.hello()),
+          replacement_verdict(identity.build(), daemon, Caller::Interactive),
+        )
+      });
+  match verdict {
+    Replacement::Keep(Relation::Same) => Plan::Start,
+    Replacement::Keep(_) if speaks => Plan::Start,
+    Replacement::Keep(_) => Plan::Blocked {
+      daemon_version: daemon_version(),
+    },
+    Replacement::Replace => match stop_if_idle(client, release_wait).await {
+      IdleStop::Stopped => Plan::Start,
+      IdleStop::Busy if speaks => Plan::StartBesideBusyDaemon {
+        daemon_version: daemon_version(),
+      },
+      IdleStop::Busy => Plan::WaitForIdle {
+        daemon_version: daemon_version(),
+      },
+    },
+  }
 }
 
 /// Ask the daemon to stop only when idle; the supervisor decides it
@@ -183,48 +183,49 @@ pub async fn plan(client: &DaemonClient, target: &Target, release_wait: Duration
 /// sessions persist. A stop waits up to `release_wait` for the socket to
 /// free.
 async fn stop_if_idle(client: &DaemonClient, release_wait: Duration) -> IdleStop {
-    let socket_path = client.socket_path();
-    match ask_idle_shutdown(client).await {
-        IdleAnswer::NotOffered => IdleStop::Busy,
-        IdleAnswer::Agreed => {
-            // A socket still held after the wait is the next start's to
-            // free (its takeover).
-            socket_released(socket_path, release_wait).await;
-            IdleStop::Stopped
-        }
-        IdleAnswer::Refused => {
-            if crate::daemon_work::in_flight(client).await.is_empty() {
-                // The daemon may stop before it answers: the socket decides.
-                let _ = client.request_shutdown(/*if_idle*/ None).await;
-                IdleStop::after_wait(socket_path, release_wait).await
-            } else {
-                IdleStop::Busy
-            }
-        }
-        // No answer: the daemon may stop before it answers, so the socket
-        // decides.
-        IdleAnswer::Unanswered => IdleStop::after_wait(socket_path, release_wait).await,
+  let socket_path = client.socket_path();
+  match ask_idle_shutdown(client).await {
+    IdleAnswer::NotOffered => IdleStop::Busy,
+    IdleAnswer::Agreed => {
+      // A socket still held after the wait is the next start's to
+      // free (its takeover).
+      socket_released(socket_path, release_wait).await;
+      IdleStop::Stopped
     }
+    IdleAnswer::Refused => {
+      if crate::daemon_work::in_flight(client).await.is_empty() {
+        // The daemon may stop before it answers: the socket decides.
+        let _ = client.request_shutdown(/*if_idle*/ None).await;
+        IdleStop::after_wait(socket_path, release_wait).await
+      } else {
+        IdleStop::Busy
+      }
+    }
+    // No answer: the daemon may stop before it answers, so the socket
+    // decides.
+    IdleAnswer::Unanswered => IdleStop::after_wait(socket_path, release_wait).await,
+  }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use serde_json::json;
+  use super::*;
+  use serde_json::json;
 
-    #[test]
-    fn a_daemon_speaks_a_build_only_with_its_protocol_and_schema() {
-        let identity = Identity::this();
-        let wire = identity.wire();
-        let hello = |version: u64, schema: &str| json!({"protocol": {"version": version}, "schemaId": schema});
-        assert_eq!(
-            [
-                wire.speaks(&hello(DAEMON_PROTOCOL_VERSION, DAEMON_SCHEMA_ID)),
-                wire.speaks(&hello(DAEMON_PROTOCOL_VERSION, "protocol-7-schema-0-x")),
-                wire.speaks(&hello(DAEMON_PROTOCOL_VERSION + 1, DAEMON_SCHEMA_ID)),
-                wire.speaks(&json!({})),
-            ],
-            [true, false, false, false]
-        );
-    }
+  #[test]
+  fn a_daemon_speaks_a_build_only_with_its_protocol_and_schema() {
+    let identity = Identity::this();
+    let wire = identity.wire();
+    let hello =
+      |version: u64, schema: &str| json!({"protocol": {"version": version}, "schemaId": schema});
+    assert_eq!(
+      [
+        wire.speaks(&hello(DAEMON_PROTOCOL_VERSION, DAEMON_SCHEMA_ID)),
+        wire.speaks(&hello(DAEMON_PROTOCOL_VERSION, "protocol-7-schema-0-x")),
+        wire.speaks(&hello(DAEMON_PROTOCOL_VERSION + 1, DAEMON_SCHEMA_ID)),
+        wire.speaks(&json!({})),
+      ],
+      [true, false, false, false]
+    );
+  }
 }

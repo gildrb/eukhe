@@ -51,143 +51,143 @@ use crate::models_generated::{CLASSIFIER_MODELS, IMAGE_MODELS, MODELS};
 
 /// One model of one type from a built-in provider's catalog, by model id.
 fn lookup_builtin_model<T: Clone>(
-    catalog: &IndexMap<&'static str, &'static IndexMap<String, T>>,
-    provider: &str,
-    model_id: &str,
+  catalog: &IndexMap<&'static str, &'static IndexMap<String, T>>,
+  provider: &str,
+  model_id: &str,
 ) -> Option<T> {
-    catalog
-        .get(provider)
-        .and_then(|models| models.get(model_id).cloned())
+  catalog
+    .get(provider)
+    .and_then(|models| models.get(model_id).cloned())
 }
 
 /// Every model of one type in a built-in provider's catalog.
 fn lookup_builtin_models<T: Clone>(
-    catalog: &IndexMap<&'static str, &'static IndexMap<String, T>>,
-    provider: &str,
+  catalog: &IndexMap<&'static str, &'static IndexMap<String, T>>,
+  provider: &str,
 ) -> Vec<T> {
-    catalog
-        .get(provider)
-        .map_or_default(|models| models.values().cloned().collect())
+  catalog
+    .get(provider)
+    .map_or_default(|models| models.values().cloned().collect())
 }
 
 /// Typed read of one generated built-in chat model.
 #[must_use]
 pub fn get_builtin_model(provider: &str, model_id: &str) -> Option<Model> {
-    lookup_builtin_model(&MODELS, provider, model_id)
+  lookup_builtin_model(&MODELS, provider, model_id)
 }
 
 /// Typed read of one generated built-in image model.
 #[must_use]
 pub fn get_builtin_image_model(provider: &str, model_id: &str) -> Option<ImageModel> {
-    lookup_builtin_model(&IMAGE_MODELS, provider, model_id)
+  lookup_builtin_model(&IMAGE_MODELS, provider, model_id)
 }
 
 /// Typed read of one generated built-in classifier model.
 #[must_use]
 pub fn get_builtin_classifier_model(provider: &str, model_id: &str) -> Option<ClassifierModel> {
-    lookup_builtin_model(&CLASSIFIER_MODELS, provider, model_id)
+  lookup_builtin_model(&CLASSIFIER_MODELS, provider, model_id)
 }
 
 /// Providers present in the generated catalog. Purely dynamic providers
 /// without a static catalog entry are not listed.
 #[must_use]
 pub fn get_builtin_providers() -> Vec<&'static str> {
-    MODELS.keys().copied().collect()
+  MODELS.keys().copied().collect()
 }
 
 /// Generated chat models of a built-in provider (none for unknown ids).
 #[must_use]
 pub fn get_builtin_models(provider: &str) -> Vec<Model> {
-    lookup_builtin_models(&MODELS, provider)
+  lookup_builtin_models(&MODELS, provider)
 }
 
 /// Generated image models of a built-in provider.
 #[must_use]
 pub fn get_builtin_image_models(provider: &str) -> Vec<ImageModel> {
-    lookup_builtin_models(&IMAGE_MODELS, provider)
+  lookup_builtin_models(&IMAGE_MODELS, provider)
 }
 
 /// Generated classifier models of a built-in provider.
 #[must_use]
 pub fn get_builtin_classifier_models(provider: &str) -> Vec<ClassifierModel> {
-    lookup_builtin_models(&CLASSIFIER_MODELS, provider)
+  lookup_builtin_models(&CLASSIFIER_MODELS, provider)
 }
 
 /// Generated models of every type of a built-in provider.
 #[must_use]
 pub fn get_all_builtin_models(provider: &str) -> Vec<AnyModel> {
-    let mut models: Vec<AnyModel> = get_builtin_models(provider)
-        .into_iter()
-        .map(AnyModel::Chat)
-        .collect();
-    models.extend(
-        get_builtin_image_models(provider)
-            .into_iter()
-            .map(AnyModel::Image),
-    );
-    models.extend(
-        get_builtin_classifier_models(provider)
-            .into_iter()
-            .map(AnyModel::Classifier),
-    );
-    models
+  let mut models: Vec<AnyModel> = get_builtin_models(provider)
+    .into_iter()
+    .map(AnyModel::Chat)
+    .collect();
+  models.extend(
+    get_builtin_image_models(provider)
+      .into_iter()
+      .map(AnyModel::Image),
+  );
+  models.extend(
+    get_builtin_classifier_models(provider)
+      .into_iter()
+      .map(AnyModel::Classifier),
+  );
+  models
 }
 
 /// All built-in providers, freshly constructed.
 #[must_use]
 pub fn builtin_providers() -> Vec<Provider> {
-    vec![
-        amazon_bedrock_provider(),
-        ant_ling_provider(),
-        anthropic_provider(),
-        azure_provider(),
-        baseten_provider(),
-        cerebras_provider(),
-        cloudflare_ai_gateway_provider(),
-        cloudflare_workers_ai_provider(),
-        deepseek_provider(),
-        fireworks_provider(),
-        github_copilot_provider(),
-        google_provider(),
-        google_vertex_provider(),
-        groq_provider(),
-        huggingface_provider(),
-        kimi_coding_provider(),
-        meta_provider(),
-        minimax_provider(),
-        minimax_cn_provider(),
-        mistral_provider(),
-        moonshotai_provider(),
-        moonshotai_cn_provider(),
-        nvidia_provider(),
-        openai_provider(),
-        openai_codex_provider(),
-        opencode_provider(),
-        opencode_go_provider(),
-        openrouter_provider(),
-        qwen_token_plan_provider(),
-        qwen_token_plan_cn_provider(),
-        qwen_token_plan_individual_provider(),
-        radius_provider(RadiusProviderOptions::default()),
-        together_provider(),
-        typesafe_provider(),
-        vercel_ai_gateway_provider(),
-        xai_provider(),
-        xiaomi_provider(),
-        xiaomi_token_plan_ams_provider(),
-        xiaomi_token_plan_cn_provider(),
-        xiaomi_token_plan_sgp_provider(),
-        zai_provider(),
-        zai_coding_cn_provider(),
-    ]
+  vec![
+    amazon_bedrock_provider(),
+    ant_ling_provider(),
+    anthropic_provider(),
+    azure_provider(),
+    baseten_provider(),
+    cerebras_provider(),
+    cloudflare_ai_gateway_provider(),
+    cloudflare_workers_ai_provider(),
+    deepseek_provider(),
+    fireworks_provider(),
+    github_copilot_provider(),
+    google_provider(),
+    google_vertex_provider(),
+    groq_provider(),
+    huggingface_provider(),
+    kimi_coding_provider(),
+    meta_provider(),
+    minimax_provider(),
+    minimax_cn_provider(),
+    mistral_provider(),
+    moonshotai_provider(),
+    moonshotai_cn_provider(),
+    nvidia_provider(),
+    openai_provider(),
+    openai_codex_provider(),
+    opencode_provider(),
+    opencode_go_provider(),
+    openrouter_provider(),
+    qwen_token_plan_provider(),
+    qwen_token_plan_cn_provider(),
+    qwen_token_plan_individual_provider(),
+    radius_provider(RadiusProviderOptions::default()),
+    together_provider(),
+    typesafe_provider(),
+    vercel_ai_gateway_provider(),
+    xai_provider(),
+    xiaomi_provider(),
+    xiaomi_token_plan_ams_provider(),
+    xiaomi_token_plan_cn_provider(),
+    xiaomi_token_plan_sgp_provider(),
+    zai_provider(),
+    zai_coding_cn_provider(),
+  ]
 }
 
 /// A `Models` collection with every built-in provider registered.
 #[must_use]
 pub fn builtin_models(options: CreateModelsOptions) -> Models {
-    let models = create_models(options);
-    for provider in builtin_providers() {
-        models.set_provider(provider);
-    }
-    models
+  let models = create_models(options);
+  for provider in builtin_providers() {
+    models.set_provider(provider);
+  }
+  models
 }

@@ -9,12 +9,12 @@
 // parse_positive_u32 lacking its u32::MAX bound, is flagged in the lane
 // dossier for the conductor).
 #![allow(
-    clippy::large_futures,
-    clippy::too_many_lines,
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss
+  clippy::large_futures,
+  clippy::too_many_lines,
+  clippy::cast_possible_truncation,
+  clippy::cast_possible_wrap,
+  clippy::cast_sign_loss,
+  clippy::cast_precision_loss
 )]
 
 //! End-to-end verifier for the subagent panel's keyboard path from the main
@@ -49,15 +49,15 @@ use legacy_fixture::{assistant_message, leaf_id, write_fixture};
 /// (a child of its `session_info` root): the usage-bearing row the
 /// own-usage fold reads.
 fn append_billed_turn(path: &Path, id: &str, input: u64, output: u64, cost: f64) {
-    let stem = path
-        .file_stem()
-        .expect("the fixture's file stem")
-        .to_string_lossy();
-    let mut file = std::fs::OpenOptions::new()
-        .append(true)
-        .open(path)
-        .expect("open the fixture for its billed turn");
-    writeln!(
+  let stem = path
+    .file_stem()
+    .expect("the fixture's file stem")
+    .to_string_lossy();
+  let mut file = std::fs::OpenOptions::new()
+    .append(true)
+    .open(path)
+    .expect("open the fixture for its billed turn");
+  writeln!(
         file,
         "{{\"type\":\"message\",\"id\":\"{id}\",\"parentId\":\"{}\",\"timestamp\":\"2026-09-29T00:00:02.100Z\",\"message\":{}}}",
         leaf_id(&stem, 0),
@@ -76,338 +76,338 @@ fn append_billed_turn(path: &Path, id: &str, input: u64, output: u64, cost: f64)
 
 /// The last frame showing `marker`.
 fn frame_of(frames: &[String], marker: &str) -> String {
-    frames
-        .iter()
-        .rev()
-        .find(|frame| frame.contains(marker))
-        .unwrap_or_else(|| {
-            panic!(
-                "no frame shows {marker:?}; frames:\n{}",
-                frames.join("\n---frame---\n")
-            )
-        })
-        .clone()
+  frames
+    .iter()
+    .rev()
+    .find(|frame| frame.contains(marker))
+    .unwrap_or_else(|| {
+      panic!(
+        "no frame shows {marker:?}; frames:\n{}",
+        frames.join("\n---frame---\n")
+      )
+    })
+    .clone()
 }
 
 /// The interactive options for one fixture session.
 fn session_options(
-    socket: &Path,
-    session_dir: &Path,
-    session: SessionSelection,
-    rlm_depth: Option<u32>,
-    has_children: bool,
+  socket: &Path,
+  session_dir: &Path,
+  session: SessionSelection,
+  rlm_depth: Option<u32>,
+  has_children: bool,
 ) -> eukhe_tui::interactive::InteractiveOptions {
-    eukhe_tui::interactive::InteractiveOptions {
-        budget: None,
-        models: None,
-        socket_path: socket.to_path_buf(),
-        cwd: PathBuf::from("/tmp"),
-        model_catalog: Vec::new(),
-        model_configured_providers: std::collections::HashSet::default(),
-        model_recent_models: Vec::new(),
-        default_thinking_level: None,
-        session_dir: Some(session_dir.to_path_buf()),
-        script_path: None,
-        model_selection: eukhe_tui::interactive::ModelSelection::default(),
-        no_session: false,
-        session,
-        initial_message: None,
-        show_images: true,
-        screen_mode: eukhe_tui::screen_mode::ScreenMode::Inline,
-        layout: eukhe_tui::studio::Layout::Terminal,
-        theme: "forge".to_string(),
-        code_block_indent: "  ".to_string(),
-        tree_filter_mode: String::new(),
-        branch_summary_skip_prompt: false,
-        version: "0.0.0".to_string(),
-        client_auth: None,
-        provider_auth: None,
-        client_settings: None,
-        keybindings: eukhe_tui::keybindings::KeybindingsManager::new(),
-        session_rlm_depth: rlm_depth,
-        prompt_stash: std::sync::Arc::default(),
-        session_has_children: has_children,
-        restore_dock_focus: false,
-        dictation: None,
-        daemon_launcher: None,
-        restart: None,
-    }
+  eukhe_tui::interactive::InteractiveOptions {
+    budget: None,
+    models: None,
+    socket_path: socket.to_path_buf(),
+    cwd: PathBuf::from("/tmp"),
+    model_catalog: Vec::new(),
+    model_configured_providers: std::collections::HashSet::default(),
+    model_recent_models: Vec::new(),
+    default_thinking_level: None,
+    session_dir: Some(session_dir.to_path_buf()),
+    script_path: None,
+    model_selection: eukhe_tui::interactive::ModelSelection::default(),
+    no_session: false,
+    session,
+    initial_message: None,
+    show_images: true,
+    screen_mode: eukhe_tui::screen_mode::ScreenMode::Inline,
+    layout: eukhe_tui::studio::Layout::Terminal,
+    theme: "forge".to_string(),
+    code_block_indent: "  ".to_string(),
+    tree_filter_mode: String::new(),
+    branch_summary_skip_prompt: false,
+    version: "0.0.0".to_string(),
+    client_auth: None,
+    provider_auth: None,
+    client_settings: None,
+    keybindings: eukhe_tui::keybindings::KeybindingsManager::new(),
+    session_rlm_depth: rlm_depth,
+    prompt_stash: std::sync::Arc::default(),
+    session_has_children: has_children,
+    restore_dock_focus: false,
+    dictation: None,
+    daemon_launcher: None,
+    restart: None,
+  }
 }
 
 #[tokio::test]
 async fn down_arrow_focuses_the_dock_and_enter_opens_the_scoped_agents_view() {
-    // A short canonical root: the daemon names sessions by canonical path
-    // (`/var` reads `/private/var` on macOS), and the worker sockets beside
-    // the supervisor's must stay within the AF_UNIX path limit.
-    let dir = tempfile::Builder::new()
-        .tempdir_in("/tmp")
-        .expect("temp dir");
-    let root = dir.path().canonicalize().expect("canonical temp dir");
-    let agent_dir = root.join("agent");
-    let session_dir = agent_dir.join("sessions");
-    std::fs::create_dir_all(&session_dir).expect("session dir");
-    let supervisor = spawn_supervisor(&root);
+  // A short canonical root: the daemon names sessions by canonical path
+  // (`/var` reads `/private/var` on macOS), and the worker sockets beside
+  // the supervisor's must stay within the AF_UNIX path limit.
+  let dir = tempfile::Builder::new()
+    .tempdir_in("/tmp")
+    .expect("temp dir");
+  let root = dir.path().canonicalize().expect("canonical temp dir");
+  let agent_dir = root.join("agent");
+  let session_dir = agent_dir.join("sessions");
+  std::fs::create_dir_all(&session_dir).expect("session dir");
+  let supervisor = spawn_supervisor(&root);
 
-    // The family fixture: a parent with a transcript, and a child under it
-    // (the linkage the ledger edge carries, with the child's own exchange
-    // for its transcript frames).
-    let parent_path = write_fixture(
-        &session_dir,
-        "panel-nav-parent",
-        "panel nav parent",
-        None,
-        Some(0),
-        &[("dispatch the worker", "worker dispatched")],
-    );
-    let child_path = write_fixture(
-        &session_dir,
-        "panel-nav-worker",
-        "panel nav worker",
-        Some(&parent_path),
-        Some(1),
-        &[("do the work", "work complete alpha")],
-    );
-    // The durable spawn edge: the roster surfaces the child as the parent's
-    // passive descendant (the `roster_subscribe` seed walks it), so the
-    // attached parent renders the subagent summary box from the real daemon.
-    let ledger = eukhe_daemon::rlm_ledger::RlmSpawnLedger::new(&agent_dir, &session_dir, |_m| {});
-    ledger
-        .append_spawn(&eukhe_daemon::rlm_ledger::RlmSpawnInput {
-            child_id: "panel-nav-child".to_string(),
-            parent: parent_path.to_string_lossy().to_string(),
-            child: child_path.to_string_lossy().to_string(),
-            depth: 1,
-            name: "panel nav worker".to_string(),
-        })
-        .expect("append spawn edge");
+  // The family fixture: a parent with a transcript, and a child under it
+  // (the linkage the ledger edge carries, with the child's own exchange
+  // for its transcript frames).
+  let parent_path = write_fixture(
+    &session_dir,
+    "panel-nav-parent",
+    "panel nav parent",
+    None,
+    Some(0),
+    &[("dispatch the worker", "worker dispatched")],
+  );
+  let child_path = write_fixture(
+    &session_dir,
+    "panel-nav-worker",
+    "panel nav worker",
+    Some(&parent_path),
+    Some(1),
+    &[("do the work", "work complete alpha")],
+  );
+  // The durable spawn edge: the roster surfaces the child as the parent's
+  // passive descendant (the `roster_subscribe` seed walks it), so the
+  // attached parent renders the subagent summary box from the real daemon.
+  let ledger = eukhe_daemon::rlm_ledger::RlmSpawnLedger::new(&agent_dir, &session_dir, |_m| {});
+  ledger
+    .append_spawn(&eukhe_daemon::rlm_ledger::RlmSpawnInput {
+      child_id: "panel-nav-child".to_string(),
+      parent: parent_path.to_string_lossy().to_string(),
+      child: child_path.to_string_lossy().to_string(),
+      depth: 1,
+      name: "panel nav worker".to_string(),
+    })
+    .expect("append spawn edge");
 
-    // Run 1 — the attached parent's main chat: Down at the end of the empty
-    // prompt focuses the activity dock, and Enter opens the scoped agents
-    // view DIRECTLY (the operator's direct-navigation redesign — the
-    // grouped activity panel is gone, no intermediate step).
-    let parent_options = session_options(
-        &supervisor.0.socket,
-        &session_dir,
-        SessionSelection::Resume(parent_path.clone()),
-        None,
-        true,
-    );
-    let parent_plan = eukhe_tui::interactive::HeadlessPlan {
-        steps: vec![
-            eukhe_tui::interactive::HeadlessStep::WaitIdle { timeout_ms: 15_000 },
-            eukhe_tui::interactive::HeadlessStep::Key(crossterm::event::KeyEvent::new(
-                crossterm::event::KeyCode::Down,
-                crossterm::event::KeyModifiers::NONE,
-            )),
-            eukhe_tui::interactive::HeadlessStep::WaitMs(300),
-            eukhe_tui::interactive::HeadlessStep::Key(crossterm::event::KeyEvent::new(
-                crossterm::event::KeyCode::Enter,
-                crossterm::event::KeyModifiers::NONE,
-            )),
-        ],
-        width: 120,
-        height: 36,
-    };
-    let parent_run =
-        eukhe_tui::interactive::run_interactive(parent_options, UiMode::Headless(parent_plan))
-            .await
-            .expect("parent session run");
+  // Run 1 — the attached parent's main chat: Down at the end of the empty
+  // prompt focuses the activity dock, and Enter opens the scoped agents
+  // view DIRECTLY (the operator's direct-navigation redesign — the
+  // grouped activity panel is gone, no intermediate step).
+  let parent_options = session_options(
+    &supervisor.0.socket,
+    &session_dir,
+    SessionSelection::Resume(parent_path.clone()),
+    None,
+    true,
+  );
+  let parent_plan = eukhe_tui::interactive::HeadlessPlan {
+    steps: vec![
+      eukhe_tui::interactive::HeadlessStep::WaitIdle { timeout_ms: 15_000 },
+      eukhe_tui::interactive::HeadlessStep::Key(crossterm::event::KeyEvent::new(
+        crossterm::event::KeyCode::Down,
+        crossterm::event::KeyModifiers::NONE,
+      )),
+      eukhe_tui::interactive::HeadlessStep::WaitMs(300),
+      eukhe_tui::interactive::HeadlessStep::Key(crossterm::event::KeyEvent::new(
+        crossterm::event::KeyCode::Enter,
+        crossterm::event::KeyModifiers::NONE,
+      )),
+    ],
+    width: 120,
+    height: 36,
+  };
+  let parent_run =
+    eukhe_tui::interactive::run_interactive(parent_options, UiMode::Headless(parent_plan))
+      .await
+      .expect("parent session run");
 
-    // The single Enter opened the scoped agents view directly: no
-    // grouped panel frame ever renders.
-    assert!(
-        !parent_run
-            .frames
-            .iter()
-            .any(|frame| frame.contains("Activity")),
-        "the grouped activity panel never opens (the direct-navigation redesign)"
-    );
-    assert!(
-        parent_run.return_to_agents_view,
-        "the dock's Enter hands the pane to the scoped agents view"
-    );
-    let scope = parent_run
-        .agents_view_scope
-        .clone()
-        .expect("the open came from the dock's direct navigation (scoped)");
+  // The single Enter opened the scoped agents view directly: no
+  // grouped panel frame ever renders.
+  assert!(
+    !parent_run
+      .frames
+      .iter()
+      .any(|frame| frame.contains("Activity")),
+    "the grouped activity panel never opens (the direct-navigation redesign)"
+  );
+  assert!(
+    parent_run.return_to_agents_view,
+    "the dock's Enter hands the pane to the scoped agents view"
+  );
+  let scope = parent_run
+    .agents_view_scope
+    .clone()
+    .expect("the open came from the dock's direct navigation (scoped)");
 
-    // Run 2 — the scoped agents view: the child lists as the root's direct
-    // child, and Enter drills into its transcript.
-    let view_options = AgentsViewOptions {
-        socket_path: supervisor.0.socket.clone(),
-        cwd: PathBuf::from("/tmp"),
-        session_dir: Some(session_dir.clone()),
-        theme: eukhe_tui::theme::Theme::builtin("forge", eukhe_tui::theme::ColorMode::TrueColor),
-        version: "0.0.0".to_string(),
-        anchor_session_id: None,
-        return_active_session_id: None,
-        scope: Some(scope),
-        query: None,
-        expanded_ancestors: Vec::new(),
-        selected_row_identity: None,
-        selected_key: None,
-        status_message: None,
-        keybindings: eukhe_tui::keybindings::KeybindingsManager::new(),
-        show_hardware_cursor: false,
-        screen_mode: eukhe_tui::screen_mode::ScreenMode::Inline,
-        incident_notice_state: None,
-        create_config: serde_json::json!({}),
-    };
-    let view_plan = AgentsHeadlessPlan {
-        steps: vec![
-            AgentsStep::WaitSettle { timeout_ms: 2_000 },
-            AgentsStep::Key("enter".to_string()),
-        ],
-        width: 120,
-        height: 36,
-    };
-    let view = eukhe_tui::agents_view::run_agents_view(
-        view_options,
-        AgentsViewUiMode::Headless(view_plan),
-        None,
-    )
-    .await
-    .expect("scoped agents view run")
-    .outcome;
-    let scoped = frame_of(&view.frames, "panel nav worker");
-    assert!(
-        scoped.contains("panel nav parent") || scoped.contains("subagent"),
-        "the scoped view lists the child under the parent's subtree:\n{scoped}"
-    );
-    assert_eq!(
-        view.selection,
-        Some(SessionSelection::Resume(child_path.clone())),
-        "Enter on the child row opened the child's transcript"
-    );
-    // The scoped view lists the child as a top-level row (the scope root is
-    // excluded from its own subtree), so the open carries no ancestor
-    // expansion chain — the return re-entry lands back in the scope frame
-    // (TS `openSelected` on a direct scoped child).
-    assert!(
-        view.expanded_ancestors.is_empty(),
-        "a direct scoped child carries no expansion ancestors: {:?}",
-        view.expanded_ancestors
-    );
-    assert_eq!(view.opened_rlm_depth, Some(1), "the child's rlmDepth");
+  // Run 2 — the scoped agents view: the child lists as the root's direct
+  // child, and Enter drills into its transcript.
+  let view_options = AgentsViewOptions {
+    socket_path: supervisor.0.socket.clone(),
+    cwd: PathBuf::from("/tmp"),
+    session_dir: Some(session_dir.clone()),
+    theme: eukhe_tui::theme::Theme::builtin("forge", eukhe_tui::theme::ColorMode::TrueColor),
+    version: "0.0.0".to_string(),
+    anchor_session_id: None,
+    return_active_session_id: None,
+    scope: Some(scope),
+    query: None,
+    expanded_ancestors: Vec::new(),
+    selected_row_identity: None,
+    selected_key: None,
+    status_message: None,
+    keybindings: eukhe_tui::keybindings::KeybindingsManager::new(),
+    show_hardware_cursor: false,
+    screen_mode: eukhe_tui::screen_mode::ScreenMode::Inline,
+    incident_notice_state: None,
+    create_config: serde_json::json!({}),
+  };
+  let view_plan = AgentsHeadlessPlan {
+    steps: vec![
+      AgentsStep::WaitSettle { timeout_ms: 2_000 },
+      AgentsStep::Key("enter".to_string()),
+    ],
+    width: 120,
+    height: 36,
+  };
+  let view = eukhe_tui::agents_view::run_agents_view(
+    view_options,
+    AgentsViewUiMode::Headless(view_plan),
+    None,
+  )
+  .await
+  .expect("scoped agents view run")
+  .outcome;
+  let scoped = frame_of(&view.frames, "panel nav worker");
+  assert!(
+    scoped.contains("panel nav parent") || scoped.contains("subagent"),
+    "the scoped view lists the child under the parent's subtree:\n{scoped}"
+  );
+  assert_eq!(
+    view.selection,
+    Some(SessionSelection::Resume(child_path.clone())),
+    "Enter on the child row opened the child's transcript"
+  );
+  // The scoped view lists the child as a top-level row (the scope root is
+  // excluded from its own subtree), so the open carries no ancestor
+  // expansion chain — the return re-entry lands back in the scope frame
+  // (TS `openSelected` on a direct scoped child).
+  assert!(
+    view.expanded_ancestors.is_empty(),
+    "a direct scoped child carries no expansion ancestors: {:?}",
+    view.expanded_ancestors
+  );
+  assert_eq!(view.opened_rlm_depth, Some(1), "the child's rlmDepth");
 
-    // Run 3 — the child's transcript: its rows render with the `depth 1`
-    // tray label, and the agents-back key returns to the agents view (the
-    // TS escape path back from the nested transcript).
-    let child_options = session_options(
-        &supervisor.0.socket,
-        &session_dir,
-        SessionSelection::Resume(child_path.clone()),
-        view.opened_rlm_depth,
-        view.opened_has_children,
-    );
-    let child_plan = eukhe_tui::interactive::HeadlessPlan {
-        steps: vec![
-            eukhe_tui::interactive::HeadlessStep::WaitIdle { timeout_ms: 15_000 },
-            eukhe_tui::interactive::HeadlessStep::Key(crossterm::event::KeyEvent::new(
-                crossterm::event::KeyCode::Left,
-                crossterm::event::KeyModifiers::NONE,
-            )),
-        ],
-        width: 120,
-        height: 36,
-    };
-    let child_run =
-        eukhe_tui::interactive::run_interactive(child_options, UiMode::Headless(child_plan))
-            .await
-            .expect("child session run");
-    let child_frame = frame_of(&child_run.frames, "work complete alpha");
-    assert!(
-        child_frame.contains(" - depth 1"),
-        "the drilled-in child's status line shows its depth:\n{child_frame}"
-    );
-    assert!(
-        child_run.return_to_agents_view,
-        "the agents-back key returned to the view"
-    );
+  // Run 3 — the child's transcript: its rows render with the `depth 1`
+  // tray label, and the agents-back key returns to the agents view (the
+  // TS escape path back from the nested transcript).
+  let child_options = session_options(
+    &supervisor.0.socket,
+    &session_dir,
+    SessionSelection::Resume(child_path.clone()),
+    view.opened_rlm_depth,
+    view.opened_has_children,
+  );
+  let child_plan = eukhe_tui::interactive::HeadlessPlan {
+    steps: vec![
+      eukhe_tui::interactive::HeadlessStep::WaitIdle { timeout_ms: 15_000 },
+      eukhe_tui::interactive::HeadlessStep::Key(crossterm::event::KeyEvent::new(
+        crossterm::event::KeyCode::Left,
+        crossterm::event::KeyModifiers::NONE,
+      )),
+    ],
+    width: 120,
+    height: 36,
+  };
+  let child_run =
+    eukhe_tui::interactive::run_interactive(child_options, UiMode::Headless(child_plan))
+      .await
+      .expect("child session run");
+  let child_frame = frame_of(&child_run.frames, "work complete alpha");
+  assert!(
+    child_frame.contains(" - depth 1"),
+    "the drilled-in child's status line shows its depth:\n{child_frame}"
+  );
+  assert!(
+    child_run.return_to_agents_view,
+    "the agents-back key returned to the view"
+  );
 }
 
 /// The attached parent's prompt-context row bills the ledger-seeded passive child's
 /// spend: the parent's own $1.00 plus the child's $0.30.
 #[tokio::test]
 async fn the_prompt_context_bills_a_passive_subagents_spend() {
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let agent_dir = dir.path().join("agent");
-    let session_dir = agent_dir.join("sessions");
-    std::fs::create_dir_all(&session_dir).expect("session dir");
-    let supervisor = spawn_supervisor(dir.path());
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let agent_dir = dir.path().join("agent");
+  let session_dir = agent_dir.join("sessions");
+  std::fs::create_dir_all(&session_dir).expect("session dir");
+  let supervisor = spawn_supervisor(dir.path());
 
-    // The family fixture: the parent and its ledger-linked child, each
-    // with one billed assistant turn (the parent $1.00, the child $0.30).
-    let parent_path = write_fixture(
-        &session_dir,
-        "title-bill-parent",
-        "title bill parent",
-        None,
-        Some(0),
-        &[],
-    );
-    let child_path = write_fixture(
-        &session_dir,
-        "title-bill-worker",
-        "title bill worker",
-        Some(&parent_path),
-        Some(1),
-        &[],
-    );
-    for (path, id, input, output, cost) in [
-        (&parent_path, "pm1a", 100, 10, 1.0),
-        (&child_path, "cm1a", 50, 5, 0.3),
-    ] {
-        append_billed_turn(path, id, input, output, cost);
-    }
+  // The family fixture: the parent and its ledger-linked child, each
+  // with one billed assistant turn (the parent $1.00, the child $0.30).
+  let parent_path = write_fixture(
+    &session_dir,
+    "title-bill-parent",
+    "title bill parent",
+    None,
+    Some(0),
+    &[],
+  );
+  let child_path = write_fixture(
+    &session_dir,
+    "title-bill-worker",
+    "title bill worker",
+    Some(&parent_path),
+    Some(1),
+    &[],
+  );
+  for (path, id, input, output, cost) in [
+    (&parent_path, "pm1a", 100, 10, 1.0),
+    (&child_path, "cm1a", 50, 5, 0.3),
+  ] {
+    append_billed_turn(path, id, input, output, cost);
+  }
 
-    // The durable spawn edge: the roster surfaces the child as the
-    // parent's passive descendant, so the attached parent's chat label rolls
-    // the child's spend up from the real daemon's seeded row.
-    let ledger = eukhe_daemon::rlm_ledger::RlmSpawnLedger::new(&agent_dir, &session_dir, |_m| {});
-    ledger
-        .append_spawn(&eukhe_daemon::rlm_ledger::RlmSpawnInput {
-            child_id: "title-bill-child".to_string(),
-            parent: parent_path.to_string_lossy().to_string(),
-            child: child_path.to_string_lossy().to_string(),
-            depth: 1,
-            name: "title bill worker".to_string(),
-        })
-        .expect("append spawn edge");
+  // The durable spawn edge: the roster surfaces the child as the
+  // parent's passive descendant, so the attached parent's chat label rolls
+  // the child's spend up from the real daemon's seeded row.
+  let ledger = eukhe_daemon::rlm_ledger::RlmSpawnLedger::new(&agent_dir, &session_dir, |_m| {});
+  ledger
+    .append_spawn(&eukhe_daemon::rlm_ledger::RlmSpawnInput {
+      child_id: "title-bill-child".to_string(),
+      parent: parent_path.to_string_lossy().to_string(),
+      child: child_path.to_string_lossy().to_string(),
+      depth: 1,
+      name: "title bill worker".to_string(),
+    })
+    .expect("append spawn edge");
 
-    let options = session_options(
-        &supervisor.0.socket,
-        &session_dir,
-        SessionSelection::Resume(parent_path.clone()),
-        None,
-        true,
-    );
-    let plan = eukhe_tui::interactive::HeadlessPlan {
-        steps: vec![
-            eukhe_tui::interactive::HeadlessStep::WaitIdle { timeout_ms: 15_000 },
-            eukhe_tui::interactive::HeadlessStep::WaitRender {
-                needle: "$1.30".to_string(),
-                timeout_ms: 15_000,
-            },
-        ],
-        width: 120,
-        height: 36,
-    };
-    let run = eukhe_tui::interactive::run_interactive(options, UiMode::Headless(plan))
-        .await
-        .expect("parent session run");
-    // The prompt-context row: the chat name plus one cost span,
-    // the family rollup - the parent's own $1.00 plus the passive child's
-    // $0.30 - with no split.
-    let context_row = frame_of(&run.frames, "$1.30")
-        .lines()
-        .find(|line| line.contains("$1.30"))
-        .expect("the prompt-context row")
-        .to_string();
-    assert!(
-        context_row.contains("title bill parent"),
-        "the prompt-context row bills the family rollup beside the chat name:\n{context_row}"
-    );
+  let options = session_options(
+    &supervisor.0.socket,
+    &session_dir,
+    SessionSelection::Resume(parent_path.clone()),
+    None,
+    true,
+  );
+  let plan = eukhe_tui::interactive::HeadlessPlan {
+    steps: vec![
+      eukhe_tui::interactive::HeadlessStep::WaitIdle { timeout_ms: 15_000 },
+      eukhe_tui::interactive::HeadlessStep::WaitRender {
+        needle: "$1.30".to_string(),
+        timeout_ms: 15_000,
+      },
+    ],
+    width: 120,
+    height: 36,
+  };
+  let run = eukhe_tui::interactive::run_interactive(options, UiMode::Headless(plan))
+    .await
+    .expect("parent session run");
+  // The prompt-context row: the chat name plus one cost span,
+  // the family rollup - the parent's own $1.00 plus the passive child's
+  // $0.30 - with no split.
+  let context_row = frame_of(&run.frames, "$1.30")
+    .lines()
+    .find(|line| line.contains("$1.30"))
+    .expect("the prompt-context row")
+    .to_string();
+  assert!(
+    context_row.contains("title bill parent"),
+    "the prompt-context row bills the family rollup beside the chat name:\n{context_row}"
+  );
 }
 
 /// The attached parent's prompt-context row bills a deleted subagent's spend: the
@@ -418,97 +418,97 @@ async fn the_prompt_context_bills_a_passive_subagents_spend() {
 /// `compute_rollups`, so it bills the same number.
 #[tokio::test]
 async fn the_prompt_context_bills_a_deleted_subagents_spend() {
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let agent_dir = dir.path().join("agent");
-    let session_dir = agent_dir.join("sessions");
-    std::fs::create_dir_all(&session_dir).expect("session dir");
-    let supervisor = spawn_supervisor(dir.path());
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let agent_dir = dir.path().join("agent");
+  let session_dir = agent_dir.join("sessions");
+  std::fs::create_dir_all(&session_dir).expect("session dir");
+  let supervisor = spawn_supervisor(dir.path());
 
-    // The parent ($1.00 own) and its child, whose transcript lives under
-    // the parent's session-artifacts tree (the real RLM child location:
-    // the flat catalog never lists it, so the child has no row anywhere).
-    let parent_path = write_fixture(
-        &session_dir,
-        "title-del-parent",
-        "title del parent",
-        None,
-        Some(0),
-        &[],
-    );
-    let child_dir = agent_dir
-        .join("session-artifacts")
-        .join("title-del-parent")
-        .join("title-del-child");
-    std::fs::create_dir_all(&child_dir).expect("child artifacts dir");
-    let child_path = write_fixture(
-        &child_dir,
-        "title-del-worker",
-        "title del worker",
-        Some(&parent_path),
-        Some(1),
-        &[],
-    );
-    // The billed turns: the parent $1.00, the deleted child $0.30.
-    append_billed_turn(&parent_path, "dm1a", 100, 10, 1.0);
-    append_billed_turn(&child_path, "dm1c", 50, 5, 0.3);
+  // The parent ($1.00 own) and its child, whose transcript lives under
+  // the parent's session-artifacts tree (the real RLM child location:
+  // the flat catalog never lists it, so the child has no row anywhere).
+  let parent_path = write_fixture(
+    &session_dir,
+    "title-del-parent",
+    "title del parent",
+    None,
+    Some(0),
+    &[],
+  );
+  let child_dir = agent_dir
+    .join("session-artifacts")
+    .join("title-del-parent")
+    .join("title-del-child");
+  std::fs::create_dir_all(&child_dir).expect("child artifacts dir");
+  let child_path = write_fixture(
+    &child_dir,
+    "title-del-worker",
+    "title del worker",
+    Some(&parent_path),
+    Some(1),
+    &[],
+  );
+  // The billed turns: the parent $1.00, the deleted child $0.30.
+  append_billed_turn(&parent_path, "dm1a", 100, 10, 1.0);
+  append_billed_turn(&child_path, "dm1c", 50, 5, 0.3);
 
-    // The durable spawn edge plus the RLM delete's tombstone carrying
-    // the captured usage (the amendment the stop finalize appends after
-    // the flush barrier): the child's spend survives the deletion.
-    let ledger = eukhe_daemon::rlm_ledger::RlmSpawnLedger::new(&agent_dir, &session_dir, |_m| {});
-    ledger
-        .append_spawn(&eukhe_daemon::rlm_ledger::RlmSpawnInput {
-            child_id: "title-del-child".to_string(),
-            parent: parent_path.to_string_lossy().to_string(),
-            child: child_path.to_string_lossy().to_string(),
-            depth: 1,
-            name: "title del worker".to_string(),
-        })
-        .expect("append spawn edge");
-    ledger
-        .append_delete_with_usage(
-            "title-del-child",
-            &child_path.to_string_lossy(),
-            eukhe_daemon::rlm_ledger::RlmLedgerDeleteReason::User,
-            &eukhe_daemon::session_usage::SessionUsageSummary {
-                input_tokens: 50,
-                output_tokens: 5,
-                cost: 0.3,
-            },
-        )
-        .expect("append delete tombstone");
+  // The durable spawn edge plus the RLM delete's tombstone carrying
+  // the captured usage (the amendment the stop finalize appends after
+  // the flush barrier): the child's spend survives the deletion.
+  let ledger = eukhe_daemon::rlm_ledger::RlmSpawnLedger::new(&agent_dir, &session_dir, |_m| {});
+  ledger
+    .append_spawn(&eukhe_daemon::rlm_ledger::RlmSpawnInput {
+      child_id: "title-del-child".to_string(),
+      parent: parent_path.to_string_lossy().to_string(),
+      child: child_path.to_string_lossy().to_string(),
+      depth: 1,
+      name: "title del worker".to_string(),
+    })
+    .expect("append spawn edge");
+  ledger
+    .append_delete_with_usage(
+      "title-del-child",
+      &child_path.to_string_lossy(),
+      eukhe_daemon::rlm_ledger::RlmLedgerDeleteReason::User,
+      &eukhe_daemon::session_usage::SessionUsageSummary {
+        input_tokens: 50,
+        output_tokens: 5,
+        cost: 0.3,
+      },
+    )
+    .expect("append delete tombstone");
 
-    let options = session_options(
-        &supervisor.0.socket,
-        &session_dir,
-        SessionSelection::Resume(parent_path.clone()),
-        None,
-        true,
-    );
-    let plan = eukhe_tui::interactive::HeadlessPlan {
-        steps: vec![
-            eukhe_tui::interactive::HeadlessStep::WaitIdle { timeout_ms: 15_000 },
-            eukhe_tui::interactive::HeadlessStep::WaitRender {
-                needle: "$1.30".to_string(),
-                timeout_ms: 15_000,
-            },
-        ],
-        width: 120,
-        height: 36,
-    };
-    let run = eukhe_tui::interactive::run_interactive(options, UiMode::Headless(plan))
-        .await
-        .expect("parent session run");
-    // The prompt-context row: the parent's own $1.00 plus the
-    // deleted child's $0.30, the family rollup - the child's spend
-    // bills through the bucket even though no row exists for it.
-    let context_row = frame_of(&run.frames, "$1.30")
-        .lines()
-        .find(|line| line.contains("$1.30"))
-        .expect("the prompt-context row")
-        .to_string();
-    assert!(
-        context_row.contains("title del parent"),
-        "the prompt-context row bills the family rollup beside the chat name:\n{context_row}"
-    );
+  let options = session_options(
+    &supervisor.0.socket,
+    &session_dir,
+    SessionSelection::Resume(parent_path.clone()),
+    None,
+    true,
+  );
+  let plan = eukhe_tui::interactive::HeadlessPlan {
+    steps: vec![
+      eukhe_tui::interactive::HeadlessStep::WaitIdle { timeout_ms: 15_000 },
+      eukhe_tui::interactive::HeadlessStep::WaitRender {
+        needle: "$1.30".to_string(),
+        timeout_ms: 15_000,
+      },
+    ],
+    width: 120,
+    height: 36,
+  };
+  let run = eukhe_tui::interactive::run_interactive(options, UiMode::Headless(plan))
+    .await
+    .expect("parent session run");
+  // The prompt-context row: the parent's own $1.00 plus the
+  // deleted child's $0.30, the family rollup - the child's spend
+  // bills through the bucket even though no row exists for it.
+  let context_row = frame_of(&run.frames, "$1.30")
+    .lines()
+    .find(|line| line.contains("$1.30"))
+    .expect("the prompt-context row")
+    .to_string();
+  assert!(
+    context_row.contains("title del parent"),
+    "the prompt-context row bills the family rollup beside the chat name:\n{context_row}"
+  );
 }

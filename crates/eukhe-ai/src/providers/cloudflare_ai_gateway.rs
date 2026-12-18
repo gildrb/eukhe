@@ -21,16 +21,16 @@ use crate::types::{MaxTokensField, Model, ModelCompat, OpenAICompletionsCompat};
 /// `store: false`, `reasoning_effort`, `max_completion_tokens`, the
 /// `system` role.
 fn openai_chat_completions(model: &Model) -> Model {
-    let mut routed = model.clone();
-    routed.api = Api::parse("openai-completions");
-    routed.compat = Some(ModelCompat::OpenAICompletions(OpenAICompletionsCompat {
-        supports_store: Some(true),
-        supports_developer_role: Some(false),
-        supports_reasoning_effort: Some(true),
-        max_tokens_field: Some(MaxTokensField::MaxCompletionTokens),
-        ..OpenAICompletionsCompat::default()
-    }));
-    routed
+  let mut routed = model.clone();
+  routed.api = Api::parse("openai-completions");
+  routed.compat = Some(ModelCompat::OpenAICompletions(OpenAICompletionsCompat {
+    supports_store: Some(true),
+    supports_developer_role: Some(false),
+    supports_reasoning_effort: Some(true),
+    max_tokens_field: Some(MaxTokensField::MaxCompletionTokens),
+    ..OpenAICompletionsCompat::default()
+  }));
+  routed
 }
 
 /// TS `cloudflareAIGatewayProvider()`.
@@ -41,33 +41,33 @@ fn openai_chat_completions(model: &Model) -> Model {
 /// openai-completions entry whenever the generated catalog contains none.
 #[must_use]
 pub fn cloudflare_ai_gateway_provider() -> Provider {
-    build_provider(CreateProviderOptions {
-        id: "cloudflare-ai-gateway".to_owned(),
-        name: Some("Cloudflare AI Gateway".to_owned()),
-        auth: ProviderAuth {
-            api_key: Some(cloudflare_ai_gateway_auth()),
-            oauth: None,
-        },
-        models: builtin_baseline("cloudflare-ai-gateway", || {
-            chat_models(&CLOUDFLARE_AI_GATEWAY_MODELS)
-        }),
-        api: Some(ProviderApi::ByApi(IndexMap::from([
-            (
-                "anthropic-messages".to_owned(),
-                cloudflare_streams(anthropic_messages_api()),
-            ),
-            (
-                "openai-completions".to_owned(),
-                cloudflare_streams(openai_completions_api()),
-            ),
-            (
-                "openai-responses".to_owned(),
-                cloudflare_streams(moved_streams(
-                    openai_completions_api(),
-                    openai_chat_completions,
-                )),
-            ),
-        ]))),
-        ..CreateProviderOptions::default()
-    })
+  build_provider(CreateProviderOptions {
+    id: "cloudflare-ai-gateway".to_owned(),
+    name: Some("Cloudflare AI Gateway".to_owned()),
+    auth: ProviderAuth {
+      api_key: Some(cloudflare_ai_gateway_auth()),
+      oauth: None,
+    },
+    models: builtin_baseline("cloudflare-ai-gateway", || {
+      chat_models(&CLOUDFLARE_AI_GATEWAY_MODELS)
+    }),
+    api: Some(ProviderApi::ByApi(IndexMap::from([
+      (
+        "anthropic-messages".to_owned(),
+        cloudflare_streams(anthropic_messages_api()),
+      ),
+      (
+        "openai-completions".to_owned(),
+        cloudflare_streams(openai_completions_api()),
+      ),
+      (
+        "openai-responses".to_owned(),
+        cloudflare_streams(moved_streams(
+          openai_completions_api(),
+          openai_chat_completions,
+        )),
+      ),
+    ]))),
+    ..CreateProviderOptions::default()
+  })
 }

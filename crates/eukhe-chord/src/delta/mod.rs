@@ -69,15 +69,15 @@ mod overlap;
 mod tracker;
 
 pub use apply::{
-    apply, apply_immutable, apply_immutable_batches, try_apply_immutable_batches, BatchError,
+  apply, apply_immutable, apply_immutable_batches, try_apply_immutable_batches, BatchError,
 };
 pub use codec::{decoder, encoder, Decoder, Encoder};
 pub use diff::diff_revisions;
 pub use draft::{Draft, DraftItem, Placement};
 pub use ops::{
-    assert_safe_json_path, assert_safe_path, assert_valid_op, assert_valid_wire_op,
-    is_reserved_segment, path_json, DeltaError, Op, Path, PathError, Seg, UnresolvedPath,
-    UnsafePathError, WireOp, WirePath, RESERVED_SEGMENTS,
+  assert_safe_json_path, assert_safe_path, assert_valid_op, assert_valid_wire_op,
+  is_reserved_segment, path_json, DeltaError, Op, Path, PathError, Seg, UnresolvedPath,
+  UnsafePathError, WireOp, WirePath, RESERVED_SEGMENTS,
 };
 pub use overlap::{overlap, overlap_with, DEFAULT_OVERLAP_CANDIDATES, DEFAULT_OVERLAP_PROBE};
 pub use tracker::{track, Change, Prepared, Tracker, TrackerError};
@@ -93,5 +93,5 @@ pub(crate) const OVERLAP_SCAN: usize = 65_536;
 /// is first or absent, so this is exact.
 #[must_use]
 pub fn is_base(ops: &[Op]) -> bool {
-    ops.first().is_some_and(Op::is_replace)
+  ops.first().is_some_and(Op::is_replace)
 }

@@ -22,55 +22,55 @@ use serde_json::json;
 
 /// A fetch answering every request with HTTP 403 and `body` as JSON.
 fn forbidden_fetch(body: &serde_json::Value) -> FetchFunction {
-    let body = body.to_string();
-    Arc::new(move |_request: reqwest::Request| {
-        let body = body.clone();
-        Box::pin(async move {
-            let response = http::Response::builder()
-                .status(403)
-                .header("content-type", "application/json")
-                .body(body)
-                .expect("mock response");
-            Ok(reqwest::Response::from(response))
-        })
+  let body = body.to_string();
+  Arc::new(move |_request: reqwest::Request| {
+    let body = body.clone();
+    Box::pin(async move {
+      let response = http::Response::builder()
+        .status(403)
+        .header("content-type", "application/json")
+        .body(body)
+        .expect("mock response");
+      Ok(reqwest::Response::from(response))
     })
+  })
 }
 
 #[tokio::test]
 async fn surfaces_the_http_body_reason_instead_of_the_opaque_sdk_message_openrouter_images() {
-    let model: ImageModel = serde_json::from_value(json!({
-        "type": "image",
-        "id": "black-forest-labs/flux.2-pro",
-        "name": "FLUX.2 Pro",
-        "api": "openrouter-images",
-        "provider": "openrouter",
-        "baseUrl": "https://openrouter.ai/api/v1",
-        "input": ["text", "image"],
-        "output": ["image"],
-        "cost": { "input": 0.015, "output": 0.03, "cacheRead": 0, "cacheWrite": 0 },
-    }))
-    .expect("image model");
-    let context: ImagesContext =
-        serde_json::from_value(json!({ "input": [{ "type": "text", "text": "Generate a dog" }] }))
-            .expect("images context");
-    let mut options = ImagesOptions::default();
-    options.request.api_key = Some("test".to_owned());
-    options.request.fetch = Some(forbidden_fetch(
-        &json!({ "error": "blocked by gateway WAF" }),
-    ));
+  let model: ImageModel = serde_json::from_value(json!({
+      "type": "image",
+      "id": "black-forest-labs/flux.2-pro",
+      "name": "FLUX.2 Pro",
+      "api": "openrouter-images",
+      "provider": "openrouter",
+      "baseUrl": "https://openrouter.ai/api/v1",
+      "input": ["text", "image"],
+      "output": ["image"],
+      "cost": { "input": 0.015, "output": 0.03, "cacheRead": 0, "cacheWrite": 0 },
+  }))
+  .expect("image model");
+  let context: ImagesContext =
+    serde_json::from_value(json!({ "input": [{ "type": "text", "text": "Generate a dog" }] }))
+      .expect("images context");
+  let mut options = ImagesOptions::default();
+  options.request.api_key = Some("test".to_owned());
+  options.request.fetch = Some(forbidden_fetch(
+    &json!({ "error": "blocked by gateway WAF" }),
+  ));
 
-    let output = builtin_models(CreateModelsOptions::default())
-        .generate_images(&model, &context, options.into())
-        .await;
+  let output = builtin_models(CreateModelsOptions::default())
+    .generate_images(&model, &context, options.into())
+    .await;
 
-    assert_eq!(output.stop_reason, ImagesStopReason::Error);
-    let error_message = output.error_message.as_deref().unwrap_or_default();
-    // The status should be surfaced.
-    assert!(error_message.contains("403"), "{error_message}");
-    // The body reason must not be swallowed by the opaque SDK message.
-    assert!(
-        error_message.contains("blocked by gateway WAF"),
-        "{error_message}"
-    );
-    assert_ne!(error_message, "403 status code (no body)");
+  assert_eq!(output.stop_reason, ImagesStopReason::Error);
+  let error_message = output.error_message.as_deref().unwrap_or_default();
+  // The status should be surfaced.
+  assert!(error_message.contains("403"), "{error_message}");
+  // The body reason must not be swallowed by the opaque SDK message.
+  assert!(
+    error_message.contains("blocked by gateway WAF"),
+    "{error_message}"
+  );
+  assert_ne!(error_message, "403 status code (no body)");
 }

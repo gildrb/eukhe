@@ -15,151 +15,151 @@ pub use eukhe_types::refinement::RefinementKind as Comp;
 /// A factory spec key's JSON value (`dag`, `machine`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Val {
-    Missing,
-    Null,
-    Object,
-    Other,
+  Missing,
+  Null,
+  Object,
+  Other,
 }
 
 /// The string fields of a skill reference (none: absent or not a JSON
 /// string).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Pyref {
-    pub ty: Option<String>,
-    pub import: Option<String>,
-    pub python_import: Option<String>,
-    pub callable: Option<String>,
-    pub call_pattern: Option<String>,
+  pub ty: Option<String>,
+  pub import: Option<String>,
+  pub python_import: Option<String>,
+  pub callable: Option<String>,
+  pub call_pattern: Option<String>,
 }
 
 /// The factory spec keys of an edit's arguments.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Args {
-    pub dag: Val,
-    pub machine: Val,
+  pub dag: Val,
+  pub machine: Val,
 }
 
 /// One proposed edit and the facts of its entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[allow(clippy::struct_excessive_bools)] // the independent facts of the wire's edit record
 pub struct Ed {
-    pub verb: Option<Verb>,
-    pub comp: Option<Comp>,
-    pub id: Option<String>,
-    pub title: Option<String>,
-    /// Whether the edit has content.
-    pub content: bool,
-    pub pyref: Option<Pyref>,
-    pub args: Option<Args>,
-    /// Whether its entry is stored (the state the proposal starts from).
-    pub exists: bool,
-    /// Whether the stored entry differs from the planning baseline's.
-    pub differs: bool,
-    /// Whether the session's memory holds its kind.
-    pub held: bool,
+  pub verb: Option<Verb>,
+  pub comp: Option<Comp>,
+  pub id: Option<String>,
+  pub title: Option<String>,
+  /// Whether the edit has content.
+  pub content: bool,
+  pub pyref: Option<Pyref>,
+  pub args: Option<Args>,
+  /// Whether its entry is stored (the state the proposal starts from).
+  pub exists: bool,
+  /// Whether the stored entry differs from the planning baseline's.
+  pub differs: bool,
+  /// Whether the session's memory holds its kind.
+  pub held: bool,
 }
 
 /// The options of an apply.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Opts {
-    /// The factory opt-in.
-    pub factory: bool,
-    /// A planning baseline is given.
-    pub baseline: bool,
+  /// The factory opt-in.
+  pub factory: bool,
+  /// A planning baseline is given.
+  pub baseline: bool,
 }
 
 /// What an edit does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Out {
-    /// Refused by validation: no entry shown.
-    Invalid(String),
-    /// Refused after validation: the entry before it is shown.
-    Refused(String),
-    /// The entry is removed.
-    Removed,
-    /// The entry is written.
-    Written,
+  /// Refused by validation: no entry shown.
+  Invalid(String),
+  /// Refused after validation: the entry before it is shown.
+  Refused(String),
+  /// The entry is removed.
+  Removed,
+  /// The entry is written.
+  Written,
 }
 
 /// One edit's row of the result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
-    pub verb: Verb,
-    pub comp: Comp,
-    pub id: String,
-    pub out: Out,
+  pub verb: Verb,
+  pub comp: Comp,
+  pub id: String,
+  pub out: Out,
 }
 
 /// A proposal's rows and change lines.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Plan {
-    pub rows: Vec<Row>,
-    pub changes: Vec<String>,
+  pub rows: Vec<Row>,
+  pub changes: Vec<String>,
 }
 
 /// A row of the result rolled back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Was {
-    pub applied: bool,
-    pub before: bool,
-    pub after: bool,
+  pub applied: bool,
+  pub before: bool,
+  pub after: bool,
 }
 
 /// A rollback edit: the row it reverts and its action.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Pick {
-    pub at: usize,
-    pub verb: Verb,
+  pub at: usize,
+  pub verb: Verb,
 }
 
 /// A rollback proposal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Back {
-    pub summary: String,
-    pub rationale: String,
-    pub outcome: String,
-    /// Every rollback edit's reason.
-    pub reason: String,
-    pub picks: Vec<Pick>,
+  pub summary: String,
+  pub rationale: String,
+  pub outcome: String,
+  /// Every rollback edit's reason.
+  pub reason: String,
+  pub picks: Vec<Pick>,
 }
 
 /// A proposal's texts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Texts {
-    pub summary: String,
-    pub rationale: String,
-    pub outcome: String,
+  pub summary: String,
+  pub rationale: String,
+  pub outcome: String,
 }
 
 /// A model's window, in tokens (the system prompt's length in UTF-8
 /// bytes, one token each).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Win {
-    pub window: u64,
-    pub max: u64,
-    pub reserve: u64,
-    pub system: u64,
+  pub window: u64,
+  pub max: u64,
+  pub reserve: u64,
+  pub system: u64,
 }
 
 /// Where the fit's walk is: the full prompt measured, a trimmed one
 /// measured, the final one measured.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Search {
-    Full,
-    Probe { low: u64, high: u64, len: u64 },
-    Final,
+  Full,
+  Probe { low: u64, high: u64, len: u64 },
+  Final,
 }
 
 /// The fit's next step.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {
-    /// Build and measure the prompt of the conversation's last `len`
-    /// bytes, then ask again with `next`.
-    Try { len: u64, next: Search },
-    /// The request's max output tokens.
-    Fits(u64),
-    /// No room for output: the refusal text.
-    NoRoom(String),
+  /// Build and measure the prompt of the conversation's last `len`
+  /// bytes, then ask again with `next`.
+  Try { len: u64, next: Search },
+  /// The request's max output tokens.
+  Fits(u64),
+  /// No room for output: the refusal text.
+  NoRoom(String),
 }
 
 /// The question tags of the entry.
@@ -173,94 +173,94 @@ const FIT: u32 = 5;
 /// The id each edit names: its id, else a create's slug of its title.
 #[must_use]
 pub fn ids(eds: &[Ed]) -> Vec<Option<String>> {
-    let mut writer = Writer::new();
-    writer.tag(IDS);
-    put_eds(&mut writer, eds);
-    Entry::RefinePlan.evaluate(&mut writer, |reader| {
-        reader.list(crate::wire::read_optional_string)
-    })
+  let mut writer = Writer::new();
+  writer.tag(IDS);
+  put_eds(&mut writer, eds);
+  Entry::RefinePlan.evaluate(&mut writer, |reader| {
+    reader.list(crate::wire::read_optional_string)
+  })
 }
 
 /// The rows and change lines of a proposal's edits, in order.
 #[must_use]
 pub fn plan(opts: Opts, eds: &[Ed]) -> Plan {
-    let mut writer = Writer::new();
-    writer.tag(PLAN).bool(opts.factory).bool(opts.baseline);
-    put_eds(&mut writer, eds);
-    Entry::RefinePlan.evaluate(&mut writer, |reader| {
-        let rows = reader.list(|reader| {
-            let verb = read_verb(reader)?;
-            let comp = read_comp(reader)?;
-            let id = reader.str()?.to_string();
-            let out = match reader.tag_of(4, "an edit's outcome (0 to 3)")? {
-                0 => Out::Invalid(reader.str()?.to_string()),
-                1 => Out::Refused(reader.str()?.to_string()),
-                2 => Out::Removed,
-                // `tag_of` answers a tag below 4: this is 3.
-                _ => Out::Written,
-            };
-            Ok(Row {
-                verb,
-                comp,
-                id,
-                out,
-            })
-        })?;
-        let changes = reader.list(crate::wire::read_string)?;
-        Ok(Plan { rows, changes })
-    })
+  let mut writer = Writer::new();
+  writer.tag(PLAN).bool(opts.factory).bool(opts.baseline);
+  put_eds(&mut writer, eds);
+  Entry::RefinePlan.evaluate(&mut writer, |reader| {
+    let rows = reader.list(|reader| {
+      let verb = read_verb(reader)?;
+      let comp = read_comp(reader)?;
+      let id = reader.str()?.to_string();
+      let out = match reader.tag_of(4, "an edit's outcome (0 to 3)")? {
+        0 => Out::Invalid(reader.str()?.to_string()),
+        1 => Out::Refused(reader.str()?.to_string()),
+        2 => Out::Removed,
+        // `tag_of` answers a tag below 4: this is 3.
+        _ => Out::Written,
+      };
+      Ok(Row {
+        verb,
+        comp,
+        id,
+        out,
+      })
+    })?;
+    let changes = reader.list(crate::wire::read_string)?;
+    Ok(Plan { rows, changes })
+  })
 }
 
 /// The rollback of a result with id `id` and these rows.
 #[must_use]
 pub fn back(id: &str, was: &[Was]) -> Back {
-    let mut writer = Writer::new();
-    writer.tag(BACK).str(id).count(was.len());
-    for row in was {
-        writer.bool(row.applied).bool(row.before).bool(row.after);
-    }
-    Entry::RefinePlan.evaluate(&mut writer, |reader| {
-        let summary = reader.str()?.to_string();
-        let rationale = reader.str()?.to_string();
-        let outcome = reader.str()?.to_string();
-        let reason = reader.str()?.to_string();
-        let picks = reader.list(|reader| {
-            let at = reader.count()?;
-            if at >= was.len() {
-                return Err(WireError::malformed(
-                    "a rollback row index below the row count",
-                ));
-            }
-            Ok(Pick {
-                at,
-                verb: read_verb(reader)?,
-            })
-        })?;
-        Ok(Back {
-            summary,
-            rationale,
-            outcome,
-            reason,
-            picks,
-        })
+  let mut writer = Writer::new();
+  writer.tag(BACK).str(id).count(was.len());
+  for row in was {
+    writer.bool(row.applied).bool(row.before).bool(row.after);
+  }
+  Entry::RefinePlan.evaluate(&mut writer, |reader| {
+    let summary = reader.str()?.to_string();
+    let rationale = reader.str()?.to_string();
+    let outcome = reader.str()?.to_string();
+    let reason = reader.str()?.to_string();
+    let picks = reader.list(|reader| {
+      let at = reader.count()?;
+      if at >= was.len() {
+        return Err(WireError::malformed(
+          "a rollback row index below the row count",
+        ));
+      }
+      Ok(Pick {
+        at,
+        verb: read_verb(reader)?,
+      })
+    })?;
+    Ok(Back {
+      summary,
+      rationale,
+      outcome,
+      reason,
+      picks,
     })
+  })
 }
 
 /// A proposal's texts: each given one, else its default.
 #[must_use]
 pub fn norm(summary: Option<&str>, rationale: Option<&str>, outcome: Option<&str>) -> Texts {
-    let mut writer = Writer::new();
-    writer.tag(NORM);
-    writer.optional(summary, Writer::str);
-    writer.optional(rationale, Writer::str);
-    writer.optional(outcome, Writer::str);
-    Entry::RefinePlan.evaluate(&mut writer, |reader| {
-        Ok(Texts {
-            summary: reader.str()?.to_string(),
-            rationale: reader.str()?.to_string(),
-            outcome: reader.str()?.to_string(),
-        })
+  let mut writer = Writer::new();
+  writer.tag(NORM);
+  writer.optional(summary, Writer::str);
+  writer.optional(rationale, Writer::str);
+  writer.optional(outcome, Writer::str);
+  Entry::RefinePlan.evaluate(&mut writer, |reader| {
+    Ok(Texts {
+      summary: reader.str()?.to_string(),
+      rationale: reader.str()?.to_string(),
+      outcome: reader.str()?.to_string(),
     })
+  })
 }
 
 /// Whether a JSON candidate ends mid-value (in a string, or with brackets
@@ -271,7 +271,7 @@ pub fn norm(summary: Option<&str>, rationale: Option<&str>, outcome: Option<&str
 ///
 /// The text is longer than [`crate::wire::STR_MAX`] chars.
 pub fn incomplete(text: &str) -> Result<bool, Error> {
-    Entry::RefinePlan.query(Writer::new().tag(SCAN).str(text), crate::wire::read_bool)
+  Entry::RefinePlan.query(Writer::new().tag(SCAN).str(text), crate::wire::read_bool)
 }
 
 /// One step of fitting a refinement request: the window, the
@@ -280,192 +280,192 @@ pub fn incomplete(text: &str) -> Result<bool, Error> {
 /// wire's largest Nat ([`NAT_MAX`], about 10^14 tokens).
 #[must_use]
 pub fn fit(win: Win, conv: u64, search: Search, plen: u64) -> Step {
-    let mut writer = Writer::new();
-    writer
-        .tag(FIT)
-        .nat(win.window.min(NAT_MAX))
-        .nat(win.max.min(NAT_MAX))
-        .nat(win.reserve.min(NAT_MAX))
-        .nat(win.system.min(NAT_MAX))
-        .nat(conv.min(NAT_MAX));
-    match search {
-        Search::Full => writer.tag(0),
-        Search::Probe { low, high, len } => writer
-            .tag(1)
-            .nat(low.min(NAT_MAX))
-            .nat(high.min(NAT_MAX))
-            .nat(len.min(NAT_MAX)),
-        Search::Final => writer.tag(2),
-    };
-    writer.nat(plen.min(NAT_MAX));
-    Entry::RefinePlan.evaluate(&mut writer, |reader| {
-        Ok(match reader.tag_of(3, "a fit step (0 to 2)")? {
-            0 => Step::Try {
-                len: reader.nat()?,
-                next: read_search(reader)?,
-            },
-            1 => Step::Fits(reader.nat()?),
-            // `tag_of` answers a tag below 3: this is 2.
-            _ => Step::NoRoom(reader.str()?.to_string()),
-        })
+  let mut writer = Writer::new();
+  writer
+    .tag(FIT)
+    .nat(win.window.min(NAT_MAX))
+    .nat(win.max.min(NAT_MAX))
+    .nat(win.reserve.min(NAT_MAX))
+    .nat(win.system.min(NAT_MAX))
+    .nat(conv.min(NAT_MAX));
+  match search {
+    Search::Full => writer.tag(0),
+    Search::Probe { low, high, len } => writer
+      .tag(1)
+      .nat(low.min(NAT_MAX))
+      .nat(high.min(NAT_MAX))
+      .nat(len.min(NAT_MAX)),
+    Search::Final => writer.tag(2),
+  };
+  writer.nat(plen.min(NAT_MAX));
+  Entry::RefinePlan.evaluate(&mut writer, |reader| {
+    Ok(match reader.tag_of(3, "a fit step (0 to 2)")? {
+      0 => Step::Try {
+        len: reader.nat()?,
+        next: read_search(reader)?,
+      },
+      1 => Step::Fits(reader.nat()?),
+      // `tag_of` answers a tag below 3: this is 2.
+      _ => Step::NoRoom(reader.str()?.to_string()),
     })
+  })
 }
 
 fn put_ed(writer: &mut Writer, ed: &Ed) {
-    writer.optional(ed.verb.map(verb_tag), Writer::tag);
-    writer.optional(ed.comp.map(comp_tag), Writer::tag);
-    writer.optional(ed.id.as_deref(), Writer::str);
-    writer.optional(ed.title.as_deref(), Writer::str);
-    writer.bool(ed.content);
-    writer.optional(ed.pyref.as_ref(), |writer, pyref| {
-        writer
-            .optional(pyref.ty.as_deref(), Writer::str)
-            .optional(pyref.import.as_deref(), Writer::str)
-            .optional(pyref.python_import.as_deref(), Writer::str)
-            .optional(pyref.callable.as_deref(), Writer::str)
-            .optional(pyref.call_pattern.as_deref(), Writer::str)
-    });
-    writer.optional(ed.args, |writer, args| {
-        writer.tag(val_tag(args.dag)).tag(val_tag(args.machine))
-    });
-    writer.bool(ed.exists).bool(ed.differs).bool(ed.held);
+  writer.optional(ed.verb.map(verb_tag), Writer::tag);
+  writer.optional(ed.comp.map(comp_tag), Writer::tag);
+  writer.optional(ed.id.as_deref(), Writer::str);
+  writer.optional(ed.title.as_deref(), Writer::str);
+  writer.bool(ed.content);
+  writer.optional(ed.pyref.as_ref(), |writer, pyref| {
+    writer
+      .optional(pyref.ty.as_deref(), Writer::str)
+      .optional(pyref.import.as_deref(), Writer::str)
+      .optional(pyref.python_import.as_deref(), Writer::str)
+      .optional(pyref.callable.as_deref(), Writer::str)
+      .optional(pyref.call_pattern.as_deref(), Writer::str)
+  });
+  writer.optional(ed.args, |writer, args| {
+    writer.tag(val_tag(args.dag)).tag(val_tag(args.machine))
+  });
+  writer.bool(ed.exists).bool(ed.differs).bool(ed.held);
 }
 
 fn put_eds(writer: &mut Writer, eds: &[Ed]) {
-    writer.list(eds, |w, ed| {
-        put_ed(w, ed);
-    });
+  writer.list(eds, |w, ed| {
+    put_ed(w, ed);
+  });
 }
 
 fn verb_tag(verb: Verb) -> u32 {
-    verb as u32
+  verb as u32
 }
 
 fn comp_tag(comp: Comp) -> u32 {
-    comp as u32
+  comp as u32
 }
 
 fn val_tag(val: Val) -> u32 {
-    val as u32
+  val as u32
 }
 
 fn read_verb(reader: &mut Reader<'_>) -> Result<Verb, WireError> {
-    reader.choice(
-        "an action (0 to 2)",
-        &[Verb::Create, Verb::Update, Verb::Delete],
-    )
+  reader.choice(
+    "an action (0 to 2)",
+    &[Verb::Create, Verb::Update, Verb::Delete],
+  )
 }
 
 fn read_comp(reader: &mut Reader<'_>) -> Result<Comp, WireError> {
-    reader.choice(
-        "a kind (0 to 4)",
-        &[
-            Comp::Prompt,
-            Comp::Memory,
-            Comp::Skill,
-            Comp::Subagent,
-            Comp::Factory,
-        ],
-    )
+  reader.choice(
+    "a kind (0 to 4)",
+    &[
+      Comp::Prompt,
+      Comp::Memory,
+      Comp::Skill,
+      Comp::Subagent,
+      Comp::Factory,
+    ],
+  )
 }
 
 fn read_search(reader: &mut Reader<'_>) -> Result<Search, WireError> {
-    Ok(match reader.tag_of(3, "a fit walk (0 to 2)")? {
-        0 => Search::Full,
-        1 => Search::Probe {
-            low: reader.nat()?,
-            high: reader.nat()?,
-            len: reader.nat()?,
-        },
-        // `tag_of` answers a tag below 3: this is 2.
-        _ => Search::Final,
-    })
+  Ok(match reader.tag_of(3, "a fit walk (0 to 2)")? {
+    0 => Search::Full,
+    1 => Search::Probe {
+      low: reader.nat()?,
+      high: reader.nat()?,
+      len: reader.nat()?,
+    },
+    // `tag_of` answers a tag below 3: this is 2.
+    _ => Search::Final,
+  })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+  use super::*;
 
-    fn memory(verb: Verb, id: &str, exists: bool) -> Ed {
-        Ed {
-            verb: Some(verb),
-            comp: Some(Comp::Memory),
-            id: Some(id.to_string()),
-            title: Some("Fact".to_string()),
-            content: true,
-            pyref: None,
-            args: None,
-            exists,
-            differs: false,
-            held: true,
-        }
+  fn memory(verb: Verb, id: &str, exists: bool) -> Ed {
+    Ed {
+      verb: Some(verb),
+      comp: Some(Comp::Memory),
+      id: Some(id.to_string()),
+      title: Some("Fact".to_string()),
+      content: true,
+      pyref: None,
+      args: None,
+      exists,
+      differs: false,
+      held: true,
     }
+  }
 
-    /// Each question reaches the compiled core: ids, a plan that sees its
-    /// own earlier edits, a rollback, the default texts, a cut-off reply
-    /// and one fit step.
-    #[test]
-    fn the_core_plans_a_refinement() {
-        let mut slugged = memory(Verb::Create, "", false);
-        slugged.id = None;
-        slugged.title = Some("Build Notes!".to_string());
-        assert_eq!(
-            ids(&[memory(Verb::Update, "m1", true), slugged]),
-            vec![Some("m1".to_string()), Some("build_notes".to_string())]
-        );
-        let planned = plan(
-            Opts {
-                factory: false,
-                baseline: false,
-            },
-            &[
-                memory(Verb::Create, "m1", false),
-                memory(Verb::Create, "m1", false),
-            ],
-        );
-        assert_eq!(
-            planned.rows.iter().map(|row| &row.out).collect::<Vec<_>>(),
-            vec![
-                &Out::Written,
-                &Out::Refused("entry already exists".to_string())
-            ]
-        );
-        assert_eq!(planned.changes, vec!["create memory:m1".to_string()]);
-        let rollback = back(
-            "r1",
-            &[Was {
-                applied: true,
-                before: false,
-                after: true,
-            }],
-        );
-        assert_eq!(
-            rollback.picks,
-            vec![Pick {
-                at: 0,
-                verb: Verb::Delete
-            }]
-        );
-        assert_eq!(rollback.reason, "Rollback r1");
-        assert_eq!(
-            norm(None, Some("r"), None).summary,
-            "Refined continual harness state"
-        );
-        assert!(incomplete(r#"{"edits":[{"action":"cre"#).unwrap());
-        assert!(!incomplete(r#"{"edits":[]}"#).unwrap());
-        assert_eq!(
-            fit(
-                Win {
-                    window: u64::MAX,
-                    max: 32_000,
-                    reserve: 32_000,
-                    system: 10
-                },
-                0,
-                Search::Full,
-                100
-            ),
-            Step::Fits(32_000)
-        );
-    }
+  /// Each question reaches the compiled core: ids, a plan that sees its
+  /// own earlier edits, a rollback, the default texts, a cut-off reply
+  /// and one fit step.
+  #[test]
+  fn the_core_plans_a_refinement() {
+    let mut slugged = memory(Verb::Create, "", false);
+    slugged.id = None;
+    slugged.title = Some("Build Notes!".to_string());
+    assert_eq!(
+      ids(&[memory(Verb::Update, "m1", true), slugged]),
+      vec![Some("m1".to_string()), Some("build_notes".to_string())]
+    );
+    let planned = plan(
+      Opts {
+        factory: false,
+        baseline: false,
+      },
+      &[
+        memory(Verb::Create, "m1", false),
+        memory(Verb::Create, "m1", false),
+      ],
+    );
+    assert_eq!(
+      planned.rows.iter().map(|row| &row.out).collect::<Vec<_>>(),
+      vec![
+        &Out::Written,
+        &Out::Refused("entry already exists".to_string())
+      ]
+    );
+    assert_eq!(planned.changes, vec!["create memory:m1".to_string()]);
+    let rollback = back(
+      "r1",
+      &[Was {
+        applied: true,
+        before: false,
+        after: true,
+      }],
+    );
+    assert_eq!(
+      rollback.picks,
+      vec![Pick {
+        at: 0,
+        verb: Verb::Delete
+      }]
+    );
+    assert_eq!(rollback.reason, "Rollback r1");
+    assert_eq!(
+      norm(None, Some("r"), None).summary,
+      "Refined continual harness state"
+    );
+    assert!(incomplete(r#"{"edits":[{"action":"cre"#).unwrap());
+    assert!(!incomplete(r#"{"edits":[]}"#).unwrap());
+    assert_eq!(
+      fit(
+        Win {
+          window: u64::MAX,
+          max: 32_000,
+          reserve: 32_000,
+          system: 10
+        },
+        0,
+        Search::Full,
+        100
+      ),
+      Step::Fits(32_000)
+    );
+  }
 }

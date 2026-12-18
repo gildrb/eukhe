@@ -13,15 +13,15 @@ use eukhe_ai::api::{ProviderImages, ProviderStreams};
 use eukhe_ai::auth::ProviderAuth;
 use eukhe_ai::models::{create_models, create_provider, CreateProviderOptions, ProviderApi};
 use eukhe_ai::types::{
-    DeferredCancelOptions, DeferredFetchOptions, ImagesOptions, ProviderRequestOptions,
-    ProviderStreamOptions, SimpleStreamOptions, SpanAttributes, SpanCallback, SpanOptions,
-    SpanStatus, TelemetryContext, TelemetrySpan,
+  DeferredCancelOptions, DeferredFetchOptions, ImagesOptions, ProviderRequestOptions,
+  ProviderStreamOptions, SimpleStreamOptions, SpanAttributes, SpanCallback, SpanOptions,
+  SpanStatus, TelemetryContext, TelemetrySpan,
 };
 use eukhe_ai::utils::event_stream::AssistantMessageEventStream;
 use eukhe_ai::utils::transcript::normalize_context;
 use eukhe_types::pi_ai::{
-    AnyModel, AssistantImages, AssistantMessage, AssistantMessageEvent, Context, DeferredHandle,
-    DoneReason, ImageModel, ImagesContext, IndexMap, Model, StopReason, Usage,
+  AnyModel, AssistantImages, AssistantMessage, AssistantMessageEvent, Context, DeferredHandle,
+  DoneReason, ImageModel, ImagesContext, IndexMap, Model, StopReason, Usage,
 };
 use futures::future::BoxFuture;
 use serde_json::json;
@@ -30,290 +30,290 @@ use serde_json::json;
 struct NoopTelemetry;
 
 impl TelemetryContext for NoopTelemetry {
-    fn start_span(&self, _options: SpanOptions, callback: SpanCallback) -> BoxFuture<'static, ()> {
-        let span: Arc<dyn TelemetrySpan> = Arc::new(Self);
-        callback(span)
-    }
+  fn start_span(&self, _options: SpanOptions, callback: SpanCallback) -> BoxFuture<'static, ()> {
+    let span: Arc<dyn TelemetrySpan> = Arc::new(Self);
+    callback(span)
+  }
 }
 
 impl TelemetrySpan for NoopTelemetry {
-    fn add_event(&self, _name: &str, _attributes: Option<SpanAttributes>) {}
-    fn set_attributes(&self, _attributes: SpanAttributes) {}
-    fn set_status(&self, _status: SpanStatus) {}
+  fn add_event(&self, _name: &str, _attributes: Option<SpanAttributes>) {}
+  fn set_attributes(&self, _attributes: SpanAttributes) {}
+  fn set_status(&self, _status: SpanStatus) {}
 }
 
 type Observed = Arc<Mutex<Vec<Option<Arc<dyn TelemetryContext>>>>>;
 
 fn observe(observed: &Observed, telemetry: Option<Arc<dyn TelemetryContext>>) {
-    observed
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .push(telemetry);
+  observed
+    .lock()
+    .unwrap_or_else(PoisonError::into_inner)
+    .push(telemetry);
 }
 
 /// Every observed value is the caller's telemetry context (TS `toBe`).
 fn assert_all_same(observed: &Observed, telemetry: &Arc<dyn TelemetryContext>, count: usize) {
-    let observed = observed.lock().unwrap_or_else(PoisonError::into_inner);
-    assert_eq!(observed.len(), count);
-    assert!(observed.iter().all(|value| value
-        .as_ref()
-        .is_some_and(|value| Arc::ptr_eq(value, telemetry))));
+  let observed = observed.lock().unwrap_or_else(PoisonError::into_inner);
+  assert_eq!(observed.len(), count);
+  assert!(observed.iter().all(|value| value
+    .as_ref()
+    .is_some_and(|value| Arc::ptr_eq(value, telemetry))));
 }
 
 fn model() -> Model {
-    serde_json::from_value(json!({
-        "id": "model",
-        "name": "Model",
-        "api": "telemetry-test",
-        "provider": "telemetry-provider",
-        "baseUrl": "https://example.test",
-        "reasoning": false,
-        "input": ["text"],
-        "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 },
-        "contextWindow": 1000,
-        "maxTokens": 100,
-    }))
-    .expect("model")
+  serde_json::from_value(json!({
+      "id": "model",
+      "name": "Model",
+      "api": "telemetry-test",
+      "provider": "telemetry-provider",
+      "baseUrl": "https://example.test",
+      "reasoning": false,
+      "input": ["text"],
+      "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 },
+      "contextWindow": 1000,
+      "maxTokens": 100,
+  }))
+  .expect("model")
 }
 
 fn image_model() -> ImageModel {
-    serde_json::from_value(json!({
-        "type": "image",
-        "id": "image-model",
-        "name": "Image Model",
-        "api": "telemetry-test-images",
-        "provider": "telemetry-image-provider",
-        "baseUrl": "https://example.test",
-        "input": ["text"],
-        "output": ["image"],
-        "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 },
-    }))
-    .expect("image model")
+  serde_json::from_value(json!({
+      "type": "image",
+      "id": "image-model",
+      "name": "Image Model",
+      "api": "telemetry-test-images",
+      "provider": "telemetry-image-provider",
+      "baseUrl": "https://example.test",
+      "input": ["text"],
+      "output": ["image"],
+      "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 },
+  }))
+  .expect("image model")
 }
 
 fn images_context() -> ImagesContext {
-    serde_json::from_value(json!({ "input": [{ "type": "text", "text": "circle" }] }))
-        .expect("images context")
+  serde_json::from_value(json!({ "input": [{ "type": "text", "text": "circle" }] }))
+    .expect("images context")
 }
 
 fn empty_context() -> Context {
-    Context {
-        system_prompt: None,
-        messages: Vec::new(),
-        tools: None,
-    }
+  Context {
+    system_prompt: None,
+    messages: Vec::new(),
+    tools: None,
+  }
 }
 
 fn completed_stream(request_model: &Model) -> AssistantMessageEventStream {
-    let stream = AssistantMessageEventStream::new();
-    let message = AssistantMessage {
-        content: Vec::new(),
-        api: request_model.api.clone(),
-        provider: request_model.provider.clone(),
-        model: Arc::clone(&request_model.id),
-        response_model: None,
-        response_id: None,
-        provider_thinking_level: None,
-        thinking_level: None,
-        diagnostics: None,
-        usage: Usage::default(),
-        stop_reason: StopReason::Stop,
-        deferred: None,
-        error_message: None,
-        raw_stop_reason: None,
-        end_turn: None,
-        timestamp: 0,
-        duration_ms: None,
-        timing: None,
-    };
-    stream.push(AssistantMessageEvent::Done {
-        reason: DoneReason::Stop,
-        message,
-    });
-    stream
+  let stream = AssistantMessageEventStream::new();
+  let message = AssistantMessage {
+    content: Vec::new(),
+    api: request_model.api.clone(),
+    provider: request_model.provider.clone(),
+    model: Arc::clone(&request_model.id),
+    response_model: None,
+    response_id: None,
+    provider_thinking_level: None,
+    thinking_level: None,
+    diagnostics: None,
+    usage: Usage::default(),
+    stop_reason: StopReason::Stop,
+    deferred: None,
+    error_message: None,
+    raw_stop_reason: None,
+    end_turn: None,
+    timestamp: 0,
+    duration_ms: None,
+    timing: None,
+  };
+  stream.push(AssistantMessageEvent::Done {
+    reason: DoneReason::Stop,
+    message,
+  });
+  stream
 }
 
 fn images_result(request_model: &ImageModel) -> AssistantImages {
-    serde_json::from_value(json!({
-        "api": request_model.api,
-        "provider": request_model.provider,
-        "model": request_model.id,
-        "output": [],
-        "stopReason": "stop",
-        "timestamp": 0,
-    }))
-    .expect("images result")
+  serde_json::from_value(json!({
+      "api": request_model.api,
+      "provider": request_model.provider,
+      "model": request_model.id,
+      "output": [],
+      "stopReason": "stop",
+      "timestamp": 0,
+  }))
+  .expect("images result")
 }
 
 fn request(telemetry: &Arc<dyn TelemetryContext>) -> ProviderRequestOptions<Model> {
-    ProviderRequestOptions {
-        telemetry_context: Some(Arc::clone(telemetry)),
-        ..ProviderRequestOptions::default()
-    }
+  ProviderRequestOptions {
+    telemetry_context: Some(Arc::clone(telemetry)),
+    ..ProviderRequestOptions::default()
+  }
 }
 
 fn stream_options(telemetry: &Arc<dyn TelemetryContext>) -> ProviderStreamOptions {
-    let mut options = ProviderStreamOptions::default();
-    options.stream.request = request(telemetry);
-    options
+  let mut options = ProviderStreamOptions::default();
+  options.stream.request = request(telemetry);
+  options
 }
 
 fn simple_options(telemetry: &Arc<dyn TelemetryContext>) -> SimpleStreamOptions {
-    let mut options = SimpleStreamOptions::default();
-    options.stream.request = request(telemetry);
-    options
+  let mut options = SimpleStreamOptions::default();
+  options.stream.request = request(telemetry);
+  options
 }
 
 fn fetch_options(telemetry: &Arc<dyn TelemetryContext>) -> DeferredFetchOptions {
-    DeferredFetchOptions {
-        request: request(telemetry),
-        ..DeferredFetchOptions::default()
-    }
+  DeferredFetchOptions {
+    request: request(telemetry),
+    ..DeferredFetchOptions::default()
+  }
 }
 
 fn cancel_options(telemetry: &Arc<dyn TelemetryContext>) -> DeferredCancelOptions {
-    request(telemetry)
+  request(telemetry)
 }
 
 fn images_options(telemetry: &Arc<dyn TelemetryContext>) -> ImagesOptions {
-    ImagesOptions {
-        request: ProviderRequestOptions {
-            telemetry_context: Some(Arc::clone(telemetry)),
-            ..ProviderRequestOptions::default()
-        },
-        ..ImagesOptions::default()
-    }
+  ImagesOptions {
+    request: ProviderRequestOptions {
+      telemetry_context: Some(Arc::clone(telemetry)),
+      ..ProviderRequestOptions::default()
+    },
+    ..ImagesOptions::default()
+  }
 }
 
 #[tokio::test]
 async fn survives_provider_and_models_stream_deferred_dispatch() {
-    let telemetry: Arc<dyn TelemetryContext> = Arc::new(NoopTelemetry);
-    let observed: Observed = Arc::default();
-    let model = model();
-    let handle = DeferredHandle {
-        provider: model.provider.as_str().to_owned(),
-        model_id: model.id.as_ref().to_owned(),
-        api: model.api.as_str().to_owned(),
-        id: "response".to_owned(),
-        expires_at: None,
-        poll_after_ms: None,
-        data: None,
-    };
-    let (on_stream, on_simple, on_fetch, on_cancel) = (
-        Arc::clone(&observed),
-        Arc::clone(&observed),
-        Arc::clone(&observed),
-        Arc::clone(&observed),
-    );
-    let provider = create_provider(CreateProviderOptions {
-        id: model.provider.as_str().to_owned(),
-        auth: ProviderAuth {
-            api_key: Some(ambient_auth()),
-            oauth: None,
-        },
-        models: vec![AnyModel::Chat(model.clone())].into(),
-        api: Some(ProviderApi::Single(ProviderStreams {
-            stream: Arc::new(move |request_model, _context, options| {
-                observe(&on_stream, options.stream.request.telemetry_context);
-                completed_stream(request_model)
-            }),
-            stream_simple: Arc::new(move |request_model, _context, options| {
-                observe(&on_simple, options.stream.request.telemetry_context);
-                completed_stream(request_model)
-            }),
-            fetch_deferred: Some(Arc::new(move |request_model, _handle, options| {
-                observe(&on_fetch, options.request.telemetry_context);
-                completed_stream(request_model)
-            })),
-            cancel_deferred: Some(Arc::new(move |_request_model, _handle, options| {
-                observe(&on_cancel, options.telemetry_context);
-                Box::pin(async { Ok(()) })
-            })),
-        })),
-        ..CreateProviderOptions::default()
-    })
-    .expect("provider");
+  let telemetry: Arc<dyn TelemetryContext> = Arc::new(NoopTelemetry);
+  let observed: Observed = Arc::default();
+  let model = model();
+  let handle = DeferredHandle {
+    provider: model.provider.as_str().to_owned(),
+    model_id: model.id.as_ref().to_owned(),
+    api: model.api.as_str().to_owned(),
+    id: "response".to_owned(),
+    expires_at: None,
+    poll_after_ms: None,
+    data: None,
+  };
+  let (on_stream, on_simple, on_fetch, on_cancel) = (
+    Arc::clone(&observed),
+    Arc::clone(&observed),
+    Arc::clone(&observed),
+    Arc::clone(&observed),
+  );
+  let provider = create_provider(CreateProviderOptions {
+    id: model.provider.as_str().to_owned(),
+    auth: ProviderAuth {
+      api_key: Some(ambient_auth()),
+      oauth: None,
+    },
+    models: vec![AnyModel::Chat(model.clone())].into(),
+    api: Some(ProviderApi::Single(ProviderStreams {
+      stream: Arc::new(move |request_model, _context, options| {
+        observe(&on_stream, options.stream.request.telemetry_context);
+        completed_stream(request_model)
+      }),
+      stream_simple: Arc::new(move |request_model, _context, options| {
+        observe(&on_simple, options.stream.request.telemetry_context);
+        completed_stream(request_model)
+      }),
+      fetch_deferred: Some(Arc::new(move |request_model, _handle, options| {
+        observe(&on_fetch, options.request.telemetry_context);
+        completed_stream(request_model)
+      })),
+      cancel_deferred: Some(Arc::new(move |_request_model, _handle, options| {
+        observe(&on_cancel, options.telemetry_context);
+        Box::pin(async { Ok(()) })
+      })),
+    })),
+    ..CreateProviderOptions::default()
+  })
+  .expect("provider");
 
-    let context = normalize_context(empty_context());
-    (provider.stream)(&model, &context, stream_options(&telemetry))
-        .result()
-        .await;
-    (provider.stream_simple)(&model, &context, simple_options(&telemetry))
-        .result()
-        .await;
-    (provider.fetch_deferred.as_ref().expect("fetchDeferred"))(
-        &model,
-        &handle,
-        fetch_options(&telemetry),
-    )
+  let context = normalize_context(empty_context());
+  (provider.stream)(&model, &context, stream_options(&telemetry))
     .result()
     .await;
-    (provider.cancel_deferred.as_ref().expect("cancelDeferred"))(
-        &model,
-        &handle,
-        cancel_options(&telemetry),
-    )
+  (provider.stream_simple)(&model, &context, simple_options(&telemetry))
+    .result()
+    .await;
+  (provider.fetch_deferred.as_ref().expect("fetchDeferred"))(
+    &model,
+    &handle,
+    fetch_options(&telemetry),
+  )
+  .result()
+  .await;
+  (provider.cancel_deferred.as_ref().expect("cancelDeferred"))(
+    &model,
+    &handle,
+    cancel_options(&telemetry),
+  )
+  .await
+  .expect("cancel");
+
+  let models = create_models(eukhe_ai::models::CreateModelsOptions::default());
+  models.set_provider(provider);
+  models
+    .stream(&model, empty_context(), stream_options(&telemetry).into())
+    .result()
+    .await;
+  models
+    .stream_simple(&model, empty_context(), simple_options(&telemetry).into())
+    .result()
+    .await;
+  models
+    .fetch_deferred(&model, &handle, fetch_options(&telemetry).into())
+    .await;
+  models
+    .cancel_deferred(&model, &handle, cancel_options(&telemetry).into())
     .await
     .expect("cancel");
 
-    let models = create_models(eukhe_ai::models::CreateModelsOptions::default());
-    models.set_provider(provider);
-    models
-        .stream(&model, empty_context(), stream_options(&telemetry).into())
-        .result()
-        .await;
-    models
-        .stream_simple(&model, empty_context(), simple_options(&telemetry).into())
-        .result()
-        .await;
-    models
-        .fetch_deferred(&model, &handle, fetch_options(&telemetry).into())
-        .await;
-    models
-        .cancel_deferred(&model, &handle, cancel_options(&telemetry).into())
-        .await
-        .expect("cancel");
-
-    assert_all_same(&observed, &telemetry, 8);
+  assert_all_same(&observed, &telemetry, 8);
 }
 
 #[tokio::test]
 async fn survives_models_image_dispatch() {
-    let telemetry: Arc<dyn TelemetryContext> = Arc::new(NoopTelemetry);
-    let observed: Observed = Arc::default();
-    let image_model = image_model();
-    let images_context = images_context();
-    let models = create_models(eukhe_ai::models::CreateModelsOptions::default());
-    let on_models = Arc::clone(&observed);
-    models.set_provider(
-        create_provider(CreateProviderOptions {
-            id: image_model.provider.as_str().to_owned(),
-            auth: ProviderAuth {
-                api_key: Some(ambient_auth()),
-                oauth: None,
-            },
-            models: vec![AnyModel::Image(image_model.clone())].into(),
-            images: Some(IndexMap::from([(
-                image_model.api.clone(),
-                ProviderImages {
-                    generate_images: Arc::new(move |request_model, _context, options| {
-                        observe(&on_models, options.request.telemetry_context);
-                        let result = images_result(request_model);
-                        Box::pin(async move { result })
-                    }),
-                },
-            )])),
-            ..CreateProviderOptions::default()
-        })
-        .expect("provider"),
-    );
-    models
-        .generate_images(
-            &image_model,
-            &images_context,
-            images_options(&telemetry).into(),
-        )
-        .await;
+  let telemetry: Arc<dyn TelemetryContext> = Arc::new(NoopTelemetry);
+  let observed: Observed = Arc::default();
+  let image_model = image_model();
+  let images_context = images_context();
+  let models = create_models(eukhe_ai::models::CreateModelsOptions::default());
+  let on_models = Arc::clone(&observed);
+  models.set_provider(
+    create_provider(CreateProviderOptions {
+      id: image_model.provider.as_str().to_owned(),
+      auth: ProviderAuth {
+        api_key: Some(ambient_auth()),
+        oauth: None,
+      },
+      models: vec![AnyModel::Image(image_model.clone())].into(),
+      images: Some(IndexMap::from([(
+        image_model.api.clone(),
+        ProviderImages {
+          generate_images: Arc::new(move |request_model, _context, options| {
+            observe(&on_models, options.request.telemetry_context);
+            let result = images_result(request_model);
+            Box::pin(async move { result })
+          }),
+        },
+      )])),
+      ..CreateProviderOptions::default()
+    })
+    .expect("provider"),
+  );
+  models
+    .generate_images(
+      &image_model,
+      &images_context,
+      images_options(&telemetry).into(),
+    )
+    .await;
 
-    assert_all_same(&observed, &telemetry, 1);
+  assert_all_same(&observed, &telemetry, 1);
 }

@@ -23,12 +23,12 @@ use crate::durable::EukheSession;
 /// Why `/autoresearch` failed; the result row reads its `Display`.
 #[derive(Debug, thiserror::Error)]
 pub enum AutoresearchCommandError {
-    /// The Lab or its mode change failed.
-    #[error("{0:#}")]
-    Lab(#[source] anyhow::Error),
-    /// The turn that starts the loop was not admitted.
-    #[error(transparent)]
-    Submit(#[from] SessionError),
+  /// The Lab or its mode change failed.
+  #[error("{0:#}")]
+  Lab(#[source] anyhow::Error),
+  /// The turn that starts the loop was not admitted.
+  #[error(transparent)]
+  Submit(#[from] SessionError),
 }
 
 /// Run `/autoresearch <args>` on `conversation`; the text of its result
@@ -38,101 +38,101 @@ pub enum AutoresearchCommandError {
 ///
 /// The failure the result row reads.
 pub(crate) async fn execute(
-    session: &EukheSession,
-    conversation: &Conversation,
-    args: &str,
-    cx: &Context,
+  session: &EukheSession,
+  conversation: &Conversation,
+  args: &str,
+  cx: &Context,
 ) -> Result<String, AutoresearchCommandError> {
-    let failed = AutoresearchCommandError::Lab;
-    let deps = session.deps();
-    let lab = of(deps);
-    let id = conversation.id();
-    match args.trim() {
-        "" | "status" => Ok(status_text(&lab.snapshot().await.map_err(failed)?)),
-        "off" => {
-            let reply = lab.set_mode(Mode::Off).await.map_err(failed)?;
-            follow_mode(deps, id, &reply).await.map_err(failed)?;
-            Ok("Autoresearch mode off: the loop stops after this turn.".to_owned())
-        }
-        "clear" => {
-            let aside = lab.clear().await.map_err(failed)?;
-            let reply = Reply {
-                value: Value::Null,
-                mode: Mode::Off,
-                started: false,
-            };
-            follow_mode(deps, id, &reply).await.map_err(failed)?;
-            Ok(format!(
-                "Autoresearch session closed; its log moved to {}.",
-                aside.display()
-            ))
-        }
-        goal => {
-            // The whole autoresearch run is one run: its limits fill now,
-            // before anything changes.
-            let gate = std::sync::Arc::clone(&deps.budget);
-            tokio::task::spawn_blocking(move || {
-                gate.start_run(crate::durable::budget::RunStart {
-                    kind: eukhe_types::budget::RunKind::Autoresearch,
-                    ..crate::durable::budget::RunStart::default()
-                })
-            })
-            .await
-            .map_err(|error| failed(error.into()))?
-            .map_err(|error| failed(error.into()))?;
-            let branch = lab.begin(goal).await.map_err(failed)?.line();
-            let reply = Reply {
-                value: Value::Null,
-                mode: Mode::On,
-                started: true,
-            };
-            follow_mode(deps, id, &reply).await.map_err(failed)?;
-            conversation
-                .submit(
-                    InputSubmissionDraft {
-                        request_id: None,
-                        content: UserContent::Text(goal.to_owned()),
-                        when_busy: Some(WhenBusy::FollowUp),
-                        origin: InputOrigin::User,
-                        entry: None,
-                    },
-                    cx,
-                )
-                .await?;
-            Ok(format!("Autoresearch mode on. {branch}"))
-        }
+  let failed = AutoresearchCommandError::Lab;
+  let deps = session.deps();
+  let lab = of(deps);
+  let id = conversation.id();
+  match args.trim() {
+    "" | "status" => Ok(status_text(&lab.snapshot().await.map_err(failed)?)),
+    "off" => {
+      let reply = lab.set_mode(Mode::Off).await.map_err(failed)?;
+      follow_mode(deps, id, &reply).await.map_err(failed)?;
+      Ok("Autoresearch mode off: the loop stops after this turn.".to_owned())
     }
+    "clear" => {
+      let aside = lab.clear().await.map_err(failed)?;
+      let reply = Reply {
+        value: Value::Null,
+        mode: Mode::Off,
+        started: false,
+      };
+      follow_mode(deps, id, &reply).await.map_err(failed)?;
+      Ok(format!(
+        "Autoresearch session closed; its log moved to {}.",
+        aside.display()
+      ))
+    }
+    goal => {
+      // The whole autoresearch run is one run: its limits fill now,
+      // before anything changes.
+      let gate = std::sync::Arc::clone(&deps.budget);
+      tokio::task::spawn_blocking(move || {
+        gate.start_run(crate::durable::budget::RunStart {
+          kind: eukhe_types::budget::RunKind::Autoresearch,
+          ..crate::durable::budget::RunStart::default()
+        })
+      })
+      .await
+      .map_err(|error| failed(error.into()))?
+      .map_err(|error| failed(error.into()))?;
+      let branch = lab.begin(goal).await.map_err(failed)?.line();
+      let reply = Reply {
+        value: Value::Null,
+        mode: Mode::On,
+        started: true,
+      };
+      follow_mode(deps, id, &reply).await.map_err(failed)?;
+      conversation
+        .submit(
+          InputSubmissionDraft {
+            request_id: None,
+            content: UserContent::Text(goal.to_owned()),
+            when_busy: Some(WhenBusy::FollowUp),
+            origin: InputOrigin::User,
+            entry: None,
+          },
+          cx,
+        )
+        .await?;
+      Ok(format!("Autoresearch mode on. {branch}"))
+    }
+  }
 }
 
 /// The `/autoresearch status` line.
 fn status_text(snapshot: &Snapshot) -> String {
-    let mode = mode_name(snapshot.mode);
-    let Some(config) = &snapshot.config else {
-        return format!("Autoresearch mode {mode}; no session on this branch yet.");
-    };
-    let better = direction_name(config.direction);
-    let unit = if config.unit.is_empty() {
-        String::new()
-    } else {
-        format!(" {}", config.unit)
-    };
-    let shown = |value: Option<&eukhe_bend::rules::autoresearch::Metric>| {
-        value.map_or_else(|| "none".to_owned(), |value| format!("{value}{unit}"))
-    };
-    let cap = config
-        .max_iterations
-        .map_or_else(String::new, |max| format!("/{max}"));
-    let pending = snapshot
-        .pending
-        .map_or_else(String::new, |run| format!("; run #{run} waits for its log"));
-    format!(
-        "Autoresearch mode {mode}: {} ({}, {better} is better). Segment {}: {}{cap} runs logged; \
+  let mode = mode_name(snapshot.mode);
+  let Some(config) = &snapshot.config else {
+    return format!("Autoresearch mode {mode}; no session on this branch yet.");
+  };
+  let better = direction_name(config.direction);
+  let unit = if config.unit.is_empty() {
+    String::new()
+  } else {
+    format!(" {}", config.unit)
+  };
+  let shown = |value: Option<&eukhe_bend::rules::autoresearch::Metric>| {
+    value.map_or_else(|| "none".to_owned(), |value| format!("{value}{unit}"))
+  };
+  let cap = config
+    .max_iterations
+    .map_or_else(String::new, |max| format!("/{max}"));
+  let pending = snapshot
+    .pending
+    .map_or_else(String::new, |run| format!("; run #{run} waits for its log"));
+  format!(
+    "Autoresearch mode {mode}: {} ({}, {better} is better). Segment {}: {}{cap} runs logged; \
 baseline {}; best {}{pending}.",
-        config.name,
-        config.metric,
-        snapshot.segment,
-        snapshot.logged_in_segment,
-        shown(snapshot.baseline.as_ref()),
-        shown(snapshot.best.as_ref()),
-    )
+    config.name,
+    config.metric,
+    snapshot.segment,
+    snapshot.logged_in_segment,
+    shown(snapshot.baseline.as_ref()),
+    shown(snapshot.best.as_ref()),
+  )
 }

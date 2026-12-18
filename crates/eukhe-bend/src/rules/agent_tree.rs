@@ -15,127 +15,127 @@ pub use eukhe_types::agent_tree::{Crown, Dir, Help, Info, Lim, Node, Patch, Scop
 /// deadline keeps before its parent's (for the parent to integrate).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Bounds {
-    pub max_depth: u64,
-    pub max_nodes: u64,
-    pub margin: u64,
+  pub max_depth: u64,
+  pub max_nodes: u64,
+  pub margin: u64,
 }
 
 /// An event, addressed by the path from the root to its node.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
-    Split {
-        at: Vec<Dir>,
-        own: Scope,
-        left: Scope,
-        right: Scope,
-        hold: u64,
-    },
-    Spend {
-        at: Vec<Dir>,
-        amount: u64,
-    },
-    Finish {
-        at: Vec<Dir>,
-        patch: Patch,
-    },
-    Fail {
-        at: Vec<Dir>,
-        patch: Patch,
-    },
-    Cancel {
-        at: Vec<Dir>,
-    },
-    Redo {
-        at: Vec<Dir>,
-        side: Dir,
-        extra: u64,
-    },
-    Tick {
-        now: u64,
-    },
+  Split {
+    at: Vec<Dir>,
+    own: Scope,
+    left: Scope,
+    right: Scope,
+    hold: u64,
+  },
+  Spend {
+    at: Vec<Dir>,
+    amount: u64,
+  },
+  Finish {
+    at: Vec<Dir>,
+    patch: Patch,
+  },
+  Fail {
+    at: Vec<Dir>,
+    patch: Patch,
+  },
+  Cancel {
+    at: Vec<Dir>,
+  },
+  Redo {
+    at: Vec<Dir>,
+    side: Dir,
+    extra: u64,
+  },
+  Tick {
+    now: u64,
+  },
 }
 
 /// Why the core refused an event: its first failing check.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
-    NoNode,
-    NotRunning,
-    NotLeaf,
-    TooDeep,
-    TooMany,
-    BadScopes,
-    NoBudget,
-    Unsettled,
-    NotRedoable,
+  NoNode,
+  NotRunning,
+  NotLeaf,
+  TooDeep,
+  TooMany,
+  BadScopes,
+  NoBudget,
+  Unsettled,
+  NotRedoable,
 }
 
 impl Refusal {
-    /// The text a refused tool call shows.
-    #[must_use]
-    pub fn text(self) -> &'static str {
-        match self {
-            Refusal::NoNode => "no such node in the agent tree",
-            Refusal::NotRunning => "the node has settled",
-            Refusal::NotLeaf => "the node has already split",
-            Refusal::TooDeep => "the agent tree is at its depth bound",
-            Refusal::TooMany => "the agent tree is at its node bound",
-            Refusal::BadScopes => {
-                "own, left and right must split the node's scope exactly, each half non-empty"
-            }
-            Refusal::NoBudget => "not enough budget left",
-            Refusal::Unsettled => "a child is still running",
-            Refusal::NotRedoable => "only a failed or cancelled leaf child can run again",
-        }
+  /// The text a refused tool call shows.
+  #[must_use]
+  pub fn text(self) -> &'static str {
+    match self {
+      Refusal::NoNode => "no such node in the agent tree",
+      Refusal::NotRunning => "the node has settled",
+      Refusal::NotLeaf => "the node has already split",
+      Refusal::TooDeep => "the agent tree is at its depth bound",
+      Refusal::TooMany => "the agent tree is at its node bound",
+      Refusal::BadScopes => {
+        "own, left and right must split the node's scope exactly, each half non-empty"
+      }
+      Refusal::NoBudget => "not enough budget left",
+      Refusal::Unsettled => "a child is still running",
+      Refusal::NotRedoable => "only a failed or cancelled leaf child can run again",
     }
+  }
 }
 
 /// What a node sees when it picks its next action.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct View {
-    /// A user message waits.
-    pub message: bool,
-    /// Children's results arrived and not yet integrated.
-    pub arrived: u64,
-    /// Work is left in the node's own scope.
-    pub own_work: bool,
+  /// A user message waits.
+  pub message: bool,
+  /// Children's results arrived and not yet integrated.
+  pub arrived: u64,
+  /// Work is left in the node's own scope.
+  pub own_work: bool,
 }
 
 /// A node's next action, first that applies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
-    ReadMessage,
-    Integrate,
-    WorkOwn,
-    Wait,
+  ReadMessage,
+  Integrate,
+  WorkOwn,
+  Wait,
 }
 
 /// An event of the crown.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CrownEvent {
-    /// An event of the tree of writers.
-    Tree(Event),
-    /// The running node at `at` asks a help leaf with limit `amount`.
-    Help { at: Vec<Dir>, amount: u64 },
-    /// Help leaf `index` spends `amount`.
-    HelpSpend { index: usize, amount: u64 },
-    /// Help leaf `index` settles: finished or failed.
-    HelpEnd { index: usize, outcome: HelpOutcome },
+  /// An event of the tree of writers.
+  Tree(Event),
+  /// The running node at `at` asks a help leaf with limit `amount`.
+  Help { at: Vec<Dir>, amount: u64 },
+  /// Help leaf `index` spends `amount`.
+  HelpSpend { index: usize, amount: u64 },
+  /// Help leaf `index` settles: finished or failed.
+  HelpEnd { index: usize, outcome: HelpOutcome },
 }
 
 /// How a help leaf settled.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HelpOutcome {
-    Finished,
-    Failed,
+  Finished,
+  Failed,
 }
 
 /// A child's patch integrated into its parent's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Overlay {
-    /// The parent's patch with the child's writes inside its scope.
-    pub patch: Patch,
-    /// The units the child wrote outside its scope (never applied).
-    pub conflicts: Scope,
+  /// The parent's patch with the child's writes inside its scope.
+  pub patch: Patch,
+  /// The units the child wrote outside its scope (never applied).
+  pub conflicts: Scope,
 }
 
 /// The decision on `event`: the new crown, or the refusal (the crown stays).
@@ -144,591 +144,591 @@ pub struct Overlay {
 ///
 /// The refusal: why the event cannot happen on this crown.
 pub fn step(bounds: Bounds, crown: &Crown, event: &CrownEvent) -> Result<Crown, Refusal> {
-    let mut request = Writer::new();
-    request
-        .tag(0)
-        .nat(bounds.max_depth)
-        .nat(bounds.max_nodes)
-        .nat(bounds.margin);
-    put_crown(&mut request, crown);
-    put_crown_event(&mut request, event);
-    Entry::AgentTree.evaluate(&mut request, |reader| {
-        Ok(match reader.tag_of(2, "an agent tree step")? {
-            0 => Ok(get_crown(reader)?),
-            _ => Err(get_refusal(reader)?),
-        })
+  let mut request = Writer::new();
+  request
+    .tag(0)
+    .nat(bounds.max_depth)
+    .nat(bounds.max_nodes)
+    .nat(bounds.margin);
+  put_crown(&mut request, crown);
+  put_crown_event(&mut request, event);
+  Entry::AgentTree.evaluate(&mut request, |reader| {
+    Ok(match reader.tag_of(2, "an agent tree step")? {
+      0 => Ok(get_crown(reader)?),
+      _ => Err(get_refusal(reader)?),
     })
+  })
 }
 
 /// The child's patch `child` integrated into `cur` by the child's `scope`.
 #[must_use]
 pub fn overlay(cur: &[Option<u64>], child: &[Option<u64>], scope: &[bool]) -> Overlay {
-    let mut request = Writer::new();
-    request.tag(1);
-    put_patch(&mut request, cur);
-    put_patch(&mut request, child);
-    put_scope(&mut request, scope);
-    Entry::AgentTree.evaluate(&mut request, |reader| {
-        Ok(Overlay {
-            patch: get_patch(reader)?,
-            conflicts: get_scope(reader)?,
-        })
+  let mut request = Writer::new();
+  request.tag(1);
+  put_patch(&mut request, cur);
+  put_patch(&mut request, child);
+  put_scope(&mut request, scope);
+  Entry::AgentTree.evaluate(&mut request, |reader| {
+    Ok(Overlay {
+      patch: get_patch(reader)?,
+      conflicts: get_scope(reader)?,
     })
+  })
 }
 
 /// The node's next action.
 #[must_use]
 pub fn next(view: View) -> Action {
-    let mut request = Writer::new();
-    request
-        .tag(2)
-        .bool(view.message)
-        .nat(view.arrived.min(NAT_MAX))
-        .bool(view.own_work);
-    Entry::AgentTree.evaluate(&mut request, |reader| {
-        reader.choice(
-            "an agent tree action",
-            &[
-                Action::ReadMessage,
-                Action::Integrate,
-                Action::WorkOwn,
-                Action::Wait,
-            ],
-        )
-    })
+  let mut request = Writer::new();
+  request
+    .tag(2)
+    .bool(view.message)
+    .nat(view.arrived.min(NAT_MAX))
+    .bool(view.own_work);
+  Entry::AgentTree.evaluate(&mut request, |reader| {
+    reader.choice(
+      "an agent tree action",
+      &[
+        Action::ReadMessage,
+        Action::Integrate,
+        Action::WorkOwn,
+        Action::Wait,
+      ],
+    )
+  })
 }
 
 /// What the node at `at` may still spend or give (help leaves' charges
 /// counted); `None` when no node is there.
 #[must_use]
 pub fn free(crown: &Crown, at: &[Dir]) -> Option<Lim> {
-    let mut request = Writer::new();
-    request.tag(3);
-    put_crown(&mut request, crown);
-    put_path(&mut request, at);
-    Entry::AgentTree.evaluate(&mut request, |reader| reader.optional(get_lim))
+  let mut request = Writer::new();
+  request.tag(3);
+  put_crown(&mut request, crown);
+  put_path(&mut request, at);
+  Entry::AgentTree.evaluate(&mut request, |reader| reader.optional(get_lim))
 }
 
 // Encoders: numbers past the wire's largest Nat saturate (a limit, a
 // spend or a time that large is out of reach either way).
 
 fn put_lim(w: &mut Writer, lim: Lim) {
-    match lim {
-        Lim::Unlimited => w.tag(0),
-        Lim::Value(n) => w.tag(1).nat(n.min(NAT_MAX)),
-    };
+  match lim {
+    Lim::Unlimited => w.tag(0),
+    Lim::Value(n) => w.tag(1).nat(n.min(NAT_MAX)),
+  };
 }
 
 fn put_status(w: &mut Writer, status: Status) {
-    w.tag(status as u32);
+  w.tag(status as u32);
 }
 
 fn put_dir(w: &mut Writer, dir: Dir) {
-    w.tag(dir as u32);
+  w.tag(dir as u32);
 }
 
 fn put_path(w: &mut Writer, path: &[Dir]) {
-    w.list(path, |w, dir| {
-        put_dir(w, *dir);
-    });
+  w.list(path, |w, dir| {
+    put_dir(w, *dir);
+  });
 }
 
 fn put_scope(w: &mut Writer, scope: &[bool]) {
-    w.list(scope, |w, unit| {
-        w.bool(*unit);
-    });
+  w.list(scope, |w, unit| {
+    w.bool(*unit);
+  });
 }
 
 fn put_patch(w: &mut Writer, patch: &[Option<u64>]) {
-    w.list(patch, |w, unit| {
-        w.optional(*unit, |w, v| w.nat(v.min(NAT_MAX)));
-    });
+  w.list(patch, |w, unit| {
+    w.optional(*unit, |w, v| w.nat(v.min(NAT_MAX)));
+  });
 }
 
 fn put_info(w: &mut Writer, info: &Info) {
-    put_status(w, info.status);
-    put_scope(w, &info.scope);
-    put_lim(w, info.limit);
-    w.nat(info.spent.min(NAT_MAX));
-    put_lim(w, info.deadline);
-    put_patch(w, &info.patch);
+  put_status(w, info.status);
+  put_scope(w, &info.scope);
+  put_lim(w, info.limit);
+  w.nat(info.spent.min(NAT_MAX));
+  put_lim(w, info.deadline);
+  put_patch(w, &info.patch);
 }
 
 fn put_node(w: &mut Writer, node: &Node) {
-    match node {
-        Node::Leaf(info) => {
-            w.tag(0);
-            put_info(w, info);
-        }
-        Node::Split {
-            info,
-            own,
-            left,
-            right,
-        } => {
-            w.tag(1);
-            put_info(w, info);
-            put_scope(w, own);
-            put_node(w, left);
-            put_node(w, right);
-        }
+  match node {
+    Node::Leaf(info) => {
+      w.tag(0);
+      put_info(w, info);
     }
+    Node::Split {
+      info,
+      own,
+      left,
+      right,
+    } => {
+      w.tag(1);
+      put_info(w, info);
+      put_scope(w, own);
+      put_node(w, left);
+      put_node(w, right);
+    }
+  }
 }
 
 fn put_event(w: &mut Writer, event: &Event) {
-    match event {
-        Event::Split {
-            at,
-            own,
-            left,
-            right,
-            hold,
-        } => {
-            w.tag(0);
-            put_path(w, at);
-            put_scope(w, own);
-            put_scope(w, left);
-            put_scope(w, right);
-            w.nat((*hold).min(NAT_MAX));
-        }
-        Event::Spend { at, amount } => {
-            w.tag(1);
-            put_path(w, at);
-            w.nat((*amount).min(NAT_MAX));
-        }
-        Event::Finish { at, patch } => {
-            w.tag(2);
-            put_path(w, at);
-            put_patch(w, patch);
-        }
-        Event::Fail { at, patch } => {
-            w.tag(3);
-            put_path(w, at);
-            put_patch(w, patch);
-        }
-        Event::Cancel { at } => {
-            w.tag(4);
-            put_path(w, at);
-        }
-        Event::Redo { at, side, extra } => {
-            w.tag(5);
-            put_path(w, at);
-            put_dir(w, *side);
-            w.nat((*extra).min(NAT_MAX));
-        }
-        Event::Tick { now } => {
-            w.tag(6).nat((*now).min(NAT_MAX));
-        }
+  match event {
+    Event::Split {
+      at,
+      own,
+      left,
+      right,
+      hold,
+    } => {
+      w.tag(0);
+      put_path(w, at);
+      put_scope(w, own);
+      put_scope(w, left);
+      put_scope(w, right);
+      w.nat((*hold).min(NAT_MAX));
     }
+    Event::Spend { at, amount } => {
+      w.tag(1);
+      put_path(w, at);
+      w.nat((*amount).min(NAT_MAX));
+    }
+    Event::Finish { at, patch } => {
+      w.tag(2);
+      put_path(w, at);
+      put_patch(w, patch);
+    }
+    Event::Fail { at, patch } => {
+      w.tag(3);
+      put_path(w, at);
+      put_patch(w, patch);
+    }
+    Event::Cancel { at } => {
+      w.tag(4);
+      put_path(w, at);
+    }
+    Event::Redo { at, side, extra } => {
+      w.tag(5);
+      put_path(w, at);
+      put_dir(w, *side);
+      w.nat((*extra).min(NAT_MAX));
+    }
+    Event::Tick { now } => {
+      w.tag(6).nat((*now).min(NAT_MAX));
+    }
+  }
 }
 
 fn put_help(w: &mut Writer, help: &Help) {
-    put_path(w, &help.at);
-    put_status(w, help.status);
-    put_lim(w, help.limit);
-    w.nat(help.spent.min(NAT_MAX));
-    put_lim(w, help.deadline);
+  put_path(w, &help.at);
+  put_status(w, help.status);
+  put_lim(w, help.limit);
+  w.nat(help.spent.min(NAT_MAX));
+  put_lim(w, help.deadline);
 }
 
 fn put_crown(w: &mut Writer, crown: &Crown) {
-    put_node(w, &crown.tree);
-    w.count(crown.helps.len());
-    crown.helps.iter().for_each(|help| put_help(w, help));
+  put_node(w, &crown.tree);
+  w.count(crown.helps.len());
+  crown.helps.iter().for_each(|help| put_help(w, help));
 }
 
 fn put_crown_event(w: &mut Writer, event: &CrownEvent) {
-    match event {
-        CrownEvent::Tree(event) => {
-            w.tag(0);
-            put_event(w, event);
-        }
-        CrownEvent::Help { at, amount } => {
-            w.tag(1);
-            put_path(w, at);
-            w.nat((*amount).min(NAT_MAX));
-        }
-        CrownEvent::HelpSpend { index, amount } => {
-            w.tag(2).count(*index).nat((*amount).min(NAT_MAX));
-        }
-        CrownEvent::HelpEnd { index, outcome } => {
-            w.tag(3).count(*index).bool(match outcome {
-                HelpOutcome::Finished => true,
-                HelpOutcome::Failed => false,
-            });
-        }
+  match event {
+    CrownEvent::Tree(event) => {
+      w.tag(0);
+      put_event(w, event);
     }
+    CrownEvent::Help { at, amount } => {
+      w.tag(1);
+      put_path(w, at);
+      w.nat((*amount).min(NAT_MAX));
+    }
+    CrownEvent::HelpSpend { index, amount } => {
+      w.tag(2).count(*index).nat((*amount).min(NAT_MAX));
+    }
+    CrownEvent::HelpEnd { index, outcome } => {
+      w.tag(3).count(*index).bool(match outcome {
+        HelpOutcome::Finished => true,
+        HelpOutcome::Failed => false,
+      });
+    }
+  }
 }
 
 // Decoders
 
 fn get_lim(r: &mut Reader<'_>) -> Result<Lim, WireError> {
-    Ok(match r.tag_of(2, "a limit")? {
-        0 => Lim::Unlimited,
-        _ => Lim::Value(r.nat()?),
-    })
+  Ok(match r.tag_of(2, "a limit")? {
+    0 => Lim::Unlimited,
+    _ => Lim::Value(r.nat()?),
+  })
 }
 
 fn get_status(r: &mut Reader<'_>) -> Result<Status, WireError> {
-    r.choice(
-        "a node status",
-        &[
-            Status::Running,
-            Status::Finished,
-            Status::Failed,
-            Status::Cancelled,
-        ],
-    )
+  r.choice(
+    "a node status",
+    &[
+      Status::Running,
+      Status::Finished,
+      Status::Failed,
+      Status::Cancelled,
+    ],
+  )
 }
 
 fn get_dir(r: &mut Reader<'_>) -> Result<Dir, WireError> {
-    r.choice("a direction", &[Dir::Left, Dir::Right])
+  r.choice("a direction", &[Dir::Left, Dir::Right])
 }
 
 fn get_path(r: &mut Reader<'_>) -> Result<Vec<Dir>, WireError> {
-    r.list(get_dir)
+  r.list(get_dir)
 }
 
 fn get_help(r: &mut Reader<'_>) -> Result<Help, WireError> {
-    Ok(Help {
-        at: get_path(r)?,
-        status: get_status(r)?,
-        limit: get_lim(r)?,
-        spent: r.nat()?,
-        deadline: get_lim(r)?,
-    })
+  Ok(Help {
+    at: get_path(r)?,
+    status: get_status(r)?,
+    limit: get_lim(r)?,
+    spent: r.nat()?,
+    deadline: get_lim(r)?,
+  })
 }
 
 fn get_crown(r: &mut Reader<'_>) -> Result<Crown, WireError> {
-    let tree = get_node(r)?;
-    let helps = r.list(get_help)?;
-    Ok(Crown { tree, helps })
+  let tree = get_node(r)?;
+  let helps = r.list(get_help)?;
+  Ok(Crown { tree, helps })
 }
 
 fn get_scope(r: &mut Reader<'_>) -> Result<Scope, WireError> {
-    r.list(Reader::bool)
+  r.list(Reader::bool)
 }
 
 fn get_patch(r: &mut Reader<'_>) -> Result<Patch, WireError> {
-    r.list(|r| r.optional(Reader::nat))
+  r.list(|r| r.optional(Reader::nat))
 }
 
 fn get_info(r: &mut Reader<'_>) -> Result<Info, WireError> {
-    Ok(Info {
-        status: get_status(r)?,
-        scope: get_scope(r)?,
-        limit: get_lim(r)?,
-        spent: r.nat()?,
-        deadline: get_lim(r)?,
-        patch: get_patch(r)?,
-    })
+  Ok(Info {
+    status: get_status(r)?,
+    scope: get_scope(r)?,
+    limit: get_lim(r)?,
+    spent: r.nat()?,
+    deadline: get_lim(r)?,
+    patch: get_patch(r)?,
+  })
 }
 
 fn get_node(r: &mut Reader<'_>) -> Result<Node, WireError> {
-    Ok(match r.tag_of(2, "an agent tree node")? {
-        0 => Node::Leaf(get_info(r)?),
-        _ => Node::Split {
-            info: get_info(r)?,
-            own: get_scope(r)?,
-            left: Box::new(get_node(r)?),
-            right: Box::new(get_node(r)?),
-        },
-    })
+  Ok(match r.tag_of(2, "an agent tree node")? {
+    0 => Node::Leaf(get_info(r)?),
+    _ => Node::Split {
+      info: get_info(r)?,
+      own: get_scope(r)?,
+      left: Box::new(get_node(r)?),
+      right: Box::new(get_node(r)?),
+    },
+  })
 }
 
 fn get_refusal(r: &mut Reader<'_>) -> Result<Refusal, WireError> {
-    r.choice(
-        "an agent tree refusal",
-        &[
-            Refusal::NoNode,
-            Refusal::NotRunning,
-            Refusal::NotLeaf,
-            Refusal::TooDeep,
-            Refusal::TooMany,
-            Refusal::BadScopes,
-            Refusal::NoBudget,
-            Refusal::Unsettled,
-            Refusal::NotRedoable,
-        ],
-    )
+  r.choice(
+    "an agent tree refusal",
+    &[
+      Refusal::NoNode,
+      Refusal::NotRunning,
+      Refusal::NotLeaf,
+      Refusal::TooDeep,
+      Refusal::TooMany,
+      Refusal::BadScopes,
+      Refusal::NoBudget,
+      Refusal::Unsettled,
+      Refusal::NotRedoable,
+    ],
+  )
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+  use super::*;
 
-    const BOUNDS: Bounds = Bounds {
-        max_depth: 3,
-        max_nodes: 15,
-        margin: 120_000,
+  const BOUNDS: Bounds = Bounds {
+    max_depth: 3,
+    max_nodes: 15,
+    margin: 120_000,
+  };
+
+  fn split(at: Vec<Dir>, own: Scope, left: Scope, right: Scope, hold: u64) -> CrownEvent {
+    CrownEvent::Tree(Event::Split {
+      at,
+      own,
+      left,
+      right,
+      hold,
+    })
+  }
+
+  /// A root over three units splits: own keeps unit 0, the halves of
+  /// (100 - 10) go to the children, deadlines keep the margin; the crown
+  /// round-trips through the core whole.
+  #[test]
+  fn a_split_gives_each_child_half_the_room() {
+    let root = Crown::root(vec![true; 3], Lim::Value(100), Lim::Value(1_000_000));
+    let child = |unit: usize, limit| {
+      Box::new(Node::Leaf(Info {
+        status: Status::Running,
+        scope: (0..3).map(|u| u == unit).collect(),
+        limit: Lim::Value(limit),
+        spent: 0,
+        deadline: Lim::Value(880_000),
+        patch: Vec::new(),
+      }))
     };
+    assert_eq!(
+      step(
+        BOUNDS,
+        &root,
+        &split(
+          vec![],
+          vec![true, false, false],
+          vec![false, true, false],
+          vec![false, false, true],
+          10
+        )
+      ),
+      Ok(Crown {
+        tree: Node::Split {
+          info: root.tree.info().clone(),
+          own: vec![true, false, false],
+          left: child(1, 45),
+          right: child(2, 45),
+        },
+        helps: Vec::new(),
+      })
+    );
+  }
 
-    fn split(at: Vec<Dir>, own: Scope, left: Scope, right: Scope, hold: u64) -> CrownEvent {
-        CrownEvent::Tree(Event::Split {
-            at,
-            own,
-            left,
-            right,
-            hold,
-        })
-    }
-
-    /// A root over three units splits: own keeps unit 0, the halves of
-    /// (100 - 10) go to the children, deadlines keep the margin; the crown
-    /// round-trips through the core whole.
-    #[test]
-    fn a_split_gives_each_child_half_the_room() {
-        let root = Crown::root(vec![true; 3], Lim::Value(100), Lim::Value(1_000_000));
-        let child = |unit: usize, limit| {
-            Box::new(Node::Leaf(Info {
-                status: Status::Running,
-                scope: (0..3).map(|u| u == unit).collect(),
-                limit: Lim::Value(limit),
-                spent: 0,
-                deadline: Lim::Value(880_000),
-                patch: Vec::new(),
-            }))
-        };
-        assert_eq!(
-            step(
-                BOUNDS,
-                &root,
-                &split(
-                    vec![],
-                    vec![true, false, false],
-                    vec![false, true, false],
-                    vec![false, false, true],
-                    10
-                )
-            ),
-            Ok(Crown {
-                tree: Node::Split {
-                    info: root.tree.info().clone(),
-                    own: vec![true, false, false],
-                    left: child(1, 45),
-                    right: child(2, 45),
-                },
-                helps: Vec::new(),
-            })
-        );
-    }
-
-    /// The core names the first failing check: overlapping halves, a
-    /// split below a split, an event at a missing node, a split past the
-    /// budget.
-    #[test]
-    fn refused_events_name_their_check() {
-        let root = Crown::root(vec![true; 2], Lim::Value(5), Lim::Unlimited);
-        let halves = split(
+  /// The core names the first failing check: overlapping halves, a
+  /// split below a split, an event at a missing node, a split past the
+  /// budget.
+  #[test]
+  fn refused_events_name_their_check() {
+    let root = Crown::root(vec![true; 2], Lim::Value(5), Lim::Unlimited);
+    let halves = split(
+      vec![],
+      vec![false, false],
+      vec![true, false],
+      vec![false, true],
+      0,
+    );
+    let crown = step(BOUNDS, &root, &halves).expect("split");
+    assert_eq!(
+      [
+        step(
+          BOUNDS,
+          &root,
+          &split(
+            vec![],
+            vec![false, false],
+            vec![true, true],
+            vec![false, true],
+            0
+          )
+        ),
+        step(BOUNDS, &crown, &halves),
+        step(
+          BOUNDS,
+          &root,
+          &CrownEvent::Tree(Event::Cancel {
+            at: vec![Dir::Left]
+          })
+        ),
+        step(
+          BOUNDS,
+          &root,
+          &split(
             vec![],
             vec![false, false],
             vec![true, false],
             vec![false, true],
-            0,
-        );
-        let crown = step(BOUNDS, &root, &halves).expect("split");
-        assert_eq!(
-            [
-                step(
-                    BOUNDS,
-                    &root,
-                    &split(
-                        vec![],
-                        vec![false, false],
-                        vec![true, true],
-                        vec![false, true],
-                        0
-                    )
-                ),
-                step(BOUNDS, &crown, &halves),
-                step(
-                    BOUNDS,
-                    &root,
-                    &CrownEvent::Tree(Event::Cancel {
-                        at: vec![Dir::Left]
-                    })
-                ),
-                step(
-                    BOUNDS,
-                    &root,
-                    &split(
-                        vec![],
-                        vec![false, false],
-                        vec![true, false],
-                        vec![false, true],
-                        4
-                    )
-                ),
-            ],
-            [
-                Err(Refusal::BadScopes),
-                Err(Refusal::NotLeaf),
-                Err(Refusal::NoNode),
-                Err(Refusal::NoBudget),
-            ]
-        );
-    }
+            4
+          )
+        ),
+      ],
+      [
+        Err(Refusal::BadScopes),
+        Err(Refusal::NotLeaf),
+        Err(Refusal::NoNode),
+        Err(Refusal::NoBudget),
+      ]
+    );
+  }
 
-    /// Unspent limit returns: once the left child settles having spent 3
-    /// of its 5, the parent's free counts 3, not 5.
-    #[test]
-    fn a_settled_child_returns_its_unspent_limit() {
-        let root = Crown::root(vec![true; 2], Lim::Value(10), Lim::Unlimited);
-        let crown = step(
-            BOUNDS,
-            &root,
-            &split(
-                vec![],
-                vec![false, false],
-                vec![true, false],
-                vec![false, true],
-                0,
-            ),
-        )
-        .and_then(|c| {
-            step(
-                BOUNDS,
-                &c,
-                &CrownEvent::Tree(Event::Spend {
-                    at: vec![Dir::Left],
-                    amount: 3,
-                }),
-            )
-        })
-        .expect("split, spend");
-        let settled = step(
-            BOUNDS,
-            &crown,
-            &CrownEvent::Tree(Event::Finish {
-                at: vec![Dir::Left],
-                patch: vec![Some(7)],
-            }),
-        )
-        .expect("finish");
-        assert_eq!(
-            [free(&crown, &[]), free(&settled, &[])],
-            [Some(Lim::Value(0)), Some(Lim::Value(2))]
-        );
-    }
+  /// Unspent limit returns: once the left child settles having spent 3
+  /// of its 5, the parent's free counts 3, not 5.
+  #[test]
+  fn a_settled_child_returns_its_unspent_limit() {
+    let root = Crown::root(vec![true; 2], Lim::Value(10), Lim::Unlimited);
+    let crown = step(
+      BOUNDS,
+      &root,
+      &split(
+        vec![],
+        vec![false, false],
+        vec![true, false],
+        vec![false, true],
+        0,
+      ),
+    )
+    .and_then(|c| {
+      step(
+        BOUNDS,
+        &c,
+        &CrownEvent::Tree(Event::Spend {
+          at: vec![Dir::Left],
+          amount: 3,
+        }),
+      )
+    })
+    .expect("split, spend");
+    let settled = step(
+      BOUNDS,
+      &crown,
+      &CrownEvent::Tree(Event::Finish {
+        at: vec![Dir::Left],
+        patch: vec![Some(7)],
+      }),
+    )
+    .expect("finish");
+    assert_eq!(
+      [free(&crown, &[]), free(&settled, &[])],
+      [Some(Lim::Value(0)), Some(Lim::Value(2))]
+    );
+  }
 
-    /// Cancel reaches every descendant and every help leaf below it.
-    #[test]
-    fn cancel_reaches_every_descendant_and_help_leaf() {
-        let root = Crown::root(vec![true; 3], Lim::Unlimited, Lim::Unlimited);
-        let crown = step(
-            BOUNDS,
-            &root,
-            &split(
-                vec![],
-                vec![true, false, false],
-                vec![false, true, false],
-                vec![false, false, true],
-                0,
-            ),
-        )
-        .and_then(|c| {
-            step(
-                BOUNDS,
-                &c,
-                &CrownEvent::Help {
-                    at: vec![Dir::Left],
-                    amount: 0,
-                },
-            )
-        })
-        .and_then(|c| step(BOUNDS, &c, &CrownEvent::Tree(Event::Cancel { at: vec![] })))
-        .expect("split, help, cancel");
-        let statuses = [vec![], vec![Dir::Left], vec![Dir::Right]]
-            .map(|p| crown.tree.at(&p).map(|n| n.info().status));
-        assert_eq!(
-            (
-                statuses,
-                crown.helps.iter().map(|h| h.status).collect::<Vec<_>>()
-            ),
-            ([Some(Status::Cancelled); 3], vec![Status::Cancelled])
-        );
-    }
+  /// Cancel reaches every descendant and every help leaf below it.
+  #[test]
+  fn cancel_reaches_every_descendant_and_help_leaf() {
+    let root = Crown::root(vec![true; 3], Lim::Unlimited, Lim::Unlimited);
+    let crown = step(
+      BOUNDS,
+      &root,
+      &split(
+        vec![],
+        vec![true, false, false],
+        vec![false, true, false],
+        vec![false, false, true],
+        0,
+      ),
+    )
+    .and_then(|c| {
+      step(
+        BOUNDS,
+        &c,
+        &CrownEvent::Help {
+          at: vec![Dir::Left],
+          amount: 0,
+        },
+      )
+    })
+    .and_then(|c| step(BOUNDS, &c, &CrownEvent::Tree(Event::Cancel { at: vec![] })))
+    .expect("split, help, cancel");
+    let statuses = [vec![], vec![Dir::Left], vec![Dir::Right]]
+      .map(|p| crown.tree.at(&p).map(|n| n.info().status));
+    assert_eq!(
+      (
+        statuses,
+        crown.helps.iter().map(|h| h.status).collect::<Vec<_>>()
+      ),
+      ([Some(Status::Cancelled); 3], vec![Status::Cancelled])
+    );
+  }
 
-    /// A help leaf takes its limit from the node's free, and its unspent
-    /// part returns when it settles.
-    #[test]
-    fn a_help_leaf_draws_from_free() {
-        let root = Crown::root(vec![true], Lim::Value(10), Lim::Unlimited);
-        let helped = step(
-            BOUNDS,
-            &root,
-            &CrownEvent::Help {
-                at: vec![],
-                amount: 4,
-            },
-        )
-        .and_then(|c| {
-            step(
-                BOUNDS,
-                &c,
-                &CrownEvent::HelpSpend {
-                    index: 0,
-                    amount: 1,
-                },
-            )
-        })
-        .expect("help, spend");
-        let settled = step(
-            BOUNDS,
-            &helped,
-            &CrownEvent::HelpEnd {
-                index: 0,
-                outcome: HelpOutcome::Finished,
-            },
-        )
-        .expect("end");
-        assert_eq!(
-            [
-                free(&helped, &[]),
-                free(&settled, &[]),
-                free(&settled, &[Dir::Left])
-            ],
-            [Some(Lim::Value(6)), Some(Lim::Value(9)), None]
-        );
-    }
+  /// A help leaf takes its limit from the node's free, and its unspent
+  /// part returns when it settles.
+  #[test]
+  fn a_help_leaf_draws_from_free() {
+    let root = Crown::root(vec![true], Lim::Value(10), Lim::Unlimited);
+    let helped = step(
+      BOUNDS,
+      &root,
+      &CrownEvent::Help {
+        at: vec![],
+        amount: 4,
+      },
+    )
+    .and_then(|c| {
+      step(
+        BOUNDS,
+        &c,
+        &CrownEvent::HelpSpend {
+          index: 0,
+          amount: 1,
+        },
+      )
+    })
+    .expect("help, spend");
+    let settled = step(
+      BOUNDS,
+      &helped,
+      &CrownEvent::HelpEnd {
+        index: 0,
+        outcome: HelpOutcome::Finished,
+      },
+    )
+    .expect("end");
+    assert_eq!(
+      [
+        free(&helped, &[]),
+        free(&settled, &[]),
+        free(&settled, &[Dir::Left])
+      ],
+      [Some(Lim::Value(6)), Some(Lim::Value(9)), None]
+    );
+  }
 
-    /// Integration takes the child's writes inside its scope and reports
-    /// the ones outside.
-    #[test]
-    fn overlay_keeps_in_scope_writes_and_reports_the_rest() {
-        assert_eq!(
-            overlay(
-                &[Some(1), None, None],
-                &[Some(9), Some(2), Some(3)],
-                &[false, true, false]
-            ),
-            Overlay {
-                patch: vec![Some(1), Some(2), None],
-                conflicts: vec![true, false, true],
-            }
-        );
-    }
+  /// Integration takes the child's writes inside its scope and reports
+  /// the ones outside.
+  #[test]
+  fn overlay_keeps_in_scope_writes_and_reports_the_rest() {
+    assert_eq!(
+      overlay(
+        &[Some(1), None, None],
+        &[Some(9), Some(2), Some(3)],
+        &[false, true, false]
+      ),
+      Overlay {
+        patch: vec![Some(1), Some(2), None],
+        conflicts: vec![true, false, true],
+      }
+    );
+  }
 
-    /// A user message comes first; a node waits only with nothing to do.
-    #[test]
-    fn next_action_order() {
-        let view = |message, arrived, own_work| View {
-            message,
-            arrived,
-            own_work,
-        };
-        assert_eq!(
-            [
-                next(view(true, 2, true)),
-                next(view(false, 1, true)),
-                next(view(false, 0, true)),
-                next(view(false, 0, false)),
-            ],
-            [
-                Action::ReadMessage,
-                Action::Integrate,
-                Action::WorkOwn,
-                Action::Wait
-            ]
-        );
-    }
+  /// A user message comes first; a node waits only with nothing to do.
+  #[test]
+  fn next_action_order() {
+    let view = |message, arrived, own_work| View {
+      message,
+      arrived,
+      own_work,
+    };
+    assert_eq!(
+      [
+        next(view(true, 2, true)),
+        next(view(false, 1, true)),
+        next(view(false, 0, true)),
+        next(view(false, 0, false)),
+      ],
+      [
+        Action::ReadMessage,
+        Action::Integrate,
+        Action::WorkOwn,
+        Action::Wait
+      ]
+    );
+  }
 }

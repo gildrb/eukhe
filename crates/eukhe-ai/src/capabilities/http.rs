@@ -15,76 +15,76 @@ use crate::utils::provider_retry::{retry_provider_request, ProviderRetryOptions}
 /// What a capability request sends.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Body {
-    /// A `GET` without a body.
-    Get,
-    /// A `POST` of this JSON value.
-    Post(JsonValue),
+  /// A `GET` without a body.
+  Get,
+  /// A `POST` of this JSON value.
+  Post(JsonValue),
 }
 
 /// One capability request: a label for errors, the absolute URL, and the
 /// dialect's default headers (auth included).
 #[derive(Debug, Clone)]
 pub(crate) struct Call<'a> {
-    /// Names the provider in error messages (`"<label> returned 404"`).
-    pub(crate) label: &'a str,
-    pub(crate) url: String,
-    pub(crate) defaults: ProviderHeaders,
-    pub(crate) body: Body,
+  /// Names the provider in error messages (`"<label> returned 404"`).
+  pub(crate) label: &'a str,
+  pub(crate) url: String,
+  pub(crate) defaults: ProviderHeaders,
+  pub(crate) body: Body,
 }
 
 /// The base URL without trailing slashes.
 pub(crate) fn trimmed(base_url: &str) -> &str {
-    base_url.trim_end_matches('/')
+  base_url.trim_end_matches('/')
 }
 
 /// The OpenAI-style versioned root of `base_url`: the base URL when it
 /// ends with `/v1`, else the base URL with `/v1` appended.
 pub(crate) fn v1_root(base_url: &str) -> String {
-    format!("{}/v1", unversioned_root(base_url))
+  format!("{}/v1", unversioned_root(base_url))
 }
 
 /// The unversioned root of `base_url`: the base URL without a trailing
 /// `/v1`.
 pub(crate) fn unversioned_root(base_url: &str) -> &str {
-    let base = trimmed(base_url);
-    base.strip_suffix("/v1").unwrap_or(base)
+  let base = trimmed(base_url);
+  base.strip_suffix("/v1").unwrap_or(base)
 }
 
 fn configured_key(options: &ProviderRequestOptions) -> Option<&str> {
-    options.api_key.as_deref().filter(|key| !key.is_empty())
+  options.api_key.as_deref().filter(|key| !key.is_empty())
 }
 
 /// The resolved API key, or the error that names the unconfigured
 /// provider.
 pub(crate) fn api_key<'a>(
-    model: &Model,
-    options: &'a ProviderRequestOptions,
+  model: &Model,
+  options: &'a ProviderRequestOptions,
 ) -> Result<&'a str, Thrown> {
-    configured_key(options).ok_or_else(|| error(crate::api::no_api_key_message(&model.provider)))
+  configured_key(options).ok_or_else(|| error(crate::api::no_api_key_message(&model.provider)))
 }
 
 fn bearer(key: &str) -> ProviderHeaders {
-    header_source([("authorization", format!("Bearer {key}"))])
+  header_source([("authorization", format!("Bearer {key}"))])
 }
 
 /// Keyless hosts receive no authorization header.
 pub(super) fn optional_auth(options: &ProviderRequestOptions) -> ProviderHeaders {
-    configured_key(options).map_or_default(bearer)
+  configured_key(options).map_or_default(bearer)
 }
 
 pub(super) fn required_auth(
-    model: &Model,
-    options: &ProviderRequestOptions,
+  model: &Model,
+  options: &ProviderRequestOptions,
 ) -> Result<ProviderHeaders, Thrown> {
-    api_key(model, options).map(bearer)
+  api_key(model, options).map(bearer)
 }
 
 /// Headers of the form `[(name, value)]` as a header source.
 pub(crate) fn header_source<const N: usize>(pairs: [(&str, String); N]) -> ProviderHeaders {
-    pairs
-        .into_iter()
-        .map(|(name, value)| (name.to_owned(), Some(value)))
-        .collect()
+  pairs
+    .into_iter()
+    .map(|(name, value)| (name.to_owned(), Some(value)))
+    .collect()
 }
 
 /// Runs `call`: `POST` bodies go through `onPayload` first; the parsed
@@ -92,95 +92,95 @@ pub(crate) fn header_source<const N: usize>(pairs: [(&str, String); N]) -> Provi
 /// options (`maxRetries` defaults to 2).
 #[tracing::instrument(skip_all, fields(label = call.label, url = %call.url))]
 pub(crate) async fn send(
-    model: &Model,
-    options: &ProviderRequestOptions,
-    call: Call<'_>,
+  model: &Model,
+  options: &ProviderRequestOptions,
+  call: Call<'_>,
 ) -> Result<JsonValue, Thrown> {
-    let Call {
-        label,
-        url,
-        mut defaults,
-        body,
-    } = call;
-    let (method, text) = match body {
-        Body::Get => (reqwest::Method::GET, None),
-        Body::Post(payload) => {
-            let payload = options.apply_payload(model, payload).await?;
-            defaults
-                .entry("content-type".to_owned())
-                .or_insert_with(|| Some("application/json".to_owned()));
-            (reqwest::Method::POST, Some(json_stringify(&payload)))
-        }
-    };
-    defaults
-        .entry("accept".to_owned())
+  let Call {
+    label,
+    url,
+    mut defaults,
+    body,
+  } = call;
+  let (method, text) = match body {
+    Body::Get => (reqwest::Method::GET, None),
+    Body::Post(payload) => {
+      let payload = options.apply_payload(model, payload).await?;
+      defaults
+        .entry("content-type".to_owned())
         .or_insert_with(|| Some("application/json".to_owned()));
-    let model_headers: Option<ProviderHeaders> = model.headers.as_ref().map(|headers| {
-        headers
-            .iter()
-            .map(|(name, value)| (name.clone(), Some(value.clone())))
-            .collect()
-    });
-    let headers: IndexMap<String, String> = provider_headers_to_record(&[
-        Some(&defaults),
-        model_headers.as_ref(),
-        options.headers.as_ref(),
-    ])
-    .unwrap_or_default();
-    let retry = ProviderRetryOptions::of(options, Some(2));
-    let response = retry_provider_request(
-        || {
-            fetch_json(
-                options.fetch.as_ref(),
-                method.clone(),
-                &url,
-                &headers,
-                text.clone(),
-                label,
-                options.signal.as_ref(),
-                options.timeout_ms,
-            )
-        },
-        &retry,
-    )
+      (reqwest::Method::POST, Some(json_stringify(&payload)))
+    }
+  };
+  defaults
+    .entry("accept".to_owned())
+    .or_insert_with(|| Some("application/json".to_owned()));
+  let model_headers: Option<ProviderHeaders> = model.headers.as_ref().map(|headers| {
+    headers
+      .iter()
+      .map(|(name, value)| (name.clone(), Some(value.clone())))
+      .collect()
+  });
+  let headers: IndexMap<String, String> = provider_headers_to_record(&[
+    Some(&defaults),
+    model_headers.as_ref(),
+    options.headers.as_ref(),
+  ])
+  .unwrap_or_default();
+  let retry = ProviderRetryOptions::of(options, Some(2));
+  let response = retry_provider_request(
+    || {
+      fetch_json(
+        options.fetch.as_ref(),
+        method.clone(),
+        &url,
+        &headers,
+        text.clone(),
+        label,
+        options.signal.as_ref(),
+        options.timeout_ms,
+      )
+    },
+    &retry,
+  )
+  .await?;
+  options
+    .notify_response(model, response.status, &response.headers)
     .await?;
-    options
-        .notify_response(model, response.status, &response.headers)
-        .await?;
-    Ok(response.body)
+  Ok(response.body)
 }
 
 /// The error of a response without the expected shape.
 pub(crate) fn unexpected(label: &str, what: &str) -> Thrown {
-    error(format!("{label} returned an unexpected {what}"))
+  error(format!("{label} returned an unexpected {what}"))
 }
 
 /// A non-negative integer field.
 pub(crate) fn count(value: Option<&JsonValue>) -> Option<u64> {
-    value.and_then(JsonValue::as_u64)
+  value.and_then(JsonValue::as_u64)
 }
 
 pub(super) fn token_count(label: &str, value: Option<&JsonValue>) -> Result<TokenCount, Thrown> {
-    count(value)
-        .map(|input_tokens| TokenCount { input_tokens })
-        .ok_or_else(|| unexpected(label, "token count"))
+  count(value)
+    .map(|input_tokens| TokenCount { input_tokens })
+    .ok_or_else(|| unexpected(label, "token count"))
 }
 
 /// A required array: a missing array or one malformed item fails the whole response.
 pub(super) fn items<T>(
-    label: &str,
-    what: &str,
-    value: Option<&JsonValue>,
-    project: impl FnMut(&JsonValue) -> Option<T>,
+  label: &str,
+  what: &str,
+  value: Option<&JsonValue>,
+  project: impl FnMut(&JsonValue) -> Option<T>,
 ) -> Result<Vec<T>, Thrown> {
-    value
-        .and_then(JsonValue::as_array)
-        .and_then(|items| items.iter().map(project).collect())
-        .ok_or_else(|| unexpected(label, what))
+  value
+    .and_then(JsonValue::as_array)
+    .and_then(|items| items.iter().map(project).collect())
+    .ok_or_else(|| unexpected(label, what))
 }
 
 pub(super) fn vector(value: Option<&JsonValue>) -> Option<Vec<f64>> {
-    value
-        .and_then(JsonValue::as_array)
-        .and_then(|values| values.iter().map(JsonValue::as_f64).collect())
+  value
+    .and_then(JsonValue::as_array)
+    .and_then(|values| values.iter().map(JsonValue::as_f64).collect())
 }

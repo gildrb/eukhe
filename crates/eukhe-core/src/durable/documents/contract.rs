@@ -39,207 +39,207 @@ const EXACT_STRING_HINT: &str = "edit takes a hashline patch, not old/new string
 /// A documents function.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Function {
-    Read,
-    Write,
-    Edit,
-    Grep,
-    Glob,
+  Read,
+  Write,
+  Edit,
+  Grep,
+  Glob,
 }
 
 /// Both entry points and the durable identity (`name@rev`) of their replies.
 pub(super) struct Identity {
-    pub(super) name: &'static str,
-    pub(super) request_type: &'static str,
-    pub(super) version: &'static str,
-    pub(super) description: &'static str,
+  pub(super) name: &'static str,
+  pub(super) request_type: &'static str,
+  pub(super) version: &'static str,
+  pub(super) description: &'static str,
 }
 
 fn optional_boolean() -> TSchema {
-    Type::optional(Type::boolean())
+  Type::optional(Type::boolean())
 }
 
 fn optional_integer(minimum: u32) -> TSchema {
-    Type::optional(Type::integer_with(Options::new().set("minimum", minimum)))
+  Type::optional(Type::integer_with(Options::new().set("minimum", minimum)))
 }
 
 impl Function {
-    pub(super) const ALL: [Self; 5] = [Self::Read, Self::Write, Self::Edit, Self::Grep, Self::Glob];
+  pub(super) const ALL: [Self; 5] = [Self::Read, Self::Write, Self::Edit, Self::Grep, Self::Glob];
 
-    pub(super) const fn identity(self) -> Identity {
-        match self {
-            Self::Read => Identity {
-                name: "read",
-                request_type: "fs.read",
-                version: "read@1",
-                description: READ_DESCRIPTION,
-            },
-            Self::Write => Identity {
-                name: "write",
-                request_type: "fs.write",
-                version: "write@1",
-                description: WRITE_DESCRIPTION,
-            },
-            Self::Edit => Identity {
-                name: "edit",
-                request_type: "fs.edit",
-                version: "edit@hl.1",
-                description: eukhe_docs::HASHLINE_DESCRIPTION,
-            },
-            Self::Grep => Identity {
-                name: "grep",
-                request_type: "fs.grep",
-                version: "grep@1",
-                description: GREP_DESCRIPTION,
-            },
-            Self::Glob => Identity {
-                name: "glob",
-                request_type: "fs.glob",
-                version: "glob@1",
-                description: GLOB_DESCRIPTION,
-            },
-        }
+  pub(super) const fn identity(self) -> Identity {
+    match self {
+      Self::Read => Identity {
+        name: "read",
+        request_type: "fs.read",
+        version: "read@1",
+        description: READ_DESCRIPTION,
+      },
+      Self::Write => Identity {
+        name: "write",
+        request_type: "fs.write",
+        version: "write@1",
+        description: WRITE_DESCRIPTION,
+      },
+      Self::Edit => Identity {
+        name: "edit",
+        request_type: "fs.edit",
+        version: "edit@hl.1",
+        description: eukhe_docs::HASHLINE_DESCRIPTION,
+      },
+      Self::Grep => Identity {
+        name: "grep",
+        request_type: "fs.grep",
+        version: "grep@1",
+        description: GREP_DESCRIPTION,
+      },
+      Self::Glob => Identity {
+        name: "glob",
+        request_type: "fs.glob",
+        version: "glob@1",
+        description: GLOB_DESCRIPTION,
+      },
     }
+  }
 
-    /// The closed schema (`i` first) and the aliases and refusals applied
-    /// before validation, shared by the wire tool and the kernel.
-    pub(super) fn arguments(self) -> (TSchema, ArgDialect) {
-        let dialect = ArgDialect::default();
-        match self {
-            Self::Read => (
-                parameters(1, [("path", Type::string())]),
-                dialect.alias("path", PATH_ALIASES),
-            ),
-            Self::Write => (
-                parameters(1, [("path", Type::string()), ("content", Type::string())]),
-                dialect
-                    .alias("path", PATH_ALIASES)
-                    .alias("content", WRITE_ALIASES),
-            ),
-            Self::Edit => (
-                parameters(1, [("input", Type::string())]),
-                dialect.alias("input", EDIT_ALIASES).refuse(
-                    &[
-                        "old_string",
-                        "new_string",
-                        "old_str",
-                        "new_str",
-                        "old",
-                        "new",
-                    ],
-                    EXACT_STRING_HINT,
-                ),
-            ),
-            Self::Grep => (
-                parameters(
-                    1,
-                    [
-                        ("pattern", Type::string()),
-                        ("path", Type::optional(Type::string())),
-                        ("case", optional_boolean()),
-                        ("gitignore", optional_boolean()),
-                        ("skip", optional_integer(0)),
-                    ],
-                ),
-                dialect
-                    .alias("pattern", &["regex", "query", "pat"])
-                    .alias("path", PATH_ALIASES)
-                    .alias("path", &["paths", "dir", "directory"])
-                    .alias("case", &["case_sensitive"]),
-            ),
-            Self::Glob => (
-                parameters(
-                    1,
-                    [
-                        ("path", Type::optional(Type::string())),
-                        ("hidden", optional_boolean()),
-                        ("gitignore", optional_boolean()),
-                        ("limit", optional_integer(1)),
-                        ("skip", optional_integer(0)),
-                    ],
-                ),
-                dialect
-                    .alias("path", PATH_ALIASES)
-                    .alias("path", &["pattern", "patterns", "glob", "dir", "directory"]),
-            ),
-        }
+  /// The closed schema (`i` first) and the aliases and refusals applied
+  /// before validation, shared by the wire tool and the kernel.
+  pub(super) fn arguments(self) -> (TSchema, ArgDialect) {
+    let dialect = ArgDialect::default();
+    match self {
+      Self::Read => (
+        parameters(1, [("path", Type::string())]),
+        dialect.alias("path", PATH_ALIASES),
+      ),
+      Self::Write => (
+        parameters(1, [("path", Type::string()), ("content", Type::string())]),
+        dialect
+          .alias("path", PATH_ALIASES)
+          .alias("content", WRITE_ALIASES),
+      ),
+      Self::Edit => (
+        parameters(1, [("input", Type::string())]),
+        dialect.alias("input", EDIT_ALIASES).refuse(
+          &[
+            "old_string",
+            "new_string",
+            "old_str",
+            "new_str",
+            "old",
+            "new",
+          ],
+          EXACT_STRING_HINT,
+        ),
+      ),
+      Self::Grep => (
+        parameters(
+          1,
+          [
+            ("pattern", Type::string()),
+            ("path", Type::optional(Type::string())),
+            ("case", optional_boolean()),
+            ("gitignore", optional_boolean()),
+            ("skip", optional_integer(0)),
+          ],
+        ),
+        dialect
+          .alias("pattern", &["regex", "query", "pat"])
+          .alias("path", PATH_ALIASES)
+          .alias("path", &["paths", "dir", "directory"])
+          .alias("case", &["case_sensitive"]),
+      ),
+      Self::Glob => (
+        parameters(
+          1,
+          [
+            ("path", Type::optional(Type::string())),
+            ("hidden", optional_boolean()),
+            ("gitignore", optional_boolean()),
+            ("limit", optional_integer(1)),
+            ("skip", optional_integer(0)),
+          ],
+        ),
+        dialect
+          .alias("path", PATH_ALIASES)
+          .alias("path", &["pattern", "patterns", "glob", "dir", "directory"]),
+      ),
     }
+  }
 
-    /// `raw` in this function's dialect, the way the Harness repairs a wire
-    /// call (aliases, scalar spellings, refused and unknown keys).
-    pub(super) fn repair(self, raw: JsonObject) -> Result<Repaired, ArgumentError> {
-        let (parameters, dialect) = self.arguments();
-        repair_arguments(
-            self.identity().name,
-            &ToolSchema::from(parameters),
-            &dialect,
-            raw,
-        )
-    }
+  /// `raw` in this function's dialect, the way the Harness repairs a wire
+  /// call (aliases, scalar spellings, refused and unknown keys).
+  pub(super) fn repair(self, raw: JsonObject) -> Result<Repaired, ArgumentError> {
+    let (parameters, dialect) = self.arguments();
+    repair_arguments(
+      self.identity().name,
+      &ToolSchema::from(parameters),
+      &dialect,
+      raw,
+    )
+  }
 }
 
 /// `read@1` arguments.
 #[derive(Debug, Deserialize)]
 pub(super) struct ReadArgs {
-    pub(super) path: String,
+  pub(super) path: String,
 }
 
 /// `write@1` arguments.
 #[derive(Debug, Deserialize)]
 pub(super) struct WriteArgs {
-    pub(super) path: String,
-    pub(super) content: String,
+  pub(super) path: String,
+  pub(super) content: String,
 }
 
 /// `edit@hl.1` arguments.
 #[derive(Debug, Deserialize)]
 pub(super) struct EditArgs {
-    pub(super) input: String,
+  pub(super) input: String,
 }
 
 /// `grep@1` arguments.
 #[derive(Debug, Deserialize)]
 pub(super) struct GrepArgs {
-    pattern: String,
-    path: Option<String>,
-    case: Option<bool>,
-    gitignore: Option<bool>,
-    skip: Option<u64>,
+  pattern: String,
+  path: Option<String>,
+  case: Option<bool>,
+  gitignore: Option<bool>,
+  skip: Option<u64>,
 }
 
 impl GrepArgs {
-    pub(super) fn into_request(self) -> GrepRequest {
-        GrepRequest {
-            pattern: self.pattern,
-            path: self.path.unwrap_or_else(|| ".".to_owned()),
-            glob: None,
-            ignore_case: !self.case.unwrap_or(true),
-            gitignore: self.gitignore.unwrap_or(true),
-            context_before: GREP_CONTEXT_BEFORE,
-            context_after: GREP_CONTEXT_AFTER,
-            skip: self.skip.unwrap_or(0),
-            limit: None,
-        }
+  pub(super) fn into_request(self) -> GrepRequest {
+    GrepRequest {
+      pattern: self.pattern,
+      path: self.path.unwrap_or_else(|| ".".to_owned()),
+      glob: None,
+      ignore_case: !self.case.unwrap_or(true),
+      gitignore: self.gitignore.unwrap_or(true),
+      context_before: GREP_CONTEXT_BEFORE,
+      context_after: GREP_CONTEXT_AFTER,
+      skip: self.skip.unwrap_or(0),
+      limit: None,
     }
+  }
 }
 
 /// `glob@1` arguments.
 #[derive(Debug, Deserialize)]
 pub(super) struct GlobArgs {
-    path: Option<String>,
-    hidden: Option<bool>,
-    gitignore: Option<bool>,
-    limit: Option<NonZeroUsize>,
-    skip: Option<u64>,
+  path: Option<String>,
+  hidden: Option<bool>,
+  gitignore: Option<bool>,
+  limit: Option<NonZeroUsize>,
+  skip: Option<u64>,
 }
 
 impl GlobArgs {
-    pub(super) fn into_request(self) -> GlobRequest {
-        GlobRequest {
-            path: self.path.unwrap_or_else(|| ".".to_owned()),
-            hidden: self.hidden.unwrap_or(true),
-            gitignore: self.gitignore.unwrap_or(true),
-            limit: self.limit,
-            skip: self.skip.unwrap_or(0),
-        }
+  pub(super) fn into_request(self) -> GlobRequest {
+    GlobRequest {
+      path: self.path.unwrap_or_else(|| ".".to_owned()),
+      hidden: self.hidden.unwrap_or(true),
+      gitignore: self.gitignore.unwrap_or(true),
+      limit: self.limit,
+      skip: self.skip.unwrap_or(0),
     }
+  }
 }

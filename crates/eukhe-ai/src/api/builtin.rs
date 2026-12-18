@@ -19,46 +19,46 @@ type ApiTable<T> = &'static [(&'static str, fn() -> T)];
 
 /// Built-in chat API modules.
 static BUILTIN_STREAM_APIS: ApiTable<ProviderStreams> = &[
-    ("anthropic-messages", super::anthropic_messages::streams),
-    (
-        "azure-openai-responses",
-        super::azure_openai_responses::streams,
-    ),
-    (
-        "bedrock-converse-stream",
-        super::bedrock_converse_stream::streams,
-    ),
-    ("google-generative-ai", super::google_generative_ai::streams),
-    ("google-vertex", super::google_vertex::streams),
-    (
-        "mistral-conversations",
-        super::mistral_conversations::streams,
-    ),
-    (
-        "openai-codex-responses",
-        super::openai_codex_responses::streams,
-    ),
-    ("openai-completions", super::openai_completions::streams),
-    ("openai-responses", super::openai_responses::streams),
-    ("pi-messages", super::pi_messages::streams),
+  ("anthropic-messages", super::anthropic_messages::streams),
+  (
+    "azure-openai-responses",
+    super::azure_openai_responses::streams,
+  ),
+  (
+    "bedrock-converse-stream",
+    super::bedrock_converse_stream::streams,
+  ),
+  ("google-generative-ai", super::google_generative_ai::streams),
+  ("google-vertex", super::google_vertex::streams),
+  (
+    "mistral-conversations",
+    super::mistral_conversations::streams,
+  ),
+  (
+    "openai-codex-responses",
+    super::openai_codex_responses::streams,
+  ),
+  ("openai-completions", super::openai_completions::streams),
+  ("openai-responses", super::openai_responses::streams),
+  ("pi-messages", super::pi_messages::streams),
 ];
 
 /// Built-in image API modules.
 static BUILTIN_IMAGE_APIS: ApiTable<ProviderImages> =
-    &[("openrouter-images", super::openrouter_images::images)];
+  &[("openrouter-images", super::openrouter_images::images)];
 
 /// Built-in classifier API modules.
 static BUILTIN_CLASSIFIER_APIS: ApiTable<ProviderClassifier> = &[
-    (
-        "typesafe-system-one",
-        super::typesafe_system_one::classifier,
-    ),
-    (
-        "cloudflare-workers-ai-system-one",
-        super::cloudflare_workers_ai_system_one::classifier,
-    ),
-    ("llama-cpp-classify", super::llama_cpp_classify::classifier),
-    ("openai-decisions", super::openai_decisions::classifier),
+  (
+    "typesafe-system-one",
+    super::typesafe_system_one::classifier,
+  ),
+  (
+    "cloudflare-workers-ai-system-one",
+    super::cloudflare_workers_ai_system_one::classifier,
+  ),
+  ("llama-cpp-classify", super::llama_cpp_classify::classifier),
+  ("openai-decisions", super::openai_decisions::classifier),
 ];
 
 /// Loading an API module whose id has no registry entry: the Rust
@@ -66,13 +66,13 @@ static BUILTIN_CLASSIFIER_APIS: ApiTable<ProviderClassifier> = &[
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("Cannot load API module \"{api}\": no implementation is registered")]
 pub struct ApiModuleNotFound {
-    pub api: String,
+  pub api: String,
 }
 
 fn not_found(api: &str) -> Thrown {
-    Arc::new(ApiModuleNotFound {
-        api: api.to_owned(),
-    })
+  Arc::new(ApiModuleNotFound {
+    api: api.to_owned(),
+  })
 }
 
 /// Resolves a built-in API module by id in `table`.
@@ -81,11 +81,11 @@ fn not_found(api: &str) -> Thrown {
 ///
 /// Returns [`ApiModuleNotFound`] when no module is registered for `api`.
 fn load<T>(table: ApiTable<T>, api: &str) -> Result<T, Thrown> {
-    table
-        .iter()
-        .find(|(id, _)| *id == api)
-        .map(|(_, constructor)| constructor())
-        .ok_or_else(|| not_found(api))
+  table
+    .iter()
+    .find(|(id, _)| *id == api)
+    .map(|(_, constructor)| constructor())
+    .ok_or_else(|| not_found(api))
 }
 
 /// Resolves a built-in chat API module by id.
@@ -94,7 +94,7 @@ fn load<T>(table: ApiTable<T>, api: &str) -> Result<T, Thrown> {
 ///
 /// Returns [`ApiModuleNotFound`] when no module is registered for `api`.
 pub fn load_stream_api(api: &str) -> Result<ProviderStreams, Thrown> {
-    load(BUILTIN_STREAM_APIS, api)
+  load(BUILTIN_STREAM_APIS, api)
 }
 
 /// Resolves a built-in image API module by id.
@@ -103,7 +103,7 @@ pub fn load_stream_api(api: &str) -> Result<ProviderStreams, Thrown> {
 ///
 /// Returns [`ApiModuleNotFound`] when no module is registered for `api`.
 pub fn load_image_api(api: &str) -> Result<ProviderImages, Thrown> {
-    load(BUILTIN_IMAGE_APIS, api)
+  load(BUILTIN_IMAGE_APIS, api)
 }
 
 /// Resolves a built-in classifier API module by id.
@@ -112,33 +112,33 @@ pub fn load_image_api(api: &str) -> Result<ProviderImages, Thrown> {
 ///
 /// Returns [`ApiModuleNotFound`] when no module is registered for `api`.
 pub fn load_classifier_api(api: &str) -> Result<ProviderClassifier, Thrown> {
-    load(BUILTIN_CLASSIFIER_APIS, api)
+  load(BUILTIN_CLASSIFIER_APIS, api)
 }
 
 fn builtin_loader(api: &'static str) -> LoadApi {
-    Arc::new(move || Box::pin(async move { load_stream_api(api) }))
+  Arc::new(move || Box::pin(async move { load_stream_api(api) }))
 }
 
 fn lazy_builtin(api: &'static str) -> ProviderStreams {
-    lazy_api(builtin_loader(api), LazyApiCapabilities::default())
+  lazy_api(builtin_loader(api), LazyApiCapabilities::default())
 }
 
 /// TS `anthropicMessagesApi()`. The API owns one [`ClientVersion`]: its
 /// subscription requests send the version an earlier one learned.
 #[must_use]
 pub fn anthropic_messages_api() -> ProviderStreams {
-    let client_version = ClientVersion::default();
-    let load: LoadApi = Arc::new(move || {
-        let client_version = client_version.clone();
-        Box::pin(async move { Ok::<_, Thrown>(streams_sharing(client_version)) })
-    });
-    lazy_api(load, LazyApiCapabilities::default())
+  let client_version = ClientVersion::default();
+  let load: LoadApi = Arc::new(move || {
+    let client_version = client_version.clone();
+    Box::pin(async move { Ok::<_, Thrown>(streams_sharing(client_version)) })
+  });
+  lazy_api(load, LazyApiCapabilities::default())
 }
 
 /// TS `azureOpenAIResponsesApi()`.
 #[must_use]
 pub fn azure_openai_responses_api() -> ProviderStreams {
-    lazy_builtin("azure-openai-responses")
+  lazy_builtin("azure-openai-responses")
 }
 
 /// Overrides the resolved Bedrock implementation: TS
@@ -149,118 +149,118 @@ static BEDROCK_MODULE_OVERRIDE: Mutex<Option<ProviderStreams>> = Mutex::new(None
 /// resolves, in place of the registry entry. TS uses it to bundle the
 /// Node-only AWS SDK into the Bun binary.
 pub fn set_bedrock_provider_module(module: ProviderStreams) {
-    *BEDROCK_MODULE_OVERRIDE
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner) = Some(module);
+  *BEDROCK_MODULE_OVERRIDE
+    .lock()
+    .unwrap_or_else(PoisonError::into_inner) = Some(module);
 }
 
 /// TS `bedrockConverseStreamApi()`: the override set by
 /// [`set_bedrock_provider_module`], else the registered module.
 #[must_use]
 pub fn bedrock_converse_stream_api() -> ProviderStreams {
-    lazy_api(
-        Arc::new(|| {
-            Box::pin(async {
-                let override_module = BEDROCK_MODULE_OVERRIDE
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .clone();
-                match override_module {
-                    Some(module) => Ok(module),
-                    None => load_stream_api("bedrock-converse-stream"),
-                }
-            })
-        }),
-        LazyApiCapabilities::default(),
-    )
+  lazy_api(
+    Arc::new(|| {
+      Box::pin(async {
+        let override_module = BEDROCK_MODULE_OVERRIDE
+          .lock()
+          .unwrap_or_else(PoisonError::into_inner)
+          .clone();
+        match override_module {
+          Some(module) => Ok(module),
+          None => load_stream_api("bedrock-converse-stream"),
+        }
+      })
+    }),
+    LazyApiCapabilities::default(),
+  )
 }
 
 /// TS `googleGenerativeAIApi()`.
 #[must_use]
 pub fn google_generative_ai_api() -> ProviderStreams {
-    lazy_builtin("google-generative-ai")
+  lazy_builtin("google-generative-ai")
 }
 
 /// TS `googleVertexApi()`.
 #[must_use]
 pub fn google_vertex_api() -> ProviderStreams {
-    lazy_builtin("google-vertex")
+  lazy_builtin("google-vertex")
 }
 
 /// TS `mistralConversationsApi()`.
 #[must_use]
 pub fn mistral_conversations_api() -> ProviderStreams {
-    lazy_builtin("mistral-conversations")
+  lazy_builtin("mistral-conversations")
 }
 
 /// TS `openAICodexResponsesApi()`.
 #[must_use]
 pub fn openai_codex_responses_api() -> ProviderStreams {
-    lazy_builtin("openai-codex-responses")
+  lazy_builtin("openai-codex-responses")
 }
 
 /// TS `openAICompletionsApi()`.
 #[must_use]
 pub fn openai_completions_api() -> ProviderStreams {
-    lazy_builtin("openai-completions")
+  lazy_builtin("openai-completions")
 }
 
 /// TS `openAIResponsesApi()`.
 #[must_use]
 pub fn openai_responses_api() -> ProviderStreams {
-    lazy_builtin("openai-responses")
+  lazy_builtin("openai-responses")
 }
 
 /// TS `piMessagesApi()`.
 #[must_use]
 pub fn pi_messages_api() -> ProviderStreams {
-    lazy_builtin("pi-messages")
+  lazy_builtin("pi-messages")
 }
 
 fn lazy_classifier(api: &'static str) -> ProviderClassifier {
-    ProviderClassifier {
-        classify: Arc::new(move |model: &ClassifierModel, context, options| {
-            match load_classifier_api(api) {
-                Ok(module) => (module.classify)(model, context, options),
-                Err(error) => {
-                    let result = classifier_error_result(model, &error, false);
-                    Box::pin(async move { result })
-                }
-            }
-        }),
-    }
+  ProviderClassifier {
+    classify: Arc::new(
+      move |model: &ClassifierModel, context, options| match load_classifier_api(api) {
+        Ok(module) => (module.classify)(model, context, options),
+        Err(error) => {
+          let result = classifier_error_result(model, &error, false);
+          Box::pin(async move { result })
+        }
+      },
+    ),
+  }
 }
 
 /// TS `openrouterImagesApi()`.
 #[must_use]
 pub fn openrouter_images_api() -> ProviderImages {
-    ProviderImages {
-        generate_images: Arc::new(|model: &ImageModel, context, options| {
-            match load_image_api("openrouter-images") {
-                Ok(module) => (module.generate_images)(model, context, options),
-                Err(error) => {
-                    let result = image_error_result(model, &error, false);
-                    Box::pin(async move { result })
-                }
-            }
-        }),
-    }
+  ProviderImages {
+    generate_images: Arc::new(|model: &ImageModel, context, options| {
+      match load_image_api("openrouter-images") {
+        Ok(module) => (module.generate_images)(model, context, options),
+        Err(error) => {
+          let result = image_error_result(model, &error, false);
+          Box::pin(async move { result })
+        }
+      }
+    }),
+  }
 }
 
 /// TS `typesafeSystemOneApi()`.
 #[must_use]
 pub fn typesafe_system_one_api() -> ProviderClassifier {
-    lazy_classifier("typesafe-system-one")
+  lazy_classifier("typesafe-system-one")
 }
 
 /// TS `cloudflareWorkersAISystemOneApi()`.
 #[must_use]
 pub fn cloudflare_workers_ai_system_one_api() -> ProviderClassifier {
-    lazy_classifier("cloudflare-workers-ai-system-one")
+  lazy_classifier("cloudflare-workers-ai-system-one")
 }
 
 /// TS `openAIDecisionsApi()`.
 #[must_use]
 pub fn openai_decisions_api() -> ProviderClassifier {
-    lazy_classifier("openai-decisions")
+  lazy_classifier("openai-decisions")
 }

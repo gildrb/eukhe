@@ -16,9 +16,9 @@ use crate::{Entry, Error};
 /// [`Error::Wire`] when `name` is past [`crate::wire::STR_MAX`] chars; else
 /// only from an inconsistent build (see [`crate::expect_core`]).
 pub fn identifier(name: &str) -> Result<String, Error> {
-    let mut request = Writer::new();
-    request.tag(0).str(name);
-    Entry::CodemodeId.query(&mut request, crate::wire::read_string)
+  let mut request = Writer::new();
+  request.tag(0).str(name);
+  Entry::CodemodeId.query(&mut request, crate::wire::read_string)
 }
 
 /// Whether `text` is an identifier of code mode: not empty, an ASCII letter,
@@ -28,20 +28,20 @@ pub fn identifier(name: &str) -> Result<String, Error> {
 ///
 /// As [`identifier`].
 pub fn is_identifier(text: &str) -> Result<bool, Error> {
-    let mut request = Writer::new();
-    request.tag(1).str(text);
-    Entry::CodemodeId.query(&mut request, crate::wire::read_bool)
+  let mut request = Writer::new();
+  request.tag(1).str(text);
+  Entry::CodemodeId.query(&mut request, crate::wire::read_bool)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{identifier, is_identifier};
+  use super::{identifier, is_identifier};
 
-    #[test]
-    fn the_codec_carries_each_question_through_the_core() {
-        assert_eq!(identifier("1st.tool😀").unwrap(), "_st_tool_");
-        assert_eq!(identifier("").unwrap(), "_");
-        assert!(is_identifier("$x_1").unwrap());
-        assert!(!is_identifier("my-tool").unwrap());
-    }
+  #[test]
+  fn the_codec_carries_each_question_through_the_core() {
+    assert_eq!(identifier("1st.tool😀").unwrap(), "_st_tool_");
+    assert_eq!(identifier("").unwrap(), "_");
+    assert!(is_identifier("$x_1").unwrap());
+    assert!(!is_identifier("my-tool").unwrap());
+  }
 }

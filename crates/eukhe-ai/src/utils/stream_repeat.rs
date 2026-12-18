@@ -54,12 +54,12 @@ pub const MAX_CHUNK_BYTES: usize = 4096;
 /// Where a [`RepetitionGuard`] cut its stream: model `CutAt{at}`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepetitionCut {
-    /// The chunks read, including the one that completed the window.
-    pub chunks: u64,
-    /// The shortest period of the window, in chunks (1: one chunk repeated).
-    pub period: u32,
-    /// The chunk that completed the window.
-    pub line: String,
+  /// The chunks read, including the one that completed the window.
+  pub chunks: u64,
+  /// The shortest period of the window, in chunks (1: one chunk repeated).
+  pub period: u32,
+  /// The chunk that completed the window.
+  pub line: String,
 }
 
 /// The repetition guard of one stream: model `guard(xs, k)`, fed one delta
@@ -69,161 +69,161 @@ pub struct RepetitionCut {
 /// never cut. Stop feeding it at the first cut.
 #[derive(Debug)]
 pub struct RepetitionGuard {
-    limit: u32,
-    /// The partial last line of each content block, by content index.
-    partial: HashMap<usize, String>,
-    /// The id of each distinct chunk read: the order it first came in.
-    ids: HashMap<String, u64>,
-    /// The guard, in the compiled core.
-    core: Guard,
+  limit: u32,
+  /// The partial last line of each content block, by content index.
+  partial: HashMap<usize, String>,
+  /// The id of each distinct chunk read: the order it first came in.
+  ids: HashMap<String, u64>,
+  /// The guard, in the compiled core.
+  core: Guard,
 }
 
 impl RepetitionGuard {
-    /// A guard that cuts at a periodic window of `limit` chunks.
-    #[must_use]
-    pub fn new(limit: u32) -> Self {
-        Self {
-            limit,
-            partial: HashMap::new(),
-            ids: HashMap::new(),
-            core: Guard::new(limit),
-        }
+  /// A guard that cuts at a periodic window of `limit` chunks.
+  #[must_use]
+  pub fn new(limit: u32) -> Self {
+    Self {
+      limit,
+      partial: HashMap::new(),
+      ids: HashMap::new(),
+      core: Guard::new(limit),
     }
+  }
 
-    /// The number of chunks in the window that cuts the stream.
-    #[must_use]
-    pub const fn limit(&self) -> u32 {
-        self.limit
-    }
+  /// The number of chunks in the window that cuts the stream.
+  #[must_use]
+  pub const fn limit(&self) -> u32 {
+    self.limit
+  }
 
-    /// Read `delta`, the next output of content block `content_index`;
-    /// returns the cut when one of the chunks it completes makes the last
-    /// `limit` chunks periodic.
-    pub fn push(&mut self, content_index: usize, delta: &str) -> Option<RepetitionCut> {
-        let mut rest = delta;
-        loop {
-            let partial = self.partial.entry(content_index).or_default();
-            let room = MAX_CHUNK_BYTES.saturating_sub(partial.len());
-            // The chunk ends at the newline when it fits in the room; a
-            // longer line is cut at the last character boundary within the
-            // room; a remainder that fits stays partial until its newline
-            // arrives.
-            let (end, tail) = if let Some(end) = rest.find('\n').filter(|end| *end <= room) {
-                (end, end + 1)
-            } else if rest.len() > room {
-                // The line fills the chunk: end it at the last character
-                // boundary within the room.
-                let end = (0..=room)
-                    .rev()
-                    .find(|&at| rest.is_char_boundary(at))
-                    .unwrap_or(0);
-                (end, end)
-            } else {
-                partial.push_str(rest);
-                return None;
-            };
-            partial.push_str(&rest[..end]);
-            rest = &rest[tail..];
-            let line = std::mem::take(partial);
-            if line.trim().is_empty() {
-                continue;
-            }
-            let seen = self.ids.get(&line).copied();
-            // A new chunk takes the next id: a stream holds far fewer than
-            // `NAT_MAX` (10^14) distinct lines.
-            let id = seen.unwrap_or_else(|| u64::try_from(self.ids.len()).unwrap_or(u64::MAX));
-            if let Some(cut) = self.core.feed(id) {
-                return Some(RepetitionCut {
-                    chunks: cut.chunks,
-                    period: cut.period,
-                    line,
-                });
-            }
-            if seen.is_none() {
-                self.ids.insert(line, id);
-            }
-        }
+  /// Read `delta`, the next output of content block `content_index`;
+  /// returns the cut when one of the chunks it completes makes the last
+  /// `limit` chunks periodic.
+  pub fn push(&mut self, content_index: usize, delta: &str) -> Option<RepetitionCut> {
+    let mut rest = delta;
+    loop {
+      let partial = self.partial.entry(content_index).or_default();
+      let room = MAX_CHUNK_BYTES.saturating_sub(partial.len());
+      // The chunk ends at the newline when it fits in the room; a
+      // longer line is cut at the last character boundary within the
+      // room; a remainder that fits stays partial until its newline
+      // arrives.
+      let (end, tail) = if let Some(end) = rest.find('\n').filter(|end| *end <= room) {
+        (end, end + 1)
+      } else if rest.len() > room {
+        // The line fills the chunk: end it at the last character
+        // boundary within the room.
+        let end = (0..=room)
+          .rev()
+          .find(|&at| rest.is_char_boundary(at))
+          .unwrap_or(0);
+        (end, end)
+      } else {
+        partial.push_str(rest);
+        return None;
+      };
+      partial.push_str(&rest[..end]);
+      rest = &rest[tail..];
+      let line = std::mem::take(partial);
+      if line.trim().is_empty() {
+        continue;
+      }
+      let seen = self.ids.get(&line).copied();
+      // A new chunk takes the next id: a stream holds far fewer than
+      // `NAT_MAX` (10^14) distinct lines.
+      let id = seen.unwrap_or_else(|| u64::try_from(self.ids.len()).unwrap_or(u64::MAX));
+      if let Some(cut) = self.core.feed(id) {
+        return Some(RepetitionCut {
+          chunks: cut.chunks,
+          period: cut.period,
+          line,
+        });
+      }
+      if seen.is_none() {
+        self.ids.insert(line, id);
+      }
     }
+  }
 }
 
 /// The repetition guard of one chat stream: its guard, and the abort of its
 /// request.
 #[derive(Debug)]
 pub(crate) struct StreamRepeat {
-    guard: RepetitionGuard,
-    cut: AbortController,
-    /// The request signal the guard's signal wraps, held for the stream's
-    /// life: an `AbortSignal::any` follows its sources weakly, so a wrapped
-    /// signal nothing else holds (the stream-idle deadline's combined
-    /// signal) would drop and stop relaying the caller's abort.
-    #[expect(dead_code, reason = "held only to keep the wrapped signal alive")]
-    wrapped: Option<AbortSignal>,
+  guard: RepetitionGuard,
+  cut: AbortController,
+  /// The request signal the guard's signal wraps, held for the stream's
+  /// life: an `AbortSignal::any` follows its sources weakly, so a wrapped
+  /// signal nothing else holds (the stream-idle deadline's combined
+  /// signal) would drop and stop relaying the caller's abort.
+  #[expect(dead_code, reason = "held only to keep the wrapped signal alive")]
+  wrapped: Option<AbortSignal>,
 }
 
 impl StreamRepeat {
-    /// Arm the guard `request.stream_repeat_limit` selects (absent or `0`:
-    /// [`DEFAULT_STREAM_REPEAT_LIMIT`]). The request's signal becomes one
-    /// that also aborts on a cut.
-    pub(crate) fn arm<M>(request: &mut ProviderRequestOptions<M>) -> Self {
-        let limit = request
-            .stream_repeat_limit
-            .filter(|limit| *limit > 0)
-            .unwrap_or(DEFAULT_STREAM_REPEAT_LIMIT);
-        let cut = AbortController::new();
-        let wrapped = request.signal.take();
-        request.signal = Some(match &wrapped {
-            Some(caller) => AbortSignal::any(&[caller.clone(), cut.signal()]),
-            None => cut.signal(),
-        });
-        Self {
-            guard: RepetitionGuard::new(limit),
-            cut,
-            wrapped,
-        }
+  /// Arm the guard `request.stream_repeat_limit` selects (absent or `0`:
+  /// [`DEFAULT_STREAM_REPEAT_LIMIT`]). The request's signal becomes one
+  /// that also aborts on a cut.
+  pub(crate) fn arm<M>(request: &mut ProviderRequestOptions<M>) -> Self {
+    let limit = request
+      .stream_repeat_limit
+      .filter(|limit| *limit > 0)
+      .unwrap_or(DEFAULT_STREAM_REPEAT_LIMIT);
+    let cut = AbortController::new();
+    let wrapped = request.signal.take();
+    request.signal = Some(match &wrapped {
+      Some(caller) => AbortSignal::any(&[caller.clone(), cut.signal()]),
+      None => cut.signal(),
+    });
+    Self {
+      guard: RepetitionGuard::new(limit),
+      cut,
+      wrapped,
     }
+  }
 
-    /// Read a stream event; on a cut, abort the request and return its
-    /// failure. A `start` begins an attempt (a failover's sibling sends
-    /// its own): the guard counts the lines of one attempt only.
-    pub(crate) fn watch(&mut self, event: &AssistantMessageEvent) -> Option<ProviderError> {
-        let cut = match event {
-            AssistantMessageEvent::TextDelta {
-                content_index,
-                delta,
-                ..
-            }
-            | AssistantMessageEvent::ThinkingDelta {
-                content_index,
-                delta,
-                ..
-            } => self.guard.push(*content_index, delta)?,
-            AssistantMessageEvent::Start { .. } => {
-                self.guard = RepetitionGuard::new(self.guard.limit());
-                return None;
-            }
-            AssistantMessageEvent::PromptProgress { .. }
-            | AssistantMessageEvent::TextStart { .. }
-            | AssistantMessageEvent::TextEnd { .. }
-            | AssistantMessageEvent::ThinkingStart { .. }
-            | AssistantMessageEvent::ThinkingEnd { .. }
-            | AssistantMessageEvent::ToolCallStart { .. }
-            | AssistantMessageEvent::ToolCallDelta { .. }
-            | AssistantMessageEvent::ToolCallEnd { .. }
-            | AssistantMessageEvent::Done { .. }
-            | AssistantMessageEvent::Error { .. } => return None,
-        };
-        let limit = self.guard.limit();
-        tracing::debug!(
-            limit,
-            chunks = cut.chunks,
-            period = cut.period,
-            "stream repetition guard cut the stream"
-        );
-        self.cut.abort(None);
-        Some(ProviderError::StreamFailure(stream_repeating_failure(
-            limit, cut.period, &cut.line,
-        )))
-    }
+  /// Read a stream event; on a cut, abort the request and return its
+  /// failure. A `start` begins an attempt (a failover's sibling sends
+  /// its own): the guard counts the lines of one attempt only.
+  pub(crate) fn watch(&mut self, event: &AssistantMessageEvent) -> Option<ProviderError> {
+    let cut = match event {
+      AssistantMessageEvent::TextDelta {
+        content_index,
+        delta,
+        ..
+      }
+      | AssistantMessageEvent::ThinkingDelta {
+        content_index,
+        delta,
+        ..
+      } => self.guard.push(*content_index, delta)?,
+      AssistantMessageEvent::Start { .. } => {
+        self.guard = RepetitionGuard::new(self.guard.limit());
+        return None;
+      }
+      AssistantMessageEvent::PromptProgress { .. }
+      | AssistantMessageEvent::TextStart { .. }
+      | AssistantMessageEvent::TextEnd { .. }
+      | AssistantMessageEvent::ThinkingStart { .. }
+      | AssistantMessageEvent::ThinkingEnd { .. }
+      | AssistantMessageEvent::ToolCallStart { .. }
+      | AssistantMessageEvent::ToolCallDelta { .. }
+      | AssistantMessageEvent::ToolCallEnd { .. }
+      | AssistantMessageEvent::Done { .. }
+      | AssistantMessageEvent::Error { .. } => return None,
+    };
+    let limit = self.guard.limit();
+    tracing::debug!(
+      limit,
+      chunks = cut.chunks,
+      period = cut.period,
+      "stream repetition guard cut the stream"
+    );
+    self.cut.abort(None);
+    Some(ProviderError::StreamFailure(stream_repeating_failure(
+      limit, cut.period, &cut.line,
+    )))
+  }
 }
 
 #[cfg(test)]

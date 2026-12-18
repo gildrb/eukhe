@@ -30,24 +30,24 @@ pub(crate) use restart::{print_build_identity, BUILD_IDENTITY_FLAG};
 /// log of a background check that must not write over the TUI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Voice {
-    Terminal,
-    Log,
+  Terminal,
+  Log,
 }
 
 impl Voice {
-    fn say(self, line: &str) {
-        match self {
-            Voice::Terminal => println!("{line}"),
-            Voice::Log => tracing::info!("{line}"),
-        }
+  fn say(self, line: &str) {
+    match self {
+      Voice::Terminal => println!("{line}"),
+      Voice::Log => tracing::info!("{line}"),
     }
+  }
 
-    fn warn(self, line: &str) {
-        match self {
-            Voice::Terminal => eprintln!("warning: {line}"),
-            Voice::Log => tracing::warn!("{line}"),
-        }
+  fn warn(self, line: &str) {
+    match self {
+      Voice::Terminal => eprintln!("warning: {line}"),
+      Voice::Log => tracing::warn!("{line}"),
     }
+  }
 }
 
 /// The releases of gildrb/eukhe; `EUKHE_RELEASES_URL` names a mirror with
@@ -67,158 +67,160 @@ const INSTALL_COMMAND: &str = "curl -fsSL https://eukhe.com/install | sh";
 /// What `eukhe update` was asked to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mode {
-    /// Print the running and the newest version.
-    Check,
-    /// Install the newest version.
-    Install,
+  /// Print the running and the newest version.
+  Check,
+  /// Install the newest version.
+  Install,
 }
 
 /// Runs `eukhe update`; returns the exit code.
 pub(crate) fn run(mode: Mode) -> i32 {
-    crate::public_command::finish(run_update(mode))
+  crate::public_command::finish(run_update(mode))
 }
 
 fn run_update(mode: Mode) -> Result<()> {
-    let running = crate::config::version();
-    let install = match mode {
-        Mode::Check => None,
-        Mode::Install => Some(require_installer(detect()?)?),
-    };
-    let runtime = crate::public_command::current_thread_runtime()
-        .map_err(|error| anyhow!("cannot start the async runtime: {error}"))?;
-    let installed = runtime.block_on(update(running, install.as_ref()))?;
-    // Outside the runtime: the daemon probe runs one of its own.
-    if let Some(note) = installed.as_deref().and_then(daemon_note) {
-        println!("{note}");
-    }
-    Ok(())
+  let running = crate::config::version();
+  let install = match mode {
+    Mode::Check => None,
+    Mode::Install => Some(require_installer(detect()?)?),
+  };
+  let runtime = crate::public_command::current_thread_runtime()
+    .map_err(|error| anyhow!("cannot start the async runtime: {error}"))?;
+  let installed = runtime.block_on(update(running, install.as_ref()))?;
+  // Outside the runtime: the daemon probe runs one of its own.
+  if let Some(note) = installed.as_deref().and_then(daemon_note) {
+    println!("{note}");
+  }
+  Ok(())
 }
 
 /// The kind of the running install.
 fn detect() -> Result<InstallKind> {
-    let exe = std::env::current_exe()?;
-    let exe = exe.canonicalize().unwrap_or(exe);
-    Ok(classify(&exe, &Places::of_process()))
+  let exe = std::env::current_exe()?;
+  let exe = exe.canonicalize().unwrap_or(exe);
+  Ok(classify(&exe, &Places::of_process()))
 }
 
 /// Whether `latest` is a newer version than `running` (the daemon build
 /// order of `eukhe-client`: a `-dev` build ranks below the releases of its
 /// series).
 fn is_newer(running: &str, latest: &str) -> bool {
-    let running = Build {
-        version: running,
-        id: "running",
-    };
-    let latest = Build {
-        version: latest,
-        id: "latest",
-    };
-    relation(running, latest) == Relation::Newer
+  let running = Build {
+    version: running,
+    id: "running",
+  };
+  let latest = Build {
+    version: latest,
+    id: "latest",
+  };
+  relation(running, latest) == Relation::Newer
 }
 
 /// The releases this build reads: the mirror and the pin the environment
 /// names, else gildrb/eukhe's.
 fn releases(running: &str) -> Result<Releases> {
-    let url = |key: &str, default: &str| {
-        std::env::var(key)
-            .ok()
-            .filter(|url| !url.is_empty())
-            .unwrap_or_else(|| default.to_string())
-    };
-    Releases::new(
-        &url(ENV_RELEASES_URL, RELEASES_URL),
-        &url(ENV_PIN_URL, PIN_URL),
-        running,
-    )
+  let url = |key: &str, default: &str| {
+    std::env::var(key)
+      .ok()
+      .filter(|url| !url.is_empty())
+      .unwrap_or_else(|| default.to_string())
+  };
+  Releases::new(
+    &url(ENV_RELEASES_URL, RELEASES_URL),
+    &url(ENV_PIN_URL, PIN_URL),
+    running,
+  )
 }
 
 /// Checks for, and with an install, installs the newest release; returns
 /// the version it installed.
 async fn update(running: &str, install: Option<&Installer>) -> Result<Option<String>> {
-    let Some(platform) = PLATFORM else {
-        bail!("no eukhe release ships for this platform (releases: darwin-arm64, linux-x64, linux-arm64)");
-    };
-    let releases = releases(running)?;
-    let latest = releases.latest().await?;
-    println!("Current version: {running}");
-    println!("Latest release:  {}", latest.version);
-    if !is_newer(running, &latest.version) {
-        println!("eukhe is up to date");
-        return Ok(None);
-    }
-    let Some(install) = install else {
-        println!("Update available: run \"eukhe update\"");
-        return Ok(None);
-    };
-    apply(&releases, &latest, platform, install).await?;
-    println!("Updated eukhe {running} -> {}", latest.version);
-    Ok(Some(latest.version))
+  let Some(platform) = PLATFORM else {
+    bail!(
+      "no eukhe release ships for this platform (releases: darwin-arm64, linux-x64, linux-arm64)"
+    );
+  };
+  let releases = releases(running)?;
+  let latest = releases.latest().await?;
+  println!("Current version: {running}");
+  println!("Latest release:  {}", latest.version);
+  if !is_newer(running, &latest.version) {
+    println!("eukhe is up to date");
+    return Ok(None);
+  }
+  let Some(install) = install else {
+    println!("Update available: run \"eukhe update\"");
+    return Ok(None);
+  };
+  apply(&releases, &latest, platform, install).await?;
+  println!("Updated eukhe {running} -> {}", latest.version);
+  Ok(Some(latest.version))
 }
 
 /// Stage, switch, prune.
 async fn apply(
-    releases: &Releases,
-    latest: &Release,
-    platform: &str,
-    install: &Installer,
+  releases: &Releases,
+  latest: &Release,
+  platform: &str,
+  install: &Installer,
 ) -> Result<()> {
-    let payload = stage_release(releases, latest, platform, install, Voice::Terminal).await?;
-    swap::point_launcher(install, &latest.version)?;
-    println!("  payload:  {}", payload.display());
-    println!("  launcher: {}", install.launcher.display());
-    for warning in swap::prune(install, &payload) {
-        Voice::Terminal.warn(&warning);
-    }
-    Ok(())
+  let payload = stage_release(releases, latest, platform, install, Voice::Terminal).await?;
+  swap::point_launcher(install, &latest.version)?;
+  println!("  payload:  {}", payload.display());
+  println!("  launcher: {}", install.launcher.display());
+  for warning in swap::prune(install, &payload) {
+    Voice::Terminal.warn(&warning);
+  }
+  Ok(())
 }
 
 /// Download, check and unpack `latest` into `<root>/eukhe-<version>`; the
 /// launcher still execs the running payload. Returns the payload.
 async fn stage_release(
-    releases: &Releases,
-    latest: &Release,
-    platform: &str,
-    install: &Installer,
-    voice: Voice,
+  releases: &Releases,
+  latest: &Release,
+  platform: &str,
+  install: &Installer,
+  voice: Voice,
 ) -> Result<std::path::PathBuf> {
-    let name = latest.archive(platform);
-    let sha256 = releases.checksum(latest, &name).await?;
-    let stage = swap::Stage::create(install, &latest.version, voice)?;
-    let archive = stage.path(&name);
-    voice.say(&format!("Downloading {name}"));
-    // The pin is fetched while the archive downloads; it is judged first.
-    // The download is checked against `sha256`, so a pin that agrees with
-    // it agrees with the archive.
-    let (pin, download) = tokio::join!(
-        releases.pin(latest, &name, &sha256),
-        releases.download(latest, &name, &sha256, &archive),
-    );
-    let verified = match pin? {
-        Pin::Same => "SHA256SUMS and nix/release.json".to_string(),
-        Pin::OtherVersion(version) => format!("SHA256SUMS (nix/release.json pins {version})"),
-        Pin::Unavailable(why) => {
-            voice.warn(&format!("{why}: SHA256SUMS verification only"));
-            "SHA256SUMS".to_string()
-        }
-    };
-    download?;
-    voice.say(&format!("Verified sha256 {sha256} against {verified}"));
-    let staged = swap::unpack(&stage, &archive, &latest.version)?;
-    swap::place(&stage, &staged, install, &latest.version)
+  let name = latest.archive(platform);
+  let sha256 = releases.checksum(latest, &name).await?;
+  let stage = swap::Stage::create(install, &latest.version, voice)?;
+  let archive = stage.path(&name);
+  voice.say(&format!("Downloading {name}"));
+  // The pin is fetched while the archive downloads; it is judged first.
+  // The download is checked against `sha256`, so a pin that agrees with
+  // it agrees with the archive.
+  let (pin, download) = tokio::join!(
+    releases.pin(latest, &name, &sha256),
+    releases.download(latest, &name, &sha256, &archive),
+  );
+  let verified = match pin? {
+    Pin::Same => "SHA256SUMS and nix/release.json".to_string(),
+    Pin::OtherVersion(version) => format!("SHA256SUMS (nix/release.json pins {version})"),
+    Pin::Unavailable(why) => {
+      voice.warn(&format!("{why}: SHA256SUMS verification only"));
+      "SHA256SUMS".to_string()
+    }
+  };
+  download?;
+  voice.say(&format!("Verified sha256 {sha256} against {verified}"));
+  let staged = swap::unpack(&stage, &archive, &latest.version)?;
+  swap::place(&stage, &staged, install, &latest.version)
 }
 
 /// The note for running daemons of another version: they keep running the
 /// binary they started from.
 fn daemon_note(version: &str) -> Option<String> {
-    let mut versions: Vec<String> = discover_daemons(&current_state_root(None))
-        .into_iter()
-        .filter(|daemon| matches!(daemon.status, DaemonStatus::Current | DaemonStatus::Stale))
-        .filter_map(|daemon| daemon.version)
-        .filter(|running| running != version)
-        .collect();
-    versions.sort();
-    versions.dedup();
-    (!versions.is_empty()).then(|| {
+  let mut versions: Vec<String> = discover_daemons(&current_state_root(None))
+    .into_iter()
+    .filter(|daemon| matches!(daemon.status, DaemonStatus::Current | DaemonStatus::Stale))
+    .filter_map(|daemon| daemon.version)
+    .filter(|running| running != version)
+    .collect();
+  versions.sort();
+  versions.dedup();
+  (!versions.is_empty()).then(|| {
         format!(
             "A running daemon (eukhe {}) keeps the old version until it restarts: the next interactive \"eukhe\" replaces it, after the work it runs finishes, and \"eukhe shutdown\" stops it and its agents now.",
             versions.join(", ")
@@ -229,7 +231,7 @@ fn daemon_note(version: &str) -> Option<String> {
 /// The refusal for an install this command does not change: what owns it
 /// and the command that updates it.
 fn require_installer(kind: InstallKind) -> Result<Installer> {
-    match kind {
+  match kind {
         InstallKind::Installer(install) => Ok(install),
         InstallKind::ReadOnly { dir, install } => bail!(
             "{} is not writable by this user. Update the install as a user that can write it:\n  curl -fsSL https://eukhe.com/install | EUKHE_INSTALL_ROOT={} EUKHE_INSTALL_BIN_DIR={} sh",
@@ -264,48 +266,48 @@ fn require_installer(kind: InstallKind) -> Result<Installer> {
 
 /// `path` as one shell word.
 fn shell_word(path: &Path) -> String {
-    let text = path.display().to_string();
-    if text
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b"/._-+~:@".contains(&b))
-    {
-        text
-    } else {
-        format!("'{}'", text.replace('\'', r"'\''"))
-    }
+  let text = path.display().to_string();
+  if text
+    .bytes()
+    .all(|b| b.is_ascii_alphanumeric() || b"/._-+~:@".contains(&b))
+  {
+    text
+  } else {
+    format!("'{}'", text.replace('\'', r"'\''"))
+  }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{is_newer, shell_word};
-    use std::path::Path;
+  use super::{is_newer, shell_word};
+  use std::path::Path;
 
-    #[test]
-    fn only_a_higher_version_is_newer() {
-        let cases = [
-            ("0.10.69", "0.10.70"),
-            ("0.10.70", "0.10.70"),
-            ("0.10.71", "0.10.70"),
-            ("0.10.9", "0.10.10"),
-            ("0.10.70", "0.11.0"),
-            ("0.10.70-dev", "0.10.70"),
-            ("0.10.70", "0.10.70-dev"),
-        ]
-        .map(|(running, latest)| is_newer(running, latest));
-        assert_eq!(cases, [true, false, false, true, true, true, false]);
-    }
+  #[test]
+  fn only_a_higher_version_is_newer() {
+    let cases = [
+      ("0.10.69", "0.10.70"),
+      ("0.10.70", "0.10.70"),
+      ("0.10.71", "0.10.70"),
+      ("0.10.9", "0.10.10"),
+      ("0.10.70", "0.11.0"),
+      ("0.10.70-dev", "0.10.70"),
+      ("0.10.70", "0.10.70-dev"),
+    ]
+    .map(|(running, latest)| is_newer(running, latest));
+    assert_eq!(cases, [true, false, false, true, true, true, false]);
+  }
 
-    #[test]
-    fn a_path_with_a_space_is_quoted() {
-        assert_eq!(
-            [
-                shell_word(Path::new("/home/u/.local/bin")),
-                shell_word(Path::new("/home/u/my apps")),
-            ],
-            [
-                "/home/u/.local/bin".to_string(),
-                "'/home/u/my apps'".to_string()
-            ]
-        );
-    }
+  #[test]
+  fn a_path_with_a_space_is_quoted() {
+    assert_eq!(
+      [
+        shell_word(Path::new("/home/u/.local/bin")),
+        shell_word(Path::new("/home/u/my apps")),
+      ],
+      [
+        "/home/u/.local/bin".to_string(),
+        "'/home/u/my apps'".to_string()
+      ]
+    );
+  }
 }

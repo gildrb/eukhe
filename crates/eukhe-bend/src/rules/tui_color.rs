@@ -23,22 +23,22 @@ pub type Rgb = [u8; 3];
 /// pass a model's effort ladder, a few levels of the level vocabulary.
 #[must_use]
 pub fn ramp(low: Rgb, high: Rgb, rungs: usize) -> Vec<Rgb> {
-    let mut request = Writer::new();
-    request.tag(0);
-    for channel in low.into_iter().chain(high) {
-        request.nat(u64::from(channel));
-    }
-    request.count(rungs);
-    Entry::TuiColor.evaluate(&mut request, |reader| {
-        reader.list(|reader| Ok([channel(reader)?, channel(reader)?, channel(reader)?]))
-    })
+  let mut request = Writer::new();
+  request.tag(0);
+  for channel in low.into_iter().chain(high) {
+    request.nat(u64::from(channel));
+  }
+  request.count(rungs);
+  Entry::TuiColor.evaluate(&mut request, |reader| {
+    reader.list(|reader| Ok([channel(reader)?, channel(reader)?, channel(reader)?]))
+  })
 }
 
 /// One channel of a reply: a Nat below 256 (read as a tag of 256 values,
 /// so a larger one is malformed at its offset).
 fn channel(reader: &mut Reader<'_>) -> Result<u8, WireError> {
-    let value = reader.tag_of(256, "a channel (0 to 255)")?;
-    Ok(u8::try_from(value).expect("tag_of(256) answers a value below 256"))
+  let value = reader.tag_of(256, "a channel (0 to 255)")?;
+  Ok(u8::try_from(value).expect("tag_of(256) answers a value below 256"))
 }
 
 /// The usage band of `tokens` in a `window`-token context (`TC.band`): how
@@ -47,14 +47,14 @@ fn channel(reader: &mut Reader<'_>) -> Result<u8, WireError> {
 /// largest Nat ([`NAT_MAX`], about 10^14 tokens).
 #[must_use]
 pub fn band(tokens: u64, window: u64) -> usize {
-    let mut request = Writer::new();
-    request
-        .tag(1)
-        .nat(tokens.min(NAT_MAX))
-        .nat(window.min(NAT_MAX));
-    Entry::TuiColor.evaluate(&mut request, |reader| {
-        Ok(reader.tag_of(4, "a usage band (0 to 3)")? as usize)
-    })
+  let mut request = Writer::new();
+  request
+    .tag(1)
+    .nat(tokens.min(NAT_MAX))
+    .nat(window.min(NAT_MAX));
+  Entry::TuiColor.evaluate(&mut request, |reader| {
+    Ok(reader.tag_of(4, "a usage band (0 to 3)")? as usize)
+  })
 }
 
 /// The token index (in the theme's token table) of every color slot of
@@ -62,27 +62,27 @@ pub fn band(tokens: u64, window: u64) -> usize {
 /// slots, then the ramp ends, the lift ends and the canvas.
 #[must_use]
 pub fn roles() -> Vec<usize> {
-    Entry::TuiColor.evaluate(Writer::new().tag(2), |reader| reader.list(Reader::count))
+  Entry::TuiColor.evaluate(Writer::new().tag(2), |reader| reader.list(Reader::count))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{band, ramp, roles, NAT_MAX};
+  use super::{band, ramp, roles, NAT_MAX};
 
-    /// Each question reaches the compiled core: a ramp, a band at the
-    /// wire's largest window (no product past the runtime's Nat), the
-    /// roles.
-    #[test]
-    fn the_codec_carries_each_question_through_the_core() {
-        assert_eq!(
-            ramp([135, 95, 135], [139, 0, 139], 3),
-            [[136, 63, 136], [137, 31, 137], [139, 0, 139]]
-        );
-        assert_eq!(band(64_000, 128_000), 1);
-        assert_eq!(band(NAT_MAX / 10 * 9, NAT_MAX), 2);
-        // t * 10 is past the runtime's 2^48 - 1: the entry never forms it.
-        assert_eq!(band(28_147_497_671_066, 28_147_497_671_066), 3);
-        assert_eq!(band(u64::MAX, u64::MAX), 3);
-        assert_eq!(roles().len(), 58);
-    }
+  /// Each question reaches the compiled core: a ramp, a band at the
+  /// wire's largest window (no product past the runtime's Nat), the
+  /// roles.
+  #[test]
+  fn the_codec_carries_each_question_through_the_core() {
+    assert_eq!(
+      ramp([135, 95, 135], [139, 0, 139], 3),
+      [[136, 63, 136], [137, 31, 137], [139, 0, 139]]
+    );
+    assert_eq!(band(64_000, 128_000), 1);
+    assert_eq!(band(NAT_MAX / 10 * 9, NAT_MAX), 2);
+    // t * 10 is past the runtime's 2^48 - 1: the entry never forms it.
+    assert_eq!(band(28_147_497_671_066, 28_147_497_671_066), 3);
+    assert_eq!(band(u64::MAX, u64::MAX), 3);
+    assert_eq!(roles().len(), 58);
+  }
 }

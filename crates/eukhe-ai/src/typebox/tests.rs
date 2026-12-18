@@ -9,19 +9,19 @@ use crate::utils::typebox_helpers::string_enum;
 use eukhe_types::pi_ai::{JsonObject, JsonValue};
 
 fn object(value: JsonValue) -> JsonObject {
-    match value {
-        JsonValue::Object(map) => map,
-        _ => JsonObject::new(),
-    }
+  match value {
+    JsonValue::Object(map) => map,
+    _ => JsonObject::new(),
+  }
 }
 
 fn opts(value: JsonValue) -> Options {
-    Options::from(object(value))
+  Options::from(object(value))
 }
 
 #[test]
 fn builders_match_typebox() {
-    let cases: Vec<(&str, TSchema, &str, &str)> = vec![
+  let cases: Vec<(&str, TSchema, &str, &str)> = vec![
         ("object_options", Type::object_with([("a", Type::string()), ("b", Type::optional(Type::number()))], opts(json!({ "description": "d", "additionalProperties": false }))), "{\"type\":\"object\",\"required\":[\"a\"],\"properties\":{\"a\":{\"type\":\"string\"},\"b\":{\"type\":\"number\"}},\"description\":\"d\",\"additionalProperties\":false}", "{\"type\":\"object\",\"required\":[\"a\"],\"properties\":{\"a\":{\"type\":\"string\",\"~kind\":\"String\"},\"b\":{\"type\":\"number\",\"~kind\":\"Number\",\"~optional\":true}},\"description\":\"d\",\"additionalProperties\":false,\"~kind\":\"Object\"}"),
         ("string_options", Type::string_with(opts(json!({ "minLength": 1, "description": "x", "default": "y" }))), "{\"type\":\"string\",\"minLength\":1,\"description\":\"x\",\"default\":\"y\"}", "{\"type\":\"string\",\"minLength\":1,\"description\":\"x\",\"default\":\"y\",\"~kind\":\"String\"}"),
         ("number_options", Type::number_with(opts(json!({ "minimum": 1 }))), "{\"type\":\"number\",\"minimum\":1}", "{\"type\":\"number\",\"minimum\":1,\"~kind\":\"Number\"}"),
@@ -62,41 +62,41 @@ fn builders_match_typebox() {
         ("object_additional_schema", Type::object_with([("a", Type::number())], Options::new().schema("additionalProperties", Type::integer())), "{\"type\":\"object\",\"required\":[\"a\"],\"properties\":{\"a\":{\"type\":\"number\"}},\"additionalProperties\":{\"type\":\"integer\"}}", "{\"type\":\"object\",\"required\":[\"a\"],\"properties\":{\"a\":{\"type\":\"number\",\"~kind\":\"Number\"}},\"additionalProperties\":{\"type\":\"integer\",\"~kind\":\"Integer\"},\"~kind\":\"Object\"}"),
         ("string_enum_helper", string_enum(&["add", "sub"], Some("op"), Some("add")), "{\"type\":\"string\",\"enum\":[\"add\",\"sub\"],\"description\":\"op\",\"default\":\"add\"}", "{\"type\":\"string\",\"enum\":[\"add\",\"sub\"],\"description\":\"op\",\"default\":\"add\",\"~unsafe\":null}"),
     ];
-    for (name, schema, json, view) in cases {
-        assert_eq!(
-            serde_json::to_string(schema.json()).ok().as_deref(),
-            Some(json),
-            "json of {name}"
-        );
-        assert_eq!(
-            serde_json::to_string(schema.typebox()).ok().as_deref(),
-            Some(view),
-            "view of {name}"
-        );
-    }
+  for (name, schema, json, view) in cases {
+    assert_eq!(
+      serde_json::to_string(schema.json()).ok().as_deref(),
+      Some(json),
+      "json of {name}"
+    );
+    assert_eq!(
+      serde_json::to_string(schema.typebox()).ok().as_deref(),
+      Some(view),
+      "view of {name}"
+    );
+  }
 }
 
 #[test]
 fn partial_makes_every_object_property_optional() {
-    let record = Type::record(
-        Type::enum_(["short", "long"]),
-        Type::number_with(Options::new().set("exclusiveMinimum", 0)),
-    );
-    assert_eq!(record.json()["required"], json!(["short", "long"]));
-    let partial = Type::partial_with(record, Options::new().set("description", "tiers"));
-    assert_eq!(
-        partial.json(),
-        &json!({
-            "type": "object",
-            "properties": {
-                "short": { "type": "number", "exclusiveMinimum": 0 },
-                "long": { "type": "number", "exclusiveMinimum": 0 }
-            },
-            "description": "tiers"
-        })
-    );
-    assert_eq!(
-        partial.typebox()["properties"]["short"]["~optional"],
-        json!(true)
-    );
+  let record = Type::record(
+    Type::enum_(["short", "long"]),
+    Type::number_with(Options::new().set("exclusiveMinimum", 0)),
+  );
+  assert_eq!(record.json()["required"], json!(["short", "long"]));
+  let partial = Type::partial_with(record, Options::new().set("description", "tiers"));
+  assert_eq!(
+    partial.json(),
+    &json!({
+        "type": "object",
+        "properties": {
+            "short": { "type": "number", "exclusiveMinimum": 0 },
+            "long": { "type": "number", "exclusiveMinimum": 0 }
+        },
+        "description": "tiers"
+    })
+  );
+  assert_eq!(
+    partial.typebox()["properties"]["short"]["~optional"],
+    json!(true)
+  );
 }

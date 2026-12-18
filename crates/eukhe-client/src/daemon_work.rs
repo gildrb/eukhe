@@ -25,170 +25,170 @@ const LABEL_CHARS: usize = 40;
 /// when every resident session is idle. A list the daemon does not answer
 /// is one entry: unknown never reads idle.
 pub async fn in_flight(client: &DaemonClient) -> Vec<String> {
-    listed_work(client)
-        .await
-        .unwrap_or_else(|error| vec![format!("an answer to its session list ({error:#})")])
+  listed_work(client)
+    .await
+    .unwrap_or_else(|error| vec![format!("an answer to its session list ({error:#})")])
 }
 
 /// The resident sessions' summaries (`list` without `all`: the live
 /// residents only, the workers a stop of the daemon reaches).
 async fn listed_work(client: &DaemonClient) -> Result<Vec<String>> {
-    let response = client
-        .request(DaemonCommand::List {
-            id: None,
-            all: None,
-            cwd: None,
-            session_dir: None,
-            include_client_owned: None,
-            rest: serde_json::Map::default(),
-        })
-        .await?;
-    if !response.success {
-        return Err(anyhow!(
-            "{}",
-            response.error.unwrap_or_else(|| "list failed".to_string())
-        ));
-    }
-    response
-        .data
-        .as_ref()
-        .and_then(|data| data.get("sessions"))
-        .and_then(Value::as_array)
-        .map(|sessions| work_in(sessions))
-        .ok_or_else(|| anyhow!("the list carried no sessions"))
+  let response = client
+    .request(DaemonCommand::List {
+      id: None,
+      all: None,
+      cwd: None,
+      session_dir: None,
+      include_client_owned: None,
+      rest: serde_json::Map::default(),
+    })
+    .await?;
+  if !response.success {
+    return Err(anyhow!(
+      "{}",
+      response.error.unwrap_or_else(|| "list failed".to_string())
+    ));
+  }
+  response
+    .data
+    .as_ref()
+    .and_then(|data| data.get("sessions"))
+    .and_then(Value::as_array)
+    .map(|sessions| work_in(sessions))
+    .ok_or_else(|| anyhow!("the list carried no sessions"))
 }
 
 /// The work in flight in `sessions` (session summaries), one entry per
 /// session that holds some.
 #[must_use]
 pub fn work_in(sessions: &[Value]) -> Vec<String> {
-    sessions
-        .iter()
-        .filter_map(|session| {
-            listed_session_work(session).map(|work| format!("{work} in \"{}\"", label_of(session)))
-        })
-        .collect()
+  sessions
+    .iter()
+    .filter_map(|session| {
+      listed_session_work(session).map(|work| format!("{work} in \"{}\"", label_of(session)))
+    })
+    .collect()
 }
 
 /// What a line calls a session: its name, else its first message, else its
 /// id; at most [`LABEL_CHARS`] chars.
 fn label_of(session: &Value) -> String {
-    let text = |key: &str| {
-        session
-            .get(key)
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|text| !text.is_empty())
-    };
-    let label = text("sessionName")
-        .or_else(|| text("firstMessage"))
-        .or_else(|| text("id"))
-        .unwrap_or("a session");
-    let label = label.lines().next().unwrap_or(label);
-    label.char_indices().nth(LABEL_CHARS).map_or_else(
-        || label.to_string(),
-        |(end, _)| format!("{}...", &label[..end]),
-    )
+  let text = |key: &str| {
+    session
+      .get(key)
+      .and_then(Value::as_str)
+      .map(str::trim)
+      .filter(|text| !text.is_empty())
+  };
+  let label = text("sessionName")
+    .or_else(|| text("firstMessage"))
+    .or_else(|| text("id"))
+    .unwrap_or("a session");
+  let label = label.lines().next().unwrap_or(label);
+  label.char_indices().nth(LABEL_CHARS).map_or_else(
+    || label.to_string(),
+    |(end, _)| format!("{}...", &label[..end]),
+  )
 }
 
 /// The entries of `work` as one phrase: the first [`NAMED_SESSIONS`], then
 /// how many more.
 #[must_use]
 pub fn describe(work: &[String]) -> String {
-    match work {
-        [] => String::new(),
-        [only] => only.clone(),
-        [rest @ .., last] if work.len() <= NAMED_SESSIONS => {
-            format!("{} and {last}", rest.join(", "))
-        }
-        longer => {
-            let (named, more) = longer.split_at(NAMED_SESSIONS);
-            format!("{}, and {} more", named.join(", "), more.len())
-        }
+  match work {
+    [] => String::new(),
+    [only] => only.clone(),
+    [rest @ .., last] if work.len() <= NAMED_SESSIONS => {
+      format!("{} and {last}", rest.join(", "))
     }
+    longer => {
+      let (named, more) = longer.split_at(NAMED_SESSIONS);
+      format!("{}, and {} more", named.join(", "), more.len())
+    }
+  }
 }
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+  use serde_json::json;
 
-    use super::*;
+  use super::*;
 
-    /// An idle row as a 0.10.78 supervisor lists it, and the recovering
-    /// row it lists for a worker that does not answer.
-    fn idle(name: &str) -> Value {
-        json!({
-            "id": "711a6f152319", "lifecycle": "live", "activity": "idle",
-            "isSessionActive": false, "sessionName": name, "isStreaming": false,
-            "isCompacting": false, "isQuotaParked": false, "isBashRunning": false,
-            "isRunningTools": false, "hasRunningSubagents": false,
-            "attachedClients": 0, "messageCount": 4,
-        })
-    }
+  /// An idle row as a 0.10.78 supervisor lists it, and the recovering
+  /// row it lists for a worker that does not answer.
+  fn idle(name: &str) -> Value {
+    json!({
+        "id": "711a6f152319", "lifecycle": "live", "activity": "idle",
+        "isSessionActive": false, "sessionName": name, "isStreaming": false,
+        "isCompacting": false, "isQuotaParked": false, "isBashRunning": false,
+        "isRunningTools": false, "hasRunningSubagents": false,
+        "attachedClients": 0, "messageCount": 4,
+    })
+  }
 
-    #[test]
-    fn idle_and_recovering_rows_hold_no_work() {
-        let recovering = json!({
-            "id": "21e8a8e407b4", "lifecycle": "recovering", "activity": "idle",
-            "isSessionActive": false, "sessionId": "", "cwd": "",
-            "isStreaming": false, "isCompacting": false, "attachedClients": 0,
-        });
-        assert_eq!(work_in(&[idle("docs"), recovering]), Vec::<String>::new());
-    }
+  #[test]
+  fn idle_and_recovering_rows_hold_no_work() {
+    let recovering = json!({
+        "id": "21e8a8e407b4", "lifecycle": "recovering", "activity": "idle",
+        "isSessionActive": false, "sessionId": "", "cwd": "",
+        "isStreaming": false, "isCompacting": false, "attachedClients": 0,
+    });
+    assert_eq!(work_in(&[idle("docs"), recovering]), Vec::<String>::new());
+  }
 
-    #[test]
-    fn each_kind_of_work_is_named_with_its_session() {
-        let with = |key: &str, value: Value| {
-            let mut row = idle("fix tests");
-            row[key] = value;
-            row
-        };
-        let mut untitled = with("isStreaming", json!(true));
-        untitled.as_object_mut().expect("row").remove("sessionName");
-        untitled["firstMessage"] =
-            json!("refactor the launcher so that it waits for work to settle\nmore");
-        assert_eq!(
-            work_in(&[
-                with("isStreaming", json!(true)),
-                with("activity", json!("working")),
-                with("isCompacting", json!(true)),
-                with("isBashRunning", json!(true)),
-                with("isQuotaParked", json!(true)),
-                with("retry", json!({"attempt": 1})),
-                with("hasRunningSubagents", json!(true)),
-                with("waitingOn", json!({"jobs": 1})),
-                with("waitingOn", Value::Null),
-                untitled,
-            ]),
-            [
-                "a turn in \"fix tests\"",
-                "a turn in \"fix tests\"",
-                "a compaction in \"fix tests\"",
-                "a shell command in \"fix tests\"",
-                "a turn waiting out a usage limit in \"fix tests\"",
-                "a turn retrying its provider in \"fix tests\"",
-                "running subagents in \"fix tests\"",
-                "background work in \"fix tests\"",
-                "a turn in \"refactor the launcher so that it waits f...\"",
-            ]
-        );
-    }
+  #[test]
+  fn each_kind_of_work_is_named_with_its_session() {
+    let with = |key: &str, value: Value| {
+      let mut row = idle("fix tests");
+      row[key] = value;
+      row
+    };
+    let mut untitled = with("isStreaming", json!(true));
+    untitled.as_object_mut().expect("row").remove("sessionName");
+    untitled["firstMessage"] =
+      json!("refactor the launcher so that it waits for work to settle\nmore");
+    assert_eq!(
+      work_in(&[
+        with("isStreaming", json!(true)),
+        with("activity", json!("working")),
+        with("isCompacting", json!(true)),
+        with("isBashRunning", json!(true)),
+        with("isQuotaParked", json!(true)),
+        with("retry", json!({"attempt": 1})),
+        with("hasRunningSubagents", json!(true)),
+        with("waitingOn", json!({"jobs": 1})),
+        with("waitingOn", Value::Null),
+        untitled,
+      ]),
+      [
+        "a turn in \"fix tests\"",
+        "a turn in \"fix tests\"",
+        "a compaction in \"fix tests\"",
+        "a shell command in \"fix tests\"",
+        "a turn waiting out a usage limit in \"fix tests\"",
+        "a turn retrying its provider in \"fix tests\"",
+        "running subagents in \"fix tests\"",
+        "background work in \"fix tests\"",
+        "a turn in \"refactor the launcher so that it waits f...\"",
+      ]
+    );
+  }
 
-    #[test]
-    fn a_phrase_names_three_sessions_then_counts() {
-        let work = |count: usize| {
-            (0..count)
-                .map(|at| format!("a turn in \"s{at}\""))
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(
-            [1, 2, 3, 5].map(|count| describe(&work(count))),
-            [
-                "a turn in \"s0\"",
-                "a turn in \"s0\" and a turn in \"s1\"",
-                "a turn in \"s0\", a turn in \"s1\" and a turn in \"s2\"",
-                "a turn in \"s0\", a turn in \"s1\", a turn in \"s2\", and 2 more",
-            ]
-        );
-    }
+  #[test]
+  fn a_phrase_names_three_sessions_then_counts() {
+    let work = |count: usize| {
+      (0..count)
+        .map(|at| format!("a turn in \"s{at}\""))
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(
+      [1, 2, 3, 5].map(|count| describe(&work(count))),
+      [
+        "a turn in \"s0\"",
+        "a turn in \"s0\" and a turn in \"s1\"",
+        "a turn in \"s0\", a turn in \"s1\" and a turn in \"s2\"",
+        "a turn in \"s0\", a turn in \"s1\", a turn in \"s2\", and 2 more",
+      ]
+    );
+  }
 }

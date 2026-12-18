@@ -1403,6 +1403,72 @@ fn agent_field(
     .boxed()
 }
 
+async fn conversation_document_test_setup() -> (Harness, Conversation, Conversation) {
+  let setup = chat_setup(RegisterFauxProviderOptions::default());
+  add_section(
+    &setup.registry,
+    "cwd",
+    |input, cx| agent_field(input, cx, "cwd"),
+    None,
+    None,
+  )
+  .unwrap();
+  add_section(
+    &setup.registry,
+    "agents",
+    |input, cx| {
+      let kind = agent_field(input, cx, "kind");
+      async move {
+        Ok(if kind.await?.as_deref() == Some("sub") {
+          None
+        } else {
+          Some("Read AGENTS.md".to_owned())
+        })
+      }
+      .boxed()
+    },
+    None,
+    None,
+  )
+  .unwrap();
+  setup
+    .faux
+    .set_responses(vec![text_message("a").into(), text_message("b").into()]);
+  let OpenChat { harness, root } = open_chat(storage(), &setup, None).await.unwrap();
+  let id = root.id();
+  root
+    .commit(
+      move |tx| async move {
+        tx.doc(&TEST_AGENT_DOC, id)
+          .await?
+          .set("cwd", JsonValue::from("/repo"))?;
+        Ok(())
+      },
+      context(),
+    )
+    .await
+    .unwrap();
+  let sub = harness
+    .create_conversation(
+      ConversationCreateOptions {
+        init: Some(Box::new(|tx, id| {
+          async move {
+            let agent = tx.doc(&TEST_AGENT_DOC, id).await?;
+            agent.set("kind", JsonValue::from("sub"))?;
+            agent.set("cwd", JsonValue::from("/sub"))?;
+            Ok(())
+          }
+          .boxed()
+        })),
+        ..ownerless_with_faux()
+      },
+      context(),
+    )
+    .await
+    .unwrap();
+  harness.resume().unwrap();
+  (harness, root, sub)
+}
 #[tokio::test]
 async fn renders_sections_that_read_conversation_documents_through_input_read() {
     let setup = chat_setup(RegisterFauxProviderOptions::default());
@@ -1442,10 +1508,8 @@ async fn renders_sections_that_read_conversation_documents_through_input_read() 
             tx.doc(&TEST_AGENT_DOC, id)
                 .await?
                 .set("cwd", JsonValue::from("/repo"))?;
-            Ok(())
         },
         context(),
-    )
     .await
     .unwrap();
     let sub = harness

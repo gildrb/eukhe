@@ -8,94 +8,94 @@ use crate::typebox::{Options, TSchema, Type};
 type Properties = Vec<(&'static str, TSchema)>;
 
 fn desc(text: &str) -> Options {
-    Options::new().set("description", text)
+  Options::new().set("description", text)
 }
 
 fn desc_default(text: &str, default: impl Into<JsonValue>) -> Options {
-    desc(text).set("default", default)
+  desc(text).set("default", default)
 }
 
 fn compat_options(text: &str) -> Options {
-    desc(text).set("additionalProperties", true)
+  desc(text).set("additionalProperties", true)
 }
 
 fn literals(values: &[&str]) -> Vec<TSchema> {
-    values.iter().map(|value| Type::literal(*value)).collect()
+  values.iter().map(|value| Type::literal(*value)).collect()
 }
 
 /// `sessionAffinityFormat(options)`.
 fn session_affinity_format(options: Options) -> TSchema {
-    Type::union_with(
-        literals(&["openai", "openai-nosession", "openrouter"]),
-        options,
-    )
+  Type::union_with(
+    literals(&["openai", "openai-nosession", "openrouter"]),
+    options,
+  )
 }
 
 /// `thinkingTokenBudgetField(options)`.
 fn thinking_token_budget_field(options: Options) -> TSchema {
-    Type::union_with(
-        literals(&[
-            "thinking_token_budget",
-            "thinking_budget",
-            "thinking_budget_tokens",
-        ]),
-        options,
-    )
+  Type::union_with(
+    literals(&[
+      "thinking_token_budget",
+      "thinking_budget",
+      "thinking_budget_tokens",
+    ]),
+    options,
+  )
 }
 
 /// `ChatTemplateKwargValueSchema`.
 #[must_use]
 pub fn chat_template_kwarg_value_schema() -> TSchema {
-    Type::union([
-        Type::string(),
-        Type::number(),
-        Type::boolean(),
-        Type::null(),
-        Type::object([
-            (
-                "$var",
-                Type::union(literals(&[
-                    "thinking.enabled",
-                    "thinking.effort",
-                    "thinking.budget",
-                ])),
-            ),
-            ("omitWhenOff", Type::optional(Type::boolean())),
-        ]),
-    ])
+  Type::union([
+    Type::string(),
+    Type::number(),
+    Type::boolean(),
+    Type::null(),
+    Type::object([
+      (
+        "$var",
+        Type::union(literals(&[
+          "thinking.enabled",
+          "thinking.effort",
+          "thinking.budget",
+        ])),
+      ),
+      ("omitWhenOff", Type::optional(Type::boolean())),
+    ]),
+  ])
 }
 
 /// `percentileCutoffs(metric)`.
 fn percentile_cutoffs(metric: &str) -> TSchema {
-    let cutoff = |percentile: &str| {
-        Type::optional(Type::number_with(desc(&format!(
-            "{metric} at the {percentile} percentile."
-        ))))
-    };
-    Type::object([
-        ("p50", cutoff("50th")),
-        ("p75", cutoff("75th")),
-        ("p90", cutoff("90th")),
-        ("p99", cutoff("99th")),
-    ])
+  let cutoff = |percentile: &str| {
+    Type::optional(Type::number_with(desc(&format!(
+      "{metric} at the {percentile} percentile."
+    ))))
+  };
+  Type::object([
+    ("p50", cutoff("50th")),
+    ("p75", cutoff("75th")),
+    ("p90", cutoff("90th")),
+    ("p99", cutoff("99th")),
+  ])
 }
 
 fn optional_string_array(text: &str) -> TSchema {
-    Type::optional(Type::array_with(Type::string(), desc(text)))
+  Type::optional(Type::array_with(Type::string(), desc(text)))
 }
 
 fn optional_price(text: &str) -> TSchema {
-    Type::optional(Type::union_with(
-        [Type::number(), Type::string()],
-        desc(text),
-    ))
+  Type::optional(Type::union_with(
+    [Type::number(), Type::string()],
+    desc(text),
+  ))
 }
 
 /// `OpenRouterRoutingSchema`.
 #[must_use]
 #[allow(clippy::too_many_lines)] // One TS schema literal, ported property by property.
 pub fn open_router_routing_schema() -> TSchema {
-    Type::object_with(
+  Type::object_with(
         [
             (
                 "allow_fallbacks",
@@ -229,7 +229,7 @@ pub fn open_router_routing_schema() -> TSchema {
 /// `VercelGatewayRoutingSchema`.
 #[must_use]
 pub fn vercel_gateway_routing_schema() -> TSchema {
-    Type::object_with(
+  Type::object_with(
         [
             (
                 "only",
@@ -253,36 +253,36 @@ pub fn vercel_gateway_routing_schema() -> TSchema {
 /// `AnthropicAllowedFallbackModelSchema`.
 #[must_use]
 pub fn anthropic_allowed_fallback_model_schema() -> TSchema {
-    Type::object_with(
-        [
-            (
-                "provider",
-                Type::string_with(Options::new().set("minLength", 1)),
-            ),
-            (
-                "model",
-                Type::string_with(Options::new().set("minLength", 1)),
-            ),
-            ("cost", model_cost_schema()),
-        ],
-        desc("An Anthropic server-side refusal fallback model with local pricing metadata."),
-    )
+  Type::object_with(
+    [
+      (
+        "provider",
+        Type::string_with(Options::new().set("minLength", 1)),
+      ),
+      (
+        "model",
+        Type::string_with(Options::new().set("minLength", 1)),
+      ),
+      ("cost", model_cost_schema()),
+    ],
+    desc("An Anthropic server-side refusal fallback model with local pricing metadata."),
+  )
 }
 
 /// `optionalCompatBoolean(options)`; the TS also writes it inline as
 /// `Type.Optional(Type.Boolean(options))`.
 fn optional_compat_boolean(options: Options) -> TSchema {
-    Type::optional(Type::boolean_with(options))
+  Type::optional(Type::boolean_with(options))
 }
 
 /// `optionalSessionAffinityFormat(options)`.
 fn optional_session_affinity_format(options: Options) -> TSchema {
-    Type::optional(session_affinity_format(options))
+  Type::optional(session_affinity_format(options))
 }
 
 #[allow(clippy::too_many_lines)] // One TS schema literal, ported property by property.
 fn openai_completions_compat_properties() -> Properties {
-    vec![
+  vec![
         (
             "supportsStore",
             optional_compat_boolean(desc(
@@ -503,7 +503,7 @@ fn openai_completions_compat_properties() -> Properties {
 /// `OpenAICompletionsCompatSchema`.
 #[must_use]
 pub fn openai_completions_compat_schema() -> TSchema {
-    Type::object_with(
+  Type::object_with(
         openai_completions_compat_properties(),
         compat_options(
             "Compatibility settings for OpenAI-compatible completions APIs. Use this to override URL-based auto-detection for custom providers.",
@@ -512,7 +512,7 @@ pub fn openai_completions_compat_schema() -> TSchema {
 }
 
 fn openai_responses_compat_properties() -> Properties {
-    vec![
+  vec![
         (
             "supportsDeveloperRole",
             optional_compat_boolean(desc_default(
@@ -587,21 +587,21 @@ fn openai_responses_compat_properties() -> Properties {
 /// `OpenAIResponsesCompatSchema`.
 #[must_use]
 pub fn openai_responses_compat_schema() -> TSchema {
-    Type::object_with(
-        openai_responses_compat_properties(),
-        compat_options("Compatibility settings for OpenAI Responses APIs."),
-    )
+  Type::object_with(
+    openai_responses_compat_properties(),
+    compat_options("Compatibility settings for OpenAI Responses APIs."),
+  )
 }
 
 fn anthropic_messages_compat_properties() -> Properties {
-    let mut properties = anthropic_messages_request_properties();
-    properties.extend(anthropic_messages_conversation_properties());
-    properties
+  let mut properties = anthropic_messages_request_properties();
+  properties.extend(anthropic_messages_conversation_properties());
+  properties
 }
 
 /// Request-shape settings (tools, caching, sampling, thinking format).
 fn anthropic_messages_request_properties() -> Properties {
-    vec![
+  vec![
         (
             "supportsEagerToolInputStreaming",
             optional_compat_boolean(desc_default(
@@ -672,7 +672,7 @@ fn anthropic_messages_request_properties() -> Properties {
 /// Conversation-level controls (per-message effort, thinking binding, mid-conversation
 /// messages, fallbacks).
 fn anthropic_messages_conversation_properties() -> Properties {
-    vec![
+  vec![
         (
             "supportsMidConvoEffort",
             optional_compat_boolean(desc_default(
@@ -725,33 +725,33 @@ fn anthropic_messages_conversation_properties() -> Properties {
 /// `AnthropicMessagesCompatSchema`.
 #[must_use]
 pub fn anthropic_messages_compat_schema() -> TSchema {
-    Type::object_with(
-        anthropic_messages_compat_properties(),
-        compat_options("Compatibility settings for Anthropic Messages-compatible APIs."),
-    )
+  Type::object_with(
+    anthropic_messages_compat_properties(),
+    compat_options("Compatibility settings for Anthropic Messages-compatible APIs."),
+  )
 }
 
 fn bedrock_compat_properties() -> Properties {
-    vec![(
-        "supportsStrictMode",
-        optional_compat_boolean(desc_default(
-            "Whether the model supports Bedrock strict tool schemas.",
-            false,
-        )),
-    )]
+  vec![(
+    "supportsStrictMode",
+    optional_compat_boolean(desc_default(
+      "Whether the model supports Bedrock strict tool schemas.",
+      false,
+    )),
+  )]
 }
 
 /// `BedrockCompatSchema`.
 #[must_use]
 pub fn bedrock_compat_schema() -> TSchema {
-    Type::object_with(
-        bedrock_compat_properties(),
-        compat_options("Compatibility settings for Amazon Bedrock models."),
-    )
+  Type::object_with(
+    bedrock_compat_properties(),
+    compat_options("Compatibility settings for Amazon Bedrock models."),
+  )
 }
 
 fn mistral_conversations_compat_properties() -> Properties {
-    vec![(
+  vec![(
         "supportsMidConvoSystemMessages",
         optional_compat_boolean(desc_default(
             "Whether the exact model accepts system messages after the conversation has started. When false, later system messages are folded into the leading system message.",
@@ -762,7 +762,7 @@ fn mistral_conversations_compat_properties() -> Properties {
 
 /// `ProviderCompatPropertyOverrides`.
 fn provider_compat_property_overrides() -> Properties {
-    vec![
+  vec![
         (
             "supportsDeveloperRole",
             optional_compat_boolean(desc(
@@ -821,117 +821,117 @@ fn provider_compat_property_overrides() -> Properties {
 /// When a duplicate property has no override, or an override resolves no duplicate (the TS
 /// throws at module load).
 fn merge_compat_properties(property_groups: Vec<Properties>, overrides: Properties) -> Properties {
-    let has_override = |name: &str| overrides.iter().any(|(key, _)| *key == name);
-    let mut merged = IndexMap::new();
-    let mut duplicates: Vec<&'static str> = Vec::new();
+  let has_override = |name: &str| overrides.iter().any(|(key, _)| *key == name);
+  let mut merged = IndexMap::new();
+  let mut duplicates: Vec<&'static str> = Vec::new();
 
-    for properties in property_groups {
-        for (name, schema) in properties {
-            // An insert over an existing key replaces its value in place, so
-            // the property keeps the slot the first group gave it.
-            if merged.insert(name, schema).is_some() {
-                duplicates.push(name);
-                assert!(
-                    has_override(name),
-                    "Duplicate compatibility schema property requires an override: {name}"
-                );
-            }
-        }
-    }
-
-    for (name, _) in &overrides {
+  for properties in property_groups {
+    for (name, schema) in properties {
+      // An insert over an existing key replaces its value in place, so
+      // the property keeps the slot the first group gave it.
+      if merged.insert(name, schema).is_some() {
+        duplicates.push(name);
         assert!(
-            duplicates.contains(name),
-            "Compatibility schema override does not resolve a duplicate property: {name}"
+          has_override(name),
+          "Duplicate compatibility schema property requires an override: {name}"
         );
+      }
     }
+  }
 
-    // `{ ...merged, ...overrides }`: every override names an existing key, so it keeps its slot.
-    merged.extend(overrides);
-    merged.into_iter().collect()
+  for (name, _) in &overrides {
+    assert!(
+      duplicates.contains(name),
+      "Compatibility schema override does not resolve a duplicate property: {name}"
+    );
+  }
+
+  // `{ ...merged, ...overrides }`: every override names an existing key, so it keeps its slot.
+  merged.extend(overrides);
+  merged.into_iter().collect()
 }
 
 /// `ProviderCompatSchema`.
 #[must_use]
 pub fn provider_compat_schema() -> TSchema {
-    // `CompatSchemasByApi` order: openai-completions, openai-responses, anthropic-messages,
-    // bedrock-converse-stream, mistral-conversations.
-    let properties = merge_compat_properties(
-        vec![
-            openai_completions_compat_properties(),
-            openai_responses_compat_properties(),
-            anthropic_messages_compat_properties(),
-            bedrock_compat_properties(),
-            mistral_conversations_compat_properties(),
-        ],
-        provider_compat_property_overrides(),
-    );
-    Type::object_with(
-        properties,
-        compat_options("Provider and model compatibility overrides."),
-    )
+  // `CompatSchemasByApi` order: openai-completions, openai-responses, anthropic-messages,
+  // bedrock-converse-stream, mistral-conversations.
+  let properties = merge_compat_properties(
+    vec![
+      openai_completions_compat_properties(),
+      openai_responses_compat_properties(),
+      anthropic_messages_compat_properties(),
+      bedrock_compat_properties(),
+      mistral_conversations_compat_properties(),
+    ],
+    provider_compat_property_overrides(),
+  );
+  Type::object_with(
+    properties,
+    compat_options("Provider and model compatibility overrides."),
+  )
 }
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+  use serde_json::json;
 
-    use super::*;
+  use super::*;
 
-    /// `Compile(schema).Default({})`: each top-level property's `default`.
-    fn default_of(schema: &TSchema, name: &str) -> Option<JsonValue> {
-        schema.json()["properties"][name].get("default").cloned()
+  /// `Compile(schema).Default({})`: each top-level property's `default`.
+  fn default_of(schema: &TSchema, name: &str) -> Option<JsonValue> {
+    schema.json()["properties"][name].get("default").cloned()
+  }
+
+  #[test]
+  fn preserves_property_types_in_the_provider_superset() {
+    let schema = provider_compat_schema();
+    assert!(schema.json().get("required").is_none());
+    assert_eq!(
+      schema.json()["properties"]["supportsStore"]["type"],
+      json!("boolean")
+    );
+    assert_eq!(
+      schema.json()["properties"]["sessionAffinityFormat"]["anyOf"],
+      json!([
+          { "type": "string", "const": "openai" },
+          { "type": "string", "const": "openai-nosession" },
+          { "type": "string", "const": "openrouter" }
+      ])
+    );
+  }
+
+  #[test]
+  fn preserves_api_specific_defaults() {
+    let completions = openai_completions_compat_schema();
+    assert_eq!(default_of(&completions, "thinkingFormat"), None);
+    assert_eq!(default_of(&completions, "supportsLongCacheRetention"), None);
+    assert_eq!(
+      default_of(&openai_responses_compat_schema(), "supportsDeveloperRole"),
+      Some(json!(true))
+    );
+    let anthropic = anthropic_messages_compat_schema();
+    assert_eq!(default_of(&anthropic, "sendSessionAffinityHeaders"), None);
+    assert_eq!(
+      default_of(&anthropic, "supportsLongCacheRetention"),
+      Some(json!(true))
+    );
+    assert_eq!(
+      default_of(&bedrock_compat_schema(), "supportsStrictMode"),
+      Some(json!(false))
+    );
+  }
+
+  #[test]
+  fn does_not_assign_api_specific_defaults_to_the_provider_superset() {
+    let schema = provider_compat_schema();
+    for name in [
+      "supportsDeveloperRole",
+      "sendSessionAffinityHeaders",
+      "supportsLongCacheRetention",
+      "supportsStrictMode",
+    ] {
+      assert_eq!(default_of(&schema, name), None, "{name}");
     }
-
-    #[test]
-    fn preserves_property_types_in_the_provider_superset() {
-        let schema = provider_compat_schema();
-        assert!(schema.json().get("required").is_none());
-        assert_eq!(
-            schema.json()["properties"]["supportsStore"]["type"],
-            json!("boolean")
-        );
-        assert_eq!(
-            schema.json()["properties"]["sessionAffinityFormat"]["anyOf"],
-            json!([
-                { "type": "string", "const": "openai" },
-                { "type": "string", "const": "openai-nosession" },
-                { "type": "string", "const": "openrouter" }
-            ])
-        );
-    }
-
-    #[test]
-    fn preserves_api_specific_defaults() {
-        let completions = openai_completions_compat_schema();
-        assert_eq!(default_of(&completions, "thinkingFormat"), None);
-        assert_eq!(default_of(&completions, "supportsLongCacheRetention"), None);
-        assert_eq!(
-            default_of(&openai_responses_compat_schema(), "supportsDeveloperRole"),
-            Some(json!(true))
-        );
-        let anthropic = anthropic_messages_compat_schema();
-        assert_eq!(default_of(&anthropic, "sendSessionAffinityHeaders"), None);
-        assert_eq!(
-            default_of(&anthropic, "supportsLongCacheRetention"),
-            Some(json!(true))
-        );
-        assert_eq!(
-            default_of(&bedrock_compat_schema(), "supportsStrictMode"),
-            Some(json!(false))
-        );
-    }
-
-    #[test]
-    fn does_not_assign_api_specific_defaults_to_the_provider_superset() {
-        let schema = provider_compat_schema();
-        for name in [
-            "supportsDeveloperRole",
-            "sendSessionAffinityHeaders",
-            "supportsLongCacheRetention",
-            "supportsStrictMode",
-        ] {
-            assert_eq!(default_of(&schema, name), None, "{name}");
-        }
-    }
+  }
 }

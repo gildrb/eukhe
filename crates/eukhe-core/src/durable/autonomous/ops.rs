@@ -21,10 +21,10 @@ use crate::durable::workflow::unsettled_runs;
 ///
 /// The read did not finish (the runtime is shutting down).
 pub async fn budget_report(budget: &Arc<BudgetGate>) -> SessionResult<Option<BudgetReport>> {
-    let gate = Arc::clone(budget);
-    tokio::task::spawn_blocking(move || gate.report())
-        .await
-        .map_err(SessionError::other)
+  let gate = Arc::clone(budget);
+  tokio::task::spawn_blocking(move || gate.report())
+    .await
+    .map_err(SessionError::other)
 }
 
 /// The conversation `conversation_id` of `harness`.
@@ -33,16 +33,14 @@ pub async fn budget_report(budget: &Arc<BudgetGate>) -> SessionResult<Option<Bud
 ///
 /// Read failures, or no such conversation.
 pub(crate) async fn conversation_of(
-    harness: &Harness,
-    conversation_id: ConversationId,
-    cx: &Context,
+  harness: &Harness,
+  conversation_id: ConversationId,
+  cx: &Context,
 ) -> SessionResult<Conversation> {
-    harness
-        .conversation(conversation_id, cx)
-        .await?
-        .ok_or_else(|| {
-            SessionError::error(format!("Conversation {conversation_id} does not exist"))
-        })
+  harness
+    .conversation(conversation_id, cx)
+    .await?
+    .ok_or_else(|| SessionError::error(format!("Conversation {conversation_id} does not exist")))
 }
 
 /// Whether queued user input owns the next boundary (old
@@ -52,39 +50,43 @@ pub(crate) async fn conversation_of(
 ///
 /// Read failures.
 pub(crate) async fn user_input_queued(
-    reader: &(impl DocumentReader + ?Sized),
-    conversation_id: ConversationId,
-    cx: &Context,
+  reader: &(impl DocumentReader + ?Sized),
+  conversation_id: ConversationId,
+  cx: &Context,
 ) -> SessionResult<bool> {
-    let inbox: InboxState = read_doc(reader, &INBOX_DOC, conversation_id, cx)
-        .await?
-        .unwrap_or_default();
-    Ok(inbox.items.iter().any(|item| match item {
-        InboxItem::Steer { .. } | InboxItem::FollowUp { .. } => true,
-        InboxItem::Write { .. } => false,
-    }))
+  let inbox: InboxState = read_doc(reader, &INBOX_DOC, conversation_id, cx)
+    .await?
+    .unwrap_or_default();
+  Ok(inbox.items.iter().any(|item| match item {
+    InboxItem::Steer { .. } | InboxItem::FollowUp { .. } => true,
+    InboxItem::Write { .. } => false,
+  }))
 }
 
 /// Queued input owns the next boundary; children and workflow runs hold it
 /// until their report. Stop reading as soon as the boundary is taken.
 pub(crate) async fn continuation_held(
-    reader: &impl DocumentReader,
-    conversation_id: ConversationId,
-    cx: &Context,
+  reader: &impl DocumentReader,
+  conversation_id: ConversationId,
+  cx: &Context,
 ) -> SessionResult<bool> {
-    Ok(user_input_queued(reader, conversation_id, cx).await?
-        || has_unsettled_children(reader, conversation_id, cx).await?
-        || unsettled_runs(reader, conversation_id, cx).await?.count > 0)
+  Ok(
+    user_input_queued(reader, conversation_id, cx).await?
+      || has_unsettled_children(reader, conversation_id, cx).await?
+      || unsettled_runs(reader, conversation_id, cx).await?.count > 0,
+  )
 }
 
 /// The first input identifies a run for both Director progress checks.
 pub(crate) async fn run_input(
-    reader: &impl DocumentReader,
-    conversation_id: ConversationId,
-    cx: &Context,
+  reader: &impl DocumentReader,
+  conversation_id: ConversationId,
+  cx: &Context,
 ) -> SessionResult<Option<SubmissionId>> {
-    Ok(read_doc(reader, &LIVE_DOC, conversation_id, cx)
-        .await?
-        .and_then(|live| live.run)
-        .and_then(|run| run.inputs.first().copied()))
+  Ok(
+    read_doc(reader, &LIVE_DOC, conversation_id, cx)
+      .await?
+      .and_then(|live| live.run)
+      .and_then(|run| run.inputs.first().copied()),
+  )
 }

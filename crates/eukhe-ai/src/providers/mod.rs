@@ -110,30 +110,30 @@ type Baselines = HashMap<&'static str, Arc<[AnyModel]>>;
 /// generated catalogs once per process: every `Models` collection (one per
 /// session open) shares it instead of deep-cloning the catalog.
 pub(crate) fn builtin_baseline(
-    id: &'static str,
-    build: impl FnOnce() -> Vec<AnyModel>,
+  id: &'static str,
+  build: impl FnOnce() -> Vec<AnyModel>,
 ) -> Arc<[AnyModel]> {
-    static BASELINES: LazyLock<Mutex<Baselines>> = LazyLock::new(Mutex::default);
-    let mut baselines = BASELINES.lock().unwrap_or_else(PoisonError::into_inner);
-    Arc::clone(baselines.entry(id).or_insert_with(|| build().into()))
+  static BASELINES: LazyLock<Mutex<Baselines>> = LazyLock::new(Mutex::default);
+  let mut baselines = BASELINES.lock().unwrap_or_else(PoisonError::into_inner);
+  Arc::clone(baselines.entry(id).or_insert_with(|| build().into()))
 }
 
 /// A generated chat catalog as provider models (TS
 /// `Object.values(X_MODELS)`).
 pub(crate) fn chat_models(catalog: &ChatModelCatalog) -> Vec<AnyModel> {
-    catalog.values().cloned().map(AnyModel::Chat).collect()
+  catalog.values().cloned().map(AnyModel::Chat).collect()
 }
 
 /// A generated image catalog as provider models.
 pub(crate) fn image_models(catalog: &ImageModelCatalog) -> Vec<AnyModel> {
-    catalog.values().cloned().map(AnyModel::Image).collect()
+  catalog.values().cloned().map(AnyModel::Image).collect()
 }
 
 /// A generated classifier catalog as provider models.
 pub(crate) fn classifier_models(catalog: &ClassifierModelCatalog) -> Vec<AnyModel> {
-    catalog
-        .values()
-        .cloned()
-        .map(AnyModel::Classifier)
-        .collect()
+  catalog
+    .values()
+    .cloned()
+    .map(AnyModel::Classifier)
+    .collect()
 }

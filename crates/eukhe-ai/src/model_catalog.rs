@@ -39,36 +39,36 @@ pub type ClassifierModelCatalog = IndexMap<String, ClassifierModel>;
 /// every one.
 #[must_use]
 pub fn parse_model_groups(json: &'static str) -> ModelGroups {
-    serde_json::from_str(json).expect("generated provider data is a JSON object of model groups")
+  serde_json::from_str(json).expect("generated provider data is a JSON object of model groups")
 }
 
 /// The fields a catalog selects a model by. A model whose head does not
 /// parse (no type, an unknown type, no string id) is in no catalog.
 #[derive(Deserialize)]
 struct ModelHead<'a> {
-    #[serde(rename = "type")]
-    model_type: ModelType,
-    #[serde(borrow)]
-    id: Cow<'a, str>,
+  #[serde(rename = "type")]
+  model_type: ModelType,
+  #[serde(borrow)]
+  id: Cow<'a, str>,
 }
 
 fn flatten_model_catalog<T: DeserializeOwned>(
-    groups: &ModelGroups,
-    model_type: ModelType,
+  groups: &ModelGroups,
+  model_type: ModelType,
 ) -> IndexMap<String, T> {
-    groups
-        .values()
-        .flat_map(IndexMap::values)
-        .filter_map(|model| {
-            let head: ModelHead = serde_json::from_str(model.get()).ok()?;
-            (head.model_type == model_type).then(|| {
-                let parsed: T = serde_json::from_str(model.get()).unwrap_or_else(|error| {
-                    panic!("generated catalog model {} is invalid: {error}", head.id)
-                });
-                (head.id.into_owned(), parsed)
-            })
-        })
-        .collect()
+  groups
+    .values()
+    .flat_map(IndexMap::values)
+    .filter_map(|model| {
+      let head: ModelHead = serde_json::from_str(model.get()).ok()?;
+      (head.model_type == model_type).then(|| {
+        let parsed: T = serde_json::from_str(model.get()).unwrap_or_else(|error| {
+          panic!("generated catalog model {} is invalid: {error}", head.id)
+        });
+        (head.id.into_owned(), parsed)
+      })
+    })
+    .collect()
 }
 
 /// Chat models of `groups` keyed by id.
@@ -78,7 +78,7 @@ fn flatten_model_catalog<T: DeserializeOwned>(
 /// Panics when a generated chat entry does not match the chat model shape.
 #[must_use]
 pub fn flatten_chat_model_catalog(_provider: &str, groups: &ModelGroups) -> ChatModelCatalog {
-    flatten_model_catalog(groups, ModelType::Chat)
+  flatten_model_catalog(groups, ModelType::Chat)
 }
 
 /// Image models of `groups` keyed by id.
@@ -88,7 +88,7 @@ pub fn flatten_chat_model_catalog(_provider: &str, groups: &ModelGroups) -> Chat
 /// Panics when a generated image entry does not match the image model shape.
 #[must_use]
 pub fn flatten_image_model_catalog(_provider: &str, groups: &ModelGroups) -> ImageModelCatalog {
-    flatten_model_catalog(groups, ModelType::Image)
+  flatten_model_catalog(groups, ModelType::Image)
 }
 
 /// Classifier models of `groups` keyed by id.
@@ -99,8 +99,8 @@ pub fn flatten_image_model_catalog(_provider: &str, groups: &ModelGroups) -> Ima
 /// model shape.
 #[must_use]
 pub fn flatten_classifier_model_catalog(
-    _provider: &str,
-    groups: &ModelGroups,
+  _provider: &str,
+  groups: &ModelGroups,
 ) -> ClassifierModelCatalog {
-    flatten_model_catalog(groups, ModelType::Classifier)
+  flatten_model_catalog(groups, ModelType::Classifier)
 }

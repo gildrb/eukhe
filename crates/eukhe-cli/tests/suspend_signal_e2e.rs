@@ -9,12 +9,12 @@
 // parse_positive_u32 lacking its u32::MAX bound, is flagged in the lane
 // dossier for the conductor).
 #![allow(
-    clippy::large_futures,
-    clippy::too_many_lines,
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss
+  clippy::large_futures,
+  clippy::too_many_lines,
+  clippy::cast_possible_truncation,
+  clippy::cast_possible_wrap,
+  clippy::cast_sign_loss,
+  clippy::cast_precision_loss
 )]
 
 //! Real-signal e2e for the `app.suspend` cycle (TS `handleCtrlZ`): the
@@ -87,17 +87,17 @@ const CHILD_SOCKET_ENV: &str = "EUKHE_SUSPEND_CHILD_SOCKET";
 static WIRE_LOG: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 fn log_wire(frame: &str) {
-    WIRE_LOG
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .push(frame.to_string());
+  WIRE_LOG
+    .lock()
+    .unwrap_or_else(std::sync::PoisonError::into_inner)
+    .push(frame.to_string());
 }
 
 fn wire_log_dump() -> String {
-    WIRE_LOG
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .join("\n")
+  WIRE_LOG
+    .lock()
+    .unwrap_or_else(std::sync::PoisonError::into_inner)
+    .join("\n")
 }
 
 /// The child half of the e2e: runs the real interactive loop in terminal
@@ -107,21 +107,21 @@ fn wire_log_dump() -> String {
 /// (ctrl+g passes VISUAL through the env).
 #[test]
 fn suspend_child_mode() {
-    let Ok(socket) = std::env::var(CHILD_SOCKET_ENV) else {
-        return;
-    };
-    let options = child_options(PathBuf::from(socket));
-    // A current-thread runtime keeps the child at two threads (the loop
-    // plus the terminal reader): a multithreaded runtime's parked workers
-    // can lose their futex wakeups across a group stop/continue, which
-    // starves the resume mid-path (observed as the resumed child never
-    // writing its re-apply bytes; the product behavior itself is
-    // correct — verified under strace).
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("tokio runtime");
-    let _ = runtime.block_on(run_interactive(options, UiMode::Terminal));
+  let Ok(socket) = std::env::var(CHILD_SOCKET_ENV) else {
+    return;
+  };
+  let options = child_options(PathBuf::from(socket));
+  // A current-thread runtime keeps the child at two threads (the loop
+  // plus the terminal reader): a multithreaded runtime's parked workers
+  // can lose their futex wakeups across a group stop/continue, which
+  // starves the resume mid-path (observed as the resumed child never
+  // writing its re-apply bytes; the product behavior itself is
+  // correct — verified under strace).
+  let runtime = tokio::runtime::Builder::new_current_thread()
+    .enable_all()
+    .build()
+    .expect("tokio runtime");
+  let _ = runtime.block_on(run_interactive(options, UiMode::Terminal));
 }
 
 /// The two pty harnesses serialize: each drives process-group signals and
@@ -133,18 +133,18 @@ static HARNESS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// The real-signal stop/continue cycle runs in that class; without one
 /// the test skips with a loud note instead of running.
 fn sigtstp_session_runner() -> bool {
-    // tcgetpgrp on fd 0 answers "does this runner's stdin sit on a
-    // session's controlling terminal": a pipe or /dev/null stdin and a
-    // tty without a foreground process group both read as errors.
-    if nix::unistd::tcgetpgrp(std::io::stdin()).is_err() {
-        eprintln!(
-            "no controlling-terminal session on the runner (tcgetpgrp(fd 0) \
+  // tcgetpgrp on fd 0 answers "does this runner's stdin sit on a
+  // session's controlling terminal": a pipe or /dev/null stdin and a
+  // tty without a foreground process group both read as errors.
+  if nix::unistd::tcgetpgrp(std::io::stdin()).is_err() {
+    eprintln!(
+      "no controlling-terminal session on the runner (tcgetpgrp(fd 0) \
              failed); skipping the tests that need one to drive the \
              stop/continue signal cycle"
-        );
-        return false;
-    }
-    true
+    );
+    return false;
+  }
+  true
 }
 
 /// Whether the runner had a controlling-terminal session, sampled once
@@ -153,111 +153,111 @@ fn sigtstp_session_runner() -> bool {
 /// one the tests skip before the setsid: nextest starts every test as a
 /// process-group leader, and setsid fails (EPERM) for a group leader.
 fn lead_fresh_session() -> bool {
-    static HAD_CTTY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *HAD_CTTY.get_or_init(|| {
-        if !sigtstp_session_runner() {
-            return false;
-        }
-        if let Err(error) = nix::unistd::setsid() {
-            panic!("the harness could not start a fresh session: {error}");
-        }
-        true
-    })
+  static HAD_CTTY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+  *HAD_CTTY.get_or_init(|| {
+    if !sigtstp_session_runner() {
+      return false;
+    }
+    if let Err(error) = nix::unistd::setsid() {
+      panic!("the harness could not start a fresh session: {error}");
+    }
+    true
+  })
 }
 
 #[test]
 fn ctrl_z_releases_the_modes_stops_and_sigcont_re_applies() {
-    if !lead_fresh_session() {
-        return;
-    }
-    // The runner leads a fresh session with no controlling terminal (a
-    // new session gets none until TIOCSCTTY), and spawn_child then
-    // moves the child into its own process group inside it. Both are
-    // the harness contract: the stop/continue cycle needs the child's
-    // group parented inside its session, and the renderer needs the
-    // child's terminal to be the harness pty alone.
-    let _lock = match HARNESS_LOCK.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    };
-    let mut harness = SuspendHarness::start(/*editor*/ None);
+  if !lead_fresh_session() {
+    return;
+  }
+  // The runner leads a fresh session with no controlling terminal (a
+  // new session gets none until TIOCSCTTY), and spawn_child then
+  // moves the child into its own process group inside it. Both are
+  // the harness contract: the stop/continue cycle needs the child's
+  // group parented inside its session, and the renderer needs the
+  // child's terminal to be the harness pty alone.
+  let _lock = match HARNESS_LOCK.lock() {
+    Ok(guard) => guard,
+    Err(poisoned) => poisoned.into_inner(),
+  };
+  let mut harness = SuspendHarness::start(/*editor*/ None);
 
-    // The startup contract: the inline surface arms bracketed paste
-    // before any input is handled.
-    harness.wait_from_start(PASTE_ENABLE, "startup bracketed-paste enable");
+  // The startup contract: the inline surface arms bracketed paste
+  // before any input is handled.
+  harness.wait_from_start(PASTE_ENABLE, "startup bracketed-paste enable");
 
-    // The first mount runs the kitty capability query once (the
-    // once-per-process contract's positive side: the probe exists).
-    harness.wait_from_start(KITTY_QUERY, "the first mount's kitty query");
-    harness.wait_from_start(DOCK_ROW, "the first frame rendered");
+  // The first mount runs the kitty capability query once (the
+  // once-per-process contract's positive side: the probe exists).
+  harness.wait_from_start(KITTY_QUERY, "the first mount's kitty query");
+  harness.wait_from_start(DOCK_ROW, "the first frame rendered");
 
-    // Ctrl+Z: the app.suspend binding. The renderer releases the modes
-    // before the process group stops, so the disable bytes arrive while
-    // the process is still running.
-    let mark_suspend = harness.mark();
-    harness.write(&[0x1a]);
-    harness.wait_from(
-        mark_suspend,
-        PASTE_DISABLE,
-        "suspend bracketed-paste release",
-    );
+  // Ctrl+Z: the app.suspend binding. The renderer releases the modes
+  // before the process group stops, so the disable bytes arrive while
+  // the process is still running.
+  let mark_suspend = harness.mark();
+  harness.write(&[0x1a]);
+  harness.wait_from(
+    mark_suspend,
+    PASTE_DISABLE,
+    "suspend bracketed-paste release",
+  );
 
-    // SIGTSTP (from the app's own kill(0)) stops the process group.
-    wait_for_stopped(
-        harness.child_id(),
-        "the app.suspend cycle stopped the group",
-    );
+  // SIGTSTP (from the app's own kill(0)) stops the process group.
+  wait_for_stopped(
+    harness.child_id(),
+    "the app.suspend cycle stopped the group",
+  );
 
-    // SIGCONT (`fg`): the resume re-applies the terminal modes and paints
-    // a fresh live area below the released one.
-    // Drain the suspend's release to silence first (see
-    // `drain_until_quiet`): the resume's writes must find room in the pty
-    // buffer instead of being dropped by a full one.
-    harness.drain_until_quiet(8);
-    let mark_resume = harness.mark();
-    kill(Pid::from_raw(harness.child_id() as i32), Signal::SIGCONT).expect("SIGCONT");
-    // The post-continue repaint is the deterministic marker on this
-    // harness: this sandbox's pty drops the first post-continue writes
-    // nondeterministically, and the fresh live area always repaints the
-    // dock row.
-    harness.wait_from(
-        mark_resume,
-        DOCK_ROW,
-        "the SIGCONT resume repaints the live area",
-    );
+  // SIGCONT (`fg`): the resume re-applies the terminal modes and paints
+  // a fresh live area below the released one.
+  // Drain the suspend's release to silence first (see
+  // `drain_until_quiet`): the resume's writes must find room in the pty
+  // buffer instead of being dropped by a full one.
+  harness.drain_until_quiet(8);
+  let mark_resume = harness.mark();
+  kill(Pid::from_raw(harness.child_id() as i32), Signal::SIGCONT).expect("SIGCONT");
+  // The post-continue repaint is the deterministic marker on this
+  // harness: this sandbox's pty drops the first post-continue writes
+  // nondeterministically, and the fresh live area always repaints the
+  // dock row.
+  harness.wait_from(
+    mark_resume,
+    DOCK_ROW,
+    "the SIGCONT resume repaints the live area",
+  );
 
-    // The resumed app still runs: typing renders in the editor row (the
-    // inline writer rewrites the whole row, so the text is contiguous).
-    //
-    // The wait is bounded tight: a resume that re-queried kitty leaves
-    // the app reader starved behind crossterm's support check for the
-    // check's whole 2s budget, and the typed bytes only render when it
-    // expires -- the fixed resume leaves the reader free and renders in
-    // well under a second even on a loaded VM.
-    let mark_typed = harness.mark();
-    harness.write(b"typed-after-resume");
-    harness.wait_from_bounded(
-        mark_typed,
-        "typed-after-resume",
-        "the resumed editor renders the typed text",
-        Duration::from_millis(1500),
-    );
+  // The resumed app still runs: typing renders in the editor row (the
+  // inline writer rewrites the whole row, so the text is contiguous).
+  //
+  // The wait is bounded tight: a resume that re-queried kitty leaves
+  // the app reader starved behind crossterm's support check for the
+  // check's whole 2s budget, and the typed bytes only render when it
+  // expires -- the fixed resume leaves the reader free and renders in
+  // well under a second even on a loaded VM.
+  let mark_typed = harness.mark();
+  harness.write(b"typed-after-resume");
+  harness.wait_from_bounded(
+    mark_typed,
+    "typed-after-resume",
+    "the resumed editor renders the typed text",
+    Duration::from_millis(1500),
+  );
 
-    // The regression lock: the resume never re-queries kitty. Drain the
-    // tail so the assertion sees everything the child wrote since the
-    // SIGCONT — the once-per-process probe's query bytes must be absent
-    // from the whole resume (a re-armed probe re-blindes the reader for
-    // its 2s support check; the byte-level evidence of the fix is that
-    // the query appears exactly once, on the first mount).
-    harness.drain_until_quiet(4);
-    let resume_region = harness.region_since(mark_resume);
-    assert!(
-        find_subsequence(&resume_region, KITTY_QUERY.as_bytes()).is_none(),
-        "the SIGCONT resume re-queried the kitty protocol; the query is \
+  // The regression lock: the resume never re-queries kitty. Drain the
+  // tail so the assertion sees everything the child wrote since the
+  // SIGCONT — the once-per-process probe's query bytes must be absent
+  // from the whole resume (a re-armed probe re-blindes the reader for
+  // its 2s support check; the byte-level evidence of the fix is that
+  // the query appears exactly once, on the first mount).
+  harness.drain_until_quiet(4);
+  let resume_region = harness.region_since(mark_resume);
+  assert!(
+    find_subsequence(&resume_region, KITTY_QUERY.as_bytes()).is_none(),
+    "the SIGCONT resume re-queried the kitty protocol; the query is \
          once-per-process and must not run again"
-    );
+  );
 
-    harness.finish();
+  harness.finish();
 }
 
 /// Real-tty e2e for `app.editor.external` (TS `openExternalEditor`,
@@ -268,259 +268,259 @@ fn ctrl_z_releases_the_modes_stops_and_sigcont_re_applies() {
 /// wrapped second line).
 #[test]
 fn ctrl_g_hands_the_terminal_to_the_external_editor() {
-    use std::os::unix::fs::PermissionsExt;
+  use std::os::unix::fs::PermissionsExt;
 
-    // The same harness contract as the suspend cycle (see
-    // `lead_fresh_session`): the child's raw-mode enable must land on
-    // the harness pty alone, never on a session controlling terminal.
-    lead_fresh_session();
-    let _lock = match HARNESS_LOCK.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    };
-    // The editor stand-in: writes one line (with the editor-world trailing
-    // newline) to the temp file it is handed. It first SIGINTs its own
-    // process group — what a cooked-mode editor wrapper (code --wait,
-    // subl -w) does on Ctrl+C — proving the TUI's SIGINT shield: without
-    // it the product child dies and the edit never lands. The script
-    // ignores the signal itself; the product child runs in its own group,
-    // so the runner never sees it.
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let editor = dir.path().join("editor.sh");
-    std::fs::write(
-        &editor,
-        "#!/bin/sh\ntrap '' INT\nkill -INT 0\nprintf 'edited externally\n' > \"$1\"\n",
-    )
-    .expect("write editor script");
-    std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o755))
-        .expect("chmod editor script");
-    let mut harness = SuspendHarness::start(Some(&editor));
+  // The same harness contract as the suspend cycle (see
+  // `lead_fresh_session`): the child's raw-mode enable must land on
+  // the harness pty alone, never on a session controlling terminal.
+  lead_fresh_session();
+  let _lock = match HARNESS_LOCK.lock() {
+    Ok(guard) => guard,
+    Err(poisoned) => poisoned.into_inner(),
+  };
+  // The editor stand-in: writes one line (with the editor-world trailing
+  // newline) to the temp file it is handed. It first SIGINTs its own
+  // process group — what a cooked-mode editor wrapper (code --wait,
+  // subl -w) does on Ctrl+C — proving the TUI's SIGINT shield: without
+  // it the product child dies and the edit never lands. The script
+  // ignores the signal itself; the product child runs in its own group,
+  // so the runner never sees it.
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let editor = dir.path().join("editor.sh");
+  std::fs::write(
+    &editor,
+    "#!/bin/sh\ntrap '' INT\nkill -INT 0\nprintf 'edited externally\n' > \"$1\"\n",
+  )
+  .expect("write editor script");
+  std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o755))
+    .expect("chmod editor script");
+  let mut harness = SuspendHarness::start(Some(&editor));
 
-    harness.wait_from_start(PASTE_ENABLE, "startup bracketed-paste enable");
+  harness.wait_from_start(PASTE_ENABLE, "startup bracketed-paste enable");
 
-    // The first complete frame is the readiness marker: keystrokes that
-    // arrive earlier race the child's kitty capability probe, which
-    // still owns the event reader in the startup window.
-    harness.wait_from_start(DOCK_ROW, "the first frame rendered");
+  // The first complete frame is the readiness marker: keystrokes that
+  // arrive earlier race the child's kitty capability probe, which
+  // still owns the event reader in the startup window.
+  harness.wait_from_start(DOCK_ROW, "the first frame rendered");
 
-    // A draft in the editor row.
-    let mark_draft = harness.mark();
-    harness.write(b"draft");
-    harness.wait_from(mark_draft, "draft", "the draft rendered in the editor");
+  // A draft in the editor row.
+  let mark_draft = harness.mark();
+  harness.write(b"draft");
+  harness.wait_from(mark_draft, "draft", "the draft rendered in the editor");
 
-    // ctrl+g: the editor child runs on the handed-over terminal and the
-    // resumed repaint shows the saved text.
-    let mark_edit = harness.mark();
-    harness.write(&[0x07]);
-    harness.wait_from(
-        mark_edit,
-        "edited externally",
-        "the editor child's text replaced the draft",
-    );
+  // ctrl+g: the editor child runs on the handed-over terminal and the
+  // resumed repaint shows the saved text.
+  let mark_edit = harness.mark();
+  harness.write(&[0x07]);
+  harness.wait_from(
+    mark_edit,
+    "edited externally",
+    "the editor child's text replaced the draft",
+  );
 
-    // The strip proof: one trailing newline was removed, so a typed key
-    // lands on the edited line itself. A leftover newline puts it on a
-    // second editor row and this wait misses its bound.
-    let mark_typed = harness.mark();
-    harness.write(b"x");
-    harness.wait_from_bounded(
-        mark_typed,
-        "edited externallyx",
-        "the typed key joined the single-line edit",
-        Duration::from_secs(10),
-    );
+  // The strip proof: one trailing newline was removed, so a typed key
+  // lands on the edited line itself. A leftover newline puts it on a
+  // second editor row and this wait misses its bound.
+  let mark_typed = harness.mark();
+  harness.write(b"x");
+  harness.wait_from_bounded(
+    mark_typed,
+    "edited externallyx",
+    "the typed key joined the single-line edit",
+    Duration::from_secs(10),
+  );
 
-    harness.finish();
+  harness.finish();
 }
 
 /// One pty-backed product child plus the mock supervisor it attaches to.
 struct SuspendHarness {
-    child: Child,
-    /// The mock-supervisor server thread's join handle (it exits with the
-    /// child's connection).
-    _server: std::thread::JoinHandle<()>,
-    master: PtyReader,
+  child: Child,
+  /// The mock-supervisor server thread's join handle (it exits with the
+  /// child's connection).
+  _server: std::thread::JoinHandle<()>,
+  master: PtyReader,
 }
 
 impl SuspendHarness {
-    fn start(editor: Option<&std::path::Path>) -> SuspendHarness {
-        let dir = tempfile::TempDir::new().expect("temp dir");
-        let socket = dir.path().join("tui.sock");
-        let supervisor = MockSupervisor::bind(&socket);
-        let server = std::thread::spawn(move || supervisor.serve());
+  fn start(editor: Option<&std::path::Path>) -> SuspendHarness {
+    let dir = tempfile::TempDir::new().expect("temp dir");
+    let socket = dir.path().join("tui.sock");
+    let supervisor = MockSupervisor::bind(&socket);
+    let server = std::thread::spawn(move || supervisor.serve());
 
-        let pty = openpty(
-            Some(&Winsize {
-                ws_row: 24,
-                ws_col: 80,
-                ws_xpixel: 0,
-                ws_ypixel: 0,
-            }),
-            None,
-        )
-        .expect("open pty");
+    let pty = openpty(
+      Some(&Winsize {
+        ws_row: 24,
+        ws_col: 80,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+      }),
+      None,
+    )
+    .expect("open pty");
 
-        let child = spawn_child(&socket, &pty.slave, editor);
-        // Leak the temp dir's socket path on purpose: the child needs the
-        // socket for the lifetime of the test, and the whole tree dies
-        // with the child at teardown.
-        std::mem::forget(dir);
-        SuspendHarness {
-            child,
-            _server: server,
-            master: PtyReader::new(pty.master),
-        }
+    let child = spawn_child(&socket, &pty.slave, editor);
+    // Leak the temp dir's socket path on purpose: the child needs the
+    // socket for the lifetime of the test, and the whole tree dies
+    // with the child at teardown.
+    std::mem::forget(dir);
+    SuspendHarness {
+      child,
+      _server: server,
+      master: PtyReader::new(pty.master),
     }
+  }
 
-    fn child_id(&self) -> u32 {
-        self.child.id()
-    }
+  fn child_id(&self) -> u32 {
+    self.child.id()
+  }
 
-    fn mark(&self) -> usize {
-        self.master.mark()
-    }
+  fn mark(&self) -> usize {
+    self.master.mark()
+  }
 
-    fn write(&mut self, payload: &[u8]) {
-        self.master.write(payload);
-    }
+  fn write(&mut self, payload: &[u8]) {
+    self.master.write(payload);
+  }
 
-    fn wait_from_start(&mut self, needle: &str, what: &str) {
-        self.master.wait_from(0, needle, what);
-    }
+  fn wait_from_start(&mut self, needle: &str, what: &str) {
+    self.master.wait_from(0, needle, what);
+  }
 
-    fn wait_from(&mut self, mark: usize, needle: &str, what: &str) {
-        self.master.wait_from(mark, needle, what);
-    }
+  fn wait_from(&mut self, mark: usize, needle: &str, what: &str) {
+    self.master.wait_from(mark, needle, what);
+  }
 
-    fn wait_from_bounded(&mut self, mark: usize, needle: &str, what: &str, bound: Duration) {
-        self.master.wait_from_bounded(mark, needle, what, bound);
-    }
+  fn wait_from_bounded(&mut self, mark: usize, needle: &str, what: &str, bound: Duration) {
+    self.master.wait_from_bounded(mark, needle, what, bound);
+  }
 
-    fn region_since(&self, mark: usize) -> Vec<u8> {
-        self.master.region_since(mark)
-    }
+  fn region_since(&self, mark: usize) -> Vec<u8> {
+    self.master.region_since(mark)
+  }
 
-    fn drain_until_quiet(&mut self, quiet_polls: usize) {
-        self.master.drain_until_quiet(quiet_polls);
-    }
+  fn drain_until_quiet(&mut self, quiet_polls: usize) {
+    self.master.drain_until_quiet(quiet_polls);
+  }
 
-    fn finish(mut self) {
-        let _ = self.child.kill();
-        // Reap the child so no zombie is left behind.
-        let _ = self.child.wait();
-    }
+  fn finish(mut self) {
+    let _ = self.child.kill();
+    // Reap the child so no zombie is left behind.
+    let _ = self.child.wait();
+  }
 }
 
 /// Non-blocking reader over the pty master, collecting the raw byte
 /// stream the child writes.
 struct PtyReader {
-    file: std::fs::File,
-    output: Vec<u8>,
+  file: std::fs::File,
+  output: Vec<u8>,
 }
 
 impl PtyReader {
-    fn new(master: OwnedFd) -> PtyReader {
-        let fd = master.as_raw_fd();
-        fcntl(fd, F_SETFL(OFlag::O_NONBLOCK)).expect("pty master non-blocking");
-        PtyReader {
-            file: master.into(),
-            output: Vec::new(),
+  fn new(master: OwnedFd) -> PtyReader {
+    let fd = master.as_raw_fd();
+    fcntl(fd, F_SETFL(OFlag::O_NONBLOCK)).expect("pty master non-blocking");
+    PtyReader {
+      file: master.into(),
+      output: Vec::new(),
+    }
+  }
+
+  fn mark(&self) -> usize {
+    self.output.len()
+  }
+
+  /// The bytes collected since the given mark (the region the
+  /// no-re-query assertion inspects).
+  fn region_since(&self, mark: usize) -> Vec<u8> {
+    self.output[mark..].to_vec()
+  }
+
+  fn write(&mut self, payload: &[u8]) {
+    self.file.write_all(payload).expect("write to the pty");
+  }
+
+  /// Read until the master goes quiet for `quiet_polls` consecutive
+  /// polls: the suspend's scrollback flush fills the pty's kernel-side
+  /// buffer, and a resume write that finds it full is silently dropped
+  /// by the pty driver — draining to silence first keeps every resume
+  /// byte (this is the whole difference between the flaky and the
+  /// deterministic harness).
+  fn drain_until_quiet(&mut self, quiet_polls: usize) {
+    let mut quiet = 0;
+    while quiet < quiet_polls {
+      let mut buffer = [0u8; 8192];
+      match self.file.read(&mut buffer) {
+        Ok(0) | Err(_) => quiet += 1,
+        Ok(n) => {
+          self.output.extend_from_slice(&buffer[..n]);
+          quiet = 0;
         }
+      }
+      std::thread::sleep(Duration::from_millis(25));
     }
+  }
 
-    fn mark(&self) -> usize {
-        self.output.len()
-    }
-
-    /// The bytes collected since the given mark (the region the
-    /// no-re-query assertion inspects).
-    fn region_since(&self, mark: usize) -> Vec<u8> {
-        self.output[mark..].to_vec()
-    }
-
-    fn write(&mut self, payload: &[u8]) {
-        self.file.write_all(payload).expect("write to the pty");
-    }
-
-    /// Read until the master goes quiet for `quiet_polls` consecutive
-    /// polls: the suspend's scrollback flush fills the pty's kernel-side
-    /// buffer, and a resume write that finds it full is silently dropped
-    /// by the pty driver — draining to silence first keeps every resume
-    /// byte (this is the whole difference between the flaky and the
-    /// deterministic harness).
-    fn drain_until_quiet(&mut self, quiet_polls: usize) {
-        let mut quiet = 0;
-        while quiet < quiet_polls {
-            let mut buffer = [0u8; 8192];
-            match self.file.read(&mut buffer) {
-                Ok(0) | Err(_) => quiet += 1,
-                Ok(n) => {
-                    self.output.extend_from_slice(&buffer[..n]);
-                    quiet = 0;
-                }
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        }
-    }
-
-    /// Drain the master until the needle appears in the output collected
-    /// since the given mark, bounded by a generous harness deadline
-    /// (attach + first renders).
-    fn wait_from(&mut self, mark: usize, needle: &str, what: &str) {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        loop {
-            if find_subsequence(&self.output[mark..], needle.as_bytes()).is_some() {
-                return;
-            }
-            let mut buffer = [0u8; 8192];
-            let result = self.file.read(&mut buffer);
-            match result {
-                Ok(0) | Err(_) => {}
-                Ok(n) => self.output.extend_from_slice(&buffer[..n]),
-            }
-            if Instant::now() > deadline {
-                let text = String::from_utf8_lossy(&self.output[mark..]);
-                panic!(
+  /// Drain the master until the needle appears in the output collected
+  /// since the given mark, bounded by a generous harness deadline
+  /// (attach + first renders).
+  fn wait_from(&mut self, mark: usize, needle: &str, what: &str) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+      if find_subsequence(&self.output[mark..], needle.as_bytes()).is_some() {
+        return;
+      }
+      let mut buffer = [0u8; 8192];
+      let result = self.file.read(&mut buffer);
+      match result {
+        Ok(0) | Err(_) => {}
+        Ok(n) => self.output.extend_from_slice(&buffer[..n]),
+      }
+      if Instant::now() > deadline {
+        let text = String::from_utf8_lossy(&self.output[mark..]);
+        panic!(
                     "timeout waiting for {what} (needle {needle:?}); wire log:\n{}\npty tail since mark:\n{text}",
                     wire_log_dump()
                 );
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
+      }
+      std::thread::sleep(Duration::from_millis(20));
     }
+  }
 
-    /// `wait_from` with a caller-chosen bound: the paths this pins (the
-    /// resume's input freedom) must answer well inside the bound, while
-    /// the regression they lock out (the re-armed kitty support check's
-    /// 2s event-reader starvation) exceeds it.
-    fn wait_from_bounded(&mut self, mark: usize, needle: &str, what: &str, bound: Duration) {
-        let deadline = Instant::now() + bound;
-        loop {
-            if find_subsequence(&self.output[mark..], needle.as_bytes()).is_some() {
-                return;
-            }
-            let mut buffer = [0u8; 8192];
-            let result = self.file.read(&mut buffer);
-            match result {
-                Ok(0) | Err(_) => {}
-                Ok(n) => self.output.extend_from_slice(&buffer[..n]),
-            }
-            if Instant::now() > deadline {
-                let text = String::from_utf8_lossy(&self.output[mark..]);
-                panic!(
-                    "{what} missed the {bound:?} bound (needle {needle:?}); \
+  /// `wait_from` with a caller-chosen bound: the paths this pins (the
+  /// resume's input freedom) must answer well inside the bound, while
+  /// the regression they lock out (the re-armed kitty support check's
+  /// 2s event-reader starvation) exceeds it.
+  fn wait_from_bounded(&mut self, mark: usize, needle: &str, what: &str, bound: Duration) {
+    let deadline = Instant::now() + bound;
+    loop {
+      if find_subsequence(&self.output[mark..], needle.as_bytes()).is_some() {
+        return;
+      }
+      let mut buffer = [0u8; 8192];
+      let result = self.file.read(&mut buffer);
+      match result {
+        Ok(0) | Err(_) => {}
+        Ok(n) => self.output.extend_from_slice(&buffer[..n]),
+      }
+      if Instant::now() > deadline {
+        let text = String::from_utf8_lossy(&self.output[mark..]);
+        panic!(
+          "{what} missed the {bound:?} bound (needle {needle:?}); \
                      pty tail since mark:\n{text}"
-                );
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        );
+      }
+      std::thread::sleep(Duration::from_millis(10));
     }
+  }
 }
 
 fn find_subsequence(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack
-        .windows(needle.len())
-        .position(|window| window == needle)
+  haystack
+    .windows(needle.len())
+    .position(|window| window == needle)
 }
 
 /// A child process group of this very binary, re-executed in child mode
@@ -533,190 +533,190 @@ fn find_subsequence(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 /// controlling terminal, so no background-group arbitration
 /// (SIGTTIN/SIGTTOU) applies to its I/O across the stop/continue cycle.
 fn spawn_child(
-    socket: &std::path::Path,
-    slave: &OwnedFd,
-    editor: Option<&std::path::Path>,
+  socket: &std::path::Path,
+  slave: &OwnedFd,
+  editor: Option<&std::path::Path>,
 ) -> Child {
-    let mut command = Command::new(std::env::current_exe().expect("test binary"));
-    command
-        .arg("--exact")
-        .arg("suspend_child_mode")
-        .env(CHILD_SOCKET_ENV, socket)
-        .env_remove("TMUX");
-    if let Some(editor) = editor {
-        command.env("VISUAL", editor);
-    }
-    command
-        .stdin(slave_as_stdio(slave))
-        .stdout(slave_as_stdio(slave))
-        .stderr(slave_as_stdio(slave))
-        // Its own process group, inside the runner's session.
-        .process_group(0);
-    command.spawn().expect("spawn child")
+  let mut command = Command::new(std::env::current_exe().expect("test binary"));
+  command
+    .arg("--exact")
+    .arg("suspend_child_mode")
+    .env(CHILD_SOCKET_ENV, socket)
+    .env_remove("TMUX");
+  if let Some(editor) = editor {
+    command.env("VISUAL", editor);
+  }
+  command
+    .stdin(slave_as_stdio(slave))
+    .stdout(slave_as_stdio(slave))
+    .stderr(slave_as_stdio(slave))
+    // Its own process group, inside the runner's session.
+    .process_group(0);
+  command.spawn().expect("spawn child")
 }
 
 fn slave_as_stdio(slave: &OwnedFd) -> Stdio {
-    slave.try_clone().expect("clone pty slave").into()
+  slave.try_clone().expect("clone pty slave").into()
 }
 
 /// Poll the child until SIGTSTP's default disposition stops it.
 fn wait_for_stopped(pid: u32, what: &str) {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        match waitpid(
-            Pid::from_raw(pid as i32),
-            Some(WaitPidFlag::WNOHANG | WaitPidFlag::WUNTRACED),
-        ) {
-            Ok(WaitStatus::Stopped(_, _)) => return,
-            Ok(WaitStatus::Exited(..)) => panic!("{what}: the child exited instead"),
-            _ if Instant::now() > deadline => panic!("timeout waiting for SIGTSTP: {what}"),
-            _ => std::thread::sleep(Duration::from_millis(50)),
-        }
+  let deadline = Instant::now() + Duration::from_secs(10);
+  loop {
+    match waitpid(
+      Pid::from_raw(pid as i32),
+      Some(WaitPidFlag::WNOHANG | WaitPidFlag::WUNTRACED),
+    ) {
+      Ok(WaitStatus::Stopped(_, _)) => return,
+      Ok(WaitStatus::Exited(..)) => panic!("{what}: the child exited instead"),
+      _ if Instant::now() > deadline => panic!("timeout waiting for SIGTSTP: {what}"),
+      _ => std::thread::sleep(Duration::from_millis(50)),
     }
+  }
 }
 
 /// One attached session behind a mock supervisor socket (the same frame
 /// contract the headless e2e harness serves).
 struct MockSupervisor {
-    listener: std::os::unix::net::UnixListener,
+  listener: std::os::unix::net::UnixListener,
 }
 
 impl MockSupervisor {
-    fn bind(socket: &std::path::Path) -> Self {
-        MockSupervisor {
-            listener: std::os::unix::net::UnixListener::bind(socket).expect("bind mock socket"),
-        }
+  fn bind(socket: &std::path::Path) -> Self {
+    MockSupervisor {
+      listener: std::os::unix::net::UnixListener::bind(socket).expect("bind mock socket"),
     }
+  }
 
-    fn serve(self) {
-        let Ok((stream, _)) = self.listener.accept() else {
-            return;
-        };
-        log_wire("[accept] the child connected");
-        let write_stream = stream.try_clone().expect("clone mock socket");
-        let mut writer = write_stream;
-        let mut reader = std::io::BufReader::new(stream);
-        write_json(
+  fn serve(self) {
+    let Ok((stream, _)) = self.listener.accept() else {
+      return;
+    };
+    log_wire("[accept] the child connected");
+    let write_stream = stream.try_clone().expect("clone mock socket");
+    let mut writer = write_stream;
+    let mut reader = std::io::BufReader::new(stream);
+    write_json(
+      &mut writer,
+      &json!({
+          "type": "daemon_hello",
+          "protocol": { "name": "eukhe.daemon", "version": 7 },
+          "serverCapabilities": [],
+          "clientId": "mock",
+      }),
+    );
+    let mut line = String::new();
+    loop {
+      line.clear();
+      match reader.read_line(&mut line) {
+        Ok(0) | Err(_) => break,
+        Ok(_) => {}
+      }
+      log_wire(&format!("[req] {line}"));
+      let Ok(envelope) = serde_json::from_str::<Value>(line.trim()) else {
+        continue;
+      };
+      let id = envelope.get("id").and_then(Value::as_str).unwrap_or("");
+      let command = envelope.get("command").cloned().unwrap_or(Value::Null);
+      let command_type = command
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+      match command_type.as_str() {
+        "create" => {
+          write_json(
             &mut writer,
             &json!({
-                "type": "daemon_hello",
-                "protocol": { "name": "eukhe.daemon", "version": 7 },
-                "serverCapabilities": [],
-                "clientId": "mock",
+                "type": "response",
+                "id": id,
+                "command": "create",
+                "success": true,
+                "data": {
+                    "activeSessionId": "s1",
+                    "id": "s1",
+                    "sessionId": "sess-1",
+                    "sessionFile": "/tmp/sess-1.jsonl",
+                },
             }),
-        );
-        let mut line = String::new();
-        loop {
-            line.clear();
-            match reader.read_line(&mut line) {
-                Ok(0) | Err(_) => break,
-                Ok(_) => {}
-            }
-            log_wire(&format!("[req] {line}"));
-            let Ok(envelope) = serde_json::from_str::<Value>(line.trim()) else {
-                continue;
-            };
-            let id = envelope.get("id").and_then(Value::as_str).unwrap_or("");
-            let command = envelope.get("command").cloned().unwrap_or(Value::Null);
-            let command_type = command
-                .get("type")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            match command_type.as_str() {
-                "create" => {
-                    write_json(
-                        &mut writer,
-                        &json!({
-                            "type": "response",
-                            "id": id,
-                            "command": "create",
-                            "success": true,
-                            "data": {
-                                "activeSessionId": "s1",
-                                "id": "s1",
-                                "sessionId": "sess-1",
-                                "sessionFile": "/tmp/sess-1.jsonl",
-                            },
-                        }),
-                    );
-                }
-                "attach" => {
-                    write_json(&mut writer, &attach_data(id));
-                }
-                _ => {
-                    write_json(
-                        &mut writer,
-                        &json!({
-                            "type": "response",
-                            "id": id,
-                            "command": command_type,
-                            "success": true,
-                            "data": {},
-                        }),
-                    );
-                }
-            }
+          );
         }
+        "attach" => {
+          write_json(&mut writer, &attach_data(id));
+        }
+        _ => {
+          write_json(
+            &mut writer,
+            &json!({
+                "type": "response",
+                "id": id,
+                "command": command_type,
+                "success": true,
+                "data": {},
+            }),
+          );
+        }
+      }
     }
+  }
 }
 
 fn write_json(writer: &mut std::os::unix::net::UnixStream, value: &Value) {
-    let mut line = serde_json::to_string(value).expect("serialize mock frame");
-    log_wire(&format!("[res] {line}"));
-    line.push('\n');
-    writer.write_all(line.as_bytes()).expect("write mock frame");
-    writer.flush().expect("flush mock frame");
+  let mut line = serde_json::to_string(value).expect("serialize mock frame");
+  log_wire(&format!("[res] {line}"));
+  line.push('\n');
+  writer.write_all(line.as_bytes()).expect("write mock frame");
+  writer.flush().expect("flush mock frame");
 }
 
 fn attach_data(id: &str) -> Value {
-    let messages: Vec<Value> = (0..4_u64)
-        .map(|index| {
-            let text = json!([{ "type": "text", "text": format!("row {index}") }]);
-            if index % 2 == 0 {
-                json!({ "role": "user", "content": text, "timestamp": index })
-            } else {
-                json!({
-                    "role": "assistant",
-                    "content": text,
-                    "api": "faux",
-                    "provider": "faux",
-                    "model": "faux-1",
-                    "usage": eukhe_types::pi_ai::Usage::default(),
-                    "stopReason": "stop",
-                    "timestamp": index,
-                })
-            }
+  let messages: Vec<Value> = (0..4_u64)
+    .map(|index| {
+      let text = json!([{ "type": "text", "text": format!("row {index}") }]);
+      if index % 2 == 0 {
+        json!({ "role": "user", "content": text, "timestamp": index })
+      } else {
+        json!({
+            "role": "assistant",
+            "content": text,
+            "api": "faux",
+            "provider": "faux",
+            "model": "faux-1",
+            "usage": eukhe_types::pi_ai::Usage::default(),
+            "stopReason": "stop",
+            "timestamp": index,
         })
-        .collect();
-    json!({
-        "type": "response",
-        "id": id,
-        "command": "attach",
-        "success": true,
-        "data": {
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "activeSessionId": "s1",
-            "snapshot": {
-                "activeSessionId": "s1",
-                "summary": { "id": "s1", "cwd": "/tmp" },
-                "state": {
-                    "activeSessionId": "s1",
-                    "cwd": "/tmp",
-                    "sessionId": "sess-1",
-                    "sessionName": "suspend session",
-                    "model": null,
-                    "isStreaming": false,
-                    "isCompacting": false,
-                    "sessionActions": { "queuedCount": 0, "steering": [], "followUps": [] },
-                },
-                "messages": messages,
-                "lastEventSequence": 0,
-                "lastEventCursor": null,
-            },
-            "client": { "id": "mock", "capabilities": [] },
-            "lastEventSequence": 0,
-            "lastEventCursor": null,
-        },
+      }
     })
+    .collect();
+  json!({
+      "type": "response",
+      "id": id,
+      "command": "attach",
+      "success": true,
+      "data": {
+          "protocol": { "name": "eukhe.daemon", "version": 7 },
+          "activeSessionId": "s1",
+          "snapshot": {
+              "activeSessionId": "s1",
+              "summary": { "id": "s1", "cwd": "/tmp" },
+              "state": {
+                  "activeSessionId": "s1",
+                  "cwd": "/tmp",
+                  "sessionId": "sess-1",
+                  "sessionName": "suspend session",
+                  "model": null,
+                  "isStreaming": false,
+                  "isCompacting": false,
+                  "sessionActions": { "queuedCount": 0, "steering": [], "followUps": [] },
+              },
+              "messages": messages,
+              "lastEventSequence": 0,
+              "lastEventCursor": null,
+          },
+          "client": { "id": "mock", "capabilities": [] },
+          "lastEventSequence": 0,
+          "lastEventCursor": null,
+      },
+  })
 }

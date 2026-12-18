@@ -23,7 +23,7 @@ use super::runner::RunGate;
 use super::Autoresearch;
 use crate::autonomous::AgentAutonomousConfig;
 use crate::durable::autonomous::{
-    autonomous_state, set_internal_autonomous, AutonomousChange, AutonomousDocState,
+  autonomous_state, set_internal_autonomous, AutonomousChange, AutonomousDocState,
 };
 use crate::durable::rlm::session_env;
 use crate::durable::shell::CallSteps;
@@ -45,112 +45,114 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_mins(10);
 /// The host requests.
 #[derive(Debug, Clone, Copy)]
 enum Request {
-    Init,
-    Run,
-    Log,
-    Flag,
-    Notes,
-    State,
+  Init,
+  Run,
+  Log,
+  Flag,
+  Notes,
+  State,
 }
 
 /// The autoresearch host of a session: its stores under
 /// `<agent_dir>/autoresearch`, its cwd, and what a run of the `bash` tool
 /// needs (the session's environment and path policy).
 pub(crate) fn of(deps: &Arc<HostDeps>) -> Autoresearch {
-    let weak = Arc::downgrade(deps);
-    Autoresearch::new(
-        &deps.agent_dir,
-        deps.cwd.clone(),
-        Arc::new(move || gate(&weak)),
-    )
+  let weak = Arc::downgrade(deps);
+  Autoresearch::new(
+    &deps.agent_dir,
+    deps.cwd.clone(),
+    Arc::new(move || gate(&weak)),
+  )
 }
 
 fn gate(deps: &Weak<HostDeps>) -> RunGate {
-    match deps.upgrade() {
-        Some(deps) => RunGate {
-            env: local_env(&session_env(&deps)),
-            paths: crate::durable::path_policy::session_policy(
-                &deps.agent_dir,
-                &deps.settings,
-                &deps.cwd,
-                &[],
-            ),
-        },
-        // The session closed: no environment, no workspace.
-        None => RunGate {
-            env: std::collections::HashMap::new(),
-            paths: eukhe_types::path_policy::PathPolicy::new(Vec::new(), Vec::new(), Vec::new()),
-        },
-    }
+  match deps.upgrade() {
+    Some(deps) => RunGate {
+      env: local_env(&session_env(&deps)),
+      paths: crate::durable::path_policy::session_policy(
+        &deps.agent_dir,
+        &deps.settings,
+        &deps.cwd,
+        &[],
+      ),
+    },
+    // The session closed: no environment, no workspace.
+    None => RunGate {
+      env: std::collections::HashMap::new(),
+      paths: eukhe_types::path_policy::PathPolicy::new(Vec::new(), Vec::new(), Vec::new()),
+    },
+  }
 }
 
 /// Register the `autoresearch.*` host requests of the session.
 pub(crate) fn register_host_requests(deps: &Arc<HostDeps>) {
-    for (name, request) in [
-        ("autoresearch.init", Request::Init),
-        ("autoresearch.run", Request::Run),
-        ("autoresearch.log", Request::Log),
-        ("autoresearch.flag", Request::Flag),
-        ("autoresearch.notes", Request::Notes),
-        ("autoresearch.state", Request::State),
-    ] {
-        let weak = Arc::downgrade(deps);
-        deps.host_requests.register(
-            name,
-            Arc::new(move |call: HostCall| {
-                let weak = Weak::clone(&weak);
-                async move {
-                    let deps = weak
-                        .upgrade()
-                        .context("the session ended before the request could be served")?;
-                    handle(&deps, request, call).await
-                }
-                .boxed()
-            }),
-        );
-    }
+  for (name, request) in [
+    ("autoresearch.init", Request::Init),
+    ("autoresearch.run", Request::Run),
+    ("autoresearch.log", Request::Log),
+    ("autoresearch.flag", Request::Flag),
+    ("autoresearch.notes", Request::Notes),
+    ("autoresearch.state", Request::State),
+  ] {
+    let weak = Arc::downgrade(deps);
+    deps.host_requests.register(
+      name,
+      Arc::new(move |call: HostCall| {
+        let weak = Weak::clone(&weak);
+        async move {
+          let deps = weak
+            .upgrade()
+            .context("the session ended before the request could be served")?;
+          handle(&deps, request, call).await
+        }
+        .boxed()
+      }),
+    );
+  }
 }
 
 #[tracing::instrument(skip_all, fields(request = ?request))]
 async fn handle(deps: &Arc<HostDeps>, request: Request, call: HostCall) -> anyhow::Result<Value> {
-    let lab = of(deps);
-    let data = &call.data;
-    let conversation = match &call.call {
-        Some(api) => api.conversation_id(),
-        None => deps.harness.root().context("the Harness is closed")?.id(),
-    };
-    let reply = match request {
-        Request::Init => lab.init(init_args(data)?).await?,
-        Request::Run => {
-            let timeout = optional(data, "timeout_s")
-                .map(|value| {
-                    value
-                        .as_f64()
-                        .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
-                        .map(Duration::from_secs_f64)
-                        .context("autoresearch.run timeout_s must be a positive number")
-                })
-                .transpose()?
-                .unwrap_or(DEFAULT_TIMEOUT);
-            lab.run(timeout, Arc::new(run_steps(deps, &call, conversation)))
-                .await?
-        }
-        Request::Log => lab.log(log_args(data)?).await?,
-        Request::Flag => {
-            let (run, reason) = flag(data)?;
-            lab.flag(run, reason).await?
-        }
-        Request::Notes => {
-            lab.notes(
-                optional_text(data, "body")?.map(str::to_owned),
-                optional_text(data, "idea")?.map(str::to_owned),
-            )
-            .await?
-        }
-        Request::State => lab.state().await?,
-    };
-    follow_mode(deps, conversation, &reply).await?;
-    Ok(reply.value)
+  let lab = of(deps);
+  let data = &call.data;
+  let conversation = match &call.call {
+    Some(api) => api.conversation_id(),
+    None => deps.harness.root().context("the Harness is closed")?.id(),
+  };
+  let reply = match request {
+    Request::Init => lab.init(init_args(data)?).await?,
+    Request::Run => {
+      let timeout = optional(data, "timeout_s")
+        .map(|value| {
+          value
+            .as_f64()
+            .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
+            .map(Duration::from_secs_f64)
+            .context("autoresearch.run timeout_s must be a positive number")
+        })
+        .transpose()?
+        .unwrap_or(DEFAULT_TIMEOUT);
+      lab
+        .run(timeout, Arc::new(run_steps(deps, &call, conversation)))
+        .await?
+    }
+    Request::Log => lab.log(log_args(data)?).await?,
+    Request::Flag => {
+      let (run, reason) = flag(data)?;
+      lab.flag(run, reason).await?
+    }
+    Request::Notes => {
+      lab
+        .notes(
+          optional_text(data, "body")?.map(str::to_owned),
+          optional_text(data, "idea")?.map(str::to_owned),
+        )
+        .await?
+    }
+    Request::State => lab.state().await?,
+  };
+  follow_mode(deps, conversation, &reply).await?;
+  Ok(reply.value)
 }
 
 /// What a benchmark run does around each step, as a `bash` call does
@@ -159,13 +161,13 @@ async fn handle(deps: &Arc<HostDeps>, request: Request, call: HostCall) -> anyho
 /// `<call>:autoresearch-<unique>:<step>` (`kernel` for `<call>` outside a
 /// tool call), so a cell's second run is recorded as its own.
 fn run_steps(deps: &Arc<HostDeps>, call: &HostCall, conversation: ConversationId) -> CallSteps {
-    let tool_call = call.call.as_ref().map(|api| api.call_id().to_owned());
-    let name = format!(
-        "{}:autoresearch-{}",
-        tool_call.as_deref().unwrap_or("kernel"),
-        uuid::Uuid::new_v4().simple()
-    );
-    CallSteps::new(Arc::clone(deps), conversation, name, tool_call)
+  let tool_call = call.call.as_ref().map(|api| api.call_id().to_owned());
+  let name = format!(
+    "{}:autoresearch-{}",
+    tool_call.as_deref().unwrap_or("kernel"),
+    uuid::Uuid::new_v4().simple()
+  );
+  CallSteps::new(Arc::clone(deps), conversation, name, tool_call)
 }
 
 /// Make the autoresearch continuation follow the Lab's mode after an
@@ -173,138 +175,140 @@ fn run_steps(deps: &Arc<HostDeps>, call: &HostCall, conversation: ConversationId
 /// autonomous run is on; stop it when the mode is off and the run on is
 /// the autoresearch one.
 pub(crate) async fn follow_mode(
-    deps: &Arc<HostDeps>,
-    conversation: ConversationId,
-    reply: &Reply,
+  deps: &Arc<HostDeps>,
+  conversation: ConversationId,
+  reply: &Reply,
 ) -> anyhow::Result<()> {
-    let cx = BACKGROUND_CONTEXT.clone();
-    let harness = deps.harness.require()?;
-    let current = autonomous_state(&harness, conversation, &cx).await?;
-    let running = ours(&current);
-    let change = match reply.mode {
-        Mode::On if reply.started && !current.enabled => Some(AutonomousChange::On(continuation())),
-        Mode::Off if running => Some(AutonomousChange::Off),
-        Mode::On | Mode::Off => None,
-    };
-    if let Some(change) = change {
-        set_internal_autonomous(&harness, &deps.budget, conversation, change, &cx).await?;
-    }
-    Ok(())
+  let cx = BACKGROUND_CONTEXT.clone();
+  let harness = deps.harness.require()?;
+  let current = autonomous_state(&harness, conversation, &cx).await?;
+  let running = ours(&current);
+  let change = match reply.mode {
+    Mode::On if reply.started && !current.enabled => Some(AutonomousChange::On(continuation())),
+    Mode::Off if running => Some(AutonomousChange::Off),
+    Mode::On | Mode::Off => None,
+  };
+  if let Some(change) = change {
+    set_internal_autonomous(&harness, &deps.budget, conversation, change, &cx).await?;
+  }
+  Ok(())
 }
 
 /// Whether `state` is the loop's autonomous run (on, with
 /// [`CONTINUATION`]) and not a user's own.
 pub(crate) fn ours(state: &AutonomousDocState) -> bool {
-    state.enabled && state.continuation_prompt == CONTINUATION
+  state.enabled && state.continuation_prompt == CONTINUATION
 }
 
 /// The autonomous run of the loop: the Lab's iteration cap and mode end
 /// it; it carries no checks or limits of its own.
 fn continuation() -> AgentAutonomousConfig {
-    AgentAutonomousConfig {
-        enabled: Some(true),
-        continuation_prompt: Some(CONTINUATION.to_owned()),
-        ..AgentAutonomousConfig::default()
-    }
+  AgentAutonomousConfig {
+    enabled: Some(true),
+    continuation_prompt: Some(CONTINUATION.to_owned()),
+    ..AgentAutonomousConfig::default()
+  }
 }
 
 fn text<'a>(data: &'a Value, key: &str) -> anyhow::Result<&'a str> {
-    data.get(key)
-        .and_then(Value::as_str)
-        .with_context(|| format!("autoresearch: `{key}` must be a string"))
+  data
+    .get(key)
+    .and_then(Value::as_str)
+    .with_context(|| format!("autoresearch: `{key}` must be a string"))
 }
 
 fn optional<'a>(data: &'a Value, key: &str) -> Option<&'a Value> {
-    data.get(key).filter(|value| !value.is_null())
+  data.get(key).filter(|value| !value.is_null())
 }
 
 fn optional_text<'a>(data: &'a Value, key: &str) -> anyhow::Result<Option<&'a str>> {
-    optional(data, key)
-        .map(|value| {
-            value
-                .as_str()
-                .with_context(|| format!("autoresearch: `{key}` must be a string or None"))
-        })
-        .transpose()
+  optional(data, key)
+    .map(|value| {
+      value
+        .as_str()
+        .with_context(|| format!("autoresearch: `{key}` must be a string or None"))
+    })
+    .transpose()
 }
 
 fn items<'a>(data: &'a Value, key: &str, expected: &str) -> anyhow::Result<&'a [Value]> {
-    let Some(value) = optional(data, key) else {
-        return Ok(&[]);
-    };
-    value
-        .as_array()
-        .map(Vec::as_slice)
-        .with_context(|| format!("autoresearch: `{key}` must be a list of {expected}"))
+  let Some(value) = optional(data, key) else {
+    return Ok(&[]);
+  };
+  value
+    .as_array()
+    .map(Vec::as_slice)
+    .with_context(|| format!("autoresearch: `{key}` must be a list of {expected}"))
 }
 
 fn texts(data: &Value, key: &str) -> anyhow::Result<Vec<String>> {
-    items(data, key, "strings")?
-        .iter()
-        .map(|item| {
-            item.as_str()
-                .map(str::to_owned)
-                .with_context(|| format!("autoresearch: `{key}` must hold strings"))
-        })
-        .collect()
+  items(data, key, "strings")?
+    .iter()
+    .map(|item| {
+      item
+        .as_str()
+        .map(str::to_owned)
+        .with_context(|| format!("autoresearch: `{key}` must hold strings"))
+    })
+    .collect()
 }
 
 fn run_id(value: &Value, key: &str) -> anyhow::Result<u32> {
-    value
-        .as_u64()
-        .and_then(|run| u32::try_from(run).ok())
-        .with_context(|| format!("autoresearch: `{key}` must be a run number"))
+  value
+    .as_u64()
+    .and_then(|run| u32::try_from(run).ok())
+    .with_context(|| format!("autoresearch: `{key}` must be a run number"))
 }
 
 fn init_args(data: &Value) -> anyhow::Result<InitArgs> {
-    Ok(InitArgs {
-        name: text(data, "name")?.to_owned(),
-        metric: text(data, "metric")?.to_owned(),
-        goal: optional_text(data, "goal")?.map(str::to_owned),
-        unit: optional_text(data, "unit")?.unwrap_or_default().to_owned(),
-        direction: match optional_text(data, "direction")? {
-            None | Some("lower") => Direction::Lower,
-            Some("higher") => Direction::Higher,
-            Some(other) => {
-                bail!("autoresearch: direction must be \"lower\" or \"higher\", not {other:?}")
-            }
-        },
-        secondary: texts(data, "secondary")?,
-        scope: texts(data, "scope")?,
-        off_limits: texts(data, "off_limits")?,
-        constraints: texts(data, "constraints")?,
-        max_iterations: optional(data, "max_iterations")
-            .map(|value| run_id(value, "max_iterations"))
-            .transpose()?,
-        new_segment: data
-            .get("new_segment")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
-    })
+  Ok(InitArgs {
+    name: text(data, "name")?.to_owned(),
+    metric: text(data, "metric")?.to_owned(),
+    goal: optional_text(data, "goal")?.map(str::to_owned),
+    unit: optional_text(data, "unit")?.unwrap_or_default().to_owned(),
+    direction: match optional_text(data, "direction")? {
+      None | Some("lower") => Direction::Lower,
+      Some("higher") => Direction::Higher,
+      Some(other) => {
+        bail!("autoresearch: direction must be \"lower\" or \"higher\", not {other:?}")
+      }
+    },
+    secondary: texts(data, "secondary")?,
+    scope: texts(data, "scope")?,
+    off_limits: texts(data, "off_limits")?,
+    constraints: texts(data, "constraints")?,
+    max_iterations: optional(data, "max_iterations")
+      .map(|value| run_id(value, "max_iterations"))
+      .transpose()?,
+    new_segment: data
+      .get("new_segment")
+      .and_then(Value::as_bool)
+      .unwrap_or(false),
+  })
 }
 
 fn log_args(data: &Value) -> anyhow::Result<LogArgs> {
-    let value = text(data, "status")?;
-    let Some(status) = Status::parse(value) else {
-        bail!(
+  let value = text(data, "status")?;
+  let Some(status) = Status::parse(value) else {
+    bail!(
             "autoresearch: status must be \"keep\", \"discard\", \"crash\" or \"checks_failed\", not {value:?}"
         );
-    };
-    let flags = items(data, "flag_runs", "{run, reason}")?
-        .iter()
-        .map(flag)
-        .collect::<anyhow::Result<_>>()?;
-    Ok(LogArgs {
-        status,
-        description: text(data, "description")?.to_owned(),
-        justification: optional_text(data, "justification")?.map(str::to_owned),
-        flags,
-    })
+  };
+  let flags = items(data, "flag_runs", "{run, reason}")?
+    .iter()
+    .map(flag)
+    .collect::<anyhow::Result<_>>()?;
+  Ok(LogArgs {
+    status,
+    description: text(data, "description")?.to_owned(),
+    justification: optional_text(data, "justification")?.map(str::to_owned),
+    flags,
+  })
 }
 
 fn flag(data: &Value) -> anyhow::Result<(u32, String)> {
-    let run = data
-        .get("run")
-        .context("autoresearch: a flag needs `run`")?;
-    Ok((run_id(run, "run")?, text(data, "reason")?.to_owned()))
+  let run = data
+    .get("run")
+    .context("autoresearch: a flag needs `run`")?;
+  Ok((run_id(run, "run")?, text(data, "reason")?.to_owned()))
 }

@@ -4,12 +4,12 @@
 // milliseconds), and checked conversions would add panic paths where silent
 // wrap was deliberate.
 #![allow(
-    clippy::large_futures,
-    clippy::too_many_lines,
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss
+  clippy::large_futures,
+  clippy::too_many_lines,
+  clippy::cast_possible_truncation,
+  clippy::cast_possible_wrap,
+  clippy::cast_sign_loss,
+  clippy::cast_precision_loss
 )]
 
 //! The termios + process-tree exit audit (the companion to the landed kitty
@@ -108,64 +108,63 @@ const PREMOUNT_MARKER: &[u8] = b"termios-premount-gate\r\n";
 /// without the env passes trivially).
 #[test]
 fn diff_chat_child_mode() {
-    let Some(socket) = std::env::var(CHILD_SOCKET_ENV).ok() else {
-        return;
-    };
-    harness::enter_child_session();
-    // The pre-mount gate (the launch-on-a-stopped-tty route): the child
-    // sits in the cooked pre-mount window until the harness arms its
-    // Ctrl+S stop and releases the line.
-    if std::env::var(CHILD_PREMOUNT_GATE_ENV).is_ok() {
-        std::io::Write::write_all(&mut std::io::stdout(), PREMOUNT_MARKER)
-            .expect("the gate marker");
-        std::io::Write::flush(&mut std::io::stdout()).expect("flush the gate marker");
-        let mut released = [0u8; 8];
-        // A plain read from the child's own stdin (fd 0, the pty slave),
-        // unbuffered so no later byte is stolen from the surface: the
-        // cooked line discipline returns the release line.
-        let read = nix::unistd::read(0, &mut released);
-        assert!(
-            matches!(read, Ok(count) if count > 0),
-            "the gate release never arrived on stdin"
-        );
-    }
-    let options = harness::child_options(PathBuf::from(socket));
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("tokio runtime");
-    let _ = runtime
-        .block_on(eukhe_tui::interactive::run_interactive(
-            options,
-            eukhe_tui::interactive::UiMode::Terminal,
-        ))
-        .expect("the chat surface ran");
-    harness::quiet_child_epilogue();
+  let Some(socket) = std::env::var(CHILD_SOCKET_ENV).ok() else {
+    return;
+  };
+  harness::enter_child_session();
+  // The pre-mount gate (the launch-on-a-stopped-tty route): the child
+  // sits in the cooked pre-mount window until the harness arms its
+  // Ctrl+S stop and releases the line.
+  if std::env::var(CHILD_PREMOUNT_GATE_ENV).is_ok() {
+    std::io::Write::write_all(&mut std::io::stdout(), PREMOUNT_MARKER).expect("the gate marker");
+    std::io::Write::flush(&mut std::io::stdout()).expect("flush the gate marker");
+    let mut released = [0u8; 8];
+    // A plain read from the child's own stdin (fd 0, the pty slave),
+    // unbuffered so no later byte is stolen from the surface: the
+    // cooked line discipline returns the release line.
+    let read = nix::unistd::read(0, &mut released);
+    assert!(
+      matches!(read, Ok(count) if count > 0),
+      "the gate release never arrived on stdin"
+    );
+  }
+  let options = harness::child_options(PathBuf::from(socket));
+  let runtime = tokio::runtime::Builder::new_current_thread()
+    .enable_all()
+    .build()
+    .expect("tokio runtime");
+  let _ = runtime
+    .block_on(eukhe_tui::interactive::run_interactive(
+      options,
+      eukhe_tui::interactive::UiMode::Terminal,
+    ))
+    .expect("the chat surface ran");
+  harness::quiet_child_epilogue();
 }
 
 /// The view child: the agents-view roster surface, closed by the caller.
 #[test]
 fn diff_view_child_mode() {
-    let Some(socket) = std::env::var(CHILD_SOCKET_ENV).ok() else {
-        return;
-    };
-    harness::enter_child_session();
-    let options = harness::view_options(PathBuf::from(socket), None);
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("tokio runtime");
-    let view = runtime.block_on(eukhe_tui::agents_view::run_agents_view(
-        options,
-        eukhe_tui::agents_view::AgentsViewUiMode::Terminal,
-        None,
-    ));
-    if let Ok(view) = view {
-        if let Some(link) = view.link {
-            link.close();
-        }
+  let Some(socket) = std::env::var(CHILD_SOCKET_ENV).ok() else {
+    return;
+  };
+  harness::enter_child_session();
+  let options = harness::view_options(PathBuf::from(socket), None);
+  let runtime = tokio::runtime::Builder::new_current_thread()
+    .enable_all()
+    .build()
+    .expect("tokio runtime");
+  let view = runtime.block_on(eukhe_tui::agents_view::run_agents_view(
+    options,
+    eukhe_tui::agents_view::AgentsViewUiMode::Terminal,
+    None,
+  ));
+  if let Ok(view) = view {
+    if let Some(link) = view.link {
+      link.close();
     }
-    harness::quiet_child_epilogue();
+  }
+  harness::quiet_child_epilogue();
 }
 
 // ---------------------------------------------------------------------------
@@ -174,9 +173,9 @@ fn diff_view_child_mode() {
 
 /// Resolve the pty slave's device path from the master fd.
 fn pty_slave_path(master: &std::fs::File) -> PathBuf {
-    let name = rustix::pty::ptsname(master, Vec::new())
-        .expect("the harness could not resolve the pty slave path");
-    PathBuf::from(String::from_utf8_lossy(name.as_bytes()).into_owned())
+  let name = rustix::pty::ptsname(master, Vec::new())
+    .expect("the harness could not resolve the pty slave path");
+  PathBuf::from(String::from_utf8_lossy(name.as_bytes()).into_owned())
 }
 
 /// The fd-set audit: after the TUI process exits, NO process may still
@@ -184,37 +183,37 @@ fn pty_slave_path(master: &std::fs::File) -> PathBuf {
 /// terminal busy past the exit. The scan reads `/proc/*/fd` for links to
 /// this private pty's slave; only this test's own tree can hold it.
 fn assert_no_process_holds_the_pty(master: &std::fs::File, context: &str) {
-    let slave = pty_slave_path(master);
-    let self_pid = std::process::id();
-    let mut holders = Vec::new();
-    for entry in std::fs::read_dir("/proc").expect("the sandbox mounts /proc") {
-        // Processes may die mid-scan: a vanished entry is not a holder.
-        let Ok(entry) = entry else {
-            continue;
-        };
-        let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
-            continue;
-        };
-        if pid == self_pid {
-            continue;
-        }
-        let Ok(fds) = std::fs::read_dir(format!("/proc/{pid}/fd")) else {
-            continue;
-        };
-        for fd in fds.flatten() {
-            if let Ok(link) = std::fs::read_link(fd.path()) {
-                if link == slave {
-                    holders.push(pid);
-                }
-            }
-        }
+  let slave = pty_slave_path(master);
+  let self_pid = std::process::id();
+  let mut holders = Vec::new();
+  for entry in std::fs::read_dir("/proc").expect("the sandbox mounts /proc") {
+    // Processes may die mid-scan: a vanished entry is not a holder.
+    let Ok(entry) = entry else {
+      continue;
+    };
+    let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
+      continue;
+    };
+    if pid == self_pid {
+      continue;
     }
-    assert!(
-        holders.is_empty(),
-        "{context}: processes still hold the pty slave {} after the exit: \
+    let Ok(fds) = std::fs::read_dir(format!("/proc/{pid}/fd")) else {
+      continue;
+    };
+    for fd in fds.flatten() {
+      if let Ok(link) = std::fs::read_link(fd.path()) {
+        if link == slave {
+          holders.push(pid);
+        }
+      }
+    }
+  }
+  assert!(
+    holders.is_empty(),
+    "{context}: processes still hold the pty slave {} after the exit: \
          {holders:?} — a TUI child leaked the terminal fd",
-        slave.display()
-    );
+    slave.display()
+  );
 }
 
 /// The Ctrl+S flow probe: the handed-back tty must FLOW. The pty is
@@ -223,13 +222,13 @@ fn assert_no_process_holds_the_pty(master: &std::fs::File, context: &str) {
 /// in which case the line discipline holds the echo and the probe times
 /// out (the "frozen shell until Ctrl+Q" leak).
 fn assert_the_shell_flows(master: &mut PtyReader, context: &str) {
-    let mark = master.mark();
-    master.write(b"flow-probe\r");
-    master.wait_from(
-        mark,
-        b"flow-probe",
-        &format!("{context}: the handed-back tty still flows (no Ctrl+S stop state)"),
-    );
+  let mark = master.mark();
+  master.write(b"flow-probe\r");
+  master.wait_from(
+    mark,
+    b"flow-probe",
+    &format!("{context}: the handed-back tty still flows (no Ctrl+S stop state)"),
+  );
 }
 
 /// Run one route's whole terminal-handback contract: the terminal state
@@ -238,13 +237,13 @@ fn assert_the_shell_flows(master: &mut PtyReader, context: &str) {
 /// flows after the handback. The route's child leads its own session
 /// with the pty as its controlling terminal.
 fn assert_the_handback_is_whole(harness: &mut DifferentialHarness, context: &str) {
-    harness.assert_terminal_state_restored(context);
-    // Linux-only: xnu revokes a session leader's controlling tty on exit, so nothing is observable after it.
-    #[cfg(target_os = "linux")]
-    {
-        assert_no_process_holds_the_pty(&harness.master.file, context);
-        assert_the_shell_flows(&mut harness.master, context);
-    }
+  harness.assert_terminal_state_restored(context);
+  // Linux-only: xnu revokes a session leader's controlling tty on exit, so nothing is observable after it.
+  #[cfg(target_os = "linux")]
+  {
+    assert_no_process_holds_the_pty(&harness.master.file, context);
+    assert_the_shell_flows(&mut harness.master, context);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -258,31 +257,31 @@ fn assert_the_handback_is_whole(harness: &mut DifferentialHarness, context: &str
 /// and the exit must leave the shell flowing anyway.
 #[test]
 fn a_full_session_with_a_mid_session_ctrl_s_exits_whole() {
-    let _lock = harness::harness_lock();
-    let mut harness = DifferentialHarness::start(&ChildSpec::new("chat"));
-    assert!(
-        harness.before.input_flow_control_on(),
-        "the pre-launch pty must run software flow control for the flow probe to mean anything"
-    );
-    harness.answer_kitty_query();
-    harness.wait_from_start(b"row 0", "the attach snapshot rendered");
+  let _lock = harness::harness_lock();
+  let mut harness = DifferentialHarness::start(&ChildSpec::new("chat"));
+  assert!(
+    harness.before.input_flow_control_on(),
+    "the pre-launch pty must run software flow control for the flow probe to mean anything"
+  );
+  harness.answer_kitty_query();
+  harness.wait_from_start(b"row 0", "the attach snapshot rendered");
 
-    // Ctrl+S mid-session (the raw window): consumed as a key event, the
-    // tty never stops.
-    let mark = harness.mark();
-    harness.write(&[CTRL_S]);
-    harness.drain_until_quiet(4);
-    // Ctrl+S again right before the exit: the byte may land in the
-    // exit's drain (raw) or its cooked tail — either way the handback
-    // must flow.
-    harness.write(&[CTRL_S]);
+  // Ctrl+S mid-session (the raw window): consumed as a key event, the
+  // tty never stops.
+  let mark = harness.mark();
+  harness.write(&[CTRL_S]);
+  harness.drain_until_quiet(4);
+  // Ctrl+S again right before the exit: the byte may land in the
+  // exit's drain (raw) or its cooked tail — either way the handback
+  // must flow.
+  harness.write(&[CTRL_S]);
 
-    harness.write(b"/exit\r");
-    harness.wait_from(mark, EXIT_TAIL, "the parity exit wrote the restore tail");
-    let exit = harness.wait_child_exit(Duration::from_secs(20));
-    assert_eq!(exit, Some(0), "the child exited cleanly through /exit");
+  harness.write(b"/exit\r");
+  harness.wait_from(mark, EXIT_TAIL, "the parity exit wrote the restore tail");
+  let exit = harness.wait_child_exit(Duration::from_secs(20));
+  assert_eq!(exit, Some(0), "the child exited cleanly through /exit");
 
-    assert_the_handback_is_whole(&mut harness, "the full-session exit");
+  assert_the_handback_is_whole(&mut harness, "the full-session exit");
 }
 
 /// Route: the launch on a Ctrl+S-STOPPED tty. The user pressed Ctrl+S
@@ -295,63 +294,63 @@ fn a_full_session_with_a_mid_session_ctrl_s_exits_whole() {
 /// lift fails this route at the first wait.
 #[test]
 fn a_launch_on_a_ctrl_s_stopped_tty_flows_and_exits_whole() {
-    let _lock = harness::harness_lock();
-    let mut harness =
-        DifferentialHarness::start(&ChildSpec::new("chat").env(CHILD_PREMOUNT_GATE_ENV, "1"));
-    assert!(
-        harness.before.input_flow_control_on(),
-        "the pre-launch pty must run software flow control for the stop to arm"
-    );
-    // The gate: the child sits in the cooked pre-mount window; the XOFF
-    // arms the stop NOW (the line discipline consumes it while IXON is
-    // on), and the release line unblocks the child — whose mount must
-    // then lift the stop (the raw bracket's IXON clearing).
-    harness.wait_from_start(
-        &PREMOUNT_MARKER[..PREMOUNT_MARKER.len().saturating_sub(2)],
-        "the pre-mount gate marker",
-    );
-    // Arm the stop and PROVE it armed before releasing the child: the
-    // cooked line discipline echoes input as it arrives (no newline
-    // needed), and the stop holds that echo — a sentinel written now
-    // must NOT come back within the settle window. The assert turns a
-    // failed arm into a loud route failure instead of a silently
-    // degenerate pass; the sentinel carries no newline, so the child's
-    // gate read stays blocked until the release below.
-    harness.write(&[CTRL_S]);
-    harness.write(b"arm");
-    let arm_mark = harness.mark();
-    let deadline = Instant::now() + Duration::from_millis(300);
-    let mut armed = true;
-    while Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(30));
-        harness.drain_until_quiet(1);
-        if !harness.output()[arm_mark..].is_empty() {
-            armed = false;
-            break;
-        }
+  let _lock = harness::harness_lock();
+  let mut harness =
+    DifferentialHarness::start(&ChildSpec::new("chat").env(CHILD_PREMOUNT_GATE_ENV, "1"));
+  assert!(
+    harness.before.input_flow_control_on(),
+    "the pre-launch pty must run software flow control for the stop to arm"
+  );
+  // The gate: the child sits in the cooked pre-mount window; the XOFF
+  // arms the stop NOW (the line discipline consumes it while IXON is
+  // on), and the release line unblocks the child — whose mount must
+  // then lift the stop (the raw bracket's IXON clearing).
+  harness.wait_from_start(
+    &PREMOUNT_MARKER[..PREMOUNT_MARKER.len().saturating_sub(2)],
+    "the pre-mount gate marker",
+  );
+  // Arm the stop and PROVE it armed before releasing the child: the
+  // cooked line discipline echoes input as it arrives (no newline
+  // needed), and the stop holds that echo — a sentinel written now
+  // must NOT come back within the settle window. The assert turns a
+  // failed arm into a loud route failure instead of a silently
+  // degenerate pass; the sentinel carries no newline, so the child's
+  // gate read stays blocked until the release below.
+  harness.write(&[CTRL_S]);
+  harness.write(b"arm");
+  let arm_mark = harness.mark();
+  let deadline = Instant::now() + Duration::from_millis(300);
+  let mut armed = true;
+  while Instant::now() < deadline {
+    std::thread::sleep(Duration::from_millis(30));
+    harness.drain_until_quiet(1);
+    if !harness.output()[arm_mark..].is_empty() {
+      armed = false;
+      break;
     }
-    assert!(
+  }
+  assert!(
         armed,
         "the Ctrl+S write did not arm the output stop (the cooked-tty echo came back: {:?}); the route cannot prove the lift",
         String::from_utf8_lossy(&harness.output()[arm_mark..])
     );
-    // The release: completes the sentinel line, so the child's gate
-    // read returns and the mount runs under the armed stop.
-    harness.write(b"\r\n");
-    harness.answer_kitty_query();
-    // The lift's proof: the first frame renders on the stopped tty.
-    harness.wait_from_start(
-        b"row 0",
-        "the attach snapshot rendered despite the pre-mount stop",
-    );
+  // The release: completes the sentinel line, so the child's gate
+  // read returns and the mount runs under the armed stop.
+  harness.write(b"\r\n");
+  harness.answer_kitty_query();
+  // The lift's proof: the first frame renders on the stopped tty.
+  harness.wait_from_start(
+    b"row 0",
+    "the attach snapshot rendered despite the pre-mount stop",
+  );
 
-    let mark = harness.mark();
-    harness.write(b"/exit\r");
-    harness.wait_from(mark, EXIT_TAIL, "the parity exit wrote the restore tail");
-    let exit = harness.wait_child_exit(Duration::from_secs(20));
-    assert_eq!(exit, Some(0), "the child exited cleanly through /exit");
+  let mark = harness.mark();
+  harness.write(b"/exit\r");
+  harness.wait_from(mark, EXIT_TAIL, "the parity exit wrote the restore tail");
+  let exit = harness.wait_child_exit(Duration::from_secs(20));
+  assert_eq!(exit, Some(0), "the child exited cleanly through /exit");
 
-    assert_the_handback_is_whole(&mut harness, "the stopped-tty launch exit");
+  assert_the_handback_is_whole(&mut harness, "the stopped-tty launch exit");
 }
 
 /// Route: the agents-view exit (breadth over the second surface — the
@@ -359,28 +358,28 @@ fn a_launch_on_a_ctrl_s_stopped_tty_flows_and_exits_whole() {
 /// process-tree, fd-set, and flow contracts).
 #[test]
 fn the_agents_view_exit_exits_whole() {
-    let _lock = harness::harness_lock();
-    let mut harness = DifferentialHarness::start(&ChildSpec::new("view"));
-    assert!(
-        harness.before.input_flow_control_on(),
-        "the pre-launch pty must run software flow control for the flow probe to mean anything"
-    );
-    harness.answer_kitty_query();
-    harness.wait_from_start(b"Search sessions", "the agents view mounts");
+  let _lock = harness::harness_lock();
+  let mut harness = DifferentialHarness::start(&ChildSpec::new("view"));
+  assert!(
+    harness.before.input_flow_control_on(),
+    "the pre-launch pty must run software flow control for the flow probe to mean anything"
+  );
+  harness.answer_kitty_query();
+  harness.wait_from_start(b"Search sessions", "the agents view mounts");
 
-    let mark = harness.mark();
-    harness.write(&[CTRL_S]);
-    harness.drain_until_quiet(4);
-    harness.write(b"\x1b[27u");
-    harness.wait_from(mark, EXIT_TAIL, "the view's exit released the terminal");
-    let exit = harness.wait_child_exit(Duration::from_secs(20));
-    assert_eq!(
-        exit,
-        Some(0),
-        "the child exited cleanly through the view exit"
-    );
+  let mark = harness.mark();
+  harness.write(&[CTRL_S]);
+  harness.drain_until_quiet(4);
+  harness.write(b"\x1b[27u");
+  harness.wait_from(mark, EXIT_TAIL, "the view's exit released the terminal");
+  let exit = harness.wait_child_exit(Duration::from_secs(20));
+  assert_eq!(
+    exit,
+    Some(0),
+    "the child exited cleanly through the view exit"
+  );
 
-    assert_the_handback_is_whole(&mut harness, "the agents-view exit");
+  assert_the_handback_is_whole(&mut harness, "the agents-view exit");
 }
 
 // ---------------------------------------------------------------------------
@@ -394,51 +393,51 @@ fn the_agents_view_exit_exits_whole() {
 /// self-skips there with a loud note, exactly like the mode-differential
 /// lane's suspend route).
 fn stop_capable_runner() -> bool {
-    if nix::unistd::tcgetpgrp(std::io::stdin()).is_err() {
-        eprintln!(
-            "no controlling-terminal session on the runner (tcgetpgrp(fd 0) \
+  if nix::unistd::tcgetpgrp(std::io::stdin()).is_err() {
+    eprintln!(
+      "no controlling-terminal session on the runner (tcgetpgrp(fd 0) \
              failed); skipping the suspend-cycle route — it drives a real \
              stop/continue cycle"
-        );
-        return false;
-    }
-    // The stop-capability probe: a scratch child must actually stop on
-    // SIGTSTP (WUNTRACED observes it).
-    let mut probe = Command::new("sleep")
-        .arg("10")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn the stop-capability probe");
-    let pid = Pid::from_raw(probe.id() as i32);
-    let capable = stop_observed(pid);
-    let _ = kill(pid, Signal::SIGKILL);
-    let _ = probe.wait();
-    if !capable {
-        eprintln!(
-            "SIGTSTP does not stop processes on this runner (the sandbox \
+    );
+    return false;
+  }
+  // The stop-capability probe: a scratch child must actually stop on
+  // SIGTSTP (WUNTRACED observes it).
+  let mut probe = Command::new("sleep")
+    .arg("10")
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::null())
+    .spawn()
+    .expect("spawn the stop-capability probe");
+  let pid = Pid::from_raw(probe.id() as i32);
+  let capable = stop_observed(pid);
+  let _ = kill(pid, Signal::SIGKILL);
+  let _ = probe.wait();
+  if !capable {
+    eprintln!(
+      "SIGTSTP does not stop processes on this runner (the sandbox \
              neutralizes job-control stops); skipping the suspend-cycle \
              route — its stop window cannot be entered"
-        );
-    }
-    capable
+    );
+  }
+  capable
 }
 
 /// Wait briefly for the scratch child to observe a SIGTSTP stop.
 fn stop_observed(pid: Pid) -> bool {
-    if kill(pid, Signal::SIGTSTP).is_err() {
-        return false;
+  if kill(pid, Signal::SIGTSTP).is_err() {
+    return false;
+  }
+  let deadline = Instant::now() + Duration::from_secs(2);
+  loop {
+    match waitpid(pid, Some(WaitPidFlag::WNOHANG | WaitPidFlag::WUNTRACED)) {
+      Ok(WaitStatus::Stopped(_, _)) => return true,
+      Ok(WaitStatus::Exited(..)) => return false,
+      _ if Instant::now() > deadline => return false,
+      _ => std::thread::sleep(Duration::from_millis(25)),
     }
-    let deadline = Instant::now() + Duration::from_secs(2);
-    loop {
-        match waitpid(pid, Some(WaitPidFlag::WNOHANG | WaitPidFlag::WUNTRACED)) {
-            Ok(WaitStatus::Stopped(_, _)) => return true,
-            Ok(WaitStatus::Exited(..)) => return false,
-            _ if Instant::now() > deadline => return false,
-            _ => std::thread::sleep(Duration::from_millis(25)),
-        }
-    }
+  }
 }
 
 /// The suspend-cycle harness: the child in its OWN process group inside
@@ -447,123 +446,119 @@ fn stop_observed(pid: Pid) -> bool {
 /// controlling terminal, so no background-group arbitration), the mock
 /// supervisor from the shared differential harness serving the socket.
 struct SuspendCycleHarness {
-    child: Child,
-    master: PtyReader,
-    before: Termios,
-    /// The mock socket's temp dir (the child needs it for its lifetime).
-    _socket_dir: tempfile::TempDir,
-    _server: Option<std::thread::JoinHandle<()>>,
+  child: Child,
+  master: PtyReader,
+  before: Termios,
+  /// The mock socket's temp dir (the child needs it for its lifetime).
+  _socket_dir: tempfile::TempDir,
+  _server: Option<std::thread::JoinHandle<()>>,
 }
 
 impl SuspendCycleHarness {
-    fn start() -> SuspendCycleHarness {
-        let dir = tempfile::TempDir::new().expect("temp dir");
-        let socket = dir.path().join("tui.sock");
-        let listener = std::os::unix::net::UnixListener::bind(&socket).expect("bind mock socket");
-        let server = std::thread::spawn({
-            let listener = listener.try_clone().expect("clone mock listener");
-            move || {
-                harness::MockSupervisor::serve(
-                    &listener,
-                    &[],
-                    &std::sync::atomic::AtomicBool::new(false),
-                );
-            }
-        });
-        drop(listener);
+  fn start() -> SuspendCycleHarness {
+    let dir = tempfile::TempDir::new().expect("temp dir");
+    let socket = dir.path().join("tui.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).expect("bind mock socket");
+    let server = std::thread::spawn({
+      let listener = listener.try_clone().expect("clone mock listener");
+      move || {
+        harness::MockSupervisor::serve(&listener, &[], &std::sync::atomic::AtomicBool::new(false));
+      }
+    });
+    drop(listener);
 
-        let pty = openpty(
-            Some(&Winsize {
-                ws_row: 24,
-                ws_col: 80,
-                ws_xpixel: 0,
-                ws_ypixel: 0,
-            }),
-            None,
-        )
-        .expect("open pty");
-        harness::restart_output_only_on_xon(&pty.master);
-        let before = Termios::capture(&pty.master);
-        let child = spawn_group_child(&socket, &pty.slave);
-        SuspendCycleHarness {
-            child,
-            master: PtyReader::new(pty.master),
-            before,
-            _socket_dir: dir,
-            _server: Some(server),
-        }
+    let pty = openpty(
+      Some(&Winsize {
+        ws_row: 24,
+        ws_col: 80,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+      }),
+      None,
+    )
+    .expect("open pty");
+    harness::restart_output_only_on_xon(&pty.master);
+    let before = Termios::capture(&pty.master);
+    let child = spawn_group_child(&socket, &pty.slave);
+    SuspendCycleHarness {
+      child,
+      master: PtyReader::new(pty.master),
+      before,
+      _socket_dir: dir,
+      _server: Some(server),
     }
+  }
 }
 
 impl Drop for SuspendCycleHarness {
-    fn drop(&mut self) {
-        // A panicking wait must never leak the pty child.
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
+  fn drop(&mut self) {
+    // A panicking wait must never leak the pty child.
+    let _ = self.child.kill();
+    let _ = self.child.wait();
+  }
 }
 
 /// A child of this very binary in its own process group (the real-signal
 /// contract of the fleet's suspend e2e): `kill(0, SIGTSTP)` from inside
 /// the child stops its group and not this runner, and the stop holds.
 fn spawn_group_child(socket: &Path, slave: &OwnedFd) -> Child {
-    let mut command = Command::new(std::env::current_exe().expect("test binary"));
-    command
-        .arg("--exact")
-        .arg("diff_chat_child_mode")
-        .env(CHILD_SOCKET_ENV, socket)
-        .env("TERM", CHILD_TERM)
-        .env_remove("TMUX")
-        .env_remove("STY")
-        .env_remove("ZELLIJ")
-        .env_remove("SSH_CONNECTION")
-        .env_remove("SSH_TTY")
-        .env_remove("KITTY_WINDOW_ID")
-        .env_remove("GHOSTTY_RESOURCES_DIR")
-        .env_remove("WEZTERM_PANE")
-        .env_remove("TERM_PROGRAM")
-        .stdin(slave_as_stdio(slave))
-        .stdout(slave_as_stdio(slave))
-        .stderr(slave_as_stdio(slave))
-        // Its own process group inside this runner's session.
-        .process_group(0);
-    command.spawn().expect("spawn the suspend-cycle child")
+  let mut command = Command::new(std::env::current_exe().expect("test binary"));
+  command
+    .arg("--exact")
+    .arg("diff_chat_child_mode")
+    .env(CHILD_SOCKET_ENV, socket)
+    .env("TERM", CHILD_TERM)
+    .env_remove("TMUX")
+    .env_remove("STY")
+    .env_remove("ZELLIJ")
+    .env_remove("SSH_CONNECTION")
+    .env_remove("SSH_TTY")
+    .env_remove("KITTY_WINDOW_ID")
+    .env_remove("GHOSTTY_RESOURCES_DIR")
+    .env_remove("WEZTERM_PANE")
+    .env_remove("TERM_PROGRAM")
+    .stdin(slave_as_stdio(slave))
+    .stdout(slave_as_stdio(slave))
+    .stderr(slave_as_stdio(slave))
+    // Its own process group inside this runner's session.
+    .process_group(0);
+  command.spawn().expect("spawn the suspend-cycle child")
 }
 
 fn slave_as_stdio(slave: &OwnedFd) -> Stdio {
-    slave.try_clone().expect("clone pty slave").into()
+  slave.try_clone().expect("clone pty slave").into()
 }
 
 /// Poll the child until SIGTSTP's default disposition stops its group.
 fn wait_for_stopped(pid: u32, what: &str) {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        match waitpid(
-            Pid::from_raw(pid as i32),
-            Some(WaitPidFlag::WNOHANG | WaitPidFlag::WUNTRACED),
-        ) {
-            Ok(WaitStatus::Stopped(_, _)) => return,
-            Ok(WaitStatus::Exited(..)) => panic!("{what}: the child exited instead"),
-            _ if Instant::now() > deadline => panic!("timeout waiting for SIGTSTP: {what}"),
-            _ => std::thread::sleep(Duration::from_millis(50)),
-        }
+  let deadline = Instant::now() + Duration::from_secs(10);
+  loop {
+    match waitpid(
+      Pid::from_raw(pid as i32),
+      Some(WaitPidFlag::WNOHANG | WaitPidFlag::WUNTRACED),
+    ) {
+      Ok(WaitStatus::Stopped(_, _)) => return,
+      Ok(WaitStatus::Exited(..)) => panic!("{what}: the child exited instead"),
+      _ if Instant::now() > deadline => panic!("timeout waiting for SIGTSTP: {what}"),
+      _ => std::thread::sleep(Duration::from_millis(50)),
     }
+  }
 }
 
 /// Wait for the child to exit cleanly within the bound.
 fn wait_for_exit(child: &mut Child, what: &str) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        if let Some(status) = child.try_wait().expect("wait the child") {
-            assert_eq!(status.code(), Some(0), "{what}: the child exited cleanly");
-            return;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "{what}: the child did not exit in time"
-        );
-        std::thread::sleep(Duration::from_millis(25));
+  let deadline = Instant::now() + Duration::from_secs(20);
+  loop {
+    if let Some(status) = child.try_wait().expect("wait the child") {
+      assert_eq!(status.code(), Some(0), "{what}: the child exited cleanly");
+      return;
     }
+    assert!(
+      Instant::now() < deadline,
+      "{what}: the child did not exit in time"
+    );
+    std::thread::sleep(Duration::from_millis(25));
+  }
 }
 
 /// Route: the suspend cycle with a Ctrl+S armed in the cooked stopped
@@ -575,79 +570,79 @@ fn wait_for_exit(child: &mut Child, what: &str) {
 /// exit must hand the shell a FLOWING tty.
 #[test]
 fn a_suspend_cycle_with_a_ctrl_s_in_the_stopped_window_never_stops_the_shell() {
-    if !stop_capable_runner() {
-        return;
-    }
-    // The runner leads a fresh session so the child's group is parented
-    // inside it (the stop holds; a controlling terminal is never needed
-    // by the child — its stdio IS the pty).
-    if let Err(error) = nix::unistd::setsid() {
-        panic!("the harness could not start a fresh session: {error}");
-    }
-    let _lock = harness::harness_lock();
+  if !stop_capable_runner() {
+    return;
+  }
+  // The runner leads a fresh session so the child's group is parented
+  // inside it (the stop holds; a controlling terminal is never needed
+  // by the child — its stdio IS the pty).
+  if let Err(error) = nix::unistd::setsid() {
+    panic!("the harness could not start a fresh session: {error}");
+  }
+  let _lock = harness::harness_lock();
 
-    let mut harness = SuspendCycleHarness::start();
-    assert!(
-        harness.before.input_flow_control_on(),
-        "the pre-launch pty must run software flow control for the stop to arm"
-    );
-    harness
-        .master
-        .wait_from(0, KITTY_QUERY, "the first mount's kitty query");
-    // The flags push only happens once the terminal ANSWERS the query —
-    // the same answer_kitty_query contract the other routes use.
-    harness.master.write(KITTY_ANSWER);
-    harness
-        .master
-        .wait_from(0, KITTY_FLAGS_PUSH, "the kitty flags push");
-    harness
-        .master
-        .wait_from(0, b"row 0", "the attach snapshot rendered");
+  let mut harness = SuspendCycleHarness::start();
+  assert!(
+    harness.before.input_flow_control_on(),
+    "the pre-launch pty must run software flow control for the stop to arm"
+  );
+  harness
+    .master
+    .wait_from(0, KITTY_QUERY, "the first mount's kitty query");
+  // The flags push only happens once the terminal ANSWERS the query —
+  // the same answer_kitty_query contract the other routes use.
+  harness.master.write(KITTY_ANSWER);
+  harness
+    .master
+    .wait_from(0, KITTY_FLAGS_PUSH, "the kitty flags push");
+  harness
+    .master
+    .wait_from(0, b"row 0", "the attach snapshot rendered");
 
-    // Ctrl+Z: the app.suspend cycle hands the terminal to the shell and
-    // stops the process group.
-    let child_id = harness.child.id();
-    harness.master.write(&[0x1a]);
-    wait_for_stopped(child_id, "the app.suspend cycle stopped the group");
+  // Ctrl+Z: the app.suspend cycle hands the terminal to the shell and
+  // stops the process group.
+  let child_id = harness.child.id();
+  harness.master.write(&[0x1a]);
+  wait_for_stopped(child_id, "the app.suspend cycle stopped the group");
 
-    // Ctrl+S in the cooked stopped window: the line discipline processes
-    // it (IXON restored) — the tty stops NOW, while the shell owns it.
-    harness.master.write(&[CTRL_S]);
+  // Ctrl+S in the cooked stopped window: the line discipline processes
+  // it (IXON restored) — the tty stops NOW, while the shell owns it.
+  harness.master.write(&[CTRL_S]);
 
-    // `fg` (SIGCONT): the resume re-arms the modes and must restart the
-    // output flow — the repaint and the typed text have to arrive.
-    harness.master.drain_until_quiet(8);
-    let mark_resume = harness.master.mark();
-    kill(Pid::from_raw(child_id as i32), Signal::SIGCONT).expect("SIGCONT");
-    // The suspend e2e's lesson: the sandbox's pty can drop the first
-    // post-continue writes, so the proof pins on the typed-text render
-    // that always arrives.
-    harness.master.write(b"hi");
-    harness.master.wait_from(
-        mark_resume,
-        b"hi",
-        "the resumed surface flows (the output stop did not survive the resume)",
-    );
+  // `fg` (SIGCONT): the resume re-arms the modes and must restart the
+  // output flow — the repaint and the typed text have to arrive.
+  harness.master.drain_until_quiet(8);
+  let mark_resume = harness.master.mark();
+  kill(Pid::from_raw(child_id as i32), Signal::SIGCONT).expect("SIGCONT");
+  // The suspend e2e's lesson: the sandbox's pty can drop the first
+  // post-continue writes, so the proof pins on the typed-text render
+  // that always arrives.
+  harness.master.write(b"hi");
+  harness.master.wait_from(
+    mark_resume,
+    b"hi",
+    "the resumed surface flows (the output stop did not survive the resume)",
+  );
 
-    // The exit: the shell must get a FLOWING tty.
-    let mark = harness.master.mark();
-    harness.master.write(b"/exit\r");
-    harness
-        .master
-        .wait_from(mark, EXIT_TAIL, "the parity exit wrote the restore tail");
-    wait_for_exit(&mut harness.child, "the post-suspend exit");
+  // The exit: the shell must get a FLOWING tty.
+  let mark = harness.master.mark();
+  harness.master.write(b"/exit\r");
+  harness
+    .master
+    .wait_from(mark, EXIT_TAIL, "the parity exit wrote the restore tail");
+  wait_for_exit(&mut harness.child, "the post-suspend exit");
 
-    // The termios snapshot (this harness owns its own capture): the
-    // line discipline returns byte-equal to the pre-launch state.
-    harness.master.drain_until_quiet(10);
-    let after = Termios::capture(&harness.master.file);
-    assert!(
-        harness.before.delta_is_empty(&after),
-        "the suspend-cycle exit changed the pty's termios: before {} after {}",
-        harness.before.describe(),
-        after.describe()
-    );
-    let context = "the suspend-cycle exit";
-    assert_no_process_holds_the_pty(&harness.master.file, context);
-    assert_the_shell_flows(&mut harness.master, context);
+  // The termios snapshot (this harness owns its own capture): the
+  // line discipline returns byte-equal to the pre-launch state.
+  harness.master.drain_until_quiet(10);
+  let after = Termios::capture(&harness.master.file);
+  assert!(
+    harness.before.delta_is_empty(&after),
+    "the suspend-cycle exit changed the pty's termios: before {} after {}",
+    harness.before.describe(),
+    after.describe()
+  );
+  let context = "the suspend-cycle exit";
+  assert_no_process_holds_the_pty(&harness.master.file, context);
+  assert_the_shell_flows(&mut harness.master, context);
 }

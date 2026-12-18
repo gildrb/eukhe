@@ -9,12 +9,12 @@
 // parse_positive_u32 lacking its u32::MAX bound, is flagged in the lane
 // dossier for the conductor).
 #![allow(
-    clippy::large_futures,
-    clippy::too_many_lines,
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss
+  clippy::large_futures,
+  clippy::too_many_lines,
+  clippy::cast_possible_truncation,
+  clippy::cast_possible_wrap,
+  clippy::cast_sign_loss,
+  clippy::cast_precision_loss
 )]
 
 //! Real-terminal e2e for the inline auth panel (the `/login`
@@ -45,12 +45,12 @@ use serde_json::{json, Value};
 
 use eukhe_tui::auth_panel::{AuthPanelHandle, PastePromptTone, PasteStyle};
 use eukhe_tui::interactive::{
-    run_interactive, InteractiveOptions, ModelSelection, SessionSelection, UiMode,
+  run_interactive, InteractiveOptions, ModelSelection, SessionSelection, UiMode,
 };
 use eukhe_tui::provider_auth::{
-    AuthFlow, AuthStatusIndicator, AuthStatusStyle, AuthType, ProviderAccountsFuture,
-    ProviderAuthCommands, ProviderAuthCommandsHandle, ProviderAuthOutcome, ProviderRow,
-    ProviderRowsFuture, ProviderWarningFuture, OPENAI_CODEX_PROVIDER_ID,
+  AuthFlow, AuthStatusIndicator, AuthStatusStyle, AuthType, ProviderAccountsFuture,
+  ProviderAuthCommands, ProviderAuthCommandsHandle, ProviderAuthOutcome, ProviderRow,
+  ProviderRowsFuture, ProviderWarningFuture, OPENAI_CODEX_PROVIDER_ID,
 };
 use std::pin::Pin;
 use std::sync::Arc;
@@ -68,16 +68,16 @@ const CHILD_SOCKET_ENV: &str = "EUKHE_LOGIN_PANEL_CHILD_SOCKET";
 /// test` run (no `CHILD_SOCKET_ENV`) passes trivially.
 #[test]
 fn login_panel_child_mode() {
-    let Ok(socket) = std::env::var(CHILD_SOCKET_ENV) else {
-        return;
-    };
-    ctty::claim_controlling_tty();
-    let options = child_options(PathBuf::from(socket));
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("tokio runtime");
-    let _ = runtime.block_on(run_interactive(options, UiMode::Terminal));
+  let Ok(socket) = std::env::var(CHILD_SOCKET_ENV) else {
+    return;
+  };
+  ctty::claim_controlling_tty();
+  let options = child_options(PathBuf::from(socket));
+  let runtime = tokio::runtime::Builder::new_current_thread()
+    .enable_all()
+    .build()
+    .expect("tokio runtime");
+  let _ = runtime.block_on(run_interactive(options, UiMode::Terminal));
 }
 
 /// The `/mcp`-view child half: the same real interactive loop with a
@@ -85,16 +85,16 @@ fn login_panel_child_mode() {
 /// roster that carries the connectable `linear` service.
 #[test]
 fn login_panel_mcp_child_mode() {
-    let Ok(socket) = std::env::var(CHILD_SOCKET_ENV) else {
-        return;
-    };
-    ctty::claim_controlling_tty();
-    let options = mcp_child_options(PathBuf::from(socket));
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("tokio runtime");
-    let _ = runtime.block_on(run_interactive(options, UiMode::Terminal));
+  let Ok(socket) = std::env::var(CHILD_SOCKET_ENV) else {
+    return;
+  };
+  ctty::claim_controlling_tty();
+  let options = mcp_child_options(PathBuf::from(socket));
+  let runtime = tokio::runtime::Builder::new_current_thread()
+    .enable_all()
+    .build()
+    .expect("tokio runtime");
+  let _ = runtime.block_on(run_interactive(options, UiMode::Terminal));
 }
 
 /// The model-picker sign-in child half: the real interactive loop with a
@@ -104,16 +104,16 @@ fn login_panel_mcp_child_mode() {
 /// picked model must route through the login flow and apply after it.
 #[test]
 fn model_sign_in_child_mode() {
-    let Ok(socket) = std::env::var(CHILD_SOCKET_ENV) else {
-        return;
-    };
-    ctty::claim_controlling_tty();
-    let options = model_sign_in_child_options(PathBuf::from(socket));
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("tokio runtime");
-    let _ = runtime.block_on(run_interactive(options, UiMode::Terminal));
+  let Ok(socket) = std::env::var(CHILD_SOCKET_ENV) else {
+    return;
+  };
+  ctty::claim_controlling_tty();
+  let options = model_sign_in_child_options(PathBuf::from(socket));
+  let runtime = tokio::runtime::Builder::new_current_thread()
+    .enable_all()
+    .build()
+    .expect("tokio runtime");
+  let _ = runtime.block_on(run_interactive(options, UiMode::Terminal));
 }
 
 /// The scripted provider-auth hook: the Codex Subscription row and the
@@ -122,114 +122,114 @@ fn model_sign_in_child_mode() {
 struct ScriptedProviderAuth;
 
 impl ProviderAuthCommands for ScriptedProviderAuth {
-    fn login_options(&self) -> ProviderRowsFuture {
-        let row = ProviderRow {
-            id: OPENAI_CODEX_PROVIDER_ID.to_string(),
-            name: "Codex Subscription".to_string(),
-            auth_type: AuthType::Oauth,
-            status: Some(AuthStatusIndicator {
-                style: AuthStatusStyle::Success,
-                label: "configured".to_string(),
-            }),
-            flow: AuthFlow::TerminalFlow,
-            configured: true,
-            available: true,
-            account: None,
-        };
-        Box::pin(async move { vec![row] })
-    }
+  fn login_options(&self) -> ProviderRowsFuture {
+    let row = ProviderRow {
+      id: OPENAI_CODEX_PROVIDER_ID.to_string(),
+      name: "Codex Subscription".to_string(),
+      auth_type: AuthType::Oauth,
+      status: Some(AuthStatusIndicator {
+        style: AuthStatusStyle::Success,
+        label: "configured".to_string(),
+      }),
+      flow: AuthFlow::TerminalFlow,
+      configured: true,
+      available: true,
+      account: None,
+    };
+    Box::pin(async move { vec![row] })
+  }
 
-    fn logout_options(&self) -> ProviderRowsFuture {
-        Box::pin(async move { Vec::new() })
-    }
+  fn logout_options(&self) -> ProviderRowsFuture {
+    Box::pin(async move { Vec::new() })
+  }
 
-    fn login(
-        &self,
-        provider: &ProviderRow,
-        _api_key: Option<&str>,
-    ) -> Pin<Box<dyn std::future::Future<Output = ProviderAuthOutcome> + Send>> {
-        let name = provider.name.clone();
-        Box::pin(async move {
-            ProviderAuthOutcome::Error(format!("{name} login is not available in this build yet."))
-        })
-    }
+  fn login(
+    &self,
+    provider: &ProviderRow,
+    _api_key: Option<&str>,
+  ) -> Pin<Box<dyn std::future::Future<Output = ProviderAuthOutcome> + Send>> {
+    let name = provider.name.clone();
+    Box::pin(async move {
+      ProviderAuthOutcome::Error(format!("{name} login is not available in this build yet."))
+    })
+  }
 
-    fn login_on_panel(
-        &self,
-        provider: &ProviderRow,
-        panel: AuthPanelHandle,
-    ) -> Pin<Box<dyn std::future::Future<Output = ProviderAuthOutcome> + Send>> {
-        let name = provider.name.clone();
-        Box::pin(async move {
-            panel.progress("Opening the browser...");
-            match panel
-                .paste_prompt(
-                    "Paste the authorization code:",
-                    PastePromptTone::Muted,
-                    PasteStyle::Visible,
-                )
-                .await
-            {
-                Some(_) => ProviderAuthOutcome::Status(format!("Logged in to {name}.")),
-                None => ProviderAuthOutcome::Cancelled,
-            }
-        })
-    }
+  fn login_on_panel(
+    &self,
+    provider: &ProviderRow,
+    panel: AuthPanelHandle,
+  ) -> Pin<Box<dyn std::future::Future<Output = ProviderAuthOutcome> + Send>> {
+    let name = provider.name.clone();
+    Box::pin(async move {
+      panel.progress("Opening the browser...");
+      match panel
+        .paste_prompt(
+          "Paste the authorization code:",
+          PastePromptTone::Muted,
+          PasteStyle::Visible,
+        )
+        .await
+      {
+        Some(_) => ProviderAuthOutcome::Status(format!("Logged in to {name}.")),
+        None => ProviderAuthOutcome::Cancelled,
+      }
+    })
+  }
 
-    fn logout(
-        &self,
-        _provider: &str,
-        _account: Option<&str>,
-    ) -> Pin<Box<dyn std::future::Future<Output = ProviderAuthOutcome> + Send>> {
-        Box::pin(async move { ProviderAuthOutcome::Cancelled })
-    }
+  fn logout(
+    &self,
+    _provider: &str,
+    _account: Option<&str>,
+  ) -> Pin<Box<dyn std::future::Future<Output = ProviderAuthOutcome> + Send>> {
+    Box::pin(async move { ProviderAuthOutcome::Cancelled })
+  }
 
-    fn accounts(&self) -> ProviderAccountsFuture {
-        Box::pin(async move { Vec::new() })
-    }
+  fn accounts(&self) -> ProviderAccountsFuture {
+    Box::pin(async move { Vec::new() })
+  }
 
-    fn anthropic_subscription_warning(&self) -> ProviderWarningFuture {
-        // The panel PTY e2e drives no Anthropic subscription auth.
-        Box::pin(async move { None })
-    }
+  fn anthropic_subscription_warning(&self) -> ProviderWarningFuture {
+    // The panel PTY e2e drives no Anthropic subscription auth.
+    Box::pin(async move { None })
+  }
 }
 
 fn child_options(socket: PathBuf) -> InteractiveOptions {
-    InteractiveOptions {
-        budget: None,
-        models: None,
-        socket_path: socket,
-        cwd: PathBuf::from("/tmp"),
-        session_dir: None,
-        script_path: None,
-        model_selection: ModelSelection::default(),
-        model_catalog: Vec::new(),
-        model_configured_providers: std::collections::HashSet::default(),
-        model_recent_models: Vec::new(),
-        default_thinking_level: None,
-        no_session: false,
-        session: SessionSelection::New,
-        initial_message: None,
-        show_images: true,
-        screen_mode: eukhe_tui::screen_mode::ScreenMode::Inline,
-        layout: eukhe_tui::studio::Layout::Terminal,
-        theme: "forge".to_string(),
-        code_block_indent: "  ".to_string(),
-        tree_filter_mode: String::new(),
-        branch_summary_skip_prompt: false,
-        version: "0.0.0".to_string(),
-        client_auth: None,
-        provider_auth: Some(ProviderAuthCommandsHandle(Arc::new(ScriptedProviderAuth))),
-        keybindings: eukhe_tui::keybindings::KeybindingsManager::new(),
-        session_rlm_depth: None,
-        prompt_stash: std::sync::Arc::default(),
-        session_has_children: false,
-        restore_dock_focus: false,
-        client_settings: None,
-        dictation: None,
-        daemon_launcher: None,
-        restart: None,
-    }
+  InteractiveOptions {
+    budget: None,
+    models: None,
+    socket_path: socket,
+    cwd: PathBuf::from("/tmp"),
+    session_dir: None,
+    script_path: None,
+    model_selection: ModelSelection::default(),
+    model_catalog: Vec::new(),
+    model_configured_providers: std::collections::HashSet::default(),
+    model_recent_models: Vec::new(),
+    default_thinking_level: None,
+    no_session: false,
+    session: SessionSelection::New,
+    initial_message: None,
+    show_images: true,
+    screen_mode: eukhe_tui::screen_mode::ScreenMode::Inline,
+    layout: eukhe_tui::studio::Layout::Terminal,
+    theme: "forge".to_string(),
+    code_block_indent: "  ".to_string(),
+    tree_filter_mode: String::new(),
+    branch_summary_skip_prompt: false,
+    version: "0.0.0".to_string(),
+    client_auth: None,
+    provider_auth: Some(ProviderAuthCommandsHandle(Arc::new(ScriptedProviderAuth))),
+    keybindings: eukhe_tui::keybindings::KeybindingsManager::new(),
+    session_rlm_depth: None,
+    prompt_stash: std::sync::Arc::default(),
+    session_has_children: false,
+    restore_dock_focus: false,
+    client_settings: None,
+    dictation: None,
+    daemon_launcher: None,
+    restart: None,
+  }
 }
 
 /// The `/mcp` view's client-auth hook (the login the view's Enter runs):
@@ -238,46 +238,46 @@ fn child_options(socket: PathBuf) -> InteractiveOptions {
 struct ScriptedClientAuth;
 
 impl eukhe_tui::client_auth::ClientAuthCommands for ScriptedClientAuth {
-    fn login(
-        &self,
-        server: &str,
-        panel: AuthPanelHandle,
-    ) -> Pin<Box<dyn std::future::Future<Output = anyhow::Result<String>> + Send>> {
-        let server = server.to_string();
-        Box::pin(async move {
-            panel.progress("Authorizing...");
-            Ok(format!(
-                "Connected {server}. Its skill activates in new sessions (/new)."
-            ))
-        })
-    }
+  fn login(
+    &self,
+    server: &str,
+    panel: AuthPanelHandle,
+  ) -> Pin<Box<dyn std::future::Future<Output = anyhow::Result<String>> + Send>> {
+    let server = server.to_string();
+    Box::pin(async move {
+      panel.progress("Authorizing...");
+      Ok(format!(
+        "Connected {server}. Its skill activates in new sessions (/new)."
+      ))
+    })
+  }
 
-    fn paste_token(
-        &self,
-        _server: &str,
-        _panel: AuthPanelHandle,
-    ) -> Pin<Box<dyn std::future::Future<Output = anyhow::Result<String>> + Send>> {
-        Box::pin(async move { Ok("Connected.".to_string()) })
-    }
+  fn paste_token(
+    &self,
+    _server: &str,
+    _panel: AuthPanelHandle,
+  ) -> Pin<Box<dyn std::future::Future<Output = anyhow::Result<String>> + Send>> {
+    Box::pin(async move { Ok("Connected.".to_string()) })
+  }
 
-    fn logout(
-        &self,
-        server: &str,
-    ) -> Pin<Box<dyn std::future::Future<Output = anyhow::Result<String>> + Send>> {
-        let server = server.to_string();
-        Box::pin(async move { Ok(format!("{server} is not connected.")) })
-    }
+  fn logout(
+    &self,
+    server: &str,
+  ) -> Pin<Box<dyn std::future::Future<Output = anyhow::Result<String>> + Send>> {
+    let server = server.to_string();
+    Box::pin(async move { Ok(format!("{server} is not connected.")) })
+  }
 }
 
 fn mcp_child_options(socket: PathBuf) -> InteractiveOptions {
-    InteractiveOptions {
-        budget: None,
-        models: None,
-        client_auth: Some(eukhe_tui::client_auth::ClientAuthCommandsHandle(Arc::new(
-            ScriptedClientAuth,
-        ))),
-        ..child_options(socket)
-    }
+  InteractiveOptions {
+    budget: None,
+    models: None,
+    client_auth: Some(eukhe_tui::client_auth::ClientAuthCommandsHandle(Arc::new(
+      ScriptedClientAuth,
+    ))),
+    ..child_options(socket)
+  }
 }
 
 /// The model-picker sign-in catalog: one model from a provider the client
@@ -285,16 +285,16 @@ fn mcp_child_options(socket: PathBuf) -> InteractiveOptions {
 /// picker keeps the row visible, marked "require sign in"), with the
 /// levels and tiers the daemon serves for a non-reasoning model.
 fn unauthenticated_catalog_model() -> eukhe_types::ai::CatalogModel {
-    serde_json::from_value(serde_json::json!({
-        "id": "glm-5.3-fast", "name": "GLM 5.3 Fast",
-        "api": "openai-completions", "provider": "zai",
-        "baseUrl": "https://example.invalid/v1", "reasoning": false,
-        "input": ["text"],
-        "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 },
-        "contextWindow": 128_000, "maxTokens": 4096,
-        "thinkingLevels": ["off"], "serviceTiers": ["default"],
-    }))
-    .expect("mock model deserializes")
+  serde_json::from_value(serde_json::json!({
+      "id": "glm-5.3-fast", "name": "GLM 5.3 Fast",
+      "api": "openai-completions", "provider": "zai",
+      "baseUrl": "https://example.invalid/v1", "reasoning": false,
+      "input": ["text"],
+      "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 },
+      "contextWindow": 128_000, "maxTokens": 4096,
+      "thinkingLevels": ["off"], "serviceTiers": ["default"],
+  }))
+  .expect("mock model deserializes")
 }
 
 /// The model-picker sign-in provider-auth hook: the `zai` API-key row and
@@ -303,89 +303,89 @@ fn unauthenticated_catalog_model() -> eukhe_types::ai::CatalogModel {
 struct ScriptedModelPickerAuth;
 
 impl ProviderAuthCommands for ScriptedModelPickerAuth {
-    fn login_options(&self) -> ProviderRowsFuture {
-        let row = ProviderRow {
-            id: "zai".to_string(),
-            name: "ZAI".to_string(),
-            auth_type: AuthType::ApiKey,
-            status: None,
-            flow: AuthFlow::ApiKeyPrompt,
-            configured: false,
-            // The menu rule: a working API-key login row is available
-            // (Enter routes the picked model's sign-in through it; an
-            // unavailable row renders dimmed and inert).
-            available: true,
-            account: None,
-        };
-        Box::pin(async move { vec![row] })
-    }
+  fn login_options(&self) -> ProviderRowsFuture {
+    let row = ProviderRow {
+      id: "zai".to_string(),
+      name: "ZAI".to_string(),
+      auth_type: AuthType::ApiKey,
+      status: None,
+      flow: AuthFlow::ApiKeyPrompt,
+      configured: false,
+      // The menu rule: a working API-key login row is available
+      // (Enter routes the picked model's sign-in through it; an
+      // unavailable row renders dimmed and inert).
+      available: true,
+      account: None,
+    };
+    Box::pin(async move { vec![row] })
+  }
 
-    fn logout_options(&self) -> ProviderRowsFuture {
-        Box::pin(async move { Vec::new() })
-    }
+  fn logout_options(&self) -> ProviderRowsFuture {
+    Box::pin(async move { Vec::new() })
+  }
 
-    fn login(
-        &self,
-        provider: &ProviderRow,
-        api_key: Option<&str>,
-    ) -> Pin<Box<dyn std::future::Future<Output = ProviderAuthOutcome> + Send>> {
-        let name = provider.name.clone();
-        // Own the borrowed key before the boxed future (the trait's
-        // future has no lifetime).
-        let api_key = api_key.map(str::to_string);
-        Box::pin(async move {
-            if api_key.as_deref().is_some_and(|key| !key.is_empty()) {
-                ProviderAuthOutcome::Status(format!("Saved API key for {name}."))
-            } else {
-                ProviderAuthOutcome::Error(format!(
-                    "Failed to save API key for {name}: API key cannot be empty."
-                ))
-            }
-        })
-    }
+  fn login(
+    &self,
+    provider: &ProviderRow,
+    api_key: Option<&str>,
+  ) -> Pin<Box<dyn std::future::Future<Output = ProviderAuthOutcome> + Send>> {
+    let name = provider.name.clone();
+    // Own the borrowed key before the boxed future (the trait's
+    // future has no lifetime).
+    let api_key = api_key.map(str::to_string);
+    Box::pin(async move {
+      if api_key.as_deref().is_some_and(|key| !key.is_empty()) {
+        ProviderAuthOutcome::Status(format!("Saved API key for {name}."))
+      } else {
+        ProviderAuthOutcome::Error(format!(
+          "Failed to save API key for {name}: API key cannot be empty."
+        ))
+      }
+    })
+  }
 
-    fn login_on_panel(
-        &self,
-        provider: &ProviderRow,
-        _panel: AuthPanelHandle,
-    ) -> Pin<Box<dyn std::future::Future<Output = ProviderAuthOutcome> + Send>> {
-        let name = provider.name.clone();
-        Box::pin(async move {
-            ProviderAuthOutcome::Error(format!("{name} login is not available in this build yet."))
-        })
-    }
+  fn login_on_panel(
+    &self,
+    provider: &ProviderRow,
+    _panel: AuthPanelHandle,
+  ) -> Pin<Box<dyn std::future::Future<Output = ProviderAuthOutcome> + Send>> {
+    let name = provider.name.clone();
+    Box::pin(async move {
+      ProviderAuthOutcome::Error(format!("{name} login is not available in this build yet."))
+    })
+  }
 
-    fn logout(
-        &self,
-        _provider: &str,
-        _account: Option<&str>,
-    ) -> Pin<Box<dyn std::future::Future<Output = ProviderAuthOutcome> + Send>> {
-        Box::pin(async move { ProviderAuthOutcome::Cancelled })
-    }
+  fn logout(
+    &self,
+    _provider: &str,
+    _account: Option<&str>,
+  ) -> Pin<Box<dyn std::future::Future<Output = ProviderAuthOutcome> + Send>> {
+    Box::pin(async move { ProviderAuthOutcome::Cancelled })
+  }
 
-    fn accounts(&self) -> ProviderAccountsFuture {
-        Box::pin(async move { Vec::new() })
-    }
+  fn accounts(&self) -> ProviderAccountsFuture {
+    Box::pin(async move { Vec::new() })
+  }
 
-    fn anthropic_subscription_warning(&self) -> ProviderWarningFuture {
-        // The scripted picker drives no Anthropic subscription auth.
-        Box::pin(async move { None })
-    }
+  fn anthropic_subscription_warning(&self) -> ProviderWarningFuture {
+    // The scripted picker drives no Anthropic subscription auth.
+    Box::pin(async move { None })
+  }
 }
 
 /// The model-picker sign-in child's options: the unauthenticated-provider
 /// catalog, no configured providers (the picker marks the row), and the
 /// scripted provider-auth hook.
 fn model_sign_in_child_options(socket: PathBuf) -> InteractiveOptions {
-    InteractiveOptions {
-        budget: None,
-        models: None,
-        model_catalog: vec![unauthenticated_catalog_model()],
-        provider_auth: Some(ProviderAuthCommandsHandle(Arc::new(
-            ScriptedModelPickerAuth,
-        ))),
-        ..child_options(socket)
-    }
+  InteractiveOptions {
+    budget: None,
+    models: None,
+    model_catalog: vec![unauthenticated_catalog_model()],
+    provider_auth: Some(ProviderAuthCommandsHandle(Arc::new(
+      ScriptedModelPickerAuth,
+    ))),
+    ..child_options(socket)
+  }
 }
 
 /// The startup contract: the inline surface arms bracketed paste before
@@ -404,47 +404,47 @@ const PASTE_DISABLE: &str = "\x1b[?2004l";
 /// never happen.
 #[test]
 fn panel_login_renders_the_paste_prompt_without_a_terminal_takeover() {
-    let mut harness = LoginPanelHarness::start();
+  let mut harness = LoginPanelHarness::start();
 
-    harness.wait_from_start(PASTE_ENABLE, "the startup bracketed-paste enable");
+  harness.wait_from_start(PASTE_ENABLE, "the startup bracketed-paste enable");
 
-    // `/login` opens the provider selector.
-    harness.write(b"/login\r");
-    harness.wait_from_start("Search providers", "the provider selector panel");
+  // `/login` opens the provider selector.
+  harness.write(b"/login\r");
+  harness.wait_from_start("Search providers", "the provider selector panel");
 
-    // Enter selects the Codex Subscription row: the login flow starts.
-    // The window from here to the settled status is the takeover-free
-    // proof.
-    let mark = harness.mark();
-    harness.write(b"\r");
-    harness.wait_from(mark, "Opening the browser...", "the progress line");
-    harness.wait_from(
-        mark,
-        "Paste the authorization code:",
-        "the inline paste prompt",
-    );
+  // Enter selects the Codex Subscription row: the login flow starts.
+  // The window from here to the settled status is the takeover-free
+  // proof.
+  let mark = harness.mark();
+  harness.write(b"\r");
+  harness.wait_from(mark, "Opening the browser...", "the progress line");
+  harness.wait_from(
+    mark,
+    "Paste the authorization code:",
+    "the inline paste prompt",
+  );
 
-    // The typed code submits; the settled status lands.
-    harness.write(b"code-1\r");
-    harness.wait_from(
-        mark,
-        "Logged in to Codex Subscription.",
-        "the settled login status",
-    );
+  // The typed code submits; the settled status lands.
+  harness.write(b"code-1\r");
+  harness.wait_from(
+    mark,
+    "Logged in to Codex Subscription.",
+    "the settled login status",
+  );
 
-    // The terminal takeover never happened: no screen clear and no
-    // bracketed-paste release anywhere in the login window.
-    let window = harness.window_since(mark);
-    assert!(
-        find_subsequence(window, SCREEN_CLEAR.as_bytes()).is_none(),
-        "the login never clears the screen"
-    );
-    assert!(
-        find_subsequence(window, PASTE_DISABLE.as_bytes()).is_none(),
-        "the login never releases bracketed paste (the old suspend bracket)"
-    );
+  // The terminal takeover never happened: no screen clear and no
+  // bracketed-paste release anywhere in the login window.
+  let window = harness.window_since(mark);
+  assert!(
+    find_subsequence(window, SCREEN_CLEAR.as_bytes()).is_none(),
+    "the login never clears the screen"
+  );
+  assert!(
+    find_subsequence(window, PASTE_DISABLE.as_bytes()).is_none(),
+    "the login never releases bracketed paste (the old suspend bracket)"
+  );
 
-    harness.finish();
+  harness.finish();
 }
 
 /// The `/mcp`-view login e2e (the operator's exact action): Enter on the
@@ -453,41 +453,41 @@ fn panel_login_renders_the_paste_prompt_without_a_terminal_takeover() {
 /// release -- with the settled status landing as a transcript note.
 #[test]
 fn mcp_view_enter_login_renders_inline_without_a_terminal_takeover() {
-    let mut harness = LoginPanelHarness::start_mcp();
+  let mut harness = LoginPanelHarness::start_mcp();
 
-    harness.wait_from_start(PASTE_ENABLE, "the startup bracketed-paste enable");
+  harness.wait_from_start(PASTE_ENABLE, "the startup bracketed-paste enable");
 
-    // `/mcp` opens the connections view with the roster's Linear row.
-    harness.write(b"/mcp\r");
-    harness.wait_from_start("Linear", "the connections view row");
+  // `/mcp` opens the connections view with the roster's Linear row.
+  harness.write(b"/mcp\r");
+  harness.wait_from_start("Linear", "the connections view row");
 
-    // Enter runs the row's login flow: the panel mounts inline (the TS
-    // login dialog), the flow's progress renders, and the settled status
-    // lands as a transcript note — the window from here proves no
-    // terminal takeover.
-    let mark = harness.mark();
-    harness.write(b"\r");
-    // The frame scheduler coalesces (a fast scripted flow can settle
-    // inside one frame), so the wait pins the settle note's word --
-    // unique after the view closed -- and the window assertion below
-    // proves the panel mounted inline (its title's first word).
-    harness.wait_from(mark, "Connected", "the settled login status");
+  // Enter runs the row's login flow: the panel mounts inline (the TS
+  // login dialog), the flow's progress renders, and the settled status
+  // lands as a transcript note — the window from here proves no
+  // terminal takeover.
+  let mark = harness.mark();
+  harness.write(b"\r");
+  // The frame scheduler coalesces (a fast scripted flow can settle
+  // inside one frame), so the wait pins the settle note's word --
+  // unique after the view closed -- and the window assertion below
+  // proves the panel mounted inline (its title's first word).
+  harness.wait_from(mark, "Connected", "the settled login status");
 
-    let window = harness.window_since(mark);
-    assert!(
-        find_subsequence(window, b"Login").is_some(),
-        "the inline login panel mounted (its title word)"
-    );
-    assert!(
-        find_subsequence(window, SCREEN_CLEAR.as_bytes()).is_none(),
-        "the /mcp login never clears the screen"
-    );
-    assert!(
-        find_subsequence(window, PASTE_DISABLE.as_bytes()).is_none(),
-        "the /mcp login never releases bracketed paste (the old suspend bracket)"
-    );
+  let window = harness.window_since(mark);
+  assert!(
+    find_subsequence(window, b"Login").is_some(),
+    "the inline login panel mounted (its title word)"
+  );
+  assert!(
+    find_subsequence(window, SCREEN_CLEAR.as_bytes()).is_none(),
+    "the /mcp login never clears the screen"
+  );
+  assert!(
+    find_subsequence(window, PASTE_DISABLE.as_bytes()).is_none(),
+    "the /mcp login never releases bracketed paste (the old suspend bracket)"
+  );
 
-    harness.finish();
+  harness.finish();
 }
 
 /// The model-picker sign-in e2e (the operator's bug report): a model from
@@ -500,137 +500,137 @@ fn mcp_view_enter_login_renders_inline_without_a_terminal_takeover() {
 /// status row, never the old dead-end refusal).
 #[test]
 fn model_picker_routes_the_sign_in_flow_and_applies_after_login() {
-    let mut harness = LoginPanelHarness::start_model_sign_in();
+  let mut harness = LoginPanelHarness::start_model_sign_in();
 
-    harness.wait_from_start(PASTE_ENABLE, "the startup bracketed-paste enable");
+  harness.wait_from_start(PASTE_ENABLE, "the startup bracketed-paste enable");
 
-    // `/model chat` opens the hub at the chat role's models: the
-    // unauthenticated provider's row stays
-    // visible and carries the sign-in marking (the TS "require sign in"
-    // trailing).
-    harness.write(b"/model chat\r");
-    harness.wait_from_start("Search models", "the model picker");
-    harness.wait_from_start("GLM 5.3 Fast", "the unauthenticated provider's model row");
-    harness.wait_from_start("require sign in", "the row's sign-in marking");
+  // `/model chat` opens the hub at the chat role's models: the
+  // unauthenticated provider's row stays
+  // visible and carries the sign-in marking (the TS "require sign in"
+  // trailing).
+  harness.write(b"/model chat\r");
+  harness.wait_from_start("Search models", "the model picker");
+  harness.wait_from_start("GLM 5.3 Fast", "the unauthenticated provider's model row");
+  harness.wait_from_start("require sign in", "the row's sign-in marking");
 
-    // Enter selects the model: the daemon's typed not-signed-in refusal
-    // routes the sign-in flow — the note explains why, the `/login`
-    // provider menu mounts, the provider's row is preselected.
-    let mark = harness.mark();
-    harness.write(b"\r");
-    harness.wait_from(
-        mark,
-        "Sign in to zai to use zai/glm-5.3-fast",
-        "the sign-in note",
-    );
-    harness.wait_from(mark, "Search providers", "the provider login menu");
-    harness.wait_from(mark, "ZAI", "the preselected provider row");
+  // Enter selects the model: the daemon's typed not-signed-in refusal
+  // routes the sign-in flow — the note explains why, the `/login`
+  // provider menu mounts, the provider's row is preselected.
+  let mark = harness.mark();
+  harness.write(b"\r");
+  harness.wait_from(
+    mark,
+    "Sign in to zai to use zai/glm-5.3-fast",
+    "the sign-in note",
+  );
+  harness.wait_from(mark, "Search providers", "the provider login menu");
+  harness.wait_from(mark, "ZAI", "the preselected provider row");
 
-    // Enter opens the API-key prompt; the submitted key signs in.
-    harness.write(b"\r");
-    harness.wait_from(mark, "Enter API key:", "the API-key prompt");
-    harness.write(b"sk-fake\r");
+  // Enter opens the API-key prompt; the submitted key signs in.
+  harness.write(b"\r");
+  harness.wait_from(mark, "Enter API key:", "the API-key prompt");
+  harness.write(b"sk-fake\r");
 
-    // The sign-in automatically applies the parked model. The login's
-    // status row and the switch's `Model:` row are back-to-back TS
-    // `showStatus` notes — the model note rewrites the login note in
-    // place (the last-wins rule), so the pty only ever carries the
-    // final row: the `Model:` retry landing is itself the proof the
-    // login succeeded (the retry fires only on the parked provider's
-    // successful login).
-    harness.wait_from(mark, "Model: glm-5.3-fast", "the automatic model retry");
+  // The sign-in automatically applies the parked model. The login's
+  // status row and the switch's `Model:` row are back-to-back TS
+  // `showStatus` notes — the model note rewrites the login note in
+  // place (the last-wins rule), so the pty only ever carries the
+  // final row: the `Model:` retry landing is itself the proof the
+  // login succeeded (the retry fires only on the parked provider's
+  // successful login).
+  harness.wait_from(mark, "Model: glm-5.3-fast", "the automatic model retry");
 
-    // The old dead-end refusal never appeared: the daemon rejection the
-    // operator reported is gone from the whole flow.
-    let window = harness.window_since(mark);
-    assert!(
-        find_subsequence(window, "Model not found".as_bytes()).is_none(),
-        "the sign-in route never surfaces the dead-end refusal"
-    );
+  // The old dead-end refusal never appeared: the daemon rejection the
+  // operator reported is gone from the whole flow.
+  let window = harness.window_since(mark);
+  assert!(
+    find_subsequence(window, "Model not found".as_bytes()).is_none(),
+    "the sign-in route never surfaces the dead-end refusal"
+  );
 
-    harness.finish();
+  harness.finish();
 }
 
 /// One pty-backed product child plus the mock supervisor it attaches to.
 struct LoginPanelHarness {
-    child: Child,
-    /// The mock-supervisor server thread's join handle (it exits with
-    /// the child's connection).
-    _server: std::thread::JoinHandle<()>,
-    master: PtyReader,
+  child: Child,
+  /// The mock-supervisor server thread's join handle (it exits with
+  /// the child's connection).
+  _server: std::thread::JoinHandle<()>,
+  master: PtyReader,
 }
 
 impl LoginPanelHarness {
-    /// The `/login` child (the provider-auth hook).
-    fn start() -> LoginPanelHarness {
-        LoginPanelHarness::start_for("login_panel_child_mode")
+  /// The `/login` child (the provider-auth hook).
+  fn start() -> LoginPanelHarness {
+    LoginPanelHarness::start_for("login_panel_child_mode")
+  }
+
+  /// The `/mcp`-view child (the client-auth hook + the roster).
+  fn start_mcp() -> LoginPanelHarness {
+    LoginPanelHarness::start_for("login_panel_mcp_child_mode")
+  }
+
+  /// The model-picker sign-in child (the unauthenticated catalog + the
+  /// provider-auth hook).
+  fn start_model_sign_in() -> LoginPanelHarness {
+    LoginPanelHarness::start_for("model_sign_in_child_mode")
+  }
+
+  fn start_for(child_test: &'static str) -> LoginPanelHarness {
+    let dir = tempfile::TempDir::new().expect("temp dir");
+    let socket = dir.path().join("tui.sock");
+    let supervisor = MockSupervisor::bind(&socket);
+    let server = std::thread::spawn(move || supervisor.serve());
+
+    let pty = openpty(
+      Some(&Winsize {
+        ws_row: 24,
+        ws_col: 100,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+      }),
+      None,
+    )
+    .expect("open pty");
+
+    let child = spawn_child(&socket, &pty.slave, child_test);
+    // Leak the temp dir's socket path on purpose: the child needs the
+    // socket for the lifetime of the test, and the whole tree dies
+    // with the child at teardown.
+    std::mem::forget(dir);
+    LoginPanelHarness {
+      child,
+      _server: server,
+      master: PtyReader::new(pty.master),
     }
+  }
 
-    /// The `/mcp`-view child (the client-auth hook + the roster).
-    fn start_mcp() -> LoginPanelHarness {
-        LoginPanelHarness::start_for("login_panel_mcp_child_mode")
-    }
+  fn mark(&self) -> usize {
+    self.master.mark()
+  }
 
-    /// The model-picker sign-in child (the unauthenticated catalog + the
-    /// provider-auth hook).
-    fn start_model_sign_in() -> LoginPanelHarness {
-        LoginPanelHarness::start_for("model_sign_in_child_mode")
-    }
+  fn write(&mut self, payload: &[u8]) {
+    self.master.write(payload);
+  }
 
-    fn start_for(child_test: &'static str) -> LoginPanelHarness {
-        let dir = tempfile::TempDir::new().expect("temp dir");
-        let socket = dir.path().join("tui.sock");
-        let supervisor = MockSupervisor::bind(&socket);
-        let server = std::thread::spawn(move || supervisor.serve());
+  fn wait_from_start(&mut self, needle: &str, what: &str) {
+    self.master.wait_from(0, needle, what);
+  }
 
-        let pty = openpty(
-            Some(&Winsize {
-                ws_row: 24,
-                ws_col: 100,
-                ws_xpixel: 0,
-                ws_ypixel: 0,
-            }),
-            None,
-        )
-        .expect("open pty");
+  fn wait_from(&mut self, mark: usize, needle: &str, what: &str) {
+    self.master.wait_from(mark, needle, what);
+  }
 
-        let child = spawn_child(&socket, &pty.slave, child_test);
-        // Leak the temp dir's socket path on purpose: the child needs the
-        // socket for the lifetime of the test, and the whole tree dies
-        // with the child at teardown.
-        std::mem::forget(dir);
-        LoginPanelHarness {
-            child,
-            _server: server,
-            master: PtyReader::new(pty.master),
-        }
-    }
+  fn window_since(&self, mark: usize) -> &[u8] {
+    &self.master.output[mark..]
+  }
 
-    fn mark(&self) -> usize {
-        self.master.mark()
-    }
-
-    fn write(&mut self, payload: &[u8]) {
-        self.master.write(payload);
-    }
-
-    fn wait_from_start(&mut self, needle: &str, what: &str) {
-        self.master.wait_from(0, needle, what);
-    }
-
-    fn wait_from(&mut self, mark: usize, needle: &str, what: &str) {
-        self.master.wait_from(mark, needle, what);
-    }
-
-    fn window_since(&self, mark: usize) -> &[u8] {
-        &self.master.output[mark..]
-    }
-
-    fn finish(mut self) {
-        let _ = self.child.kill();
-        // Reap the child so no zombie is left behind.
-        let _ = self.child.wait();
-    }
+  fn finish(mut self) {
+    let _ = self.child.kill();
+    // Reap the child so no zombie is left behind.
+    let _ = self.child.wait();
+  }
 }
 
 /// A child of this very binary with the pty slave as its CONTROLLING
@@ -639,305 +639,303 @@ impl LoginPanelHarness {
 /// `/dev/tty`, which must be the harness pty, never the runner's own
 /// terminal.
 fn spawn_child(socket: &std::path::Path, slave: &OwnedFd, child_test: &str) -> Child {
-    let mut command = Command::new(std::env::current_exe().expect("test binary"));
-    command
-        .arg("--exact")
-        .arg(child_test)
-        .env(CHILD_SOCKET_ENV, socket)
-        .env_remove("TMUX")
-        .stdin(slave_as_stdio(slave))
-        .stdout(slave_as_stdio(slave))
-        .stderr(slave_as_stdio(slave));
-    command.spawn().expect("spawn child")
+  let mut command = Command::new(std::env::current_exe().expect("test binary"));
+  command
+    .arg("--exact")
+    .arg(child_test)
+    .env(CHILD_SOCKET_ENV, socket)
+    .env_remove("TMUX")
+    .stdin(slave_as_stdio(slave))
+    .stdout(slave_as_stdio(slave))
+    .stderr(slave_as_stdio(slave));
+  command.spawn().expect("spawn child")
 }
 
 fn slave_as_stdio(slave: &OwnedFd) -> Stdio {
-    slave.try_clone().expect("clone pty slave").into()
+  slave.try_clone().expect("clone pty slave").into()
 }
 
 /// Non-blocking reader over the pty master, collecting the raw byte
 /// stream the child writes.
 struct PtyReader {
-    file: std::fs::File,
-    output: Vec<u8>,
+  file: std::fs::File,
+  output: Vec<u8>,
 }
 
 impl PtyReader {
-    fn new(master: OwnedFd) -> PtyReader {
-        let fd = master.as_raw_fd();
-        fcntl(fd, F_SETFL(OFlag::O_NONBLOCK)).expect("pty master non-blocking");
-        PtyReader {
-            file: master.into(),
-            output: Vec::new(),
-        }
+  fn new(master: OwnedFd) -> PtyReader {
+    let fd = master.as_raw_fd();
+    fcntl(fd, F_SETFL(OFlag::O_NONBLOCK)).expect("pty master non-blocking");
+    PtyReader {
+      file: master.into(),
+      output: Vec::new(),
     }
+  }
 
-    fn mark(&self) -> usize {
-        self.output.len()
-    }
+  fn mark(&self) -> usize {
+    self.output.len()
+  }
 
-    fn write(&mut self, payload: &[u8]) {
-        self.file.write_all(payload).expect("write to the pty");
-    }
+  fn write(&mut self, payload: &[u8]) {
+    self.file.write_all(payload).expect("write to the pty");
+  }
 
-    /// Drain the master until the needle appears in the output collected
-    /// since the given mark, bounded by a generous harness deadline
-    /// (attach + first renders).
-    fn wait_from(&mut self, mark: usize, needle: &str, what: &str) {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        loop {
-            if find_subsequence(&self.output[mark..], needle.as_bytes()).is_some() {
-                return;
-            }
-            let mut buffer = [0u8; 8192];
-            match self.file.read(&mut buffer) {
-                Ok(0) | Err(_) => {}
-                Ok(n) => self.output.extend_from_slice(&buffer[..n]),
-            }
-            if Instant::now() > deadline {
-                let text = String::from_utf8_lossy(&self.output[mark..]);
-                panic!(
-                    "timeout waiting for {what} (needle {needle:?}); pty tail since mark:\n{text}"
-                );
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
+  /// Drain the master until the needle appears in the output collected
+  /// since the given mark, bounded by a generous harness deadline
+  /// (attach + first renders).
+  fn wait_from(&mut self, mark: usize, needle: &str, what: &str) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+      if find_subsequence(&self.output[mark..], needle.as_bytes()).is_some() {
+        return;
+      }
+      let mut buffer = [0u8; 8192];
+      match self.file.read(&mut buffer) {
+        Ok(0) | Err(_) => {}
+        Ok(n) => self.output.extend_from_slice(&buffer[..n]),
+      }
+      if Instant::now() > deadline {
+        let text = String::from_utf8_lossy(&self.output[mark..]);
+        panic!("timeout waiting for {what} (needle {needle:?}); pty tail since mark:\n{text}");
+      }
+      std::thread::sleep(Duration::from_millis(20));
     }
+  }
 }
 
 fn find_subsequence(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack
-        .windows(needle.len())
-        .position(|window| window == needle)
+  haystack
+    .windows(needle.len())
+    .position(|window| window == needle)
 }
 
 /// One attached session behind a mock supervisor socket (the same frame
 /// contract the headless e2e harness serves).
 struct MockSupervisor {
-    listener: std::os::unix::net::UnixListener,
+  listener: std::os::unix::net::UnixListener,
 }
 
 impl MockSupervisor {
-    fn bind(socket: &std::path::Path) -> Self {
-        MockSupervisor {
-            listener: std::os::unix::net::UnixListener::bind(socket).expect("bind mock socket"),
-        }
+  fn bind(socket: &std::path::Path) -> Self {
+    MockSupervisor {
+      listener: std::os::unix::net::UnixListener::bind(socket).expect("bind mock socket"),
     }
+  }
 
-    fn serve(self) {
-        let Ok((stream, _)) = self.listener.accept() else {
-            return;
-        };
-        let write_stream = stream.try_clone().expect("clone mock socket");
-        let mut writer = write_stream;
-        let mut reader = std::io::BufReader::new(stream);
-        write_json(
+  fn serve(self) {
+    let Ok((stream, _)) = self.listener.accept() else {
+      return;
+    };
+    let write_stream = stream.try_clone().expect("clone mock socket");
+    let mut writer = write_stream;
+    let mut reader = std::io::BufReader::new(stream);
+    write_json(
+      &mut writer,
+      &json!({
+          "type": "daemon_hello",
+          "protocol": { "name": "eukhe.daemon", "version": 7 },
+          "serverCapabilities": [],
+          "clientId": "mock",
+      }),
+    );
+    // The model-picker sign-in child's set_model sequence: the
+    // unsigned provider's first switch answers with the daemon's
+    // typed refusal (the wire shape `resolve_set_model_selection`
+    // produces), the post-login retry succeeds.
+    let mut set_model_count = 0usize;
+    let mut line = String::new();
+    loop {
+      line.clear();
+      match reader.read_line(&mut line) {
+        Ok(0) | Err(_) => break,
+        Ok(_) => {}
+      }
+      let Ok(envelope) = serde_json::from_str::<Value>(line.trim()) else {
+        continue;
+      };
+      let id = envelope.get("id").and_then(Value::as_str).unwrap_or("");
+      let command = envelope.get("command").cloned().unwrap_or(Value::Null);
+      let command_type = command
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+      match command_type.as_str() {
+        "create" => {
+          write_json(
             &mut writer,
             &json!({
-                "type": "daemon_hello",
-                "protocol": { "name": "eukhe.daemon", "version": 7 },
-                "serverCapabilities": [],
-                "clientId": "mock",
+                "type": "response",
+                "id": id,
+                "command": "create",
+                "success": true,
+                "data": {
+                    "activeSessionId": "s1",
+                    "id": "s1",
+                    "sessionId": "sess-1",
+                    "sessionFile": "/tmp/sess-1.jsonl",
+                },
             }),
-        );
-        // The model-picker sign-in child's set_model sequence: the
-        // unsigned provider's first switch answers with the daemon's
-        // typed refusal (the wire shape `resolve_set_model_selection`
-        // produces), the post-login retry succeeds.
-        let mut set_model_count = 0usize;
-        let mut line = String::new();
-        loop {
-            line.clear();
-            match reader.read_line(&mut line) {
-                Ok(0) | Err(_) => break,
-                Ok(_) => {}
-            }
-            let Ok(envelope) = serde_json::from_str::<Value>(line.trim()) else {
-                continue;
-            };
-            let id = envelope.get("id").and_then(Value::as_str).unwrap_or("");
-            let command = envelope.get("command").cloned().unwrap_or(Value::Null);
-            let command_type = command
-                .get("type")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            match command_type.as_str() {
-                "create" => {
-                    write_json(
-                        &mut writer,
-                        &json!({
-                            "type": "response",
-                            "id": id,
-                            "command": "create",
-                            "success": true,
-                            "data": {
-                                "activeSessionId": "s1",
-                                "id": "s1",
-                                "sessionId": "sess-1",
-                                "sessionFile": "/tmp/sess-1.jsonl",
-                            },
-                        }),
-                    );
-                }
-                "attach" => {
-                    write_json(&mut writer, &attach_data(id));
-                }
-                "set_model" => {
-                    set_model_count += 1;
-                    if set_model_count == 1 {
-                        // The not-signed-in class: the typed refusal the
-                        // TUI routes to the sign-in flow (never the old
-                        // dead-end "Model not found" text).
-                        write_json(
-                            &mut writer,
-                            &json!({
-                                "type": "response",
-                                "id": id,
-                                "command": "set_model",
-                                "success": false,
-                                "error": "Provider \"zai\" is not signed in. Sign in to the provider (the TUI's /login command), then set the model again.",
-                                "errorInfo": {
-                                    "code": "model_provider_unauthenticated",
-                                    "provider": "zai",
-                                },
-                            }),
-                        );
-                    } else {
-                        write_json(
-                            &mut writer,
-                            &json!({
-                                "type": "response",
-                                "id": id,
-                                "command": "set_model",
-                                "success": true,
-                                "data": {},
-                            }),
-                        );
-                    }
-                }
-                "get_model_catalog" => {
-                    // The model-picker sign-in child's catalog: the
-                    // unauthenticated provider's model stays listed
-                    // (discovery), the provider stays unconfigured (the
-                    // row keeps its "require sign in" marking and the
-                    // selection routes to the login flow).
-                    write_json(
-                        &mut writer,
-                        &json!({
-                            "type": "response",
-                            "id": id,
-                            "command": "get_model_catalog",
-                            "success": true,
-                            "data": {
-                                "models": [serde_json::to_value(unauthenticated_catalog_model())
-                                    .expect("mock model serializes")],
-                                "configuredProviders": [],
-                            }
-                        }),
-                    );
-                }
-                "get_mcp_connections" => {
-                    // The roster the `/mcp` view renders: one connectable
-                    // OAuth service (Enter runs its login flow).
-                    write_json(
-                        &mut writer,
-                        &json!({
-                            "type": "response",
-                            "id": id,
-                            "command": "get_mcp_connections",
-                            "success": true,
-                            "data": {
-                                "connections": [
-                                    {
-                                        "server": "linear",
-                                        "label": "Linear",
-                                        "connected": false,
-                                        "usesOAuth": true,
-                                        "authKind": "subscription",
-                                        "transport": "http",
-                                        "userDeclared": false,
-                                        "generic": false,
-                                        "tools": null,
-                                        "error": null
-                                    }
-                                ]
-                            },
-                        }),
-                    );
-                }
-                _ => {
-                    write_json(
-                        &mut writer,
-                        &json!({
-                            "type": "response",
-                            "id": id,
-                            "command": command_type,
-                            "success": true,
-                            "data": {},
-                        }),
-                    );
-                }
-            }
+          );
         }
+        "attach" => {
+          write_json(&mut writer, &attach_data(id));
+        }
+        "set_model" => {
+          set_model_count += 1;
+          if set_model_count == 1 {
+            // The not-signed-in class: the typed refusal the
+            // TUI routes to the sign-in flow (never the old
+            // dead-end "Model not found" text).
+            write_json(
+              &mut writer,
+              &json!({
+                  "type": "response",
+                  "id": id,
+                  "command": "set_model",
+                  "success": false,
+                  "error": "Provider \"zai\" is not signed in. Sign in to the provider (the TUI's /login command), then set the model again.",
+                  "errorInfo": {
+                      "code": "model_provider_unauthenticated",
+                      "provider": "zai",
+                  },
+              }),
+            );
+          } else {
+            write_json(
+              &mut writer,
+              &json!({
+                  "type": "response",
+                  "id": id,
+                  "command": "set_model",
+                  "success": true,
+                  "data": {},
+              }),
+            );
+          }
+        }
+        "get_model_catalog" => {
+          // The model-picker sign-in child's catalog: the
+          // unauthenticated provider's model stays listed
+          // (discovery), the provider stays unconfigured (the
+          // row keeps its "require sign in" marking and the
+          // selection routes to the login flow).
+          write_json(
+            &mut writer,
+            &json!({
+                "type": "response",
+                "id": id,
+                "command": "get_model_catalog",
+                "success": true,
+                "data": {
+                    "models": [serde_json::to_value(unauthenticated_catalog_model())
+                        .expect("mock model serializes")],
+                    "configuredProviders": [],
+                }
+            }),
+          );
+        }
+        "get_mcp_connections" => {
+          // The roster the `/mcp` view renders: one connectable
+          // OAuth service (Enter runs its login flow).
+          write_json(
+            &mut writer,
+            &json!({
+                "type": "response",
+                "id": id,
+                "command": "get_mcp_connections",
+                "success": true,
+                "data": {
+                    "connections": [
+                        {
+                            "server": "linear",
+                            "label": "Linear",
+                            "connected": false,
+                            "usesOAuth": true,
+                            "authKind": "subscription",
+                            "transport": "http",
+                            "userDeclared": false,
+                            "generic": false,
+                            "tools": null,
+                            "error": null
+                        }
+                    ]
+                },
+            }),
+          );
+        }
+        _ => {
+          write_json(
+            &mut writer,
+            &json!({
+                "type": "response",
+                "id": id,
+                "command": command_type,
+                "success": true,
+                "data": {},
+            }),
+          );
+        }
+      }
     }
+  }
 }
 
 fn write_json(writer: &mut std::os::unix::net::UnixStream, value: &Value) {
-    let mut line = serde_json::to_string(value).expect("serialize mock frame");
-    line.push('\n');
-    writer.write_all(line.as_bytes()).expect("write mock frame");
-    writer.flush().expect("flush mock frame");
+  let mut line = serde_json::to_string(value).expect("serialize mock frame");
+  line.push('\n');
+  writer.write_all(line.as_bytes()).expect("write mock frame");
+  writer.flush().expect("flush mock frame");
 }
 
 fn attach_data(id: &str) -> Value {
-    let messages: Vec<Value> = (0..4_u64)
-        .map(|index| {
-            let text = json!([{ "type": "text", "text": format!("row {index}") }]);
-            if index % 2 == 0 {
-                json!({ "role": "user", "content": text, "timestamp": index })
-            } else {
-                json!({
-                    "role": "assistant",
-                    "content": text,
-                    "api": "faux",
-                    "provider": "faux",
-                    "model": "faux-1",
-                    "usage": eukhe_types::pi_ai::Usage::default(),
-                    "stopReason": "stop",
-                    "timestamp": index,
-                })
-            }
+  let messages: Vec<Value> = (0..4_u64)
+    .map(|index| {
+      let text = json!([{ "type": "text", "text": format!("row {index}") }]);
+      if index % 2 == 0 {
+        json!({ "role": "user", "content": text, "timestamp": index })
+      } else {
+        json!({
+            "role": "assistant",
+            "content": text,
+            "api": "faux",
+            "provider": "faux",
+            "model": "faux-1",
+            "usage": eukhe_types::pi_ai::Usage::default(),
+            "stopReason": "stop",
+            "timestamp": index,
         })
-        .collect();
-    json!({
-        "type": "response",
-        "id": id,
-        "command": "attach",
-        "success": true,
-        "data": {
-            "protocol": { "name": "eukhe.daemon", "version": 7 },
-            "activeSessionId": "s1",
-            "snapshot": {
-                "activeSessionId": "s1",
-                "summary": { "id": "s1", "cwd": "/tmp" },
-                "state": {
-                    "activeSessionId": "s1",
-                    "cwd": "/tmp",
-                    "sessionId": "sess-1",
-                    "sessionName": "login panel session",
-                    "model": null,
-                    "isStreaming": false,
-                    "isCompacting": false,
-                    "sessionActions": { "queuedCount": 0, "steering": [], "followUps": [] },
-                },
-                "messages": messages,
-                "lastEventSequence": 0,
-                "lastEventCursor": null,
-            },
-            "client": { "id": "mock", "capabilities": [] },
-            "lastEventSequence": 0,
-            "lastEventCursor": null,
-        },
+      }
     })
+    .collect();
+  json!({
+      "type": "response",
+      "id": id,
+      "command": "attach",
+      "success": true,
+      "data": {
+          "protocol": { "name": "eukhe.daemon", "version": 7 },
+          "activeSessionId": "s1",
+          "snapshot": {
+              "activeSessionId": "s1",
+              "summary": { "id": "s1", "cwd": "/tmp" },
+              "state": {
+                  "activeSessionId": "s1",
+                  "cwd": "/tmp",
+                  "sessionId": "sess-1",
+                  "sessionName": "login panel session",
+                  "model": null,
+                  "isStreaming": false,
+                  "isCompacting": false,
+                  "sessionActions": { "queuedCount": 0, "steering": [], "followUps": [] },
+              },
+              "messages": messages,
+              "lastEventSequence": 0,
+              "lastEventCursor": null,
+          },
+          "client": { "id": "mock", "capabilities": [] },
+          "lastEventSequence": 0,
+          "lastEventCursor": null,
+      },
+  })
 }

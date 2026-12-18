@@ -639,7 +639,7 @@ async fn write(env: &dyn ExecutionEnv, path: &str, content: &str) {
     get(env.write_file(path, content.as_bytes(), context()).await);
 }
 
-fn add_watch_cases(cases: &mut Cases) {
+fn add_watch_file_changes(cases: &mut Cases) {
     cases.watch_case(
         "watch reports a missing file's creation, changes, replacement and removal",
         |env| async move {
@@ -672,6 +672,10 @@ fn add_watch_cases(cases: &mut Cases) {
             watching.close().await;
         },
     );
+}
+
+fn add_watch_cases(cases: &mut Cases) {
+  add_watch_file_changes(cases);
 
     cases.watch_case(
         "watch reports a missing target whose ancestors are created",

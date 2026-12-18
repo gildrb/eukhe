@@ -29,279 +29,279 @@ static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(reqwest::Client::new);
 
 /// TS `globalThis.fetch` for a prepared request.
 fn default_fetch(
-    request: reqwest::Request,
+  request: reqwest::Request,
 ) -> BoxFuture<'static, Result<reqwest::Response, Thrown>> {
-    Box::pin(async move {
-        CLIENT
-            .execute(request)
-            .await
-            .map_err(|error| type_error(format!("fetch failed: {error}")))
-    })
+  Box::pin(async move {
+    CLIENT
+      .execute(request)
+      .await
+      .map_err(|error| type_error(format!("fetch failed: {error}")))
+  })
 }
 
 /// TS `requestMistralStream`: sends the request and returns the SSE event
 /// reader. Fails with [`MistralFailure::Http`] on a non-2xx response.
 pub(super) async fn request_mistral_stream(
-    model: &Model,
-    wire_payload: &JsonValue,
-    api_key: &str,
-    options: &MistralOptions,
+  model: &Model,
+  wire_payload: &JsonValue,
+  api_key: &str,
+  options: &MistralOptions,
 ) -> Result<MistralEventReader, MistralFailure> {
-    let url = chat_completions_url(&model.base_url)?;
-    let headers = build_mistral_headers(model, api_key, options)?;
-    // The timeout covers only the wait for response headers. Long streams (e.g. extended thinking)
-    // must not be cut off by a fixed deadline; a silent body is ended by the stream-idle deadline
-    // `Models` puts on every provider stream (`utils::stream_idle`).
-    let timeout_ms = options
-        .stream
-        .request
-        .timeout_ms
-        .unwrap_or(DEFAULT_TIMEOUT_MS);
-    let signal = options.stream.request.signal.clone();
+  let url = chat_completions_url(&model.base_url)?;
+  let headers = build_mistral_headers(model, api_key, options)?;
+  // The timeout covers only the wait for response headers. Long streams (e.g. extended thinking)
+  // must not be cut off by a fixed deadline; a silent body is ended by the stream-idle deadline
+  // `Models` puts on every provider stream (`utils::stream_idle`).
+  let timeout_ms = options
+    .stream
+    .request
+    .timeout_ms
+    .unwrap_or(DEFAULT_TIMEOUT_MS);
+  let signal = options.stream.request.signal.clone();
 
-    let mut request = reqwest::Request::new(reqwest::Method::POST, url);
-    *request.headers_mut() = headers;
-    *request.body_mut() = Some(json_stringify(wire_payload).into());
+  let mut request = reqwest::Request::new(reqwest::Method::POST, url);
+  *request.headers_mut() = headers;
+  *request.body_mut() = Some(json_stringify(wire_payload).into());
 
-    if let Some(signal) = &signal {
-        signal.throw_if_aborted().map_err(MistralFailure::Thrown)?;
-    }
-    let exchange = match &options.stream.request.fetch {
-        Some(fetch) => fetch(request),
-        None => default_fetch(request),
-    };
-    let response = exchange_until(
-        exchange,
-        signal.as_ref(),
-        tokio::time::sleep(timer_duration(timeout_ms)),
-        |()| {
-            js_error(format!(
-                "Mistral response headers timed out after {}ms",
-                number_to_js_string(timeout_ms)
-            ))
-        },
-    )
+  if let Some(signal) = &signal {
+    signal.throw_if_aborted().map_err(MistralFailure::Thrown)?;
+  }
+  let exchange = match &options.stream.request.fetch {
+    Some(fetch) => fetch(request),
+    None => default_fetch(request),
+  };
+  let response = exchange_until(
+    exchange,
+    signal.as_ref(),
+    tokio::time::sleep(timer_duration(timeout_ms)),
+    |()| {
+      js_error(format!(
+        "Mistral response headers timed out after {}ms",
+        number_to_js_string(timeout_ms)
+      ))
+    },
+  )
+  .await
+  .map_err(MistralFailure::Thrown)?;
+
+  options
+    .stream
+    .request
+    .notify_response(model, response.status().as_u16(), response.headers())
     .await
     .map_err(MistralFailure::Thrown)?;
 
-    options
-        .stream
-        .request
-        .notify_response(model, response.status().as_u16(), response.headers())
-        .await
-        .map_err(MistralFailure::Thrown)?;
+  let status = response.status();
+  if !status.is_success() {
+    let headers = response
+      .headers()
+      .iter()
+      .map(|(name, value)| {
+        (
+          name.as_str().to_owned(),
+          String::from_utf8_lossy(value.as_bytes()).into_owned(),
+        )
+      })
+      .collect();
+    let body = response
+      .text()
+      .await
+      .map_err(|error| MistralFailure::Thrown(type_error(format!("terminated: {error}"))))?;
+    return Err(MistralFailure::Http {
+      status: status.as_u16(),
+      body,
+      status_text: status.canonical_reason().unwrap_or_default().to_owned(),
+      headers,
+    });
+  }
 
-    let status = response.status();
-    if !status.is_success() {
-        let headers = response
-            .headers()
-            .iter()
-            .map(|(name, value)| {
-                (
-                    name.as_str().to_owned(),
-                    String::from_utf8_lossy(value.as_bytes()).into_owned(),
-                )
-            })
-            .collect();
-        let body = response
-            .text()
-            .await
-            .map_err(|error| MistralFailure::Thrown(type_error(format!("terminated: {error}"))))?;
-        return Err(MistralFailure::Http {
-            status: status.as_u16(),
-            body,
-            status_text: status.canonical_reason().unwrap_or_default().to_owned(),
-            headers,
-        });
-    }
-
-    Ok(MistralEventReader {
-        frames: FrameReader::new(response, signal),
-    })
+  Ok(MistralEventReader {
+    frames: FrameReader::new(response, signal),
+  })
 }
 
 /// `new URL("v1/chat/completions", baseUrl)` with the base path forced to
 /// end in exactly one `/`.
 fn chat_completions_url(base_url: &str) -> Result<reqwest::Url, MistralFailure> {
-    let invalid = || MistralFailure::Thrown(type_error("Invalid URL"));
-    let mut base = reqwest::Url::parse(base_url).map_err(|_| invalid())?;
-    let path = format!("{}/", base.path().trim_end_matches('/'));
-    base.set_path(&path);
-    base.join("v1/chat/completions").map_err(|_| invalid())
+  let invalid = || MistralFailure::Thrown(type_error("Invalid URL"));
+  let mut base = reqwest::Url::parse(base_url).map_err(|_| invalid())?;
+  let path = format!("{}/", base.path().trim_end_matches('/'));
+  base.set_path(&path);
+  base.join("v1/chat/completions").map_err(|_| invalid())
 }
 
 fn header_name(name: &str) -> Result<HeaderName, MistralFailure> {
-    HeaderName::from_bytes(name.as_bytes()).map_err(|_| {
-        MistralFailure::Thrown(type_error(format!(
-            "Headers.set: \"{name}\" is an invalid header name."
-        )))
-    })
+  HeaderName::from_bytes(name.as_bytes()).map_err(|_| {
+    MistralFailure::Thrown(type_error(format!(
+      "Headers.set: \"{name}\" is an invalid header name."
+    )))
+  })
 }
 
 fn set_header(headers: &mut HeaderMap, name: &str, value: &str) -> Result<(), MistralFailure> {
-    let header = header_name(name)?;
-    // `Headers.set` normalizes the value by stripping leading and trailing
-    // HTTP whitespace.
-    let trimmed = value.trim_matches([' ', '\t', '\n', '\r']);
-    let value = HeaderValue::from_str(trimmed).map_err(|_| {
-        MistralFailure::Thrown(type_error(format!(
-            "Headers.set: \"{trimmed}\" is an invalid header value."
-        )))
-    })?;
-    headers.insert(header, value);
-    Ok(())
+  let header = header_name(name)?;
+  // `Headers.set` normalizes the value by stripping leading and trailing
+  // HTTP whitespace.
+  let trimmed = value.trim_matches([' ', '\t', '\n', '\r']);
+  let value = HeaderValue::from_str(trimmed).map_err(|_| {
+    MistralFailure::Thrown(type_error(format!(
+      "Headers.set: \"{trimmed}\" is an invalid header value."
+    )))
+  })?;
+  headers.insert(header, value);
+  Ok(())
 }
 
 /// TS `buildMistralHeaders`.
 fn build_mistral_headers(
-    model: &Model,
-    api_key: &str,
-    options: &MistralOptions,
+  model: &Model,
+  api_key: &str,
+  options: &MistralOptions,
 ) -> Result<HeaderMap, MistralFailure> {
-    let mut headers = HeaderMap::new();
-    set_header(&mut headers, "User-Agent", get_pi_user_agent())?;
-    set_header(&mut headers, "accept", "text/event-stream")?;
-    set_header(&mut headers, "authorization", &format!("Bearer {api_key}"))?;
-    set_header(&mut headers, "content-type", "application/json")?;
-    for (name, value) in model.headers.iter().flatten() {
-        set_header(&mut headers, name, value)?;
-    }
-    apply_header_overrides(&mut headers, options.stream.request.headers.as_ref())?;
+  let mut headers = HeaderMap::new();
+  set_header(&mut headers, "User-Agent", get_pi_user_agent())?;
+  set_header(&mut headers, "accept", "text/event-stream")?;
+  set_header(&mut headers, "authorization", &format!("Bearer {api_key}"))?;
+  set_header(&mut headers, "content-type", "application/json")?;
+  for (name, value) in model.headers.iter().flatten() {
+    set_header(&mut headers, name, value)?;
+  }
+  apply_header_overrides(&mut headers, options.stream.request.headers.as_ref())?;
 
-    let has_explicit_affinity =
-        model.headers.as_ref().is_some_and(|headers| {
-            headers
-                .keys()
-                .any(|name| name.to_lowercase() == "x-affinity")
-        }) || has_header_override(options.stream.request.headers.as_ref(), "x-affinity");
-    if let Some(session_id) = options
-        .prompt_cache_session_id()
-        .filter(|_| !has_explicit_affinity)
-    {
-        set_header(&mut headers, "x-affinity", session_id)?;
-    }
-    Ok(headers)
+  let has_explicit_affinity =
+    model.headers.as_ref().is_some_and(|headers| {
+      headers
+        .keys()
+        .any(|name| name.to_lowercase() == "x-affinity")
+    }) || has_header_override(options.stream.request.headers.as_ref(), "x-affinity");
+  if let Some(session_id) = options
+    .prompt_cache_session_id()
+    .filter(|_| !has_explicit_affinity)
+  {
+    set_header(&mut headers, "x-affinity", session_id)?;
+  }
+  Ok(headers)
 }
 
 /// TS `applyMistralHeaderOverrides`.
 fn apply_header_overrides(
-    headers: &mut HeaderMap,
-    overrides: Option<&ProviderHeaders>,
+  headers: &mut HeaderMap,
+  overrides: Option<&ProviderHeaders>,
 ) -> Result<(), MistralFailure> {
-    for (name, value) in overrides.into_iter().flatten() {
-        match value {
-            None => {
-                headers.remove(header_name(name)?);
-            }
-            Some(value) => set_header(headers, name, value)?,
-        }
+  for (name, value) in overrides.into_iter().flatten() {
+    match value {
+      None => {
+        headers.remove(header_name(name)?);
+      }
+      Some(value) => set_header(headers, name, value)?,
     }
-    Ok(())
+  }
+  Ok(())
 }
 
 /// TS `hasMistralHeaderOverride`.
 fn has_header_override(overrides: Option<&ProviderHeaders>, target: &str) -> bool {
-    overrides.is_some_and(|overrides| overrides.keys().any(|name| name.to_lowercase() == target))
+  overrides.is_some_and(|overrides| overrides.keys().any(|name| name.to_lowercase() == target))
 }
 
 /// TS `readMistralEvents`: complete frames precede any further read or abort check.
 pub(super) struct MistralEventReader {
-    frames: FrameReader<reqwest::Response>,
+  frames: FrameReader<reqwest::Response>,
 }
 
 impl MistralEventReader {
-    /// The next parsed event, `None` at `[DONE]` or the end of the body.
-    pub(super) async fn next_event(&mut self) -> Result<Option<JsonValue>, Thrown> {
-        // The core bounds its input from the start of the frame, not the chunk.
-        while let Some(raw) = self
-            .frames
-            .next(|frame, _| ai_text::event_boundary(frame), read_chunk)
-            .await?
-        {
-            // TS `parseMistralEvent` uses the compiled core's CR, LF and CRLF lines.
-            let lines = ai_text::lines(raw);
-            let data = join_with(
-                "\n",
-                lines
-                    .iter()
-                    .filter_map(|line| line.strip_prefix("data:"))
-                    .map(|line| line.trim_start_matches(is_js_whitespace)),
-            );
-            let data = js_trim(&data);
-            if data.is_empty() {
-                continue;
-            }
-            if data == "[DONE]" {
-                return Ok(None);
-            }
-            let event = js_json_parse(data)
-                .map_err(|error| ErrorObject::named("SyntaxError", error.message).thrown())?;
-            if !event.get("choices").is_some_and(JsonValue::is_array) {
-                return Err(js_error("Invalid Mistral streaming event"));
-            }
-            return Ok(Some(event));
-        }
-        Ok(None)
+  /// The next parsed event, `None` at `[DONE]` or the end of the body.
+  pub(super) async fn next_event(&mut self) -> Result<Option<JsonValue>, Thrown> {
+    // The core bounds its input from the start of the frame, not the chunk.
+    while let Some(raw) = self
+      .frames
+      .next(|frame, _| ai_text::event_boundary(frame), read_chunk)
+      .await?
+    {
+      // TS `parseMistralEvent` uses the compiled core's CR, LF and CRLF lines.
+      let lines = ai_text::lines(raw);
+      let data = join_with(
+        "\n",
+        lines
+          .iter()
+          .filter_map(|line| line.strip_prefix("data:"))
+          .map(|line| line.trim_start_matches(is_js_whitespace)),
+      );
+      let data = js_trim(&data);
+      if data.is_empty() {
+        continue;
+      }
+      if data == "[DONE]" {
+        return Ok(None);
+      }
+      let event = js_json_parse(data)
+        .map_err(|error| ErrorObject::named("SyntaxError", error.message).thrown())?;
+      if !event.get("choices").is_some_and(JsonValue::is_array) {
+        return Err(js_error("Invalid Mistral streaming event"));
+      }
+      return Ok(Some(event));
     }
+    Ok(None)
+  }
 }
 
 async fn read_chunk(
-    response: &mut reqwest::Response,
-    signal: Option<&AbortSignal>,
+  response: &mut reqwest::Response,
+  signal: Option<&AbortSignal>,
 ) -> Result<Option<bytes::Bytes>, Thrown> {
-    if let Some(signal) = signal {
-        signal.throw_if_aborted()?;
-    }
-    let chunk = tokio::select! {
-        reason = wait_for_abort_reason(signal) => return Err(reason),
-        chunk = response.chunk() => chunk
-            .map_err(|error| type_error(format!("terminated: {error}")))?,
-    };
-    if let Some(signal) = signal {
-        signal.throw_if_aborted()?;
-    }
-    Ok(chunk)
+  if let Some(signal) = signal {
+    signal.throw_if_aborted()?;
+  }
+  let chunk = tokio::select! {
+      reason = wait_for_abort_reason(signal) => return Err(reason),
+      chunk = response.chunk() => chunk
+          .map_err(|error| type_error(format!("terminated: {error}")))?,
+  };
+  if let Some(signal) = signal {
+    signal.throw_if_aborted()?;
+  }
+  Ok(chunk)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::chat_completions_url;
-    use crate::utils::utf8_stream::Utf8StreamDecoder;
+  use super::chat_completions_url;
+  use crate::utils::utf8_stream::Utf8StreamDecoder;
 
-    #[test]
-    fn decoder_joins_split_sequences() {
-        let bytes = "héllo 🌍".as_bytes();
-        let mut decoder = Utf8StreamDecoder::default();
-        let mut out = String::new();
-        for byte in bytes {
-            decoder.decode_into(std::slice::from_ref(byte), &mut out);
-        }
-        decoder.finish_into(&mut out);
-        assert_eq!(out, "héllo 🌍");
+  #[test]
+  fn decoder_joins_split_sequences() {
+    let bytes = "héllo 🌍".as_bytes();
+    let mut decoder = Utf8StreamDecoder::default();
+    let mut out = String::new();
+    for byte in bytes {
+      decoder.decode_into(std::slice::from_ref(byte), &mut out);
     }
+    decoder.finish_into(&mut out);
+    assert_eq!(out, "héllo 🌍");
+  }
 
-    #[test]
-    fn decoder_replaces_invalid_bytes() {
-        let mut decoder = Utf8StreamDecoder::default();
-        let mut out = String::new();
-        decoder.decode_into(&[b'a', 0xFF, b'b', 0xE2, 0x82], &mut out);
-        decoder.finish_into(&mut out);
-        assert_eq!(out, "a\u{FFFD}b\u{FFFD}");
-    }
+  #[test]
+  fn decoder_replaces_invalid_bytes() {
+    let mut decoder = Utf8StreamDecoder::default();
+    let mut out = String::new();
+    decoder.decode_into(&[b'a', 0xFF, b'b', 0xE2, 0x82], &mut out);
+    decoder.finish_into(&mut out);
+    assert_eq!(out, "a\u{FFFD}b\u{FFFD}");
+  }
 
-    #[test]
-    fn url_keeps_base_path() {
-        assert_eq!(
-            chat_completions_url("https://api.mistral.ai")
-                .ok()
-                .map(String::from),
-            Some("https://api.mistral.ai/v1/chat/completions".to_owned())
-        );
-        assert_eq!(
-            chat_completions_url("http://host/proxy//")
-                .ok()
-                .map(String::from),
-            Some("http://host/proxy/v1/chat/completions".to_owned())
-        );
-    }
+  #[test]
+  fn url_keeps_base_path() {
+    assert_eq!(
+      chat_completions_url("https://api.mistral.ai")
+        .ok()
+        .map(String::from),
+      Some("https://api.mistral.ai/v1/chat/completions".to_owned())
+    );
+    assert_eq!(
+      chat_completions_url("http://host/proxy//")
+        .ok()
+        .map(String::from),
+      Some("http://host/proxy/v1/chat/completions".to_owned())
+    );
+  }
 }

@@ -14,150 +14,150 @@ use crate::Entry;
 /// The content block a dropped stream was inside.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Block {
-    Thinking,
-    Text,
-    ToolCall,
-    /// No block had opened yet.
-    None,
+  Thinking,
+  Text,
+  ToolCall,
+  /// No block had opened yet.
+  None,
 }
 
 /// What a message names besides its cause.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Qualified<'a> {
-    pub kind: StreamFailureKind,
-    pub provider_error_type: Option<&'a str>,
-    pub status: Option<u16>,
-    pub detail: Option<&'a str>,
-    pub request_id: Option<&'a str>,
+  pub kind: StreamFailureKind,
+  pub provider_error_type: Option<&'a str>,
+  pub status: Option<u16>,
+  pub detail: Option<&'a str>,
+  pub request_id: Option<&'a str>,
 }
 
 /// The facts of an HTTP error the cause comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HttpFacts<'a> {
-    pub message: &'a str,
-    pub status: Option<u16>,
-    /// The body's `error.type` (or `code`).
-    pub body_type: Option<&'a str>,
-    /// The body's `error.message`.
-    pub body_message: Option<&'a str>,
-    /// The error's own wire code.
-    pub code: Option<&'a str>,
-    /// The SDK's error class name.
-    pub sdk_name: Option<&'a str>,
-    pub request_id: Option<&'a str>,
+  pub message: &'a str,
+  pub status: Option<u16>,
+  /// The body's `error.type` (or `code`).
+  pub body_type: Option<&'a str>,
+  /// The body's `error.message`.
+  pub body_message: Option<&'a str>,
+  /// The error's own wire code.
+  pub code: Option<&'a str>,
+  /// The SDK's error class name.
+  pub sdk_name: Option<&'a str>,
+  pub request_id: Option<&'a str>,
 }
 
 /// The cause of an HTTP error.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HttpCause {
-    pub kind: StreamFailureKind,
-    pub provider_error_type: Option<String>,
-    /// The user's message; `None` when the cause is unknown and the raw
-    /// message stays.
-    pub message: Option<String>,
+  pub kind: StreamFailureKind,
+  pub provider_error_type: Option<String>,
+  /// The user's message; `None` when the cause is unknown and the raw
+  /// message stays.
+  pub message: Option<String>,
 }
 
 /// Both Bend entries use the declaration order of `StreamFailureKind`.
 pub(super) const fn kind_tag(kind: StreamFailureKind) -> u32 {
-    kind as u32
+  kind as u32
 }
 
 fn read_kind(reader: &mut Reader<'_>) -> Result<StreamFailureKind, WireError> {
-    let tag = reader.tag_of(14, "a stream failure kind")?;
-    Ok(StreamFailureKind::ALL[tag as usize])
+  let tag = reader.tag_of(14, "a stream failure kind")?;
+  Ok(StreamFailureKind::ALL[tag as usize])
 }
 
 fn put_text(writer: &mut Writer, text: Option<&str>) {
-    writer.optional(text, Writer::prefix);
+  writer.optional(text, Writer::prefix);
 }
 
 pub(super) fn put_status(writer: &mut Writer, status: Option<u16>) {
-    writer.optional(status.map(u64::from), Writer::nat);
+  writer.optional(status.map(u64::from), Writer::nat);
 }
 
 /// The cause of a failure of the provider error type (when there is none,
 /// the text the caller gives instead) and the HTTP status.
 #[must_use]
 pub fn classify(provider_error_type: Option<&str>, status: Option<u16>) -> StreamFailureKind {
-    let mut request = Writer::new();
-    request.tag(0);
-    put_text(&mut request, provider_error_type);
-    put_status(&mut request, status);
-    Entry::StreamFailure.evaluate(&mut request, read_kind)
+  let mut request = Writer::new();
+  request.tag(0);
+  put_text(&mut request, provider_error_type);
+  put_status(&mut request, status);
+  Entry::StreamFailure.evaluate(&mut request, read_kind)
 }
 
 /// The user's message: `Provider overloaded (overloaded_error, 529):
 /// <detail> [request_id: <id>]`.
 #[must_use]
 pub fn message(parts: &Qualified<'_>) -> String {
-    let mut request = Writer::new();
-    request.tag(1).tag(kind_tag(parts.kind));
-    put_text(&mut request, parts.provider_error_type);
-    put_status(&mut request, parts.status);
-    put_text(&mut request, parts.detail);
-    put_text(&mut request, parts.request_id);
-    Entry::StreamFailure.evaluate(&mut request, read_string)
+  let mut request = Writer::new();
+  request.tag(1).tag(kind_tag(parts.kind));
+  put_text(&mut request, parts.provider_error_type);
+  put_status(&mut request, parts.status);
+  put_text(&mut request, parts.detail);
+  put_text(&mut request, parts.request_id);
+  Entry::StreamFailure.evaluate(&mut request, read_string)
 }
 
 /// The cause, provider error type and message of an HTTP error.
 #[must_use]
 pub fn http(facts: &HttpFacts<'_>) -> HttpCause {
-    let mut request = Writer::new();
-    request.tag(2).prefix(facts.message);
-    put_status(&mut request, facts.status);
-    put_text(&mut request, facts.body_type);
-    put_text(&mut request, facts.body_message);
-    put_text(&mut request, facts.code);
-    put_text(&mut request, facts.sdk_name);
-    put_text(&mut request, facts.request_id);
-    Entry::StreamFailure.evaluate(&mut request, |reader| {
-        Ok(HttpCause {
-            kind: read_kind(reader)?,
-            provider_error_type: read_optional_string(reader)?,
-            message: read_optional_string(reader)?,
-        })
+  let mut request = Writer::new();
+  request.tag(2).prefix(facts.message);
+  put_status(&mut request, facts.status);
+  put_text(&mut request, facts.body_type);
+  put_text(&mut request, facts.body_message);
+  put_text(&mut request, facts.code);
+  put_text(&mut request, facts.sdk_name);
+  put_text(&mut request, facts.request_id);
+  Entry::StreamFailure.evaluate(&mut request, |reader| {
+    Ok(HttpCause {
+      kind: read_kind(reader)?,
+      provider_error_type: read_optional_string(reader)?,
+      message: read_optional_string(reader)?,
     })
+  })
 }
 
 /// The cause and message of a stream that ended with the provider stop
 /// reason `raw` (None: none) that maps to an error.
 #[must_use]
 pub fn from_stop(raw: Option<&str>, request_id: Option<&str>) -> (StreamFailureKind, String) {
-    let mut request = Writer::new();
-    request.tag(3);
-    put_text(&mut request, raw);
-    put_text(&mut request, request_id);
-    Entry::StreamFailure.evaluate(&mut request, |reader| {
-        Ok((read_kind(reader)?, reader.str()?.to_owned()))
-    })
+  let mut request = Writer::new();
+  request.tag(3);
+  put_text(&mut request, raw);
+  put_text(&mut request, request_id);
+  Entry::StreamFailure.evaluate(&mut request, |reader| {
+    Ok((read_kind(reader)?, reader.str()?.to_owned()))
+  })
 }
 
 /// The message of a stream the provider ended inside `block` without its
 /// terminal marker.
 #[must_use]
 pub fn dropped(block: Block) -> String {
-    let tag = block as u32;
-    let mut request = Writer::new();
-    request.tag(4).tag(tag);
-    Entry::StreamFailure.evaluate(&mut request, read_string)
+  let tag = block as u32;
+  let mut request = Writer::new();
+  request.tag(4).tag(tag);
+  Entry::StreamFailure.evaluate(&mut request, read_string)
 }
 
 /// The message of a stream with no event for `idle_ms` (the deadline as
 /// the host writes it).
 #[must_use]
 pub fn stalled(idle_ms: &str) -> String {
-    let mut request = Writer::new();
-    request.tag(5).prefix(idle_ms);
-    Entry::StreamFailure.evaluate(&mut request, read_string)
+  let mut request = Writer::new();
+  request.tag(5).prefix(idle_ms);
+  Entry::StreamFailure.evaluate(&mut request, read_string)
 }
 
 /// A repeated line as a message shows it: its first 80 chars and `…` when
 /// it is longer.
 #[must_use]
 pub fn shown(line: &str) -> String {
-    let mut request = Writer::new();
-    request.tag(6).prefix(line);
-    Entry::StreamFailure.evaluate(&mut request, read_string)
+  let mut request = Writer::new();
+  request.tag(6).prefix(line);
+  Entry::StreamFailure.evaluate(&mut request, read_string)
 }
 
 /// The message of a stream whose last `limit` lines repeat with a period
@@ -165,15 +165,15 @@ pub fn shown(line: &str) -> String {
 /// records (at least 1).
 #[must_use]
 pub fn repeating(limit: u32, period: u32, quoted: &str) -> (String, u32) {
-    let mut request = Writer::new();
-    request
-        .tag(7)
-        .nat(u64::from(limit))
-        .nat(u64::from(period))
-        .prefix(quoted);
-    Entry::StreamFailure.evaluate(&mut request, |reader| {
-        Ok((reader.str()?.to_owned(), reader.u32()?))
-    })
+  let mut request = Writer::new();
+  request
+    .tag(7)
+    .nat(u64::from(limit))
+    .nat(u64::from(period))
+    .prefix(quoted);
+  Entry::StreamFailure.evaluate(&mut request, |reader| {
+    Ok((reader.str()?.to_owned(), reader.u32()?))
+  })
 }
 
 /// `NAT_MAX` bounds every number this entry sends: statuses and counts are
@@ -182,96 +182,95 @@ const _: () = assert!(u32::MAX as u64 <= NAT_MAX);
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+  use super::*;
 
-    /// The causes and messages come from the compiled core: a 402 before
-    /// its type, a lowered type, a message with every qualifier, an HTTP
-    /// error whose class name stands in for the type.
-    #[test]
-    fn the_core_names_the_failure() {
-        assert_eq!(
-            (
-                classify(Some("invalid_request_error"), Some(402)),
-                classify(Some("Content-Filter"), None),
-                message(&Qualified {
-                    kind: StreamFailureKind::Overloaded,
-                    provider_error_type: Some("overloaded_error"),
-                    status: Some(529),
-                    detail: Some("slow down"),
-                    request_id: Some("req_abc"),
-                }),
-                http(&HttpFacts {
-                    message: "429 x",
-                    status: Some(429),
-                    body_type: None,
-                    body_message: Some("slow"),
-                    code: None,
-                    sdk_name: Some("ApiError"),
-                    request_id: None,
-                }),
-            ),
-            (
-                StreamFailureKind::PaymentRequired,
-                StreamFailureKind::Safety,
-                "Provider overloaded (overloaded_error, 529): slow down [request_id: req_abc]"
-                    .to_owned(),
-                HttpCause {
-                    kind: StreamFailureKind::RateLimit,
-                    provider_error_type: Some("ApiError".to_owned()),
-                    message: Some("Provider rate limit exceeded (ApiError, 429): slow".to_owned()),
-                },
-            )
-        );
-    }
+  /// The causes and messages come from the compiled core: a 402 before
+  /// its type, a lowered type, a message with every qualifier, an HTTP
+  /// error whose class name stands in for the type.
+  #[test]
+  fn the_core_names_the_failure() {
+    assert_eq!(
+      (
+        classify(Some("invalid_request_error"), Some(402)),
+        classify(Some("Content-Filter"), None),
+        message(&Qualified {
+          kind: StreamFailureKind::Overloaded,
+          provider_error_type: Some("overloaded_error"),
+          status: Some(529),
+          detail: Some("slow down"),
+          request_id: Some("req_abc"),
+        }),
+        http(&HttpFacts {
+          message: "429 x",
+          status: Some(429),
+          body_type: None,
+          body_message: Some("slow"),
+          code: None,
+          sdk_name: Some("ApiError"),
+          request_id: None,
+        }),
+      ),
+      (
+        StreamFailureKind::PaymentRequired,
+        StreamFailureKind::Safety,
+        "Provider overloaded (overloaded_error, 529): slow down [request_id: req_abc]".to_owned(),
+        HttpCause {
+          kind: StreamFailureKind::RateLimit,
+          provider_error_type: Some("ApiError".to_owned()),
+          message: Some("Provider rate limit exceeded (ApiError, 429): slow".to_owned()),
+        },
+      )
+    );
+  }
 
-    /// The text a user reads for each cause (`laws/stream_failure.bend`
-    /// `sp_text`): the Rust tag must name the cause the core names.
-    const fn cause_text(kind: StreamFailureKind) -> &'static str {
-        match kind {
-            StreamFailureKind::Refusal => "Model refused to respond",
-            StreamFailureKind::Safety => "Response blocked by provider safety filters",
-            StreamFailureKind::PaymentRequired => "Provider requires payment",
-            StreamFailureKind::Overloaded => "Provider overloaded",
-            StreamFailureKind::RateLimit => "Provider rate limit exceeded",
-            StreamFailureKind::ServerError => "Provider server error",
-            StreamFailureKind::Auth => "Provider authentication failed",
-            StreamFailureKind::Permission => "Provider denied access to the requested resource",
-            StreamFailureKind::InvalidRequest => "Provider rejected the request",
-            StreamFailureKind::MalformedResponse => "Provider returned a malformed response",
-            StreamFailureKind::StreamDrop => "Provider dropped the response stream",
-            StreamFailureKind::StreamStalled => "Provider stream stalled",
-            StreamFailureKind::StreamRepeating => "Provider stream repeating",
-            StreamFailureKind::Unknown => "Provider stream failed",
-        }
+  /// The text a user reads for each cause (`laws/stream_failure.bend`
+  /// `sp_text`): the Rust tag must name the cause the core names.
+  const fn cause_text(kind: StreamFailureKind) -> &'static str {
+    match kind {
+      StreamFailureKind::Refusal => "Model refused to respond",
+      StreamFailureKind::Safety => "Response blocked by provider safety filters",
+      StreamFailureKind::PaymentRequired => "Provider requires payment",
+      StreamFailureKind::Overloaded => "Provider overloaded",
+      StreamFailureKind::RateLimit => "Provider rate limit exceeded",
+      StreamFailureKind::ServerError => "Provider server error",
+      StreamFailureKind::Auth => "Provider authentication failed",
+      StreamFailureKind::Permission => "Provider denied access to the requested resource",
+      StreamFailureKind::InvalidRequest => "Provider rejected the request",
+      StreamFailureKind::MalformedResponse => "Provider returned a malformed response",
+      StreamFailureKind::StreamDrop => "Provider dropped the response stream",
+      StreamFailureKind::StreamStalled => "Provider stream stalled",
+      StreamFailureKind::StreamRepeating => "Provider stream repeating",
+      StreamFailureKind::Unknown => "Provider stream failed",
     }
+  }
 
-    /// Every cause and block reaches the core under its own tag, and every
-    /// tag reads back as the cause it was sent for.
-    #[test]
-    fn the_tag_tables_name_what_the_core_names() {
-        for &kind in StreamFailureKind::ALL {
-            let wire = Writer::new().tag(kind_tag(kind)).finish().unwrap();
-            assert_eq!(read_kind(&mut Reader::new(&wire)), Ok(kind));
-            let text = message(&Qualified {
-                kind,
-                provider_error_type: None,
-                status: None,
-                detail: None,
-                request_id: None,
-            });
-            assert_eq!(text, cause_text(kind));
-        }
-        let drop = |detail: &str| {
-            format!("Provider dropped the response stream (stream_drop): the stream ended {detail}")
-        };
-        assert_eq!(
-            [Block::Thinking, Block::Text, Block::ToolCall, Block::None].map(dropped),
-            [
-                drop("inside a thinking block before the stop signal"),
-                drop("inside a text block before the stop signal"),
-                drop("inside a tool-call block before the stop signal"),
-                drop("before any response content or stop signal"),
-            ]
-        );
+  /// Every cause and block reaches the core under its own tag, and every
+  /// tag reads back as the cause it was sent for.
+  #[test]
+  fn the_tag_tables_name_what_the_core_names() {
+    for &kind in StreamFailureKind::ALL {
+      let wire = Writer::new().tag(kind_tag(kind)).finish().unwrap();
+      assert_eq!(read_kind(&mut Reader::new(&wire)), Ok(kind));
+      let text = message(&Qualified {
+        kind,
+        provider_error_type: None,
+        status: None,
+        detail: None,
+        request_id: None,
+      });
+      assert_eq!(text, cause_text(kind));
     }
+    let drop = |detail: &str| {
+      format!("Provider dropped the response stream (stream_drop): the stream ended {detail}")
+    };
+    assert_eq!(
+      [Block::Thinking, Block::Text, Block::ToolCall, Block::None].map(dropped),
+      [
+        drop("inside a thinking block before the stop signal"),
+        drop("inside a text block before the stop signal"),
+        drop("inside a tool-call block before the stop signal"),
+        drop("before any response content or stop signal"),
+      ]
+    );
+  }
 }

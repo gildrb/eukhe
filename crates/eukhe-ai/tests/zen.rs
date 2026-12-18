@@ -9,40 +9,40 @@ use eukhe_ai::types::ProviderStreamOptions;
 use eukhe_types::pi_ai::{Context, StopReason};
 
 async fn smoke(key: &str, label: &str) {
-    for model in MODELS.get(key).expect("provider models").values() {
-        let response = tokio::time::timeout(
-            std::time::Duration::from_secs(60),
-            common::env_models().complete(
-                model,
-                Context {
-                    system_prompt: None,
-                    messages: vec![user("Say hello.")],
-                    tools: None,
-                },
-                ProviderStreamOptions::default().into(),
-            ),
-        )
-        .await
-        .unwrap_or_else(|_| panic!("{label}: {} timed out", model.id));
+  for model in MODELS.get(key).expect("provider models").values() {
+    let response = tokio::time::timeout(
+      std::time::Duration::from_secs(60),
+      common::env_models().complete(
+        model,
+        Context {
+          system_prompt: None,
+          messages: vec![user("Say hello.")],
+          tools: None,
+        },
+        ProviderStreamOptions::default().into(),
+      ),
+    )
+    .await
+    .unwrap_or_else(|_| panic!("{label}: {} timed out", model.id));
 
-        assert!(!response.content.is_empty(), "{label}: {}", model.id);
-        assert_eq!(
-            response.stop_reason,
-            StopReason::Stop,
-            "{label}: {}",
-            model.id
-        );
-    }
+    assert!(!response.content.is_empty(), "{label}: {}", model.id);
+    assert_eq!(
+      response.stop_reason,
+      StopReason::Stop,
+      "{label}: {}",
+      model.id
+    );
+  }
 }
 
 #[tokio::test]
 #[ignore = "needs OPENCODE_API_KEY; run with --ignored"]
 async fn opencode_zen_models() {
-    smoke("opencode", "OpenCode Zen").await;
+  smoke("opencode", "OpenCode Zen").await;
 }
 
 #[tokio::test]
 #[ignore = "needs OPENCODE_API_KEY; run with --ignored"]
 async fn opencode_go_models() {
-    smoke("opencode-go", "OpenCode Go").await;
+  smoke("opencode-go", "OpenCode Go").await;
 }

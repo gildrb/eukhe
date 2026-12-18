@@ -23,12 +23,12 @@ pub(crate) const MARGIN_MS: u64 = 120_000;
 /// separator; `""` (or `.`) is the whole workspace.
 #[must_use]
 pub(crate) fn unit_path(path: &str) -> String {
-    let trimmed = path.trim().trim_start_matches("./").trim_end_matches('/');
-    if trimmed == "." {
-        String::new()
-    } else {
-        trimmed.to_owned()
-    }
+  let trimmed = path.trim().trim_start_matches("./").trim_end_matches('/');
+  if trimmed == "." {
+    String::new()
+  } else {
+    trimmed.to_owned()
+  }
 }
 
 /// `crown` and `units` with `path` a unit: a path already a unit changes
@@ -37,71 +37,71 @@ pub(crate) fn unit_path(path: &str) -> String {
 /// is owned nowhere).
 #[must_use]
 pub(crate) fn refine(mut crown: Crown, mut units: Vec<String>, path: &str) -> (Crown, Vec<String>) {
-    if units.iter().any(|unit| unit == path) {
-        return (crown, units);
-    }
-    let enclosing = unit_of(&units, Path::new(path));
-    let column = |scope: &Scope| enclosing.is_some_and(|unit| scope[unit]);
-    refine_node(&mut crown.tree, units.len(), &column);
-    units.push(path.to_owned());
-    (crown, units)
+  if units.iter().any(|unit| unit == path) {
+    return (crown, units);
+  }
+  let enclosing = unit_of(&units, Path::new(path));
+  let column = |scope: &Scope| enclosing.is_some_and(|unit| scope[unit]);
+  refine_node(&mut crown.tree, units.len(), &column);
+  units.push(path.to_owned());
+  (crown, units)
 }
 
 fn refine_node(node: &mut Node, before: usize, column: &impl Fn(&Scope) -> bool) {
-    let info = match node {
-        Node::Leaf(info) => info,
-        Node::Split {
-            info,
-            own,
-            left,
-            right,
-        } => {
-            let owned = column(own);
-            own.push(owned);
-            refine_node(left, before, column);
-            refine_node(right, before, column);
-            info
-        }
-    };
-    let owned = column(&info.scope);
-    info.scope.push(owned);
-    if info.patch.len() == before {
-        info.patch.push(None);
+  let info = match node {
+    Node::Leaf(info) => info,
+    Node::Split {
+      info,
+      own,
+      left,
+      right,
+    } => {
+      let owned = column(own);
+      own.push(owned);
+      refine_node(left, before, column);
+      refine_node(right, before, column);
+      info
     }
+  };
+  let owned = column(&info.scope);
+  info.scope.push(owned);
+  if info.patch.len() == before {
+    info.patch.push(None);
+  }
 }
 
 /// The scope `paths` name over `units`: each unit inside one of them.
 #[must_use]
 pub(crate) fn mask(units: &[String], paths: &[String]) -> Scope {
-    units
+  units
+    .iter()
+    .map(|unit| {
+      paths
         .iter()
-        .map(|unit| {
-            paths
-                .iter()
-                .any(|path| Path::new(unit).starts_with(path.as_str()))
-        })
-        .collect()
+        .any(|path| Path::new(unit).starts_with(path.as_str()))
+    })
+    .collect()
 }
 
 /// What `scope` owns that neither `left` nor `right` does.
 #[must_use]
 pub(crate) fn rest(scope: &[bool], left: &[bool], right: &[bool]) -> Scope {
-    scope
-        .iter()
-        .zip(left.iter().zip(right))
-        .map(|(owned, (left, right))| *owned && !left && !right)
-        .collect()
+  scope
+    .iter()
+    .zip(left.iter().zip(right))
+    .map(|(owned, (left, right))| *owned && !left && !right)
+    .collect()
 }
 
 /// The paths of the units `scope` owns.
 #[must_use]
 pub(crate) fn paths(units: &[String], scope: &[bool]) -> Vec<String> {
-    units
-        .iter()
-        .zip(scope)
-        .filter(|(_, owned)| **owned)
-        .map(|(unit, _)| unit.clone())
-        .collect()
+  units
+    .iter()
+    .zip(scope)
+    .filter(|(_, owned)| **owned)
+    .map(|(unit, _)| unit.clone())
+    .collect()
 }
 
 /// The bounds a session at tree depth `depth` passes to the core for its
@@ -110,26 +110,26 @@ pub(crate) fn paths(units: &[String], scope: &[bool]) -> Vec<String> {
 /// a deadline.
 #[must_use]
 pub(crate) fn bounds(depth: u64, allowance: u64, given: u64, deadline: Lim) -> Bounds {
-    Bounds {
-        max_depth: MAX_DEPTH.saturating_sub(depth),
-        max_nodes: allowance.saturating_sub(given),
-        margin: match deadline {
-            Lim::Unlimited => 0,
-            Lim::Value(_) => MARGIN_MS,
-        },
-    }
+  Bounds {
+    max_depth: MAX_DEPTH.saturating_sub(depth),
+    max_nodes: allowance.saturating_sub(given),
+    margin: match deadline {
+      Lim::Unlimited => 0,
+      Lim::Value(_) => MARGIN_MS,
+    },
+  }
 }
 
 /// The nodes of `crown`: its tree's and its help leaves.
 #[must_use]
 pub(crate) fn size(crown: &Crown) -> u64 {
-    fn nodes(node: &Node) -> u64 {
-        match node {
-            Node::Leaf(_) => 1,
-            Node::Split { left, right, .. } => 1 + nodes(left) + nodes(right),
-        }
+  fn nodes(node: &Node) -> u64 {
+    match node {
+      Node::Leaf(_) => 1,
+      Node::Split { left, right, .. } => 1 + nodes(left) + nodes(right),
     }
-    nodes(&crown.tree) + u64::try_from(crown.helps.len()).unwrap_or(u64::MAX)
+  }
+  nodes(&crown.tree) + u64::try_from(crown.helps.len()).unwrap_or(u64::MAX)
 }
 
 /// The allowances of a split's two children, for a node of `allowance`
@@ -138,27 +138,27 @@ pub(crate) fn size(crown: &Crown) -> u64 {
 /// 15, no help leaf: 7 and 7).
 #[must_use]
 pub(crate) fn child_allowances(allowance: u64, size: u64) -> (u64, u64) {
-    let left = allowance.saturating_sub(size).saturating_sub(2);
-    (left - left / 2 + 1, left / 2 + 1)
+  let left = allowance.saturating_sub(size).saturating_sub(2);
+  (left - left / 2 + 1, left / 2 + 1)
 }
 
 /// The default hold of a split: two worst-case requests or a tenth of
 /// the room, whichever is more; nothing under an unlimited room.
 #[must_use]
 pub(crate) fn hold(room: Lim, worst_request: u64) -> u64 {
-    match room {
-        Lim::Unlimited => 0,
-        Lim::Value(room) => worst_request.saturating_mul(2).max(room / 10),
-    }
+  match room {
+    Lim::Unlimited => 0,
+    Lim::Value(room) => worst_request.saturating_mul(2).max(room / 10),
+  }
 }
 
 /// Tree amounts and proportional shares use the same dimensions, in
 /// priority order. Time is bounded separately by the deadline.
 const TREE_DIMENSIONS: [BudgetDimension; 4] = [
-    BudgetDimension::Cost,
-    BudgetDimension::Tokens,
-    BudgetDimension::Requests,
-    BudgetDimension::ToolCalls,
+  BudgetDimension::Cost,
+  BudgetDimension::Tokens,
+  BudgetDimension::Requests,
+  BudgetDimension::ToolCalls,
 ];
 
 /// The budget dimension the tree's amounts count: the first one the
@@ -166,25 +166,25 @@ const TREE_DIMENSIONS: [BudgetDimension; 4] = [
 /// limits none of them (the tree is unlimited).
 #[must_use]
 pub(crate) fn dimension(limits: &BudgetLimits) -> Option<BudgetDimension> {
-    TREE_DIMENSIONS
-        .into_iter()
-        .find(|dimension| limits.get(*dimension).is_some())
+  TREE_DIMENSIONS
+    .into_iter()
+    .find(|dimension| limits.get(*dimension).is_some())
 }
 
 /// What `usage` spent in `dimension` (a usage counts no requests or tool
 /// calls: those count zero).
 #[must_use]
 #[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "a non-negative cost in micro-dollars far below u64::MAX"
+  clippy::cast_possible_truncation,
+  clippy::cast_sign_loss,
+  reason = "a non-negative cost in micro-dollars far below u64::MAX"
 )]
 pub(crate) fn spent(usage: &Usage, dimension: BudgetDimension) -> u64 {
-    match dimension {
-        BudgetDimension::Cost => (usage.cost.total.max(0.0) * 1_000_000.0).round() as u64,
-        BudgetDimension::Tokens => usage.total_tokens,
-        BudgetDimension::Time | BudgetDimension::Requests | BudgetDimension::ToolCalls => 0,
-    }
+  match dimension {
+    BudgetDimension::Cost => (usage.cost.total.max(0.0) * 1_000_000.0).round() as u64,
+    BudgetDimension::Tokens => usage.total_tokens,
+    BudgetDimension::Time | BudgetDimension::Requests | BudgetDimension::ToolCalls => 0,
+  }
 }
 
 /// The limits carved for a child the core gave `amount` in `dimension`:
@@ -192,28 +192,26 @@ pub(crate) fn spent(usage: &Usage, dimension: BudgetDimension) -> u64 {
 /// free, and time up to the child's deadline (`time_left_ms`).
 #[must_use]
 pub(crate) fn child_limits(
-    report: &BudgetReport,
-    dimension: BudgetDimension,
-    amount: u64,
-    time_left_ms: Option<u64>,
+  report: &BudgetReport,
+  dimension: BudgetDimension,
+  amount: u64,
+  time_left_ms: Option<u64>,
 ) -> BudgetLimits {
-    let base = report.free.get(dimension).max(1);
-    TREE_DIMENSIONS
-        .into_iter()
-        .filter(|other| report.limits.get(*other).is_some())
-        .fold(BudgetLimits::default(), |limits, other| {
-            let share = if other == dimension {
-                amount
-            } else {
-                u64::try_from(
-                    u128::from(report.free.get(other)) * u128::from(amount) / u128::from(base),
-                )
-                .unwrap_or(u64::MAX)
-            };
-            limits.with(other, Some(share))
-        })
-        .with(
-            BudgetDimension::Time,
-            report.limits.time_ms.and(time_left_ms),
-        )
+  let base = report.free.get(dimension).max(1);
+  TREE_DIMENSIONS
+    .into_iter()
+    .filter(|other| report.limits.get(*other).is_some())
+    .fold(BudgetLimits::default(), |limits, other| {
+      let share = if other == dimension {
+        amount
+      } else {
+        u64::try_from(u128::from(report.free.get(other)) * u128::from(amount) / u128::from(base))
+          .unwrap_or(u64::MAX)
+      };
+      limits.with(other, Some(share))
+    })
+    .with(
+      BudgetDimension::Time,
+      report.limits.time_ms.and(time_left_ms),
+    )
 }

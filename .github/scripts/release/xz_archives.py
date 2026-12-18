@@ -31,57 +31,69 @@ from pathlib import Path
 
 # The branch-call filter per platform alias (assemble_artifacts.TARGET_ALIASES).
 FILTERS = {
-    "linux-x64": "--x86",
-    "linux-arm64": "--arm64",
-    "darwin-arm64": "--arm64",
+  "linux-x64": "--x86",
+  "linux-arm64": "--arm64",
+  "darwin-arm64": "--arm64",
 }
 ARCHIVE = re.compile(r"^eukhe-\d+\.\d+\.\d+-(?P<alias>[a-z0-9-]+)\.tar\.gz$")
 
 
 def fail(message: str) -> None:
-    print(f"error: {message}", file=sys.stderr)
-    sys.exit(1)
+  print(f"error: {message}", file=sys.stderr)
+  sys.exit(1)
 
 
 def check_xz() -> None:
-    try:
-        out = subprocess.run(["xz", "--version"], capture_output=True, text=True, check=True).stdout
-    except (OSError, subprocess.CalledProcessError) as error:
-        fail(f"xz is required: {error}")
-    match = re.search(r"xz \(XZ Utils\) (\d+)\.(\d+)", out)
-    if match is None or (int(match[1]), int(match[2])) < (5, 4):
-        fail(f"xz >= 5.4 is required (the ARM64 filter): {out.splitlines()[0] if out else out!r}")
+  try:
+    out = subprocess.run(
+      ["xz", "--version"], capture_output=True, text=True, check=True
+    ).stdout
+  except (OSError, subprocess.CalledProcessError) as error:
+    fail(f"xz is required: {error}")
+  match = re.search(r"xz \(XZ Utils\) (\d+)\.(\d+)", out)
+  if match is None or (int(match[1]), int(match[2])) < (5, 4):
+    fail(
+      f"xz >= 5.4 is required (the ARM64 filter): {out.splitlines()[0] if out else out!r}"
+    )
 
 
 def twin(gz: Path) -> Path:
-    """Writes `<name>.tar.xz` beside `gz`; returns its path."""
-    match = ARCHIVE.match(gz.name)
-    if match is None or match["alias"] not in FILTERS:
-        fail(f"{gz.name} is not a release archive eukhe-<version>-<platform>.tar.gz")
-    tar = gzip.decompress(gz.read_bytes())
-    command = ["xz", "-T1", "--format=xz", "--check=crc64", FILTERS[match["alias"]],
-               "--lzma2=preset=9e", "--stdout"]
-    packed = subprocess.run(command, input=tar, capture_output=True, check=False)
-    if packed.returncode != 0:
-        fail(f"{' '.join(command)} failed on {gz.name}: {packed.stderr.decode().strip()}")
-    back = subprocess.run(["xz", "-d", "--stdout"], input=packed.stdout,
-                          capture_output=True, check=False)
-    if back.returncode != 0 or back.stdout != tar:
-        fail(f"the .tar.xz of {gz.name} does not decompress to its tar")
-    out = gz.with_name(gz.name.removesuffix(".gz") + ".xz")
-    out.write_bytes(packed.stdout)
-    return out
+  """Writes `<name>.tar.xz` beside `gz`; returns its path."""
+  match = ARCHIVE.match(gz.name)
+  if match is None or match["alias"] not in FILTERS:
+    fail(f"{gz.name} is not a release archive eukhe-<version>-<platform>.tar.gz")
+  tar = gzip.decompress(gz.read_bytes())
+  command = [
+    "xz",
+    "-T1",
+    "--format=xz",
+    "--check=crc64",
+    FILTERS[match["alias"]],
+    "--lzma2=preset=9e",
+    "--stdout",
+  ]
+  packed = subprocess.run(command, input=tar, capture_output=True, check=False)
+  if packed.returncode != 0:
+    fail(f"{' '.join(command)} failed on {gz.name}: {packed.stderr.decode().strip()}")
+  back = subprocess.run(
+    ["xz", "-d", "--stdout"], input=packed.stdout, capture_output=True, check=False
+  )
+  if back.returncode != 0 or back.stdout != tar:
+    fail(f"the .tar.xz of {gz.name} does not decompress to its tar")
+  out = gz.with_name(gz.name.removesuffix(".gz") + ".xz")
+  out.write_bytes(packed.stdout)
+  return out
 
 
 def main() -> int:
-    if len(sys.argv) < 2:
-        fail("usage: xz_archives.py <archive.tar.gz>...")
-    check_xz()
-    for name in sys.argv[1:]:
-        out = twin(Path(name))
-        print(f"{hashlib.sha256(out.read_bytes()).hexdigest()}  {out.name}")
-    return 0
+  if len(sys.argv) < 2:
+    fail("usage: xz_archives.py <archive.tar.gz>...")
+  check_xz()
+  for name in sys.argv[1:]:
+    out = twin(Path(name))
+    print(f"{hashlib.sha256(out.read_bytes()).hexdigest()}  {out.name}")
+  return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+  raise SystemExit(main())

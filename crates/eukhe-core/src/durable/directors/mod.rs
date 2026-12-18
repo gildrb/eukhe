@@ -39,11 +39,11 @@ pub(crate) use pending::pending_work_hook;
 pub(crate) use progress::{compared, stall_check, Last, Stall};
 pub use stack::{End, Layer, LayerKind, Loop, Verdict};
 pub use work_left::{
-    entry_acted, extension as work_left_extension, run_left, tool_acted, FoundLeft,
-    WorkLeftOutcome, WorkLeftRecord,
+  entry_acted, extension as work_left_extension, run_left, tool_acted, FoundLeft, WorkLeftOutcome,
+  WorkLeftRecord,
 };
 pub(crate) use work_left::{
-    found_left, judge_answer, left_continuation, left_notice, newest_input, read_work,
+  found_left, judge_answer, left_continuation, left_notice, newest_input, read_work,
 };
 
 use super::autonomous::{conversation_of, open_doc, read_doc, write_doc};
@@ -78,34 +78,34 @@ pub const DEFAULT_STALL_STEPS: u64 = 3;
 /// Version 1 could hold the removed goal's layer (`{"type":"goal"}`): the
 /// migration drops it, and the rest of the stack and the loop stay.
 fn migrate_directors(value: &JsonObject, _from: u64) -> Result<DirectorState, CallbackError> {
-    let mut value = value.clone();
-    if let Some(JsonValue::Array(stack)) = value.get_mut("stack") {
-        Arc::make_mut(stack).retain(|layer| {
-            layer
-                .get("kind")
-                .and_then(|kind| kind.get("type"))
-                .and_then(JsonValue::as_str)
-                != Some("goal")
-        });
-    }
-    Ok(from_json(&JsonValue::Object(Arc::new(value)))?)
+  let mut value = value.clone();
+  if let Some(JsonValue::Array(stack)) = value.get_mut("stack") {
+    Arc::make_mut(stack).retain(|layer| {
+      layer
+        .get("kind")
+        .and_then(|kind| kind.get("type"))
+        .and_then(JsonValue::as_str)
+        != Some("goal")
+    });
+  }
+  Ok(from_json(&JsonValue::Object(Arc::new(value)))?)
 }
 
 /// The Director stack of one conversation.
 pub static DIRECTORS_DOC: RewindableConversationDoc<DirectorState> =
-    match RewindableConversationDoc::define(
-        DocDefinition {
-            kind: "eukhe.directors",
-            version: 2,
-            initial: DirectorState::default,
-            migrate: Some(migrate_directors),
-            checkpoint_when: Some(|_, _, _| true),
-        },
-        RewindableFork::AsOf,
-    ) {
-        Ok(token) => token,
-        Err(_) => panic!("eukhe.directors has a valid version"),
-    };
+  match RewindableConversationDoc::define(
+    DocDefinition {
+      kind: "eukhe.directors",
+      version: 2,
+      initial: DirectorState::default,
+      migrate: Some(migrate_directors),
+      checkpoint_when: Some(|_, _, _| true),
+    },
+    RewindableFork::AsOf,
+  ) {
+    Ok(token) => token,
+    Err(_) => panic!("eukhe.directors has a valid version"),
+  };
 
 /// `eukhe.directors`: the stack (bottom first), the loop of the
 /// conversation's last run, the work-left Director's last decision, and
@@ -113,14 +113,14 @@ pub static DIRECTORS_DOC: RewindableConversationDoc<DirectorState> =
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DirectorState {
-    #[serde(default)]
-    pub stack: Vec<Layer>,
-    #[serde(default, rename = "loop", skip_serializing_if = "Option::is_none")]
-    pub run: Option<RunLoop>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub work_left: Option<WorkLeftRecord>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub found_left: Option<FoundLeft>,
+  #[serde(default)]
+  pub stack: Vec<Layer>,
+  #[serde(default, rename = "loop", skip_serializing_if = "Option::is_none")]
+  pub run: Option<RunLoop>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub work_left: Option<WorkLeftRecord>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub found_left: Option<FoundLeft>,
 }
 
 /// The loop of one run: the run's first input, the steps left, and how it
@@ -128,87 +128,87 @@ pub struct DirectorState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunLoop {
-    /// The first input of the run (`pi.live` `run.inputs[0]`): a run with
-    /// another first input starts a new loop.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub input: Option<SubmissionId>,
-    pub left: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub end: Option<End>,
+  /// The first input of the run (`pi.live` `run.inputs[0]`): a run with
+  /// another first input starts a new loop.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub input: Option<SubmissionId>,
+  pub left: u64,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub end: Option<End>,
 }
 
 impl DirectorState {
-    /// The forced tool of the next request: the topmost forced call the
-    /// model has not made yet.
-    #[must_use]
-    pub fn forced_tool(&self) -> Option<ForcedTool> {
-        self.stack.iter().rev().find_map(|layer| match &layer.kind {
-            LayerKind::ForceTool {
-                tool,
-                tries,
-                called: false,
-                ..
-            } => Some(ForcedTool {
-                tool: tool.clone(),
-                retries: *tries,
-            }),
-            LayerKind::ForceTool { called: true, .. }
-            | LayerKind::Autonomous
-            | LayerKind::Reminder { .. } => None,
-        })
-    }
+  /// The forced tool of the next request: the topmost forced call the
+  /// model has not made yet.
+  #[must_use]
+  pub fn forced_tool(&self) -> Option<ForcedTool> {
+    self.stack.iter().rev().find_map(|layer| match &layer.kind {
+      LayerKind::ForceTool {
+        tool,
+        tries,
+        called: false,
+        ..
+      } => Some(ForcedTool {
+        tool: tool.clone(),
+        retries: *tries,
+      }),
+      LayerKind::ForceTool { called: true, .. }
+      | LayerKind::Autonomous
+      | LayerKind::Reminder { .. } => None,
+    })
+  }
 }
 
 /// The cap of the pushed layers, the global budget of a loop, and the
 /// autonomous continuations in a row with no new work that steer the run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DirectorLimits {
-    /// The reminders and forced calls the stack may hold.
-    pub stack_cap: usize,
-    pub max_steps: u64,
-    pub stall_steps: u64,
+  /// The reminders and forced calls the stack may hold.
+  pub stack_cap: usize,
+  pub max_steps: u64,
+  pub stall_steps: u64,
 }
 
 impl Default for DirectorLimits {
-    fn default() -> Self {
-        Self {
-            stack_cap: DEFAULT_STACK_CAP,
-            max_steps: DEFAULT_MAX_STEPS,
-            stall_steps: DEFAULT_STALL_STEPS,
-        }
+  fn default() -> Self {
+    Self {
+      stack_cap: DEFAULT_STACK_CAP,
+      max_steps: DEFAULT_MAX_STEPS,
+      stall_steps: DEFAULT_STALL_STEPS,
     }
+  }
 }
 
 impl DirectorLimits {
-    /// The layers the whole stack may hold: the pushed layers and the
-    /// place of the autonomous run. A decision of the stack gets this cap.
-    #[must_use]
-    pub fn bound(self) -> usize {
-        self.stack_cap.saturating_add(RESERVED_LAYERS)
-    }
+  /// The layers the whole stack may hold: the pushed layers and the
+  /// place of the autonomous run. A decision of the stack gets this cap.
+  #[must_use]
+  pub fn bound(self) -> usize {
+    self.stack_cap.saturating_add(RESERVED_LAYERS)
+  }
 
-    /// The limits the `directors` settings give (`0` or unset takes the
-    /// default).
-    #[must_use]
-    pub fn of(settings: &Settings) -> Self {
-        let directors = settings.directors.as_ref();
-        Self {
-            stack_cap: directors
-                .and_then(|directors| directors.stack_cap)
-                .filter(|cap| *cap > 0)
-                .map_or(DEFAULT_STACK_CAP, |cap| {
-                    usize::try_from(cap).unwrap_or(usize::MAX)
-                }),
-            max_steps: directors
-                .and_then(|directors| directors.max_steps)
-                .filter(|steps| *steps > 0)
-                .unwrap_or(DEFAULT_MAX_STEPS),
-            stall_steps: directors
-                .and_then(|directors| directors.stall_steps)
-                .filter(|steps| *steps > 0)
-                .unwrap_or(DEFAULT_STALL_STEPS),
-        }
+  /// The limits the `directors` settings give (`0` or unset takes the
+  /// default).
+  #[must_use]
+  pub fn of(settings: &Settings) -> Self {
+    let directors = settings.directors.as_ref();
+    Self {
+      stack_cap: directors
+        .and_then(|directors| directors.stack_cap)
+        .filter(|cap| *cap > 0)
+        .map_or(DEFAULT_STACK_CAP, |cap| {
+          usize::try_from(cap).unwrap_or(usize::MAX)
+        }),
+      max_steps: directors
+        .and_then(|directors| directors.max_steps)
+        .filter(|steps| *steps > 0)
+        .unwrap_or(DEFAULT_MAX_STEPS),
+      stall_steps: directors
+        .and_then(|directors| directors.stall_steps)
+        .filter(|steps| *steps > 0)
+        .unwrap_or(DEFAULT_STALL_STEPS),
     }
+  }
 }
 
 /// The Director stack of `conversation_id` (empty when it never had one).
@@ -218,13 +218,15 @@ impl DirectorLimits {
 /// Read failures, or a value that does not decode.
 #[tracing::instrument(skip_all)]
 pub async fn director_state(
-    reader: &(impl DocumentReader + ?Sized),
-    conversation_id: ConversationId,
-    cx: &Context,
+  reader: &(impl DocumentReader + ?Sized),
+  conversation_id: ConversationId,
+  cx: &Context,
 ) -> SessionResult<DirectorState> {
-    Ok(read_doc(reader, &DIRECTORS_DOC, conversation_id, cx)
-        .await?
-        .unwrap_or_default())
+  Ok(
+    read_doc(reader, &DIRECTORS_DOC, conversation_id, cx)
+      .await?
+      .unwrap_or_default(),
+  )
 }
 
 /// Put `layer` on top of the stack of `conversation_id`, in one commit.
@@ -237,44 +239,44 @@ pub async fn director_state(
 /// is on the stack already, or read/commit failures.
 #[tracing::instrument(skip_all)]
 pub async fn push_director(
-    harness: &Harness,
-    conversation_id: ConversationId,
-    layer: Layer,
-    limits: DirectorLimits,
-    cx: &Context,
+  harness: &Harness,
+  conversation_id: ConversationId,
+  layer: Layer,
+  limits: DirectorLimits,
+  cx: &Context,
 ) -> SessionResult<DirectorState> {
-    conversation_of(harness, conversation_id, cx)
-        .await?
-        .commit(
-            move |tx| async move {
-                let (draft, mut state) = open_doc(&tx, &DIRECTORS_DOC, conversation_id).await?;
-                let refusal = if layer.kind.is_pushed() {
-                    let pushed = state
-                        .stack
-                        .iter()
-                        .filter(|held| held.kind.is_pushed())
-                        .count();
-                    (pushed >= limits.stack_cap).then(|| {
-                        format!(
-                            "The Director stack is full: {} reminders and forced calls (directors.stackCap)",
-                            limits.stack_cap
-                        )
-                    })
-                } else {
-                    state
-                        .stack
-                        .iter()
-                        .any(|held| held.kind == layer.kind)
-                        .then(|| format!("The Director stack holds a {:?} layer already", layer.kind))
-                };
-                if let Some(refusal) = refusal {
-                    return Err(SessionError::error(refusal));
-                }
-                state.stack.push(layer);
-                write_doc(&draft, &state)?;
-                Ok(state)
-            },
-            cx,
-        )
-        .await
+  conversation_of(harness, conversation_id, cx)
+    .await?
+    .commit(
+      move |tx| async move {
+        let (draft, mut state) = open_doc(&tx, &DIRECTORS_DOC, conversation_id).await?;
+        let refusal = if layer.kind.is_pushed() {
+          let pushed = state
+            .stack
+            .iter()
+            .filter(|held| held.kind.is_pushed())
+            .count();
+          (pushed >= limits.stack_cap).then(|| {
+            format!(
+              "The Director stack is full: {} reminders and forced calls (directors.stackCap)",
+              limits.stack_cap
+            )
+          })
+        } else {
+          state
+            .stack
+            .iter()
+            .any(|held| held.kind == layer.kind)
+            .then(|| format!("The Director stack holds a {:?} layer already", layer.kind))
+        };
+        if let Some(refusal) = refusal {
+          return Err(SessionError::error(refusal));
+        }
+        state.stack.push(layer);
+        write_doc(&draft, &state)?;
+        Ok(state)
+      },
+      cx,
+    )
+    .await
 }

@@ -9,12 +9,12 @@
 // parse_positive_u32 lacking its u32::MAX bound, is flagged in the lane
 // dossier for the conductor).
 #![allow(
-    clippy::large_futures,
-    clippy::too_many_lines,
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss
+  clippy::large_futures,
+  clippy::too_many_lines,
+  clippy::cast_possible_truncation,
+  clippy::cast_possible_wrap,
+  clippy::cast_sign_loss,
+  clippy::cast_precision_loss
 )]
 
 //! End-to-end verifier for the interactive `--fork` launch (the audit's S4
@@ -65,24 +65,24 @@ const CHILD_ENV: &str = "EUKHE_INTERACTIVE_FORK_CHILD";
 /// The exit code lands in the outcome file for the parent to assert.
 #[test]
 fn interactive_fork_child_mode() {
-    let Ok(config) = std::env::var(CHILD_ENV) else {
-        return;
-    };
-    ctty::claim_controlling_tty();
-    let config: Value = serde_json::from_str(&config).expect("child config");
-    std::env::set_current_dir(config["cwd"].as_str().expect("cwd")).expect("child cwd");
-    let args = vec![
-        "--fork".to_string(),
-        config["selector"].as_str().expect("selector").to_string(),
-        "--daemon-socket".to_string(),
-        config["socket"].as_str().expect("socket").to_string(),
-    ];
-    let code = eukhe_cli::main_with_runtime(&args, &eukhe_cli::PrintRuntime);
-    std::fs::write(
-        config["outcome"].as_str().expect("outcome path"),
-        code.to_string(),
-    )
-    .expect("write the launch outcome");
+  let Ok(config) = std::env::var(CHILD_ENV) else {
+    return;
+  };
+  ctty::claim_controlling_tty();
+  let config: Value = serde_json::from_str(&config).expect("child config");
+  std::env::set_current_dir(config["cwd"].as_str().expect("cwd")).expect("child cwd");
+  let args = vec![
+    "--fork".to_string(),
+    config["selector"].as_str().expect("selector").to_string(),
+    "--daemon-socket".to_string(),
+    config["socket"].as_str().expect("socket").to_string(),
+  ];
+  let code = eukhe_cli::main_with_runtime(&args, &eukhe_cli::PrintRuntime);
+  std::fs::write(
+    config["outcome"].as_str().expect("outcome path"),
+    code.to_string(),
+  )
+  .expect("write the launch outcome");
 }
 
 struct Supervisor(Daemon);
@@ -91,217 +91,220 @@ struct Supervisor(Daemon);
 /// supervisor and its workers, so a failing test leaks nothing. Drop runs
 /// even on panic.
 impl Drop for Supervisor {
-    fn drop(&mut self) {
-        graceful_shutdown(&self.0.socket);
-        let _ = std::fs::remove_file(&self.0.socket);
-    }
+  fn drop(&mut self) {
+    graceful_shutdown(&self.0.socket);
+    let _ = std::fs::remove_file(&self.0.socket);
+  }
 }
 
 /// Liveness that ignores zombies (the platform probe: `/proc` where it is
 /// mounted, `kill(pid, 0)` plus `ps` elsewhere). Best effort (it runs in
 /// `Drop`): a probe that cannot answer reads as gone.
 fn process_alive(pid: u32) -> bool {
-    matches!(
-        eukhe_types::platform::process::is_process_alive(pid),
-        Ok(true)
-    )
+  matches!(
+    eukhe_types::platform::process::is_process_alive(pid),
+    Ok(true)
+  )
 }
 
 /// Send the daemon protocol shutdown and wait (bounded) for the supervisor
 /// it names to exit.
 fn graceful_shutdown(socket: &Path) {
-    let Ok(stream) = eukhe_types::platform::transport::connect_std(socket) else {
-        return;
-    };
-    let Ok(write_half) = stream.try_clone() else {
-        return;
-    };
-    let mut reader = BufReader::new(stream);
-    let mut writer = write_half;
-    let mut hello = String::new();
-    if reader.read_line(&mut hello).is_err() {
-        return;
-    }
-    let Ok(hello) = serde_json::from_str::<Value>(hello.trim()) else {
-        return;
-    };
-    let Some(supervisor_pid) = hello["supervisorPid"].as_u64() else {
-        return;
-    };
-    let Ok(supervisor_pid) = u32::try_from(supervisor_pid) else {
-        return;
-    };
-    let shutdown = json!({
-        "type": "command",
-        "id": "fork-e2e-shutdown",
-        "protocol": { "name": "eukhe.daemon", "version": 7 },
-        "command": { "type": "shutdown" },
-    });
-    let mut line = serde_json::to_string(&shutdown).expect("serialize shutdown");
-    line.push('\n');
-    let _ = writer.write_all(line.as_bytes());
-    let _ = writer.flush();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while process_alive(supervisor_pid) && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(20));
-    }
+  let Ok(stream) = eukhe_types::platform::transport::connect_std(socket) else {
+    return;
+  };
+  let Ok(write_half) = stream.try_clone() else {
+    return;
+  };
+  let mut reader = BufReader::new(stream);
+  let mut writer = write_half;
+  let mut hello = String::new();
+  if reader.read_line(&mut hello).is_err() {
+    return;
+  }
+  let Ok(hello) = serde_json::from_str::<Value>(hello.trim()) else {
+    return;
+  };
+  let Some(supervisor_pid) = hello["supervisorPid"].as_u64() else {
+    return;
+  };
+  let Ok(supervisor_pid) = u32::try_from(supervisor_pid) else {
+    return;
+  };
+  let shutdown = json!({
+      "type": "command",
+      "id": "fork-e2e-shutdown",
+      "protocol": { "name": "eukhe.daemon", "version": 7 },
+      "command": { "type": "shutdown" },
+  });
+  let mut line = serde_json::to_string(&shutdown).expect("serialize shutdown");
+  line.push('\n');
+  let _ = writer.write_all(line.as_bytes());
+  let _ = writer.flush();
+  let deadline = Instant::now() + Duration::from_secs(10);
+  while process_alive(supervisor_pid) && Instant::now() < deadline {
+    std::thread::sleep(Duration::from_millis(20));
+  }
 }
 
 fn spawn_supervisor(socket: &Path, agent_dir: &Path, session_dir: &Path) -> Supervisor {
-    let mut command = eukhe_command();
-    daemon_mode_args(&mut command, socket, agent_dir)
-        .env("EUKHE_SESSION_DIR", session_dir)
-        .env("EUKHE_OFFLINE", "1")
-        .env_remove(eukhe_daemon::lease::SESSION_LEASE_OWNER_ID_ENV)
-        // The worker connect budget (the gate boxes are slower than a
-        // laptop).
-        .env("EUKHE_DAEMON_WORKER_CONNECT_TIMEOUT_MS", "90000");
-    Supervisor(Daemon::spawn_bound(
-        &mut command,
-        socket,
-        Duration::from_secs(15),
-    ))
+  let mut command = eukhe_command();
+  daemon_mode_args(&mut command, socket, agent_dir)
+    .env("EUKHE_SESSION_DIR", session_dir)
+    .env("EUKHE_OFFLINE", "1")
+    .env_remove(eukhe_daemon::lease::SESSION_LEASE_OWNER_ID_ENV)
+    // The worker connect budget (the gate boxes are slower than a
+    // laptop).
+    .env("EUKHE_DAEMON_WORKER_CONNECT_TIMEOUT_MS", "90000");
+  Supervisor(Daemon::spawn_bound(
+    &mut command,
+    socket,
+    Duration::from_secs(15),
+  ))
 }
 
 /// Open the source session as a live daemon worker (a create with
 /// `sessionPath` over the socket), so the fork runs against a session the
 /// daemon already hosts. Returns the worker's active session id.
 async fn make_session_active(socket: &Path, session_path: &Path, cwd: &Path) -> String {
-    let (client, _events) = eukhe_client::daemon_client::DaemonClient::connect(socket)
-        .await
-        .expect("connect daemon");
-    let data = client
-        .request_ok(DaemonCommand::Create {
-            id: None,
-            session_path: Some(session_path.to_string_lossy().to_string()),
-            continue_recent: None,
-            no_session: None,
-            name: None,
-            config: Some(json!({
-                "cwd": cwd.display().to_string(),
-                "sessionDir": session_path.parent().expect("sessions dir").display().to_string(),
-            })),
-            runtime_metadata: None,
-            lifecycle: None,
-            env: None,
-            launch_env: None,
-            rest: Map::default(),
-        })
-        .await
-        .expect("open the source session");
-    client.close();
-    data.get("activeSessionId")
-        .or_else(|| data.get("id"))
-        .and_then(Value::as_str)
-        .expect("session id")
-        .to_string()
+  let (client, _events) = eukhe_client::daemon_client::DaemonClient::connect(socket)
+    .await
+    .expect("connect daemon");
+  let data = client
+    .request_ok(DaemonCommand::Create {
+      id: None,
+      session_path: Some(session_path.to_string_lossy().to_string()),
+      continue_recent: None,
+      no_session: None,
+      name: None,
+      config: Some(json!({
+          "cwd": cwd.display().to_string(),
+          "sessionDir": session_path.parent().expect("sessions dir").display().to_string(),
+      })),
+      runtime_metadata: None,
+      lifecycle: None,
+      env: None,
+      launch_env: None,
+      rest: Map::default(),
+    })
+    .await
+    .expect("open the source session");
+  client.close();
+  data
+    .get("activeSessionId")
+    .or_else(|| data.get("id"))
+    .and_then(Value::as_str)
+    .expect("session id")
+    .to_string()
 }
 
 /// The live daemon roster rows: `sessionFile` (canonical) and
 /// `activeSessionId` per hosted session.
 async fn daemon_roster(socket: &Path) -> Vec<(PathBuf, String)> {
-    let (client, _events) = eukhe_client::daemon_client::DaemonClient::connect(socket)
-        .await
-        .expect("connect daemon");
-    let list = client
-        .request_ok(DaemonCommand::List {
-            id: None,
-            all: None,
-            cwd: None,
-            session_dir: None,
-            include_client_owned: None,
-            rest: Map::default(),
+  let (client, _events) = eukhe_client::daemon_client::DaemonClient::connect(socket)
+    .await
+    .expect("connect daemon");
+  let list = client
+    .request_ok(DaemonCommand::List {
+      id: None,
+      all: None,
+      cwd: None,
+      session_dir: None,
+      include_client_owned: None,
+      rest: Map::default(),
+    })
+    .await
+    .expect("list sessions");
+  client.close();
+  list
+    .get("sessions")
+    .and_then(Value::as_array)
+    .map_or_default(|rows| {
+      rows
+        .iter()
+        .filter_map(|row| {
+          let file = row.get("sessionFile")?.as_str()?;
+          let id = row
+            .get("activeSessionId")
+            .or_else(|| row.get("id"))
+            .and_then(Value::as_str)?;
+          Some((PathBuf::from(file), id.to_string()))
         })
-        .await
-        .expect("list sessions");
-    client.close();
-    list.get("sessions")
-        .and_then(Value::as_array)
-        .map_or_default(|rows| {
-            rows.iter()
-                .filter_map(|row| {
-                    let file = row.get("sessionFile")?.as_str()?;
-                    let id = row
-                        .get("activeSessionId")
-                        .or_else(|| row.get("id"))
-                        .and_then(Value::as_str)?;
-                    Some((PathBuf::from(file), id.to_string()))
-                })
-                .collect()
-        })
+        .collect()
+    })
 }
 
 /// The storage's commit log: a session's bytes on disk.
 fn commit_log(storage: &Path) -> Vec<u8> {
-    std::fs::read(storage.join("main.jsonl")).expect("read the commit log")
+  std::fs::read(storage.join("main.jsonl")).expect("read the commit log")
 }
 
 /// Non-blocking reader over the pty master, collecting the raw byte stream
 /// the child writes (the login-panel harness's reader).
 struct PtyReader {
-    file: std::fs::File,
-    output: Vec<u8>,
+  file: std::fs::File,
+  output: Vec<u8>,
 }
 
 impl PtyReader {
-    fn new(master: OwnedFd) -> PtyReader {
-        let fd = master.as_raw_fd();
-        fcntl(fd, F_SETFL(OFlag::O_NONBLOCK)).expect("pty master non-blocking");
-        PtyReader {
-            file: master.into(),
-            output: Vec::new(),
-        }
+  fn new(master: OwnedFd) -> PtyReader {
+    let fd = master.as_raw_fd();
+    fcntl(fd, F_SETFL(OFlag::O_NONBLOCK)).expect("pty master non-blocking");
+    PtyReader {
+      file: master.into(),
+      output: Vec::new(),
     }
+  }
 
-    fn write(&mut self, payload: &[u8]) {
-        self.file.write_all(payload).expect("write to the pty");
-    }
+  fn write(&mut self, payload: &[u8]) {
+    self.file.write_all(payload).expect("write to the pty");
+  }
 
-    /// Read what the child wrote so far, as a terminal keeps doing while
-    /// its program exits: on macOS the exiting child's last close of its
-    /// controlling tty waits until the master has read the pending output.
-    fn drain(&mut self) {
-        let mut buffer = [0u8; 8192];
-        while let Ok(n) = self.file.read(&mut buffer) {
-            if n == 0 {
-                break;
-            }
-            self.output.extend_from_slice(&buffer[..n]);
-        }
+  /// Read what the child wrote so far, as a terminal keeps doing while
+  /// its program exits: on macOS the exiting child's last close of its
+  /// controlling tty waits until the master has read the pending output.
+  fn drain(&mut self) {
+    let mut buffer = [0u8; 8192];
+    while let Ok(n) = self.file.read(&mut buffer) {
+      if n == 0 {
+        break;
+      }
+      self.output.extend_from_slice(&buffer[..n]);
     }
+  }
 
-    /// Drain the master until the needle appears in the collected stream,
-    /// bounded by the harness deadline.
-    fn wait_for(&mut self, needle: &str, what: &str) {
-        let deadline = Instant::now() + Duration::from_secs(45);
-        loop {
-            if find_subsequence(&self.output, needle.as_bytes()).is_some() {
-                return;
-            }
-            let mut buffer = [0u8; 8192];
-            match self.file.read(&mut buffer) {
-                Ok(0) | Err(_) => {}
-                Ok(n) => self.output.extend_from_slice(&buffer[..n]),
-            }
-            if Instant::now() > deadline {
-                let text = String::from_utf8_lossy(&self.output);
-                panic!(
-                    "timeout waiting for {what} (needle {needle:?}); pty tail:\n{}",
-                    &text[text.len().saturating_sub(4000)..]
-                );
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
+  /// Drain the master until the needle appears in the collected stream,
+  /// bounded by the harness deadline.
+  fn wait_for(&mut self, needle: &str, what: &str) {
+    let deadline = Instant::now() + Duration::from_secs(45);
+    loop {
+      if find_subsequence(&self.output, needle.as_bytes()).is_some() {
+        return;
+      }
+      let mut buffer = [0u8; 8192];
+      match self.file.read(&mut buffer) {
+        Ok(0) | Err(_) => {}
+        Ok(n) => self.output.extend_from_slice(&buffer[..n]),
+      }
+      if Instant::now() > deadline {
+        let text = String::from_utf8_lossy(&self.output);
+        panic!(
+          "timeout waiting for {what} (needle {needle:?}); pty tail:\n{}",
+          &text[text.len().saturating_sub(4000)..]
+        );
+      }
+      std::thread::sleep(Duration::from_millis(20));
     }
+  }
 }
 
 fn find_subsequence(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    if needle.is_empty() || haystack.len() < needle.len() {
-        return None;
-    }
-    haystack
-        .windows(needle.len())
-        .position(|window| window == needle)
+  if needle.is_empty() || haystack.len() < needle.len() {
+    return None;
+  }
+  haystack
+    .windows(needle.len())
+    .position(|window| window == needle)
 }
 
 /// The interactive `--fork` launch, end to end: the client copies a live
@@ -310,210 +313,210 @@ fn find_subsequence(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 /// source stays hosted with its bytes untouched.
 #[tokio::test]
 async fn interactive_fork_launch_copies_and_the_daemon_opens_the_fork() {
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let agent_dir = dir.path().join("agent");
-    let session_dir = agent_dir.join("sessions");
-    let cwd = dir.path().join("project");
-    std::fs::create_dir_all(&session_dir).expect("sessions dir");
-    std::fs::create_dir_all(&cwd).expect("project dir");
-    // The cwd as the launched process sees it: canonical (`/var` reads
-    // `/private/var` on macOS).
-    let cwd = cwd.canonicalize().expect("canonical project dir");
-    let socket = dir.path().join("daemon.sock");
-    let supervisor = spawn_supervisor(&socket, &agent_dir, &session_dir);
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let agent_dir = dir.path().join("agent");
+  let session_dir = agent_dir.join("sessions");
+  let cwd = dir.path().join("project");
+  std::fs::create_dir_all(&session_dir).expect("sessions dir");
+  std::fs::create_dir_all(&cwd).expect("project dir");
+  // The cwd as the launched process sees it: canonical (`/var` reads
+  // `/private/var` on macOS).
+  let cwd = cwd.canonicalize().expect("canonical project dir");
+  let socket = dir.path().join("daemon.sock");
+  let supervisor = spawn_supervisor(&socket, &agent_dir, &session_dir);
 
-    // The source session: a real print-mode run of the real binary (the
-    // same isolated-home contract the print runtime e2e uses). The print
-    // runtime reads the script env as the script JSON itself.
-    let seeded = eukhe_command()
-        .args(["-p", "seedphrase4fork tell me"])
-        .current_dir(&cwd)
-        .env("EUKHE_CODING_AGENT_DIR", &agent_dir)
-        .env("EUKHE_SESSION_DIR", &session_dir)
-        .env("EUKHE_OFFLINE", "1")
-        .env(
-            "EUKHE_FAUX_SCRIPT",
-            json!({ "responses": ["seedonlyanswer"] }).to_string(),
-        )
-        .env_remove("RLM_DEPTH")
-        .output()
-        .expect("seed run");
-    assert!(
-        seeded.status.success(),
-        "the seed run failed: {}",
-        String::from_utf8_lossy(&seeded.stderr)
-    );
-    // Durable sessions are storage directories (`<sessions>/<id>/`).
-    let storages = session_dirs(&session_dir);
-    assert_eq!(storages.len(), 1, "one source session storage");
-    let source = storages.into_iter().next().expect("the source storage");
-    let source_id = source
-        .file_name()
-        .expect("storage name")
-        .to_string_lossy()
-        .to_string();
-
-    // Host the source on a live worker: the fork must work on a session
-    // the daemon already owns (the copy never touches the hosted file).
-    // The daemon hosts a saved file under its own worker id, so the
-    // response names that id (the file's own id stays on disk).
-    let active_source = make_session_active(&socket, &source, &cwd).await;
-    assert!(!active_source.is_empty(), "the source hosts on a worker");
-    let source_before = commit_log(&source);
-
-    // The interactive launch child: the same entry point the binary calls,
-    // on a pty, forking the hosted source by its id. The interactive seam
-    // reads EUKHE_FAUX_SCRIPT as a script FILE path (it rides the
-    // create config to the daemon worker).
-    // The faux provider pops its queued responses in order, so the first
-    // LIVE turn on the fork takes the first response.
-    let fork_script = dir.path().join("script-fork.json");
-    std::fs::write(
-        &fork_script,
-        json!({ "responses": ["forkfollowanswer"] }).to_string(),
+  // The source session: a real print-mode run of the real binary (the
+  // same isolated-home contract the print runtime e2e uses). The print
+  // runtime reads the script env as the script JSON itself.
+  let seeded = eukhe_command()
+    .args(["-p", "seedphrase4fork tell me"])
+    .current_dir(&cwd)
+    .env("EUKHE_CODING_AGENT_DIR", &agent_dir)
+    .env("EUKHE_SESSION_DIR", &session_dir)
+    .env("EUKHE_OFFLINE", "1")
+    .env(
+      "EUKHE_FAUX_SCRIPT",
+      json!({ "responses": ["seedonlyanswer"] }).to_string(),
     )
-    .expect("write fork script");
-    let outcome = dir.path().join("outcome");
-    let pty = openpty(
-        Some(&Winsize {
-            ws_row: 24,
-            ws_col: 100,
-            ws_xpixel: 0,
-            ws_ypixel: 0,
-        }),
-        None,
+    .env_remove("RLM_DEPTH")
+    .output()
+    .expect("seed run");
+  assert!(
+    seeded.status.success(),
+    "the seed run failed: {}",
+    String::from_utf8_lossy(&seeded.stderr)
+  );
+  // Durable sessions are storage directories (`<sessions>/<id>/`).
+  let storages = session_dirs(&session_dir);
+  assert_eq!(storages.len(), 1, "one source session storage");
+  let source = storages.into_iter().next().expect("the source storage");
+  let source_id = source
+    .file_name()
+    .expect("storage name")
+    .to_string_lossy()
+    .to_string();
+
+  // Host the source on a live worker: the fork must work on a session
+  // the daemon already owns (the copy never touches the hosted file).
+  // The daemon hosts a saved file under its own worker id, so the
+  // response names that id (the file's own id stays on disk).
+  let active_source = make_session_active(&socket, &source, &cwd).await;
+  assert!(!active_source.is_empty(), "the source hosts on a worker");
+  let source_before = commit_log(&source);
+
+  // The interactive launch child: the same entry point the binary calls,
+  // on a pty, forking the hosted source by its id. The interactive seam
+  // reads EUKHE_FAUX_SCRIPT as a script FILE path (it rides the
+  // create config to the daemon worker).
+  // The faux provider pops its queued responses in order, so the first
+  // LIVE turn on the fork takes the first response.
+  let fork_script = dir.path().join("script-fork.json");
+  std::fs::write(
+    &fork_script,
+    json!({ "responses": ["forkfollowanswer"] }).to_string(),
+  )
+  .expect("write fork script");
+  let outcome = dir.path().join("outcome");
+  let pty = openpty(
+    Some(&Winsize {
+      ws_row: 24,
+      ws_col: 100,
+      ws_xpixel: 0,
+      ws_ypixel: 0,
+    }),
+    None,
+  )
+  .expect("open pty");
+  let slave = pty.slave;
+  let mut command = Command::new(std::env::current_exe().expect("test binary"));
+  command
+    .arg("--exact")
+    .arg("interactive_fork_child_mode")
+    .env(
+      CHILD_ENV,
+      json!({
+          "socket": socket.display().to_string(),
+          "cwd": cwd.display().to_string(),
+          "selector": source_id,
+          "outcome": outcome.display().to_string(),
+      })
+      .to_string(),
     )
-    .expect("open pty");
-    let slave = pty.slave;
-    let mut command = Command::new(std::env::current_exe().expect("test binary"));
-    command
-        .arg("--exact")
-        .arg("interactive_fork_child_mode")
-        .env(
-            CHILD_ENV,
-            json!({
-                "socket": socket.display().to_string(),
-                "cwd": cwd.display().to_string(),
-                "selector": source_id,
-                "outcome": outcome.display().to_string(),
-            })
-            .to_string(),
-        )
-        .env("EUKHE_CODING_AGENT_DIR", &agent_dir)
-        .env("EUKHE_SESSION_DIR", &session_dir)
-        .env("EUKHE_OFFLINE", "1")
-        .env("EUKHE_FAUX_SCRIPT", fork_script.display().to_string())
-        .env_remove("TMUX")
-        .env_remove("RLM_DEPTH")
-        .stdin(slave.try_clone().expect("clone pty slave"))
-        .stdout(slave.try_clone().expect("clone pty slave"))
-        .stderr(slave.try_clone().expect("clone pty slave"));
-    // The pty slave is the child's CONTROLLING terminal (setsid +
-    // TIOCSCTTY, claimed by the child mode itself through
-    // `ctty::claim_controlling_tty`): the renderer sizes itself from
-    // `/dev/tty`, which must be the harness pty, never the runner's own
-    // terminal.
-    let mut child = command.spawn().expect("spawn the interactive client child");
-    drop(command);
-    drop(slave);
-    let mut pty_reader = PtyReader::new(pty.master);
+    .env("EUKHE_CODING_AGENT_DIR", &agent_dir)
+    .env("EUKHE_SESSION_DIR", &session_dir)
+    .env("EUKHE_OFFLINE", "1")
+    .env("EUKHE_FAUX_SCRIPT", fork_script.display().to_string())
+    .env_remove("TMUX")
+    .env_remove("RLM_DEPTH")
+    .stdin(slave.try_clone().expect("clone pty slave"))
+    .stdout(slave.try_clone().expect("clone pty slave"))
+    .stderr(slave.try_clone().expect("clone pty slave"));
+  // The pty slave is the child's CONTROLLING terminal (setsid +
+  // TIOCSCTTY, claimed by the child mode itself through
+  // `ctty::claim_controlling_tty`): the renderer sizes itself from
+  // `/dev/tty`, which must be the harness pty, never the runner's own
+  // terminal.
+  let mut child = command.spawn().expect("spawn the interactive client child");
+  drop(command);
+  drop(slave);
+  let mut pty_reader = PtyReader::new(pty.master);
 
-    // The TUI renders the forked transcript: the source's exchange.
-    pty_reader.wait_for("seedphrase4fork", "the copied transcript");
+  // The TUI renders the forked transcript: the source's exchange.
+  pty_reader.wait_for("seedphrase4fork", "the copied transcript");
 
-    // The daemon hosts the fork: a roster row naming a new session file —
-    // never the source — under its own id.
-    let source_canonical = eukhe_daemon::lease::canonical_session_path(&source);
-    let deadline = Instant::now() + Duration::from_secs(45);
-    let (fork_file, fork_id) = 'hosted: {
-        loop {
-            for (file, id) in daemon_roster(&socket).await {
-                if eukhe_daemon::lease::canonical_session_path(&file) != source_canonical {
-                    break 'hosted (file, id);
-                }
-            }
-            assert!(
-                Instant::now() < deadline,
-                "the daemon never hosted the fork"
-            );
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    };
-
-    // The roster row hosts the fork under the daemon's own worker id
-    // (every create does, saved files included); the fork is a fresh
-    // storage under its own session id. A durable fork copies the source
-    // storage and forks its conversation there, so no header line points
-    // back at the source.
-    assert!(!fork_id.is_empty(), "the fork hosts under a worker id");
-    assert_ne!(
-        fork_file
-            .file_name()
-            .map(|name| name.to_string_lossy().to_string()),
-        Some(source_id.clone()),
-        "the fork carries a new session id"
-    );
-    let fork = read_transcript(&fork_file);
-    assert_eq!(
-        fork.agent["cwd"].as_str(),
-        Some(cwd.display().to_string().as_str()),
-        "the fork adopts the launch cwd"
-    );
-    // The branch copied the source's exchange.
-    let texts = fork.chat_texts();
-    assert!(
-        texts.iter().any(|text| text == "seedphrase4fork tell me"),
-        "the copied user row rides the fork: {texts:?}"
-    );
-    assert!(
-        texts.iter().any(|text| text == "seedonlyanswer"),
-        "the copied assistant row rides the fork: {texts:?}"
-    );
-
-    // The fork is live: a new turn on it answers through the scripted
-    // engine.
-    pty_reader.write(b"forked turn\r");
-    pty_reader.wait_for("forkfollowanswer", "the new turn on the fork");
-
-    // Exit cleanly (ctrl+d), and the launch reports success.
-    pty_reader.write(b"\x04");
-    let deadline = Instant::now() + Duration::from_secs(30);
+  // The daemon hosts the fork: a roster row naming a new session file —
+  // never the source — under its own id.
+  let source_canonical = eukhe_daemon::lease::canonical_session_path(&source);
+  let deadline = Instant::now() + Duration::from_secs(45);
+  let (fork_file, fork_id) = 'hosted: {
     loop {
-        pty_reader.drain();
-        if let Some(status) = child.try_wait().expect("child status") {
-            assert!(status.success(), "the interactive child failed: {status}");
-            break;
+      for (file, id) in daemon_roster(&socket).await {
+        if eukhe_daemon::lease::canonical_session_path(&file) != source_canonical {
+          break 'hosted (file, id);
         }
-        assert!(
-            Instant::now() < deadline,
-            "the interactive child never exited"
-        );
-        tokio::time::sleep(Duration::from_millis(50)).await;
+      }
+      assert!(
+        Instant::now() < deadline,
+        "the daemon never hosted the fork"
+      );
+      tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    let outcome = std::fs::read_to_string(&outcome).expect("the child wrote its outcome");
-    assert_eq!(outcome, "0", "the fork launch exits 0");
+  };
 
-    // The source is untouched and both sessions stay hosted (resident
-    // sessions outlive the client).
-    let source_after = commit_log(&source);
-    assert_eq!(
-        source_before, source_after,
-        "the source storage is unchanged"
-    );
-    let roster = daemon_roster(&socket).await;
-    let canonical: Vec<_> = roster
-        .iter()
-        .map(|(file, _)| eukhe_daemon::lease::canonical_session_path(file))
-        .collect();
+  // The roster row hosts the fork under the daemon's own worker id
+  // (every create does, saved files included); the fork is a fresh
+  // storage under its own session id. A durable fork copies the source
+  // storage and forks its conversation there, so no header line points
+  // back at the source.
+  assert!(!fork_id.is_empty(), "the fork hosts under a worker id");
+  assert_ne!(
+    fork_file
+      .file_name()
+      .map(|name| name.to_string_lossy().to_string()),
+    Some(source_id.clone()),
+    "the fork carries a new session id"
+  );
+  let fork = read_transcript(&fork_file);
+  assert_eq!(
+    fork.agent["cwd"].as_str(),
+    Some(cwd.display().to_string().as_str()),
+    "the fork adopts the launch cwd"
+  );
+  // The branch copied the source's exchange.
+  let texts = fork.chat_texts();
+  assert!(
+    texts.iter().any(|text| text == "seedphrase4fork tell me"),
+    "the copied user row rides the fork: {texts:?}"
+  );
+  assert!(
+    texts.iter().any(|text| text == "seedonlyanswer"),
+    "the copied assistant row rides the fork: {texts:?}"
+  );
+
+  // The fork is live: a new turn on it answers through the scripted
+  // engine.
+  pty_reader.write(b"forked turn\r");
+  pty_reader.wait_for("forkfollowanswer", "the new turn on the fork");
+
+  // Exit cleanly (ctrl+d), and the launch reports success.
+  pty_reader.write(b"\x04");
+  let deadline = Instant::now() + Duration::from_secs(30);
+  loop {
+    pty_reader.drain();
+    if let Some(status) = child.try_wait().expect("child status") {
+      assert!(status.success(), "the interactive child failed: {status}");
+      break;
+    }
     assert!(
-        canonical.contains(&source_canonical),
-        "the hosted source survives the fork"
+      Instant::now() < deadline,
+      "the interactive child never exited"
     );
-    let fork_canonical = eukhe_daemon::lease::canonical_session_path(&fork_file);
-    assert!(
-        canonical.contains(&fork_canonical),
-        "the fork stays hosted after the client exits"
-    );
-    drop(child);
-    drop(supervisor);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+  }
+  let outcome = std::fs::read_to_string(&outcome).expect("the child wrote its outcome");
+  assert_eq!(outcome, "0", "the fork launch exits 0");
+
+  // The source is untouched and both sessions stay hosted (resident
+  // sessions outlive the client).
+  let source_after = commit_log(&source);
+  assert_eq!(
+    source_before, source_after,
+    "the source storage is unchanged"
+  );
+  let roster = daemon_roster(&socket).await;
+  let canonical: Vec<_> = roster
+    .iter()
+    .map(|(file, _)| eukhe_daemon::lease::canonical_session_path(file))
+    .collect();
+  assert!(
+    canonical.contains(&source_canonical),
+    "the hosted source survives the fork"
+  );
+  let fork_canonical = eukhe_daemon::lease::canonical_session_path(&fork_file);
+  assert!(
+    canonical.contains(&fork_canonical),
+    "the fork stays hosted after the client exits"
+  );
+  drop(child);
+  drop(supervisor);
 }

@@ -497,6 +497,44 @@ fn a_worker_that_fails_to_death_releases_the_session_hold() {
     );
 }
 
+fn spawn_fake_worker(
+  dir: &Path,
+  socket: &Path,
+  agent_dir: &Path,
+  session_id: &str,
+) -> std::process::Child {
+  daemon_command()
+    .arg("worker")
+    .env(worker::WORKER_ROLE_ENV, "1")
+    .env(worker::WORKER_ACTIVE_SESSION_ID_ENV, session_id)
+    .env(
+      worker::WORKER_SUPERVISOR_SOCKET_ENV,
+      socket.to_string_lossy().to_string(),
+    )
+    .env(
+      worker::WORKER_SOCKET_ENV,
+      dir.join("fake-worker.sock").to_string_lossy().to_string(),
+    )
+    .env(worker::WORKER_TOKEN_ENV, "not-the-real-token")
+    .env(worker::WORKER_INSTANCE_ID_ENV, "fake-instance")
+    .env(
+      worker::WORKER_RECOVERY_JOURNAL_ENV,
+      dir
+        .join("fake-recovery.jsonl")
+        .to_string_lossy()
+        .to_string(),
+    )
+    .env(worker::WORKER_CWD_ENV, dir.to_string_lossy().to_string())
+    .env(
+      eukhe_daemon::paths::AGENT_DIR_ENV,
+      agent_dir.to_string_lossy().to_string(),
+    )
+    .stdout(Stdio::null())
+    .stderr(Stdio::null())
+    .spawn()
+    .expect("spawn the leftover worker role")
+}
+
 /// The give-up belt: when the supervisor abandons a worker id, no live
 /// process of this daemon may keep carrying that id - a leftover holding
 /// the abandoned identity is reaped identity-gated at the give-up, so the

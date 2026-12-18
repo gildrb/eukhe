@@ -13,45 +13,45 @@ from rlm import host_request
 
 
 async def list_agents() -> dict[str, Any]:
-    """List this agent, its parent and its own children, active or not."""
-    return await host_request("agent_observe.list")
+  """List this agent, its parent and its own children, active or not."""
+  return await host_request("agent_observe.list")
 
 
 async def list_peers() -> dict[str, Any]:
-    """List other live sessions you can message as peers."""
-    return await host_request("agent_observe.list_peers")
+  """List other live sessions you can message as peers."""
+  return await host_request("agent_observe.list_peers")
 
 
 async def get_agent(target: str) -> dict[str, Any]:
-    """Read one live session summary by active id, session id/name, or suffix."""
-    if not isinstance(target, str):
-        raise TypeError(f"target must be str, got {type(target).__name__}")
-    return await host_request("agent_observe.get", {"target": target})
+  """Read one live session summary by active id, session id/name, or suffix."""
+  if not isinstance(target, str):
+    raise TypeError(f"target must be str, got {type(target).__name__}")
+  return await host_request("agent_observe.get", {"target": target})
 
 
 async def recent_messages(
-    target: str,
-    limit: int = 8,
-    max_chars: int = 800,
+  target: str,
+  limit: int = 8,
+  max_chars: int = 800,
 ) -> dict[str, Any]:
-    """Read bounded recent message previews from an active session.
+  """Read bounded recent message previews from an active session.
 
-    Args:
-        target: Active session id, session id/name, or unambiguous suffix.
-        limit: Number of recent messages to return. Host validates 1-50.
-        max_chars: Per-message preview size. Host validates 80-2000.
-    """
-    if not isinstance(target, str):
-        raise TypeError(f"target must be str, got {type(target).__name__}")
-    if not isinstance(limit, int):
-        raise TypeError(f"limit must be int, got {type(limit).__name__}")
-    if not isinstance(max_chars, int):
-        raise TypeError(f"max_chars must be int, got {type(max_chars).__name__}")
-    return await host_request(
-        "agent_observe.recent",
-        {
-            "target": target,
-            "limit": limit,
-            "max_chars": max_chars,
-        },
-    )
+  Args:
+      target: Active session id, session id/name, or unambiguous suffix.
+      limit: Number of recent messages to return. Host validates 1-50.
+      max_chars: Per-message preview size. Host validates 80-2000.
+  """
+  if not isinstance(target, str):
+    raise TypeError(f"target must be str, got {type(target).__name__}")
+  if not isinstance(limit, int):
+    raise TypeError(f"limit must be int, got {type(limit).__name__}")
+  if not isinstance(max_chars, int):
+    raise TypeError(f"max_chars must be int, got {type(max_chars).__name__}")
+  return await host_request(
+    "agent_observe.recent",
+    {
+      "target": target,
+      "limit": limit,
+      "max_chars": max_chars,
+    },
+  )

@@ -18,556 +18,553 @@ const MAX_SIMPLE_OBJECT_NODES: usize = 128;
 
 /// Dirty base-array indices; switches to a bitmap at 256 entries.
 struct DenseCandidates {
-    indices: Vec<usize>,
-    bits: Option<Vec<bool>>,
-    length: usize,
+  indices: Vec<usize>,
+  bits: Option<Vec<bool>>,
+  length: usize,
 }
 
 impl DenseCandidates {
-    fn new(length: usize) -> Self {
-        Self {
-            indices: Vec::new(),
-            bits: None,
-            length,
-        }
+  fn new(length: usize) -> Self {
+    Self {
+      indices: Vec::new(),
+      bits: None,
+      length,
     }
+  }
 
-    fn add(&mut self, index: usize) {
-        if let Some(bits) = self.bits.as_mut() {
-            bits[index] = true;
-            return;
-        }
-        self.indices.push(index);
-        if self.indices.len() < 256 {
-            return;
-        }
-        let mut bits = vec![false; self.length];
-        for existing in self.indices.drain(..) {
-            bits[existing] = true;
-        }
-        self.bits = Some(bits);
+  fn add(&mut self, index: usize) {
+    if let Some(bits) = self.bits.as_mut() {
+      bits[index] = true;
+      return;
     }
+    self.indices.push(index);
+    if self.indices.len() < 256 {
+      return;
+    }
+    let mut bits = vec![false; self.length];
+    for existing in self.indices.drain(..) {
+      bits[existing] = true;
+    }
+    self.bits = Some(bits);
+  }
 
-    /// Runs with at least 256 dirty entries covering half their span, allowing
-    /// single-entry gaps (`buildDenseRegions`).
-    fn regions(&self) -> Vec<(usize, usize)> {
-        let Some(bits) = self.bits.as_ref() else {
-            return Vec::new();
-        };
-        let mut regions = Vec::new();
-        let mut at = 0;
-        while at < bits.len() {
-            while at < bits.len() && !bits[at] {
-                at += 1;
-            }
-            if at == bits.len() {
-                break;
-            }
-            let start = at;
-            let mut end = at;
-            let mut count = 0;
-            let mut gap = 0;
-            while at < bits.len() {
-                if bits[at] {
-                    count += 1;
-                    end = at;
-                    gap = 0;
-                } else {
-                    gap += 1;
-                    if gap > 1 {
-                        break;
-                    }
-                }
-                at += 1;
-            }
-            let length = end - start + 1;
-            if count >= 256 && count * 2 >= length {
-                regions.push((start, length));
-            }
+  /// Runs with at least 256 dirty entries covering half their span, allowing
+  /// single-entry gaps (`buildDenseRegions`).
+  fn regions(&self) -> Vec<(usize, usize)> {
+    let Some(bits) = self.bits.as_ref() else {
+      return Vec::new();
+    };
+    let mut regions = Vec::new();
+    let mut at = 0;
+    while at < bits.len() {
+      while at < bits.len() && !bits[at] {
+        at += 1;
+      }
+      if at == bits.len() {
+        break;
+      }
+      let start = at;
+      let mut end = at;
+      let mut count = 0;
+      let mut gap = 0;
+      while at < bits.len() {
+        if bits[at] {
+          count += 1;
+          end = at;
+          gap = 0;
+        } else {
+          gap += 1;
+          if gap > 1 {
+            break;
+          }
         }
-        regions
+        at += 1;
+      }
+      let length = end - start + 1;
+      if count >= 256 && count * 2 >= length {
+        regions.push((start, length));
+      }
     }
+    regions
+  }
 }
 
 fn region_containing(regions: &[(usize, usize)], index: usize) -> bool {
-    regions
-        .iter()
-        .any(|(start, length)| index >= *start && index < start + length)
+  regions
+    .iter()
+    .any(|(start, length)| index >= *start && index < start + length)
 }
 
 fn add_dense_candidates(
-    dense_indices: &mut OrderedMap<NodeId, DenseCandidates>,
-    node: NodeId,
-    length: usize,
-    indices: impl IntoIterator<Item = usize>,
+  dense_indices: &mut OrderedMap<NodeId, DenseCandidates>,
+  node: NodeId,
+  length: usize,
+  indices: impl IntoIterator<Item = usize>,
 ) {
-    let candidates = dense_indices.get_or_insert_with(node, || DenseCandidates::new(length));
-    for index in indices {
-        candidates.add(index);
-    }
+  let candidates = dense_indices.get_or_insert_with(node, || DenseCandidates::new(length));
+  for index in indices {
+    candidates.add(index);
+  }
 }
 
 fn has_reserved_segment(path: &[Seg]) -> bool {
-    reserved_position(path).is_some()
+  reserved_position(path).is_some()
 }
 
 fn reserved_position(path: &[Seg]) -> Option<usize> {
-    path.iter()
-        .position(|segment| matches!(segment, Seg::Key(key) if is_reserved_segment(key)))
+  path
+    .iter()
+    .position(|segment| matches!(segment, Seg::Key(key) if is_reserved_segment(key)))
 }
 
 fn emit_base_delete(base: &JsonValue, path: &[Seg], operations: &mut Vec<Op>, key: &Arc<str>) {
-    if base.get(key).is_some() {
-        operations.push(Op::Delete(child_path(path, Seg::Key(Arc::clone(key)))));
-    }
+  if base.get(key).is_some() {
+    operations.push(Op::Delete(child_path(path, Seg::Key(Arc::clone(key)))));
+  }
 }
 
 /// Equal container writes require materializing the candidate from the emitted ops.
 fn emit_changed_value(
-    operations: &mut Vec<Op>,
-    path: Path,
-    before: Option<&JsonValue>,
-    after: JsonValue,
+  operations: &mut Vec<Op>,
+  path: Path,
+  before: Option<&JsonValue>,
+  after: JsonValue,
 ) -> bool {
-    if before == Some(&after) {
-        return after.is_container();
-    }
-    if let (Some(JsonValue::String(old)), JsonValue::String(new)) = (before, &after) {
-        emit_string(old, new, path, |op| operations.push(op));
-        return false;
-    }
-    operations.push(Op::Set(path, after));
-    false
+  if before == Some(&after) {
+    return after.is_container();
+  }
+  if let (Some(JsonValue::String(old)), JsonValue::String(new)) = (before, &after) {
+    emit_string(old, new, path, |op| operations.push(op));
+    return false;
+  }
+  operations.push(Op::Set(path, after));
+  false
 }
 
 impl ContextState {
-    /// `emitOperations`.
-    #[allow(clippy::too_many_lines)] // one TS function; splitting it would obscure the pass order
-    pub(crate) fn emit_operations(&mut self) -> Vec<Op> {
-        if let Some(simple) = self.emit_simple_object_operations() {
-            return simple;
-        }
-        let mut operations = Vec::new();
-        let mut forced_folds: OrderedMap<NodeId, Path> = OrderedMap::default();
-        let mut emission_paths: OrderedMap<NodeId, Path> = OrderedMap::default();
-        let mut dense_indices: OrderedMap<NodeId, DenseCandidates> = OrderedMap::default();
-        let dirty = self.dirty.clone();
-        for &node in &dirty {
-            if let Some((array, index)) = self.locate_dense_array_position(node) {
-                let length = self.base_length(array);
-                add_dense_candidates(&mut dense_indices, array, length, [index]);
-            }
-            if self.is_array(node) {
-                let length = self.base_length(node);
-                let overlay = self.array(node);
-                if !overlay.structural && !overlay.base_overrides.is_empty() {
-                    add_dense_candidates(
-                        &mut dense_indices,
-                        node,
-                        length,
-                        overlay.base_overrides.keys().copied(),
-                    );
-                }
-            }
-        }
-        let mut dense_regions: OrderedMap<NodeId, Vec<(usize, usize)>> = OrderedMap::default();
-        for (array, candidates) in dense_indices.iter() {
-            let Some(path) = self.resolve_path(*array) else {
-                continue;
-            };
-            if has_reserved_segment(&path) {
-                continue;
-            }
-            let regions = candidates.regions();
-            if !regions.is_empty() {
-                dense_regions.insert(*array, regions);
-            }
-        }
-        for &node in &dirty {
-            let Some(path) = self.resolve_path(node) else {
-                continue;
-            };
-            if self.has_covering_dense_region(node, &path, &dense_regions) {
-                continue;
-            }
-            emission_paths.insert(node, path.clone());
-            if !self.is_array(node) && self.has_reserved_mutation(node) {
-                forced_folds.insert(node, path.clone());
-            }
-            if let Some(reserved_at) = reserved_position(&path) {
-                let mut ancestor = node;
-                for _ in reserved_at..path.len() {
-                    if let Some(parent) = self.parent(ancestor) {
-                        ancestor = parent;
-                    }
-                }
-                forced_folds.insert(ancestor, path[..reserved_at].to_vec());
-            }
-        }
-        for (node, path) in forced_folds.iter() {
-            emission_paths.insert(*node, path.clone());
-        }
-        for &node in dense_regions.keys() {
-            if let Some(path) = self.resolve_path(node) {
-                if !self.has_covering_dense_region(node, &path, &dense_regions) {
-                    emission_paths.insert(node, path);
-                }
-            }
-        }
-        let max_depth = emission_paths
-            .iter()
-            .map(|(_, path)| path.len())
-            .max()
-            .unwrap_or(0);
-        let mut buckets = vec![Vec::new(); max_depth + 1];
-        for (node, path) in emission_paths.iter() {
-            buckets[path.len()].push((*node, path));
-        }
-        let mut folded: HashSet<NodeId> = HashSet::new();
-        for bucket in buckets {
-            for (node, path) in bucket {
-                if self.parent_edges(node).any(|(child, parent)| {
-                    self.nodes[child].parent_placement || folded.contains(&parent)
-                }) {
-                    continue;
-                }
-                if forced_folds.contains_key(&node) {
-                    let value = self.clone_node(node);
-                    operations.push(Op::set_at(path.clone(), value));
-                    folded.insert(node);
-                    continue;
-                }
-                if self.is_array(node) {
-                    let regions = dense_regions.get(&node).map(Vec::as_slice);
-                    self.emit_array_operations(node, path, &mut operations, regions);
-                } else {
-                    self.emit_object_operations(node, path, &mut operations);
-                }
-                if operations.len() > MAX_DELTA_OPERATIONS {
-                    return vec![Op::Replace(self.clone_root())];
-                }
-            }
-        }
-        operations
+  /// `emitOperations`.
+  #[allow(clippy::too_many_lines)] // one TS function; splitting it would obscure the pass order
+  pub(crate) fn emit_operations(&mut self) -> Vec<Op> {
+    if let Some(simple) = self.emit_simple_object_operations() {
+      return simple;
     }
-
-    fn clone_root(&mut self) -> JsonValue {
-        match self.root {
-            Some(root) => self.clone_node(root),
-            None => JsonValue::Null,
+    let mut operations = Vec::new();
+    let mut forced_folds: OrderedMap<NodeId, Path> = OrderedMap::default();
+    let mut emission_paths: OrderedMap<NodeId, Path> = OrderedMap::default();
+    let mut dense_indices: OrderedMap<NodeId, DenseCandidates> = OrderedMap::default();
+    let dirty = self.dirty.clone();
+    for &node in &dirty {
+      if let Some((array, index)) = self.locate_dense_array_position(node) {
+        let length = self.base_length(array);
+        add_dense_candidates(&mut dense_indices, array, length, [index]);
+      }
+      if self.is_array(node) {
+        let length = self.base_length(node);
+        let overlay = self.array(node);
+        if !overlay.structural && !overlay.base_overrides.is_empty() {
+          add_dense_candidates(
+            &mut dense_indices,
+            node,
+            length,
+            overlay.base_overrides.keys().copied(),
+          );
         }
+      }
     }
-
-    fn base_length(&self, node: NodeId) -> usize {
-        self.nodes[node]
-            .base
-            .as_array()
-            .map_or(0, <[JsonValue]>::len)
+    let mut dense_regions: OrderedMap<NodeId, Vec<(usize, usize)>> = OrderedMap::default();
+    for (array, candidates) in dense_indices.iter() {
+      let Some(path) = self.resolve_path(*array) else {
+        continue;
+      };
+      if has_reserved_segment(&path) {
+        continue;
+      }
+      let regions = candidates.regions();
+      if !regions.is_empty() {
+        dense_regions.insert(*array, regions);
+      }
     }
-
-    /// `emitSimpleObjectOperations`: the fast path for dirty objects outside
-    /// arrays.
-    fn emit_simple_object_operations(&mut self) -> Option<Vec<Op>> {
-        let mut nodes: Vec<(NodeId, Path)> = Vec::new();
-        let dirty = self.dirty.clone();
-        for node in dirty {
-            if self.is_array(node)
-                || self.has_reserved_mutation(node)
-                || self
-                    .parent_edges(node)
-                    .any(|(child, _)| self.nodes[child].parent_placement)
-            {
-                return None;
-            }
-            let mut parent = self.parent(node);
-            while let Some(current) = parent {
-                if self.is_array(current) {
-                    return None;
-                }
-                parent = self.parent(current);
-            }
-            let Some(path) = self.resolve_path(node) else {
-                continue;
-            };
-            if has_reserved_segment(&path) {
-                return None;
-            }
-            nodes.push((node, path));
-            if nodes.len() > MAX_SIMPLE_OBJECT_NODES {
-                return None;
-            }
+    for &node in &dirty {
+      let Some(path) = self.resolve_path(node) else {
+        continue;
+      };
+      if self.has_covering_dense_region(node, &path, &dense_regions) {
+        continue;
+      }
+      emission_paths.insert(node, path.clone());
+      if !self.is_array(node) && self.has_reserved_mutation(node) {
+        forced_folds.insert(node, path.clone());
+      }
+      if let Some(reserved_at) = reserved_position(&path) {
+        let mut ancestor = node;
+        for _ in reserved_at..path.len() {
+          if let Some(parent) = self.parent(ancestor) {
+            ancestor = parent;
+          }
         }
-        // Stable by depth.
-        nodes.sort_by_key(|(_, path)| path.len());
-        let mut operations = Vec::new();
-        let mut can_materialize_directly = true;
-        for (node, path) in nodes {
-            if self.emit_object_operations(node, &path, &mut operations) {
-                can_materialize_directly = false;
-            }
-            if operations.len() > MAX_DELTA_OPERATIONS {
-                return Some(vec![Op::Replace(self.clone_root())]);
-            }
+        forced_folds.insert(ancestor, path[..reserved_at].to_vec());
+      }
+    }
+    for (node, path) in forced_folds.iter() {
+      emission_paths.insert(*node, path.clone());
+    }
+    for &node in dense_regions.keys() {
+      if let Some(path) = self.resolve_path(node) {
+        if !self.has_covering_dense_region(node, &path, &dense_regions) {
+          emission_paths.insert(node, path);
         }
-        self.simple_object_materialization = can_materialize_directly;
-        Some(operations)
+      }
     }
-
-    /// The base array and index a dirty node sits in, when every array on its
-    /// way is unstructured and still holds it (`locateDenseArrayPosition`).
-    fn locate_dense_array_position(&mut self, node: NodeId) -> Option<(NodeId, usize)> {
-        let mut child = node;
-        while let Some(parent) = self.parent(child) {
-            if self.is_array(parent) {
-                let Slot::Entry(_, PieceKind::Base, source_index) = self.nodes[child].slot else {
-                    return None;
-                };
-                if self.array(parent).structural {
-                    return None;
-                }
-                let current = match self.array(parent).base_overrides.get(&source_index) {
-                    Some(value) => value.clone(),
-                    None => self.nodes[parent]
-                        .base
-                        .get_index(source_index)
-                        .cloned()
-                        .unwrap_or_default(),
-                };
-                if !current.strict_equals(&self.nodes[child].base) {
-                    return None;
-                }
-                return Some((parent, source_index));
-            }
-            child = parent;
+    let max_depth = emission_paths
+      .iter()
+      .map(|(_, path)| path.len())
+      .max()
+      .unwrap_or(0);
+    let mut buckets = vec![Vec::new(); max_depth + 1];
+    for (node, path) in emission_paths.iter() {
+      buckets[path.len()].push((*node, path));
+    }
+    let mut folded: HashSet<NodeId> = HashSet::new();
+    for bucket in buckets {
+      for (node, path) in bucket {
+        if self
+          .parent_edges(node)
+          .any(|(child, parent)| self.nodes[child].parent_placement || folded.contains(&parent))
+        {
+          continue;
         }
-        None
-    }
-
-    fn has_covering_dense_region(
-        &mut self,
-        node: NodeId,
-        path: &[Seg],
-        regions: &OrderedMap<NodeId, Vec<(usize, usize)>>,
-    ) -> bool {
-        let mut parent = self.parent(node);
-        while let Some(current) = parent {
-            parent = self.parent(current);
-            let Some(current_regions) = regions.get(&current) else {
-                continue;
-            };
-            let Some(parent_path) = self.resolve_path(current) else {
-                continue;
-            };
-            if path.len() <= parent_path.len() || path[..parent_path.len()] != parent_path[..] {
-                continue;
-            }
-            if let Seg::Index(index) = path[parent_path.len()] {
-                if region_containing(current_regions, index) {
-                    return true;
-                }
-            }
+        if forced_folds.contains_key(&node) {
+          let value = self.clone_node(node);
+          operations.push(Op::set_at(path.clone(), value));
+          folded.insert(node);
+          continue;
         }
-        false
-    }
-
-    fn has_reserved_mutation(&self, node: NodeId) -> bool {
-        let entry = &self.nodes[node];
-        entry.writes.keys().any(|key| is_reserved_segment(key))
-            || entry.deletes.keys().any(|key| is_reserved_segment(key))
-    }
-
-    /// A placement covers its child's edits; a folded parent covers its descendants.
-    fn parent_edges(&self, mut node: NodeId) -> impl Iterator<Item = (NodeId, NodeId)> + '_ {
-        std::iter::from_fn(move || {
-            let parent = self.parent(node)?;
-            let edge = (node, parent);
-            node = parent;
-            Some(edge)
-        })
-    }
-
-    fn emit_object_write(
-        &mut self,
-        node: NodeId,
-        path: &[Seg],
-        operations: &mut Vec<Op>,
-        key: &Arc<str>,
-    ) -> bool {
-        let next_path = child_path(path, Seg::Key(Arc::clone(key)));
-        let before = if self.nodes[node].readded.contains_key(key) {
-            None
+        if self.is_array(node) {
+          let regions = dense_regions.get(&node).map(Vec::as_slice);
+          self.emit_array_operations(node, path, &mut operations, regions);
         } else {
-            self.nodes[node].base.get(key).cloned()
+          self.emit_object_operations(node, path, &mut operations);
+        }
+        if operations.len() > MAX_DELTA_OPERATIONS {
+          return vec![Op::Replace(self.clone_root())];
+        }
+      }
+    }
+    operations
+  }
+
+  fn clone_root(&mut self) -> JsonValue {
+    match self.root {
+      Some(root) => self.clone_node(root),
+      None => JsonValue::Null,
+    }
+  }
+
+  fn base_length(&self, node: NodeId) -> usize {
+    self.nodes[node]
+      .base
+      .as_array()
+      .map_or(0, <[JsonValue]>::len)
+  }
+
+  /// `emitSimpleObjectOperations`: the fast path for dirty objects outside
+  /// arrays.
+  fn emit_simple_object_operations(&mut self) -> Option<Vec<Op>> {
+    let mut nodes: Vec<(NodeId, Path)> = Vec::new();
+    let dirty = self.dirty.clone();
+    for node in dirty {
+      if self.is_array(node)
+        || self.has_reserved_mutation(node)
+        || self
+          .parent_edges(node)
+          .any(|(child, _)| self.nodes[child].parent_placement)
+      {
+        return None;
+      }
+      let mut parent = self.parent(node);
+      while let Some(current) = parent {
+        if self.is_array(current) {
+          return None;
+        }
+        parent = self.parent(current);
+      }
+      let Some(path) = self.resolve_path(node) else {
+        continue;
+      };
+      if has_reserved_segment(&path) {
+        return None;
+      }
+      nodes.push((node, path));
+      if nodes.len() > MAX_SIMPLE_OBJECT_NODES {
+        return None;
+      }
+    }
+    // Stable by depth.
+    nodes.sort_by_key(|(_, path)| path.len());
+    let mut operations = Vec::new();
+    let mut can_materialize_directly = true;
+    for (node, path) in nodes {
+      if self.emit_object_operations(node, &path, &mut operations) {
+        can_materialize_directly = false;
+      }
+      if operations.len() > MAX_DELTA_OPERATIONS {
+        return Some(vec![Op::Replace(self.clone_root())]);
+      }
+    }
+    self.simple_object_materialization = can_materialize_directly;
+    Some(operations)
+  }
+
+  /// The base array and index a dirty node sits in, when every array on its
+  /// way is unstructured and still holds it (`locateDenseArrayPosition`).
+  fn locate_dense_array_position(&mut self, node: NodeId) -> Option<(NodeId, usize)> {
+    let mut child = node;
+    while let Some(parent) = self.parent(child) {
+      if self.is_array(parent) {
+        let Slot::Entry(_, PieceKind::Base, source_index) = self.nodes[child].slot else {
+          return None;
         };
-        let value = self.object_value(node, key).cloned().unwrap_or_default();
-        let after = self.clone_slot(
-            Slot::Key(node, Arc::clone(key)),
-            value,
-            /*placement*/ false,
-        );
-        emit_changed_value(operations, next_path, before.as_ref(), after)
+        if self.array(parent).structural {
+          return None;
+        }
+        let current = match self.array(parent).base_overrides.get(&source_index) {
+          Some(value) => value.clone(),
+          None => self.nodes[parent]
+            .base
+            .get_index(source_index)
+            .cloned()
+            .unwrap_or_default(),
+        };
+        if !current.strict_equals(&self.nodes[child].base) {
+          return None;
+        }
+        return Some((parent, source_index));
+      }
+      child = parent;
     }
+    None
+  }
 
-    /// `emitObjectOperations`; returns whether a container write normalized
-    /// away (the candidate must then be materialized from the ops).
-    fn emit_object_operations(
-        &mut self,
-        node: NodeId,
-        path: &[Seg],
-        operations: &mut Vec<Op>,
-    ) -> bool {
-        // Delete-and-readd is explicit so replicas reproduce the key order.
-        for key in self.nodes[node].readded.keys() {
-            emit_base_delete(&self.nodes[node].base, path, operations, key);
+  fn has_covering_dense_region(
+    &mut self,
+    node: NodeId,
+    path: &[Seg],
+    regions: &OrderedMap<NodeId, Vec<(usize, usize)>>,
+  ) -> bool {
+    let mut parent = self.parent(node);
+    while let Some(current) = parent {
+      parent = self.parent(current);
+      let Some(current_regions) = regions.get(&current) else {
+        continue;
+      };
+      let Some(parent_path) = self.resolve_path(current) else {
+        continue;
+      };
+      if path.len() <= parent_path.len() || path[..parent_path.len()] != parent_path[..] {
+        continue;
+      }
+      if let Seg::Index(index) = path[parent_path.len()] {
+        if region_containing(current_regions, index) {
+          return true;
         }
-        let mut normalized_container_write = false;
-        let writes: Vec<Arc<str>> = self.nodes[node].writes.keys().cloned().collect();
-        for key in writes {
-            if operations.len() > MAX_DELTA_OPERATIONS {
-                return normalized_container_write;
-            }
-            if self.emit_object_write(node, path, operations, &key) {
-                normalized_container_write = true;
-            }
-        }
-        for key in self.nodes[node].deletes.keys() {
-            if operations.len() > MAX_DELTA_OPERATIONS {
-                return normalized_container_write;
-            }
-            emit_base_delete(&self.nodes[node].base, path, operations, key);
-        }
-        normalized_container_write
+      }
     }
+    false
+  }
 
-    fn emit_array_operations(
-        &mut self,
-        node: NodeId,
-        path: &[Seg],
-        operations: &mut Vec<Op>,
-        dense_regions: Option<&[(usize, usize)]>,
-    ) {
-        if let Some(regions) = dense_regions {
-            for &(start, length) in regions {
-                if operations.len() > MAX_DELTA_OPERATIONS {
-                    return;
-                }
-                let items = self.clone_array_region(node, start, length);
-                operations.push(Op::Splice(path.to_vec(), start, length, items));
-            }
-        }
-        if self.array(node).structural {
-            let base_length = self.base_length(node);
-            let overlay = self.array(node);
-            let plan = if let Some(plan) = overlay.plan.clone() {
-                plan
-            } else {
-                let plan = build_plan(overlay.pieces(), base_length);
-                overlay.plan = Some(plan.clone());
-                plan
-            };
-            for &(start, length) in &plan.remove_runs {
-                if operations.len() > MAX_DELTA_OPERATIONS {
-                    return;
-                }
-                operations.push(Op::Splice(path.to_vec(), start, length, Vec::new()));
-            }
-            if let Some(permutation) = plan.permutation {
-                operations.push(Op::Move(path.to_vec(), permutation));
-            }
-            for &(logical_index, first, end) in &plan.insert_runs {
-                if operations.len() > MAX_DELTA_OPERATIONS {
-                    return;
-                }
-                let mut items = Vec::new();
-                for index in first..end {
-                    // Materializing slots borrows the context but leaves the piece table intact.
-                    let piece = self.array(node).pieces()[index];
-                    for offset in 0..piece.length {
-                        let source_index = piece.at(offset);
-                        let value = self.entry_value_at(node, piece.kind, source_index);
-                        items.push(self.clone_slot(
-                            Slot::Entry(node, piece.kind, source_index),
-                            value,
-                            false,
-                        ));
-                    }
-                }
-                operations.push(Op::Splice(path.to_vec(), logical_index, 0, items));
-            }
-        }
-        let overrides: Vec<(usize, JsonValue)> = self
-            .array(node)
-            .base_overrides
-            .iter()
-            .map(|(index, value)| (*index, value.clone()))
-            .collect();
-        for (base_index, value) in overrides {
-            if operations.len() > MAX_DELTA_OPERATIONS {
-                return;
-            }
-            let Some(index) = self
-                .array(node)
-                .find_entry_index(PieceKind::Base, base_index)
-            else {
-                continue;
-            };
-            if dense_regions.is_some_and(|regions| region_containing(regions, index)) {
-                continue;
-            }
-            let before = self.nodes[node].base.get_index(base_index).cloned();
-            let after =
-                self.clone_slot(Slot::Entry(node, PieceKind::Base, base_index), value, false);
-            emit_changed_value(
-                operations,
-                child_path(path, Seg::Index(index)),
-                before.as_ref(),
-                after,
-            );
-        }
+  fn has_reserved_mutation(&self, node: NodeId) -> bool {
+    let entry = &self.nodes[node];
+    entry.writes.keys().any(|key| is_reserved_segment(key))
+      || entry.deletes.keys().any(|key| is_reserved_segment(key))
+  }
+
+  /// A placement covers its child's edits; a folded parent covers its descendants.
+  fn parent_edges(&self, mut node: NodeId) -> impl Iterator<Item = (NodeId, NodeId)> + '_ {
+    std::iter::from_fn(move || {
+      let parent = self.parent(node)?;
+      let edge = (node, parent);
+      node = parent;
+      Some(edge)
+    })
+  }
+
+  fn emit_object_write(
+    &mut self,
+    node: NodeId,
+    path: &[Seg],
+    operations: &mut Vec<Op>,
+    key: &Arc<str>,
+  ) -> bool {
+    let next_path = child_path(path, Seg::Key(Arc::clone(key)));
+    let before = if self.nodes[node].readded.contains_key(key) {
+      None
+    } else {
+      self.nodes[node].base.get(key).cloned()
+    };
+    let value = self.object_value(node, key).cloned().unwrap_or_default();
+    let after = self.clone_slot(
+      Slot::Key(node, Arc::clone(key)),
+      value,
+      /*placement*/ false,
+    );
+    emit_changed_value(operations, next_path, before.as_ref(), after)
+  }
+
+  /// `emitObjectOperations`; returns whether a container write normalized
+  /// away (the candidate must then be materialized from the ops).
+  fn emit_object_operations(
+    &mut self,
+    node: NodeId,
+    path: &[Seg],
+    operations: &mut Vec<Op>,
+  ) -> bool {
+    // Delete-and-readd is explicit so replicas reproduce the key order.
+    for key in self.nodes[node].readded.keys() {
+      emit_base_delete(&self.nodes[node].base, path, operations, key);
     }
+    let mut normalized_container_write = false;
+    let writes: Vec<Arc<str>> = self.nodes[node].writes.keys().cloned().collect();
+    for key in writes {
+      if operations.len() > MAX_DELTA_OPERATIONS {
+        return normalized_container_write;
+      }
+      if self.emit_object_write(node, path, operations, &key) {
+        normalized_container_write = true;
+      }
+    }
+    for key in self.nodes[node].deletes.keys() {
+      if operations.len() > MAX_DELTA_OPERATIONS {
+        return normalized_container_write;
+      }
+      emit_base_delete(&self.nodes[node].base, path, operations, key);
+    }
+    normalized_container_write
+  }
 
-    fn clone_array_region(&mut self, node: NodeId, start: usize, length: usize) -> Vec<JsonValue> {
-        let mut result = Vec::with_capacity(length);
-        for index in start..start + length {
-            let Some((piece, offset)) = self.array(node).locate(index) else {
-                continue;
-            };
+  fn emit_array_operations(
+    &mut self,
+    node: NodeId,
+    path: &[Seg],
+    operations: &mut Vec<Op>,
+    dense_regions: Option<&[(usize, usize)]>,
+  ) {
+    if let Some(regions) = dense_regions {
+      for &(start, length) in regions {
+        if operations.len() > MAX_DELTA_OPERATIONS {
+          return;
+        }
+        let items = self.clone_array_region(node, start, length);
+        operations.push(Op::Splice(path.to_vec(), start, length, items));
+      }
+    }
+    if self.array(node).structural {
+      let base_length = self.base_length(node);
+      let overlay = self.array(node);
+      let plan = if let Some(plan) = overlay.plan.clone() {
+        plan
+      } else {
+        let plan = build_plan(overlay.pieces(), base_length);
+        overlay.plan = Some(plan.clone());
+        plan
+      };
+      for &(start, length) in &plan.remove_runs {
+        if operations.len() > MAX_DELTA_OPERATIONS {
+          return;
+        }
+        operations.push(Op::Splice(path.to_vec(), start, length, Vec::new()));
+      }
+      if let Some(permutation) = plan.permutation {
+        operations.push(Op::Move(path.to_vec(), permutation));
+      }
+      for &(logical_index, first, end) in &plan.insert_runs {
+        if operations.len() > MAX_DELTA_OPERATIONS {
+          return;
+        }
+        let mut items = Vec::new();
+        for index in first..end {
+          // Materializing slots borrows the context but leaves the piece table intact.
+          let piece = self.array(node).pieces()[index];
+          for offset in 0..piece.length {
             let source_index = piece.at(offset);
             let value = self.entry_value_at(node, piece.kind, source_index);
-            result.push(self.clone_slot(Slot::Entry(node, piece.kind, source_index), value, false));
+            items.push(self.clone_slot(Slot::Entry(node, piece.kind, source_index), value, false));
+          }
         }
-        result
+        operations.push(Op::Splice(path.to_vec(), logical_index, 0, items));
+      }
     }
+    let overrides: Vec<(usize, JsonValue)> = self
+      .array(node)
+      .base_overrides
+      .iter()
+      .map(|(index, value)| (*index, value.clone()))
+      .collect();
+    for (base_index, value) in overrides {
+      if operations.len() > MAX_DELTA_OPERATIONS {
+        return;
+      }
+      let Some(index) = self
+        .array(node)
+        .find_entry_index(PieceKind::Base, base_index)
+      else {
+        continue;
+      };
+      if dense_regions.is_some_and(|regions| region_containing(regions, index)) {
+        continue;
+      }
+      let before = self.nodes[node].base.get_index(base_index).cloned();
+      let after = self.clone_slot(Slot::Entry(node, PieceKind::Base, base_index), value, false);
+      emit_changed_value(
+        operations,
+        child_path(path, Seg::Index(index)),
+        before.as_ref(),
+        after,
+      );
+    }
+  }
 
-    /// The node's path in the candidate, or `None` when it was detached
-    /// (`resolvePath`; cached per prepare).
-    pub(crate) fn resolve_path(&mut self, node: NodeId) -> Option<Path> {
-        if let Some(path) = &self.nodes[node].prepared_path {
-            return Some(path.clone());
-        }
-        let slot = self.nodes[node].slot.clone();
-        let path = match slot {
-            Slot::Root => Vec::new(),
-            Slot::Key(parent, key) => {
-                let parent_path = self.resolve_path(parent)?;
-                let current = self.object_value(parent, &key)?;
-                if !current.strict_equals(&self.nodes[node].base) {
-                    return None;
-                }
-                child_path(&parent_path, Seg::Key(key))
-            }
-            Slot::Entry(parent, kind, source_index) => {
-                let parent_path = self.resolve_path(parent)?;
-                let index = self.array(parent).find_entry_index(kind, source_index)?;
-                let (piece, _) = self.array(parent).locate(index)?;
-                let current = self.entry_value_at(parent, piece.kind, source_index);
-                if !current.strict_equals(&self.nodes[node].base) {
-                    return None;
-                }
-                child_path(&parent_path, Seg::Index(index))
-            }
-        };
-        self.nodes[node].prepared_path = Some(path.clone());
-        Some(path)
+  fn clone_array_region(&mut self, node: NodeId, start: usize, length: usize) -> Vec<JsonValue> {
+    let mut result = Vec::with_capacity(length);
+    for index in start..start + length {
+      let Some((piece, offset)) = self.array(node).locate(index) else {
+        continue;
+      };
+      let source_index = piece.at(offset);
+      let value = self.entry_value_at(node, piece.kind, source_index);
+      result.push(self.clone_slot(Slot::Entry(node, piece.kind, source_index), value, false));
     }
+    result
+  }
+
+  /// The node's path in the candidate, or `None` when it was detached
+  /// (`resolvePath`; cached per prepare).
+  pub(crate) fn resolve_path(&mut self, node: NodeId) -> Option<Path> {
+    if let Some(path) = &self.nodes[node].prepared_path {
+      return Some(path.clone());
+    }
+    let slot = self.nodes[node].slot.clone();
+    let path = match slot {
+      Slot::Root => Vec::new(),
+      Slot::Key(parent, key) => {
+        let parent_path = self.resolve_path(parent)?;
+        let current = self.object_value(parent, &key)?;
+        if !current.strict_equals(&self.nodes[node].base) {
+          return None;
+        }
+        child_path(&parent_path, Seg::Key(key))
+      }
+      Slot::Entry(parent, kind, source_index) => {
+        let parent_path = self.resolve_path(parent)?;
+        let index = self.array(parent).find_entry_index(kind, source_index)?;
+        let (piece, _) = self.array(parent).locate(index)?;
+        let current = self.entry_value_at(parent, piece.kind, source_index);
+        if !current.strict_equals(&self.nodes[node].base) {
+          return None;
+        }
+        child_path(&parent_path, Seg::Index(index))
+      }
+    };
+    self.nodes[node].prepared_path = Some(path.clone());
+    Some(path)
+  }
 }

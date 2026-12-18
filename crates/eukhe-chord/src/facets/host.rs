@@ -29,14 +29,14 @@ use crate::context::{Context, BACKGROUND_CONTEXT};
 use crate::error::{collected, AggregateError, BoxError, ChordError, ErrorReporter};
 use crate::json::JsonValue;
 use crate::services::consumer::{
-    create_remote_service_binding, RemoteServiceBinding, RemoteServiceBindingOptions,
-    RemoteServices, ServiceObserver,
+  create_remote_service_binding, RemoteServiceBinding, RemoteServiceBindingOptions, RemoteServices,
+  ServiceObserver,
 };
 use crate::services::dispatch::{RemoteServiceObject, ServiceObject};
 use crate::services::handle::{AccessGuard, ServiceHandle, SlotTarget};
 use crate::services::loopback::create_loopback_service_transport;
 use crate::services::provider::{
-    validate_remote_service_implementation, RemoteServiceProvider, ServiceProviderDefinition,
+  validate_remote_service_implementation, RemoteServiceProvider, ServiceProviderDefinition,
 };
 use crate::services::state::{replicated_state, MutableReplicatedState};
 use crate::sync::lock;
@@ -47,349 +47,349 @@ use super::slots::{HostServiceSlots, KeyedSource, LocalKeyedServiceRegistry};
 /// One application unit: declares its service requirements and provisions
 /// during a synchronous setup.
 pub trait Facet: Send + Sync {
-    /// The unique, non-empty facet ID.
-    fn id(&self) -> &str;
+  /// The unique, non-empty facet ID.
+  fn id(&self) -> &str;
 
-    /// Declare requirements, provisions, owned resources, and lifecycle
-    /// callbacks.
-    ///
-    /// # Errors
-    ///
-    /// A failure aborts the host generation (or the reload).
-    fn setup(&self, env: &FacetEnvironment) -> Result<(), BoxError>;
+  /// Declare requirements, provisions, owned resources, and lifecycle
+  /// callbacks.
+  ///
+  /// # Errors
+  ///
+  /// A failure aborts the host generation (or the reload).
+  fn setup(&self, env: &FacetEnvironment) -> Result<(), BoxError>;
 }
 
 struct FnFacet<F> {
-    id: String,
-    setup: F,
+  id: String,
+  setup: F,
 }
 
 impl<F> Facet for FnFacet<F>
 where
-    F: Fn(&FacetEnvironment) -> Result<(), BoxError> + Send + Sync,
+  F: Fn(&FacetEnvironment) -> Result<(), BoxError> + Send + Sync,
 {
-    fn id(&self) -> &str {
-        &self.id
-    }
+  fn id(&self) -> &str {
+    &self.id
+  }
 
-    fn setup(&self, env: &FacetEnvironment) -> Result<(), BoxError> {
-        (self.setup)(env)
-    }
+  fn setup(&self, env: &FacetEnvironment) -> Result<(), BoxError> {
+    (self.setup)(env)
+  }
 }
 
 /// Define a facet from its ID and setup function (TS `defineFacet`).
 pub fn define_facet<F, E>(id: &str, setup: F) -> Arc<dyn Facet>
 where
-    F: Fn(&FacetEnvironment) -> Result<(), E> + Send + Sync + 'static,
-    E: Into<BoxError>,
+  F: Fn(&FacetEnvironment) -> Result<(), E> + Send + Sync + 'static,
+  E: Into<BoxError>,
 {
-    Arc::new(FnFacet {
-        id: id.to_owned(),
-        setup: move |env: &FacetEnvironment| setup(env).map_err(Into::into),
-    })
+  Arc::new(FnFacet {
+    id: id.to_owned(),
+    setup: move |env: &FacetEnvironment| setup(env).map_err(Into::into),
+  })
 }
 
 /// A service implementation handed to [`FacetEnvironment::provide`] or a
 /// [`ServiceSpawner`].
 pub enum ServiceImplementation<T> {
-    /// A typed process-local implementation (local services only).
-    Local(T),
-    /// A described implementation (required by remotely exposable services).
-    Remote(Arc<dyn RemoteServiceObject>),
+  /// A typed process-local implementation (local services only).
+  Local(T),
+  /// A described implementation (required by remotely exposable services).
+  Remote(Arc<dyn RemoteServiceObject>),
 }
 
 impl<T> From<ServiceObject> for ServiceImplementation<T> {
-    fn from(object: ServiceObject) -> Self {
-        Self::Remote(Arc::new(object))
-    }
+  fn from(object: ServiceObject) -> Self {
+    Self::Remote(Arc::new(object))
+  }
 }
 
 impl<T> From<Arc<dyn RemoteServiceObject>> for ServiceImplementation<T> {
-    fn from(object: Arc<dyn RemoteServiceObject>) -> Self {
-        Self::Remote(object)
-    }
+  fn from(object: Arc<dyn RemoteServiceObject>) -> Self {
+    Self::Remote(object)
+  }
 }
 
 impl<T> fmt::Debug for ServiceImplementation<T> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Local(_) => formatter.write_str("ServiceImplementation::Local"),
-            Self::Remote(_) => formatter.write_str("ServiceImplementation::Remote"),
-        }
+  fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self {
+      Self::Local(_) => formatter.write_str("ServiceImplementation::Local"),
+      Self::Remote(_) => formatter.write_str("ServiceImplementation::Remote"),
     }
+  }
 }
 
 /// A type-erased implementation.
 #[derive(Clone)]
 pub(super) enum Erased {
-    Local(Arc<dyn Any + Send + Sync>),
-    Object(Arc<dyn RemoteServiceObject>),
+  Local(Arc<dyn Any + Send + Sync>),
+  Object(Arc<dyn RemoteServiceObject>),
 }
 
 impl Erased {
-    fn new<T: Send + Sync + 'static>(implementation: ServiceImplementation<T>) -> Self {
-        match implementation {
-            ServiceImplementation::Local(value) => Self::Local(Arc::new(value)),
-            ServiceImplementation::Remote(object) => Self::Object(object),
-        }
+  fn new<T: Send + Sync + 'static>(implementation: ServiceImplementation<T>) -> Self {
+    match implementation {
+      ServiceImplementation::Local(value) => Self::Local(Arc::new(value)),
+      ServiceImplementation::Remote(object) => Self::Object(object),
     }
+  }
 
-    pub(super) fn target(&self) -> SlotTarget {
-        match self {
-            Self::Local(value) => SlotTarget::Local(Arc::clone(value)),
-            Self::Object(object) => SlotTarget::Object(Arc::clone(object)),
-        }
+  pub(super) fn target(&self) -> SlotTarget {
+    match self {
+      Self::Local(value) => SlotTarget::Local(Arc::clone(value)),
+      Self::Object(object) => SlotTarget::Object(Arc::clone(object)),
     }
+  }
 
-    /// The remote object, or the TS "implementation must be an object"
-    /// failure for a typed value.
-    fn object(&self, service_id: &str) -> Result<Arc<dyn RemoteServiceObject>, ChordError> {
-        match self {
-            Self::Object(object) => Ok(Arc::clone(object)),
-            Self::Local(_) => Err(ChordError::type_error(format!(
-                "Service {service_id} implementation must be an object"
-            ))),
-        }
+  /// The remote object, or the TS "implementation must be an object"
+  /// failure for a typed value.
+  fn object(&self, service_id: &str) -> Result<Arc<dyn RemoteServiceObject>, ChordError> {
+    match self {
+      Self::Object(object) => Ok(Arc::clone(object)),
+      Self::Local(_) => Err(ChordError::type_error(format!(
+        "Service {service_id} implementation must be an object"
+      ))),
     }
+  }
 }
 
 #[derive(Clone)]
 struct FacetServiceReference {
-    service: ServiceToken,
-    mode: ServiceMode,
+  service: ServiceToken,
+  mode: ServiceMode,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LifecycleState {
-    SettingUp,
-    Prepared,
-    Active,
-    Disposing,
-    Dead,
+  SettingUp,
+  Prepared,
+  Active,
+  Disposing,
+  Dead,
 }
 
 impl LifecycleState {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::SettingUp => "setting_up",
-            Self::Prepared => "prepared",
-            Self::Active => "active",
-            Self::Disposing => "disposing",
-            Self::Dead => "dead",
-        }
+  fn as_str(self) -> &'static str {
+    match self {
+      Self::SettingUp => "setting_up",
+      Self::Prepared => "prepared",
+      Self::Active => "active",
+      Self::Disposing => "disposing",
+      Self::Dead => "dead",
     }
+  }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum GenerationPhase {
-    Setup,
-    Assembling,
-    Connecting,
-    Activating,
-    Active,
-    Reloading,
-    Disposing,
-    Dead,
+  Setup,
+  Assembling,
+  Connecting,
+  Activating,
+  Active,
+  Reloading,
+  Disposing,
+  Dead,
 }
 
 impl GenerationPhase {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Setup => "setup",
-            Self::Assembling => "assembling",
-            Self::Connecting => "connecting",
-            Self::Activating => "activating",
-            Self::Active => "active",
-            Self::Reloading => "reloading",
-            Self::Disposing => "disposing",
-            Self::Dead => "dead",
-        }
+  fn as_str(self) -> &'static str {
+    match self {
+      Self::Setup => "setup",
+      Self::Assembling => "assembling",
+      Self::Connecting => "connecting",
+      Self::Activating => "activating",
+      Self::Active => "active",
+      Self::Reloading => "reloading",
+      Self::Disposing => "disposing",
+      Self::Dead => "dead",
     }
+  }
 }
 
 type Observation = Box<dyn FnOnce() -> Result<Disposer, ChordError> + Send>;
 
 struct LifecycleInner {
-    effects: Vec<AsyncCallback>,
-    observations: Vec<Observation>,
-    activate: Vec<AsyncCallback>,
-    state: LifecycleState,
-    service_access: bool,
+  effects: Vec<AsyncCallback>,
+  observations: Vec<Observation>,
+  activate: Vec<AsyncCallback>,
+  state: LifecycleState,
+  service_access: bool,
 }
 
 struct FacetLifecycle {
-    id: String,
-    inner: Mutex<LifecycleInner>,
+  id: String,
+  inner: Mutex<LifecycleInner>,
 }
 
 impl FacetLifecycle {
-    fn new(id: &str) -> Self {
-        Self {
-            id: id.to_owned(),
-            inner: Mutex::new(LifecycleInner {
-                effects: Vec::new(),
-                observations: Vec::new(),
-                activate: Vec::new(),
-                state: LifecycleState::SettingUp,
-                service_access: false,
-            }),
-        }
+  fn new(id: &str) -> Self {
+    Self {
+      id: id.to_owned(),
+      inner: Mutex::new(LifecycleInner {
+        effects: Vec::new(),
+        observations: Vec::new(),
+        activate: Vec::new(),
+        state: LifecycleState::SettingUp,
+        service_access: false,
+      }),
     }
+  }
 
-    fn assert_setting_up(&self, operation: &str) -> Result<(), ChordError> {
-        if lock(&self.inner).state != LifecycleState::SettingUp {
-            return Err(ChordError::error(format!(
-                "Facet {} can {operation} only during setup",
-                self.id
-            )));
-        }
-        Ok(())
+  fn assert_setting_up(&self, operation: &str) -> Result<(), ChordError> {
+    if lock(&self.inner).state != LifecycleState::SettingUp {
+      return Err(ChordError::error(format!(
+        "Facet {} can {operation} only during setup",
+        self.id
+      )));
     }
+    Ok(())
+  }
 
-    fn assert_running(&self, operation: &str) -> Result<(), ChordError> {
-        let state = lock(&self.inner).state;
-        if state != LifecycleState::SettingUp && state != LifecycleState::Active {
-            return Err(ChordError::error(format!(
-                "Facet {} cannot {operation} while {}",
-                self.id,
-                state.as_str()
-            )));
-        }
-        Ok(())
+  fn assert_running(&self, operation: &str) -> Result<(), ChordError> {
+    let state = lock(&self.inner).state;
+    if state != LifecycleState::SettingUp && state != LifecycleState::Active {
+      return Err(ChordError::error(format!(
+        "Facet {} cannot {operation} while {}",
+        self.id,
+        state.as_str()
+      )));
     }
+    Ok(())
+  }
 
-    fn assert_active(&self, operation: &str) -> Result<(), ChordError> {
-        if lock(&self.inner).state != LifecycleState::Active {
-            return Err(ChordError::error(format!(
-                "Facet {} can {operation} only while active",
-                self.id
-            )));
-        }
-        Ok(())
+  fn assert_active(&self, operation: &str) -> Result<(), ChordError> {
+    if lock(&self.inner).state != LifecycleState::Active {
+      return Err(ChordError::error(format!(
+        "Facet {} can {operation} only while active",
+        self.id
+      )));
     }
+    Ok(())
+  }
 
-    fn assert_service_access(&self) -> Result<(), ChordError> {
-        let inner = lock(&self.inner);
-        if !inner.service_access {
-            return Err(ChordError::error(format!(
-                "Facet {} service handles cannot be used while {}",
-                self.id,
-                inner.state.as_str()
-            )));
-        }
-        Ok(())
+  fn assert_service_access(&self) -> Result<(), ChordError> {
+    let inner = lock(&self.inner);
+    if !inner.service_access {
+      return Err(ChordError::error(format!(
+        "Facet {} service handles cannot be used while {}",
+        self.id,
+        inner.state.as_str()
+      )));
     }
+    Ok(())
+  }
 
-    fn revoke(&self) {
-        lock(&self.inner).service_access = false;
-    }
+  fn revoke(&self) {
+    lock(&self.inner).service_access = false;
+  }
 
-    fn own(&self, disposal: AsyncCallback) -> Result<(), ChordError> {
-        self.assert_running("own resources")?;
-        lock(&self.inner).effects.push(disposal);
-        Ok(())
-    }
+  fn own(&self, disposal: AsyncCallback) -> Result<(), ChordError> {
+    self.assert_running("own resources")?;
+    lock(&self.inner).effects.push(disposal);
+    Ok(())
+  }
 
-    fn observe(&self, start: Observation) -> Result<(), ChordError> {
-        self.assert_setting_up("observe services")?;
-        lock(&self.inner).observations.push(start);
-        Ok(())
-    }
+  fn observe(&self, start: Observation) -> Result<(), ChordError> {
+    self.assert_setting_up("observe services")?;
+    lock(&self.inner).observations.push(start);
+    Ok(())
+  }
 
-    fn on_activate(&self, callback: AsyncCallback) -> Result<(), ChordError> {
-        self.assert_setting_up("register activation callbacks")?;
-        lock(&self.inner).activate.push(callback);
-        Ok(())
-    }
+  fn on_activate(&self, callback: AsyncCallback) -> Result<(), ChordError> {
+    self.assert_setting_up("register activation callbacks")?;
+    lock(&self.inner).activate.push(callback);
+    Ok(())
+  }
 
-    fn prepared(&self) -> Result<(), ChordError> {
-        self.assert_setting_up("finish setup")?;
-        lock(&self.inner).state = LifecycleState::Prepared;
-        Ok(())
-    }
+  fn prepared(&self) -> Result<(), ChordError> {
+    self.assert_setting_up("finish setup")?;
+    lock(&self.inner).state = LifecycleState::Prepared;
+    Ok(())
+  }
 
-    /// The failure for a generation this lifecycle is not prepared in.
-    fn assert_prepared(&self) -> Result<(), ChordError> {
-        if lock(&self.inner).state != LifecycleState::Prepared {
-            return Err(ChordError::error(format!(
-                "Facet {} is not prepared",
-                self.id
-            )));
-        }
-        Ok(())
+  /// The failure for a generation this lifecycle is not prepared in.
+  fn assert_prepared(&self) -> Result<(), ChordError> {
+    if lock(&self.inner).state != LifecycleState::Prepared {
+      return Err(ChordError::error(format!(
+        "Facet {} is not prepared",
+        self.id
+      )));
     }
+    Ok(())
+  }
 
-    async fn activate(&self) -> Result<(), ChordError> {
-        self.assert_prepared()?;
-        let (observations, callbacks) = {
-            let mut inner = lock(&self.inner);
-            inner.state = LifecycleState::Active;
-            inner.service_access = true;
-            (
-                std::mem::take(&mut inner.observations),
-                std::mem::take(&mut inner.activate),
-            )
-        };
-        for start in observations {
-            let stop = start()?;
-            lock(&self.inner).effects.push(Box::new(move || {
-                stop.dispose();
-                Outcome::Done
-            }));
-        }
-        for callback in callbacks {
-            settle(callback()).await?;
-        }
-        Ok(())
+  async fn activate(&self) -> Result<(), ChordError> {
+    self.assert_prepared()?;
+    let (observations, callbacks) = {
+      let mut inner = lock(&self.inner);
+      inner.state = LifecycleState::Active;
+      inner.service_access = true;
+      (
+        std::mem::take(&mut inner.observations),
+        std::mem::take(&mut inner.activate),
+      )
+    };
+    for start in observations {
+      let stop = start()?;
+      lock(&self.inner).effects.push(Box::new(move || {
+        stop.dispose();
+        Outcome::Done
+      }));
     }
+    for callback in callbacks {
+      settle(callback()).await?;
+    }
+    Ok(())
+  }
 
-    async fn dispose(&self) -> Result<(), ChordError> {
-        let effects = {
-            let mut inner = lock(&self.inner);
-            if inner.state == LifecycleState::Dead {
-                return Ok(());
-            }
-            inner.state = LifecycleState::Disposing;
-            std::mem::take(&mut inner.effects)
-        };
-        let mut errors = Vec::new();
-        for effect in effects.into_iter().rev() {
-            if let Err(error) = settle(effect()).await {
-                errors.push(error);
-            }
-        }
-        {
-            let mut inner = lock(&self.inner);
-            inner.observations.clear();
-            inner.activate.clear();
-            inner.service_access = false;
-            inner.state = LifecycleState::Dead;
-        }
-        collected(errors, &format!("Failed to dispose facet {}", self.id))
+  async fn dispose(&self) -> Result<(), ChordError> {
+    let effects = {
+      let mut inner = lock(&self.inner);
+      if inner.state == LifecycleState::Dead {
+        return Ok(());
+      }
+      inner.state = LifecycleState::Disposing;
+      std::mem::take(&mut inner.effects)
+    };
+    let mut errors = Vec::new();
+    for effect in effects.into_iter().rev() {
+      if let Err(error) = settle(effect()).await {
+        errors.push(error);
+      }
     }
+    {
+      let mut inner = lock(&self.inner);
+      inner.observations.clear();
+      inner.activate.clear();
+      inner.service_access = false;
+      inner.state = LifecycleState::Dead;
+    }
+    collected(errors, &format!("Failed to dispose facet {}", self.id))
+  }
 }
 
 type Installer = Arc<dyn Fn(&str, &Erased) -> Result<Closer, ChordError> + Send + Sync>;
 
 struct StagedServiceInstance {
-    key: String,
-    implementation: Erased,
-    release: Mutex<Option<Closer>>,
+  key: String,
+  implementation: Erased,
+  release: Mutex<Option<Closer>>,
 }
 
 impl StagedServiceInstance {
-    fn install(&self, installer: &Installer) -> Result<(), ChordError> {
-        let release = installer(&self.key, &self.implementation)?;
-        *lock(&self.release) = Some(release);
-        Ok(())
-    }
+  fn install(&self, installer: &Installer) -> Result<(), ChordError> {
+    let release = installer(&self.key, &self.implementation)?;
+    *lock(&self.release) = Some(release);
+    Ok(())
+  }
 }
 
 struct SpawnerInner {
-    lifecycle: Arc<FacetLifecycle>,
-    service: ServiceToken,
-    instances: Mutex<IndexMap<String, Arc<StagedServiceInstance>>>,
-    installer: Mutex<Option<Installer>>,
+  lifecycle: Arc<FacetLifecycle>,
+  service: ServiceToken,
+  instances: Mutex<IndexMap<String, Arc<StagedServiceInstance>>>,
+  installer: Mutex<Option<Installer>>,
 }
 
 /// The deferred spawning capability returned by
@@ -397,141 +397,141 @@ struct SpawnerInner {
 /// staged until the host connects them, and outlive provider reloads only
 /// through their facet generation.
 pub struct ServiceSpawner<T> {
-    inner: Arc<SpawnerInner>,
-    implementation: PhantomData<fn(T)>,
+  inner: Arc<SpawnerInner>,
+  implementation: PhantomData<fn(T)>,
 }
 
 impl<T> Clone for ServiceSpawner<T> {
-    fn clone(&self) -> Self {
-        Self {
-            inner: Arc::clone(&self.inner),
-            implementation: PhantomData,
-        }
+  fn clone(&self) -> Self {
+    Self {
+      inner: Arc::clone(&self.inner),
+      implementation: PhantomData,
     }
+  }
 }
 
 impl SpawnerInner {
-    fn connect(&self, installer: Installer) -> Result<(), ChordError> {
-        let installer = {
-            let mut current = lock(&self.installer);
-            if current.is_some() {
-                return Err(ChordError::error(
-                    "Facet service provider is already connected",
-                ));
-            }
-            Arc::clone(current.insert(installer))
-        };
-        let instances: Vec<Arc<StagedServiceInstance>> =
-            lock(&self.instances).values().cloned().collect();
-        for instance in instances {
-            instance.install(&installer)?;
-        }
-        Ok(())
+  fn connect(&self, installer: Installer) -> Result<(), ChordError> {
+    let installer = {
+      let mut current = lock(&self.installer);
+      if current.is_some() {
+        return Err(ChordError::error(
+          "Facet service provider is already connected",
+        ));
+      }
+      Arc::clone(current.insert(installer))
+    };
+    let instances: Vec<Arc<StagedServiceInstance>> =
+      lock(&self.instances).values().cloned().collect();
+    for instance in instances {
+      instance.install(&installer)?;
     }
+    Ok(())
+  }
 
-    fn validate(&self, key: &str, implementation: &Erased) -> Result<(), ChordError> {
-        if key.is_empty() {
-            return Err(ChordError::type_error(
-                "Facet service instance key must not be empty",
-            ));
-        }
-        if !self.service.local() {
-            let object = implementation.object(self.service.id())?;
-            validate_remote_service_implementation(self.service.id(), &object)?;
-        }
-        Ok(())
+  fn validate(&self, key: &str, implementation: &Erased) -> Result<(), ChordError> {
+    if key.is_empty() {
+      return Err(ChordError::type_error(
+        "Facet service instance key must not be empty",
+      ));
     }
+    if !self.service.local() {
+      let object = implementation.object(self.service.id())?;
+      validate_remote_service_implementation(self.service.id(), &object)?;
+    }
+    Ok(())
+  }
 }
 
 impl<T: Send + Sync + 'static> ServiceSpawner<T> {
-    /// Spawn instance `key` while the facet is active. The returned closer
-    /// (also owned by the facet) retires it.
-    ///
-    /// # Errors
-    ///
-    /// An inactive facet, an empty or live key, an invalid implementation,
-    /// or a failure installing the instance.
-    pub fn spawn(
-        &self,
-        key: &str,
-        implementation: impl Into<ServiceImplementation<T>>,
-    ) -> Result<Closer, ChordError> {
-        let inner = &self.inner;
-        inner.lifecycle.assert_active("spawn service instances")?;
-        let implementation = Erased::new(implementation.into());
-        inner.validate(key, &implementation)?;
-        let instance = {
-            let mut instances = lock(&inner.instances);
-            let instance_key = key.to_owned();
-            let Entry::Vacant(slot) = instances.entry(instance_key.clone()) else {
-                return Err(ChordError::error(format!(
-                    "Facet service already has a live instance with key {key}"
-                )));
-            };
-            let instance = Arc::new(StagedServiceInstance {
-                key: instance_key,
-                implementation,
-                release: Mutex::new(None),
-            });
-            slot.insert(Arc::clone(&instance));
-            instance
-        };
-        let installer = lock(&inner.installer).clone();
-        if let Some(installer) = installer {
-            instance.install(&installer)?;
-        }
-        let spawner = Arc::downgrade(inner);
-        let close = Closer::new(move || {
-            let Some(spawner) = spawner.upgrade() else {
-                return Ok(());
-            };
-            {
-                let mut instances = lock(&spawner.instances);
-                if !instances
-                    .get(&instance.key)
-                    .is_some_and(|current| Arc::ptr_eq(current, &instance))
-                {
-                    return Ok(());
-                }
-                instances.shift_remove(&instance.key);
-            }
-            let release = lock(&instance.release).clone();
-            release.map_or(Ok(()), |release| release.close())
-        });
-        let owned = close.clone();
-        inner
-            .lifecycle
-            .own(Box::new(move || Outcome::from(owned.close())))?;
-        Ok(close)
+  /// Spawn instance `key` while the facet is active. The returned closer
+  /// (also owned by the facet) retires it.
+  ///
+  /// # Errors
+  ///
+  /// An inactive facet, an empty or live key, an invalid implementation,
+  /// or a failure installing the instance.
+  pub fn spawn(
+    &self,
+    key: &str,
+    implementation: impl Into<ServiceImplementation<T>>,
+  ) -> Result<Closer, ChordError> {
+    let inner = &self.inner;
+    inner.lifecycle.assert_active("spawn service instances")?;
+    let implementation = Erased::new(implementation.into());
+    inner.validate(key, &implementation)?;
+    let instance = {
+      let mut instances = lock(&inner.instances);
+      let instance_key = key.to_owned();
+      let Entry::Vacant(slot) = instances.entry(instance_key.clone()) else {
+        return Err(ChordError::error(format!(
+          "Facet service already has a live instance with key {key}"
+        )));
+      };
+      let instance = Arc::new(StagedServiceInstance {
+        key: instance_key,
+        implementation,
+        release: Mutex::new(None),
+      });
+      slot.insert(Arc::clone(&instance));
+      instance
+    };
+    let installer = lock(&inner.installer).clone();
+    if let Some(installer) = installer {
+      instance.install(&installer)?;
     }
+    let spawner = Arc::downgrade(inner);
+    let close = Closer::new(move || {
+      let Some(spawner) = spawner.upgrade() else {
+        return Ok(());
+      };
+      {
+        let mut instances = lock(&spawner.instances);
+        if !instances
+          .get(&instance.key)
+          .is_some_and(|current| Arc::ptr_eq(current, &instance))
+        {
+          return Ok(());
+        }
+        instances.shift_remove(&instance.key);
+      }
+      let release = lock(&instance.release).clone();
+      release.map_or(Ok(()), |release| release.close())
+    });
+    let owned = close.clone();
+    inner
+      .lifecycle
+      .own(Box::new(move || Outcome::from(owned.close())))?;
+    Ok(close)
+  }
 }
 
 enum FacetProvision {
-    LocalSingleton(ServiceToken, Erased),
-    RemoteSingleton(ServiceToken, Arc<dyn RemoteServiceObject>),
-    Keyed(Arc<SpawnerInner>),
+  LocalSingleton(ServiceToken, Erased),
+  RemoteSingleton(ServiceToken, Arc<dyn RemoteServiceObject>),
+  Keyed(Arc<SpawnerInner>),
 }
 
 struct FacetRuntime {
-    facet_id: String,
-    requires: Mutex<Vec<FacetServiceReference>>,
-    provides: Mutex<Vec<FacetServiceReference>>,
-    lifecycle: Arc<FacetLifecycle>,
-    provisions: Mutex<Vec<Arc<FacetProvision>>>,
-    singleton_views: Mutex<HashMap<String, ServiceHandle>>,
+  facet_id: String,
+  requires: Mutex<Vec<FacetServiceReference>>,
+  provides: Mutex<Vec<FacetServiceReference>>,
+  lifecycle: Arc<FacetLifecycle>,
+  provisions: Mutex<Vec<Arc<FacetProvision>>>,
+  singleton_views: Mutex<HashMap<String, ServiceHandle>>,
 }
 
 impl FacetRuntime {
-    fn new(facet_id: &str) -> Arc<Self> {
-        Arc::new(Self {
-            facet_id: facet_id.to_owned(),
-            requires: Mutex::new(Vec::new()),
-            provides: Mutex::new(Vec::new()),
-            lifecycle: Arc::new(FacetLifecycle::new(facet_id)),
-            provisions: Mutex::new(Vec::new()),
-            singleton_views: Mutex::new(HashMap::new()),
-        })
-    }
+  fn new(facet_id: &str) -> Arc<Self> {
+    Arc::new(Self {
+      facet_id: facet_id.to_owned(),
+      requires: Mutex::new(Vec::new()),
+      provides: Mutex::new(Vec::new()),
+      lifecycle: Arc::new(FacetLifecycle::new(facet_id)),
+      provisions: Mutex::new(Vec::new()),
+      singleton_views: Mutex::new(HashMap::new()),
+    })
+  }
 }
 
 /// A facet's setup environment. Clones share one facet generation; the
@@ -539,1098 +539,1091 @@ impl FacetRuntime {
 /// after setup, as in TS.
 #[derive(Clone)]
 pub struct FacetEnvironment {
-    kernel: Weak<KernelInner>,
-    runtime: Arc<FacetRuntime>,
+  kernel: Weak<KernelInner>,
+  runtime: Arc<FacetRuntime>,
 }
 
 impl FacetEnvironment {
-    fn kernel(&self) -> Result<Arc<KernelInner>, ChordError> {
-        self.kernel
-            .upgrade()
-            .ok_or_else(|| ChordError::error("Facet host is disposed"))
-    }
+  fn kernel(&self) -> Result<Arc<KernelInner>, ChordError> {
+    self
+      .kernel
+      .upgrade()
+      .ok_or_else(|| ChordError::error("Facet host is disposed"))
+  }
 
-    fn access_guard(&self) -> AccessGuard {
-        let lifecycle = Arc::clone(&self.runtime.lifecycle);
-        Arc::new(move || lifecycle.assert_service_access())
-    }
+  fn access_guard(&self) -> AccessGuard {
+    let lifecycle = Arc::clone(&self.runtime.lifecycle);
+    Arc::new(move || lifecycle.assert_service_access())
+  }
 
-    /// Declare a hard dependency on one singleton service and return its
-    /// stable handle.
-    ///
-    /// # Errors
-    ///
-    /// Called after setup.
-    pub fn use_service<T>(&self, service: &Service<T>) -> Result<ServiceHandle, ChordError> {
-        let runtime = &self.runtime;
-        runtime.lifecycle.assert_setting_up("acquire services")?;
-        record_service_reference(&runtime.requires, service.token(), ServiceMode::Singleton);
-        let kernel = self.kernel()?;
-        let mut views = lock(&runtime.singleton_views);
-        if let Some(view) = views.get(service.id()) {
-            return Ok(view.clone());
-        }
-        let view = kernel
-            .slots
-            .get_singleton(service.token(), self.access_guard());
-        views.insert(service.id().to_owned(), view.clone());
-        Ok(view)
+  /// Declare a hard dependency on one singleton service and return its
+  /// stable handle.
+  ///
+  /// # Errors
+  ///
+  /// Called after setup.
+  pub fn use_service<T>(&self, service: &Service<T>) -> Result<ServiceHandle, ChordError> {
+    let runtime = &self.runtime;
+    runtime.lifecycle.assert_setting_up("acquire services")?;
+    record_service_reference(&runtime.requires, service.token(), ServiceMode::Singleton);
+    let kernel = self.kernel()?;
+    let mut views = lock(&runtime.singleton_views);
+    if let Some(view) = views.get(service.id()) {
+      return Ok(view.clone());
     }
+    let view = kernel
+      .slots
+      .get_singleton(service.token(), self.access_guard());
+    views.insert(service.id().to_owned(), view.clone());
+    Ok(view)
+  }
 
-    /// Declare a hard dependency on a keyed service and observe each live
-    /// instance once this facet activates.
-    ///
-    /// # Errors
-    ///
-    /// Called after setup.
-    pub fn observe<T>(
-        &self,
-        service: &Service<T>,
-        handler: ServiceObserver,
-    ) -> Result<(), ChordError> {
-        let runtime = &self.runtime;
-        runtime.lifecycle.assert_setting_up("observe services")?;
-        record_service_reference(&runtime.requires, service.token(), ServiceMode::Keyed);
-        let kernel = Arc::downgrade(&self.kernel()?);
-        let token = service.token().clone();
-        let guard = self.access_guard();
-        runtime.lifecycle.observe(Box::new(move || {
-            let kernel = kernel.upgrade().ok_or_else(|| {
-                ChordError::error(format!("Service {} is disconnected", token.id()))
-            })?;
-            kernel.slots.observe(&token, guard, handler)
-        }))
-    }
+  /// Declare a hard dependency on a keyed service and observe each live
+  /// instance once this facet activates.
+  ///
+  /// # Errors
+  ///
+  /// Called after setup.
+  pub fn observe<T>(
+    &self,
+    service: &Service<T>,
+    handler: ServiceObserver,
+  ) -> Result<(), ChordError> {
+    let runtime = &self.runtime;
+    runtime.lifecycle.assert_setting_up("observe services")?;
+    record_service_reference(&runtime.requires, service.token(), ServiceMode::Keyed);
+    let kernel = Arc::downgrade(&self.kernel()?);
+    let token = service.token().clone();
+    let guard = self.access_guard();
+    runtime.lifecycle.observe(Box::new(move || {
+      let kernel = kernel
+        .upgrade()
+        .ok_or_else(|| ChordError::error(format!("Service {} is disconnected", token.id())))?;
+      kernel.slots.observe(&token, guard, handler)
+    }))
+  }
 
-    /// Declare and install this facet's singleton implementation of a
-    /// service.
-    ///
-    /// # Errors
-    ///
-    /// Called after setup, or a typed implementation for a remotely
-    /// exposable service.
-    pub fn provide<T: Send + Sync + 'static>(
-        &self,
-        service: &Service<T>,
-        implementation: impl Into<ServiceImplementation<T>>,
-    ) -> Result<(), ChordError> {
-        let runtime = &self.runtime;
-        runtime.lifecycle.assert_setting_up("provide services")?;
-        let implementation = Erased::new(implementation.into());
-        let token = service.token().clone();
-        let provision = match implementation {
-            Erased::Local(_) if service.local() => {
-                FacetProvision::LocalSingleton(token, implementation)
-            }
-            Erased::Local(_) | Erased::Object(_) => {
-                FacetProvision::RemoteSingleton(token, implementation.object(service.id())?)
-            }
-        };
-        record_service_reference(&runtime.provides, service.token(), ServiceMode::Singleton);
-        lock(&runtime.provisions).push(Arc::new(provision));
-        Ok(())
-    }
+  /// Declare and install this facet's singleton implementation of a
+  /// service.
+  ///
+  /// # Errors
+  ///
+  /// Called after setup, or a typed implementation for a remotely
+  /// exposable service.
+  pub fn provide<T: Send + Sync + 'static>(
+    &self,
+    service: &Service<T>,
+    implementation: impl Into<ServiceImplementation<T>>,
+  ) -> Result<(), ChordError> {
+    let runtime = &self.runtime;
+    runtime.lifecycle.assert_setting_up("provide services")?;
+    let implementation = Erased::new(implementation.into());
+    let token = service.token().clone();
+    let provision = match implementation {
+      Erased::Local(_) if service.local() => FacetProvision::LocalSingleton(token, implementation),
+      Erased::Local(_) | Erased::Object(_) => {
+        FacetProvision::RemoteSingleton(token, implementation.object(service.id())?)
+      }
+    };
+    record_service_reference(&runtime.provides, service.token(), ServiceMode::Singleton);
+    lock(&runtime.provisions).push(Arc::new(provision));
+    Ok(())
+  }
 
-    /// Declare ownership of a multi-instance service and return its deferred
-    /// spawning capability.
-    ///
-    /// # Errors
-    ///
-    /// Called after setup.
-    pub fn provide_many<T>(&self, service: &Service<T>) -> Result<ServiceSpawner<T>, ChordError> {
-        let runtime = &self.runtime;
-        runtime
-            .lifecycle
-            .assert_setting_up("provide service instances")?;
-        record_service_reference(&runtime.provides, service.token(), ServiceMode::Keyed);
-        let spawner = Arc::new(SpawnerInner {
-            lifecycle: Arc::clone(&runtime.lifecycle),
-            service: service.token().clone(),
-            instances: Mutex::new(IndexMap::new()),
-            installer: Mutex::new(None),
-        });
-        lock(&runtime.provisions).push(Arc::new(FacetProvision::Keyed(Arc::clone(&spawner))));
-        Ok(ServiceSpawner {
-            inner: spawner,
-            implementation: PhantomData,
-        })
-    }
+  /// Declare ownership of a multi-instance service and return its deferred
+  /// spawning capability.
+  ///
+  /// # Errors
+  ///
+  /// Called after setup.
+  pub fn provide_many<T>(&self, service: &Service<T>) -> Result<ServiceSpawner<T>, ChordError> {
+    let runtime = &self.runtime;
+    runtime
+      .lifecycle
+      .assert_setting_up("provide service instances")?;
+    record_service_reference(&runtime.provides, service.token(), ServiceMode::Keyed);
+    let spawner = Arc::new(SpawnerInner {
+      lifecycle: Arc::clone(&runtime.lifecycle),
+      service: service.token().clone(),
+      instances: Mutex::new(IndexMap::new()),
+      installer: Mutex::new(None),
+    });
+    lock(&runtime.provisions).push(Arc::new(FacetProvision::Keyed(Arc::clone(&spawner))));
+    Ok(ServiceSpawner {
+      inner: spawner,
+      implementation: PhantomData,
+    })
+  }
 
-    /// Create initialized mutable state by taking immutable ownership of a
-    /// JSON object or array root.
-    ///
-    /// # Errors
-    ///
-    /// A disposed facet or a non-container root.
-    pub fn replicated_state(
-        &self,
-        initial: JsonValue,
-    ) -> Result<MutableReplicatedState, ChordError> {
-        self.runtime
-            .lifecycle
-            .assert_running("create replicated state")?;
-        replicated_state(initial)
-    }
+  /// Create initialized mutable state by taking immutable ownership of a
+  /// JSON object or array root.
+  ///
+  /// # Errors
+  ///
+  /// A disposed facet or a non-container root.
+  pub fn replicated_state(&self, initial: JsonValue) -> Result<MutableReplicatedState, ChordError> {
+    self
+      .runtime
+      .lifecycle
+      .assert_running("create replicated state")?;
+    replicated_state(initial)
+  }
 
-    /// Give the facet ownership of a resource cleanup function, run in
-    /// reverse registration order at disposal.
-    ///
-    /// # Errors
-    ///
-    /// A facet that is neither setting up nor active.
-    pub fn own<F, R>(&self, disposal: F) -> Result<(), ChordError>
-    where
-        F: FnOnce() -> R + Send + 'static,
-        R: Into<Outcome>,
-    {
-        self.runtime
-            .lifecycle
-            .own(Box::new(move || disposal().into()))
-    }
+  /// Give the facet ownership of a resource cleanup function, run in
+  /// reverse registration order at disposal.
+  ///
+  /// # Errors
+  ///
+  /// A facet that is neither setting up nor active.
+  pub fn own<F, R>(&self, disposal: F) -> Result<(), ChordError>
+  where
+    F: FnOnce() -> R + Send + 'static,
+    R: Into<Outcome>,
+  {
+    self
+      .runtime
+      .lifecycle
+      .own(Box::new(move || disposal().into()))
+  }
 
-    /// Own a disposer (for example a state subscription).
-    ///
-    /// # Errors
-    ///
-    /// See [`own`](Self::own).
-    pub fn own_disposer(&self, disposer: Disposer) -> Result<(), ChordError> {
-        self.own(move || disposer.dispose())
-    }
+  /// Own a disposer (for example a state subscription).
+  ///
+  /// # Errors
+  ///
+  /// See [`own`](Self::own).
+  pub fn own_disposer(&self, disposer: Disposer) -> Result<(), ChordError> {
+    self.own(move || disposer.dispose())
+  }
 
-    /// Register asynchronous initialization after dependencies are bound and
-    /// ready.
-    ///
-    /// # Errors
-    ///
-    /// Called after setup.
-    pub fn on_activate<F, R>(&self, callback: F) -> Result<(), ChordError>
-    where
-        F: FnOnce() -> R + Send + 'static,
-        R: Into<Outcome>,
-    {
-        self.runtime
-            .lifecycle
-            .on_activate(Box::new(move || callback().into()))
-    }
+  /// Register asynchronous initialization after dependencies are bound and
+  /// ready.
+  ///
+  /// # Errors
+  ///
+  /// Called after setup.
+  pub fn on_activate<F, R>(&self, callback: F) -> Result<(), ChordError>
+  where
+    F: FnOnce() -> R + Send + 'static,
+    R: Into<Outcome>,
+  {
+    self
+      .runtime
+      .lifecycle
+      .on_activate(Box::new(move || callback().into()))
+  }
 
-    /// Register final facet teardown.
-    ///
-    /// # Errors
-    ///
-    /// See [`own`](Self::own).
-    pub fn on_deactivate<F, R>(&self, callback: F) -> Result<(), ChordError>
-    where
-        F: FnOnce() -> R + Send + 'static,
-        R: Into<Outcome>,
-    {
-        self.own(callback)
-    }
+  /// Register final facet teardown.
+  ///
+  /// # Errors
+  ///
+  /// See [`own`](Self::own).
+  pub fn on_deactivate<F, R>(&self, callback: F) -> Result<(), ChordError>
+  where
+    F: FnOnce() -> R + Send + 'static,
+    R: Into<Outcome>,
+  {
+    self.own(callback)
+  }
 }
 
 fn record_service_reference(
-    target: &Mutex<Vec<FacetServiceReference>>,
-    service: &ServiceToken,
-    mode: ServiceMode,
+  target: &Mutex<Vec<FacetServiceReference>>,
+  service: &ServiceToken,
+  mode: ServiceMode,
 ) {
-    let mut target = lock(target);
-    if target
-        .iter()
-        .any(|reference| reference.service.id() == service.id() && reference.mode == mode)
-    {
-        return;
-    }
-    target.push(FacetServiceReference {
-        service: service.clone(),
-        mode,
-    });
+  let mut target = lock(target);
+  if target
+    .iter()
+    .any(|reference| reference.service.id() == service.id() && reference.mode == mode)
+  {
+    return;
+  }
+  target.push(FacetServiceReference {
+    service: service.clone(),
+    mode,
+  });
 }
 
 /// Options for [`create_facet_host`](crate::create_facet_host).
 #[derive(Clone, Default)]
 pub struct FacetOptions {
-    /// One complete set of facets.
-    pub facets: Vec<Arc<dyn Facet>>,
-    /// External service sources.
-    pub service_sources: Vec<Arc<dyn RemoteServiceSource>>,
-    /// Receives background failures; ignored when `None`.
-    pub on_error: Option<ErrorReporter>,
+  /// One complete set of facets.
+  pub facets: Vec<Arc<dyn Facet>>,
+  /// External service sources.
+  pub service_sources: Vec<Arc<dyn RemoteServiceSource>>,
+  /// Receives background failures; ignored when `None`.
+  pub on_error: Option<ErrorReporter>,
 }
 
 /// What a [`RemoteServiceSource`] receives when the host opens it.
 #[derive(Clone)]
 pub struct RemoteServiceSourceOpenOptions {
-    /// The service IDs this host takes from the source.
-    pub services: Vec<String>,
-    /// Guards every handle operation.
-    pub assert_access: AccessGuard,
-    /// Receives background failures.
-    pub on_error: ErrorReporter,
+  /// The service IDs this host takes from the source.
+  pub services: Vec<String>,
+  /// Guards every handle operation.
+  pub assert_access: AccessGuard,
+  /// Receives background failures.
+  pub on_error: ErrorReporter,
 }
 
 /// An external provider of remote services for a facet host.
 pub trait RemoteServiceSource: Send + Sync {
-    /// Whether this currently unavailable source may provisionally own
-    /// absent requirements.
-    fn accepts_unavailable_services(&self) -> bool;
+  /// Whether this currently unavailable source may provisionally own
+  /// absent requirements.
+  fn accepts_unavailable_services(&self) -> bool;
 
-    /// The services the source offers.
-    fn catalogue(
-        &self,
-        context: &Context,
-    ) -> BoxFuture<'static, Result<Vec<ServiceCatalogueEntry>, ChordError>>;
+  /// The services the source offers.
+  fn catalogue(
+    &self,
+    context: &Context,
+  ) -> BoxFuture<'static, Result<Vec<ServiceCatalogueEntry>, ChordError>>;
 
-    /// Open the services this host takes from the source.
-    ///
-    /// # Errors
-    ///
-    /// A failure aborts the host generation.
-    fn open(
-        &self,
-        options: RemoteServiceSourceOpenOptions,
-    ) -> Result<Arc<dyn RemoteServices>, ChordError>;
+  /// Open the services this host takes from the source.
+  ///
+  /// # Errors
+  ///
+  /// A failure aborts the host generation.
+  fn open(
+    &self,
+    options: RemoteServiceSourceOpenOptions,
+  ) -> Result<Arc<dyn RemoteServices>, ChordError>;
 }
 
 struct ExternalService {
-    service: ServiceToken,
-    mode: ServiceMode,
-    source: Arc<dyn RemoteServiceSource>,
+  service: ServiceToken,
+  mode: ServiceMode,
+  source: Arc<dyn RemoteServiceSource>,
 }
 
 fn same_source(left: &Arc<dyn RemoteServiceSource>, right: &Arc<dyn RemoteServiceSource>) -> bool {
-    std::ptr::addr_eq(Arc::as_ptr(left), Arc::as_ptr(right))
+  std::ptr::addr_eq(Arc::as_ptr(left), Arc::as_ptr(right))
 }
 
 struct KernelState {
-    facets: IndexMap<String, Arc<FacetRuntime>>,
-    source_bindings: Vec<(Arc<dyn RemoteServiceSource>, Arc<dyn RemoteServices>)>,
-    activation_order: Vec<String>,
-    provider: Option<RemoteServiceProvider>,
-    internal_services: Option<RemoteServiceBinding>,
-    local_keyed_services: Option<LocalKeyedServiceRegistry>,
-    phase: GenerationPhase,
+  facets: IndexMap<String, Arc<FacetRuntime>>,
+  source_bindings: Vec<(Arc<dyn RemoteServiceSource>, Arc<dyn RemoteServices>)>,
+  activation_order: Vec<String>,
+  provider: Option<RemoteServiceProvider>,
+  internal_services: Option<RemoteServiceBinding>,
+  local_keyed_services: Option<LocalKeyedServiceRegistry>,
+  phase: GenerationPhase,
 }
 
 struct KernelInner {
-    initial_facets: Vec<Arc<dyn Facet>>,
-    service_sources: Vec<Arc<dyn RemoteServiceSource>>,
-    on_error: ErrorReporter,
-    slots: HostServiceSlots,
-    state: Mutex<KernelState>,
+  initial_facets: Vec<Arc<dyn Facet>>,
+  service_sources: Vec<Arc<dyn RemoteServiceSource>>,
+  on_error: ErrorReporter,
+  slots: HostServiceSlots,
+  state: Mutex<KernelState>,
 }
 
 /// Private lifecycle and dependency kernel behind the atomic host entry
 /// point.
 #[derive(Clone)]
 pub(crate) struct FacetKernel {
-    inner: Arc<KernelInner>,
+  inner: Arc<KernelInner>,
 }
 
 fn validate_ids<'a>(ids: impl Iterator<Item = &'a str>, duplicate: &str) -> Result<(), ChordError> {
-    let mut seen = HashSet::new();
-    let mut empty = false;
-    let mut duplicated = false;
-    for id in ids {
-        empty |= id.is_empty();
-        duplicated |= !seen.insert(id);
-    }
-    if empty {
-        return Err(ChordError::error("Facet ID must not be empty"));
-    }
-    if duplicated {
-        return Err(ChordError::error(duplicate.to_owned()));
-    }
-    Ok(())
+  let mut seen = HashSet::new();
+  let mut empty = false;
+  let mut duplicated = false;
+  for id in ids {
+    empty |= id.is_empty();
+    duplicated |= !seen.insert(id);
+  }
+  if empty {
+    return Err(ChordError::error("Facet ID must not be empty"));
+  }
+  if duplicated {
+    return Err(ChordError::error(duplicate.to_owned()));
+  }
+  Ok(())
 }
 
 /// The failure for a kernel entry point the generation phase does not allow,
 /// phrased per entry point (`cannot {action} while {phase}`).
 fn phase_error(action: &str, phase: GenerationPhase) -> ChordError {
-    ChordError::error(format!(
-        "Facet host cannot {action} while {}",
-        phase.as_str()
-    ))
+  ChordError::error(format!(
+    "Facet host cannot {action} while {}",
+    phase.as_str()
+  ))
 }
 
 impl FacetKernel {
-    pub(crate) fn new(options: FacetOptions) -> Result<Self, ChordError> {
-        validate_ids(
-            options.facets.iter().map(|facet| facet.id()),
-            "Facet IDs must be unique within a generation",
-        )?;
-        Ok(Self {
-            inner: Arc::new(KernelInner {
-                initial_facets: options.facets,
-                service_sources: options.service_sources,
-                on_error: options.on_error.unwrap_or_else(|| Arc::new(|_| {})),
-                slots: HostServiceSlots::default(),
-                state: Mutex::new(KernelState {
-                    facets: IndexMap::new(),
-                    source_bindings: Vec::new(),
-                    activation_order: Vec::new(),
-                    provider: None,
-                    internal_services: None,
-                    local_keyed_services: None,
-                    phase: GenerationPhase::Setup,
-                }),
-            }),
-        })
+  pub(crate) fn new(options: FacetOptions) -> Result<Self, ChordError> {
+    validate_ids(
+      options.facets.iter().map(|facet| facet.id()),
+      "Facet IDs must be unique within a generation",
+    )?;
+    Ok(Self {
+      inner: Arc::new(KernelInner {
+        initial_facets: options.facets,
+        service_sources: options.service_sources,
+        on_error: options.on_error.unwrap_or_else(|| Arc::new(|_| {})),
+        slots: HostServiceSlots::default(),
+        state: Mutex::new(KernelState {
+          facets: IndexMap::new(),
+          source_bindings: Vec::new(),
+          activation_order: Vec::new(),
+          provider: None,
+          internal_services: None,
+          local_keyed_services: None,
+          phase: GenerationPhase::Setup,
+        }),
+      }),
+    })
+  }
+
+  pub(crate) fn provider(&self) -> Result<RemoteServiceProvider, ChordError> {
+    lock(&self.inner.state)
+      .provider
+      .clone()
+      .ok_or_else(|| ChordError::error("Facet service provider is not assembled"))
+  }
+
+  fn set_phase(&self, phase: GenerationPhase) {
+    lock(&self.inner.state).phase = phase;
+  }
+
+  fn setup_facet(&self, facet: &dyn Facet, runtime: &Arc<FacetRuntime>) -> Result<(), ChordError> {
+    let env = FacetEnvironment {
+      kernel: Arc::downgrade(&self.inner),
+      runtime: Arc::clone(runtime),
+    };
+    facet.setup(&env).map_err(ChordError::from)?;
+    runtime.lifecycle.prepared()
+  }
+
+  pub(crate) async fn activate(&self) -> Result<(), ChordError> {
+    if let Err(error) = self.activate_steps().await {
+      let cleanup = self.terminate(&[]).await;
+      return Err(error.with_cleanup(cleanup, "Facet generation startup and cleanup failed"));
+    }
+    Ok(())
+  }
+
+  async fn activate_steps(&self) -> Result<(), ChordError> {
+    let mut records = Vec::new();
+    for facet in &self.inner.initial_facets {
+      let runtime = FacetRuntime::new(facet.id());
+      lock(&self.inner.state)
+        .facets
+        .insert(facet.id().to_owned(), Arc::clone(&runtime));
+      self.setup_facet(facet.as_ref(), &runtime)?;
+      records.push(runtime);
     }
 
-    pub(crate) fn provider(&self) -> Result<RemoteServiceProvider, ChordError> {
-        lock(&self.inner.state)
-            .provider
-            .clone()
-            .ok_or_else(|| ChordError::error("Facet service provider is not assembled"))
+    self.set_phase(GenerationPhase::Assembling);
+    let external = self.resolve_external_services(&records).await?;
+    let order = validate_facets(&records, &external)?;
+    lock(&self.inner.state).activation_order.clone_from(&order);
+    self.assemble_providers()?;
+    self.bind_services(&external)?;
+
+    self.set_phase(GenerationPhase::Connecting);
+    let readiness: Vec<BoxFuture<'static, Result<(), ChordError>>> = {
+      let state = lock(&self.inner.state);
+      let mut readiness: Vec<BoxFuture<'static, Result<(), ChordError>>> = state
+        .source_bindings
+        .iter()
+        .map(|(_, services)| services.ready(&BACKGROUND_CONTEXT))
+        .collect();
+      let internal = state
+        .internal_services
+        .clone()
+        .ok_or_else(|| ChordError::error("Facet remote services are not assembled"))?;
+      readiness.push(internal.ready(&BACKGROUND_CONTEXT).boxed());
+      readiness
+    };
+    try_join_all(readiness).await?;
+
+    self.set_phase(GenerationPhase::Activating);
+    activate_records(&ordered_by(&order, &records)).await?;
+    self.set_phase(GenerationPhase::Active);
+    Ok(())
+  }
+
+  pub(crate) async fn reload(&self, facets: Vec<Arc<dyn Facet>>) -> Result<(), ChordError> {
+    {
+      let state = lock(&self.inner.state);
+      if state.phase != GenerationPhase::Active {
+        return Err(phase_error("reload", state.phase));
+      }
+    }
+    validate_ids(
+      facets.iter().map(|facet| facet.id()),
+      "Reloaded facet IDs must be unique",
+    )?;
+    {
+      let mut state = lock(&self.inner.state);
+      if let Some(missing) = facets
+        .iter()
+        .find(|facet| !state.facets.contains_key(facet.id()))
+      {
+        return Err(ChordError::error(format!(
+          "Facet {} is not active",
+          missing.id()
+        )));
+      }
+      state.phase = GenerationPhase::Reloading;
     }
 
-    fn set_phase(&self, phase: GenerationPhase) {
-        lock(&self.inner.state).phase = phase;
+    let mut candidates = Vec::new();
+    let setup = self.setup_candidates(&facets, &mut candidates);
+    if let Err(error) = setup {
+      return Err(
+        self
+          .roll_back(error, &candidates, "Facet reload setup and cleanup failed")
+          .await,
+      );
     }
 
-    fn setup_facet(
-        &self,
-        facet: &dyn Facet,
-        runtime: &Arc<FacetRuntime>,
-    ) -> Result<(), ChordError> {
-        let env = FacetEnvironment {
-            kernel: Arc::downgrade(&self.inner),
-            runtime: Arc::clone(runtime),
-        };
-        facet.setup(&env).map_err(ChordError::from)?;
-        runtime.lifecycle.prepared()
+    let candidate_order: Vec<Arc<FacetRuntime>> = {
+      let state = lock(&self.inner.state);
+      ordered_by(&state.activation_order, &candidates)
+    };
+    let activation = async {
+      activate_records(&candidate_order).await?;
+      for candidate in &candidate_order {
+        self.validate_replacement_provisions(&lock(&candidate.provisions))?;
+      }
+      Ok::<(), ChordError>(())
+    }
+    .await;
+    if let Err(error) = activation {
+      return Err(
+        self
+          .roll_back(
+            error,
+            &candidate_order,
+            "Facet reload activation and cleanup failed",
+          )
+          .await,
+      );
     }
 
-    pub(crate) async fn activate(&self) -> Result<(), ChordError> {
-        if let Err(error) = self.activate_steps().await {
-            let cleanup = self.terminate(&[]).await;
-            return Err(error.with_cleanup(cleanup, "Facet generation startup and cleanup failed"));
+    let previous: Vec<Arc<FacetRuntime>> = {
+      let mut state = lock(&self.inner.state);
+      let previous = candidate_order
+        .iter()
+        .filter_map(|candidate| state.facets.get(&candidate.facet_id).cloned())
+        .collect();
+      for candidate in &candidate_order {
+        state
+          .facets
+          .insert(candidate.facet_id.clone(), Arc::clone(candidate));
+      }
+      previous
+    };
+    let cutover = self.cut_over(&candidate_order, &previous).await;
+    if let Err(error) = cutover {
+      let abort = self.abort(&previous).await;
+      let mut errors = vec![error];
+      errors.extend(abort);
+      return Err(AggregateError::new(errors, "Facet reload failed after cutover").into());
+    }
+    self.set_phase(GenerationPhase::Active);
+    Ok(())
+  }
+
+  /// Dispose rejected candidates while the previous generation stays
+  /// active; a cleanup failure terminates the host instead.
+  async fn roll_back(
+    &self,
+    error: ChordError,
+    records: &[Arc<FacetRuntime>],
+    message: &str,
+  ) -> ChordError {
+    let cleanup = dispose_facet_records(records).await;
+    if cleanup.is_empty() {
+      self.set_phase(GenerationPhase::Active);
+      return error;
+    }
+    let abort = self.abort(&[]).await;
+    let mut errors = vec![error];
+    errors.extend(cleanup);
+    errors.extend(abort);
+    AggregateError::new(errors, message).into()
+  }
+
+  /// Set up each reloaded facet and check it can replace its predecessor.
+  fn setup_candidates(
+    &self,
+    facets: &[Arc<dyn Facet>],
+    candidates: &mut Vec<Arc<FacetRuntime>>,
+  ) -> Result<(), ChordError> {
+    for facet in facets {
+      let runtime = FacetRuntime::new(facet.id());
+      candidates.push(Arc::clone(&runtime));
+      self.setup_facet(facet.as_ref(), &runtime)?;
+      let previous = lock(&self.inner.state).facets.get(facet.id()).cloned();
+      if let Some(previous) = previous {
+        if !same_facet_shape(&previous, &runtime) {
+          return Err(ChordError::error(format!(
+            "Reloaded facet {} must preserve its service requirements and provisions",
+            facet.id()
+          )));
         }
-        Ok(())
+      }
+      self.validate_replacement_provisions(&lock(&runtime.provisions))?;
+    }
+    Ok(())
+  }
+
+  /// Route singletons to the candidates, retire the replaced records, then
+  /// connect the candidates' keyed provisions.
+  async fn cut_over(
+    &self,
+    candidate_order: &[Arc<FacetRuntime>],
+    previous: &[Arc<FacetRuntime>],
+  ) -> Result<(), ChordError> {
+    for candidate in candidate_order {
+      let provisions: Vec<Arc<FacetProvision>> = lock(&candidate.provisions).clone();
+      for provision in provisions {
+        match provision.as_ref() {
+          FacetProvision::LocalSingleton(service, implementation) => self
+            .inner
+            .slots
+            .bind_singleton(service.id(), implementation.target()),
+          FacetProvision::RemoteSingleton(service, object) => {
+            self.provider()?.replace(service, Arc::clone(object))?;
+          }
+          FacetProvision::Keyed(_) => {}
+        }
+      }
+    }
+    collected(
+      dispose_facet_records(previous).await,
+      "Failed to retire replaced facets",
+    )?;
+    for candidate in candidate_order {
+      let provisions: Vec<Arc<FacetProvision>> = lock(&candidate.provisions).clone();
+      for provision in provisions {
+        if let FacetProvision::Keyed(spawner) = provision.as_ref() {
+          self.connect_spawner(spawner)?;
+        }
+      }
+    }
+    Ok(())
+  }
+
+  pub(crate) async fn dispose(&self) -> Result<(), ChordError> {
+    {
+      let state = lock(&self.inner.state);
+      if state.phase == GenerationPhase::Dead {
+        return Ok(());
+      }
+      if state.phase != GenerationPhase::Active {
+        return Err(phase_error("be disposed", state.phase));
+      }
+    }
+    let errors = self.terminate(&[]).await;
+    collected(errors, "Failed to dispose facet generation")
+  }
+
+  fn validate_replacement_provisions(
+    &self,
+    provisions: &[Arc<FacetProvision>],
+  ) -> Result<(), ChordError> {
+    for provision in provisions {
+      if let FacetProvision::RemoteSingleton(service, object) = provision.as_ref() {
+        self
+          .provider()?
+          .validate_replacement(service, Arc::clone(object))?;
+      }
+    }
+    Ok(())
+  }
+
+  async fn resolve_external_services(
+    &self,
+    records: &[Arc<FacetRuntime>],
+  ) -> Result<IndexMap<String, ExternalService>, ChordError> {
+    let catalogues = try_join_all(self.inner.service_sources.iter().map(|source| {
+      let source = Arc::clone(source);
+      let catalogue = source.catalogue(&BACKGROUND_CONTEXT);
+      async move { catalogue.await.map(|entries| (source, entries)) }
+    }))
+    .await?;
+    let mut offered: HashMap<String, (ServiceMode, Arc<dyn RemoteServiceSource>)> = HashMap::new();
+    for (source, entries) in catalogues {
+      for entry in entries {
+        if offered.contains_key(&entry.service_id) {
+          return Err(ChordError::error(format!(
+            "Facet host service {} is offered by more than one source",
+            entry.service_id
+          )));
+        }
+        offered.insert(entry.service_id, (entry.mode, Arc::clone(&source)));
+      }
     }
 
-    async fn activate_steps(&self) -> Result<(), ChordError> {
-        let mut records = Vec::new();
-        for facet in &self.inner.initial_facets {
-            let runtime = FacetRuntime::new(facet.id());
-            lock(&self.inner.state)
-                .facets
-                .insert(facet.id().to_owned(), Arc::clone(&runtime));
-            self.setup_facet(facet.as_ref(), &runtime)?;
-            records.push(runtime);
-        }
-
-        self.set_phase(GenerationPhase::Assembling);
-        let external = self.resolve_external_services(&records).await?;
-        let order = validate_facets(&records, &external)?;
-        lock(&self.inner.state).activation_order.clone_from(&order);
-        self.assemble_providers()?;
-        self.bind_services(&external)?;
-
-        self.set_phase(GenerationPhase::Connecting);
-        let readiness: Vec<BoxFuture<'static, Result<(), ChordError>>> = {
-            let state = lock(&self.inner.state);
-            let mut readiness: Vec<BoxFuture<'static, Result<(), ChordError>>> = state
-                .source_bindings
-                .iter()
-                .map(|(_, services)| services.ready(&BACKGROUND_CONTEXT))
-                .collect();
-            let internal = state
-                .internal_services
-                .clone()
-                .ok_or_else(|| ChordError::error("Facet remote services are not assembled"))?;
-            readiness.push(internal.ready(&BACKGROUND_CONTEXT).boxed());
-            readiness
-        };
-        try_join_all(readiness).await?;
-
-        self.set_phase(GenerationPhase::Activating);
-        activate_records(&ordered_by(&order, &records)).await?;
-        self.set_phase(GenerationPhase::Active);
-        Ok(())
+    let mut local = HashSet::new();
+    for record in records {
+      local.extend(
+        lock(&record.provides)
+          .iter()
+          .map(|reference| reference.service.id().to_owned()),
+      );
     }
-
-    pub(crate) async fn reload(&self, facets: Vec<Arc<dyn Facet>>) -> Result<(), ChordError> {
-        {
-            let state = lock(&self.inner.state);
-            if state.phase != GenerationPhase::Active {
-                return Err(phase_error("reload", state.phase));
-            }
+    let mut external: IndexMap<String, ExternalService> = IndexMap::new();
+    for record in records {
+      let requires = lock(&record.requires).clone();
+      for requirement in requires {
+        let id = requirement.service.id();
+        if local.contains(id) || external.contains_key(id) {
+          continue;
         }
-        validate_ids(
-            facets.iter().map(|facet| facet.id()),
-            "Reloaded facet IDs must be unique",
-        )?;
-        {
-            let mut state = lock(&self.inner.state);
-            if let Some(missing) = facets
-                .iter()
-                .find(|facet| !state.facets.contains_key(facet.id()))
-            {
-                return Err(ChordError::error(format!(
-                    "Facet {} is not active",
-                    missing.id()
-                )));
-            }
-            state.phase = GenerationPhase::Reloading;
-        }
-
-        let mut candidates = Vec::new();
-        let setup = self.setup_candidates(&facets, &mut candidates);
-        if let Err(error) = setup {
-            return Err(self
-                .roll_back(error, &candidates, "Facet reload setup and cleanup failed")
-                .await);
-        }
-
-        let candidate_order: Vec<Arc<FacetRuntime>> = {
-            let state = lock(&self.inner.state);
-            ordered_by(&state.activation_order, &candidates)
-        };
-        let activation = async {
-            activate_records(&candidate_order).await?;
-            for candidate in &candidate_order {
-                self.validate_replacement_provisions(&lock(&candidate.provisions))?;
-            }
-            Ok::<(), ChordError>(())
-        }
-        .await;
-        if let Err(error) = activation {
-            return Err(self
-                .roll_back(
-                    error,
-                    &candidate_order,
-                    "Facet reload activation and cleanup failed",
-                )
-                .await);
-        }
-
-        let previous: Vec<Arc<FacetRuntime>> = {
-            let mut state = lock(&self.inner.state);
-            let previous = candidate_order
-                .iter()
-                .filter_map(|candidate| state.facets.get(&candidate.facet_id).cloned())
-                .collect();
-            for candidate in &candidate_order {
-                state
-                    .facets
-                    .insert(candidate.facet_id.clone(), Arc::clone(candidate));
-            }
-            previous
-        };
-        let cutover = self.cut_over(&candidate_order, &previous).await;
-        if let Err(error) = cutover {
-            let abort = self.abort(&previous).await;
-            let mut errors = vec![error];
-            errors.extend(abort);
-            return Err(AggregateError::new(errors, "Facet reload failed after cutover").into());
-        }
-        self.set_phase(GenerationPhase::Active);
-        Ok(())
-    }
-
-    /// Dispose rejected candidates while the previous generation stays
-    /// active; a cleanup failure terminates the host instead.
-    async fn roll_back(
-        &self,
-        error: ChordError,
-        records: &[Arc<FacetRuntime>],
-        message: &str,
-    ) -> ChordError {
-        let cleanup = dispose_facet_records(records).await;
-        if cleanup.is_empty() {
-            self.set_phase(GenerationPhase::Active);
-            return error;
-        }
-        let abort = self.abort(&[]).await;
-        let mut errors = vec![error];
-        errors.extend(cleanup);
-        errors.extend(abort);
-        AggregateError::new(errors, message).into()
-    }
-
-    /// Set up each reloaded facet and check it can replace its predecessor.
-    fn setup_candidates(
-        &self,
-        facets: &[Arc<dyn Facet>],
-        candidates: &mut Vec<Arc<FacetRuntime>>,
-    ) -> Result<(), ChordError> {
-        for facet in facets {
-            let runtime = FacetRuntime::new(facet.id());
-            candidates.push(Arc::clone(&runtime));
-            self.setup_facet(facet.as_ref(), &runtime)?;
-            let previous = lock(&self.inner.state).facets.get(facet.id()).cloned();
-            if let Some(previous) = previous {
-                if !same_facet_shape(&previous, &runtime) {
-                    return Err(ChordError::error(format!(
-                        "Reloaded facet {} must preserve its service requirements and provisions",
-                        facet.id()
-                    )));
-                }
-            }
-            self.validate_replacement_provisions(&lock(&runtime.provisions))?;
-        }
-        Ok(())
-    }
-
-    /// Route singletons to the candidates, retire the replaced records, then
-    /// connect the candidates' keyed provisions.
-    async fn cut_over(
-        &self,
-        candidate_order: &[Arc<FacetRuntime>],
-        previous: &[Arc<FacetRuntime>],
-    ) -> Result<(), ChordError> {
-        for candidate in candidate_order {
-            let provisions: Vec<Arc<FacetProvision>> = lock(&candidate.provisions).clone();
-            for provision in provisions {
-                match provision.as_ref() {
-                    FacetProvision::LocalSingleton(service, implementation) => self
-                        .inner
-                        .slots
-                        .bind_singleton(service.id(), implementation.target()),
-                    FacetProvision::RemoteSingleton(service, object) => {
-                        self.provider()?.replace(service, Arc::clone(object))?;
-                    }
-                    FacetProvision::Keyed(_) => {}
-                }
-            }
-        }
-        collected(
-            dispose_facet_records(previous).await,
-            "Failed to retire replaced facets",
-        )?;
-        for candidate in candidate_order {
-            let provisions: Vec<Arc<FacetProvision>> = lock(&candidate.provisions).clone();
-            for provision in provisions {
-                if let FacetProvision::Keyed(spawner) = provision.as_ref() {
-                    self.connect_spawner(spawner)?;
-                }
-            }
-        }
-        Ok(())
-    }
-
-    pub(crate) async fn dispose(&self) -> Result<(), ChordError> {
-        {
-            let state = lock(&self.inner.state);
-            if state.phase == GenerationPhase::Dead {
-                return Ok(());
-            }
-            if state.phase != GenerationPhase::Active {
-                return Err(phase_error("be disposed", state.phase));
-            }
-        }
-        let errors = self.terminate(&[]).await;
-        collected(errors, "Failed to dispose facet generation")
-    }
-
-    fn validate_replacement_provisions(
-        &self,
-        provisions: &[Arc<FacetProvision>],
-    ) -> Result<(), ChordError> {
-        for provision in provisions {
-            if let FacetProvision::RemoteSingleton(service, object) = provision.as_ref() {
-                self.provider()?
-                    .validate_replacement(service, Arc::clone(object))?;
-            }
-        }
-        Ok(())
-    }
-
-    async fn resolve_external_services(
-        &self,
-        records: &[Arc<FacetRuntime>],
-    ) -> Result<IndexMap<String, ExternalService>, ChordError> {
-        let catalogues = try_join_all(self.inner.service_sources.iter().map(|source| {
-            let source = Arc::clone(source);
-            let catalogue = source.catalogue(&BACKGROUND_CONTEXT);
-            async move { catalogue.await.map(|entries| (source, entries)) }
-        }))
-        .await?;
-        let mut offered: HashMap<String, (ServiceMode, Arc<dyn RemoteServiceSource>)> =
-            HashMap::new();
-        for (source, entries) in catalogues {
-            for entry in entries {
-                if offered.contains_key(&entry.service_id) {
-                    return Err(ChordError::error(format!(
-                        "Facet host service {} is offered by more than one source",
-                        entry.service_id
-                    )));
-                }
-                offered.insert(entry.service_id, (entry.mode, Arc::clone(&source)));
-            }
-        }
-
-        let mut local = HashSet::new();
-        for record in records {
-            local.extend(
-                lock(&record.provides)
-                    .iter()
-                    .map(|reference| reference.service.id().to_owned()),
-            );
-        }
-        let mut external: IndexMap<String, ExternalService> = IndexMap::new();
-        for record in records {
-            let requires = lock(&record.requires).clone();
-            for requirement in requires {
-                let id = requirement.service.id();
-                if local.contains(id) || external.contains_key(id) {
-                    continue;
-                }
-                let mut source = offered.get(id).cloned();
-                if source.is_none() {
-                    let deferred: Vec<&Arc<dyn RemoteServiceSource>> = self
-                        .inner
-                        .service_sources
-                        .iter()
-                        .filter(|source| source.accepts_unavailable_services())
-                        .collect();
-                    if deferred.len() > 1 {
-                        return Err(ChordError::error(format!(
-                            "Facet host service {id} has more than one deferred source"
-                        )));
-                    }
-                    if let Some(deferred) = deferred.first() {
-                        source = Some((requirement.mode, Arc::clone(deferred)));
-                    }
-                }
-                if let Some((mode, source)) = source {
-                    external.insert(
-                        id.to_owned(),
-                        ExternalService {
-                            service: requirement.service,
-                            mode,
-                            source,
-                        },
-                    );
-                }
-            }
-        }
-        let mut by_source: Vec<(Arc<dyn RemoteServiceSource>, Vec<String>)> = Vec::new();
-        for (service_id, service) in &external {
-            match by_source
-                .iter_mut()
-                .find(|(source, _)| same_source(source, &service.source))
-            {
-                Some((_, ids)) => ids.push(service_id.clone()),
-                None => by_source.push((Arc::clone(&service.source), vec![service_id.clone()])),
-            }
-        }
-        for (source, services) in by_source {
-            let opened = source.open(RemoteServiceSourceOpenOptions {
-                services,
-                assert_access: self.target_access(),
-                on_error: Arc::clone(&self.inner.on_error),
-            })?;
-            lock(&self.inner.state)
-                .source_bindings
-                .push((source, opened));
-        }
-        Ok(external)
-    }
-
-    fn target_access(&self) -> AccessGuard {
-        let kernel = Arc::downgrade(&self.inner);
-        Arc::new(move || {
-            let kernel = kernel.upgrade();
-            let phase = kernel
-                .as_ref()
-                .map_or(GenerationPhase::Dead, |kernel| lock(&kernel.state).phase);
-            match phase {
-                GenerationPhase::Activating
-                | GenerationPhase::Active
-                | GenerationPhase::Reloading
-                | GenerationPhase::Disposing => Ok(()),
-                GenerationPhase::Setup
-                | GenerationPhase::Assembling
-                | GenerationPhase::Connecting
-                | GenerationPhase::Dead => Err(ChordError::error(format!(
-                    "Facet service targets cannot be used during {}",
-                    phase.as_str()
-                ))),
-            }
-        })
-    }
-
-    fn provisions(&self) -> Vec<Arc<FacetProvision>> {
-        let facets: Vec<Arc<FacetRuntime>> =
-            lock(&self.inner.state).facets.values().cloned().collect();
-        facets
+        let mut source = offered.get(id).cloned();
+        if source.is_none() {
+          let deferred: Vec<&Arc<dyn RemoteServiceSource>> = self
+            .inner
+            .service_sources
             .iter()
-            .flat_map(|facet| lock(&facet.provisions).clone())
-            .collect()
-    }
-
-    fn assemble_providers(&self) -> Result<(), ChordError> {
-        let provisions = self.provisions();
-        let mut remote = Vec::new();
-        let mut local_keyed = Vec::new();
-        for provision in &provisions {
-            match provision.as_ref() {
-                FacetProvision::LocalSingleton(..) => {}
-                FacetProvision::RemoteSingleton(service, _) => {
-                    remote.push(ServiceProviderDefinition::singleton(service));
-                }
-                FacetProvision::Keyed(spawner) => {
-                    if spawner.service.local() {
-                        local_keyed.push(spawner.service.clone());
-                    } else {
-                        remote.push(ServiceProviderDefinition::keyed(&spawner.service));
-                    }
-                }
-            }
+            .filter(|source| source.accepts_unavailable_services())
+            .collect();
+          if deferred.len() > 1 {
+            return Err(ChordError::error(format!(
+              "Facet host service {id} has more than one deferred source"
+            )));
+          }
+          if let Some(deferred) = deferred.first() {
+            source = Some((requirement.mode, Arc::clone(deferred)));
+          }
         }
-        let provider = RemoteServiceProvider::new(remote)?;
-        let mut binding_options = RemoteServiceBindingOptions::new(
-            provider
-                .catalogue()
-                .iter()
-                .map(|entry| entry.service_id.clone())
-                .collect(),
-            create_loopback_service_transport(provider.clone()),
-        );
-        binding_options.assert_access = Some(self.target_access());
-        binding_options.on_error = Some(Arc::clone(&self.inner.on_error));
-        let internal = create_remote_service_binding(binding_options)?;
-        let registry = LocalKeyedServiceRegistry::new(&local_keyed, &self.inner.on_error)?;
-        {
-            let mut state = lock(&self.inner.state);
-            state.provider = Some(provider.clone());
-            state.internal_services = Some(internal);
-            state.local_keyed_services = Some(registry);
+        if let Some((mode, source)) = source {
+          external.insert(
+            id.to_owned(),
+            ExternalService {
+              service: requirement.service,
+              mode,
+              source,
+            },
+          );
         }
-        for provision in &provisions {
-            match provision.as_ref() {
-                FacetProvision::LocalSingleton(..) => {}
-                FacetProvision::RemoteSingleton(service, object) => {
-                    provider.provide(service, Arc::clone(object))?;
-                }
-                FacetProvision::Keyed(spawner) => self.connect_spawner(spawner)?,
-            }
+      }
+    }
+    let mut by_source: Vec<(Arc<dyn RemoteServiceSource>, Vec<String>)> = Vec::new();
+    for (service_id, service) in &external {
+      match by_source
+        .iter_mut()
+        .find(|(source, _)| same_source(source, &service.source))
+      {
+        Some((_, ids)) => ids.push(service_id.clone()),
+        None => by_source.push((Arc::clone(&service.source), vec![service_id.clone()])),
+      }
+    }
+    for (source, services) in by_source {
+      let opened = source.open(RemoteServiceSourceOpenOptions {
+        services,
+        assert_access: self.target_access(),
+        on_error: Arc::clone(&self.inner.on_error),
+      })?;
+      lock(&self.inner.state)
+        .source_bindings
+        .push((source, opened));
+    }
+    Ok(external)
+  }
+
+  fn target_access(&self) -> AccessGuard {
+    let kernel = Arc::downgrade(&self.inner);
+    Arc::new(move || {
+      let kernel = kernel.upgrade();
+      let phase = kernel
+        .as_ref()
+        .map_or(GenerationPhase::Dead, |kernel| lock(&kernel.state).phase);
+      match phase {
+        GenerationPhase::Activating
+        | GenerationPhase::Active
+        | GenerationPhase::Reloading
+        | GenerationPhase::Disposing => Ok(()),
+        GenerationPhase::Setup
+        | GenerationPhase::Assembling
+        | GenerationPhase::Connecting
+        | GenerationPhase::Dead => Err(ChordError::error(format!(
+          "Facet service targets cannot be used during {}",
+          phase.as_str()
+        ))),
+      }
+    })
+  }
+
+  fn provisions(&self) -> Vec<Arc<FacetProvision>> {
+    let facets: Vec<Arc<FacetRuntime>> = lock(&self.inner.state).facets.values().cloned().collect();
+    facets
+      .iter()
+      .flat_map(|facet| lock(&facet.provisions).clone())
+      .collect()
+  }
+
+  fn assemble_providers(&self) -> Result<(), ChordError> {
+    let provisions = self.provisions();
+    let mut remote = Vec::new();
+    let mut local_keyed = Vec::new();
+    for provision in &provisions {
+      match provision.as_ref() {
+        FacetProvision::LocalSingleton(..) => {}
+        FacetProvision::RemoteSingleton(service, _) => {
+          remote.push(ServiceProviderDefinition::singleton(service));
         }
-        Ok(())
-    }
-
-    fn connect_spawner(&self, spawner: &SpawnerInner) -> Result<(), ChordError> {
-        let service = spawner.service.clone();
-        let installer: Installer = if service.local() {
-            let registry = self.local_keyed_registry()?;
-            Arc::new(move |key, implementation| registry.spawn(&service, key, implementation))
-        } else {
-            let provider = self.provider()?;
-            Arc::new(move |key, implementation| {
-                let object = implementation.object(service.id())?;
-                provider.spawn(&service, key, object)
-            })
-        };
-        spawner.connect(installer)
-    }
-
-    fn bind_services(
-        &self,
-        external: &IndexMap<String, ExternalService>,
-    ) -> Result<(), ChordError> {
-        for provision in self.provisions() {
-            match provision.as_ref() {
-                FacetProvision::LocalSingleton(service, implementation) => {
-                    self.inner
-                        .slots
-                        .bind_singleton(service.id(), implementation.target());
-                }
-                FacetProvision::RemoteSingleton(service, _) => {
-                    if self.inner.slots.has_singleton(service.id()) {
-                        let target = self
-                            .internal_services()?
-                            .use_service(service)?
-                            .into_target();
-                        self.inner.slots.bind_singleton(service.id(), target);
-                    }
-                }
-                FacetProvision::Keyed(spawner) => {
-                    let service = &spawner.service;
-                    let source = if service.local() {
-                        KeyedSource::Local(self.local_keyed_registry()?)
-                    } else {
-                        KeyedSource::Remote(Arc::new(self.internal_services()?))
-                    };
-                    self.inner.slots.bind_keyed(service.id(), source);
-                }
-            }
+        FacetProvision::Keyed(spawner) => {
+          if spawner.service.local() {
+            local_keyed.push(spawner.service.clone());
+          } else {
+            remote.push(ServiceProviderDefinition::keyed(&spawner.service));
+          }
         }
-        for (service_id, external_service) in external {
-            let services = lock(&self.inner.state)
-                .source_bindings
-                .iter()
-                .find(|(source, _)| same_source(source, &external_service.source))
-                .map(|(_, services)| Arc::clone(services))
-                .ok_or_else(|| {
-                    ChordError::error(format!("Service source for {service_id} is not open"))
-                })?;
-            match external_service.mode {
-                ServiceMode::Singleton => {
-                    let target = services
-                        .use_service(&external_service.service)?
-                        .into_target();
-                    self.inner.slots.bind_singleton(service_id, target);
-                }
-                ServiceMode::Keyed => self
-                    .inner
-                    .slots
-                    .bind_keyed(service_id, KeyedSource::Remote(services)),
-            }
+      }
+    }
+    let provider = RemoteServiceProvider::new(remote)?;
+    let mut binding_options = RemoteServiceBindingOptions::new(
+      provider
+        .catalogue()
+        .iter()
+        .map(|entry| entry.service_id.clone())
+        .collect(),
+      create_loopback_service_transport(provider.clone()),
+    );
+    binding_options.assert_access = Some(self.target_access());
+    binding_options.on_error = Some(Arc::clone(&self.inner.on_error));
+    let internal = create_remote_service_binding(binding_options)?;
+    let registry = LocalKeyedServiceRegistry::new(&local_keyed, &self.inner.on_error)?;
+    {
+      let mut state = lock(&self.inner.state);
+      state.provider = Some(provider.clone());
+      state.internal_services = Some(internal);
+      state.local_keyed_services = Some(registry);
+    }
+    for provision in &provisions {
+      match provision.as_ref() {
+        FacetProvision::LocalSingleton(..) => {}
+        FacetProvision::RemoteSingleton(service, object) => {
+          provider.provide(service, Arc::clone(object))?;
         }
-        Ok(())
+        FacetProvision::Keyed(spawner) => self.connect_spawner(spawner)?,
+      }
     }
+    Ok(())
+  }
 
-    fn local_keyed_registry(&self) -> Result<LocalKeyedServiceRegistry, ChordError> {
-        lock(&self.inner.state)
-            .local_keyed_services
-            .clone()
-            .ok_or_else(|| ChordError::error("Facet keyed services are not assembled"))
-    }
+  fn connect_spawner(&self, spawner: &SpawnerInner) -> Result<(), ChordError> {
+    let service = spawner.service.clone();
+    let installer: Installer = if service.local() {
+      let registry = self.local_keyed_registry()?;
+      Arc::new(move |key, implementation| registry.spawn(&service, key, implementation))
+    } else {
+      let provider = self.provider()?;
+      Arc::new(move |key, implementation| {
+        let object = implementation.object(service.id())?;
+        provider.spawn(&service, key, object)
+      })
+    };
+    spawner.connect(installer)
+  }
 
-    fn internal_services(&self) -> Result<RemoteServiceBinding, ChordError> {
-        lock(&self.inner.state)
-            .internal_services
-            .clone()
-            .ok_or_else(|| ChordError::error("Facet remote services are not assembled"))
-    }
-
-    async fn dispose_service_bindings(&self) -> Vec<ChordError> {
-        let bindings: Vec<Arc<dyn RemoteServices>> = {
-            let mut state = lock(&self.inner.state);
-            let mut bindings: Vec<Arc<dyn RemoteServices>> = state
-                .source_bindings
-                .drain(..)
-                .map(|(_, services)| services)
-                .collect();
-            if let Some(internal) = state.internal_services.take() {
-                bindings.push(Arc::new(internal));
-            }
-            bindings
-        };
-        join_all(
-            bindings
-                .iter()
-                .map(|services| services.dispose(&BACKGROUND_CONTEXT)),
-        )
-        .await
-        .into_iter()
-        .filter_map(Result::err)
-        .collect()
-    }
-
-    async fn abort(&self, extra: &[Arc<FacetRuntime>]) -> Vec<ChordError> {
-        let facets: Vec<Arc<FacetRuntime>> =
-            lock(&self.inner.state).facets.values().cloned().collect();
-        for record in facets.iter().chain(extra) {
-            record.lifecycle.revoke();
+  fn bind_services(&self, external: &IndexMap<String, ExternalService>) -> Result<(), ChordError> {
+    for provision in self.provisions() {
+      match provision.as_ref() {
+        FacetProvision::LocalSingleton(service, implementation) => {
+          self
+            .inner
+            .slots
+            .bind_singleton(service.id(), implementation.target());
         }
-        self.terminate(extra).await
+        FacetProvision::RemoteSingleton(service, _) => {
+          if self.inner.slots.has_singleton(service.id()) {
+            let target = self
+              .internal_services()?
+              .use_service(service)?
+              .into_target();
+            self.inner.slots.bind_singleton(service.id(), target);
+          }
+        }
+        FacetProvision::Keyed(spawner) => {
+          let service = &spawner.service;
+          let source = if service.local() {
+            KeyedSource::Local(self.local_keyed_registry()?)
+          } else {
+            KeyedSource::Remote(Arc::new(self.internal_services()?))
+          };
+          self.inner.slots.bind_keyed(service.id(), source);
+        }
+      }
     }
+    for (service_id, external_service) in external {
+      let services = lock(&self.inner.state)
+        .source_bindings
+        .iter()
+        .find(|(source, _)| same_source(source, &external_service.source))
+        .map(|(_, services)| Arc::clone(services))
+        .ok_or_else(|| ChordError::error(format!("Service source for {service_id} is not open")))?;
+      match external_service.mode {
+        ServiceMode::Singleton => {
+          let target = services
+            .use_service(&external_service.service)?
+            .into_target();
+          self.inner.slots.bind_singleton(service_id, target);
+        }
+        ServiceMode::Keyed => self
+          .inner
+          .slots
+          .bind_keyed(service_id, KeyedSource::Remote(services)),
+      }
+    }
+    Ok(())
+  }
 
-    async fn terminate(&self, extra: &[Arc<FacetRuntime>]) -> Vec<ChordError> {
-        self.set_phase(GenerationPhase::Disposing);
-        let mut errors = self.dispose_lifecycles().await;
-        errors.extend(dispose_facet_records(extra).await);
-        let registry = lock(&self.inner.state).local_keyed_services.take();
-        if let Some(registry) = registry {
-            registry.dispose();
-        }
-        errors.extend(self.dispose_service_bindings().await);
-        self.inner.slots.dispose();
-        let provider = lock(&self.inner.state).provider.clone();
-        if let Some(provider) = provider {
-            if let Err(error) = provider.dispose() {
-                errors.push(error);
-            }
-        }
-        self.set_phase(GenerationPhase::Dead);
-        errors
-    }
+  fn local_keyed_registry(&self) -> Result<LocalKeyedServiceRegistry, ChordError> {
+    lock(&self.inner.state)
+      .local_keyed_services
+      .clone()
+      .ok_or_else(|| ChordError::error("Facet keyed services are not assembled"))
+  }
 
-    async fn dispose_lifecycles(&self) -> Vec<ChordError> {
-        let order: Vec<String> = {
-            let state = lock(&self.inner.state);
-            if state.activation_order.is_empty() {
-                state.facets.keys().rev().cloned().collect()
-            } else {
-                state.activation_order.iter().rev().cloned().collect()
-            }
-        };
-        let mut errors = Vec::new();
-        for id in order {
-            let record = lock(&self.inner.state).facets.shift_remove(&id);
-            let Some(record) = record else {
-                continue;
-            };
-            if let Err(error) = record.lifecycle.dispose().await {
-                errors.push(error);
-            }
-        }
-        errors
+  fn internal_services(&self) -> Result<RemoteServiceBinding, ChordError> {
+    lock(&self.inner.state)
+      .internal_services
+      .clone()
+      .ok_or_else(|| ChordError::error("Facet remote services are not assembled"))
+  }
+
+  async fn dispose_service_bindings(&self) -> Vec<ChordError> {
+    let bindings: Vec<Arc<dyn RemoteServices>> = {
+      let mut state = lock(&self.inner.state);
+      let mut bindings: Vec<Arc<dyn RemoteServices>> = state
+        .source_bindings
+        .drain(..)
+        .map(|(_, services)| services)
+        .collect();
+      if let Some(internal) = state.internal_services.take() {
+        bindings.push(Arc::new(internal));
+      }
+      bindings
+    };
+    join_all(
+      bindings
+        .iter()
+        .map(|services| services.dispose(&BACKGROUND_CONTEXT)),
+    )
+    .await
+    .into_iter()
+    .filter_map(Result::err)
+    .collect()
+  }
+
+  async fn abort(&self, extra: &[Arc<FacetRuntime>]) -> Vec<ChordError> {
+    let facets: Vec<Arc<FacetRuntime>> = lock(&self.inner.state).facets.values().cloned().collect();
+    for record in facets.iter().chain(extra) {
+      record.lifecycle.revoke();
     }
+    self.terminate(extra).await
+  }
+
+  async fn terminate(&self, extra: &[Arc<FacetRuntime>]) -> Vec<ChordError> {
+    self.set_phase(GenerationPhase::Disposing);
+    let mut errors = self.dispose_lifecycles().await;
+    errors.extend(dispose_facet_records(extra).await);
+    let registry = lock(&self.inner.state).local_keyed_services.take();
+    if let Some(registry) = registry {
+      registry.dispose();
+    }
+    errors.extend(self.dispose_service_bindings().await);
+    self.inner.slots.dispose();
+    let provider = lock(&self.inner.state).provider.clone();
+    if let Some(provider) = provider {
+      if let Err(error) = provider.dispose() {
+        errors.push(error);
+      }
+    }
+    self.set_phase(GenerationPhase::Dead);
+    errors
+  }
+
+  async fn dispose_lifecycles(&self) -> Vec<ChordError> {
+    let order: Vec<String> = {
+      let state = lock(&self.inner.state);
+      if state.activation_order.is_empty() {
+        state.facets.keys().rev().cloned().collect()
+      } else {
+        state.activation_order.iter().rev().cloned().collect()
+      }
+    };
+    let mut errors = Vec::new();
+    for id in order {
+      let record = lock(&self.inner.state).facets.shift_remove(&id);
+      let Some(record) = record else {
+        continue;
+      };
+      if let Err(error) = record.lifecycle.dispose().await {
+        errors.push(error);
+      }
+    }
+    errors
+  }
 }
 
 /// Roll back or retire in reverse setup or activation order.
 async fn dispose_facet_records(records: &[Arc<FacetRuntime>]) -> Vec<ChordError> {
-    let mut errors = Vec::new();
-    for record in records.iter().rev() {
-        if let Err(error) = record.lifecycle.dispose().await {
-            errors.push(error);
-        }
+  let mut errors = Vec::new();
+  for record in records.iter().rev() {
+    if let Err(error) = record.lifecycle.dispose().await {
+      errors.push(error);
     }
-    errors
+  }
+  errors
 }
 
 /// The records whose facet IDs `order` lists, in that order.
 fn ordered_by(order: &[String], records: &[Arc<FacetRuntime>]) -> Vec<Arc<FacetRuntime>> {
-    order
+  order
+    .iter()
+    .filter_map(|id| {
+      records
         .iter()
-        .filter_map(|id| {
-            records
-                .iter()
-                .find(|record| &record.facet_id == id)
-                .cloned()
-        })
-        .collect()
+        .find(|record| &record.facet_id == id)
+        .cloned()
+    })
+    .collect()
 }
 
 /// Activate each record in order; the first failure aborts the sequence.
 async fn activate_records(records: &[Arc<FacetRuntime>]) -> Result<(), ChordError> {
-    for record in records {
-        record.lifecycle.activate().await?;
-    }
-    Ok(())
+  for record in records {
+    record.lifecycle.activate().await?;
+  }
+  Ok(())
 }
 
 struct Provider<'a> {
-    facet_id: Option<&'a str>,
-    mode: ServiceMode,
+  facet_id: Option<&'a str>,
+  mode: ServiceMode,
 }
 
 fn validate_facets(
-    records: &[Arc<FacetRuntime>],
-    external: &IndexMap<String, ExternalService>,
+  records: &[Arc<FacetRuntime>],
+  external: &IndexMap<String, ExternalService>,
 ) -> Result<Vec<String>, ChordError> {
-    let mut providers: HashMap<String, Provider<'_>> = external
-        .iter()
-        .map(|(service_id, service)| {
-            (
-                service_id.clone(),
-                Provider {
-                    facet_id: None,
-                    mode: service.mode,
-                },
-            )
-        })
-        .collect();
-    for record in records {
-        for provision in lock(&record.provides).iter() {
-            let id = provision.service.id();
-            if let Some(existing) = providers.get(id) {
-                if existing.mode != provision.mode {
-                    return Err(ChordError::error(format!(
-                        "Service {id} is provided as both singleton and keyed"
-                    )));
-                }
-                return Err(ChordError::error(format!(
-                    "Service {id} is provided by both {} and {}",
-                    existing.facet_id.unwrap_or("the host"),
-                    record.facet_id
-                )));
-            }
-            providers.insert(
-                id.to_owned(),
-                Provider {
-                    facet_id: Some(&record.facet_id),
-                    mode: provision.mode,
-                },
-            );
+  let mut providers: HashMap<String, Provider<'_>> = external
+    .iter()
+    .map(|(service_id, service)| {
+      (
+        service_id.clone(),
+        Provider {
+          facet_id: None,
+          mode: service.mode,
+        },
+      )
+    })
+    .collect();
+  for record in records {
+    for provision in lock(&record.provides).iter() {
+      let id = provision.service.id();
+      if let Some(existing) = providers.get(id) {
+        if existing.mode != provision.mode {
+          return Err(ChordError::error(format!(
+            "Service {id} is provided as both singleton and keyed"
+          )));
         }
+        return Err(ChordError::error(format!(
+          "Service {id} is provided by both {} and {}",
+          existing.facet_id.unwrap_or("the host"),
+          record.facet_id
+        )));
+      }
+      providers.insert(
+        id.to_owned(),
+        Provider {
+          facet_id: Some(&record.facet_id),
+          mode: provision.mode,
+        },
+      );
     }
+  }
 
-    let mut remaining = IndexMap::new();
-    let mut dependents = IndexMap::new();
-    for record in records {
-        remaining.insert(record.facet_id.as_str(), 0);
-        dependents.insert(record.facet_id.as_str(), IndexMap::new());
+  let mut remaining = IndexMap::new();
+  let mut dependents = IndexMap::new();
+  for record in records {
+    remaining.insert(record.facet_id.as_str(), 0);
+    dependents.insert(record.facet_id.as_str(), IndexMap::new());
+  }
+  for record in records {
+    for requirement in lock(&record.requires).iter() {
+      let id = requirement.service.id();
+      let Some(provider) = providers.get(id) else {
+        return Err(ChordError::error(format!(
+          "Facet {} requires local/{id}/{}, but no facet provides it",
+          record.facet_id, requirement.mode
+        )));
+      };
+      if provider.mode != requirement.mode {
+        return Err(ChordError::error(format!(
+          "Facet {} requires {id} as {}, but {} provides it as {}",
+          record.facet_id,
+          requirement.mode,
+          provider.facet_id.unwrap_or("the host"),
+          provider.mode
+        )));
+      }
+      let Some(provider_id) = provider.facet_id.filter(|id| *id != record.facet_id) else {
+        continue;
+      };
+      // Multiple services from one provider count as a single edge.
+      let consumer = record.facet_id.as_str();
+      if dependents[provider_id].insert(consumer, ()).is_none() {
+        remaining[consumer] += 1;
+      }
     }
-    for record in records {
-        for requirement in lock(&record.requires).iter() {
-            let id = requirement.service.id();
-            let Some(provider) = providers.get(id) else {
-                return Err(ChordError::error(format!(
-                    "Facet {} requires local/{id}/{}, but no facet provides it",
-                    record.facet_id, requirement.mode
-                )));
-            };
-            if provider.mode != requirement.mode {
-                return Err(ChordError::error(format!(
-                    "Facet {} requires {id} as {}, but {} provides it as {}",
-                    record.facet_id,
-                    requirement.mode,
-                    provider.facet_id.unwrap_or("the host"),
-                    provider.mode
-                )));
-            }
-            let Some(provider_id) = provider.facet_id.filter(|id| *id != record.facet_id) else {
-                continue;
-            };
-            // Multiple services from one provider count as a single edge.
-            let consumer = record.facet_id.as_str();
-            if dependents[provider_id].insert(consumer, ()).is_none() {
-                remaining[consumer] += 1;
-            }
-        }
-    }
-    topological_order(records, remaining, &dependents)
+  }
+  topological_order(records, remaining, &dependents)
 }
 
 fn topological_order<'a>(
-    records: &'a [Arc<FacetRuntime>],
-    mut remaining: IndexMap<&'a str, usize>,
-    dependents: &IndexMap<&'a str, IndexMap<&'a str, ()>>,
+  records: &'a [Arc<FacetRuntime>],
+  mut remaining: IndexMap<&'a str, usize>,
+  dependents: &IndexMap<&'a str, IndexMap<&'a str, ()>>,
 ) -> Result<Vec<String>, ChordError> {
-    let mut ready: VecDeque<&str> = records
-        .iter()
-        .map(|record| record.facet_id.as_str())
-        .filter(|id| remaining[id] == 0)
-        .collect();
-    let mut order = Vec::new();
-    while let Some(id) = ready.pop_front() {
-        order.push(id.to_owned());
-        for &dependent in dependents[id].keys() {
-            let count = &mut remaining[dependent];
-            *count -= 1;
-            if *count == 0 {
-                ready.push_back(dependent);
-            }
-        }
+  let mut ready: VecDeque<&str> = records
+    .iter()
+    .map(|record| record.facet_id.as_str())
+    .filter(|id| remaining[id] == 0)
+    .collect();
+  let mut order = Vec::new();
+  while let Some(id) = ready.pop_front() {
+    order.push(id.to_owned());
+    for &dependent in dependents[id].keys() {
+      let count = &mut remaining[dependent];
+      *count -= 1;
+      if *count == 0 {
+        ready.push_back(dependent);
+      }
     }
-    if order.len() != records.len() {
-        let cycle: Vec<&str> = records
-            .iter()
-            .map(|record| record.facet_id.as_str())
-            .filter(|id| remaining[id] > 0)
-            .collect();
-        return Err(ChordError::error(format!(
-            "Facet dependency cycle: {}",
-            cycle.join(", ")
-        )));
-    }
-    Ok(order)
+  }
+  if order.len() != records.len() {
+    let cycle: Vec<&str> = records
+      .iter()
+      .map(|record| record.facet_id.as_str())
+      .filter(|id| remaining[id] > 0)
+      .collect();
+    return Err(ChordError::error(format!(
+      "Facet dependency cycle: {}",
+      cycle.join(", ")
+    )));
+  }
+  Ok(order)
 }
 
 fn same_facet_shape(left: &FacetRuntime, right: &FacetRuntime) -> bool {
-    same_references(&lock(&left.requires), &lock(&right.requires))
-        && same_references(&lock(&left.provides), &lock(&right.provides))
+  same_references(&lock(&left.requires), &lock(&right.requires))
+    && same_references(&lock(&left.provides), &lock(&right.provides))
 }
 
 fn same_references(left: &[FacetServiceReference], right: &[FacetServiceReference]) -> bool {
-    left.len() == right.len()
-        && left.iter().all(|reference| {
-            right.iter().any(|other| {
-                other.service.id() == reference.service.id() && other.mode == reference.mode
-            })
-        })
+  left.len() == right.len()
+    && left.iter().all(|reference| {
+      right
+        .iter()
+        .any(|other| other.service.id() == reference.service.id() && other.mode == reference.mode)
+    })
 }

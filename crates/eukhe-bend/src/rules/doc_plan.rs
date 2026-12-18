@@ -9,44 +9,44 @@ use crate::{Entry, Error};
 /// A loaded incarnation at commit (`FDp.QContent`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Loaded {
-    /// The definition version storage holds.
-    pub stored: u64,
-    /// The definition's version.
-    pub version: u64,
-    /// Whether the commit stages operations on it.
-    pub staged: bool,
+  /// The definition version storage holds.
+  pub stored: u64,
+  /// The definition's version.
+  pub version: u64,
+  /// Whether the commit stages operations on it.
+  pub staged: bool,
 }
 
 /// What a loaded incarnation writes (`Dp.Content`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Content {
-    /// Nothing.
-    Kept,
-    /// A base of the whole value at the definition's version.
-    Base,
-    /// A delta of the staged operations.
-    Delta,
+  /// Nothing.
+  Kept,
+  /// A base of the whole value at the definition's version.
+  Base,
+  /// A delta of the staged operations.
+  Delta,
 }
 
 /// The change a plan carries (`Dp.Change`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Change {
-    /// None: a fork copy, a retirement.
-    None,
-    /// A created document's.
-    Created,
-    /// A loaded incarnation's.
-    Loaded,
+  /// None: a fork copy, a retirement.
+  None,
+  /// A created document's.
+  Created,
+  /// A loaded incarnation's.
+  Loaded,
 }
 
 /// A plan as adoption sees it (`FDp.QPublishes`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Plan {
-    /// Whether the plan retires its document.
-    pub retire: bool,
-    pub change: Change,
-    /// Whether the plan writes content.
-    pub writes: bool,
+  /// Whether the plan retires its document.
+  pub retire: bool,
+  pub change: Change,
+  /// Whether the plan writes content.
+  pub writes: bool,
 }
 
 /// What `loaded` writes (`Dp.content`): a base when storage holds an older
@@ -58,15 +58,15 @@ pub struct Plan {
 /// [`Error::Wire`] when a version is past [`crate::wire::NAT_MAX`]; else
 /// only from an inconsistent build (see [`crate::expect_core`]).
 pub fn content(loaded: Loaded) -> Result<Content, Error> {
-    let mut request = Writer::new();
-    request
-        .tag(0)
-        .nat(loaded.stored)
-        .nat(loaded.version)
-        .bool(loaded.staged);
-    Entry::DocPlan.query(&mut request, |reply| {
-        reply.choice("a content", &[Content::Kept, Content::Base, Content::Delta])
-    })
+  let mut request = Writer::new();
+  request
+    .tag(0)
+    .nat(loaded.stored)
+    .nat(loaded.version)
+    .bool(loaded.staged);
+  Entry::DocPlan.query(&mut request, |reply| {
+    reply.choice("a content", &[Content::Kept, Content::Base, Content::Delta])
+  })
 }
 
 /// Whether adoption publishes `plan` (`Dp.publishes`): one that retires its
@@ -77,33 +77,33 @@ pub fn content(loaded: Loaded) -> Result<Content, Error> {
 ///
 /// Only from an inconsistent build (see [`crate::expect_core`]).
 pub fn publishes(plan: Plan) -> Result<bool, Error> {
-    let change = plan.change as u32;
-    let mut request = Writer::new();
-    request
-        .tag(1)
-        .bool(plan.retire)
-        .tag(change)
-        .bool(plan.writes);
-    Entry::DocPlan.query(&mut request, crate::wire::read_bool)
+  let change = plan.change as u32;
+  let mut request = Writer::new();
+  request
+    .tag(1)
+    .bool(plan.retire)
+    .tag(change)
+    .bool(plan.writes);
+  Entry::DocPlan.query(&mut request, crate::wire::read_bool)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{content, publishes, Change, Content, Loaded, Plan};
+  use super::{content, publishes, Change, Content, Loaded, Plan};
 
-    #[test]
-    fn the_codec_carries_each_question_through_the_core() {
-        let migrated = Loaded {
-            stored: 1,
-            version: 2,
-            staged: false,
-        };
-        assert_eq!(content(migrated).unwrap(), Content::Base);
-        let quiet = Plan {
-            retire: false,
-            change: Change::Loaded,
-            writes: false,
-        };
-        assert!(!publishes(quiet).unwrap());
-    }
+  #[test]
+  fn the_codec_carries_each_question_through_the_core() {
+    let migrated = Loaded {
+      stored: 1,
+      version: 2,
+      staged: false,
+    };
+    assert_eq!(content(migrated).unwrap(), Content::Base);
+    let quiet = Plan {
+      retire: false,
+      change: Change::Loaded,
+      writes: false,
+    };
+    assert!(!publishes(quiet).unwrap());
+  }
 }

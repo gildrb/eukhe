@@ -9,14 +9,14 @@ use crate::types::{Api, Model, ModelCostRates, ProviderId, Usage, UsageCost};
 /// [`eukhe_types::ai::ServiceTier`], `fast` (a response value of the `OpenAI`
 /// Responses API) and a tier that no API knows.
 const TIERS: [Option<&str>; 8] = [
-    None,
-    Some("auto"),
-    Some("default"),
-    Some("flex"),
-    Some("scale"),
-    Some("priority"),
-    Some("fast"),
-    Some("unknown"),
+  None,
+  Some("auto"),
+  Some("default"),
+  Some("flex"),
+  Some("scale"),
+  Some("priority"),
+  Some("fast"),
+  Some("unknown"),
 ];
 
 /// The cost that the former code gave `usage` (already priced by
@@ -25,38 +25,38 @@ const TIERS: [Option<&str>; 8] = [
 /// the `openai` provider, the Codex copy for the `openai-codex-responses`
 /// models, no tier price for any other model.
 fn former_tier_cost(model: &Model, usage: &Usage, service_tier: Option<&str>) -> UsageCost {
-    let responses = model.api.as_str() == "openai-responses"
-        || (model.api.as_str() == "openai-completions" && model.provider.as_str() == "openai");
-    if !responses && model.api.as_str() != "openai-codex-responses" {
-        return usage.cost;
-    }
-    let multiplier = if service_tier == Some("flex") {
-        0.5
-    } else if service_tier == Some("priority") || (responses && service_tier == Some("fast")) {
-        if model.id.as_ref() == "gpt-5.5" {
-            2.5
-        } else {
-            2.0
-        }
+  let responses = model.api.as_str() == "openai-responses"
+    || (model.api.as_str() == "openai-completions" && model.provider.as_str() == "openai");
+  if !responses && model.api.as_str() != "openai-codex-responses" {
+    return usage.cost;
+  }
+  let multiplier = if service_tier == Some("flex") {
+    0.5
+  } else if service_tier == Some("priority") || (responses && service_tier == Some("fast")) {
+    if model.id.as_ref() == "gpt-5.5" {
+      2.5
     } else {
-        return usage.cost;
-    };
-    let mut cost = usage.cost;
-    cost.input *= multiplier;
-    cost.output *= multiplier;
-    cost.cache_read *= multiplier;
-    cost.cache_write *= multiplier;
-    cost.total = cost.input + cost.output + cost.cache_read + cost.cache_write;
-    cost
+      2.0
+    }
+  } else {
+    return usage.cost;
+  };
+  let mut cost = usage.cost;
+  cost.input *= multiplier;
+  cost.output *= multiplier;
+  cost.cache_read *= multiplier;
+  cost.cache_write *= multiplier;
+  cost.total = cost.input + cost.output + cost.cache_read + cost.cache_write;
+  cost
 }
 
 /// `model` with the provider `provider` and the wire API `api`.
 fn served_as(model: &Model, provider: &str, api: &str) -> Model {
-    Model {
-        provider: ProviderId::parse(provider),
-        api: Api::parse(api),
-        ..model.clone()
-    }
+  Model {
+    provider: ProviderId::parse(provider),
+    api: Api::parse(api),
+    ..model.clone()
+  }
 }
 
 /// Every model of the compiled catalog of a wire API that prices service
@@ -69,66 +69,66 @@ fn served_as(model: &Model, provider: &str, api: &str) -> Model {
 /// of the `service_tiers` table sends them no tier).
 #[test]
 fn the_tier_prices_change_only_the_providers_that_do_not_sell_them() {
-    let apis = [
-        "openai-responses",
-        "openai-codex-responses",
-        "openai-completions",
-        "azure-openai-responses",
-    ];
-    let openai = |id: &str| {
-        catalog()
-            .find(|model| model.provider.as_str() == "openai" && model.id.as_ref() == id)
-            .unwrap_or_else(|| panic!("the catalog has openai {id}"))
+  let apis = [
+    "openai-responses",
+    "openai-codex-responses",
+    "openai-completions",
+    "azure-openai-responses",
+  ];
+  let openai = |id: &str| {
+    catalog()
+      .find(|model| model.provider.as_str() == "openai" && model.id.as_ref() == id)
+      .unwrap_or_else(|| panic!("the catalog has openai {id}"))
+  };
+  let crafted = [
+    served_as(openai("gpt-5.5"), "openai", "openai-completions"),
+    served_as(openai("gpt-5.4"), "openai", "openai-completions"),
+    served_as(openai("gpt-5.5"), "my-gateway", "openai-completions"),
+  ];
+  let mut differences = BTreeMap::<_, usize>::new();
+  for model in crafted
+    .iter()
+    .chain(catalog().filter(|model| apis.contains(&model.api.as_str())))
+  {
+    let mut base = Usage {
+      input: 1_000_000,
+      output: 500_000,
+      cache_read: 200_000,
+      cache_write: 100_000,
+      ..Usage::default()
     };
-    let crafted = [
-        served_as(openai("gpt-5.5"), "openai", "openai-completions"),
-        served_as(openai("gpt-5.4"), "openai", "openai-completions"),
-        served_as(openai("gpt-5.5"), "my-gateway", "openai-completions"),
-    ];
-    let mut differences = BTreeMap::<_, usize>::new();
-    for model in crafted
-        .iter()
-        .chain(catalog().filter(|model| apis.contains(&model.api.as_str())))
-    {
-        let mut base = Usage {
-            input: 1_000_000,
-            output: 500_000,
-            cache_read: 200_000,
-            cache_write: 100_000,
-            ..Usage::default()
-        };
-        calculate_cost(model, &mut base);
-        for tier in TIERS {
-            let mut usage = base;
-            if let Some(tier) = tier {
-                apply_service_tier_pricing(model, &mut usage, tier);
-            }
-            if usage.cost != former_tier_cost(model, &base, tier) {
-                *differences
-                    .entry((
-                        model.provider.as_str(),
-                        model.api.as_str(),
-                        tier.unwrap_or("none"),
-                    ))
-                    .or_default() += 1;
-            }
-        }
+    calculate_cost(model, &mut base);
+    for tier in TIERS {
+      let mut usage = base;
+      if let Some(tier) = tier {
+        apply_service_tier_pricing(model, &mut usage, tier);
+      }
+      if usage.cost != former_tier_cost(model, &base, tier) {
+        *differences
+          .entry((
+            model.provider.as_str(),
+            model.api.as_str(),
+            tier.unwrap_or("none"),
+          ))
+          .or_default() += 1;
+      }
     }
-    let changed = [
-        ("cloudflare-ai-gateway", 25),
-        ("github-copilot", 18),
-        ("meta", 5),
-        ("opencode", 29),
-        ("opencode-go", 6),
-        ("xai", 4),
-    ];
-    let expected: BTreeMap<_, _> = changed
-        .into_iter()
-        .flat_map(|(provider, count)| {
-            ["flex", "priority", "fast"].map(|tier| ((provider, "openai-responses", tier), count))
-        })
-        .collect();
-    assert_eq!(differences, expected);
+  }
+  let changed = [
+    ("cloudflare-ai-gateway", 25),
+    ("github-copilot", 18),
+    ("meta", 5),
+    ("opencode", 29),
+    ("opencode-go", 6),
+    ("xai", 4),
+  ];
+  let expected: BTreeMap<_, _> = changed
+    .into_iter()
+    .flat_map(|(provider, count)| {
+      ["flex", "priority", "fast"].map(|tier| ((provider, "openai-responses", tier), count))
+    })
+    .collect();
+  assert_eq!(differences, expected);
 }
 
 /// The [`calculate_cost`] that the `cache_write_1h_prices` table replaced,
@@ -137,34 +137,34 @@ fn the_tier_prices_change_only_the_providers_that_do_not_sell_them() {
 /// 1h cache write at 2x the input rate.
 #[allow(clippy::cast_precision_loss)] // Token counts are JS numbers: far below 2^53.
 fn former_calculate_cost(
-    model: &Model,
-    usage: &Usage,
-    long_write_rate: fn(&ModelCostRates) -> f64,
+  model: &Model,
+  usage: &Usage,
+  long_write_rate: fn(&ModelCostRates) -> f64,
 ) -> UsageCost {
-    let cost = model.model_cost();
-    let input_tokens = usage.input + usage.cache_read + usage.cache_write;
-    let mut rates: ModelCostRates = cost.rates();
-    let mut matched_threshold: Option<u64> = None;
-    for tier in cost.tiers.iter().flatten() {
-        if input_tokens > tier.input_tokens_above
-            && matched_threshold.is_none_or(|matched| tier.input_tokens_above > matched)
-        {
-            rates = tier.rates();
-            matched_threshold = Some(tier.input_tokens_above);
-        }
+  let cost = model.model_cost();
+  let input_tokens = usage.input + usage.cache_read + usage.cache_write;
+  let mut rates: ModelCostRates = cost.rates();
+  let mut matched_threshold: Option<u64> = None;
+  for tier in cost.tiers.iter().flatten() {
+    if input_tokens > tier.input_tokens_above
+      && matched_threshold.is_none_or(|matched| tier.input_tokens_above > matched)
+    {
+      rates = tier.rates();
+      matched_threshold = Some(tier.input_tokens_above);
     }
-    let long_write = usage.cache_write_1h.unwrap_or(0) as f64;
-    let short_write = usage.cache_write as f64 - long_write;
-    let mut result = UsageCost {
-        input: (rates.input / 1_000_000.0) * usage.input as f64,
-        output: (rates.output / 1_000_000.0) * usage.output as f64,
-        cache_read: (rates.cache_read / 1_000_000.0) * usage.cache_read as f64,
-        cache_write: (rates.cache_write * short_write + long_write_rate(&rates) * long_write)
-            / 1_000_000.0,
-        total: 0.0,
-    };
-    result.total = result.input + result.output + result.cache_read + result.cache_write;
-    result
+  }
+  let long_write = usage.cache_write_1h.unwrap_or(0) as f64;
+  let short_write = usage.cache_write as f64 - long_write;
+  let mut result = UsageCost {
+    input: (rates.input / 1_000_000.0) * usage.input as f64,
+    output: (rates.output / 1_000_000.0) * usage.output as f64,
+    cache_read: (rates.cache_read / 1_000_000.0) * usage.cache_read as f64,
+    cache_write: (rates.cache_write * short_write + long_write_rate(&rates) * long_write)
+      / 1_000_000.0,
+    total: 0.0,
+  };
+  result.total = result.input + result.output + result.cache_read + result.cache_write;
+  result
 }
 
 /// Every model of the compiled catalog of a wire API that reports 1h
@@ -175,52 +175,52 @@ fn former_calculate_cost(
 /// writes at their own cache write rate.
 #[test]
 fn only_claude_models_keep_the_1h_cache_write_price_of_anthropic() {
-    let apis = ["anthropic-messages", "bedrock-converse-stream"];
-    let mut differences = BTreeMap::<_, usize>::new();
-    for model in catalog().filter(|model| apis.contains(&model.api.as_str())) {
-        for long_write in [None, Some(0), Some(400_000)] {
-            let mut usage = Usage {
-                input: 1_000,
-                output: 2_000,
-                cache_read: 3_000,
-                cache_write: 1_000_000,
-                cache_write_1h: long_write,
-                ..Usage::default()
-            };
-            let former = former_calculate_cost(model, &usage, |rates| rates.input * 2.0);
-            let cost = calculate_cost(model, &mut usage);
-            if cost == former {
-                continue;
-            }
-            assert!(!model.id.to_lowercase().contains("claude"), "{}", model.id);
-            assert_eq!(
-                cost,
-                former_calculate_cost(model, &usage, |rates| rates.cache_write),
-                "{} {}",
-                model.provider,
-                model.id
-            );
-            *differences.entry(model.provider.as_str()).or_default() += 1;
-        }
+  let apis = ["anthropic-messages", "bedrock-converse-stream"];
+  let mut differences = BTreeMap::<_, usize>::new();
+  for model in catalog().filter(|model| apis.contains(&model.api.as_str())) {
+    for long_write in [None, Some(0), Some(400_000)] {
+      let mut usage = Usage {
+        input: 1_000,
+        output: 2_000,
+        cache_read: 3_000,
+        cache_write: 1_000_000,
+        cache_write_1h: long_write,
+        ..Usage::default()
+      };
+      let former = former_calculate_cost(model, &usage, |rates| rates.input * 2.0);
+      let cost = calculate_cost(model, &mut usage);
+      if cost == former {
+        continue;
+      }
+      assert!(!model.id.to_lowercase().contains("claude"), "{}", model.id);
+      assert_eq!(
+        cost,
+        former_calculate_cost(model, &usage, |rates| rates.cache_write),
+        "{} {}",
+        model.provider,
+        model.id
+      );
+      *differences.entry(model.provider.as_str()).or_default() += 1;
     }
-    let expected = BTreeMap::from([
-        ("amazon-bedrock", 111),
-        ("kimi-coding", 3),
-        ("minimax", 3),
-        ("minimax-cn", 3),
-        ("opencode", 3),
-        ("opencode-go", 3),
-        ("vercel-ai-gateway", 227),
-        ("zai", 4),
-    ]);
-    assert_eq!(differences, expected);
+  }
+  let expected = BTreeMap::from([
+    ("amazon-bedrock", 111),
+    ("kimi-coding", 3),
+    ("minimax", 3),
+    ("minimax-cn", 3),
+    ("opencode", 3),
+    ("opencode-go", 3),
+    ("vercel-ai-gateway", 227),
+    ("zai", 4),
+  ]);
+  assert_eq!(differences, expected);
 }
 
 /// A rulebook with only `section` beside the required tables.
 fn rulebook_with(section: &str) -> Result<Rulebook, Vec<QuirksError>> {
-    Rulebook::from_json(&format!(
-        r#"{{ "families": [], "hosts": [], "rules": [], {section} }}"#
-    ))
+  Rulebook::from_json(&format!(
+    r#"{{ "families": [], "hosts": [], "rules": [], {section} }}"#
+  ))
 }
 
 /// Two rows that price one tier of one provider, API and model, a
@@ -228,7 +228,7 @@ fn rulebook_with(section: &str) -> Result<Rulebook, Vec<QuirksError>> {
 /// not load.
 #[test]
 fn a_price_table_that_is_not_one_price_per_key_does_not_load() {
-    let errors: Vec<String> = [
+  let errors: Vec<String> = [
         r#""service_tier_prices": [
             { "provider": "openai", "api": "openai-responses", "tiers": ["flex"], "multiplier": 0.5 },
             { "provider": "openai", "api": "openai-responses", "tiers": ["priority", "flex"], "multiplier": 2.0 }
@@ -249,17 +249,17 @@ fn a_price_table_that_is_not_one_price_per_key_does_not_load() {
             .join("; "),
     })
     .collect();
-    assert_eq!(
-        errors,
-        [
-            "the rulebook is not valid: service_tier_prices: two rows price tier `flex` of \
+  assert_eq!(
+    errors,
+    [
+      "the rulebook is not valid: service_tier_prices: two rows price tier `flex` of \
              openai/openai-responses (model None) at line 4 column 11",
-            "the rulebook is not valid: service_tier_prices: the multiplier -0.5 of \
+      "the rulebook is not valid: service_tier_prices: the multiplier -0.5 of \
              openai/openai-responses is not a price at line 3 column 11",
-            "the rulebook is not valid: cache_write_1h_prices: row 0: a `number` rule needs \
+      "the rulebook is not valid: cache_write_1h_prices: row 0: a `number` rule needs \
              `at_least` from 1 to 9, not 0 at line 1 column 166",
-            "the rulebook is not valid: cache_write_1h_prices: the multiplier -2 of row 0 \
+      "the rulebook is not valid: cache_write_1h_prices: the multiplier -2 of row 0 \
              is not a price at line 1 column 140",
-        ]
-    );
+    ]
+  );
 }

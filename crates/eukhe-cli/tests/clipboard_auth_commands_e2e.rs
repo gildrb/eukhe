@@ -9,12 +9,12 @@
 // parse_positive_u32 lacking its u32::MAX bound, is flagged in the lane
 // dossier for the conductor).
 #![allow(
-    clippy::large_futures,
-    clippy::too_many_lines,
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss
+  clippy::large_futures,
+  clippy::too_many_lines,
+  clippy::cast_possible_truncation,
+  clippy::cast_possible_wrap,
+  clippy::cast_sign_loss,
+  clippy::cast_precision_loss
 )]
 
 //! End-to-end verifier for the clipboard/auth command group: a
@@ -41,56 +41,56 @@ struct Supervisor(Daemon);
 /// Stop by protocol; the inner `Daemon` guard then stops the supervisor and
 /// its workers.
 impl Drop for Supervisor {
-    fn drop(&mut self) {
-        graceful_shutdown(&self.0.socket);
-        let _ = std::fs::remove_file(&self.0.socket);
-    }
+  fn drop(&mut self) {
+    graceful_shutdown(&self.0.socket);
+    let _ = std::fs::remove_file(&self.0.socket);
+  }
 }
 
 fn graceful_shutdown(socket: &Path) {
-    use std::io::{BufRead, BufReader, Write};
+  use std::io::{BufRead, BufReader, Write};
 
-    let Ok(stream) = eukhe_types::platform::transport::connect_std(socket) else {
-        return;
-    };
-    let Ok(write_half) = stream.try_clone() else {
-        return;
-    };
-    let mut reader = BufReader::new(stream);
-    let mut writer = write_half;
-    let mut hello = String::new();
-    let _ = reader.read_line(&mut hello); // daemon_hello
-    let command = serde_json::json!({
-        "type": "command",
-        "id": "test-shutdown",
-        "protocol": { "name": "eukhe.daemon", "version": 7 },
-        "command": { "type": "shutdown" },
-    });
-    let mut line = serde_json::to_string(&command).expect("serialize");
-    line.push('\n');
-    if writer.write_all(line.as_bytes()).is_err() {
-        return;
-    }
-    let _ = writer.flush();
-    let _ = reader
-        .get_ref()
-        .set_read_timeout(Some(Duration::from_secs(5)));
-    let mut response = String::new();
-    let _ = reader.read_line(&mut response);
+  let Ok(stream) = eukhe_types::platform::transport::connect_std(socket) else {
+    return;
+  };
+  let Ok(write_half) = stream.try_clone() else {
+    return;
+  };
+  let mut reader = BufReader::new(stream);
+  let mut writer = write_half;
+  let mut hello = String::new();
+  let _ = reader.read_line(&mut hello); // daemon_hello
+  let command = serde_json::json!({
+      "type": "command",
+      "id": "test-shutdown",
+      "protocol": { "name": "eukhe.daemon", "version": 7 },
+      "command": { "type": "shutdown" },
+  });
+  let mut line = serde_json::to_string(&command).expect("serialize");
+  line.push('\n');
+  if writer.write_all(line.as_bytes()).is_err() {
+    return;
+  }
+  let _ = writer.flush();
+  let _ = reader
+    .get_ref()
+    .set_read_timeout(Some(Duration::from_secs(5)));
+  let mut response = String::new();
+  let _ = reader.read_line(&mut response);
 }
 
 fn spawn_supervisor(dir: &Path) -> Supervisor {
-    let socket = dir.join("daemon.sock");
-    let agent_dir = dir.join("agent");
-    std::fs::create_dir_all(&agent_dir).expect("agent dir");
-    let mut command = eukhe_command();
-    daemon_mode_args(&mut command, &socket, &agent_dir);
-    scrub_provider_keys(&mut command);
-    Supervisor(Daemon::spawn_bound(
-        &mut command,
-        &socket,
-        Duration::from_secs(15),
-    ))
+  let socket = dir.join("daemon.sock");
+  let agent_dir = dir.join("agent");
+  std::fs::create_dir_all(&agent_dir).expect("agent dir");
+  let mut command = eukhe_command();
+  daemon_mode_args(&mut command, &socket, &agent_dir);
+  scrub_provider_keys(&mut command);
+  Supervisor(Daemon::spawn_bound(
+    &mut command,
+    &socket,
+    Duration::from_secs(15),
+  ))
 }
 
 // ---------------------------------------------------------------------------
@@ -101,237 +101,238 @@ fn spawn_supervisor(dir: &Path) -> Supervisor {
 use std::sync::{Arc, Mutex};
 
 use eukhe_tui::provider_auth::{
-    AccountRow, AuthFlow, AuthStatusIndicator, AuthStatusStyle, AuthType, ProviderAccounts,
-    ProviderAccountsFuture, ProviderAuthCommands, ProviderAuthFuture, ProviderAuthOutcome,
-    ProviderRow, ProviderRowsFuture, ProviderWarningFuture,
+  AccountRow, AuthFlow, AuthStatusIndicator, AuthStatusStyle, AuthType, ProviderAccounts,
+  ProviderAccountsFuture, ProviderAuthCommands, ProviderAuthFuture, ProviderAuthOutcome,
+  ProviderRow, ProviderRowsFuture, ProviderWarningFuture,
 };
 /// The login/logout flows the scripted hook serves: one API-key provider
 /// whose key the hook stores, like the composition root's auth store.
 struct ScriptedProviderAuth {
-    stored_keys: Mutex<std::collections::HashMap<String, String>>,
-    calls: Mutex<Vec<String>>,
+  stored_keys: Mutex<std::collections::HashMap<String, String>>,
+  calls: Mutex<Vec<String>>,
 }
 
 impl ScriptedProviderAuth {
-    fn new() -> Self {
-        ScriptedProviderAuth {
-            stored_keys: Mutex::new(std::collections::HashMap::default()),
-            calls: Mutex::new(Vec::new()),
-        }
+  fn new() -> Self {
+    ScriptedProviderAuth {
+      stored_keys: Mutex::new(std::collections::HashMap::default()),
+      calls: Mutex::new(Vec::new()),
     }
+  }
 
-    fn handle(self) -> eukhe_tui::provider_auth::ProviderAuthCommandsHandle {
-        eukhe_tui::provider_auth::ProviderAuthCommandsHandle(Arc::new(self))
-    }
+  fn handle(self) -> eukhe_tui::provider_auth::ProviderAuthCommandsHandle {
+    eukhe_tui::provider_auth::ProviderAuthCommandsHandle(Arc::new(self))
+  }
 
-    fn openai_row(&self, name: &str, auth_type: AuthType) -> ProviderRow {
-        let configured = self.stored_keys.lock().unwrap().contains_key("openai");
-        ProviderRow {
-            id: "openai".to_string(),
-            name: name.to_string(),
-            auth_type,
-            status: (!configured).then(|| AuthStatusIndicator {
-                style: AuthStatusStyle::Muted,
-                label: "unconfigured".to_string(),
-            }),
-            flow: AuthFlow::ApiKeyPrompt,
-            configured,
-            available: true,
-            account: None,
-        }
+  fn openai_row(&self, name: &str, auth_type: AuthType) -> ProviderRow {
+    let configured = self.stored_keys.lock().unwrap().contains_key("openai");
+    ProviderRow {
+      id: "openai".to_string(),
+      name: name.to_string(),
+      auth_type,
+      status: (!configured).then(|| AuthStatusIndicator {
+        style: AuthStatusStyle::Muted,
+        label: "unconfigured".to_string(),
+      }),
+      flow: AuthFlow::ApiKeyPrompt,
+      configured,
+      available: true,
+      account: None,
     }
+  }
 }
 
 impl ProviderAuthCommands for ScriptedProviderAuth {
-    fn login_options(&self) -> ProviderRowsFuture {
-        let row = self.openai_row("OpenAI", AuthType::ApiKey);
-        Box::pin(async move { vec![row] })
-    }
+  fn login_options(&self) -> ProviderRowsFuture {
+    let row = self.openai_row("OpenAI", AuthType::ApiKey);
+    Box::pin(async move { vec![row] })
+  }
 
-    fn logout_options(&self) -> ProviderRowsFuture {
-        let stored: Vec<String> = self.stored_keys.lock().unwrap().keys().cloned().collect();
-        Box::pin(async move {
-            stored
-                .into_iter()
-                .map(|id| ProviderRow {
-                    name: "OpenAI: key".to_string(),
-                    auth_type: AuthType::ApiKey,
-                    status: Some(AuthStatusIndicator {
-                        style: AuthStatusStyle::Success,
-                        label: "configured".to_string(),
-                    }),
-                    id,
-                    flow: AuthFlow::ApiKeyPrompt,
-                    configured: true,
-                    available: true,
-                    account: Some("key".to_string()),
-                })
-                .collect()
+  fn logout_options(&self) -> ProviderRowsFuture {
+    let stored: Vec<String> = self.stored_keys.lock().unwrap().keys().cloned().collect();
+    Box::pin(async move {
+      stored
+        .into_iter()
+        .map(|id| ProviderRow {
+          name: "OpenAI: key".to_string(),
+          auth_type: AuthType::ApiKey,
+          status: Some(AuthStatusIndicator {
+            style: AuthStatusStyle::Success,
+            label: "configured".to_string(),
+          }),
+          id,
+          flow: AuthFlow::ApiKeyPrompt,
+          configured: true,
+          available: true,
+          account: Some("key".to_string()),
         })
-    }
+        .collect()
+    })
+  }
 
-    fn login(&self, provider: &ProviderRow, api_key: Option<&str>) -> ProviderAuthFuture {
-        let key = api_key.unwrap_or_default().to_string();
-        let (id, name) = (provider.id.clone(), provider.name.clone());
-        if key.is_empty() {
-            return Box::pin(async move {
-                ProviderAuthOutcome::Error(format!(
-                    "Failed to save API key for {name}: API key cannot be empty."
-                ))
-            });
-        }
-        self.stored_keys.lock().unwrap().insert(id.clone(), key);
-        self.calls.lock().unwrap().push(format!("login:{id}"));
-        Box::pin(async move {
-            ProviderAuthOutcome::Status(format!(
-                "Saved API key for {name}. Credentials saved to /agent/auth.json"
-            ))
+  fn login(&self, provider: &ProviderRow, api_key: Option<&str>) -> ProviderAuthFuture {
+    let key = api_key.unwrap_or_default().to_string();
+    let (id, name) = (provider.id.clone(), provider.name.clone());
+    if key.is_empty() {
+      return Box::pin(async move {
+        ProviderAuthOutcome::Error(format!(
+          "Failed to save API key for {name}: API key cannot be empty."
+        ))
+      });
+    }
+    self.stored_keys.lock().unwrap().insert(id.clone(), key);
+    self.calls.lock().unwrap().push(format!("login:{id}"));
+    Box::pin(async move {
+      ProviderAuthOutcome::Status(format!(
+        "Saved API key for {name}. Credentials saved to /agent/auth.json"
+      ))
+    })
+  }
+
+  fn logout(&self, provider: &str, _account: Option<&str>) -> ProviderAuthFuture {
+    let id = provider.to_string();
+    let removed = self.stored_keys.lock().unwrap().remove(&id).is_some();
+    self.calls.lock().unwrap().push(format!("logout:{id}"));
+    Box::pin(async move {
+      if removed {
+        ProviderAuthOutcome::Status(format!("Removed key from {id} (0 left)."))
+      } else {
+        ProviderAuthOutcome::Error(format!("{id} has no stored accounts."))
+      }
+    })
+  }
+
+  fn accounts(&self) -> ProviderAccountsFuture {
+    let stored: Vec<String> = self.stored_keys.lock().unwrap().keys().cloned().collect();
+    Box::pin(async move {
+      stored
+        .into_iter()
+        .map(|provider| ProviderAccounts {
+          provider,
+          accounts: vec![AccountRow {
+            identity: "key".to_string(),
+            label: "key".to_string(),
+            limited_until: None,
+          }],
         })
-    }
+        .collect()
+    })
+  }
 
-    fn logout(&self, provider: &str, _account: Option<&str>) -> ProviderAuthFuture {
-        let id = provider.to_string();
-        let removed = self.stored_keys.lock().unwrap().remove(&id).is_some();
-        self.calls.lock().unwrap().push(format!("logout:{id}"));
-        Box::pin(async move {
-            if removed {
-                ProviderAuthOutcome::Status(format!("Removed key from {id} (0 left)."))
-            } else {
-                ProviderAuthOutcome::Error(format!("{id} has no stored accounts."))
-            }
-        })
-    }
+  fn anthropic_subscription_warning(&self) -> ProviderWarningFuture {
+    // The clipboard e2e drives no Anthropic subscription auth.
+    Box::pin(async move { None })
+  }
 
-    fn accounts(&self) -> ProviderAccountsFuture {
-        let stored: Vec<String> = self.stored_keys.lock().unwrap().keys().cloned().collect();
-        Box::pin(async move {
-            stored
-                .into_iter()
-                .map(|provider| ProviderAccounts {
-                    provider,
-                    accounts: vec![AccountRow {
-                        identity: "key".to_string(),
-                        label: "key".to_string(),
-                        limited_until: None,
-                    }],
-                })
-                .collect()
-        })
-    }
-
-    fn anthropic_subscription_warning(&self) -> ProviderWarningFuture {
-        // The clipboard e2e drives no Anthropic subscription auth.
-        Box::pin(async move { None })
-    }
-
-    /// The panel-driven flows: no scripted row runs one.
-    fn login_on_panel(
-        &self,
-        _provider: &ProviderRow,
-        _panel: eukhe_tui::auth_panel::AuthPanelHandle,
-    ) -> ProviderAuthFuture {
-        Box::pin(async move { ProviderAuthOutcome::Cancelled })
-    }
+  /// The panel-driven flows: no scripted row runs one.
+  fn login_on_panel(
+    &self,
+    _provider: &ProviderRow,
+    _panel: eukhe_tui::auth_panel::AuthPanelHandle,
+  ) -> ProviderAuthFuture {
+    Box::pin(async move { ProviderAuthOutcome::Cancelled })
+  }
 }
 
 /// The interactive options over one attached scripted session, with the
 /// command hooks injected.
 fn command_options(
-    socket: &Path,
-    dir: &Path,
-    session_dir: &Path,
-    script_path: &Path,
-    session_id: &str,
-    provider_auth: Option<eukhe_tui::provider_auth::ProviderAuthCommandsHandle>,
+  socket: &Path,
+  dir: &Path,
+  session_dir: &Path,
+  script_path: &Path,
+  session_id: &str,
+  provider_auth: Option<eukhe_tui::provider_auth::ProviderAuthCommandsHandle>,
 ) -> eukhe_tui::interactive::InteractiveOptions {
-    eukhe_tui::interactive::InteractiveOptions {
-        budget: None,
-        models: None,
-        socket_path: socket.to_path_buf(),
-        cwd: dir.to_path_buf(),
-        session_dir: Some(session_dir.to_path_buf()),
-        script_path: Some(script_path.to_path_buf()),
-        model_selection: eukhe_tui::interactive::ModelSelection::default(),
-        model_catalog: Vec::new(),
-        model_configured_providers: std::collections::HashSet::default(),
-        model_recent_models: Vec::new(),
-        default_thinking_level: None,
-        no_session: false,
-        session: eukhe_tui::interactive::SessionSelection::Attach(session_id.to_string()),
-        show_images: false,
-        screen_mode: eukhe_tui::screen_mode::ScreenMode::Inline,
-        layout: eukhe_tui::studio::Layout::Terminal,
-        client_settings: None,
-        initial_message: None,
-        theme: "forge".to_string(),
-        code_block_indent: "  ".to_string(),
-        tree_filter_mode: String::new(),
-        branch_summary_skip_prompt: false,
-        version: "0.0.0".to_string(),
-        client_auth: None,
-        provider_auth,
-        keybindings: eukhe_tui::keybindings::KeybindingsManager::new(),
-        session_rlm_depth: None,
-        prompt_stash: std::sync::Arc::default(),
-        session_has_children: false,
-        restore_dock_focus: false,
-        dictation: None,
-        daemon_launcher: None,
-        restart: None,
-    }
+  eukhe_tui::interactive::InteractiveOptions {
+    budget: None,
+    models: None,
+    socket_path: socket.to_path_buf(),
+    cwd: dir.to_path_buf(),
+    session_dir: Some(session_dir.to_path_buf()),
+    script_path: Some(script_path.to_path_buf()),
+    model_selection: eukhe_tui::interactive::ModelSelection::default(),
+    model_catalog: Vec::new(),
+    model_configured_providers: std::collections::HashSet::default(),
+    model_recent_models: Vec::new(),
+    default_thinking_level: None,
+    no_session: false,
+    session: eukhe_tui::interactive::SessionSelection::Attach(session_id.to_string()),
+    show_images: false,
+    screen_mode: eukhe_tui::screen_mode::ScreenMode::Inline,
+    layout: eukhe_tui::studio::Layout::Terminal,
+    client_settings: None,
+    initial_message: None,
+    theme: "forge".to_string(),
+    code_block_indent: "  ".to_string(),
+    tree_filter_mode: String::new(),
+    branch_summary_skip_prompt: false,
+    version: "0.0.0".to_string(),
+    client_auth: None,
+    provider_auth,
+    keybindings: eukhe_tui::keybindings::KeybindingsManager::new(),
+    session_rlm_depth: None,
+    prompt_stash: std::sync::Arc::default(),
+    session_has_children: false,
+    restore_dock_focus: false,
+    dictation: None,
+    daemon_launcher: None,
+    restart: None,
+  }
 }
 
 /// One scripted session created directly against the supervisor (the same
 /// create flow the interactive run uses).
 async fn create_session_via_daemon(
-    socket: &Path,
-    script_path: &Path,
-    script: &serde_json::Value,
-    cwd: &Path,
-    session_dir: &Path,
+  socket: &Path,
+  script_path: &Path,
+  script: &serde_json::Value,
+  cwd: &Path,
+  session_dir: &Path,
 ) -> String {
-    std::fs::write(script_path, script.to_string()).expect("write script");
-    let (client, _events) = eukhe_client::daemon_client::DaemonClient::connect(socket)
-        .await
-        .expect("connect supervisor");
-    let data = client
-        .request_ok(DaemonCommand::Create {
-            id: None,
-            session_path: None,
-            continue_recent: None,
-            no_session: None,
-            name: None,
-            config: Some(serde_json::json!({
-                "cwd": cwd.display().to_string(),
-                "sessionDir": session_dir.display().to_string(),
-                "script": script_path.display().to_string(),
-            })),
-            runtime_metadata: None,
-            lifecycle: None,
-            env: None,
-            launch_env: None,
-            rest: serde_json::Map::default(),
-        })
-        .await
-        .expect("create session");
-    client.close();
-    data.get("activeSessionId")
-        .or_else(|| data.get("id"))
-        .and_then(serde_json::Value::as_str)
-        .expect("session id")
-        .to_string()
+  std::fs::write(script_path, script.to_string()).expect("write script");
+  let (client, _events) = eukhe_client::daemon_client::DaemonClient::connect(socket)
+    .await
+    .expect("connect supervisor");
+  let data = client
+    .request_ok(DaemonCommand::Create {
+      id: None,
+      session_path: None,
+      continue_recent: None,
+      no_session: None,
+      name: None,
+      config: Some(serde_json::json!({
+          "cwd": cwd.display().to_string(),
+          "sessionDir": session_dir.display().to_string(),
+          "script": script_path.display().to_string(),
+      })),
+      runtime_metadata: None,
+      lifecycle: None,
+      env: None,
+      launch_env: None,
+      rest: serde_json::Map::default(),
+    })
+    .await
+    .expect("create session");
+  client.close();
+  data
+    .get("activeSessionId")
+    .or_else(|| data.get("id"))
+    .and_then(serde_json::Value::as_str)
+    .expect("session id")
+    .to_string()
 }
 
 /// The joined rendered frames of one headless run.
 fn rendered_frames(outcome: &eukhe_tui::interactive::InteractiveOutcome) -> String {
-    outcome.frames.join("\n")
+  outcome.frames.join("\n")
 }
 
 fn enter() -> eukhe_tui::interactive::HeadlessStep {
-    eukhe_tui::interactive::HeadlessStep::Key(crossterm::event::KeyEvent::new(
-        crossterm::event::KeyCode::Enter,
-        crossterm::event::KeyModifiers::NONE,
-    ))
+  eukhe_tui::interactive::HeadlessStep::Key(crossterm::event::KeyEvent::new(
+    crossterm::event::KeyCode::Enter,
+    crossterm::event::KeyModifiers::NONE,
+  ))
 }
 
 // ---------------------------------------------------------------------------
@@ -343,87 +344,87 @@ fn enter() -> eukhe_tui::interactive::HeadlessStep {
 /// headless capture holds the exact TS sequence).
 #[tokio::test]
 async fn tui_copy_emits_the_ts_osc52_sequence() {
-    use base64::Engine;
-    // No platform clipboard tools in the verifier: the copy chain falls to
-    // OSC 52 (the TS fallback when no tool copied).
-    for var in [
-        "DISPLAY",
-        "WAYLAND_DISPLAY",
-        "SSH_CONNECTION",
-        "SSH_CLIENT",
-        "MOSH_CONNECTION",
-    ] {
-        std::env::remove_var(var);
-    }
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let agent_dir = dir.path().join("agent");
-    let session_dir = agent_dir.join("sessions");
-    std::fs::create_dir_all(&session_dir).expect("session dir");
-    let supervisor = spawn_supervisor(dir.path());
-    let script = serde_json::json!({ "engine": "faux", "responses": [
+  use base64::Engine;
+  // No platform clipboard tools in the verifier: the copy chain falls to
+  // OSC 52 (the TS fallback when no tool copied).
+  for var in [
+    "DISPLAY",
+    "WAYLAND_DISPLAY",
+    "SSH_CONNECTION",
+    "SSH_CLIENT",
+    "MOSH_CONNECTION",
+  ] {
+    std::env::remove_var(var);
+  }
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let agent_dir = dir.path().join("agent");
+  let session_dir = agent_dir.join("sessions");
+  std::fs::create_dir_all(&session_dir).expect("session dir");
+  let supervisor = spawn_supervisor(dir.path());
+  let script = serde_json::json!({ "engine": "faux", "responses": [
         { "text": "hello from scripted" },
     ] });
-    let script_path = dir.path().join("script.json");
-    std::fs::write(&script_path, script.to_string()).expect("write script");
-    let session_id = create_session_via_daemon(
-        &supervisor.0.socket,
-        &script_path,
-        &script,
-        dir.path(),
-        &session_dir,
-    )
-    .await;
-    let options = command_options(
-        &supervisor.0.socket,
-        dir.path(),
-        &session_dir,
-        &script_path,
-        &session_id,
-        None,
-    );
-    let plan = eukhe_tui::interactive::HeadlessPlan {
-        steps: vec![
-            // Before any assistant message: the TS error row.
-            eukhe_tui::interactive::HeadlessStep::Submit("/copy".to_string()),
-            eukhe_tui::interactive::HeadlessStep::Submit("hi".to_string()),
-            // Let the turn start before the idle barrier samples the
-            // session state (the barrier passes while no turn is active).
-            eukhe_tui::interactive::HeadlessStep::WaitMs(400),
-            eukhe_tui::interactive::HeadlessStep::WaitIdle { timeout_ms: 30_000 },
-            // After the turn: the status row plus the OSC 52 emission.
-            eukhe_tui::interactive::HeadlessStep::Submit("/copy".to_string()),
-            // An argument is the TS usage error.
-            eukhe_tui::interactive::HeadlessStep::Submit("/copy extra".to_string()),
-        ],
-        width: 120,
-        height: 36,
-    };
-    let outcome = eukhe_tui::interactive::run_interactive(
-        options,
-        eukhe_tui::interactive::UiMode::Headless(plan),
-    )
-    .await
-    .expect("interactive run");
-    let rendered = rendered_frames(&outcome);
-    assert!(
-        rendered.contains("No agent messages to copy yet."),
-        "the empty-transcript error renders:\n{rendered}"
-    );
-    assert!(
-        rendered.contains("Clipboard request sent; paste in the local terminal to verify delivery"),
-        "the copy status renders:\n{rendered}"
-    );
-    assert!(
-        rendered.contains("Usage: /copy"),
-        "the usage error renders:\n{rendered}"
-    );
-    // The exact TS OSC 52 sequence for the scripted assistant text.
-    let encoded = base64::engine::general_purpose::STANDARD.encode("hello from scripted");
-    assert_eq!(
-        outcome.clipboard_emissions,
-        vec![format!("\x1b]52;c;{encoded}\x07")],
-        "the OSC 52 emission holds the TS byte shape"
-    );
+  let script_path = dir.path().join("script.json");
+  std::fs::write(&script_path, script.to_string()).expect("write script");
+  let session_id = create_session_via_daemon(
+    &supervisor.0.socket,
+    &script_path,
+    &script,
+    dir.path(),
+    &session_dir,
+  )
+  .await;
+  let options = command_options(
+    &supervisor.0.socket,
+    dir.path(),
+    &session_dir,
+    &script_path,
+    &session_id,
+    None,
+  );
+  let plan = eukhe_tui::interactive::HeadlessPlan {
+    steps: vec![
+      // Before any assistant message: the TS error row.
+      eukhe_tui::interactive::HeadlessStep::Submit("/copy".to_string()),
+      eukhe_tui::interactive::HeadlessStep::Submit("hi".to_string()),
+      // Let the turn start before the idle barrier samples the
+      // session state (the barrier passes while no turn is active).
+      eukhe_tui::interactive::HeadlessStep::WaitMs(400),
+      eukhe_tui::interactive::HeadlessStep::WaitIdle { timeout_ms: 30_000 },
+      // After the turn: the status row plus the OSC 52 emission.
+      eukhe_tui::interactive::HeadlessStep::Submit("/copy".to_string()),
+      // An argument is the TS usage error.
+      eukhe_tui::interactive::HeadlessStep::Submit("/copy extra".to_string()),
+    ],
+    width: 120,
+    height: 36,
+  };
+  let outcome = eukhe_tui::interactive::run_interactive(
+    options,
+    eukhe_tui::interactive::UiMode::Headless(plan),
+  )
+  .await
+  .expect("interactive run");
+  let rendered = rendered_frames(&outcome);
+  assert!(
+    rendered.contains("No agent messages to copy yet."),
+    "the empty-transcript error renders:\n{rendered}"
+  );
+  assert!(
+    rendered.contains("Clipboard request sent; paste in the local terminal to verify delivery"),
+    "the copy status renders:\n{rendered}"
+  );
+  assert!(
+    rendered.contains("Usage: /copy"),
+    "the usage error renders:\n{rendered}"
+  );
+  // The exact TS OSC 52 sequence for the scripted assistant text.
+  let encoded = base64::engine::general_purpose::STANDARD.encode("hello from scripted");
+  assert_eq!(
+    outcome.clipboard_emissions,
+    vec![format!("\x1b]52;c;{encoded}\x07")],
+    "the OSC 52 emission holds the TS byte shape"
+  );
 }
 
 /// Three consecutive `/copy` commands COALESCE into one toast (the count
@@ -434,126 +435,125 @@ async fn tui_copy_emits_the_ts_osc52_sequence() {
 /// (never a durable transcript row).
 #[tokio::test]
 async fn tui_copy_toast_coalesces_consecutive_copies_and_auto_dismisses() {
-    use base64::Engine;
-    // No platform clipboard tools in the verifier: the copy chain falls to
-    // OSC 52 (the TS fallback when no tool copied).
-    for var in [
-        "DISPLAY",
-        "WAYLAND_DISPLAY",
-        "SSH_CONNECTION",
-        "SSH_CLIENT",
-        "MOSH_CONNECTION",
-    ] {
-        std::env::remove_var(var);
-    }
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let agent_dir = dir.path().join("agent");
-    let session_dir = agent_dir.join("sessions");
-    std::fs::create_dir_all(&session_dir).expect("session dir");
-    let supervisor = spawn_supervisor(dir.path());
-    let script = serde_json::json!({ "engine": "faux", "responses": [
+  use base64::Engine;
+  // No platform clipboard tools in the verifier: the copy chain falls to
+  // OSC 52 (the TS fallback when no tool copied).
+  for var in [
+    "DISPLAY",
+    "WAYLAND_DISPLAY",
+    "SSH_CONNECTION",
+    "SSH_CLIENT",
+    "MOSH_CONNECTION",
+  ] {
+    std::env::remove_var(var);
+  }
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let agent_dir = dir.path().join("agent");
+  let session_dir = agent_dir.join("sessions");
+  std::fs::create_dir_all(&session_dir).expect("session dir");
+  let supervisor = spawn_supervisor(dir.path());
+  let script = serde_json::json!({ "engine": "faux", "responses": [
         { "text": "hello from scripted" },
     ] });
-    let script_path = dir.path().join("script.json");
-    std::fs::write(&script_path, script.to_string()).expect("write script");
-    let session_id = create_session_via_daemon(
-        &supervisor.0.socket,
-        &script_path,
-        &script,
-        dir.path(),
-        &session_dir,
-    )
-    .await;
-    let options = command_options(
-        &supervisor.0.socket,
-        dir.path(),
-        &session_dir,
-        &script_path,
-        &session_id,
-        None,
-    );
-    let plan = eukhe_tui::interactive::HeadlessPlan {
-        steps: vec![
-            eukhe_tui::interactive::HeadlessStep::Submit("hi".to_string()),
-            eukhe_tui::interactive::HeadlessStep::WaitMs(400),
-            eukhe_tui::interactive::HeadlessStep::WaitIdle { timeout_ms: 30_000 },
-            // Three consecutive copies inside the toast's TTL.
-            eukhe_tui::interactive::HeadlessStep::Submit("/copy".to_string()),
-            eukhe_tui::interactive::HeadlessStep::Submit("/copy".to_string()),
-            eukhe_tui::interactive::HeadlessStep::Submit("/copy".to_string()),
-            // The coalesced count-bump toast renders (observed, not
-            // slept-for): the third copy's ack is the (x3) label.
-            eukhe_tui::interactive::HeadlessStep::WaitRender {
-                needle:
-                    "Clipboard request sent; paste in the local terminal to verify delivery (x3)"
-                        .to_string(),
-                timeout_ms: 10_000,
-            },
-            // Past the toast's TTL: the overlay dismisses (the newest
-            // frame stops carrying the ack).
-            eukhe_tui::interactive::HeadlessStep::WaitGone {
-                needle: "Clipboard request sent; paste in the local terminal to verify delivery"
-                    .to_string(),
-                timeout_ms: 10_000,
-            },
-        ],
-        width: 120,
-        height: 36,
-    };
-    let outcome = eukhe_tui::interactive::run_interactive(
-        options,
-        eukhe_tui::interactive::UiMode::Headless(plan),
-    )
-    .await
-    .expect("interactive run");
+  let script_path = dir.path().join("script.json");
+  std::fs::write(&script_path, script.to_string()).expect("write script");
+  let session_id = create_session_via_daemon(
+    &supervisor.0.socket,
+    &script_path,
+    &script,
+    dir.path(),
+    &session_dir,
+  )
+  .await;
+  let options = command_options(
+    &supervisor.0.socket,
+    dir.path(),
+    &session_dir,
+    &script_path,
+    &session_id,
+    None,
+  );
+  let plan = eukhe_tui::interactive::HeadlessPlan {
+    steps: vec![
+      eukhe_tui::interactive::HeadlessStep::Submit("hi".to_string()),
+      eukhe_tui::interactive::HeadlessStep::WaitMs(400),
+      eukhe_tui::interactive::HeadlessStep::WaitIdle { timeout_ms: 30_000 },
+      // Three consecutive copies inside the toast's TTL.
+      eukhe_tui::interactive::HeadlessStep::Submit("/copy".to_string()),
+      eukhe_tui::interactive::HeadlessStep::Submit("/copy".to_string()),
+      eukhe_tui::interactive::HeadlessStep::Submit("/copy".to_string()),
+      // The coalesced count-bump toast renders (observed, not
+      // slept-for): the third copy's ack is the (x3) label.
+      eukhe_tui::interactive::HeadlessStep::WaitRender {
+        needle: "Clipboard request sent; paste in the local terminal to verify delivery (x3)"
+          .to_string(),
+        timeout_ms: 10_000,
+      },
+      // Past the toast's TTL: the overlay dismisses (the newest
+      // frame stops carrying the ack).
+      eukhe_tui::interactive::HeadlessStep::WaitGone {
+        needle: "Clipboard request sent; paste in the local terminal to verify delivery"
+          .to_string(),
+        timeout_ms: 10_000,
+      },
+    ],
+    width: 120,
+    height: 36,
+  };
+  let outcome = eukhe_tui::interactive::run_interactive(
+    options,
+    eukhe_tui::interactive::UiMode::Headless(plan),
+  )
+  .await
+  .expect("interactive run");
 
-    // Verification seam: dump the captured frames for manual frame-diffing
-    // against the TS product (EUKHE_TUI_DUMP_FRAMES=<dir>).
-    if let Ok(dir) = std::env::var("EUKHE_TUI_DUMP_FRAMES") {
-        for (index, frame) in outcome.frames.iter().enumerate() {
-            let _ = std::fs::write(
-                std::path::Path::new(&dir).join(format!("frame-{index:03}.txt")),
-                frame,
-            );
-        }
-    }
-    let label = "Clipboard request sent; paste in the local terminal to verify delivery";
-    // Every copy registered: the headless OSC 52 sink is one buffer for
-    // the whole run, so the exact TS sequence appears three times
-    // concatenated - one emission per copy.
-    let encoded = base64::engine::general_purpose::STANDARD.encode("hello from scripted");
-    let emission = format!("\x1b]52;c;{encoded}\x07");
-    let joined = outcome.clipboard_emissions.join("");
-    assert_eq!(
-        joined,
-        emission.repeat(3),
-        "every copy ran the OSC 52 chain"
-    );
-    // The coalesced toast acknowledges the count: three consecutive copies
-    // read as one "(x3)" toast, never stacked duplicate rows (the plan's
-    // WaitRender observed the label land; the run's frames confirm).
-    let coalesced_label = format!("{label} (x3)");
-    assert!(
-        outcome
-            .frames
-            .iter()
-            .any(|frame| frame.contains(&coalesced_label)),
-        "the coalesced count-bump toast renders"
-    );
+  // Verification seam: dump the captured frames for manual frame-diffing
+  // against the TS product (EUKHE_TUI_DUMP_FRAMES=<dir>).
+  if let Ok(dir) = std::env::var("EUKHE_TUI_DUMP_FRAMES") {
     for (index, frame) in outcome.frames.iter().enumerate() {
-        let rows = frame.lines().filter(|row| row.contains(label)).count();
-        assert!(
-            rows <= 1,
-            "frame {index} shows the copy toast at most once, got {rows}"
-        );
+      let _ = std::fs::write(
+        std::path::Path::new(&dir).join(format!("frame-{index:03}.txt")),
+        frame,
+      );
     }
-    // The toast is ephemeral: past its TTL the settled frame no longer
-    // carries the acknowledgment (a durable status row would persist).
-    let last = outcome.frames.last().expect("the settled frame");
+  }
+  let label = "Clipboard request sent; paste in the local terminal to verify delivery";
+  // Every copy registered: the headless OSC 52 sink is one buffer for
+  // the whole run, so the exact TS sequence appears three times
+  // concatenated - one emission per copy.
+  let encoded = base64::engine::general_purpose::STANDARD.encode("hello from scripted");
+  let emission = format!("\x1b]52;c;{encoded}\x07");
+  let joined = outcome.clipboard_emissions.join("");
+  assert_eq!(
+    joined,
+    emission.repeat(3),
+    "every copy ran the OSC 52 chain"
+  );
+  // The coalesced toast acknowledges the count: three consecutive copies
+  // read as one "(x3)" toast, never stacked duplicate rows (the plan's
+  // WaitRender observed the label land; the run's frames confirm).
+  let coalesced_label = format!("{label} (x3)");
+  assert!(
+    outcome
+      .frames
+      .iter()
+      .any(|frame| frame.contains(&coalesced_label)),
+    "the coalesced count-bump toast renders"
+  );
+  for (index, frame) in outcome.frames.iter().enumerate() {
+    let rows = frame.lines().filter(|row| row.contains(label)).count();
     assert!(
-        !last.contains(label),
-        "the expired toast auto-dismisses:\n{last}"
+      rows <= 1,
+      "frame {index} shows the copy toast at most once, got {rows}"
     );
+  }
+  // The toast is ephemeral: past its TTL the settled frame no longer
+  // carries the acknowledgment (a durable status row would persist).
+  let last = outcome.frames.last().expect("the settled frame");
+  assert!(
+    !last.contains(label),
+    "the expired toast auto-dismisses:\n{last}"
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -566,196 +566,192 @@ async fn tui_copy_toast_coalesces_consecutive_copies_and_auto_dismisses() {
 /// the fallback cwd.
 #[tokio::test]
 async fn tui_import_replaces_the_session_from_a_fixture() {
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let agent_dir = dir.path().join("agent");
-    let session_dir = agent_dir.join("sessions");
-    std::fs::create_dir_all(&session_dir).expect("session dir");
-    let supervisor = spawn_supervisor(dir.path());
-    let script = serde_json::json!({ "engine": "faux", "responses": [
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let agent_dir = dir.path().join("agent");
+  let session_dir = agent_dir.join("sessions");
+  std::fs::create_dir_all(&session_dir).expect("session dir");
+  let supervisor = spawn_supervisor(dir.path());
+  let script = serde_json::json!({ "engine": "faux", "responses": [
         { "text": "fixture turn text" },
     ] });
-    let script_path = dir.path().join("script.json");
-    std::fs::write(&script_path, script.to_string()).expect("write script");
-    let session_id = create_session_via_daemon(
-        &supervisor.0.socket,
-        &script_path,
-        &script,
-        dir.path(),
-        &session_dir,
-    )
-    .await;
-    let options = command_options(
-        &supervisor.0.socket,
-        dir.path(),
-        &session_dir,
-        &script_path,
-        &session_id,
-        None,
-    );
-    // The fixture: the live session's exported JSONL branch, plus a copy
-    // whose header cwd points at a gone directory (the missing-cwd path).
-    let fixture = dir.path().join("fixture.jsonl");
-    let gone_fixture = dir.path().join("gone-cwd-fixture.jsonl");
-    let plan = eukhe_tui::interactive::HeadlessPlan {
-        steps: vec![
-            // The missing-file error (confirm first, then the TS error).
-            eukhe_tui::interactive::HeadlessStep::Submit(
-                "/import /definitely/not/there.jsonl".to_string(),
-            ),
-            enter(),
-            // A turn to make the fixture worth importing.
-            eukhe_tui::interactive::HeadlessStep::Submit("hi".to_string()),
-            eukhe_tui::interactive::HeadlessStep::WaitMs(400),
-            eukhe_tui::interactive::HeadlessStep::WaitIdle { timeout_ms: 30_000 },
-            // Export the live branch to the fixture file.
-            eukhe_tui::interactive::HeadlessStep::Submit(format!("/export {}", fixture.display())),
-        ],
-        width: 120,
-        height: 36,
-    };
-    let outcome = eukhe_tui::interactive::run_interactive(
-        options,
-        eukhe_tui::interactive::UiMode::Headless(plan),
-    )
-    .await
-    .expect("interactive run");
-    let rendered = rendered_frames(&outcome);
-    assert!(
-        rendered.contains("Import session"),
-        "the confirm panel renders:\n{rendered}"
-    );
-    assert!(
-        rendered.contains("Replace current session with /definitely/not/there.jsonl?"),
-        "the confirm message renders:\n{rendered}"
-    );
-    assert!(
-        rendered.contains("Failed to import session: File not found: /definitely/not/there.jsonl"),
-        "the TS file error renders:\n{rendered}"
-    );
-    assert!(
-        rendered.contains("Session exported to:"),
-        "the export status renders:\n{rendered}"
-    );
-    assert!(fixture.is_file(), "the export wrote the fixture");
-    // The gone-cwd fixture: the exported branch with a header cwd that no
-    // longer exists (the TS `MissingSessionCwdError` path).
-    let gone_cwd = dir.path().join("gone-dir");
-    let lines: Vec<String> = std::fs::read_to_string(&fixture)
-        .expect("read fixture")
-        .lines()
-        .map(str::to_string)
-        .collect();
-    let mut header: serde_json::Value =
-        serde_json::from_str(&lines[0]).expect("the fixture header parses");
-    header["cwd"] = serde_json::json!(gone_cwd.display().to_string());
-    let mut gone_lines = vec![header.to_string()];
-    gone_lines.extend(lines.into_iter().skip(1));
-    std::fs::write(&gone_fixture, gone_lines.join("\n")).expect("write gone-cwd fixture");
+  let script_path = dir.path().join("script.json");
+  std::fs::write(&script_path, script.to_string()).expect("write script");
+  let session_id = create_session_via_daemon(
+    &supervisor.0.socket,
+    &script_path,
+    &script,
+    dir.path(),
+    &session_dir,
+  )
+  .await;
+  let options = command_options(
+    &supervisor.0.socket,
+    dir.path(),
+    &session_dir,
+    &script_path,
+    &session_id,
+    None,
+  );
+  // The fixture: the live session's exported JSONL branch, plus a copy
+  // whose header cwd points at a gone directory (the missing-cwd path).
+  let fixture = dir.path().join("fixture.jsonl");
+  let gone_fixture = dir.path().join("gone-cwd-fixture.jsonl");
+  let plan = eukhe_tui::interactive::HeadlessPlan {
+    steps: vec![
+      // The missing-file error (confirm first, then the TS error).
+      eukhe_tui::interactive::HeadlessStep::Submit(
+        "/import /definitely/not/there.jsonl".to_string(),
+      ),
+      enter(),
+      // A turn to make the fixture worth importing.
+      eukhe_tui::interactive::HeadlessStep::Submit("hi".to_string()),
+      eukhe_tui::interactive::HeadlessStep::WaitMs(400),
+      eukhe_tui::interactive::HeadlessStep::WaitIdle { timeout_ms: 30_000 },
+      // Export the live branch to the fixture file.
+      eukhe_tui::interactive::HeadlessStep::Submit(format!("/export {}", fixture.display())),
+    ],
+    width: 120,
+    height: 36,
+  };
+  let outcome = eukhe_tui::interactive::run_interactive(
+    options,
+    eukhe_tui::interactive::UiMode::Headless(plan),
+  )
+  .await
+  .expect("interactive run");
+  let rendered = rendered_frames(&outcome);
+  assert!(
+    rendered.contains("Import session"),
+    "the confirm panel renders:\n{rendered}"
+  );
+  assert!(
+    rendered.contains("Replace current session with /definitely/not/there.jsonl?"),
+    "the confirm message renders:\n{rendered}"
+  );
+  assert!(
+    rendered.contains("Failed to import session: File not found: /definitely/not/there.jsonl"),
+    "the TS file error renders:\n{rendered}"
+  );
+  assert!(
+    rendered.contains("Session exported to:"),
+    "the export status renders:\n{rendered}"
+  );
+  assert!(fixture.is_file(), "the export wrote the fixture");
+  // The gone-cwd fixture: the exported branch with a header cwd that no
+  // longer exists (the TS `MissingSessionCwdError` path).
+  let gone_cwd = dir.path().join("gone-dir");
+  let lines: Vec<String> = std::fs::read_to_string(&fixture)
+    .expect("read fixture")
+    .lines()
+    .map(str::to_string)
+    .collect();
+  let mut header: serde_json::Value =
+    serde_json::from_str(&lines[0]).expect("the fixture header parses");
+  header["cwd"] = serde_json::json!(gone_cwd.display().to_string());
+  let mut gone_lines = vec![header.to_string()];
+  gone_lines.extend(lines.into_iter().skip(1));
+  std::fs::write(&gone_fixture, gone_lines.join("\n")).expect("write gone-cwd fixture");
 
-    // A fresh session for the import itself.
-    let fresh_id = create_session_via_daemon(
-        &supervisor.0.socket,
-        &script_path,
-        &script,
-        dir.path(),
-        &session_dir,
-    )
-    .await;
-    let options = command_options(
-        &supervisor.0.socket,
-        dir.path(),
-        &session_dir,
-        &script_path,
-        &fresh_id,
-        None,
-    );
-    let plan = eukhe_tui::interactive::HeadlessPlan {
-        steps: vec![
-            // The import: confirm, then the status row plus the imported
-            // branch's messages.
-            eukhe_tui::interactive::HeadlessStep::Submit(format!("/import {}", fixture.display())),
-            enter(),
-            eukhe_tui::interactive::HeadlessStep::WaitMs(400),
-            // The gone-cwd fixture: the TS missing-cwd confirm, Yes
-            // retries with the fallback cwd.
-            eukhe_tui::interactive::HeadlessStep::Submit(format!(
-                "/import {}",
-                gone_fixture.display()
-            )),
-            enter(),
-            enter(),
-        ],
-        width: 120,
-        height: 36,
-    };
-    let outcome = eukhe_tui::interactive::run_interactive(
-        options,
-        eukhe_tui::interactive::UiMode::Headless(plan),
-    )
+  // A fresh session for the import itself.
+  let fresh_id = create_session_via_daemon(
+    &supervisor.0.socket,
+    &script_path,
+    &script,
+    dir.path(),
+    &session_dir,
+  )
+  .await;
+  let options = command_options(
+    &supervisor.0.socket,
+    dir.path(),
+    &session_dir,
+    &script_path,
+    &fresh_id,
+    None,
+  );
+  let plan = eukhe_tui::interactive::HeadlessPlan {
+    steps: vec![
+      // The import: confirm, then the status row plus the imported
+      // branch's messages.
+      eukhe_tui::interactive::HeadlessStep::Submit(format!("/import {}", fixture.display())),
+      enter(),
+      eukhe_tui::interactive::HeadlessStep::WaitMs(400),
+      // The gone-cwd fixture: the TS missing-cwd confirm, Yes
+      // retries with the fallback cwd.
+      eukhe_tui::interactive::HeadlessStep::Submit(format!("/import {}", gone_fixture.display())),
+      enter(),
+      enter(),
+    ],
+    width: 120,
+    height: 36,
+  };
+  let outcome = eukhe_tui::interactive::run_interactive(
+    options,
+    eukhe_tui::interactive::UiMode::Headless(plan),
+  )
+  .await
+  .expect("interactive run");
+  let rendered = rendered_frames(&outcome);
+  assert!(
+    rendered.contains("Session imported from:"),
+    "the import status renders:\n{rendered}"
+  );
+  assert!(
+    rendered.contains("fixture turn text"),
+    "the imported branch's messages render:\n{rendered}"
+  );
+  assert!(
+    rendered.contains("Session cwd not found"),
+    "the missing-cwd confirm renders:\n{rendered}"
+  );
+  assert!(
+    rendered.contains("cwd from session file does not exist"),
+    "the missing-cwd message renders:\n{rendered}"
+  );
+  // The imported branch answers on the fresh session's daemon state.
+  let (client, _events) = eukhe_client::daemon_client::DaemonClient::connect(&supervisor.0.socket)
     .await
-    .expect("interactive run");
-    let rendered = rendered_frames(&outcome);
-    assert!(
-        rendered.contains("Session imported from:"),
-        "the import status renders:\n{rendered}"
-    );
-    assert!(
-        rendered.contains("fixture turn text"),
-        "the imported branch's messages render:\n{rendered}"
-    );
-    assert!(
-        rendered.contains("Session cwd not found"),
-        "the missing-cwd confirm renders:\n{rendered}"
-    );
-    assert!(
-        rendered.contains("cwd from session file does not exist"),
-        "the missing-cwd message renders:\n{rendered}"
-    );
-    // The imported branch answers on the fresh session's daemon state.
-    let (client, _events) =
-        eukhe_client::daemon_client::DaemonClient::connect(&supervisor.0.socket)
-            .await
-            .expect("connect supervisor");
-    let last = client
-        .request_ok(DaemonCommand::GetLastAssistantText {
-            id: None,
-            active_session_id: fresh_id.clone(),
-            rest: serde_json::Map::default(),
-        })
-        .await
-        .expect("get last assistant text");
-    assert_eq!(
-        last.get("text").and_then(serde_json::Value::as_str),
-        Some("fixture turn text"),
-        "the imported branch's assistant text answers on the fresh session"
-    );
-    client.close();
-    // The usage error for a missing argument.
-    let options = command_options(
-        &supervisor.0.socket,
-        dir.path(),
-        &session_dir,
-        &script_path,
-        &fresh_id,
-        None,
-    );
-    let plan = eukhe_tui::interactive::HeadlessPlan {
-        steps: vec![eukhe_tui::interactive::HeadlessStep::Submit(
-            "/import".to_string(),
-        )],
-        width: 120,
-        height: 36,
-    };
-    let outcome = eukhe_tui::interactive::run_interactive(
-        options,
-        eukhe_tui::interactive::UiMode::Headless(plan),
-    )
+    .expect("connect supervisor");
+  let last = client
+    .request_ok(DaemonCommand::GetLastAssistantText {
+      id: None,
+      active_session_id: fresh_id.clone(),
+      rest: serde_json::Map::default(),
+    })
     .await
-    .expect("interactive run");
-    assert!(
-        rendered_frames(&outcome).contains("Usage: /import <path.jsonl>"),
-        "the usage error renders"
-    );
+    .expect("get last assistant text");
+  assert_eq!(
+    last.get("text").and_then(serde_json::Value::as_str),
+    Some("fixture turn text"),
+    "the imported branch's assistant text answers on the fresh session"
+  );
+  client.close();
+  // The usage error for a missing argument.
+  let options = command_options(
+    &supervisor.0.socket,
+    dir.path(),
+    &session_dir,
+    &script_path,
+    &fresh_id,
+    None,
+  );
+  let plan = eukhe_tui::interactive::HeadlessPlan {
+    steps: vec![eukhe_tui::interactive::HeadlessStep::Submit(
+      "/import".to_string(),
+    )],
+    width: 120,
+    height: 36,
+  };
+  let outcome = eukhe_tui::interactive::run_interactive(
+    options,
+    eukhe_tui::interactive::UiMode::Headless(plan),
+  )
+  .await
+  .expect("interactive run");
+  assert!(
+    rendered_frames(&outcome).contains("Usage: /import <path.jsonl>"),
+    "the usage error renders"
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -767,185 +763,185 @@ async fn tui_import_replaces_the_session_from_a_fixture() {
 /// and removes it.
 #[tokio::test]
 async fn tui_login_and_logout_run_the_provider_flows() {
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let agent_dir = dir.path().join("agent");
-    let session_dir = agent_dir.join("sessions");
-    std::fs::create_dir_all(&session_dir).expect("session dir");
-    let supervisor = spawn_supervisor(dir.path());
-    let script = serde_json::json!({ "engine": "faux", "responses": [
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let agent_dir = dir.path().join("agent");
+  let session_dir = agent_dir.join("sessions");
+  std::fs::create_dir_all(&session_dir).expect("session dir");
+  let supervisor = spawn_supervisor(dir.path());
+  let script = serde_json::json!({ "engine": "faux", "responses": [
         { "text": "ok" },
     ] });
-    let script_path = dir.path().join("script.json");
-    std::fs::write(&script_path, script.to_string()).expect("write script");
-    let session_id = create_session_via_daemon(
-        &supervisor.0.socket,
-        &script_path,
-        &script,
-        dir.path(),
-        &session_dir,
-    )
-    .await;
-    let auth = Arc::new(ScriptedProviderAuth::new());
-    let auth_view = Arc::clone(&auth);
-    let options = command_options(
-        &supervisor.0.socket,
-        dir.path(),
-        &session_dir,
-        &script_path,
-        &session_id,
-        Some(eukhe_tui::provider_auth::ProviderAuthCommandsHandle(
-            Arc::clone(&auth) as Arc<dyn ProviderAuthCommands>,
-        )),
-    );
-    let plan = eukhe_tui::interactive::HeadlessPlan {
-        steps: vec![
-            // The selector opens; Enter selects the api-key row; the
-            // panel prompt takes the key; Enter stores it.
-            eukhe_tui::interactive::HeadlessStep::Submit("/login".to_string()),
-            enter(),
-            eukhe_tui::interactive::HeadlessStep::Type("sk-test-key".to_string()),
-            enter(),
-            // The logout selector lists the stored credential; Enter
-            // removes it.
-            eukhe_tui::interactive::HeadlessStep::Submit("/logout".to_string()),
-            enter(),
-        ],
-        width: 120,
-        height: 36,
-    };
-    let outcome = eukhe_tui::interactive::run_interactive(
-        options,
-        eukhe_tui::interactive::UiMode::Headless(plan),
-    )
-    .await
-    .expect("interactive run");
-    let rendered = rendered_frames(&outcome);
-    assert!(
-        rendered.contains("Search providers"),
-        "the login menu's search bar renders (the picker grammar, no title):\n{rendered}"
-    );
-    assert!(
-        rendered.contains("OpenAI - api key"),
-        "the provider row renders:\n{rendered}"
-    );
-    assert!(
-        rendered.contains("Enter API key:"),
-        "the panel prompt renders:\n{rendered}"
-    );
-    assert!(
-        rendered.contains("Saved API key for OpenAI. Credentials saved to /agent/auth.json"),
-        "the store status renders:\n{rendered}"
-    );
-    assert!(
-        rendered.contains("Saved Credentials"),
-        "the logout panel renders:\n{rendered}"
-    );
-    assert!(
-        rendered.contains("Removed key from openai (0 left)."),
-        "the removal status renders:\n{rendered}"
-    );
-    assert_eq!(
-        auth_view.calls.lock().unwrap().clone(),
-        vec!["login:openai".to_string(), "logout:openai".to_string()],
-        "the flows ran in order"
-    );
-    assert!(
-        auth_view.stored_keys.lock().unwrap().is_empty(),
-        "the logout removed the stored key"
-    );
+  let script_path = dir.path().join("script.json");
+  std::fs::write(&script_path, script.to_string()).expect("write script");
+  let session_id = create_session_via_daemon(
+    &supervisor.0.socket,
+    &script_path,
+    &script,
+    dir.path(),
+    &session_dir,
+  )
+  .await;
+  let auth = Arc::new(ScriptedProviderAuth::new());
+  let auth_view = Arc::clone(&auth);
+  let options = command_options(
+    &supervisor.0.socket,
+    dir.path(),
+    &session_dir,
+    &script_path,
+    &session_id,
+    Some(eukhe_tui::provider_auth::ProviderAuthCommandsHandle(
+      Arc::clone(&auth) as Arc<dyn ProviderAuthCommands>,
+    )),
+  );
+  let plan = eukhe_tui::interactive::HeadlessPlan {
+    steps: vec![
+      // The selector opens; Enter selects the api-key row; the
+      // panel prompt takes the key; Enter stores it.
+      eukhe_tui::interactive::HeadlessStep::Submit("/login".to_string()),
+      enter(),
+      eukhe_tui::interactive::HeadlessStep::Type("sk-test-key".to_string()),
+      enter(),
+      // The logout selector lists the stored credential; Enter
+      // removes it.
+      eukhe_tui::interactive::HeadlessStep::Submit("/logout".to_string()),
+      enter(),
+    ],
+    width: 120,
+    height: 36,
+  };
+  let outcome = eukhe_tui::interactive::run_interactive(
+    options,
+    eukhe_tui::interactive::UiMode::Headless(plan),
+  )
+  .await
+  .expect("interactive run");
+  let rendered = rendered_frames(&outcome);
+  assert!(
+    rendered.contains("Search providers"),
+    "the login menu's search bar renders (the picker grammar, no title):\n{rendered}"
+  );
+  assert!(
+    rendered.contains("OpenAI - api key"),
+    "the provider row renders:\n{rendered}"
+  );
+  assert!(
+    rendered.contains("Enter API key:"),
+    "the panel prompt renders:\n{rendered}"
+  );
+  assert!(
+    rendered.contains("Saved API key for OpenAI. Credentials saved to /agent/auth.json"),
+    "the store status renders:\n{rendered}"
+  );
+  assert!(
+    rendered.contains("Saved Credentials"),
+    "the logout panel renders:\n{rendered}"
+  );
+  assert!(
+    rendered.contains("Removed key from openai (0 left)."),
+    "the removal status renders:\n{rendered}"
+  );
+  assert_eq!(
+    auth_view.calls.lock().unwrap().clone(),
+    vec!["login:openai".to_string(), "logout:openai".to_string()],
+    "the flows ran in order"
+  );
+  assert!(
+    auth_view.stored_keys.lock().unwrap().is_empty(),
+    "the logout removed the stored key"
+  );
 
-    let auth = Arc::new(ScriptedProviderAuth::new());
-    let options = command_options(
-        &supervisor.0.socket,
-        dir.path(),
-        &session_dir,
-        &script_path,
-        &session_id,
-        Some(eukhe_tui::provider_auth::ProviderAuthCommandsHandle(
-            Arc::clone(&auth) as Arc<dyn ProviderAuthCommands>,
-        )),
-    );
-    let plan = eukhe_tui::interactive::HeadlessPlan {
-        steps: vec![
-            eukhe_tui::interactive::HeadlessStep::Submit("/login arg".to_string()),
-            eukhe_tui::interactive::HeadlessStep::Submit("/logout arg".to_string()),
-        ],
-        width: 120,
-        height: 36,
-    };
-    let outcome = eukhe_tui::interactive::run_interactive(
-        options,
-        eukhe_tui::interactive::UiMode::Headless(plan),
-    )
-    .await
-    .expect("interactive run");
-    let rendered = rendered_frames(&outcome);
-    assert!(
-        rendered.contains("Unknown provider 'arg'. Known: openai"),
-        "an unknown /login provider names the known ones:\n{rendered}"
-    );
-    assert!(
-        rendered.contains("arg has no stored accounts."),
-        "a /logout of a provider without accounts errors:\n{rendered}"
-    );
+  let auth = Arc::new(ScriptedProviderAuth::new());
+  let options = command_options(
+    &supervisor.0.socket,
+    dir.path(),
+    &session_dir,
+    &script_path,
+    &session_id,
+    Some(eukhe_tui::provider_auth::ProviderAuthCommandsHandle(
+      Arc::clone(&auth) as Arc<dyn ProviderAuthCommands>,
+    )),
+  );
+  let plan = eukhe_tui::interactive::HeadlessPlan {
+    steps: vec![
+      eukhe_tui::interactive::HeadlessStep::Submit("/login arg".to_string()),
+      eukhe_tui::interactive::HeadlessStep::Submit("/logout arg".to_string()),
+    ],
+    width: 120,
+    height: 36,
+  };
+  let outcome = eukhe_tui::interactive::run_interactive(
+    options,
+    eukhe_tui::interactive::UiMode::Headless(plan),
+  )
+  .await
+  .expect("interactive run");
+  let rendered = rendered_frames(&outcome);
+  assert!(
+    rendered.contains("Unknown provider 'arg'. Known: openai"),
+    "an unknown /login provider names the known ones:\n{rendered}"
+  );
+  assert!(
+    rendered.contains("arg has no stored accounts."),
+    "a /logout of a provider without accounts errors:\n{rendered}"
+  );
 }
 
 /// `/logout` with an empty store answers the TS status directly, with no
 /// selector.
 #[tokio::test]
 async fn tui_logout_with_no_stored_credentials_reports_the_ts_status() {
-    let dir = tempfile::TempDir::new().expect("temp dir");
-    let agent_dir = dir.path().join("agent");
-    let session_dir = agent_dir.join("sessions");
-    std::fs::create_dir_all(&session_dir).expect("session dir");
-    let supervisor = spawn_supervisor(dir.path());
-    let script = serde_json::json!({ "engine": "faux", "responses": [
+  let dir = tempfile::TempDir::new().expect("temp dir");
+  let agent_dir = dir.path().join("agent");
+  let session_dir = agent_dir.join("sessions");
+  std::fs::create_dir_all(&session_dir).expect("session dir");
+  let supervisor = spawn_supervisor(dir.path());
+  let script = serde_json::json!({ "engine": "faux", "responses": [
         { "text": "ok" },
     ] });
-    let script_path = dir.path().join("script.json");
-    std::fs::write(&script_path, script.to_string()).expect("write script");
-    let session_id = create_session_via_daemon(
-        &supervisor.0.socket,
-        &script_path,
-        &script,
-        dir.path(),
-        &session_dir,
-    )
-    .await;
-    let options = command_options(
-        &supervisor.0.socket,
-        dir.path(),
-        &session_dir,
-        &script_path,
-        &session_id,
-        Some(ScriptedProviderAuth::new().handle()),
-    );
-    let plan = eukhe_tui::interactive::HeadlessPlan {
-        steps: vec![eukhe_tui::interactive::HeadlessStep::Submit(
-            "/logout".to_string(),
-        )],
-        width: 120,
-        height: 36,
-    };
-    let outcome = eukhe_tui::interactive::run_interactive(
-        options,
-        eukhe_tui::interactive::UiMode::Headless(plan),
-    )
-    .await
-    .expect("interactive run");
-    let rendered = rendered_frames(&outcome);
-    // The long status wraps at the frame width; assert its two line
-    // segments.
-    assert!(
+  let script_path = dir.path().join("script.json");
+  std::fs::write(&script_path, script.to_string()).expect("write script");
+  let session_id = create_session_via_daemon(
+    &supervisor.0.socket,
+    &script_path,
+    &script,
+    dir.path(),
+    &session_dir,
+  )
+  .await;
+  let options = command_options(
+    &supervisor.0.socket,
+    dir.path(),
+    &session_dir,
+    &script_path,
+    &session_id,
+    Some(ScriptedProviderAuth::new().handle()),
+  );
+  let plan = eukhe_tui::interactive::HeadlessPlan {
+    steps: vec![eukhe_tui::interactive::HeadlessStep::Submit(
+      "/logout".to_string(),
+    )],
+    width: 120,
+    height: 36,
+  };
+  let outcome = eukhe_tui::interactive::run_interactive(
+    options,
+    eukhe_tui::interactive::UiMode::Headless(plan),
+  )
+  .await
+  .expect("interactive run");
+  let rendered = rendered_frames(&outcome);
+  // The long status wraps at the frame width; assert its two line
+  // segments.
+  assert!(
         rendered.contains("No stored credentials to remove. /logout only removes credentials saved by /login; environment variables and"),
         "the empty-store status head renders:\n{rendered}"
     );
-    assert!(
-        rendered.contains("models.json config are unchanged."),
-        "the empty-store status tail renders:\n{rendered}"
-    );
-    assert!(
-        !rendered.contains("Saved Credentials"),
-        "no selector mounts for an empty store:\n{rendered}"
-    );
+  assert!(
+    rendered.contains("models.json config are unchanged."),
+    "the empty-store status tail renders:\n{rendered}"
+  );
+  assert!(
+    !rendered.contains("Saved Credentials"),
+    "no selector mounts for an empty store:\n{rendered}"
+  );
 }

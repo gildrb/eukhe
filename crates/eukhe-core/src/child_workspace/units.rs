@@ -14,21 +14,21 @@ const CHANGED: u64 = 1;
 /// prefix among `units`; `None` when no unit holds it.
 #[must_use]
 pub fn unit_of(units: &[String], path: &Path) -> Option<usize> {
-    units
-        .iter()
-        .enumerate()
-        .filter(|(_, unit)| path.starts_with(unit.as_str()))
-        .max_by_key(|(_, unit)| Path::new(unit.as_str()).components().count())
-        .map(|(index, _)| index)
+  units
+    .iter()
+    .enumerate()
+    .filter(|(_, unit)| path.starts_with(unit.as_str()))
+    .max_by_key(|(_, unit)| Path::new(unit.as_str()).components().count())
+    .map(|(index, _)| index)
 }
 
 /// The patch of a child that changed `changed`: per unit, `Some(1)` when
 /// the child added, modified or removed a file in it, else `None`.
 #[must_use]
 pub fn unit_patch(units: &[String], changed: &[PathBuf]) -> Patch {
-    let mut patch = vec![None; units.len()];
-    for unit in changed.iter().filter_map(|path| unit_of(units, path)) {
-        patch[unit] = Some(CHANGED);
-    }
-    patch
+  let mut patch = vec![None; units.len()];
+  for unit in changed.iter().filter_map(|path| unit_of(units, path)) {
+    patch[unit] = Some(CHANGED);
+  }
+  patch
 }

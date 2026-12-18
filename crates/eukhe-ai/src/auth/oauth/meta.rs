@@ -16,13 +16,13 @@ use futures::future::BoxFuture;
 use serde_json::Value;
 
 use super::device_code::{
-    poll_oauth_device_code_flow, OAuthDeviceCodePollOptions, OAuthDeviceCodePollResult,
+  poll_oauth_device_code_flow, OAuthDeviceCodePollOptions, OAuthDeviceCodePollResult,
 };
 use super::http::{device_request_signal, fetch, FetchRequest, FetchResponse};
 use super::{positive_number, shared, trusted_http_url};
 use crate::auth::errors::{date_now, js_error};
 use crate::auth::types::{
-    AuthEvent, LoginOptions, OAuthAuth, OAuthCredential, ProviderAuthInteraction,
+  AuthEvent, LoginOptions, OAuthAuth, OAuthCredential, ProviderAuthInteraction,
 };
 use crate::utils::diagnostics::Thrown;
 
@@ -34,229 +34,229 @@ const API_KEY_MINT_URL: &str = "https://api.meta.ai/muse-code/key";
 const API_KEY_LIFETIME_MS: f64 = 24.0 * 60.0 * 60.0 * 1000.0;
 
 struct DeviceAuthorization {
-    device_code: String,
-    user_code: String,
-    verification_uri: String,
-    interval_seconds: Option<f64>,
-    expires_in_seconds: Option<f64>,
+  device_code: String,
+  user_code: String,
+  verification_uri: String,
+  interval_seconds: Option<f64>,
+  expires_in_seconds: Option<f64>,
 }
 
 fn error_detail(json: &Value) -> String {
-    ["error_description", "detail", "message", "error"]
-        .into_iter()
-        .filter_map(|key| json.get(key).and_then(Value::as_str))
-        .map(str::trim)
-        .find(|value| !value.is_empty())
-        .map_or_else(String::new, |value| format!(": {value}"))
+  ["error_description", "detail", "message", "error"]
+    .into_iter()
+    .filter_map(|key| json.get(key).and_then(Value::as_str))
+    .map(str::trim)
+    .find(|value| !value.is_empty())
+    .map_or_else(String::new, |value| format!(": {value}"))
 }
 
 async fn post(request: FetchRequest, signal: &AbortSignal) -> Result<FetchResponse, Thrown> {
-    fetch(request, Some(&device_request_signal(signal))).await
+  fetch(request, Some(&device_request_signal(signal))).await
 }
 
 async fn start_device_authorization(signal: &AbortSignal) -> Result<DeviceAuthorization, Thrown> {
-    let response = post(
-        FetchRequest::post(DEVICE_AUTHORIZATION_URL)
-            .header("Content-Type", "application/x-www-form-urlencoded")
-            .header("Accept", "application/json")
-            .form(&[("client_id", CLIENT_ID)]),
-        signal,
-    )
-    .await?;
-    let json = response.json_container();
-    if !response.ok() {
-        return Err(js_error(format!(
-            "Meta device authorization failed with status {}{}",
-            response.status,
-            error_detail(&json)
-        )));
-    }
-    let verification_uri = trusted_http_url(json.get("verification_uri_complete"))
-        .or_else(|| trusted_http_url(json.get("verification_uri")));
-    match (
-        super::truthy_str(&json, "device_code"),
-        super::truthy_str(&json, "user_code"),
-        verification_uri,
-    ) {
-        (Some(device_code), Some(user_code), Some(verification_uri)) => Ok(DeviceAuthorization {
-            device_code: device_code.to_owned(),
-            user_code: user_code.to_owned(),
-            verification_uri,
-            interval_seconds: positive_number(&json, "interval"),
-            expires_in_seconds: positive_number(&json, "expires_in"),
-        }),
-        _ => Err(js_error(format!(
-            "Invalid Meta device authorization response: {json}"
-        ))),
-    }
+  let response = post(
+    FetchRequest::post(DEVICE_AUTHORIZATION_URL)
+      .header("Content-Type", "application/x-www-form-urlencoded")
+      .header("Accept", "application/json")
+      .form(&[("client_id", CLIENT_ID)]),
+    signal,
+  )
+  .await?;
+  let json = response.json_container();
+  if !response.ok() {
+    return Err(js_error(format!(
+      "Meta device authorization failed with status {}{}",
+      response.status,
+      error_detail(&json)
+    )));
+  }
+  let verification_uri = trusted_http_url(json.get("verification_uri_complete"))
+    .or_else(|| trusted_http_url(json.get("verification_uri")));
+  match (
+    super::truthy_str(&json, "device_code"),
+    super::truthy_str(&json, "user_code"),
+    verification_uri,
+  ) {
+    (Some(device_code), Some(user_code), Some(verification_uri)) => Ok(DeviceAuthorization {
+      device_code: device_code.to_owned(),
+      user_code: user_code.to_owned(),
+      verification_uri,
+      interval_seconds: positive_number(&json, "interval"),
+      expires_in_seconds: positive_number(&json, "expires_in"),
+    }),
+    _ => Err(js_error(format!(
+      "Invalid Meta device authorization response: {json}"
+    ))),
+  }
 }
 
 async fn poll_once(
-    device: &DeviceAuthorization,
-    signal: &AbortSignal,
+  device: &DeviceAuthorization,
+  signal: &AbortSignal,
 ) -> Result<OAuthDeviceCodePollResult<String>, Thrown> {
-    let response = post(
-        FetchRequest::post(DEVICE_TOKEN_URL)
-            .header("Content-Type", "application/x-www-form-urlencoded")
-            .header("Accept", "application/json")
-            .form(&[
-                ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
-                ("device_code", &device.device_code),
-                ("client_id", CLIENT_ID),
-            ]),
-        signal,
-    )
-    .await?;
-    let json = response.json_container();
-    if response.ok() {
-        if let Some(access_token) = super::truthy_str(&json, "access_token") {
-            return Ok(OAuthDeviceCodePollResult::Complete {
-                value: access_token.to_owned(),
-            });
-        }
+  let response = post(
+    FetchRequest::post(DEVICE_TOKEN_URL)
+      .header("Content-Type", "application/x-www-form-urlencoded")
+      .header("Accept", "application/json")
+      .form(&[
+        ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+        ("device_code", &device.device_code),
+        ("client_id", CLIENT_ID),
+      ]),
+    signal,
+  )
+  .await?;
+  let json = response.json_container();
+  if response.ok() {
+    if let Some(access_token) = super::truthy_str(&json, "access_token") {
+      return Ok(OAuthDeviceCodePollResult::Complete {
+        value: access_token.to_owned(),
+      });
     }
-    Ok(match json.get("error").and_then(Value::as_str) {
-        Some("authorization_pending") => OAuthDeviceCodePollResult::Pending,
-        Some("slow_down") => OAuthDeviceCodePollResult::SlowDown {
-            interval_seconds: positive_number(&json, "interval"),
-        },
-        Some("access_denied") => OAuthDeviceCodePollResult::Failed {
-            message: "Meta login was denied.".to_owned(),
-        },
-        Some("expired_token") => OAuthDeviceCodePollResult::Failed {
-            message: "Meta device authorization expired. Please restart login.".to_owned(),
-        },
-        _ => OAuthDeviceCodePollResult::Failed {
-            message: format!(
-                "Meta device token request failed with status {}{}",
-                response.status,
-                error_detail(&json)
-            ),
-        },
-    })
+  }
+  Ok(match json.get("error").and_then(Value::as_str) {
+    Some("authorization_pending") => OAuthDeviceCodePollResult::Pending,
+    Some("slow_down") => OAuthDeviceCodePollResult::SlowDown {
+      interval_seconds: positive_number(&json, "interval"),
+    },
+    Some("access_denied") => OAuthDeviceCodePollResult::Failed {
+      message: "Meta login was denied.".to_owned(),
+    },
+    Some("expired_token") => OAuthDeviceCodePollResult::Failed {
+      message: "Meta device authorization expired. Please restart login.".to_owned(),
+    },
+    _ => OAuthDeviceCodePollResult::Failed {
+      message: format!(
+        "Meta device token request failed with status {}{}",
+        response.status,
+        error_detail(&json)
+      ),
+    },
+  })
 }
 
 async fn poll_for_identity_token(
-    device: &DeviceAuthorization,
-    signal: &AbortSignal,
+  device: &DeviceAuthorization,
+  signal: &AbortSignal,
 ) -> Result<String, Thrown> {
-    poll_oauth_device_code_flow(
-        OAuthDeviceCodePollOptions {
-            interval_seconds: device.interval_seconds,
-            expires_in_seconds: device.expires_in_seconds,
-            wait_before_first_poll: true,
-            signal: signal.clone(),
-        },
-        || poll_once(device, signal),
-    )
-    .await
+  poll_oauth_device_code_flow(
+    OAuthDeviceCodePollOptions {
+      interval_seconds: device.interval_seconds,
+      expires_in_seconds: device.expires_in_seconds,
+      wait_before_first_poll: true,
+      signal: signal.clone(),
+    },
+    || poll_once(device, signal),
+  )
+  .await
 }
 
 /// Exchange an identity token for a Model API key. Keys are valid for about a day.
 async fn mint_api_key(
-    identity_token: &str,
-    signal: &AbortSignal,
+  identity_token: &str,
+  signal: &AbortSignal,
 ) -> Result<OAuthCredential, Thrown> {
-    let response = post(
-        FetchRequest::post(API_KEY_MINT_URL)
-            .header("Accept", "application/json")
-            .header("Authorization", format!("Bearer {identity_token}"))
-            .header("Content-Type", "application/json")
-            .header("x-api-version", "1.0.0")
-            .body("{}"),
-        signal,
-    )
-    .await?;
-    let json = response.json_container();
-    if matches!(response.status, 401 | 403) {
-        // Identity token is not renewable (see module docs); only a fresh device flow helps.
-        return Err(js_error(format!(
-            "Meta session expired (status {}). Run `/login meta` to sign in again.{}",
-            response.status,
-            error_detail(&json)
-        )));
-    }
-    if !response.ok() {
-        return Err(js_error(format!(
-            "Meta API key mint failed with status {}{}",
-            response.status,
-            error_detail(&json)
-        )));
-    }
-    let Some(api_key) = super::truthy_str(&json, "api_key") else {
-        let setup = trusted_http_url(json.get("action_url"))
-            .map_or_default(|url| format!(" Complete setup at {url}"));
-        return Err(js_error(format!("Meta did not issue an API key.{setup}")));
-    };
-    Ok(OAuthCredential::new(
-        identity_token,
-        api_key,
-        date_now() + API_KEY_LIFETIME_MS,
-    ))
+  let response = post(
+    FetchRequest::post(API_KEY_MINT_URL)
+      .header("Accept", "application/json")
+      .header("Authorization", format!("Bearer {identity_token}"))
+      .header("Content-Type", "application/json")
+      .header("x-api-version", "1.0.0")
+      .body("{}"),
+    signal,
+  )
+  .await?;
+  let json = response.json_container();
+  if matches!(response.status, 401 | 403) {
+    // Identity token is not renewable (see module docs); only a fresh device flow helps.
+    return Err(js_error(format!(
+      "Meta session expired (status {}). Run `/login meta` to sign in again.{}",
+      response.status,
+      error_detail(&json)
+    )));
+  }
+  if !response.ok() {
+    return Err(js_error(format!(
+      "Meta API key mint failed with status {}{}",
+      response.status,
+      error_detail(&json)
+    )));
+  }
+  let Some(api_key) = super::truthy_str(&json, "api_key") else {
+    let setup = trusted_http_url(json.get("action_url"))
+      .map_or_default(|url| format!(" Complete setup at {url}"));
+    return Err(js_error(format!("Meta did not issue an API key.{setup}")));
+  };
+  Ok(OAuthCredential::new(
+    identity_token,
+    api_key,
+    date_now() + API_KEY_LIFETIME_MS,
+  ))
 }
 
 async fn login_meta(interaction: &ProviderAuthInteraction) -> Result<OAuthCredential, Thrown> {
-    let result = async {
-        let device = start_device_authorization(&interaction.signal).await?;
-        interaction.notify(AuthEvent::DeviceCode {
-            user_code: device.user_code.clone(),
-            verification_uri: device.verification_uri.clone(),
-            interval_seconds: device.interval_seconds,
-            expires_in_seconds: device.expires_in_seconds,
-        });
-        let identity_token = poll_for_identity_token(&device, &interaction.signal).await?;
-        interaction.notify(AuthEvent::Progress {
-            message: "Enabling Meta Model API access...".to_owned(),
-        });
-        mint_api_key(&identity_token, &interaction.signal).await
+  let result = async {
+    let device = start_device_authorization(&interaction.signal).await?;
+    interaction.notify(AuthEvent::DeviceCode {
+      user_code: device.user_code.clone(),
+      verification_uri: device.verification_uri.clone(),
+      interval_seconds: device.interval_seconds,
+      expires_in_seconds: device.expires_in_seconds,
+    });
+    let identity_token = poll_for_identity_token(&device, &interaction.signal).await?;
+    interaction.notify(AuthEvent::Progress {
+      message: "Enabling Meta Model API access...".to_owned(),
+    });
+    mint_api_key(&identity_token, &interaction.signal).await
+  }
+  .await;
+  // An in-flight fetch fails with the abort reason; the login UI matches on this message.
+  result.map_err(|error| {
+    if interaction.signal.aborted() {
+      js_error("Login cancelled")
+    } else {
+      error
     }
-    .await;
-    // An in-flight fetch fails with the abort reason; the login UI matches on this message.
-    result.map_err(|error| {
-        if interaction.signal.aborted() {
-            js_error("Login cancelled")
-        } else {
-            error
-        }
-    })
+  })
 }
 
 struct MetaOAuth;
 
 impl OAuthAuth for MetaOAuth {
-    fn name(&self) -> &'static str {
-        "Meta (Muse subscription)"
-    }
+  fn name(&self) -> &'static str {
+    "Meta (Muse subscription)"
+  }
 
-    fn is_subscription(&self) -> Option<bool> {
-        Some(true)
-    }
+  fn is_subscription(&self) -> Option<bool> {
+    Some(true)
+  }
 
-    fn login_label(&self) -> Option<&'static str> {
-        Some("Sign in with Meta")
-    }
+  fn login_label(&self) -> Option<&'static str> {
+    Some("Sign in with Meta")
+  }
 
-    fn login(
-        &self,
-        interaction: ProviderAuthInteraction,
-        _options: Option<LoginOptions>,
-    ) -> BoxFuture<'_, Result<OAuthCredential, Thrown>> {
-        Box::pin(async move { login_meta(&interaction).await })
-    }
+  fn login(
+    &self,
+    interaction: ProviderAuthInteraction,
+    _options: Option<LoginOptions>,
+  ) -> BoxFuture<'_, Result<OAuthCredential, Thrown>> {
+    Box::pin(async move { login_meta(&interaction).await })
+  }
 
-    fn refresh(
-        &self,
-        credential: OAuthCredential,
-        signal: AbortSignal,
-    ) -> BoxFuture<'_, Result<OAuthCredential, Thrown>> {
-        Box::pin(async move { mint_api_key(&credential.refresh, &signal).await })
-    }
+  fn refresh(
+    &self,
+    credential: OAuthCredential,
+    signal: AbortSignal,
+  ) -> BoxFuture<'_, Result<OAuthCredential, Thrown>> {
+    Box::pin(async move { mint_api_key(&credential.refresh, &signal).await })
+  }
 }
 
 /// The Meta (Muse subscription) OAuth flow (`metaOAuth`).
 #[must_use]
 pub fn meta_oauth() -> Arc<dyn OAuthAuth> {
-    shared(MetaOAuth)
+  shared(MetaOAuth)
 }
 
 #[cfg(test)]

@@ -9,16 +9,16 @@ use super::format;
 use super::{validate_tool_arguments, JsErrorKind, ValidationError};
 
 enum Expected {
-    Ok(&'static str),
-    Invalid(&'static str),
-    Thrown(JsErrorKind, &'static str),
+  Ok(&'static str),
+  Invalid(&'static str),
+  Thrown(JsErrorKind, &'static str),
 }
 
 struct Case {
-    name: &'static str,
-    schema: &'static str,
-    args: &'static str,
-    expected: Expected,
+  name: &'static str,
+  schema: &'static str,
+  args: &'static str,
+  expected: Expected,
 }
 
 const CASES: &[Case] = &[
@@ -733,161 +733,161 @@ const CASES: &[Case] = &[
 ];
 
 fn parse(text: &str) -> JsonValue {
-    serde_json::from_str(text).unwrap_or_else(|error| panic!("invalid JSON {text}: {error}"))
+  serde_json::from_str(text).unwrap_or_else(|error| panic!("invalid JSON {text}: {error}"))
 }
 
 #[test]
 fn validate_tool_arguments_matches_node() {
-    for case in CASES {
-        let tool = Tool {
-            name: "echo".to_owned(),
-            description: "Echo tool".to_owned(),
-            parameters: parse(case.schema).into(),
-            constrained_sampling: None,
-            priority: 0,
-        };
-        let JsonValue::Object(arguments) = parse(case.args) else {
-            panic!("{}: arguments are an object", case.name);
-        };
-        let call = ToolCall {
-            id: "tool-1".to_owned(),
-            name: "echo".to_owned(),
-            arguments,
-            ..ToolCall::default()
-        };
-        let actual = validate_tool_arguments(&tool, &call);
-        let expected = match case.expected {
-            Expected::Ok(value) => Ok(parse(value)),
-            Expected::Invalid(message) => Err(ValidationError::InvalidArguments {
-                message: message.to_owned(),
-            }),
-            Expected::Thrown(kind, message) => Err(ValidationError::Thrown {
-                kind,
-                message: message.to_owned(),
-            }),
-        };
-        assert_eq!(actual, expected, "case {}", case.name);
-        // Key order is observable (`JSON.stringify` of the result). The
-        // equality assert above leaves both results in the same variant, so
-        // each side serializes to `None` (Err) or `Some` (Ok) alike.
-        let serialized = |result: &Result<JsonValue, ValidationError>| {
-            result
-                .as_ref()
-                .ok()
-                .map(|value| serde_json::to_string(value).unwrap_or_default())
-        };
-        assert_eq!(
-            serialized(&actual),
-            serialized(&expected),
-            "case {}",
-            case.name
-        );
-    }
+  for case in CASES {
+    let tool = Tool {
+      name: "echo".to_owned(),
+      description: "Echo tool".to_owned(),
+      parameters: parse(case.schema).into(),
+      constrained_sampling: None,
+      priority: 0,
+    };
+    let JsonValue::Object(arguments) = parse(case.args) else {
+      panic!("{}: arguments are an object", case.name);
+    };
+    let call = ToolCall {
+      id: "tool-1".to_owned(),
+      name: "echo".to_owned(),
+      arguments,
+      ..ToolCall::default()
+    };
+    let actual = validate_tool_arguments(&tool, &call);
+    let expected = match case.expected {
+      Expected::Ok(value) => Ok(parse(value)),
+      Expected::Invalid(message) => Err(ValidationError::InvalidArguments {
+        message: message.to_owned(),
+      }),
+      Expected::Thrown(kind, message) => Err(ValidationError::Thrown {
+        kind,
+        message: message.to_owned(),
+      }),
+    };
+    assert_eq!(actual, expected, "case {}", case.name);
+    // Key order is observable (`JSON.stringify` of the result). The
+    // equality assert above leaves both results in the same variant, so
+    // each side serializes to `None` (Err) or `Some` (Ok) alike.
+    let serialized = |result: &Result<JsonValue, ValidationError>| {
+      result
+        .as_ref()
+        .ok()
+        .map(|value| serde_json::to_string(value).unwrap_or_default())
+    };
+    assert_eq!(
+      serialized(&actual),
+      serialized(&expected),
+      "case {}",
+      case.name
+    );
+  }
 }
 
 const FORMATS: &[(&str, &str, bool)] = &[
-    ("date", "2020-02-29", true),
-    ("date", "2021-02-29", false),
-    ("date", "2020-13-01", false),
-    ("date", "0000-01-01", true),
-    ("date-time", "2020-12-12T20:20:40+00:00", true),
-    ("date-time", "2020-12-12t20:20:40z", true),
-    ("date-time", "2020-12-12T20:20:40", false),
-    ("date-time", "2020-12-12T20:20:40.123Z", true),
-    ("time", "23:59:60Z", true),
-    ("time", "22:59:60Z", false),
-    ("time", "23:59:60+01:00", false),
-    ("time", "22:59:60-01:00", true),
-    ("time", "24:00:00Z", false),
-    ("time", "12:00:00+24:00", false),
-    ("duration", "P1Y2M", true),
-    ("duration", "PT", false),
-    ("duration", "P1W", true),
-    ("email", "a@b.co", true),
-    ("email", "a@", false),
-    ("email", "\"quoted\"@x.org", true),
-    ("email", "\u{17f}@x.org", false),
-    ("email", "A@B.CO", true),
-    (
-        "idn-email",
-        "\u{7528}\u{6237}@\u{4f8b}\u{5b50}.\u{5e7f}\u{544a}",
-        true,
-    ),
-    ("idn-email", "a@-b.c", false),
-    ("hostname", "example.com", true),
-    ("hostname", "xn--mnchen-3ya.de", true),
-    ("hostname", "example.com.", false),
-    ("hostname", "-bad.com", false),
-    ("hostname", "ab--c.com", false),
-    (
-        "hostname",
-        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        false,
-    ),
-    ("hostname", "xn--a", false),
-    ("hostname", "XN--MNCHEN-3YA.de", true),
-    ("idn-hostname", "m\u{fc}nchen.de", true),
-    (
-        "idn-hostname",
-        "\u{4f8b}\u{3048}.\u{30c6}\u{30b9}\u{30c8}",
-        true,
-    ),
-    ("idn-hostname", "a b", false),
-    ("idn-hostname", "l\u{b7}a", false),
-    ("idn-hostname", "l\u{b7}l", true),
-    (
-        "idn-hostname",
-        "\u{ff45}\u{ff58}\u{ff41}\u{ff4d}\u{ff50}\u{ff4c}\u{ff45}\u{3002}com",
-        true,
-    ),
-    ("idn-hostname", "\u{5e9}\u{5dc}\u{5d5}\u{5dd}.com", true),
-    ("idn-hostname", "a\u{200d}b", false),
-    ("idn-hostname", "\u{300}a", false),
-    ("idn-hostname", "xn--4gbrim.xn--ygbi2ammx", true),
-    ("ipv4", "192.168.0.1", true),
-    ("ipv4", "256.1.1.1", false),
-    ("ipv6", "::1", true),
-    ("ipv6", "1:2:3:4:5:6:7:8:9", false),
-    ("ipv6", "::FFFF:1.2.3.4", true),
-    ("uuid", "123e4567-e89b-12d3-a456-426614174000", true),
-    ("uuid", "123E4567-E89B-12D3-A456-426614174000", true),
-    ("uuid", "nope", false),
-    ("uri", "https://example.com/a?b#c", true),
-    ("uri", "relative/path", false),
-    ("uri", "urn:isbn:0451450523", true),
-    ("uri", "http://[::1]:80/", true),
-    ("uri-reference", "relative/path", true),
-    ("uri-reference", "#frag", true),
-    ("uri-reference", "http://exa mple.com", false),
-    ("uri-template", "http://example.com/{id}", true),
-    ("uri-template", "http://example.com/{id", false),
-    ("url", "https://example.com", true),
-    ("url", "not a url", false),
-    ("url", "mailto:x@y.z", true),
-    ("iri", "http://[vF.addr]/x", true),
-    ("iri", "http://\u{4f8b}\u{3048}.jp/\u{30d1}\u{30b9}", true),
-    ("iri", "http://a b", false),
-    ("iri", "http://x/%zz", false),
-    ("iri-reference", "//\u{4f8b}\u{3048}.jp", true),
-    ("iri-reference", "http//x", false),
-    ("iri-reference", "a\\b", false),
-    ("regex", "(a", false),
-    ("regex", "\\p{L}+", true),
-    ("regex", "(?<=a)b", true),
-    ("json-pointer", "/a~1b", true),
-    ("json-pointer", "a", false),
-    ("json-pointer-uri-fragment", "#/a%20b", true),
-    ("relative-json-pointer", "0#", true),
-    ("relative-json-pointer", "01", false),
+  ("date", "2020-02-29", true),
+  ("date", "2021-02-29", false),
+  ("date", "2020-13-01", false),
+  ("date", "0000-01-01", true),
+  ("date-time", "2020-12-12T20:20:40+00:00", true),
+  ("date-time", "2020-12-12t20:20:40z", true),
+  ("date-time", "2020-12-12T20:20:40", false),
+  ("date-time", "2020-12-12T20:20:40.123Z", true),
+  ("time", "23:59:60Z", true),
+  ("time", "22:59:60Z", false),
+  ("time", "23:59:60+01:00", false),
+  ("time", "22:59:60-01:00", true),
+  ("time", "24:00:00Z", false),
+  ("time", "12:00:00+24:00", false),
+  ("duration", "P1Y2M", true),
+  ("duration", "PT", false),
+  ("duration", "P1W", true),
+  ("email", "a@b.co", true),
+  ("email", "a@", false),
+  ("email", "\"quoted\"@x.org", true),
+  ("email", "\u{17f}@x.org", false),
+  ("email", "A@B.CO", true),
+  (
+    "idn-email",
+    "\u{7528}\u{6237}@\u{4f8b}\u{5b50}.\u{5e7f}\u{544a}",
+    true,
+  ),
+  ("idn-email", "a@-b.c", false),
+  ("hostname", "example.com", true),
+  ("hostname", "xn--mnchen-3ya.de", true),
+  ("hostname", "example.com.", false),
+  ("hostname", "-bad.com", false),
+  ("hostname", "ab--c.com", false),
+  (
+    "hostname",
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    false,
+  ),
+  ("hostname", "xn--a", false),
+  ("hostname", "XN--MNCHEN-3YA.de", true),
+  ("idn-hostname", "m\u{fc}nchen.de", true),
+  (
+    "idn-hostname",
+    "\u{4f8b}\u{3048}.\u{30c6}\u{30b9}\u{30c8}",
+    true,
+  ),
+  ("idn-hostname", "a b", false),
+  ("idn-hostname", "l\u{b7}a", false),
+  ("idn-hostname", "l\u{b7}l", true),
+  (
+    "idn-hostname",
+    "\u{ff45}\u{ff58}\u{ff41}\u{ff4d}\u{ff50}\u{ff4c}\u{ff45}\u{3002}com",
+    true,
+  ),
+  ("idn-hostname", "\u{5e9}\u{5dc}\u{5d5}\u{5dd}.com", true),
+  ("idn-hostname", "a\u{200d}b", false),
+  ("idn-hostname", "\u{300}a", false),
+  ("idn-hostname", "xn--4gbrim.xn--ygbi2ammx", true),
+  ("ipv4", "192.168.0.1", true),
+  ("ipv4", "256.1.1.1", false),
+  ("ipv6", "::1", true),
+  ("ipv6", "1:2:3:4:5:6:7:8:9", false),
+  ("ipv6", "::FFFF:1.2.3.4", true),
+  ("uuid", "123e4567-e89b-12d3-a456-426614174000", true),
+  ("uuid", "123E4567-E89B-12D3-A456-426614174000", true),
+  ("uuid", "nope", false),
+  ("uri", "https://example.com/a?b#c", true),
+  ("uri", "relative/path", false),
+  ("uri", "urn:isbn:0451450523", true),
+  ("uri", "http://[::1]:80/", true),
+  ("uri-reference", "relative/path", true),
+  ("uri-reference", "#frag", true),
+  ("uri-reference", "http://exa mple.com", false),
+  ("uri-template", "http://example.com/{id}", true),
+  ("uri-template", "http://example.com/{id", false),
+  ("url", "https://example.com", true),
+  ("url", "not a url", false),
+  ("url", "mailto:x@y.z", true),
+  ("iri", "http://[vF.addr]/x", true),
+  ("iri", "http://\u{4f8b}\u{3048}.jp/\u{30d1}\u{30b9}", true),
+  ("iri", "http://a b", false),
+  ("iri", "http://x/%zz", false),
+  ("iri-reference", "//\u{4f8b}\u{3048}.jp", true),
+  ("iri-reference", "http//x", false),
+  ("iri-reference", "a\\b", false),
+  ("regex", "(a", false),
+  ("regex", "\\p{L}+", true),
+  ("regex", "(?<=a)b", true),
+  ("json-pointer", "/a~1b", true),
+  ("json-pointer", "a", false),
+  ("json-pointer-uri-fragment", "#/a%20b", true),
+  ("relative-json-pointer", "0#", true),
+  ("relative-json-pointer", "01", false),
 ];
 
 #[test]
 fn format_test_matches_node() {
-    for (name, value, expected) in FORMATS {
-        assert_eq!(
-            format::test(name, value),
-            *expected,
-            "format {name} {value:?}"
-        );
-    }
+  for (name, value, expected) in FORMATS {
+    assert_eq!(
+      format::test(name, value),
+      *expected,
+      "format {name} {value:?}"
+    );
+  }
 }

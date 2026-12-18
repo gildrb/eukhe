@@ -10,143 +10,143 @@ use crate::Entry;
 /// holds for a name when one of its rules does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NameRule {
-    /// The name holds one of these as a part.
-    Contains(Vec<String>),
-    /// The name is one of these.
-    Is(Vec<String>),
-    /// The name begins with one of these.
-    Starts(Vec<String>),
-    /// The name holds the first, and after it, on the same line (no line
-    /// feed between), the second.
-    Then(String, String),
-    /// The name begins with one of `after`, then a run of ASCII digits
-    /// that, after its leading zeros, has two or more digits or one digit
-    /// not below `at_least` (for `at_least` 1-9: a number at least
-    /// `at_least`); with `whole`, the run ends the name or a `-` follows it.
-    Number {
-        after: Vec<String>,
-        at_least: u8,
-        whole: bool,
-    },
-    /// The part of the name after its last `/` (the whole name when it has
-    /// none) begins with one of these.
-    SegmentStarts(Vec<String>),
+  /// The name holds one of these as a part.
+  Contains(Vec<String>),
+  /// The name is one of these.
+  Is(Vec<String>),
+  /// The name begins with one of these.
+  Starts(Vec<String>),
+  /// The name holds the first, and after it, on the same line (no line
+  /// feed between), the second.
+  Then(String, String),
+  /// The name begins with one of `after`, then a run of ASCII digits
+  /// that, after its leading zeros, has two or more digits or one digit
+  /// not below `at_least` (for `at_least` 1-9: a number at least
+  /// `at_least`); with `whole`, the run ends the name or a `-` follows it.
+  Number {
+    after: Vec<String>,
+    at_least: u8,
+    whole: bool,
+  },
+  /// The part of the name after its last `/` (the whole name when it has
+  /// none) begins with one of these.
+  SegmentStarts(Vec<String>),
 }
 
 /// Per group of names (in order), per rule set (in order): whether one
 /// rule of the set holds for one name of the group.
 #[must_use]
 pub fn holds(sets: &[&[NameRule]], groups: &[&[String]]) -> Vec<bool> {
-    let mut request = Writer::new();
-    request.tag(0).count(sets.len());
-    for set in sets {
-        request.count(set.len());
-        for rule in *set {
-            put_rule(&mut request, rule);
-        }
+  let mut request = Writer::new();
+  request.tag(0).count(sets.len());
+  for set in sets {
+    request.count(set.len());
+    for rule in *set {
+      put_rule(&mut request, rule);
     }
-    request.list(groups, |w, group| {
-        put_strs(w, group);
-    });
-    Entry::ModelName.evaluate(&mut request, |reader| reader.list(crate::wire::read_bool))
+  }
+  request.list(groups, |w, group| {
+    put_strs(w, group);
+  });
+  Entry::ModelName.evaluate(&mut request, |reader| reader.list(crate::wire::read_bool))
 }
 
 fn put_rule(request: &mut Writer, rule: &NameRule) {
-    match rule {
-        NameRule::Contains(parts) => {
-            request.tag(0);
-            put_strs(request, parts);
-        }
-        NameRule::Is(names) => {
-            request.tag(1);
-            put_strs(request, names);
-        }
-        NameRule::Starts(heads) => {
-            request.tag(2);
-            put_strs(request, heads);
-        }
-        NameRule::Then(first, second) => {
-            request.tag(3).prefix(first).prefix(second);
-        }
-        NameRule::Number {
-            after,
-            at_least,
-            whole,
-        } => {
-            request.tag(4);
-            put_strs(request, after);
-            request.nat(u64::from(*at_least)).bool(*whole);
-        }
-        NameRule::SegmentStarts(heads) => {
-            request.tag(5);
-            put_strs(request, heads);
-        }
+  match rule {
+    NameRule::Contains(parts) => {
+      request.tag(0);
+      put_strs(request, parts);
     }
+    NameRule::Is(names) => {
+      request.tag(1);
+      put_strs(request, names);
+    }
+    NameRule::Starts(heads) => {
+      request.tag(2);
+      put_strs(request, heads);
+    }
+    NameRule::Then(first, second) => {
+      request.tag(3).prefix(first).prefix(second);
+    }
+    NameRule::Number {
+      after,
+      at_least,
+      whole,
+    } => {
+      request.tag(4);
+      put_strs(request, after);
+      request.nat(u64::from(*at_least)).bool(*whole);
+    }
+    NameRule::SegmentStarts(heads) => {
+      request.tag(5);
+      put_strs(request, heads);
+    }
+  }
 }
 
 fn put_strs(request: &mut Writer, texts: &[String]) {
-    request.list(texts, |w, text| {
-        w.prefix(text);
-    });
+  request.list(texts, |w, text| {
+    w.prefix(text);
+  });
 }
 
 /// Each text with every maximal run of separators (a Unicode `White_Space`
 /// char, `_`, `.` or `:`) replaced by one `-`.
 #[must_use]
 pub fn dash(texts: &[&str]) -> Vec<String> {
-    let mut request = Writer::new();
-    request.tag(1).count(texts.len());
-    for text in texts {
-        request.prefix(text);
-    }
-    Entry::ModelName.evaluate(&mut request, |reader| reader.list(crate::wire::read_string))
+  let mut request = Writer::new();
+  request.tag(1).count(texts.len());
+  for text in texts {
+    request.prefix(text);
+  }
+  Entry::ModelName.evaluate(&mut request, |reader| reader.list(crate::wire::read_string))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+  use super::*;
 
-    fn strs(xs: &[&str]) -> Vec<String> {
-        xs.iter().map(|x| (*x).to_owned()).collect()
-    }
+  fn strs(xs: &[&str]) -> Vec<String> {
+    xs.iter().map(|x| (*x).to_owned()).collect()
+  }
 
-    /// The verdicts come from the compiled core, group-major: every rule
-    /// kind on a hit and a miss.
-    #[test]
-    fn the_core_reads_the_name_rules() {
-        let sets: [&[NameRule]; 6] = [
-            &[NameRule::Contains(strs(&["opus-4-6"]))],
-            &[NameRule::Is(strs(&["gpt-5.4", "gpt-5.5"]))],
-            &[NameRule::Then("claude".into(), "-4-".into())],
-            &[NameRule::Number {
-                after: strs(&["gpt-5."]),
-                at_least: 6,
-                whole: true,
-            }],
-            &[NameRule::SegmentStarts(strs(&["qwen", "qwq"]))],
-            &[NameRule::Starts(strs(&["gemini-2"]))],
-        ];
-        let hit = strs(&["x/claude-opus-4-6", "gpt-5.5"]);
-        let miss = strs(&["gpt-5.10.1", "qwen/llama-4-claude"]);
-        assert_eq!(
-            holds(&sets, &[&hit, &miss]),
-            [
-                true, true, true, false, false, false, //
-                false, false, false, false, false, false,
-            ]
-        );
-        let more = strs(&["vendor/qwq-32b", "gpt-5.010-mini", "gemini-2.5"]);
-        assert_eq!(
-            holds(&sets, &[&more]),
-            [false, false, false, true, true, true]
-        );
-    }
+  /// The verdicts come from the compiled core, group-major: every rule
+  /// kind on a hit and a miss.
+  #[test]
+  fn the_core_reads_the_name_rules() {
+    let sets: [&[NameRule]; 6] = [
+      &[NameRule::Contains(strs(&["opus-4-6"]))],
+      &[NameRule::Is(strs(&["gpt-5.4", "gpt-5.5"]))],
+      &[NameRule::Then("claude".into(), "-4-".into())],
+      &[NameRule::Number {
+        after: strs(&["gpt-5."]),
+        at_least: 6,
+        whole: true,
+      }],
+      &[NameRule::SegmentStarts(strs(&["qwen", "qwq"]))],
+      &[NameRule::Starts(strs(&["gemini-2"]))],
+    ];
+    let hit = strs(&["x/claude-opus-4-6", "gpt-5.5"]);
+    let miss = strs(&["gpt-5.10.1", "qwen/llama-4-claude"]);
+    assert_eq!(
+      holds(&sets, &[&hit, &miss]),
+      [
+        true, true, true, false, false, false, //
+        false, false, false, false, false, false,
+      ]
+    );
+    let more = strs(&["vendor/qwq-32b", "gpt-5.010-mini", "gemini-2.5"]);
+    assert_eq!(
+      holds(&sets, &[&more]),
+      [false, false, false, true, true, true]
+    );
+  }
 
-    #[test]
-    fn the_core_dashes_separator_runs() {
-        assert_eq!(
-            dash(&["claude 3.5:_sonnet", "a\u{3000}b", "plain"]),
-            ["claude-3-5-sonnet", "a-b", "plain"]
-        );
-    }
+  #[test]
+  fn the_core_dashes_separator_runs() {
+    assert_eq!(
+      dash(&["claude 3.5:_sonnet", "a\u{3000}b", "plain"]),
+      ["claude-3-5-sonnet", "a-b", "plain"]
+    );
+  }
 }

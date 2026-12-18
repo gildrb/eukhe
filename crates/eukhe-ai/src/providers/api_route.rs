@@ -16,42 +16,42 @@ pub type Route = fn(&Model) -> Option<Model>;
 /// `default` with the models `route` matches moved to `target`.
 #[must_use]
 pub fn routed_streams(
-    default: ProviderStreams,
-    target: ProviderStreams,
-    route: Route,
+  default: ProviderStreams,
+  target: ProviderStreams,
+  route: Route,
 ) -> ProviderStreams {
-    let default_stream = default.stream;
-    let default_simple = default.stream_simple;
-    let target_stream = target.stream;
-    let target_simple = target.stream_simple;
-    ProviderStreams {
-        stream: Arc::new(move |model, context, options| match route(model) {
-            Some(routed) => target_stream(&routed, context, options),
-            None => default_stream(model, context, options),
-        }),
-        stream_simple: Arc::new(move |model, context, options| match route(model) {
-            Some(routed) => target_simple(&routed, context, options),
-            None => default_simple(model, context, options),
-        }),
-        fetch_deferred: None,
-        cancel_deferred: None,
-    }
+  let default_stream = default.stream;
+  let default_simple = default.stream_simple;
+  let target_stream = target.stream;
+  let target_simple = target.stream_simple;
+  ProviderStreams {
+    stream: Arc::new(move |model, context, options| match route(model) {
+      Some(routed) => target_stream(&routed, context, options),
+      None => default_stream(model, context, options),
+    }),
+    stream_simple: Arc::new(move |model, context, options| match route(model) {
+      Some(routed) => target_simple(&routed, context, options),
+      None => default_simple(model, context, options),
+    }),
+    fetch_deferred: None,
+    cancel_deferred: None,
+  }
 }
 
 /// `target` for every model of a catalog API, each request's model
 /// rewritten by `rewrite` first.
 #[must_use]
 pub fn moved_streams(target: ProviderStreams, rewrite: fn(&Model) -> Model) -> ProviderStreams {
-    let target_stream = target.stream;
-    let target_simple = target.stream_simple;
-    ProviderStreams {
-        stream: Arc::new(move |model, context, options| {
-            target_stream(&rewrite(model), context, options)
-        }),
-        stream_simple: Arc::new(move |model, context, options| {
-            target_simple(&rewrite(model), context, options)
-        }),
-        fetch_deferred: None,
-        cancel_deferred: None,
-    }
+  let target_stream = target.stream;
+  let target_simple = target.stream_simple;
+  ProviderStreams {
+    stream: Arc::new(move |model, context, options| {
+      target_stream(&rewrite(model), context, options)
+    }),
+    stream_simple: Arc::new(move |model, context, options| {
+      target_simple(&rewrite(model), context, options)
+    }),
+    fetch_deferred: None,
+    cancel_deferred: None,
+  }
 }

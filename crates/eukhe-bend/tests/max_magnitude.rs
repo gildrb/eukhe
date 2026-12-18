@@ -36,151 +36,152 @@ use eukhe_bend::{call, Entry, Stepper};
 const FILE_VAR: &str = "EUKHE_MAX_MAGNITUDE_FILE";
 
 fn data_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/max_magnitude")
+  Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/max_magnitude")
 }
 
 /// The entries of `bend/core_entries.txt`: area name to id.
 fn entry_ids() -> BTreeMap<String, u32> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bend/core_entries.txt");
-    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    text.lines()
-        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
-        .map(|l| {
-            let (id, area) = l
-                .split_once(' ')
-                .unwrap_or_else(|| panic!("core_entries.txt: {l:?}"));
-            let id = id
-                .parse()
-                .unwrap_or_else(|e| panic!("core_entries.txt: {l:?}: {e}"));
-            (area.to_owned(), id)
-        })
-        .collect()
+  let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bend/core_entries.txt");
+  let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+  text
+    .lines()
+    .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+    .map(|l| {
+      let (id, area) = l
+        .split_once(' ')
+        .unwrap_or_else(|| panic!("core_entries.txt: {l:?}"));
+      let id = id
+        .parse()
+        .unwrap_or_else(|e| panic!("core_entries.txt: {l:?}: {e}"));
+      (area.to_owned(), id)
+    })
+    .collect()
 }
 
 fn expand(raw: &str) -> String {
-    let text = raw
-        .replace("{MAX}", &NAT_MAX.to_string())
-        .replace("{U32MAX}", &u32::MAX.to_string())
-        .replace("{LONG}", "999999999999999");
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars();
-    while let Some(c) = chars.next() {
-        if c == '\\' {
-            match chars.next() {
-                Some('n') => out.push('\n'),
-                Some('\\') => out.push('\\'),
-                other => panic!("max_magnitude: unknown escape \\{other:?} in {raw:?}"),
-            }
-        } else {
-            out.push(c);
-        }
+  let text = raw
+    .replace("{MAX}", &NAT_MAX.to_string())
+    .replace("{U32MAX}", &u32::MAX.to_string())
+    .replace("{LONG}", "999999999999999");
+  let mut out = String::with_capacity(text.len());
+  let mut chars = text.chars();
+  while let Some(c) = chars.next() {
+    if c == '\\' {
+      match chars.next() {
+        Some('n') => out.push('\n'),
+        Some('\\') => out.push('\\'),
+        other => panic!("max_magnitude: unknown escape \\{other:?} in {raw:?}"),
+      }
+    } else {
+      out.push(c);
     }
-    out
+  }
+  out
 }
 
 /// Runs the steps of one area file in this process.
 fn run_area(path: &Path) {
-    let area = path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or_else(|| panic!("{}: no area name", path.display()));
-    let id = *entry_ids()
-        .get(area)
-        .unwrap_or_else(|| panic!("{area}: not in bend/core_entries.txt"));
-    let entry = *Entry::ALL
-        .iter()
-        .find(|e| e.id() == id)
-        .unwrap_or_else(|| panic!("{area}: id {id} is no Entry"));
-    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    let mut stepper: Option<Stepper> = None;
-    let mut steps = 0;
-    for (n, line) in text.lines().enumerate() {
-        if line.starts_with('#') || line.trim().is_empty() {
-            continue;
-        }
-        let (kind, raw) = line
-            .split_once(' ')
-            .unwrap_or_else(|| panic!("{area}:{}: no input", n + 1));
-        let input = expand(raw);
-        let (action, refused) = match kind.strip_prefix("refuse") {
-            Some("") => ("call", true),
-            Some(rest) => (rest.strip_prefix('-').unwrap_or(rest), true),
-            None => (kind, false),
-        };
-        let reply = match action {
-            "call" => call(entry, &input).unwrap(),
-            "open" => {
-                let (st, reply) = Stepper::open(entry, &input).unwrap();
-                stepper = Some(st);
-                reply
-            }
-            "step" => {
-                let st = stepper
-                    .as_mut()
-                    .unwrap_or_else(|| panic!("{area}:{}: step before open", n + 1));
-                st.step(&input).unwrap()
-            }
-            _ => panic!("{area}:{}: unknown step {kind:?}", n + 1),
-        };
-        assert_eq!(
-            reply.starts_with("E "),
-            refused,
-            "{area}:{}: {kind} {raw:?} answered {reply:?}",
-            n + 1
-        );
-        steps += 1;
+  let area = path
+    .file_stem()
+    .and_then(|s| s.to_str())
+    .unwrap_or_else(|| panic!("{}: no area name", path.display()));
+  let id = *entry_ids()
+    .get(area)
+    .unwrap_or_else(|| panic!("{area}: not in bend/core_entries.txt"));
+  let entry = *Entry::ALL
+    .iter()
+    .find(|e| e.id() == id)
+    .unwrap_or_else(|| panic!("{area}: id {id} is no Entry"));
+  let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+  let mut stepper: Option<Stepper> = None;
+  let mut steps = 0;
+  for (n, line) in text.lines().enumerate() {
+    if line.starts_with('#') || line.trim().is_empty() {
+      continue;
     }
-    assert!(steps > 0, "{area}: no step");
+    let (kind, raw) = line
+      .split_once(' ')
+      .unwrap_or_else(|| panic!("{area}:{}: no input", n + 1));
+    let input = expand(raw);
+    let (action, refused) = match kind.strip_prefix("refuse") {
+      Some("") => ("call", true),
+      Some(rest) => (rest.strip_prefix('-').unwrap_or(rest), true),
+      None => (kind, false),
+    };
+    let reply = match action {
+      "call" => call(entry, &input).unwrap(),
+      "open" => {
+        let (st, reply) = Stepper::open(entry, &input).unwrap();
+        stepper = Some(st);
+        reply
+      }
+      "step" => {
+        let st = stepper
+          .as_mut()
+          .unwrap_or_else(|| panic!("{area}:{}: step before open", n + 1));
+        st.step(&input).unwrap()
+      }
+      _ => panic!("{area}:{}: unknown step {kind:?}", n + 1),
+    };
+    assert_eq!(
+      reply.starts_with("E "),
+      refused,
+      "{area}:{}: {kind} {raw:?} answered {reply:?}",
+      n + 1
+    );
+    steps += 1;
+  }
+  assert!(steps > 0, "{area}: no step");
 }
 
 /// The child: runs the area file the parent names (and nothing when run
 /// on its own).
 #[test]
 fn one_area() {
-    if let Ok(path) = std::env::var(FILE_VAR) {
-        run_area(Path::new(&path));
-    }
+  if let Ok(path) = std::env::var(FILE_VAR) {
+    run_area(Path::new(&path));
+  }
 }
 
 #[test]
 fn every_entry_answers_its_largest_inputs() {
-    let ids = entry_ids();
-    let dir = data_dir();
-    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
-        .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
-        .map(|e| e.unwrap().path())
-        .filter(|p| p.extension().is_some_and(|x| x == "txt"))
-        .collect();
-    files.sort();
-    let covered: Vec<String> = files
-        .iter()
-        .filter_map(|p| p.file_stem().and_then(|s| s.to_str()).map(str::to_owned))
-        .collect();
-    // `echo` is the boundary's own self-test: its input is no request.
-    let missing: Vec<&String> = ids
-        .keys()
-        .filter(|a| a.as_str() != "echo" && !covered.contains(a))
-        .collect();
-    let exe = std::env::current_exe().unwrap();
-    let mut failed: Vec<String> = missing
-        .iter()
-        .map(|a| format!("{a}: no max_magnitude file"))
-        .collect();
-    for file in &files {
-        let out = Command::new(&exe)
-            .args(["--exact", "one_area", "--nocapture", "--test-threads=1"])
-            .env(FILE_VAR, file)
-            .output()
-            .unwrap();
-        if !out.status.success() {
-            failed.push(format!(
-                "{}: {}\n{}{}",
-                file.display(),
-                out.status,
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr)
-            ));
-        }
+  let ids = entry_ids();
+  let dir = data_dir();
+  let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+    .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
+    .map(|e| e.unwrap().path())
+    .filter(|p| p.extension().is_some_and(|x| x == "txt"))
+    .collect();
+  files.sort();
+  let covered: Vec<String> = files
+    .iter()
+    .filter_map(|p| p.file_stem().and_then(|s| s.to_str()).map(str::to_owned))
+    .collect();
+  // `echo` is the boundary's own self-test: its input is no request.
+  let missing: Vec<&String> = ids
+    .keys()
+    .filter(|a| a.as_str() != "echo" && !covered.contains(a))
+    .collect();
+  let exe = std::env::current_exe().unwrap();
+  let mut failed: Vec<String> = missing
+    .iter()
+    .map(|a| format!("{a}: no max_magnitude file"))
+    .collect();
+  for file in &files {
+    let out = Command::new(&exe)
+      .args(["--exact", "one_area", "--nocapture", "--test-threads=1"])
+      .env(FILE_VAR, file)
+      .output()
+      .unwrap();
+    if !out.status.success() {
+      failed.push(format!(
+        "{}: {}\n{}{}",
+        file.display(),
+        out.status,
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+      ));
     }
-    assert!(failed.is_empty(), "{}", failed.join("\n"));
+  }
+  assert!(failed.is_empty(), "{}", failed.join("\n"));
 }

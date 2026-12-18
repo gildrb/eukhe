@@ -10,24 +10,24 @@ use crate::typebox::{EnumValue, Options, TSchema, Type};
 use crate::utils::typebox_helpers::string_enum;
 
 enum Expected {
-    Ok(&'static str),
-    Invalid(&'static str),
+  Ok(&'static str),
+  Invalid(&'static str),
 }
 
 fn object(value: JsonValue) -> JsonObject {
-    match value {
-        JsonValue::Object(map) => map,
-        _ => JsonObject::new(),
-    }
+  match value {
+    JsonValue::Object(map) => map,
+    _ => JsonObject::new(),
+  }
 }
 
 fn parse(text: &str) -> JsonValue {
-    serde_json::from_str(text).unwrap_or_else(|error| panic!("invalid JSON {text}: {error}"))
+  serde_json::from_str(text).unwrap_or_else(|error| panic!("invalid JSON {text}: {error}"))
 }
 
 #[test]
 fn typebox_schemas_convert_like_node() {
-    let cases: Vec<(&str, TSchema, &str, Expected)> = vec![
+  let cases: Vec<(&str, TSchema, &str, Expected)> = vec![
         ("number_from_string", Type::object([("count", Type::number())]), "{\"count\":\"42\"}", Expected::Ok("{\"count\":42}")),
         ("integer_from_string", Type::object([("n", Type::integer())]), "{\"n\":\"42\"}", Expected::Ok("{\"n\":42}")),
         ("integer_truncates", Type::object([("n", Type::integer())]), "{\"n\":\"42.7\"}", Expected::Ok("{\"n\":42}")),
@@ -80,37 +80,37 @@ fn typebox_schemas_convert_like_node() {
         ("object_non_object_value", Type::object([("o", Type::object([("a", Type::integer())]))]), "{\"o\":\"5\"}", Expected::Invalid("Validation failed for tool \"echo\":\n  - o: must be object\n\nReceived arguments:\n{\n  \"o\": \"5\"\n}")),
         ("tool_like_schema", Type::object([("path", Type::string_with(Options::new().set("description", "File path"))), ("offset", Type::optional(Type::integer_with(Options::new().set("description", "Start line").set("minimum", 1)))), ("limit", Type::optional(Type::integer())), ("mode", Type::optional(Type::union([Type::literal("read"), Type::literal("write")])))]), "{\"path\":\"a.txt\",\"offset\":\"0\",\"limit\":\"10\",\"mode\":\"read\"}", Expected::Invalid("Validation failed for tool \"echo\":\n  - offset: must be >= 1\n\nReceived arguments:\n{\n  \"path\": \"a.txt\",\n  \"offset\": \"0\",\n  \"limit\": \"10\",\n  \"mode\": \"read\"\n}")),
     ];
-    for (name, schema, args, expected) in cases {
-        let tool = Tool {
-            name: "echo".to_owned(),
-            description: "Echo tool".to_owned(),
-            parameters: schema.into(),
-            constrained_sampling: None,
-            priority: 0,
-        };
-        let call = ToolCall {
-            id: "tool-1".to_owned(),
-            name: "echo".to_owned(),
-            arguments: object(parse(args)),
-            ..ToolCall::default()
-        };
-        let actual = validate_tool_arguments(&tool, &call);
-        let expected = match expected {
-            Expected::Ok(value) => Ok(parse(value)),
-            Expected::Invalid(message) => Err(ValidationError::InvalidArguments {
-                message: message.to_owned(),
-            }),
-        };
-        assert_eq!(
-            actual
-                .as_ref()
-                .map(|value| serde_json::to_string(value).unwrap_or_default()),
-            expected
-                .as_ref()
-                .map(|value| serde_json::to_string(value).unwrap_or_default()),
-            "case {name}"
-        );
-    }
+  for (name, schema, args, expected) in cases {
+    let tool = Tool {
+      name: "echo".to_owned(),
+      description: "Echo tool".to_owned(),
+      parameters: schema.into(),
+      constrained_sampling: None,
+      priority: 0,
+    };
+    let call = ToolCall {
+      id: "tool-1".to_owned(),
+      name: "echo".to_owned(),
+      arguments: object(parse(args)),
+      ..ToolCall::default()
+    };
+    let actual = validate_tool_arguments(&tool, &call);
+    let expected = match expected {
+      Expected::Ok(value) => Ok(parse(value)),
+      Expected::Invalid(message) => Err(ValidationError::InvalidArguments {
+        message: message.to_owned(),
+      }),
+    };
+    assert_eq!(
+      actual
+        .as_ref()
+        .map(|value| serde_json::to_string(value).unwrap_or_default()),
+      expected
+        .as_ref()
+        .map(|value| serde_json::to_string(value).unwrap_or_default()),
+      "case {name}"
+    );
+  }
 }
 
 /// The same JSON as plain parameters (no `TypeBox` markers) skips
@@ -118,30 +118,30 @@ fn typebox_schemas_convert_like_node() {
 /// rejects it.
 #[test]
 fn plain_json_parameters_do_not_convert() {
-    let schema = Type::object([("n", Type::integer())]);
-    let plain = Tool {
-        name: "echo".to_owned(),
-        description: "Echo tool".to_owned(),
-        parameters: schema.json().clone().into(),
-        constrained_sampling: None,
-        priority: 0,
-    };
-    let kinded = Tool {
-        parameters: schema.into(),
-        ..plain.clone()
-    };
-    let call = ToolCall {
-        id: "tool-1".to_owned(),
-        name: "echo".to_owned(),
-        arguments: object(json!({ "n": "42.7" })),
-        ..ToolCall::default()
-    };
-    assert_eq!(
-        validate_tool_arguments(&kinded, &call),
-        Ok(json!({ "n": 42 }))
-    );
-    assert!(matches!(
-        validate_tool_arguments(&plain, &call),
-        Err(ValidationError::InvalidArguments { .. })
-    ));
+  let schema = Type::object([("n", Type::integer())]);
+  let plain = Tool {
+    name: "echo".to_owned(),
+    description: "Echo tool".to_owned(),
+    parameters: schema.json().clone().into(),
+    constrained_sampling: None,
+    priority: 0,
+  };
+  let kinded = Tool {
+    parameters: schema.into(),
+    ..plain.clone()
+  };
+  let call = ToolCall {
+    id: "tool-1".to_owned(),
+    name: "echo".to_owned(),
+    arguments: object(json!({ "n": "42.7" })),
+    ..ToolCall::default()
+  };
+  assert_eq!(
+    validate_tool_arguments(&kinded, &call),
+    Ok(json!({ "n": 42 }))
+  );
+  assert!(matches!(
+    validate_tool_arguments(&plain, &call),
+    Err(ValidationError::InvalidArguments { .. })
+  ));
 }

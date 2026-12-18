@@ -14,9 +14,9 @@ use eukhe_bend::rules::headless::Primary;
 use eukhe_chord::context::Context;
 use eukhe_core::durable::budget::{BUDGET_NOTICE_CUSTOM_TYPE, BUDGET_STATUS_CUSTOM_TYPE};
 use eukhe_core::durable::messages::{
-    COMPACTION_OUTCOME_CUSTOM_TYPE, HARNESS_DIGEST_CUSTOM_TYPE, PROVIDER_RETRY_OUTCOME_CUSTOM_TYPE,
-    REFINEMENT_NOTICE_CUSTOM_TYPE, REFINEMENT_OUTCOME_CUSTOM_TYPE,
-    SESSION_SLASH_COMMAND_RESULT_CUSTOM_TYPE,
+  COMPACTION_OUTCOME_CUSTOM_TYPE, HARNESS_DIGEST_CUSTOM_TYPE, PROVIDER_RETRY_OUTCOME_CUSTOM_TYPE,
+  REFINEMENT_NOTICE_CUSTOM_TYPE, REFINEMENT_OUTCOME_CUSTOM_TYPE,
+  SESSION_SLASH_COMMAND_RESULT_CUSTOM_TYPE,
 };
 use eukhe_core::durable::{custom_entry_content, CUSTOM_ENTRY};
 use eukhe_durable::entries::ASSISTANT_ENTRY;
@@ -31,85 +31,85 @@ const PAGE: usize = 64;
 /// The primary terminal result of a headless run.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum HeadlessPrimary {
-    Answer(Vec<AssistantContentBlock>),
-    Unfinished(Vec<AssistantContentBlock>),
-    BudgetRefused(String),
-    ProviderError(String),
-    Aborted(String),
-    SlashOk(String),
-    SlashFailed(String),
+  Answer(Vec<AssistantContentBlock>),
+  Unfinished(Vec<AssistantContentBlock>),
+  BudgetRefused(String),
+  ProviderError(String),
+  Aborted(String),
+  SlashOk(String),
+  SlashFailed(String),
 }
 
 impl From<AssistantMessage> for HeadlessPrimary {
-    fn from(message: AssistantMessage) -> Self {
-        let failure = match message.stop_reason {
-            StopReason::Stop | StopReason::Length => return Self::Answer(message.content),
-            StopReason::ToolUse | StopReason::Pending | StopReason::Deferred => {
-                return Self::Unfinished(message.content);
-            }
-            StopReason::Error if is_budget_refusal(&message) => Self::BudgetRefused,
-            StopReason::Error => Self::ProviderError,
-            StopReason::Aborted => Self::Aborted,
-        };
-        failure(
-            message
-                .error_message
-                .filter(|text| !text.is_empty())
-                .unwrap_or_else(|| format!("Request {}", message.stop_reason)),
-        )
-    }
+  fn from(message: AssistantMessage) -> Self {
+    let failure = match message.stop_reason {
+      StopReason::Stop | StopReason::Length => return Self::Answer(message.content),
+      StopReason::ToolUse | StopReason::Pending | StopReason::Deferred => {
+        return Self::Unfinished(message.content);
+      }
+      StopReason::Error if is_budget_refusal(&message) => Self::BudgetRefused,
+      StopReason::Error => Self::ProviderError,
+      StopReason::Aborted => Self::Aborted,
+    };
+    failure(
+      message
+        .error_message
+        .filter(|text| !text.is_empty())
+        .unwrap_or_else(|| format!("Request {}", message.stop_reason)),
+    )
+  }
 }
 
 impl HeadlessPrimary {
-    /// The primary as the exit rule's fact (`headless_exit`).
-    pub(crate) fn kind(&self) -> Primary {
-        match self {
-            Self::Answer(_) => Primary::Answer,
-            Self::Unfinished(_) => Primary::Unfinished,
-            Self::BudgetRefused(_) => Primary::BudgetRefused,
-            Self::ProviderError(_) => Primary::ProviderError,
-            Self::Aborted(_) => Primary::Aborted,
-            Self::SlashOk(_) => Primary::SlashOk,
-            Self::SlashFailed(_) => Primary::SlashFailed,
-        }
+  /// The primary as the exit rule's fact (`headless_exit`).
+  pub(crate) fn kind(&self) -> Primary {
+    match self {
+      Self::Answer(_) => Primary::Answer,
+      Self::Unfinished(_) => Primary::Unfinished,
+      Self::BudgetRefused(_) => Primary::BudgetRefused,
+      Self::ProviderError(_) => Primary::ProviderError,
+      Self::Aborted(_) => Primary::Aborted,
+      Self::SlashOk(_) => Primary::SlashOk,
+      Self::SlashFailed(_) => Primary::SlashFailed,
     }
+  }
 }
 
 /// One compaction outcome trailing the terminal result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CompactionOutcome {
-    pub content: String,
-    pub outcome: CompactionResult,
+  pub content: String,
+  pub outcome: CompactionResult,
 }
 
 /// How a compaction ended, as its outcome row's `outcome` detail says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CompactionResult {
-    Failed,
-    /// Any other outcome word, or none.
-    Other,
+  Failed,
+  /// Any other outcome word, or none.
+  Other,
 }
 
 /// The selected terminal result.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct HeadlessTerminalResult {
-    pub primary: Option<HeadlessPrimary>,
-    pub compaction_outcomes: Vec<CompactionOutcome>,
-    /// The warnings trailing the primary, oldest first: the answer hit the
-    /// output limit and is truncated.
-    pub warnings: Vec<String>,
+  pub primary: Option<HeadlessPrimary>,
+  pub compaction_outcomes: Vec<CompactionOutcome>,
+  /// The warnings trailing the primary, oldest first: the answer hit the
+  /// output limit and is truncated.
+  pub warnings: Vec<String>,
 }
 
 /// What one transcript entry means for the selection.
 enum Step {
-    /// A trailing compaction outcome.
-    Outcome(CompactionOutcome),
-    /// A trailing warning about the answer it follows.
-    Warning(String),
-    /// Bookkeeping or an internal notice: keep walking.
-    Skip,
-    /// The selection ends here, with this primary (or none).
-    Stop(Option<HeadlessPrimary>),
+  /// A trailing compaction outcome.
+  Outcome(CompactionOutcome),
+  /// A trailing warning about the answer it follows.
+  Warning(String),
+  /// Bookkeeping or an internal notice: keep walking.
+  Skip,
+  /// The selection ends here, with this primary (or none).
+  Stop(Option<HeadlessPrimary>),
 }
 
 /// Select the terminal result of `conversation`.
@@ -118,269 +118,267 @@ enum Step {
 ///
 /// A transcript read failure.
 pub(crate) async fn select_terminal_result(
-    conversation: &Conversation,
-    cx: &Context,
+  conversation: &Conversation,
+  cx: &Context,
 ) -> Result<HeadlessTerminalResult, eukhe_durable::session::SessionError> {
-    let mut walk = Walk::default();
-    let mut pages = conversation.entry_pages(ConversationEntryQuery::default(), PAGE, cx);
-    while let Some(entries) = pages.next_page().await? {
-        if entries.into_iter().any(|entry| walk.take(entry)) {
-            return Ok(walk.result);
-        }
+  let mut walk = Walk::default();
+  let mut pages = conversation.entry_pages(ConversationEntryQuery::default(), PAGE, cx);
+  while let Some(entries) = pages.next_page().await? {
+    if entries.into_iter().any(|entry| walk.take(entry)) {
+      return Ok(walk.result);
     }
-    Ok(walk.result)
+  }
+  Ok(walk.result)
 }
 
 /// The selection so far, newest entry first: the result, and the entries
 /// a newer entry omits from the model's context.
 #[derive(Default)]
 struct Walk {
-    result: HeadlessTerminalResult,
-    omitted: HashSet<EntryId>,
+  result: HeadlessTerminalResult,
+  omitted: HashSet<EntryId>,
 }
 
 impl Walk {
-    /// Take the next older entry; true once the selection ended. A reply
-    /// a newer entry omits from the model's context (a cut reply the stop
-    /// walk dropped: `pi.drop`) is no result: print mode prints the last
-    /// assistant message of the model's context, which no longer holds
-    /// it.
-    fn take(&mut self, entry: EntryRecord) -> bool {
-        self.omitted.extend(
-            entry
-                .edits
-                .iter()
-                .flatten()
-                .filter(|edit| matches!(edit.action, ContextEditAction::Omit))
-                .map(|edit| edit.target),
-        );
-        match step(entry, &self.omitted) {
-            Step::Outcome(outcome) => self.result.compaction_outcomes.insert(0, outcome),
-            Step::Warning(warning) => self.result.warnings.insert(0, warning),
-            Step::Skip => {}
-            Step::Stop(primary) => {
-                self.result.primary = primary;
-                return true;
-            }
-        }
-        false
+  /// Take the next older entry; true once the selection ended. A reply
+  /// a newer entry omits from the model's context (a cut reply the stop
+  /// walk dropped: `pi.drop`) is no result: print mode prints the last
+  /// assistant message of the model's context, which no longer holds
+  /// it.
+  fn take(&mut self, entry: EntryRecord) -> bool {
+    self.omitted.extend(
+      entry
+        .edits
+        .iter()
+        .flatten()
+        .filter(|edit| matches!(edit.action, ContextEditAction::Omit))
+        .map(|edit| edit.target),
+    );
+    match step(entry, &self.omitted) {
+      Step::Outcome(outcome) => self.result.compaction_outcomes.insert(0, outcome),
+      Step::Warning(warning) => self.result.warnings.insert(0, warning),
+      Step::Skip => {}
+      Step::Stop(primary) => {
+        self.result.primary = primary;
+        return true;
+      }
     }
+    false
+  }
 }
 
 fn step(entry: EntryRecord, omitted: &HashSet<EntryId>) -> Step {
-    if ASSISTANT_ENTRY.is(Some(&entry)) {
-        if omitted.contains(&entry.id) {
-            return Step::Skip;
-        }
-        return Step::Stop(
-            match entry.model.and_then(|messages| messages.into_iter().next()) {
-                Some(Message::Assistant(message)) => Some(message.into()),
-                Some(Message::System(_) | Message::User(_) | Message::ToolResult(_)) | None => None,
-            },
-        );
+  if ASSISTANT_ENTRY.is(Some(&entry)) {
+    if omitted.contains(&entry.id) {
+      return Step::Skip;
     }
-    let has_model = entry.model.is_some();
-    let custom = match CUSTOM_ENTRY.narrow(entry) {
-        Ok(Some(custom)) => custom,
-        // Model messages end the walk; durable bookkeeping does not.
-        Ok(None) if has_model => return Step::Stop(None),
-        // A corrupt custom row cannot hide earlier valid rows.
-        Ok(None) | Err(_) => return Step::Skip,
-    };
-    let data = custom.data();
-    let content = || {
-        custom_entry_content(custom.entry().model.as_deref(), data)
-            .map_or_default(|content| content.content_text("").into_owned())
-    };
-    let detail = |key: &str| data.details.as_ref().and_then(|details| details.get(key));
-    let succeeded = || detail("success").and_then(serde_json::Value::as_bool) == Some(true);
-    match data.custom_type.as_str() {
-        COMPACTION_OUTCOME_CUSTOM_TYPE => Step::Outcome(CompactionOutcome {
-            content: content(),
-            outcome: match detail("outcome").and_then(serde_json::Value::as_str) {
-                Some("failed") => CompactionResult::Failed,
-                Some(_) | None => CompactionResult::Other,
-            },
-        }),
-        // The row after an answer that hit the output limit and was
-        // kept as it is: the answer is the primary.
-        OUTPUT_LIMIT_NOTICE_CUSTOM_TYPE => Step::Warning(content()),
-        // A budget notice is never the answer: the budget and a low
-        // budget are written before the request that reads them (last
-        // only when that request never answered), the wrap-up's
-        // display row after the final answer whose request carried it.
-        REFINEMENT_OUTCOME_CUSTOM_TYPE
-        | REFINEMENT_NOTICE_CUSTOM_TYPE
-        | HARNESS_DIGEST_CUSTOM_TYPE
-        | BUDGET_STATUS_CUSTOM_TYPE
-        | BUDGET_NOTICE_CUSTOM_TYPE => Step::Skip,
-        // A recovered retry episode's disclosure row trails the answer
-        // that settled it: the answer is the primary (TS print mode
-        // prints the last assistant message). A failed episode's row
-        // still ends the walk on the run's failure.
-        PROVIDER_RETRY_OUTCOME_CUSTOM_TYPE if succeeded() => Step::Skip,
-        SESSION_SLASH_COMMAND_RESULT_CUSTOM_TYPE => Step::Stop(Some(
-            if succeeded()
-                && detail("severity").and_then(serde_json::Value::as_str) != Some("error")
-            {
-                HeadlessPrimary::SlashOk(content())
-            } else {
-                HeadlessPrimary::SlashFailed(content())
-            },
-        )),
-        _ => Step::Stop(None),
-    }
+    return Step::Stop(
+      match entry.model.and_then(|messages| messages.into_iter().next()) {
+        Some(Message::Assistant(message)) => Some(message.into()),
+        Some(Message::System(_) | Message::User(_) | Message::ToolResult(_)) | None => None,
+      },
+    );
+  }
+  let has_model = entry.model.is_some();
+  let custom = match CUSTOM_ENTRY.narrow(entry) {
+    Ok(Some(custom)) => custom,
+    // Model messages end the walk; durable bookkeeping does not.
+    Ok(None) if has_model => return Step::Stop(None),
+    // A corrupt custom row cannot hide earlier valid rows.
+    Ok(None) | Err(_) => return Step::Skip,
+  };
+  let data = custom.data();
+  let content = || {
+    custom_entry_content(custom.entry().model.as_deref(), data)
+      .map_or_default(|content| content.content_text("").into_owned())
+  };
+  let detail = |key: &str| data.details.as_ref().and_then(|details| details.get(key));
+  let succeeded = || detail("success").and_then(serde_json::Value::as_bool) == Some(true);
+  match data.custom_type.as_str() {
+    COMPACTION_OUTCOME_CUSTOM_TYPE => Step::Outcome(CompactionOutcome {
+      content: content(),
+      outcome: match detail("outcome").and_then(serde_json::Value::as_str) {
+        Some("failed") => CompactionResult::Failed,
+        Some(_) | None => CompactionResult::Other,
+      },
+    }),
+    // The row after an answer that hit the output limit and was
+    // kept as it is: the answer is the primary.
+    OUTPUT_LIMIT_NOTICE_CUSTOM_TYPE => Step::Warning(content()),
+    // A budget notice is never the answer: the budget and a low
+    // budget are written before the request that reads them (last
+    // only when that request never answered), the wrap-up's
+    // display row after the final answer whose request carried it.
+    REFINEMENT_OUTCOME_CUSTOM_TYPE
+    | REFINEMENT_NOTICE_CUSTOM_TYPE
+    | HARNESS_DIGEST_CUSTOM_TYPE
+    | BUDGET_STATUS_CUSTOM_TYPE
+    | BUDGET_NOTICE_CUSTOM_TYPE => Step::Skip,
+    // A recovered retry episode's disclosure row trails the answer
+    // that settled it: the answer is the primary (TS print mode
+    // prints the last assistant message). A failed episode's row
+    // still ends the walk on the run's failure.
+    PROVIDER_RETRY_OUTCOME_CUSTOM_TYPE if succeeded() => Step::Skip,
+    SESSION_SLASH_COMMAND_RESULT_CUSTOM_TYPE => Step::Stop(Some(
+      if succeeded() && detail("severity").and_then(serde_json::Value::as_str) != Some("error") {
+        HeadlessPrimary::SlashOk(content())
+      } else {
+        HeadlessPrimary::SlashFailed(content())
+      },
+    )),
+    _ => Step::Stop(None),
+  }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{step, HashSet, HeadlessPrimary, MessageContent, Primary, Step, Walk};
-    use eukhe_durable::types::EntryRecord;
+  use super::{step, HashSet, HeadlessPrimary, MessageContent, Primary, Step, Walk};
+  use eukhe_durable::types::EntryRecord;
 
-    /// The `provider_retry_outcome` row of an episode (the durable shape
-    /// the retry observer appends after the answer that ended it).
-    fn retry_outcome_row(success: bool) -> EntryRecord {
-        serde_json::from_value(serde_json::json!({
-            "kind": "eukhe.custom", "id": 17, "conversationId": 1,
-            "data": {
-                "customType": "provider_retry_outcome",
-                "content": "Recovered after 1 retries: 500 stub: internal server error",
-                "display": true,
-                "details": { "success": success, "attempts": 1, "finalError": "500" },
-            },
-        }))
-        .expect("an entry record")
-    }
+  /// The `provider_retry_outcome` row of an episode (the durable shape
+  /// the retry observer appends after the answer that ended it).
+  fn retry_outcome_row(success: bool) -> EntryRecord {
+    serde_json::from_value(serde_json::json!({
+        "kind": "eukhe.custom", "id": 17, "conversationId": 1,
+        "data": {
+            "customType": "provider_retry_outcome",
+            "content": "Recovered after 1 retries: 500 stub: internal server error",
+            "display": true,
+            "details": { "success": success, "attempts": 1, "finalError": "500" },
+        },
+    }))
+    .expect("an entry record")
+  }
 
-    /// A recovered episode's row trails the answer that settled it: the
-    /// walk passes over it to that answer (TS print mode prints the last
-    /// assistant message).
-    #[test]
-    fn a_recovered_retry_row_does_not_hide_the_answer() {
-        assert!(matches!(
-            step(retry_outcome_row(true), &HashSet::new()),
-            Step::Skip
-        ));
-    }
+  /// A recovered episode's row trails the answer that settled it: the
+  /// walk passes over it to that answer (TS print mode prints the last
+  /// assistant message).
+  #[test]
+  fn a_recovered_retry_row_does_not_hide_the_answer() {
+    assert!(matches!(
+      step(retry_outcome_row(true), &HashSet::new()),
+      Step::Skip
+    ));
+  }
 
-    /// A failed episode's row still ends the walk: the run has no answer.
-    #[test]
-    fn a_failed_retry_row_ends_the_walk() {
-        assert!(matches!(
-            step(retry_outcome_row(false), &HashSet::new()),
-            Step::Stop(None)
-        ));
-    }
+  /// A failed episode's row still ends the walk: the run has no answer.
+  #[test]
+  fn a_failed_retry_row_ends_the_walk() {
+    assert!(matches!(
+      step(retry_outcome_row(false), &HashSet::new()),
+      Step::Stop(None)
+    ));
+  }
 
-    /// A budget notice is never the answer (the wrap-up's display row
-    /// trails the final answer whose request carried it; a set or low row
-    /// is last when its request never answered): the walk passes over them.
-    #[test]
-    fn a_budget_notice_does_not_hide_the_answer() {
-        let entries: Vec<EntryRecord> = serde_json::from_value(serde_json::json!([
-            { "kind": "eukhe.custom", "id": 4, "conversationId": 1,
-              "data": { "customType": "eukhe.budget", "display": true,
-                "content": "[budget] The tokens budget of this task is used up for work." } },
-            { "kind": "eukhe.custom", "id": 3, "conversationId": 1,
-              "model": [{ "role": "user",
-                "content": [{ "type": "text", "text": "[budget] This task has a budget: 3 requests." }],
-                "timestamp": 3 }],
-              "data": { "customType": "eukhe.budget.status", "display": true } },
-            { "kind": "pi.assistant", "id": 2, "conversationId": 1,
-              "model": [{ "role": "assistant",
-                "content": [{ "type": "text", "text": "ok" }],
-                "api": "faux", "provider": "faux", "model": "faux-1",
-                "usage": { "input": 0, "output": 1, "cacheRead": 0, "cacheWrite": 0,
-                  "totalTokens": 1,
-                  "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0 } },
-                "stopReason": "stop", "timestamp": 2 }] },
-        ]))
-        .expect("entry records");
-        let mut walk = Walk::default();
-        let ended: Vec<bool> = entries.into_iter().map(|entry| walk.take(entry)).collect();
-        assert_eq!(ended, vec![false, false, true]);
-        let primary = walk.result.primary.expect("the answer");
-        let HeadlessPrimary::Answer(content) = &primary else {
-            panic!("expected an answer, got {primary:?}");
-        };
-        assert_eq!(
-            (primary.kind(), content.content_text("").as_ref()),
-            (Primary::Answer, "ok")
-        );
-    }
+  /// A budget notice is never the answer (the wrap-up's display row
+  /// trails the final answer whose request carried it; a set or low row
+  /// is last when its request never answered): the walk passes over them.
+  #[test]
+  fn a_budget_notice_does_not_hide_the_answer() {
+    let entries: Vec<EntryRecord> = serde_json::from_value(serde_json::json!([
+        { "kind": "eukhe.custom", "id": 4, "conversationId": 1,
+          "data": { "customType": "eukhe.budget", "display": true,
+            "content": "[budget] The tokens budget of this task is used up for work." } },
+        { "kind": "eukhe.custom", "id": 3, "conversationId": 1,
+          "model": [{ "role": "user",
+            "content": [{ "type": "text", "text": "[budget] This task has a budget: 3 requests." }],
+            "timestamp": 3 }],
+          "data": { "customType": "eukhe.budget.status", "display": true } },
+        { "kind": "pi.assistant", "id": 2, "conversationId": 1,
+          "model": [{ "role": "assistant",
+            "content": [{ "type": "text", "text": "ok" }],
+            "api": "faux", "provider": "faux", "model": "faux-1",
+            "usage": { "input": 0, "output": 1, "cacheRead": 0, "cacheWrite": 0,
+              "totalTokens": 1,
+              "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0 } },
+            "stopReason": "stop", "timestamp": 2 }] },
+    ]))
+    .expect("entry records");
+    let mut walk = Walk::default();
+    let ended: Vec<bool> = entries.into_iter().map(|entry| walk.take(entry)).collect();
+    assert_eq!(ended, vec![false, false, true]);
+    let primary = walk.result.primary.expect("the answer");
+    let HeadlessPrimary::Answer(content) = &primary else {
+      panic!("expected an answer, got {primary:?}");
+    };
+    assert_eq!(
+      (primary.kind(), content.content_text("").as_ref()),
+      (Primary::Answer, "ok")
+    );
+  }
 
-    /// The warning row of a truncated answer trails the answer the run
-    /// kept: the walk takes its text and passes over it to that answer.
-    #[test]
-    fn a_truncated_answer_warning_does_not_hide_the_answer() {
-        let text = "Response hit the faux/faux-1 output limit (8 tokens) and was truncated.";
-        let row: EntryRecord = serde_json::from_value(serde_json::json!({
-            "kind": "eukhe.custom", "id": 17, "conversationId": 1,
-            "data": { "customType": "eukhe.output_limit", "content": text, "display": true },
-        }))
-        .expect("an entry record");
-        assert!(matches!(step(row, &HashSet::new()), Step::Warning(warning) if warning == text));
-    }
+  /// The warning row of a truncated answer trails the answer the run
+  /// kept: the walk takes its text and passes over it to that answer.
+  #[test]
+  fn a_truncated_answer_warning_does_not_hide_the_answer() {
+    let text = "Response hit the faux/faux-1 output limit (8 tokens) and was truncated.";
+    let row: EntryRecord = serde_json::from_value(serde_json::json!({
+        "kind": "eukhe.custom", "id": 17, "conversationId": 1,
+        "data": { "customType": "eukhe.output_limit", "content": text, "display": true },
+    }))
+    .expect("an entry record");
+    assert!(matches!(step(row, &HashSet::new()), Step::Warning(warning) if warning == text));
+  }
 
-    /// A cut reply the stop walk dropped stays in the transcript, out of
-    /// the model's context (the `pi.drop` entry after it omits it): the
-    /// walk passes over it to the user's prompt, so the run has no result
-    /// to print.
-    #[test]
-    fn a_dropped_reply_is_no_result() {
-        let entries: Vec<EntryRecord> = serde_json::from_value(serde_json::json!([
-            { "kind": "pi.drop", "id": 3, "conversationId": 1,
-              "edits": [{ "target": 2, "action": "omit" }] },
-            { "kind": "pi.assistant", "id": 2, "conversationId": 1,
-              "model": [{ "role": "assistant",
-                "content": [{ "type": "text", "text": "Here is the whole plan: first" }],
-                "api": "faux", "provider": "faux", "model": "faux-1",
-                "usage": { "input": 0, "output": 8, "cacheRead": 0, "cacheWrite": 0,
-                  "totalTokens": 8,
-                  "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0 } },
-                "stopReason": "length", "timestamp": 2 }] },
-            { "kind": "pi.user", "id": 1, "conversationId": 1,
-              "model": [{ "role": "user", "content": "go", "timestamp": 1 }] },
-        ]))
-        .expect("entry records");
-        let mut walk = Walk::default();
-        let ended: Vec<bool> = entries.into_iter().map(|entry| walk.take(entry)).collect();
-        assert_eq!(
-            (ended, walk.result.primary, walk.result.warnings),
-            (vec![false, false, true], None, Vec::<String>::new())
-        );
-    }
+  /// A cut reply the stop walk dropped stays in the transcript, out of
+  /// the model's context (the `pi.drop` entry after it omits it): the
+  /// walk passes over it to the user's prompt, so the run has no result
+  /// to print.
+  #[test]
+  fn a_dropped_reply_is_no_result() {
+    let entries: Vec<EntryRecord> = serde_json::from_value(serde_json::json!([
+        { "kind": "pi.drop", "id": 3, "conversationId": 1,
+          "edits": [{ "target": 2, "action": "omit" }] },
+        { "kind": "pi.assistant", "id": 2, "conversationId": 1,
+          "model": [{ "role": "assistant",
+            "content": [{ "type": "text", "text": "Here is the whole plan: first" }],
+            "api": "faux", "provider": "faux", "model": "faux-1",
+            "usage": { "input": 0, "output": 8, "cacheRead": 0, "cacheWrite": 0,
+              "totalTokens": 8,
+              "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0 } },
+            "stopReason": "length", "timestamp": 2 }] },
+        { "kind": "pi.user", "id": 1, "conversationId": 1,
+          "model": [{ "role": "user", "content": "go", "timestamp": 1 }] },
+    ]))
+    .expect("entry records");
+    let mut walk = Walk::default();
+    let ended: Vec<bool> = entries.into_iter().map(|entry| walk.take(entry)).collect();
+    assert_eq!(
+      (ended, walk.result.primary, walk.result.warnings),
+      (vec![false, false, true], None, Vec::<String>::new())
+    );
+  }
 
-    /// A failed reply is a budget refusal for the exit rule when its error
-    /// carries the budget-refusal diagnostic, else a provider error.
-    #[test]
-    fn a_budget_refusal_is_its_own_terminal_entry() {
-        let failed = |diagnostics: serde_json::Value| {
-            let row: EntryRecord = serde_json::from_value(serde_json::json!({
-                "kind": "pi.assistant", "id": 2, "conversationId": 1,
-                "model": [{ "role": "assistant", "content": [],
-                    "api": "faux", "provider": "faux", "model": "faux-1",
-                    "usage": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0,
-                      "totalTokens": 0,
-                      "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0 } },
-                    "stopReason": "error",
-                    "errorMessage": "Budget exhausted (requests): the request was not sent.",
-                    "diagnostics": diagnostics, "timestamp": 2 }],
-            }))
-            .expect("an entry record");
-            match step(row, &HashSet::new()) {
-                Step::Stop(Some(primary)) => primary.kind(),
-                Step::Stop(None) | Step::Outcome(_) | Step::Warning(_) | Step::Skip => {
-                    panic!("an assistant entry is the primary")
-                }
-            }
-        };
-        assert_eq!(
-            [
-                failed(serde_json::json!([{ "type": "budget_refusal", "timestamp": 2 }])),
-                failed(serde_json::json!([])),
-            ],
-            [Primary::BudgetRefused, Primary::ProviderError]
-        );
-    }
+  /// A failed reply is a budget refusal for the exit rule when its error
+  /// carries the budget-refusal diagnostic, else a provider error.
+  #[test]
+  fn a_budget_refusal_is_its_own_terminal_entry() {
+    let failed = |diagnostics: serde_json::Value| {
+      let row: EntryRecord = serde_json::from_value(serde_json::json!({
+          "kind": "pi.assistant", "id": 2, "conversationId": 1,
+          "model": [{ "role": "assistant", "content": [],
+              "api": "faux", "provider": "faux", "model": "faux-1",
+              "usage": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0,
+                "totalTokens": 0,
+                "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0 } },
+              "stopReason": "error",
+              "errorMessage": "Budget exhausted (requests): the request was not sent.",
+              "diagnostics": diagnostics, "timestamp": 2 }],
+      }))
+      .expect("an entry record");
+      match step(row, &HashSet::new()) {
+        Step::Stop(Some(primary)) => primary.kind(),
+        Step::Stop(None) | Step::Outcome(_) | Step::Warning(_) | Step::Skip => {
+          panic!("an assistant entry is the primary")
+        }
+      }
+    };
+    assert_eq!(
+      [
+        failed(serde_json::json!([{ "type": "budget_refusal", "timestamp": 2 }])),
+        failed(serde_json::json!([])),
+      ],
+      [Primary::BudgetRefused, Primary::ProviderError]
+    );
+  }
 }

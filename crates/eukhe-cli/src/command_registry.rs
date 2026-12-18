@@ -6,63 +6,59 @@ use crate::table::pad_end;
 /// A registered public command.
 #[derive(Debug, Clone)]
 pub struct CommandSpec {
-    pub path: &'static [&'static str],
-    pub usage: &'static str,
-    pub summary: &'static str,
-    pub description: Option<&'static str>,
-    pub options: &'static [&'static str],
-    pub examples: &'static [&'static str],
-    /// Shorter names of a top-level command (`tiny` for `tiny-models`).
-    pub aliases: &'static [&'static str],
+  pub path: &'static [&'static str],
+  pub usage: &'static str,
+  pub summary: &'static str,
+  pub description: Option<&'static str>,
+  pub options: &'static [&'static str],
+  pub examples: &'static [&'static str],
+  /// Shorter names of a top-level command (`tiny` for `tiny-models`).
+  pub aliases: &'static [&'static str],
 }
 
 impl CommandSpec {
-    const fn new(
-        path: &'static [&'static str],
-        usage: &'static str,
-        summary: &'static str,
-    ) -> Self {
-        CommandSpec {
-            path,
-            usage,
-            summary,
-            description: None,
-            options: &[],
-            examples: &[],
-            aliases: &[],
-        }
+  const fn new(path: &'static [&'static str], usage: &'static str, summary: &'static str) -> Self {
+    CommandSpec {
+      path,
+      usage,
+      summary,
+      description: None,
+      options: &[],
+      examples: &[],
+      aliases: &[],
     }
+  }
 
-    const fn description(mut self, description: &'static str) -> Self {
-        self.description = Some(description);
-        self
-    }
+  const fn description(mut self, description: &'static str) -> Self {
+    self.description = Some(description);
+    self
+  }
 
-    const fn options(mut self, options: &'static [&'static str]) -> Self {
-        self.options = options;
-        self
-    }
+  const fn options(mut self, options: &'static [&'static str]) -> Self {
+    self.options = options;
+    self
+  }
 
-    const fn examples(mut self, examples: &'static [&'static str]) -> Self {
-        self.examples = examples;
-        self
-    }
+  const fn examples(mut self, examples: &'static [&'static str]) -> Self {
+    self.examples = examples;
+    self
+  }
 
-    const fn aliases(mut self, aliases: &'static [&'static str]) -> Self {
-        self.aliases = aliases;
-        self
-    }
+  const fn aliases(mut self, aliases: &'static [&'static str]) -> Self {
+    self.aliases = aliases;
+    self
+  }
 }
 
 /// The options of `budget set` and `budget add`.
 const BUDGET_AMOUNT_OPTIONS: [&str; 7] = [
-    "--account <account>   daemon (the default) or a session id",
-    "--cost <USD>          Dollars (1.50 or $1.50)",
-    "--tokens <N>          Tokens (200000, 200k, 1.5m)",
-    "--time <DURATION>     A duration (90s, 10m, 2h)",
-    "--calls, --tool-calls <N>  Tool calls",
-    "--requests <N>        Model requests",
-    "--json                Print JSON",
+  "--account <account>   daemon (the default) or a session id",
+  "--cost <USD>          Dollars (1.50 or $1.50)",
+  "--tokens <N>          Tokens (200000, 200k, 1.5m)",
+  "--time <DURATION>     A duration (90s, 10m, 2h)",
+  "--calls, --tool-calls <N>  Tool calls",
+  "--requests <N>        Model requests",
+  "--json                Print JSON",
 ];
 
 /// All public command specs, in registry order.
@@ -775,36 +771,36 @@ lists, from the same table this help prints.",
 
 /// Command names that once existed and now print removal guidance.
 pub const REMOVED_COMMAND_NAMES: &[&str] =
-    &["app", "daemon", "install", "manage", "remove", "uninstall"];
+  &["app", "daemon", "install", "manage", "remove", "uninstall"];
 
 /// The top-level public command names.
 pub fn public_command_names() -> Vec<&'static str> {
-    COMMAND_SPECS
-        .iter()
-        .filter(|spec| spec.path.len() == 1)
-        .map(|spec| spec.path[0])
-        .collect()
+  COMMAND_SPECS
+    .iter()
+    .filter(|spec| spec.path.len() == 1)
+    .map(|spec| spec.path[0])
+    .collect()
 }
 
 /// The aliases of the top-level commands, each with its command.
 pub fn command_aliases() -> impl Iterator<Item = (&'static str, &'static CommandSpec)> {
-    COMMAND_SPECS
-        .iter()
-        .filter(|spec| spec.path.len() == 1)
-        .flat_map(|spec| spec.aliases.iter().map(move |alias| (*alias, spec)))
+  COMMAND_SPECS
+    .iter()
+    .filter(|spec| spec.path.len() == 1)
+    .flat_map(|spec| spec.aliases.iter().map(move |alias| (*alias, spec)))
 }
 
 /// Every top-level option as the help prints it: its spellings and its
 /// description.
 pub fn top_level_options() -> impl Iterator<Item = (&'static str, &'static str)> {
-    TOP_LEVEL_OPTION_GROUPS
-        .iter()
-        .flat_map(|group| group.options.iter().copied())
+  TOP_LEVEL_OPTION_GROUPS
+    .iter()
+    .flat_map(|group| group.options.iter().copied())
 }
 
 struct OptionGroup {
-    heading: &'static str,
-    options: &'static [(&'static str, &'static str)],
+  heading: &'static str,
+  options: &'static [(&'static str, &'static str)],
 }
 
 const TOP_LEVEL_OPTION_GROUPS: &[OptionGroup] = &[
@@ -979,68 +975,68 @@ const TOP_LEVEL_OPTION_GROUPS: &[OptionGroup] = &[
 
 /// Look up a command spec by its exact path.
 pub fn get_command_spec(path: &[&str]) -> Option<&'static CommandSpec> {
-    COMMAND_SPECS.iter().find(|spec| spec.path == path)
+  COMMAND_SPECS.iter().find(|spec| spec.path == path)
 }
 
 /// Direct children, in registry order.
 pub(crate) fn get_child_command_specs<'a>(
-    path: &'a [&str],
+  path: &'a [&str],
 ) -> impl Iterator<Item = &'static CommandSpec> + 'a {
-    COMMAND_SPECS
-        .iter()
-        .filter(move |spec| spec.path.len() == path.len() + 1 && spec.path.starts_with(path))
+  COMMAND_SPECS
+    .iter()
+    .filter(move |spec| spec.path.len() == path.len() + 1 && spec.path.starts_with(path))
 }
 
 pub(crate) fn child_names(path: &[&str]) -> Vec<&'static str> {
-    get_child_command_specs(path)
-        .map(|spec| spec.path[path.len()])
-        .collect()
+  get_child_command_specs(path)
+    .map(|spec| spec.path[path.len()])
+    .collect()
 }
 
 /// Suggest the closest candidate command name (the slash-command
 /// suggestion rule from the compiled core).
 pub fn find_command_suggestion<'a>(input: &str, candidates: &[&'a str]) -> Option<&'a str> {
-    eukhe_bend::rules::slash::suggestion(input, candidates)
+  eukhe_bend::rules::slash::suggestion(input, candidates)
 }
 
 /// The full `--help` output, mirroring `formatTopLevelHelp`.
 pub fn format_top_level_help() -> String {
-    let commands: Vec<_> = get_child_command_specs(&[]).collect();
-    let command_width = commands
+  let commands: Vec<_> = get_child_command_specs(&[]).collect();
+  let command_width = commands
+    .iter()
+    .map(|spec| spec.path[0].len())
+    .max()
+    .unwrap_or(0);
+  let options = TOP_LEVEL_OPTION_GROUPS
+    .iter()
+    .map(|group| {
+      let width = group
+        .options
         .iter()
-        .map(|spec| spec.path[0].len())
+        .map(|(option, _)| option.chars().count())
         .max()
         .unwrap_or(0);
-    let options = TOP_LEVEL_OPTION_GROUPS
+      let lines: Vec<String> = group
+        .options
         .iter()
-        .map(|group| {
-            let width = group
-                .options
-                .iter()
-                .map(|(option, _)| option.chars().count())
-                .max()
-                .unwrap_or(0);
-            let lines: Vec<String> = group
-                .options
-                .iter()
-                .map(|(option, summary)| format!("  {}  {}", pad_end(option, width), summary))
-                .collect();
-            format!("{}:\n{}", group.heading, lines.join("\n"))
-        })
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    let command_lines: Vec<String> = commands
-        .iter()
-        .map(|spec| {
-            format!(
-                "  {}  {}",
-                pad_end(spec.path[0], command_width),
-                spec.summary
-            )
-        })
+        .map(|(option, summary)| format!("  {}  {}", pad_end(option, width), summary))
         .collect();
-    format!(
-        "{APP_NAME} - a harness and embeddable core for agents\n\
+      format!("{}:\n{}", group.heading, lines.join("\n"))
+    })
+    .collect::<Vec<_>>()
+    .join("\n\n");
+  let command_lines: Vec<String> = commands
+    .iter()
+    .map(|spec| {
+      format!(
+        "  {}  {}",
+        pad_end(spec.path[0], command_width),
+        spec.summary
+      )
+    })
+    .collect();
+  format!(
+    "{APP_NAME} - a harness and embeddable core for agents\n\
          \n\
          They work toward a goal, within limits, until checks pass.\n\
          \n\
@@ -1055,73 +1051,73 @@ pub fn format_top_level_help() -> String {
          {}\n\
          \n\
          Run \"{APP_NAME} help <command>\" for command details.",
-        command_lines.join("\n")
-    )
+    command_lines.join("\n")
+  )
 }
 
 /// Per-command help output, mirroring `formatCommandHelp`.
 pub fn format_command_help(path: &[&str]) -> Option<String> {
-    let spec = get_command_spec(path)?;
-    let children: Vec<_> = get_child_command_specs(path).collect();
-    let mut sections = vec![
-        format!("Usage:\n  {APP_NAME} {}", spec.usage),
-        String::new(),
-        format!("{}.", spec.summary),
-    ];
-    if !spec.aliases.is_empty() {
-        sections.push(String::new());
-        sections.push(format!("Aliases: {}", spec.aliases.join(", ")));
+  let spec = get_command_spec(path)?;
+  let children: Vec<_> = get_child_command_specs(path).collect();
+  let mut sections = vec![
+    format!("Usage:\n  {APP_NAME} {}", spec.usage),
+    String::new(),
+    format!("{}.", spec.summary),
+  ];
+  if !spec.aliases.is_empty() {
+    sections.push(String::new());
+    sections.push(format!("Aliases: {}", spec.aliases.join(", ")));
+  }
+  if let Some(description) = spec.description {
+    sections.push(String::new());
+    sections.push(description.to_string());
+  }
+  if !children.is_empty() {
+    let width = children
+      .iter()
+      .map(|child| child.path[child.path.len() - 1].len())
+      .max()
+      .unwrap_or(0);
+    sections.push(String::new());
+    sections.push("Commands:".to_string());
+    for child in children {
+      sections.push(format!(
+        "  {}  {}",
+        pad_end(child.path[child.path.len() - 1], width),
+        child.summary
+      ));
     }
-    if let Some(description) = spec.description {
-        sections.push(String::new());
-        sections.push(description.to_string());
+  }
+  if !spec.options.is_empty() {
+    sections.push(String::new());
+    sections.push("Options:".to_string());
+    for option in spec.options {
+      sections.push(format!("  {option}"));
     }
-    if !children.is_empty() {
-        let width = children
-            .iter()
-            .map(|child| child.path[child.path.len() - 1].len())
-            .max()
-            .unwrap_or(0);
-        sections.push(String::new());
-        sections.push("Commands:".to_string());
-        for child in children {
-            sections.push(format!(
-                "  {}  {}",
-                pad_end(child.path[child.path.len() - 1], width),
-                child.summary
-            ));
-        }
+  }
+  if !spec.examples.is_empty() {
+    sections.push(String::new());
+    sections.push("Examples:".to_string());
+    for example in spec.examples {
+      sections.push(format!("  {APP_NAME} {example}"));
     }
-    if !spec.options.is_empty() {
-        sections.push(String::new());
-        sections.push("Options:".to_string());
-        for option in spec.options {
-            sections.push(format!("  {option}"));
-        }
-    }
-    if !spec.examples.is_empty() {
-        sections.push(String::new());
-        sections.push("Examples:".to_string());
-        for example in spec.examples {
-            sections.push(format!("  {APP_NAME} {example}"));
-        }
-    }
-    Some(sections.join("\n"))
+  }
+  Some(sections.join("\n"))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+  use super::*;
 
-    #[test]
-    fn suggestion_thresholds() {
-        assert_eq!(
-            find_command_suggestion("schedul", &["schedule", "list"]),
-            Some("schedule")
-        );
-        // Two-character tolerance would let "tmp" masquerade as "mcp", so
-        // short tokens allow a single-character typo only.
-        assert_eq!(find_command_suggestion("tmp", &["mcp"]), None);
-        assert_eq!(find_command_suggestion("bogus", &["list"]), None);
-    }
+  #[test]
+  fn suggestion_thresholds() {
+    assert_eq!(
+      find_command_suggestion("schedul", &["schedule", "list"]),
+      Some("schedule")
+    );
+    // Two-character tolerance would let "tmp" masquerade as "mcp", so
+    // short tokens allow a single-character typo only.
+    assert_eq!(find_command_suggestion("tmp", &["mcp"]), None);
+    assert_eq!(find_command_suggestion("bogus", &["list"]), None);
+  }
 }

@@ -29,81 +29,81 @@ use serde_json::Value;
 /// The client that starts the daemon or connects to it again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Caller {
-    /// A start that the user runs in a terminal (the interactive TUI,
-    /// `eukhe chat`). It can replace a daemon of a lower rank.
-    Interactive,
-    /// A client that runs in the background or connects again (the
-    /// dashboard, the gateway, ACP, the relaunch of a lost daemon). It
-    /// never replaces a running daemon. It starts a daemon only when no
-    /// daemon listens.
-    Background,
+  /// A start that the user runs in a terminal (the interactive TUI,
+  /// `eukhe chat`). It can replace a daemon of a lower rank.
+  Interactive,
+  /// A client that runs in the background or connects again (the
+  /// dashboard, the gateway, ACP, the relaunch of a lost daemon). It
+  /// never replaces a running daemon. It starts a daemon only when no
+  /// daemon listens.
+  Background,
 }
 
 /// A build as a daemon client sees it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Build<'a> {
-    /// The product version (the hello `appVersion`).
-    pub version: &'a str,
-    /// The build id (the hello `runtime.buildId`).
-    pub id: &'a str,
+  /// The product version (the hello `appVersion`).
+  pub version: &'a str,
+  /// The build id (the hello `runtime.buildId`).
+  pub id: &'a str,
 }
 
 impl Build<'static> {
-    /// This build.
-    pub const THIS: Self = Self {
-        version: eukhe_build_info::VERSION,
-        id: eukhe_build_info::DAEMON_BUILD_ID,
-    };
+  /// This build.
+  pub const THIS: Self = Self {
+    version: eukhe_build_info::VERSION,
+    id: eukhe_build_info::DAEMON_BUILD_ID,
+  };
 }
 
 /// The wire a build speaks: the hello `protocol.version` and `schemaId` a
 /// daemon must report for the build to attach to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Wire<'a> {
-    pub(crate) protocol_version: u64,
-    pub(crate) schema_id: &'a str,
+  pub(crate) protocol_version: u64,
+  pub(crate) schema_id: &'a str,
 }
 
 impl Wire<'static> {
-    /// This build's wire.
-    pub(crate) const THIS: Self = Self {
-        protocol_version: DAEMON_PROTOCOL_VERSION,
-        schema_id: DAEMON_SCHEMA_ID,
-    };
+  /// This build's wire.
+  pub(crate) const THIS: Self = Self {
+    protocol_version: DAEMON_PROTOCOL_VERSION,
+    schema_id: DAEMON_SCHEMA_ID,
+  };
 }
 
 impl Wire<'_> {
-    /// Whether a daemon that greeted with `hello` speaks this wire.
-    pub(crate) fn speaks(&self, hello: &Value) -> bool {
-        hello
-            .get("protocol")
-            .and_then(|protocol| protocol.get("version"))
-            .and_then(Value::as_u64)
-            == Some(self.protocol_version)
-            && hello.get("schemaId").and_then(Value::as_str) == Some(self.schema_id)
-    }
+  /// Whether a daemon that greeted with `hello` speaks this wire.
+  pub(crate) fn speaks(&self, hello: &Value) -> bool {
+    hello
+      .get("protocol")
+      .and_then(|protocol| protocol.get("version"))
+      .and_then(Value::as_u64)
+      == Some(self.protocol_version)
+      && hello.get("schemaId").and_then(Value::as_str) == Some(self.schema_id)
+  }
 }
 
 /// How the daemon's build relates to the client's build.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Relation {
-    /// The same build id.
-    Same,
-    /// The daemon's version has a lower rank.
-    Older,
-    /// The daemon's version has a higher rank: the client is the older one.
-    Newer,
-    /// Another build id with an equal rank.
-    Other,
+  /// The same build id.
+  Same,
+  /// The daemon's version has a lower rank.
+  Older,
+  /// The daemon's version has a higher rank: the client is the older one.
+  Newer,
+  /// Another build id with an equal rank.
+  Other,
 }
 
 /// What a client start does with the running daemon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Replacement {
-    /// Replace the daemon (when it is idle).
-    Replace,
-    /// Keep the daemon; the relation tells how it relates to the client.
-    Keep(Relation),
+  /// Replace the daemon (when it is idle).
+  Replace,
+  /// Keep the daemon; the relation tells how it relates to the client.
+  Keep(Relation),
 }
 
 /// The chars of a version the core reads: a version of more than 64 chars
@@ -114,76 +114,76 @@ const VERSION_CHARS: usize = 65;
 
 /// The first [`VERSION_CHARS`] chars of `version`.
 fn version_head(version: &str) -> &str {
-    version
-        .char_indices()
-        .nth(VERSION_CHARS)
-        .map_or(version, |(end, _)| &version[..end])
+  version
+    .char_indices()
+    .nth(VERSION_CHARS)
+    .map_or(version, |(end, _)| &version[..end])
 }
 
 /// The request both entries start with: the two versions and whether the
 /// build ids are equal (the model reads the ids only through that).
 fn write_builds(writer: &mut Writer, client: Build<'_>, daemon: Build<'_>) {
-    writer
-        .str(version_head(client.version))
-        .str(version_head(daemon.version))
-        .bool(client.id == daemon.id);
+  writer
+    .str(version_head(client.version))
+    .str(version_head(daemon.version))
+    .bool(client.id == daemon.id);
 }
 
 /// A relation, by its tag in `bend/ffi_replace.bend`.
 fn read_relation(reader: &mut Reader<'_>) -> Result<Relation, WireError> {
-    Ok(match reader.tag_of(4, "a Rel tag")? {
-        0 => Relation::Same,
-        1 => Relation::Older,
-        2 => Relation::Newer,
-        // `tag_of` answered at most 3.
-        3..=u32::MAX => Relation::Other,
-    })
+  Ok(match reader.tag_of(4, "a Rel tag")? {
+    0 => Relation::Same,
+    1 => Relation::Older,
+    2 => Relation::Newer,
+    // `tag_of` answered at most 3.
+    3..=u32::MAX => Relation::Other,
+  })
 }
 
 /// How the `daemon` build relates to the `client` build.
 #[must_use]
 pub fn relation(client: Build<'_>, daemon: Build<'_>) -> Relation {
-    eukhe_bend::decide(
-        Entry::Replace,
-        |writer| {
-            writer.tag(0);
-            write_builds(writer, client, daemon);
-        },
-        read_relation,
-    )
+  eukhe_bend::decide(
+    Entry::Replace,
+    |writer| {
+      writer.tag(0);
+      write_builds(writer, client, daemon);
+    },
+    read_relation,
+  )
 }
 
 /// What a start of `client` by `caller` does with a running `daemon`: an
 /// interactive start replaces an older daemon; every other start keeps it.
 #[must_use]
 pub fn replacement_verdict(client: Build<'_>, daemon: Build<'_>, caller: Caller) -> Replacement {
-    eukhe_bend::decide(
-        Entry::Replace,
-        |writer| {
-            writer.tag(1);
-            write_builds(writer, client, daemon);
-            writer.tag(match caller {
-                Caller::Interactive => 0,
-                Caller::Background => 1,
-            });
-        },
-        |reader| {
-            Ok(if reader.tag_of(2, "a Verdict tag")? == 0 {
-                Replacement::Replace
-            } else {
-                Replacement::Keep(read_relation(reader)?)
-            })
-        },
-    )
+  eukhe_bend::decide(
+    Entry::Replace,
+    |writer| {
+      writer.tag(1);
+      write_builds(writer, client, daemon);
+      writer.tag(match caller {
+        Caller::Interactive => 0,
+        Caller::Background => 1,
+      });
+    },
+    |reader| {
+      Ok(if reader.tag_of(2, "a Verdict tag")? == 0 {
+        Replacement::Replace
+      } else {
+        Replacement::Keep(read_relation(reader)?)
+      })
+    },
+  )
 }
 
 /// What a client says when the running daemon is newer than its build.
 #[must_use]
 pub fn older_client_notice(client: Build<'_>, daemon: Build<'_>) -> String {
-    format!(
-        "this eukhe (v{}) is older than the running daemon (v{}): update or run `eukhe shutdown`",
-        client.version, daemon.version
-    )
+  format!(
+    "this eukhe (v{}) is older than the running daemon (v{}): update or run `eukhe shutdown`",
+    client.version, daemon.version
+  )
 }
 
 /// The operator-facing message of a daemon-start error that retrying cannot
@@ -191,19 +191,19 @@ pub fn older_client_notice(client: Build<'_>, daemon: Build<'_>) -> String {
 /// and this start will not replace it. `None` for transient failures.
 #[must_use]
 pub fn permanent_daemon_error(error: &anyhow::Error) -> Option<String> {
-    error.chain().find_map(|cause| {
-        let text = cause.to_string();
-        (text.contains("is older than the running daemon")
-            || text.contains("An incompatible Eukhe daemon is running on"))
-        .then_some(text)
-    })
+  error.chain().find_map(|cause| {
+    let text = cause.to_string();
+    (text.contains("is older than the running daemon")
+      || text.contains("An incompatible Eukhe daemon is running on"))
+    .then_some(text)
+  })
 }
 
 /// What a client says when it keeps a daemon of another build; `None` for
 /// a daemon of its own build.
 #[must_use]
 pub fn kept_daemon_notice(client: Build<'_>, daemon: Build<'_>) -> Option<String> {
-    match relation(client, daemon) {
+  match relation(client, daemon) {
         Relation::Same => None,
         Relation::Older => Some(format!(
             "The background service runs eukhe {}; it restarts on the next idle interactive start (or run: eukhe shutdown).",
@@ -223,51 +223,51 @@ pub fn kept_daemon_notice(client: Build<'_>, daemon: Build<'_>) -> Option<String
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+  use super::*;
 
-    fn build<'a>(version: &'a str, id: &'a str) -> Build<'a> {
-        Build { version, id }
-    }
+  fn build<'a>(version: &'a str, id: &'a str) -> Build<'a> {
+    Build { version, id }
+  }
 
-    /// A client older than the daemon tells the user so, through the real
-    /// core call.
-    #[test]
-    fn an_older_client_names_the_newer_daemon() {
-        let old = build("0.9.9-main.46", "eukhe-daemon-rs-0.9.9-main.46");
-        let new = build("0.10.40", "eukhe-daemon-rs-0.10.40+0123456789ab");
-        assert_eq!(
+  /// A client older than the daemon tells the user so, through the real
+  /// core call.
+  #[test]
+  fn an_older_client_names_the_newer_daemon() {
+    let old = build("0.9.9-main.46", "eukhe-daemon-rs-0.9.9-main.46");
+    let new = build("0.10.40", "eukhe-daemon-rs-0.10.40+0123456789ab");
+    assert_eq!(
             kept_daemon_notice(old, new),
             Some(
                 "this eukhe (v0.9.9-main.46) is older than the running daemon (v0.10.40): update or run `eukhe shutdown`"
                     .to_string()
             )
         );
-    }
+  }
 
-    /// A version longer than the wire's longest string reaches the core
-    /// cut to its head: it has no rank, so an interactive start of a
-    /// release replaces it, and no call fails.
-    #[test]
-    fn a_huge_version_has_no_rank() {
-        let huge = format!("0.1.0-{}", "x".repeat(eukhe_bend::wire::STR_MAX));
-        let daemon = build(&huge, "eukhe-daemon-rs-huge");
-        let client = build("0.0.1", "eukhe-daemon-rs-0.0.1");
-        assert_eq!(
-            (
-                replacement_verdict(client, daemon, Caller::Interactive),
-                relation(daemon, client)
-            ),
-            (Replacement::Replace, Relation::Newer)
-        );
-    }
+  /// A version longer than the wire's longest string reaches the core
+  /// cut to its head: it has no rank, so an interactive start of a
+  /// release replaces it, and no call fails.
+  #[test]
+  fn a_huge_version_has_no_rank() {
+    let huge = format!("0.1.0-{}", "x".repeat(eukhe_bend::wire::STR_MAX));
+    let daemon = build(&huge, "eukhe-daemon-rs-huge");
+    let client = build("0.0.1", "eukhe-daemon-rs-0.0.1");
+    assert_eq!(
+      (
+        replacement_verdict(client, daemon, Caller::Interactive),
+        relation(daemon, client)
+      ),
+      (Replacement::Replace, Relation::Newer)
+    );
+  }
 
-    /// Another build of the same version is not replaced; the client tells
-    /// the user which build runs.
-    #[test]
-    fn another_build_of_the_same_version_is_kept_and_named() {
-        let client = build("0.10.0-dev", "eukhe-daemon-rs-0.10.0-dev+aaaaaaaaaaaa");
-        let daemon = build("0.10.0-dev", "eukhe-daemon-rs-0.10.0-dev+bbbbbbbbbbbb");
-        assert_eq!(
+  /// Another build of the same version is not replaced; the client tells
+  /// the user which build runs.
+  #[test]
+  fn another_build_of_the_same_version_is_kept_and_named() {
+    let client = build("0.10.0-dev", "eukhe-daemon-rs-0.10.0-dev+aaaaaaaaaaaa");
+    let daemon = build("0.10.0-dev", "eukhe-daemon-rs-0.10.0-dev+bbbbbbbbbbbb");
+    assert_eq!(
             (
                 replacement_verdict(client, daemon, Caller::Interactive),
                 kept_daemon_notice(client, daemon)
@@ -280,5 +280,5 @@ mod tests {
                 )
             )
         );
-    }
+  }
 }

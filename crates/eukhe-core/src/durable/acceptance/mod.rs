@@ -82,63 +82,63 @@ pub const ACCEPTANCE_CUSTOM_TYPE: &str = "eukhe.acceptance";
 /// autonomous run's.
 #[must_use]
 pub fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
-    let judge: Arc<dyn Judge> = Arc::new(ModelJudge {
-        harness: deps.harness.clone(),
-        models: deps.models.clone(),
-    });
-    acceptance_extension(
-        deps.harness.clone(),
-        Services {
-            runner: Arc::new(ShellGateRunner::new(deps.cwd.clone())),
-            judge: Arc::clone(&judge),
-            breaker: Arc::new(MutantBreaker {
-                budget: Arc::clone(&deps.budget),
-            }),
-            attacker: Arc::new(ModelAttacker {
-                budget: Arc::clone(&deps.budget),
-                judge,
-            }),
-        },
-        deps.cwd.clone(),
-        &deps.host_requests,
-        Some(Arc::downgrade(deps)),
-    )
+  let judge: Arc<dyn Judge> = Arc::new(ModelJudge {
+    harness: deps.harness.clone(),
+    models: deps.models.clone(),
+  });
+  acceptance_extension(
+    deps.harness.clone(),
+    Services {
+      runner: Arc::new(ShellGateRunner::new(deps.cwd.clone())),
+      judge: Arc::clone(&judge),
+      breaker: Arc::new(MutantBreaker {
+        budget: Arc::clone(&deps.budget),
+      }),
+      attacker: Arc::new(ModelAttacker {
+        budget: Arc::clone(&deps.budget),
+        judge,
+      }),
+    },
+    deps.cwd.clone(),
+    &deps.host_requests,
+    Some(Arc::downgrade(deps)),
+  )
 }
 
 /// What the verifier works with: the runner of the checks' commands, the
 /// judge, the breaker that measures a check's strength and the attacker
 /// that attacks the checks with wrong code (the seams the tests script).
 pub(crate) struct Services {
-    pub(crate) runner: Arc<dyn GateCommandRunner>,
-    pub(crate) judge: Arc<dyn Judge>,
-    pub(crate) breaker: Arc<dyn Breaker>,
-    pub(crate) attacker: Arc<dyn Attacker>,
+  pub(crate) runner: Arc<dyn GateCommandRunner>,
+  pub(crate) judge: Arc<dyn Judge>,
+  pub(crate) breaker: Arc<dyn Breaker>,
+  pub(crate) attacker: Arc<dyn Attacker>,
 }
 
 /// [`extension`] over explicit [`Services`].
 pub(crate) fn acceptance_extension(
-    harness: HarnessCell,
-    services: Services,
-    cwd: std::path::PathBuf,
-    host_requests: &HostRequestRegistry,
-    deps: Option<Weak<HostDeps>>,
+  harness: HarnessCell,
+  services: Services,
+  cwd: std::path::PathBuf,
+  host_requests: &HostRequestRegistry,
+  deps: Option<Weak<HostDeps>>,
 ) -> Arc<Extension> {
-    host::register_host_requests(&harness, cwd.clone(), host_requests);
-    let verifier = Verifier {
-        harness: harness.clone(),
-        gatherer: Gatherer {
-            harness,
-            runner: services.runner,
-            judge: services.judge,
-            cwd,
-        },
-        breaker: services.breaker,
-        attacker: services.attacker,
-        deps,
-    };
-    define_extension(Extension {
-        name: ACCEPTANCE_EXTENSION.to_owned(),
-        hooks: vec![verifier::generation_hooks(&verifier)],
-        ..Extension::default()
-    })
+  host::register_host_requests(&harness, cwd.clone(), host_requests);
+  let verifier = Verifier {
+    harness: harness.clone(),
+    gatherer: Gatherer {
+      harness,
+      runner: services.runner,
+      judge: services.judge,
+      cwd,
+    },
+    breaker: services.breaker,
+    attacker: services.attacker,
+    deps,
+  };
+  define_extension(Extension {
+    name: ACCEPTANCE_EXTENSION.to_owned(),
+    hooks: vec![verifier::generation_hooks(&verifier)],
+    ..Extension::default()
+  })
 }

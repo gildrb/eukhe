@@ -22,11 +22,11 @@ use crate::utils::diagnostics::{type_error, Thrown};
 /// runtime provides it, its `fetch` passthrough. `fetch` returns `None` only
 /// for bindings that predate `Ai#fetch`; every real binding has it.
 pub trait AiBinding: Send + Sync {
-    /// `aiGatewayLogId`: the member unique to the AI binding.
-    fn ai_gateway_log_id(&self) -> Option<String>;
-    /// The binding's `fetch`, bound to the binding; `None` when the runtime
-    /// does not expose it.
-    fn fetch(&self) -> Option<FetchFunction>;
+  /// `aiGatewayLogId`: the member unique to the AI binding.
+  fn ai_gateway_log_id(&self) -> Option<String>;
+  /// The binding's `fetch`, bound to the binding; `None` when the runtime
+  /// does not expose it.
+  fn fetch(&self) -> Option<FetchFunction>;
 }
 
 /// Placeholder value for auth headers on binding-routed requests. API
@@ -49,13 +49,13 @@ pub const CLOUDFLARE_GATEWAY_BINDING_AUTH_SENTINEL: &str = "cloudflare-gateway-b
 /// when the binding has no `fetch`: checked here, early, rather than as a
 /// confusing failure on the first inference request.
 pub fn create_ai_binding_fetch(binding: &dyn AiBinding) -> Result<FetchFunction, Thrown> {
-    // Bound eagerly, as TS binds `binding.fetch` at construction.
-    let Some(binding_fetch) = binding.fetch() else {
-        return Err(type_error(
-            "createAiBindingFetch: the AI binding does not expose fetch()",
-        ));
-    };
-    Ok(Arc::new(move |request| binding_fetch(request)))
+  // Bound eagerly, as TS binds `binding.fetch` at construction.
+  let Some(binding_fetch) = binding.fetch() else {
+    return Err(type_error(
+      "createAiBindingFetch: the AI binding does not expose fetch()",
+    ));
+  };
+  Ok(Arc::new(move |request| binding_fetch(request)))
 }
 
 #[cfg(test)]

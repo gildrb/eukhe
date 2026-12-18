@@ -32,15 +32,15 @@ entry = Gtk.Entry()
 echo = Gtk.Label(label="entry ")
 opened = Gtk.Label(label="menu none")
 for widget in (button, clicks, entry, echo, opened):
-    box.pack_start(widget, False, False, 0)
+  box.pack_start(widget, False, False, 0)
 
 count = 0
 
 
 def on_clicked(_button):
-    global count
-    count += 1
-    clicks.set_text(f"clicks {count}")
+  global count
+  count += 1
+  clicks.set_text(f"clicks {count}")
 
 
 button.connect("clicked", on_clicked)

@@ -10,66 +10,66 @@ use crate::Entry;
 /// The rules of the entry, each one table of phrases.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rule {
-    /// A quota, billing or admission limit, or the HTTP layer's refused
-    /// server wait: a retry cannot cure it (eukhe-ai `utils/retry.rs`).
-    Limit,
-    /// A transient provider or transport failure, its status codes and
-    /// transport words as whole words (eukhe-ai `utils/retry.rs`).
-    Transient,
-    /// The Codex client's terminal rate limit of a 429.
-    CodexTerminal,
-    /// The Codex client's retryable text.
-    CodexRetryable,
-    /// The Codex client's usage-limit error code.
-    CodexUsageCode,
-    /// A timeout in the Anthropic client's send error.
-    Timeout,
+  /// A quota, billing or admission limit, or the HTTP layer's refused
+  /// server wait: a retry cannot cure it (eukhe-ai `utils/retry.rs`).
+  Limit,
+  /// A transient provider or transport failure, its status codes and
+  /// transport words as whole words (eukhe-ai `utils/retry.rs`).
+  Transient,
+  /// The Codex client's terminal rate limit of a 429.
+  CodexTerminal,
+  /// The Codex client's retryable text.
+  CodexRetryable,
+  /// The Codex client's usage-limit error code.
+  CodexUsageCode,
+  /// A timeout in the Anthropic client's send error.
+  Timeout,
 }
 
 impl Rule {
-    const fn tag(self) -> u32 {
-        self as u32
-    }
+  const fn tag(self) -> u32 {
+    self as u32
+  }
 }
 
 /// Whether `rule` holds for one of `texts`.
 #[must_use]
 pub fn holds(rule: Rule, texts: &[&str]) -> bool {
-    let mut request = Writer::new();
-    request.tag(rule.tag()).count(texts.len());
-    for text in texts {
-        request.prefix(text);
-    }
-    Entry::ErrText.evaluate(&mut request, crate::wire::read_bool)
+  let mut request = Writer::new();
+  request.tag(rule.tag()).count(texts.len());
+  for text in texts {
+    request.prefix(text);
+  }
+  Entry::ErrText.evaluate(&mut request, crate::wire::read_bool)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+  use super::*;
 
-    /// The verdicts come from the compiled core: a phrase in any case, a
-    /// status code only as a whole word, a gap char that is no line
-    /// terminator, a Kelvin sign for the k.
-    #[test]
-    fn the_core_reads_the_error_text() {
-        assert_eq!(
-            [
-                holds(Rule::Limit, &["x", "Quota exceeded"]),
-                holds(
-                    Rule::Limit,
-                    &["Server requested 120s retry delay (max: 60s)"]
-                ),
-                holds(Rule::Transient, &["status 429"]),
-                holds(Rule::Transient, &["limit 5242880 bytes"]),
-                holds(Rule::Transient, &["soc\u{212a}et hang up"]),
-                holds(Rule::CodexRetryable, &["Rate-Limit"]),
-                holds(Rule::CodexRetryable, &["rate\u{2028}limit"]),
-                holds(Rule::CodexUsageCode, &["USAGE_NOT_INCLUDED"]),
-                holds(Rule::CodexTerminal, &["billing"]),
-                holds(Rule::Timeout, &["request TimedOut"]),
-                holds(Rule::Timeout, &[]),
-            ],
-            [true, true, true, false, true, true, false, true, true, true, false]
-        );
-    }
+  /// The verdicts come from the compiled core: a phrase in any case, a
+  /// status code only as a whole word, a gap char that is no line
+  /// terminator, a Kelvin sign for the k.
+  #[test]
+  fn the_core_reads_the_error_text() {
+    assert_eq!(
+      [
+        holds(Rule::Limit, &["x", "Quota exceeded"]),
+        holds(
+          Rule::Limit,
+          &["Server requested 120s retry delay (max: 60s)"]
+        ),
+        holds(Rule::Transient, &["status 429"]),
+        holds(Rule::Transient, &["limit 5242880 bytes"]),
+        holds(Rule::Transient, &["soc\u{212a}et hang up"]),
+        holds(Rule::CodexRetryable, &["Rate-Limit"]),
+        holds(Rule::CodexRetryable, &["rate\u{2028}limit"]),
+        holds(Rule::CodexUsageCode, &["USAGE_NOT_INCLUDED"]),
+        holds(Rule::CodexTerminal, &["billing"]),
+        holds(Rule::Timeout, &["request TimedOut"]),
+        holds(Rule::Timeout, &[]),
+      ],
+      [true, true, true, false, true, true, false, true, true, true, false]
+    );
+  }
 }

@@ -158,191 +158,192 @@ pub(super) const UNTOUCHED: &[&str] = &[
 /// Personal values in context: the text, and the value in it that must
 /// become a reversible token.
 pub(super) const PERSONAL: &[(&str, &str)] = &[
-    (
-        "\"author\": \"A. Writer <writer@example.org>\"",
-        "writer@example.org",
-    ),
-    ("ssh deploy@203.0.113.7", "203.0.113.7"),
-    ("server 10.0.0.7 refused", "10.0.0.7"),
-    (
-        "upstream [2001:db8::8a2e:370:7334]:443",
-        "2001:db8::8a2e:370:7334",
-    ),
-    ("call +49 172 4510 5432 today", "+49 172 4510 5432"),
-    ("ssn 078-05-1120 on file", "078-05-1120"),
-    ("ping 192.168.1.20", "192.168.1.20"),
-    ("office 415-555-0132", "415-555-0132"),
-    ("mapped ::ffff:192.0.2.128 here", "::ffff:192.0.2.128"),
+  (
+    "\"author\": \"A. Writer <writer@example.org>\"",
+    "writer@example.org",
+  ),
+  ("ssh deploy@203.0.113.7", "203.0.113.7"),
+  ("server 10.0.0.7 refused", "10.0.0.7"),
+  (
+    "upstream [2001:db8::8a2e:370:7334]:443",
+    "2001:db8::8a2e:370:7334",
+  ),
+  ("call +49 172 4510 5432 today", "+49 172 4510 5432"),
+  ("ssn 078-05-1120 on file", "078-05-1120"),
+  ("ping 192.168.1.20", "192.168.1.20"),
+  ("office 415-555-0132", "415-555-0132"),
+  ("mapped ::ffff:192.0.2.128 here", "::ffff:192.0.2.128"),
 ];
 
 /// Credentials in context: the text, and the secret in it that must
 /// never reach the provider.
 pub(super) fn secrets() -> Vec<(String, String)> {
-    // (text before, the secret's prefix, the rest of the secret, text after)
-    const PARTS: &[(&str, &str, &str, &str)] = &[
-        (
-            "OPENAI_API_KEY=",
-            "sk-",
-            "proj-odJFCrnl2edlBDdz1C5Jau2RJtBRnlWmTSHf6pWkLUyifDLk",
-            "",
-        ),
-        (
-            "key: ",
-            "sk-",
-            "ant-api03-DmWJ6UuVTAIjvFu7WICPhDeOZIiBOB-Y6sHrFH2Z",
-            "",
-        ),
-        ("token ", "ghp", "_xoiGFfWd3hjOkYRBMeyyMDHqJ38aRUhR4IWr", ""),
-        (
-            "GITHUB_TOKEN=",
-            "github",
-            "_pat_XPvhsBkDa9U4UqGWlG6g3O_t1OGMmjxWkI9X7H6aMuFbh7x41Ztpdp4K8ffUF0eWIXiiQE8JkqH3MB9n7I",
-            "",
-        ),
-        ("aws_access_key_id = ", "AKIA", "MTZX272HPOEVB9OO", ""),
-        (
-            "\"apiKey\": \"",
-            "AIza",
-            "ajhDieQjEJ_Bq8F80ymm3T207gmhZRnFyy5",
-            "\"",
-        ),
-        ("CI_TOKEN=", "glpat", "-iBlrDp37eCZ32JgdPI1a", ""),
-        (
-            "SLACK_BOT_TOKEN=",
-            "xoxb",
-            "-132677360260-yq7YYDsBS9UYJQTFjmsn9dLV",
-            "",
-        ),
-        (
-            "//registry.npmjs.org/:_authToken=",
-            "npm",
-            "_IdVuddLEG62Hkd9Gf2leMeR3pzh84KpLMcNf",
-            "",
-        ),
-        (
-            "DO_TOKEN=",
-            "dop",
-            "_v1_da86a78c49ea20e32684b27b95e909348334896a68f812d810a485ed03241b4d",
-            "",
-        ),
-        (
-            "X-Shopify-Access-Token: ",
-            "shpat",
-            "_419b1b673bd4755d05ad7853c1f76eb9",
-            "",
-        ),
-        (
-            "Authorization: Bearer ",
-            "DCdyZQJiJSZQ",
-            "doHwHen3SO3oXyGf3azU3iQOpM-N",
-            "",
-        ),
-        (
-            concat!("-----BEGIN OPENSSH PRIVATE", " KEY-----\n"),
-            "b3BlbnNzaC1rZXkt",
-            "djEAAAAABG5vbmUAAAAEbm9uZQ",
-            concat!("\n-----END OPENSSH PRIVATE", " KEY-----"),
-        ),
-        ("pay with ", "4526 0181 ", "5908 3012", " today"),
-        ("card=", "51661318", "60913906", ";"),
-        ("amex ", "3799 603082 ", "46287", ""),
-        ("IBAN ", "DE89 3704 0044 ", "0532 0130 00", ""),
-        ("iban: ", "GB82WEST", "12345698765432", "."),
-    ];
-    PARTS
-        .iter()
-        .map(|(before, prefix, rest, after)| {
-            (
-                format!("{before}{prefix}{rest}{after}"),
-                format!("{prefix}{rest}"),
-            )
-        })
-        .collect()
+  // (text before, the secret's prefix, the rest of the secret, text after)
+  const PARTS: &[(&str, &str, &str, &str)] = &[
+    (
+      "OPENAI_API_KEY=",
+      "sk-",
+      "proj-odJFCrnl2edlBDdz1C5Jau2RJtBRnlWmTSHf6pWkLUyifDLk",
+      "",
+    ),
+    (
+      "key: ",
+      "sk-",
+      "ant-api03-DmWJ6UuVTAIjvFu7WICPhDeOZIiBOB-Y6sHrFH2Z",
+      "",
+    ),
+    ("token ", "ghp", "_xoiGFfWd3hjOkYRBMeyyMDHqJ38aRUhR4IWr", ""),
+    (
+      "GITHUB_TOKEN=",
+      "github",
+      "_pat_XPvhsBkDa9U4UqGWlG6g3O_t1OGMmjxWkI9X7H6aMuFbh7x41Ztpdp4K8ffUF0eWIXiiQE8JkqH3MB9n7I",
+      "",
+    ),
+    ("aws_access_key_id = ", "AKIA", "MTZX272HPOEVB9OO", ""),
+    (
+      "\"apiKey\": \"",
+      "AIza",
+      "ajhDieQjEJ_Bq8F80ymm3T207gmhZRnFyy5",
+      "\"",
+    ),
+    ("CI_TOKEN=", "glpat", "-iBlrDp37eCZ32JgdPI1a", ""),
+    (
+      "SLACK_BOT_TOKEN=",
+      "xoxb",
+      "-132677360260-yq7YYDsBS9UYJQTFjmsn9dLV",
+      "",
+    ),
+    (
+      "//registry.npmjs.org/:_authToken=",
+      "npm",
+      "_IdVuddLEG62Hkd9Gf2leMeR3pzh84KpLMcNf",
+      "",
+    ),
+    (
+      "DO_TOKEN=",
+      "dop",
+      "_v1_da86a78c49ea20e32684b27b95e909348334896a68f812d810a485ed03241b4d",
+      "",
+    ),
+    (
+      "X-Shopify-Access-Token: ",
+      "shpat",
+      "_419b1b673bd4755d05ad7853c1f76eb9",
+      "",
+    ),
+    (
+      "Authorization: Bearer ",
+      "DCdyZQJiJSZQ",
+      "doHwHen3SO3oXyGf3azU3iQOpM-N",
+      "",
+    ),
+    (
+      concat!("-----BEGIN OPENSSH PRIVATE", " KEY-----\n"),
+      "b3BlbnNzaC1rZXkt",
+      "djEAAAAABG5vbmUAAAAEbm9uZQ",
+      concat!("\n-----END OPENSSH PRIVATE", " KEY-----"),
+    ),
+    ("pay with ", "4526 0181 ", "5908 3012", " today"),
+    ("card=", "51661318", "60913906", ";"),
+    ("amex ", "3799 603082 ", "46287", ""),
+    ("IBAN ", "DE89 3704 0044 ", "0532 0130 00", ""),
+    ("iban: ", "GB82WEST", "12345698765432", "."),
+  ];
+  PARTS
+    .iter()
+    .map(|(before, prefix, rest, after)| {
+      (
+        format!("{before}{prefix}{rest}{after}"),
+        format!("{prefix}{rest}"),
+      )
+    })
+    .collect()
 }
 
 /// No detector changes code or data: the corpus passes byte for byte.
 #[test]
 fn code_and_data_pass_unchanged() {
-    let scrubber = Scrubber::new(&["Ada Lovelace".to_owned()], TokenMap::default());
-    let changed: Vec<(&str, String)> = UNTOUCHED
-        .iter()
-        .filter_map(|text| {
-            let out = scrubber.scrub_str(text);
-            (out != *text).then_some((*text, out))
-        })
-        .collect();
-    assert_eq!(changed, Vec::<(&str, String)>::new());
+  let scrubber = Scrubber::new(&["Ada Lovelace".to_owned()], TokenMap::default());
+  let changed: Vec<(&str, String)> = UNTOUCHED
+    .iter()
+    .filter_map(|text| {
+      let out = scrubber.scrub_str(text);
+      (out != *text).then_some((*text, out))
+    })
+    .collect();
+  assert_eq!(changed, Vec::<(&str, String)>::new());
 }
 
 /// Every personal value leaves as a token and comes back as itself.
 #[test]
 fn personal_values_become_tokens_that_come_back() {
-    let scrubber = Scrubber::new(&[], TokenMap::default());
-    for (text, value) in PERSONAL {
-        let out = scrubber.scrub_str(text);
-        assert!(!out.contains(value), "{value} survived: {out}");
-        assert_eq!(scrubber.tokens().restore(&out), *text);
-    }
+  let scrubber = Scrubber::new(&[], TokenMap::default());
+  for (text, value) in PERSONAL {
+    let out = scrubber.scrub_str(text);
+    assert!(!out.contains(value), "{value} survived: {out}");
+    assert_eq!(scrubber.tokens().restore(&out), *text);
+  }
 }
 
 /// Restoring the scrubbed corpus gives the corpus back.
 #[test]
 fn the_corpus_round_trips() {
-    let scrubber = Scrubber::new(&["Ada Lovelace".to_owned()], TokenMap::default());
-    for text in UNTOUCHED
-        .iter()
-        .copied()
-        .chain(PERSONAL.iter().map(|(text, _)| *text))
-    {
-        assert_eq!(scrubber.tokens().restore(&scrubber.scrub_str(text)), text);
-    }
+  let scrubber = Scrubber::new(&["Ada Lovelace".to_owned()], TokenMap::default());
+  for text in UNTOUCHED
+    .iter()
+    .copied()
+    .chain(PERSONAL.iter().map(|(text, _)| *text))
+  {
+    assert_eq!(scrubber.tokens().restore(&scrubber.scrub_str(text)), text);
+  }
 }
 
 /// The addresses of `spans` (start, end) that the scan reaches: none
 /// inside another.
 fn reached(text: &str, spans: impl Iterator<Item = (usize, usize)>) -> Vec<&str> {
-    let mut done = 0;
-    let mut found = Vec::new();
-    for (at, end) in spans {
-        if at >= done {
-            done = end;
-            found.push(&text[at..end]);
-        }
+  let mut done = 0;
+  let mut found = Vec::new();
+  for (at, end) in spans {
+    if at >= done {
+      done = end;
+      found.push(&text[at..end]);
     }
-    found
+  }
+  found
 }
 
 /// The addresses the core answers at every position of `text` where an
 /// address could start after a boundary (no word char before it), asked
 /// directly, one candidate per position: no gate.
 fn core_addresses(text: &str) -> Vec<&str> {
-    let mut starts = Vec::new();
-    let mut candidates = Vec::new();
-    let mut after_word = false;
-    for (at, c) in text.char_indices() {
-        if !after_word {
-            starts.push(at);
-            candidates.push(detect::candidate(text, at));
-        }
-        after_word = detect::is_word(c);
+  let mut starts = Vec::new();
+  let mut candidates = Vec::new();
+  let mut after_word = false;
+  for (at, c) in text.char_indices() {
+    if !after_word {
+      starts.push(at);
+      candidates.push(detect::candidate(text, at));
     }
-    let ends = eukhe_bend::rules::privacy::ip_ends(&candidates);
-    reached(
-        text,
-        starts.into_iter().zip(ends).filter_map(|(at, chars)| {
-            chars.map(|chars| (at, at + detect::chars_to_bytes(&text[at..], chars)))
-        }),
-    )
+    after_word = detect::is_word(c);
+  }
+  let ends = eukhe_bend::rules::privacy::ip_ends(&candidates);
+  reached(
+    text,
+    starts.into_iter().zip(ends).filter_map(|(at, chars)| {
+      chars.map(|chars| (at, at + detect::chars_to_bytes(&text[at..], chars)))
+    }),
+  )
 }
 
 /// The addresses the scrubber's one call per text finds (`Ips::of`).
 fn scrubber_addresses(text: &str) -> Vec<&str> {
-    let ips = detect::Ips::of(text);
-    reached(
-        text,
-        text.char_indices()
-            .filter_map(|(at, _)| ips.at(at).map(|end| (at, end))),
-    )
+  let ips = detect::Ips::of(text);
+  reached(
+    text,
+    text
+      .char_indices()
+      .filter_map(|(at, _)| ips.at(at).map(|end| (at, end))),
+  )
 }
 
 /// Bridge (the core's IP grammar, laws/privacy/ip.bend): every position
@@ -352,29 +353,29 @@ fn scrubber_addresses(text: &str) -> Vec<&str> {
 /// same addresses.
 #[test]
 fn the_core_finds_exactly_the_personal_addresses() {
-    let secrets = secrets();
-    let texts: Vec<(&str, Vec<&str>)> = UNTOUCHED
-        .iter()
-        .map(|text| (*text, Vec::new()))
-        .chain(PERSONAL.iter().map(|(text, value)| {
-            let ips = if value.parse::<std::net::IpAddr>().is_ok() {
-                vec![*value]
-            } else {
-                Vec::new()
-            };
-            (*text, ips)
-        }))
-        .chain(secrets.iter().map(|(text, _)| (text.as_ref(), Vec::new())))
-        .collect();
-    let seen: Vec<(&str, Vec<&str>, Vec<&str>)> = texts
-        .iter()
-        .map(|(text, _)| (*text, core_addresses(text), scrubber_addresses(text)))
-        .collect();
-    let expected: Vec<(&str, Vec<&str>, Vec<&str>)> = texts
-        .iter()
-        .map(|(text, ips)| (*text, ips.clone(), ips.clone()))
-        .collect();
-    assert_eq!(seen, expected);
+  let secrets = secrets();
+  let texts: Vec<(&str, Vec<&str>)> = UNTOUCHED
+    .iter()
+    .map(|text| (*text, Vec::new()))
+    .chain(PERSONAL.iter().map(|(text, value)| {
+      let ips = if value.parse::<std::net::IpAddr>().is_ok() {
+        vec![*value]
+      } else {
+        Vec::new()
+      };
+      (*text, ips)
+    }))
+    .chain(secrets.iter().map(|(text, _)| (text.as_ref(), Vec::new())))
+    .collect();
+  let seen: Vec<(&str, Vec<&str>, Vec<&str>)> = texts
+    .iter()
+    .map(|(text, _)| (*text, core_addresses(text), scrubber_addresses(text)))
+    .collect();
+  let expected: Vec<(&str, Vec<&str>, Vec<&str>)> = texts
+    .iter()
+    .map(|(text, ips)| (*text, ips.clone(), ips.clone()))
+    .collect();
+  assert_eq!(seen, expected);
 }
 
 /// Regression (a remote session corrupted a stylesheet): the model read
@@ -383,33 +384,34 @@ fn the_core_finds_exactly_the_personal_addresses() {
 /// file it writes back from what it read is the file, byte for byte.
 #[test]
 fn a_stylesheet_read_and_written_back_through_the_scrub_is_unchanged() {
-    let file = "/* staging origin 203.0.113.7 */\n.card::before { content: \"\"; }\n.card::after,\nli::marker { color: #ffcc00; }\n";
-    let scrubber = Scrubber::new(&[], TokenMap::default());
-    let read = scrubber.scrub_str(file);
-    assert_eq!(
+  let file = "/* staging origin 203.0.113.7 */\n.card::before { content: \"\"; }\n.card::after,\nli::marker { color: #ffcc00; }\n";
+  let scrubber = Scrubber::new(&[], TokenMap::default());
+  let read = scrubber.scrub_str(file);
+  assert_eq!(
         read,
         "/* staging origin IP_1 */\n.card::before { content: \"\"; }\n.card::after,\nli::marker { color: #ffcc00; }\n"
     );
-    let message: AssistantMessage = serde_json::from_value(serde_json::json!({
-        "role": "assistant",
-        "content": [
-            { "type": "toolCall", "id": "t1", "name": "write",
-              "arguments": { "path": "style.css", "content": read } },
-        ],
-        "api": "anthropic", "provider": "anthropic", "model": "m", "timestamp": 0,
-        "usage": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 0,
-                   "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0 } },
-        "stopReason": "toolUse",
-    }))
-    .expect("the wire shape");
-    let written = scrubber.tokens().restore_message(message);
-    let AssistantContentBlock::ToolCall(call) = &written.content[0] else {
-        panic!("a tool call: {written:?}");
-    };
-    assert_eq!(
-        call.arguments
-            .get("content")
-            .and_then(|content| content.as_str()),
-        Some(file)
-    );
+  let message: AssistantMessage = serde_json::from_value(serde_json::json!({
+      "role": "assistant",
+      "content": [
+          { "type": "toolCall", "id": "t1", "name": "write",
+            "arguments": { "path": "style.css", "content": read } },
+      ],
+      "api": "anthropic", "provider": "anthropic", "model": "m", "timestamp": 0,
+      "usage": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 0,
+                 "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0 } },
+      "stopReason": "toolUse",
+  }))
+  .expect("the wire shape");
+  let written = scrubber.tokens().restore_message(message);
+  let AssistantContentBlock::ToolCall(call) = &written.content[0] else {
+    panic!("a tool call: {written:?}");
+  };
+  assert_eq!(
+    call
+      .arguments
+      .get("content")
+      .and_then(|content| content.as_str()),
+    Some(file)
+  );
 }

@@ -49,224 +49,224 @@ const SKIPPED_DIRS: [&str; 2] = ["target", "node_modules"];
 
 /// [`INPUTS`] without [`NOT_INPUTS`], as git pathspecs.
 fn pathspecs() -> Vec<String> {
-    INPUTS
-        .iter()
-        .map(|input| (*input).to_owned())
-        .chain(NOT_INPUTS.iter().map(|tree| format!(":(exclude){tree}")))
-        .collect()
+  INPUTS
+    .iter()
+    .map(|input| (*input).to_owned())
+    .chain(NOT_INPUTS.iter().map(|tree| format!(":(exclude){tree}")))
+    .collect()
 }
 
 fn main() {
-    println!("cargo:rerun-if-env-changed={COMMIT_ENV}");
-    println!("cargo:rerun-if-env-changed={RELEASE_ENV}");
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let release = std::env::var(RELEASE_ENV)
-        .ok()
-        .filter(|value| !value.is_empty());
-    let version = product_version(env!("CARGO_PKG_VERSION"), release.as_deref())
-        .unwrap_or_else(|error| panic!("{error}"));
-    let env_commit = std::env::var(COMMIT_ENV)
-        .ok()
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty());
-    let id = match origin(env_commit, &root) {
-        Origin::Commit(commit) => build_id(&version, &Source::Commit(&commit)),
-        Origin::Changed { commit, digest } => build_id(
-            &version,
-            &Source::Changed {
-                commit: &commit,
-                digest,
-            },
-        ),
-        Origin::Files => build_id(
-            &version,
-            &Source::Files {
-                digest: files_digest(&root),
-            },
-        ),
-    };
-    println!("cargo:rustc-env=EUKHE_VERSION={version}");
-    println!("cargo:rustc-env=EUKHE_BUILD_ID={id}");
+  println!("cargo:rerun-if-env-changed={COMMIT_ENV}");
+  println!("cargo:rerun-if-env-changed={RELEASE_ENV}");
+  let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+  let release = std::env::var(RELEASE_ENV)
+    .ok()
+    .filter(|value| !value.is_empty());
+  let version = product_version(env!("CARGO_PKG_VERSION"), release.as_deref())
+    .unwrap_or_else(|error| panic!("{error}"));
+  let env_commit = std::env::var(COMMIT_ENV)
+    .ok()
+    .map(|value| value.trim().to_string())
+    .filter(|value| !value.is_empty());
+  let id = match origin(env_commit, &root) {
+    Origin::Commit(commit) => build_id(&version, &Source::Commit(&commit)),
+    Origin::Changed { commit, digest } => build_id(
+      &version,
+      &Source::Changed {
+        commit: &commit,
+        digest,
+      },
+    ),
+    Origin::Files => build_id(
+      &version,
+      &Source::Files {
+        digest: files_digest(&root),
+      },
+    ),
+  };
+  println!("cargo:rustc-env=EUKHE_VERSION={version}");
+  println!("cargo:rustc-env=EUKHE_BUILD_ID={id}");
 }
 
 /// Where this build's source comes from (see the module docs).
 enum Origin {
-    /// A commit, unchanged: `EUKHE_BUILD_COMMIT` as it is, or the
-    /// checkout's clean `HEAD`.
-    Commit(String),
-    /// A commit with changes; `digest` hashes the changes: the build inputs
-    /// for a Nix `dirtyRev` (the commit before `-dirty`), else the
-    /// checkout's `HEAD` with the diff against it and its untracked files.
-    Changed { commit: String, digest: u64 },
-    /// No commit known: the build inputs themselves.
-    Files,
+  /// A commit, unchanged: `EUKHE_BUILD_COMMIT` as it is, or the
+  /// checkout's clean `HEAD`.
+  Commit(String),
+  /// A commit with changes; `digest` hashes the changes: the build inputs
+  /// for a Nix `dirtyRev` (the commit before `-dirty`), else the
+  /// checkout's `HEAD` with the diff against it and its untracked files.
+  Changed { commit: String, digest: u64 },
+  /// No commit known: the build inputs themselves.
+  Files,
 }
 
 /// The origin of this build: `env_commit` (trimmed, non-empty) when set,
 /// else git in the checkout under `root`, else the files.
 fn origin(env_commit: Option<String>, root: &Path) -> Origin {
-    match env_commit {
-        Some(commit) => match commit.strip_suffix(NIX_DIRTY_SUFFIX) {
-            Some(rev) => Origin::Changed {
-                commit: rev.to_owned(),
-                digest: files_digest(root),
-            },
-            None => Origin::Commit(commit),
-        },
-        None => git_source(root).unwrap_or(Origin::Files),
-    }
+  match env_commit {
+    Some(commit) => match commit.strip_suffix(NIX_DIRTY_SUFFIX) {
+      Some(rev) => Origin::Changed {
+        commit: rev.to_owned(),
+        digest: files_digest(root),
+      },
+      None => Origin::Commit(commit),
+    },
+    None => git_source(root).unwrap_or(Origin::Files),
+  }
 }
 
 /// The git state of the checkout holding the workspace; `None` when git or
 /// the repository is unavailable.
 fn git_source(root: &Path) -> Option<Origin> {
-    let top = PathBuf::from(git_text(root, &["rev-parse", "--show-toplevel"])?);
-    let head = git_text(&top, &["rev-parse", "HEAD"])?;
-    watch_git_state(&top);
-    let specs = pathspecs();
-    let specs = specs.iter().map(String::as_str).collect::<Vec<_>>();
-    let tracked = [&["ls-files", "-z", "--"][..], &specs].concat();
-    for path in nul_separated(&git_bytes(&top, &tracked)?) {
-        watch(&top.join(path));
-    }
-    let diff = [
-        &[
-            "--no-optional-locks",
-            "diff",
-            "HEAD",
-            "--binary",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--",
-        ][..],
-        &specs,
-    ]
-    .concat();
-    let changes = git_bytes(&top, &diff)?;
-    let others = [
-        &["ls-files", "-z", "--others", "--exclude-standard", "--"][..],
-        &specs,
-    ]
-    .concat();
-    let mut untracked = nul_separated(&git_bytes(&top, &others)?);
-    untracked.sort_unstable();
-    if changes.is_empty() && untracked.is_empty() {
-        return Some(Origin::Commit(head));
-    }
-    let digest = untracked
-        .into_iter()
-        .fold(Digest::new().update(&changes), |digest, path| {
-            let file = top.join(&path);
-            watch(&file);
-            digest
-                .update(path.as_bytes())
-                // A file removed after listing is no longer a build input.
-                .update(&std::fs::read(&file).unwrap_or_default())
-        });
-    Some(Origin::Changed {
-        commit: head,
-        digest: digest.finish(),
-    })
+  let top = PathBuf::from(git_text(root, &["rev-parse", "--show-toplevel"])?);
+  let head = git_text(&top, &["rev-parse", "HEAD"])?;
+  watch_git_state(&top);
+  let specs = pathspecs();
+  let specs = specs.iter().map(String::as_str).collect::<Vec<_>>();
+  let tracked = [&["ls-files", "-z", "--"][..], &specs].concat();
+  for path in nul_separated(&git_bytes(&top, &tracked)?) {
+    watch(&top.join(path));
+  }
+  let diff = [
+    &[
+      "--no-optional-locks",
+      "diff",
+      "HEAD",
+      "--binary",
+      "--no-ext-diff",
+      "--no-textconv",
+      "--",
+    ][..],
+    &specs,
+  ]
+  .concat();
+  let changes = git_bytes(&top, &diff)?;
+  let others = [
+    &["ls-files", "-z", "--others", "--exclude-standard", "--"][..],
+    &specs,
+  ]
+  .concat();
+  let mut untracked = nul_separated(&git_bytes(&top, &others)?);
+  untracked.sort_unstable();
+  if changes.is_empty() && untracked.is_empty() {
+    return Some(Origin::Commit(head));
+  }
+  let digest = untracked
+    .into_iter()
+    .fold(Digest::new().update(&changes), |digest, path| {
+      let file = top.join(&path);
+      watch(&file);
+      digest
+        .update(path.as_bytes())
+        // A file removed after listing is no longer a build input.
+        .update(&std::fs::read(&file).unwrap_or_default())
+    });
+  Some(Origin::Changed {
+    commit: head,
+    digest: digest.finish(),
+  })
 }
 
 /// A hash of every build input file (path and content, in path order),
 /// each watched.
 fn files_digest(root: &Path) -> u64 {
-    let mut files = INPUTS
-        .iter()
-        .flat_map(|input| collect_files(root, Path::new(input)))
-        .collect::<Vec<_>>();
-    files.sort_unstable();
-    files
-        .into_iter()
-        .fold(Digest::new(), |digest, relative| {
-            let file = root.join(&relative);
-            watch(&file);
-            digest
-                .update(relative.to_string_lossy().as_bytes())
-                // A file removed after listing is no longer a build input.
-                .update(&std::fs::read(&file).unwrap_or_default())
-        })
-        .finish()
+  let mut files = INPUTS
+    .iter()
+    .flat_map(|input| collect_files(root, Path::new(input)))
+    .collect::<Vec<_>>();
+  files.sort_unstable();
+  files
+    .into_iter()
+    .fold(Digest::new(), |digest, relative| {
+      let file = root.join(&relative);
+      watch(&file);
+      digest
+        .update(relative.to_string_lossy().as_bytes())
+        // A file removed after listing is no longer a build input.
+        .update(&std::fs::read(&file).unwrap_or_default())
+    })
+    .finish()
 }
 
 /// The files under `root/relative` (a file or a directory), relative to
 /// `root`, skipping [`NOT_INPUTS`] and [`SKIPPED_DIRS`].
 fn collect_files(root: &Path, relative: &Path) -> Vec<PathBuf> {
-    let path = root.join(relative);
-    if path.is_file() {
-        return vec![relative.to_path_buf()];
-    }
-    let Ok(entries) = std::fs::read_dir(&path) else {
-        return Vec::new();
-    };
-    entries
-        .flatten()
-        .flat_map(|entry| {
-            let name = entry.file_name();
-            let child = entry.path();
-            let relative_child = relative.join(&name);
-            let skipped = SKIPPED_DIRS.iter().any(|dir| name == *dir) && child.is_dir();
-            let excluded = NOT_INPUTS
-                .iter()
-                .any(|tree| relative_child == Path::new(tree));
-            if skipped || excluded {
-                Vec::new()
-            } else {
-                collect_files(root, &relative_child)
-            }
-        })
-        .collect()
+  let path = root.join(relative);
+  if path.is_file() {
+    return vec![relative.to_path_buf()];
+  }
+  let Ok(entries) = std::fs::read_dir(&path) else {
+    return Vec::new();
+  };
+  entries
+    .flatten()
+    .flat_map(|entry| {
+      let name = entry.file_name();
+      let child = entry.path();
+      let relative_child = relative.join(&name);
+      let skipped = SKIPPED_DIRS.iter().any(|dir| name == *dir) && child.is_dir();
+      let excluded = NOT_INPUTS
+        .iter()
+        .any(|tree| relative_child == Path::new(tree));
+      if skipped || excluded {
+        Vec::new()
+      } else {
+        collect_files(root, &relative_child)
+      }
+    })
+    .collect()
 }
 
 /// Rerun when the commit may have moved: `HEAD`, the branch ref it points
 /// at (loose or packed), and the index.
 fn watch_git_state(top: &Path) {
-    let branch = git_text(top, &["symbolic-ref", "-q", "HEAD"]);
-    let watched = ["HEAD", "index", "packed-refs"]
-        .map(str::to_owned)
-        .into_iter()
-        .chain(branch);
-    for name in watched {
-        if let Some(path) = git_text(top, &["rev-parse", "--git-path", &name]) {
-            watch(&top.join(path));
-        }
+  let branch = git_text(top, &["symbolic-ref", "-q", "HEAD"]);
+  let watched = ["HEAD", "index", "packed-refs"]
+    .map(str::to_owned)
+    .into_iter()
+    .chain(branch);
+  for name in watched {
+    if let Some(path) = git_text(top, &["rev-parse", "--git-path", &name]) {
+      watch(&top.join(path));
     }
+  }
 }
 
 /// Rerun when `path` changes. Only existing files are watched (cargo
 /// reruns on every build for a missing one), and only paths a cargo
 /// directive can carry (no newline).
 fn watch(path: &Path) {
-    let shown = path.display().to_string();
-    if path.exists() && !shown.contains('\n') {
-        println!("cargo:rerun-if-changed={shown}");
-    }
+  let shown = path.display().to_string();
+  if path.exists() && !shown.contains('\n') {
+    println!("cargo:rerun-if-changed={shown}");
+  }
 }
 
 fn nul_separated(bytes: &[u8]) -> Vec<String> {
-    bytes
-        .split(|byte| *byte == 0)
-        .filter(|path| !path.is_empty())
-        .map(|path| String::from_utf8_lossy(path).into_owned())
-        .collect()
+  bytes
+    .split(|byte| *byte == 0)
+    .filter(|path| !path.is_empty())
+    .map(|path| String::from_utf8_lossy(path).into_owned())
+    .collect()
 }
 
 /// One git command's trimmed stdout, run in `dir`; `None` when git is
 /// missing or the command fails.
 fn git_text(dir: &Path, args: &[&str]) -> Option<String> {
-    let stdout = String::from_utf8(git_bytes(dir, args)?).ok()?;
-    Some(stdout.trim().to_string())
+  let stdout = String::from_utf8(git_bytes(dir, args)?).ok()?;
+  Some(stdout.trim().to_string())
 }
 
 /// One git command's stdout, run in `dir`; `None` when git is missing or
 /// the command fails.
 fn git_bytes(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .ok()?;
-    output.status.success().then_some(output.stdout)
+  let output = Command::new("git")
+    .arg("-C")
+    .arg(dir)
+    .args(args)
+    .output()
+    .ok()?;
+  output.status.success().then_some(output.stdout)
 }

@@ -30,8 +30,8 @@ pub use ops::budget_report;
 pub(crate) use ops::{continuation_held, conversation_of, run_input, user_input_queued};
 pub(crate) use run::set_internal_autonomous;
 pub use run::{
-    autonomous_state, configure_autonomous, set_autonomous, set_run_limits, AutonomousChange,
-    AutonomousDocState,
+  autonomous_state, configure_autonomous, set_autonomous, set_run_limits, AutonomousChange,
+  AutonomousDocState,
 };
 
 use self::host::{register_host_requests, AutonomousHost};
@@ -52,42 +52,42 @@ pub const AUTONOMOUS_EXTENSION: &str = "eukhe.autonomous";
 /// register here too: their loop is the autonomous run.
 #[must_use]
 pub fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
-    crate::autoresearch::register_host_requests(deps);
-    let settings = Arc::clone(&deps.settings);
-    autonomous_extension(
-        deps.harness.clone(),
-        Arc::clone(&deps.budget),
-        Arc::new(move || DirectorLimits::of(settings.manager().settings())),
-        answer_judge(deps.harness.clone(), deps.models.clone()),
-        &deps.host_requests,
-        vec![pending_work_hook(deps)],
-    )
+  crate::autoresearch::register_host_requests(deps);
+  let settings = Arc::clone(&deps.settings);
+  autonomous_extension(
+    deps.harness.clone(),
+    Arc::clone(&deps.budget),
+    Arc::new(move || DirectorLimits::of(settings.manager().settings())),
+    answer_judge(deps.harness.clone(), deps.models.clone()),
+    &deps.host_requests,
+    vec![pending_work_hook(deps)],
+  )
 }
 
 /// [`extension`] over explicit services (the budget, the limits and the
 /// final-answer judge are the seams the tests script); `beside` registers
 /// after the run's hooks.
 pub(crate) fn autonomous_extension(
-    harness: HarnessCell,
-    budget: Arc<BudgetGate>,
-    limits: Arc<dyn Fn() -> DirectorLimits + Send + Sync>,
-    judge: Arc<dyn Judge>,
-    host_requests: &HostRequestRegistry,
-    beside: Vec<HookRegistration>,
+  harness: HarnessCell,
+  budget: Arc<BudgetGate>,
+  limits: Arc<dyn Fn() -> DirectorLimits + Send + Sync>,
+  judge: Arc<dyn Judge>,
+  host_requests: &HostRequestRegistry,
+  beside: Vec<HookRegistration>,
 ) -> Arc<Extension> {
-    let host = AutonomousHost {
-        harness,
-        budget,
-        limits,
-        judge,
-        work: Arc::default(),
-    };
-    register_host_requests(&host, host_requests);
-    let mut hooks = vec![hooks::generation_hooks(&host)];
-    hooks.extend(beside);
-    define_extension(Extension {
-        name: AUTONOMOUS_EXTENSION.to_owned(),
-        hooks,
-        ..Extension::default()
-    })
+  let host = AutonomousHost {
+    harness,
+    budget,
+    limits,
+    judge,
+    work: Arc::default(),
+  };
+  register_host_requests(&host, host_requests);
+  let mut hooks = vec![hooks::generation_hooks(&host)];
+  hooks.extend(beside);
+  define_extension(Extension {
+    name: AUTONOMOUS_EXTENSION.to_owned(),
+    hooks,
+    ..Extension::default()
+  })
 }

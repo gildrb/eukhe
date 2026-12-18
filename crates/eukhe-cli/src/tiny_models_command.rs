@@ -7,151 +7,151 @@
 use std::io::IsTerminal;
 
 use eukhe_tiny::{
-    install_state, installed, CatalogModel, Downloaded, InstallState, ModelKind, Progress,
-    TinyHome, CATALOG, HUGGING_FACE,
+  install_state, installed, CatalogModel, Downloaded, InstallState, ModelKind, Progress, TinyHome,
+  CATALOG, HUGGING_FACE,
 };
 
 use crate::config::{get_agent_dir, APP_NAME};
 
 /// Run the `tiny-models` command; returns the process exit code.
 pub fn run_tiny_models_command(args: &[String]) -> i32 {
-    let home = TinyHome::under(&get_agent_dir());
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    match args.as_slice() {
-        [] | ["list"] => {
-            print_list(&home);
-            0
-        }
-        ["download", "all"] => download_models(&home, CATALOG.iter().collect()),
-        ["download", id] => {
-            if let Some(model) = eukhe_tiny::find(id) {
-                return download_models(&home, vec![model]);
-            }
-            let known: Vec<&str> = CATALOG.iter().map(|model| model.id).collect();
-            eprintln!(
-                "Error: Couldn't find tiny model {id}. Known models: {}, or all",
-                known.join(", ")
-            );
-            1
-        }
-        _ => crate::public_command::usage_failure(
-            "tiny-models",
-            format_args!("Usage: {APP_NAME} tiny-models [list | download <id|all>]"),
-        ),
+  let home = TinyHome::under(&get_agent_dir());
+  let args: Vec<&str> = args.iter().map(String::as_str).collect();
+  match args.as_slice() {
+    [] | ["list"] => {
+      print_list(&home);
+      0
     }
+    ["download", "all"] => download_models(&home, CATALOG.iter().collect()),
+    ["download", id] => {
+      if let Some(model) = eukhe_tiny::find(id) {
+        return download_models(&home, vec![model]);
+      }
+      let known: Vec<&str> = CATALOG.iter().map(|model| model.id).collect();
+      eprintln!(
+        "Error: Couldn't find tiny model {id}. Known models: {}, or all",
+        known.join(", ")
+      );
+      1
+    }
+    _ => crate::public_command::usage_failure(
+      "tiny-models",
+      format_args!("Usage: {APP_NAME} tiny-models [list | download <id|all>]"),
+    ),
+  }
 }
 
 fn print_list(home: &TinyHome) {
-    let rows: Vec<[String; 5]> = CATALOG
-        .iter()
-        .map(|model| {
-            let kind = match model.kind {
-                ModelKind::Text { .. } => "text",
-                ModelKind::SpeechToText => "speech-to-text",
-                ModelKind::TextToSpeech => "text-to-speech",
-            };
-            let roles: Vec<&str> = model.roles.iter().map(|role| role.id()).collect();
-            let state = match install_state(home, model) {
-                InstallState::Installed => "installed".to_owned(),
-                InstallState::Missing => "missing".to_owned(),
-                InstallState::Partial {
-                    missing,
-                    wrong_size,
-                } => format!(
-                    "incomplete ({} missing, {} wrong size)",
-                    missing.len(),
-                    wrong_size.len()
-                ),
-            };
-            [
-                model.id.to_owned(),
-                kind.to_owned(),
-                roles.join(","),
-                megabytes(model.size()),
-                state,
-            ]
-        })
-        .collect();
-    println!(
-        "{}",
-        crate::table::format_pad_end_table(&["ID", "KIND", "ROLES", "SIZE", "STATE"], &rows)
-    );
-    // The models dir belongs to the listing, so it goes to stdout with the
-    // list.
-    println!("Models dir: {}", home.models.display());
+  let rows: Vec<[String; 5]> = CATALOG
+    .iter()
+    .map(|model| {
+      let kind = match model.kind {
+        ModelKind::Text { .. } => "text",
+        ModelKind::SpeechToText => "speech-to-text",
+        ModelKind::TextToSpeech => "text-to-speech",
+      };
+      let roles: Vec<&str> = model.roles.iter().map(|role| role.id()).collect();
+      let state = match install_state(home, model) {
+        InstallState::Installed => "installed".to_owned(),
+        InstallState::Missing => "missing".to_owned(),
+        InstallState::Partial {
+          missing,
+          wrong_size,
+        } => format!(
+          "incomplete ({} missing, {} wrong size)",
+          missing.len(),
+          wrong_size.len()
+        ),
+      };
+      [
+        model.id.to_owned(),
+        kind.to_owned(),
+        roles.join(","),
+        megabytes(model.size()),
+        state,
+      ]
+    })
+    .collect();
+  println!(
+    "{}",
+    crate::table::format_pad_end_table(&["ID", "KIND", "ROLES", "SIZE", "STATE"], &rows)
+  );
+  // The models dir belongs to the listing, so it goes to stdout with the
+  // list.
+  println!("Models dir: {}", home.models.display());
 }
 
 fn megabytes(bytes: u64) -> String {
-    // Display only: the precision loss of the f64 is far below a tenth of a MB.
-    #[allow(clippy::cast_precision_loss)]
-    let megabytes = bytes as f64 / 1_000_000.0;
-    format!("{megabytes:.1} MB")
+  // Display only: the precision loss of the f64 is far below a tenth of a MB.
+  #[allow(clippy::cast_precision_loss)]
+  let megabytes = bytes as f64 / 1_000_000.0;
+  format!("{megabytes:.1} MB")
 }
 
 /// Downloads `models` in order; stops at the first failure.
 fn download_models(home: &TinyHome, models: Vec<&'static CatalogModel>) -> i32 {
-    let Some(runtime) = crate::public_command::async_runtime() else {
-        return 1;
-    };
-    let terminal = std::io::stderr().is_terminal();
-    for model in models {
-        if installed(home, model) {
-            eprintln!("{} is already installed", model.id);
-            continue;
-        }
-        eprintln!(
-            "Downloading {} ({}, {} files) from {HUGGING_FACE}",
-            model.id,
-            megabytes(model.size()),
-            model.files.len()
-        );
-        let result = runtime.block_on(eukhe_tiny::download(
-            home,
-            model,
-            HUGGING_FACE,
-            &mut progress_printer(terminal),
-        ));
-        match result {
-            Ok(Downloaded::Installed) => {
-                eprintln!(
-                    "{} installed in {}",
-                    model.id,
-                    home.model_dir(model.id).display()
-                );
-            }
-            Ok(Downloaded::AlreadyInstalled) => eprintln!("{} is already installed", model.id),
-            Err(error) => {
-                if terminal {
-                    eprintln!();
-                }
-                eprintln!("Error: {}: {error}", model.id);
-                return 1;
-            }
-        }
+  let Some(runtime) = crate::public_command::async_runtime() else {
+    return 1;
+  };
+  let terminal = std::io::stderr().is_terminal();
+  for model in models {
+    if installed(home, model) {
+      eprintln!("{} is already installed", model.id);
+      continue;
     }
-    0
+    eprintln!(
+      "Downloading {} ({}, {} files) from {HUGGING_FACE}",
+      model.id,
+      megabytes(model.size()),
+      model.files.len()
+    );
+    let result = runtime.block_on(eukhe_tiny::download(
+      home,
+      model,
+      HUGGING_FACE,
+      &mut progress_printer(terminal),
+    ));
+    match result {
+      Ok(Downloaded::Installed) => {
+        eprintln!(
+          "{} installed in {}",
+          model.id,
+          home.model_dir(model.id).display()
+        );
+      }
+      Ok(Downloaded::AlreadyInstalled) => eprintln!("{} is already installed", model.id),
+      Err(error) => {
+        if terminal {
+          eprintln!();
+        }
+        eprintln!("Error: {}: {error}", model.id);
+        return 1;
+      }
+    }
+  }
+  0
 }
 
 /// Prints a per-file `received/total bytes` line (redrawn in place on a
 /// terminal, at each whole percent) and the sha256 verification.
 fn progress_printer(terminal: bool) -> impl FnMut(Progress) + Send {
-    let mut last_percent: Option<u64> = None;
-    move |event| match event {
-        Progress::Receiving {
-            file,
-            received,
-            total,
-        } => {
-            let percent = (received * 100).checked_div(total).unwrap_or(100);
-            if terminal && last_percent != Some(percent) {
-                last_percent = Some(percent);
-                eprint!("\r  {file}: {received}/{total} bytes");
-            }
-        }
-        Progress::Verified { file, sha256 } => {
-            last_percent = None;
-            let redraw = if terminal { "\r" } else { "" };
-            eprintln!("{redraw}  {file}: sha256 {sha256} verified");
-        }
+  let mut last_percent: Option<u64> = None;
+  move |event| match event {
+    Progress::Receiving {
+      file,
+      received,
+      total,
+    } => {
+      let percent = (received * 100).checked_div(total).unwrap_or(100);
+      if terminal && last_percent != Some(percent) {
+        last_percent = Some(percent);
+        eprint!("\r  {file}: {received}/{total} bytes");
+      }
     }
+    Progress::Verified { file, sha256 } => {
+      last_percent = None;
+      let redraw = if terminal { "\r" } else { "" };
+      eprintln!("{redraw}  {file}: sha256 {sha256} verified");
+    }
+  }
 }

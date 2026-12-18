@@ -9,12 +9,12 @@
 // parse_positive_u32 lacking its u32::MAX bound, is flagged in the lane
 // dossier for the conductor).
 #![allow(
-    clippy::large_futures,
-    clippy::too_many_lines,
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss
+  clippy::large_futures,
+  clippy::too_many_lines,
+  clippy::cast_possible_truncation,
+  clippy::cast_possible_wrap,
+  clippy::cast_sign_loss,
+  clippy::cast_precision_loss
 )]
 
 //! Binary-level e2e: a settings-configured package provides a skill that
@@ -31,111 +31,111 @@ mod eukhe;
 use eukhe::eukhe_command;
 
 struct Sandbox {
-    home: tempfile::TempDir,
-    cwd: PathBuf,
-    agent_dir: PathBuf,
+  home: tempfile::TempDir,
+  cwd: PathBuf,
+  agent_dir: PathBuf,
 }
 
 fn write(path: &Path, content: &str) {
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, content).unwrap();
+  std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+  std::fs::write(path, content).unwrap();
 }
 
 fn fixture_package(cwd: &Path) -> PathBuf {
-    let pkg = cwd.join("fixture-pkg");
-    write(
-        &pkg.join("package.json"),
-        r#"{"name":"fixture-pkg","version":"1.0.0"}"#,
-    );
-    write(
-        &pkg.join("skills").join("e-greeting").join("SKILL.md"),
-        "---\nname: e-greeting\ndescription: Greets from a package\n---\nSay hi warmly.",
-    );
-    pkg
+  let pkg = cwd.join("fixture-pkg");
+  write(
+    &pkg.join("package.json"),
+    r#"{"name":"fixture-pkg","version":"1.0.0"}"#,
+  );
+  write(
+    &pkg.join("skills").join("e-greeting").join("SKILL.md"),
+    "---\nname: e-greeting\ndescription: Greets from a package\n---\nSay hi warmly.",
+  );
+  pkg
 }
 
 fn sandbox(settings: &serde_json::Value) -> Sandbox {
-    let home = tempfile::TempDir::new().unwrap();
-    let cwd = home.path().join("work");
-    let agent_dir = home.path().join("agent");
-    std::fs::create_dir_all(&cwd).unwrap();
-    std::fs::create_dir_all(&agent_dir).unwrap();
-    fixture_package(&cwd);
-    write(&agent_dir.join("settings.json"), &settings.to_string());
-    Sandbox {
-        home,
-        cwd,
-        agent_dir,
-    }
+  let home = tempfile::TempDir::new().unwrap();
+  let cwd = home.path().join("work");
+  let agent_dir = home.path().join("agent");
+  std::fs::create_dir_all(&cwd).unwrap();
+  std::fs::create_dir_all(&agent_dir).unwrap();
+  fixture_package(&cwd);
+  write(&agent_dir.join("settings.json"), &settings.to_string());
+  Sandbox {
+    home,
+    cwd,
+    agent_dir,
+  }
 }
 
 fn run(sandbox: &Sandbox, script: &serde_json::Value) -> (String, String, i32) {
-    let output = eukhe_command()
-        .args(["--mode", "json", "-p", "hi"])
-        .env("HOME", sandbox.home.path())
-        .env("EUKHE_CODING_AGENT_DIR", &sandbox.agent_dir)
-        .env("EUKHE_FAUX_SCRIPT", script.to_string())
-        .env_remove("EUKHE_SESSION_DIR")
-        .env_remove("EUKHE_CODING_AGENT_SESSION_DIR")
-        .env_remove("EUKHE_OFFLINE")
-        .current_dir(&sandbox.cwd)
-        .output()
-        .expect("binary present");
-    (
-        String::from_utf8_lossy(&output.stdout).into_owned(),
-        String::from_utf8_lossy(&output.stderr).into_owned(),
-        output.status.code().unwrap_or(-1),
-    )
+  let output = eukhe_command()
+    .args(["--mode", "json", "-p", "hi"])
+    .env("HOME", sandbox.home.path())
+    .env("EUKHE_CODING_AGENT_DIR", &sandbox.agent_dir)
+    .env("EUKHE_FAUX_SCRIPT", script.to_string())
+    .env_remove("EUKHE_SESSION_DIR")
+    .env_remove("EUKHE_CODING_AGENT_SESSION_DIR")
+    .env_remove("EUKHE_OFFLINE")
+    .current_dir(&sandbox.cwd)
+    .output()
+    .expect("binary present");
+  (
+    String::from_utf8_lossy(&output.stdout).into_owned(),
+    String::from_utf8_lossy(&output.stderr).into_owned(),
+    output.status.code().unwrap_or(-1),
+  )
 }
 
 fn assistant_text(stdout: &str) -> String {
-    stdout
-        .lines()
-        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-        .find(|value| value["type"] == "message_end" && value["message"]["role"] == "assistant")
-        .and_then(|value| {
-            value["message"]["content"]
-                .as_array()
-                .and_then(|content| content.first())
-                .and_then(|block| block["text"].as_str())
-                .map(str::to_string)
-        })
-        .expect("assistant message in output")
+  stdout
+    .lines()
+    .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+    .find(|value| value["type"] == "message_end" && value["message"]["role"] == "assistant")
+    .and_then(|value| {
+      value["message"]["content"]
+        .as_array()
+        .and_then(|content| content.first())
+        .and_then(|block| block["text"].as_str())
+        .map(str::to_string)
+    })
+    .expect("assistant message in output")
 }
 
 #[test]
 fn package_provided_skill_appears_in_created_session_skill_list() {
-    let script = serde_json::json!({ "responses": [{"systemPrompt": true}] });
+  let script = serde_json::json!({ "responses": [{"systemPrompt": true}] });
 
-    // No package configured: the skill stays absent.
-    let bare = sandbox(&serde_json::json!({}));
-    let (stdout, stderr, code) = run(&bare, &script);
-    assert_eq!(code, 0, "stderr: {stderr}");
-    let text = assistant_text(&stdout);
-    assert!(!text.contains("e-greeting"), "no skill without the package");
+  // No package configured: the skill stays absent.
+  let bare = sandbox(&serde_json::json!({}));
+  let (stdout, stderr, code) = run(&bare, &script);
+  assert_eq!(code, 0, "stderr: {stderr}");
+  let text = assistant_text(&stdout);
+  assert!(!text.contains("e-greeting"), "no skill without the package");
 
-    // The configured package contributes its skill to the session.
-    let configured = sandbox(&serde_json::json!({"packages": ["../work/fixture-pkg"]}));
-    let (stdout, stderr, code) = run(&configured, &script);
-    assert_eq!(code, 0, "stderr: {stderr}");
-    let text = assistant_text(&stdout);
-    assert!(
-        text.contains("- e-greeting: Greets from a package"),
-        "system prompt lists the package skill:\n{text}"
-    );
+  // The configured package contributes its skill to the session.
+  let configured = sandbox(&serde_json::json!({"packages": ["../work/fixture-pkg"]}));
+  let (stdout, stderr, code) = run(&configured, &script);
+  assert_eq!(code, 0, "stderr: {stderr}");
+  let text = assistant_text(&stdout);
+  assert!(
+    text.contains("- e-greeting: Greets from a package"),
+    "system prompt lists the package skill:\n{text}"
+  );
 
-    // An explicit empty skills filter disables the package's skills.
-    let filtered = sandbox(&serde_json::json!({"packages": [{
-        "source": "../work/fixture-pkg",
-        "skills": [],
-        "prompts": [],
-        "themes": [],
-    }]}));
-    let (stdout, stderr, code) = run(&filtered, &script);
-    assert_eq!(code, 0, "stderr: {stderr}");
-    let text = assistant_text(&stdout);
-    assert!(
-        !text.contains("- e-greeting:"),
-        "empty skills filter disables the skill"
-    );
+  // An explicit empty skills filter disables the package's skills.
+  let filtered = sandbox(&serde_json::json!({"packages": [{
+      "source": "../work/fixture-pkg",
+      "skills": [],
+      "prompts": [],
+      "themes": [],
+  }]}));
+  let (stdout, stderr, code) = run(&filtered, &script);
+  assert_eq!(code, 0, "stderr: {stderr}");
+  let text = assistant_text(&stdout);
+  assert!(
+    !text.contains("- e-greeting:"),
+    "empty skills filter disables the skill"
+  );
 }

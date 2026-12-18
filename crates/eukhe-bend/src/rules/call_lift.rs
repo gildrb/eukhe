@@ -16,47 +16,47 @@ use crate::Entry;
 /// its argument names in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredCall<'a> {
-    pub family: &'a str,
-    pub rev: &'a str,
-    pub keys: Vec<&'a str>,
+  pub family: &'a str,
+  pub rev: &'a str,
+  pub keys: Vec<&'a str>,
 }
 
 /// The lift of one stored call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Lift {
-    /// The table has no such family: the call is untouched.
-    Unknown,
-    /// The call is at its family's current rev: untouched.
-    Current,
-    /// No chain of steps lifts the call's rev to the current one: the call
-    /// is kept as stored.
-    Stranded,
-    /// The call speaks the current rev `rev` with `args`, in order.
-    Lifted {
-        rev: String,
-        args: Vec<Arg>,
-        receipts: Vec<Receipt>,
-    },
+  /// The table has no such family: the call is untouched.
+  Unknown,
+  /// The call is at its family's current rev: untouched.
+  Current,
+  /// No chain of steps lifts the call's rev to the current one: the call
+  /// is kept as stored.
+  Stranded,
+  /// The call speaks the current rev `rev` with `args`, in order.
+  Lifted {
+    rev: String,
+    args: Vec<Arg>,
+    receipts: Vec<Receipt>,
+  },
 }
 
 /// An argument of a lifted call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Arg {
-    /// The stored argument at `index` (in the stored order), named `key`.
-    Kept { index: usize, key: String },
-    /// An argument a step added, with its JSON value.
-    Added { key: String, json: String },
+  /// The stored argument at `index` (in the stored order), named `key`.
+  Kept { index: usize, key: String },
+  /// An argument a step added, with its JSON value.
+  Added { key: String, json: String },
 }
 
 /// What a step did to the arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Receipt {
-    /// The argument `from` is now named `to`.
-    Renamed { from: String, to: String },
-    /// `from` was not renamed: `to` was taken; both are kept.
-    Clashed { from: String, to: String },
-    /// `key` was missing and added.
-    Filled { key: String },
+  /// The argument `from` is now named `to`.
+  Renamed { from: String, to: String },
+  /// `from` was not renamed: `to` was taken; both are kept.
+  Clashed { from: String, to: String },
+  /// `key` was missing and added.
+  Filled { key: String },
 }
 
 /// The lift of each call, in order: one entry call for a transcript's
@@ -64,110 +64,110 @@ pub enum Receipt {
 /// wire's longest string, so the request always fits.
 #[must_use]
 pub fn lift(calls: &[StoredCall<'_>]) -> Vec<Lift> {
-    let mut request = Writer::new();
-    request.list(calls, |w, stored| {
-        w.str(stored.family)
-            .str(stored.rev)
-            .list(&stored.keys, |w, key| {
-                w.str(key);
-            });
-    });
-    Entry::CallLift.evaluate(&mut request, |reply| {
-        reply.one_per(calls.len(), "one lift per call", get_lift)
-    })
+  let mut request = Writer::new();
+  request.list(calls, |w, stored| {
+    w.str(stored.family)
+      .str(stored.rev)
+      .list(&stored.keys, |w, key| {
+        w.str(key);
+      });
+  });
+  Entry::CallLift.evaluate(&mut request, |reply| {
+    reply.one_per(calls.len(), "one lift per call", get_lift)
+  })
 }
 
 fn get_lift(reply: &mut Reader<'_>) -> Result<Lift, WireError> {
-    Ok(match reply.tag_of(4, "a lift")? {
-        0 => Lift::Unknown,
-        1 => Lift::Current,
-        2 => Lift::Stranded,
-        _ => {
-            let rev = reply.str()?.to_string();
-            let args = reply.list(|reply| {
-                Ok(match reply.tag_of(2, "an argument")? {
-                    0 => Arg::Kept {
-                        index: usize::try_from(reply.nat()?)
-                            .map_err(|_| WireError::malformed("an argument index"))?,
-                        key: reply.str()?.to_string(),
-                    },
-                    _ => Arg::Added {
-                        key: reply.str()?.to_string(),
-                        json: reply.str()?.to_string(),
-                    },
-                })
-            })?;
-            let receipts = reply.list(|reply| {
-                Ok(match reply.tag_of(3, "a receipt")? {
-                    0 => Receipt::Renamed {
-                        from: reply.str()?.to_string(),
-                        to: reply.str()?.to_string(),
-                    },
-                    1 => Receipt::Clashed {
-                        from: reply.str()?.to_string(),
-                        to: reply.str()?.to_string(),
-                    },
-                    _ => Receipt::Filled {
-                        key: reply.str()?.to_string(),
-                    },
-                })
-            })?;
-            Lift::Lifted {
-                rev,
-                args,
-                receipts,
-            }
-        }
-    })
+  Ok(match reply.tag_of(4, "a lift")? {
+    0 => Lift::Unknown,
+    1 => Lift::Current,
+    2 => Lift::Stranded,
+    _ => {
+      let rev = reply.str()?.to_string();
+      let args = reply.list(|reply| {
+        Ok(match reply.tag_of(2, "an argument")? {
+          0 => Arg::Kept {
+            index: usize::try_from(reply.nat()?)
+              .map_err(|_| WireError::malformed("an argument index"))?,
+            key: reply.str()?.to_string(),
+          },
+          _ => Arg::Added {
+            key: reply.str()?.to_string(),
+            json: reply.str()?.to_string(),
+          },
+        })
+      })?;
+      let receipts = reply.list(|reply| {
+        Ok(match reply.tag_of(3, "a receipt")? {
+          0 => Receipt::Renamed {
+            from: reply.str()?.to_string(),
+            to: reply.str()?.to_string(),
+          },
+          1 => Receipt::Clashed {
+            from: reply.str()?.to_string(),
+            to: reply.str()?.to_string(),
+          },
+          _ => Receipt::Filled {
+            key: reply.str()?.to_string(),
+          },
+        })
+      })?;
+      Lift::Lifted {
+        rev,
+        args,
+        receipts,
+      }
+    }
+  })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{lift, Arg, Lift, StoredCall};
+  use super::{lift, Arg, Lift, StoredCall};
 
-    /// The shipped table: a zoom@1 call (before 9695afec6) lifts to zoom@2
-    /// with its arguments as stored; current, foreign and never-existing
-    /// revs are answered as such, each in its call's place.
-    #[test]
-    fn the_core_lifts_a_transcript() {
-        let calls = [
-            StoredCall {
-                family: "zoom",
-                rev: "1",
-                keys: vec!["i", "id", "n"],
-            },
-            StoredCall {
-                family: "edit",
-                rev: "hl.1",
-                keys: vec!["i", "input"],
-            },
-            StoredCall {
-                family: "mcp",
-                rev: "1",
-                keys: vec![],
-            },
-            StoredCall {
-                family: "zoom",
-                rev: "0",
-                keys: vec!["id"],
-            },
-        ];
-        let kept = |index: usize, key: &str| Arg::Kept {
-            index,
-            key: key.to_string(),
-        };
-        assert_eq!(
-            lift(&calls),
-            vec![
-                Lift::Lifted {
-                    rev: "2".to_string(),
-                    args: vec![kept(0, "i"), kept(1, "id"), kept(2, "n")],
-                    receipts: vec![],
-                },
-                Lift::Current,
-                Lift::Unknown,
-                Lift::Stranded,
-            ]
-        );
-    }
+  /// The shipped table: a zoom@1 call (before 9695afec6) lifts to zoom@2
+  /// with its arguments as stored; current, foreign and never-existing
+  /// revs are answered as such, each in its call's place.
+  #[test]
+  fn the_core_lifts_a_transcript() {
+    let calls = [
+      StoredCall {
+        family: "zoom",
+        rev: "1",
+        keys: vec!["i", "id", "n"],
+      },
+      StoredCall {
+        family: "edit",
+        rev: "hl.1",
+        keys: vec!["i", "input"],
+      },
+      StoredCall {
+        family: "mcp",
+        rev: "1",
+        keys: vec![],
+      },
+      StoredCall {
+        family: "zoom",
+        rev: "0",
+        keys: vec!["id"],
+      },
+    ];
+    let kept = |index: usize, key: &str| Arg::Kept {
+      index,
+      key: key.to_string(),
+    };
+    assert_eq!(
+      lift(&calls),
+      vec![
+        Lift::Lifted {
+          rev: "2".to_string(),
+          args: vec![kept(0, "i"), kept(1, "id"), kept(2, "n")],
+          receipts: vec![],
+        },
+        Lift::Current,
+        Lift::Unknown,
+        Lift::Stranded,
+      ]
+    );
+  }
 }

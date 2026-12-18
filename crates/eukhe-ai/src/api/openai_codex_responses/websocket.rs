@@ -20,7 +20,7 @@ use crate::utils::js::number_to_js_string;
 use crate::utils::sleep::timer_duration;
 
 use super::errors::{
-    aborted_error, codex_protocol_error, extract_websocket_close_error, extract_websocket_error,
+  aborted_error, codex_protocol_error, extract_websocket_close_error, extract_websocket_error,
 };
 use super::events::EventSource;
 
@@ -33,69 +33,71 @@ pub(crate) const READY_STATE_OPEN: u16 = 1;
 /// The payload of a `message` event.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum WebSocketData {
-    Text(String),
-    Binary(Vec<u8>),
+  Text(String),
+  Binary(Vec<u8>),
 }
 
 /// A WebSocket event as the TS listeners see it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum WebSocketEvent {
-    Open,
-    Message(WebSocketData),
-    /// `error`: the event's message (or its nested error's message).
-    Error {
-        message: Option<String>,
-    },
-    /// `close`: the close code and reason when present.
-    Close {
-        code: Option<u16>,
-        reason: Option<String>,
-        was_clean: Option<bool>,
-    },
+  Open,
+  Message(WebSocketData),
+  /// `error`: the event's message (or its nested error's message).
+  Error {
+    message: Option<String>,
+  },
+  /// `close`: the close code and reason when present.
+  Close {
+    code: Option<u16>,
+    reason: Option<String>,
+    was_clean: Option<bool>,
+  },
 }
 
 /// Receives the events dispatched while it is alive: TS
 /// `addEventListener` for every event type; dropping it removes the
 /// listeners.
 pub(crate) struct WebSocketListener {
-    receiver: mpsc::UnboundedReceiver<WebSocketEvent>,
+  receiver: mpsc::UnboundedReceiver<WebSocketEvent>,
 }
 
 impl WebSocketListener {
-    /// The next dispatched event; pending forever once the socket dropped
-    /// its listener set (a socket that never fires again).
-    pub(crate) async fn next(&mut self) -> WebSocketEvent {
-        match self.receiver.recv().await {
-            Some(event) => event,
-            None => std::future::pending().await,
-        }
+  /// The next dispatched event; pending forever once the socket dropped
+  /// its listener set (a socket that never fires again).
+  pub(crate) async fn next(&mut self) -> WebSocketEvent {
+    match self.receiver.recv().await {
+      Some(event) => event,
+      None => std::future::pending().await,
     }
+  }
 }
 
 /// Listener registry a socket dispatches to (TS `EventTarget`).
 #[derive(Debug, Default)]
 pub(crate) struct WebSocketListeners {
-    senders: Mutex<Vec<mpsc::UnboundedSender<WebSocketEvent>>>,
+  senders: Mutex<Vec<mpsc::UnboundedSender<WebSocketEvent>>>,
 }
 
 impl WebSocketListeners {
-    /// Add a listener.
-    pub(crate) fn subscribe(&self) -> WebSocketListener {
-        let (sender, receiver) = mpsc::unbounded_channel();
-        self.senders
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(sender);
-        WebSocketListener { receiver }
-    }
+  /// Add a listener.
+  pub(crate) fn subscribe(&self) -> WebSocketListener {
+    let (sender, receiver) = mpsc::unbounded_channel();
+    self
+      .senders
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .push(sender);
+    WebSocketListener { receiver }
+  }
 
-    /// Deliver `event` to every live listener.
-    pub(crate) fn dispatch(&self, event: &WebSocketEvent) {
-        self.senders
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(|sender| sender.send(event.clone()).is_ok());
-    }
+  /// Deliver `event` to every live listener.
+  pub(crate) fn dispatch(&self, event: &WebSocketEvent) {
+    self
+      .senders
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .retain(|sender| sender.send(event.clone()).is_ok());
+  }
 }
 
 /// TS `WebSocketLike`: the socket surface the Codex transport uses.
@@ -106,25 +108,25 @@ impl WebSocketListeners {
 /// `send` follows the WHATWG `WebSocket.send` contract (an error while
 /// connecting, silently dropped once closing); `close` never fails.
 pub(crate) trait WebSocketLike: Send + Sync {
-    /// `socket.send(data)`.
-    fn send(&self, data: String) -> Result<(), Thrown>;
-    /// `socket.close(code, reason)`.
-    fn close(&self, code: u16, reason: &str);
-    /// `socket.readyState`, when the runtime exposes it.
-    fn ready_state(&self) -> Option<u16>;
-    /// `addEventListener` for every event type.
-    fn listen(&self) -> WebSocketListener;
+  /// `socket.send(data)`.
+  fn send(&self, data: String) -> Result<(), Thrown>;
+  /// `socket.close(code, reason)`.
+  fn close(&self, code: u16, reason: &str);
+  /// `socket.readyState`, when the runtime exposes it.
+  fn ready_state(&self) -> Option<u16>;
+  /// `addEventListener` for every event type.
+  fn listen(&self) -> WebSocketListener;
 }
 
 /// TS `new WebSocket(url, { headers })`: create a connecting socket.
 pub(crate) type WebSocketConstructor = Arc<
-    dyn Fn(
-            &str,
-            IndexMap<String, String>,
-            Option<&ProviderEnv>,
-        ) -> Result<Arc<dyn WebSocketLike>, Thrown>
-        + Send
-        + Sync,
+  dyn Fn(
+      &str,
+      IndexMap<String, String>,
+      Option<&ProviderEnv>,
+    ) -> Result<Arc<dyn WebSocketLike>, Thrown>
+    + Send
+    + Sync,
 >;
 
 #[cfg(test)]
@@ -133,148 +135,148 @@ static WEBSOCKET_CONSTRUCTOR_OVERRIDE: Mutex<Option<WebSocketConstructor>> = Mut
 /// Test hook: TS `vi.stubGlobal("WebSocket", MockWebSocket)`.
 #[cfg(test)]
 pub(crate) fn set_websocket_constructor(constructor: Option<WebSocketConstructor>) {
-    *WEBSOCKET_CONSTRUCTOR_OVERRIDE
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner) = constructor;
+  *WEBSOCKET_CONSTRUCTOR_OVERRIDE
+    .lock()
+    .unwrap_or_else(PoisonError::into_inner) = constructor;
 }
 
 /// TS `getWebSocketConstructor`: the runtime socket (with proxy support
 /// from the environment, like the Bun branch).
 fn get_websocket_constructor() -> WebSocketConstructor {
-    #[cfg(test)]
-    if let Some(constructor) = WEBSOCKET_CONSTRUCTOR_OVERRIDE
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone()
-    {
-        return constructor;
-    }
-    Arc::new(|url, headers, env| {
-        super::tungstenite_socket::TungsteniteWebSocket::connect(url, headers, env)
-    })
+  #[cfg(test)]
+  if let Some(constructor) = WEBSOCKET_CONSTRUCTOR_OVERRIDE
+    .lock()
+    .unwrap_or_else(PoisonError::into_inner)
+    .clone()
+  {
+    return constructor;
+  }
+  Arc::new(|url, headers, env| {
+    super::tungstenite_socket::TungsteniteWebSocket::connect(url, headers, env)
+  })
 }
 
 /// TS `closeWebSocketSilently`.
 pub(crate) fn close_websocket_silently(socket: &dyn WebSocketLike, code: u16, reason: &str) {
-    socket.close(code, reason);
+  socket.close(code, reason);
 }
 
 /// TS `isWebSocketReusable`: open, or the runtime does not expose a state.
 pub(crate) fn is_websocket_reusable(socket: &dyn WebSocketLike) -> bool {
-    socket
-        .ready_state()
-        .is_none_or(|state| state == READY_STATE_OPEN)
+  socket
+    .ready_state()
+    .is_none_or(|state| state == READY_STATE_OPEN)
 }
 
 async fn timeout_wait(ms: f64) {
-    if ms > 0.0 {
-        tokio::time::sleep(timer_duration(ms)).await;
-    } else {
-        std::future::pending::<()>().await;
-    }
+  if ms > 0.0 {
+    tokio::time::sleep(timer_duration(ms)).await;
+  } else {
+    std::future::pending::<()>().await;
+  }
 }
 
 /// TS `connectWebSocket`: open a socket and wait for `open`.
 pub(crate) async fn connect_websocket(
-    url: &str,
-    headers: &HeaderMap,
-    signal: Option<&AbortSignal>,
-    connect_timeout_ms: Option<f64>,
-    env: Option<&ProviderEnv>,
+  url: &str,
+  headers: &HeaderMap,
+  signal: Option<&AbortSignal>,
+  connect_timeout_ms: Option<f64>,
+  env: Option<&ProviderEnv>,
 ) -> Result<Arc<dyn WebSocketLike>, Thrown> {
-    let connect_timeout_ms = connect_timeout_ms.unwrap_or(DEFAULT_WEBSOCKET_CONNECT_TIMEOUT_MS);
-    let constructor = get_websocket_constructor();
+  let connect_timeout_ms = connect_timeout_ms.unwrap_or(DEFAULT_WEBSOCKET_CONNECT_TIMEOUT_MS);
+  let constructor = get_websocket_constructor();
 
-    let socket = constructor(url, headers_to_record(headers), env)?;
-    let mut listener = socket.listen();
-    if signal.is_some_and(AbortSignal::aborted) {
-        close_websocket_silently(socket.as_ref(), 1000, "aborted");
-        return Err(aborted_error());
-    }
-    let timeout = timeout_wait(connect_timeout_ms);
-    tokio::pin!(timeout);
-    let outcome = loop {
-        tokio::select! {
-            biased;
-            () = abort_wait(signal) => {
-                close_websocket_silently(socket.as_ref(), 1000, "aborted");
-                break Err(aborted_error());
-            }
-            event = listener.next() => match event {
-                WebSocketEvent::Open => break Ok(()),
-                WebSocketEvent::Error { message } => break Err(extract_websocket_error(message.as_deref())),
-                WebSocketEvent::Close { code, reason, .. } => {
-                    break Err(extract_websocket_close_error(code, reason.as_deref()));
-                }
-                WebSocketEvent::Message(_) => {}
-            },
-            () = &mut timeout => {
-                close_websocket_silently(socket.as_ref(), 1000, "connect_timeout");
-                break Err(ErrorObject::new(format!(
-                    "WebSocket connect timeout after {}ms",
-                    number_to_js_string(connect_timeout_ms)
-                ))
-                .thrown());
-            }
+  let socket = constructor(url, headers_to_record(headers), env)?;
+  let mut listener = socket.listen();
+  if signal.is_some_and(AbortSignal::aborted) {
+    close_websocket_silently(socket.as_ref(), 1000, "aborted");
+    return Err(aborted_error());
+  }
+  let timeout = timeout_wait(connect_timeout_ms);
+  tokio::pin!(timeout);
+  let outcome = loop {
+    tokio::select! {
+        biased;
+        () = abort_wait(signal) => {
+            close_websocket_silently(socket.as_ref(), 1000, "aborted");
+            break Err(aborted_error());
         }
-    };
-    drop(listener);
-    outcome.map(|()| socket)
+        event = listener.next() => match event {
+            WebSocketEvent::Open => break Ok(()),
+            WebSocketEvent::Error { message } => break Err(extract_websocket_error(message.as_deref())),
+            WebSocketEvent::Close { code, reason, .. } => {
+                break Err(extract_websocket_close_error(code, reason.as_deref()));
+            }
+            WebSocketEvent::Message(_) => {}
+        },
+        () = &mut timeout => {
+            close_websocket_silently(socket.as_ref(), 1000, "connect_timeout");
+            break Err(ErrorObject::new(format!(
+                "WebSocket connect timeout after {}ms",
+                number_to_js_string(connect_timeout_ms)
+            ))
+            .thrown());
+        }
+    }
+  };
+  drop(listener);
+  outcome.map(|()| socket)
 }
 
 /// Only nonempty data and failures produce an item. Every close here is
 /// premature: `CodexStream::process` stops pulling at the terminal frame.
 fn websocket_item(event: WebSocketEvent) -> Option<Result<JsonValue, Thrown>> {
-    match event {
-        WebSocketEvent::Open => None,
-        WebSocketEvent::Message(data) => {
-            let text = match &data {
-                WebSocketData::Text(text) => Cow::Borrowed(text.as_str()),
-                WebSocketData::Binary(bytes) => String::from_utf8_lossy(bytes),
-            };
-            if text.is_empty() {
-                return None;
-            }
-            Some(serde_json::from_str(&text).map_err(|cause| {
-                codex_protocol_error(format!(
-                    "Invalid Codex WebSocket JSON: {}",
-                    format_thrown_value(&crate::utils::diagnostics::thrown(cause))
-                ))
-            }))
-        }
-        WebSocketEvent::Error { message } => Some(Err(extract_websocket_error(message.as_deref()))),
-        WebSocketEvent::Close { code, reason, .. } => {
-            Some(Err(extract_websocket_close_error(code, reason.as_deref())))
-        }
+  match event {
+    WebSocketEvent::Open => None,
+    WebSocketEvent::Message(data) => {
+      let text = match &data {
+        WebSocketData::Text(text) => Cow::Borrowed(text.as_str()),
+        WebSocketData::Binary(bytes) => String::from_utf8_lossy(bytes),
+      };
+      if text.is_empty() {
+        return None;
+      }
+      Some(serde_json::from_str(&text).map_err(|cause| {
+        codex_protocol_error(format!(
+          "Invalid Codex WebSocket JSON: {}",
+          format_thrown_value(&crate::utils::diagnostics::thrown(cause))
+        ))
+      }))
     }
+    WebSocketEvent::Error { message } => Some(Err(extract_websocket_error(message.as_deref()))),
+    WebSocketEvent::Close { code, reason, .. } => {
+      Some(Err(extract_websocket_close_error(code, reason.as_deref())))
+    }
+  }
 }
 
 /// Listen before sending. A silent socket is ended by the stream-idle
 /// deadline. Dropping the stream detaches the listener.
 pub(crate) fn parse_websocket(
-    socket: &dyn WebSocketLike,
-    signal: Option<AbortSignal>,
+  socket: &dyn WebSocketLike,
+  signal: Option<AbortSignal>,
 ) -> EventSource {
-    let listener = socket.listen();
-    futures::stream::try_unfold((listener, signal), |(mut listener, signal)| async move {
-        loop {
-            if signal.as_ref().is_some_and(AbortSignal::aborted) {
-                return Err(aborted_error());
-            }
-            let event = tokio::select! {
-                biased;
-                () = abort_wait(signal.as_ref()) => return Err(aborted_error()),
-                event = listener.next() => event,
-            };
-            let Some(item) = websocket_item(event) else {
-                continue;
-            };
-            // Cancellation during decoding takes precedence even over a malformed frame.
-            if signal.as_ref().is_some_and(AbortSignal::aborted) {
-                return Err(aborted_error());
-            }
-            return item.map(|event| Some((event, (listener, signal))));
-        }
-    })
-    .boxed()
+  let listener = socket.listen();
+  futures::stream::try_unfold((listener, signal), |(mut listener, signal)| async move {
+    loop {
+      if signal.as_ref().is_some_and(AbortSignal::aborted) {
+        return Err(aborted_error());
+      }
+      let event = tokio::select! {
+          biased;
+          () = abort_wait(signal.as_ref()) => return Err(aborted_error()),
+          event = listener.next() => event,
+      };
+      let Some(item) = websocket_item(event) else {
+        continue;
+      };
+      // Cancellation during decoding takes precedence even over a malformed frame.
+      if signal.as_ref().is_some_and(AbortSignal::aborted) {
+        return Err(aborted_error());
+      }
+      return item.map(|event| Some((event, (listener, signal))));
+    }
+  })
+  .boxed()
 }

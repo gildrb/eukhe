@@ -9,12 +9,12 @@
 // parse_positive_u32 lacking its u32::MAX bound, is flagged in the lane
 // dossier for the conductor).
 #![allow(
-    clippy::large_futures,
-    clippy::too_many_lines,
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss
+  clippy::large_futures,
+  clippy::too_many_lines,
+  clippy::cast_possible_truncation,
+  clippy::cast_possible_wrap,
+  clippy::cast_sign_loss,
+  clippy::cast_precision_loss
 )]
 
 //! Real-pty e2e for the whole-terminal exit contract across EVERY route
@@ -98,73 +98,73 @@ const CHILD_ROUTE_ENV: &str = "EUKHE_KITTY_EXIT_CHILD_ROUTE";
 const CHILD_SOCKET_ENV: &str = "EUKHE_KITTY_EXIT_CHILD_SOCKET";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Route {
-    CtrlD,
-    SlashExit,
-    CtrlCTwice,
-    HandoffViewExit,
-    ViewChatExit,
-    ConfigSelector,
-    ReplayAuto,
-    ReplayPanic,
-    LateAnswer,
-    SuspendResume,
+  CtrlD,
+  SlashExit,
+  CtrlCTwice,
+  HandoffViewExit,
+  ViewChatExit,
+  ConfigSelector,
+  ReplayAuto,
+  ReplayPanic,
+  LateAnswer,
+  SuspendResume,
 }
 
 impl Route {
-    fn name(self) -> &'static str {
-        match self {
-            Route::CtrlD => "ctrl_d",
-            Route::SlashExit => "slash_exit",
-            Route::CtrlCTwice => "ctrl_c_twice",
-            Route::HandoffViewExit => "handoff_view_exit",
-            Route::ViewChatExit => "view_chat_exit",
-            Route::ConfigSelector => "config_selector",
-            Route::ReplayAuto => "replay_auto",
-            Route::ReplayPanic => "replay_panic",
-            Route::LateAnswer => "late_answer",
-            Route::SuspendResume => "suspend_resume",
-        }
+  fn name(self) -> &'static str {
+    match self {
+      Route::CtrlD => "ctrl_d",
+      Route::SlashExit => "slash_exit",
+      Route::CtrlCTwice => "ctrl_c_twice",
+      Route::HandoffViewExit => "handoff_view_exit",
+      Route::ViewChatExit => "view_chat_exit",
+      Route::ConfigSelector => "config_selector",
+      Route::ReplayAuto => "replay_auto",
+      Route::ReplayPanic => "replay_panic",
+      Route::LateAnswer => "late_answer",
+      Route::SuspendResume => "suspend_resume",
     }
+  }
 
-    /// The exit gesture the harness drives once the surface is up (the
-    /// parity-exit stage arms use it; the special routes own theirs in
-    /// their stage lists).
-    fn exit_keys(self) -> &'static [u8] {
-        match self {
-            // app.exit (ctrl+d) with the empty editor: the parity exit;
-            // the suspend/resume route exits through the same key once its
-            // stages have driven the cycle.
-            Route::CtrlD | Route::SuspendResume => b"\x04",
-            // The `/exit` command typed into the editor with Enter.
-            Route::SlashExit => b"/exit\r",
-            // The double Ctrl+C inside the hint window: the loop-driven
-            // exit (the watchdog stays disarmed -- both presses handled).
-            Route::CtrlCTwice => b"\x03\x03",
-            // The agents view, the view's chat handoff, and the config
-            // selector all close on Esc with an empty query.
-            Route::HandoffViewExit | Route::ViewChatExit | Route::ConfigSelector => b"\x1b",
-            // The replay, panic, and late-answer routes self-terminate
-            // (auto-exit, the post-paint assert, the parity exit key).
-            Route::ReplayAuto | Route::ReplayPanic | Route::LateAnswer => b"",
-        }
+  /// The exit gesture the harness drives once the surface is up (the
+  /// parity-exit stage arms use it; the special routes own theirs in
+  /// their stage lists).
+  fn exit_keys(self) -> &'static [u8] {
+    match self {
+      // app.exit (ctrl+d) with the empty editor: the parity exit;
+      // the suspend/resume route exits through the same key once its
+      // stages have driven the cycle.
+      Route::CtrlD | Route::SuspendResume => b"\x04",
+      // The `/exit` command typed into the editor with Enter.
+      Route::SlashExit => b"/exit\r",
+      // The double Ctrl+C inside the hint window: the loop-driven
+      // exit (the watchdog stays disarmed -- both presses handled).
+      Route::CtrlCTwice => b"\x03\x03",
+      // The agents view, the view's chat handoff, and the config
+      // selector all close on Esc with an empty query.
+      Route::HandoffViewExit | Route::ViewChatExit | Route::ConfigSelector => b"\x1b",
+      // The replay, panic, and late-answer routes self-terminate
+      // (auto-exit, the post-paint assert, the parity exit key).
+      Route::ReplayAuto | Route::ReplayPanic | Route::LateAnswer => b"",
     }
+  }
 
-    /// The exit code a clean route ends with (the panic route dies on
-    /// the unwind: libtest's 101).
-    fn expect_exit_code(self) -> Option<i32> {
-        match self {
-            Route::ReplayPanic => None,
-            Route::CtrlD
-            | Route::SlashExit
-            | Route::CtrlCTwice
-            | Route::HandoffViewExit
-            | Route::ViewChatExit
-            | Route::ConfigSelector
-            | Route::ReplayAuto
-            | Route::LateAnswer
-            | Route::SuspendResume => Some(0),
-        }
+  /// The exit code a clean route ends with (the panic route dies on
+  /// the unwind: libtest's 101).
+  fn expect_exit_code(self) -> Option<i32> {
+    match self {
+      Route::ReplayPanic => None,
+      Route::CtrlD
+      | Route::SlashExit
+      | Route::CtrlCTwice
+      | Route::HandoffViewExit
+      | Route::ViewChatExit
+      | Route::ConfigSelector
+      | Route::ReplayAuto
+      | Route::LateAnswer
+      | Route::SuspendResume => Some(0),
     }
+  }
 }
 
 /// The child half: re-executed with the route env, runs the REAL surface
@@ -173,14 +173,14 @@ impl Route {
 /// drives the routes.
 #[test]
 fn kitty_exit_child_mode() {
-    let (Ok(route), Ok(socket)) = (
-        std::env::var(CHILD_ROUTE_ENV),
-        std::env::var(CHILD_SOCKET_ENV),
-    ) else {
-        return;
-    };
-    ctty::claim_controlling_tty();
-    child_run(&route, PathBuf::from(socket));
+  let (Ok(route), Ok(socket)) = (
+    std::env::var(CHILD_ROUTE_ENV),
+    std::env::var(CHILD_SOCKET_ENV),
+  ) else {
+    return;
+  };
+  ctty::claim_controlling_tty();
+  child_run(&route, PathBuf::from(socket));
 }
 
 /// Every exit route hands the pane back with the kitty-mode stack empty,
@@ -188,333 +188,333 @@ fn kitty_exit_child_mode() {
 /// a flag push with no query -- the operator's kitty/Ghostty shape).
 #[test]
 fn every_exit_route_restores_the_kitty_mode() {
-    let _lock = match HARNESS_LOCK.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    };
-    // The known-terminal axis is the contract's workhorse: the flags
-    // arm with no query at all (a terminal the capability table names
-    // directly — the direct-push shape a kitty/Ghostty operator rides),
-    // so every exit route's push/pop is deterministic. The short-lived
-    // surfaces (the replay surface and its panic unwind) also need it:
-    // their whole life can end inside the probe's query window.
-    let only = std::env::var("EUKHE_KITTY_ONLY_ROUTE").ok();
-    for route in [
-        Route::CtrlD,
-        Route::SlashExit,
-        Route::CtrlCTwice,
-        Route::SuspendResume,
-        Route::HandoffViewExit,
-        Route::ViewChatExit,
-        Route::ConfigSelector,
-        Route::ReplayAuto,
-        Route::ReplayPanic,
-    ] {
-        if let Some(name) = &only {
-            if name != route.name() {
-                continue;
-            }
-        }
-        run_route(route, true);
+  let _lock = match HARNESS_LOCK.lock() {
+    Ok(guard) => guard,
+    Err(poisoned) => poisoned.into_inner(),
+  };
+  // The known-terminal axis is the contract's workhorse: the flags
+  // arm with no query at all (a terminal the capability table names
+  // directly — the direct-push shape a kitty/Ghostty operator rides),
+  // so every exit route's push/pop is deterministic. The short-lived
+  // surfaces (the replay surface and its panic unwind) also need it:
+  // their whole life can end inside the probe's query window.
+  let only = std::env::var("EUKHE_KITTY_ONLY_ROUTE").ok();
+  for route in [
+    Route::CtrlD,
+    Route::SlashExit,
+    Route::CtrlCTwice,
+    Route::SuspendResume,
+    Route::HandoffViewExit,
+    Route::ViewChatExit,
+    Route::ConfigSelector,
+    Route::ReplayAuto,
+    Route::ReplayPanic,
+  ] {
+    if let Some(name) = &only {
+      if name != route.name() {
+        continue;
+      }
     }
-    // The probed axis covers the query->answer->push flow once through
-    // the parity exit (the harness answers like a kitty terminal), and
-    // the late-answer route pins the release standdown: the answer must
-    // land around the exit without ever pushing the flags back on.
-    if only.is_none() {
-        run_route(Route::CtrlD, false);
-        run_route(Route::LateAnswer, false);
-    }
+    run_route(route, true);
+  }
+  // The probed axis covers the query->answer->push flow once through
+  // the parity exit (the harness answers like a kitty terminal), and
+  // the late-answer route pins the release standdown: the answer must
+  // land around the exit without ever pushing the flags back on.
+  if only.is_none() {
+    run_route(Route::CtrlD, false);
+    run_route(Route::LateAnswer, false);
+  }
 }
 
 /// One stage of a route's drive: wait for a needle or write a payload.
 #[derive(Clone)]
 enum Stage {
-    Wait(&'static [u8], &'static str),
-    /// Wait until the child's raw bracket is on (the pty's line discipline
-    /// is raw): every mount arms it before its kitty probe runs.
-    RawMode,
-    Write(&'static [u8]),
-    /// A write racing the child's exit: it lands, or the child is
-    /// already gone and there is no terminal left to take it.
-    WriteAroundExit(&'static [u8]),
+  Wait(&'static [u8], &'static str),
+  /// Wait until the child's raw bracket is on (the pty's line discipline
+  /// is raw): every mount arms it before its kitty probe runs.
+  RawMode,
+  Write(&'static [u8]),
+  /// A write racing the child's exit: it lands, or the child is
+  /// already gone and there is no terminal left to take it.
+  WriteAroundExit(&'static [u8]),
 }
 
 impl Stage {
-    fn wait(needle: &'static [u8], what: &'static str) -> Stage {
-        Stage::Wait(needle, what)
-    }
+  fn wait(needle: &'static [u8], what: &'static str) -> Stage {
+    Stage::Wait(needle, what)
+  }
 }
 
 /// The stage list per route, from spawn to exit. The late-answer route
 /// answers the probe only after the exit's pop (the release standdown
 /// window).
 fn route_stages(route: Route, known_terminal: bool) -> Vec<Stage> {
-    let arm: Vec<Stage> = if known_terminal {
-        // The known-terminal axis: the flags arm with no query at all.
-        vec![Stage::wait(KITTY_FLAGS_PUSH, "the kitty flags push")]
-    } else {
-        // The probe takes an answer only inside its 250ms window, which
-        // an answer written after reading the query misses on a loaded
-        // box: the harness types it ahead once the raw bracket is on (no
-        // echo), and the reply waits in the tty, or parked in crossterm's
-        // reply queue, for the probe to find.
-        vec![
-            Stage::RawMode,
-            Stage::Write(KITTY_ANSWER),
-            Stage::wait(KITTY_QUERY, "the kitty capability query"),
-            Stage::wait(KITTY_FLAGS_PUSH, "the kitty flags push"),
-        ]
-    };
-    let mount = |needle: &'static [u8]| {
-        let mut stages = arm.clone();
-        stages.push(Stage::wait(needle, "the surface mounted"));
-        stages
-    };
-    match route {
-        // The parity exits (ctrl_d, the double ctrl_c, /exit): mount,
-        // then the exit gesture.
-        Route::CtrlD | Route::SlashExit | Route::CtrlCTwice => {
-            let mut s = mount(b"row 0");
-            s.push(Stage::Write(route.exit_keys()));
-            s
-        }
-        Route::LateAnswer => {
-            // No answer at the arm: the probe stays in flight through
-            // the whole session, and the answer lands only after the
-            // exit began — inside the release standdown window. The
-            // mode never armed (no push), so the route asserts the
-            // standdown instead of a pop: the answer must not push.
-            vec![
-                Stage::wait(KITTY_QUERY, "the kitty capability query"),
-                Stage::wait(b"row 0", "the surface mounted"),
-                Stage::Write(b"\x04"),
-                Stage::wait(BRACKETED_PASTE_OFF, "the exit's paste disable"),
-                Stage::WriteAroundExit(KITTY_ANSWER),
-            ]
-        }
-        Route::HandoffViewExit => {
-            let mut s = mount(b"row 0");
-            s.push(Stage::Write(b"\x1b[D"));
-            s.push(Stage::wait(b"Search sessions", "the agents view mounted"));
-            s.push(Stage::Write(b"\x1b"));
-            s
-        }
-        Route::ViewChatExit => {
-            // The CLI composition's flow: the view opens, Enter opens the
-            // selected row's chat, the chat's parity exit ends the app.
-            let mut s = mount(b"Search sessions");
-            s.push(Stage::Write(b"\r"));
-            s.push(Stage::wait(b"row 0", "the opened chat mounted"));
-            s.push(Stage::Write(b"\x04"));
-            s
-        }
-        // The suspend/resume cycle: Ctrl+Z hands the pane to the shell
-        // (the pop lands at the suspend), SIGCONT takes it back (the
-        // resume re-pushes the resolved flags), and the exit's pop must
-        // still leave the stack empty. The SIGTSTP/SIGCONT pair needs
-        // the harness to signal the child's process group — run_route
-        // drives it after the mount stage.
-        Route::SuspendResume => {
-            let mut s = mount(b"row 0");
-            s.push(Stage::Write(b"\x04"));
-            s
-        }
-        Route::ConfigSelector => {
-            let mut s = mount(b"Resources");
-            s.push(Stage::Write(b"\x1b"));
-            s
-        }
-        Route::ReplayAuto | Route::ReplayPanic => mount(b"replay row"),
+  let arm: Vec<Stage> = if known_terminal {
+    // The known-terminal axis: the flags arm with no query at all.
+    vec![Stage::wait(KITTY_FLAGS_PUSH, "the kitty flags push")]
+  } else {
+    // The probe takes an answer only inside its 250ms window, which
+    // an answer written after reading the query misses on a loaded
+    // box: the harness types it ahead once the raw bracket is on (no
+    // echo), and the reply waits in the tty, or parked in crossterm's
+    // reply queue, for the probe to find.
+    vec![
+      Stage::RawMode,
+      Stage::Write(KITTY_ANSWER),
+      Stage::wait(KITTY_QUERY, "the kitty capability query"),
+      Stage::wait(KITTY_FLAGS_PUSH, "the kitty flags push"),
+    ]
+  };
+  let mount = |needle: &'static [u8]| {
+    let mut stages = arm.clone();
+    stages.push(Stage::wait(needle, "the surface mounted"));
+    stages
+  };
+  match route {
+    // The parity exits (ctrl_d, the double ctrl_c, /exit): mount,
+    // then the exit gesture.
+    Route::CtrlD | Route::SlashExit | Route::CtrlCTwice => {
+      let mut s = mount(b"row 0");
+      s.push(Stage::Write(route.exit_keys()));
+      s
     }
+    Route::LateAnswer => {
+      // No answer at the arm: the probe stays in flight through
+      // the whole session, and the answer lands only after the
+      // exit began — inside the release standdown window. The
+      // mode never armed (no push), so the route asserts the
+      // standdown instead of a pop: the answer must not push.
+      vec![
+        Stage::wait(KITTY_QUERY, "the kitty capability query"),
+        Stage::wait(b"row 0", "the surface mounted"),
+        Stage::Write(b"\x04"),
+        Stage::wait(BRACKETED_PASTE_OFF, "the exit's paste disable"),
+        Stage::WriteAroundExit(KITTY_ANSWER),
+      ]
+    }
+    Route::HandoffViewExit => {
+      let mut s = mount(b"row 0");
+      s.push(Stage::Write(b"\x1b[D"));
+      s.push(Stage::wait(b"Search sessions", "the agents view mounted"));
+      s.push(Stage::Write(b"\x1b"));
+      s
+    }
+    Route::ViewChatExit => {
+      // The CLI composition's flow: the view opens, Enter opens the
+      // selected row's chat, the chat's parity exit ends the app.
+      let mut s = mount(b"Search sessions");
+      s.push(Stage::Write(b"\r"));
+      s.push(Stage::wait(b"row 0", "the opened chat mounted"));
+      s.push(Stage::Write(b"\x04"));
+      s
+    }
+    // The suspend/resume cycle: Ctrl+Z hands the pane to the shell
+    // (the pop lands at the suspend), SIGCONT takes it back (the
+    // resume re-pushes the resolved flags), and the exit's pop must
+    // still leave the stack empty. The SIGTSTP/SIGCONT pair needs
+    // the harness to signal the child's process group — run_route
+    // drives it after the mount stage.
+    Route::SuspendResume => {
+      let mut s = mount(b"row 0");
+      s.push(Stage::Write(b"\x04"));
+      s
+    }
+    Route::ConfigSelector => {
+      let mut s = mount(b"Resources");
+      s.push(Stage::Write(b"\x1b"));
+      s
+    }
+    Route::ReplayAuto | Route::ReplayPanic => mount(b"replay row"),
+  }
 }
 
 /// One pty run of one route, asserting the whole exit contract.
 fn run_route(route: Route, known_terminal: bool) {
-    let mut harness = RouteHarness::start(route, known_terminal);
-    let stages = route_stages(route, known_terminal);
+  let mut harness = RouteHarness::start(route, known_terminal);
+  let stages = route_stages(route, known_terminal);
 
-    // Drive the stages.
-    for (index, stage) in stages.iter().enumerate() {
-        match *stage {
-            Stage::Wait(needle, what) => {
-                harness.wait_from_start(needle, what);
-                if route == Route::SuspendResume && index == 1 {
-                    // The mount landed: drive the suspend cycle. Ctrl+Z
-                    // stops the process group (the pane hands to the
-                    // shell with the flags popped), SIGCONT resumes it
-                    // (the resume re-pushes from the resolved
-                    // capability), and the next stage's key exits.
-                    harness.drive_suspend_cycle();
-                }
-                let last = index == stages.len() - 1;
-                if last && route == Route::CtrlCTwice {
-                    // Two presses inside the hint window read as one
-                    // gesture to the loop: split them.
-                    harness.write(b"\x03");
-                    std::thread::sleep(Duration::from_millis(400));
-                    harness.write(b"\x03");
-                } else if !last {
-                    harness.drain_until_quiet(6);
-                }
-            }
-            Stage::RawMode => harness.master.wait_raw_mode("the child's raw bracket"),
-            Stage::Write(payload) => harness.write(payload),
-            Stage::WriteAroundExit(payload) => harness.master.write_around_exit(payload),
+  // Drive the stages.
+  for (index, stage) in stages.iter().enumerate() {
+    match *stage {
+      Stage::Wait(needle, what) => {
+        harness.wait_from_start(needle, what);
+        if route == Route::SuspendResume && index == 1 {
+          // The mount landed: drive the suspend cycle. Ctrl+Z
+          // stops the process group (the pane hands to the
+          // shell with the flags popped), SIGCONT resumes it
+          // (the resume re-pushes from the resolved
+          // capability), and the next stage's key exits.
+          harness.drive_suspend_cycle();
         }
-    }
-    if route == Route::LateAnswer {
-        // The answer rode after the pop: give the probe thread its
-        // standdown window before the child can exit.
-        std::thread::sleep(Duration::from_millis(400));
-    }
-
-    // The child ends: the restore bytes must be on the stream by the
-    // time the process is gone (the panic route dies on the unwind).
-    let code = harness.wait_child_exit(Duration::from_secs(30));
-    harness.drain_until_quiet(10);
-    let stream = harness.output();
-
-    // The late-answer route pins the standdown: the mode never armed,
-    // and the probe's answer — delivered around the exit — must not
-    // push the flags onto the shell (the release guard is the only
-    // thing standing between the answer and the parent shell).
-    if route == Route::LateAnswer {
-        assert!(
-            !contains(&stream, KITTY_FLAGS_PUSH),
-            "{}: the late probe answer pushed the kitty flags — the release standdown failed",
-            route.name(),
-        );
-        harness.finish();
-        return;
-    }
-    // The shadow emulator's kitty-mode stack: every push is popped.
-    if std::env::var_os("EUKHE_KITTY_DEBUG_DUMP").is_some() {
-        eprintln!("== {} stream len {} ==", route.name(), stream.len());
-        for (label, needle) in [
-            ("push", KITTY_FLAGS_PUSH),
-            ("pop", KITTY_FLAGS_POP),
-            ("mok-reset", MODIFY_OTHER_KEYS_RESET),
-            ("paste-off", BRACKETED_PASTE_OFF),
-        ] {
-            let mut at = 0;
-            while let Some(hit) = find_subsequence_from(&stream, at, needle) {
-                eprintln!("{label} at {hit}");
-                at = hit + 1;
-            }
+        let last = index == stages.len() - 1;
+        if last && route == Route::CtrlCTwice {
+          // Two presses inside the hint window read as one
+          // gesture to the loop: split them.
+          harness.write(b"\x03");
+          std::thread::sleep(Duration::from_millis(400));
+          harness.write(b"\x03");
+        } else if !last {
+          harness.drain_until_quiet(6);
         }
-        eprintln!("child exit code: {code:?}");
-        let tail_len = stream.len().min(700);
-        eprintln!("stream tail: {:?}", &stream[stream.len() - tail_len..]);
+      }
+      Stage::RawMode => harness.master.wait_raw_mode("the child's raw bracket"),
+      Stage::Write(payload) => harness.write(payload),
+      Stage::WriteAroundExit(payload) => harness.master.write_around_exit(payload),
     }
-    // (1) The exit wrote the kitty pop — and the pop is the LAST
-    // kitty-mode write on the stream: no push can follow it (a probe
-    // answer landing around the exit re-arming CSI-u on the shell is
-    // the reported leak).
-    let last_push = find_subsequence_last(&stream, KITTY_FLAGS_PUSH)
-        .unwrap_or_else(|| panic!("{}: the flags push never landed", route.name()));
-    let last_pop = find_subsequence_last(&stream, KITTY_FLAGS_POP).unwrap_or_else(|| {
-        panic!(
-            "{}: the flags pop never landed — the exit left the kitty mode armed",
-            route.name()
-        )
-    });
+  }
+  if route == Route::LateAnswer {
+    // The answer rode after the pop: give the probe thread its
+    // standdown window before the child can exit.
+    std::thread::sleep(Duration::from_millis(400));
+  }
+
+  // The child ends: the restore bytes must be on the stream by the
+  // time the process is gone (the panic route dies on the unwind).
+  let code = harness.wait_child_exit(Duration::from_secs(30));
+  harness.drain_until_quiet(10);
+  let stream = harness.output();
+
+  // The late-answer route pins the standdown: the mode never armed,
+  // and the probe's answer — delivered around the exit — must not
+  // push the flags onto the shell (the release guard is the only
+  // thing standing between the answer and the parent shell).
+  if route == Route::LateAnswer {
     assert!(
+      !contains(&stream, KITTY_FLAGS_PUSH),
+      "{}: the late probe answer pushed the kitty flags — the release standdown failed",
+      route.name(),
+    );
+    harness.finish();
+    return;
+  }
+  // The shadow emulator's kitty-mode stack: every push is popped.
+  if std::env::var_os("EUKHE_KITTY_DEBUG_DUMP").is_some() {
+    eprintln!("== {} stream len {} ==", route.name(), stream.len());
+    for (label, needle) in [
+      ("push", KITTY_FLAGS_PUSH),
+      ("pop", KITTY_FLAGS_POP),
+      ("mok-reset", MODIFY_OTHER_KEYS_RESET),
+      ("paste-off", BRACKETED_PASTE_OFF),
+    ] {
+      let mut at = 0;
+      while let Some(hit) = find_subsequence_from(&stream, at, needle) {
+        eprintln!("{label} at {hit}");
+        at = hit + 1;
+      }
+    }
+    eprintln!("child exit code: {code:?}");
+    let tail_len = stream.len().min(700);
+    eprintln!("stream tail: {:?}", &stream[stream.len() - tail_len..]);
+  }
+  // (1) The exit wrote the kitty pop — and the pop is the LAST
+  // kitty-mode write on the stream: no push can follow it (a probe
+  // answer landing around the exit re-arming CSI-u on the shell is
+  // the reported leak).
+  let last_push = find_subsequence_last(&stream, KITTY_FLAGS_PUSH)
+    .unwrap_or_else(|| panic!("{}: the flags push never landed", route.name()));
+  let last_pop = find_subsequence_last(&stream, KITTY_FLAGS_POP).unwrap_or_else(|| {
+    panic!(
+      "{}: the flags pop never landed — the exit left the kitty mode armed",
+      route.name()
+    )
+  });
+  assert!(
         last_pop > last_push,
         "{}: the stream's last kitty-mode write is a push at {last_push} after the last pop at {last_pop} — the exit left CSI-u reporting armed",
         route.name(),
     );
-    // The modifyOtherKeys reset and the bracketed-paste disable land
-    // with the exit, after the last push (the TS `stop` byte order).
-    for (needle, what) in [
-        (MODIFY_OTHER_KEYS_RESET, "the modifyOtherKeys reset"),
-        (BRACKETED_PASTE_OFF, "the bracketed-paste disable"),
-    ] {
-        let at = find_subsequence_last(&stream, needle)
-            .unwrap_or_else(|| panic!("{}: {what} never landed", route.name()));
-        assert!(
-            at > last_push,
-            "{}: {what} landed at {at} before the last push at {last_push}",
-            route.name(),
-        );
-    }
-    let depth = kitty_stack_depth(&stream);
-    assert_eq!(
+  // The modifyOtherKeys reset and the bracketed-paste disable land
+  // with the exit, after the last push (the TS `stop` byte order).
+  for (needle, what) in [
+    (MODIFY_OTHER_KEYS_RESET, "the modifyOtherKeys reset"),
+    (BRACKETED_PASTE_OFF, "the bracketed-paste disable"),
+  ] {
+    let at = find_subsequence_last(&stream, needle)
+      .unwrap_or_else(|| panic!("{}: {what} never landed", route.name()));
+    assert!(
+      at > last_push,
+      "{}: {what} landed at {at} before the last push at {last_push}",
+      route.name(),
+    );
+  }
+  let depth = kitty_stack_depth(&stream);
+  assert_eq!(
         depth, 0,
         "{}: the terminal's kitty-mode stack is {depth} deep after the exit — the shell receives CSI-u keys",
         route.name(),
     );
-    // (1b) The exit-tail stale-level drain: the pair's pop plus the bare
-    // drain pops all land after the last push (clamped no-ops at spec
-    // depth zero on a real terminal; the repair for a relay that missed
-    // the pair's pop).
-    let mut pops_after_push = 0usize;
-    let mut at = last_push;
-    while let Some(hit) = find_subsequence_from(&stream, at, KITTY_FLAGS_POP) {
-        pops_after_push += 1;
-        at = hit + 1;
-    }
-    assert!(
+  // (1b) The exit-tail stale-level drain: the pair's pop plus the bare
+  // drain pops all land after the last push (clamped no-ops at spec
+  // depth zero on a real terminal; the repair for a relay that missed
+  // the pair's pop).
+  let mut pops_after_push = 0usize;
+  let mut at = last_push;
+  while let Some(hit) = find_subsequence_from(&stream, at, KITTY_FLAGS_POP) {
+    pops_after_push += 1;
+    at = hit + 1;
+  }
+  assert!(
         pops_after_push > EXIT_POP_DRAIN,
         "{}: the exit wrote {pops_after_push} pops after the last push -- the stale-level drain never ran",
         route.name(),
     );
-    // The exit code (the panic route dies on the unwind; everything
-    // else ends clean).
-    match route.expect_exit_code() {
-        Some(expected) => assert_eq!(
-            code,
-            Some(expected),
-            "{}: the child exited with {code:?}, expected {expected}",
-            route.name(),
-        ),
-        None => assert!(
-            code.is_some(),
-            "{}: the child never exited after the panic",
-            route.name(),
-        ),
-    }
+  // The exit code (the panic route dies on the unwind; everything
+  // else ends clean).
+  match route.expect_exit_code() {
+    Some(expected) => assert_eq!(
+      code,
+      Some(expected),
+      "{}: the child exited with {code:?}, expected {expected}",
+      route.name(),
+    ),
+    None => assert!(
+      code.is_some(),
+      "{}: the child never exited after the panic",
+      route.name(),
+    ),
+  }
 
-    // (2) The synthetic up arrow at the shell layer: the shadow emulator
-    // (depth 0 asserted above) sends the legacy form, and the cooked
-    // tty the restore handed back echoes it verbatim — no CSI-u
-    // variants, the shell-history key working again. Write the form an
-    // armed terminal WOULD send too, so the echo assertion has teeth:
-    // those bytes must not be transformed into the stream by anything
-    // left running (the child is dead), and the legacy echo proves the
-    // pane is cooked.
-    // Linux-only: xnu revokes a session leader's controlling tty on exit, so nothing is observable after it.
-    #[cfg(target_os = "linux")]
-    {
-        let echo_mark = harness.mark();
-        harness.write(UP_PRESS_LEGACY);
-        harness.drain_until_quiet(6);
-        let echoed = harness.output_since(echo_mark);
-        assert!(
-            !contains(&echoed, UP_PRESS_KITTY),
-            "{}: the synthetic up arrow came back as the kitty press form — the mode is still armed",
-            route.name(),
-        );
-        assert!(
-            contains(&echoed, b"\x1b[A") || !echoed.is_empty(),
-            "{}: the cooked tty did not echo the up arrow — the pane handed to the shell is not cooked",
-            route.name(),
-        );
-        // The armed-form injection around the dead child: no writer
-        // remains (the child is gone), so the only bytes back are the
-        // echo itself.
-        let arm_mark = harness.mark();
-        harness.write(UP_PRESS_KITTY);
-        harness.drain_until_quiet(6);
-        let armed_echo = harness.output_since(arm_mark);
-        assert!(
-            !contains(&armed_echo, b"\x1b[>7u"),
-            "{}: a write landed after the child died — a stray thread re-armed the mode",
-            route.name(),
-        );
-    }
+  // (2) The synthetic up arrow at the shell layer: the shadow emulator
+  // (depth 0 asserted above) sends the legacy form, and the cooked
+  // tty the restore handed back echoes it verbatim — no CSI-u
+  // variants, the shell-history key working again. Write the form an
+  // armed terminal WOULD send too, so the echo assertion has teeth:
+  // those bytes must not be transformed into the stream by anything
+  // left running (the child is dead), and the legacy echo proves the
+  // pane is cooked.
+  // Linux-only: xnu revokes a session leader's controlling tty on exit, so nothing is observable after it.
+  #[cfg(target_os = "linux")]
+  {
+    let echo_mark = harness.mark();
+    harness.write(UP_PRESS_LEGACY);
+    harness.drain_until_quiet(6);
+    let echoed = harness.output_since(echo_mark);
+    assert!(
+      !contains(&echoed, UP_PRESS_KITTY),
+      "{}: the synthetic up arrow came back as the kitty press form — the mode is still armed",
+      route.name(),
+    );
+    assert!(
+      contains(&echoed, b"\x1b[A") || !echoed.is_empty(),
+      "{}: the cooked tty did not echo the up arrow — the pane handed to the shell is not cooked",
+      route.name(),
+    );
+    // The armed-form injection around the dead child: no writer
+    // remains (the child is gone), so the only bytes back are the
+    // echo itself.
+    let arm_mark = harness.mark();
+    harness.write(UP_PRESS_KITTY);
+    harness.drain_until_quiet(6);
+    let armed_echo = harness.output_since(arm_mark);
+    assert!(
+      !contains(&armed_echo, b"\x1b[>7u"),
+      "{}: a write landed after the child died — a stray thread re-armed the mode",
+      route.name(),
+    );
+  }
 
-    harness.finish();
+  harness.finish();
 }
 
 /// The pty harnesses serialize (the kitty-release and slow-drain e2e's
@@ -522,133 +522,135 @@ fn run_route(route: Route, known_terminal: bool) {
 static HARNESS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 struct RouteHarness {
-    child: Child,
-    _server: std::thread::JoinHandle<()>,
-    master: PtyReader,
+  child: Child,
+  _server: std::thread::JoinHandle<()>,
+  master: PtyReader,
 }
 
 impl RouteHarness {
-    fn start(route: Route, known_terminal: bool) -> RouteHarness {
-        let dir = tempfile::TempDir::new().expect("temp dir");
-        let socket = dir.path().join("tui.sock");
-        let supervisor = MockSupervisor::bind(&socket);
-        let server = std::thread::spawn(move || supervisor.serve());
+  fn start(route: Route, known_terminal: bool) -> RouteHarness {
+    let dir = tempfile::TempDir::new().expect("temp dir");
+    let socket = dir.path().join("tui.sock");
+    let supervisor = MockSupervisor::bind(&socket);
+    let server = std::thread::spawn(move || supervisor.serve());
 
-        let pty = openpty(
-            Some(&Winsize {
-                ws_row: 24,
-                ws_col: 80,
-                ws_xpixel: 0,
-                ws_ypixel: 0,
-            }),
-            None,
-        )
-        .expect("open pty");
+    let pty = openpty(
+      Some(&Winsize {
+        ws_row: 24,
+        ws_col: 80,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+      }),
+      None,
+    )
+    .expect("open pty");
 
-        let child = spawn_child(route, &socket, &pty.slave, known_terminal);
-        // The socket outlives this fn: the child needs it for its
-        // lifetime, and the whole tree dies with the child at teardown.
-        std::mem::forget(dir);
-        RouteHarness {
-            child,
-            _server: server,
-            master: PtyReader::new(pty.master),
-        }
+    let child = spawn_child(route, &socket, &pty.slave, known_terminal);
+    // The socket outlives this fn: the child needs it for its
+    // lifetime, and the whole tree dies with the child at teardown.
+    std::mem::forget(dir);
+    RouteHarness {
+      child,
+      _server: server,
+      master: PtyReader::new(pty.master),
     }
+  }
 
-    fn mark(&self) -> usize {
-        self.master.mark()
-    }
+  fn mark(&self) -> usize {
+    self.master.mark()
+  }
 
-    fn write(&mut self, payload: &[u8]) {
-        self.master.write(payload);
-    }
+  fn write(&mut self, payload: &[u8]) {
+    self.master.write(payload);
+  }
 
-    fn wait_from_start(&mut self, needle: &[u8], what: &str) {
-        self.master.wait_from(0, needle, what);
-    }
+  fn wait_from_start(&mut self, needle: &[u8], what: &str) {
+    self.master.wait_from(0, needle, what);
+  }
 
-    fn drain_until_quiet(&mut self, quiet_polls: usize) {
-        self.master.drain_until_quiet(quiet_polls);
-    }
+  fn drain_until_quiet(&mut self, quiet_polls: usize) {
+    self.master.drain_until_quiet(quiet_polls);
+  }
 
-    fn output(&self) -> Vec<u8> {
-        self.master.output.clone()
-    }
+  fn output(&self) -> Vec<u8> {
+    self.master.output.clone()
+  }
 
-    // Linux-only: xnu revokes a session leader's controlling tty on exit, so nothing is observable after it.
-    #[cfg(target_os = "linux")]
-    fn output_since(&self, mark: usize) -> Vec<u8> {
-        self.master.output[mark..].to_vec()
-    }
+  // Linux-only: xnu revokes a session leader's controlling tty on exit, so nothing is observable after it.
+  #[cfg(target_os = "linux")]
+  fn output_since(&self, mark: usize) -> Vec<u8> {
+    self.master.output[mark..].to_vec()
+  }
 
-    fn wait_child_exit(&mut self, timeout: Duration) -> Option<i32> {
-        let deadline = Instant::now() + timeout;
-        loop {
-            // Keep the pty draining while the exit runs: a force-quit
-            // restore whose writes block on a full pty (the stall that
-            // armed the watchdog) can only complete as the master is
-            // read — the reads must never stop for the whole wait.
-            let mut buffer = [0u8; 8192];
-            match self.master.try_read(&mut buffer) {
-                Ok(n) if n > 0 => self.master.output.extend_from_slice(&buffer[..n]),
-                _ => {}
-            }
-            if let Some(status) = self.child.try_wait().ok().flatten() {
-                return status.code();
-            }
-            if Instant::now() > deadline {
-                return None;
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        }
+  fn wait_child_exit(&mut self, timeout: Duration) -> Option<i32> {
+    let deadline = Instant::now() + timeout;
+    loop {
+      // Keep the pty draining while the exit runs: a force-quit
+      // restore whose writes block on a full pty (the stall that
+      // armed the watchdog) can only complete as the master is
+      // read — the reads must never stop for the whole wait.
+      let mut buffer = [0u8; 8192];
+      match self.master.try_read(&mut buffer) {
+        Ok(n) if n > 0 => self.master.output.extend_from_slice(&buffer[..n]),
+        _ => {}
+      }
+      if let Some(status) = self.child.try_wait().ok().flatten() {
+        return status.code();
+      }
+      if Instant::now() > deadline {
+        return None;
+      }
+      std::thread::sleep(Duration::from_millis(25));
     }
+  }
 
-    /// One Ctrl+Z/SIGCONT cycle (TS `handleCtrlZ`): the key hands the
-    /// pane to the shell (the suspend's disable pops the flags — the
-    /// pop must land before the stop), the SIGCONT resumes the process
-    /// group (the resume re-pushes the resolved flags).
-    /// One Ctrl+Z/SIGCONT cycle (TS `handleCtrlZ`) in the harness shape.
-    /// The child is a session leader spawned with `setsid()`, so its
-    /// process group is ORPHANED (the parent — this harness — lives in
-    /// another session) and the kernel DISCARDS job-control stop signals
-    /// (SIGTSTP/TTIN/TTOU) for orphaned groups (POSIX). The suspend
-    /// therefore cannot park the child under this harness; the cycle
-    /// collapses to the immediate passthrough: the suspend's teardown
-    /// (the flags pop, the pane handover, the exit tail) and the SIGCONT
-    /// continuation's resume (the re-push) land back-to-back. The driven
-    /// contract stays the one the operator's leak class needs: the pop
-    /// is written at the handover, the resume re-pushes, and the EXIT
-    /// after the cycle must still leave the kitty-mode stack empty (the
-    /// last kitty write a pop) — the round trip is in-process byte
-    /// traffic either way; a real stop only stretches the time between
-    /// the halves, the byte order is identical.
-    fn drive_suspend_cycle(&mut self) {
-        // The orphaned-group passthrough (see the doc above) lands the
-        // suspend's pop and the resume's re-push back-to-back — a fresh
-        // mark taken after the pop would already sit past the re-push.
-        // Both halves are waited from the ONE mark taken before the key.
-        let mark = self.mark();
-        self.write(b"\x1a");
-        self.master
-            .wait_from(mark, KITTY_FLAGS_POP, "the suspend's flags pop");
-        self.master
-            .wait_from(mark, KITTY_FLAGS_PUSH, "the resume's flags re-push");
-    }
+  /// One Ctrl+Z/SIGCONT cycle (TS `handleCtrlZ`): the key hands the
+  /// pane to the shell (the suspend's disable pops the flags — the
+  /// pop must land before the stop), the SIGCONT resumes the process
+  /// group (the resume re-pushes the resolved flags).
+  /// One Ctrl+Z/SIGCONT cycle (TS `handleCtrlZ`) in the harness shape.
+  /// The child is a session leader spawned with `setsid()`, so its
+  /// process group is ORPHANED (the parent — this harness — lives in
+  /// another session) and the kernel DISCARDS job-control stop signals
+  /// (SIGTSTP/TTIN/TTOU) for orphaned groups (POSIX). The suspend
+  /// therefore cannot park the child under this harness; the cycle
+  /// collapses to the immediate passthrough: the suspend's teardown
+  /// (the flags pop, the pane handover, the exit tail) and the SIGCONT
+  /// continuation's resume (the re-push) land back-to-back. The driven
+  /// contract stays the one the operator's leak class needs: the pop
+  /// is written at the handover, the resume re-pushes, and the EXIT
+  /// after the cycle must still leave the kitty-mode stack empty (the
+  /// last kitty write a pop) — the round trip is in-process byte
+  /// traffic either way; a real stop only stretches the time between
+  /// the halves, the byte order is identical.
+  fn drive_suspend_cycle(&mut self) {
+    // The orphaned-group passthrough (see the doc above) lands the
+    // suspend's pop and the resume's re-push back-to-back — a fresh
+    // mark taken after the pop would already sit past the re-push.
+    // Both halves are waited from the ONE mark taken before the key.
+    let mark = self.mark();
+    self.write(b"\x1a");
+    self
+      .master
+      .wait_from(mark, KITTY_FLAGS_POP, "the suspend's flags pop");
+    self
+      .master
+      .wait_from(mark, KITTY_FLAGS_PUSH, "the resume's flags re-push");
+  }
 
-    fn finish(mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
+  fn finish(mut self) {
+    let _ = self.child.kill();
+    let _ = self.child.wait();
+  }
 }
 
 impl Drop for RouteHarness {
-    fn drop(&mut self) {
-        // A panicking wait must never leak the pty child (the cursor
-        // e2e's reaping contract).
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
+  fn drop(&mut self) {
+    // A panicking wait must never leak the pty child (the cursor
+    // e2e's reaping contract).
+    let _ = self.child.kill();
+    let _ = self.child.wait();
+  }
 }
 
 /// The shadow kitty-terminal decode: track the emulator-side keyboard
@@ -656,26 +658,26 @@ impl Drop for RouteHarness {
 /// pushes one entry; every `CSI < u` pops one. The operator's leak is
 /// exactly a positive depth after the exit.
 fn kitty_stack_depth(stream: &[u8]) -> i32 {
-    let mut depth = 0i32;
-    let mut at = 0;
-    while let Some(hit) = find_subsequence_from(stream, at, b"\x1b[") {
-        let rest = &stream[hit..];
-        if rest.starts_with(b"\x1b[>") {
-            // A push (or the modifyOtherKeys set/reset: `>4;Nm` — not
-            // a stack entry; the push form is `>Nu` / `>N;Pu`).
-            if let Some(push) = kitty_push_flags(rest) {
-                let _ = push;
-                depth += 1;
-            }
-        } else if rest.starts_with(b"\x1b[<u") {
-            // Kitty pops a LEVEL; a pop against an empty stack is ignored
-            // (the pre-push stale-level clear and any defensive teardown
-            // pop both model this way).
-            depth = (depth - 1).max(0);
-        }
-        at = hit + 1;
+  let mut depth = 0i32;
+  let mut at = 0;
+  while let Some(hit) = find_subsequence_from(stream, at, b"\x1b[") {
+    let rest = &stream[hit..];
+    if rest.starts_with(b"\x1b[>") {
+      // A push (or the modifyOtherKeys set/reset: `>4;Nm` — not
+      // a stack entry; the push form is `>Nu` / `>N;Pu`).
+      if let Some(push) = kitty_push_flags(rest) {
+        let _ = push;
+        depth += 1;
+      }
+    } else if rest.starts_with(b"\x1b[<u") {
+      // Kitty pops a LEVEL; a pop against an empty stack is ignored
+      // (the pre-push stale-level clear and any defensive teardown
+      // pop both model this way).
+      depth = (depth - 1).max(0);
     }
-    depth
+    at = hit + 1;
+  }
+  depth
 }
 
 /// `CSI > flags [;mode] u` pushes the stack (the kitty push form); the
@@ -684,151 +686,149 @@ fn kitty_stack_depth(stream: &[u8]) -> i32 {
 /// it, so an unrelated `u` later in the stream can never lengthen the
 /// match.
 fn kitty_push_flags(rest: &[u8]) -> Option<&[u8]> {
-    let mut at = 3; // after `ESC[>`
-    while at < rest.len() && (rest[at].is_ascii_digit() || rest[at] == b';') {
-        at += 1;
-    }
-    let terminator = rest.get(at).copied()?;
-    if terminator != b'u' || at <= 3 {
-        return None;
-    }
-    let flags = rest[3..at].split(|b| *b == b';').next()?;
-    if flags.is_empty() {
-        return None;
-    }
-    Some(&rest[..=at])
+  let mut at = 3; // after `ESC[>`
+  while at < rest.len() && (rest[at].is_ascii_digit() || rest[at] == b';') {
+    at += 1;
+  }
+  let terminator = rest.get(at).copied()?;
+  if terminator != b'u' || at <= 3 {
+    return None;
+  }
+  let flags = rest[3..at].split(|b| *b == b';').next()?;
+  if flags.is_empty() {
+    return None;
+  }
+  Some(&rest[..=at])
 }
 
 fn find_subsequence_from(haystack: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
-    if needle.is_empty() || haystack.len() < needle.len() {
-        return None;
-    }
-    haystack[from..]
-        .windows(needle.len())
-        .position(|window| window == needle)
-        .map(|at| at + from)
+  if needle.is_empty() || haystack.len() < needle.len() {
+    return None;
+  }
+  haystack[from..]
+    .windows(needle.len())
+    .position(|window| window == needle)
+    .map(|at| at + from)
 }
 
 fn find_subsequence_last(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    if needle.is_empty() {
-        return None;
-    }
-    haystack
-        .windows(needle.len())
-        .rev()
-        .position(|window| window == needle)
-        .map(|at| haystack.len() - at - needle.len())
+  if needle.is_empty() {
+    return None;
+  }
+  haystack
+    .windows(needle.len())
+    .rev()
+    .position(|window| window == needle)
+    .map(|at| haystack.len() - at - needle.len())
 }
 
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
-    find_subsequence_from(haystack, 0, needle).is_some()
+  find_subsequence_from(haystack, 0, needle).is_some()
 }
 
 /// Non-blocking reader over the pty master, collecting the raw byte
 /// stream the child writes (the kitty-release e2e's reader).
 struct PtyReader {
-    file: std::fs::File,
-    output: Vec<u8>,
+  file: std::fs::File,
+  output: Vec<u8>,
 }
 
 impl PtyReader {
-    fn new(master: OwnedFd) -> PtyReader {
-        let fd = master.as_raw_fd();
-        fcntl(fd, F_SETFL(OFlag::O_NONBLOCK)).expect("pty master non-blocking");
-        PtyReader {
-            file: master.into(),
-            output: Vec::new(),
+  fn new(master: OwnedFd) -> PtyReader {
+    let fd = master.as_raw_fd();
+    fcntl(fd, F_SETFL(OFlag::O_NONBLOCK)).expect("pty master non-blocking");
+    PtyReader {
+      file: master.into(),
+      output: Vec::new(),
+    }
+  }
+
+  fn mark(&self) -> usize {
+    self.output.len()
+  }
+
+  /// One non-blocking read into `buffer`, `Ok(0)` when nothing was
+  /// pending (the caller decides how to wait).
+  fn try_read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+    self.file.read(buffer)
+  }
+
+  fn write(&mut self, payload: &[u8]) {
+    self.file.write_all(payload).expect("write to the pty");
+  }
+
+  /// A write that tolerates the child being gone: once the exiting
+  /// child (the pty's session leader) is out, macOS has revoked the
+  /// terminal and refuses the write with EIO, where Linux still takes
+  /// it (so on Linux EIO fails the route like any other error).
+  fn write_around_exit(&mut self, payload: &[u8]) {
+    match self.file.write_all(payload) {
+      Ok(()) => {}
+      Err(error)
+        if cfg!(target_os = "macos")
+          && error.raw_os_error() == Some(nix::errno::Errno::EIO as i32) => {}
+      Err(error) => panic!("write to the pty: {error}"),
+    }
+  }
+
+  fn drain_until_quiet(&mut self, quiet_polls: usize) {
+    let mut quiet = 0;
+    while quiet < quiet_polls {
+      let mut buffer = [0u8; 8192];
+      match self.file.read(&mut buffer) {
+        Ok(0) | Err(_) => quiet += 1,
+        Ok(n) => {
+          self.output.extend_from_slice(&buffer[..n]);
+          quiet = 0;
         }
+      }
+      std::thread::sleep(Duration::from_millis(25));
     }
+  }
 
-    fn mark(&self) -> usize {
-        self.output.len()
+  fn wait_from(&mut self, mark: usize, needle: &[u8], what: &str) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+      if find_subsequence_from(&self.output, mark, needle).is_some() {
+        return;
+      }
+      let mut buffer = [0u8; 8192];
+      let result = self.file.read(&mut buffer);
+      match result {
+        Ok(0) | Err(_) => {}
+        Ok(n) => self.output.extend_from_slice(&buffer[..n]),
+      }
+      if Instant::now() > deadline {
+        let text = String::from_utf8_lossy(&self.output[mark..]);
+        panic!("timeout waiting for {what} (needle {needle:?}); pty tail since mark:\n{text}");
+      }
+      std::thread::sleep(Duration::from_millis(20));
     }
+  }
 
-    /// One non-blocking read into `buffer`, `Ok(0)` when nothing was
-    /// pending (the caller decides how to wait).
-    fn try_read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
-        self.file.read(buffer)
+  /// Drain the master until the pty's line discipline is raw (canonical
+  /// input and echo off), bounded by the same harness deadline.
+  fn wait_raw_mode(&mut self, what: &str) {
+    use nix::sys::termios::{tcgetattr, LocalFlags};
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+      let local = tcgetattr(&self.file)
+        .expect("read the pty's termios")
+        .local_flags;
+      if !local.intersects(LocalFlags::ICANON | LocalFlags::ECHO) {
+        return;
+      }
+      let mut buffer = [0u8; 8192];
+      if let Ok(n) = self.file.read(&mut buffer) {
+        self.output.extend_from_slice(&buffer[..n]);
+      }
+      assert!(
+        Instant::now() <= deadline,
+        "timeout waiting for {what} (local flags {local:?})"
+      );
+      std::thread::sleep(Duration::from_millis(20));
     }
-
-    fn write(&mut self, payload: &[u8]) {
-        self.file.write_all(payload).expect("write to the pty");
-    }
-
-    /// A write that tolerates the child being gone: once the exiting
-    /// child (the pty's session leader) is out, macOS has revoked the
-    /// terminal and refuses the write with EIO, where Linux still takes
-    /// it (so on Linux EIO fails the route like any other error).
-    fn write_around_exit(&mut self, payload: &[u8]) {
-        match self.file.write_all(payload) {
-            Ok(()) => {}
-            Err(error)
-                if cfg!(target_os = "macos")
-                    && error.raw_os_error() == Some(nix::errno::Errno::EIO as i32) => {}
-            Err(error) => panic!("write to the pty: {error}"),
-        }
-    }
-
-    fn drain_until_quiet(&mut self, quiet_polls: usize) {
-        let mut quiet = 0;
-        while quiet < quiet_polls {
-            let mut buffer = [0u8; 8192];
-            match self.file.read(&mut buffer) {
-                Ok(0) | Err(_) => quiet += 1,
-                Ok(n) => {
-                    self.output.extend_from_slice(&buffer[..n]);
-                    quiet = 0;
-                }
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        }
-    }
-
-    fn wait_from(&mut self, mark: usize, needle: &[u8], what: &str) {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        loop {
-            if find_subsequence_from(&self.output, mark, needle).is_some() {
-                return;
-            }
-            let mut buffer = [0u8; 8192];
-            let result = self.file.read(&mut buffer);
-            match result {
-                Ok(0) | Err(_) => {}
-                Ok(n) => self.output.extend_from_slice(&buffer[..n]),
-            }
-            if Instant::now() > deadline {
-                let text = String::from_utf8_lossy(&self.output[mark..]);
-                panic!(
-                    "timeout waiting for {what} (needle {needle:?}); pty tail since mark:\n{text}"
-                );
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
-
-    /// Drain the master until the pty's line discipline is raw (canonical
-    /// input and echo off), bounded by the same harness deadline.
-    fn wait_raw_mode(&mut self, what: &str) {
-        use nix::sys::termios::{tcgetattr, LocalFlags};
-        let deadline = Instant::now() + Duration::from_secs(30);
-        loop {
-            let local = tcgetattr(&self.file)
-                .expect("read the pty's termios")
-                .local_flags;
-            if !local.intersects(LocalFlags::ICANON | LocalFlags::ECHO) {
-                return;
-            }
-            let mut buffer = [0u8; 8192];
-            if let Ok(n) = self.file.read(&mut buffer) {
-                self.output.extend_from_slice(&buffer[..n]);
-            }
-            assert!(
-                Instant::now() <= deadline,
-                "timeout waiting for {what} (local flags {local:?})"
-            );
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
+  }
 }
 
 /// A child of this very binary, re-executed in child mode with the pty
@@ -837,38 +837,38 @@ impl PtyReader {
 /// `ctty::claim_controlling_tty`, so crossterm's raw-mode and event reads
 /// go through the pty regardless of the runner's own session).
 fn spawn_child(route: Route, socket: &Path, slave: &OwnedFd, known_terminal: bool) -> Child {
-    let mut command = Command::new(std::env::current_exe().expect("test binary"));
+  let mut command = Command::new(std::env::current_exe().expect("test binary"));
+  command
+    .arg("--exact")
+    .arg("kitty_exit_child_mode")
+    .env(CHILD_ROUTE_ENV, route.name())
+    .env(CHILD_SOCKET_ENV, socket)
+    .env_remove("TMUX")
+    .env_remove("KITTY_WINDOW_ID")
+    .env_remove("GHOSTTY_RESOURCES_DIR")
+    .env_remove("KITTY_PID")
+    .stdin(slave_as_stdio(slave))
+    .stdout(slave_as_stdio(slave))
+    .stderr(slave_as_stdio(slave));
+  if known_terminal {
+    // A terminal the capability table names directly: the flags arm
+    // with no query (the direct-push path). The transport-detection
+    // markers (an SSH hop this harness's own box carries) read as
+    // "cannot know" and would force the probe back on, so they go
+    // too — the harness's pty IS the terminal here.
     command
-        .arg("--exact")
-        .arg("kitty_exit_child_mode")
-        .env(CHILD_ROUTE_ENV, route.name())
-        .env(CHILD_SOCKET_ENV, socket)
-        .env_remove("TMUX")
-        .env_remove("KITTY_WINDOW_ID")
-        .env_remove("GHOSTTY_RESOURCES_DIR")
-        .env_remove("KITTY_PID")
-        .stdin(slave_as_stdio(slave))
-        .stdout(slave_as_stdio(slave))
-        .stderr(slave_as_stdio(slave));
-    if known_terminal {
-        // A terminal the capability table names directly: the flags arm
-        // with no query (the direct-push path). The transport-detection
-        // markers (an SSH hop this harness's own box carries) read as
-        // "cannot know" and would force the probe back on, so they go
-        // too — the harness's pty IS the terminal here.
-        command
-            .env("KITTY_WINDOW_ID", "42")
-            .env("TERM", "xterm-256color")
-            .env_remove("SSH_CONNECTION")
-            .env_remove("SSH_TTY")
-            .env_remove("STY")
-            .env_remove("ZELLIJ");
-    }
-    command.spawn().expect("spawn pty child")
+      .env("KITTY_WINDOW_ID", "42")
+      .env("TERM", "xterm-256color")
+      .env_remove("SSH_CONNECTION")
+      .env_remove("SSH_TTY")
+      .env_remove("STY")
+      .env_remove("ZELLIJ");
+  }
+  command.spawn().expect("spawn pty child")
 }
 
 fn slave_as_stdio(slave: &OwnedFd) -> Stdio {
-    slave.try_clone().expect("clone pty slave").into()
+  slave.try_clone().expect("clone pty slave").into()
 }
 // The child half of the self-exec harness (the child-side dispatcher
 // `child_run`, the replay fixture, the child surface options, the mock

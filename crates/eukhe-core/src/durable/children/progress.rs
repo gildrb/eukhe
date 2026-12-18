@@ -20,65 +20,65 @@ pub(crate) const RLM_PROGRESS_NOTE_MIN_INTERVAL_MS: f64 = 10_000.0;
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ProgressState {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) latest: Option<ProgressNote>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub(crate) latest: Option<ProgressNote>,
 }
 
 /// One accepted note.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ProgressNote {
-    pub(crate) message: String,
-    /// Wall-clock acceptance time (ms).
-    pub(crate) at: f64,
+  pub(crate) message: String,
+  /// Wall-clock acceptance time (ms).
+  pub(crate) at: f64,
 }
 
 pub(crate) static PROGRESS_DOC: ConversationDoc<ProgressState> = v1_doc(
-    "eukhe.rlm.progress",
-    LatestFork::Initial,
-    Checkpoint::Default,
+  "eukhe.rlm.progress",
+  LatestFork::Initial,
+  Checkpoint::Default,
 );
 
 /// Outcome of one note.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum NoteOutcome {
-    Accepted,
-    /// Throttled; ms until the next note is accepted.
-    Throttled {
-        retry_after_ms: u64,
-    },
+  Accepted,
+  /// Throttled; ms until the next note is accepted.
+  Throttled {
+    retry_after_ms: u64,
+  },
 }
 
 /// Accept or throttle `message` (already validated) at `now` inside a
 /// commit.
 pub(crate) async fn tx_note(
-    tx: &Tx,
-    conversation_id: ConversationId,
-    message: &str,
-    now: f64,
+  tx: &Tx,
+  conversation_id: ConversationId,
+  message: &str,
+  now: f64,
 ) -> SessionResult<NoteOutcome> {
-    let (draft, state) = open_doc(tx, &PROGRESS_DOC, conversation_id).await?;
-    if let Some(latest) = &state.latest {
-        let elapsed = (now - latest.at).max(0.0);
-        if elapsed < RLM_PROGRESS_NOTE_MIN_INTERVAL_MS {
-            #[expect(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "a positive remainder below the 10 s interval"
-            )]
-            let retry_after_ms = (RLM_PROGRESS_NOTE_MIN_INTERVAL_MS - elapsed).ceil() as u64;
-            return Ok(NoteOutcome::Throttled { retry_after_ms });
-        }
+  let (draft, state) = open_doc(tx, &PROGRESS_DOC, conversation_id).await?;
+  if let Some(latest) = &state.latest {
+    let elapsed = (now - latest.at).max(0.0);
+    if elapsed < RLM_PROGRESS_NOTE_MIN_INTERVAL_MS {
+      #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a positive remainder below the 10 s interval"
+      )]
+      let retry_after_ms = (RLM_PROGRESS_NOTE_MIN_INTERVAL_MS - elapsed).ceil() as u64;
+      return Ok(NoteOutcome::Throttled { retry_after_ms });
     }
-    let note = ProgressNote {
-        message: message.to_owned(),
-        at: now,
-    };
-    draft.set("latest", to_json(&note)?)?;
-    Ok(NoteOutcome::Accepted)
+  }
+  let note = ProgressNote {
+    message: message.to_owned(),
+    at: now,
+  };
+  draft.set("latest", to_json(&note)?)?;
+  Ok(NoteOutcome::Accepted)
 }
 
 /// Message length in UTF-16 code units, matching the host-side bound.
 pub(crate) fn utf16_length(message: &str) -> usize {
-    message.chars().map(char::len_utf16).sum()
+  message.chars().map(char::len_utf16).sum()
 }

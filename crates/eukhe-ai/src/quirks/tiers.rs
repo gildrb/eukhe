@@ -11,32 +11,32 @@ use super::{shipped_family, ModelKey, Rulebook};
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct TierEntry {
-    provider: String,
-    api: String,
-    pub(super) family: Option<String>,
-    tiers: Vec<ServiceTier>,
+  provider: String,
+  api: String,
+  pub(super) family: Option<String>,
+  tiers: Vec<ServiceTier>,
 }
 
 fn supported(model: ModelKey<'_>) -> [bool; ServiceTier::ALL.len()] {
-    let family = shipped_family(model.id, model.name);
-    let mut supported = [false; ServiceTier::ALL.len()];
-    supported[ServiceTier::Default as usize] = true;
-    Rulebook::shipped()
-        .service_tiers
-        .iter()
-        .filter(|entry| {
-            entry.provider == model.provider
-                && entry.api == model.api
-                && entry
-                    .family
-                    .as_deref()
-                    .is_none_or(|target| Some(target) == family)
-        })
-        .flat_map(|entry| &entry.tiers)
-        .for_each(|tier| {
-            supported[*tier as usize] = true;
-        });
-    supported
+  let family = shipped_family(model.id, model.name);
+  let mut supported = [false; ServiceTier::ALL.len()];
+  supported[ServiceTier::Default as usize] = true;
+  Rulebook::shipped()
+    .service_tiers
+    .iter()
+    .filter(|entry| {
+      entry.provider == model.provider
+        && entry.api == model.api
+        && entry
+          .family
+          .as_deref()
+          .is_none_or(|target| Some(target) == family)
+    })
+    .flat_map(|entry| &entry.tiers)
+    .for_each(|tier| {
+      supported[*tier as usize] = true;
+    });
+  supported
 }
 
 /// The service tiers that the provider of `model` honors, in
@@ -46,109 +46,109 @@ fn supported(model: ModelKey<'_>) -> [bool; ServiceTier::ALL.len()] {
 /// model that two families match names no family (the overlap is logged).
 #[must_use]
 pub fn service_tiers(model: ModelKey<'_>) -> Vec<ServiceTier> {
-    let supported = supported(model);
-    ServiceTier::ALL
-        .iter()
-        .copied()
-        .filter(|tier| supported[*tier as usize])
-        .collect()
+  let supported = supported(model);
+  ServiceTier::ALL
+    .iter()
+    .copied()
+    .filter(|tier| supported[*tier as usize])
+    .collect()
 }
 
 /// Whether the provider of `model` honors `tier` ([`service_tiers`]).
 #[must_use]
 pub fn supports_service_tier(model: ModelKey<'_>, tier: ServiceTier) -> bool {
-    supported(model)[tier as usize]
+  supported(model)[tier as usize]
 }
 
 #[cfg(test)]
 mod tests {
-    use eukhe_types::ai::ServiceTier::{self, Auto, Default, Flex, Priority, Scale};
+  use eukhe_types::ai::ServiceTier::{self, Auto, Default, Flex, Priority, Scale};
 
-    use super::{service_tiers, supports_service_tier};
-    use crate::quirks::ModelKey;
+  use super::{service_tiers, supports_service_tier};
+  use crate::quirks::ModelKey;
 
-    fn key<'a>(provider: &'a str, api: &'a str, id: &'a str) -> ModelKey<'a> {
-        ModelKey {
-            id,
-            name: id,
-            api,
-            provider,
-            base_url: "https://example.invalid/v1",
-        }
+  fn key<'a>(provider: &'a str, api: &'a str, id: &'a str) -> ModelKey<'a> {
+    ModelKey {
+      id,
+      name: id,
+      api,
+      provider,
+      base_url: "https://example.invalid/v1",
     }
+  }
 
-    /// The predicate that the rulebook's table replaced (a hardcoded list
-    /// of model ids), kept here only as the oracle of
-    /// [`the_table_keeps_every_answer_of_the_former_predicate`].
-    fn former(provider: &str, api: &str, model_id: &str, tier: ServiceTier) -> bool {
-        if tier == Default {
-            return true;
-        }
-        if provider == "openrouter" && api == "openai-completions" {
-            return matches!(tier, Flex | Priority);
-        }
-        let openai_responses = provider == "openai" && api == "openai-responses";
-        let codex_responses = provider == "openai-codex" && api == "openai-codex-responses";
-        if !openai_responses && !codex_responses {
-            return false;
-        }
-        if matches!(tier, Auto | Scale) {
-            return true;
-        }
-        let eligible_id = matches!(model_id, "gpt-5.4" | "gpt-5.5" | "gpt-5.6" | "gpt-6-astra")
-            || model_id.starts_with("gpt-5.6-");
-        if tier == Priority {
-            return eligible_id;
-        }
-        tier == Flex && eligible_id && openai_responses
+  /// The predicate that the rulebook's table replaced (a hardcoded list
+  /// of model ids), kept here only as the oracle of
+  /// [`the_table_keeps_every_answer_of_the_former_predicate`].
+  fn former(provider: &str, api: &str, model_id: &str, tier: ServiceTier) -> bool {
+    if tier == Default {
+      return true;
     }
-
-    /// Every model of the compiled catalog and every tier: the rulebook's
-    /// table answers as the former predicate did.
-    #[test]
-    fn the_table_keeps_every_answer_of_the_former_predicate() {
-        for model in crate::quirks::tests::catalog() {
-            let key = ModelKey::from(model);
-            for tier in ServiceTier::ALL {
-                assert_eq!(
-                    supports_service_tier(key, *tier),
-                    former(key.provider, key.api, key.id, *tier),
-                    "{key:?} {tier:?}"
-                );
-            }
-        }
+    if provider == "openrouter" && api == "openai-completions" {
+      return matches!(tier, Flex | Priority);
     }
+    let openai_responses = provider == "openai" && api == "openai-responses";
+    let codex_responses = provider == "openai-codex" && api == "openai-codex-responses";
+    if !openai_responses && !codex_responses {
+      return false;
+    }
+    if matches!(tier, Auto | Scale) {
+      return true;
+    }
+    let eligible_id = matches!(model_id, "gpt-5.4" | "gpt-5.5" | "gpt-5.6" | "gpt-6-astra")
+      || model_id.starts_with("gpt-5.6-");
+    if tier == Priority {
+      return eligible_id;
+    }
+    tier == Flex && eligible_id && openai_responses
+  }
 
-    /// The tiers of each kind of entry: provider and API; provider, API
-    /// and family (flex only on the API-key backend); no entry.
-    #[test]
-    fn a_model_honors_the_tiers_of_its_provider_api_and_family() {
+  /// Every model of the compiled catalog and every tier: the rulebook's
+  /// table answers as the former predicate did.
+  #[test]
+  fn the_table_keeps_every_answer_of_the_former_predicate() {
+    for model in crate::quirks::tests::catalog() {
+      let key = ModelKey::from(model);
+      for tier in ServiceTier::ALL {
         assert_eq!(
-            [
-                key("openai", "openai-responses", "gpt-5.5"),
-                key("openai", "openai-responses", "gpt-5.1"),
-                key("openai-codex", "openai-codex-responses", "gpt-5.6-mini"),
-                key("openai-codex", "openai-codex-responses", "gpt-6-astra"),
-                key("openrouter", "openai-completions", "openai/qwen-4.9"),
-                key(
-                    "openrouter",
-                    "anthropic-messages",
-                    "anthropic/claude-fable-5"
-                ),
-                key("openai", "openai-completions", "gpt-5.5"),
-                key("local", "openai-completions", "qwen3.8-27b"),
-            ]
-            .map(service_tiers),
-            [
-                vec![Auto, Default, Flex, Scale, Priority],
-                vec![Auto, Default, Scale],
-                vec![Auto, Default, Scale, Priority],
-                vec![Auto, Default, Scale, Priority],
-                vec![Default, Flex, Priority],
-                vec![Default],
-                vec![Default],
-                vec![Default],
-            ]
+          supports_service_tier(key, *tier),
+          former(key.provider, key.api, key.id, *tier),
+          "{key:?} {tier:?}"
         );
+      }
     }
+  }
+
+  /// The tiers of each kind of entry: provider and API; provider, API
+  /// and family (flex only on the API-key backend); no entry.
+  #[test]
+  fn a_model_honors_the_tiers_of_its_provider_api_and_family() {
+    assert_eq!(
+      [
+        key("openai", "openai-responses", "gpt-5.5"),
+        key("openai", "openai-responses", "gpt-5.1"),
+        key("openai-codex", "openai-codex-responses", "gpt-5.6-mini"),
+        key("openai-codex", "openai-codex-responses", "gpt-6-astra"),
+        key("openrouter", "openai-completions", "openai/qwen-4.9"),
+        key(
+          "openrouter",
+          "anthropic-messages",
+          "anthropic/claude-fable-5"
+        ),
+        key("openai", "openai-completions", "gpt-5.5"),
+        key("local", "openai-completions", "qwen3.8-27b"),
+      ]
+      .map(service_tiers),
+      [
+        vec![Auto, Default, Flex, Scale, Priority],
+        vec![Auto, Default, Scale],
+        vec![Auto, Default, Scale, Priority],
+        vec![Auto, Default, Scale, Priority],
+        vec![Default, Flex, Priority],
+        vec![Default],
+        vec![Default],
+        vec![Default],
+      ]
+    );
+  }
 }

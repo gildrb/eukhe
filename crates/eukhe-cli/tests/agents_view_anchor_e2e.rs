@@ -9,12 +9,12 @@
 // parse_positive_u32 lacking its u32::MAX bound, is flagged in the lane
 // dossier for the conductor).
 #![allow(
-    clippy::large_futures,
-    clippy::too_many_lines,
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss
+  clippy::large_futures,
+  clippy::too_many_lines,
+  clippy::cast_possible_truncation,
+  clippy::cast_possible_wrap,
+  clippy::cast_sign_loss,
+  clippy::cast_precision_loss
 )]
 
 //! End-to-end verifier for the agents-view entry anchor: the agents-back
@@ -46,25 +46,25 @@ use durable_store::{legacy_storage, storage_contains};
 /// exchange. Identical timestamps across fixtures make the list order fall
 /// to the title tie-break, so "cron keeper" lists before "gateway worker".
 fn write_fixture(dir: &Path, id: &str, name: &str, turns: &[(&str, &str)]) -> PathBuf {
-    let path = dir.join(format!("{id}.jsonl"));
-    let mut content = format!(
+  let path = dir.join(format!("{id}.jsonl"));
+  let mut content = format!(
         "{{\"type\":\"session\",\"version\":3,\"id\":\"{id}\",\"timestamp\":\"2024-01-01T00:00:00.000Z\",\"cwd\":\"/tmp\"}}\n"
     );
-    let _ = writeln!(content,
+  let _ = writeln!(content,
         "{{\"type\":\"session_info\",\"id\":\"{id}-info\",\"timestamp\":\"2024-01-01T00:00:00.000Z\",\"name\":\"{name}\"}}"
     );
-    for (index, (user, assistant)) in turns.iter().enumerate() {
-        let _ = writeln!(content,
+  for (index, (user, assistant)) in turns.iter().enumerate() {
+    let _ = writeln!(content,
             "{{\"type\":\"message\",\"id\":\"{id}-m{index}u\",\"timestamp\":\"2024-01-01T00:00:0{index}.000Z\",\"message\":{{\"role\":\"user\",\"content\":\"{user}\",\"timestamp\":{}}}}}",
             index * 1000
         );
-        let _ = writeln!(content,
+    let _ = writeln!(content,
             "{{\"type\":\"message\",\"id\":\"{id}-m{index}a\",\"timestamp\":\"2024-01-01T00:00:0{index}.000Z\",\"message\":{{\"role\":\"assistant\",\"content\":[{{\"type\":\"text\",\"text\":\"{assistant}\"}}],\"timestamp\":{}}}}}",
             index * 1000 + 1
         );
-    }
-    std::fs::write(&path, content).expect("write fixture");
-    path
+  }
+  std::fs::write(&path, content).expect("write fixture");
+  path
 }
 
 /// The agents-back handoff reopens the view anchored on the session just
@@ -72,79 +72,79 @@ fn write_fixture(dir: &Path, id: &str, name: &str, turns: &[(&str, &str)]) -> Pa
 /// anchor's file — not the first-listed session's.
 #[tokio::test]
 async fn entry_anchor_selects_the_left_session() {
-    let dir = tempfile::TempDir::new().expect("temp dir");
+  let dir = tempfile::TempDir::new().expect("temp dir");
 
-    let agent_dir = dir.path().join("agent");
-    let session_dir = agent_dir.join("sessions");
-    std::fs::create_dir_all(&session_dir).expect("session dir");
-    let supervisor = spawn_supervisor(dir.path());
+  let agent_dir = dir.path().join("agent");
+  let session_dir = agent_dir.join("sessions");
+  std::fs::create_dir_all(&session_dir).expect("session dir");
+  let supervisor = spawn_supervisor(dir.path());
 
-    // The fixture roster: two saved sessions. Rows sort by last activity
-    // (the saved file's mtime) with the title as the tie-break, so the
-    // later-written cron session lists first either way: a first-row default
-    // would open the cron session, and the anchor is the second-listed
-    // gateway session.
-    let gateway_path = write_fixture(
-        &session_dir,
-        "gateway-01",
-        "gateway worker",
-        &[("deploy the gateway", "gateway deployed")],
-    );
-    let cron_path = write_fixture(
-        &session_dir,
-        "cron-01",
-        "cron keeper",
-        &[("audit the cron jobs", "cron audit clean")],
-    );
+  // The fixture roster: two saved sessions. Rows sort by last activity
+  // (the saved file's mtime) with the title as the tie-break, so the
+  // later-written cron session lists first either way: a first-row default
+  // would open the cron session, and the anchor is the second-listed
+  // gateway session.
+  let gateway_path = write_fixture(
+    &session_dir,
+    "gateway-01",
+    "gateway worker",
+    &[("deploy the gateway", "gateway deployed")],
+  );
+  let cron_path = write_fixture(
+    &session_dir,
+    "cron-01",
+    "cron keeper",
+    &[("audit the cron jobs", "cron audit clean")],
+  );
 
-    let options = AgentsViewOptions {
-        socket_path: supervisor.0.socket.clone(),
-        cwd: dir.path().to_path_buf(),
-        session_dir: Some(session_dir.clone()),
-        theme: eukhe_tui::theme::Theme::builtin("forge", eukhe_tui::theme::ColorMode::TrueColor),
-        version: "0.0.0".to_string(),
-        anchor_session_id: Some("gateway-01".to_string()),
-        return_active_session_id: None,
-        scope: None,
-        query: None,
-        expanded_ancestors: Vec::new(),
-        selected_row_identity: None,
-        selected_key: None,
-        status_message: None,
-        keybindings: eukhe_tui::keybindings::KeybindingsManager::new(),
-        show_hardware_cursor: false,
-        screen_mode: eukhe_tui::screen_mode::ScreenMode::Inline,
-        incident_notice_state: None,
-        create_config: serde_json::json!({}),
-    };
-    let plan = AgentsHeadlessPlan {
-        steps: vec![
-            // The roster snapshot precedes streaming pushes and the saved
-            // catalog lands right after open; settle before the open key.
-            AgentsStep::WaitSettle { timeout_ms: 1000 },
-            AgentsStep::Key("enter".to_string()),
-        ],
-        width: 120,
-        height: 36,
-    };
-    let outcome =
-        eukhe_tui::agents_view::run_agents_view(options, AgentsViewUiMode::Headless(plan), None)
-            .await
-            .expect("agents view run")
-            .outcome;
-    assert!(!outcome.frames.is_empty(), "frames were captured");
-    // The entry selection sat on the anchor row: Enter opens the gateway
-    // session's file, not the first-listed cron session's.
-    assert_eq!(
-        outcome.selection,
-        Some(SessionSelection::Resume(gateway_path.clone())),
-        "the anchor row, not the first row, opens"
-    );
-    assert_ne!(
-        outcome.selection,
-        Some(SessionSelection::Resume(cron_path.clone())),
-        "the first row is not the opened one"
-    );
+  let options = AgentsViewOptions {
+    socket_path: supervisor.0.socket.clone(),
+    cwd: dir.path().to_path_buf(),
+    session_dir: Some(session_dir.clone()),
+    theme: eukhe_tui::theme::Theme::builtin("forge", eukhe_tui::theme::ColorMode::TrueColor),
+    version: "0.0.0".to_string(),
+    anchor_session_id: Some("gateway-01".to_string()),
+    return_active_session_id: None,
+    scope: None,
+    query: None,
+    expanded_ancestors: Vec::new(),
+    selected_row_identity: None,
+    selected_key: None,
+    status_message: None,
+    keybindings: eukhe_tui::keybindings::KeybindingsManager::new(),
+    show_hardware_cursor: false,
+    screen_mode: eukhe_tui::screen_mode::ScreenMode::Inline,
+    incident_notice_state: None,
+    create_config: serde_json::json!({}),
+  };
+  let plan = AgentsHeadlessPlan {
+    steps: vec![
+      // The roster snapshot precedes streaming pushes and the saved
+      // catalog lands right after open; settle before the open key.
+      AgentsStep::WaitSettle { timeout_ms: 1000 },
+      AgentsStep::Key("enter".to_string()),
+    ],
+    width: 120,
+    height: 36,
+  };
+  let outcome =
+    eukhe_tui::agents_view::run_agents_view(options, AgentsViewUiMode::Headless(plan), None)
+      .await
+      .expect("agents view run")
+      .outcome;
+  assert!(!outcome.frames.is_empty(), "frames were captured");
+  // The entry selection sat on the anchor row: Enter opens the gateway
+  // session's file, not the first-listed cron session's.
+  assert_eq!(
+    outcome.selection,
+    Some(SessionSelection::Resume(gateway_path.clone())),
+    "the anchor row, not the first row, opens"
+  );
+  assert_ne!(
+    outcome.selection,
+    Some(SessionSelection::Resume(cron_path.clone())),
+    "the first row is not the opened one"
+  );
 }
 
 /// The ctrl+r rename through the real daemon (the
@@ -155,92 +155,92 @@ async fn entry_anchor_selects_the_left_session() {
 /// storage holds the new name.
 #[tokio::test]
 async fn rename_saved_session_renames_the_row_and_the_file() {
-    let dir = tempfile::TempDir::new().expect("temp dir");
+  let dir = tempfile::TempDir::new().expect("temp dir");
 
-    let agent_dir = dir.path().join("agent");
-    let session_dir = agent_dir.join("sessions");
-    std::fs::create_dir_all(&session_dir).expect("session dir");
-    let supervisor = spawn_supervisor(dir.path());
-    let path = write_fixture(
-        &session_dir,
-        "ren-01",
-        "gateway worker",
-        &[("rename me", "renamed by the daemon")],
-    );
+  let agent_dir = dir.path().join("agent");
+  let session_dir = agent_dir.join("sessions");
+  std::fs::create_dir_all(&session_dir).expect("session dir");
+  let supervisor = spawn_supervisor(dir.path());
+  let path = write_fixture(
+    &session_dir,
+    "ren-01",
+    "gateway worker",
+    &[("rename me", "renamed by the daemon")],
+  );
 
-    let options = AgentsViewOptions {
-        socket_path: supervisor.0.socket.clone(),
-        cwd: dir.path().to_path_buf(),
-        session_dir: Some(session_dir.clone()),
-        theme: eukhe_tui::theme::Theme::builtin("forge", eukhe_tui::theme::ColorMode::TrueColor),
-        version: "0.0.0".to_string(),
-        anchor_session_id: Some("ren-01".to_string()),
-        return_active_session_id: None,
-        scope: None,
-        query: None,
-        expanded_ancestors: Vec::new(),
-        selected_row_identity: None,
-        selected_key: None,
-        status_message: None,
-        keybindings: eukhe_tui::keybindings::KeybindingsManager::new(),
-        show_hardware_cursor: false,
-        screen_mode: eukhe_tui::screen_mode::ScreenMode::Inline,
-        incident_notice_state: None,
-        create_config: serde_json::json!({}),
-    };
-    let plan = AgentsHeadlessPlan {
-        steps: vec![
-            // The saved catalog lands right after open; settle so the
-            // fixture's row is selectable before the rename key.
-            AgentsStep::WaitSettle { timeout_ms: 1000 },
-            AgentsStep::Key("ctrl+r".to_string()),
-            AgentsStep::Key("ctrl+u".to_string()),
-            AgentsStep::Type("renamed agent".to_string()),
-            AgentsStep::Key("enter".to_string()),
-            AgentsStep::WaitRender {
-                needle: "Renamed to renamed agent".to_string(),
-                timeout_ms: 10_000,
-            },
-        ],
-        width: 120,
-        height: 36,
-    };
-    let outcome =
-        eukhe_tui::agents_view::run_agents_view(options, AgentsViewUiMode::Headless(plan), None)
-            .await
-            .expect("agents view run")
-            .outcome;
-    let rendered = outcome.frames.join("\n");
-    assert!(
-        rendered.contains("Renamed to renamed agent"),
-        "the rename's TS status row rendered:\n{rendered}"
-    );
-    assert!(
-        outcome
-            .frames
-            .last()
-            .is_some_and(|frame| frame.contains("renamed agent")),
-        "the final frame lists the new name:\n{rendered}"
-    );
-    // The old name left the row: the catalog loads once and is never
-    // refetched, so this pins the in-place saved-row patch in
-    // `rename_result` (the status alone never proves it).
-    assert!(
-        outcome
-            .frames
-            .last()
-            .is_some_and(|frame| !frame.contains("gateway worker")),
-        "the final frame dropped the old name:\n{rendered}"
-    );
-    // The rename imported the legacy fixture into its durable storage
-    // (`<sessions>/ren-01/`) and committed the name to the session's
-    // `eukhe.daemon.session` document there; the legacy file stays as
-    // written.
-    let storage = legacy_storage(&path);
-    assert!(
-        storage_contains(&storage, "\"renamed agent\""),
-        "the session's storage {} holds the new name",
-        storage.display()
-    );
-    drop(supervisor);
+  let options = AgentsViewOptions {
+    socket_path: supervisor.0.socket.clone(),
+    cwd: dir.path().to_path_buf(),
+    session_dir: Some(session_dir.clone()),
+    theme: eukhe_tui::theme::Theme::builtin("forge", eukhe_tui::theme::ColorMode::TrueColor),
+    version: "0.0.0".to_string(),
+    anchor_session_id: Some("ren-01".to_string()),
+    return_active_session_id: None,
+    scope: None,
+    query: None,
+    expanded_ancestors: Vec::new(),
+    selected_row_identity: None,
+    selected_key: None,
+    status_message: None,
+    keybindings: eukhe_tui::keybindings::KeybindingsManager::new(),
+    show_hardware_cursor: false,
+    screen_mode: eukhe_tui::screen_mode::ScreenMode::Inline,
+    incident_notice_state: None,
+    create_config: serde_json::json!({}),
+  };
+  let plan = AgentsHeadlessPlan {
+    steps: vec![
+      // The saved catalog lands right after open; settle so the
+      // fixture's row is selectable before the rename key.
+      AgentsStep::WaitSettle { timeout_ms: 1000 },
+      AgentsStep::Key("ctrl+r".to_string()),
+      AgentsStep::Key("ctrl+u".to_string()),
+      AgentsStep::Type("renamed agent".to_string()),
+      AgentsStep::Key("enter".to_string()),
+      AgentsStep::WaitRender {
+        needle: "Renamed to renamed agent".to_string(),
+        timeout_ms: 10_000,
+      },
+    ],
+    width: 120,
+    height: 36,
+  };
+  let outcome =
+    eukhe_tui::agents_view::run_agents_view(options, AgentsViewUiMode::Headless(plan), None)
+      .await
+      .expect("agents view run")
+      .outcome;
+  let rendered = outcome.frames.join("\n");
+  assert!(
+    rendered.contains("Renamed to renamed agent"),
+    "the rename's TS status row rendered:\n{rendered}"
+  );
+  assert!(
+    outcome
+      .frames
+      .last()
+      .is_some_and(|frame| frame.contains("renamed agent")),
+    "the final frame lists the new name:\n{rendered}"
+  );
+  // The old name left the row: the catalog loads once and is never
+  // refetched, so this pins the in-place saved-row patch in
+  // `rename_result` (the status alone never proves it).
+  assert!(
+    outcome
+      .frames
+      .last()
+      .is_some_and(|frame| !frame.contains("gateway worker")),
+    "the final frame dropped the old name:\n{rendered}"
+  );
+  // The rename imported the legacy fixture into its durable storage
+  // (`<sessions>/ren-01/`) and committed the name to the session's
+  // `eukhe.daemon.session` document there; the legacy file stays as
+  // written.
+  let storage = legacy_storage(&path);
+  assert!(
+    storage_contains(&storage, "\"renamed agent\""),
+    "the session's storage {} holds the new name",
+    storage.display()
+  );
+  drop(supervisor);
 }
