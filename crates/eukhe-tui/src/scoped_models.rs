@@ -185,6 +185,10 @@ pub struct ScopedModelsSelector {
     search: SearchInput,
     /// The listed keys that match the search, in listed order.
     filtered: Vec<String>,
+    /// Each filtered key's position in `filtered`, rebuilt with it: a scope
+    /// change asks for the followed key once, so a scan would make one
+    /// change linear in the filtered list.
+    filtered_positions: HashMap<String, usize>,
     selected: usize,
     saved: Saved,
     viewport_rows: usize,
@@ -219,6 +223,7 @@ impl ScopedModelsSelector {
             scope,
             search: SearchInput::new(),
             filtered: Vec::new(),
+            filtered_positions: HashMap::new(),
             selected: 0,
             saved: Saved::Yes,
             viewport_rows,
@@ -265,8 +270,7 @@ impl ScopedModelsSelector {
         self.labels = crate::model_labels::row_labels(&models);
         self.models = models;
         self.refilter();
-        if let Some(position) =
-            selected.and_then(|key| self.filtered.iter().position(|listed| *listed == key))
+        if let Some(position) = selected.and_then(|key| self.filtered_positions.get(&key).copied())
         {
             self.selected = position;
         }
@@ -325,6 +329,12 @@ impl ScopedModelsSelector {
                 .map(|at| listed[at].clone())
                 .collect()
         };
+        self.filtered_positions = self
+            .filtered
+            .iter()
+            .enumerate()
+            .map(|(index, key)| (key.clone(), index))
+            .collect();
         self.selected = self.selected.min(self.filtered.len().saturating_sub(1));
     }
 
@@ -334,8 +344,7 @@ impl ScopedModelsSelector {
         self.scope = scope;
         self.saved = Saved::No;
         self.refilter();
-        if let Some(position) =
-            follow.and_then(|key| self.filtered.iter().position(|listed| *listed == key))
+        if let Some(position) = follow.and_then(|key| self.filtered_positions.get(&key).copied())
         {
             self.selected = position;
         }
