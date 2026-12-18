@@ -220,7 +220,7 @@ enum Step {
   },
   /// A local role's choice list.
   Choices {
-    role: ModelRole,
+    target: HubTarget,
     items: Vec<ChoiceItem>,
     list: List,
   },
@@ -300,8 +300,7 @@ impl ModelHub {
   pub fn step_target(&self) -> Option<HubTarget> {
     match &self.step {
       Step::Roles => None,
-      Step::Models { target, .. } => Some(*target),
-      Step::Choices { role, .. } => Some(HubTarget::Role(*role)),
+      Step::Models { target, .. } | Step::Choices { target, .. } => Some(*target),
     }
   }
 
@@ -325,14 +324,19 @@ impl ModelHub {
 
   /// Open a local role's choice step, `current` (a selector) selected.
   pub fn open_choices(&mut self, role: ModelRole, items: Vec<ChoiceItem>, current: Option<&str>) {
-    self.select_target(HubTarget::Role(role));
+    let target = HubTarget::Role(role);
+    self.select_target(target);
     let mut list = List::new(items.len());
     if let Some(at) =
       current.and_then(|current| items.iter().position(|item| item.selector() == current))
     {
       list.select(at);
     }
-    self.step = Step::Choices { role, items, list };
+    self.step = Step::Choices {
+      target,
+      items,
+      list,
+    };
   }
 
   /// Back to the roles.
@@ -372,7 +376,11 @@ impl ModelHub {
           selection: *selection,
         },
       },
-      Step::Choices { role, items, list } => {
+      Step::Choices {
+        target,
+        items,
+        list,
+      } => {
         let matches = kb.matcher(key);
         if key == "ctrl+c" || matches("tui.select.cancel") {
           self.step = Step::Roles;
@@ -384,7 +392,7 @@ impl ModelHub {
         if matches("tui.select.confirm") {
           return match list.current() {
             Some(at) => ModelHubAction::Assign {
-              target: HubTarget::Role(*role),
+              target: *target,
               selection: ModelSelectionApplied {
                 provider: items[at].provider.clone(),
                 model_id: items[at].model_id.clone(),
@@ -474,8 +482,12 @@ impl ModelHub {
         lines.extend(picker.render(theme, width, kb));
         lines
       }
-      Step::Choices { role, items, list } => {
-        let mut lines = vec![title_row(theme, width, HubTarget::Role(*role))];
+      Step::Choices {
+        target,
+        items,
+        list,
+      } => {
+        let mut lines = vec![title_row(theme, width, *target)];
         lines.extend(search_field_lines(
           theme,
           width,
