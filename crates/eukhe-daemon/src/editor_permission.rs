@@ -38,13 +38,6 @@ const RELAY_COMMAND: &str = "relay_editor_permission";
 pub(crate) type Relay =
     Arc<dyn Fn(Value) -> BoxFuture<'static, anyhow::Result<DaemonResponse>> + Send + Sync>;
 
-/// The session `core` is a child of, if any.
-fn parent_of(core: &SessionCore) -> Option<String> {
-    core.parent_session_id
-        .clone()
-        .or_else(|| core.parent_active_session_id.clone())
-}
-
 /// Who answers one question, as the session stands when it is asked.
 enum Route {
     /// A subagent session: its parent, with the subagent named.
@@ -114,7 +107,7 @@ impl EditorPermissions {
     /// question asked before the last editor's detach is released by it.
     fn route(&self, mut request: EditorPermissionRequest) -> Route {
         let core = lock_core(&self.core);
-        if let Some(parent) = parent_of(&core) {
+        if let Some(parent) = core.parent() {
             if request.agent.is_none() {
                 request.agent = Some(
                     core.session_name

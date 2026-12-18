@@ -33,14 +33,6 @@ use serde_json::Value;
 use super::{lock_core, CommandResult, SessionCore, Worker};
 use crate::supervisor_link::SupervisorLink;
 
-/// The session `core` is a child of, if any (its persisted id, else its
-/// live id).
-fn parent_of(core: &SessionCore) -> Option<String> {
-    core.parent_session_id
-        .clone()
-        .or_else(|| core.parent_active_session_id.clone())
-}
-
 /// Hand `draft`, an irreversible effect this subagent session (or one
 /// below it) ran, to the parent session; answers the effect as the root
 /// recorded it. A draft that names no subagent yet names this session.
@@ -61,7 +53,7 @@ pub(crate) async fn relay_up(
             .clone()
             .or_else(|| core.rlm_child_id.clone())
             .unwrap_or_else(|| active_session_id.to_owned());
-        (parent_of(&core), agent)
+        (core.parent(), agent)
     };
     let parent =
         parent.ok_or_else(|| SessionError::error("a root session has no parent to relay to"))?;
@@ -141,7 +133,7 @@ impl Worker {
             .get("effect")
             .and_then(|effect| RanEffectDraft::deserialize(effect).ok())
             .ok_or_else(|| anyhow::Error::msg("Invalid irreversible effect relay"))?;
-        let child = parent_of(&lock_core(&self.core)).is_some();
+        let child = lock_core(&self.core).parent().is_some();
         let effect = if child {
             relay_up(
                 &self.core,

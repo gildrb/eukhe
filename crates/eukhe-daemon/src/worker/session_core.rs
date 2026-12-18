@@ -180,6 +180,14 @@ impl SessionCore {
         }
     }
 
+    /// The parent session's durable id, else its live id when the durable
+    /// id has not been assigned yet.
+    pub(crate) fn parent(&self) -> Option<String> {
+        self.parent_session_id
+            .clone()
+            .or_else(|| self.parent_active_session_id.clone())
+    }
+
     /// Keep one read of what the session waits on
     /// ([`super::summary::read_waiting_on`]); a failed read keeps the last
     /// one the summary showed.
