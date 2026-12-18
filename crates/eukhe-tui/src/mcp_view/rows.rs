@@ -275,7 +275,7 @@ impl McpServiceRow {
   /// step for rows with an account, `manage` for user-declared
   /// non-OAuth servers, then the connection-state verbs.
   pub(super) fn action_text(&self) -> &'static str {
-    if self.paste_token && self.connection_ids.is_empty() {
+    if self.wants_paste() {
       return "paste token";
     }
     if !self.connection_ids.is_empty() {
