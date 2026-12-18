@@ -402,7 +402,7 @@ impl Supervisor {
       // carry that marker (the supervisor itself produces it), so
       // relayed bytes pass through untouched.
       Ok(Ok(WorkerReply::Typed(response)))
-        if !response.success && response.error.as_deref() == Some(WORKER_NOT_CONNECTED) =>
+        if response.error.as_deref() == Some(WORKER_NOT_CONNECTED) =>
       {
         Err(anyhow!(WORKER_NOT_CONNECTED))
       }
