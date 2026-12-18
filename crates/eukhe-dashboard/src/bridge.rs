@@ -267,7 +267,7 @@ impl Bridge {
                   break;
               }
           }
-          Some(finished) = requests.join_next(), if !requests.is_empty() => {
+          Some(finished) = requests.join_next() => {
               if let Err(error) = finished {
                   tracing::warn!(%error, "a tab request task failed");
               }
