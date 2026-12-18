@@ -33,12 +33,17 @@ pub(super) fn apply_submission_change(
     current: &SubmissionRecord,
     change: &SubmissionChange,
 ) -> SessionResult<Option<SubmissionRecord>> {
-    let asked = match change {
-        SubmissionChange::Placed(entry) => Change::Place { entry: entry.get() },
-        SubmissionChange::Settle(SubmissionSettlement::Done { answer }) => Change::Answer {
-            answer: answer.get(),
-        },
-        SubmissionChange::Settle(SubmissionSettlement::Unanswered { .. }) => Change::Unanswered,
+    let (asked, settlement) = match change {
+        SubmissionChange::Placed(entry) => (Change::Place { entry: entry.get() }, None),
+        SubmissionChange::Settle(SubmissionSettlement::Done { answer }) => (
+            Change::Answer {
+                answer: answer.get(),
+            },
+            None,
+        ),
+        SubmissionChange::Settle(SubmissionSettlement::Unanswered { reason, detail }) => {
+            (Change::Unanswered, Some((reason, detail)))
+        }
     };
     let out = submission::step(lifecycle(&current.state), asked)
         .map_err(|error| SessionError::error(error.to_string()))?;
@@ -60,13 +65,6 @@ pub(super) fn apply_submission_change(
     };
     // Queued and placed records carry no answer, reason, or detail: an
     // unanswered record takes them from its settlement.
-    let settlement = match change {
-        SubmissionChange::Settle(SubmissionSettlement::Unanswered { reason, detail }) => {
-            Some((reason, detail))
-        }
-        SubmissionChange::Placed(_)
-        | SubmissionChange::Settle(SubmissionSettlement::Done { .. }) => None,
-    };
     let state = match (next, settlement) {
         (Sub::InputQueued, _) => SubmissionState::Input(InputSubmission::Queued),
         (Sub::InputPlaced { entry }, _) => SubmissionState::Input(InputSubmission::Placed {
