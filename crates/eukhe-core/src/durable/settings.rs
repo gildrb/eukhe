@@ -10,7 +10,6 @@ use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::SystemTime;
 
 use eukhe_chord::context::BACKGROUND_CONTEXT;
 use eukhe_durable::harness::define::define_extension;
@@ -22,6 +21,7 @@ use eukhe_durable::harness::Conversation;
 use eukhe_durable::session::SessionResult;
 use eukhe_types::cvar::{Aliases, Binds, Command};
 use eukhe_types::pi_ai::{Model, ModelThinkingLevel, Transport};
+use eukhe_types::platform::file_stamp::{stamp, FileStamp};
 use futures::future::BoxFuture;
 use futures::FutureExt;
 
@@ -33,21 +33,6 @@ use crate::settings::types::{QueueModeSetting, TransportSetting};
 use crate::settings::{
     RetiredSetting, SettingsError, SettingsManager, SettingsScope, CONFIG_DIR_NAME,
 };
-
-/// What a settings file looked like at the last load: `None` when absent.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct FileStamp {
-    modified: Option<SystemTime>,
-    len: u64,
-}
-
-fn stamp(path: &Path) -> Option<FileStamp> {
-    let metadata = std::fs::metadata(path).ok()?;
-    Some(FileStamp {
-        modified: metadata.modified().ok(),
-        len: metadata.len(),
-    })
-}
 
 struct Loaded {
     stamps: Vec<Option<FileStamp>>,

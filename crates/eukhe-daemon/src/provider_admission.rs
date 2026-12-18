@@ -26,13 +26,14 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use eukhe_core::admission::{
     Admission, AdmissionError, AdmissionLimits, AdmissionRegistry, AdmissionRejected,
     AdmissionRequest, ModelPermit, ProviderAdmission, ProviderPermit,
 };
 use eukhe_types::daemon::AdmissionPriority;
+use eukhe_types::platform::file_stamp::{stamp, FileStamp};
 use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 
@@ -50,21 +51,6 @@ pub(crate) const PREEMPTED_FRAME: &str = "provider_admission_preempted";
 /// How long a worker waits for the supervisor connection itself (the slot
 /// wait has no deadline).
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// What the global settings file looked like at the last limits read.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct FileStamp {
-    modified: Option<SystemTime>,
-    len: u64,
-}
-
-fn stamp(path: &std::path::Path) -> Option<FileStamp> {
-    let metadata = std::fs::metadata(path).ok()?;
-    Some(FileStamp {
-        modified: metadata.modified().ok(),
-        len: metadata.len(),
-    })
-}
 
 /// The global settings file as the registry's limits last read it.
 #[derive(Clone, Copy, PartialEq, Eq)]
