@@ -602,13 +602,9 @@ pub(crate) fn path_recovered_from_tag_message(
 
 /// Compress a line list into a sorted `1-4, 7, 10-12` range string.
 fn format_line_ranges(lines: &[u32]) -> String {
-  let set: BTreeSet<u32> = lines.iter().copied().collect();
-  let sorted: Vec<u32> = set.into_iter().collect();
-  sorted
-    .chunk_by(|prev, current| *current == *prev + 1)
-    .map(|range| {
-      let start = range[0];
-      let end = range[range.len() - 1];
+  crate::seen_log::runs(lines)
+    .into_iter()
+    .map(|(start, end)| {
       if start == end {
         start.to_string()
       } else {
