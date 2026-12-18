@@ -296,10 +296,7 @@ impl<R: AsyncRead + Unpin> PrivateFrameReader<R> {
           .decoder
           .finish()
           .with_context(|| "private frame channel ended mid-frame")?;
-        if self.decoder.buffered_bytes() == 0 {
-          return Ok(None);
-        }
-        return Err(anyhow!("Private frame channel ended mid-frame"));
+        return Ok(None);
       }
       // push() returns every frame completed by this chunk; partial
       // frames stay buffered inside the decoder for the next read.
@@ -497,6 +494,22 @@ mod tests {
     let frame = frame_reader.read_frame().await.unwrap().unwrap();
     assert_eq!(frame.payload, b"{\"b\":2}");
     assert!(frame_reader.read_frame().await.unwrap().is_none());
+  }
+
+  #[tokio::test]
+  async fn read_frame_rejects_truncated_final_frame() {
+    let frame = encode_private_frame(
+      &header("command"),
+      b"{\"x\":1}",
+      DEFAULT_PRIVATE_FRAME_LIMITS,
+    )
+    .unwrap();
+    let mut frame_reader = PrivateFrameReader::new(
+      std::io::Cursor::new(frame[..frame.len() - 1].to_vec()),
+      DEFAULT_PRIVATE_FRAME_LIMITS,
+    );
+    let error = frame_reader.read_frame().await.unwrap_err();
+    assert!(format!("{error:#}").contains("incomplete bytes"));
   }
 
   #[test]
