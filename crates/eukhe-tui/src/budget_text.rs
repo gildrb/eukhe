@@ -11,7 +11,8 @@
 //! surface and the time now (Unix milliseconds).
 
 use eukhe_types::budget::{
-    dollars, BudgetAmounts, BudgetDimension, BudgetPhase, BudgetReport, LimitSource, LimitValue,
+    dollars, grouped_count as count, BudgetAmounts, BudgetDimension, BudgetPhase, BudgetReport,
+    LimitSource, LimitValue,
 };
 use eukhe_types::daemon::BudgetAudit;
 
@@ -80,19 +81,6 @@ fn amount_text(dimension: BudgetDimension, amount: u64, units: Units) -> String 
     };
     text.push_str(suffix);
     text
-}
-
-/// A count with thousands separators: `3,200`.
-fn count(value: u64) -> String {
-    let digits = value.to_string();
-    let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
-    for (place, digit) in digits.chars().enumerate() {
-        if place > 0 && (digits.len() - place).is_multiple_of(3) {
-            grouped.push(',');
-        }
-        grouped.push(digit);
-    }
-    grouped
 }
 
 /// `amount` of `dimension` with its unit as the budget line writes it:

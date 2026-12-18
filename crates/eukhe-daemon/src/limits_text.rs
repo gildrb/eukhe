@@ -8,7 +8,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use eukhe_core::durable::budget::active_profile;
 use eukhe_core::platform::{local_time, LocalTime};
-use eukhe_types::budget::{AuthClass, LimitValue, RunKind, RunLimits};
+use eukhe_types::budget::{grouped_count as count, AuthClass, LimitValue, RunKind, RunLimits};
 use eukhe_types::quota::QuotaWindow;
 
 /// What `/budget off` and `eukhe budget off` answer.
@@ -51,19 +51,6 @@ pub fn local_when(at_ms: u64, now_ms: u64, clock: LocalClock<'_>) -> Option<Stri
         }
         _ => format!("{} {time}", at.date()),
     })
-}
-
-/// A count with thousands separators: `3,200`.
-fn count(value: u64) -> String {
-    let digits = value.to_string();
-    let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
-    for (place, digit) in digits.chars().enumerate() {
-        if place > 0 && (digits.len() - place).is_multiple_of(3) {
-            grouped.push(',');
-        }
-        grouped.push(digit);
-    }
-    grouped
 }
 
 /// A time limit in its largest whole unit: `4 h`, `90 min`, `45 s`.

@@ -7,6 +7,7 @@
 //! and byte-identical.
 
 use eukhe_bend::rules::slash_args::{self, AutoArgs, AutoName, Limit};
+use eukhe_types::budget::grouped_count;
 
 use crate::autonomous::{
     AgentAutonomousConfig, AgentAutonomousGateConfig, AgentAutonomousStatus,
@@ -89,23 +90,6 @@ fn limit(limit: Limit) -> u64 {
     }
 }
 
-/// `formatCount` for autonomous status values: unlimited or en-US grouping.
-fn format_count(value: u64) -> String {
-    if value == UNLIMITED_AUTONOMOUS_LIMIT {
-        "unlimited".to_string()
-    } else {
-        let mut grouped = String::new();
-        let digits = value.to_string();
-        for (index, digit) in digits.chars().enumerate() {
-            if index > 0 && (digits.len() - index).is_multiple_of(3) {
-                grouped.push(',');
-            }
-            grouped.push(digit);
-        }
-        grouped
-    }
-}
-
 /// The `[autonomous-status: ...]` block: on or off, the continuations the
 /// run made, why the last run stopped; the limits are the run's budget and
 /// the checks the run's acceptance checks.
@@ -115,9 +99,13 @@ pub fn format_autonomous_status(status: &AgentAutonomousStatus) -> String {
     let stop = status
         .last_stop
         .map_or_default(|stop| format!(" Last stop: {}.", stop.describe(status.budget.as_ref())));
+    let continuations = if status.continuations_used == UNLIMITED_AUTONOMOUS_LIMIT {
+        "unlimited".to_string()
+    } else {
+        grouped_count(status.continuations_used)
+    };
     format!(
-        "[autonomous-status: {state}]\n\nContinuations: {}.{stop} Limits: /budget. Checks: /accept status.",
-        format_count(status.continuations_used),
+        "[autonomous-status: {state}]\n\nContinuations: {continuations}.{stop} Limits: /budget. Checks: /accept status."
     )
 }
 
