@@ -123,13 +123,6 @@ pub trait OAuthIntegration: Send + Sync {
 pub struct NoOAuth;
 
 impl OAuthIntegration for NoOAuth {
-    fn api_key_for(&self, _provider: &str, credential: &AuthCredential) -> Option<String> {
-        match credential {
-            AuthCredential::Oauth { access, .. } => Some(access.clone()),
-            _ => None,
-        }
-    }
-
     fn refresh(
         &self,
         provider: &str,

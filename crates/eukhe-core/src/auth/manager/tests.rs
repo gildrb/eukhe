@@ -347,13 +347,6 @@ impl CountingOAuth {
 }
 
 impl OAuthIntegration for CountingOAuth {
-    fn api_key_for(&self, _provider: &str, credential: &AuthCredential) -> Option<String> {
-        match credential {
-            AuthCredential::Oauth { access, .. } => Some(access.clone()),
-            _ => None,
-        }
-    }
-
     fn refresh(
         &self,
         _provider: &str,
@@ -503,13 +496,6 @@ enum GateAnswer {
 }
 
 impl OAuthIntegration for GatedOAuth {
-    fn api_key_for(&self, _provider: &str, credential: &AuthCredential) -> Option<String> {
-        match credential {
-            AuthCredential::Oauth { access, .. } => Some(access.clone()),
-            _ => None,
-        }
-    }
-
     fn refresh(
         &self,
         _provider: &str,
