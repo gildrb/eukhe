@@ -245,11 +245,15 @@ fn word(text: &str) -> String {
 /// A command list as one line of the language (`;`-separated).
 #[must_use]
 pub fn render_list(commands: &[Command]) -> String {
-  commands
-    .iter()
-    .map(ToString::to_string)
-    .collect::<Vec<_>>()
-    .join("; ")
+  use std::fmt::Write;
+  let mut out = String::new();
+  for (index, command) in commands.iter().enumerate() {
+    if index > 0 {
+      out.push_str("; ");
+    }
+    let _ = write!(&mut out, "{command}");
+  }
+  out
 }
 
 impl fmt::Display for Command {
