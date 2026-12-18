@@ -721,7 +721,7 @@ pub(crate) fn default_selection<'a, 'catalog>(
   let checked = checked_default(saved, all, available, scope);
   let facts = checked.map(|(facts, _)| facts);
   // Existence suffices for the rule. Search provider defaults only on Next.
-  let has_next = !scope.is_empty() || !available.is_empty();
+  let has_next = !available.is_empty();
   let (selected, miss) = match resolve_default(facts, has_next) {
     DefaultResolution::Saved => (checked.and_then(|(_, row)| row), None),
     DefaultResolution::Next(miss) => (
