@@ -112,6 +112,13 @@ struct ModelRow<'a> {
   effort: Option<(&'a [ModelThinkingLevel], ModelThinkingLevel)>,
 }
 
+/// One catalog entry carries its identity through sorting without
+/// rebuilding `provider/id` for every comparison.
+struct CatalogEntry {
+  model: Model,
+  key: String,
+}
+
 /// One picker over the model catalog.
 #[derive(Debug)]
 pub struct ModelPicker {
@@ -412,27 +419,32 @@ impl ModelPicker {
     self.not_offered.clear();
     let mut models = Vec::with_capacity(entries.len());
     for entry in entries {
-      let key = || Self::model_key_provider(&entry.model.provider, &entry.model.id);
+      let key = Self::model_key_provider(&entry.model.provider, &entry.model.id);
       match entry.account {
         AccountOffer::NotOffered => {
-          self.not_offered.insert(key());
+          self.not_offered.insert(key.clone());
         }
         AccountOffer::Offered | AccountOffer::NotRefreshed => {}
       }
       // TS `getSelectableLevels`: an off-only model has no thinking
       // surface.
       if !entry.thinking_levels.is_empty() && entry.thinking_levels != [ModelThinkingLevel::Off] {
-        self.thinking_levels.insert(key(), entry.thinking_levels);
+        self
+          .thinking_levels
+          .insert(key.clone(), entry.thinking_levels);
       }
-      models.push(entry.model);
+      models.push(CatalogEntry {
+        model: entry.model,
+        key,
+      });
     }
     models.sort_by(|a, b| self.compare(a, b));
+    let (models, keys): (Vec<_>, Vec<_>) = models
+      .into_iter()
+      .map(|entry| (entry.model, entry.key))
+      .unzip();
     self.all_models = models;
-    self.model_keys = self
-      .all_models
-      .iter()
-      .map(|model| Self::model_key_provider(&model.provider, &model.id))
-      .collect();
+    self.model_keys = keys;
     self.catalog_positions = HashMap::with_capacity(self.all_models.len());
     for (index, key) in self.model_keys.iter().enumerate() {
       self.catalog_positions.entry(key.clone()).or_insert(index);
@@ -450,25 +462,25 @@ impl ModelPicker {
     self.resolve_scope_positions();
   }
 
-  fn compare(&self, a: &Model, b: &Model) -> std::cmp::Ordering {
+  fn compare(&self, a: &CatalogEntry, b: &CatalogEntry) -> std::cmp::Ordering {
     // Configured providers first, then current model, recent-use rank,
     // provider name, featured models and finally numeric-aware id.
-    let rank = |model: &Model| {
+    let rank = |entry: &CatalogEntry| {
       self
         .recent_rank
-        .get(&Self::model_key_provider(&model.provider, &model.id))
+        .get(&entry.key)
         .copied()
         .unwrap_or(usize::MAX)
     };
-    let featured = |model: &Model| model.featured == Some(true);
+    let featured = |entry: &CatalogEntry| entry.model.featured == Some(true);
     self
-      .is_configured(b)
-      .cmp(&self.is_configured(a))
-      .then_with(|| self.is_current(b).cmp(&self.is_current(a)))
+      .is_configured(&b.model)
+      .cmp(&self.is_configured(&a.model))
+      .then_with(|| self.is_current(&b.model).cmp(&self.is_current(&a.model)))
       .then_with(|| rank(a).cmp(&rank(b)))
-      .then_with(|| a.provider.cmp(&b.provider))
+      .then_with(|| a.model.provider.cmp(&b.model.provider))
       .then_with(|| featured(b).cmp(&featured(a)))
-      .then_with(|| natural_cmp(&a.id, &b.id))
+      .then_with(|| natural_cmp(&a.model.id, &b.model.id))
   }
 
   /// Rebuild the filtered view (TS `filterModels`): a non-empty query
