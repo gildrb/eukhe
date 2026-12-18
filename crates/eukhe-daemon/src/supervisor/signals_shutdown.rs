@@ -44,10 +44,7 @@ impl Supervisor {
       tokio::time::sleep(SHUTDOWN_RESPONSE_GRACE).await;
       let owns =
         supervisor.shutdown_owner.lock().unwrap().as_deref() == Some(connection_id.as_str());
-      if owns
-        && supervisor.shutting_down.load(Ordering::SeqCst)
-        && !supervisor.accept_exit.load(Ordering::SeqCst)
-      {
+      if owns && supervisor.shutting_down.load(Ordering::SeqCst) {
         supervisor.ensure_shutdown_started().await;
       }
     });

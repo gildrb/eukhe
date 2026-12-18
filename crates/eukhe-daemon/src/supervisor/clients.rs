@@ -89,16 +89,13 @@ pub(crate) fn client_command_payload(
 }
 
 impl Supervisor {
-  /// Start the stop pass when this connection owns an accepted shutdown
-  /// and the runtime has not exited. A failed event write or a disconnect
-  /// in the response window must not strand the stop pass; a non-owner
-  /// connection must not preempt the acknowledgement.
+  /// Start the stop pass when this connection owns an accepted shutdown.
+  /// A failed event write or a disconnect in the response window must not
+  /// strand the stop pass; a non-owner connection must not preempt the
+  /// acknowledgement. An already-completed stop needs no further start.
   async fn ensure_shutdown_if_owner(self: &Arc<Self>, connection_id: &str) {
     let is_shutdown_owner = self.shutdown_owner.lock().unwrap().as_deref() == Some(connection_id);
-    if is_shutdown_owner
-      && self.shutting_down.load(Ordering::SeqCst)
-      && !self.accept_exit.load(Ordering::SeqCst)
-    {
+    if is_shutdown_owner && self.shutting_down.load(Ordering::SeqCst) {
       self.ensure_shutdown_started().await;
     }
   }
