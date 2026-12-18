@@ -262,11 +262,7 @@ fn message_to_items(message: &AgentMessage) -> Vec<TranscriptItem> {
 fn tool_result_text(content: &[eukhe_types::ai::UserContentBlock]) -> String {
     content
         .iter()
-        .map(|block| match block {
-            eukhe_types::ai::UserContentBlock::Text(text) => text.text.as_ref(),
-            eukhe_types::ai::UserContentBlock::Image(_)
-            | eukhe_types::ai::UserContentBlock::Raw(_) => "",
-        })
+        .map(|block| block.tagged_text().unwrap_or_default())
         .collect::<Vec<_>>()
         .join("\n")
 }
