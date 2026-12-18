@@ -119,6 +119,8 @@ pub struct ModelPicker {
   all_models: Vec<Model>,
   /// First catalog position of each `provider/id` key, rebuilt on load.
   catalog_positions: HashMap<String, usize>,
+  /// Catalog keys indexed like `all_models`, built once per load.
+  model_keys: Vec<String>,
   /// The served thinking levels of each catalog model with a thinking
   /// surface, keyed by `provider/id`; a model that offers "off" only
   /// has no entry.
@@ -181,6 +183,7 @@ impl ModelPicker {
   pub fn new(options: ModelPickerOptions) -> Self {
     let mut picker = ModelPicker {
       all_models: Vec::new(),
+      model_keys: Vec::new(),
       catalog_positions: HashMap::new(),
       thinking_levels: HashMap::new(),
       current: options.current,
@@ -425,12 +428,14 @@ impl ModelPicker {
     }
     models.sort_by(|a, b| self.compare(a, b));
     self.all_models = models;
+    self.model_keys = self
+      .all_models
+      .iter()
+      .map(|model| Self::model_key_provider(&model.provider, &model.id))
+      .collect();
     self.catalog_positions = HashMap::with_capacity(self.all_models.len());
-    for (index, model) in self.all_models.iter().enumerate() {
-      self
-        .catalog_positions
-        .entry(Self::model_key_provider(&model.provider, &model.id))
-        .or_insert(index);
+    for (index, key) in self.model_keys.iter().enumerate() {
+      self.catalog_positions.entry(key.clone()).or_insert(index);
     }
     self.version_keys = self
       .all_models
@@ -481,14 +486,14 @@ impl ModelPicker {
       let search = SearchQuery::new(query);
       // Each match carries its `provider/id` key and recent rank, so
       // the sort's late tiers compare without re-formatting keys.
-      let mut matches: Vec<(usize, SearchMatch, usize, String)> = search.map_or_default(|search| {
+      let mut matches: Vec<(usize, SearchMatch, usize, &str)> = search.map_or_default(|search| {
         self
           .active_indices()
           .into_iter()
           .filter_map(|index| {
             let match_ = score_model_search(&self.search_fields[index], &search)?;
             let key = self.key_at(index);
-            let rank = self.recent_rank.get(&key).copied().unwrap_or(usize::MAX);
+            let rank = self.recent_rank.get(key).copied().unwrap_or(usize::MAX);
             Some((index, match_, rank, key))
           })
           .collect()
@@ -607,9 +612,8 @@ impl ModelPicker {
     self.configured_providers.contains(&model.provider)
   }
 
-  fn key_at(&self, index: usize) -> String {
-    let model = &self.all_models[index];
-    Self::model_key_provider(&model.provider, &model.id)
+  fn key_at(&self, index: usize) -> &str {
+    &self.model_keys[index]
   }
 
   /// The `provider/id` key (TS `modelsAreEqual`'s format).
@@ -714,7 +718,7 @@ impl ModelPicker {
     if !self.is_configured(model) {
       trailing.push(MenuSegment::muted("require sign in"));
     }
-    if self.not_offered.contains(&key) {
+    if self.not_offered.contains(key) {
       trailing.push(MenuSegment::muted("unavailable"));
     }
     trailing.push(MenuSegment::muted(&model.provider));
@@ -723,8 +727,8 @@ impl ModelPicker {
       trailing,
       effort: self
         .thinking_levels
-        .get(&key)
-        .map(|levels| (levels.as_slice(), self.effort_levels[&key])),
+        .get(key)
+        .map(|levels| (levels.as_slice(), self.effort_levels[key])),
     }
   }
 }
