@@ -305,12 +305,9 @@ pub fn descendant_entries_with_depth<'a>(
 
 /// Only an explicit classification. Views disagree on the fallback.
 pub(crate) fn explicit_status(entry: &Value) -> Option<AgentRosterStatus> {
-  match entry.get("status").and_then(Value::as_str) {
-    Some("running") => Some(AgentRosterStatus::Running),
-    Some("idle") => Some(AgentRosterStatus::Idle),
-    Some("inactive") => Some(AgentRosterStatus::Inactive),
-    Some(_) | None => None,
-  }
+  use serde::Deserialize;
+
+  AgentRosterStatus::deserialize(entry.get("status")?).ok()
 }
 
 /// The roster status of one entry (the supervisor's classification, with
