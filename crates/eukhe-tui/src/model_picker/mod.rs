@@ -117,6 +117,8 @@ struct ModelRow<'a> {
 pub struct ModelPicker {
   /// The sorted catalog (`sortModels` order).
   all_models: Vec<Model>,
+  /// First catalog position of each `provider/id` key, rebuilt on load.
+  catalog_positions: HashMap<String, usize>,
   /// The served thinking levels of each catalog model with a thinking
   /// surface, keyed by `provider/id`; a model that offers "off" only
   /// has no entry.
@@ -179,6 +181,7 @@ impl ModelPicker {
   pub fn new(options: ModelPickerOptions) -> Self {
     let mut picker = ModelPicker {
       all_models: Vec::new(),
+      catalog_positions: HashMap::new(),
       thinking_levels: HashMap::new(),
       current: options.current,
       configured_providers: options.configured_providers,
@@ -422,6 +425,13 @@ impl ModelPicker {
     }
     models.sort_by(|a, b| self.compare(a, b));
     self.all_models = models;
+    self.catalog_positions = HashMap::with_capacity(self.all_models.len());
+    for (index, model) in self.all_models.iter().enumerate() {
+      self
+        .catalog_positions
+        .entry(Self::model_key_provider(&model.provider, &model.id))
+        .or_insert(index);
+    }
     self.version_keys = self
       .all_models
       .iter()

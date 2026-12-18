@@ -249,6 +249,29 @@ fn a_scope_the_catalog_cannot_resolve_still_scopes() {
   );
 }
 
+#[test]
+fn scope_resolution_preserves_order_and_first_duplicate_key() {
+  let catalog = vec![
+    model("local-inference", "same", "first", false, None),
+    model("local-inference", "other", "other", false, None),
+    model("local-inference", "same", "second", false, None),
+  ];
+  let mut options = picker_options(catalog);
+  options.scoped_models = vec![
+    "local-inference/same".to_string(),
+    "local-inference/other".to_string(),
+    "local-inference/same".to_string(),
+    "local-inference/missing".to_string(),
+  ];
+  let picker = ModelPicker::new(options);
+  let names: Vec<&str> = picker
+    .scoped_positions
+    .iter()
+    .map(|&index| &*picker.all_models[index].name)
+    .collect();
+  assert_eq!(names, ["first", "other", "first"]);
+}
+
 /// The frame matches the TS inline menu panel row for row (the f17
 /// model-selector capture geometry: bordered search field, `>` rows
 /// with the effort cluster centered at columns 54/62, trailing flush

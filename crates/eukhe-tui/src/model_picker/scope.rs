@@ -38,12 +38,7 @@ impl ModelPicker {
     self.scoped_positions = self
       .scoped_models
       .iter()
-      .filter_map(|key| {
-        self
-          .all_models
-          .iter()
-          .position(|model| Self::model_key_provider(&model.provider, &model.id) == *key)
-      })
+      .filter_map(|key| self.catalog_positions.get(key).copied())
       .collect();
   }
 
