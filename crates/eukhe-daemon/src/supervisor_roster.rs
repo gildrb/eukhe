@@ -675,28 +675,9 @@ fn normalize_model_to_durable_pair(object: &mut serde_json::Map<String, Value>) 
     );
 }
 
-/// Drain the pushed roster frames (the events a subscribed client
-/// pump forwards); anything else on the channel is not a roster push.
+// The roster tests and the seed's share one drain (`supervisor_roster_seed::tests`).
 #[cfg(test)]
-fn drain_roster_pushes(
-    events: &mut tokio::sync::broadcast::Receiver<(ClientRouting, std::sync::Arc<Value>)>,
-) -> Vec<Value> {
-    let mut pushes = Vec::new();
-    loop {
-        match events.try_recv() {
-            Ok((ClientRouting::RosterSubscribers, payload)) => pushes.push((*payload).clone()),
-            Ok(_) => {}
-            Err(
-                tokio::sync::broadcast::error::TryRecvError::Empty
-                | tokio::sync::broadcast::error::TryRecvError::Closed,
-            ) => break,
-            Err(tokio::sync::broadcast::error::TryRecvError::Lagged(missed)) => {
-                panic!("roster push subscriber lagged by {missed}; drain per delta");
-            }
-        }
-    }
-    pushes
-}
+use crate::supervisor_roster_seed::tests::drain_roster_pushes;
 
 #[cfg(test)]
 mod delta_push;
