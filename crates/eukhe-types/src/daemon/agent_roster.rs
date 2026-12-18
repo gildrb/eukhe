@@ -141,15 +141,6 @@ pub fn roster_agent_id(
   rlm_child_id: Option<&str>,
   parent_key: Option<&str>,
 ) -> String {
-  agent_id(session_id, runtime_kind, rlm_child_id, parent_key)
-}
-
-fn agent_id(
-  session_id: &str,
-  runtime_kind: RuntimeKind,
-  rlm_child_id: Option<&str>,
-  parent_key: Option<&str>,
-) -> String {
   match (runtime_kind, rlm_child_id) {
     // No-session parents have no path (and no ledger edge); their live
     // parent id still disambiguates.
@@ -168,7 +159,7 @@ pub fn roster_agent_id_for_summary(summary: &Value) -> String {
   let runtime_kind = field(summary, "runtimeKind").unwrap_or(RuntimeKind::TOP_LEVEL);
   let non_empty = |key| field::<&str>(summary, key).filter(|text| !text.is_empty());
   let parent_key = non_empty("parentSessionPath").or_else(|| non_empty("parentActiveSessionId"));
-  agent_id(
+  roster_agent_id(
     session_id,
     runtime_kind,
     field(summary, "rlmChildId"),
