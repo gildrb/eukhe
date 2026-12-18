@@ -268,36 +268,30 @@ enum Part {
 }
 
 impl Part {
-    fn json(&self) -> JsonValue {
+    /// This part as JSON, each schema read through `of` (`json` for the wire
+    /// form, `view` for the TypeScript view).
+    fn project(&self, of: impl Fn(&TSchema) -> &JsonValue) -> JsonValue {
         match self {
             Self::Json(value) => value.clone(),
-            Self::Schema(schema) => schema.json.clone(),
+            Self::Schema(schema) => of(schema).clone(),
             Self::Schemas(schemas) => {
-                JsonValue::Array(schemas.iter().map(|schema| schema.json.clone()).collect())
+                JsonValue::Array(schemas.iter().map(|schema| of(schema).clone()).collect())
             }
             Self::Properties(properties) => JsonValue::Object(js_ordered_object(
                 properties
                     .iter()
-                    .map(|(key, schema)| (key.clone(), schema.json.clone()))
+                    .map(|(key, schema)| (key.clone(), of(schema).clone()))
                     .collect(),
             )),
         }
     }
 
+    fn json(&self) -> JsonValue {
+        self.project(|schema| &schema.json)
+    }
+
     fn view(&self) -> JsonValue {
-        match self {
-            Self::Json(value) => value.clone(),
-            Self::Schema(schema) => schema.view.clone(),
-            Self::Schemas(schemas) => {
-                JsonValue::Array(schemas.iter().map(|schema| schema.view.clone()).collect())
-            }
-            Self::Properties(properties) => JsonValue::Object(js_ordered_object(
-                properties
-                    .iter()
-                    .map(|(key, schema)| (key.clone(), schema.view.clone()))
-                    .collect(),
-            )),
-        }
+        self.project(|schema| &schema.view)
     }
 }
 
