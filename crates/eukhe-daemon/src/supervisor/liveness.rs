@@ -37,8 +37,7 @@ impl Supervisor {
         };
         // The lease's owner rule: a provably dead or recycled pid
         // is gone; an unobservable one counts as alive.
-        let alive = pid != 0
-          && crate::lease::is_process_alive(pid).unwrap_or(true)
+        let alive = crate::lease::is_process_alive(pid).unwrap_or(true)
           && start_id.as_deref().is_none_or(|expected| {
             crate::lease::get_process_start_id(pid).is_none_or(|current| current == expected)
           });
