@@ -19,7 +19,7 @@ use serde_json::{json, Map, Value};
 use eukhe_core::cron::store::{
   read_scheduled_jobs_artifact, AgentCronJobStore, HeartbeatManagementAction,
 };
-use eukhe_core::cron::{is_heartbeat_cron_job, AgentCronJob, JobStatus};
+use eukhe_core::cron::{is_heartbeat_cron_job, AgentCronJob};
 use eukhe_types::daemon::DaemonCommand;
 
 use crate::protocol::{local_reply, response_failure, response_success, DaemonResponse};
@@ -189,8 +189,7 @@ impl Supervisor {
     let dormant: Vec<&AgentCronJob> = jobs
       .iter()
       .filter(|job| {
-        job.status == JobStatus::Active
-          && eukhe_core::cron::is_due_job(job, now)
+        eukhe_core::cron::is_due_job(job, now)
           && !job.session_file.is_empty()
           && !live.contains(
             &crate::lease::canonical_session_path(Path::new(&job.session_file))
