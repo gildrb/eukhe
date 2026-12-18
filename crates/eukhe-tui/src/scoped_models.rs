@@ -446,26 +446,15 @@ impl ScopedModelsSelector {
 
     /// Up/Down/Page keys: whether the key moved the selection.
     fn navigate(&mut self, matches: impl Fn(&str) -> bool) -> bool {
-        let page = isize::try_from(self.list_rows()).unwrap_or(isize::MAX);
-        let step: isize = if matches("tui.select.up") {
-            -1
-        } else if matches("tui.select.down") {
-            1
-        } else if matches("tui.select.pageUp") {
-            -page
-        } else if matches("tui.select.pageDown") {
-            page
-        } else {
+        let Some(next) = crate::menu_panel::menu_next_selected(
+            self.filtered.len(),
+            self.selected,
+            self.list_rows(),
+            matches,
+        ) else {
             return false;
         };
-        let Some(last) = self.filtered.len().checked_sub(1) else {
-            return true;
-        };
-        self.selected = match step {
-            -1 if self.selected == 0 => last,
-            1 if self.selected == last => 0,
-            _ => self.selected.saturating_add_signed(step).min(last),
-        };
+        self.selected = next;
         true
     }
 

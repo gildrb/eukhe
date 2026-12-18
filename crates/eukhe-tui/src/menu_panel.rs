@@ -516,6 +516,41 @@ pub(crate) fn menu_list_layout(
     }
 }
 
+/// The select-key step of a pageable menu list: up/down step by one, page
+/// up/down by `page`, first/last row wrap to the other end; an empty list
+/// reports the key handled without moving.
+///
+/// Returns `None` when the key is not a select key, so the caller keeps
+/// its normal typing path.
+pub(crate) fn menu_next_selected(
+    count: usize,
+    selected: usize,
+    page: usize,
+    matches: impl Fn(&str) -> bool,
+) -> Option<usize> {
+    let page = isize::try_from(page).unwrap_or(isize::MAX);
+    let step: isize = if matches("tui.select.up") {
+        -1
+    } else if matches("tui.select.down") {
+        1
+    } else if matches("tui.select.pageUp") {
+        -page
+    } else if matches("tui.select.pageDown") {
+        page
+    } else {
+        return None;
+    };
+    if count == 0 {
+        return Some(selected);
+    }
+    let last = count - 1;
+    Some(match step {
+        -1 if selected == 0 => last,
+        1 if selected == last => 0,
+        _ => selected.saturating_add_signed(step).min(last),
+    })
+}
+
 /// The scroll-indicator status row: the selection's position in the full
 /// list, `  (n/m)` muted, aligned with the rows' inner column. Menus show
 /// it once the window cannot hold every item (model picker, mcp view,

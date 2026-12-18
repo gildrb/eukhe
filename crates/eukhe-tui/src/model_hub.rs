@@ -190,27 +190,11 @@ impl List {
     /// Up/Down/Page keys: whether the key moved the selection.
     fn navigate(&mut self, matches: impl Fn(&str) -> bool, page: usize) -> bool {
         let count = self.filtered.len();
-        let page = isize::try_from(page).unwrap_or(isize::MAX);
-        let step: isize = if matches("tui.select.up") {
-            -1
-        } else if matches("tui.select.down") {
-            1
-        } else if matches("tui.select.pageUp") {
-            -page
-        } else if matches("tui.select.pageDown") {
-            page
-        } else {
+        let Some(next) = crate::menu_panel::menu_next_selected(count, self.selected, page, matches)
+        else {
             return false;
         };
-        if count == 0 {
-            return true;
-        }
-        let last = count - 1;
-        self.selected = match step {
-            -1 if self.selected == 0 => last,
-            1 if self.selected == last => 0,
-            _ => self.selected.saturating_add_signed(step).min(last),
-        };
+        self.selected = next;
         true
     }
 
