@@ -221,9 +221,6 @@ fn is_hard_cp(o: u32) -> bool {
         // The ideographic iteration and closing marks (々 〆) continue the Han
         // run they follow despite being letters by category.
         || o == 0x3005 || o == 0x3006
-        // Quranic annotation signs: measured as unattached marks.
-        || (0x06dd..=0x06e0).contains(&o)
-        || (0x06e9..=0x06ec).contains(&o)
 }
 
 /// A mark that terminates the orthographic syllable, and so separates word
