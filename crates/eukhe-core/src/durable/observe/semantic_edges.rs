@@ -417,9 +417,6 @@ fn replay_event(state: &mut RecorderState, session_id: &str, event: &SemanticEdg
 /// Permanently disable all writes with one warning (TS `_disable`), so the
 /// ledger-before-wire invariant is preserved rather than weakened.
 fn disable(state: &mut RecorderState, ledger_path: &Path, error: &str) {
-  if state.disabled {
-    return;
-  }
   state.disabled = true;
   // A disabled recorder names no turn: a later spawn would otherwise
   // anchor to a request that is not the in-flight one (TS keeps
