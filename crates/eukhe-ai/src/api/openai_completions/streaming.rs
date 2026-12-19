@@ -461,9 +461,12 @@ impl<'a> StreamState<'a> {
         self.output.response_id = Some(id.to_owned());
       }
     }
-    if let Some(chunk_model) = chunk.get("model").and_then(JsonValue::as_str) {
-      if !chunk_model.is_empty()
-        && chunk_model != self.model.id.as_ref()
+    if let Some(chunk_model) = chunk
+      .get("model")
+      .and_then(JsonValue::as_str)
+      .filter(|chunk_model| !chunk_model.is_empty())
+    {
+      if chunk_model != self.model.id.as_ref()
         && self
           .output
           .response_model
