@@ -512,11 +512,10 @@ fn format_generic_mcp_guidance(servers: &[String]) -> String {
                 .join(", ")
         ),
     ];
-  for server in &enabled {
-    lines.push(format!(
-            "For `{server}`, first discover its tools with `await mcp.list_tools(\"{server}\")`, then call one with `await mcp.call_tool(\"{server}\", \"<tool>\", arguments)`."
-        ));
-  }
+  lines.push(
+    "For each server, use `await mcp.list_tools(\"<server>\")`, then `await mcp.call_tool(\"<server>\", \"<tool>\", arguments)`."
+      .to_string(),
+  );
   lines.join("\n")
 }
 
@@ -751,6 +750,8 @@ mod tests {
     assert!(breakdown
       .assembled
       .contains("Enabled generic MCP servers: `t`."));
+    assert_eq!(breakdown.assembled.matches("For each server").count(), 1);
+    assert!(!breakdown.assembled.contains("For `t`, first discover"));
     assert!(breakdown
       .assembled
       .contains("# Additional Guidance\n\n- be careful"));
