@@ -78,9 +78,8 @@ pub(crate) fn load_document(document: &Map<String, Value>) -> Loaded {
     settings = parse(round.as_object().unwrap_or(&empty));
     round = document_value(&settings);
   }
-  // The leaves: each dropped value with its diagnostic, then each
-  // declared top-level key the load kept. The core says which apply
-  // and which are named; a kept key it does not apply leaves.
+  // The leaves: each rejected value with its diagnostic, then each
+  // declared top-level key the load kept. Every good leaf applies.
   let mut good = Vec::new();
   for (key, value) in &kept {
     if known(key) {
@@ -106,20 +105,7 @@ pub(crate) fn load_document(document: &Map<String, Value>) -> Loaded {
     .zip(0u64..)
     .map(|(outcome, place)| (place, outcome))
     .collect();
-  let (applied, reported) = leaves(&outcomes);
-  let dropped: Vec<&str> = good
-    .iter()
-    .zip(rejected.len() as u64..)
-    .filter(|(_, place)| !applied.contains(place))
-    .map(|(key, _)| key.as_str())
-    .collect();
-  if !dropped.is_empty() {
-    for key in dropped {
-      remove(&mut round, &[key]);
-    }
-    let empty = Map::new();
-    settings = parse(round.as_object().unwrap_or(&empty));
-  }
+  let (_, reported) = leaves(&outcomes);
   let rejected = reported
     .into_iter()
     .filter_map(|place| {
