@@ -236,9 +236,6 @@ pub fn codemode_section(
   let mut tool_sections =
     vec!["Tools scripts can call besides yours (`await tools.<name>(args)`):".to_owned()];
   for Group { namespace, entries } in &ordered {
-    if entries.is_empty() {
-      continue;
-    }
     let visible: Vec<&Entry> = entries
       .iter()
       .filter(|entry| shown.contains(entry.name.as_str()))
