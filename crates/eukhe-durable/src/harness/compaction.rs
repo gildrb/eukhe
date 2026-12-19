@@ -20,8 +20,9 @@ use eukhe_chord::context::{AbortController, AbortSignal, Context};
 use eukhe_chord::delta::Draft;
 use eukhe_chord::json::to_json;
 use eukhe_types::pi_ai::{
-  AssistantMessage, CacheRetention, Context as PiContext, Message, ModelThinkingLevel, StopReason,
-  SystemContent, SystemMessage, TextContent, UserContent, UserContentBlock, UserMessage,
+  AssistantContentBlock, AssistantMessage, CacheRetention, Context as PiContext, Message,
+  ModelThinkingLevel, StopReason, SystemContent, SystemMessage, TextContent, UserContent,
+  UserContentBlock, UserMessage,
 };
 use serde::{Deserialize, Serialize};
 
@@ -45,7 +46,10 @@ use crate::harness::types::{
 use crate::harness::usage::{record_usage, UsageBucket};
 use crate::session::{SessionError, SessionResult, Tx};
 use crate::tasks::{define_task, NextTaskState, RunningTask, Task, TaskDefinition, TaskRuntime};
-use crate::types::{EntryDraft, EntryHead, EntryId, TaskId, TaskOutcome, TaskOutcomeError};
+use crate::types::{
+  ContextEdit, ContextEditAction, EntryDraft, EntryHead, EntryId, TaskId, TaskOutcome,
+  TaskOutcomeError,
+};
 
 /// The pinned summarization request.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -67,6 +71,52 @@ pub struct SummaryRequest {
     serialize_with = "eukhe_types::pi_ai::js_number::serialize"
   )]
   pub max_request_ms: f64,
+}
+
+/// Active replacements for retained assistant entries after `cut`. Raw entries
+/// stay intact; only thinking blocks are omitted from model context.
+fn context_edits_without_thinking(
+  view: &crate::harness::types::ContextView,
+  cut: usize,
+) -> Option<Vec<ContextEdit>> {
+  let has_thinking = |message: &Message| {
+    message.as_assistant().is_some_and(|assistant| {
+      assistant
+        .content
+        .iter()
+        .any(|block| matches!(block, AssistantContentBlock::Thinking(_)))
+    })
+  };
+  let mut edits = Vec::new();
+  for (entry, messages) in view.entries[cut..].iter().zip(&view.contributions[cut..]) {
+    if !messages
+      .iter()
+      .any(|message| has_thinking(message.as_ref()))
+    {
+      continue;
+    }
+    let mut replaced = Vec::with_capacity(messages.len());
+    for message in messages.iter() {
+      let Message::Assistant(assistant) = message.as_ref() else {
+        replaced.push((**message).clone());
+        continue;
+      };
+      if !has_thinking(message.as_ref()) {
+        replaced.push((**message).clone());
+        continue;
+      }
+      let mut assistant = assistant.clone();
+      assistant
+        .content
+        .retain(|block| !matches!(block, AssistantContentBlock::Thinking(_)));
+      replaced.push(Message::Assistant(assistant));
+    }
+    edits.push(ContextEdit {
+      target: entry.id,
+      action: ContextEditAction::Replace { messages: replaced },
+    });
+  }
+  (!edits.is_empty()).then_some(edits)
 }
 
 /// The pinned request of a durable backoff and when it ends.
@@ -137,6 +187,52 @@ pub fn summary_task_id(request_id: &str) -> Option<TaskId> {
     .map(TaskId::from_number)
 }
 
+struct SummaryPlacement {
+  first_kept: EntryId,
+  edits: Option<Vec<ContextEdit>>,
+  summary: String,
+  typed: Option<CompactionSummary>,
+}
+
+async fn collect_decision(
+  runtime: &Runtime,
+  compaction: &CompactionRequest,
+  cx: &Context,
+) -> SessionResult<Option<CompactionDecision>> {
+  let decision: Arc<Mutex<Option<CompactionDecision>>> = Arc::default();
+  let api = runtime.hook_api();
+  runtime
+    .hooks()
+    .each(
+      |hooks: &CompactionHooks| hooks.before_compact.clone(),
+      |hook| {
+        // Later hooks are not asked once one decided.
+        let pending = decision
+          .lock()
+          .unwrap_or_else(PoisonError::into_inner)
+          .is_none()
+          .then(|| hook(compaction, &api, cx));
+        let decision = Arc::clone(&decision);
+        async move {
+          if let Some(pending) = pending {
+            let decided = pending.await?;
+            let mut slot = decision.lock().unwrap_or_else(PoisonError::into_inner);
+            if slot.is_none() {
+              *slot = decided;
+            }
+          }
+          Ok(())
+        }
+      },
+    )
+    .await?;
+  let decided = decision
+    .lock()
+    .unwrap_or_else(PoisonError::into_inner)
+    .take();
+  Ok(decided)
+}
+
 async fn select(task: Current, runtime: Runtime, cx: Context) -> SessionResult<()> {
   let conversation_id = runtime.conversation_id();
   let agent = runtime.agent(&cx).await?;
@@ -170,44 +266,34 @@ async fn select(task: Current, runtime: Runtime, cx: Context) -> SessionResult<(
     first_kept,
     instructions,
   };
-  let decision: Arc<Mutex<Option<CompactionDecision>>> = Arc::default();
-  let api = runtime.hook_api();
-  runtime
-    .hooks()
-    .each(
-      |hooks: &CompactionHooks| hooks.before_compact.clone(),
-      |hook| {
-        // Later hooks are not asked once one decided.
-        let pending = decision
-          .lock()
-          .unwrap_or_else(PoisonError::into_inner)
-          .is_none()
-          .then(|| hook(&compaction, &api, &cx));
-        let decision = Arc::clone(&decision);
-        async move {
-          if let Some(pending) = pending {
-            let decided = pending.await?;
-            let mut slot = decision.lock().unwrap_or_else(PoisonError::into_inner);
-            if slot.is_none() {
-              *slot = decided;
-            }
-          }
-          Ok(())
-        }
-      },
-    )
-    .await?;
-  let decision = decision
-    .lock()
-    .unwrap_or_else(PoisonError::into_inner)
-    .take();
+  let decision = collect_decision(&runtime, &compaction, &cx).await?;
   match decision {
     Some(CompactionDecision::Decline) => return complete(&runtime, &cx).await,
     Some(CompactionDecision::Summary(summary)) => {
-      return place(&runtime, first_kept, summary, None, &cx).await;
+      return place(
+        &runtime,
+        SummaryPlacement {
+          first_kept,
+          edits: context_edits_without_thinking(&view, cut),
+          summary,
+          typed: None,
+        },
+        &cx,
+      )
+      .await;
     }
     Some(CompactionDecision::Rendered { text, summary }) => {
-      return place(&runtime, first_kept, text, Some(summary), &cx).await;
+      return place(
+        &runtime,
+        SummaryPlacement {
+          first_kept,
+          edits: context_edits_without_thinking(&view, cut),
+          summary: text,
+          typed: Some(summary),
+        },
+        &cx,
+      )
+      .await;
     }
     None => {}
   }
@@ -303,6 +389,7 @@ async fn summarize(task: Current, runtime: Runtime, cx: Context) -> SessionResul
     .iter()
     .position(|entry| entry.id == request.first_kept)
     .unwrap_or_else(|| view.contributions.len().saturating_sub(1));
+  let edits = context_edits_without_thinking(&view, cut);
   let now = timestamp(runtime.now()?)?;
   let messages = vec![
     Message::System(SystemMessage {
@@ -376,7 +463,7 @@ async fn summarize(task: Current, runtime: Runtime, cx: Context) -> SessionResul
     .signal()
     .throw_if_aborted()
     .map_err(SessionError::Aborted)?;
-  classify(runtime, request, message, breached, &cx).await
+  classify(runtime, request, message, breached, edits, &cx).await
 }
 
 /// Classify a summarization response in one commit that adds its usage to
@@ -390,6 +477,7 @@ async fn classify(
   request: SummaryRequest,
   mut message: AssistantMessage,
   breached: Option<f64>,
+  edits: Option<Vec<ContextEdit>>,
   cx: &Context,
 ) -> SessionResult<()> {
   let conversation_id = runtime.conversation_id();
@@ -449,9 +537,12 @@ async fn classify(
             &runtime,
             &current,
             &live,
-            request.first_kept,
-            &summary,
-            None,
+            SummaryPlacement {
+              first_kept: request.first_kept,
+              edits,
+              summary,
+              typed: None,
+            },
           )
           .await
           .map(Some);
@@ -540,20 +631,14 @@ async fn abort(_task: Current, runtime: Runtime, cx: Context) -> SessionResult<(
 
 /// Place a summary supplied by a hook in its own commit. `typed` is the
 /// typed summary `summary` renders (eukhe addition).
-async fn place(
-  runtime: &Runtime,
-  first_kept: EntryId,
-  summary: String,
-  typed: Option<CompactionSummary>,
-  cx: &Context,
-) -> SessionResult<()> {
+async fn place(runtime: &Runtime, placement: SummaryPlacement, cx: &Context) -> SessionResult<()> {
   let commit_runtime = runtime.clone();
   runtime
     .commit(
       move |tx, current| async move {
         let runtime = commit_runtime;
         let live = tx.doc(&LIVE_DOC, runtime.conversation_id()).await?;
-        place_summary(&tx, &runtime, &current, &live, first_kept, &summary, typed)
+        place_summary(&tx, &runtime, &current, &live, placement)
           .await
           .map(Some)
       },
@@ -574,10 +659,14 @@ async fn place_summary(
   runtime: &Runtime,
   current: &Current,
   live: &Draft,
-  first_kept: EntryId,
-  summary: &str,
-  typed: Option<CompactionSummary>,
+  placement: SummaryPlacement,
 ) -> SessionResult<Next> {
+  let SummaryPlacement {
+    first_kept,
+    edits,
+    summary,
+    typed,
+  } = placement;
   let task_id = runtime.task_id().erase();
   let conversation_id = runtime.conversation_id();
   remove_compaction_status(live, task_id)?;
@@ -593,7 +682,7 @@ async fn place_summary(
       summary: typed,
     })?),
     head: Some(EntryHead::Entry(first_kept)),
-    edits: None,
+    edits,
   };
   let result = if current.owner.is_none() {
     let settings = runtime.settings();
