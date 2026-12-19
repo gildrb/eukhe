@@ -15,10 +15,8 @@ impl SessionManager {
     }
     let id = entry.id().map_or_default(str::to_string);
     self.file_entries.push(entry);
-    if !id.is_empty() {
-      self.by_id.insert(id.clone(), self.file_entries.len() - 1);
-      self.leaf_id = Some(id.clone());
-    }
+    self.by_id.insert(id.clone(), self.file_entries.len() - 1);
+    self.leaf_id = Some(id.clone());
     id
   }
 
