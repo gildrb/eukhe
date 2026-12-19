@@ -78,15 +78,10 @@ pub(crate) fn load_document(document: &Map<String, Value>) -> Loaded {
     settings = parse(round.as_object().unwrap_or(&empty));
     round = document_value(&settings);
   }
-  // The leaves: each rejected value with its diagnostic, then each
-  // declared top-level key the load kept. Every good leaf applies.
-  let mut good = Vec::new();
+  // The leaves: each rejected value with its diagnostic.
   for (key, value) in &kept {
     if known(key) {
       undeclared_leaves(registry, key, value, &round, &refused, &mut rejected);
-      if round.get(key).is_some_and(|value| !value.is_null()) {
-        good.push(key);
-      }
     }
   }
   let outcomes: Vec<(u64, Outcome)> = rejected
@@ -101,7 +96,6 @@ pub(crate) fn load_document(document: &Map<String, Value>) -> Loaded {
       | CvarError::Action { .. }
       | CvarError::Document { .. } => Outcome::BadType,
     })
-    .chain(good.iter().map(|_| Outcome::Good))
     .zip(0u64..)
     .map(|(outcome, place)| (place, outcome))
     .collect();
