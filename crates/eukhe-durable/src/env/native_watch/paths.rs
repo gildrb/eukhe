@@ -56,9 +56,7 @@ pub(super) fn is_within(path: &str, ancestor: &str) -> bool {
   if ancestor.ends_with(SEP) {
     path.starts_with(ancestor)
   } else {
-    path.len() > ancestor.len()
-      && path.starts_with(ancestor)
-      && path[ancestor.len()..].starts_with(SEP)
+    path.starts_with(ancestor) && path[ancestor.len()..].starts_with(SEP)
   }
 }
 
