@@ -505,7 +505,8 @@ pub fn resolve_cli_model<'a>(
       .filter(|(end, _)| cli_model[..*end].to_lowercase() == key)
       .map_or(cli_model, |(end, _)| &cli_model[end + 1..]);
     let scoped = (provider, pattern);
-    (within(scoped), Some(scoped))
+    let resolved = within((provider, cli_model)).or_else(|| within(scoped));
+    (resolved, Some(scoped))
   } else {
     let scoped = cli_model
       .split_once('/')
@@ -914,6 +915,25 @@ mod tests {
             missing.unwrap_err(),
             "Model \"anthropic/missing-model\" not found. Use \"eukhe model list\" to see available models."
         );
+  }
+
+  #[test]
+  fn provider_prefixed_model_ids_resolve_verbatim() {
+    let catalog = vec![model(
+      "empero",
+      "empero/NemoChonk-Nano-95B-A7B-Preview",
+      "NemoChonk",
+    )];
+    let resolved = resolve_cli_model(
+      Some("empero"),
+      "empero/NemoChonk-Nano-95B-A7B-Preview",
+      &catalog,
+    )
+    .unwrap();
+    assert_eq!(
+      resolved.model.id.as_ref(),
+      "empero/NemoChonk-Nano-95B-A7B-Preview"
+    );
   }
 
   /// A selector that names a provider (`--provider`, or a `provider/`
