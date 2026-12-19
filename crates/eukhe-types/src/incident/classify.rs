@@ -335,7 +335,7 @@ fn classify_command_failure(rules: IncidentRules, command: &str, error: &str) ->
       let rest = &err[index + 1..];
       let end = rest.find('"')?;
       let name = &rest[..end];
-      (!name.contains('\n') && !name.is_empty()).then(|| name.to_string())
+      (!name.is_empty()).then(|| name.to_string())
     })
     .collect();
   CommandFailure {
