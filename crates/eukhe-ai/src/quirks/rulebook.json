@@ -58,7 +58,7 @@
     { "layer": "family", "target": "claude-adaptive-4-6", "set": { "adaptive_thinking": true, "thinking_display": false, "thinking_block_binding": false, "prompt_caching": true, "google_tool_call_ids": true, "bedrock_reasoning": "claude" } },
     { "layer": "family", "target": "claude-bedrock-sonnet-4-6", "set": { "adaptive_thinking": false, "thinking_display": false, "thinking_block_binding": false, "prompt_caching": true, "google_tool_call_ids": true, "bedrock_reasoning": "claude" } },
     { "layer": "family", "target": "claude-cached", "set": { "prompt_caching": true, "google_tool_call_ids": true, "bedrock_reasoning": "claude" } },
-    { "layer": "family", "target": "claude-prefix-bound", "set": { "adaptive_thinking": true, "thinking_display": true, "thinking_block_binding": true, "prompt_caching": true, "google_tool_call_ids": true, "bedrock_reasoning": "claude" } },
+    { "layer": "family", "target": "claude-prefix-bound", "set": { "adaptive_thinking": true, "thinking_display": true, "thinking_block_binding": true, "prompt_caching": true, "google_tool_call_ids": true, "bedrock_reasoning": "claude", "tool_choice_native": false } },
     { "layer": "family", "target": "claude-uncached", "set": { "prompt_caching": false, "google_tool_call_ids": true, "bedrock_reasoning": "claude" } },
     { "layer": "family", "target": "deep-research", "set": { "thinking_budgets": { "minimal": 1024, "low": 2048, "medium": 8192, "high": 16384 } } },
     { "layer": "family", "target": "gemini-2.5-flash", "set": { "google_thinking_level": false, "google_multimodal_function_response": false, "thinking_budgets": { "minimal": 128, "low": 2048, "medium": 8192, "high": 24576 } } },

@@ -534,6 +534,17 @@ fn the_shipped_family_and_api_rules_give_the_former_checks() {
   );
 }
 
+#[test]
+fn prefix_bound_claude_models_deny_native_forced_tool_choice() {
+  let opus = model(
+    "anthropic-messages",
+    "anthropic",
+    "claude-opus-5-5",
+    "https://api.anthropic.com",
+  );
+  assert_eq!(Quirks::of(&opus).tool_choice_native(), Some(false));
+}
+
 /// `stops_output_at_window` holds for Claude 4.5 and later on the Claude
 /// API only: not for older Claude there, not for the same model on
 /// Bedrock, and not on a gateway that shares the Claude API's model ids.

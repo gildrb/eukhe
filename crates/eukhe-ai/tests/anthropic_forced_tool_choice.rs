@@ -91,3 +91,16 @@ async fn the_forced_choice_predicate_matches_the_wire() {
     (vec![true, true, false, true], predicted)
   );
 }
+
+#[tokio::test]
+async fn opus_5_5_omits_native_forced_choice() {
+  let model = anthropic_support::builtin_model("anthropic", "claude-opus-5-5", &json!({}));
+  let options = SimpleStreamOptions {
+    tool_choice: Some(read()),
+    reasoning: Some(ThinkingLevel::High),
+    ..SimpleStreamOptions::default()
+  };
+  let payload = capture_simple_payload(&model, options).await;
+  assert!(payload.get("tool_choice").is_none());
+  assert!(!maps_forced_tool_choice(&model, Some(ThinkingLevel::High)));
+}
