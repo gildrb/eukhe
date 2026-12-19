@@ -90,7 +90,7 @@ impl Supervisor {
   /// acknowledgement. An already-completed stop needs no further start.
   async fn ensure_shutdown_if_owner(self: &Arc<Self>, connection_id: &str) {
     let is_shutdown_owner = self.shutdown_owner.lock().unwrap().as_deref() == Some(connection_id);
-    if is_shutdown_owner && self.shutting_down.load(Ordering::SeqCst) {
+    if is_shutdown_owner {
       self.ensure_shutdown_started().await;
     }
   }
