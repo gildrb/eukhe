@@ -176,11 +176,9 @@ impl PrivateFrameDecoder {
       self.buffer.drain(..offset);
       // A drained large frame (an attach transcript) leaves no
       // resident copy of itself in the buffer.
-      if self.buffer.capacity() > KEPT_BUFFER_BYTES {
-        self
-          .buffer
-          .shrink_to(KEPT_BUFFER_BYTES.max(self.buffer.len()));
-      }
+      self
+        .buffer
+        .shrink_to(KEPT_BUFFER_BYTES.max(self.buffer.len()));
     }
     Ok(frames)
   }
