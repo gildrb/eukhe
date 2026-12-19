@@ -242,9 +242,6 @@ fn parse_integer_prefix(value: &str) -> Option<i64> {
     (false, value)
   };
   let digit_count = digits.bytes().take_while(u8::is_ascii_digit).count();
-  if digit_count == 0 {
-    return None;
-  }
   let magnitude = digits[..digit_count].parse::<i64>().ok()?;
   if negative {
     magnitude.checked_neg()
