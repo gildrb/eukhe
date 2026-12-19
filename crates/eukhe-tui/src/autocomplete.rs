@@ -297,7 +297,7 @@ fn extract_path_prefix(text: &[char], force_extract: bool) -> Option<String> {
   if force_extract {
     return Some(path_prefix);
   }
-  if path_prefix.contains('/') || path_prefix.starts_with('.') || path_prefix.starts_with("~/") {
+  if path_prefix.contains('/') || path_prefix.starts_with('.') {
     return Some(path_prefix);
   }
   if path_prefix.is_empty() && text.last() == Some(&' ') {
