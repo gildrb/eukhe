@@ -302,9 +302,6 @@ impl RankTable {
 
   /// Append the BPE token ids of one pre-tokenized piece to `out`.
   pub(crate) fn encode_piece(&self, piece: &[u8], out: &mut Vec<u32>) {
-    if piece.is_empty() {
-      return;
-    }
     if let Some(rank) = self.rank(piece) {
       out.push(rank);
       return;
@@ -324,9 +321,6 @@ impl RankTable {
 
   /// Token count of one pre-tokenized piece without materializing ids.
   pub(crate) fn count_piece(&self, piece: &[u8], memo: &mut PieceMemo) -> u32 {
-    if piece.is_empty() {
-      return 0;
-    }
     if self.rank(piece).is_some() {
       return 1;
     }
@@ -339,9 +333,6 @@ impl RankTable {
   /// resolves whole pieces against a separate vocabulary and uses its
   /// base table only for merging.
   pub(crate) fn count_merged(&self, piece: &[u8], memo: &mut PieceMemo) -> u32 {
-    if piece.is_empty() {
-      return 0;
-    }
     let Some(key) = (2..=SHORT_MAX)
       .contains(&piece.len())
       .then(|| pack(piece))
@@ -373,6 +364,9 @@ impl RankTable {
   /// span via `emit(start, end)`. `rank_of` prices a span, `u32::MAX` when
   /// it is no token.
   fn merge(piece: &[u8], rank_of: impl Fn(&[u8]) -> u32, mut emit: impl FnMut(usize, usize)) {
+    if piece.is_empty() {
+      return;
+    }
     if piece.len() > Self::LONG_PIECE {
       return Self::merge_long(piece, rank_of, emit);
     }
