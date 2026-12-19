@@ -405,7 +405,7 @@ fn read_number(chars: &[char], index: &mut usize) -> Number {
   while let Some(&character) = chars.get(*index) {
     if character.is_ascii_digit() {
       digits.push(character);
-    } else if character == ',' && digit_at(*index + 1) && !digits.is_empty() {
+    } else if character == ',' && digit_at(*index + 1) {
       form = NumberForm::Grouped;
     } else {
       break;
