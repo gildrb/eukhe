@@ -28,7 +28,6 @@ pub(super) fn read_events(path: &Path) -> std::io::Result<Option<Vec<SemanticEdg
     Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
     Err(error) => return Err(error),
   };
-  let ends_with_newline = contents.last() == Some(&b'\n');
   let lines = String::from_utf8_lossy(&contents);
   let lines = lines.split('\n').collect::<Vec<_>>();
   let mut events = Vec::new();
@@ -39,7 +38,7 @@ pub(super) fn read_events(path: &Path) -> std::io::Result<Option<Vec<SemanticEdg
     }
     // The unterminated final line (the last split element when the
     // contents do not end in a newline): an uncommitted append.
-    if index == lines.len() - 1 && !ends_with_newline {
+    if index == lines.len() - 1 {
       continue;
     }
     let event: SemanticEdgeLedgerEvent = serde_json::from_str(line).map_err(|error| {
