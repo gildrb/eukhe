@@ -207,12 +207,14 @@ class _JobsNamespace:
         raise ValueError("targets must not be empty; pass None to wait on all work")
     else:
       items = [targets]
-    if items is not None and any(_is_child(item) for item in items):
-      if not all(_is_child(item) for item in items):
-        raise TypeError(
-          "wait on subagents alone (or call jobs.wait() for whatever settles first)"
-        )
-      return await _wait_children(items, seconds)
+    if items is not None:
+      children = [item for item in items if _is_child(item)]
+      if children:
+        if len(children) != len(items):
+          raise TypeError(
+            "wait on subagents alone (or call jobs.wait() for whatever settles first)"
+          )
+        return await _wait_children(children, seconds)
     if items is None:
       return await _wait(_waitable_handles(), None, seconds)
     local = [item for item in items if isinstance(item, BashHandle)]
