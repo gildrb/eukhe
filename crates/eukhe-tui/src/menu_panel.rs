@@ -670,14 +670,12 @@ pub(crate) fn pane_header_lines(
     }
   }
   let mut lines = vec![rule_row(theme, width), truncate_line(&title_row, width, "")];
-  if let Some(subtitle) = subtitle {
-    if !subtitle.is_empty() {
-      let line = vec![
-        Span::raw("  "),
-        theme.fg_span(ThemeColor::Muted, subtitle.to_string()),
-      ];
-      lines.push(truncate_line(&line, width, ""));
-    }
+  if let Some(subtitle) = subtitle.filter(|subtitle| !subtitle.is_empty()) {
+    let line = vec![
+      Span::raw("  "),
+      theme.fg_span(ThemeColor::Muted, subtitle.to_string()),
+    ];
+    lines.push(truncate_line(&line, width, ""));
   }
   lines.push(Vec::new());
   lines
@@ -754,6 +752,19 @@ mod tests {
     assert_eq!(str_width(&cell), 6, "the cell is exactly the budget");
     let text = format!("{cell}next");
     assert_eq!(crate::width::str_width(&text), 10, "the columns align");
+  }
+
+  #[test]
+  fn pane_header_treats_empty_subtitle_as_absent() {
+    let theme = theme();
+    let missing = pane_header_lines(&theme, 80, "Title", &[], None);
+    let empty = pane_header_lines(&theme, 80, "Title", &[], Some(""));
+    let missing_text: Vec<String> = missing.iter().map(row_text).collect();
+    let empty_text: Vec<String> = empty.iter().map(row_text).collect();
+    assert_eq!(empty_text, missing_text);
+    let named = pane_header_lines(&theme, 80, "Title", &[], Some("subtitle"));
+    assert_eq!(named.len(), missing.len() + 1);
+    assert!(named.iter().any(|line| row_text(line).contains("subtitle")));
   }
 
   #[test]
