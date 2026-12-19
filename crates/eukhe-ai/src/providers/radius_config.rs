@@ -39,7 +39,7 @@ fn is_radius_gateway_model(value: &JsonValue) -> bool {
 }
 
 fn sanitize_radius_gateway_config(config: Option<&JsonValue>) -> Option<RadiusGatewayConfig> {
-  let config = config?.as_object()?;
+  let config = config?;
   let base_url = config.get("baseUrl")?.as_str()?;
   let models = config.get("models")?.as_array()?;
   Some(RadiusGatewayConfig {
