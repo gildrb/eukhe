@@ -251,7 +251,7 @@ fn application(apps: &[Application], input: &str) -> Result<Application, Error> 
   let listed = apps
     .iter()
     .any(|app| app.id == input || app.path.as_os_str() == input);
-  if !listed && (path.is_absolute() || input.contains(std::path::MAIN_SEPARATOR) || path.exists()) {
+  if !listed && (input.contains(std::path::MAIN_SEPARATOR) || path.exists()) {
     let app = platform::application_at(path)?;
     // A bundle read alone says it is not running: take the listed state.
     return Ok(
