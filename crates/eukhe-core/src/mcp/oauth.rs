@@ -437,13 +437,6 @@ pub async fn mcp_refresh_token(
     .clone()
     .or_else(|| config.client_id.clone())
     .unwrap_or_default();
-  if token_endpoint.is_empty() {
-    bail!(
-      "No token endpoint stored for {}; re-run /mcp login {}",
-      config.label,
-      config.server
-    );
-  }
   let mut refresh_params: Vec<(String, String)> = vec![
     ("grant_type".to_string(), "refresh_token".to_string()),
     ("refresh_token".to_string(), refresh_token.to_string()),
