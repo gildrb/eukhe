@@ -96,9 +96,7 @@ fn legacy_shapes(document: &mut Map<String, Value>) {
   if let Some(skills) = document.remove("skills") {
     if let Value::Object(mut skills_obj) = skills {
       if let Some(flag) = skills_obj.remove("enableSkillCommands") {
-        if document.get("enableSkillCommands").is_none() {
-          document.insert("enableSkillCommands".into(), flag);
-        }
+        document.entry("enableSkillCommands").or_insert(flag);
       }
       match skills_obj.remove("customDirectories") {
         Some(Value::Array(dirs)) if !dirs.is_empty() => {
