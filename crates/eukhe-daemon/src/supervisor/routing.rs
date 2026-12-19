@@ -796,9 +796,7 @@ impl Supervisor {
     // clearing, replacement snapshot purpose) live supervisor-side.
     let mut worker_command = worker_command;
     if let Some(current) = &rebound_to {
-      if let Some(object) = payload.as_object_mut() {
-        object.insert("activeSessionId".to_string(), json!(current));
-      }
+      payload["activeSessionId"] = json!(current);
       if rebound_reattach {
         worker_command = "attach";
       }
