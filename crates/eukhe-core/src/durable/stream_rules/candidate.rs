@@ -260,18 +260,16 @@ impl Rule {
   }
 
   pub(super) fn scope_feedback(&self, output: &Output) -> Option<String> {
-    if self.question.is_some()
-      || !self.scopes.iter().any(|scope| {
-        matches!(
-          scope,
-          Scope::Text
-            | Scope::Tool {
-              name: None,
-              glob: None
-            }
-        )
-      })
-    {
+    if !self.scopes.iter().any(|scope| {
+      matches!(
+        scope,
+        Scope::Text
+          | Scope::Tool {
+            name: None,
+            glob: None
+          }
+      )
+    }) {
       return None;
     }
     let tool = output.scope.strip_prefix("tool:")?;
