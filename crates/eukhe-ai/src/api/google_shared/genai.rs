@@ -272,7 +272,7 @@ impl Credentials {
             )
             .thrown());
     }
-    if custom_base_url.is_some() && !has_auth {
+    if !has_auth {
       self.project = None;
       self.location = None;
       return Ok(custom_base_url);
