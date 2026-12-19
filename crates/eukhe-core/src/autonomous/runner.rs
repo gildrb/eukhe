@@ -147,7 +147,7 @@ async fn run_git(prefix: &[&str], pathspec: &[String], cwd: &Path) -> Option<Str
   let result = run_child_process("git", &args, cwd, SNAPSHOT_TIMEOUT_MS)
     .await
     .ok()?;
-  if result.status != Some(0) || result.timed_out || result.output_truncated {
+  if result.status != Some(0) || result.output_truncated {
     return None;
   }
   Some(result.stdout)
