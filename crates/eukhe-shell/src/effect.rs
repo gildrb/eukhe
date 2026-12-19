@@ -508,7 +508,7 @@ pub(crate) fn classify(
     // A word with `/` runs that file, whatever its name: the own
     // coreutils answer only a bare name. `export` with an operand
     // changes the environment, as an assignment does.
-    name if name.contains('/') || name == "export" => exec,
+    name if name.contains('/') => exec,
     "git" => git::classify(words),
     "sed" => sed::classify(sed),
     "find"
