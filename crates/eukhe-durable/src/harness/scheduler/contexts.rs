@@ -93,9 +93,6 @@ impl Inner {
     let Some(at) = at else {
       return;
     };
-    if state.closing {
-      return;
-    }
     let delay = (at - now).clamp(0.0, MAX_TIMER_DELAY);
     let this = self.this.clone();
     let timer = tokio::spawn(async move {
