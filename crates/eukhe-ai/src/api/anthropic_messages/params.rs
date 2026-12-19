@@ -14,8 +14,9 @@ use serde_json::json;
 
 use super::tags::{BlockType, Role, ThinkingType};
 use super::{
-  adaptive_only_thinking, billing, get_anthropic_compat, model_compat, supports_mid_convo_effort,
-  AnthropicOptions, AnthropicToolChoice, ADAPTIVE_TAG_EFFORT, CLAUDE_CODE_SYSTEM_PROMPT,
+  adaptive_only_thinking, billing, get_anthropic_compat, model_compat, supports_default_fallback,
+  supports_mid_convo_effort, AnthropicOptions, AnthropicToolChoice, ADAPTIVE_TAG_EFFORT,
+  CLAUDE_CODE_SYSTEM_PROMPT,
 };
 use crate::api::cache_breakpoints::{
   has_assistant_cache_breakpoint, has_cache_breakpoint, placed_marks,
@@ -823,7 +824,7 @@ fn get_beta_features(
   {
     features.push(INTERLEAVED_THINKING_BETA.into());
   }
-  if allowed_fallbacks(model).is_some() {
+  if allowed_fallbacks(model).is_some() || supports_default_fallback(model) {
     features.push(SERVER_SIDE_FALLBACK_BETA.into());
   }
   if supports_mid_convo_effort(model) {
@@ -1146,6 +1147,9 @@ pub(crate) fn build_params(
           .collect(),
       ),
     );
+  }
+  if allowed_fallbacks(model).is_none() && supports_default_fallback(model) {
+    params.insert("fallbacks".into(), JsonValue::String("default".into()));
   }
 
   Ok((params, recorded_effort))

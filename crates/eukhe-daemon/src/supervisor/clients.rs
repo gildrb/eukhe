@@ -53,35 +53,30 @@ pub(crate) fn client_command_payload(
 ) -> Result<(&'static str, Value)> {
   let type_name = command.wire_name();
   let mut payload = serde_json::to_value(command)?;
-  if let Some(object) = payload.as_object_mut() {
-    object.insert("clientId".to_string(), json!(client_id));
-    // The supervisor always attaches slim, like the TS supervisor's
-    // `attachClient`: summary and messages travel inside the snapshot.
-    // The client's OWN normalized capability set rides alongside as
-    // `clientCapabilities`: the worker echoes it into the attach
-    // result's `client.capabilities`, so the response the supervisor
-    // relays by bytes already carries the echo the supervisor used to
-    // patch into the parsed tree.
-    if let DaemonCommand::Attach { capabilities, .. }
-    | DaemonCommand::Reattach { capabilities, .. } = command
-    {
-      object.insert(
-        "capabilities".to_string(),
-        json!(["attach_snapshot", "event_sequence", "slim_attach"]),
-      );
-      object.insert(
-        "clientCapabilities".to_string(),
-        json!(crate::snapshot_stream::attach_client_capabilities(
-          capabilities.as_deref()
-        )),
-      );
-    }
-    // Create carries its fields under `config`; the worker reads them flat.
-    if let Some(config) = object.remove("config") {
-      if let Some(config) = config.as_object() {
-        for (key, value) in config {
-          object.insert(key.clone(), value.clone());
-        }
+  payload["clientId"] = json!(client_id);
+  // The supervisor always attaches slim, like the TS supervisor's
+  // `attachClient`: summary and messages travel inside the snapshot.
+  // The client's OWN normalized capability set rides alongside as
+  // `clientCapabilities`: the worker echoes it into the attach
+  // result's `client.capabilities`, so the response the supervisor
+  // relays by bytes already carries the echo the supervisor used to
+  // patch into the parsed tree.
+  if let DaemonCommand::Attach { capabilities, .. } | DaemonCommand::Reattach { capabilities, .. } =
+    command
+  {
+    payload["capabilities"] = json!(["attach_snapshot", "event_sequence", "slim_attach"]);
+    payload["clientCapabilities"] = json!(crate::snapshot_stream::attach_client_capabilities(
+      capabilities.as_deref()
+    ));
+  }
+  // Create carries its fields under `config`; the worker reads them flat.
+  if let Some(config) = payload
+    .as_object_mut()
+    .and_then(|object| object.remove("config"))
+  {
+    if let Some(config) = config.as_object() {
+      for (key, value) in config {
+        payload[key.clone()] = value.clone();
       }
     }
   }
@@ -95,7 +90,7 @@ impl Supervisor {
   /// acknowledgement. An already-completed stop needs no further start.
   async fn ensure_shutdown_if_owner(self: &Arc<Self>, connection_id: &str) {
     let is_shutdown_owner = self.shutdown_owner.lock().unwrap().as_deref() == Some(connection_id);
-    if is_shutdown_owner && self.shutting_down.load(Ordering::SeqCst) {
+    if is_shutdown_owner {
       self.ensure_shutdown_started().await;
     }
   }

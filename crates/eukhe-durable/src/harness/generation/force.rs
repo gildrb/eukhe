@@ -127,4 +127,19 @@ mod tests {
       )
     );
   }
+
+  #[test]
+  fn opus_5_5_has_no_native_forced_choice() {
+    let model = eukhe_ai::providers::all::get_builtin_model("anthropic", "claude-opus-5-5")
+      .expect("built-in Opus 5.5");
+    let forced = ForcedTool {
+      tool: "lookup".to_owned(),
+      retries: 2,
+    };
+    assert!(
+      !Forcing::of(forced, &model, Some(ThinkingLevel::High))
+        .escalation
+        .native
+    );
+  }
 }

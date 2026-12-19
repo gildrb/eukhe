@@ -262,6 +262,7 @@ pub(super) const OVERFLOW: &str = "prompt is too long: 250000 tokens > 200000 ma
 pub(super) const MANUAL: CompactionPolicy = CompactionPolicy {
   enabled: false,
   reserve_tokens: 1000.0,
+  trigger_tokens: None,
   keep_recent_tokens: 250.0,
   background: BackgroundMargin::Tokens(0.0),
   token_count: ThresholdTokens::Local,
@@ -273,6 +274,7 @@ pub(super) const MANUAL: CompactionPolicy = CompactionPolicy {
 pub(super) const BACKGROUND: CompactionPolicy = CompactionPolicy {
   enabled: true,
   reserve_tokens: 500.0,
+  trigger_tokens: None,
   keep_recent_tokens: 250.0,
   background: BackgroundMargin::Tokens(1000.0),
   token_count: ThresholdTokens::Local,
@@ -285,6 +287,7 @@ pub(super) const BACKGROUND: CompactionPolicy = CompactionPolicy {
 pub(super) const BLOCKING: CompactionPolicy = CompactionPolicy {
   enabled: true,
   reserve_tokens: 400.0,
+  trigger_tokens: None,
   keep_recent_tokens: 250.0,
   background: BackgroundMargin::Tokens(0.0),
   token_count: ThresholdTokens::Local,
@@ -328,6 +331,7 @@ pub(super) fn set_policy(setup: &ChatSetup, policy: CompactionPolicy) {
     settings.compaction = Some(PartialCompactionPolicy {
       enabled: Some(policy.enabled),
       reserve_tokens: Some(policy.reserve_tokens),
+      trigger_tokens: policy.trigger_tokens,
       keep_recent_tokens: Some(policy.keep_recent_tokens),
       background: Some(policy.background),
       token_count: Some(policy.token_count),

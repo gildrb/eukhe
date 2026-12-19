@@ -11,15 +11,19 @@ use eukhe_ai::utils::context_tokens::message_tokens;
 use eukhe_bend::rules::infer_threshold::Over;
 use eukhe_tokens::{Encoding, Tokenizer};
 use eukhe_types::pi_ai::{
-  AssistantMessage, IndexMap, JsonObject as PiJsonObject, Message, StopReason, SystemContent,
-  SystemMessage, TextContent, ToolResultMessage, Usage, UserContent, UserContentBlock, UserMessage,
+  AssistantContentBlock, AssistantMessage, IndexMap, JsonObject as PiJsonObject, Message,
+  StopReason, SystemContent, SystemMessage, TextContent, ThinkingContent, ToolResultMessage, Usage,
+  UserContent, UserContentBlock, UserMessage,
 };
 
-use super::{context_tokens, last_turn_tokens, plan, select_cut, serialize_conversation};
+use super::{
+  context_edits_without_thinking, context_tokens, last_turn_tokens, plan, select_cut,
+  serialize_conversation,
+};
 use crate::harness::agent::DEFAULT_COMPACTION_POLICY;
 use crate::harness::context::order_tool_results;
 use crate::harness::types::{BackgroundMargin, CompactionPolicy, ContextView};
-use crate::types::{ConversationId, EntryId, EntryRecord};
+use crate::types::{ContextEditAction, ConversationId, EntryId, EntryRecord};
 
 /// Text of exactly `tokens` `o200k_base` tokens (the tokenizer of a model
 /// the catalog names none for), starting with `label`: each ` the` is its
@@ -372,12 +376,12 @@ fn writes_a_transcript_truncates_tool_results_and_omits_system_messages_and_thin
     tool_result("c", "y".repeat(2500)),
   ];
   assert_eq!(
-        serialize_conversation(&messages),
-        format!(
-            "[User]: hello\n\n[Assistant]: sure\n\n[Assistant tool calls]: read(path=\"a.ts\")\n\n[Tool result]: {}\n\n[... 500 more characters truncated]",
-            "y".repeat(2000)
-        )
-    );
+    serialize_conversation(&messages),
+    format!(
+      "[User]: hello\n\n[Assistant]: sure\n\n[Assistant tool calls]: read(path=\"a.ts\")\n\n[Tool result]: {}\n\n[... 500 more characters truncated]",
+      "y".repeat(2000)
+    )
+  );
 }
 
 /// An answer whose request and answer the provider counted at `total`
@@ -395,11 +399,9 @@ fn counted_answer(content: &str, total: u64) -> Message {
   })
 }
 
-/// eukhe's policy (`compaction.*` defaults, a tenth of the window as the
-/// margin) on an 80k window: blocking above 63616, background above
-/// 55616, target 27808.
 const WINDOW: u64 = 80_000;
 const EUKHE: CompactionPolicy = CompactionPolicy {
+  trigger_tokens: None,
   keep_recent_tokens: 40_000.0,
   background: BackgroundMargin::WindowPercent(10.0),
   ..DEFAULT_COMPACTION_POLICY
@@ -585,4 +587,82 @@ fn serializes_checkpoints_like_the_ts_object_literals() {
       checkpoint
     );
   }
+}
+
+#[test]
+fn retained_active_context_omits_only_thinking_without_changing_raw_entries() {
+  let mut ids = Ids(0);
+  let summarized = ids.entry("pi.user", vec![user("old")], None);
+  let signed = AssistantContentBlock::Thinking(ThinkingContent {
+    thinking: "signed reasoning".into(),
+    thinking_signature: Some("signature".to_owned()),
+    redacted: None,
+  });
+  let redacted = AssistantContentBlock::Thinking(ThinkingContent {
+    thinking: "[Reasoning redacted]".into(),
+    thinking_signature: Some("encrypted".to_owned()),
+    redacted: Some(true),
+  });
+  let calling = ids.entry(
+    "pi.assistant",
+    vec![Message::Assistant(AssistantMessage {
+      content: vec![
+        faux_text("kept text"),
+        signed,
+        redacted,
+        faux_tool_call("read", PiJsonObject::new(), Some("call-1".to_owned())),
+      ],
+      stop_reason: StopReason::ToolUse,
+      ..faux_assistant_message(vec![], FauxAssistantMessageOptions::default())
+    })],
+    None,
+  );
+  let result = ids.entry(
+    "pi.tool-result",
+    vec![tool_result("call-1", "result")],
+    None,
+  );
+  let unchanged = ids.entry("pi.assistant", vec![answer("unchanged")], None);
+  let calling_id = calling.id;
+  let result_id = result.id;
+  let raw_assistant = calling.model.as_ref().unwrap()[0]
+    .as_assistant()
+    .unwrap()
+    .clone();
+  let expected = Message::Assistant(AssistantMessage {
+    content: vec![
+      faux_text("kept text"),
+      faux_tool_call("read", PiJsonObject::new(), Some("call-1".to_owned())),
+    ],
+    ..raw_assistant
+  });
+  let raw = vec![summarized, calling, result, unchanged];
+  let original = raw.clone();
+  let view = view(raw.clone(), None);
+  let edits = context_edits_without_thinking(&view, 1).expect("retained thinking edit");
+  assert_eq!(edits.len(), 1);
+  assert_eq!(edits[0].target, calling_id);
+  assert!(!edits.iter().any(|edit| edit.target == result_id));
+  let ContextEditAction::Replace { messages } = &edits[0].action else {
+    panic!("expected context replacement");
+  };
+  assert_eq!(messages, &vec![expected]);
+  assert!(view.contributions[2]
+    .iter()
+    .any(|message| { matches!(message.as_ref(), Message::ToolResult(_)) }));
+  assert_eq!(raw, original);
+  let Message::Assistant(raw_calling) = &original[1].model.as_ref().unwrap()[0] else {
+    panic!("expected raw assistant");
+  };
+  assert_eq!(raw_calling.content.len(), 4);
+  assert!(raw_calling.content.iter().any(|block| {
+    matches!(
+      block,
+      AssistantContentBlock::Thinking(ThinkingContent {
+        thinking_signature: Some(_),
+        redacted: Some(true),
+        ..
+      })
+    )
+  }));
 }

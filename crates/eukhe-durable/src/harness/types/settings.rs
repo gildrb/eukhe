@@ -185,12 +185,17 @@ pub struct PartialRetryPolicy {
 pub struct CompactionPolicy {
   /// Threshold and overflow compaction.
   pub enabled: bool,
-  /// The blocking threshold is `contextWindow - reserveTokens`: once a
-  /// turn's context (as the provider counted it) passed it, generation
-  /// blocks to compact before the next request. A request itself only
-  /// has to stay within the window.
+  /// Summary output reserve.
   #[serde(serialize_with = "eukhe_types::pi_ai::js_number::serialize")]
   pub reserve_tokens: f64,
+  /// Absolute context-token count where automatic compaction triggers.
+  /// `None` retains legacy `contextWindow - reserveTokens` behavior.
+  #[serde(
+    default,
+    skip_serializing_if = "Option::is_none",
+    serialize_with = "eukhe_types::pi_ai::js_number::option::serialize"
+  )]
+  pub trigger_tokens: Option<f64>,
   /// The most tokens of recent context a summary keeps verbatim. With a
   /// known window a compaction also keeps the context within half the
   /// size at which automatic compaction starts (`compaction::select_cut`).
@@ -262,12 +267,14 @@ pub enum BackgroundMargin {
 pub struct PartialCompactionPolicy {
   pub enabled: Option<bool>,
   pub reserve_tokens: Option<f64>,
+  pub trigger_tokens: Option<f64>,
   pub keep_recent_tokens: Option<f64>,
   pub background: Option<BackgroundMargin>,
   pub token_count: Option<ThresholdTokens>,
   pub max_request_ms: Option<f64>,
 }
 
+pub const DEFAULT_TRIGGER_TOKENS: f64 = 150_000.0;
 /// Default of `CompactionPolicy::max_request_ms`: five minutes, the
 /// stream-idle default; a summarization request may think silently and
 /// then summarize slowly, and it stays inside one hold of the budget's
@@ -522,5 +529,24 @@ impl ConversationStreamOptions {
     stream.cache_retention = self.cache_retention;
     options.deferred = self.deferred;
     options
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn old_policy_without_trigger_tokens_deserializes_as_legacy() {
+    let policy = crate::harness::agent::DEFAULT_COMPACTION_POLICY;
+    let mut value = serde_json::to_value(policy).expect("policy serializes");
+    value
+      .as_object_mut()
+      .expect("policy object")
+      .remove("triggerTokens");
+    let restored: CompactionPolicy =
+      serde_json::from_value(value).expect("old policy deserializes");
+    assert_eq!(restored.trigger_tokens, None);
+    assert_eq!(restored.reserve_tokens, policy.reserve_tokens);
   }
 }

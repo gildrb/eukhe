@@ -54,9 +54,6 @@ impl Batch {
 }
 
 fn permutation(before: &[JsonValue], after: &[JsonValue]) -> Option<Vec<usize>> {
-  if before.len() != after.len() {
-    return None;
-  }
   // Each identity heads a chain in original order, sharing one allocation.
   let mut positions = HashMap::new();
   let mut next = vec![None; before.len()];

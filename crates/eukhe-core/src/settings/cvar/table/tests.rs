@@ -52,6 +52,7 @@ fn populated() -> Settings {
     compaction: Some(CompactionSettings {
       enabled: Some(true),
       reserve_tokens: Some(1),
+      trigger_tokens: Some(1),
       keep_recent_tokens: Some(1),
       agent_callable: Some(true),
       provider_token_count: Some(true),

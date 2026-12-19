@@ -558,9 +558,9 @@ pub fn harness_settings(manager: &SettingsManager) -> HarnessSettings {
     stream_retries: Some(manager.get_model_stream_retries()),
     compaction: Some(PartialCompactionPolicy {
       enabled: Some(manager.get_compaction_enabled()),
-      reserve_tokens: Some(u64_to_f64(manager.get_compaction_reserve_tokens())),
+      reserve_tokens: manager.get_compaction_reserve_tokens_opt().map(u64_to_f64),
+      trigger_tokens: manager.get_compaction_trigger_tokens_opt().map(u64_to_f64),
       keep_recent_tokens: Some(u64_to_f64(manager.get_compaction_keep_recent_tokens())),
-      // Early compaction: a background compaction starts once a turn
       // reaches a tenth of the model's context window below the
       // blocking threshold (`contextWindow - reserveTokens`), so it
       // runs beside the next request instead of blocking it
@@ -716,6 +716,7 @@ mod tests {
       CompactionPolicy {
         enabled: false,
         reserve_tokens: 1000.0,
+        trigger_tokens: None,
         keep_recent_tokens: 2000.0,
         background: BackgroundMargin::WindowPercent(10.0),
         token_count: ThresholdTokens::Provider,

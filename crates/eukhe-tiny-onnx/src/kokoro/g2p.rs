@@ -109,14 +109,13 @@ impl Lexicon {
     }
     let mut sentences = Vec::new();
     let mut current = String::new();
-    let last = pieces.len().saturating_sub(1);
-    for (index, (piece, phonemes)) in pieces.iter().zip(&phonemes).enumerate() {
+    for (piece, phonemes) in pieces.iter().zip(&phonemes) {
       current.push_str(phonemes);
       if piece.space_after && !current.is_empty() && !current.ends_with(' ') {
         current.push(' ');
       }
       if let Token::Punctuation(mark) = piece.token {
-        if SENTENCE_ENDS.contains(mark) && (piece.space_after || index == last) {
+        if SENTENCE_ENDS.contains(mark) && piece.space_after {
           push_sentence(&mut sentences, &mut current);
         }
       }
@@ -406,7 +405,7 @@ fn read_number(chars: &[char], index: &mut usize) -> Number {
   while let Some(&character) = chars.get(*index) {
     if character.is_ascii_digit() {
       digits.push(character);
-    } else if character == ',' && digit_at(*index + 1) && !digits.is_empty() {
+    } else if character == ',' && digit_at(*index + 1) {
       form = NumberForm::Grouped;
     } else {
       break;

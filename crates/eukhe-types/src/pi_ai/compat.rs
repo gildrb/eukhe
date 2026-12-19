@@ -304,6 +304,10 @@ pub struct AnthropicMessagesCompat {
   /// Models Anthropic accepts in `fallbacks` for server-side refusal fallback.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub allowed_fallback_models: Option<Vec<AnthropicAllowedFallbackModel>>,
+  /// Whether to opt into Anthropic's recommended server-side fallback. Default: false.
+  /// A non-empty explicit fallback list takes precedence over this flag.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub default_server_side_fallback: Option<bool>,
 }
 
 /// Compatibility settings for Amazon Bedrock models.

@@ -165,6 +165,9 @@ declarations! {
     /// The Harness's `DEFAULT_COMPACTION_POLICY.reserve_tokens` (TS
     /// `DEFAULT_COMPACTION_SETTINGS`).
     COMPACTION_RESERVE_TOKENS: "compaction.reserveTokens" Local [persist] Nat(16_384);
+    /// Absolute context-token count where automatic compaction triggers.
+    /// Customized `reserveTokens` keeps its legacy window-relative reserve.
+    COMPACTION_TRIGGER_TOKENS: "compaction.triggerTokens" Local [persist] Nat(150_000);
     /// Twice the Harness's `DEFAULT_COMPACTION_POLICY.keep_recent_tokens`
     /// (20,000), in tokens as the provider counts them. A compaction keeps at
     /// most this much of the newest conversation, and with a known window at

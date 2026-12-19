@@ -2,29 +2,32 @@
 
 use std::sync::Arc;
 
-use eukhe_ai::providers::faux::{faux_tool_call, RegisterFauxProviderOptions};
+use eukhe_ai::providers::faux::{
+  faux_text, faux_thinking, faux_tool_call, RegisterFauxProviderOptions,
+};
 use eukhe_chord::json::JsonValue;
 use eukhe_types::pi_ai::{
-  CacheRetention, JsonObject as PiJsonObject, Message, StopReason, SystemMessage,
+  AssistantContentBlock, CacheRetention, JsonObject as PiJsonObject, Message, StopReason,
+  SystemMessage,
 };
 
 use super::{
   answer, compact, doc, first_user_text, gated, history, input_tokens, kinds, live, open, result,
   script, set_policy, status_of, submission, submission_id, submit, summary, text, text_tool, turn,
-  user_text, with_stop, OpenOptions, MANUAL,
+  user_text, with_stop, Chat, OpenOptions, MANUAL,
 };
 use crate::harness::provider::{ProviderState, PROVIDER_DOC};
 use crate::harness::tests::chat_support::{
   all_entries, chat_setup, open_chat, tools_named, wait_for, OpenChat,
 };
-use crate::harness::tests::support::{add_tool, context};
+use crate::harness::tests::support::{add_tool, context, tool_result, user};
 use crate::harness::tests::task_support::{deferred, settled};
 use crate::harness::types::{
   AgentChange, CompactionPolicy, CompactionResult, ConversationAbortOptions, FieldChange,
   SubmissionAbort, ToolsChange,
 };
 use crate::storage::MemoryStorage;
-use crate::types::{SubmissionStatus, TaskOutcome, TaskState};
+use crate::types::{EntryDraft, EntryId, EntryRecord, SubmissionStatus, TaskOutcome, TaskState};
 
 fn role(message: &Message) -> &'static str {
   match message {
@@ -80,9 +83,9 @@ async fn places_the_summary_at_once_when_idle_and_keeps_raw_history() {
   assert_eq!(placed.state.entry(), Some(marker.id));
   let wrapped = user_text(marker.model.as_ref().and_then(|model| model.first()));
   assert_eq!(
-        wrapped,
-        "The conversation history before this point was compacted into the following summary:\n\n<summary>\nSUMMARY\n</summary>"
-    );
+    wrapped,
+    "The conversation history before this point was compacted into the following summary:\n\n<summary>\nSUMMARY\n</summary>"
+  );
 
   // The model context is the summary followed by the kept entries.
   let view = chat
@@ -130,6 +133,140 @@ async fn places_the_summary_at_once_when_idle_and_keeps_raw_history() {
     panic!("a system message");
   };
   assert_eq!(section(system, "preamble"), Some("You are helpful."));
+  chat.harness.close(context()).await.unwrap();
+}
+
+async fn retained_thinking_history(chat: &Chat) -> [EntryRecord; 6] {
+  let id = chat.id();
+  chat
+    .root
+    .commit(
+      move |tx| async move {
+        let append = |kind: &str, message: Message| {
+          let kind = kind.to_owned();
+          async {
+            tx.append_entry(
+              id,
+              EntryDraft {
+                model: Some(vec![message]),
+                ..EntryDraft::new(kind)
+              },
+            )
+            .await
+          }
+        };
+        let old_user = append("pi.user", user(&text("old", 1000)).into()).await?;
+        let old_answer = append("pi.assistant", answer(&text("old answer", 1000)).into()).await?;
+        let retained_user = append("pi.user", user("retained").into()).await?;
+        let calling = append(
+          "pi.assistant",
+          with_stop(
+            vec![
+              faux_text("kept text"),
+              faux_thinking("signed reasoning"),
+              faux_tool_call("read", PiJsonObject::new(), Some("call-1".to_owned())),
+            ],
+            StopReason::ToolUse,
+          )
+          .into(),
+        )
+        .await?;
+        let result = append(
+          "pi.tool-result",
+          tool_result("call-1", Some("result")).into(),
+        )
+        .await?;
+        let final_answer = append("pi.assistant", answer("after").into()).await?;
+        Ok([
+          old_user,
+          old_answer,
+          retained_user,
+          calling,
+          result,
+          final_answer,
+        ])
+      },
+      context(),
+    )
+    .await
+    .unwrap()
+}
+
+fn assert_stored_history(
+  before: &[EntryRecord],
+  after: &[EntryRecord],
+  retained_user: EntryId,
+  calling: EntryId,
+) {
+  assert_eq!(after[..before.len()], before[..]);
+  let marker = after.last().unwrap();
+  assert_eq!(marker.head, Some(retained_user));
+  assert!(marker
+    .edits
+    .as_ref()
+    .is_some_and(|edits| { edits.iter().any(|edit| edit.target == calling) }));
+  let raw_calling = before
+    .iter()
+    .find(|entry| entry.id == calling)
+    .and_then(|entry| entry.model.as_deref())
+    .and_then(|messages| messages.first())
+    .and_then(Message::as_assistant)
+    .expect("raw calling assistant");
+  assert!(raw_calling
+    .content
+    .iter()
+    .any(|block| { matches!(block, AssistantContentBlock::Thinking(_)) }));
+}
+
+fn assert_replayed_request(request: &[Message]) {
+  assert!(request.iter().all(|message| {
+    !message.as_assistant().is_some_and(|assistant| {
+      assistant
+        .content
+        .iter()
+        .any(|block| matches!(block, AssistantContentBlock::Thinking(_)))
+    })
+  }));
+  let assistant_index = request
+    .iter()
+    .position(|message| {
+      message.as_assistant().is_some_and(|assistant| {
+        assistant.content.iter().any(
+          |block| matches!(block, AssistantContentBlock::ToolCall(call) if call.id == "call-1"),
+        )
+      })
+    })
+    .expect("retained tool call");
+  let replayed = request[assistant_index].as_assistant().unwrap();
+  assert!(replayed.content.iter().any(|block| {
+    matches!(block, AssistantContentBlock::Text(text) if text.text.as_ref() == "kept text")
+  }));
+  let Message::ToolResult(replayed_result) = &request[assistant_index + 1] else {
+    panic!("tool result follows its call");
+  };
+  assert_eq!(replayed_result.tool_call_id, "call-1");
+}
+
+#[tokio::test]
+async fn compaction_strips_retained_thinking_only_from_active_replay() {
+  let chat = open(OpenOptions::default()).await;
+  let records = retained_thinking_history(&chat).await;
+  let [_, _, retained_user, calling, _, _] = records;
+  let before = all_entries(&chat.root, context()).await.unwrap();
+  chat.faux.summary(summary("SUMMARY"));
+  let outcome = result(&chat, compact(&chat, None).await).await;
+  let placed = submission(&chat, submission_id(&outcome))
+    .await
+    .wait(context())
+    .await
+    .unwrap();
+  assert_eq!(placed.state.status(), SubmissionStatus::Done);
+
+  let after = all_entries(&chat.root, context()).await.unwrap();
+  assert_stored_history(&before, &after, retained_user.id, calling.id);
+
+  turn(&chat, "next", "done").await;
+  assert_replayed_request(&chat.faux.last_agent_messages());
   chat.harness.close(context()).await.unwrap();
 }
 

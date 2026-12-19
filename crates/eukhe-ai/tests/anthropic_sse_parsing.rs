@@ -120,6 +120,51 @@ fn betas(captured: &Captured) -> Vec<String> {
 }
 
 #[tokio::test]
+async fn default_fallback_sends_scalar_and_beta_for_opus_5_5() {
+  let model = get("anthropic", "claude-opus-5-5");
+  let (options, captured) = fake_client_options(MockResponse::sse(sse_of(&minimal_events())));
+  let _ = collect(stream_anthropic(&model, &hello_context(), options)).await;
+
+  let request = &requests(&captured)[0];
+  assert_eq!(request.body["fallbacks"], json!("default"));
+  assert!(betas(&captured).contains(&"server-side-fallback-2026-07-01".to_owned()));
+}
+
+#[tokio::test]
+async fn explicit_fallback_array_takes_precedence_over_default() {
+  let mut value = to_json(&get("anthropic", "claude-opus-5-5"));
+  value["compat"] = json!({
+    "defaultServerSideFallback": true,
+    "allowedFallbackModels": [{
+      "provider": "anthropic",
+      "model": "claude-opus-4-8",
+      "cost": { "input": 5, "output": 25, "cacheRead": 0.5, "cacheWrite": 6.25 }
+    }]
+  });
+  let model: Model = serde_json::from_value(value).expect("model");
+  let (options, captured) = fake_client_options(MockResponse::sse(sse_of(&minimal_events())));
+  let _ = collect(stream_anthropic(&model, &hello_context(), options)).await;
+
+  let request = &requests(&captured)[0];
+  assert_eq!(
+    request.body["fallbacks"],
+    json!([{ "model": "claude-opus-4-8" }])
+  );
+  assert!(betas(&captured).contains(&"server-side-fallback-2026-07-01".to_owned()));
+}
+
+#[tokio::test]
+async fn unsupported_model_omits_default_fallback_and_beta() {
+  let model = get("anthropic", "claude-haiku-5-5");
+  let (options, captured) = fake_client_options(MockResponse::sse(sse_of(&minimal_events())));
+  let _ = collect(stream_anthropic(&model, &hello_context(), options)).await;
+
+  let request = &requests(&captured)[0];
+  assert!(request.body.get("fallbacks").is_none());
+  assert!(!betas(&captured).contains(&"server-side-fallback-2026-07-01".to_owned()));
+}
+
+#[tokio::test]
 async fn keeps_signed_thinking_replayable_when_a_proxy_relabels_the_model() {
   // Regression test for earendil-works/pi#9188.
   let model = get("anthropic", "claude-opus-5");
@@ -185,6 +230,71 @@ async fn uses_a_returned_fallback_model_for_cost_attribution() {
     "{}",
     result.usage.cost.output
   );
+}
+
+#[tokio::test]
+async fn unknown_default_fallback_marks_requested_model_cost_as_estimate() {
+  let mut value = to_json(&get("anthropic", "claude-opus-5-5"));
+  value["compat"]["defaultServerSideFallback"] = json!(true);
+  let model: Model = serde_json::from_value(value).expect("model");
+  let result = run(
+    &model,
+    &hello_context(),
+    response_model_sse(
+      "server-selected-fallback",
+      &json!({ "type": "text", "text": "done" }),
+    ),
+  )
+  .await;
+
+  assert_eq!(
+    result.response_model.as_deref(),
+    Some("server-selected-fallback")
+  );
+  assert!(result.diagnostics.as_ref().is_some_and(|diagnostics| {
+    diagnostics.iter().any(|diagnostic| {
+      diagnostic.kind
+        == eukhe_types::pi_ai::DiagnosticKind::Other(
+          "anthropic_fallback_pricing_unknown".to_owned(),
+        )
+        && diagnostic.details.as_ref().is_some_and(|details| {
+          details.get("costKnown") == Some(&json!(false))
+            && details.get("costBasis") == Some(&json!("requested_model_estimate"))
+        })
+    })
+  }));
+}
+
+#[tokio::test]
+async fn fallback_price_from_other_provider_is_not_used() {
+  let mut value = to_json(&get("anthropic", "claude-opus-5-5"));
+  value["compat"] = json!({
+    "defaultServerSideFallback": true,
+    "allowedFallbackModels": [{
+      "provider": "other-provider",
+      "model": "server-selected-fallback",
+      "cost": { "input": 3, "output": 5, "cacheRead": 0, "cacheWrite": 0 }
+    }]
+  });
+  let model: Model = serde_json::from_value(value).expect("model");
+  let result = run(
+    &model,
+    &hello_context(),
+    response_model_sse(
+      "server-selected-fallback",
+      &json!({ "type": "text", "text": "done" }),
+    ),
+  )
+  .await;
+
+  assert!(result.diagnostics.as_ref().is_some_and(|diagnostics| {
+    diagnostics.iter().any(|diagnostic| {
+      diagnostic.kind
+        == eukhe_types::pi_ai::DiagnosticKind::Other(
+          "anthropic_fallback_pricing_unknown".to_owned(),
+        )
+    })
+  }));
 }
 
 #[tokio::test]

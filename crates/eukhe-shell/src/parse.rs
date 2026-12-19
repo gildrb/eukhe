@@ -422,12 +422,10 @@ fn assignment(word: &Word) -> Result<Option<Assign>, Unsupported> {
     return Ok(None);
   }
   let mut parts = Vec::with_capacity(word.parts.len());
-  if !value.is_empty() {
-    parts.push(Part::Lit {
-      text: value.to_string(),
-      quoting: Quoting::Bare,
-    });
-  }
+  parts.push(Part::Lit {
+    text: value.to_string(),
+    quoting: Quoting::Bare,
+  });
   parts.extend(word.parts[1..].iter().cloned());
   Ok(Some(Assign {
     name: name.to_string(),

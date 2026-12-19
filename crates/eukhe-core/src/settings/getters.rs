@@ -218,10 +218,35 @@ impl SettingsManager {
     self.cvars().bool(&table::COMPACTION_ENABLED)
   }
 
-  /// `compaction.reserveTokens`.
+  /// `compaction.reserveTokens` as explicitly set, including an explicit
+  /// value equal to the default.
+  #[must_use]
+  pub fn get_compaction_reserve_tokens_opt(&self) -> Option<u64> {
+    self
+      .cvars()
+      .layered(&table::COMPACTION_RESERVE_TOKENS)
+      .and_then(|value| value.as_u64())
+  }
+
+  /// `compaction.reserveTokens`, resolved with its default.
   #[must_use]
   pub fn get_compaction_reserve_tokens(&self) -> u64 {
     self.cvars().nat(&table::COMPACTION_RESERVE_TOKENS)
+  }
+
+  /// `compaction.triggerTokens` as explicitly set.
+  #[must_use]
+  pub fn get_compaction_trigger_tokens_opt(&self) -> Option<u64> {
+    self
+      .cvars()
+      .layered(&table::COMPACTION_TRIGGER_TOKENS)
+      .and_then(|value| value.as_u64())
+  }
+
+  /// `compaction.triggerTokens`, resolved with its default.
+  #[must_use]
+  pub fn get_compaction_trigger_tokens(&self) -> u64 {
+    self.cvars().nat(&table::COMPACTION_TRIGGER_TOKENS)
   }
 
   /// `compaction.keepRecentTokens`.

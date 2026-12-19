@@ -264,7 +264,7 @@ pub(crate) fn js_date_from_json(value: &JsonValue) -> f64 {
 ///
 /// `RangeError: Invalid time value` for an invalid date.
 pub(crate) fn to_iso_string(time_ms: f64) -> Result<String, ErrorObject> {
-  if !time_ms.is_finite() || time_ms.abs() > 8.64e15 {
+  if !(-8.64e15..=8.64e15).contains(&time_ms) {
     return Err(ErrorObject::named("RangeError", "Invalid time value"));
   }
   #[allow(

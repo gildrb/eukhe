@@ -22,7 +22,7 @@ use crate::types::{
   AssistantMessage, DoneReason, Model, ProviderHeaders, ProviderStreamOptions, SimpleStreamOptions,
   TranscriptContext,
 };
-use crate::utils::diagnostics::{thrown, ErrorObject, Thrown};
+use crate::utils::diagnostics::{thrown, Thrown};
 use crate::utils::error_body::provider_error_display;
 use crate::utils::event_stream::AssistantMessageEventStream;
 use crate::utils::pi_user_agent::get_pi_user_agent;
@@ -61,12 +61,6 @@ fn create_client(
   );
   let config = resolve_azure_config(&model.base_url, azure, options.stream.request.env.as_ref())
     .map_err(thrown)?;
-  if config.api_version.is_empty() {
-    return Err(ErrorObject::new(
-            "The OPENAI_API_VERSION environment variable is missing or empty; either provide it, or instantiate the AzureOpenAI client with an apiVersion option, like new AzureOpenAI({ apiVersion: 'My API Version' }).",
-        )
-        .thrown());
-  }
   Ok(OpenAiClient::new(OpenAiClientConfig {
     kind: OpenAiClientKind::AzureOpenAI,
     api_key: api_key.to_owned(),

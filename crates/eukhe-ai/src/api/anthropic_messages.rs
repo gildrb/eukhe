@@ -220,6 +220,16 @@ pub(crate) fn model_compat(model: &Model) -> Option<&AnthropicMessagesCompat> {
   }
 }
 
+/// Whether this model opts into Anthropic's default server-side fallback.
+pub(crate) fn supports_default_fallback(model: &Model) -> bool {
+  model_compat(model).and_then(|compat| compat.default_server_side_fallback) == Some(true)
+}
+
+/// Whether native forced tool choice is rejected by this model.
+pub(crate) fn rejects_forced_tool_choice(model: &Model) -> bool {
+  crate::quirks::Quirks::of(model).tool_choice_native() == Some(false)
+}
+
 /// TS `getAnthropicCompat`: compat flags with their defaults.
 #[allow(clippy::struct_excessive_bools)] // Mirrors the TS compat object.
 pub(crate) struct ResolvedCompat {
@@ -762,16 +772,17 @@ fn stream_simple_sharing(
   // extended thinking (`thinking: {type: "enabled"}`), so such a request
   // omits it, with a warning; adaptive thinking accepts it.
   let manual = manual_thinking(model, options.reasoning);
+  let unsupported = rejects_forced_tool_choice(model);
   let tool_choice = options
     .tool_choice
     .as_ref()
     .and_then(|choice| match choice {
       ToolChoice::Auto => Some(AnthropicToolChoice::Auto),
       ToolChoice::None => Some(AnthropicToolChoice::None),
-      ToolChoice::Required | ToolChoice::Tool(_) if manual => {
+      ToolChoice::Required | ToolChoice::Tool(_) if manual || unsupported => {
         tracing::warn!(
             model = %model.id,
-            "manual extended thinking rejects a forced tool choice: the request omits it"
+            "this model rejects a forced tool choice: the request omits it"
         );
         None
       }

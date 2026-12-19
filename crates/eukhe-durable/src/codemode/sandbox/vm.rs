@@ -506,7 +506,7 @@ fn serve(
   let mut next_seq: u64 = 1;
   let mut early: BTreeMap<u64, VmDelivery> = BTreeMap::new();
   while let Ok(VmCommand::Deliver(delivery)) = commands.recv() {
-    if delivery.seq < next_seq || early.contains_key(&delivery.seq) {
+    if delivery.seq < next_seq {
       let error = VmError::OutOfOrder {
         id: delivery.id,
         seq: delivery.seq,

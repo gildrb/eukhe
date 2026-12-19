@@ -575,10 +575,12 @@ fn sender_endpoint_from_summary(summary: &Value, client_id: &str) -> Value {
           .unwrap_or_else(|| json!("top-level")),
       "clientId": client_id,
   });
-  if let Some(name) = summary.get("sessionName").and_then(Value::as_str) {
-    if !name.is_empty() {
-      sender["sessionName"] = json!(name);
-    }
+  if let Some(name) = summary
+    .get("sessionName")
+    .and_then(Value::as_str)
+    .filter(|name| !name.is_empty())
+  {
+    sender["sessionName"] = json!(name);
   }
   // The durable parent edge rides the supervisor-routed endpoint too (the
   // peer transport's sender block already carries it), so the receiving
@@ -654,6 +656,11 @@ mod tests {
     assert!(root.get("parentSessionId").is_none());
     assert!(root.get("parentSessionPath").is_none());
     assert!(root.get("parentActiveSessionId").is_none());
+    assert_eq!(sender["sessionName"], "kid");
+    let empty = sender_endpoint_from_summary(&json!({ "sessionName": "" }), "client-1");
+    assert!(empty.get("sessionName").is_none());
+    let missing = sender_endpoint_from_summary(&json!({}), "client-1");
+    assert!(missing.get("sessionName").is_none());
   }
 
   fn resident(worker_id: &str) -> Arc<ResidentWorker> {

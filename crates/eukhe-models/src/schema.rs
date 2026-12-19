@@ -239,7 +239,7 @@ fn validate_entry(entry: &CatalogModelSchema) -> Result<(), EntryDefect> {
     entry.cost.cache_write,
   ] {
     let value = cost.as_f64();
-    if !value.is_finite() || !(0.0..=1_000_000.0).contains(&value) {
+    if !(0.0..=1_000_000.0).contains(&value) {
       return Err(EntryDefect::CostOutOfRange);
     }
   }

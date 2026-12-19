@@ -189,10 +189,6 @@ pub(crate) async fn connect_websocket(
 
   let socket = constructor(url, headers_to_record(headers), env)?;
   let mut listener = socket.listen();
-  if signal.is_some_and(AbortSignal::aborted) {
-    close_websocket_silently(socket.as_ref(), 1000, "aborted");
-    return Err(aborted_error());
-  }
   let timeout = timeout_wait(connect_timeout_ms);
   tokio::pin!(timeout);
   let outcome = loop {

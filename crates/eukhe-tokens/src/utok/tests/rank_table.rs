@@ -22,6 +22,13 @@ fn parses_empty_slots_duplicate_entries_and_short_long_boundaries() {
   let abc_rank = u32::try_from(tokens.len() - 1).unwrap();
   assert_eq!(table.rank(b"abc"), Some(abc_rank));
   assert_eq!(table.rank(b""), None);
+  let mut empty = Vec::new();
+  table.encode_piece(b"", &mut empty);
+  assert_eq!(empty, Vec::<u32>::new());
+  PieceMemo::with(|memo| {
+    assert_eq!(table.count_piece(b"", memo), 0);
+    assert_eq!(table.count_merged(b"", memo), 0);
+  });
   assert_eq!(table.rank(b"acb"), None);
   assert_eq!(table.max_token_len, 128);
   let mut encoded = Vec::new();

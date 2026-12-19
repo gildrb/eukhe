@@ -245,27 +245,78 @@ impl WireUsage {
   }
 }
 
-/// The model that bills the response: an allowed fallback model the
-/// server answered with bills at its own cost; anything else bills as the
-/// requested model.
-fn billed_model<'a>(model: &'a Model, response_model: Option<&str>) -> Cow<'a, Model> {
-  response_model
-    .filter(|response_model| *response_model != model.id.as_ref())
-    .and_then(|response_model| {
-      let fallback = model_compat(model)?
+/// Whether the request opts into a server-side fallback.
+fn fallback_requested(model: &Model) -> bool {
+  model_compat(model).is_some_and(|compat| {
+    compat.default_server_side_fallback == Some(true)
+      || compat
         .allowed_fallback_models
-        .as_ref()?
+        .as_ref()
+        .is_some_and(|models| !models.is_empty())
+  })
+}
+
+/// The model that bills the response and whether its price is unknown because
+/// Anthropic selected an unlisted fallback. The numeric cost remains an
+/// explicitly marked requested-model estimate in that case.
+fn billed_model<'a>(
+  model: &'a Model,
+  response_model: Option<&str>,
+) -> (Cow<'a, Model>, Option<String>) {
+  let Some(response_model) =
+    response_model.filter(|response_model| *response_model != model.id.as_ref())
+  else {
+    return (Cow::Borrowed(model), None);
+  };
+  if !fallback_requested(model) {
+    return (Cow::Borrowed(model), None);
+  }
+  let fallback = model_compat(model)
+    .and_then(|compat| compat.allowed_fallback_models.as_ref())
+    .and_then(|models| {
+      models
         .iter()
-        .find(|fallback| fallback.provider == model.provider && fallback.model == response_model)?;
-      Some(Cow::Owned(Model {
+        .find(|fallback| fallback.provider == model.provider && fallback.model == response_model)
+    });
+  match fallback {
+    Some(fallback) => (
+      Cow::Owned(Model {
         id: Arc::from(response_model),
         cost: fallback.cost.clone(),
         ..model.clone()
-      }))
-    })
-    .unwrap_or(Cow::Borrowed(model))
+      }),
+      None,
+    ),
+    None => (Cow::Borrowed(model), Some(response_model.to_owned())),
+  }
 }
 
+/// The diagnostic for a server-selected fallback with no configured price.
+fn unknown_fallback_diagnostic(model: &Model, response_model: &str) -> AssistantMessageDiagnostic {
+  let mut details = JsonObject::new();
+  details.insert(
+    "reason".into(),
+    JsonValue::String("no_explicit_fallback_price".into()),
+  );
+  details.insert(
+    "requestedModel".into(),
+    JsonValue::String(model.id.as_ref().to_owned()),
+  );
+  details.insert(
+    "responseModel".into(),
+    JsonValue::String(response_model.to_owned()),
+  );
+  details.insert("costKnown".into(), JsonValue::Bool(false));
+  details.insert(
+    "costBasis".into(),
+    JsonValue::String("requested_model_estimate".into()),
+  );
+  AssistantMessageDiagnostic {
+    kind: DiagnosticKind::Other("anthropic_fallback_pricing_unknown".into()),
+    error: None,
+    details: Some(details),
+  }
+}
 /// Any `message_stop` satisfies the stream, even before a repeated start.
 enum MessagePhase {
   BeforeStart,
@@ -282,6 +333,8 @@ struct EventFold<'a> {
   output: &'a mut AssistantMessage,
   /// The model whose prices bill the usage ([`billed_model`]).
   usage_model: Cow<'a, Model>,
+  /// A server-selected fallback whose price is not configured locally.
+  unknown_fallback_model: Option<String>,
   input_transformations: Option<Vec<JsonValue>>,
   scratch: BlockScratch,
   stream: &'a AssistantMessageEventStream,
@@ -331,7 +384,20 @@ impl EventFold<'_> {
     if response_model != Some(self.model.id.as_ref()) {
       self.output.response_model = response_model.map(str::to_owned);
     }
-    self.usage_model = billed_model(self.model, response_model);
+    let (usage_model, unknown_fallback_model) = billed_model(self.model, response_model);
+    self.usage_model = usage_model;
+    self.unknown_fallback_model = unknown_fallback_model;
+    if let Some(response_model) = &self.unknown_fallback_model {
+      let diagnostic = unknown_fallback_diagnostic(self.model, response_model);
+      let already_recorded = self
+        .output
+        .diagnostics
+        .as_ref()
+        .is_some_and(|diagnostics| diagnostics.contains(&diagnostic));
+      if !already_recorded {
+        append_assistant_message_diagnostic(self.output, diagnostic);
+      }
+    }
     let Some(usage) = message.get("usage") else {
       return Err(type_error("input_tokens"));
     };
@@ -598,6 +664,7 @@ pub(crate) async fn consume(
     current_tools,
     output,
     usage_model: Cow::Borrowed(model),
+    unknown_fallback_model: None,
     input_transformations: None,
     scratch: BlockScratch::default(),
     stream,

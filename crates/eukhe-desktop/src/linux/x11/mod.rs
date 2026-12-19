@@ -569,7 +569,7 @@ impl X11 {
       pid,
       bounds: placed,
       focus: match focused {
-        Some(focus) if focus == top.client.0 || self.is_within(focus, top.client) => Focus::Focused,
+        Some(focus) if self.is_within(focus, top.client) => Focus::Focused,
         Some(_) | None => Focus::Unfocused,
       },
     })

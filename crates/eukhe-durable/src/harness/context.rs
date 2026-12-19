@@ -387,7 +387,7 @@ fn lead_with_system(
   }) else {
     return messages;
   };
-  if index > 0 && matches!(messages[index].as_ref(), Message::System(_)) {
+  if matches!(messages[index].as_ref(), Message::System(_)) {
     messages[..=index].rotate_right(1);
   }
   messages

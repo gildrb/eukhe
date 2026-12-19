@@ -933,6 +933,7 @@ async fn treats_silent_overflow_as_an_ordinary_answer(responses: Vec<AssistantMe
   chat.set_policy(CompactionPolicy {
     enabled: true,
     reserve_tokens: -100_000.0,
+    trigger_tokens: None,
     keep_recent_tokens: 150.0,
     background: BackgroundMargin::Tokens(0.0),
     token_count: ThresholdTokens::Local,
@@ -982,6 +983,7 @@ async fn a_length_stop_that_fills_a_window_too_small_to_compact_fails_with_its_r
   chat.set_policy(CompactionPolicy {
     enabled: true,
     reserve_tokens: -100_000.0,
+    trigger_tokens: None,
     keep_recent_tokens: 150.0,
     background: BackgroundMargin::Tokens(0.0),
     token_count: ThresholdTokens::Local,

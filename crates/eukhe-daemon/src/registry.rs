@@ -722,7 +722,7 @@ pub(crate) fn selector_matches(candidate: &str, suffix: &str) -> bool {
   let normalize = |value: &str| -> String { value.replace('-', "").to_lowercase() };
   let candidate = normalize(candidate);
   let suffix = normalize(suffix);
-  !candidate.is_empty() && !suffix.is_empty() && candidate.ends_with(&suffix)
+  !suffix.is_empty() && candidate.ends_with(&suffix)
 }
 
 #[cfg(test)]
@@ -793,6 +793,14 @@ mod tests {
       .await;
     assert_eq!(second.epoch, 2);
     assert!(registry.get("abc123def456").await.is_none());
+  }
+
+  #[test]
+  fn selector_rejects_empty_suffix_and_candidate() {
+    assert!(!selector_matches("", "abc"));
+    assert!(!selector_matches("abc", ""));
+    assert!(!selector_matches("", ""));
+    assert!(selector_matches("abc123", "123"));
   }
 
   #[tokio::test]

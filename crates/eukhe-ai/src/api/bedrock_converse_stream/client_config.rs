@@ -96,9 +96,6 @@ fn get_configured_bedrock_credentials(env: Option<&ProviderEnv>) -> Option<AwsCr
 /// runtime endpoint host, `/^bedrock-runtime(?:-fips)?\.([a-z0-9-]+)\.amazonaws\.com(?:\.cn)?$/`
 /// (the compiled core's [`aws_text::endpoint_region`]).
 pub(crate) fn get_standard_bedrock_endpoint_region(base_url: &str) -> Option<String> {
-  if base_url.is_empty() {
-    return None;
-  }
   let url = url::Url::parse(base_url).ok()?;
   let hostname = url.host_str()?.to_lowercase();
   aws_text::endpoint_region(&hostname)
@@ -211,4 +208,20 @@ pub(crate) fn resolve_client_config(
     auth_scheme_preference,
     request_handler,
   })
+}
+
+#[cfg(test)]
+mod tests {
+  use super::{get_standard_bedrock_endpoint_region, should_use_explicit_bedrock_endpoint};
+
+  #[test]
+  fn empty_base_url_uses_the_explicit_endpoint() {
+    let endpoint_region = get_standard_bedrock_endpoint_region("");
+    assert_eq!(endpoint_region, None);
+    assert!(should_use_explicit_bedrock_endpoint(
+      endpoint_region.as_deref(),
+      None,
+      false,
+    ));
+  }
 }

@@ -196,7 +196,6 @@ impl AgentCronJobStore {
       for (index, job) in jobs.iter_mut().enumerate() {
         if Some(index) != newest
           && job.is_session_heartbeat(&input.active_session_id)
-          && job.is_live()
           && job.halt(Halt::Stop, &now_iso).is_some()
         {
           changed.push(index);

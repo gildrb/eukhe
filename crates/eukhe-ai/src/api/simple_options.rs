@@ -42,6 +42,7 @@ pub fn maps_forced_tool_choice(model: &Model, reasoning: Option<ThinkingLevel>) 
   match KnownApi::parse(model.api.as_str()) {
     Some(KnownApi::AnthropicMessages) => {
       !crate::api::anthropic_messages::manual_thinking(model, reasoning)
+        && crate::quirks::Quirks::of(model).tool_choice_native() != Some(false)
     }
     Some(KnownApi::BedrockConverseStream) => {
       crate::api::bedrock_converse_stream::keeps_forced_tool_choice(model, reasoning)

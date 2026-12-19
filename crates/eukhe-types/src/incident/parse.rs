@@ -72,7 +72,7 @@ fn parse_timestamp(mut rest: &str, source: Source) -> Option<i64> {
         rest = after_seconds;
         let len = rest.bytes().take_while(u8::is_ascii_digit).count();
         // Logs truncate sub-millisecond precision; bounds reject it.
-        if len == 0 || (len > 3 && matches!(source, Source::Bound)) {
+        if len > 3 && matches!(source, Source::Bound) {
           return None;
         }
         time_ms += i64::from(crate::calendar::fraction_ms(&rest[..len])?);

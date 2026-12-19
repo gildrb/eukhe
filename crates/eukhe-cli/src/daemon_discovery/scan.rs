@@ -8,13 +8,9 @@ use std::path::{Path, PathBuf};
 
 use super::{directory_entries, state_root_matches, DaemonStateRoot, DiscoveredDaemonProcess};
 
-/// Linux comm names (and thus the process name `ss` reports) cap at 15 chars.
-const MAX_COMM_LENGTH: usize = 15;
-
-/// True when an `ss`/`ps`-reported process name is this product: the exact
-/// app name, or its 15-char comm truncation.
+/// True when an `ss`/`ps`-reported process name is this product.
 fn process_name_matches(name: &str, app_name: &str) -> bool {
-  name == app_name || app_name.get(..MAX_COMM_LENGTH) == Some(name)
+  name == app_name
 }
 
 /// Parse `ss -lxp` output into the product daemons listening on unix sockets

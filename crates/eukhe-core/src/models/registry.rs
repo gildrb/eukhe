@@ -244,7 +244,6 @@ impl ModelRegistry {
   pub(crate) fn provider_auth_expired(&self, provider: &str) -> bool {
     let status = self.get_provider_auth_status(provider);
     status.source == Some(crate::auth::types::AuthSource::Stale)
-      || status.label.as_deref() == Some("expired")
   }
 
   /// The catalog's models of `provider`, mutable: a subscription
