@@ -170,16 +170,20 @@ fn an_unchanged_echo_is_a_failed_translation() {
 fn remote_replies_read_like_worker_replies() {
   let title = title_request("x");
   let translate = translate_request("de", "x");
+  let mut empty = title_request("x");
+  empty.prefill.clear();
   assert_eq!(
     (
       remote_reply_text(&title, "<title>Fix the build</title>\nextra"),
       remote_reply_text(&title, "Fix the build"),
       remote_reply_text(&translate, " Guten Morgen "),
+      remote_reply_text(&empty, " Fix the build</title>\nextra"),
     ),
     (
       "Fix the build".to_owned(),
       "Fix the build".to_owned(),
       "Guten Morgen ".to_owned(),
+      "Fix the build".to_owned(),
     )
   );
 }

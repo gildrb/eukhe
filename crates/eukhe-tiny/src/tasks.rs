@@ -322,8 +322,8 @@ pub fn translation_text(
 pub fn remote_reply_text(request: &ChatRequest, text: &str) -> String {
   let trimmed = text.trim_start();
   let after = match trimmed.strip_prefix(request.prefill.as_str()) {
-    Some(rest) if !request.prefill.is_empty() => rest,
-    Some(_) | None => trimmed,
+    Some(rest) => rest,
+    None => trimmed,
   };
   let end = request
     .stop
