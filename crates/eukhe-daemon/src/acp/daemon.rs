@@ -1260,7 +1260,7 @@ async fn prompt_turn(
       ..Default::default()
     }),
   };
-  let published = producer
+  let _ = producer
     .publish(
       &boundary,
       turn_id,
@@ -1278,7 +1278,7 @@ async fn prompt_turn(
       ..Default::default()
     }),
   };
-  let completion_published = producer
+  let _ = producer
     .publish(&quiescence, turn_id, EukheEventPhase::Event, None)
     .await;
   // The settlement loop (TS `finalizePendingTerminal`): the barrier is
@@ -1344,7 +1344,7 @@ async fn prompt_turn(
         Some(EukheOutcome::Result),
       )
       .await;
-    if !published || !completion_published || !terminal_published {
+    if !terminal_published {
       return super::internal_error(&id, "Failed to publish ACP completion");
     }
     break status;
