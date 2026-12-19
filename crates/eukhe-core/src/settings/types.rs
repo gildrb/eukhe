@@ -37,6 +37,7 @@ pub enum TransportSetting {
 pub struct CompactionSettings {
   pub enabled: Option<bool>,
   pub reserve_tokens: Option<u64>,
+  pub trigger_tokens: Option<u64>,
   pub keep_recent_tokens: Option<u64>,
   pub agent_callable: Option<bool>,
   pub provider_token_count: Option<bool>,

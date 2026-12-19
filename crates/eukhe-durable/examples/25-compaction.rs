@@ -139,6 +139,7 @@ pub async fn run(
   let compaction = |background_tokens: f64| PartialCompactionPolicy {
     enabled: None,
     reserve_tokens: Some(1000.0),
+    trigger_tokens: None,
     keep_recent_tokens: Some(400.0),
     background: Some(BackgroundMargin::Tokens(background_tokens)),
     token_count: None,

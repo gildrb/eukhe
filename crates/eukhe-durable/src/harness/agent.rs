@@ -30,6 +30,7 @@ pub const DEFAULT_RETRY_POLICY: ConversationRetryPolicy = ConversationRetryPolic
 pub const DEFAULT_COMPACTION_POLICY: CompactionPolicy = CompactionPolicy {
   enabled: true,
   reserve_tokens: 16384.0,
+  trigger_tokens: Some(crate::harness::types::DEFAULT_TRIGGER_TOKENS),
   keep_recent_tokens: 20000.0,
   background: BackgroundMargin::Tokens(32768.0),
   token_count: ThresholdTokens::Local,
@@ -114,6 +115,17 @@ pub fn resolve_settings(settings: Option<&HarnessSettings>) -> Settings {
       reserve_tokens: compaction
         .and_then(|compaction| compaction.reserve_tokens)
         .unwrap_or(DEFAULT_COMPACTION_POLICY.reserve_tokens),
+      trigger_tokens: match compaction.and_then(|compaction| compaction.trigger_tokens) {
+        Some(trigger) => Some(trigger),
+        None
+          if compaction
+            .and_then(|compaction| compaction.reserve_tokens)
+            .is_some() =>
+        {
+          None
+        }
+        None => DEFAULT_COMPACTION_POLICY.trigger_tokens,
+      },
       keep_recent_tokens: compaction
         .and_then(|compaction| compaction.keep_recent_tokens)
         .unwrap_or(DEFAULT_COMPACTION_POLICY.keep_recent_tokens),

@@ -38,7 +38,7 @@ use crate::harness::types::{
   ConversationRetryPolicy, ConversationStreamOptions, Extension, FieldChange, HarnessOptions,
   HarnessSettings, HarnessSettingsSource, InputSubmissionDraft, ModelRef, PartialCompactionPolicy,
   PartialProgressPolicy, PartialRetryPolicy, ProgressPolicy, QueueMode, ThresholdTokens,
-  ToolExecutionMode, WhenBusy, DEFAULT_MAX_REQUEST_MS,
+  ToolExecutionMode, WhenBusy, DEFAULT_MAX_REQUEST_MS, DEFAULT_TRIGGER_TOKENS,
 };
 use crate::harness::{Conversation, Harness, RootOptions, TaskAbortResult};
 use crate::session::tests::support::ControlledStorage;
@@ -1269,6 +1269,7 @@ fn resolves_settings_over_the_built_in_defaults() {
     CompactionPolicy {
       enabled: true,
       reserve_tokens: 16384.0,
+      trigger_tokens: Some(DEFAULT_TRIGGER_TOKENS),
       keep_recent_tokens: 20000.0,
       background: BackgroundMargin::Tokens(32768.0),
       token_count: ThresholdTokens::Local,
@@ -1328,6 +1329,38 @@ fn resolves_settings_over_the_built_in_defaults() {
       output_interval_ms: 500.0,
     }
   );
+}
+
+#[test]
+fn trigger_and_explicit_reserve_keep_independent_threshold_modes() {
+  let explicit_trigger = resolve_settings(Some(&HarnessSettings {
+    compaction: Some(PartialCompactionPolicy {
+      trigger_tokens: Some(100_000.0),
+      ..PartialCompactionPolicy::default()
+    }),
+    ..HarnessSettings::default()
+  }));
+  assert_eq!(explicit_trigger.compaction.trigger_tokens, Some(100_000.0));
+
+  let explicit_reserve = resolve_settings(Some(&HarnessSettings {
+    compaction: Some(PartialCompactionPolicy {
+      reserve_tokens: Some(16_384.0),
+      ..PartialCompactionPolicy::default()
+    }),
+    ..HarnessSettings::default()
+  }));
+  assert_eq!(explicit_reserve.compaction.trigger_tokens, None);
+
+  let both = resolve_settings(Some(&HarnessSettings {
+    compaction: Some(PartialCompactionPolicy {
+      reserve_tokens: Some(8_000.0),
+      trigger_tokens: Some(100_000.0),
+      ..PartialCompactionPolicy::default()
+    }),
+    ..HarnessSettings::default()
+  }));
+  assert_eq!(both.compaction.trigger_tokens, Some(100_000.0));
+  assert_eq!(both.compaction.reserve_tokens, 8_000.0);
 }
 
 /// Whether a run over a stream whose partial is followed 300 ms later by the

@@ -46,7 +46,7 @@ pub use settings::{
   ConversationRetryPolicy, ConversationStreamOptions, EnvFactory, ForcedTool, HarnessOptions,
   HarnessSettings, HarnessSettingsSource, LiveSettings, LostRequestCost, PartialCompactionPolicy,
   PartialProgressPolicy, PartialRetryPolicy, ProgressPolicy, QueueMode, ReportFn, Settings,
-  ThresholdTokens, ToolExecutionMode, DEFAULT_MAX_REQUEST_MS,
+  ThresholdTokens, ToolExecutionMode, DEFAULT_MAX_REQUEST_MS, DEFAULT_TRIGGER_TOKENS,
 };
 pub use tools::{
   ExecuteToolOptions, InvocationTaskOptions, NestedToolExecutionResult, OutputRetain,

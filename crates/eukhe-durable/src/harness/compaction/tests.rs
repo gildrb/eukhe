@@ -400,6 +400,7 @@ fn counted_answer(content: &str, total: u64) -> Message {
 /// 55616, target 27808.
 const WINDOW: u64 = 80_000;
 const EUKHE: CompactionPolicy = CompactionPolicy {
+  trigger_tokens: None,
   keep_recent_tokens: 40_000.0,
   background: BackgroundMargin::WindowPercent(10.0),
   ..DEFAULT_COMPACTION_POLICY

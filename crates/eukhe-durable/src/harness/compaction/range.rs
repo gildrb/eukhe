@@ -92,10 +92,11 @@ pub(crate) fn plan(
   let full = (start..len)
     .find(|&index| !contributions[index].is_empty())
     .map_or(0, |index| (len - index) as u64);
+  let reserve = threshold_reserve(policy, context_window);
   let compaction = Compaction {
     enabled: policy.enabled,
     window: context_window,
-    reserve: whole(policy.reserve_tokens),
+    reserve: whole(reserve),
     margin: whole(policy.background.tokens(context_window as f64)),
     keep: u64::try_from(whole(policy.keep_recent_tokens)).unwrap_or(0),
   };
@@ -114,6 +115,15 @@ pub(crate) fn plan(
       .cut
       .and_then(|kept| usize::try_from(kept).ok())
       .and_then(|kept| len.checked_sub(kept)),
+  }
+}
+
+/// The reserve used for threshold and cut selection. An absolute trigger
+/// is clamped to the known window; a legacy policy keeps its reserve.
+fn threshold_reserve(policy: &CompactionPolicy, context_window: u64) -> f64 {
+  match policy.trigger_tokens {
+    Some(trigger) if context_window != 0 => (js_number(context_window) - trigger).max(0.0),
+    _ => policy.reserve_tokens,
   }
 }
 
@@ -242,4 +252,36 @@ fn last_turn(view: &ContextView) -> Option<(&AssistantMessage, u64)> {
       let tokens = calculate_context_tokens(&assistant.usage);
       (tokens > 0).then_some((assistant, tokens))
     })
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn policy(trigger_tokens: Option<f64>) -> CompactionPolicy {
+    CompactionPolicy {
+      trigger_tokens,
+      ..crate::harness::agent::DEFAULT_COMPACTION_POLICY
+    }
+  }
+
+  #[test]
+  fn absolute_trigger_converts_only_within_the_window() {
+    assert_eq!(
+      threshold_reserve(&policy(Some(150_000.0)), 200_000),
+      50_000.0
+    );
+    assert_eq!(threshold_reserve(&policy(Some(150_000.0)), 80_000), 0.0);
+    assert_eq!(threshold_reserve(&policy(Some(150_000.0)), 0), 16_384.0);
+  }
+
+  #[test]
+  fn legacy_policy_keeps_its_reserve() {
+    let policy = CompactionPolicy {
+      reserve_tokens: 400.0,
+      trigger_tokens: None,
+      ..crate::harness::agent::DEFAULT_COMPACTION_POLICY
+    };
+    assert_eq!(threshold_reserve(&policy, 1_000), 400.0);
+  }
 }
