@@ -254,9 +254,7 @@ fn dedupe(files: impl IntoIterator<Item = (PathBuf, PathBuf, Origin)>) -> Vec<(P
 fn truncate_files(mut files: Vec<(PathBuf, Origin)>) -> (Vec<(PathBuf, Origin)>, Option<usize>) {
   let count = files.len();
   let truncated = (count > MAX_THEME_FILES).then_some(count);
-  if truncated.is_some() {
-    files.truncate(MAX_THEME_FILES);
-  }
+  files.truncate(MAX_THEME_FILES);
   (files, truncated)
 }
 
