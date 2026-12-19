@@ -65,7 +65,6 @@ fn python_file_operation(
   let path = paths.get(name)?;
   let action = match method {
     "write_text" | "write_bytes" => "write",
-    "mkdir" => "mkdir",
     other => other,
   };
   Some(format!("{action} {}", path_tail(path)))
