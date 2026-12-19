@@ -134,9 +134,6 @@ pub fn normalize_title(raw: &str) -> Option<String> {
     .find(|(_, character)| !is_title_edge(*character))
     .map_or(0, |(index, character)| index + character.len_utf8());
   title.truncate(end);
-  if title.is_empty() {
-    return None;
-  }
   let shouting = title
     .chars()
     .filter(|character| character.is_alphabetic())
