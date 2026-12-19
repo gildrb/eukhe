@@ -95,8 +95,6 @@ pub enum LocalEntryFault {
   Invalid(#[source] CatalogEntryError),
   #[error(" ({id}): local entries may only carry provenance source \"user\"")]
   ForeignProvenance { id: String },
-  #[error(" ({id}): local entries need at least one provenance record with source \"user\"")]
-  NoProvenance { id: String },
   #[error(" ({id}): local entries cannot claim legacyBuiltin; it marks the built-in services")]
   LegacyBuiltin { id: String },
   #[error(" ({id}): local entries cannot claim \"{status}\"; local sources are always unverified")]
@@ -177,9 +175,6 @@ pub fn load_local_service_catalog(
       .any(|prov| prov.source != ProvenanceSource::User)
     {
       return refuse(LocalEntryFault::ForeignProvenance { id });
-    }
-    if entry.provenance.is_empty() {
-      return refuse(LocalEntryFault::NoProvenance { id });
     }
     // Review status and legacy-builtin trust cannot be self-asserted.
     if entry.legacy_builtin {
