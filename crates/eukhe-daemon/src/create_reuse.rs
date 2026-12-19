@@ -120,9 +120,6 @@ async fn resident_process_alive(resident: &Arc<ResidentWorker>) -> bool {
     let descriptor = resident.descriptor.lock().await;
     (descriptor.pid, descriptor.process_start_id.clone())
   };
-  if pid == 0 {
-    return false;
-  }
   if !crate::lease::is_process_alive(pid as u32).unwrap_or(true) {
     return false;
   }
