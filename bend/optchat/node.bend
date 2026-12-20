@@ -28,10 +28,6 @@ def Node.count(n: Node) -> Nat:
     case Node{l, i}:
       OBits.pow2(l)
 
-# one past the last message
-def Node.end(+n: Node) -> Nat:
-  Nat.add(Node.start(n), Node.count(n))
-
 # the node of message t
 def Node.leaf(t: List<&2, Bool>) -> Node:
   Node{0n, t}

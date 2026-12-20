@@ -162,9 +162,6 @@ def Num.str(ds: List<&2, Dig>, acc: String) -> String:
     case d <> rest:
       Num.str(rest, SCon{Dig.chr(d), acc})
 
-def Num.show(n: Nat) -> String:
-  Num.str(Num.dec(n), SNil{})
-
 def Num.read.ok(n: Nat, ok: Bool) -> Maybe<&2, Nat>:
   match ok:
     case True{}:

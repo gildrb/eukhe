@@ -124,9 +124,6 @@ def Tone.name(t: Tone) -> String:
     case ShadowLatest{}:
       "shadowLatest"
 
-def tones() -> List<&2, Tone>:
-  [Bg{}, Sidebar{}, Raised{}, Surface{}, Hover{}, Primary{}, Secondary{}, Tertiary{}, Hairline{}, Scrim{}, Danger{}, Selection{}, Scrollbar{}, ShadowNear{}, ShadowFar{}, ShadowDrawer{}, ShadowLatest{}]
-
 # a color and its alpha in hundredths
 type Col is Data:
   Col{rgb: Co.Rgb, a: U32}
