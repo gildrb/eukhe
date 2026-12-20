@@ -44,9 +44,7 @@ pub(super) fn force_kill_daemon(pid: u32) -> bool {
 }
 
 pub(super) fn kill_daemon(pid: u32) {
-  if pid > 0 {
-    let _ = kill_pid(pid as i32, Signal::Term);
-  }
+  let _ = kill_pid(pid as i32, Signal::Term);
 }
 
 pub(super) fn is_alive(pid: u32) -> bool {
