@@ -178,18 +178,12 @@ pub async fn publish_config_options(
   published: &tokio::sync::Mutex<Vec<SessionConfigOption>>,
   options: Vec<SessionConfigOption>,
 ) {
-  let changed = {
-    let mut published = published.lock().await;
-    if *published == options {
-      false
-    } else {
-      (*published).clone_from(&options);
-      true
-    }
-  };
-  if !changed {
+  let mut published = published.lock().await;
+  if *published == options {
     return;
   }
+  (*published).clone_from(&options);
+  drop(published);
   let update = AcpSessionUpdate::ConfigOptionUpdate {
     config_options: options,
   };
