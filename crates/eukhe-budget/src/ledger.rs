@@ -328,15 +328,13 @@ fn carve_op(
 /// asks about) is stopped. A reservation's id is the account's next: it
 /// is never held, so an answer with no grant refuses.
 fn refusal_of(outcome: Outcome) -> Refusal {
-  match outcome {
-    Outcome::Refused {
-      refusal: RefusalRecord::Short(dimension),
-    } => Refusal::Short(dimension),
-    Outcome::Granted { .. }
-    | Outcome::Refused {
-      refusal: RefusalRecord::Held | RefusalRecord::Stopped,
-    }
-    | Outcome::Done => Refusal::Stopped,
+  if let Outcome::Refused {
+    refusal: RefusalRecord::Short(dimension),
+  } = outcome
+  {
+    Refusal::Short(dimension)
+  } else {
+    Refusal::Stopped
   }
 }
 
