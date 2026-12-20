@@ -288,7 +288,7 @@ impl AgentCronSchedulerHooks for QueueHooks {
       && activity.is_streaming;
     {
       let core = lock(&self.core);
-      if !core.created || core.shutdown_requested || job.status != JobStatus::Active {
+      if !core.created || core.shutdown_requested {
         return Ok(Some("skipped"));
       }
     }
