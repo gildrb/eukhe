@@ -498,7 +498,7 @@ pub(super) fn is_live(record: &AnyTaskRecord) -> bool {
 /// A live owner's durable cancellation intent: its abort mark, or a held
 /// outcome other than `completed`.
 pub(super) fn cancellation_intent(record: &AnyTaskRecord) -> bool {
-  is_live(record) && (record.abort_requested || failed_outcome(record))
+  record.abort_requested || failed_outcome(record)
 }
 
 /// Whether the record holds or ends with an outcome other than `completed`.
