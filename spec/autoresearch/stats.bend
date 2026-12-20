@@ -257,7 +257,6 @@ def confidence.count(enough: Bool, +vs: List<&2, D.Dec>, base: Maybe<&2, D.Dec>,
       confidence.pair(vs, base, best)
 
 # the confidence, in tenths, of the metrics vs (the segment's logged runs
-# that are not flagged), given the baseline and the best kept in vs. Their
-# scales are at most top(vs), so z's scale precondition holds.
+# that are not flagged), given the baseline and the best
 def confidence(+vs: List<&2, D.Dec>, base: Maybe<&2, D.Dec>, best: Maybe<&2, D.Dec>) -> Maybe<&2, Nat>:
   confidence.count(Nat.is_le(3n, len(vs)), vs, base, best)

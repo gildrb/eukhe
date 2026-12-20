@@ -357,45 +357,7 @@ def dim_is(a: B.Dim, b: B.Dim) -> Bool:
       True{}
     case B.Reqs{} B.Reqs{}:
       True{}
-    case B.Cost{} B.Tok{}:
-      False{}
-    case B.Cost{} B.Time{}:
-      False{}
-    case B.Cost{} B.Calls{}:
-      False{}
-    case B.Cost{} B.Reqs{}:
-      False{}
-    case B.Tok{} B.Cost{}:
-      False{}
-    case B.Tok{} B.Time{}:
-      False{}
-    case B.Tok{} B.Calls{}:
-      False{}
-    case B.Tok{} B.Reqs{}:
-      False{}
-    case B.Time{} B.Cost{}:
-      False{}
-    case B.Time{} B.Tok{}:
-      False{}
-    case B.Time{} B.Calls{}:
-      False{}
-    case B.Time{} B.Reqs{}:
-      False{}
-    case B.Calls{} B.Cost{}:
-      False{}
-    case B.Calls{} B.Tok{}:
-      False{}
-    case B.Calls{} B.Time{}:
-      False{}
-    case B.Calls{} B.Reqs{}:
-      False{}
-    case B.Reqs{} B.Cost{}:
-      False{}
-    case B.Reqs{} B.Tok{}:
-      False{}
-    case B.Reqs{} B.Time{}:
-      False{}
-    case B.Reqs{} B.Calls{}:
+    case _ _:
       False{}
 
 # m names dimension d

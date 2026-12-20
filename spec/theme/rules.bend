@@ -4,6 +4,7 @@
 
 import Base
 import ../../bend/color.bend as Co
+import ../../bend/theme/file.bend as TFile
 import ../../bend/theme/bundled.bend as TBundled
 
 # Shipped tables
@@ -12,9 +13,7 @@ import ../../bend/theme/bundled.bend as TBundled
 # token k of a table (black past its end)
 def get(xs: List<&2, Co.Rgb>, k: Nat) -> Co.Rgb:
   match xs k:
-    case Nil{} 0n:
-      Co.Rgb{0, 0, 0}
-    case Nil{} 1n+p:
+    case Nil{} _:
       Co.Rgb{0, 0, 0}
     case Con{x, t} 0n:
       x

@@ -8,7 +8,10 @@
 import Base
 import ../../bend/color.bend as Co
 import ../../bend/theme/file.bend as TFile
+import ../../bend/theme/palette.bend as TPalette
 import ../../bend/theme/reader.bend as TReader
+import ../../bend/theme/bundled.bend as TBundled
+import ./rules.bend as Ts
 
 # a token every file must write: all but refinementHeader (14),
 # refinementSummary (15), mdBody (18), background (57), foreground (58)

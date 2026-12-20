@@ -38,9 +38,7 @@ def Here(+info: OInfo.Info, +x: ONode.Node, rest: List<&2, ONode.Node>, +z: ONod
 # their built parent, and nothing else changed
 def Merged(+info: OInfo.Info, v: List<&2, ONode.Node>, w: List<&2, ONode.Node>) -> Type:
   match v w:
-    case Nil{} Nil{}:
-      Empty
-    case Nil{} Con{x, xt}:
+    case Nil{} _:
       Empty
     case +x <> vr Nil{}:
       Empty
@@ -75,9 +73,7 @@ def Summarized(+info: OInfo.Info, v: List<&2, ONode.Node>) -> Type:
 # p is a prefix of v
 def Prefix(p: List<&2, ONode.Node>, v: List<&2, ONode.Node>) -> Type:
   match p v:
-    case Nil{} Nil{}:
-      Unit
-    case Nil{} Con{x, xt}:
+    case Nil{} _:
       Unit
     case +x <> pr Nil{}:
       Empty
@@ -508,9 +504,7 @@ def At.here(+m: OFit.Age, +t: List<&2, Bool>, +info: OInfo.Info, +a: ONode.Node,
 # oldest merges)
 def At(+m: OFit.Age, +t: List<&2, Bool>, +info: OInfo.Info, +a: ONode.Node, v: List<&2, ONode.Node>, w: List<&2, ONode.Node>) -> Type:
   match v w:
-    case Nil{} Nil{}:
-      Empty
-    case Nil{} Con{x, xt}:
+    case Nil{} _:
       Empty
     case +x <> vr Nil{}:
       Empty

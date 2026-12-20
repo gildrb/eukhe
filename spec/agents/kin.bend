@@ -67,13 +67,3 @@ def mentions(xs: List<&2, String>, +a: String) -> Bool:
 # s may message t: not itself, and t is its parent or its child
 def admits(+s: String, +t: String, +cs: List<&2, String>, +ps: List<&2, String>) -> Bool:
   Bool.and(Bool.not(String.eq(s, t)), Bool.or(has_edge(cs, ps, s, t), has_edge(cs, ps, t, s)))
-
-# K4: the landing of an admitted message in each target state
-def land_spec(st: K.State) -> K.Landing:
-  match st:
-    case K.Busy{}:
-      K.Queue{}
-    case K.Idle{}:
-      K.Deliver{}
-    case K.Parked{}:
-      K.WakeThenDeliver{}
