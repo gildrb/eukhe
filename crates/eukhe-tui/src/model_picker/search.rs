@@ -74,7 +74,7 @@ impl SearchQuery {
       .filter(|token| !token.is_empty())
       .map(FuzzyQuery::new)
       .collect();
-    (!normalized.is_empty() && !tokens.is_empty()).then_some(SearchQuery { normalized, tokens })
+    (!tokens.is_empty()).then_some(SearchQuery { normalized, tokens })
   }
 }
 
