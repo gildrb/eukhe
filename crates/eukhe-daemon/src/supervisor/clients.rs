@@ -34,9 +34,7 @@ fn salvage_failure_fields(line: &str) -> (Option<String>, Option<String>) {
 async fn write_line<W: AsyncWriteExt + Unpin>(writer: &mut W, value: &Value) -> Result<()> {
   let mut line = serde_json::to_string(value)?;
   line.push('\n');
-  writer.write_all(line.as_bytes()).await?;
-  writer.flush().await?;
-  Ok(())
+  write_raw_line(writer, line.as_bytes()).await
 }
 
 /// Write one pre-serialized client line (the byte relay's raw form already
