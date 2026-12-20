@@ -491,9 +491,7 @@ fn anthropic_tokens(size: ImageSize, max_edge: u32, max_tokens: u32) -> f64 {
   let aspect = long / short_side;
   let patches = |l: f64, s: f64| (l / ANTHROPIC_PATCH_PX).ceil() * (s / ANTHROPIC_PATCH_PX).ceil();
   let fits = |l: f64, s: f64| {
-    (l / ANTHROPIC_PATCH_PX).ceil() * ANTHROPIC_PATCH_PX <= max_edge
-      && (s / ANTHROPIC_PATCH_PX).ceil() * ANTHROPIC_PATCH_PX <= max_edge
-      && patches(l, s) <= max_tokens
+    (l / ANTHROPIC_PATCH_PX).ceil() * ANTHROPIC_PATCH_PX <= max_edge && patches(l, s) <= max_tokens
   };
   // The API rounds half to even, like Python's `round`.
   let short = |l: f64| (l / aspect).round_ties_even().max(1.0);
