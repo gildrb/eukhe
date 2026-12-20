@@ -964,19 +964,12 @@ impl DaemonClient {
       return None;
     }
     let mut payload = serde_json::to_value(command).ok()?;
-    let object = payload.as_object_mut()?;
-    if object.get("activeSessionId").and_then(Value::as_str) != Some(&link.active_session_id) {
+    if payload.get("activeSessionId").and_then(Value::as_str) != Some(&link.active_session_id) {
       return None;
     }
-    object.insert(
-      "clientId".to_string(),
-      Value::String(self.client_id.clone()),
-    );
+    payload["clientId"] = Value::String(self.client_id.clone());
     if matches!(command, DaemonCommand::Attach { .. }) {
-      object.insert(
-        "capabilities".to_string(),
-        serde_json::json!(crate::saved_sessions::ATTACH_CAPABILITIES),
-      );
+      payload["capabilities"] = serde_json::json!(crate::saved_sessions::ATTACH_CAPABILITIES);
     }
     Some((link, payload, kind))
   }
