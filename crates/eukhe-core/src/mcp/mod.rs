@@ -702,9 +702,6 @@ impl McpManager {
             }
             return Ok(config);
           }
-          if get_catalog_entry(server).is_some() {
-            return Ok(json!({}));
-          }
           serde_json::to_value(&integration.config).map_err(anyhow::Error::new)
         })
       }),
