@@ -214,7 +214,7 @@ impl Inner {
     // misses too).
     {
       let g = lock(&self.guarded);
-      if g.freshness_epoch != memo.epoch || g.user_executions != memo.user_executions {
+      if g.freshness_epoch != memo.epoch {
         return None;
       }
     }
