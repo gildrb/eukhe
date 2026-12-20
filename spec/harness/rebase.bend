@@ -54,7 +54,9 @@ def same(a: List<&2, Nat>, b: List<&2, Nat>) -> Bool:
 # w is a prefix of y
 def starts(w: List<&2, Nat>, y: List<&2, Nat>) -> Bool:
   match w y:
-    case Nil{} _:
+    case Nil{} Nil{}:
+      True{}
+    case Nil{} Con{a, wt}:
       True{}
     case Con{a, wt} Nil{}:
       False{}

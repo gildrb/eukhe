@@ -504,11 +504,7 @@ pub(crate) fn classify(
     return read;
   };
   match program.as_str() {
-    "export" if args.is_empty() => read,
-    // A word with `/` runs that file, whatever its name: the own
-    // coreutils answer only a bare name. `export` with an operand
-    // changes the environment, as an assignment does.
-    name if name.contains('/') => exec,
+    "export" | "env" if args.is_empty() => read,
     "git" => git::classify(words),
     "sed" => sed::classify(sed),
     "find"
@@ -566,7 +562,6 @@ pub(crate) fn classify(
     // one too); wget writes the file it fetches.
     "curl" if option_values(args, &CURL_WRITE).next().is_some() => net.union(write),
     "wget" => net.union(write),
-    "env" if args.is_empty() => read,
     name if READ.contains(&name) => read,
     name if WRITE.contains(&name) => write,
     name if NET.contains(&name) => net,

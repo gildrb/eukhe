@@ -270,9 +270,6 @@ fn retained<T: Type>(pointer: *const T) -> Option<CFRetained<T>> {
 /// One entry of a batched read: `CFNull` for no value, an `AXValue` of type
 /// `AXError` for the attribute's error.
 fn batch_entry(value: &CFType) -> Read {
-  if value.downcast_ref::<CFNull>().is_some() {
-    return Ok(None);
-  }
   if let Some(ax) = value.downcast_ref::<AXValue>() {
     // SAFETY: reading a live AXValue's type has no preconditions.
     if unsafe { ax.r#type() } == AXValueType::AXError {

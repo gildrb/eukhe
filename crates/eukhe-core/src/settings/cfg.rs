@@ -322,15 +322,13 @@ fn rewrite_sets(content: &str, mut changes: Vec<(&str, Option<&Set>)>) -> String
   let mut out = String::new();
   let mut replacements = Vec::new();
   for line in content.lines() {
-    let (mut commands, parse_errors) = parse_script(line);
+    let (mut commands, _) = parse_script(line);
     let original = commands.len();
-    if parse_errors.is_empty() {
-      for (id, pending) in &mut changes {
-        let before = commands.len();
-        commands.retain(|command| !writes(command, id));
-        if commands.len() < before {
-          replacements.extend(pending.take());
-        }
+    for (id, pending) in &mut changes {
+      let before = commands.len();
+      commands.retain(|command| !writes(command, id));
+      if commands.len() < before {
+        replacements.extend(pending.take());
       }
     }
     if commands.len() == original {

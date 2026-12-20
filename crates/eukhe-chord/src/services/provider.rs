@@ -530,10 +530,6 @@ impl RemoteServiceProvider {
         let Some(registration) = state.registrations.get_mut(&service_id) else {
           return Ok(());
         };
-        let current = registration.instances.get(&address.key);
-        if !current.is_some_and(|current| Arc::ptr_eq(current, &instance)) {
-          return Ok(());
-        }
         instance.deactivate();
         registration.instances.shift_remove(&address.key);
         enqueue(

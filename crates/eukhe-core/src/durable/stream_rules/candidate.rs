@@ -277,7 +277,7 @@ impl Rule {
     let filename = path.rsplit(['/', '\\']).next()?;
     let extension = Path::new(filename)
       .extension()?
-      .to_str()?
+      .to_string_lossy()
       .to_ascii_lowercase();
     if extension.is_empty() {
       return None;

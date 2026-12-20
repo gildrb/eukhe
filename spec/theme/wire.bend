@@ -2,7 +2,7 @@
 # the laws of area theme read it (laws/theme.bend, section "The compiled
 # entry"): the requests and replies spelled with the wire primitives only
 # (bend/wire.bend; their round trips: laws/wire.bend), what fits the wire,
-# the reader of a request, and the spec of one load (what a name resolves
+# and the spec of one load (what a name resolves
 # to over the files the sources reach, with the clashes that warn) and of
 # the color each token paints. A spec: the shipped code never calls it.
 

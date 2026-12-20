@@ -121,12 +121,9 @@ fn noted(
       .find(|entry| entry.file == *file && entry.id == setting.id)
     {
       Some(entry) => {
-        entry.naming = match (entry.naming, naming) {
-          (Naming::Named, Naming::Pending | Naming::Named) | (Naming::Pending, Naming::Named) => {
-            Naming::Named
-          }
-          (Naming::Pending, Naming::Pending) => Naming::Pending,
-        };
+        if naming == Naming::Named {
+          entry.naming = Naming::Named;
+        }
       }
       None => entries.push(Entry {
         file: file.clone(),

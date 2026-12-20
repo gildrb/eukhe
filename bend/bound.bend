@@ -15,16 +15,6 @@ import Base
 type Cap is Data:
   Cap{bytes: Nat, lines: Nat, tail: Bool}
 
-def Cap.bytes(c: Cap) -> Nat:
-  match c:
-    case Cap{b, l, t}:
-      b
-
-def Cap.lines(c: Cap) -> Nat:
-  match c:
-    case Cap{b, l, t}:
-      l
-
 def Cap.tail(c: Cap) -> Bool:
   match c:
     case Cap{b, l, t}:
@@ -39,34 +29,9 @@ def Cap.tail(c: Cap) -> Bool:
 type Body is Data:
   Body{lines: List<&2, Nat>, open: Bool, head: Nat, tail: Nat, margin: Nat}
 
-def Body.lines(x: Body) -> List<&2, Nat>:
-  match x:
-    case Body{xs, o, h, t, m}:
-      xs
-
-def Body.head(x: Body) -> Nat:
-  match x:
-    case Body{xs, o, h, t, m}:
-      h
-
-def Body.tail(x: Body) -> Nat:
-  match x:
-    case Body{xs, o, h, t, m}:
-      t
-
 # A window: the bytes and the lines it keeps
 type Win is Data:
   Win{bytes: Nat, lines: Nat}
-
-def Win.bytes(w: Win) -> Nat:
-  match w:
-    case Win{b, l}:
-      b
-
-def Win.lines(w: Win) -> Nat:
-  match w:
-    case Win{b, l}:
-      l
 
 # The window
 # ----------
@@ -163,16 +128,6 @@ def window(c: Cap, x: Body) -> Win:
 type Span is Data:
   Span{from: Nat, to: Nat}
 
-def Span.from(s: Span) -> Nat:
-  match s:
-    case Span{f, t}:
-      f
-
-def Span.to(s: Span) -> Nat:
-  match s:
-    case Span{f, t}:
-      t
-
 def span.of(t: Bool, +len: Nat, +kept: Nat) -> Span:
   match t:
     case False{}:
@@ -184,16 +139,6 @@ def span.of(t: Bool, +len: Nat, +kept: Nat) -> Span:
 # lines it drops
 type Slice is Data:
   Slice{span: Span, bytes: Nat, lines: Nat}
-
-def Slice.span(s: Slice) -> Span:
-  match s:
-    case Slice{sp, b, l}:
-      sp
-
-def Slice.bytes(s: Slice) -> Nat:
-  match s:
-    case Slice{sp, b, l}:
-      b
 
 def slice.of(t: Bool, +len: Nat, +n: Nat, w: Win) -> Slice:
   match w:

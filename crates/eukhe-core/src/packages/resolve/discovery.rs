@@ -245,9 +245,10 @@ fn collect_files(
   dir: &Path,
   accepts_name: fn(&str) -> bool,
   diagnostics: &mut Vec<ResourceDiagnostic>,
+  boundary: Option<&Path>,
 ) -> Vec<PathBuf> {
   let mut matcher = IgnoreMatcher::new();
-  let files = collect_files_inner(dir, accepts_name, &mut matcher, dir);
+  let files = collect_files_inner(dir, accepts_name, &mut matcher, dir, boundary);
   diagnostics.append(&mut matcher.diagnostics);
   files
 }
@@ -261,7 +262,12 @@ struct Listed {
 
 /// Every walk skips dotfiles and `node_modules`. Decide the remaining
 /// root-relative paths in one core call and preserve the sorted order.
-fn listing(dir: &Path, root: &Path, matcher: &mut IgnoreMatcher) -> Vec<Listed> {
+fn listing(
+  dir: &Path,
+  root: &Path,
+  matcher: &mut IgnoreMatcher,
+  boundary: Option<&Path>,
+) -> Vec<Listed> {
   if !dir.exists() {
     return Vec::new();
   }
@@ -269,13 +275,27 @@ fn listing(dir: &Path, root: &Path, matcher: &mut IgnoreMatcher) -> Vec<Listed> 
   let kept: Vec<Listed> = read_entries_sorted(dir)
     .into_iter()
     .filter(|entry| !entry.name.starts_with('.') && entry.name != "node_modules")
-    .map(|entry| {
+    .filter_map(|entry| {
+      if let Some(root) = boundary {
+        let Ok(canonical) = entry.path.canonicalize() else {
+          return None;
+        };
+        if !canonical.starts_with(root) {
+          matcher.diagnostics.push(ResourceDiagnostic::Error {
+            message:
+              "package resource not used, so it loads nothing: path escapes the package root"
+                .to_string(),
+            path: Some(entry.path.display().to_string()),
+          });
+          return None;
+        }
+      }
       let (is_dir, is_file) = classify(&entry.path);
-      Listed {
+      Some(Listed {
         entry,
         is_dir,
         is_file,
-      }
+      })
     })
     .collect();
   let paths: Vec<(String, bool)> = kept
@@ -294,12 +314,13 @@ fn collect_files_inner(
   accepts_name: fn(&str) -> bool,
   matcher: &mut IgnoreMatcher,
   root: &Path,
+  boundary: Option<&Path>,
 ) -> Vec<PathBuf> {
-  listing(dir, root, matcher)
+  listing(dir, root, matcher, boundary)
     .into_iter()
     .flat_map(|listed| {
       if listed.is_dir {
-        collect_files_inner(&listed.entry.path, accepts_name, matcher, root)
+        collect_files_inner(&listed.entry.path, accepts_name, matcher, root, boundary)
       } else if listed.is_file && accepts_name(&listed.entry.name) {
         vec![listed.entry.path]
       } else {
@@ -317,8 +338,17 @@ pub(crate) fn collect_skill_entries(
   mode: SkillDiscoveryMode,
   diagnostics: &mut Vec<ResourceDiagnostic>,
 ) -> Vec<PathBuf> {
+  collect_skill_entries_with_boundary(dir, mode, diagnostics, None)
+}
+
+fn collect_skill_entries_with_boundary(
+  dir: &Path,
+  mode: SkillDiscoveryMode,
+  diagnostics: &mut Vec<ResourceDiagnostic>,
+  boundary: Option<&Path>,
+) -> Vec<PathBuf> {
   let mut matcher = IgnoreMatcher::new();
-  let entries = collect_skill_entries_inner(dir, mode, &mut matcher, dir);
+  let entries = collect_skill_entries_inner(dir, mode, &mut matcher, dir, boundary);
   diagnostics.append(&mut matcher.diagnostics);
   entries
 }
@@ -328,9 +358,10 @@ fn collect_skill_entries_inner(
   mode: SkillDiscoveryMode,
   matcher: &mut IgnoreMatcher,
   root: &Path,
+  boundary: Option<&Path>,
 ) -> Vec<PathBuf> {
   let mut entries = Vec::new();
-  let listed = listing(dir, root, matcher);
+  let listed = listing(dir, root, matcher, boundary);
 
   if let Some(skill) = listed
     .iter()
@@ -354,6 +385,7 @@ fn collect_skill_entries_inner(
         mode,
         matcher,
         root,
+        boundary,
       ));
     }
   }
@@ -382,7 +414,7 @@ fn collect_top_level_files(
   diagnostics: &mut Vec<ResourceDiagnostic>,
 ) -> Vec<PathBuf> {
   let mut matcher = IgnoreMatcher::new();
-  let entries: Vec<PathBuf> = listing(dir, dir, &mut matcher)
+  let entries: Vec<PathBuf> = listing(dir, dir, &mut matcher, None)
     .into_iter()
     .filter(|listed| listed.is_file && accepts_name(&listed.entry.name))
     .map(|listed| listed.entry.path)
@@ -489,10 +521,45 @@ pub(crate) fn collect_resource_files(
   resource_type: super::ResourceType,
   diagnostics: &mut Vec<ResourceDiagnostic>,
 ) -> Vec<PathBuf> {
+  collect_resource_files_with_boundary(dir, resource_type, diagnostics, None)
+}
+
+/// Package resources stay under `root`, including through symlinks.
+pub(crate) fn collect_resource_files_bounded(
+  dir: &Path,
+  resource_type: super::ResourceType,
+  diagnostics: &mut Vec<ResourceDiagnostic>,
+  root: &Path,
+) -> Vec<PathBuf> {
+  let Ok(root) = root.canonicalize() else {
+    return Vec::new();
+  };
+  let Ok(dir_canonical) = dir.canonicalize() else {
+    return Vec::new();
+  };
+  if !dir_canonical.starts_with(&root) {
+    diagnostics.push(ResourceDiagnostic::Error {
+      message: "package resource not used, so it loads nothing: path escapes the package root"
+        .to_string(),
+      path: Some(dir.display().to_string()),
+    });
+    return Vec::new();
+  }
+  collect_resource_files_with_boundary(dir, resource_type, diagnostics, Some(&root))
+}
+
+fn collect_resource_files_with_boundary(
+  dir: &Path,
+  resource_type: super::ResourceType,
+  diagnostics: &mut Vec<ResourceDiagnostic>,
+  boundary: Option<&Path>,
+) -> Vec<PathBuf> {
   match resource_type {
-    super::ResourceType::Skills => collect_skill_entries(dir, SkillDiscoveryMode::Pi, diagnostics),
-    super::ResourceType::Prompts => collect_files(dir, skill_markdown_name, diagnostics),
-    super::ResourceType::Themes => collect_files(dir, theme_name, diagnostics),
+    super::ResourceType::Skills => {
+      collect_skill_entries_with_boundary(dir, SkillDiscoveryMode::Pi, diagnostics, boundary)
+    }
+    super::ResourceType::Prompts => collect_files(dir, skill_markdown_name, diagnostics, boundary),
+    super::ResourceType::Themes => collect_files(dir, theme_name, diagnostics, boundary),
   }
 }
 

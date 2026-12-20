@@ -245,9 +245,11 @@ async fn check_v1_fallback(resolution: &Resolution<'_>) -> ProviderResult<()> {
   let blocked_by_env = env_value
     .as_deref()
     .is_some_and(|value| !value.is_empty() && value != "false");
-  let mut blocked_by_profile = false;
-  let blocked = if env_value.is_some() {
-    blocked_by_env
+  let (blocked, cause) = if env_value.is_some() {
+    (
+      blocked_by_env,
+      "process environment variable (AWS_EC2_METADATA_V1_DISABLED)",
+    )
   } else {
     let profile_value = load_config(
       env,
@@ -258,27 +260,22 @@ async fn check_v1_fallback(resolution: &Resolution<'_>) -> ProviderResult<()> {
     )
     .await
     .flatten();
-    blocked_by_profile = profile_value
+    let blocked_by_profile = profile_value
       .as_deref()
       .is_some_and(|value| value != "false");
-    blocked_by_profile
+    (
+      blocked_by_profile,
+      "config file profile (ec2_metadata_v1_disabled)",
+    )
   };
   if !blocked {
     return Ok(());
-  }
-  let mut causes = Vec::new();
-  if blocked_by_profile {
-    causes.push("config file profile (ec2_metadata_v1_disabled)");
-  }
-  if blocked_by_env {
-    causes.push("process environment variable (AWS_EC2_METADATA_V1_DISABLED)");
   }
   Err(ProviderFailure {
         error: ErrorObject::named(
             "InstanceMetadataV1FallbackError",
             format!(
-                "AWS EC2 Metadata v1 fallback has been blocked by AWS SDK configuration in the following: [{}].",
-                causes.join(", ")
+                "AWS EC2 Metadata v1 fallback has been blocked by AWS SDK configuration in the following: [{cause}]."
             ),
         )
         .thrown(),

@@ -188,10 +188,8 @@ fn matcher_matches(matcher: &Matcher, lower: &str, bare: &str) -> bool {
     MatcherKind::Bounded => bounded_match(bare, &matcher.token),
     MatcherKind::Namespace if matcher.bounded => lower
       .split(['/', '.', ':'])
-      .any(|part| !part.is_empty() && bounded_match(part, &matcher.token)),
-    MatcherKind::Namespace => lower
-      .split('/')
-      .any(|part| !part.is_empty() && part == matcher.token),
+      .any(|part| bounded_match(part, &matcher.token)),
+    MatcherKind::Namespace => lower.split('/').any(|part| part == matcher.token),
     MatcherKind::Prefix => bare.starts_with(matcher.token.as_str()),
     MatcherKind::Glob => glob_match(&matcher.token, bare),
   }

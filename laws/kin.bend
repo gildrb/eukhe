@@ -225,6 +225,11 @@ law kin_example:
 # Laws: the landing (R2)
 # ----------------------
 
+# LAW kin_land_spec (A3, R2, K4): every target state lands exactly as K4 states
+law kin_land_spec:
+  for +st: K.State
+  {K.land(st) == KinSpec.land_spec(st) : K.Landing}
+
 # LAW kin_land_table_example (A3, R2, K4): anchor: the landing of every
 # state, as Rust's test `the_core_lands_a_message_in_every_state`
 # (crates/eukhe-bend/src/rules/kin.rs) reads it: busy queues, idle

@@ -14,7 +14,7 @@ use super::super::source::{parse_source, NpmSource, ParsedSource, SourceScope, U
 use super::super::PackageManager;
 use std::collections::HashMap;
 
-use super::discovery::collect_resource_files;
+use super::discovery::{collect_resource_files, collect_resource_files_bounded};
 use super::patterns::{apply_patterns, split_patterns};
 use super::{
   settings_array, to_resolved_paths, top_level_metadata, MetadataSource, MissingPackage,
@@ -24,20 +24,32 @@ use super::{
 use crate::skills::diagnostics::ResourceDiagnostic;
 
 /// Parse the object (filter) form of a `packages` settings entry.
-fn parse_package_filter(entry: &serde_json::Value) -> Option<ResourceLists> {
-  let object = entry.as_object()?;
-  Some(RESOURCE_TYPES.map(|kind| {
-    object
-      .get(kind.names().directory)
-      .and_then(serde_json::Value::as_array)
-      .map(|entries| {
-        entries
-          .iter()
-          .filter_map(serde_json::Value::as_str)
-          .map(str::to_string)
-          .collect()
-      })
-  }))
+fn parse_package_filter(entry: &serde_json::Value) -> Result<Option<ResourceLists>, String> {
+  let Some(object) = entry.as_object() else {
+    return Ok(None);
+  };
+  let parse_list = |kind: ResourceType| {
+    let key = kind.names().directory;
+    match object.get(key) {
+      None => Ok(None),
+      Some(serde_json::Value::Array(entries)) => entries
+        .iter()
+        .map(|entry| {
+          entry
+            .as_str()
+            .map(str::to_string)
+            .ok_or_else(|| format!("\"packages.{key}\" has an entry that is not a string"))
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map(Some),
+      Some(_) => Err(format!("\"packages.{key}\" is not a list")),
+    }
+  };
+  Ok(Some([
+    parse_list(ResourceType::Skills)?,
+    parse_list(ResourceType::Prompts)?,
+    parse_list(ResourceType::Themes)?,
+  ]))
 }
 
 struct ConfiguredSource<'a> {
@@ -95,6 +107,46 @@ pub(crate) fn collect_files_from_paths(
       files.push(path.clone());
     } else if stats.is_dir() {
       files.extend(collect_resource_files(path, resource_type, diagnostics));
+    }
+  }
+  files
+}
+
+/// Package files and directory trees, bounded to the canonical package root.
+pub(crate) fn collect_package_files_from_paths(
+  paths: &[PathBuf],
+  root: &Path,
+  resource_type: ResourceType,
+  diagnostics: &mut Vec<ResourceDiagnostic>,
+) -> Vec<PathBuf> {
+  let Ok(root) = root.canonicalize() else {
+    return Vec::new();
+  };
+  let mut files = Vec::new();
+  for path in paths {
+    let Ok(canonical) = path.canonicalize() else {
+      continue;
+    };
+    if !canonical.starts_with(&root) {
+      diagnostics.push(ResourceDiagnostic::Error {
+        message: "package resource not used, so it loads nothing: path escapes the package root"
+          .to_string(),
+        path: Some(path.display().to_string()),
+      });
+      continue;
+    }
+    let Ok(stats) = std::fs::metadata(path) else {
+      continue;
+    };
+    if stats.is_file() {
+      files.push(path.clone());
+    } else if stats.is_dir() {
+      files.extend(collect_resource_files_bounded(
+        path,
+        resource_type,
+        diagnostics,
+        &root,
+      ));
     }
   }
   files
@@ -183,12 +235,17 @@ impl PackageManager {
         origin: ResourceOrigin::Package,
         base_dir: Some(installed_path.clone()),
       };
-      Self::collect_package_resources(
-        &installed_path,
-        accumulator,
-        parse_package_filter(configured.entry).as_ref(),
-        &metadata,
-      );
+      let filter = match parse_package_filter(configured.entry) {
+        Ok(filter) => filter,
+        Err(message) => {
+          accumulator.diagnostics.push(ResourceDiagnostic::Error {
+            message: format!("package filter not used, so the package loads nothing: {message}"),
+            path: Some(installed_path.display().to_string()),
+          });
+          continue;
+        }
+      };
+      Self::collect_package_resources(&installed_path, accumulator, filter.as_ref(), &metadata);
     }
     Ok(())
   }

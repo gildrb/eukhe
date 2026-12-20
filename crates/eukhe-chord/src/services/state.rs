@@ -584,15 +584,11 @@ impl AttachedInner {
       self.fail(error);
       return;
     }
-    let mut errors = self
+    let errors = self
       .publisher
       .publish(frame.value, frame.ops, frame.context);
-    match errors.len() {
-      0 => {}
-      1 => self.report(errors.remove(0)),
-      _ => {
-        self.report(AggregateError::new(errors, "Replicated state listeners failed").into());
-      }
+    if let Err(error) = collected(errors, "Replicated state listeners failed") {
+      self.report(error);
     }
   }
 

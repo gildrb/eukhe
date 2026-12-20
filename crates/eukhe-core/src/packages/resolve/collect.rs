@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use crate::skills::diagnostics::ResourceDiagnostic;
 
 use super::super::PackageManager;
-use super::discovery::{collect_resource_files, read_pi_manifest};
-use super::manager::collect_files_from_paths;
+use super::discovery::{collect_resource_files_bounded, read_pi_manifest};
+use super::manager::collect_package_files_from_paths;
 use super::patterns::{apply_patterns, has_glob_pattern, is_override_pattern};
 use super::{PathMetadata, ResourceAccumulator, ResourceLists, ResourceType, RESOURCE_TYPES};
 
@@ -47,7 +47,12 @@ impl PackageManager {
         }
         None | Some(_) => {
           let dir = package_root.join(resource_type.names().directory);
-          collect_resource_files(&dir, resource_type, &mut accumulator.diagnostics)
+          collect_resource_files_bounded(
+            &dir,
+            resource_type,
+            &mut accumulator.diagnostics,
+            package_root,
+          )
         }
       };
       let enabled = patterns.map(|patterns| {
@@ -74,13 +79,23 @@ impl PackageManager {
   ) -> Vec<PathBuf> {
     let mut resolved: Vec<PathBuf> = Vec::new();
     for entry in entries.iter().filter(|entry| !is_override_pattern(entry)) {
+      let resolved_entry = super::super::source::lexical_resolve(root, entry);
+      if Path::new(entry).is_absolute() || !resolved_entry.starts_with(root) {
+        diagnostics.push(ResourceDiagnostic::Error {
+          message: format!(
+            "package manifest entry not used, so it loads nothing: path escapes the package root: {entry}"
+          ),
+          path: Some(resolved_entry.display().to_string()),
+        });
+        continue;
+      }
       if has_glob_pattern(entry) {
-        resolved.extend(super::patterns::glob_paths(entry, root));
+        resolved.extend(super::patterns::glob_paths(entry, root, diagnostics));
       } else {
-        resolved.push(super::super::source::lexical_resolve(root, entry));
+        resolved.push(resolved_entry);
       }
     }
-    let mut files = collect_files_from_paths(&resolved, resource_type, diagnostics);
+    let mut files = collect_package_files_from_paths(&resolved, root, resource_type, diagnostics);
     let overrides: Vec<_> = entries
       .iter()
       .filter(|entry| is_override_pattern(entry))

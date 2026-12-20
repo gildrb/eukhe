@@ -111,7 +111,7 @@ impl Lexicon {
     let mut current = String::new();
     for (piece, phonemes) in pieces.iter().zip(&phonemes) {
       current.push_str(phonemes);
-      if piece.space_after && !current.is_empty() && !current.ends_with(' ') {
+      if piece.space_after && !current.ends_with(' ') {
         current.push(' ');
       }
       if let Token::Punctuation(mark) = piece.token {

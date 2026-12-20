@@ -193,7 +193,9 @@ def count(xs: List<&2, Bool>) -> Nat:
 # the i-th flag of xs (from 0); unset past the end
 def at(xs: List<&2, Bool>, i: Nat) -> Bool:
   match xs i:
-    case Nil{} _:
+    case Nil{} 0n:
+      False{}
+    case Nil{} 1n+p:
       False{}
     case x <> t 0n:
       x
@@ -284,7 +286,9 @@ def row_hit(r: Tl.Row) -> Bool:
 # reached task i (from 0) exists, is live and runs in the foreground
 def hit_at(rs: List<&2, Tl.Row>, i: Nat) -> Bool:
   match rs i:
-    case Nil{} _:
+    case Nil{} 0n:
+      False{}
+    case Nil{} 1n+p:
       False{}
     case r <> t 0n:
       row_hit(r)

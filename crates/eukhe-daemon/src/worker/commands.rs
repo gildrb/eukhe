@@ -16,7 +16,6 @@ use eukhe_core::settings::cvar::table;
 use eukhe_durable::entries::ASSISTANT_ENTRY;
 use eukhe_durable::harness::types::{ConversationAbortOptions, InputSubmissionDraft, WhenBusy};
 use eukhe_durable::session::SessionResult;
-use eukhe_durable::types::SubmissionStatus;
 use eukhe_types::daemon::SessionEvent;
 use serde_json::{json, Value};
 
@@ -949,11 +948,7 @@ async fn still_owed(hosted: &HostedSession, input: &WithdrawnInput) -> SessionRe
     return Ok(true);
   };
   let state = submission.status(&BACKGROUND_CONTEXT).await?.state;
-  Ok(
-    state.status() == SubmissionStatus::Unanswered
-      && state.entry().is_none()
-      && state.reason() == Some("aborted"),
-  )
+  Ok(state.entry().is_none() && state.reason() == Some("aborted"))
 }
 
 /// Resubmit the abort-suspended inputs on the main conversation; `false`

@@ -570,11 +570,6 @@ def Hit.scope(h: Hit) -> Scope:
     case Hit{n, s}:
       s
 
-def Hit.name(h: Hit) -> String:
-  match h:
-    case Hit{n, s}:
-      n
-
 # a key of scope s applies from a project of trust t
 def applies(+t: Trust, s: Scope) -> Bool:
   match s:

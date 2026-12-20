@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, patch
 
 rlm_module = importlib.import_module("rlm")
 bash_module = importlib.import_module("rlm.bash")
+jobs_module = importlib.import_module("rlm.jobs")
 
 
 def _settled(job_id: str = "shell-1") -> dict[str, object]:
@@ -221,6 +222,22 @@ class JobsApiTest(unittest.TestCase):
 
     self.assertEqual(host_request.await_args.args[1]["timeout_ms"], 5000)
     self.assertEqual(job, rlm_module.Job("child-2", "child", "error", 900, "boom"))
+
+  def test_wait_classifies_each_target_once(self) -> None:
+    host_request = _host(
+      {"rlm.collect": {"results": [], "arrived": [], "end": "timeout"}}
+    )
+    with (
+      patch.object(jobs_module, "_is_child", wraps=jobs_module._is_child) as is_child,
+      patch.object(rlm_module, "host_request", host_request),
+    ):
+      job = asyncio.run(rlm_module.jobs.wait([_child("child-1")], timeout_s=1))
+    self.assertIsNone(job)
+    self.assertEqual(is_child.call_count, 1)
+
+  def test_wait_rejects_mixed_child_and_job_targets(self) -> None:
+    with self.assertRaises(TypeError):
+      asyncio.run(rlm_module.jobs.wait([_child("child-1"), "cell-1"]))
 
   def test_cancel_returns_the_settled_job(self) -> None:
     killed = {

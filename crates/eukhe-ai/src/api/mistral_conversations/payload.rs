@@ -129,9 +129,6 @@ pub(super) fn to_chat_messages(messages: &[Message], supports_images: bool) -> V
           Some(json!({ "role": "user", "content": sanitize_surrogates(text) }))
         }
         UserContent::Blocks(blocks) => {
-          let had_images = blocks
-            .iter()
-            .any(|block| matches!(block, UserContentBlock::Image(_)));
           let content: Vec<JsonValue> = blocks
             .iter()
             .filter(|block| matches!(block, UserContentBlock::Text(_)) || supports_images)
@@ -145,16 +142,7 @@ pub(super) fn to_chat_messages(messages: &[Message], supports_images: bool) -> V
               }),
             })
             .collect();
-          (!content.is_empty())
-            .then(|| json!({ "role": "user", "content": content }))
-            .or_else(|| {
-              (had_images && !supports_images).then(|| {
-                json!({
-                    "role": "user",
-                    "content": "(image omitted: model does not support images)",
-                })
-              })
-            })
+          (!content.is_empty()).then(|| json!({ "role": "user", "content": content }))
         }
       },
       Message::Assistant(assistant) => assistant_message(assistant),

@@ -427,9 +427,6 @@ impl Change {
   /// The TS lifecycle errors listed on [`TrackerError`].
   pub fn prepare(&self) -> Result<Prepared, TrackerError> {
     let mut change = self.lock();
-    if change.settled {
-      return Err(TrackerError::ChangeSettled);
-    }
     let Some(cell) = change.context.clone() else {
       return Err(TrackerError::ChangeSettled);
     };

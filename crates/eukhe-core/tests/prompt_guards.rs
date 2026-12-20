@@ -775,5 +775,8 @@ fn generic_mcp_skill_renders_in_the_prompt_inventory() {
   let second = system_prompt_breakdown(&options);
   assert!(second
     .assembled
+    .contains("await mcp.list_tools(\"<server>\")"));
+  assert!(!second
+    .assembled
     .contains("await mcp.list_tools(\"notion\")"));
 }

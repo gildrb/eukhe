@@ -69,8 +69,6 @@ impl std::fmt::Display for EntryLabel {
 pub enum AcpMcpToolNameError {
   #[error("Invalid ACP MCP server name: {name}")]
   InvalidName { name: String },
-  #[error("Duplicate ACP MCP server: {name}")]
-  Duplicate { name: String },
 }
 
 /// Wire shape of one `session/new` `mcpServers` entry (ACP SDK
@@ -368,19 +366,12 @@ pub fn acp_mcp_tool_names(
   servers: &[AcpMcpServerConfig],
 ) -> Result<Vec<String>, AcpMcpToolNameError> {
   let mut names = Vec::new();
-  let mut seen: HashSet<String> = HashSet::new();
   for server in servers {
     if !server_name_matches_pattern(server.name(), TOOL_NAME_PATTERN_MAX) {
       return Err(AcpMcpToolNameError::InvalidName {
         name: server.name().to_string(),
       });
     }
-    if seen.contains(server.name()) {
-      return Err(AcpMcpToolNameError::Duplicate {
-        name: server.name().to_string(),
-      });
-    }
-    seen.insert(server.name().to_string());
     names.push(format!("mcp_list_tools_{}", server.name()));
     names.push(format!("mcp_call_{}", server.name()));
   }

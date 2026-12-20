@@ -77,17 +77,3 @@ def agree.go(n: Nat, +m: OFit.Age, +tb: List<&2, Bool>, +es: List<&2, Entry>, +v
 
 def agree(+m: OFit.Age, n: Nat) -> Bool:
   agree.go(n, m, Nil{}, Nil{}, Nil{})
-
-# how many of the pushes t = 0..n-1 the view agrees with
-def agree.count.go(n: Nat, +m: OFit.Age, +tb: List<&2, Bool>, +es: List<&2, Entry>, +v: List<&2, ONode.Node>) -> Nat:
-  match n:
-    case 0n:
-      0n
-    case 1n+p:
-      +es2 = push(es, tb)
-      +tb2 = OBits.Bits.inc(tb)
-      +v2 = OFit.fit.view(m, tb2, List.length(&2, Entry, es2), 0n, OInfo.All{1n}, List.append(&2, ONode.Node, v, [ONode.Node.leaf(tb)]))
-      Nat.add(OBits.bit(same_lines(v2, es2), 0n), agree.count.go(p, m, tb2, es2, v2))
-
-def agree.count(+m: OFit.Age, n: Nat) -> Nat:
-  agree.count.go(n, m, Nil{}, Nil{}, Nil{})

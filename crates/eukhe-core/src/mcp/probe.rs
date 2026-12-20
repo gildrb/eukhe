@@ -197,9 +197,6 @@ async fn probe_endpoint(
   if status == 401 || status == 403 {
     return Err(PROBE_ERROR_UNAUTHORIZED);
   }
-  if status >= 500 {
-    return Err(PROBE_ERROR_HTTP);
-  }
   if !(200..300).contains(&status) {
     return Err(PROBE_ERROR_HTTP);
   }

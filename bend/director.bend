@@ -74,11 +74,6 @@ def Dec.stack(d: Dec) -> List<&2, Layer>:
     case Dec{o, s}:
       s
 
-def Layer.budget(l: Layer) -> Nat:
-  match l:
-    case Layer{k, b}:
-      b
-
 # put l back on top of a decision's stack
 def under(+l: Layer, d: Dec) -> Dec:
   match d:

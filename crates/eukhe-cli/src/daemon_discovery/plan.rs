@@ -103,7 +103,7 @@ pub(crate) fn plan_shutdown_all(daemons: &[DaemonInfo], force: bool) -> Vec<Reap
         return ReapAction::new(daemon, ReapActionKind::Shutdown);
       }
       if daemon.pid.is_none() {
-        return if force || !daemon.has_tracked_workers.unwrap_or(false) {
+        return if force {
           ReapAction::new(daemon, ReapActionKind::RemoveFile)
         } else {
           ReapAction::skip(daemon, "has unreachable workers; use --force to kill")

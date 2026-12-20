@@ -60,9 +60,6 @@ pub fn detect_supported_image_mime_from_path(path: &Path) -> std::io::Result<Opt
   let mut buffer = vec![0u8; SNIFF_BYTES];
   let read = file.read(&mut buffer)?;
   buffer.truncate(read);
-  if buffer.is_empty() {
-    return Ok(None);
-  }
   Ok(detect_supported_image_mime_from_bytes(&buffer))
 }
 

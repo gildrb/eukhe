@@ -99,9 +99,6 @@ fn lcs_matches(
   equal: fn(&JsonValue, &JsonValue) -> bool,
   max_cells: usize,
 ) -> Option<Vec<ArrayMatch>> {
-  if before.is_empty() || after.is_empty() {
-    return Some(Vec::new());
-  }
   if before.len().saturating_mul(after.len()) > max_cells {
     return None;
   }

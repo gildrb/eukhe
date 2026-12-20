@@ -43,10 +43,6 @@ def Cfg.jobs(c: Cfg) -> Nat:
     case Cfg{ph, ce, fl, cc, cf, j}:
       j
 
-# the gist's sizes; the placeholder is "(not summarized yet: zoom it)"
-def Cfg.gist() -> Cfg:
-  Cfg{29n, 128000n, 64000n, 32000n, 16000n, 8n}
-
 # T (in binary), the built nodes, the view, whether a batch is still
 # shrinking it, the compaction view, the ready merges (by level, then
 # index) and the nodes being built

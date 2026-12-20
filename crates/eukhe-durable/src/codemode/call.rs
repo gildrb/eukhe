@@ -1108,7 +1108,7 @@ impl CodemodeCall {
   /// some of them under their keys, as other calls: all held calls are
   /// checked first, and a divergence launches none.
   fn release(&mut self) {
-    if self.stopped() || self.released {
+    if self.stopped() {
       return;
     }
     let calls: Vec<CodemodeHostCall> = std::mem::take(&mut self.held);
@@ -1176,22 +1176,17 @@ impl CodemodeCall {
       .tools
       .iter()
       .any(|tool| tool.name == name && tool.structured);
-    let args: Result<PiJsonObject, NestedArgumentsError> = match &call.args {
-      None => Ok(PiJsonObject::new()),
-      Some(JsonValue::Object(_)) => match serde_json::to_value(call.args.as_ref()) {
-        Ok(serde_json::Value::Object(object)) => Ok(object),
-        other => Err(NestedArgumentsError::NotJsonObject {
-          name: name.clone(),
-          source: other.err(),
-        }),
-      },
-      Some(_) => Err(NestedArgumentsError::NotAnObject { name: name.clone() }),
-    };
-    // Invalid arguments reject in the script without running a tool.
-    let args = match args {
-      Ok(args) => args,
-      Err(error) => {
-        return futures::future::ready(Ok(CallDone::rejected(error.to_string()))).boxed()
+    let args = match &call.args {
+      None => PiJsonObject::new(),
+      Some(JsonValue::Object(object)) => object
+        .iter()
+        .map(|(key, value)| (key.to_owned(), serde_json::Value::from(value)))
+        .collect(),
+      Some(_) => {
+        return futures::future::ready(Ok(CallDone::rejected(format!(
+          "Tool {name} arguments must be an object"
+        ))))
+        .boxed()
       }
     };
     let model = is_internal_tool(&name);
@@ -1454,20 +1449,6 @@ impl CodemodeCall {
       )
       .await
   }
-}
-
-/// Why a script's tool call has no arguments object; nothing is called.
-#[derive(Debug, thiserror::Error)]
-enum NestedArgumentsError {
-  /// The object did not convert to JSON object arguments.
-  #[error("Tool {name} arguments are not a JSON object")]
-  NotJsonObject {
-    name: String,
-    #[source]
-    source: Option<serde_json::Error>,
-  },
-  #[error("Tool {name} arguments must be an object")]
-  NotAnObject { name: String },
 }
 
 /// A catalog or host global rejects in the script unless the call was aborted.

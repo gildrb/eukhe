@@ -338,9 +338,9 @@ fn extend_range(
   bounds: ContextBounds,
   added: Vec<Arc<EntryRecord>>,
 ) -> ContextRange {
-  let rederive = added.iter().any(|entry| {
-    entry.edits.is_some() || entry.head.is_some() || previous.derived.edited.contains(&entry.id)
-  });
+  let rederive = added
+    .iter()
+    .any(|entry| entry.edits.is_some() || previous.derived.edited.contains(&entry.id));
   let mut entries = previous.entries.clone();
   if rederive {
     entries.extend(added);

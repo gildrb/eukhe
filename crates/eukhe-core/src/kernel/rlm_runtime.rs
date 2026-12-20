@@ -145,9 +145,6 @@ pub fn create_default_rlm_subagent_session_name(prompt: &str, child_id: &str) ->
   while prompt_part.ends_with('-') {
     prompt_part.pop();
   }
-  if prompt_part.is_empty() {
-    prompt_part = "worker".to_string();
-  }
   format!("subagent-{prompt_part}-{id_suffix}")
 }
 

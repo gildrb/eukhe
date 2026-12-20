@@ -191,9 +191,7 @@ pub(crate) async fn clear_archived(harness: &Harness, cx: &Context) -> SessionRe
     .commit(
       move |tx| async move {
         let draft = tx.doc(&SESSION_META_DOC, ()).await?;
-        if draft.get("archived")?.is_some() {
-          draft.delete("archived")?;
-        }
+        draft.delete("archived")?;
         Ok(())
       },
       cx,

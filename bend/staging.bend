@@ -42,16 +42,6 @@ type Sort is Data:
 type Node is Data:
   Node{id: Nat, sort: Sort, held: Bool, stale: Bool, open: Bool}
 
-def Node.held(n: Node) -> Bool:
-  match n:
-    case Node{i, k, h, s, o}:
-      h
-
-def Node.stale(n: Node) -> Bool:
-  match n:
-    case Node{i, k, h, s, o}:
-      s
-
 def Sort.swept(k: Sort) -> Bool:
   match k:
     case Leftover{}:

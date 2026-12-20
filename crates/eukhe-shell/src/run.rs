@@ -18,7 +18,7 @@ use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
-use eukhe_bend::rules::shell::{self as gate, StepPart, Verdict};
+use eukhe_bend::rules::shell::{self as gate, StepPart};
 use eukhe_types::path_policy::{resolve, OwnWrite, PathClass, PathPolicy, RealPath};
 use eukhe_types::shell::{ShellEffect, ShellEffects};
 use tokio::io::AsyncReadExt as _;
@@ -179,7 +179,7 @@ impl Expanded {
   /// Both a simple command and the fallback shell are one step. Show
   /// exactly the arguments that will run, including any added by classify.
   fn plan(self, step: u64, parts: &[StepPart], own: Option<OwnWrite>) -> Planned {
-    let (effects, verdict) = gate::verdict(parts);
+    let (effects, _) = gate::verdict(parts);
     let words = self
       .assigns
       .iter()
@@ -192,7 +192,7 @@ impl Expanded {
       command: words.join(" "),
       expanded: self,
       effects,
-      own: refused(verdict, own),
+      own,
     }
   }
 }
@@ -1024,15 +1024,6 @@ fn reaches_own(
 /// below it.
 fn names_secret(paths: &PathPolicy, real: &RealPath, judged: Judged, shallow: bool) -> bool {
   judged.holds_secret && !(shallow && paths.ancestor_of_secret_of_resolved(real))
-}
-
-/// The own path of a refused step: the core's verdict decides, the path
-/// names it (a refused verdict always comes with the path that made it).
-fn refused(verdict: Verdict, own: Option<OwnWrite>) -> Option<OwnWrite> {
-  match verdict {
-    Verdict::Runs => None,
-    Verdict::Refused => own,
-  }
 }
 
 #[cfg(test)]

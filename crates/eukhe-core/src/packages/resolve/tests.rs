@@ -1110,6 +1110,174 @@ fn pi_list_of_wrong_shape_loads_nothing_and_is_reported() {
 }
 
 #[test]
+fn malformed_package_filter_loads_nothing_and_is_reported() {
+  let mut fixture = Fixture::new();
+  let pkg_dir = fixture.temp_dir.join("broken-filter-pkg");
+  write(
+    &pkg_dir.join("package.json"),
+    r#"{"pi":{"prompts":["prompts"]}}"#,
+  );
+  write(&pkg_dir.join("prompts/convention.md"), "A prompt");
+  fixture.set_user_packages(serde_json::json!([{
+    "source": pkg_dir.display().to_string(),
+    "prompts": "prompts",
+  }]));
+
+  let result = fixture.manager.resolve().unwrap();
+  assert_eq!(
+    (
+      package_paths(&result),
+      diagnostics_under(&result, &fixture.temp_dir),
+    ),
+    (
+      Vec::<PathBuf>::new(),
+      vec![ResourceDiagnostic::Error {
+        message: "package filter not used, so the package loads nothing: \"packages.prompts\" is not a list"
+          .to_string(),
+        path: Some(pkg_dir.display().to_string()),
+      }],
+    )
+  );
+}
+
+#[test]
+fn package_filter_with_non_string_entry_loads_nothing_and_is_reported() {
+  let mut fixture = Fixture::new();
+  let pkg_dir = fixture.temp_dir.join("broken-filter-entry-pkg");
+  write(
+    &pkg_dir.join("package.json"),
+    r#"{"pi":{"prompts":["prompts"]}}"#,
+  );
+  write(&pkg_dir.join("prompts/convention.md"), "A prompt");
+  fixture.set_user_packages(serde_json::json!([{
+    "source": pkg_dir.display().to_string(),
+    "prompts": ["prompts", 1],
+  }]));
+
+  let result = fixture.manager.resolve().unwrap();
+  assert_eq!(
+    (
+      package_paths(&result),
+      diagnostics_under(&result, &fixture.temp_dir),
+    ),
+    (
+      Vec::<PathBuf>::new(),
+      vec![ResourceDiagnostic::Error {
+        message: "package filter not used, so the package loads nothing: \"packages.prompts\" has an entry that is not a string"
+          .to_string(),
+        path: Some(pkg_dir.display().to_string()),
+      }],
+    )
+  );
+}
+
+#[test]
+fn manifest_absolute_and_parent_entries_load_nothing_and_are_reported() {
+  let mut fixture = Fixture::new();
+  let pkg_dir = fixture.temp_dir.join("escape-pkg");
+  let outside = fixture.temp_dir.join("outside");
+  write(&outside.join("secret.md"), "Secret");
+  let absolute = outside.display().to_string();
+  write(
+    &pkg_dir.join("package.json"),
+    &serde_json::json!({
+      "pi": {"prompts": [absolute, "../outside"]},
+    })
+    .to_string(),
+  );
+  fixture.set_user_packages(serde_json::json!([pkg_dir.display().to_string()]));
+
+  let result = fixture.manager.resolve().unwrap();
+  assert_eq!(
+    (
+      package_paths(&result),
+      diagnostics_under(&result, &fixture.temp_dir),
+    ),
+    (
+      Vec::<PathBuf>::new(),
+      vec![
+        ResourceDiagnostic::Error {
+          message: format!(
+            "package manifest entry not used, so it loads nothing: path escapes the package root: {absolute}"
+          ),
+          path: Some(absolute),
+        },
+        ResourceDiagnostic::Error {
+          message: "package manifest entry not used, so it loads nothing: path escapes the package root: ../outside"
+            .to_string(),
+          path: Some(outside.display().to_string()),
+        },
+      ],
+    )
+  );
+}
+
+#[cfg(unix)]
+#[test]
+fn manifest_symlink_escape_loads_nothing_and_is_reported() {
+  use std::os::unix::fs::symlink;
+
+  let mut fixture = Fixture::new();
+  let pkg_dir = fixture.temp_dir.join("symlink-pkg");
+  let outside = fixture.temp_dir.join("outside");
+  write(&outside.join("secret.md"), "Secret");
+  std::fs::create_dir_all(pkg_dir.join("prompts")).unwrap();
+  symlink(&outside, pkg_dir.join("prompts").join("link")).unwrap();
+  write(
+    &pkg_dir.join("package.json"),
+    r#"{"pi":{"prompts":["prompts"]}}"#,
+  );
+  fixture.set_user_packages(serde_json::json!([pkg_dir.display().to_string()]));
+
+  let result = fixture.manager.resolve().unwrap();
+  assert_eq!(
+    (
+      package_paths(&result),
+      diagnostics_under(&result, &fixture.temp_dir),
+    ),
+    (
+      Vec::<PathBuf>::new(),
+      vec![ResourceDiagnostic::Error {
+        message: "package resource not used, so it loads nothing: path escapes the package root"
+          .to_string(),
+        path: Some(pkg_dir.join("prompts/link").display().to_string()),
+      }],
+    )
+  );
+}
+
+#[cfg(unix)]
+#[test]
+fn convention_symlink_escape_loads_nothing_and_is_reported() {
+  use std::os::unix::fs::symlink;
+
+  let mut fixture = Fixture::new();
+  let pkg_dir = fixture.temp_dir.join("convention-symlink-pkg");
+  let outside = fixture.temp_dir.join("outside");
+  skill_md(&outside, "secret-skill", "Secret");
+  std::fs::create_dir_all(&pkg_dir).unwrap();
+  symlink(&outside, pkg_dir.join("skills")).unwrap();
+  write(&pkg_dir.join("package.json"), "{}");
+  fixture.set_user_packages(serde_json::json!([pkg_dir.display().to_string()]));
+
+  let result = fixture.manager.resolve().unwrap();
+  assert_eq!(
+    (
+      package_paths(&result),
+      diagnostics_under(&result, &fixture.temp_dir),
+    ),
+    (
+      Vec::<PathBuf>::new(),
+      vec![ResourceDiagnostic::Error {
+        message: "package resource not used, so it loads nothing: path escapes the package root"
+          .to_string(),
+        path: Some(pkg_dir.join("skills").display().to_string()),
+      }],
+    )
+  );
+}
+
+#[test]
 fn invalid_ignore_rule_is_reported_and_ignores_its_whole_directory() {
   let mut fixture = Fixture::new();
   let pkg_dir = fixture.temp_dir.join("bad-ignore-pkg");

@@ -263,9 +263,7 @@ pub fn resolve_mcp_service_catalog(
     if by_id.contains_key(&record.service_id) {
       continue;
     }
-    if !order.contains(&record.service_id) {
-      order.push(record.service_id.clone());
-    }
+    order.push(record.service_id.clone());
     by_id.insert(
       record.service_id.clone(),
       McpServiceDescriptor::pinned_from_record(record),
