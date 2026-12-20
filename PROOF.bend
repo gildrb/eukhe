@@ -4329,7 +4329,6 @@ import ./proof/director/dir_loop_ends_orig.bend as PDirLoopEndsBefore
 import ./proof/director/dir_lead_leaves_with_the_continuation_orig.bend as PDirLeadLeavesWithTheContinuationBefore
 import ./proof/director/dir_lead_stays_when_the_loop_ends_orig.bend as PDirLeadStaysWhenTheLoopEndsBefore
 import ./proof/facts/core_facts_round_trip_orig.bend as PCoreFactsRoundTripBefore
-import ./proof/wire/wire_err_example_orig.bend as PWireErrExampleBefore
 import ./proof/auth_flight/flight_step_answers_orig.bend as PFlightStepAnswersBefore
 import ./proof/auth_flight/flight_after_end_served_orig.bend as PFlightAfterEndServedBefore
 import ./proof/wait/wait_ends_once_orig.bend as PWaitEndsOnceBefore
