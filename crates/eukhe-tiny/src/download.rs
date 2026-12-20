@@ -258,7 +258,7 @@ async fn fetch(
   while let Some(chunk) = response.chunk().await.map_err(transfer)? {
     received += chunk.len() as u64;
     if received > file.size {
-      check_size(file, received)?;
+      return check_size(file, received);
     }
     hasher.update(&chunk);
     out.write_all(&chunk).await.map_err(io)?;
