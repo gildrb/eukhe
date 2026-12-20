@@ -216,10 +216,7 @@ async fn collect_decision(
         async move {
           if let Some(pending) = pending {
             let decided = pending.await?;
-            let mut slot = decision.lock().unwrap_or_else(PoisonError::into_inner);
-            if slot.is_none() {
-              *slot = decided;
-            }
+            *decision.lock().unwrap_or_else(PoisonError::into_inner) = decided;
           }
           Ok(())
         }
