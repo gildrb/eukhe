@@ -303,15 +303,13 @@ pub(crate) fn glob_paths(
         continue;
       }
       let rel = super::super::source::path_relative(root, &child);
-      if !rel.is_empty() && !allow_dot && rel.split('/').any(|segment| segment.starts_with('.')) {
+      if !allow_dot && rel.split('/').any(|segment| segment.starts_with('.')) {
         continue;
       }
       if meta.is_dir() {
         queue.push(child.clone());
       }
-      if !rel.is_empty() {
-        candidates.push((child, rel));
-      }
+      candidates.push((child, rel));
     }
   }
   let (paths, rels): (Vec<PathBuf>, Vec<String>) = candidates.into_iter().unzip();
