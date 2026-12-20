@@ -83,7 +83,7 @@ pub(crate) fn load_document(document: &Map<String, Value>) -> Loaded {
   let mut good = Vec::new();
   for (key, value) in &kept {
     if known(key) {
-      undeclared_leaves(registry, key, value, &round, &refused, &mut rejected);
+      undeclared_leaves(registry, key, value, &round, &mut rejected);
       if round.get(key).is_some_and(|value| !value.is_null()) {
         good.push(key);
       }
@@ -220,15 +220,11 @@ fn undeclared_leaves(
   key: &str,
   value: &Value,
   round: &Value,
-  refused: &[Vec<&str>],
   rejected: &mut Vec<CvarError>,
 ) {
   let mut stack = vec![(vec![key], value)];
   while let Some((path, value)) = stack.pop() {
     let id = path.join(".");
-    if refused.contains(&path) {
-      continue;
-    }
     if lookup(round, &path).is_none_or(Value::is_null) {
       if !rejected.iter().any(|error| names(error, &id)) {
         rejected.push(CvarError::Undeclared { id });
