@@ -413,6 +413,7 @@ import ./proof/job/job_rewind_entry_exact.bend as PJobRewindEntryExact
 import ./proof/job/job_rewind_entry_refuses.bend as PJobRewindEntryRefuses
 import ./proof/job/job_rewind_entry_example.bend as PJobRewindEntryExample
 import ./proof/job/job_rewind_req_fits_example.bend as PJobRewindReqFitsExample
+import ./proof/job/job_wait_poll_exact.bend as PJobWaitPollExact
 import ./proof/job/job_wait_polls_each_event.bend as PJobWaitPollsEachEvent
 import ./proof/tool_call/base.bend as LAToolCall
 import ./proof/tool_call/tool_call_open_exact.bend as PToolCallOpenExact
@@ -4328,6 +4329,7 @@ import ./proof/director/dir_loop_ends_orig.bend as PDirLoopEndsBefore
 import ./proof/director/dir_lead_leaves_with_the_continuation_orig.bend as PDirLeadLeavesWithTheContinuationBefore
 import ./proof/director/dir_lead_stays_when_the_loop_ends_orig.bend as PDirLeadStaysWhenTheLoopEndsBefore
 import ./proof/facts/core_facts_round_trip_orig.bend as PCoreFactsRoundTripBefore
+import ./proof/wire/wire_err_example_orig.bend as PWireErrExampleBefore
 import ./proof/auth_flight/flight_step_answers_orig.bend as PFlightStepAnswersBefore
 import ./proof/auth_flight/flight_after_end_served_orig.bend as PFlightAfterEndServedBefore
 import ./proof/wait/wait_ends_once_orig.bend as PWaitEndsOnceBefore

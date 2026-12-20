@@ -639,6 +639,12 @@ def wt_poll_spec(due: Bool, ready: Bool) -> Jb.Turn:
     case False{} False{}:
       Jb.Waits{}
 
+# LAW job_wait_poll_exact: one poll of a blocking wait: a passed deadline detaches, even when the job's end is ready; else a ready end settles; else the call waits
+law job_wait_poll_exact:
+  for due: Bool
+  for ready: Bool
+  {Jb.poll(due, ready) == wt_poll_spec(due, ready) : Jb.Turn}
+
 # the end an event brings, when it ends the job
 def wt_end_of(e: Jb.JEv) -> Maybe<&2, Jb.End>:
   match e:
