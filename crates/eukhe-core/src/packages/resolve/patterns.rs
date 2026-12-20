@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 use eukhe_bend::rules::glob::{self, GlobOptions};
 use eukhe_bend::{expect_core, Entry};
 
+use crate::skills::diagnostics::ResourceDiagnostic;
+
 /// globset's builder options of every resource-filter pattern.
 const OPTIONS: GlobOptions = GlobOptions {
   literal_separator: true,
@@ -262,7 +264,14 @@ pub(crate) fn apply_patterns(
 /// (directories included) matching the glob, as absolute paths in
 /// lexicographic order. Dotfiles are only matched when the pattern itself
 /// references a dot-prefixed segment.
-pub(crate) fn glob_paths(pattern: &str, root: &Path) -> Vec<PathBuf> {
+pub(crate) fn glob_paths(
+  pattern: &str,
+  root: &Path,
+  diagnostics: &mut Vec<ResourceDiagnostic>,
+) -> Vec<PathBuf> {
+  let Ok(root_canonical) = root.canonicalize() else {
+    return Vec::new();
+  };
   let pattern = pattern
     .strip_prefix("./")
     .map_or_else(|| pattern.to_string(), str::to_string);
@@ -282,6 +291,17 @@ pub(crate) fn glob_paths(pattern: &str, root: &Path) -> Vec<PathBuf> {
       let Ok(meta) = std::fs::metadata(&child) else {
         continue; // broken symlink or unreadable entry
       };
+      let Ok(canonical) = child.canonicalize() else {
+        continue;
+      };
+      if !canonical.starts_with(&root_canonical) {
+        diagnostics.push(ResourceDiagnostic::Error {
+          message: "package resource not used, so it loads nothing: path escapes the package root"
+            .to_string(),
+          path: Some(child.display().to_string()),
+        });
+        continue;
+      }
       let rel = super::super::source::path_relative(root, &child);
       if !rel.is_empty() && !allow_dot && rel.split('/').any(|segment| segment.starts_with('.')) {
         continue;
