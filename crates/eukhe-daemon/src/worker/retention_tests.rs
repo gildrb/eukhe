@@ -1,0 +1,325 @@
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use eukhe_types::platform::transport::TransportStream;
+use serde_json::{json, Value};
+
+use super::{OutboundType, Worker};
+use crate::framing::{write_frame, PrivateFrameReader, DEFAULT_PRIVATE_FRAME_LIMITS};
+use crate::journal::WorkerRecoveryJournal;
+use crate::worker::WorkerConfig;
+
+const DEADLINE: Duration = Duration::from_secs(20);
+
+fn worker(dir: &Path, script: Value) -> Arc<Worker> {
+  std::fs::create_dir_all(dir.join("agent")).expect("agent dir");
+  std::fs::create_dir_all(dir.join("work")).expect("cwd");
+  let config = WorkerConfig {
+    socket_path: dir.join("worker.sock"),
+    supervisor_socket_path: PathBuf::new(),
+    token: "token".to_owned(),
+    worker_instance_id: String::new(),
+    active_session_id: "worker-test".to_owned(),
+    agent_dir: dir.join("agent"),
+    recovery_journal_path: dir.join("recovery.jsonl"),
+    script: Some(script),
+  };
+  let worker = Worker::new(config, None);
+  *worker.recovery.lock().unwrap() =
+    Some(WorkerRecoveryJournal::open(&dir.join("recovery.jsonl")).expect("journal"));
+  Arc::new(worker)
+}
+
+async fn create(worker: &Worker, payload: Value) {
+  let response = worker.dispatch("create", &payload).await;
+  assert!(response.success, "create failed: {response:?}");
+}
+
+const MEMORY_SESSION_ID: &str = "0192a000-0000-7000-8000-00000000c0de";
+
+async fn memory_worker(dir: &Path) -> Arc<Worker> {
+  memory_worker_with_role(dir, true).await
+}
+
+async fn memory_root_worker(dir: &Path) -> Arc<Worker> {
+  memory_worker_with_role(dir, false).await
+}
+
+async fn memory_worker_with_role(dir: &Path, worker_role: bool) -> Arc<Worker> {
+  let worker = worker(
+    dir,
+    json!({"modelId": "faux-1", "chatMemory": true, "responses": ["ack"]}),
+  );
+  let mut payload = json!({
+    "cwd": dir,
+    "sessionDir": dir.join("sessions"),
+    "sessionId": MEMORY_SESSION_ID
+  });
+  if worker_role {
+    payload["rlmDepth"] = json!(1);
+    payload["rlmMaxDepth"] = json!(3);
+    payload["parentSessionPath"] = json!(dir.join("main-session"));
+    payload["runtimeMetadata"] = json!({
+      "kind": "subagent",
+      "rlmChildId": "sub-0000c0de",
+      "parentActiveSessionId": "main-live",
+      "rlmDepth": 1,
+      "worker": true
+    });
+  }
+  create(&worker, payload).await;
+  worker
+}
+
+fn memory_chat(worker: &Worker) -> PathBuf {
+  eukhe_core::memory::session_chat_dir(&worker.config.agent_dir, MEMORY_SESSION_ID)
+}
+
+async fn assert_memory_owner(chat: PathBuf, agent_dir: &Path) {
+  let memory = tokio::time::timeout(
+    DEADLINE,
+    eukhe_core::memory::Memory::open(
+      chat,
+      Arc::new(eukhe_core::memory::SettingsSummarizer::in_process(
+        agent_dir.to_path_buf(),
+      )),
+    ),
+  )
+  .await
+  .expect("old chat owner released")
+  .expect("reopen old chat");
+  memory.status().await.expect("old chat becomes reachable");
+  assert!(memory.owns().await);
+}
+
+async fn send(
+  stream: &mut tokio::net::unix::OwnedWriteHalf,
+  command: &str,
+  id: &str,
+  payload: Value,
+) {
+  write_frame(
+    stream,
+    &json!({ "kind": "command", "requestId": id, "commandType": command }),
+    &serde_json::to_vec(&payload).expect("payload"),
+    DEFAULT_PRIVATE_FRAME_LIMITS,
+  )
+  .await
+  .expect("send command");
+}
+
+async fn read(stream: &mut PrivateFrameReader<tokio::net::unix::OwnedReadHalf>) -> Value {
+  let frame = tokio::time::timeout(DEADLINE, stream.read_frame())
+    .await
+    .expect("response within deadline")
+    .expect("connection remains open")
+    .expect("response frame");
+  serde_json::from_slice(&frame.payload).expect("response JSON")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn disconnect_releases_socket_but_held_prompt_completes() {
+  let dir = tempfile::tempdir().expect("tempdir");
+  let gate = dir.path().join("gate.sock");
+  let gate_listener = tokio::net::UnixListener::bind(&gate).expect("bind gate");
+  let worker = worker(
+    dir.path(),
+    json!({"responses": [{"text": "released", "holdUntilReleased": gate}]}),
+  );
+  create(
+    &worker,
+    json!({"noSession": true, "cwd": dir.path().join("work")}),
+  )
+  .await;
+  let (server, client) = tokio::net::UnixStream::pair().expect("socket pair");
+  let mut events = worker.events.subscribe();
+  let connection = {
+    let worker = Arc::clone(&worker);
+    let stream: Box<dyn TransportStream> = Box::new(server);
+    tokio::spawn(async move { worker.handle_connection(stream).await })
+  };
+  let (reader, mut writer) = client.into_split();
+  let mut reader = PrivateFrameReader::new(reader, DEFAULT_PRIVATE_FRAME_LIMITS);
+  send(
+    &mut writer,
+    "worker_auth",
+    "auth",
+    json!({
+      "token": "token",
+      "supervisorGeneration": "test",
+      "supervisorPid": std::process::id(),
+      "supervisorSocketPath": dir.path().join("supervisor.sock")
+    }),
+  )
+  .await;
+  let _hello = read(&mut reader).await;
+  assert!(read(&mut reader).await["success"]
+    .as_bool()
+    .unwrap_or(false));
+  send(
+    &mut writer,
+    "prompt_and_wait",
+    "prompt",
+    json!({"message": "held"}),
+  )
+  .await;
+  let (held, _) = tokio::time::timeout(DEADLINE, gate_listener.accept())
+    .await
+    .expect("prompt reaches hold gate")
+    .expect("accept held request");
+  drop(writer);
+  loop {
+    let frame = tokio::time::timeout(DEADLINE, reader.read_frame())
+      .await
+      .expect("socket EOF deadline")
+      .expect("socket frame read");
+    if frame.is_none() {
+      break;
+    }
+  }
+  tokio::time::timeout(DEADLINE, connection)
+    .await
+    .expect("connection loop exits on EOF")
+    .expect("connection task")
+    .expect("connection result");
+  drop(held);
+  loop {
+    let frame = tokio::time::timeout(DEADLINE, events.recv())
+      .await
+      .expect("agent_end deadline")
+      .expect("event pump");
+    if frame.outbound_type == OutboundType::SessionEvent {
+      let payload: Value = serde_json::from_slice(&frame.payload).expect("session event JSON");
+      if payload["event"]["type"] == "agent_end" {
+        break;
+      }
+    }
+  }
+  let messages = worker.dispatch("get_messages", &json!({})).await;
+  assert!(messages.success, "get_messages: {messages:?}");
+  assert_eq!(
+    messages.data.expect("messages")["messages"]
+      .as_array()
+      .expect("message array")
+      .last()
+      .expect("assistant message")["role"],
+    "assistant"
+  );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn replacing_memory_session_releases_old_session_and_chat_owner() {
+  let dir = tempfile::tempdir().expect("tempdir");
+  let worker = memory_worker(dir.path()).await;
+  let old_chat = memory_chat(&worker);
+  let old_hosted_strong = worker.session.get().expect("old hosted session");
+  let old_deps = Arc::downgrade(old_hosted_strong.deps());
+  let old_session = Arc::downgrade(&old_hosted_strong.session().expect("old session"));
+  let old_hosted = Arc::downgrade(&old_hosted_strong);
+  drop(old_hosted_strong);
+  let old_memory = worker
+    .session
+    .get()
+    .and_then(|hosted| hosted.deps().memory.clone())
+    .expect("old session memory");
+  assert!(old_memory.owns().await);
+  drop(old_memory);
+
+  let replaced = worker.dispatch("new_session", &json!({})).await;
+  assert!(replaced.success, "new_session failed: {replaced:?}");
+  assert!(old_hosted.upgrade().is_none(), "replaced session retained");
+  assert!(
+    old_deps.upgrade().is_none(),
+    "replaced dependencies retained"
+  );
+  assert!(old_session.upgrade().is_none(), "replaced session retained");
+  assert_memory_owner(old_chat, &worker.config.agent_dir).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn same_session_reopen_releases_old_session_and_keeps_one_memory_owner() {
+  let dir = tempfile::tempdir().expect("tempdir");
+  let worker = memory_root_worker(dir.path()).await;
+  let state = worker.dispatch("get_state", &json!({})).await;
+  assert!(state.success, "get_state failed: {state:?}");
+  let state = state.data.expect("state");
+  let session_path = state["sessionFile"]
+    .as_str()
+    .expect("session file")
+    .to_owned();
+  let old_hosted_strong = worker.session.get().expect("old hosted session");
+  let old_deps = Arc::downgrade(old_hosted_strong.deps());
+  let old_session = Arc::downgrade(&old_hosted_strong.session().expect("old session"));
+  let old_hosted = Arc::downgrade(&old_hosted_strong);
+  drop(old_hosted_strong);
+
+  let reopened = worker
+    .dispatch("switch_session", &json!({ "sessionPath": session_path }))
+    .await;
+  assert!(reopened.success, "same-session reopen failed: {reopened:?}");
+  assert!(
+    old_hosted.upgrade().is_none(),
+    "old hosted session retained"
+  );
+  assert!(old_deps.upgrade().is_none(), "old dependencies retained");
+  assert!(old_session.upgrade().is_none(), "old session retained");
+  let current = worker.session.get().expect("reopened hosted session");
+  assert_eq!(current.session_id(), MEMORY_SESSION_ID);
+  let memory = current.deps().memory.as_ref().expect("reopened memory");
+  assert!(
+    memory.owns().await,
+    "reopened chat is not owned before requests"
+  );
+  memory
+    .status()
+    .await
+    .expect("reopened chat becomes reachable");
+  assert!(memory.owns().await, "reopened chat is not owned");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shutdown_releases_session_and_chat_owner() {
+  let dir = tempfile::tempdir().expect("tempdir");
+  let worker = memory_worker(dir.path()).await;
+  let old_chat = memory_chat(&worker);
+  let old_hosted_strong = worker.session.get().expect("old hosted session");
+  let old_deps = Arc::downgrade(old_hosted_strong.deps());
+  let old_session = Arc::downgrade(&old_hosted_strong.session().expect("old session"));
+  let old_hosted = Arc::downgrade(&old_hosted_strong);
+  drop(old_hosted_strong);
+
+  let closed = worker.dispatch("shutdown", &json!({})).await;
+  assert!(closed.success, "shutdown failed: {closed:?}");
+  assert!(worker.session.get().is_none(), "session slot retained");
+  assert!(
+    old_hosted.upgrade().is_none(),
+    "closed hosted session retained"
+  );
+  assert!(old_deps.upgrade().is_none(), "closed dependencies retained");
+  assert!(old_session.upgrade().is_none(), "closed session retained");
+  assert_memory_owner(old_chat, &worker.config.agent_dir).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stale_session_identity_cannot_remove_replacement() {
+  let dir = tempfile::tempdir().expect("tempdir");
+  let worker = worker(dir.path(), json!({"responses": ["ok"]}));
+  create(
+    &worker,
+    json!({"cwd": dir.path().join("work"), "sessionDir": dir.path().join("sessions")}),
+  )
+  .await;
+  let old = worker.session.get().expect("old hosted session");
+  let replaced = worker.dispatch("new_session", &json!({})).await;
+  assert!(replaced.success, "new_session failed: {replaced:?}");
+  let current = worker.session.get().expect("replacement hosted session");
+  assert!(
+    worker.session.take_if(&old).is_none(),
+    "stale identity removed the replacement"
+  );
+  assert!(Arc::ptr_eq(
+    &worker.session.get().expect("replacement retained"),
+    &current
+  ));
+}

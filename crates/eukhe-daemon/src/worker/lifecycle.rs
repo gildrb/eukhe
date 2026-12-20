@@ -16,19 +16,27 @@ use serde_json::Value;
 use super::{lock_core, CommandResult, Worker};
 
 /// Replace the installed session's forwarder, releasing the slot lock
-/// before aborting the previous task. Closing installs no successor.
-pub(super) fn replace_forwarder(
+/// before aborting and awaiting the previous task. Closing installs no
+/// successor; awaiting releases the task's owned session and memory handles.
+pub(super) async fn replace_forwarder(
   slot: &std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
   task: Option<tokio::task::JoinHandle<()>>,
 ) {
-  let previous = std::mem::replace(
-    &mut *slot
-      .lock()
-      .unwrap_or_else(std::sync::PoisonError::into_inner),
-    task,
-  );
+  let previous = {
+    std::mem::replace(
+      &mut *slot
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner),
+      task,
+    )
+  };
   if let Some(previous) = previous {
     previous.abort();
+    match previous.await {
+      Ok(()) => {}
+      Err(error) if error.is_cancelled() => {}
+      Err(error) => eprintln!("eukhe-daemon worker: session forwarder failed: {error}"),
+    }
   }
 }
 

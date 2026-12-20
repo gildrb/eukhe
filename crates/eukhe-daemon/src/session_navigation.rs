@@ -422,14 +422,16 @@ impl Worker {
     prepared: PreparedReplacement,
   ) -> Result<(), CommandFailure> {
     let cx = BACKGROUND_CONTEXT.clone();
-    let live = self.session.get();
+    let mut live = self.session.get();
     let mut to_retire = live.as_deref();
     if let Some(reopening) = to_retire.filter(|live| reopens_live(&prepared.params, live)) {
       // One owner per storage: the live session closes before it
-      // reopens as its own replacement.
+      // reopens as its own replacement. Drop the local strong owner too,
+      // before `open_hosted` claims the same chat's memory.
       self.retire_session(reopening, &cx).await?;
-      to_retire = None;
       self.close_hosted_session().await;
+      live = None;
+      to_retire = live.as_deref();
     }
     let hosted = self.open_hosted(&prepared.params, &cx).await?;
     let configured_and_retired = async {

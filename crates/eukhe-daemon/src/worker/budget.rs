@@ -82,7 +82,7 @@ impl Worker {
   /// one sends the session's budget, then each change of it, as
   /// `budget_update` events, and each check report as a `check_update`
   /// event, until the next follow.
-  pub(crate) fn follow_budget(&self, hosted: Option<&HostedSession>) {
+  pub(crate) async fn follow_budget(&self, hosted: Option<&HostedSession>) {
     let epoch = {
       let mut core = lock_core(&self.core);
       core.budget_epoch += 1;
@@ -107,7 +107,7 @@ impl Worker {
           tokio::join!(budget, checks);
         })
       });
-    super::lifecycle::replace_forwarder(&self.budget_updates, task);
+    super::lifecycle::replace_forwarder(&self.budget_updates, task).await;
   }
 
   /// A message of the principal (`text`; empty for one that carries no

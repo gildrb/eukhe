@@ -3,13 +3,19 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_types::pi_ai::{
-  AssistantMessageEvent, CacheRetention, JsonObject, JsonValue, Model, StopReason, Transport,
+  Api, AssistantMessageEvent, CacheRetention, IndexMap, JsonObject, JsonValue, Model, StopReason,
+  Transport,
 };
 use futures::StreamExt;
+use reqwest::header::HeaderMap;
 use serde_json::json;
 
+use super::super::events::CodexStream;
+use super::super::session_cache::{process_websocket_stream, WebSocketRequest};
 use super::super::websocket::WebSocketEvent;
-use super::super::{get_openai_codex_websocket_debug_stats, stream, stream_simple, test_clock};
+use super::super::{
+  get_openai_codex_websocket_debug_stats, stream, stream_simple, test_clock, CodexOptions,
+};
 use super::support::{
   assistant, build_sse_payload, context, first_text, hello_events, isolate, message, messages,
   mock_fetch, mock_token, mock_websocket, model, model_with, say_hello, sse_response,
@@ -18,6 +24,7 @@ use super::support::{
 use crate::types::{
   FetchFunction, OnProviderStreamEvent, ProviderStreamOptions, SimpleStreamOptions, StreamOptions,
 };
+use crate::utils::event_stream::AssistantMessageEventStream;
 
 fn ws_options(
   transport: Transport,
@@ -684,4 +691,102 @@ async fn recovers_a_missing_cached_websocket_continuation() {
       }),
     );
   }
+}
+
+#[tokio::test]
+async fn dropping_a_parked_websocket_stream_releases_its_cached_acquisition() {
+  let _isolation = isolate().await;
+  let session_id = "cancelled-websocket-acquisition";
+  let (fetch, fetch_calls) = unexpected_fetch();
+  let (sent_tx, sent_rx) = tokio::sync::oneshot::channel();
+  let sent_tx = Arc::new(Mutex::new(Some(sent_tx)));
+  let recorder = mock_websocket(MockWebSocketConfig {
+    open: true,
+    ready_state: true,
+    on_send: Box::new(move |_, _, index| {
+      if let Some(sender) = sent_tx
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take()
+      {
+        sender.send(()).expect("receiver alive");
+      }
+      if index == 1 {
+        SendReply::Events(Vec::new())
+      } else {
+        messages(vec![completed(&format!("resp_{index}"))])
+      }
+    }),
+  });
+  let options = CodexOptions::from_provider_options(provider_options(ws_options(
+    Transport::WebsocketCached,
+    Some(session_id),
+    fetch.clone(),
+    "acc_test",
+  )));
+  let model = model();
+  let event_stream = AssistantMessageEventStream::new();
+  let grammar = IndexMap::new();
+  let mut output = crate::api::pending_message(&model, Api::parse("openai-codex-responses"));
+  let mut codex_stream = CodexStream {
+    model: &model,
+    options: &options,
+    grammar: &grammar,
+    stream: &event_stream,
+    started: false,
+  };
+  let body = json!({ "input": [], "store": false });
+  let headers = HeaderMap::new();
+  let request = WebSocketRequest {
+    url: "wss://chatgpt.com/backend-api/codex/responses",
+    body: &body,
+    headers: &headers,
+    connect_timeout_ms: None,
+    cache_session_id: Some(session_id),
+    account_id: "acc_test",
+  };
+  let mut websocket_started = false;
+  let mut process = Box::pin(process_websocket_stream(
+    &request,
+    &mut output,
+    &mut codex_stream,
+    &mut websocket_started,
+  ));
+  tokio::select! {
+    _result = process.as_mut() => panic!("parked websocket stream finished"),
+    sent = sent_rx => sent.expect("first websocket frame was sent"),
+  }
+  drop(process);
+
+  assert_eq!(recorder.closed(), 1, "cancelled socket must close");
+
+  for _ in 0..2 {
+    let result = stream(
+      &model,
+      &say_hello(),
+      provider_options(ws_options(
+        Transport::WebsocketCached,
+        Some(session_id),
+        fetch.clone(),
+        "acc_test",
+      )),
+    )
+    .result()
+    .await;
+    assert_eq!(result.stop_reason, StopReason::Stop);
+  }
+
+  assert_eq!(recorder.connections(), 2);
+  assert_eq!(recorder.closed(), 1);
+  let connection_ids: Vec<usize> = recorder.sent().iter().map(|(id, _)| *id).collect();
+  assert_eq!(connection_ids, [1, 2, 2]);
+  assert_stats(
+    session_id,
+    &json!({
+        "requests": 3,
+        "connectionsCreated": 2,
+        "connectionsReused": 1,
+    }),
+  );
+  assert_eq!(fetch_calls.count(), 0);
 }

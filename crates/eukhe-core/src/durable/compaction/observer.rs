@@ -121,11 +121,15 @@ pub(crate) fn start(
   async move {
         let (events, event_rx) = tokio::sync::mpsc::unbounded_channel::<Observed>();
         let barrier_events = events.clone();
-        let (barrier_harness, barrier_root) = (opened.harness.clone(), opened.root.id());
+        let barrier_root = opened.root.id();
+        let barrier_deps = Arc::downgrade(&runtime.deps);
         let barrier: super::super::deps::ObserverBarrier = Arc::new(move || {
             let events = barrier_events.clone();
-            let harness = barrier_harness.clone();
+            let harness = barrier_deps.upgrade().and_then(|deps| deps.harness.get());
             async move {
+                let Some(harness) = harness else {
+                    return;
+                };
                 // A commit publishes to its listeners in turn on the session
                 // line: a waiter woken by that publication may run before
                 // this listener queued its fact. One line read passes it.

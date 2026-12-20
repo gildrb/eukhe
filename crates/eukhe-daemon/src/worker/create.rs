@@ -730,9 +730,8 @@ impl Worker {
 
   /// The chat memory of session `session_id` (a root session, or main's
   /// worker, which keeps its own chat and never reads main's): its own
-  /// chat, opened once per session. When this worker owns the chat, its
-  /// compactor takes the supervisor's background slots; a faux script
-  /// that opts into the memory brings its own compactor (`scripted`).
+  /// chat. Each hosted session owns its handle; reopening closes the old
+  /// session before opening the replacement.
   async fn chat_memory(
     &self,
     session_id: &str,
@@ -740,12 +739,7 @@ impl Worker {
   ) -> anyhow::Result<eukhe_core::memory::Memory> {
     let agent_dir = self.config.agent_dir.clone();
     let chat = eukhe_core::memory::session_chat_dir(&agent_dir, session_id);
-    let mut opened = self.chat_memory.lock().await;
-    if let Some((dir, memory)) = opened.as_ref() {
-      if *dir == chat {
-        return Ok(memory.clone());
-      }
-    }
+    let _open = self.chat_memory_open.lock().await;
     // The compactor works for this session's chat: its requests pass
     // the session's budget.
     let summarizer: Arc<dyn eukhe_core::memory::Summarizer> =
@@ -758,9 +752,7 @@ impl Worker {
           eukhe_core::memory::SettingsSummarizer::in_process(agent_dir).for_session(session_id),
         ),
       };
-    let memory = eukhe_core::memory::Memory::open(chat.clone(), summarizer).await?;
-    *opened = Some((chat, memory.clone()));
-    Ok(memory)
+    eukhe_core::memory::Memory::open(chat, summarizer).await
   }
 
   /// The worker's faux script models (`None` without a create script),
@@ -939,9 +931,11 @@ impl Worker {
     }
     // The installed session's chat memory (a root session's; none for
     // a subagent or a scripted session) reports its progress live.
-    self.follow_memory_updates(hosted.deps().memory.as_ref());
-    self.follow_state_tree(Some(&hosted));
-    self.follow_budget(Some(&hosted));
+    self
+      .follow_memory_updates(hosted.deps().memory.as_ref())
+      .await;
+    self.follow_state_tree(Some(&hosted)).await;
+    self.follow_budget(Some(&hosted)).await;
     crate::roster_activity::spawn_job_pulse_watch(
       hosted.deps().jobs.pulse(),
       self.roster_pushes.clone(),

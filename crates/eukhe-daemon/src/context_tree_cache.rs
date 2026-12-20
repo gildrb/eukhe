@@ -70,7 +70,8 @@ pub(crate) struct WalkRequest {
   /// The session's storage path (the ledger's tombstone key).
   pub(crate) session_file: Option<PathBuf>,
   /// The hosted session whose live child roster overlays the walk.
-  pub(crate) hosted: Arc<crate::worker::HostedSession>,
+  /// The installed slot owns the session; the walk only borrows it.
+  pub(crate) hosted: std::sync::Weak<crate::worker::HostedSession>,
   /// The session's own RLM node id (each child row's `parentId`).
   pub(crate) parent_id: Option<String>,
 }
@@ -166,12 +167,11 @@ impl Refresh {
 
 impl WalkRequest {
   async fn walk(&self, agent_dir: &Path) -> Option<CachedWalk> {
-    let snapshots = match crate::rlm_surface::rlm_child_snapshots(
-      &self.hosted,
-      self.parent_id.as_deref(),
-    )
-    .await
-    {
+    let snapshots = {
+      let hosted = self.hosted.upgrade()?;
+      crate::rlm_surface::rlm_child_snapshots(&hosted, self.parent_id.as_deref()).await
+    };
+    let snapshots = match snapshots {
       Ok(snapshots) => snapshots,
       Err(error) => {
         let error = error.context("reading the live child roster");
@@ -476,7 +476,7 @@ mod tests {
     let hosted = hosted(&fixture).await;
     let request = |session: &str| WalkRequest {
       session_id: session.to_owned(),
-      hosted: Arc::clone(&hosted),
+      hosted: Arc::downgrade(&hosted),
       session_file: None,
       parent_id: None,
     };

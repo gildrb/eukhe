@@ -634,10 +634,10 @@ impl Worker {
     let Some(hosted) = self.session.take() else {
       return;
     };
-    self.stop_memory_updates();
+    self.stop_memory_updates().await;
     // The session closed: its state tree and budget forwarders stop.
-    self.follow_state_tree(None);
-    self.follow_budget(None);
+    self.follow_state_tree(None).await;
+    self.follow_budget(None).await;
     // Closing begins before the abort: the abort withdraws the queued
     // inputs (a child's report), and their owners must leave them to
     // the reopened session, not start a run on this closing one.

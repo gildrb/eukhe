@@ -6,7 +6,7 @@
 //! its run and its queued inputs survive (ADR 0004: lifecycle derives from
 //! durable state, so the reopened Harness resumes what it holds).
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use anyhow::Context;
 use eukhe_chord::context::BACKGROUND_CONTEXT;
@@ -22,6 +22,13 @@ const FAILURE_RECORD_ATTEMPTS: usize = 3;
 /// session is retried by its revival).
 pub(crate) const HARNESS_FAILED_EXIT_CODE: i32 = 75;
 
+/// A failed Harness and the session identity that produced it.
+#[derive(Clone)]
+pub(super) struct HarnessFailureHandoff {
+  failure: WorkerFailure,
+  session: Weak<HostedSession>,
+}
+
 impl Worker {
   /// Watch `hosted`'s Harness end: a failure of the session this worker
   /// still hosts arms [`Worker::retire_failed_harness`]. A session the
@@ -30,17 +37,23 @@ impl Worker {
     let ended = hosted.harness().closed();
     let slot = self.session.clone();
     let failure = self.harness_failure.clone();
-    let watched = Arc::clone(hosted);
+    let watched = Arc::downgrade(hosted);
     tokio::spawn(async move {
       match ended.await {
         SessionEnd::Closed => {}
         SessionEnd::Failed { error } => {
-          let hosted_still = slot
-            .get()
-            .is_some_and(|current| Arc::ptr_eq(&current, &watched));
-          if hosted_still && watched.session().is_ok() {
-            failure.send_replace(Some(WorkerFailure::HarnessFailed {
-              error: error.to_string(),
+          let hosted_still = watched.upgrade().is_some_and(|watched| {
+            slot
+              .get()
+              .is_some_and(|current| Arc::ptr_eq(&current, &watched))
+              && watched.session().is_ok()
+          });
+          if hosted_still {
+            failure.send_replace(Some(HarnessFailureHandoff {
+              failure: WorkerFailure::HarnessFailed {
+                error: error.to_string(),
+              },
+              session: watched,
             }));
           }
         }
@@ -56,34 +69,43 @@ impl Worker {
   /// session and listener stay open so the caller refuses the exit.
   pub(crate) async fn try_retire_failed_harness(&self) -> anyhow::Result<WorkerFailure> {
     let mut failed = self.harness_failure.subscribe();
-    let failure = loop {
-      if let Some(failure) = failed.borrow_and_update().clone() {
-        break failure;
+    loop {
+      if let Some(handoff) = failed.borrow_and_update().clone() {
+        let HarnessFailureHandoff { failure, session } = handoff;
+        if let Some(expected) = session.upgrade() {
+          let _replacement_gate = self.replacement_gate.lock().await;
+          if self
+            .session
+            .get()
+            .is_some_and(|current| Arc::ptr_eq(&current, &expected))
+          {
+            let mut last_error = None;
+            for _ in 0..FAILURE_RECORD_ATTEMPTS {
+              match self.record_worker_failure(&failure) {
+                Ok(()) => {
+                  last_error = None;
+                  break;
+                }
+                Err(error) => last_error = Some(error),
+              }
+            }
+            if let Some(error) = last_error {
+              return Err(error);
+            }
+            if let Some(hosted) = self.session.take_if(&expected) {
+              if let Err(error) = hosted.close(&BACKGROUND_CONTEXT).await {
+                eprintln!("eukhe-daemon worker: closing the failed session: {error}");
+              }
+              return Ok(failure);
+            }
+          }
+        }
       }
-      // The sender lives as long as the worker.
+      // A stale handoff must not retire a replacement; wait for a newer one.
       if failed.changed().await.is_err() {
         std::future::pending::<()>().await;
       }
-    };
-    let mut last_error = None;
-    for _ in 0..FAILURE_RECORD_ATTEMPTS {
-      match self.record_worker_failure(&failure) {
-        Ok(()) => {
-          last_error = None;
-          break;
-        }
-        Err(error) => last_error = Some(error),
-      }
     }
-    if let Some(error) = last_error {
-      return Err(error);
-    }
-    if let Some(hosted) = self.session.take() {
-      if let Err(error) = hosted.close(&BACKGROUND_CONTEXT).await {
-        eprintln!("eukhe-daemon worker: closing the failed session: {error}");
-      }
-    }
-    Ok(failure)
   }
 
   fn record_worker_failure(&self, failure: &WorkerFailure) -> anyhow::Result<()> {

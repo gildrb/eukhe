@@ -369,6 +369,10 @@ pub(crate) struct ConnectionSink {
   /// subscribed and are never delivered to it, so a gate below `entry_seq`
   /// is already satisfied.
   entry_seq: u64,
+  /// A send with zero live receivers is dropped; keep a receiver for the
+  /// connection-close signal so response writes always observe it.
+  closed: tokio::sync::watch::Sender<bool>,
+  _closed_anchor: tokio::sync::watch::Receiver<bool>,
 }
 
 /// The fan-out either wrote every frame or the connection ended; a waiting
@@ -381,11 +385,14 @@ impl ConnectionSink {
     entry_seq: u64,
   ) -> Self {
     let (flushed, flushed_anchor) = tokio::sync::watch::channel(0);
+    let (closed, closed_anchor) = tokio::sync::watch::channel(false);
     ConnectionSink {
       writer,
       flushed,
       _flushed_anchor: flushed_anchor,
       entry_seq,
+      closed,
+      _closed_anchor: closed_anchor,
     }
   }
 
@@ -395,10 +402,22 @@ impl ConnectionSink {
     let _ = self.flushed.send(seq);
   }
 
-  /// The fan-out ended (write failure or closed stream); waiting
-  /// responses stop waiting.
   pub(crate) fn mark_closed(&self) {
     let _ = self.flushed.send(FLUSH_CLOSED);
+    let _ = self.closed.send(true);
+  }
+
+  /// Stop waiting for a response after this connection has closed.
+  pub(crate) async fn closed(&self) {
+    let mut closed = self.closed.subscribe();
+    if *closed.borrow_and_update() {
+      return;
+    }
+    while closed.changed().await.is_ok() {
+      if *closed.borrow_and_update() {
+        return;
+      }
+    }
   }
 
   /// Block until the fan-out flushed `gate` (or ended).
@@ -417,6 +436,33 @@ impl ConnectionSink {
         return;
       }
     }
+  }
+}
+
+/// Connection-scoped cleanup for the sink, event fan-out, and parked watches.
+/// The fan-out holds only a weak sink so it cannot keep the connection's
+/// writer alive after this guard has run.
+struct ConnectionCleanup {
+  sink: Arc<ConnectionSink>,
+  fan_out: Option<tokio::task::AbortHandle>,
+  watches: Arc<std::sync::Mutex<HashMap<String, tokio::task::AbortHandle>>>,
+}
+
+impl Drop for ConnectionCleanup {
+  fn drop(&mut self) {
+    if let Some(fan_out) = self.fan_out.take() {
+      fan_out.abort();
+    }
+    let watches = std::mem::take(
+      &mut *self
+        .watches
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner),
+    );
+    for (_, watch) in watches {
+      watch.abort();
+    }
+    self.sink.mark_closed();
   }
 }
 
@@ -583,6 +629,17 @@ impl Worker {
     // `ConnectionSink`), registered for the pump's cross-connection
     // delivery barrier.
     let sink = Arc::new(ConnectionSink::new(Arc::clone(&writer), entry_seq));
+    // The supervisor's parked watches on this connection, by frame
+    // request id: a `cancel_request` (the watch's requester went
+    // away) aborts the wait instead of leaving it parked until the
+    // session next goes idle.
+    let parked_watches: Arc<std::sync::Mutex<HashMap<String, tokio::task::AbortHandle>>> =
+      Arc::default();
+    let mut connection_cleanup = ConnectionCleanup {
+      sink: Arc::clone(&sink),
+      fan_out: None,
+      watches: Arc::clone(&parked_watches),
+    };
     self.events.register(&sink);
     // daemon_hello goes out immediately on every connection. The
     // factory lane's advertisement gate reads the settings file
@@ -657,10 +714,10 @@ impl Worker {
     // client only while it holds an attach on the session.
     {
       let worker = Arc::clone(&self);
-      let sink = Arc::clone(&sink);
+      let fan_out_sink = Arc::downgrade(&sink);
       let role = Arc::clone(&role);
       let mut closed = closed_rx;
-      tokio::spawn(async move {
+      let task = tokio::spawn(async move {
         let mut events = subscription;
         loop {
           tokio::select! {
@@ -669,17 +726,28 @@ impl Worker {
               // the socket fd closes.
               changed = closed.changed() => {
                   let _ = changed;
-                  sink.mark_closed();
+                  if let Some(sink) = fan_out_sink.upgrade() {
+                    sink.mark_closed();
+                  }
                   break;
               }
               received = events.recv() => {
                   match received {
                       Ok(frame) => {
+                          let (writer, streams) = {
+                              let Some(sink) = fan_out_sink.upgrade() else {
+                                  break;
+                              };
+                              (
+                                  Arc::clone(&sink.writer),
+                                  role.lock().unwrap().streams(frame.outbound_type),
+                              )
+                          };
                           // A frame this role does not stream still
                           // advances the flush position: it cannot be
                           // delivered later, so a gated response must not
                           // wait for it.
-                          if role.lock().unwrap().streams(frame.outbound_type) {
+                          if streams {
                               let active_session_id = active_session_id_of(&frame.payload);
                               let header = json!({
                                   "kind": "outbound",
@@ -687,19 +755,25 @@ impl Worker {
                                   "activeSessionId": active_session_id,
                               });
                               if worker
-                                  .write_frame(&sink.writer, &header, &frame.payload)
+                                  .write_frame(&writer, &header, &frame.payload)
                                   .await
                                   .is_err()
                               {
-                                  sink.mark_closed();
+                                  if let Some(sink) = fan_out_sink.upgrade() {
+                                      sink.mark_closed();
+                                  }
                                   break;
                               }
                           }
-                          sink.mark_flushed(frame.seq);
+                          if let Some(sink) = fan_out_sink.upgrade() {
+                              sink.mark_flushed(frame.seq);
+                          }
                       }
                       Err(broadcast::error::RecvError::Lagged(_)) => {}
                       Err(broadcast::error::RecvError::Closed) => {
-                          sink.mark_closed();
+                          if let Some(sink) = fan_out_sink.upgrade() {
+                              sink.mark_closed();
+                          }
                           break;
                       }
                   }
@@ -707,6 +781,7 @@ impl Worker {
           }
         }
       });
+      connection_cleanup.fan_out = Some(task.abort_handle());
     }
 
     // The connection's attach-release guard (the fresh bots'
@@ -721,12 +796,6 @@ impl Worker {
       token: connection_token.clone(),
     };
     let mut reader = crate::framing::PrivateFrameReader::new(reader, DEFAULT_PRIVATE_FRAME_LIMITS);
-    // The supervisor's parked watches on this connection, by frame
-    // request id: a `cancel_request` (the watch's requester went
-    // away) aborts the wait instead of leaving it parked until the
-    // session next goes idle.
-    let parked_watches: Arc<std::sync::Mutex<HashMap<String, tokio::task::AbortHandle>>> =
-      Arc::default();
     loop {
       let frame: Option<crate::framing::PrivateFrame> = reader.read_frame().await?;
       let Some(frame) = frame else {
@@ -845,7 +914,7 @@ impl Worker {
           }
           let watch = command == LoopCommand::Watch;
           let worker = Arc::clone(&self);
-          let sink = Arc::clone(&sink);
+          let sink = Arc::downgrade(&sink);
           let parked = Arc::clone(&parked_watches);
           // The registration happens under the lock the task's
           // own removal takes, so a fast task cannot finish
@@ -857,7 +926,7 @@ impl Worker {
           let task = tokio::spawn(async move {
             let response = worker.answer(&command_type, &payload).await;
             worker
-              .write_response_frame(&sink, &task_request_id, response)
+              .write_response_frame_weak(&sink, &task_request_id, response)
               .await;
             if watch {
               parked
@@ -891,7 +960,7 @@ impl Worker {
           // Session-plane commands run concurrently for the same
           // reason as the supervisor arm above.
           let worker = Arc::clone(&self);
-          let sink = Arc::clone(&sink);
+          let sink = Arc::downgrade(&sink);
           let session = Arc::clone(session);
           tokio::spawn(async move {
             let response = worker.answer(&command_type, &payload).await;
@@ -914,7 +983,7 @@ impl Worker {
               }
             }
             worker
-              .write_response_frame(&sink, &request_id, response)
+              .write_response_frame_weak(&sink, &request_id, response)
               .await;
           });
         }
@@ -930,11 +999,11 @@ impl Worker {
           }
           // Delivery runs concurrently, like the other planes.
           let worker = Arc::clone(&self);
-          let sink = Arc::clone(&sink);
+          let sink = Arc::downgrade(&sink);
           tokio::spawn(async move {
             let response = worker.dispatch(&command_type, &payload).await;
             worker
-              .write_response_frame(&sink, &request_id, response)
+              .write_response_frame_weak(&sink, &request_id, response)
               .await;
           });
         }
@@ -1127,12 +1196,29 @@ impl Worker {
         line
       }
     };
-    // Write the frame without re-buffering the payload.
-    if let Err(error) = self
-      .write_frame_segments(&sink.writer, &header, &payload)
-      .await
-    {
-      eprintln!("eukhe-daemon worker response write failed: {error:#}");
+    // Write the frame without re-buffering the payload. Closing the
+    // connection cancels this response, never its command execution.
+    tokio::select! {
+      biased;
+      () = sink.closed() => {}
+      result = self.write_frame_segments(&sink.writer, &header, &payload) => {
+        if let Err(error) = result {
+          eprintln!("eukhe-daemon worker response write failed: {error:#}");
+        }
+      }
+    }
+  }
+
+  /// Write only while the connection still owns the response socket.
+  /// Command execution may outlive EOF; its obsolete response must not.
+  async fn write_response_frame_weak(
+    &self,
+    sink: &std::sync::Weak<ConnectionSink>,
+    request_id: &str,
+    response: impl Into<WorkerAnswer>,
+  ) {
+    if let Some(sink) = sink.upgrade() {
+      self.write_response_frame(&sink, request_id, response).await;
     }
   }
 }
@@ -1536,3 +1622,7 @@ impl Worker {
     response_success(None, "detach", None)
   }
 }
+
+#[cfg(test)]
+#[path = "retention_tests.rs"]
+mod retention_tests;

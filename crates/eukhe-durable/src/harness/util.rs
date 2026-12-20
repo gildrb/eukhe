@@ -23,6 +23,34 @@ struct WaiterSets<K, T> {
   next: u64,
 }
 
+/// Removes a waiter's registration if its future is dropped before settlement.
+struct WaiterRegistration<K, T>
+where
+  K: Clone + Eq + Hash + Send + 'static,
+  T: Clone + Send + 'static,
+{
+  inner: Arc<Mutex<WaiterSets<K, T>>>,
+  key: K,
+  id: u64,
+}
+
+impl<K, T> Drop for WaiterRegistration<K, T>
+where
+  K: Clone + Eq + Hash + Send + 'static,
+  T: Clone + Send + 'static,
+{
+  fn drop(&mut self) {
+    let mut sets = lock(&self.inner);
+    if let Some(position) = sets.sets.iter().position(|(each, _)| *each == self.key) {
+      let set = &mut sets.sets[position].1;
+      set.retain(|(each, _)| *each != self.id);
+      if set.is_empty() {
+        sets.sets.remove(position);
+      }
+    }
+  }
+}
+
 /// Pending waits by key. Each settles once: through `resolve`,
 /// `reject_all`, or cancellation of its context.
 pub(crate) struct Waiters<K, T> {
@@ -78,8 +106,13 @@ where
       }
       id
     };
-    let inner = Arc::clone(&self.inner);
+    let registration = WaiterRegistration {
+      inner: Arc::clone(&self.inner),
+      key,
+      id,
+    };
     async move {
+      let _registration = registration;
       let settled = match &signal {
         None => receiver.await,
         Some(signal) => {
@@ -89,14 +122,6 @@ where
               biased;
               settled = receiver => settled,
               reason = signal.cancelled() => {
-                  let mut sets = lock(&inner);
-                  if let Some(position) = sets.sets.iter().position(|(each, _)| *each == key) {
-                      let set = &mut sets.sets[position].1;
-                      set.retain(|(each, _)| *each != id);
-                      if set.is_empty() {
-                          sets.sets.remove(position);
-                      }
-                  }
                   return Err(SessionError::Aborted(reason));
               }
           }
@@ -207,5 +232,14 @@ mod tests {
       Some("Harness is closed".to_owned())
     );
     assert_eq!(waiters.keys().len(), 0);
+  }
+
+  #[test]
+  fn dropping_a_wait_future_removes_its_registration() {
+    let waiters: Waiters<u32, &'static str> = Waiters::new();
+    let pending = waiters.add(1, &BACKGROUND_CONTEXT);
+    assert_eq!(waiters.keys(), vec![1]);
+    drop(pending);
+    assert_eq!(waiters.keys(), [] as [u32; 0]);
   }
 }

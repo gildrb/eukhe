@@ -281,17 +281,18 @@ enum Release {
   },
 }
 
-/// TS `acquireWebSocket` result.
+/// TS `acquireWebSocket` result. Dropping without an explicit release closes
+/// the acquisition instead of leaving a cached entry busy.
 struct AcquiredWebSocket {
   socket: Arc<dyn WebSocketLike>,
   reused: bool,
   release: Release,
+  keep: bool,
 }
 
-impl AcquiredWebSocket {
-  /// TS `release({ keep })`.
-  fn release(self, keep: bool) {
-    match self.release {
+impl Release {
+  fn release(&self, socket: &Arc<dyn WebSocketLike>, keep: bool) {
+    match self {
       Release::Cached {
         session_id,
         account_id,
@@ -300,16 +301,29 @@ impl AcquiredWebSocket {
         if !keep || !is_websocket_reusable(entry.socket.as_ref()) {
           close_websocket_silently(entry.socket.as_ref(), 1000, "done");
           entry.clear_idle_timer();
-          remove_cached_entry(&session_id, &account_id, &entry);
+          remove_cached_entry(session_id, account_id, entry);
           return;
         }
         entry.state().busy = false;
-        schedule_session_websocket_expiry(&session_id, &account_id, &entry);
+        schedule_session_websocket_expiry(session_id, account_id, entry);
       }
       Release::Close => {
-        close_websocket_silently(self.socket.as_ref(), 1000, "done");
+        close_websocket_silently(socket.as_ref(), 1000, "done");
       }
     }
+  }
+}
+
+impl AcquiredWebSocket {
+  /// TS `release({ keep })`; dropping without it closes the acquisition.
+  fn release(mut self, keep: bool) {
+    self.keep = keep;
+  }
+}
+
+impl Drop for AcquiredWebSocket {
+  fn drop(&mut self) {
+    self.release.release(&self.socket, self.keep);
   }
 }
 
@@ -347,6 +361,7 @@ async fn acquire_websocket(
       socket,
       reused: false,
       release: Release::Close,
+      keep: false,
     });
   };
   register_session_cleanup();
@@ -368,6 +383,7 @@ async fn acquire_websocket(
         socket,
         reused: false,
         release: Release::Close,
+        keep: false,
       });
     }
     if is_websocket_session_expired(&cached) {
@@ -379,6 +395,7 @@ async fn acquire_websocket(
         socket: Arc::clone(&cached.socket),
         reused: true,
         release: cached_release(Arc::clone(&cached)),
+        keep: false,
       });
     }
     if !is_websocket_reusable(cached.socket.as_ref()) {
@@ -404,6 +421,7 @@ async fn acquire_websocket(
     socket,
     reused: false,
     release: cached_release(Arc::clone(&entry)),
+    keep: false,
   })
 }
 

@@ -39,7 +39,7 @@ impl Worker {
   /// for none): the previous forwarder stops, and a new one sends each
   /// new record batch as a `state_tree_update` frame until the next
   /// follow.
-  pub(crate) fn follow_state_tree(&self, hosted: Option<&HostedSession>) {
+  pub(crate) async fn follow_state_tree(&self, hosted: Option<&HostedSession>) {
     let task = hosted
       .and_then(|hosted| hosted.session().ok())
       .map(|session| {
@@ -50,7 +50,7 @@ impl Worker {
           Arc::clone(&self.events),
         ))
       });
-    super::lifecycle::replace_forwarder(&self.state_tree_updates, task);
+    super::lifecycle::replace_forwarder(&self.state_tree_updates, task).await;
   }
 
   /// `get_state_tree { since? }` and `subscribe_state_tree { since? }`

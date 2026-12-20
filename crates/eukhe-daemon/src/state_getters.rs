@@ -135,7 +135,7 @@ impl Worker {
       (!core.session_id.is_empty()).then(|| WalkRequest {
         session_id: core.session_id.clone(),
         session_file: core.session_file().map(std::path::PathBuf::from),
-        hosted,
+        hosted: std::sync::Arc::downgrade(&hosted),
         parent_id: core.rlm_child_id.clone(),
       })
     });

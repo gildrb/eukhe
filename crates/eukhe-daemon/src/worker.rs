@@ -186,10 +186,9 @@ pub struct Worker {
   /// Renames are one serialized critical section: the previous-name read,
   /// the name write, and its `session_renamed` notice stay together.
   pub(crate) rename_gate: tokio::sync::Mutex<()>,
-  /// The chat memory of the root session this worker hosts (its own
-  /// chat, `<agent-dir>/chat/sessions/<session>`), with its directory:
-  /// a create of the same session reuses it.
-  chat_memory: tokio::sync::Mutex<Option<(std::path::PathBuf, eukhe_core::memory::Memory)>>,
+  /// Serializes chat-memory opens so only one owner claim is made at once.
+  /// The mutex never retains a `Memory` handle.
+  chat_memory_open: tokio::sync::Mutex<()>,
   /// The installed session's `memory_update` forwarder (see
   /// `memory_updates`); aborted when the session closes or is replaced.
   memory_updates: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -216,9 +215,10 @@ pub struct Worker {
   pub(crate) job_notices: Mutex<Option<crate::job_notices::JobNotices>>,
   /// The user's `@name` replies this session owes (see `agent_reply`).
   agent_replies: Arc<agent_reply::AgentReplies>,
-  /// Set once the hosted session's durable Harness failed (see
-  /// `harness_end`): the worker retires and exits for revival.
-  harness_failure: tokio::sync::watch::Sender<Option<crate::journal::WorkerFailure>>,
+  /// Set when a hosted session's durable Harness failed (see
+  /// `harness_end`): the session identity in the handoff prevents a stale
+  /// failure from retiring its replacement.
+  harness_failure: tokio::sync::watch::Sender<Option<harness_end::HarnessFailureHandoff>>,
   /// This worker as the background tasks that outlive a command reach it
   /// (the generated title); set by `run_worker`, so a worker built
   /// without it (in-process tests) generates no title.
@@ -361,7 +361,7 @@ impl Worker {
       park_notify,
       replacement_gate: tokio::sync::Mutex::new(()),
       rename_gate: tokio::sync::Mutex::new(()),
-      chat_memory: tokio::sync::Mutex::new(None),
+      chat_memory_open: tokio::sync::Mutex::new(()),
       memory_updates: std::sync::Mutex::new(None),
       state_tree_updates: std::sync::Mutex::new(None),
       budget_updates: std::sync::Mutex::new(None),

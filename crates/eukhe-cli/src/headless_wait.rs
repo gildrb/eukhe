@@ -44,8 +44,13 @@ pub(crate) enum HeadlessWaitError {
 pub(crate) enum Settled {
   /// Nothing runs that could wake the session.
   Quiescent,
-  /// `limit` elapsed while `work` still ran.
-  GaveUp { work: PendingWork, limit: Limit },
+  /// `limit` elapsed while the conversation or `work` still ran.
+  GaveUp {
+    work: PendingWork,
+    limit: Limit,
+    busy: bool,
+    unknown: bool,
+  },
 }
 
 /// The limit that ended a wait.
@@ -213,7 +218,11 @@ pub(crate) async fn wait_quiescent(
     events.as_mut().enable();
     let mut wakes = pin!(opened.wakes.changed());
     wakes.as_mut().enable();
-    conversation.wait_for_idle(cx).await?;
+    tokio::select! {
+        biased;
+        idle = conversation.wait_for_idle(cx) => idle?,
+        () = tokio::time::sleep_until(deadline) => {}
+    }
     let (work, unknown) = pending_work(deps, harness, conversation.id(), cx)
       .await
       .map_or_else(
@@ -258,7 +267,14 @@ pub(crate) async fn wait_quiescent(
           runtime.wake_park().await;
         }
       }
-      Settle::GiveUp => return Ok(Settled::GaveUp { work, limit: ends }),
+      Settle::GiveUp => {
+        return Ok(Settled::GaveUp {
+          work,
+          limit: ends,
+          busy,
+          unknown,
+        })
+      }
       Settle::Wait if busy => {}
       Settle::Wait => {
         // A kernel command that ends with no notice (read before it
@@ -290,7 +306,7 @@ fn park_reset(
 }
 
 /// What a give-up still waited on, for the stderr line.
-pub(crate) fn still_running(work: &PendingWork) -> String {
+pub(crate) fn still_running(work: &PendingWork, busy: bool, unknown: bool) -> String {
   let mut parts: Vec<String> = work
     .jobs
     .iter()
@@ -308,8 +324,14 @@ pub(crate) fn still_running(work: &PendingWork) -> String {
   );
   counted(work.children, "subagent", "subagents");
   counted(work.workflow_runs, "workflow run", "workflow runs");
+  if busy {
+    parts.push("main conversation".to_owned());
+  }
+  if unknown {
+    parts.push("pending work the session could not read".to_owned());
+  }
   if parts.is_empty() {
-    "work the session could not read".to_owned()
+    "unsettled work".to_owned()
   } else {
     parts.join(", ")
   }

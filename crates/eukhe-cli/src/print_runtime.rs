@@ -409,7 +409,12 @@ enum PromptsEnd {
   /// A session command failed (its raw error); later prompts did not run.
   CommandFailed(SessionCommandError),
   /// A limit elapsed while this still ran; later prompts did not run.
-  GaveUp { work: PendingWork, limit: Limit },
+  GaveUp {
+    work: PendingWork,
+    limit: Limit,
+    busy: bool,
+    unknown: bool,
+  },
 }
 
 /// Run the prompts, stream json events when requested, and decide the exit
@@ -572,20 +577,25 @@ async fn run_exit(
       eprintln!("{error}");
       facts.command_failed = true;
     }
-    PromptsEnd::GaveUp { work, limit } => {
+    PromptsEnd::GaveUp {
+      work,
+      limit,
+      busy,
+      unknown,
+    } => {
       facts.wait = match limit {
         Limit::Wait => {
           eprintln!(
             "eukhe: stopped waiting after {} ms (--wait-limit-ms); still running: {}",
             options.config.wait_limit.as_millis(),
-            still_running(&work)
+            still_running(&work, busy, unknown)
           );
           Wait::GaveUp
         }
         Limit::BudgetDeadline => {
           eprintln!(
             "eukhe: stopped waiting at the time budget's deadline; still running: {}",
-            still_running(&work)
+            still_running(&work, busy, unknown)
           );
           Wait::BudgetDeadline
         }
@@ -1018,8 +1028,19 @@ async fn drive_prompts(
     // Continuations (autonomous), queued input, compaction, and
     // the turns settled jobs and subagents wake run before the next
     // prompt.
-    if let Settled::GaveUp { work, limit } = quiescent().await? {
-      return Ok(PromptsEnd::GaveUp { work, limit });
+    if let Settled::GaveUp {
+      work,
+      limit,
+      busy,
+      unknown,
+    } = quiescent().await?
+    {
+      return Ok(PromptsEnd::GaveUp {
+        work,
+        limit,
+        busy,
+        unknown,
+      });
     }
   }
   Ok(PromptsEnd::Completed)

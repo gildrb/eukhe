@@ -255,6 +255,72 @@ async fn a_dropped_truncated_reply_is_no_result_and_has_no_warning() {
   );
 }
 
+/// An idle wait that outlives a zero wait limit stops at the limit instead
+/// of waiting for the held turn: the post-deadline sample still sees the
+/// conversation busy and gives up with the pending-work facts.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_idle_wait_that_outlives_the_limit_gives_up_at_the_limit() {
+  let dir = tempfile::TempDir::new().expect("tempdir");
+  let gate = dir.path().join("gate.sock");
+  let listener = tokio::net::UnixListener::bind(&gate).expect("bind the hold gate");
+  let script = serde_json::json!({ "responses": [
+      { "text": "released", "holdUntilReleased": gate },
+  ] });
+  let (session, _provider) = faux_session(dir.path(), &script, SessionStorage::Memory).await;
+  let opened = HeadlessSession {
+    session: Arc::new(session),
+    lease: None,
+    session_id: "0198f000-0000-7000-8000-000000000000".to_owned(),
+    cwd: dir.path().to_path_buf(),
+    parent_session: None,
+    notice: None,
+    wakes: eukhe_daemon::job_notices::HeadlessWakes::default(),
+    reports: crate::headless_session::RunReports::default(),
+  };
+  let conversation = opened.session.main();
+  let cx = &*BACKGROUND_CONTEXT;
+  let watch = RunWatch::start(&opened, &conversation, cx)
+    .await
+    .expect("the run watch starts");
+  let submission = conversation
+    .submit(
+      eukhe_durable::harness::types::InputSubmissionDraft::new("hold this"),
+      cx,
+    )
+    .await
+    .expect("submit the held turn");
+  let turn = tokio::spawn(async move { submission.wait(cx).await });
+  let (held, _) = listener.accept().await.expect("the turn reaches the gate");
+  let settled = tokio::time::timeout(
+    std::time::Duration::from_secs(5),
+    wait_quiescent(&opened, &watch, std::time::Duration::ZERO, cx),
+  )
+  .await
+  .expect("the idle wait ends at the limit")
+  .expect("the bounded wait returns");
+  let Settled::GaveUp {
+    work,
+    limit,
+    busy,
+    unknown,
+  } = settled
+  else {
+    panic!("the held turn did not give up: {settled:?}");
+  };
+  assert_eq!(limit, Limit::Wait);
+  assert!(busy);
+  assert!(!unknown);
+  assert_eq!(still_running(&work, busy, unknown), "main conversation");
+  drop(held);
+  turn
+    .await
+    .expect("the held turn task")
+    .expect("the held turn");
+  drop(conversation);
+  watch.finish().await;
+  close(opened).await;
+}
+
 /// The wait for background work ends at the deadline of the session's time
 /// budget: no woken turn can work past it, so the run ends there. Before,
 /// a job that outlived the budget held the run until the job settled or
@@ -323,7 +389,13 @@ async fn the_wait_for_background_work_ends_at_the_time_budgets_deadline() {
   .await
   .expect("the wait ends")
   .expect("the wait");
-  let Settled::GaveUp { work, limit } = settled else {
+  let Settled::GaveUp {
+    work,
+    limit,
+    busy,
+    unknown,
+  } = settled
+  else {
     panic!("the job outlives the budget: {settled:?}");
   };
   // The answer came before the budget, not from its reserve: the budget
@@ -332,7 +404,12 @@ async fn the_wait_for_background_work_ends_at_the_time_budgets_deadline() {
     &opened,
     &conversation,
     watch,
-    PromptsEnd::GaveUp { work, limit },
+    PromptsEnd::GaveUp {
+      work,
+      limit,
+      busy,
+      unknown,
+    },
     &options,
     cx,
   )
@@ -432,14 +509,25 @@ async fn a_final_answer_with_a_job_running_at_the_budget_deadline_exits_zero() {
   .await
   .expect("the wait ends")
   .expect("the wait");
-  let Settled::GaveUp { work, limit } = settled else {
+  let Settled::GaveUp {
+    work,
+    limit,
+    busy,
+    unknown,
+  } = settled
+  else {
     panic!("the job outlives the budget: {settled:?}");
   };
   let exit = run_exit(
     &opened,
     &conversation,
     watch,
-    PromptsEnd::GaveUp { work, limit },
+    PromptsEnd::GaveUp {
+      work,
+      limit,
+      busy,
+      unknown,
+    },
     &options,
     cx,
   )

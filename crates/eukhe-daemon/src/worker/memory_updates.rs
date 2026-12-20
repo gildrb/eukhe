@@ -15,7 +15,7 @@ impl Worker {
   /// session without one): the previous forwarder stops, and a new one
   /// forwards `memory`'s updates until the next follow or
   /// [`Worker::stop_memory_updates`].
-  pub(crate) fn follow_memory_updates(&self, memory: Option<&eukhe_core::memory::Memory>) {
+  pub(crate) async fn follow_memory_updates(&self, memory: Option<&eukhe_core::memory::Memory>) {
     let task = memory.map(|memory| {
       tokio::spawn(forward_memory_updates(
         memory.clone(),
@@ -23,12 +23,12 @@ impl Worker {
         Arc::clone(&self.events),
       ))
     });
-    super::lifecycle::replace_forwarder(&self.memory_updates, task);
+    super::lifecycle::replace_forwarder(&self.memory_updates, task).await;
   }
 
   /// Stop forwarding memory updates (the session closed).
-  pub(crate) fn stop_memory_updates(&self) {
-    self.follow_memory_updates(None);
+  pub(crate) async fn stop_memory_updates(&self) {
+    self.follow_memory_updates(None).await;
   }
 }
 

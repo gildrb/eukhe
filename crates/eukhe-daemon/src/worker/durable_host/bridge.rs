@@ -199,6 +199,14 @@ pub(crate) struct ShapeWatch {
   pub(crate) shape: SessionShape,
 }
 
+/// How an event bridge stops.
+pub(crate) enum BridgeStop {
+  /// A conversation switch keeps the existing last-view contract.
+  Replace,
+  /// Final session close releases the durable Harness.
+  Close,
+}
+
 /// A running bridge. Dropping it without [`EventBridge::stop`] cancels its
 /// tasks too.
 pub(crate) struct EventBridge {
@@ -207,6 +215,8 @@ pub(crate) struct EventBridge {
   durable: AttachedReplicatedState,
   cancel: CancelContext,
   tasks: Vec<JoinHandle<()>>,
+  core: Arc<Mutex<SessionCore>>,
+  epoch: u64,
 }
 
 impl Drop for EventBridge {
@@ -260,6 +270,8 @@ impl EventBridge {
       durable: durable.clone(),
       cancel,
       tasks: Vec::new(),
+      core: Arc::clone(&sink.core),
+      epoch,
     };
     {
       let mut core = lock(&sink.core);
@@ -331,13 +343,33 @@ impl EventBridge {
     Ok(bridge)
   }
 
-  /// Stop delivering events; the core keeps the last view.
-  pub(crate) async fn stop(self) {
+  /// Stop delivering events. Closing also releases the durable Harness;
+  /// replacing keeps the existing last-view contract.
+  pub(crate) async fn stop(mut self, mode: BridgeStop) {
     self.cancel.cancel(None);
-    for task in &self.tasks {
+    for task in self.tasks.drain(..) {
       task.abort();
+      match task.await {
+        Ok(()) => {}
+        Err(error) if error.is_cancelled() => {}
+        Err(error) => eprintln!("eukhe-daemon worker: event bridge task failed: {error}"),
+      }
     }
     self.stream.stop().await;
+    match mode {
+      BridgeStop::Replace => {}
+      BridgeStop::Close => {
+        let mut core = lock(&self.core);
+        if core
+          .view
+          .as_ref()
+          .is_some_and(|view| view.epoch == self.epoch)
+        {
+          core.durable = None;
+          core.view = None;
+        }
+      }
+    }
   }
 }
 

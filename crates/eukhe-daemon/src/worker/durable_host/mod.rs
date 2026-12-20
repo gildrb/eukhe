@@ -343,7 +343,7 @@ impl HostedSession {
   ) -> SessionResult<()> {
     let previous = lock(&self.bridge).take();
     if let Some(previous) = previous {
-      previous.stop().await;
+      previous.stop(bridge::BridgeStop::Replace).await;
     }
     // The session's provider failover events ride along when this
     // session owns its model collection (faux-script shared ones have
@@ -386,7 +386,7 @@ impl HostedSession {
   pub(crate) async fn close(&self, cx: &Context) -> SessionResult<()> {
     let bridge = lock(&self.bridge).take();
     if let Some(bridge) = bridge {
-      bridge.stop().await;
+      bridge.stop(bridge::BridgeStop::Close).await;
     }
     let session = lock(&self.session).take();
     let closed = match session.map(Arc::try_unwrap) {
@@ -422,6 +422,19 @@ impl SessionSlot {
 
   pub(crate) fn take(&self) -> Option<Arc<HostedSession>> {
     lock(&self.inner).take()
+  }
+
+  /// Take the installed session only if it is `expected`.
+  pub(crate) fn take_if(&self, expected: &Arc<HostedSession>) -> Option<Arc<HostedSession>> {
+    let mut current = lock(&self.inner);
+    if current
+      .as_ref()
+      .is_some_and(|current| Arc::ptr_eq(current, expected))
+    {
+      current.take()
+    } else {
+      None
+    }
   }
 }
 
