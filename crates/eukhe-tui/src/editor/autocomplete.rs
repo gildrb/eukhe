@@ -23,7 +23,7 @@ impl Editor {
   #[must_use]
   pub fn picker_argument_context(&self) -> Option<(String, String)> {
     let context = self.current_slash_command_context()?;
-    if context.kind != crate::autocomplete::SlashKind::Argument || !context.at_prompt_start {
+    if context.kind != crate::autocomplete::SlashKind::Argument {
       return None;
     }
     // The context only reports text up to the cursor, so a cursor
