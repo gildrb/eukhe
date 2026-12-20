@@ -1108,7 +1108,7 @@ impl CodemodeCall {
   /// some of them under their keys, as other calls: all held calls are
   /// checked first, and a divergence launches none.
   fn release(&mut self) {
-    if self.stopped() || self.released {
+    if self.stopped() {
       return;
     }
     let calls: Vec<CodemodeHostCall> = std::mem::take(&mut self.held);
