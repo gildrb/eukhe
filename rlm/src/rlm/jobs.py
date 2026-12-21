@@ -157,6 +157,14 @@ def _timeout_s(timeout_s: Any) -> int | None:
   return whole if whole == timeout_s else whole + 1
 
 
+_WAIT_CAP_S = 1800
+
+
+def _local_timeout_s(seconds: int | None) -> float:
+  """The caller-side bound matching the host's 30-minute cap."""
+  return _WAIT_CAP_S if seconds is None else min(seconds, _WAIT_CAP_S)
+
+
 class _JobsNamespace:
   async def list(self) -> list[Job]:
     """The agent's work: the session's jobs (running ones and the latest
@@ -269,15 +277,23 @@ async def _wait(
     for index, handle in enumerate(local)
     if not handle._done.is_set()
   }
+  loop = asyncio.get_running_loop()
+  deadline = loop.time() + _local_timeout_s(seconds)
   try:
     while True:
       done, _ = await asyncio.wait(
-        {host, *watchers}, return_when=asyncio.FIRST_COMPLETED
+        {host, *watchers},
+        timeout=max(0, deadline - loop.time()),
+        return_when=asyncio.FIRST_COMPLETED,
       )
       for finished in done - {host}:
         _send_wait_event({"wait_id": wait_id, "local": watchers.pop(finished)})
-      if host in done:
+      if host in done or host.done():
         break
+      if loop.time() >= deadline:
+        _send_wait_event({"wait_id": wait_id, "cancel": True})
+        host.cancel()
+        return None
   except asyncio.CancelledError:
     _send_wait_event({"wait_id": wait_id, "cancel": True})
     host.cancel()

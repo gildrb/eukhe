@@ -255,6 +255,42 @@ class JobsApiTest(unittest.TestCase):
     host_request.assert_awaited_once_with("jobs.cancel", {"job": "cell-1"})
     self.assertEqual(job.state, "killed")
 
+  def test_a_wait_ends_at_the_local_cap_when_the_host_stays_silent(self) -> None:
+    cancelled = asyncio.Event()
+    events: list[dict[str, Any]] = []
+
+    async def stuck(request_type: str, payload: dict[str, Any] | None = None) -> Any:
+      assert request_type == "jobs.wait"
+      try:
+        await asyncio.Event().wait()
+      except asyncio.CancelledError:
+        cancelled.set()
+        raise
+
+    host_request = AsyncMock(side_effect=stuck)
+
+    async def scenario() -> bool | None:
+      with (
+        patch.object(rlm_module, "host_request", host_request),
+        patch.object(jobs_module, "_send_wait_event", events.append),
+        patch.object(jobs_module, "_local_timeout_s", return_value=0.0),
+      ):
+        waited = await rlm_module.jobs.wait("cell-1", timeout_s=1)
+      await asyncio.sleep(0)
+      return waited
+
+    self.assertIsNone(asyncio.run(scenario()))
+    self.assertTrue(cancelled.is_set())
+    self.assertEqual([event.get("cancel") for event in events], [True])
+    self.assertEqual(
+      (
+        jobs_module._local_timeout_s(None),
+        jobs_module._local_timeout_s(60),
+        jobs_module._local_timeout_s(7200),
+      ),
+      (1800, 60, 1800),
+    )
+
   def test_rejects_bad_arguments_and_bad_replies(self) -> None:
     host_request = _host({"jobs.wait": {"end": "lost"}})
     with patch.object(rlm_module, "host_request", host_request):
