@@ -256,10 +256,7 @@ impl Bridge {
                   break;
               }
           },
-          event = events.recv() => match event {
-              Some(event) => tab.forward(event),
-              None => break,
-          },
+          Some(event) = events.recv() => tab.forward(event),
           // The tab holds a sender, so the channel never closes here.
           Some(text) = frames.recv() => {
               if let Err(error) = sink.send(Message::text(text)).await {
