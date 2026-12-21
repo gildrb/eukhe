@@ -8,9 +8,9 @@
 //! child's session. The bounds passed to the core are local
 //! ([`plan::bounds`]): the depth left below the session, and its node
 //! allowance less what it gave its split children beyond their first
-//! node. Every event goes through the core's `step`; Rust maps paths to
-//! units ([`plan::refine`], [`plan::mask`]) and keeps the crown between
-//! calls.
+//! node, with credit for retained terminal help records. Every event goes
+//! through the core's `step`; Rust maps paths to units ([`plan::refine`],
+//! [`plan::mask`]) and keeps the crown between calls.
 
 mod plan;
 
@@ -311,12 +311,16 @@ impl Local {
   /// The bounds the core decides this crown's events under.
   #[must_use]
   pub(crate) fn bounds(&self) -> Bounds {
-    plan::bounds(
+    let mut bounds = plan::bounds(
       self.depth,
       self.allowance,
       self.given,
       self.crown.tree.info().deadline,
-    )
+    );
+    // The core counts every retained help record. Credit terminal history
+    // so its physical bound enforces the unchanged live-node allowance.
+    bounds.max_nodes += plan::terminal_help_count(&self.crown);
+    bounds
   }
 
   /// The core's decision on `event`.
@@ -392,7 +396,9 @@ impl Local {
         hold,
       }),
     )?;
-    let (left_allowance, right_allowance) = plan::child_allowances(self.allowance, size);
+    // Outstanding lends already reserve their share of this allowance.
+    let available = self.allowance.saturating_sub(self.given);
+    let (left_allowance, right_allowance) = plan::child_allowances(available, size);
     let half = |dir: Dir, mask: Scope, allowance: u64| {
       let info = split
         .tree

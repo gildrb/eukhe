@@ -324,6 +324,77 @@ async fn a_help_leaf_works_read_only_in_the_parents_directory() {
   opened.harness.close(cx()).await.unwrap();
 }
 
+/// Completed research keeps its answers without exhausting the nodes a
+/// later writing batch and synthesis need.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn completed_research_returns_capacity_to_later_workflow_stages() {
+  use crate::durable::workflow::{batch, tree as workflow_tree};
+
+  let setup = setup();
+  let host = FakeHost::new();
+  let opened = open(Arc::new(MemoryStorage::new()), &setup, Arc::clone(&host)).await;
+  for ordinal in 1..=16 {
+    let reply = spawn_turn(
+      &opened,
+      &setup,
+      PROMPT,
+      json!({ "name": format!("research-{ordinal}"), "report": "silent" }),
+    )
+    .await;
+    assert!(reply.contains("rlm_child_id"), "{reply}");
+    let row = read_children(&opened.harness, ROOT_CONVERSATION_ID, cx())
+      .await
+      .unwrap()
+      .children
+      .values()
+      .last()
+      .cloned()
+      .expect("the research child");
+    host.settle(
+      &row.session_id,
+      RlmChildRunState::Answered {
+        answer_preview: Some("research result".to_owned()),
+      },
+      None,
+    );
+    opened
+      .harness
+      .wait_for_task(TaskId::<Value>::from_number(row.task_id), cx())
+      .await
+      .unwrap();
+  }
+  let reply = handle(&opened, "rlm.tree_facts", json!({})).await.unwrap();
+  let facts = workflow_tree::facts(&reply).expect("workflow facts");
+  assert_eq!(facts.room.allowance, 14);
+  let writers = (1..=4)
+    .map(|ordinal| (ordinal, vec![format!("docs/{ordinal}.md")]))
+    .collect::<Vec<_>>();
+  let planned = batch::plan(facts.room, &facts.write_scope, &[], &writers).expect("writing batch");
+  let nodes = workflow_tree::nodes(planned.leaves.len());
+  handle(
+    &opened,
+    "rlm.tree_lend",
+    json!({ "key": "later:1", "nodes": nodes }),
+  )
+  .await
+  .unwrap();
+  let held = handle(&opened, "rlm.tree_facts", json!({})).await.unwrap();
+  assert_eq!(held["remaining"], json!(14 - nodes));
+  handle(&opened, "rlm.tree_return", json!({ "key": "later:1" }))
+    .await
+    .unwrap();
+  let synthesis = spawn_turn(
+    &opened,
+    &setup,
+    "Synthesize the research",
+    json!({ "report": "silent" }),
+  )
+  .await;
+  assert!(synthesis.contains("rlm_child_id"), "{synthesis}");
+  opened.root.wait_for_idle(cx()).await.unwrap();
+  opened.harness.close(cx()).await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_failed_split_child_runs_again_once_then_reports_its_failure() {
   let setup = setup();
