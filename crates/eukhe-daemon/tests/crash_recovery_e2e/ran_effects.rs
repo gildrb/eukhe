@@ -1,9 +1,10 @@
 //! Irreversible effects that ran, across a worker crash (spec I2, I4, I6,
 //! I8): a `bash` step that talks to a host runs unasked and is recorded
-//! once (`e1`, run 1), and the call's result names it. The worker dies
-//! while the model answers after the step; the replacement takes the run
-//! up again: nothing new is recorded, the ledger holds `e1` as it was,
-//! and the run's end reports exactly `e1`, after its `agent_end`. A later
+//! once (`e1`, run 1), and the call's result names it. The worker dies at
+//! the call's end after its step is recorded, before the call settles; the
+//! replacement takes the run up again: nothing new is recorded, the ledger
+//! holds `e1` as it was, and the run's end reports exactly `e1`, after its
+//! `agent_end`. A later
 //! run with no irreversible effect reports nothing; the next one reports
 //! only its own.
 
@@ -121,7 +122,9 @@ fn an_effect_is_recorded_once_across_a_restart_and_each_run_reports_its_own() {
   });
 
   let entries = ledger(&mut client, &session_id);
-  let e1 = entries.first().expect("the first run's effect in the ledger");
+  let e1 = entries
+    .first()
+    .expect("the first run's effect in the ledger");
   let session = e1["sessionId"].as_str().expect("the session id").to_owned();
   let e2 = ran(
     "e2",
