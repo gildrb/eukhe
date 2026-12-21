@@ -9,11 +9,11 @@
   "freeze": {
     "files": {
       "spec/PILLARS.md": "3317d10daa0e6665496425485996ebf2ee44cb3969fda40a4ddb930cd06f2ea9",
-      "spec/README.md": "5783067de61ed4e9a2999ed3e5ebf68d39570f280b085eaf0e4be714532bf16e",
+      "spec/README.md": "67337198cba519f1f1e8af88cfbdcaf6b6080714a373a311368a39f5020f2903",
       "spec/agents/agent_crown.bend": "e1ac154d8dac832a9351faa4f42c2a836b1ca3ce53caaa4471d29c06114800c1",
       "spec/agents/agent_tree.bend": "7f36184ec0a5fc1ee14a1e6b632700851e1d76685270a3f47946dbffcd63677a",
       "spec/agents/kin.bend": "c53962121fa3b2c83d5a71328b5d37b2f8fafa9e48e554640b710661be02c9a2",
-      "spec/agents/work_left.bend": "42f1a60a56cee91187acc1cb4b6d6d797ec119c613ca691ef7cff8b951cc00b8",
+      "spec/agents/work_left.bend": "a98a2f3e439939a69f545b5a73f198879931289048fb8d5caad4823fc1c7f984",
       "spec/agents/work_list.bend": "5f98321c7215734ca4017f146a7b1987dcdd7da107ea8e7ea7264d84a0596cc0",
       "spec/autonomous/autonomous.bend": "76dfffd30503fda749ded41118ab7795954bf72c8c015e76926c3c6d8e9afafa",
       "spec/autoresearch/decimal.bend": "0732506041b2b22afa587af087a75378b04cfdf768c02b5631f72f1ccc3f3ccb",

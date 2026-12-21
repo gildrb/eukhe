@@ -7,8 +7,10 @@
 #
 # K1: a final answer is the run's to judge exactly when nothing else owns
 #     the boundary and the run may go on: no autonomous run or loop drives
-#     it, no input is queued (user input, unsettled children or workflow
-#     runs), the run acted since the user's last message (a tool call with
+#     it, the host keeps the session open between runs (a host that ends
+#     with its runs owns the boundary), no input is queued (user input,
+#     unsettled children or workflow runs), the run acted since the user's
+#     last message (a tool call with
 #     an effect), the session's budget admits more work, the progress
 #     check (bend/progress.bend `judge`: directors.stallSteps continuations
 #     in a row with no new tool result stop it) goes on, and the Director

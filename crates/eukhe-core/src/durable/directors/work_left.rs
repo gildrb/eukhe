@@ -52,7 +52,7 @@ use crate::durable::budget::BudgetGate;
 use crate::durable::children::WorkLedger;
 use crate::durable::entries::{custom_entry_draft, input_origin, is_input_entry};
 use crate::durable::loop_mode::LOOP_MODE_DOC;
-use crate::durable::{HarnessCell, HostDeps};
+use crate::durable::{HarnessCell, HostDeps, SessionHost};
 
 /// The extension's name.
 pub const WORK_LEFT_EXTENSION: &str = "eukhe.work_left";
@@ -133,6 +133,7 @@ pub(crate) struct WorkLeftHost {
   pub(crate) judge: Arc<dyn Judge>,
   pub(crate) limits: Arc<dyn Fn() -> DirectorLimits + Send + Sync>,
   pub(crate) work: Arc<Mutex<HashMap<ConversationId, WorkLedger>>>,
+  pub(crate) host: SessionHost,
 }
 
 /// The work-left Director's extension of one session: its `on_yield` hook
@@ -148,6 +149,7 @@ pub fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
     judge: crate::durable::acceptance::answer_judge(deps.harness.clone(), deps.models.clone()),
     limits: Arc::new(move || DirectorLimits::of(settings.manager().settings())),
     work: Arc::default(),
+    host: deps.host,
   };
   define_extension(Extension {
     name: WORK_LEFT_EXTENSION.to_owned(),
@@ -325,7 +327,9 @@ impl WorkLeftHost {
       .map_or(limits.max_steps, |run| run.left);
     Ok(Gathered {
       facts: Facts {
-        driven: autonomous || looping,
+        // A host that ends with its runs decides when the final answer
+        // stands; it never starts another model request at the idle boundary.
+        driven: autonomous || looping || self.host == SessionHost::EndsWithRuns,
         queued,
         acted,
         funded,

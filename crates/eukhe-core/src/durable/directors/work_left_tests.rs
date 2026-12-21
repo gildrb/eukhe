@@ -38,6 +38,7 @@ use crate::durable::autonomous::tests::{
   answer, entries, setup_with, submit, user_origins, user_texts, Setup,
 };
 use crate::durable::entries::{input_entry, CUSTOM_ENTRY};
+use crate::durable::SessionHost;
 
 fn cx() -> &'static Context {
   &BACKGROUND_CONTEXT
@@ -128,6 +129,10 @@ struct WorkLeftSetup {
 }
 
 fn work_left_setup(replies: Vec<JudgeReply>) -> WorkLeftSetup {
+  work_left_setup_with_host(replies, SessionHost::Resident)
+}
+
+fn work_left_setup_with_host(replies: Vec<JudgeReply>, host: SessionHost) -> WorkLeftSetup {
   let judge = Arc::new(ScriptedJudge {
     replies: Mutex::new(replies.into()),
     asked: Mutex::default(),
@@ -143,6 +148,7 @@ fn work_left_setup(replies: Vec<JudgeReply>) -> WorkLeftSetup {
       judge: host_judge,
       limits: beside.limits,
       work: Arc::default(),
+      host,
     };
     let again = host.clone();
     let rerun = hook(
@@ -257,6 +263,35 @@ async fn an_answer_that_asks_to_go_on_continues_the_run_without_the_user() {
   assert_eq!(
     state.work_left.map(|record| record.outcome),
     Some(WorkLeftOutcome::Yield)
+  );
+  harness.close(cx()).await.expect("close");
+}
+
+/// A host that ends with its runs stands at the final answer instead of
+/// starting an implicit continuation. The headless exit judge still reads
+/// the answer and reports work left; this hook never consumes another model
+/// response or appends a Director input.
+#[tokio::test]
+async fn a_host_that_ends_with_runs_never_continues_implicitly() {
+  let WorkLeftSetup { setup, judge, .. } =
+    work_left_setup_with_host(vec![verdict("FAIL\n- step 2")], SessionHost::EndsWithRuns);
+  let (harness, root) = setup.open(Arc::new(MemoryStorage::new())).await;
+  setup.faux.set_responses(vec![
+    write_call(),
+    answer("Step 1 is done. Should I continue with step 2?"),
+    answer("unused"),
+  ]);
+
+  submit(&root, "migrate the callers in two steps").await;
+  harness.wait_for_idle(cx()).await.expect("idle");
+
+  assert_eq!(
+    (
+      user_origins(&entries(&root).await),
+      judge.asked(),
+      setup.faux.get_pending_response_count(),
+    ),
+    (vec![InputOrigin::User], Vec::<String>::new(), 1)
   );
   harness.close(cx()).await.expect("close");
 }
