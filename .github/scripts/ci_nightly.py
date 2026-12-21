@@ -10,9 +10,10 @@
                         vitest and makes test socket paths too long). Never
                         starts a release; the nightly timer keeps calling it
                         as a compatibility alias for check.
-  ci_nightly.py release the explicit manual release: full gate, Linux x64
-                        build, catalog refresh, staging draft and dispatch
-                        of eukhe-release.yml.
+  ci_nightly.py release the explicit manual release: refresh the catalog,
+                        reuse a successful full gate on the exact candidate
+                        and gate inputs or run it, then package Linux x64,
+                        stage a draft and dispatch eukhe-release.yml.
   ci_nightly.py status  the result of the last run.
 
 Each run appends its result to ~/.eukhe/ci/nightly.log: one line with the
@@ -28,6 +29,7 @@ from __future__ import annotations
 
 import fcntl
 import hashlib
+import json
 import locale
 import os
 import re
@@ -51,6 +53,7 @@ RELEASE = sys.argv[1:2] == ["release"]
 PREFIX = "check" if CHECK else "nightly"
 SUMMARY = STATE / f"{PREFIX}.log"
 LAST = STATE / f"{PREFIX}-last.log"
+GATE_RECORD = STATE / "full-gate.json"
 RECORD = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T")
 FAILED = re.compile(r"gate '.*' FAILED|^ +(TRY 2 )?FAIL \[|^test .* FAILED$|^  flaky: ")
 FLAKY = re.compile(r"^  flaky: ")
@@ -98,6 +101,70 @@ def status() -> int:
     record.append(line)
   sys.stdout.write("".join(f"{line}\n" for line in record))
   return 0
+
+
+def gate_inputs(worktree: str, sha: str, env: dict[str, str]) -> dict | None:
+  """Identify the candidate and inputs used by the full gate on this machine."""
+  if git("-C", worktree, "status", "--porcelain"):
+    return None
+  paths = ("mise.toml", "rust-toolchain.toml", ".github/scripts/toolchain.env")
+  try:
+    sources = {
+      path: hashlib.sha256((Path(worktree) / path).read_bytes()).hexdigest()
+      for path in paths
+    }
+    machine = Path("/etc/machine-id").read_text(encoding="utf-8").strip()
+  except OSError:
+    return None
+  if not machine:
+    return None
+  return {
+    "sha": sha,
+    "gate": "make ci-local",
+    "sources": sources,
+    "machine": hashlib.sha256(machine.encode()).hexdigest(),
+    "host": os.uname().nodename,
+    "environment": hashlib.sha256(
+      json.dumps(
+        {
+          key: value
+          for key, value in env.items()
+          if key == "CI_LOCAL_SECRETS_RANGE"
+          or key in ("CC", "CXX", "CFLAGS", "LDFLAGS", "NODE_OPTIONS", "PYTHONPATH")
+          or key.startswith(("CARGO_", "RUST", "BEND_", "LEAN_", "UV_", "NPM_CONFIG_"))
+        },
+        sort_keys=True,
+      ).encode()
+    ).hexdigest(),
+  }
+
+
+def full_gate_reusable(inputs: dict | None) -> bool:
+  if inputs is None:
+    return False
+  try:
+    return json.loads(GATE_RECORD.read_text(encoding="utf-8")) == {
+      **inputs,
+      "result": "passed",
+    }
+  except (OSError, ValueError):
+    return False
+
+
+def save_full_gate(inputs: dict | None) -> None:
+  if inputs is None:
+    return
+  with tempfile.NamedTemporaryFile(
+    mode="w", encoding="utf-8", dir=STATE, delete=False
+  ) as file:
+    try:
+      json.dump({**inputs, "result": "passed"}, file, sort_keys=True)
+      file.flush()
+      os.fsync(file.fileno())
+      os.replace(file.name, GATE_RECORD)
+    finally:
+      if os.path.exists(file.name):
+        os.unlink(file.name)
 
 
 def refresh_catalog(worktree: str) -> bool:
@@ -277,9 +344,12 @@ def run() -> int:
     if kib > 120 * 1024**2 or shutil.disk_usage(target).free < 200 * 1024**3:
       subprocess.run(["cargo", "clean", "--profile", "dev"], cwd=worktree, check=True)
   start = time.monotonic()
-  env = dict(
-    os.environ, CI_LOCAL_SECRETS_RANGE=f"{previous}..{sha}" if previous else sha
-  )
+  secrets_range = f"{previous}..{sha}" if previous else sha
+  env = dict(os.environ, CI_LOCAL_SECRETS_RANGE=secrets_range)
+  inputs = gate_inputs(worktree, sha, env)
+  reused = RELEASE and full_gate_reusable(inputs)
+  if not reused:
+    GATE_RECORD.unlink(missing_ok=True)
   with tempfile.TemporaryDirectory(dir=STATE) as scratch:
     archive = Path(scratch) / "linux-x64.tar"
     builder = None
@@ -297,23 +367,29 @@ def run() -> int:
         stdin=subprocess.DEVNULL,
       )
     try:
-      with LAST.open("w") as last:
-        code = subprocess.run(
-          [
-            "nice",
-            "-n",
-            "10",
-            "make",
-            "--no-print-directory",
-            "-C",
-            worktree,
-            "ci-local",
-          ],
-          stdin=subprocess.DEVNULL,
-          stdout=last,
-          stderr=subprocess.STDOUT,
-          env=env,
-        ).returncode
+      if reused:
+        LAST.write_text(f"{stamp} {sha} full gate reused from successful record\n")
+        code = 0
+        flaky = []
+      else:
+        with LAST.open("w") as last:
+          code = subprocess.run(
+            [
+              "nice",
+              "-n",
+              "10",
+              "make",
+              "--no-print-directory",
+              "-C",
+              worktree,
+              "ci-local",
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=last,
+            stderr=subprocess.STDOUT,
+            env=env,
+          ).returncode
+        flaky = sorted_unique(matching(FLAKY))
       minutes = int(time.monotonic() - start) // 60
       if code:
         failed = [re.sub(r"^ *", "  ", line, count=1) for line in matching(FAILED)]
@@ -325,8 +401,10 @@ def run() -> int:
           ]
         )
         return 1
+      if not reused:
+        save_full_gate(inputs)
       if builder is None:
-        tee([f"{stamp} {sha} passed in {minutes} min", *sorted_unique(matching(FLAKY))])
+        tee([f"{stamp} {sha} passed in {minutes} min", *flaky])
         return 0
       if builder.wait() != 0:
         tee([f"{stamp} {sha} FAILED: Linux x64 packaging"])
@@ -345,8 +423,9 @@ def run() -> int:
       raise
   tee(
     [
-      f"{stamp} {sha} passed in {minutes} min: release started",
-      *sorted_unique(matching(FLAKY)),
+      f"{stamp} {sha} passed in {minutes} min: release started"
+      + (" (full gate reused)" if reused else ""),
+      *flaky,
     ]
   )
   return 0
